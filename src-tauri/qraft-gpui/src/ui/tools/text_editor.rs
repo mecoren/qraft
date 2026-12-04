@@ -461,7 +461,7 @@ impl TextEditorView {
                     Button::new("editor-replace")
                         .small()
                         .ghost()
-                        .label(i18n::t(lang, "tools.text_editor.replace_all"))
+                        .label(i18n::t(lang, "chrome.search_dialog.replace_all"))
                         .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
                             if let Some(view) = this.text_editor_mut() {
                                 view.replace_all(window, cx);

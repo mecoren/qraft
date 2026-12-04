@@ -72,7 +72,7 @@ pub fn detect(raw: &str) -> Vec<Detection> {
     if looks_like_base64(text) {
         results.push(Detection {
             tool_id: "base64_codec",
-            reason: "chrome.detect.reason_base",
+            reason: "chrome.detect.reason_base64",
         });
     }
     if looks_like_url_encoded(text) {
