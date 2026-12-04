@@ -1,0 +1,203 @@
+//! 工具执行服务：直接调用 `qraft-core` 的 executor，不经过 Tauri IPC。
+//!
+//! `qraft-core` 的 timeout/cancellation 建立在 Tokio 之上，而 GPUI 有自己的
+//! 异步执行器。这里的做法是：服务持有一个多线程 Tokio runtime，执行结果经
+//! `tokio::sync::oneshot` 回传；UI 侧 await 的是普通 future，不需要 Tokio
+//! context（与 Tauri 命令的异步执行语义等价）。
+
+use std::sync::{Arc, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use qraft_core::{
+    HistoryEntry, HistorySink, ToolContext, ToolError, ToolExecutor, ToolInput, ToolOutput,
+    ToolRegistry,
+};
+use qraft_runtime::store::config::JsonConfigStore;
+use qraft_runtime::store::history::{HistoryStore, JsonlHistoryStore};
+use tokio::runtime::Runtime;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+
+/// 历史预览截断（与 Tauri 命令层一致）。
+const HISTORY_PREVIEW_CHARS: usize = 200;
+
+/// 全局工具执行服务；Tokio runtime 创建失败时为 `None`，UI 显示错误。
+pub struct ToolService {
+    runtime: Runtime,
+    executor: &'static ToolExecutor,
+    history: Arc<dyn HistoryStore>,
+}
+
+static SERVICE: OnceLock<Option<ToolService>> = OnceLock::new();
+static EXECUTOR: OnceLock<ToolExecutor> = OnceLock::new();
+
+impl ToolService {
+    /// 进程级单例。首次调用时创建 Tokio runtime 与历史存储。
+    pub fn global() -> Option<&'static Self> {
+        SERVICE.get_or_init(Self::create).as_ref()
+    }
+
+    fn create() -> Option<Self> {
+        Self::create_with_paths(
+            qraft_runtime::paths::config_path(),
+            qraft_runtime::paths::history_path(),
+        )
+    }
+
+    fn create_with_paths(
+        config_path: std::path::PathBuf,
+        history_path: std::path::PathBuf,
+    ) -> Option<Self> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|error| tracing::error!(?error, "failed to create tool runtime"))
+            .ok()?;
+
+        let config = Arc::new(JsonConfigStore::new(config_path));
+        let history: Arc<dyn HistoryStore> = Arc::new(JsonlHistoryStore::new(history_path, config));
+
+        Some(Self {
+            runtime,
+            executor: EXECUTOR.get_or_init(|| ToolExecutor::new(ToolRegistry::global())),
+            history,
+        })
+    }
+
+    /// 读取最近历史（供 `HistoryPanel` 使用）。
+    #[allow(dead_code, reason = "M2 历史面板接入前先保留读取入口")]
+    pub async fn history(&self, limit: usize) -> Vec<HistoryEntry> {
+        self.history.list(limit).await.unwrap_or_default()
+    }
+
+    /// 执行工具并在成功后写一条历史（历史写入失败不阻断结果返回）。
+    pub async fn execute(&self, tool_id: &str, input: ToolInput) -> Result<ToolOutput, ToolError> {
+        let (tx, rx) = oneshot::channel();
+        let executor = self.executor;
+        let ctx = ToolContext {
+            cancel_token: CancellationToken::new(),
+            config: serde_json::Value::Null,
+            history_sink: Arc::new(NoopHistorySink),
+        };
+        let input_summary = text_preview(input.text.as_deref().unwrap_or(""));
+        let id = tool_id.to_string();
+
+        self.runtime.spawn(async move {
+            let started = std::time::Instant::now();
+            let result = executor.execute(&id, input, ctx).await;
+            let entry = result.as_ref().ok().map(|output| HistoryEntry {
+                tool_id: id,
+                input_summary,
+                output_summary: text_preview(&output.text),
+                timestamp: unix_millis(),
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            });
+            let _ = tx.send((result, entry));
+        });
+
+        let (result, entry) = rx
+            .await
+            .map_err(|_| ToolError::Internal("tool task cancelled".into()))?;
+        if let Some(entry) = entry {
+            let _ = self.history.add(entry).await;
+        }
+        result
+    }
+}
+
+/// `ToolContext` 要求一个 sink；历史由 `ToolService` 在执行成功后统一写。
+struct NoopHistorySink;
+
+#[async_trait::async_trait]
+impl HistorySink for NoopHistorySink {
+    async fn write(&self, _entry: HistoryEntry) -> Result<(), ToolError> {
+        Ok(())
+    }
+}
+
+fn text_preview(text: &str) -> String {
+    text.chars().take(HISTORY_PREVIEW_CHARS).collect()
+}
+
+fn unix_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| {
+            u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn uuid_generator_runs_through_service_and_records_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("config.json");
+        let history_path = dir.path().join("history.jsonl");
+        let service = ToolService::create_with_paths(config_path, history_path.clone()).unwrap();
+
+        let input = ToolInput {
+            text: None,
+            file_path: None,
+            params: [
+                ("version".to_string(), json!("v4")),
+                ("count".to_string(), json!(3)),
+                ("uppercase".to_string(), json!(false)),
+                ("hyphens".to_string(), json!(true)),
+            ]
+            .into_iter()
+            .collect(),
+        };
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let output = runtime
+            .block_on(service.execute("uuid_generator", input))
+            .expect("uuid execution");
+        let lines: Vec<&str> = output.text.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0].len(), 36);
+        assert!(lines[0].contains('-'));
+
+        let history = std::fs::read_to_string(&history_path).unwrap();
+        assert!(history.contains("uuid_generator"));
+    }
+
+    #[test]
+    fn toml_formatter_runs_through_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::create_with_paths(
+            dir.path().join("config.json"),
+            dir.path().join("history.jsonl"),
+        )
+        .unwrap();
+
+        let input = ToolInput {
+            text: Some(
+                "b=1
+a=2
+"
+                .into(),
+            ),
+            file_path: None,
+            params: [
+                ("indent".to_string(), json!(2)),
+                ("align_entries".to_string(), json!(false)),
+                ("reorder_keys".to_string(), json!(false)),
+            ]
+            .into_iter()
+            .collect(),
+        };
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let output = runtime
+            .block_on(service.execute("toml_formatter", input))
+            .expect("toml execution");
+        assert!(output.text.contains("b = 1"));
+        assert!(output.text.contains("a = 2"));
+        assert!(output.meta.is_some());
+    }
+}

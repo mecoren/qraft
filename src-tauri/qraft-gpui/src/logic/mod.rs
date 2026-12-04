@@ -1,0 +1,22 @@
+//! 工具纯逻辑（无 GPUI 依赖，可普通单测）。
+//!
+//! 这些工具在前端是纯 TypeScript 实现；GPUI 没有 WebView，逻辑在这里用 Rust
+//! 重写并保持同语义。UI 只负责收集参数与展示，不在视图里写规则。
+
+pub mod aes;
+pub mod basic_auth;
+pub mod cron;
+pub mod hmac;
+pub mod html_codec;
+pub mod ipv4;
+pub mod json_csv;
+pub mod list_compare;
+pub mod lorem;
+pub mod nanoid;
+pub mod number_base;
+pub mod password;
+pub mod sql_fmt;
+pub mod ulid;
+pub mod xml_fmt;
+pub mod xsd;
+pub mod yaml_fmt;

@@ -11,5 +11,6 @@
   "tools.jwt_parser.status_not_yet_valid": "Not yet valid",
   "tools.jwt_parser.issued_at": "Issued at: {{time}}",
   "tools.jwt_parser.expires_at": "Expires at: {{time}}",
-  "tools.jwt_parser.empty_state": "Paste a JWT to decode header, payload and signature"
+  "tools.jwt_parser.empty_state": "Paste a JWT to decode header, payload and signature",
+  "tools.jwt_parser.parse": "Parse"
 }

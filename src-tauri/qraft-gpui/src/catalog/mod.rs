@@ -11,7 +11,7 @@ mod generated;
 
 use crate::i18n::Lang;
 
-pub use generated::{CUT_TOOL_IDS, Category, DEFAULT_TOOL_ID, ENTRIES, Entry};
+pub use generated::{CUT_TOOL_IDS, Category, ENTRIES, Entry};
 
 /// 按 id 查条目；目录只有 48 项，线性查找比维护排序表更不易错。
 pub fn find(id: &str) -> Option<&'static Entry> {
@@ -47,6 +47,32 @@ pub const fn description(entry: &Entry, lang: Lang) -> &'static str {
         Lang::ZhCn => entry.description_zh,
         Lang::EnUs => entry.description_en,
     }
+}
+
+/// 工具是否匹配查询词（不区分大小写，覆盖中英文名/描述/id）。
+///
+/// 与前端 `fuzzyRank` 的差异：M1 先做子串匹配，缩写子序列排序在 M2 的
+/// 命令面板批次补齐；这里保持确定性，便于无头测试。
+pub fn matches(entry: &Entry, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    [
+        entry.id,
+        entry.name_zh,
+        entry.name_en,
+        entry.description_zh,
+        entry.description_en,
+    ]
+    .iter()
+    .any(|field| field.to_lowercase().contains(&query))
+}
+
+/// 在可见工具中搜索，保持目录顺序。
+pub fn search_visible(query: &str) -> impl Iterator<Item = &'static Entry> {
+    let query = query.to_string();
+    visible_tools().filter(move |entry| matches(entry, &query))
 }
 
 /// popout 窗口尺寸；缺省 900×640（与 `src/lib/popout-window.ts` 一致）。
@@ -87,7 +113,7 @@ mod tests {
 
     #[test]
     fn default_tool_is_present() {
-        assert!(find(DEFAULT_TOOL_ID).is_some());
+        assert!(find(generated::DEFAULT_TOOL_ID).is_some());
     }
 
     #[test]
@@ -96,6 +122,25 @@ mod tests {
         assert_eq!(popout_size(compare), (1100., 720.));
         let base64 = find("base64_codec").expect("base64_codec");
         assert_eq!(popout_size(base64), (900., 640.));
+    }
+
+    #[test]
+    fn search_matches_names_descriptions_and_ids() {
+        assert!(search_visible("base64").any(|entry| entry.id == "base64_codec"));
+        assert!(search_visible("转换器").any(|entry| entry.id == "base64_codec"));
+        // 大小写不敏感，且空查询返回全部可见工具。
+        assert_eq!(search_visible("").count(), visible_tools().count());
+        assert_eq!(
+            search_visible("BASE64").count(),
+            search_visible("base64").count()
+        );
+        // 砍掉的工具不出现在搜索结果里。
+        assert!(!search_visible("pdf").any(|entry| entry.id == "pdf_editor"));
+    }
+
+    #[test]
+    fn search_without_match_is_empty() {
+        assert_eq!(search_visible("definitely-not-a-tool").count(), 0);
     }
 
     #[test]

@@ -20,5 +20,6 @@
   "tools.number_base_converter.copy_all": "全部复制",
   "tools.number_base_converter.overflow_note": "数值超出 {{width}} 位范围,超出部分按任意精度原样显示",
   "tools.number_base_converter.error_empty_input": "空输入",
-  "tools.number_base_converter.error_invalid_digit": "不是有效的 {{base}} 进制数"
+  "tools.number_base_converter.error_invalid_digit": "不是有效的 {{base}} 进制数",
+  "tools.number_base_converter.convert": "转换"
 }

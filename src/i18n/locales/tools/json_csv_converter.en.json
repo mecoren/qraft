@@ -21,5 +21,6 @@
   "tools.json_csv_converter.type_inference_hint": "Auto-convert numbers / booleans / null; strings by default",
   "tools.json_csv_converter.deep_flatten": "Deep-flatten nested objects",
   "tools.json_csv_converter.deep_flatten_hint": "Nested keys become a.b dot paths; arrays are JSON-stringified",
-  "tools.json_csv_converter.download": "Download"
+  "tools.json_csv_converter.download": "Download",
+  "tools.json_csv_converter.convert": "Convert"
 }

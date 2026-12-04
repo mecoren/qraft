@@ -21,5 +21,6 @@
   "tools.json_csv_converter.type_inference_hint": "数字 / 布尔 / null 自动转换,默认保持字符串",
   "tools.json_csv_converter.deep_flatten": "深展平嵌套对象",
   "tools.json_csv_converter.deep_flatten_hint": "嵌套键展开为 a.b 点路径;数组序列化为 JSON 字符串",
-  "tools.json_csv_converter.download": "下载"
+  "tools.json_csv_converter.download": "下载",
+  "tools.json_csv_converter.convert": "转换"
 }

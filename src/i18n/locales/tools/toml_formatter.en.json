@@ -11,5 +11,9 @@
   "tools.toml_formatter.input_title": "Input",
   "tools.toml_formatter.output_title": "Output",
   "tools.toml_formatter.format_failed": "Format failed",
-  "tools.toml_formatter.stats": "{{ms}} ms · in {{in}} B · out {{out}} B"
+  "tools.toml_formatter.stats": "{{ms}} ms · in {{in}} B · out {{out}} B",
+  "tools.toml_formatter.format": "Format",
+  "tools.toml_formatter.copy": "Copy",
+  "tools.toml_formatter.input_placeholder": "Paste or type TOML...",
+  "tools.toml_formatter.output_placeholder": "Formatted output appears here"
 }

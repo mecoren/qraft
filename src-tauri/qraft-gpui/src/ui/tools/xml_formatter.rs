@@ -1,0 +1,161 @@
+//! XML 格式化（M3）：quick-xml 事件往返，2 空格缩进。
+
+use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::{ActiveTheme, Sizable};
+use gpui::{
+    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    px,
+};
+
+use crate::i18n::{self, Lang};
+use crate::logic::xml_fmt::format;
+use crate::ui::tools::ToolView;
+use crate::ui::tools::config;
+
+pub struct XmlFormatterView {
+    input: gpui::Entity<TextareaState>,
+    output: gpui::Entity<TextareaState>,
+    error: Option<String>,
+}
+
+impl XmlFormatterView {
+    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(i18n::t(lang, "tools.xml_formatter.input_title"))
+        });
+        let output = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(i18n::t(lang, "tools.xml_formatter.output_title"))
+        });
+        Self {
+            input,
+            output,
+            error: None,
+        }
+    }
+
+    pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let text = self.input.read(cx).value().to_string();
+        match format(&text) {
+            Ok(value) => {
+                self.error = None;
+                self.output
+                    .update(cx, |state, cx| state.set_value(value, window, cx));
+            }
+            Err(message) => {
+                self.error = Some(i18n::t_with(
+                    Lang::ZhCn,
+                    "tools.xml_formatter.format_failed",
+                    &[("message", &message)],
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
+        let theme = cx.theme();
+        let pane = |title: String, state: &gpui::Entity<TextareaState>, readonly: bool| {
+            div()
+                .flex()
+                .flex_col()
+                .h_full()
+                .w_full()
+                .min_h_0()
+                .child(config::pane_header(
+                    title,
+                    Vec::new(),
+                    theme.border,
+                    theme.popover,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(Textarea::new(state).readonly(readonly).h_full().w_full()),
+                )
+        };
+        let actions = vec![
+            Button::new("xml-run")
+                .small()
+                .primary()
+                .label(i18n::t(lang, "tools.xml_formatter.format"))
+                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.xml_mut() {
+                        view.run(window, cx);
+                    }
+                }))
+                .into_any_element(),
+            Button::new("xml-copy")
+                .small()
+                .ghost()
+                .label(i18n::t(lang, "chrome.copy"))
+                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.xml_mut() {
+                        let value = view.output.read(cx).value().to_string();
+                        if !value.is_empty() {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+                        }
+                    }
+                }))
+                .into_any_element(),
+        ];
+
+        let half = ((window.viewport_size().width.as_f32() - 300.) / 2.).max(180.);
+        let split = gpui::component::h_resizable("xml-split")
+            .child(
+                gpui::component::resizable_panel()
+                    .size(px(half))
+                    .child(pane(
+                        i18n::t(lang, "tools.xml_formatter.input_title").to_string(),
+                        &self.input,
+                        false,
+                    )),
+            )
+            .child(
+                gpui::component::resizable_panel().size(px(half)).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .h_full()
+                        .w_full()
+                        .min_h_0()
+                        .child(config::pane_header(
+                            i18n::t(lang, "tools.xml_formatter.output_title").to_string(),
+                            actions,
+                            theme.border,
+                            theme.popover,
+                        ))
+                        .child(self.error.as_ref().map_or_else(
+                            || {
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .child(
+                                        Textarea::new(&self.output)
+                                            .readonly(true)
+                                            .h_full()
+                                            .w_full(),
+                                    )
+                                    .into_any_element()
+                            },
+                            |error| config::error_banner(error, cx),
+                        )),
+                ),
+            );
+
+        div()
+            .id("xml-formatter")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(config::config_section("", Vec::new(), cx))
+            .child(div().flex_1().min_h_0().child(split))
+            .into_any_element()
+    }
+}

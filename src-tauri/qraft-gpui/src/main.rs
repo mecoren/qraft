@@ -2,7 +2,6 @@
 //!
 //! 启动顺序（与 Tauri 壳的 `main` 对齐）：
 //! 日志 → 数据目录 → 单实例 → 主题/i18n → `application().run` → `open_window`。
-//! 单实例与数据目录在 M0 先留占位，M1/M8 接入真实实现。
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 // 测试里允许 unwrap/expect/panic：断言失败就该中止用例；生产代码仍受
@@ -15,6 +14,10 @@ mod boot;
 mod catalog;
 #[cfg(windows)]
 mod i18n;
+#[cfg(windows)]
+mod logic;
+#[cfg(windows)]
+mod service;
 #[cfg(windows)]
 mod state;
 #[cfg(windows)]
@@ -37,28 +40,24 @@ fn main() {
         Err(error) => tracing::warn!(?error, "failed to prepare data directories"),
     }
 
+    // 单实例：已有 GPUI 实例时提示并退出。mutex 用 `-gpui` 后缀，与 Tauri
+    // 的 `-sim` 互不干扰（两壳可同时运行）。
+    let Some(_instance) = boot::single_instance::SingleInstance::acquire() else {
+        boot::single_instance::SingleInstance::notify_already_running();
+        return;
+    };
+
     gpui::application()
         .with_assets(gpui::assets::Assets)
         .run(|cx| {
             gpui::init(cx);
-            apply_theme_mode(cx);
+            state::actions::init(cx);
 
             if let Err(error) = boot::window::open_main_window(cx) {
                 tracing::error!(?error, "failed to open main window");
                 cx.quit();
             }
         });
-}
-
-/// M0 的亮/暗证据开关；M1 接入 config.json + prefs.json 后由设置页驱动。
-#[cfg(windows)]
-fn apply_theme_mode(cx: &mut gpui::App) {
-    let mode = match std::env::var("QRAFT_GPUI_THEME").as_deref() {
-        Ok("dark") => gpui::component::ThemeMode::Dark,
-        // gpui-component 0.11 只有 Light/Dark；system 在 M1 由窗口外观事件解析。
-        _ => gpui::component::ThemeMode::Light,
-    };
-    gpui::component::Theme::change(mode, None, cx);
 }
 
 /// 非 Windows 平台 stub：M8 再按平台补真实后端。此处保证 workspace 与 CI

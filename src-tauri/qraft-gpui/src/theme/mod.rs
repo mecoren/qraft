@@ -32,6 +32,17 @@ pub enum PaletteId {
 }
 
 impl PaletteId {
+    /// 设置页展示顺序；`default` 是未设置时的 fallback，与 daylight 同值。
+    pub const ALL: [Self; 7] = [
+        Self::Default,
+        Self::Obsidian,
+        Self::DeepSea,
+        Self::Twilight,
+        Self::EmeraldNight,
+        Self::Daylight,
+        Self::Custom,
+    ];
+
     /// 与 localStorage `color_palette` / 设置页一致的字符串。
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -46,8 +57,6 @@ impl PaletteId {
     }
 
     /// 从持久化值解析；未知值回退 daylight。
-    // 设置页与 prefs.json 读取在 M1 接线；当前先保留解析入口与单测。
-    #[allow(dead_code)]
     pub fn from_str(value: &str) -> Self {
         match value {
             "default" => Self::Default,

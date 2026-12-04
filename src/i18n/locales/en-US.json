@@ -33,7 +33,8 @@
       "open_history": "Open history",
       "clear_history": "Clear history",
       "popout_current": "Open current tool in new window",
-      "no_match": "No matching tools or actions"
+      "no_match": "No matching tools or actions",
+      "footer_hint": "↑/↓ Select · Enter Open · Esc Close"
     },
     "titlebar": {
       "popout": "Open in new window"
@@ -159,6 +160,7 @@
       "group_pages": "Pages"
     },
     "palette_name": {
+      "default": "Default",
       "obsidian": "Obsidian",
       "deep_sea": "Deep Sea",
       "twilight": "Twilight",
@@ -323,7 +325,10 @@
       "enabled_aria": "{{label}} enabled"
     },
     "gpui": {
-      "preview_notice": "The GPUI tool view lands in a later batch; this page verifies the shell only."
+      "preview_notice": "The GPUI tool view lands in a later batch; this page verifies the shell only.",
+      "preview_badge": "GPUI Preview",
+      "about_stack": "Rust · GPUI Kit",
+      "about_data_dir": "Data directory"
     }
   },
   "catalog": {

@@ -11,5 +11,9 @@
   "tools.toml_formatter.input_title": "输入",
   "tools.toml_formatter.output_title": "输出",
   "tools.toml_formatter.format_failed": "格式化失败",
-  "tools.toml_formatter.stats": "{{ms}} ms · 输入 {{in}} B · 输出 {{out}} B"
+  "tools.toml_formatter.stats": "{{ms}} ms · 输入 {{in}} B · 输出 {{out}} B",
+  "tools.toml_formatter.format": "格式化",
+  "tools.toml_formatter.copy": "复制",
+  "tools.toml_formatter.input_placeholder": "粘贴或输入 TOML...",
+  "tools.toml_formatter.output_placeholder": "格式化结果将显示在这里"
 }

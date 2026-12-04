@@ -9,5 +9,6 @@
   "tools.yaml_formatter.input_title": "输入",
   "tools.yaml_formatter.output_title": "输出",
   "tools.yaml_formatter.format_failed": "格式化失败: {{message}}",
-  "tools.yaml_formatter.stats": "{{docs}} 个文档 · {{keys}} 个键 · 深度 {{depth}}"
+  "tools.yaml_formatter.stats": "{{docs}} 个文档 · {{keys}} 个键 · 深度 {{depth}}",
+  "tools.yaml_formatter.format": "格式化"
 }

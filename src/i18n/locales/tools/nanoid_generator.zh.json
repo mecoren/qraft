@@ -11,5 +11,6 @@
   "tools.nanoid_generator.alphabet_invalid": "字母表需为 2~255 个互不重复的字符",
   "tools.nanoid_generator.alphabet_aria": "字母表",
   "tools.nanoid_generator.generate": "生成",
-  "tools.nanoid_generator.params_title": "生成参数"
+  "tools.nanoid_generator.params_title": "生成参数",
+  "tools.nanoid_generator.output_title": "生成结果"
 }

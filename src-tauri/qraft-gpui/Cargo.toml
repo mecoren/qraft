@@ -17,12 +17,38 @@ path = "src/main.rs"
 # 唯一直接依赖：gpui-kit 把 gpui-pre / gpui-base / gpui-component 钉在同一组版本上。
 # 不要直接依赖 gpui-pre：升级时三者必须一起动。
 gpui = { package = "gpui-kit", version = "=0.11.0" }
+qraft-core = { path = "../qraft-core" }
 qraft-runtime = { path = "../qraft-runtime" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# 工具执行仍在 Tokio 上跑（qraft-core 的 timeout/cancellation 依赖 tokio）；
+# GPUI 侧只 await oneshot，不把 Tokio runtime 泄漏进 UI 线程。
+tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7"
+async-trait = "0.1"
+# M3 纯前端工具的 Rust 侧算法（与 TS 实现同语义）。
+base64 = "0.22"
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+rand = "0.8"
+num-bigint = "0.4"
+num-traits = "0.2"
+serde_yaml = "0.9"
+quick-xml = "0.38"
+aes-gcm = "0.10"
+pbkdf2 = "0.12"
+chrono = "0.4"
+# 单实例命名 mutex 与「已在运行」提示框；只在 Windows 目标编译。
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [target.'cfg(windows)'.dev-dependencies]
 # 同一包在测试构建里启用 test-support；正常二进制不受影响。

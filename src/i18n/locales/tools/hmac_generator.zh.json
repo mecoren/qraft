@@ -8,5 +8,6 @@
   "tools.hmac_generator.message": "消息",
   "tools.hmac_generator.output_title": "HMAC 摘要",
   "tools.hmac_generator.error_compute": "计算失败: {{message}}",
-  "tools.hmac_generator.message_placeholder": "输入待签名的消息…"
+  "tools.hmac_generator.message_placeholder": "输入待签名的消息…",
+  "tools.hmac_generator.compute": "计算"
 }

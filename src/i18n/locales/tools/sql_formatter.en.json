@@ -28,5 +28,6 @@
   "tools.sql_formatter.hint_minify": "Output compact single-line SQL",
   "tools.sql_formatter.input_title": "Input",
   "tools.sql_formatter.output_title": "Output",
-  "tools.sql_formatter.format_failed": "Format failed: {{message}}"
+  "tools.sql_formatter.format_failed": "Format failed: {{message}}",
+  "tools.sql_formatter.format": "Format"
 }

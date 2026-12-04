@@ -3,5 +3,7 @@
   "tools.xml_xsd_tester.xsd_invalid": "Invalid XSD:",
   "tools.xml_xsd_tester.structure_ok": "XML is valid against the XSD",
   "tools.xml_xsd_tester.idle_hint": "Enter an XSD and XML to run real XSD validation (libxml2)",
-  "tools.xml_xsd_tester.validating": "Validating…"
+  "tools.xml_xsd_tester.validating": "Validating…",
+  "tools.xml_xsd_tester.degraded_note": "Degraded validation: XML well-formedness and root declaration only; full XSD semantics are not evaluated.",
+  "tools.xml_xsd_tester.validate": "Validate"
 }

@@ -11,5 +11,6 @@
   "tools.xml_formatter.input_title": "输入",
   "tools.xml_formatter.output_title": "输出",
   "tools.xml_formatter.format_failed": "格式化失败: {{message}}",
-  "tools.xml_formatter.parse_error": "XML 解析错误"
+  "tools.xml_formatter.parse_error": "XML 解析错误",
+  "tools.xml_formatter.format": "格式化"
 }

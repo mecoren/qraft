@@ -8,5 +8,6 @@
   "tools.hmac_generator.message": "Message",
   "tools.hmac_generator.output_title": "HMAC digest",
   "tools.hmac_generator.error_compute": "Computation failed: {{message}}",
-  "tools.hmac_generator.message_placeholder": "Enter the message to sign…"
+  "tools.hmac_generator.message_placeholder": "Enter the message to sign…",
+  "tools.hmac_generator.compute": "Compute"
 }

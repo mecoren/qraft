@@ -1,0 +1,68 @@
+//! 壳层全局快捷键。
+//!
+//! 键位真相源是前端 `SettingsPanel.tsx` 的默认表与 `useShortcut` 调用：
+//! Ctrl+B 侧栏、Ctrl+K 命令面板、Ctrl+, 设置、Ctrl+Shift+F 全局搜索
+//! （M1 先聚焦侧栏搜索框，M2 换成全局搜索浮层）。
+//!
+//! GPUI 的 action 需要三处对齐：`actions!` 声明、`cx.bind_keys` 注册、
+//! 元素树上的 `.on_action` 处理器。缺任意一处都不会报错，只会静默不触发。
+
+#![allow(clippy::derive_partial_eq_without_eq)] // actions! 宏固定派生 PartialEq
+
+use gpui::{App, KeyBinding, actions};
+
+/// 根视图 key context；绑定带这个 context 才会在窗口内生效。
+pub const KEY_CONTEXT: &str = "Qraft";
+
+actions!(
+    qraft,
+    [
+        ToggleSidebar,
+        ToggleCommandPalette,
+        OpenSettings,
+        OpenAbout,
+        OpenHistory,
+        FocusSearch
+    ]
+);
+
+/// 启动时一次性注册全部全局键位。
+pub fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("ctrl-b", ToggleSidebar, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-k", ToggleCommandPalette, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-,", OpenSettings, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-h", OpenHistory, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-f", FocusSearch, Some(KEY_CONTEXT)),
+    ]);
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Action, KeyBinding};
+
+    use super::{
+        FocusSearch, OpenAbout, OpenHistory, OpenSettings, ToggleCommandPalette, ToggleSidebar,
+    };
+
+    /// 键位字符串必须能被 GPUI 解析；`ctrl-,` 这类标点键最容易静默失败。
+    #[test]
+    fn default_bindings_parse() {
+        let bindings = [
+            KeyBinding::new("ctrl-b", ToggleSidebar, Some(super::KEY_CONTEXT)),
+            KeyBinding::new("ctrl-k", ToggleCommandPalette, Some(super::KEY_CONTEXT)),
+            KeyBinding::new("ctrl-,", OpenSettings, Some(super::KEY_CONTEXT)),
+            KeyBinding::new("ctrl-shift-f", FocusSearch, Some(super::KEY_CONTEXT)),
+            KeyBinding::new("ctrl-h", OpenHistory, Some(super::KEY_CONTEXT)),
+            KeyBinding::new("ctrl-shift-a", OpenAbout, Some(super::KEY_CONTEXT)),
+        ];
+        assert_eq!(bindings.len(), 6);
+    }
+
+    #[test]
+    fn actions_have_stable_names() {
+        assert!(ToggleSidebar::name_for_type().contains("ToggleSidebar"));
+        assert!(ToggleCommandPalette::name_for_type().contains("ToggleCommandPalette"));
+        assert!(OpenSettings::name_for_type().contains("OpenSettings"));
+    }
+}

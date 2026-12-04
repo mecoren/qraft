@@ -1,0 +1,238 @@
+//! AES-256-GCM 加解密（M3）：口令派生 / 原始密钥，自包含 Base64 信封。
+
+use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui::component::tab::{Tab, TabBar};
+use gpui::component::{ActiveTheme, Sizable};
+use gpui::{
+    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    px,
+};
+
+use crate::i18n::{self, Lang};
+use crate::logic::aes::{decrypt, encrypt};
+use crate::ui::tools::ToolView;
+use crate::ui::tools::config;
+
+pub struct AesCryptoView {
+    encrypt_mode: bool,
+    use_passphrase: bool,
+    key: gpui::Entity<InputState>,
+    input: gpui::Entity<TextareaState>,
+    output: gpui::Entity<TextareaState>,
+    error: Option<String>,
+}
+
+impl AesCryptoView {
+    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+        let key = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(i18n::t(lang, "tools.aes_crypto.raw_key_hint"))
+        });
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(i18n::t(lang, "tools.aes_crypto.plaintext_placeholder"))
+        });
+        let output = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(i18n::t(lang, "tools.aes_crypto.ciphertext_output"))
+        });
+        Self {
+            encrypt_mode: true,
+            use_passphrase: true,
+            key,
+            input,
+            output,
+            error: None,
+        }
+    }
+
+    pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let text = self.input.read(cx).value().to_string();
+        let key = self.key.read(cx).value().to_string();
+        let result = if self.encrypt_mode {
+            encrypt(&text, &key, self.use_passphrase)
+        } else {
+            decrypt(&text, &key, self.use_passphrase)
+        };
+        match result {
+            Ok(value) => {
+                self.error = None;
+                self.output
+                    .update(cx, |state, cx| state.set_value(value, window, cx));
+            }
+            Err(message) => {
+                self.error = Some(i18n::t_with(
+                    Lang::ZhCn,
+                    "tools.aes_crypto.error_generic",
+                    &[("message", &message)],
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_lines)] // 单一视图树
+    pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
+        let theme = cx.theme();
+        let direction = TabBar::new("aes-direction")
+            .small()
+            .selected_index(usize::from(!self.encrypt_mode))
+            .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
+                if let Some(view) = this.aes_mut() {
+                    view.encrypt_mode = *index == 0;
+                    cx.notify();
+                }
+            }))
+            .child(Tab::new().label(i18n::t(lang, "tools.aes_crypto.mode_encrypt")))
+            .child(Tab::new().label(i18n::t(lang, "tools.aes_crypto.mode_decrypt")));
+        let key_source = TabBar::new("aes-key-source")
+            .small()
+            .selected_index(usize::from(!self.use_passphrase))
+            .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
+                if let Some(view) = this.aes_mut() {
+                    view.use_passphrase = *index == 0;
+                    cx.notify();
+                }
+            }))
+            .child(Tab::new().label(i18n::t(lang, "tools.aes_crypto.key_source_passphrase")))
+            .child(Tab::new().label(i18n::t(lang, "tools.aes_crypto.key_source_raw")));
+
+        let rows = vec![
+            config::config_row(
+                i18n::t(lang, "tools.aes_crypto.label_direction"),
+                None,
+                direction.into_any_element(),
+                cx,
+            ),
+            config::config_row(
+                i18n::t(lang, "tools.aes_crypto.label_key_source"),
+                None,
+                key_source.into_any_element(),
+                cx,
+            ),
+            config::config_row(
+                if self.use_passphrase {
+                    i18n::t(lang, "tools.aes_crypto.passphrase")
+                } else {
+                    i18n::t(lang, "tools.aes_crypto.raw_key")
+                },
+                None,
+                Input::new(&self.key).small().w(px(320.)).into_any_element(),
+                cx,
+            ),
+        ];
+
+        let input_header = config::pane_header(
+            if self.encrypt_mode {
+                i18n::t(lang, "tools.aes_crypto.plaintext")
+            } else {
+                i18n::t(lang, "tools.aes_crypto.ciphertext_input")
+            }
+            .to_string(),
+            Vec::new(),
+            theme.border,
+            theme.popover,
+        );
+        let input_pane = div()
+            .flex()
+            .flex_col()
+            .h_full()
+            .w_full()
+            .min_h_0()
+            .child(input_header)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(Textarea::new(&self.input).h_full().w_full()),
+            );
+
+        let actions = vec![
+            Button::new("aes-run")
+                .small()
+                .primary()
+                .label(if self.encrypt_mode {
+                    i18n::t(lang, "tools.aes_crypto.mode_encrypt")
+                } else {
+                    i18n::t(lang, "tools.aes_crypto.mode_decrypt")
+                })
+                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.aes_mut() {
+                        view.run(window, cx);
+                    }
+                }))
+                .into_any_element(),
+            Button::new("aes-copy")
+                .small()
+                .ghost()
+                .label(i18n::t(lang, "chrome.copy"))
+                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.aes_mut() {
+                        let value = view.output.read(cx).value().to_string();
+                        if !value.is_empty() {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+                        }
+                    }
+                }))
+                .into_any_element(),
+        ];
+        let output_header = config::pane_header(
+            if self.encrypt_mode {
+                i18n::t(lang, "tools.aes_crypto.ciphertext_output")
+            } else {
+                i18n::t(lang, "tools.aes_crypto.plaintext_output")
+            }
+            .to_string(),
+            actions,
+            theme.border,
+            theme.popover,
+        );
+        let output_body = self.error.as_ref().map_or_else(
+            || {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(Textarea::new(&self.output).readonly(true).h_full().w_full())
+                    .into_any_element()
+            },
+            |error| config::error_banner(error, cx),
+        );
+        let output_pane = div()
+            .flex()
+            .flex_col()
+            .h_full()
+            .w_full()
+            .min_h_0()
+            .child(output_header)
+            .child(output_body);
+
+        let half = ((window.viewport_size().width.as_f32() - 300.) / 2.).max(180.);
+        let split = gpui::component::h_resizable("aes-split")
+            .child(
+                gpui::component::resizable_panel()
+                    .size(px(half))
+                    .child(input_pane),
+            )
+            .child(
+                gpui::component::resizable_panel()
+                    .size(px(half))
+                    .child(output_pane),
+            );
+
+        div()
+            .id("aes-crypto")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(config::config_section(
+                i18n::t(lang, "tools.aes_crypto.section_hint"),
+                rows,
+                cx,
+            ))
+            .child(div().flex_1().min_h_0().child(split))
+            .into_any_element()
+    }
+}

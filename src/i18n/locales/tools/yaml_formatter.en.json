@@ -9,5 +9,6 @@
   "tools.yaml_formatter.input_title": "Input",
   "tools.yaml_formatter.output_title": "Output",
   "tools.yaml_formatter.format_failed": "Format failed: {{message}}",
-  "tools.yaml_formatter.stats": "{{docs}} docs · {{keys}} keys · depth {{depth}}"
+  "tools.yaml_formatter.stats": "{{docs}} docs · {{keys}} keys · depth {{depth}}",
+  "tools.yaml_formatter.format": "Format"
 }

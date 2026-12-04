@@ -8,10 +8,13 @@
 //! 点击会被窗口移动循环吞掉。
 
 use gpui::component::{ActiveTheme, GlobalState, Icon, IconName, Sizable};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    Context, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, TestSupportExt, Window, WindowControlArea, div, px,
 };
+
+use crate::ui::shell::QraftShell;
 
 /// 与 Tauri 版 `.titlebar` 和 Argus 窗控保持一致的 32px。
 pub const TITLEBAR_HEIGHT: f32 = 32.;
@@ -20,7 +23,8 @@ pub const CONTROL_WIDTH: f32 = 46.;
 pub const CONTROL_HEIGHT: f32 = 32.;
 
 /// 渲染标题栏。
-pub fn render(window: &Window, cx: &App, tool_name: Option<&'static str>) -> impl IntoElement {
+#[allow(clippy::too_many_lines)] // 单一条形布局，拆分会割裂阅读顺序
+pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> impl IntoElement {
     let theme = cx.theme();
     let background = theme.title_bar;
     let border = theme.title_bar_border;
@@ -28,6 +32,8 @@ pub fn render(window: &Window, cx: &App, tool_name: Option<&'static str>) -> imp
     let muted = theme.muted_foreground;
 
     let maximized = window.is_maximized();
+    let tool_name = shell.titlebar_tool_name();
+    let can_popout = !shell.is_popout() && tool_name.is_some();
 
     div()
         .id("qraft-titlebar")
@@ -81,13 +87,32 @@ pub fn render(window: &Window, cx: &App, tool_name: Option<&'static str>) -> imp
                         .child(tool_name.unwrap_or("")),
                 ),
         )
-        // 右段：窗控。
+        // 右段：popout（主窗口工具页）+ 窗控。
         .child(
             div()
                 .h_full()
                 .flex_shrink_0()
                 .flex()
                 .flex_row()
+                .when(can_popout, |this| {
+                    this.child(
+                        div()
+                            .id("titlebar-popout")
+                            .test_support()
+                            .flex_shrink_0()
+                            .w(px(32.))
+                            .h(px(CONTROL_HEIGHT))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(muted)
+                            .hover(move |style| style.bg(theme.secondary_hover))
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.open_popout_current(cx)),
+                            )
+                            .child(Icon::new(IconName::ExternalLink).size(px(14.))),
+                    )
+                })
                 .child(control_button(
                     "window-minimize",
                     WindowControlArea::Min,
@@ -159,30 +184,44 @@ mod tests {
     };
 
     use super::{CONTROL_HEIGHT, CONTROL_WIDTH, TITLEBAR_HEIGHT};
-    use crate::ui::shell::QraftShell;
+    use crate::state::prefs::PrefsStore;
+    use crate::ui::shell::{QraftShell, WindowMode};
 
     /// 打开离屏主窗口，返回 `Root` 句柄。
     fn open_shell(cx: &TestAppContext) -> WindowHandle<gpui::base::Root> {
-        cx.update(|cx| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let prefs_path = dir.path().join("prefs.json");
+        let shared = crate::ui::shell::test_shared(dir.path());
+        let (window, _) = cx.update(|cx| {
             gpui::init(cx);
             let bounds = Bounds {
                 origin: Point::default(),
                 size: size(px(1200.), px(800.)),
             };
-            let (window, _) = gpui::open_window(
+            gpui::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_background: WindowBackgroundAppearance::Opaque,
                     ..Default::default()
                 },
                 cx,
-                |_, cx| cx.new(QraftShell::new),
+                move |window, cx| {
+                    cx.new(|cx| {
+                        QraftShell::with_prefs(
+                            PrefsStore::load(&prefs_path),
+                            shared,
+                            WindowMode::Main,
+                            window,
+                            cx,
+                        )
+                    })
+                },
             )
-            .expect("open headless window");
-            window
-                .downcast::<gpui::base::Root>()
-                .expect("open_window wraps content in base::Root")
-        })
+            .expect("open headless window")
+        });
+        window
+            .downcast::<gpui::base::Root>()
+            .expect("open_window wraps content in base::Root")
     }
 
     #[gpui::test]

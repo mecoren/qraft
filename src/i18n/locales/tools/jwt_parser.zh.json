@@ -11,5 +11,6 @@
   "tools.jwt_parser.status_not_yet_valid": "尚未生效",
   "tools.jwt_parser.issued_at": "签发时间: {{time}}",
   "tools.jwt_parser.expires_at": "过期时间: {{time}}",
-  "tools.jwt_parser.empty_state": "粘贴 JWT 后自动解码头部、载荷与签名"
+  "tools.jwt_parser.empty_state": "粘贴 JWT 后自动解码头部、载荷与签名",
+  "tools.jwt_parser.parse": "解析"
 }

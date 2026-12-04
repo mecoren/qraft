@@ -399,10 +399,13 @@ scripts/
 | 里程碑 | 状态 | 证据 |
 | ------ | ---- | ---- |
 | M0 | **已完成** | `evidence/m0.md`；窗口亮/暗截图；`cargo test -p qraft-gpui` 24 passed；Tauri 124 + 10 集成文件 + core 261 + runtime 38 全绿 |
-| M1 | **壳层主体完成，剩余接线** | `evidence/m1.md`；`evidence/m1-window-light/dark.png`；侧栏/欢迎/扩展/路由/prefs 已可用；搜索框、设置/关于、快捷键、窗口态在 M2 |
-| M2–M9 | 未开始 | 按 §5 顺序执行 |
+| M1 | **已完成（本批目标）** | `evidence/m1.md`；侧栏搜索、Ctrl+B/K/`,`、命令面板、设置/关于、7 palette、窗口态、单实例、popout 全部有代码 + 无头测试；7 张 palette 截图 |
+| M2 | **进行中** | 命令面板/设置/关于浮层、Esc/焦点归还、popout 已落地；历史面板、全局搜索、Toast、剪贴板检测条、右键菜单待做 |
+| M3 | **主路径完成（20/20）** | `evidence/m3.md`；工具服务 + ConfigSection/ConfigRow + 20 个工具视图与纯逻辑测试；SQL/YAML/XSD 为明确降级项，待 M4/M9 收口 |
+| M4–M9 | 未开始 | 按 §5 顺序执行 |
 
 > 2026-12-04 额外完成：工具目录 codegen（48 条目，TypeScript AST）、7 palette token 应用、`prefs.json` 持久化、非 Windows 平台 stub 与 `gpui-linux-stub` CI job。
+> 台账仍保留大量 `待实现` 行（M2–M9 范围）；`check-gpui-ledger.mjs` 非 strict 模式通过，不声称零悬空。
 
 ## 11. M0 立即可执行清单（文件级）
 

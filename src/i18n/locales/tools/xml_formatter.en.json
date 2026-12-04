@@ -11,5 +11,6 @@
   "tools.xml_formatter.input_title": "Input",
   "tools.xml_formatter.output_title": "Output",
   "tools.xml_formatter.format_failed": "Format failed: {{message}}",
-  "tools.xml_formatter.parse_error": "XML parsing error"
+  "tools.xml_formatter.parse_error": "XML parsing error",
+  "tools.xml_formatter.format": "Format"
 }

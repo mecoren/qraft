@@ -33,7 +33,8 @@
       "open_history": "打开历史",
       "clear_history": "清空历史",
       "popout_current": "在新窗口打开当前工具",
-      "no_match": "未找到匹配的工具或操作"
+      "no_match": "未找到匹配的工具或操作",
+      "footer_hint": "↑/↓ 选择 · Enter 打开 · Esc 关闭"
     },
     "titlebar": {
       "popout": "在新窗口打开"
@@ -159,6 +160,7 @@
       "group_pages": "页面"
     },
     "palette_name": {
+      "default": "默认",
       "obsidian": "黑曜石",
       "deep_sea": "深海",
       "twilight": "暮光",
@@ -323,7 +325,10 @@
       "enabled_aria": "{{label}}已开启"
     },
     "gpui": {
-      "preview_notice": "GPUI 版工具视图将在后续批次接入；当前页面仅验证壳层。"
+      "preview_notice": "GPUI 版工具视图将在后续批次接入；当前页面仅验证壳层。",
+      "preview_badge": "GPUI 预览版",
+      "about_stack": "Rust · GPUI Kit",
+      "about_data_dir": "数据目录"
     }
   },
   "catalog": {

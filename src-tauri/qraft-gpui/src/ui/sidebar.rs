@@ -1,17 +1,18 @@
 //! 侧栏：展开 224px / 折叠 56px。
 //!
 //! 工具行数据来自生成目录；图标按分类取 gpui-kit 自带 Lucide 子集。
-//! M1 不含搜索框与右键菜单（M2），但工具打开、收藏、折叠、扩展入口已可用。
+//! 搜索框输入即过滤（空查询恢复分类分组），底部保留扩展/设置/关于入口。
 
-use gpui::TestSupportExt;
+use gpui::component::input::Input;
 use gpui::component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, TestSupportExt, div, px,
 };
 
 use crate::catalog::{self, Category};
+use crate::i18n;
 use crate::ui::shell::{self, QraftShell};
 
 const SIDEBAR_WIDTH: f32 = 224.;
@@ -78,7 +79,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
                         .id("sidebar-home")
                         .text_size(px(11.))
                         .text_color(muted)
-                        .on_click(cx.listener(|this, _, _, cx| this.show_welcome(cx)))
+                        .on_click(cx.listener(|this, _, window, cx| this.show_welcome(window, cx)))
                         .child(shell::label(shell, "chrome.sidebar.tools")),
                 )
             }),
@@ -113,7 +114,24 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         return column;
     }
 
-    // 展开态：分类分组 + 工具行。
+    // 搜索框：输入即过滤；清空恢复分类。
+    column = column.child(
+        div().flex_shrink_0().px(px(6.)).pb(px(4.)).child(
+            Input::new(shell.search_input())
+                .small()
+                .cleanable(true)
+                .w_full(),
+        ),
+    );
+
+    let query = shell.search_query().trim().to_string();
+    let filtering = !query.is_empty();
+    let results: Vec<&'static catalog::Entry> = if filtering {
+        shell.search_results()
+    } else {
+        catalog::visible_tools().collect()
+    };
+
     let mut list = div()
         .id("sidebar-list")
         .flex_1()
@@ -125,8 +143,27 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         .px(px(6.))
         .py(px(6.));
 
+    if filtering && results.is_empty() {
+        list = list.child(
+            div()
+                .id("sidebar-search-empty")
+                .test_support()
+                .px(px(6.))
+                .py(px(8.))
+                .text_size(px(11.))
+                .text_color(muted)
+                .child(i18n::t_with(
+                    shell.lang(),
+                    "chrome.sidebar.search_empty",
+                    &[("query", &query)],
+                )),
+        );
+    }
+
     for category in Category::ALL {
-        let tools: Vec<&'static catalog::Entry> = catalog::visible_tools()
+        let tools: Vec<&'static catalog::Entry> = results
+            .iter()
+            .copied()
             .filter(|entry| entry.category == *category)
             .collect();
         if tools.is_empty() {
@@ -173,7 +210,9 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
                     .bg(row_background)
                     .text_color(row_foreground)
                     .hover(move |style| style.bg(hover))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_tool(id, cx)))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -209,34 +248,70 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
 
     column
         .child(list)
-        // 底部：扩展入口（M1）；设置/关于在 M2。
+        // 底部：扩展 / 设置 / 关于。
         .child(
             div()
                 .flex_shrink_0()
-                .h(px(36.))
                 .border_t_1()
                 .border_color(border)
                 .flex()
-                .items_center()
-                .px(px(8.))
-                .gap(px(6.))
-                .child(
-                    div()
-                        .id("sidebar-extensions")
-                        .flex()
-                        .flex_1()
-                        .items_center()
-                        .gap(px(6.))
-                        .h(px(26.))
-                        .px(px(4.))
-                        .rounded(px(5.))
-                        .text_size(px(12.))
-                        .hover(move |style| style.bg(hover))
-                        .on_click(cx.listener(|this, _, _, cx| this.show_extensions(cx)))
-                        .child(Icon::new(IconName::GalleryVerticalEnd).size(px(13.)))
-                        .child(shell::label(shell, "chrome.sidebar.manage_extensions")),
-                ),
+                .flex_col()
+                .px(px(6.))
+                .py(px(4.))
+                .child(footer_row(
+                    "sidebar-extensions",
+                    IconName::GalleryVerticalEnd,
+                    shell::label(shell, "chrome.sidebar.manage_extensions"),
+                    muted,
+                    hover,
+                    cx,
+                    QraftShell::show_extensions,
+                ))
+                .child(footer_row(
+                    "sidebar-settings",
+                    IconName::Settings,
+                    shell::label(shell, "settings.title"),
+                    muted,
+                    hover,
+                    cx,
+                    |this, window, cx| this.open_overlay(shell::Overlay::Settings, window, cx),
+                ))
+                .child(footer_row(
+                    "sidebar-about",
+                    IconName::Info,
+                    shell::label(shell, "chrome.about.title"),
+                    muted,
+                    hover,
+                    cx,
+                    |this, window, cx| this.open_overlay(shell::Overlay::About, window, cx),
+                )),
         )
+}
+
+fn footer_row(
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    muted: gpui::Hsla,
+    hover: gpui::Hsla,
+    cx: &Context<QraftShell>,
+    on_click: impl Fn(&mut QraftShell, &mut gpui::Window, &mut Context<QraftShell>) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(26.))
+        .px(px(4.))
+        .rounded(px(5.))
+        .text_size(px(12.))
+        .text_color(muted)
+        .hover(move |style| style.bg(hover))
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .child(Icon::new(icon).size(px(13.)))
+        .child(label)
 }
 
 const fn category_icon(category: Category) -> IconName {

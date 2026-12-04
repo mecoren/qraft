@@ -20,5 +20,6 @@
   "tools.number_base_converter.copy_all": "Copy all",
   "tools.number_base_converter.overflow_note": "Value exceeds {{width}}-bit range; shown as arbitrary precision",
   "tools.number_base_converter.error_empty_input": "Empty input",
-  "tools.number_base_converter.error_invalid_digit": "Not a valid base-{{base}} number"
+  "tools.number_base_converter.error_invalid_digit": "Not a valid base-{{base}} number",
+  "tools.number_base_converter.convert": "Convert"
 }

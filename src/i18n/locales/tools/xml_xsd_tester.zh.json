@@ -3,5 +3,7 @@
   "tools.xml_xsd_tester.xsd_invalid": "XSD 格式错误:",
   "tools.xml_xsd_tester.structure_ok": "XML 通过 XSD 校验",
   "tools.xml_xsd_tester.idle_hint": "输入 XSD 与 XML 后自动进行真实 XSD 校验(libxml2)",
-  "tools.xml_xsd_tester.validating": "校验中…"
+  "tools.xml_xsd_tester.validating": "校验中…",
+  "tools.xml_xsd_tester.degraded_note": "当前为降级校验：仅检查 XML 良构性与根元素声明，未执行完整 XSD 语义校验。",
+  "tools.xml_xsd_tester.validate": "校验"
 }

@@ -4,4 +4,5 @@
 
 pub mod data_dir;
 pub mod logging;
+pub mod single_instance;
 pub mod window;

@@ -11,5 +11,6 @@
   "tools.nanoid_generator.alphabet_invalid": "Alphabet must be 2 to 255 unique characters",
   "tools.nanoid_generator.alphabet_aria": "Alphabet",
   "tools.nanoid_generator.generate": "Generate",
-  "tools.nanoid_generator.params_title": "Generation parameters"
+  "tools.nanoid_generator.params_title": "Generation parameters",
+  "tools.nanoid_generator.output_title": "Generated output"
 }

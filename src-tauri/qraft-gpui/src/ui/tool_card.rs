@@ -37,7 +37,7 @@ pub fn render(
         .border_color(border)
         .bg(card)
         .hover(move |style| style.border_color(accent).bg(hover))
-        .on_click(cx.listener(move |this, _, _, cx| this.open_tool(id, cx)))
+        .on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
         .child(
             div()
                 .flex()

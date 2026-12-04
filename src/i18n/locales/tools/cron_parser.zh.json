@@ -31,5 +31,6 @@
   "tools.cron_parser.error_seconds_required": "包含秒的 Cron 表达式应为 6 段",
   "tools.cron_parser.error_five_parts_required": "标准 Cron 表达式应为 5 段(分 时 日 月 周)",
   "tools.cron_parser.error_invalid_expression": "表达式无效: {{message}}",
-  "tools.cron_parser.error_compute_failed": "计算执行时间失败: {{message}}"
+  "tools.cron_parser.error_compute_failed": "计算执行时间失败: {{message}}",
+  "tools.cron_parser.parse": "解析"
 }
