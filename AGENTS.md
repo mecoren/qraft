@@ -8,9 +8,9 @@ Qraft 是本地优先(Local-first)的跨平台开发者工具箱(DevToys 类应�
 
 - **Local-First**:无遥测;出网仅限更新检查与 `src-tauri/src/net/ip_lookup.rs` 的域名白名单(ip-api.com、flagcdn.com)。新增网络访问必须落在 Rust 侧并扩展白名单,不得绕过。
 - **工具引擎纯函数约束**:Rust 工具的 `execute` 必须无状态,相同输入 + 相同 context 配置 → 相同输出;禁止在 `execute` 中调用 Tauri API,外部能力一律经 `ToolContext` 注入。
-- **toolId 三处一致**:UI 注册表(`src/tools/registry.ts`)、工具目录(`src/lib/tool-catalog.ts`)、后端工具的 `register_tool!` 宏,id 必须严格一致。toolId 同时是收藏/最近使用(localStorage)的持久化引用,**改名即破坏用户数据**,应新增 id 而非修改旧 id。
+- **toolId 四处一致**:UI 注册表(`src/tools/registry.ts`)、工具目录(`src/lib/tool-catalog.ts`)、后端工具的 `register_tool!` 宏、GPUI 工具注册表(`src-tauri/qraft-gpui/src/tools/`),id 必须严格一致。toolId 同时是收藏/最近使用(localStorage / prefs.json)的持久化引用,**改名即破坏用户数据**,应新增 id 而非修改旧 id。
 - **双语同步**:zh-CN 为源语言,en-US 必须同步补齐,`src/en-locale-sweep.test.tsx` 会强制扫描英文缺失。
-- **版本单一来源**:版本号只在 `package.json` 维护,经 `scripts/bump-version.sh` 同步到 `src-tauri/Cargo.toml`、`src-tauri/qraft-core/Cargo.toml` 与 `src-tauri/tauri.conf.json`,不要手改这三处;「改版本号」请求按下方[版本发布流程](#版本发布流程改版本号时自动执行)全流程执行(脚本 + 双日志 + CI 绿),不是只改数字。
+- **版本单一来源**:版本号只在 `package.json` 维护,经 `scripts/bump-version.sh` 同步到 `src-tauri/Cargo.toml`、`src-tauri/qraft-core/Cargo.toml`、`src-tauri/qraft-runtime/Cargo.toml`、`src-tauri/qraft-gpui/Cargo.toml` 与 `src-tauri/tauri.conf.json`,不要手改这几处;「改版本号」请求按下方[版本发布流程](#版本发布流程改版本号时自动执行)全流程执行(脚本 + 双日志 + CI 绿),不是只改数字。
 - **已发布数据契约**:`config.json`(配置)、`history.jsonl`(历史)、localStorage(收藏/最近使用)的结构变更必须有兼容或迁移策略,不直接覆盖已发布格式。
 - **提交即 CI 绿**:交付的代码必须能让 CI 跑通——提交/推送前本地跑通 CI 的同等检查(见[常用命令](#常用命令)),前端改动含**全量** `pnpm test`(单文件/单用例通过不代表全量,并行负载会暴露只在 CI 出现的时序问题);红了先定位修复,不得靠重跑碰运气。本地怎么跑都绿、只在 CI 红的,见下文前端约定「测试」小节的时序竞态条目。
 - **尊重 dirty worktree**:不要回滚或覆盖非本轮改动;需要动到已修改文件时先读清楚。
@@ -77,7 +77,9 @@ src/
   test/         # Vitest 全局 setup
 src-tauri/
   qraft-core/   # 工具引擎独立 crate(Tauri-free):core/tool、registry(inventory)、executor(三重隔离)、error、context + tools/ 全部后端工具
-  src/
+  qraft-runtime/ # 两壳共用的 Tauri-free 运行时:paths、config/history/file-history、media/fs_write(其余模块随消费者下沉)
+  qraft-gpui/   # GPUI + GPUI Kit 原生壳(Windows 优先;非 Windows 为可编译 stub),依赖 qraft-runtime
+  src/          # Tauri v2 壳
     commands/   # tauri command 入口;#[cfg(not(test))] 使 cargo test 免 Tauri 运行时
     shell/      # AppState、CommandResponse、file_open、fs_reveal、updater
     store/      # config / history 持久化
@@ -105,16 +107,17 @@ cd src-tauri
 cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test
+cargo run -p qraft-gpui   # GPUI 壳(Windows);首编译较慢
 ```
 
 - dev 端口为 **14200** 而非 Tauri 惯例的 1420(规避 Windows Hyper-V 保留端口段);改端口需同步 `tauri.conf.json` 的 `devUrl` 与 `devCsp`。
-- CI(`.github/workflows/ci.yml`)执行 cargo fmt --check、clippy -D warnings、cargo test --locked、prettier、eslint、typecheck、vitest;这套就是「提交即 CI 绿」(见[快速原则](#快速原则))的本地等价清单,vitest 跑全量。
+- CI(`.github/workflows/ci.yml`)执行 cargo fmt --check、clippy -D warnings、cargo test --locked、prettier、eslint、typecheck、vitest;另有独立 `gpui-windows` / `gpui-linux-stub` job(只跑 `-p qraft-gpui -p qraft-runtime`,不拖慢 Tauri job)。这套就是「提交即 CI 绿」(见[快速原则](#快速原则))的本地等价清单,vitest 跑全量。
 
 ## 版本发布流程(改版本号时自动执行)
 
 用户说「改版本号 / 升版本 / bump 到 X.Y.Z」时,按以下顺序完整执行,不要只改数字:
 
-1. **跑同步脚本**:`bash scripts/bump-version.sh X.Y.Z`。它会改 `package.json` 并同步 `src-tauri/Cargo.toml`、`src-tauri/qraft-core/Cargo.toml`、`src-tauri/tauri.conf.json`,随后跑 `cd src-tauri && cargo update -p qraft -p qraft-core` 刷新 `Cargo.lock` 的版本行(脚本不管 lock)。不要手改这三处版本号。
+1. **跑同步脚本**:`bash scripts/bump-version.sh X.Y.Z`。它会改 `package.json` 并同步 `src-tauri/Cargo.toml`、`src-tauri/qraft-core/Cargo.toml`、`src-tauri/qraft-runtime/Cargo.toml`、`src-tauri/qraft-gpui/Cargo.toml`、`src-tauri/tauri.conf.json`,随后跑 `cd src-tauri && cargo update -p qraft -p qraft-core -p qraft-runtime -p qraft-gpui` 刷新 `Cargo.lock` 的版本行(脚本不管 lock)。不要手改这几处版本号。
 2. **筛选提交写更新日志**:`git log <上一 tag>..HEAD --oneline`(如 `git log v0.2.7..HEAD`)提取该版本跨度内全部提交,**按功能合并提炼重要变更,忽略 docs/style/chore 及纯过程性提交**;版本边界以 tag 为准,不是日期。
 3. **两处更新日志都要写**(同一次提交改动):
    - `CHANGELOG.md`(repo 级,Keep a Changelog 格式):新增 `## [X.Y.Z] - YYYY-MM-DD` 段,按 Added/Fixed/Changed 分组,并在文件尾追加 `[X.Y.Z]: …/compare/v<prev>...vX.Y.Z` 链接。
@@ -126,13 +129,14 @@ cargo test
 ## Rust 约定
 
 - 工具实现 `Tool` trait:`metadata()` 返回 `&'static ToolMetadata`,`execute(input, ctx)` 纯函数式;工具按需构造,不持有可变状态。
-- 工具引擎在独立 crate `src-tauri/qraft-core`(Tauri-free),**禁止在其中引入 `tauri` 依赖**;Tauri 壳经 `qraft_lib` 再导出 `core` / `tools` 模块,新增后端能力一律落在 `qraft-core`。
+- 工具引擎在独立 crate `src-tauri/qraft-core`(Tauri-free),**禁止在其中引入 `tauri` 依赖**;Tauri 壳经 `qraft_lib` 再导出 `core` / `tools` 模块,新增后端能力一律落在 `qraft-core`。两壳共用的非 UI 编排(路径、配置/历史/文件历史、媒体 I/O、网络、正则引擎)落 `qraft-runtime`;GPUI 壳不得复制业务规则。
+- `qraft-gpui` 只能依赖 `gpui-kit` / `qraft-runtime` / `qraft-core`,不得依赖 Tauri 根包;业务逻辑留在 core/runtime,视图只渲染与转发事件。
 - `register_tool!` 基于 `inventory` 静态注册;重复 tool id 在启动断言 panic 属快速失败,是正确行为。
 - 错误走 `ToolError` / `EngineError` / `AppError` 体系,错误结构必须可序列化为前端可读形式。
 - clippy:`all` deny;`pedantic` / `nursery` / `unwrap_used` / `expect_used` / `panic` / `todo` warn(测试内放宽);`dbg_macro` / `print_stdout` deny,日志用日志插件,不用 `print!`。
 - 公共 API 文档注释包含 `# Errors` / `# Panics` 小节;rustfmt 行宽 100。
 - release profile 的 `panic = "unwind"` 是 executor `catch_unwind` 隔离的前提,勿改 `"abort"`。
-- `cargo test` 不需要 Tauri 运行时;`src-tauri` 是 workspace 根,`default-members` 含根包与 `qraft-core`,所以 `cargo test` / `cargo clippy --all-targets` 会同时覆盖两者。集成测试在 `src-tauri/tests/`,基准在 `benches/`(criterion)。
+- `cargo test` 不需要 Tauri 运行时;`src-tauri` 是 workspace 根,`default-members` 含根包、`qraft-core` 与 `qraft-runtime`(不含 `qraft-gpui`,避免日常 Tauri 构建被 GPUI 依赖拖慢),所以 `cargo test` / `cargo clippy --all-targets` 会覆盖 Tauri 与共享层。GPUI 壳显式 `-p qraft-gpui` 构建。集成测试在 `src-tauri/tests/`,基准在 `benches/`(criterion)。
 
 ## 前端约定
 

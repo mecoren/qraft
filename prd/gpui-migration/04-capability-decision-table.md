@@ -1,0 +1,153 @@
+# 能力降级决策表（需用户确认）
+
+> 文档：`prd/gpui-migration/04-capability-decision-table.md`
+> 版本：v1（2026-12-03）
+> 用途：这是本次迁移**唯一需要用户拍板**的文档。确认后按 `00-master-plan.md` 直接编码，中途不再逐步请示；未确认项一律按本表「建议」执行并保留差异登记。
+> 原则：**不静默砍功能、不做假实现**。缺失能力必须在工具 UI 可见、在 `01-ui-parity-inventory.md` 标 `降级(CAP-xx)` 或 `砍掉(CAP-xx)`。
+
+---
+
+## 0. 决策总览（请逐项选择 A/B/C）
+
+| ID | 能力 | Tauri 现状（证据） | 建议决策 | 替代工作量 | 用户选择 |
+| -- | ---- | ------------------ | -------- | ---------- | -------- |
+| CAP-01 | 代码编辑器（Monaco 全家桶） | `src/components/ui/code-editor.tsx`(1266 行)、`src/tools/code-editor-workspace/`(15,045 行生产码)、`src/components/text-diff/` | **重建核心 + 降级高级特性**（见 §1 子矩阵） | 大（M4+M6，约 6–8 批） | ☑ 同意（2026-12-04） |
+| CAP-02 | PDF 编辑器 | `src/tools/pdf/`(3,154 行) + `pdfjs-dist`/`pdf-lib`（`package.json:102-103`） | **降级**：首版只读信息/文本/页面导航；渲染与编辑进 M7 决策 | 中（降级 ~1 批；完整重建 +2–3 批 + pdfium 二进制） | ☑ 砍掉工具入口（2026-12-04） |
+| CAP-03 | Office 编辑器（docx/xlsx/pptx） | `src/tools/office/`(1,610 行) + `docx-preview`/`@e965/xlsx`（`package.json:87,36`） | **降级为只读数据视图**：xlsx/csv→虚拟表格、docx→段落文本、pptx→大纲文本；不渲染版式 | 中（~1–2 批） | ☑ 砍掉工具入口（2026-12-04） |
+| CAP-04 | Markdown WYSIWYG | `src/tools/markdown-editor/MarkdownEditor.tsx`(1770 行, TipTap/ProseMirror 14 个扩展) + `markdown-editor-pane.tsx`(465 行) | **降级**：源码编辑 + 受限预览（自研 Markdown 子集）；工具栏改为插入标记 | 中（~2 批） | ☑ 暂缓（先不做，2026-12-04） |
+| CAP-05 | Mermaid / KaTeX 渲染 | `markdown-editor-pane.tsx:32` `renderMermaidIn`、`MarkdownEditor.tsx:55` katex.css | **砍掉渲染**（显示源码 + 提示），不内嵌 WebView | 小（仅提示与高亮） | ☑ 随 CAP-04 暂缓（2026-12-04） |
+| CAP-06 | HTML 预览 | 现状无独立 HTML 渲染工具；`HtmlCodec` 仅编解码；Markdown 预览内联 HTML 由 TipTap 处理 | **砍掉渲染**：Markdown 预览中内联 HTML 按纯文本显示 | 小 | ☑ 随 CAP-04 暂缓（2026-12-04） |
+
+> 若某项选「要求完整重建/内嵌 WebView」，属于范围扩张，会改写 `00-master-plan.md` 的 M7 工期与风险登记（R1/R11），需在确认时明确。
+
+---
+
+## 1. CAP-01 代码编辑器（子能力矩阵）
+
+Tauri 现状：Monaco Editor（`src/components/ui/code-editor.tsx` 1266 行封装；`src/lib/monaco-loader-config.ts` 加载器；`src/lib/editor-text-search.ts` 查找替换；`src/components/text-diff/` diff 视图 + worker；`code-editor-workspace` 多标签工作区 15,045 行生产码 + 测试）。GPUI 无 JS 引擎，Monaco 不可用。
+
+| 子项 | Tauri 实现 / 证据 | 决策 | GPUI 方案 | 理由 / 影响 |
+| ---- | ----------------- | ---- | --------- | ----------- |
+| CAP-01a 语法高亮 | Monaco 内置语言 + 自定义主题 | **重建**（首版 15 种语言） | gpui-component `highlighter`（syntect 后端 / 可选 tree-sitter feature）+ 语言注册表 | 工具编辑 JSON/YAML/TOML/XML/SQL/Markdown/HTML/JS/TS/Rust/CSS 等；高亮是编辑体验核心，不能砍 |
+| CAP-01b 查找/替换（单文件） | `editor-text-search.ts`、Monaco find widget | **重建** | 自研查找栏（匹配计数、下一个/上一个、大小写/正则、替换/全部替换）+ 高亮区间 | M4 必须完成；无头测试断言匹配数 |
+| CAP-01c 多标签 / 跨文件查找替换 | `code-editor-workspace`（标签、树、历史、面包屑、保存） | **重建**（M6，工作量最大） | 自研 workspace 视图 + 跨文件扫描（复用 `qraft-runtime` 行窗口/搜索） | 15,045 行生产码里大部分是这块；按 M6 分批，先多标签/打开/保存，后跨文件替换/diff |
+| CAP-01d 多光标 | Monaco 原生 | **降级**（首版单光标 + 列选择暂不做） | 单光标 + 选区；多光标进差异登记（可选 M6 后） | 多光标与输入法/撤销栈耦合，成本高、使用频率低于查找替换 |
+| CAP-01e 大文件（10 万行） | Monaco + `fs_large_file` 行窗口读取 | **重建** | 编辑器内部行索引（`Vec<&str>`/rope）+ 只绘制可见行；大文件走只读窗口（复用 Rust 行扫描） | 验收 A7 要求 10 万行输入；M4 先 1 万行，M6 达标 |
+| CAP-01f 语言检测 | Monaco 按扩展名 + 内容启发 | **重建（简化）** | 扩展名映射表（复用 `code-editor-workspace/languageMap.ts` 思路）+ 简单内容探测（`{`/`[`/`<?xml` 等） | 首版不追求 Monaco 全语言表 |
+| CAP-01g 代码折叠 / Minimap / 补全 / 悬浮提示 | Monaco 原生 | **砍掉** | 不实现；登记 `DIFF-CAP-01g` | 非必要体验项；补全需要语言服务（LSP 级），首版不做 |
+| CAP-01h 右键菜单 | Monaco context menu | **重建** | 自绘右键菜单（剪切/复制/粘贴/全选/跳转行/格式化/编码） | 依赖菜单基建（M2） |
+| CAP-01i 编码检测/切换 | `src/lib/text-encodings.ts` + Rust `text_encoding` | **重建** | 复用 `qraft-runtime::media::text_encoding`；状态栏选择器 | 已有 Tauri-free 逻辑，成本低 |
+| CAP-01j diff 视图 | `src/components/text-diff/`（worker 计算） | **重建** | 行级 diff（`similar` crate）+ 双栏/内联着色；worker 改后台 executor | M6；text_compare/duplicate_detector 共用 |
+| CAP-01k 文件监视/外部变更提示 | `notify` + `useExternalChangeHint` | **重建** | `notify`（已为依赖）+ 事件转发 | M6 |
+| CAP-01l 格式化/命名风格命令 | `namingCaseCommand.ts` 等 | **重建** | 纯函数移植（先写测试） | 属纯逻辑，M4 可完成 |
+
+**影响**：`<CodeEditor` 63 处使用点全部改用 GPUI `widgets/code_editor.rs`；`code-editor-workspace` 19.8k 行（含测试）需按 M6 重写；不接受 Monaco 通过 WebView 托管（目标禁止 `gpui-webview` 捷径）。
+
+---
+
+## 2. CAP-02 PDF
+
+**Tauri 现状**：`src/tools/pdf/` 3,154 行；渲染用 `pdfjs-dist`（`package.json:103`，canvas 渲染 + 文本层 + 表单覆盖层），编辑用 `pdf-lib`（`:102`，合并/拆分/旋转/加密？），表单 `pdfForm.ts`、页面 `pdfOps.ts`、覆盖层 `pdfOverlay.ts`。后端只读字节（`fs_read_pdf` 返回 base64，`commands/fs.rs:1239`）。
+
+**GPUI 选项**：
+
+| 选项 | 内容 | 成本/风险 |
+| ---- | ---- | --------- |
+| A 完整重建 | `pdfium-render` + 随包分发 `pdfium.dll`（约 10–15MB），渲染/文本层/缩略图；编辑用 `lopdf` 自研（合并/拆分/旋转/删除页） | 二进制+许可+FFI 稳定性；+2–3 批；pdfium 是 Chromium 组件（BSD 许可，可分发） |
+| B 降级（建议） | 只读：文档信息 + 文本提取（`lopdf`/`pdfium` 二选一，若只用文本可用纯 Rust `lopdf`）+ 页数/尺寸；**不做**页面渲染、表单填写、页面编辑；UI 显示「GPUI 版暂不支持 PDF 预览」 | 约 1 批；工具仍可读文件与元信息 |
+| C 砍掉 | 隐藏工具入口 | 不推荐（PDF 是常用工具） |
+
+**建议**：B 首版锁定；A 作为 M7 选项，届时按用户是否愿意承担 pdfium 分发改判。
+
+---
+
+## 3. CAP-03 Office
+
+**Tauri 现状**：`src/tools/office/` 1,610 行；`docx-preview` 渲染 docx（`package.json:87`），`@e965/xlsx` 解析 xlsx（`:36`），`pptxModel.ts` 处理 pptx，`docxEdit.ts` 支持文本编辑后回写；后端只读字节（`fs_read_office`，`commands/fs.rs:1459`）。
+
+**GPUI 选项**：
+
+| 选项 | 内容 | 成本/风险 |
+| ---- | ---- | --------- |
+| A 重建渲染 | 自研 docx 版式（段落/表格/图片）+ xlsx 网格 + pptx 幻灯片预览 | 版式还原不可行（约等于写简化 Word 渲染器），不推荐 |
+| B 降级（建议） | 只读数据视图：xlsx/csv → 虚拟表格（`calamine`）；docx → 段落/标题/表格文本（`docx-rs` 或自研 OOXML 解析）；pptx → 幻灯片文本大纲；**不做**版式渲染与回写编辑；提供「导出为 CSV/纯文本」 | 约 1–2 批；读取能力对开发者实用 |
+| C 砍掉 | 隐藏工具 | 不推荐 |
+
+**建议**：B。另注：`docxEdit`/`xlsxModel` 的「编辑后保存」能力在 B 下不保留，登记 `DIFF-CAP-03`。
+
+---
+
+## 4. CAP-04 Markdown WYSIWYG
+
+**Tauri 现状**：`src/tools/markdown-editor/MarkdownEditor.tsx` 1770 行，TipTap/ProseMirror 14 个扩展（`StarterKit`、表格、任务列表、代码块 lowlight、图片、占位符等，`MarkdownEditor.tsx:19-55`）；预览 pane 465 行，含 mermaid 懒渲染（`markdown-editor-pane.tsx:32`）与 KaTeX（`MarkdownEditor.tsx:55`）。
+
+**GPUI 选项**：
+
+| 选项 | 内容 | 成本/风险 |
+| ---- | ---- | --------- |
+| A 重建 WYSIWYG | 自研富文本编辑器（块模型、输入规则、拖拽、撤销、粘贴 HTML/Markdown） | 相当于重写 ProseMirror，>2 人月，不建议 |
+| B 降级（建议） | 双栏：左侧源码编辑（CodeEditor + Markdown 高亮），右侧受限预览（自研渲染子集：标题/粗斜体/列表/任务列表/引用/代码块/GFM 表格/链接/图片/分隔线/脚注不做）；工具栏命令（加粗/斜体/标题/列表）改为**插入/包裹 Markdown 标记**；Mermaid/KaTeX 显示源码 | 约 2 批；对「写 Markdown」仍可用，失去所见即所得 |
+| C 砍掉 | 只保留通用 text_editor 打开 .md 源码 | 不推荐（Markdown 是常用工具） |
+
+**建议**：B。验收口径：源码编辑 + 预览子集正确渲染；工具栏命令映射为标记插入；不支持的内联 HTML/Mermaid/KaTeX 以代码块/纯文本呈现且 UI 提示。
+
+---
+
+## 5. CAP-05 Mermaid / KaTeX
+
+- Tauri：`markdown-editor-pane.tsx:32` 动态加载 mermaid 渲染；KaTeX 由 TipTap 扩展 + CSS 渲染。
+- GPUI：无 JS 运行时，无法执行 mermaid/katex。
+- **建议决策：砍掉渲染**。Markdown 预览把 ```mermaid / $…$ 按代码块/纯文本显示，并在设置「关于 GPUI 版」列出限制。内嵌 WebView 方案不采纳（目标禁止 `gpui-webview` 捷径，且引入 Chromium 运行时与体积）。
+- 影响：仅 Markdown 工具与文档预览；登记 `DIFF-CAP-05`。
+
+---
+
+## 6. CAP-06 HTML 预览
+
+- Tauri 现状：无独立 HTML 渲染工具（`HtmlCodec.tsx` 仅编解码）；HTML 渲染只发生在 Markdown 预览内（TipTap 处理内联 HTML）。
+- **建议决策：砍掉渲染**。Markdown 预览中内联 HTML 按纯文本显示（不做 sanitize 后渲染，因为没有渲染引擎）；`HtmlCodec` 保持纯编解码（不受影响）。
+- 影响：小；登记 `DIFF-CAP-06`。
+
+---
+
+## 7. 不在本表确认范围、按「重建」执行的能力
+
+以下均为 GPUI 侧可完整重建、不涉及产品取舍（详见 `00-master-plan.md` §4.7 与 `03-backend-service-map.md`）：
+
+- 主题（7 palette + 亮暗 + token）、字体与字体选择器、i18n（zh/en）、侧栏/标题栏/工具菜单栏/欢迎页/扩展页、命令面板/全局搜索/历史面板/设置/关于、模态栈与快捷键、剪贴板检测条、Toast/Tooltip/右键菜单。
+- 46 个工具中除 CAP-02/03/04 涉及的 3 个重资产工具外，其余 43 个工具主路径：**全部重建**（含 10 个 Rust 后端工具、图片/二维码/视频转 GIF/表格/树/diff 等）。
+- 系统集成：单实例、文件关联、拖放、窗口状态、系统对话框、Shell 打开、字体枚举、更新检查（自动安装见 `00` §4.7 首版降级说明）。
+- 数据：`config.json`/`history.jsonl`/`.window-state.json` 共用，`prefs.json` 首次导入（只读解析 Tauri localStorage）。
+
+> 唯一例外：更新器的「自动下载安装」首版降级为「检查更新 + 打开下载页」，待 M8 决定是否实现签名校验安装（不阻塞日常使用）。
+
+---
+
+## 8. 确认清单（用户回复）
+
+请对以下 6 项给出选择（可直接回复「全部按建议」）：
+
+1. **CAP-01 代码编辑器**：同意「重建核心 + 降级多光标/折叠/Minimap/补全」？（建议：同意）
+2. **CAP-02 PDF**：同意「首版只读降级，渲染/编辑 M7 再定」？（建议：同意；若要完整重建请说明接受 pdfium 分发）
+3. **CAP-03 Office**：同意「只读数据视图（表格/文本/大纲），不渲染版式、不回写」？（建议：同意）
+4. **CAP-04 Markdown**：同意「源码 + 受限预览，失去 WYSIWYG」？（建议：同意）
+5. **CAP-05 Mermaid/KaTeX**：同意「砍掉渲染，显示源码」？（建议：同意）
+6. **CAP-06 HTML 预览**：同意「不提供 HTML 渲染」？（建议：同意）
+
+回复后立即进入 `00-master-plan.md` 的 M0，按 §6 每批协议执行。
+
+---
+
+## 9. 用户确认记录（2026-12-04）
+
+用户答复：
+
+| 项 | 决定 | 对范围的影响 |
+| -- | ---- | ------------ |
+| CAP-01 代码编辑器 | 同意「重建核心 + 降级多光标/折叠/Minimap/补全」 | 按 §1 子矩阵执行 |
+| CAP-02 PDF | **砍掉工具入口** | GPUI 壳不实现 pdf_editor；代码保留在 Tauri 壳；台账 28 行状态=砍掉(CAP-02) |
+| CAP-03 Office | **砍掉工具入口** | GPUI 壳不实现 office_editor；台账 22 行状态=砍掉(CAP-03) |
+| CAP-04 Markdown | **暂缓（先不做）** | GPUI 壳本版不实现 markdown_editor；台账对应行状态=砍掉(CAP-04)，后续可恢复 |
+| CAP-05/06 | 随 CAP-04 暂缓 | 无 Markdown 编辑器则 Mermaid/KaTeX/HTML 渲染问题不存在；不再单列实现 |
+
+结论：GPUI 交付范围 = 43 个工具（46 − pdf/office/markdown）。`00-master-plan.md` 已同步：G2/G7/A4、§3 popout、§4.2/§4.7、M6/M7、§5 口径、§5.1、§9.1、§10。本表其余「建议」内容（如 CAP-01 子矩阵细节、CAP-02/03 的完整重建选项）保留作为将来恢复时的参考。
