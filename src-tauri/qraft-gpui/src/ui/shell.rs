@@ -4,18 +4,24 @@
 //! 窗口状态、单实例与 popout。工具视图从 M3 起按台账接入；工具目录与
 //! 主题都已用生成物，这里不硬编码任何 toolId 名称。
 
+// gpui 事件处理器统一使用 `&mut Context` 签名（与仓库现有工具一致），
+// 即便个别分支只读；视图分支用 `if let/else` 表达错误/正常两态更直观。
+#![allow(clippy::needless_pass_by_ref_mut, clippy::option_if_let_else)]
+
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui::component::input::{InputEvent, InputState};
 use gpui::component::{ActiveTheme, Theme, ThemeMode};
 use gpui::{
     AppContext as _, Bounds, Context, Entity, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, Subscription, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowOptions, div, px, size,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions, div, px, size,
 };
 
 use crate::catalog::{self, Entry};
 use crate::i18n::{self, Lang};
+use crate::service::tools::ToolService;
 use crate::state::actions;
 use crate::state::prefs::PrefsStore;
 use crate::state::shared::ShellShared;
@@ -26,12 +32,23 @@ use crate::ui::tools::ToolView;
 /// 主窗口默认尺寸（与 `tauri.conf.json` 的 main window 对齐）。
 pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (1200., 800.);
 
+/// 历史页的一行（与 `history.jsonl` `字段一致，tool_id` 已收窄为 String）。
+#[derive(Clone, Debug)]
+pub struct HistoryRow {
+    pub tool_id: String,
+    pub input_summary: String,
+    pub output_summary: String,
+    pub timestamp: u64,
+    pub duration_ms: u64,
+}
+
 /// 页面路由。设置/关于是浮层，不再占用 View（与 Tauri 的 view 字段语义对齐）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Welcome,
     Tool,
     Extensions,
+    History,
 }
 
 /// 同一时刻最多一个的全局浮层（M2 的模态栈在这里接入）。
@@ -68,6 +85,13 @@ pub struct QraftShell {
     overlay_focus: gpui::FocusHandle,
     /// 当前工具视图实体；未接入 M3 的工具为 None（显示占位）。
     tool_view: Option<Entity<ToolView>>,
+    /// 历史页数据；打开页面时异步载入，清空后重新载入。
+    history: Arc<Vec<HistoryRow>>,
+    history_loading: bool,
+    history_task: Option<gpui::Task<()>>,
+    /// 剪贴板检测条的命中建议；空表示不显示。
+    clipboard: Vec<crate::logic::clipboard_detect::Detection>,
+    clipboard_task: Option<gpui::Task<()>>,
     mode: WindowMode,
     tracked: bool,
     _search_sub: Subscription,
@@ -145,6 +169,11 @@ impl QraftShell {
             overlay: None,
             overlay_focus,
             tool_view,
+            history: Arc::new(Vec::new()),
+            history_loading: false,
+            history_task: None,
+            clipboard: Vec::new(),
+            clipboard_task: None,
             mode,
             tracked: false,
             _search_sub: search_sub,
@@ -154,6 +183,10 @@ impl QraftShell {
             shared,
         };
         shell.track_window(window, cx);
+
+        if !shell.is_popout() {
+            shell.start_clipboard_watch(window, cx);
+        }
 
         // 证据/开发覆盖：启动即进入指定工具或浮层，截图脚本不必抢焦点。
         if let Ok(id) = std::env::var("QRAFT_GPUI_TOOL")
@@ -305,6 +338,106 @@ impl QraftShell {
         self.view = View::Extensions;
         self.overlay = None;
         self.focus_main_search(window, cx);
+        cx.notify();
+    }
+
+    /// 打开历史页；数据从 `history.jsonl` 异步读取（不阻塞首帧）。
+    pub fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.view = View::History;
+        self.overlay = None;
+        self.focus_main_search(window, cx);
+        self.reload_history(window, cx);
+        cx.notify();
+    }
+
+    pub fn reload_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(service) = ToolService::global() else {
+            self.history_loading = false;
+            cx.notify();
+            return;
+        };
+        self.history_loading = true;
+        self.history_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let entries = service.history(200).await;
+            let rows: Vec<HistoryRow> = entries
+                .into_iter()
+                .map(|entry| HistoryRow {
+                    tool_id: entry.tool_id,
+                    input_summary: entry.input_summary,
+                    output_summary: entry.output_summary,
+                    timestamp: entry.timestamp,
+                    duration_ms: entry.duration_ms,
+                })
+                .collect();
+            let _ = this.update_in(async_cx, |this, _, cx| {
+                this.history = Arc::new(rows);
+                this.history_loading = false;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// 清空历史文件并同步界面（失败时保留原列表）。
+    pub fn clear_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(service) = ToolService::global() else {
+            return;
+        };
+        self.history_loading = true;
+        self.history_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let cleared = service.clear_history().await.is_ok();
+            let _ = this.update_in(async_cx, |this, _, cx| {
+                if cleared {
+                    this.history = Arc::new(Vec::new());
+                }
+                this.history_loading = false;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub const fn history_rows(&self) -> &Arc<Vec<HistoryRow>> {
+        &self.history
+    }
+
+    pub const fn history_loading(&self) -> bool {
+        self.history_loading
+    }
+
+    /// 启动剪贴板轮询（1.5s 一次；内容变化才重新探测）。
+    fn start_clipboard_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clipboard_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let mut last = String::new();
+            loop {
+                async_cx
+                    .background_executor()
+                    .timer(std::time::Duration::from_millis(1500))
+                    .await;
+                let executor = async_cx.background_executor().clone();
+                let text = executor
+                    .spawn(async { read_clipboard_text().unwrap_or_default() })
+                    .await;
+                if text.is_empty() || text == last {
+                    continue;
+                }
+                last.clone_from(&text);
+                let detections = crate::logic::clipboard_detect::detect(&text);
+                let alive = this
+                    .update_in(async_cx, |this, _, cx| {
+                        this.clipboard = detections;
+                        cx.notify();
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        }));
+    }
+
+    pub fn dismiss_clipboard(&mut self, cx: &mut Context<Self>) {
+        self.clipboard.clear();
         cx.notify();
     }
 
@@ -525,6 +658,7 @@ impl Render for QraftShell {
             View::Welcome => crate::ui::welcome::render(self, cx).into_any_element(),
             View::Tool => crate::ui::tool_panel::render(self, cx).into_any_element(),
             View::Extensions => crate::ui::extensions::render(self, cx).into_any_element(),
+            View::History => crate::ui::history::render(self, cx).into_any_element(),
         };
 
         let body = if self.is_popout() {
@@ -556,7 +690,13 @@ impl Render for QraftShell {
             .flex_col()
             .overflow_hidden()
             .bg(background)
-            .child(crate::ui::titlebar::render(self, window, cx))
+            .child(crate::ui::titlebar::render(self, window, cx));
+
+        if let Some(bar) = clipboard_bar(self, cx) {
+            root = root.child(bar);
+        }
+
+        root = root
             .child(body)
             .on_action(
                 cx.listener(|this, _: &actions::ToggleSidebar, _, cx| this.toggle_sidebar(cx)),
@@ -582,6 +722,92 @@ impl Render for QraftShell {
 
         root
     }
+}
+
+/// 剪贴板检测条：命中建议最多 3 个 chip + 关闭。
+fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::AnyElement> {
+    if shell.clipboard.is_empty() {
+        return None;
+    }
+    let theme = cx.theme();
+    let lang = shell.lang();
+    let hover = theme.accent;
+    let foreground = theme.foreground;
+
+    let mut chips = div().flex().items_center().gap(px(6.));
+    for detection in &shell.clipboard {
+        let tool_id = detection.tool_id;
+        let reason = i18n::t(lang, detection.reason);
+        let name = catalog::find(tool_id).map_or(tool_id, |entry| catalog::name(entry, lang));
+        chips = chips.child(
+            div()
+                .id(format!("clipboard-chip-{tool_id}"))
+                .flex_shrink_0()
+                .h(px(20.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .px(px(8.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.background)
+                .text_size(px(11.))
+                .hover(move |style| style.bg(hover))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_tool(tool_id, window, cx);
+                }))
+                .child(reason.to_string())
+                .child(div().text_color(theme.muted_foreground).child("·"))
+                .child(name.to_string()),
+        );
+    }
+
+    Some(
+        div()
+            .id("clipboard-detect-bar")
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(4.))
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t(lang, "chrome.detect.bar_label")),
+            )
+            .child(chips)
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("clipboard-detect-dismiss")
+                    .flex_shrink_0()
+                    .w(px(20.))
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .text_size(px(12.))
+                    .text_color(theme.muted_foreground)
+                    .hover(move |style| style.text_color(foreground))
+                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_clipboard(cx)))
+                    .child("×"),
+            )
+            .into_any_element(),
+    )
+}
+
+/// 读取系统剪贴板文本；不可用时返回 `None`。
+fn read_clipboard_text() -> Option<String> {
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    clipboard.get_text().ok()
 }
 
 /// 正式启动与 popout 共用的 prefs 路径。

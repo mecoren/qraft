@@ -98,6 +98,68 @@ pub fn error_banner(message: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// 标准「编辑框」面板：26px 标题栏 + 内容区。
+///
+/// 与 Tauri 版的结果面板同构：外壳 `h_full + flex_col + min_h_0`，
+/// 内容区 `flex_1 + min_h_0` 承担滚动/伸缩，避免长内容撑破分栏。
+pub fn text_pane(
+    title: String,
+    actions: Vec<AnyElement>,
+    body: AnyElement,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .flex_col()
+        .h_full()
+        .w_full()
+        .min_h_0()
+        .overflow_hidden()
+        .child(pane_header(title, actions, theme.border, theme.popover))
+        .child(body)
+        .into_any_element()
+}
+
+/// 左右等分栏（与仓库工具主区契约一致：字符串百分比不是像素）。
+///
+/// 面板宽度按窗口可视宽度动态取半，最小 180px，避免窄窗口挤压。
+pub fn split_half(
+    id: &'static str,
+    viewport_width: f32,
+    left: AnyElement,
+    right: AnyElement,
+) -> AnyElement {
+    let half = ((viewport_width - 300.) / 2.).max(180.);
+    gpui::component::h_resizable(id)
+        .child(
+            gpui::component::resizable_panel()
+                .size(px(half))
+                .child(left),
+        )
+        .child(
+            gpui::component::resizable_panel()
+                .size(px(half))
+                .child(right),
+        )
+        .into_any_element()
+}
+
+/// 双向居中的空态提示（承载容器必须带 `min_h_0 + flex_1`）。
+pub fn empty_hint(text: &'static str, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .items_center()
+        .justify_center()
+        .text_size(px(12.))
+        .text_color(theme.muted_foreground)
+        .child(text)
+        .into_any_element()
+}
+
 /// 面板标题栏（26px），与证书解码器等结果面板同构。
 pub fn pane_header(
     title: String,

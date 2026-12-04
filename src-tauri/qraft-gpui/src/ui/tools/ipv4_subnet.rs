@@ -109,7 +109,7 @@ impl Ipv4SubnetView {
         cx.notify();
     }
 
-    pub fn render(&self, lang: Lang, cx: &Context<ToolView>) -> gpui::AnyElement {
+    pub fn render(&self, lang: Lang, _window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
         let rows = vec![config::config_row(
             i18n::t(lang, "tools.ipv4_subnet_calculator.section_hint"),

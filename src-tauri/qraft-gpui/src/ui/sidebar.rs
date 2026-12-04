@@ -259,6 +259,15 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
                 .px(px(6.))
                 .py(px(4.))
                 .child(footer_row(
+                    "sidebar-history",
+                    IconName::Inbox,
+                    shell::label(shell, "chrome.history.title"),
+                    muted,
+                    hover,
+                    cx,
+                    QraftShell::show_history,
+                ))
+                .child(footer_row(
                     "sidebar-extensions",
                     IconName::GalleryVerticalEnd,
                     shell::label(shell, "chrome.sidebar.manage_extensions"),

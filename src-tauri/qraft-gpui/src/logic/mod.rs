@@ -5,6 +5,7 @@
 
 pub mod aes;
 pub mod basic_auth;
+pub mod clipboard_detect;
 pub mod cron;
 pub mod hmac;
 pub mod html_codec;

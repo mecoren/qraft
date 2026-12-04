@@ -42,6 +42,25 @@ quick-xml = "0.38"
 aes-gcm = "0.10"
 pbkdf2 = "0.12"
 chrono = "0.4"
+# M2 剪贴板检测条轮询。
+arboard = "3"
+# M4/M5/M7 工具:压缩、diff、文件选择、图片、二维码、GIF。
+flate2 = "1"
+similar = "2.7"
+rfd = "0.16"
+image = { version = "0.25", default-features = false, features = [
+    "png",
+    "jpeg",
+    "webp",
+    "gif",
+    "bmp",
+    "tiff",
+] }
+png = "0.17"
+oxipng = { version = "9", default-features = false, features = ["parallel", "zopfli"] }
+gif = "0.13"
+qrcode = "0.14"
+rqrr = "0.7"
 # 单实例命名 mutex 与「已在运行」提示框；只在 Windows 目标编译。
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",

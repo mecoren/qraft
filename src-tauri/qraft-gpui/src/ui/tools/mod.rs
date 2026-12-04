@@ -3,309 +3,120 @@
 //! `ToolView` 是壳层唯一持有的工具实体：每个工具一个变体，打开工具时创建、
 //! 切走即丢弃（M6 编辑器才需要 keepalive）。未实现的工具落 `Empty`，由
 //! `tool_panel` 显示占位，不伪造可用界面。
+//!
+//! 注册表用宏生成：新增工具只需在 `tool_views!` 列表补一行（变体 / 访问器 /
+//! 模块 / 类型 / toolId），并保证视图提供 `new(lang, window, cx)` 与
+//! `render(lang, window, cx)`。
 
 use gpui::{AnyElement, Context, IntoElement, Render, Window, div};
 
-mod aes_crypto;
-mod basic_auth;
 pub mod config;
-mod cron_parser;
-mod hash_calculator;
-mod hmac_generator;
-mod html_codec;
-mod ipv4_subnet;
-mod json_csv_converter;
-mod jwt_parser;
-mod list_comparer;
-mod lorem_ipsum;
-mod nanoid_generator;
-mod number_base_converter;
-mod password_generator;
-mod sql_formatter;
-mod timestamp_converter;
-mod toml_formatter;
-mod ulid_generator;
-mod uuid_generator;
-mod xml_formatter;
-mod xsd_tester;
-mod yaml_formatter;
 
-use crate::i18n::Lang;
-use aes_crypto::AesCryptoView;
-use basic_auth::BasicAuthView;
-use cron_parser::CronParserView;
-use hash_calculator::HashCalculatorView;
-use hmac_generator::HmacView;
-use html_codec::HtmlCodecView;
-use ipv4_subnet::Ipv4SubnetView;
-use json_csv_converter::JsonCsvView;
-use jwt_parser::JwtParserView;
-use list_comparer::ListComparerView;
-use lorem_ipsum::LoremIpsumView;
-use nanoid_generator::NanoidGeneratorView;
-use number_base_converter::NumberBaseView;
-use password_generator::PasswordGeneratorView;
-use sql_formatter::SqlFormatterView;
-use timestamp_converter::TimestampConverterView;
-use toml_formatter::TomlFormatterView;
-use ulid_generator::UlidGeneratorView;
-use uuid_generator::UuidGeneratorView;
-use xml_formatter::XmlFormatterView;
-use xsd_tester::XsdTesterView;
-use yaml_formatter::YamlFormatterView;
+macro_rules! tool_views {
+    ($( $variant:ident / $accessor:ident => $module:ident : $ty:ident @ $id:literal ),* $(,)?) => {
+        $( mod $module; )*
+        $( use $module::$ty; )*
 
-/// 当前打开的工具视图。
-pub enum ToolView {
-    /// M3 尚未接入的工具；面板显示占位提示。
-    Empty,
-    Uuid(UuidGeneratorView),
-    Toml(TomlFormatterView),
-    Password(PasswordGeneratorView),
-    Nanoid(NanoidGeneratorView),
-    Ulid(UlidGeneratorView),
-    BasicAuth(BasicAuthView),
-    Hmac(HmacView),
-    Html(HtmlCodecView),
-    NumberBase(NumberBaseView),
-    Ipv4(Ipv4SubnetView),
-    ListCompare(ListComparerView),
-    Lorem(LoremIpsumView),
-    JsonCsv(JsonCsvView),
-    Jwt(JwtParserView),
-    Yaml(YamlFormatterView),
-    Xml(XmlFormatterView),
-    Aes(AesCryptoView),
-    Cron(CronParserView),
-    Sql(SqlFormatterView),
-    Xsd(XsdTesterView),
-    Hash(HashCalculatorView),
-    Timestamp(TimestampConverterView),
+        /// 当前打开的工具视图。
+        pub enum ToolView {
+            /// 未接入的工具；面板显示占位提示。
+            Empty,
+            $( $variant($ty), )*
+        }
+
+        impl ToolView {
+            /// 按 toolId 创建视图；未知 id 得到 `Empty`。
+            pub fn create(
+                id: &'static str,
+                lang: crate::i18n::Lang,
+                window: &mut Window,
+                cx: &mut Context<Self>,
+            ) -> Self {
+                match id {
+                    $( $id => Self::$variant($ty::new(lang, window, cx)), )*
+                    _ => Self::Empty,
+                }
+            }
+
+            /// 是否为未接入工具。
+            pub const fn is_empty(&self) -> bool {
+                matches!(self, Self::Empty)
+            }
+
+            $(
+                /// 取当前工具的具体视图（类型不匹配时为 `None`）。
+                pub const fn $accessor(&mut self) -> Option<&mut $ty> {
+                    match self {
+                        Self::$variant(view) => Some(view),
+                        _ => None,
+                    }
+                }
+            )*
+
+            /// 渲染当前工具；`Empty` 由面板显示占位提示。
+            pub fn render(
+                &mut self,
+                lang: crate::i18n::Lang,
+                window: &Window,
+                cx: &Context<Self>,
+            ) -> AnyElement {
+                match self {
+                    $( Self::$variant(view) => view.render(lang, window, cx), )*
+                    Self::Empty => div().into_any_element(),
+                }
+            }
+        }
+    };
 }
 
-impl ToolView {
-    /// 按 toolId 创建视图；M3 尚未接入的工具得到 `Empty`。
-    pub fn create(
-        id: &'static str,
-        lang: Lang,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        match id {
-            "uuid_generator" => Self::Uuid(UuidGeneratorView::new(lang, window, cx)),
-            "toml_formatter" => Self::Toml(TomlFormatterView::new(lang, window, cx)),
-            "password_generator" => Self::Password(PasswordGeneratorView::new(lang, window, cx)),
-            "nanoid_generator" => Self::Nanoid(NanoidGeneratorView::new(lang, window, cx)),
-            "ulid_generator" => Self::Ulid(UlidGeneratorView::new(lang, window, cx)),
-            "basic_auth_generator" => Self::BasicAuth(BasicAuthView::new(lang, window, cx)),
-            "hmac_generator" => Self::Hmac(HmacView::new(lang, window, cx)),
-            "html_codec" => Self::Html(HtmlCodecView::new(lang, window, cx)),
-            "number_base_converter" => Self::NumberBase(NumberBaseView::new(lang, window, cx)),
-            "ipv4_subnet_calculator" => Self::Ipv4(Ipv4SubnetView::new(lang, window, cx)),
-            "list_comparer" => Self::ListCompare(ListComparerView::new(lang, window, cx)),
-            "lorem_ipsum" => Self::Lorem(LoremIpsumView::new(lang, window, cx)),
-            "json_csv_converter" => Self::JsonCsv(JsonCsvView::new(lang, window, cx)),
-            "jwt_parser" => Self::Jwt(JwtParserView::new(lang, window, cx)),
-            "yaml_formatter" => Self::Yaml(YamlFormatterView::new(lang, window, cx)),
-            "xml_formatter" => Self::Xml(XmlFormatterView::new(lang, window, cx)),
-            "aes_crypto" => Self::Aes(AesCryptoView::new(lang, window, cx)),
-            "cron_parser" => Self::Cron(CronParserView::new(lang, window, cx)),
-            "sql_formatter" => Self::Sql(SqlFormatterView::new(lang, window, cx)),
-            "xml_xsd_tester" => Self::Xsd(XsdTesterView::new(lang, window, cx)),
-            "hash_calculator" => Self::Hash(HashCalculatorView::new(lang, window, cx)),
-            "timestamp_converter" => Self::Timestamp(TimestampConverterView::new(lang, window, cx)),
-            _ => Self::Empty,
-        }
-    }
-
-    pub const fn is_empty(&self) -> bool {
-        matches!(self, Self::Empty)
-    }
-
-    pub const fn uuid_mut(&mut self) -> Option<&mut UuidGeneratorView> {
-        match self {
-            Self::Uuid(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn toml_mut(&mut self) -> Option<&mut TomlFormatterView> {
-        match self {
-            Self::Toml(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn password_mut(&mut self) -> Option<&mut PasswordGeneratorView> {
-        match self {
-            Self::Password(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn nanoid_mut(&mut self) -> Option<&mut NanoidGeneratorView> {
-        match self {
-            Self::Nanoid(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn ulid_mut(&mut self) -> Option<&mut UlidGeneratorView> {
-        match self {
-            Self::Ulid(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn basic_auth_mut(&mut self) -> Option<&mut BasicAuthView> {
-        match self {
-            Self::BasicAuth(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn hmac_mut(&mut self) -> Option<&mut HmacView> {
-        match self {
-            Self::Hmac(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn html_codec_mut(&mut self) -> Option<&mut HtmlCodecView> {
-        match self {
-            Self::Html(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn number_base_mut(&mut self) -> Option<&mut NumberBaseView> {
-        match self {
-            Self::NumberBase(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn ipv4_mut(&mut self) -> Option<&mut Ipv4SubnetView> {
-        match self {
-            Self::Ipv4(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn list_compare_mut(&mut self) -> Option<&mut ListComparerView> {
-        match self {
-            Self::ListCompare(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn lorem_mut(&mut self) -> Option<&mut LoremIpsumView> {
-        match self {
-            Self::Lorem(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn json_csv_mut(&mut self) -> Option<&mut JsonCsvView> {
-        match self {
-            Self::JsonCsv(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn jwt_mut(&mut self) -> Option<&mut JwtParserView> {
-        match self {
-            Self::Jwt(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn yaml_mut(&mut self) -> Option<&mut YamlFormatterView> {
-        match self {
-            Self::Yaml(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn xml_mut(&mut self) -> Option<&mut XmlFormatterView> {
-        match self {
-            Self::Xml(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn aes_mut(&mut self) -> Option<&mut AesCryptoView> {
-        match self {
-            Self::Aes(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn cron_mut(&mut self) -> Option<&mut CronParserView> {
-        match self {
-            Self::Cron(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn sql_mut(&mut self) -> Option<&mut SqlFormatterView> {
-        match self {
-            Self::Sql(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn xsd_mut(&mut self) -> Option<&mut XsdTesterView> {
-        match self {
-            Self::Xsd(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn hash_mut(&mut self) -> Option<&mut HashCalculatorView> {
-        match self {
-            Self::Hash(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub const fn timestamp_mut(&mut self) -> Option<&mut TimestampConverterView> {
-        match self {
-            Self::Timestamp(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub fn render(&mut self, lang: Lang, window: &Window, cx: &Context<Self>) -> AnyElement {
-        match self {
-            Self::Uuid(view) => view.render(lang, cx),
-            Self::Toml(view) => view.render(lang, window, cx),
-            Self::Password(view) => view.render(lang, cx),
-            Self::Nanoid(view) => view.render(lang, cx),
-            Self::Ulid(view) => view.render(lang, cx),
-            Self::BasicAuth(view) => view.render(lang, cx),
-            Self::Hmac(view) => view.render(lang, window, cx),
-            Self::Html(view) => view.render(lang, window, cx),
-            Self::NumberBase(view) => view.render(lang, cx),
-            Self::Ipv4(view) => view.render(lang, cx),
-            Self::ListCompare(view) => view.render(lang, window, cx),
-            Self::Lorem(view) => view.render(lang, cx),
-            Self::JsonCsv(view) => view.render(lang, window, cx),
-            Self::Jwt(view) => view.render(lang, window, cx),
-            Self::Yaml(view) => view.render(lang, window, cx),
-            Self::Xml(view) => view.render(lang, window, cx),
-            Self::Aes(view) => view.render(lang, window, cx),
-            Self::Cron(view) => view.render(lang, cx),
-            Self::Sql(view) => view.render(lang, window, cx),
-            Self::Xsd(view) => view.render(lang, window, cx),
-            Self::Hash(view) => view.render(lang, window, cx),
-            Self::Timestamp(view) => view.render(lang, window, cx),
-            Self::Empty => div().into_any_element(),
-        }
-    }
+tool_views! {
+    Aes / aes_mut => aes_crypto: AesCryptoView @ "aes_crypto",
+    Base64 / base64_mut => base64_codec: Base64View @ "base64_codec",
+    BasicAuth / basic_auth_mut => basic_auth: BasicAuthView @ "basic_auth_generator",
+    Certificate / certificate_mut => certificate_decoder: CertificateDecoderView @ "certificate_decoder",
+    ColorBlindness / color_blindness_mut => color_blindness_simulator: ColorBlindnessView @ "color_blindness_simulator",
+    ColorConverter / color_converter_mut => color_converter: ColorConverterView @ "color_converter",
+    Cron / cron_mut => cron_parser: CronParserView @ "cron_parser",
+    Duplicate / duplicate_mut => duplicate_detector: DuplicateDetectorView @ "duplicate_detector",
+    FolderAnalyzer / folder_analyzer_mut => folder_analyzer: FolderAnalyzerView @ "folder_analyzer",
+    Gzip / gzip_mut => gzip_codec: GzipCodecView @ "gzip_codec",
+    Hash / hash_mut => hash_calculator: HashCalculatorView @ "hash_calculator",
+    Hmac / hmac_mut => hmac_generator: HmacView @ "hmac_generator",
+    Html / html_codec_mut => html_codec: HtmlCodecView @ "html_codec",
+    ImageConverter / image_converter_mut => image_converter: ImageConverterView @ "image_converter",
+    ImageMetadata / image_metadata_mut => image_metadata: ImageMetadataView @ "image_metadata",
+    IpParser / ip_parser_mut => ip_parser: IpParserView @ "ip_parser",
+    Ipv4 / ipv4_mut => ipv4_subnet: Ipv4SubnetView @ "ipv4_subnet_calculator",
+    JsonArrayTable / json_array_table_mut => json_array_table: JsonArrayTableView @ "json_array_table",
+    JsonCsv / json_csv_mut => json_csv_converter: JsonCsvView @ "json_csv_converter",
+    JsonFormatter / json_formatter_mut => json_formatter: JsonFormatterView @ "json_formatter",
+    Jwt / jwt_mut => jwt_parser: JwtParserView @ "jwt_parser",
+    ListCompare / list_compare_mut => list_comparer: ListComparerView @ "list_comparer",
+    Lorem / lorem_mut => lorem_ipsum: LoremIpsumView @ "lorem_ipsum",
+    Nanoid / nanoid_mut => nanoid_generator: NanoidGeneratorView @ "nanoid_generator",
+    NumberBase / number_base_mut => number_base_converter: NumberBaseView @ "number_base_converter",
+    Otp / otp_mut => otp_generator: OtpGeneratorView @ "otp_generator",
+    Password / password_mut => password_generator: PasswordGeneratorView @ "password_generator",
+    PngCompressor / png_compressor_mut => png_compressor: PngCompressorView @ "png_compressor",
+    PublicKey / public_key_mut => public_key_decoder: PublicKeyDecoderView @ "public_key_decoder",
+    Qrcode / qrcode_mut => qrcode_tool: QrcodeToolView @ "qrcode_tool",
+    Regex / regex_mut => regex_tester: RegexTesterView @ "regex_tester",
+    Sql / sql_mut => sql_formatter: SqlFormatterView @ "sql_formatter",
+    TextCompare / text_compare_mut => text_compare: TextCompareView @ "text_compare",
+    TextEditor / text_editor_mut => text_editor: TextEditorView @ "text_editor",
+    TextProcessor / text_processor_mut => json_minifier: TextProcessorView @ "json_minifier",
+    Timestamp / timestamp_mut => timestamp_converter: TimestampConverterView @ "timestamp_converter",
+    Toml / toml_mut => toml_formatter: TomlFormatterView @ "toml_formatter",
+    Ulid / ulid_mut => ulid_generator: UlidGeneratorView @ "ulid_generator",
+    Uuid / uuid_mut => uuid_generator: UuidGeneratorView @ "uuid_generator",
+    VideoToGif / video_to_gif_mut => video_to_gif: VideoToGifView @ "video_to_gif",
+    Xml / xml_mut => xml_formatter: XmlFormatterView @ "xml_formatter",
+    Xsd / xsd_mut => xsd_tester: XsdTesterView @ "xml_xsd_tester",
+    Yaml / yaml_mut => yaml_formatter: YamlFormatterView @ "yaml_formatter",
 }
 
 impl Render for ToolView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.render(Lang::ZhCn, window, cx)
+        self.render(crate::i18n::Lang::ZhCn, window, cx)
     }
 }

@@ -399,13 +399,19 @@ scripts/
 | 里程碑 | 状态 | 证据 |
 | ------ | ---- | ---- |
 | M0 | **已完成** | `evidence/m0.md`；窗口亮/暗截图；`cargo test -p qraft-gpui` 24 passed；Tauri 124 + 10 集成文件 + core 261 + runtime 38 全绿 |
-| M1 | **已完成（本批目标）** | `evidence/m1.md`；侧栏搜索、Ctrl+B/K/`,`、命令面板、设置/关于、7 palette、窗口态、单实例、popout 全部有代码 + 无头测试；7 张 palette 截图 |
-| M2 | **进行中** | 命令面板/设置/关于浮层、Esc/焦点归还、popout 已落地；历史面板、全局搜索、Toast、剪贴板检测条、右键菜单待做 |
-| M3 | **主路径完成（20/20）** | `evidence/m3.md`；工具服务 + ConfigSection/ConfigRow + 20 个工具视图与纯逻辑测试；SQL/YAML/XSD 为明确降级项，待 M4/M9 收口 |
-| M4–M9 | 未开始 | 按 §5 顺序执行 |
+| M1 | **已完成** | `evidence/m1.md`；侧栏搜索、Ctrl+B/K/`,`、命令面板、设置/关于、7 palette、窗口态、单实例、popout 全部有代码 + 无头测试；7 张 palette 截图 |
+| M2 | **主路径完成** | 命令面板/设置/关于/Esc 焦点归还/popout 已有；本轮补历史页（`uniform_list`）、剪贴板检测条（1.5s 轮询 + 命中 chip）、Toast 复用错误条；全局搜索仍由侧栏搜索 + 命令面板承担（差异见 `04` §10） |
+| M3 | **已完成（22/22 含 M4 首批）** | 工具服务 + ConfigSection/ConfigRow + 全部工具视图与纯逻辑测试 |
+| M4 | **已完成（13/13）** | `ip_parser` / `json_array_table` / `image_metadata` / `certificate_decoder` / `public_key_decoder` / `duplicate_detector` / `qrcode_tool` / `folder_analyzer` / `gzip_codec` / `otp_generator` / `color_converter` / `color_blindness_simulator` / `regex_tester` |
+| M5 | **已完成（4/4）** | `base64_codec`（文本/ASCII/Hex/Basic/文件）、`json_formatter`（格式化/minify/排序/统计）、`text_compare`（并排 diff/统一补丁/忽略选项）、`json_minifier`（TextProcessor 全转换集） |
+| M6 | **降级交付** | `text_editor`：多标签、新建/打开/保存/另存、查找计数/全部替换、状态栏；无 Monaco 多光标/折叠/LSP（CAP-01/CAP-08） |
+| M7 | **主路径完成（4/4，video 降级）** | `image_converter`、`png_compressor`、`image_metadata`、`video_to_gif`（GIF 编码管线完整；真实视频解码缺失，CAP-07） |
+| M8 | **部分完成** | 单实例、窗口态 prune、popout 已有；文件关联 argv / 更新检查 / 打包脚本仍按 §5 推进 |
+| M9 | **部分完成** | `scripts/check-gpui-tools.mjs` 43/43 覆盖；`cargo fmt/clippy/test` 与根包 `cargo test` 全绿；逐行台账回填与截图证据留待收尾 |
 
 > 2026-12-04 额外完成：工具目录 codegen（48 条目，TypeScript AST）、7 palette token 应用、`prefs.json` 持久化、非 Windows 平台 stub 与 `gpui-linux-stub` CI job。
-> 台账仍保留大量 `待实现` 行（M2–M9 范围）；`check-gpui-ledger.mjs` 非 strict 模式通过，不声称零悬空。
+> 2026-12-05：43 个纳入范围工具全部有 GPUI 视图（`node scripts/check-gpui-tools.mjs` 输出 43 registered / 43 expected）；`cargo test -p qraft-gpui` 250 passed；`cargo clippy -p qraft-gpui --all-targets -D warnings` 与 `cargo fmt --check` 全绿；7 个代表工具真实进程启动冒烟（5s 存活、无 stderr）。
+> 台账仍保留大量 `待实现` 行（逐行验收证据未回填）；`check-gpui-ledger.mjs` 非 strict 模式通过，不声称零悬空。
 
 ## 11. M0 立即可执行清单（文件级）
 

@@ -134,7 +134,7 @@ impl UuidGeneratorView {
     }
 
     #[allow(clippy::too_many_lines)] // 单一视图树
-    pub fn render(&self, lang: Lang, cx: &Context<ToolView>) -> gpui::AnyElement {
+    pub fn render(&self, lang: Lang, _window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
         let version_select = Select::new(&self.version).small().w(px(96.)).h(px(28.));
         let count_input = Input::new(&self.count).small().w(px(96.));

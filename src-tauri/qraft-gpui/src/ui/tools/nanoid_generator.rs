@@ -82,7 +82,7 @@ impl NanoidGeneratorView {
     }
 
     #[allow(clippy::too_many_lines)] // 单一视图树
-    pub fn render(&self, lang: Lang, cx: &Context<ToolView>) -> gpui::AnyElement {
+    pub fn render(&self, lang: Lang, _window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
         let alphabet = self.alphabet_value(cx);
         let valid = validate_alphabet(&alphabet);

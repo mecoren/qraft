@@ -1,6 +1,7 @@
 //! 壳层视图与共享绘制件。
 
 pub mod extensions;
+pub mod history;
 pub mod overlays;
 pub mod shell;
 pub mod sidebar;

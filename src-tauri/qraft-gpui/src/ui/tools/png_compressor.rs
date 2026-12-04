@@ -1,0 +1,1038 @@
+//! PNG 压缩（GPUI 视图）：OxiPNG 无损优化 / 调色板量化有损压缩。
+//!
+//! 双引擎语义与 Tauri 壳的 `media/png.rs` 一致：
+//! - 无损：`oxipng::optimize_from_memory`（固定预设 4）。
+//! - 有损：中位切分（median-cut）量化 + 可选 Floyd-Steinberg 抖动，输出
+//!   Indexed 调色板 PNG；解码归一化与量化函数从 Tauri 版原样搬入，避免
+//!   在两壳之间依赖 Tauri crate。
+//!
+//! 压缩在后台执行器上跑（OxiPNG 预设 4 含 zopfli，大图耗时明显），完成后
+//! 回到 UI 上下文更新结果与预览。
+
+#![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+
+use std::collections::HashMap;
+use std::io::Cursor;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::searchable_list::SearchableVec;
+use gpui::component::select::{Select, SelectState};
+use gpui::component::switch::Switch;
+use gpui::component::tab::{Tab, TabBar};
+use gpui::component::{ActiveTheme, Disableable, IndexPath, Sizable};
+use gpui::{
+    AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, Styled, StyledImage, Task, Window, div, img, px,
+};
+
+use crate::i18n::{self, Lang};
+use crate::ui::tools::ToolView;
+use crate::ui::tools::config;
+
+/// 有损模式的质量档位（百分比，映射到调色板条目上限）。
+const QUALITY_OPTIONS: [&str; 10] = [
+    "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%",
+];
+const PNG_MAGIC: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
+
+/// RGBA8 像素缓冲（解码归一化产物）。
+struct RgbaPixels {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+/// 压缩结果：产物字节 + 前后体积 + 实际调色板条目数。
+struct CompressedPng {
+    bytes: Vec<u8>,
+    input_bytes: usize,
+    output_bytes: usize,
+    colors_used: Option<usize>,
+    duration_ms: u64,
+}
+
+/// 已载入的源 PNG。
+struct PngSource {
+    name: String,
+    bytes: Vec<u8>,
+    width: u32,
+    height: u32,
+    preview: Arc<gpui::RenderImage>,
+}
+
+/// 一次压缩结果（含预览）。
+struct PngResult {
+    bytes: Vec<u8>,
+    input_bytes: usize,
+    output_bytes: usize,
+    colors_used: Option<usize>,
+    duration_ms: u64,
+    preview: Arc<gpui::RenderImage>,
+}
+
+/// PNG 压缩工具视图。
+pub struct PngCompressorView {
+    lossless: bool,
+    quality: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
+    dither: bool,
+    source: Option<PngSource>,
+    result: Option<PngResult>,
+    error: Option<String>,
+    status: Option<String>,
+    task: Option<Task<()>>,
+}
+
+impl PngCompressorView {
+    pub fn new(_lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+        let quality = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(QUALITY_OPTIONS.to_vec()),
+                Some(IndexPath::default().row(7)),
+                window,
+                cx,
+            )
+        });
+        Self {
+            lossless: true,
+            quality,
+            dither: false,
+            source: None,
+            result: None,
+            error: None,
+            status: None,
+            task: None,
+        }
+    }
+
+    fn selected_quality(&self, cx: &App) -> u8 {
+        self.quality
+            .read(cx)
+            .selected_value()
+            .copied()
+            .unwrap_or("80%")
+            .trim_end_matches('%')
+            .parse::<u8>()
+            .unwrap_or(80)
+            .clamp(1, 100)
+    }
+
+    /// 打开 PNG 并按魔数校验（扩展名不可靠，以文件头为准）。
+    fn pick_file(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+        let picked = rfd::FileDialog::new()
+            .add_filter(
+                i18n::t(lang, "tools.png_compressor.only_png_files"),
+                &["png"],
+            )
+            .pick_file();
+        let Some(path) = picked else {
+            return;
+        };
+        let name = path.file_name().map_or_else(
+            || "image.png".to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(text_with(
+                    lang,
+                    "tools.png_compressor.compress_failed",
+                    &[("message", &error.to_string())],
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        if !bytes.starts_with(&PNG_MAGIC) {
+            self.error = Some(i18n::t(lang, "tools.png_compressor.only_png_files").to_string());
+            cx.notify();
+            return;
+        }
+        match decode_png_rgba(&bytes) {
+            Ok(decoded) => {
+                self.source = Some(PngSource {
+                    name,
+                    width: decoded.width,
+                    height: decoded.height,
+                    preview: render_preview(&decoded),
+                    bytes,
+                });
+                self.result = None;
+                self.error = None;
+                self.status = None;
+            }
+            Err(message) => {
+                self.source = None;
+                self.result = None;
+                self.error = Some(text_with(
+                    lang,
+                    "tools.png_compressor.compress_failed",
+                    &[("message", &message)],
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 后台执行压缩，完成后回到 UI 线程更新结果。
+    fn compress(&mut self, lang: Lang, window: &Window, cx: &mut Context<ToolView>) {
+        if self.task.is_some() {
+            return;
+        }
+        let Some(source) = self.source.as_ref() else {
+            return;
+        };
+        let bytes = source.bytes.clone();
+        let lossless = self.lossless;
+        let colors = quality_to_colors(self.selected_quality(cx));
+        let dither = self.dither;
+        self.error = None;
+        self.status = None;
+        cx.notify();
+
+        let executor = cx.background_executor().clone();
+        self.task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let outcome = executor
+                .spawn(async move { compress_png(&bytes, lossless, colors, dither) })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.png_compressor_mut() else {
+                    return;
+                };
+                view.task = None;
+                match outcome {
+                    Ok(output) => match decode_png_rgba(&output.bytes) {
+                        Ok(decoded) => {
+                            view.status = Some(text_with(
+                                lang,
+                                "tools.png_compressor.compress_success",
+                                &[
+                                    ("input", &format_bytes(output.input_bytes)),
+                                    ("output", &format_bytes(output.output_bytes)),
+                                ],
+                            ));
+                            view.result = Some(PngResult {
+                                preview: render_preview(&decoded),
+                                bytes: output.bytes,
+                                input_bytes: output.input_bytes,
+                                output_bytes: output.output_bytes,
+                                colors_used: output.colors_used,
+                                duration_ms: output.duration_ms,
+                            });
+                            view.error = None;
+                        }
+                        Err(message) => {
+                            view.result = None;
+                            view.error = Some(text_with(
+                                lang,
+                                "tools.png_compressor.compress_failed",
+                                &[("message", &message)],
+                            ));
+                        }
+                    },
+                    Err(message) => {
+                        view.result = None;
+                        view.status = None;
+                        view.error = Some(text_with(
+                            lang,
+                            "tools.png_compressor.compress_failed",
+                            &[("message", &message)],
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn save(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+        let Some(result) = self.result.take() else {
+            return;
+        };
+        let stem = self
+            .source
+            .as_ref()
+            .and_then(|source| Path::new(&source.name).file_stem())
+            .map_or_else(
+                || "image".to_string(),
+                |stem| stem.to_string_lossy().into_owned(),
+            );
+        let suffix = if self.lossless { ".min.png" } else { ".q.png" };
+        let default_name = format!("{stem}{suffix}");
+        let picked = rfd::FileDialog::new()
+            .set_file_name(&default_name)
+            .add_filter("PNG", &["png"])
+            .save_file();
+        let Some(path) = picked else {
+            self.result = Some(result);
+            return;
+        };
+        match std::fs::write(&path, &result.bytes) {
+            Ok(()) => self.error = None,
+            Err(error) => {
+                self.error = Some(text_with(
+                    lang,
+                    "tools.png_compressor.compress_failed",
+                    &[("message", &error.to_string())],
+                ));
+            }
+        }
+        self.result = Some(result);
+        cx.notify();
+    }
+
+    fn clear(&mut self, cx: &mut Context<ToolView>) {
+        self.source = None;
+        self.result = None;
+        self.error = None;
+        self.status = None;
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_lines)] // 单一视图树
+    pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
+        let busy = self.task.is_some();
+
+        let mode = TabBar::new("png-mode")
+            .small()
+            .selected_index(usize::from(!self.lossless))
+            .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
+                if let Some(view) = this.png_compressor_mut() {
+                    view.lossless = *index == 0;
+                    view.result = None;
+                    view.error = None;
+                    view.status = None;
+                }
+                cx.notify();
+            }))
+            .child(Tab::new().label(i18n::t(lang, "tools.png_compressor.mode_lossless")))
+            .child(Tab::new().label(i18n::t(lang, "tools.png_compressor.mode_lossy")));
+        let mut rows = vec![config::config_row(
+            i18n::t(lang, "tools.png_compressor.caption_mode"),
+            Some(i18n::t(lang, "tools.png_compressor.hint_mode")),
+            mode.into_any_element(),
+            cx,
+        )];
+
+        if !self.lossless {
+            rows.push(config::config_row(
+                i18n::t(lang, "tools.image_converter.label_quality"),
+                Some(i18n::t(lang, "tools.png_compressor.hint_colors")),
+                Select::new(&self.quality)
+                    .small()
+                    .w(px(96.))
+                    .into_any_element(),
+                cx,
+            ));
+            rows.push(config::config_row(
+                i18n::t(lang, "tools.png_compressor.label_dither"),
+                Some(i18n::t(lang, "tools.png_compressor.hint_dither")),
+                Switch::new("png-dither")
+                    .checked(self.dither)
+                    .label(i18n::t(lang, "tools.png_compressor.label_dither"))
+                    .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
+                        if let Some(view) = this.png_compressor_mut() {
+                            view.dither = *checked;
+                            view.result = None;
+                            view.status = None;
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                cx,
+            ));
+        }
+
+        let file_actions = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                Button::new("png-pick")
+                    .small()
+                    .primary()
+                    .label(i18n::t(lang, "tools.png_compressor.choose_png"))
+                    .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.png_compressor_mut() {
+                            view.pick_file(lang, cx);
+                        }
+                    })),
+            )
+            .child(
+                Button::new("png-clear")
+                    .small()
+                    .ghost()
+                    .label(i18n::t(lang, "tools.png_compressor.clear"))
+                    .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.png_compressor_mut() {
+                            view.clear(cx);
+                        }
+                    })),
+            );
+        rows.push(config::config_row(
+            i18n::t(lang, "tools.png_compressor.section_image"),
+            Some(i18n::t(lang, "tools.png_compressor.only_png_files")),
+            file_actions.into_any_element(),
+            cx,
+        ));
+
+        let left_body = self.source.as_ref().map_or_else(
+            || config::empty_hint(i18n::t(lang, "tools.png_compressor.dropzone_hint"), cx),
+            |source| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(preview_area(&source.preview))
+                    .child(info_bar(
+                        format!(
+                            "{} · {}×{}",
+                            text_with(
+                                lang,
+                                "tools.png_compressor.original_size",
+                                &[
+                                    ("name", &source.name),
+                                    ("size", &format_bytes(source.bytes.len())),
+                                ],
+                            ),
+                            source.width,
+                            source.height
+                        ),
+                        cx,
+                    ))
+                    .into_any_element()
+            },
+        );
+        let left_title = self.source.as_ref().map_or_else(
+            || i18n::t(lang, "tools.png_compressor.section_image").to_string(),
+            |source| {
+                text_with(
+                    lang,
+                    "tools.png_compressor.pane_original",
+                    &[("size", &format_bytes(source.bytes.len()))],
+                )
+            },
+        );
+        let left_pane = config::text_pane(left_title, Vec::new(), left_body, cx);
+
+        let actions = vec![
+            Button::new("png-compress")
+                .small()
+                .primary()
+                .label(if busy {
+                    i18n::t(lang, "tools.png_compressor.compressing")
+                } else {
+                    i18n::t(lang, "tools.png_compressor.compress")
+                })
+                .disabled(busy || self.source.is_none())
+                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.png_compressor_mut() {
+                        view.compress(lang, window, cx);
+                    }
+                }))
+                .into_any_element(),
+            Button::new("png-save")
+                .small()
+                .ghost()
+                .label(i18n::t(lang, "tools.png_compressor.save_result"))
+                .disabled(self.result.is_none())
+                .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.png_compressor_mut() {
+                        view.save(lang, cx);
+                    }
+                }))
+                .into_any_element(),
+        ];
+
+        let mut right_body = div().flex().flex_col().flex_1().min_h_0().w_full();
+        if let Some(error) = self.error.as_ref() {
+            right_body = right_body.child(config::error_banner(error, cx));
+        }
+        if let Some(result) = self.result.as_ref() {
+            right_body = right_body
+                .child(preview_area(&result.preview))
+                .child(info_bar(result_info(lang, result), cx));
+        } else if self.error.is_none() {
+            right_body = right_body.child(config::empty_hint(
+                i18n::t(lang, "tools.png_compressor.pane_pending"),
+                cx,
+            ));
+        }
+        if let Some(status) = self.status.as_ref() {
+            right_body = right_body.child(info_bar(status.clone(), cx));
+        }
+        let right_pane = config::text_pane(
+            i18n::t(lang, "tools.png_compressor.compress").to_string(),
+            actions,
+            right_body.into_any_element(),
+            cx,
+        );
+
+        let split = config::split_half(
+            "png-compressor-split",
+            window.viewport_size().width.as_f32(),
+            left_pane,
+            right_pane,
+        );
+
+        div()
+            .id("png-compressor")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(config::config_section(
+                i18n::t(lang, "tools.png_compressor.section_hint"),
+                rows,
+                cx,
+            ))
+            .child(div().flex_1().min_h_0().child(split))
+            .into_any_element()
+    }
+}
+
+/// 解码 PNG 为 RGBA8（`EXPAND` 归一化 palette / tRNS / 低位深，`STRIP_16` 降到 8bit）。
+fn decode_png_rgba(bytes: &[u8]) -> Result<RgbaPixels, String> {
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder
+        .read_info()
+        .map_err(|error| format!("PNG 解析失败: {error}"))?;
+    let (color_type, _depth) = reader.output_color_type();
+    let info = reader.info();
+    let width = info.width;
+    let height = info.height;
+    let channels: usize = match color_type {
+        png::ColorType::Grayscale => 1,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
+        png::ColorType::Indexed => {
+            return Err("unsupported color type Indexed after expand".into());
+        }
+    };
+    let capacity = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(channels))
+        .ok_or_else(|| "png dimensions overflow".to_string())?;
+    let mut raw = vec![0u8; capacity];
+    reader
+        .next_frame(&mut raw)
+        .map_err(|error| format!("PNG 解码失败: {error}"))?;
+
+    let pixel_count = (width as usize) * (height as usize);
+    let mut pixels = Vec::with_capacity(pixel_count * 4);
+    for index in 0..pixel_count {
+        match channels {
+            1 => {
+                let gray = raw[index];
+                pixels.extend_from_slice(&[gray, gray, gray, 255]);
+            }
+            2 => {
+                let gray = raw[index * 2];
+                let alpha = raw[index * 2 + 1];
+                pixels.extend_from_slice(&[gray, gray, gray, alpha]);
+            }
+            3 => pixels.extend_from_slice(&[
+                raw[index * 3],
+                raw[index * 3 + 1],
+                raw[index * 3 + 2],
+                255,
+            ]),
+            _ => pixels.extend_from_slice(&raw[index * 4..index * 4 + 4]),
+        }
+    }
+    Ok(RgbaPixels {
+        width,
+        height,
+        pixels,
+    })
+}
+
+/// `OxiPNG` 无损优化（固定预设 4：高质量 / 耗时更久）。
+fn optimize_lossless(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    oxipng::optimize_from_memory(bytes, &oxipng::Options::from_preset(4))
+        .map_err(|error| format!("OxiPNG 优化失败: {error}"))
+}
+
+/// 中位切分量化上下文。
+struct Quantized {
+    palette_rgb: Vec<[u8; 3]>,
+    /// 透明保留槽固定为索引 0（`palette_rgb[0]` 只是占位）。
+    indices: Vec<u8>,
+    colors_used: usize,
+    has_transparency: bool,
+}
+
+/// RGB 中位切分：对去重后的颜色按计数加权，反复在最长通道上切分直到达到目标色数。
+fn median_cut_palette(hist: &HashMap<[u8; 3], u32>, target_colors: usize) -> Vec<[u8; 3]> {
+    struct Bucket {
+        colors: Vec<[u8; 3]>,
+        counts: Vec<u32>,
+    }
+
+    impl Bucket {
+        fn channel_range(&self, channel: usize) -> u32 {
+            let (mut min, mut max) = (u8::MAX, u8::MIN);
+            for color in &self.colors {
+                min = min.min(color[channel]);
+                max = max.max(color[channel]);
+            }
+            u32::from(max) - u32::from(min)
+        }
+
+        /// 桶内加权平均色（即调色板条目）。
+        fn average(&self) -> [u8; 3] {
+            let (mut r, mut g, mut b, mut total) = (0u64, 0u64, 0u64, 0u64);
+            for (color, count) in self.colors.iter().zip(self.counts.iter()) {
+                let count = u64::from(*count);
+                r += u64::from(color[0]) * count;
+                g += u64::from(color[1]) * count;
+                b += u64::from(color[2]) * count;
+                total += count;
+            }
+            if total == 0 {
+                return [0, 0, 0];
+            }
+            [(r / total) as u8, (g / total) as u8, (b / total) as u8]
+        }
+
+        /// 在跨度最长的通道按加权中位数切分为两桶。
+        fn split(&self) -> Option<(Self, Self)> {
+            if self.colors.len() < 2 {
+                return None;
+            }
+            let channel = (0..3)
+                .max_by_key(|&index| self.channel_range(index))
+                .unwrap_or(0);
+            let mut order: Vec<usize> = (0..self.colors.len()).collect();
+            order.sort_by_key(|&index| self.colors[index][channel]);
+            let total: u32 = self.counts.iter().sum();
+            let mut accumulated = 0u32;
+            let mut split_at = order.len() / 2;
+            for (position, &index) in order.iter().enumerate() {
+                accumulated += self.counts[index];
+                if accumulated * 2 >= total {
+                    split_at = position + 1;
+                    break;
+                }
+            }
+            if split_at >= order.len() || split_at == 0 {
+                split_at = order.len() / 2;
+            }
+            let (low, high) = order.split_at(split_at);
+            let make = |indices: &[usize]| Self {
+                colors: indices.iter().map(|&index| self.colors[index]).collect(),
+                counts: indices.iter().map(|&index| self.counts[index]).collect(),
+            };
+            Some((make(low), make(high)))
+        }
+    }
+
+    if hist.is_empty() {
+        return Vec::new();
+    }
+    let initial = Bucket {
+        colors: hist.keys().copied().collect(),
+        counts: hist.values().copied().collect(),
+    };
+    let mut buckets = vec![initial];
+    while buckets.len() < target_colors {
+        let best = buckets
+            .iter()
+            .enumerate()
+            .filter(|(_, bucket)| bucket.colors.len() >= 2)
+            .max_by_key(|(_, bucket)| {
+                let spread = (0..3)
+                    .map(|channel| bucket.channel_range(channel))
+                    .max()
+                    .unwrap_or(0);
+                let count: u32 = bucket.counts.iter().sum();
+                u64::from(spread) * u64::from(count)
+            });
+        let Some((index, _)) = best else { break };
+        let bucket = buckets.swap_remove(index);
+        if let Some((low, high)) = bucket.split() {
+            buckets.push(low);
+            buckets.push(high);
+        } else {
+            buckets.push(bucket);
+            break;
+        }
+    }
+    buckets.iter().map(Bucket::average).collect()
+}
+
+/// 执行有损量化：完全透明像素 → 索引 0；其余映射到最近调色板色（可选 FS 抖动）。
+fn quantize(image: &RgbaPixels, target_colors: usize, dither: bool) -> Quantized {
+    let mut hist: HashMap<[u8; 3], u32> = HashMap::new();
+    let pixel_count = (image.width as usize) * (image.height as usize);
+    let mut has_transparency = false;
+    for index in 0..pixel_count {
+        let pixel = &image.pixels[index * 4..index * 4 + 4];
+        if pixel[3] == 0 {
+            has_transparency = true;
+            continue;
+        }
+        *hist.entry([pixel[0], pixel[1], pixel[2]]).or_insert(0) += 1;
+    }
+
+    let budget = target_colors
+        .saturating_sub(usize::from(has_transparency))
+        .max(1);
+    let quantized_palette = median_cut_palette(&hist, budget);
+    let palette_rgb: Vec<[u8; 3]> = if has_transparency {
+        std::iter::once([0, 0, 0])
+            .chain(quantized_palette.iter().copied())
+            .collect()
+    } else {
+        quantized_palette
+    };
+
+    // 最近邻查找（唯一色数 ≤ 数万、调色板 ≤ 256，线性扫描足够）。
+    let nearest = |rgb: [u8; 3]| -> usize {
+        let start = usize::from(has_transparency);
+        let mut best_index = start.min(palette_rgb.len().saturating_sub(1));
+        let mut best_distance = u32::MAX;
+        for (index, color) in palette_rgb.iter().enumerate().skip(start) {
+            let dr = i32::from(rgb[0]) - i32::from(color[0]);
+            let dg = i32::from(rgb[1]) - i32::from(color[1]);
+            let db = i32::from(rgb[2]) - i32::from(color[2]);
+            let distance = u32::try_from(dr * dr + dg * dg + db * db).unwrap_or(u32::MAX);
+            if distance < best_distance {
+                best_distance = distance;
+                best_index = index;
+            }
+        }
+        best_index
+    };
+
+    let mut indices = vec![0u8; pixel_count];
+    if dither {
+        // Floyd-Steinberg：i16 误差缓冲逐行传播，映射仍走最近邻。
+        let width = image.width as usize;
+        let height = image.height as usize;
+        let mut error = vec![0i16; pixel_count.saturating_mul(3)];
+        let at = |x: usize, y: usize| y * width + x;
+        for y in 0..height {
+            for x in 0..width {
+                let index = at(x, y);
+                let pixel = &image.pixels[index * 4..index * 4 + 4];
+                if pixel[3] == 0 {
+                    continue;
+                }
+                let mut want = [0i32; 3];
+                for channel in 0..3 {
+                    want[channel] =
+                        i32::from(pixel[channel]) + i32::from(error[index * 3 + channel]);
+                    want[channel] = want[channel].clamp(0, 255);
+                }
+                let chosen = nearest([want[0] as u8, want[1] as u8, want[2] as u8]);
+                indices[index] = chosen as u8;
+                let palette_color = palette_rgb[chosen];
+                let new_error = [
+                    want[0] - i32::from(palette_color[0]),
+                    want[1] - i32::from(palette_color[1]),
+                    want[2] - i32::from(palette_color[2]),
+                ];
+                // 标准 FS 权重：x+1 7/16，x-1/y+1 3/16，y+1 5/16，x+1/y+1 1/16。
+                let mut push = |x: usize, y: usize, weight: i32| {
+                    if x < width && y < height {
+                        let base = at(x, y) * 3;
+                        for (channel, value) in new_error.iter().enumerate() {
+                            error[base + channel] += ((value * weight) / 16) as i16;
+                        }
+                    }
+                };
+                push(x + 1, y, 7);
+                if x > 0 {
+                    push(x - 1, y + 1, 3);
+                }
+                push(x, y + 1, 5);
+                push(x + 1, y + 1, 1);
+            }
+        }
+    } else {
+        for (index, pixel) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
+            if pixel[3] == 0 {
+                continue;
+            }
+            indices[index] = nearest([pixel[0], pixel[1], pixel[2]]) as u8;
+        }
+    }
+
+    Quantized {
+        colors_used: palette_rgb.len(),
+        palette_rgb,
+        indices,
+        has_transparency,
+    }
+}
+
+/// 把量化结果编码为 Indexed 调色板 PNG（PLTE + 可选 tRNS）。
+fn encode_indexed_png(image: &RgbaPixels, quantized: &Quantized) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, image.width, image.height);
+        encoder.set_color(png::ColorType::Indexed);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut palette = Vec::with_capacity(quantized.palette_rgb.len() * 3);
+        for color in &quantized.palette_rgb {
+            palette.extend_from_slice(color);
+        }
+        encoder.set_palette(palette);
+        if quantized.has_transparency {
+            let trns: Vec<u8> = std::iter::once(0u8)
+                .chain(std::iter::repeat_n(
+                    255u8,
+                    quantized.palette_rgb.len().saturating_sub(1),
+                ))
+                .collect();
+            encoder.set_trns(trns);
+        }
+        let mut writer = encoder
+            .write_header()
+            .map_err(|error| format!("PNG 编码头失败: {error}"))?;
+        writer
+            .write_image_data(&quantized.indices)
+            .map_err(|error| format!("PNG 编码失败: {error}"))?;
+        writer
+            .finish()
+            .map_err(|error| format!("PNG 收尾失败: {error}"))?;
+    }
+    Ok(out)
+}
+
+/// 有损质量百分比 → 调色板条目上限（100% = 255 色）。
+fn quality_to_colors(quality: u8) -> usize {
+    (usize::from(quality) * 255 / 100).clamp(2, 255)
+}
+
+/// 压缩核心（同步阻塞实现，UI 负责放进后台执行器）。
+fn compress_png(
+    bytes: &[u8],
+    lossless: bool,
+    colors: usize,
+    dither: bool,
+) -> Result<CompressedPng, String> {
+    let started = Instant::now();
+    if bytes.is_empty() {
+        return Err("empty png input".into());
+    }
+    if bytes.len() > MAX_INPUT_BYTES {
+        return Err(format!(
+            "png too large: {} bytes (max {MAX_INPUT_BYTES})",
+            bytes.len()
+        ));
+    }
+    let (output, colors_used) = if lossless {
+        (optimize_lossless(bytes)?, None)
+    } else {
+        let image = decode_png_rgba(bytes)?;
+        let quantized = quantize(&image, colors.clamp(2, 255), dither);
+        (
+            encode_indexed_png(&image, &quantized)?,
+            Some(quantized.colors_used),
+        )
+    };
+    Ok(CompressedPng {
+        output_bytes: output.len(),
+        bytes: output,
+        input_bytes: bytes.len(),
+        colors_used,
+        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    })
+}
+
+/// GPUI 的 `RenderImage` 采样 BGRA；把 RGBA 交换 R/B 后交给渲染器。
+fn render_preview(image: &RgbaPixels) -> Arc<gpui::RenderImage> {
+    let mut buffer = image::RgbaImage::from_raw(image.width, image.height, image.pixels.clone())
+        .unwrap_or_else(|| image::RgbaImage::new(1, 1));
+    for pixel in buffer.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buffer)]))
+}
+
+/// 预览区：撑满面板并按 Contain 缩放。
+fn preview_area(preview: &Arc<gpui::RenderImage>) -> AnyElement {
+    div()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .p(px(12.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            img(preview.clone())
+                .max_w_full()
+                .max_h_full()
+                .object_fit(ObjectFit::Contain),
+        )
+        .into_any_element()
+}
+
+/// 底部信息条（体积 / 节省比例 / 耗时等只读状态）。
+fn info_bar(text: String, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .flex_shrink_0()
+        .w_full()
+        .border_t_1()
+        .border_color(theme.border)
+        .px(px(8.))
+        .py(px(4.))
+        .truncate()
+        .text_size(px(11.))
+        .text_color(theme.muted_foreground)
+        .child(text)
+        .into_any_element()
+}
+
+/// 压缩结果信息行：输出体积 · 节省比例 · 耗时 · 调色板条目数。
+fn result_info(lang: Lang, result: &PngResult) -> String {
+    let mut parts = vec![format_bytes(result.output_bytes)];
+    let saving = saving_percent(result.input_bytes, result.output_bytes);
+    if saving > 0 {
+        parts.push(text_with(
+            lang,
+            "tools.png_compressor.saving_percent",
+            &[("percent", &saving.to_string())],
+        ));
+    } else if saving < 0 {
+        parts.push(text_with(
+            lang,
+            "tools.png_compressor.increase_percent",
+            &[("percent", &saving.unsigned_abs().to_string())],
+        ));
+    }
+    parts.push(text_with(
+        lang,
+        "tools.png_compressor.duration_ms",
+        &[("ms", &result.duration_ms.to_string())],
+    ));
+    if let Some(colors) = result.colors_used {
+        parts.push(format!(
+            "{colors} {}",
+            i18n::t(lang, "tools.png_compressor.color_unit")
+        ));
+    }
+    parts.join(" · ")
+}
+
+/// 节省百分比（正数 = 变小，负数 = 变大；整数截断足够展示）。
+fn saving_percent(input: usize, output: usize) -> i64 {
+    if input == 0 {
+        return 0;
+    }
+    let input = i128::try_from(input).unwrap_or(i128::MAX);
+    let output = i128::try_from(output).unwrap_or(i128::MAX);
+    i64::try_from((input - output) * 100 / input).unwrap_or(0)
+}
+
+/// 体积展示（保留一位小数）。
+#[allow(clippy::cast_precision_loss)] // 展示用途，无需精确到字节
+fn format_bytes(bytes: usize) -> String {
+    let bytes = bytes as f64;
+    if bytes < 1024.0 {
+        format!("{bytes:.0} B")
+    } else if bytes < 1024.0 * 1024.0 {
+        format!("{:.1} KB", bytes / 1024.0)
+    } else if bytes < 1024.0 * 1024.0 * 1024.0 {
+        format!("{:.1} MB", bytes / (1024.0 * 1024.0))
+    } else {
+        format!("{:.2} GB", bytes / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
+/// 用 i18n 表中的 `{{name}}` 占位符填充文案（`i18n::t_with` 只匹配单花括号）。
+fn text_with(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
+    let mut text = i18n::t(lang, key).to_string();
+    for (name, value) in args {
+        text = text.replace(&format!("{{{{{name}}}}}"), value);
+    }
+    text
+}
+
+#[cfg(test)]
+#[allow(clippy::cast_possible_truncation)]
+mod tests {
+    use super::*;
+
+    /// 用 `png` crate 编码 RGBA8 缓冲（Fast 压缩，给 `OxiPNG` 留出优化空间）。
+    fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut out, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.set_compression(png::Compression::Fast);
+            let mut writer = encoder.write_header().expect("png header");
+            writer.write_image_data(rgba).expect("png data");
+            writer.finish().expect("png finish");
+        }
+        out
+    }
+
+    /// 64×64 平滑渐变：可压缩且颜色数远大于 16。
+    fn gradient_png() -> Vec<u8> {
+        let (width, height) = (64u32, 64u32);
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                rgba.extend_from_slice(&[(x * 4) as u8, (y * 4) as u8, ((x + y) * 2) as u8, 255]);
+            }
+        }
+        encode_rgba_png(width, height, &rgba)
+    }
+
+    #[test]
+    fn lossless_is_not_larger_and_stays_valid_png() {
+        let png = gradient_png();
+        let output = compress_png(&png, true, 255, false).expect("compress lossless");
+        assert!(output.output_bytes <= png.len());
+        assert_eq!(&output.bytes[..8], &PNG_MAGIC);
+        assert!(output.colors_used.is_none());
+
+        let decoded = decode_png_rgba(&output.bytes).expect("decode optimized png");
+        assert_eq!((decoded.width, decoded.height), (64, 64));
+    }
+
+    #[test]
+    fn lossy_output_is_indexed_and_within_256_colors() {
+        let png = gradient_png();
+        let output = compress_png(&png, false, 16, false).expect("compress lossy");
+        assert_eq!(&output.bytes[..8], &PNG_MAGIC);
+        assert!(output.colors_used.unwrap_or(0) <= 16);
+
+        let decoder = png::Decoder::new(Cursor::new(&output.bytes[..]));
+        let reader = decoder.read_info().expect("read info");
+        let info = reader.info();
+        assert_eq!(info.color_type, png::ColorType::Indexed);
+        let entries = info.palette.as_ref().map_or(0, |palette| palette.len() / 3);
+        assert!(entries <= 256);
+
+        let decoded_image = image::load_from_memory(&output.bytes).expect("image crate decode");
+        assert_eq!((decoded_image.width(), decoded_image.height()), (64, 64));
+    }
+
+    #[test]
+    fn invalid_input_is_error() {
+        assert!(compress_png(b"", true, 255, false).is_err());
+        assert!(compress_png(b"not a png", false, 16, false).is_err());
+    }
+
+    #[test]
+    fn quality_maps_to_palette_size() {
+        assert_eq!(quality_to_colors(100), 255);
+        assert_eq!(quality_to_colors(50), 127);
+        assert_eq!(quality_to_colors(1), 2);
+    }
+}

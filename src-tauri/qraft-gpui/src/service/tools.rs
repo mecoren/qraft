@@ -66,9 +66,13 @@ impl ToolService {
     }
 
     /// 读取最近历史（供 `HistoryPanel` 使用）。
-    #[allow(dead_code, reason = "M2 历史面板接入前先保留读取入口")]
     pub async fn history(&self, limit: usize) -> Vec<HistoryEntry> {
         self.history.list(limit).await.unwrap_or_default()
+    }
+
+    /// 清空历史（HistoryPanel 的「清空」动作）。
+    pub async fn clear_history(&self) -> Result<(), ToolError> {
+        self.history.clear().await
     }
 
     /// 执行工具并在成功后写一条历史（历史写入失败不阻断结果返回）。
@@ -118,6 +122,18 @@ impl HistorySink for NoopHistorySink {
 
 fn text_preview(text: &str) -> String {
     text.chars().take(HISTORY_PREVIEW_CHARS).collect()
+}
+
+/// 构造只含文本与参数的 `ToolInput`（新工具统一入口）。
+pub const fn input_text(
+    text: String,
+    params: std::collections::HashMap<String, serde_json::Value>,
+) -> ToolInput {
+    ToolInput {
+        text: Some(text),
+        file_path: None,
+        params,
+    }
 }
 
 fn unix_millis() -> u64 {

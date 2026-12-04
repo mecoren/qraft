@@ -66,10 +66,14 @@ pub fn t(lang: Lang, key: &str) -> &'static str {
         )
 }
 
-/// 带 `{name}` 占位符的简单插值；工具文案只需要这一档。
+/// 带 `{{name}}` 占位符的简单插值；工具文案只需要这一档。
+///
+/// 生成物沿用 i18next 的双花括号语法（`{{count}}`）；同时兼容单花括号，
+/// 避免新增文案混用两种写法时出现 `{value}` 这类残留括号。
 pub fn t_with(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
     let mut text = t(lang, key).to_string();
     for (name, value) in args {
+        text = text.replace(&format!("{{{{{name}}}}}"), value);
         text = text.replace(&format!("{{{name}}}"), value);
     }
     text
@@ -99,6 +103,18 @@ mod tests {
         assert!(zh.contains("工具"));
         let en = t(Lang::EnUs, "chrome.toast.tool_failed");
         assert!(en.to_lowercase().contains("tool"));
+    }
+
+    #[test]
+    fn interpolation_replaces_double_braces_without_stray_braces() {
+        // 生成物是 i18next 的 `{{name}}` 语法；替换后不允许残留花括号。
+        let text = t_with(
+            Lang::ZhCn,
+            "tools.base64_codec.saved_to_path",
+            &[("path", "C:/tmp/a.txt")],
+        );
+        assert_eq!(text, "已保存: C:/tmp/a.txt");
+        assert!(!text.contains('{') && !text.contains('}'));
     }
 
     #[test]

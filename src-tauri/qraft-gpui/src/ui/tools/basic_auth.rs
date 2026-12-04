@@ -84,7 +84,7 @@ impl BasicAuthView {
     }
 
     #[allow(clippy::too_many_lines)] // 单一视图树
-    pub fn render(&self, lang: Lang, cx: &Context<ToolView>) -> gpui::AnyElement {
+    pub fn render(&self, lang: Lang, _window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
         let direction = TabBar::new("auth-direction")
             .small()

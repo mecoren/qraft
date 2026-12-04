@@ -77,7 +77,7 @@ impl CronParserView {
         cx.notify();
     }
 
-    pub fn render(&self, lang: Lang, cx: &Context<ToolView>) -> gpui::AnyElement {
+    pub fn render(&self, lang: Lang, _window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
         let rows = vec![
             config::config_row(
