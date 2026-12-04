@@ -5,8 +5,10 @@
 
 use gpui::component::ActiveTheme;
 use gpui::{
-    AnyElement, App, Hsla, InteractiveElement, IntoElement, ParentElement, Styled, div, px,
+    AnyElement, App, Context, Hsla, InteractiveElement, IntoElement, ParentElement, Styled, div, px,
 };
+
+use crate::ui::tools::ToolView;
 
 /// 配置区容器：顶部一行「配置」+ 右侧说明，下面是若干 `config_row`。
 pub fn config_section(
@@ -143,6 +145,27 @@ pub fn split_half(
                 .child(right),
         )
         .into_any_element()
+}
+
+/// 把 OS 拖放的文件路径转成工具事件。
+///
+/// GPUI 的 `on_drop` 回调只拿得到 `&mut App`，所以这里捕获当前工具实体，
+/// 再用 `Entity::update` 回投到 `ToolView`；取第一个路径（多选由工具自行处理）。
+pub fn drop_paths(
+    cx: &Context<ToolView>,
+    on_path: impl Fn(&mut ToolView, std::path::PathBuf, &mut gpui::Window, &mut Context<ToolView>)
+    + 'static,
+) -> impl Fn(&gpui::ExternalPaths, &mut gpui::Window, &mut gpui::App) + 'static {
+    let entity = cx.entity();
+    move |paths, window, cx| {
+        let Some(path) = paths.paths().first().cloned() else {
+            return;
+        };
+        entity.update(cx, |this, cx| {
+            on_path(this, path, window, cx);
+            cx.notify();
+        });
+    }
 }
 
 /// 双向居中的空态提示（承载容器必须带 `min_h_0 + flex_1`）。

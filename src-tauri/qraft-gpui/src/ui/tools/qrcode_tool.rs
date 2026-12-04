@@ -328,7 +328,17 @@ impl QrcodeToolView {
         else {
             return;
         };
-        match decode_file(&path) {
+        self.load_image_path(&path, window, cx);
+    }
+
+    /// 从指定路径解码二维码（拖放与文件对话框共用）。
+    pub fn load_image_path(
+        &mut self,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        match decode_file(path) {
             Ok(payload) => {
                 self.decoded
                     .update(cx, |state, cx| state.set_value(&payload, window, cx));
@@ -520,6 +530,11 @@ impl QrcodeToolView {
 
         div()
             .id("qrcode-tool")
+            .on_drop(config::drop_paths(cx, move |this, path, window, cx| {
+                if let Some(view) = this.qrcode_mut() {
+                    view.load_image_path(&path, window, cx);
+                }
+            }))
             .flex()
             .flex_col()
             .flex_1()

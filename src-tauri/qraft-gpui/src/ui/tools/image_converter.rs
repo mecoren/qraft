@@ -212,8 +212,13 @@ impl ImageConverterView {
         let Some(path) = picked else {
             return;
         };
-        let name = file_name(&path);
-        let bytes = match std::fs::read(&path) {
+        self.load_path(&path, lang, cx);
+    }
+
+    /// 从指定路径载入图片（拖放与文件对话框共用）。
+    pub fn load_path(&mut self, path: &std::path::Path, lang: Lang, cx: &mut Context<ToolView>) {
+        let name = file_name(path);
+        let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
                 self.error = Some(format!(
@@ -547,6 +552,11 @@ impl ImageConverterView {
 
         div()
             .id("image-converter")
+            .on_drop(config::drop_paths(cx, move |this, path, _window, cx| {
+                if let Some(view) = this.image_converter_mut() {
+                    view.load_path(&path, lang, cx);
+                }
+            }))
             .flex()
             .flex_col()
             .flex_1()

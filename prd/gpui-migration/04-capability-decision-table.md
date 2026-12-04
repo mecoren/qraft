@@ -161,4 +161,5 @@ Tauri 现状：Monaco Editor（`src/components/ui/code-editor.tsx` 1266 行封�
 | ID | 能力 | Tauri 现状 | GPUI 交付形态 | 影响 / 后续 |
 | -- | ---- | ---------- | ------------- | ----------- |
 | CAP-07 | 视频转 GIF 的解码侧 | 前端 `<video>` + canvas 逐帧抽取（WebView 原生解码 mp4/webm 等） | **GIF 编码管线完整保留**（GIF89a + 中位切分 + LZW，纯 Rust 可测）；输入支持 GIF 重编码/缩放与图片序列；**真实视频文件**显示「GPUI 版缺少视频解码器」的明确提示 | 不影响 GIF 编码质量；如需完整视频支持，后续引入 Windows Media Foundation 或 ffmpeg sidecar |
+| CAP-09 | 图片/视频工具的 Ctrl+V 粘贴 | 截图后直接 Ctrl+V 或拖放 | 已接入 OS 文件拖放（`on_drop::<ExternalPaths>`）与文件选择；**未接入剪贴板图片粘贴** | 截图粘贴需读取 arboard 图像并走同一 `load_path`；不影响拖放/选择主路径 |
 | CAP-08 | 文本编辑器工作区 | Monaco + 多光标/折叠/Minimap/LSP/语法高亮 + 跨文件查找替换 + 文件监视 + 编码切换 | 多标签、新建/打开/保存/另存、查找计数与全部替换、状态栏、5MB 字节上限、二进制/非 UTF-8 拒绝；**无语法高亮/多光标/折叠/跨文件替换** | 属 CAP-01 已批准降级的落地范围；纯文本编辑主路径可用 |

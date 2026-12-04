@@ -68,7 +68,12 @@ impl ImageMetadataView {
         let Some(path) = picked else {
             return;
         };
-        let bytes = match std::fs::read(&path) {
+        self.load_path(&path, cx);
+    }
+
+    /// 从指定路径读取图片（拖放与文件对话框共用）。
+    pub fn load_path(&mut self, path: &std::path::Path, cx: &mut Context<ToolView>) {
+        let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
                 self.file = None;
@@ -80,7 +85,7 @@ impl ImageMetadataView {
         match inspect_image(&bytes) {
             Ok(report) => {
                 self.file = Some(LoadedImage {
-                    name: file_name(&path),
+                    name: file_name(path),
                     bytes_len: bytes.len(),
                     format: report.format,
                     width: report.width,
@@ -209,6 +214,11 @@ impl ImageMetadataView {
 
         div()
             .id("image-metadata")
+            .on_drop(config::drop_paths(cx, move |this, path, _window, cx| {
+                if let Some(view) = this.image_metadata_mut() {
+                    view.load_path(&path, cx);
+                }
+            }))
             .flex()
             .flex_col()
             .flex_1()

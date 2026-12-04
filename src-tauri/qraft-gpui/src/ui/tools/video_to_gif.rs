@@ -571,6 +571,11 @@ impl VideoToGifView {
 
         div()
             .id("video-to-gif")
+            .on_drop(config::drop_paths(cx, move |this, path, window, cx| {
+                if let Some(view) = this.video_to_gif_mut() {
+                    view.load_paths(vec![path], lang, window, cx);
+                }
+            }))
             .flex()
             .flex_col()
             .flex_1()

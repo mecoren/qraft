@@ -107,6 +107,11 @@ impl FolderAnalyzerView {
         let Some(path) = rfd::FileDialog::new().pick_folder() else {
             return;
         };
+        self.set_target(path, cx);
+    }
+
+    /// 直接指定目录（拖放目录或从对话框选择后共用）。
+    pub fn set_target(&mut self, path: std::path::PathBuf, cx: &mut Context<ToolView>) {
         self.target = Some(path);
         self.result = None;
         self.result_mode = None;
@@ -361,6 +366,11 @@ impl FolderAnalyzerView {
 
         div()
             .id("folder-analyzer")
+            .on_drop(config::drop_paths(cx, move |this, path, _window, cx| {
+                if let Some(view) = this.folder_analyzer_mut() {
+                    view.set_target(path, cx);
+                }
+            }))
             .flex()
             .flex_col()
             .flex_1()

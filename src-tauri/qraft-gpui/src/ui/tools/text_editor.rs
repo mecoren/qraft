@@ -315,7 +315,11 @@ impl TextEditorView {
         let theme = cx.theme();
         let dirty = self.is_dirty();
         let content = self.content(cx);
-        let line_count = content.lines().count().max(1);
+        let line_count = if content.is_empty() {
+            0
+        } else {
+            content.lines().count()
+        };
         let byte_count = content.len();
         let readonly = byte_count > MAX_EDIT_BYTES;
 
@@ -499,7 +503,7 @@ impl TextEditorView {
             .text_color(theme.muted_foreground)
             .child(self.status.clone().unwrap_or_else(|| {
                 self.tabs.get(self.active).and_then(|tab| tab.path.as_ref()).map_or_else(
-                    || i18n::t(lang, "tools.text_editor.no_open_editors").to_string(),
+                    String::new,
                     |path| path.display().to_string(),
                 )
             }))

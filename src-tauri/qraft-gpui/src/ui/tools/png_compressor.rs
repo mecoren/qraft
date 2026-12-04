@@ -131,11 +131,16 @@ impl PngCompressorView {
         let Some(path) = picked else {
             return;
         };
+        self.load_path(&path, lang, cx);
+    }
+
+    /// 从指定路径载入 PNG（拖放与文件对话框共用）。
+    pub fn load_path(&mut self, path: &std::path::Path, lang: Lang, cx: &mut Context<ToolView>) {
         let name = path.file_name().map_or_else(
             || "image.png".to_string(),
             |name| name.to_string_lossy().into_owned(),
         );
-        let bytes = match std::fs::read(&path) {
+        let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
                 self.error = Some(i18n::t_with(
@@ -483,6 +488,11 @@ impl PngCompressorView {
 
         div()
             .id("png-compressor")
+            .on_drop(config::drop_paths(cx, move |this, path, _window, cx| {
+                if let Some(view) = this.png_compressor_mut() {
+                    view.load_path(&path, lang, cx);
+                }
+            }))
             .flex()
             .flex_col()
             .flex_1()
