@@ -1,0 +1,41 @@
+[package]
+name = "qraft-gpui"
+version = "0.3.8"
+description = "Qraft native desktop shell (GPUI Kit)"
+authors = ["Qraft Team"]
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[[bin]]
+name = "qraft-gpui"
+path = "src/main.rs"
+
+# Windows 优先交付。macOS/Linux 在 M8 前是可编译平台 stub（不链接 GPUI），
+# 这样 CI 的非 Windows job 不依赖 Vulkan/X11 系统库，也不会因为平台缺失变红。
+[target.'cfg(windows)'.dependencies]
+# 唯一直接依赖：gpui-kit 把 gpui-pre / gpui-base / gpui-component 钉在同一组版本上。
+# 不要直接依赖 gpui-pre：升级时三者必须一起动。
+gpui = { package = "gpui-kit", version = "=0.11.0" }
+qraft-runtime = { path = "../qraft-runtime" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# 同一包在测试构建里启用 test-support；正常二进制不受影响。
+gpui = { package = "gpui-kit", version = "=0.11.0", features = ["test-support"] }
+tempfile = "3.10"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+dbg_macro = "deny"
+print_stdout = "deny"

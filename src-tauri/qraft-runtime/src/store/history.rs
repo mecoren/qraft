@@ -3,10 +3,10 @@ use parking_lot::{Mutex, RwLock};
 use std::io::Write;
 use std::path::PathBuf;
 
-use crate::core::context::HistoryEntry;
-use crate::core::error::ToolError;
 use crate::media::fs_write::write_bytes_atomic;
 use crate::store::config::ConfigStore;
+use qraft_core::HistoryEntry;
+use qraft_core::ToolError;
 
 /// 触发文件裁剪的行数缓冲倍数(超过 `max_history * TRIM_FACTOR` 才重写,降低裁剪频率)
 const TRIM_FACTOR: usize = 2;

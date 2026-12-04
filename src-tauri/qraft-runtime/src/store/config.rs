@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 
-use crate::core::error::ToolError;
-use crate::store::config_path as default_config_path;
+use crate::paths::config_path as default_config_path;
+use qraft_core::ToolError;
 
 /// 配置访问接口(异步,便于未来扩展)
 #[async_trait]
@@ -34,6 +34,10 @@ pub struct UserConfig {
     pub tool_prefs: HashMap<String, Value>,
     #[serde(default)]
     pub editor: EditorConfig,
+    /// 未知/未来字段原样保留：双壳共用 config.json，任一版本写回时不得丢掉
+    /// 另一版本新增的键。`flatten` 让它们与已知字段同级序列化。
+    #[serde(flatten)]
+    pub extra: HashMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -601,5 +605,31 @@ mod tests {
             .await
             .unwrap();
         assert!(!store.get_all().await.unwrap().editor.display.insert_spaces);
+    }
+
+    /// 双壳共用 config.json：任一版本新增的未知字段在另一版本写回时必须保留，
+    /// 不能被 serde 静默丢弃。
+    #[tokio::test]
+    async fn test_unknown_fields_survive_roundtrip() {
+        let (_tmp, path) = temp_config_path();
+        std::fs::write(
+            &path,
+            json!({
+                "version": 1,
+                "general": { "language": "zh-CN" },
+                "futureSection": { "enabled": true, "level": 3 }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let store = JsonConfigStore::new(path.clone());
+        store.set("general.font_size", json!(15)).await.unwrap();
+
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let written: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(written["futureSection"]["enabled"], json!(true));
+        assert_eq!(written["futureSection"]["level"], json!(3));
+        assert_eq!(written["general"]["font_size"], json!(15));
     }
 }

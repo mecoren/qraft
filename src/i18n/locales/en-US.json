@@ -1,6 +1,8 @@
 {
   "chrome": {
-    "app": { "name": "Qraft" },
+    "app": {
+      "name": "Qraft"
+    },
     "sidebar": {
       "tools": "All tools",
       "favorites": "Favorites",
@@ -71,7 +73,9 @@
       "close": "Close"
     },
     "copy": "Copy",
-    "config_card": { "title": "Configuration" },
+    "config_card": {
+      "title": "Configuration"
+    },
     "theme_mode": {
       "light": "Light",
       "dark": "Dark",
@@ -317,6 +321,9 @@
       "unfold_all": "Unfold All",
       "word_wrap": "Word Wrap",
       "enabled_aria": "{{label}} enabled"
+    },
+    "gpui": {
+      "preview_notice": "The GPUI tool view lands in a later batch; this page verifies the shell only."
     }
   },
   "catalog": {

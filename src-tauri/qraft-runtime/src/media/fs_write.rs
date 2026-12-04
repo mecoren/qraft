@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::shell::AppError;
+use qraft_core::AppError;
 
 /// 原子写盘的临时文件名序号(同进程内去重,配合 pid 保证并发保存不撞名)
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);

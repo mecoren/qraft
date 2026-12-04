@@ -1,6 +1,8 @@
 {
   "chrome": {
-    "app": { "name": "Qraft" },
+    "app": {
+      "name": "Qraft"
+    },
     "sidebar": {
       "tools": "所有工具",
       "favorites": "收藏",
@@ -71,7 +73,9 @@
       "close": "关闭"
     },
     "copy": "复制",
-    "config_card": { "title": "配置" },
+    "config_card": {
+      "title": "配置"
+    },
     "theme_mode": {
       "light": "浅色",
       "dark": "深色",
@@ -317,6 +321,9 @@
       "unfold_all": "全部展开",
       "word_wrap": "自动换行",
       "enabled_aria": "{{label}}已开启"
+    },
+    "gpui": {
+      "preview_notice": "GPUI 版工具视图将在后续批次接入；当前页面仅验证壳层。"
     }
   },
   "catalog": {
