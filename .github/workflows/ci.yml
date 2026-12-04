@@ -88,6 +88,75 @@ jobs:
       - name: Frontend unit test
         run: pnpm test
 
+  gpui-windows:
+    name: GPUI (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache (GPUI)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: gpui
+
+      - name: Generated artifacts are current
+        run: |
+          node scripts/gen-gpui-theme.mjs --check
+          node scripts/gen-gpui-i18n.mjs --check
+          node scripts/gen-gpui-catalog.mjs --check
+          node scripts/check-gpui-ledger.mjs
+
+      - name: Format
+        working-directory: ./src-tauri
+        run: cargo fmt --check -p qraft-gpui -p qraft-runtime
+
+      - name: Clippy
+        working-directory: ./src-tauri
+        run: cargo clippy -p qraft-gpui --all-targets -- -D warnings
+
+      - name: Tests
+        working-directory: ./src-tauri
+        run: cargo test -p qraft-gpui -p qraft-runtime --locked
+
+  gpui-linux-stub:
+    name: GPUI (Linux stub)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache (GPUI stub)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: gpui-linux-stub
+
+      # GPUI 依赖只在 cfg(windows) 下引入；Linux 编译的是 main.rs 的平台 stub，
+      # 因此不需要 Vulkan/X11 系统库。
+      - name: Check platform stub
+        working-directory: ./src-tauri
+        run: cargo check -p qraft-gpui --locked
+
+      - name: Test platform stub
+        working-directory: ./src-tauri
+        run: cargo test -p qraft-gpui --locked
+
   audit:
     name: Security audit
     runs-on: ubuntu-22.04
