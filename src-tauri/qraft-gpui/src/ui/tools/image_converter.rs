@@ -313,7 +313,7 @@ impl ImageConverterView {
         };
         match std::fs::write(&path, &output.bytes) {
             Ok(()) => {
-                self.status = Some(text_with(
+                self.status = Some(i18n::t_with(
                     lang,
                     "tools.image_converter.exported_with_size",
                     &[
@@ -687,15 +687,6 @@ fn format_bytes(bytes: usize) -> String {
     } else {
         format!("{:.2} GB", bytes / (1024.0 * 1024.0 * 1024.0))
     }
-}
-
-/// 用 i18n 表中的 `{{name}}` 占位符填充文案（`i18n::t_with` 只匹配单花括号）。
-fn text_with(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
-    let mut text = i18n::t(lang, key).to_string();
-    for (name, value) in args {
-        text = text.replace(&format!("{{{{{name}}}}}"), value);
-    }
-    text
 }
 
 /// 取文件名；异常路径回落到占位名。

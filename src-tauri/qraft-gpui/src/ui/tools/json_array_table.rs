@@ -162,7 +162,7 @@ impl JsonArrayTableView {
         let table = self.table.as_ref()?;
         let rows = table.rows.len().to_string();
         let cols = table.columns.len().to_string();
-        Some(text_with(
+        Some(i18n::t_with(
             lang,
             "tools.json_array_table.table_summary",
             &[("rows", &rows), ("cols", &cols)],
@@ -548,7 +548,7 @@ fn build_matrix_table(matrix: &[Vec<String>], first_row_header: bool, lang: Lang
 
     let columns = (1..=width)
         .map(|number| {
-            text_with(
+            i18n::t_with(
                 lang,
                 "tools.json_array_table.column_n",
                 &[("n", &number.to_string())],
@@ -606,15 +606,6 @@ fn escape_tsv(cell: &str) -> String {
     } else {
         cell.to_string()
     }
-}
-
-/// 用 i18n 表中的 `{{name}}` 占位符填充文案（`i18n::t_with` 只匹配单花括号）。
-fn text_with(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
-    let mut text = i18n::t(lang, key).to_string();
-    for (name, value) in args {
-        text = text.replace(&format!("{{{{{name}}}}}"), value);
-    }
-    text
 }
 
 #[cfg(test)]

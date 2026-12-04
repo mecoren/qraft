@@ -138,7 +138,7 @@ impl PngCompressorView {
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                self.error = Some(text_with(
+                self.error = Some(i18n::t_with(
                     lang,
                     "tools.png_compressor.compress_failed",
                     &[("message", &error.to_string())],
@@ -168,7 +168,7 @@ impl PngCompressorView {
             Err(message) => {
                 self.source = None;
                 self.result = None;
-                self.error = Some(text_with(
+                self.error = Some(i18n::t_with(
                     lang,
                     "tools.png_compressor.compress_failed",
                     &[("message", &message)],
@@ -207,7 +207,7 @@ impl PngCompressorView {
                 match outcome {
                     Ok(output) => match decode_png_rgba(&output.bytes) {
                         Ok(decoded) => {
-                            view.status = Some(text_with(
+                            view.status = Some(i18n::t_with(
                                 lang,
                                 "tools.png_compressor.compress_success",
                                 &[
@@ -227,7 +227,7 @@ impl PngCompressorView {
                         }
                         Err(message) => {
                             view.result = None;
-                            view.error = Some(text_with(
+                            view.error = Some(i18n::t_with(
                                 lang,
                                 "tools.png_compressor.compress_failed",
                                 &[("message", &message)],
@@ -237,7 +237,7 @@ impl PngCompressorView {
                     Err(message) => {
                         view.result = None;
                         view.status = None;
-                        view.error = Some(text_with(
+                        view.error = Some(i18n::t_with(
                             lang,
                             "tools.png_compressor.compress_failed",
                             &[("message", &message)],
@@ -274,7 +274,7 @@ impl PngCompressorView {
         match std::fs::write(&path, &result.bytes) {
             Ok(()) => self.error = None,
             Err(error) => {
-                self.error = Some(text_with(
+                self.error = Some(i18n::t_with(
                     lang,
                     "tools.png_compressor.compress_failed",
                     &[("message", &error.to_string())],
@@ -393,7 +393,7 @@ impl PngCompressorView {
                     .child(info_bar(
                         format!(
                             "{} · {}×{}",
-                            text_with(
+                            i18n::t_with(
                                 lang,
                                 "tools.png_compressor.original_size",
                                 &[
@@ -412,7 +412,7 @@ impl PngCompressorView {
         let left_title = self.source.as_ref().map_or_else(
             || i18n::t(lang, "tools.png_compressor.section_image").to_string(),
             |source| {
-                text_with(
+                i18n::t_with(
                     lang,
                     "tools.png_compressor.pane_original",
                     &[("size", &format_bytes(source.bytes.len()))],
@@ -901,19 +901,19 @@ fn result_info(lang: Lang, result: &PngResult) -> String {
     let mut parts = vec![format_bytes(result.output_bytes)];
     let saving = saving_percent(result.input_bytes, result.output_bytes);
     if saving > 0 {
-        parts.push(text_with(
+        parts.push(i18n::t_with(
             lang,
             "tools.png_compressor.saving_percent",
             &[("percent", &saving.to_string())],
         ));
     } else if saving < 0 {
-        parts.push(text_with(
+        parts.push(i18n::t_with(
             lang,
             "tools.png_compressor.increase_percent",
             &[("percent", &saving.unsigned_abs().to_string())],
         ));
     }
-    parts.push(text_with(
+    parts.push(i18n::t_with(
         lang,
         "tools.png_compressor.duration_ms",
         &[("ms", &result.duration_ms.to_string())],
@@ -950,15 +950,6 @@ fn format_bytes(bytes: usize) -> String {
     } else {
         format!("{:.2} GB", bytes / (1024.0 * 1024.0 * 1024.0))
     }
-}
-
-/// 用 i18n 表中的 `{{name}}` 占位符填充文案（`i18n::t_with` 只匹配单花括号）。
-fn text_with(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
-    let mut text = i18n::t(lang, key).to_string();
-    for (name, value) in args {
-        text = text.replace(&format!("{{{{{name}}}}}"), value);
-    }
-    text
 }
 
 #[cfg(test)]
