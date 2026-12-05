@@ -362,6 +362,10 @@ qraft-runtime = { path = "../qraft-runtime" }
 | DIFF-THEME-01/02 | `DARK_PALETTES` 单一来源；OKLCH 用组件库换算，差异超 1/255 时回退自研 sRGB | 本文件 §4.6 | M0 抽样比对后定案 |
 | DIFF-UI-01..03 | `IpParser`/`ListComparer` 旧式配置区、`ImageConverter` 原生 range/color | `01-ui-parity-inventory.md` 附录 A BASE-12 | M3/M5 实现时按仓库统一标准收紧 |
 | DIFF-UI-05 | 标题栏背景用 sidebar 基色，未做 `color-mix(border 60%, transparent)` 图层混合 | 台账 SHELL-058 | M2 主题层补齐混合 |
+| DIFF-ARCH-05 | React/Tauri 机制类子项（Provider 嵌套、useEffect 清理、HMR 退订、localStorage 键名、Tauri IPC 事件信封、Monaco onMount 等）在 GPUI 单进程壳中不适用 | 台账 SHELL/DIA/STATE 相关行 | 可见结果由等价机制保留时仍记「已实现」；纯内部机制记「砍掉(DIFF-ARCH-05)」 |
+| DIFF-BEH-01 | 工具高级子项（文档历史、转换/上下文菜单、pin/rename、批量菜单等）未逐项复刻，主路径可用 | 台账 TOOL-* 行 | 逐工具在台账标注；后续按用户优先级补 |
+| DIFF-UI-06 | 工具次要视觉细节（统计徽标、精度警示、状态栏扩展）未复刻 | 台账 TOOL-*/UI 行 | 视觉细节差异，不影响主流程 |
+| DIFF-SYS-09 | 更新检查打开 Releases 页，不内嵌下载/安装 | 台账 SYS 相关行 | 与 Tauri 行为差异；如需要再接 updater |
 | BEH / OPS | 实现期新发现的交互/构建差异 | 逐批追加到本节 | 每批收尾必须登记，不留到以后 |
 
 ---

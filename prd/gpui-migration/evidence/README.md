@@ -26,6 +26,9 @@ pwsh -File C:\Users\wait\AppData\Local\Temp\qraft-capture.ps1 `
 
 `QRAFT_GPUI_PREFS` 可指向隔离的 `prefs.json`，避免证据采集改写真实偏好。
 
+`evidence/p5-*.png`、`p6-*.png` 对应第二轮收口：JSON 多标签/树/JSONPath、正则替换、
+文本编辑器侧栏/文件树/关闭确认、XSD 子集校验、视频真实解码与 GIF 编码结果。
+
 ## 环境变量（开发/证据）
 
 | 变量 | 作用 |
@@ -38,3 +41,10 @@ pwsh -File C:\Users\wait\AppData\Local\Temp\qraft-capture.ps1 `
 | `QRAFT_GPUI_ABOUT_SECTION` | 关于页初始分区 |
 | `QRAFT_GPUI_SEARCH_MODE` | 全局搜索初始模式 `text` |
 | `QRAFT_GPUI_PREFS` | `prefs.json` 路径覆盖（隔离测试） |
+| `QRAFT_GPUI_JSON_TREE` | JSON 格式化器启动即开树视图（证据） |
+| `QRAFT_GPUI_JSON_PATH` | JSON 格式化器启动即开 JSONPath（证据） |
+| `QRAFT_GPUI_REGEX_REPLACE` | 正则测试器启动即开替换模式（证据） |
+| `QRAFT_GPUI_EDITOR_FOLDER` | 文本编辑器启动即打开文件夹树（证据） |
+| `QRAFT_GPUI_VIDEO_SAMPLE` | 视频转 GIF 启动即载入样本视频（证据） |
+| `QRAFT_GPUI_VIDEO_ENCODE` | 载入后自动编码 GIF（证据） |
+| `QRAFT_GPUI_PASTE_IMAGE` | 启动即从剪贴板粘贴图片（证据） |

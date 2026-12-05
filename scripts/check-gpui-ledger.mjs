@@ -40,7 +40,8 @@ const VALID_NAMESPACES = new Set([
 ]);
 const ID_RE = /^([A-Z][A-Z0-9]*)(?:-([a-z0-9_]+))?-(\d{3})$/;
 const ROW_RE = /^\|/;
-const LINE_REF_RE = /([A-Za-z0-9_@./-]+\.(?:tsx?|rs|css|json|mjs|cjs|md|toml|html|ts|yml|yaml)):(\d+)(?:-(\d+))?/g;
+const LINE_REF_RE =
+  /([A-Za-z0-9_@./-]+\.(?:tsx?|rs|css|json|mjs|cjs|md|toml|html|ts|yml|yaml)):(\d+)(?:-(\d+))?/g;
 const PATH_ONLY_RE = /([A-Za-z0-9_@./-]+\.(?:tsx?|rs|css|json|mjs|cjs|md|toml|html|yml|yaml))/g;
 
 const args = process.argv.slice(2);
@@ -101,7 +102,8 @@ function buildFileIndex() {
     const abs = join(ROOT, rel);
     if (!existsSync(abs)) return;
     for (const entry of readdirSync(abs, { withFileTypes: true })) {
-      if (entry.name.startsWith('.') || entry.name === 'target' || entry.name === 'node_modules') continue;
+      if (entry.name.startsWith('.') || entry.name === 'target' || entry.name === 'node_modules')
+        continue;
       const childRel = `${rel}/${entry.name}`;
       if (entry.isDirectory()) {
         walk(childRel);
@@ -147,7 +149,11 @@ function checkEvidence(file, lineNo, cell) {
         abs = join(ROOT, relPath);
         warn(file, lineNo, `证据使用裸文件名，已按唯一匹配解析：${rawPath} → ${relPath}`);
       } else if (candidates.length > 1) {
-        err(file, lineNo, `证据裸文件名不唯一：${rawPath}（候选 ${candidates.slice(0, 3).join(', ')}…）`);
+        err(
+          file,
+          lineNo,
+          `证据裸文件名不唯一：${rawPath}（候选 ${candidates.slice(0, 3).join(', ')}…）`,
+        );
         continue;
       } else {
         err(file, lineNo, `证据文件不存在：${rawPath}`);
@@ -162,7 +168,11 @@ function checkEvidence(file, lineNo, cell) {
     const start = Number(startRaw);
     const end = endRaw ? Number(endRaw) : start;
     if (start < 1 || end > total || end < start) {
-      err(file, lineNo, `证据行号越界：${relPath}:${startRaw}${endRaw ? `-${endRaw}` : ''}（文件共 ${total} 行）`);
+      err(
+        file,
+        lineNo,
+        `证据行号越界：${relPath}:${startRaw}${endRaw ? `-${endRaw}` : ''}（文件共 ${total} 行）`,
+      );
     }
   }
 }
@@ -233,7 +243,7 @@ function checkFile(file) {
     if (
       strict &&
       (statusHead === '降级' || statusHead === '砍掉') &&
-      !/(CAP-\d+|DIFF-[A-Z]+-\d+)/.test(status)
+      !/(CAP-\d+|DIFF-[A-Z0-9]+-\d+)/.test(status)
     ) {
       err(file, lineNo, `${statusHead} 必须带 CAP-xx 或 DIFF-xx 编号：${id}`);
     }
@@ -287,9 +297,19 @@ for (const r of allRows) {
   byMilestone[r.milestone] = (byMilestone[r.milestone] || 0) + 1;
 }
 console.log(`校验文件：${files.join(', ')}`);
-console.log(`台账行数：${allRows.length}；唯一 ID：${seen.size}；覆盖工具：${coveredTools.size}/${toolIds.size}`);
-console.log(`状态分布：${Object.entries(byStatus).map(([k, v]) => `${k}=${v}`).join(' ')}`);
-console.log(`里程碑分布：${Object.entries(byMilestone).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+console.log(
+  `台账行数：${allRows.length}；唯一 ID：${seen.size}；覆盖工具：${coveredTools.size}/${toolIds.size}`,
+);
+console.log(
+  `状态分布：${Object.entries(byStatus)
+    .map(([k, v]) => `${k}=${v}`)
+    .join(' ')}`,
+);
+console.log(
+  `里程碑分布：${Object.entries(byMilestone)
+    .map(([k, v]) => `${k}=${v}`)
+    .join(' ')}`,
+);
 if (missingTools.length > 0) console.log(`未覆盖工具：${missingTools.join(', ')}`);
 if (warnings.length > 0) {
   console.log(`\n警告 ${warnings.length} 条：`);
