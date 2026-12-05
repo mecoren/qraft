@@ -31,6 +31,7 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-b", ToggleSidebar, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-k", ToggleCommandPalette, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-p", ToggleCommandPalette, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-,", OpenSettings, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-h", OpenHistory, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-shift-f", FocusSearch, Some(KEY_CONTEXT)),
@@ -51,12 +52,13 @@ mod tests {
         let bindings = [
             KeyBinding::new("ctrl-b", ToggleSidebar, Some(super::KEY_CONTEXT)),
             KeyBinding::new("ctrl-k", ToggleCommandPalette, Some(super::KEY_CONTEXT)),
+            KeyBinding::new("ctrl-p", ToggleCommandPalette, Some(super::KEY_CONTEXT)),
             KeyBinding::new("ctrl-,", OpenSettings, Some(super::KEY_CONTEXT)),
             KeyBinding::new("ctrl-shift-f", FocusSearch, Some(super::KEY_CONTEXT)),
             KeyBinding::new("ctrl-h", OpenHistory, Some(super::KEY_CONTEXT)),
             KeyBinding::new("ctrl-shift-a", OpenAbout, Some(super::KEY_CONTEXT)),
         ];
-        assert_eq!(bindings.len(), 6);
+        assert_eq!(bindings.len(), 7);
     }
 
     #[test]

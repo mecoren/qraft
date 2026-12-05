@@ -189,7 +189,33 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                         .child(div().flex_1())
                         .child(toggles),
                 )
-                .child(Input::new(shell.global_input()).small().w_full()),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Input::new(shell.global_input()).small().w_full()),
+                        )
+                        .child(
+                            div()
+                                .id("search-close")
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(px(26.))
+                                .rounded(px(5.))
+                                .text_color(theme.muted_foreground)
+                                .hover(move |style| style.bg(theme.secondary))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.close_overlay(window, cx);
+                                }))
+                                .child(Icon::empty().path(crate::ui::icon_path("x")).size(px(14.))),
+                        ),
+                ),
         )
         .child(replace_row)
         .child(list)
