@@ -30,6 +30,7 @@ use crate::service::tools::{ToolService, input_text};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 use crate::ui::tools::json_ops;
+use crate::ui::tools::json_repair;
 
 
 /// 排序菜单分组：与 Tauri `SORT_MENU_GROUPS` 同构（组名 + 组内条目）。
@@ -189,6 +190,7 @@ pub struct JsonFormatterView {
     stats: Option<Stats>,
     meta: Option<OutputMeta>,
     notice: Option<String>,
+    repair_report: Option<String>,
     task: Option<Task<()>>,
 }
 
@@ -254,6 +256,7 @@ impl JsonFormatterView {
             stats: None,
             meta: None,
             notice: None,
+            repair_report: None,
             task: None,
         };
         if std::env::var("QRAFT_GPUI_JSON_PATH_RUN").is_ok() {
@@ -509,6 +512,35 @@ impl JsonFormatterView {
                 cx.notify();
             });
         }));
+    }
+
+    /// 显式「修复 JSON」：只做语法确定的变换，修不动时如实报告。
+    fn repair(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
+        let text = self.input().read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let result = json_repair::repair_json(&text);
+        if result.fixed {
+            if result.text != text {
+                let input = self.input().clone();
+                input.update(cx, |state, cx| state.set_value(&result.text, window, cx));
+            }
+            let count: usize = result.actions.iter().map(|action| action.count).sum();
+            self.repair_report = if count == 0 {
+                None
+            } else {
+                Some(i18n::t_with(
+                    lang,
+                    "tools.json_formatter.repair_applied",
+                    &[("count", &count.to_string())],
+                ))
+            };
+            self.format(window, cx);
+        } else {
+            self.repair_report =
+                Some(i18n::t(lang, "tools.json_formatter.repair_failed").to_string());
+        }
     }
 
     /// 转义 / 去除转义 / 展开嵌套都会直接改写输出框；统一清理上一轮结果。
@@ -889,6 +921,17 @@ impl JsonFormatterView {
                 }),
             ),
             config::header_action(
+                "json-repair",
+                i18n::t(lang, "tools.json_formatter.repair"),
+                Some("wrench"),
+                cx,
+                cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.json_formatter_mut() {
+                        view.repair(lang, window, cx);
+                    }
+                }),
+            ),
+            config::header_action(
                 "json-minify",
                 i18n::t(lang, "tools.json_formatter.minify"),
                 Some("minimize-2"),
@@ -969,7 +1012,12 @@ impl JsonFormatterView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Editor::new(self.input()).h_full().w_full())
+                .flex()
+                .flex_col()
+                .child(div().flex_1().min_h_0().child(Editor::new(self.input()).h_full().w_full()))
+                .children(self.repair_report.as_ref().map(|report| {
+                    repair_report_bar(report, cx)
+                }))
                 .into_any_element(),
             config::editor_status(
                 &input_text,
@@ -1014,7 +1062,17 @@ impl JsonFormatterView {
                 .min_h_0()
                 .w_full()
                 .child(config::error_banner(error, cx));
-            if let Some((line, column)) = self.error_location {
+            let diagnostic = json_repair::locate_json_error(&input_text);
+            let location = diagnostic.as_ref().map_or(self.error_location, |diagnostic| {
+                Some((diagnostic.line as usize, diagnostic.column as usize))
+            });
+            if let Some((line, column)) = location {
+                let mut label = format!("L{line}:C{column}");
+                if let Some(diagnostic) = diagnostic.as_ref() {
+                    let key = format!("tools.json_formatter.diag_{}", diagnostic.kind.key());
+                    label.push_str(" · ");
+                    label.push_str(i18n::t(lang, &key));
+                }
                 body = body.child(
                     div()
                         .flex_shrink_0()
@@ -1024,7 +1082,7 @@ impl JsonFormatterView {
                         .py(px(2.))
                         .text_size(px(10.))
                         .text_color(theme.muted_foreground)
-                        .child(format!("L{line}:C{column}")),
+                        .child(label),
                 );
             }
             body.into_any_element()
@@ -1131,6 +1189,48 @@ where
 }
 
 /// 输入框下方的轻提示条（展开结果 / 智能解析失败等），不占用标题栏。
+/// 修复报告条：仅显式「修复」动作后出现，如实说明修了什么 / 修不动。
+fn repair_report_bar(text: &str, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .border_t_1()
+        .border_color(theme.border)
+        .bg(theme.muted)
+        .px(px(8.))
+        .py(px(4.))
+        .text_size(px(11.))
+        .text_color(theme.muted_foreground)
+        .child(menu_icon("wrench", theme.muted_foreground))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .truncate()
+                .child(text.to_string()),
+        )
+        .child(
+            div()
+                .id("json-repair-report-close")
+                .flex_shrink_0()
+                .cursor_pointer()
+                .hover(|style| style.bg(theme.accent))
+                .rounded(px(3.))
+                .p(px(2.))
+                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.json_formatter_mut() {
+                        view.repair_report = None;
+                    }
+                    cx.notify();
+                }))
+                .child(menu_icon("x", theme.muted_foreground)),
+        )
+        .into_any_element()
+}
+
 fn notice_bar(text: &str, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
