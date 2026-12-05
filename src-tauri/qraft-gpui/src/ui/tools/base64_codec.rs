@@ -10,7 +10,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use gpui::component::input::{Editor, EditorState};
+use gpui::component::input::{Editor, EditorState, InputEvent};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -20,6 +20,7 @@ use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled,
     Subscription, Window, div, px,
 };
+use std::time::Duration;
 
 use crate::i18n::{self, Lang};
 use crate::service::tools::ToolService;
@@ -275,6 +276,9 @@ pub struct Base64View {
     task: Option<gpui::Task<()>>,
     _encode_sub: Subscription,
     _decode_sub: Subscription,
+    _input_sub: Subscription,
+    auto_task: Option<gpui::Task<()>>,
+    window_handle: gpui::AnyWindowHandle,
 }
 
 impl Base64View {
@@ -317,20 +321,34 @@ impl Base64View {
         // 读到新选中的模式，并在切换模式时清空上一次的输出。
         let encode_sub = cx.subscribe(
             &encode_mode,
-            |this: &mut ToolView, _, _: &SelectEvent<SearchableVec<&'static str>>, cx| {
+            |this: &mut ToolView, _window, _: &SelectEvent<SearchableVec<&'static str>>, cx| {
                 if let Some(view) = this.base64_mut() {
                     view.reset_workspace();
+                    view.schedule_auto_run(cx);
                 }
                 cx.notify();
             },
         );
         let decode_sub = cx.subscribe(
             &decode_mode,
-            |this: &mut ToolView, _, _: &SelectEvent<SearchableVec<&'static str>>, cx| {
+            |this: &mut ToolView, _window, _: &SelectEvent<SearchableVec<&'static str>>, cx| {
                 if let Some(view) = this.base64_mut() {
                     view.reset_workspace();
+                    view.schedule_auto_run(cx);
                 }
                 cx.notify();
+            },
+        );
+        // 文本类模式与 Tauri 一致：输入停顿 400ms 自动执行，清空时立即清空输出。
+        let input_sub = cx.subscribe(
+            &input,
+            |this: &mut ToolView, _window, event: &InputEvent, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                if let Some(view) = this.base64_mut() {
+                    view.schedule_auto_run(cx);
+                }
             },
         );
         Self {
@@ -350,7 +368,32 @@ impl Base64View {
             task: None,
             _encode_sub: encode_sub,
             _decode_sub: decode_sub,
+            _input_sub: input_sub,
+            auto_task: None,
+            window_handle: window.window_handle(),
         }
+    }
+
+    /// 文本输入停顿 400ms 后自动执行；重复调用会取消上一轮计时（防抖）。
+    fn schedule_auto_run(&mut self, cx: &Context<ToolView>) {
+        if self.is_file_mode(cx) {
+            return;
+        }
+        self.auto_task.take();
+        let executor = cx.background_executor().clone();
+        let handle = self.window_handle;
+        self.auto_task = Some(cx.spawn(async move |this, cx| {
+            executor.timer(Duration::from_millis(400)).await;
+            let _ = handle.update(cx, |_, window, app| {
+                let _ = this.update(app, |this: &mut ToolView, cx| {
+                    if let Some(view) = this.base64_mut()
+                        && !view.is_file_mode(cx)
+                    {
+                        view.run_text(window, cx);
+                    }
+                });
+            });
+        }));
     }
 
     /// 清空执行产物（输出 / 状态 / 文件信息），输入文本保留。
@@ -487,7 +530,37 @@ impl Base64View {
     }
 
     /// 文件类编码：选择文件并读入内存。
-    fn pick_file(&mut self, cx: &mut Context<ToolView>) {
+    /// 拖入文件：仅编码方向的文件类模式接收，读入后立即编码。
+    fn load_dropped(
+        &mut self,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if !self.encode || !self.is_file_mode(cx) {
+            return;
+        }
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                self.file_name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned());
+                self.file_bytes = Some(bytes);
+                self.error = None;
+                self.run(window, cx);
+            }
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    Lang::ZhCn,
+                    "tools.base64_codec.read_failed",
+                    &[("message", &error.to_string())],
+                ));
+                cx.notify();
+            }
+        }
+    }
+
+    fn pick_file(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let mode = self.mode(cx);
         let mut dialog = rfd::FileDialog::new();
         let extensions = mode_extensions(mode.id);
@@ -504,6 +577,7 @@ impl Base64View {
                     .map(|name| name.to_string_lossy().into_owned());
                 self.file_bytes = Some(bytes);
                 self.error = None;
+                self.run(window, cx);
             }
             Err(error) => {
                 self.error = Some(i18n::t_with(
@@ -780,9 +854,9 @@ impl Base64View {
                     i18n::t(lang, "tools.base64_codec.choose_file"),
                     Some("folder-open"),
                     cx,
-                    cx.listener(|this: &mut ToolView, _, _, cx| {
+                    cx.listener(|this: &mut ToolView, _, window, cx| {
                         if let Some(view) = this.base64_mut() {
-                            view.pick_file(cx);
+                            view.pick_file(window, cx);
                         }
                     }),
                 )],
@@ -864,6 +938,11 @@ impl Base64View {
 
         div()
             .id("base64-codec")
+            .on_drop(config::drop_paths(cx, |this, path, window, cx| {
+                if let Some(view) = this.base64_mut() {
+                    view.load_dropped(&path, window, cx);
+                }
+            }))
             .flex()
             .flex_col()
             .flex_1()
