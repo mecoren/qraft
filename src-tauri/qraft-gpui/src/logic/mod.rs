@@ -21,3 +21,6 @@ pub mod ulid;
 pub mod xml_fmt;
 pub mod xsd;
 pub mod yaml_fmt;
+
+#[cfg(windows)]
+pub mod video_decode;

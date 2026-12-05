@@ -65,6 +65,11 @@ rqrr = "0.7"
 jsonpath-rust = "1.0"
 regex = "1"
 # 单实例命名 mutex 与「已在运行」提示框；只在 Windows 目标编译。
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",

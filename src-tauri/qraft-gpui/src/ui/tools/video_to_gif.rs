@@ -1,8 +1,7 @@
 //! 视频转 GIF（GPUI 视图）。
 //!
-//! GPUI 壳没有视频解码器（无 `<video>` / FFmpeg），因此本视图只接受动画 GIF
-//! 与图片序列（多选图片按文件名顺序组成序列），真正的视频文件会明确提示
-//! 当前构建已降级、无法解码，而不是静默失败。
+//! 视频解码走 Windows Media Foundation（系统解码器），GIF/图片序列沿用
+//! `image` crate；统一转成 RGBA 帧后进入同一套缩放、调色板与 LZW 编码管线。
 //!
 //! 编码全部在后台线程完成：读取/解码、等比缩放、中位切分调色板与 LZW 压缩
 //! 都在 [`video_to_gif_gif`] 中实现，UI 线程只负责收集参数、渲染首帧预览与
@@ -78,13 +77,15 @@ struct SourceFrame {
 enum SourceKind {
     AnimatedGif,
     StillSequence,
+    /// Media Foundation 解码出的视频帧（已按 15fps 抽帧）。
+    Video,
 }
 
 impl Source {
     /// 片段总时长(ms);图片序列按当前目标帧率折算。
     fn duration_ms(&self, fps: u32) -> u64 {
         match self.kind {
-            SourceKind::AnimatedGif => self
+            SourceKind::AnimatedGif | SourceKind::Video => self
                 .frames
                 .iter()
                 .map(|frame| u64::from(frame.delay_ms))
@@ -109,14 +110,15 @@ impl Source {
                 u32::try_from(total / count).unwrap_or(10).max(10)
             }
             SourceKind::StillSequence => (1000 / fps.max(1)).max(10),
+            SourceKind::Video => 1000 / fps.max(1),
         }
     }
 }
 
 /// 载入失败原因(用于选择对应的本地化提示)。
 enum LoadFailure {
-    /// 选中了真正的视频文件:当前 GPUI 构建没有视频解码器。
-    MissingVideoDecoder,
+    /// 视频解码失败（格式不受支持/文件损坏）。
+    VideoDecode(String),
     /// GIF / 图片解码失败或序列尺寸不一致。
     Decode,
 }
@@ -167,7 +169,7 @@ impl VideoToGifView {
                 .default_value("3")
                 .placeholder(i18n::t(lang, "tools.video_to_gif.label_end"))
         });
-        Self {
+        let mut view = Self {
             fps,
             width,
             start,
@@ -179,7 +181,11 @@ impl VideoToGifView {
             status: None,
             busy: false,
             task: None,
+        };
+        if let Ok(path) = std::env::var("QRAFT_GPUI_VIDEO_SAMPLE") {
+            view.load_paths(vec![PathBuf::from(path)], lang, window, cx);
         }
+        view
     }
 
     /// 选择素材:GIF / 图片可多选(多张图片按选择顺序组成序列)。
@@ -218,7 +224,7 @@ impl VideoToGifView {
                 .background_executor()
                 .spawn(async move { load_sources(&paths) })
                 .await;
-            let _ = this.update_in(async_cx, |this, _window, cx| {
+            let _ = this.update_in(async_cx, |this, window, cx| {
                 let Some(view) = this.video_to_gif_mut() else {
                     return;
                 };
@@ -236,11 +242,13 @@ impl VideoToGifView {
                         view.source = Some(source);
                         view.result = None;
                         view.error = None;
+                        if std::env::var("QRAFT_GPUI_VIDEO_ENCODE").is_ok() {
+                            view.encode(lang, window, cx);
+                        }
                     }
-                    Err(LoadFailure::MissingVideoDecoder) => {
+                    Err(LoadFailure::VideoDecode(message)) => {
                         view.error = Some(format!(
-                            "{} · {}",
-                            i18n::t(lang, "tools.text_compare.degraded_badge"),
+                            "{}: {message}",
                             i18n::t(lang, "tools.video_to_gif.error_decode")
                         ));
                         view.status = None;
@@ -562,11 +570,7 @@ impl VideoToGifView {
                 .into_any_element()
         };
 
-        let title = format!(
-            "{} · {}",
-            i18n::t(lang, "tools.video_to_gif.section_video"),
-            i18n::t(lang, "tools.text_compare.degraded_badge")
-        );
+        let title = i18n::t(lang, "tools.video_to_gif.section_video").to_string();
         let pane = config::text_pane(title, actions, body, cx);
 
         div()
@@ -599,7 +603,42 @@ fn load_sources(paths: &[PathBuf]) -> Result<Source, LoadFailure> {
         .iter()
         .any(|path| has_extension(path, VIDEO_EXTENSIONS))
     {
-        return Err(LoadFailure::MissingVideoDecoder);
+        let path = paths
+            .iter()
+            .find(|path| has_extension(path, VIDEO_EXTENSIONS))
+            .ok_or(LoadFailure::Decode)?;
+        // Media Foundation 在已初始化的 GPUI 线程池 STA 上可能死锁；
+        // 用独立线程（MTA）解码，再回投结果。
+        let decode_path = path.clone();
+        let decoded = std::thread::spawn(move || {
+            crate::logic::video_decode::decode_video(&decode_path, 15, MAX_FRAMES)
+        })
+        .join()
+        .map_err(|_| LoadFailure::VideoDecode("decode thread panicked".to_string()))?
+        .map_err(LoadFailure::VideoDecode)?;
+        if decoded.width > MAX_DIM
+            || decoded.height > MAX_DIM
+            || decoded.width == 0
+            || decoded.height == 0
+        {
+            return Err(LoadFailure::VideoDecode(
+                "video dimensions exceed limit".to_string(),
+            ));
+        }
+        return Ok(Source {
+            name: file_name(path),
+            width: decoded.width,
+            height: decoded.height,
+            frames: decoded
+                .frames
+                .into_iter()
+                .map(|rgba| SourceFrame {
+                    rgba,
+                    delay_ms: decoded.delay_ms,
+                })
+                .collect(),
+            kind: SourceKind::Video,
+        });
     }
 
     if paths.len() == 1 && has_extension(first, GIF_EXTENSIONS) {
