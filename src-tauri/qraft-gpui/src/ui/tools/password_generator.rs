@@ -1,9 +1,10 @@
 //! 密码生成器（M3）：纯本地生成，参数与熵提示对齐 TS 版。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState, Input, InputState};
+use gpui::component::progress::Progress;
 use gpui::component::switch::Switch;
-use gpui::component::{ActiveTheme, Sizable};
+use gpui::component::{ActiveTheme, Disableable, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
     px,
@@ -18,7 +19,7 @@ use crate::ui::tools::config;
 pub struct PasswordGeneratorView {
     length: gpui::Entity<InputState>,
     count: gpui::Entity<InputState>,
-    output: gpui::Entity<TextareaState>,
+    output: gpui::Entity<EditorState>,
     lower: bool,
     upper: bool,
     digits: bool,
@@ -28,7 +29,7 @@ pub struct PasswordGeneratorView {
 }
 
 impl PasswordGeneratorView {
-    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+    pub fn new(_lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let length = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("16")
@@ -39,10 +40,7 @@ impl PasswordGeneratorView {
                 .placeholder("5")
                 .default_value("5")
         });
-        let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(i18n::t(lang, "tools.password_generator.output_title"))
-        });
+        let output = cx.new(|cx| EditorState::new(window, cx).line_number(true).language("text"));
         Self {
             length,
             count,
@@ -108,28 +106,56 @@ impl PasswordGeneratorView {
         let theme = cx.theme();
         let options = self.options(cx);
         let entropy = options.entropy();
-        let strength_key = if entropy >= 128 {
-            "tools.password_generator.strength_very_strong"
+        let no_type = !(self.lower || self.upper || self.digits || self.symbols);
+        let (strength_key, percent) = if entropy >= 128 {
+            ("tools.password_generator.strength_very_strong", 100.)
         } else if entropy >= 80 {
-            "tools.password_generator.strength_strong"
+            ("tools.password_generator.strength_strong", 80.)
         } else if entropy >= 60 {
-            "tools.password_generator.strength_medium"
+            ("tools.password_generator.strength_medium", 60.)
         } else if entropy >= 40 {
-            "tools.password_generator.strength_below_average"
+            ("tools.password_generator.strength_below_average", 40.)
         } else {
-            "tools.password_generator.strength_weak"
+            ("tools.password_generator.strength_weak", 20.)
         };
-        let strength = i18n::t_with(
-            lang,
-            "tools.password_generator.strength_with_entropy",
-            &[
-                ("label", i18n::t(lang, strength_key)),
-                ("entropy", &entropy.to_string()),
-            ],
-        );
+        let strength = if no_type {
+            i18n::t(lang, "tools.password_generator.no_type_selected").to_string()
+        } else {
+            i18n::t_with(
+                lang,
+                "tools.password_generator.strength_with_entropy",
+                &[
+                    ("label", i18n::t(lang, strength_key)),
+                    ("entropy", &entropy.to_string()),
+                ],
+            )
+        };
+
+        let mut charsets = div().flex().flex_wrap().items_center().gap_x(px(12.)).gap_y(px(4.));
+        for (id, label, checked, set) in [
+            ("pwd-lower", "lowercase", self.lower, 0_u8),
+            ("pwd-upper", "uppercase", self.upper, 1),
+            ("pwd-digits", "digits", self.digits, 2),
+            ("pwd-symbols", "symbols", self.symbols, 3),
+            (
+                "pwd-ambiguous",
+                "exclude_ambiguous",
+                self.exclude_ambiguous,
+                4,
+            ),
+        ] {
+            charsets = charsets.child(labeled_switch(
+                id,
+                i18n::t(lang, &format!("tools.password_generator.{label}")),
+                checked,
+                set,
+                cx,
+            ));
+        }
 
         let rows = vec![
-            config::config_row(
+            config::config_row_icon(
+                "key-round",
                 i18n::t(lang, "tools.password_generator.length"),
                 None,
                 Input::new(&self.length)
@@ -138,8 +164,19 @@ impl PasswordGeneratorView {
                     .into_any_element(),
                 cx,
             ),
-            config::config_row(
-                i18n::t(lang, "tools.password_generator.count"),
+            config::config_row_icon(
+                "type",
+                i18n::t(lang, "tools.password_generator.caption_charsets"),
+                Some(i18n::t(
+                    lang,
+                    "tools.password_generator.caption_charsets_hint",
+                )),
+                charsets.into_any_element(),
+                cx,
+            ),
+            config::config_row_icon(
+                "list-ordered",
+                i18n::t(lang, "tools.password_generator.caption_count"),
                 None,
                 Input::new(&self.count)
                     .small()
@@ -147,131 +184,87 @@ impl PasswordGeneratorView {
                     .into_any_element(),
                 cx,
             ),
-            config::config_row(
-                i18n::t(lang, "tools.password_generator.caption_charsets"),
-                None,
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_x(px(10.))
-                    .gap_y(px(4.))
-                    .child(switch(
-                        "pwd-lower",
-                        self.lower,
-                        i18n::t(lang, "tools.password_generator.lowercase"),
-                        cx,
-                        |this, checked, cx| {
-                            if let Some(view) = this.password_mut() {
-                                view.lower = *checked;
-                                cx.notify();
-                            }
-                        },
-                    ))
-                    .child(switch(
-                        "pwd-upper",
-                        self.upper,
-                        i18n::t(lang, "tools.password_generator.uppercase"),
-                        cx,
-                        |this, checked, cx| {
-                            if let Some(view) = this.password_mut() {
-                                view.upper = *checked;
-                                cx.notify();
-                            }
-                        },
-                    ))
-                    .child(switch(
-                        "pwd-digits",
-                        self.digits,
-                        i18n::t(lang, "tools.password_generator.digits"),
-                        cx,
-                        |this, checked, cx| {
-                            if let Some(view) = this.password_mut() {
-                                view.digits = *checked;
-                                cx.notify();
-                            }
-                        },
-                    ))
-                    .child(switch(
-                        "pwd-symbols",
-                        self.symbols,
-                        i18n::t(lang, "tools.password_generator.symbols"),
-                        cx,
-                        |this, checked, cx| {
-                            if let Some(view) = this.password_mut() {
-                                view.symbols = *checked;
-                                cx.notify();
-                            }
-                        },
-                    ))
-                    .child(switch(
-                        "pwd-ambiguous",
-                        self.exclude_ambiguous,
-                        i18n::t(lang, "tools.password_generator.exclude_ambiguous"),
-                        cx,
-                        |this, checked, cx| {
-                            if let Some(view) = this.password_mut() {
-                                view.exclude_ambiguous = *checked;
-                                cx.notify();
-                            }
-                        },
-                    ))
-                    .into_any_element(),
-                cx,
-            ),
-            config::config_row(
-                i18n::t(lang, "tools.password_generator.strength_title"),
-                None,
-                div()
-                    .text_size(px(11.))
-                    .text_color(theme.muted_foreground)
-                    .child(strength)
-                    .into_any_element(),
-                cx,
-            ),
         ];
 
-        let actions = vec![
-            Button::new("pwd-generate")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.password_generator.generate"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.password_mut() {
-                        view.generate(window, cx);
-                    }
-                }))
-                .into_any_element(),
-            Button::new("pwd-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.password_mut() {
-                        let value = view.output.read(cx).value().to_string();
-                        if !value.is_empty() {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+        let strength_strip = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .px(px(16.))
+            .py(px(10.))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t(lang, "tools.password_generator.strength_title")),
+            )
+            .child(
+                Progress::new("pwd-strength")
+                    .value(if no_type { 0. } else { percent })
+                    .w(px(160.))
+                    .h(px(6.))
+                    .color(theme.primary),
+            )
+            .child(div().text_size(px(12.)).child(strength))
+            .child(div().flex_1())
+            .child(
+                Button::new("pwd-generate")
+                    .small()
+                    .primary()
+                    .icon(icon("refresh-cw", theme.foreground))
+                    .label(i18n::t(lang, "tools.password_generator.generate"))
+                    .disabled(no_type)
+                    .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                        if let Some(view) = this.password_mut() {
+                            view.generate(window, cx);
                         }
+                    })),
+            );
+
+        let copy_action = config::header_action(
+            "pwd-copy",
+            i18n::t(lang, "chrome.copy"),
+            Some("copy"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.password_mut() {
+                    let value = view.output.read(cx).value().to_string();
+                    if !value.is_empty() {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                     }
-                }))
-                .into_any_element(),
-        ];
-        let header = config::pane_header(
-            i18n::t(lang, "tools.password_generator.output_title").to_string(),
-            actions,
-            theme.border,
-            theme.popover,
+                }
+            }),
         );
+
+        let output_text = self.output.read(cx).value().to_string();
+        let cursor = self.output.read(cx).cursor_position();
         let body = self.error.as_ref().map_or_else(
             || {
                 div()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.output).readonly(true).h_full().w_full())
+                    .child(Editor::new(&self.output).readonly(true).h_full().w_full())
                     .into_any_element()
             },
             |error| config::error_banner(error, cx),
+        );
+        let output_pane = config::editor_pane(
+            i18n::t(lang, "tools.password_generator.output_title").to_string(),
+            vec![copy_action],
+            body,
+            config::editor_status(
+                &output_text,
+                cursor.line + 1,
+                cursor.character + 1,
+                2,
+                if output_text.contains("\r\n") { "CRLF" } else { "LF" },
+                cx,
+            ),
+            cx,
         );
 
         div()
@@ -285,30 +278,48 @@ impl PasswordGeneratorView {
                 rows,
                 cx,
             ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(header)
-                    .child(body),
-            )
+            .child(strength_strip)
+            .child(div().flex_1().min_h_0().child(output_pane))
             .into_any_element()
     }
 }
 
-fn switch(
+
+
+/// 配置行里的「开关 + 文字」组（对齐 Tauri `label` 包裹 Switch 的写法）。
+fn labeled_switch(
     id: &'static str,
-    checked: bool,
     label: &'static str,
+    checked: bool,
+    which: u8,
     cx: &Context<ToolView>,
-    handler: impl Fn(&mut ToolView, &bool, &mut Context<ToolView>) + 'static,
-) -> impl IntoElement {
-    Switch::new(id)
-        .checked(checked)
-        .label(label)
-        .on_click(cx.listener(move |this: &mut ToolView, checked, _, cx| {
-            handler(this, checked, cx);
-        }))
+) -> gpui::AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(Switch::new(id).checked(checked).on_click(cx.listener(
+            move |this: &mut ToolView, next: &bool, _, cx| {
+                if let Some(view) = this.password_mut() {
+                    match which {
+                        0 => view.lower = *next,
+                        1 => view.upper = *next,
+                        2 => view.digits = *next,
+                        3 => view.symbols = *next,
+                        _ => view.exclude_ambiguous = *next,
+                    }
+                }
+                cx.notify();
+            },
+        )))
+        .child(div().text_size(px(12.)).child(label))
+        .into_any_element()
+}
+
+/// 14px 主题色图标（动作按钮前缀）。
+fn icon(name: &'static str, color: gpui::Hsla) -> gpui::component::Icon {
+    gpui::component::Icon::empty()
+        .path(crate::ui::icon_path(name))
+        .size(px(14.))
+        .text_color(color)
 }

@@ -58,7 +58,23 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .child(view.clone())
+                    .px(px(12.))
+                    .pt(px(8.))
+                    .pb(px(12.))
+                    .child(
+                        div()
+                            .id("tool-shell")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.popover)
+                            .child(view.clone()),
+                    )
                     .into_any_element()
             }
         }

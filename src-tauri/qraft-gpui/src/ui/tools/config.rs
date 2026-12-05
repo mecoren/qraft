@@ -3,85 +3,135 @@
 //! 与仓库前端约定一致：左侧 96px caption 微标签列，右侧控件列占满并允许
 //! 换行；行级说明通过 caption 的原生 title 浮层展示（M2 的全局限定浮层）。
 
-use gpui::component::ActiveTheme;
+use gpui::component::{ActiveTheme, Icon};
 use gpui::{
-    AnyElement, App, Context, Hsla, InteractiveElement, IntoElement, ParentElement, Styled, div, px,
+    AnyElement, App, Context, Hsla, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, px,
 };
 
 use crate::ui::tools::ToolView;
 
-/// 配置区容器：顶部一行「配置」+ 右侧说明，下面是若干 `config_row`。
+/// 配置区：扁平区块，顶部 28px「配置 + 行内说明」标题行 + 若干 `config_row`。
+///
+/// 外框由工具页卡片提供；这里只画标题行下边线与行间分隔线，对齐 Tauri
+/// `ConfigSection` 的紧凑标题行变体（h-7 / px-3 / border-b）。
 pub fn config_section(
     header_hint: &'static str,
     rows: Vec<AnyElement>,
     cx: &App,
 ) -> impl IntoElement {
     let theme = cx.theme();
-    let mut container = div()
+    let mut title = div().flex().min_w_0().items_center().gap(px(8.)).child(
+        div()
+            .flex_shrink_0()
+            .text_size(px(12.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(theme.foreground)
+            .child("配置"),
+    );
+    if !header_hint.is_empty() {
+        title = title.child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.))
+                .text_color(theme.muted_foreground)
+                .child(header_hint),
+        );
+    }
+
+    div()
         .id("tool-config-section")
         .flex_shrink_0()
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .mx(px(12.))
-        .mt(px(12.))
-        .mb(px(6.))
-        .px(px(12.))
-        .py(px(8.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.popover);
-
-    let mut header = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .h(px(24.))
-        .text_size(px(11.))
-        .text_color(theme.muted_foreground)
-        .child("配置");
-    if !header_hint.is_empty() {
-        header = header.child(header_hint);
-    }
-    container = container.child(header);
-
-    container.children(rows)
+        .child(
+            div()
+                .flex()
+                .h(px(28.))
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .border_b_1()
+                .border_color(theme.border)
+                .px(px(12.))
+                .child(title),
+        )
+        .children(rows)
 }
 
-/// 单行配置：caption（96px）+ 控件列。
+/// 单行配置：caption（96px 微标签列）+ 控件列（占满并换行）。
 pub fn config_row(
     caption: &'static str,
     caption_hint: Option<&'static str>,
     control: AnyElement,
     cx: &App,
 ) -> AnyElement {
+    config_row_inner(None, caption, caption_hint, control, cx)
+}
+
+/// 带图标的 `config_row`：caption 前缀图标，对齐 Tauri 配置行（如 Binary）。
+pub fn config_row_icon(
+    icon: &'static str,
+    caption: &'static str,
+    caption_hint: Option<&'static str>,
+    control: AnyElement,
+    cx: &App,
+) -> AnyElement {
+    config_row_inner(Some(icon), caption, caption_hint, control, cx)
+}
+
+fn config_row_inner(
+    icon: Option<&'static str>,
+    caption: &'static str,
+    caption_hint: Option<&'static str>,
+    control: AnyElement,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
-    let caption_color = theme.muted_foreground;
-    // captionHint 在 M2 接入全局 title 浮层；M3 先只渲染 caption，避免挤压控件列。
-    let _ = caption_hint;
-    let label = div()
+    let mut label = div()
+        .flex()
         .w(px(96.))
         .flex_shrink_0()
-        .h(px(20.))
-        .text_size(px(11.))
-        .text_color(caption_color)
-        .child(caption);
+        .items_center()
+        .gap(px(6.));
+    if let Some(icon) = icon {
+        label = label.child(
+            Icon::empty()
+                .path(crate::ui::icon_path(icon))
+                .size(px(14.))
+                .text_color(theme.muted_foreground),
+        );
+    }
+    let _ = caption_hint;
+    let label = label.child(
+        div()
+            .min_w_0()
+            .truncate()
+            .text_size(px(12.))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(theme.muted_foreground)
+            .child(caption),
+    );
 
     div()
         .flex()
-        .flex_wrap()
         .items_center()
-        .gap_x(px(12.))
-        .gap_y(px(6.))
+        .gap_x(px(16.))
+        .gap_y(px(8.))
+        .px(px(16.))
+        .py(px(10.))
+        .border_b_1()
+        .border_color(theme.border)
         .child(label)
         .child(
             div()
+                .min_w_0()
                 .flex_1()
-                .min_w(px(120.))
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(8.))
                 .child(control),
         )
         .into_any_element()
@@ -149,29 +199,31 @@ pub fn editor_pane(
         .into_any_element()
 }
 
-/// 编辑器状态栏：字符 / 行数 / 缩进 / EOL。
-pub fn editor_status(text: &str, tab_size: usize, eol: &str, cx: &App) -> AnyElement {
+/// 编辑器状态栏：字符数 / 行列 / 缩进 / EOL（右对齐，对齐 Tauri `CodeEditor`）。
+pub fn editor_status(
+    text: &str,
+    line: u32,
+    column: u32,
+    tab_size: usize,
+    eol: &str,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let chars = text.chars().count();
-    let lines = if text.is_empty() {
-        1
-    } else {
-        text.lines().count().max(1)
-    };
     div()
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_end()
-        .gap(px(10.))
-        .h(px(22.))
+        .gap(px(8.))
+        .h(px(24.))
         .px(px(8.))
         .border_t_1()
-        .border_color(theme.border)
-        .text_size(px(10.))
+        .border_color(theme.input)
+        .text_size(px(12.))
         .text_color(theme.muted_foreground)
         .child(format!("{chars} 字符"))
-        .child(format!("{lines} 行"))
+        .child(format!("行 {line}, 列 {column}"))
         .child(format!("空格:{tab_size}"))
         .child(eol.to_string())
         .into_any_element()
@@ -260,6 +312,43 @@ pub fn empty_hint(text: &'static str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// 面板标题栏内的文字 / 图标动作按钮（对齐 Tauri 的 HeaderAction：26px 高、
+/// 12px 文字、明文按钮，非实心主按钮）。
+pub fn header_action(
+    id: &'static str,
+    label: impl Into<gpui::SharedString>,
+    icon: Option<&'static str>,
+    cx: &App,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let foreground = theme.foreground;
+    let hover_bg = theme.accent;
+
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .h(px(26.))
+        .rounded(px(4.))
+        .px(px(6.))
+        .text_size(px(12.))
+        .text_color(muted)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg).text_color(foreground))
+        .children(icon.map(|name| {
+            Icon::empty()
+                .path(crate::ui::icon_path(name))
+                .size(px(14.))
+                .text_color(muted)
+        }))
+        .child(label.into())
+        .on_click(on_click)
+        .into_any_element()
+}
+
 /// 面板标题栏（26px），与证书解码器等结果面板同构。
 pub fn pane_header(
     title: String,
@@ -283,7 +372,8 @@ pub fn pane_header(
                 .min_w_0()
                 .flex_1()
                 .truncate()
-                .text_size(px(11.))
+                .pl(px(4.))
+                .text_size(px(12.))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .child(title),
         )

@@ -13,10 +13,9 @@
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{Editor, EditorState, Input, InputState};
 use gpui::component::searchable_list::SearchableVec;
-use gpui::component::select::{Select, SelectState};
-use gpui::component::switch::Switch;
+use gpui::component::select::SelectState;
 use jsonpath_rust::JsonPath as _;
-use gpui::component::{ActiveTheme, Disableable, IndexPath, Sizable};
+use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
@@ -108,7 +107,7 @@ pub struct JsonFormatterView {
 }
 
 impl JsonFormatterView {
-    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+    pub fn new(_lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let indent = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(INDENT_OPTIONS.to_vec()),
@@ -120,8 +119,7 @@ impl JsonFormatterView {
         let input = cx.new(|cx| {
             let state = EditorState::new(window, cx)
                 .language("json")
-                .line_number(true)
-                .placeholder(i18n::t(lang, "tools.json_formatter.input_title"));
+                .line_number(true);
             // 证据/开发覆盖：启动即填入 JSON 样本，便于截图核对高亮与行号。
             match std::env::var("QRAFT_GPUI_JSON_SAMPLE") {
                 Ok(sample) => state.default_value(sample),
@@ -131,8 +129,7 @@ impl JsonFormatterView {
         let output = cx.new(|cx| {
             let state = EditorState::new(window, cx)
                 .language("json")
-                .line_number(true)
-                .placeholder(i18n::t(lang, "tools.json_formatter.empty_output"));
+                .line_number(true);
             match std::env::var("QRAFT_GPUI_JSON_OUTPUT_SAMPLE") {
                 Ok(sample) => state.default_value(sample),
                 Err(_) => state,
@@ -191,18 +188,16 @@ impl JsonFormatterView {
     }
 
     /// 新建标签页（空文档，标题按创建序号递增）。
-    pub fn add_tab(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
+    pub fn add_tab(&mut self, _lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
         let input = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("json")
                 .line_number(true)
-                .placeholder(i18n::t(lang, "tools.json_formatter.input_title"))
         });
         let output = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("json")
                 .line_number(true)
-                .placeholder(i18n::t(lang, "tools.json_formatter.empty_output"))
         });
         let title = format!("json-{}", self.next_tab_id);
         self.next_tab_id += 1;
@@ -484,59 +479,60 @@ impl JsonFormatterView {
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
-        let rows = vec![
-            config::config_row(
-                i18n::t(lang, "tools.json_formatter.indent"),
-                None,
-                Select::new(&self.indent)
-                    .small()
-                    .w(px(120.))
-                    .into_any_element(),
-                cx,
-            ),
-            config::config_row(
-                i18n::t(lang, "tools.json_formatter.sort"),
-                None,
-                Switch::new("json-sort-keys")
-                    .checked(self.sort_keys)
-                    .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
-                        if let Some(view) = this.json_formatter_mut() {
-                            view.sort_keys = *checked;
-                        }
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                cx,
-            ),
-            config::config_row(
-                i18n::t(lang, "tools.json_formatter.minify"),
-                None,
-                Switch::new("json-minify")
-                    .checked(self.minify)
-                    .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
-                        if let Some(view) = this.json_formatter_mut() {
-                            view.minify = *checked;
-                        }
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                cx,
-            ),
-        ];
 
+        let format_label = if self.loading {
+            i18n::t(lang, "tools.json_formatter.formatting")
+        } else {
+            i18n::t(lang, "tools.json_formatter.format")
+        };
         let input_actions = vec![
-            Button::new("json-clear")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.json_formatter.clear"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action(
+                "json-format",
+                format_label,
+                Some("wand-sparkles"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.json_formatter_mut() {
+                        view.format(window, cx);
+                    }
+                }),
+            ),
+            config::header_action(
+                "json-minify",
+                i18n::t(lang, "tools.json_formatter.minify"),
+                Some("minimize-2"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.json_formatter_mut() {
+                        view.format_with(true, view.sort_keys, window, cx);
+                    }
+                }),
+            ),
+            config::header_action(
+                "json-sort",
+                i18n::t(lang, "tools.json_formatter.sort"),
+                Some("arrow-down-a-z"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.json_formatter_mut() {
+                        view.format_with(view.minify, true, window, cx);
+                    }
+                }),
+            ),
+            config::header_action(
+                "json-clear",
+                i18n::t(lang, "tools.json_formatter.clear"),
+                Some("eraser"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.json_formatter_mut() {
                         view.clear(window, cx);
                     }
                     cx.notify();
-                }))
-                .into_any_element(),
+                }),
+            ),
         ];
+
         let input_text = self.input().read(cx).value().to_string();
         let output_text = self.output().read(cx).value().to_string();
         let (tab_size, _) = self.indent_value(cx);
@@ -551,40 +547,77 @@ impl JsonFormatterView {
                 .w_full()
                 .child(Editor::new(self.input()).h_full().w_full())
                 .into_any_element(),
-            config::editor_status(&input_text, tab_size, eol(&input_text), cx),
+            config::editor_status(
+                &input_text,
+                self.input().read(cx).cursor_position().line + 1,
+                self.input().read(cx).cursor_position().character + 1,
+                tab_size,
+                eol(&input_text),
+                cx,
+            ),
             cx,
         );
 
-        let format_label = if self.loading {
-            i18n::t(lang, "tools.json_formatter.formatting")
-        } else {
-            i18n::t(lang, "tools.json_formatter.format")
-        };
         let output_actions = vec![
-            Button::new("json-format")
-                .small()
-                .primary()
-                .label(format_label)
-                .disabled(self.loading)
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action(
+                "json-view-text",
+                i18n::t(lang, "tools.json_formatter.text_view_label"),
+                Some("align-left"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.json_formatter_mut() {
-                        view.format(window, cx);
+                        if view.tree_mode {
+                            view.toggle_tree(cx);
+                        }
+                        if view.show_jsonpath {
+                            view.toggle_jsonpath(cx);
+                        }
                     }
-                }))
-                .into_any_element(),
-            Button::new("json-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                }),
+            ),
+            config::header_action(
+                "json-view-tree",
+                i18n::t(lang, "tools.json_formatter.tree_view_label"),
+                Some("list-tree"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.json_formatter_mut() {
+                        if !view.tree_mode {
+                            view.toggle_tree(cx);
+                        }
+                        if view.show_jsonpath {
+                            view.toggle_jsonpath(cx);
+                        }
+                    }
+                }),
+            ),
+            config::header_action(
+                "json-view-jsonpath",
+                i18n::t(lang, "tools.json_formatter.jsonpath_view_label"),
+                Some("braces"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.json_formatter_mut()
+                        && !view.show_jsonpath
+                    {
+                        view.toggle_jsonpath(cx);
+                    }
+                }),
+            ),
+            config::header_action(
+                "json-copy",
+                i18n::t(lang, "chrome.copy"),
+                Some("copy"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.json_formatter_mut() {
                         let value = view.output().read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                }),
+            ),
         ];
 
         let output_body = if self.show_jsonpath {
@@ -634,7 +667,14 @@ impl JsonFormatterView {
             i18n::t(lang, "tools.json_formatter.output_title").to_string(),
             output_actions,
             output_body,
-            config::editor_status(&output_text, tab_size, eol(&output_text), cx),
+            config::editor_status(
+                &output_text,
+                self.output().read(cx).cursor_position().line + 1,
+                self.output().read(cx).cursor_position().character + 1,
+                tab_size,
+                eol(&output_text),
+                cx,
+            ),
             cx,
         );
 
@@ -652,15 +692,9 @@ impl JsonFormatterView {
             .flex_1()
             .min_h_0()
             .child(tab_bar(self, lang, cx))
-            .child(toolbar(self, lang, cx))
             .when(self.show_jsonpath, |this| {
                 this.child(jsonpath_bar(self, lang, cx))
             })
-            .child(config::config_section(
-                i18n::t(lang, "tools.json_formatter.config_hint"),
-                rows,
-                cx,
-            ))
             .child(div().flex_1().min_h_0().child(split))
             .into_any_element()
     }
@@ -800,96 +834,6 @@ fn tab_bar(
             .child("+"),
     )
     .into_any_element()
-}
-
-/// 工具栏：格式化 / 压缩 / 排序 / 树形 / 清空 / 复制。
-fn toolbar(
-    view: &JsonFormatterView,
-    lang: Lang,
-    cx: &Context<ToolView>,
-) -> AnyElement {
-    let theme = cx.theme();
-    let mut bar = div()
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .h(px(32.))
-        .px(px(10.))
-        .border_b_1()
-        .border_color(theme.border)
-        .child(
-            Button::new("json-toolbar-format")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.json_formatter.format"))
-                .disabled(view.loading)
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.format(window, cx);
-                    }
-                })),
-        )
-        .child(
-            Button::new("json-toolbar-minify")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.json_formatter.minify"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.format_with(true, view.sort_keys, window, cx);
-                    }
-                })),
-        )
-        .child(
-            Button::new("json-toolbar-sort")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.json_formatter.sort"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.format_with(view.minify, true, window, cx);
-                    }
-                })),
-        )
-        .child(div().flex_1())
-        .child(
-            Button::new("json-toolbar-jsonpath")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.json_formatter.jsonpath_view_label"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.toggle_jsonpath(cx);
-                    }
-                })),
-        )
-        .child(
-            Button::new("json-toolbar-tree")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.json_formatter.tree_view_label"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.toggle_tree(cx);
-                    }
-                })),
-        )
-        .child(
-            Button::new("json-toolbar-clear")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.json_formatter.clear"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        view.clear(window, cx);
-                    }
-                })),
-        );
-    if view.tree_mode {
-        bar = bar.bg(theme.primary.opacity(0.04));
-    }
-    bar.into_any_element()
 }
 
 struct TreeRow {

@@ -72,18 +72,24 @@ const root = blocks.get(':root') ?? {};
 
 function resolver(overrides) {
   const merged = { ...root, ...overrides };
-  const seen = new Set();
   const resolveVar = (name) => {
-    if (seen.has(name)) return null;
-    seen.add(name);
-    const value = merged[name];
-    if (value === undefined) return null;
-    const ref = /^var\(\s*--([a-z0-9-]+)\s*(?:,\s*(.*))?\)$/.exec(value);
-    if (ref) {
-      const resolved = resolveVar(ref[1]);
-      return resolved ?? (ref[2] ? parseColor(ref[2]) : null);
-    }
-    return parseColor(value);
+    // 循环检测按「单次解析」隔离：`seen` 若跨 token 共享，会让先被别的
+    // token 通过 var() 引用过的名字在后来的顶层解析里被误判成循环而丢弃
+    // （历史 bug：`--kpi-accent: var(--primary)` 导致 primary 丢失）。
+    const seen = new Set();
+    const walk = (candidate) => {
+      if (seen.has(candidate)) return null;
+      seen.add(candidate);
+      const value = merged[candidate];
+      if (value === undefined) return null;
+      const ref = /^var\(\s*--([a-z0-9-]+)\s*(?:,\s*(.*))?\)$/.exec(value);
+      if (ref) {
+        const resolved = walk(ref[1]);
+        return resolved ?? (ref[2] ? parseColor(ref[2]) : null);
+      }
+      return parseColor(value);
+    };
+    return walk(name);
   };
   return { merged, resolveVar };
 }
