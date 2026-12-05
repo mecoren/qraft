@@ -1,4 +1,4 @@
-//! XML/XSD 校验（M3，降级）：良构性 + 根元素声明检查。
+//! XML/XSD 结构校验：良构性 + 元素/属性/出现次数/基础类型（XSD 子集）。
 
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Editor, EditorState};
@@ -23,12 +23,20 @@ pub struct XsdTesterView {
 impl XsdTesterView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let xsd = cx.new(|cx| {
-            EditorState::new(window, cx).line_number(true).language("xml")
-                .placeholder(i18n::t(lang, "tools.xml_xsd_tester.idle_hint"))
+            let state = EditorState::new(window, cx).line_number(true).language("xml")
+                .placeholder(i18n::t(lang, "tools.xml_xsd_tester.idle_hint"));
+            match std::env::var("QRAFT_GPUI_XSD_SAMPLE") {
+                Ok(sample) => state.default_value(sample),
+                Err(_) => state,
+            }
         });
         let xml = cx.new(|cx| {
-            EditorState::new(window, cx).line_number(true).language("xml")
-                .placeholder(i18n::t(lang, "tools.xml_xsd_tester.structure_ok"))
+            let state = EditorState::new(window, cx).line_number(true).language("xml")
+                .placeholder(i18n::t(lang, "tools.xml_xsd_tester.structure_ok"));
+            match std::env::var("QRAFT_GPUI_XML_SAMPLE") {
+                Ok(sample) => state.default_value(sample),
+                Err(_) => state,
+            }
         });
         Self {
             xsd,
