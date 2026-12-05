@@ -22,7 +22,7 @@ use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui::component::switch::Switch;
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
@@ -662,7 +662,7 @@ impl DuplicateDetectorView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Textarea::new(&self.input).h_full().w_full())
+                .child(config::text_editor(&self.input, false, 2, cx))
                 .into_any_element(),
             cx,
         );

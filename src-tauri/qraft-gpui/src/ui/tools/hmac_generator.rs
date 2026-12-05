@@ -1,7 +1,7 @@
 //! HMAC 计算（M3）：算法/输出编码可选，左右分栏输入与结果。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::{ActiveTheme, IndexPath, Sizable};
@@ -142,7 +142,7 @@ impl HmacView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.message).h_full().w_full()),
+                    .child(config::text_editor(&self.message, false, 2, cx)),
             );
 
         let actions = vec![
@@ -188,7 +188,7 @@ impl HmacView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.output).readonly(true).h_full().w_full()),
+                    .child(config::text_editor(&self.output, true, 2, cx)),
             );
 
         let half = ((window.viewport_size().width.as_f32() - 300.) / 2.).max(180.);

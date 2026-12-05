@@ -2,7 +2,7 @@
 
 use chrono::Local;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
@@ -152,7 +152,7 @@ impl CronParserView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.output).readonly(true).h_full().w_full())
+                    .child(config::text_editor(&self.output, true, 2, cx))
                     .into_any_element()
             },
             |error| config::error_banner(error, cx),

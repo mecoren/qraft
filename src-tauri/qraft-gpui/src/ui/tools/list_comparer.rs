@@ -1,7 +1,7 @@
 //! 列表比对（M3）：A/B/结果三栏，交集/并集/仅 A/仅 B。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
@@ -170,7 +170,7 @@ impl ListComparerView {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(Textarea::new(state).readonly(readonly).h_full().w_full()),
+                        .child(config::text_editor(state, readonly, 2, cx)),
                 )
         };
 
@@ -240,7 +240,7 @@ impl ListComparerView {
                                 theme.popover,
                             ))
                             .child(div().flex_1().min_h_0().w_full().child(
-                                Textarea::new(&self.result).readonly(true).h_full().w_full(),
+                                config::text_editor(&self.result, true, 2, cx),
                             )),
                     ),
                 );

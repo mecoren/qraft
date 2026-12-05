@@ -13,7 +13,7 @@
 use std::ops::Range;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{InputEvent, Textarea, TextareaState};
+use gpui::component::input::{InputEvent, TextareaState};
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
@@ -286,7 +286,7 @@ impl JsonArrayTableView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Textarea::new(&self.input).h_full().w_full())
+                .child(config::text_editor(&self.input, false, 2, cx))
                 .into_any_element(),
             cx,
         );

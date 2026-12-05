@@ -3,6 +3,7 @@
 //! 与仓库前端约定一致：左侧 96px caption 微标签列，右侧控件列占满并允许
 //! 换行；行级说明通过 caption 的原生 title 浮层展示（M2 的全局限定浮层）。
 
+use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Icon};
 use gpui::{
     AnyElement, App, Context, Hsla, InteractiveElement, IntoElement, ParentElement,
@@ -174,6 +175,66 @@ pub fn text_pane(
         .overflow_hidden()
         .child(pane_header(title, actions, theme.border, theme.popover))
         .child(body)
+        .into_any_element()
+}
+
+/// 文本框内容与 1 基光标位置，供状态栏渲染。
+pub struct TextCursor {
+    /// 当前文本。
+    pub text: String,
+    /// 1 基行号。
+    pub line: u32,
+    /// 1 基列号。
+    pub column: u32,
+}
+
+/// 读取文本框内容与光标位置（`InputState` 的 `cursor_position` 为 0 基，这里转 1 基）。
+pub fn text_cursor(state: &gpui::Entity<TextareaState>, cx: &App) -> TextCursor {
+    let input = state.read(cx);
+    let text = input.value().to_string();
+    let position = input.cursor_position();
+    TextCursor {
+        text,
+        line: position.line + 1,
+        column: position.character + 1,
+    }
+}
+
+/// 文本框编辑器：文本区 + 底部状态栏，替代裸 `Textarea` 让普通文本工具也具备
+/// 与 `CodeEditor` 面板一致的字符数 / 行列 / 缩进 / `EOL` 信息。
+pub fn text_editor(
+    state: &gpui::Entity<TextareaState>,
+    readonly: bool,
+    tab_size: usize,
+    cx: &App,
+) -> AnyElement {
+    let cursor = text_cursor(state, cx);
+    let eol = if cursor.text.contains("\r\n") {
+        "CRLF"
+    } else {
+        "LF"
+    };
+    let textarea = Textarea::new(state).h_full().w_full();
+    let textarea = if readonly {
+        textarea.readonly(true).into_any_element()
+    } else {
+        textarea.into_any_element()
+    };
+    div()
+        .flex()
+        .flex_col()
+        .h_full()
+        .w_full()
+        .min_h_0()
+        .child(div().flex_1().min_h_0().w_full().child(textarea))
+        .child(editor_status(
+            &cursor.text,
+            cursor.line,
+            cursor.column,
+            tab_size,
+            eol,
+            cx,
+        ))
         .into_any_element()
 }
 

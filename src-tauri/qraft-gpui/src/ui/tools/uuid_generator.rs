@@ -4,7 +4,7 @@
 //! version(v4/v7)、count(1..=1000)、uppercase、hyphens。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
@@ -232,7 +232,7 @@ impl UuidGeneratorView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.output).readonly(true).h_full().w_full())
+                    .child(config::text_editor(&self.output, true, 2, cx))
                     .into_any_element()
             },
             |error| config::error_banner(error, cx),

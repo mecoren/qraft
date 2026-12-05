@@ -13,7 +13,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use chrono::{NaiveDate, NaiveTime, Utc};
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{TextareaState};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
@@ -108,7 +108,7 @@ impl CertificateDecoderView {
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(Textarea::new(&self.input).h_full().w_full())
+            .child(config::text_editor(&self.input, false, 2, cx))
             .into_any_element();
         let input_pane = config::text_pane(
             i18n::t(lang, "tools.certificate_decoder.title_input").to_string(),

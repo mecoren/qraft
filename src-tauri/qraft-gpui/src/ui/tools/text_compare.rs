@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{TextareaState};
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
@@ -237,7 +237,7 @@ impl TextCompareView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Textarea::new(&self.left).h_full().w_full())
+                .child(config::text_editor(&self.left, false, 2, cx))
                 .into_any_element(),
             cx,
         );
@@ -248,7 +248,7 @@ impl TextCompareView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Textarea::new(&self.right).h_full().w_full())
+                .child(config::text_editor(&self.right, false, 2, cx))
                 .into_any_element(),
             cx,
         );

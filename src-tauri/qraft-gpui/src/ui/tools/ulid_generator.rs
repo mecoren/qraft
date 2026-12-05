@@ -1,7 +1,7 @@
 //! ULID 生成器（M3）：48bit 时间戳 + 80bit 随机，Crockford Base32。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
@@ -115,7 +115,7 @@ impl UlidGeneratorView {
                             .flex_1()
                             .min_h_0()
                             .w_full()
-                            .child(Textarea::new(&self.output).readonly(true).h_full().w_full()),
+                            .child(config::text_editor(&self.output, true, 2, cx)),
                     ),
             )
             .into_any_element()

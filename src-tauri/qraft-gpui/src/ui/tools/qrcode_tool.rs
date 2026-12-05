@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{InputEvent, Textarea, TextareaState};
+use gpui::component::input::{InputEvent, TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::{ActiveTheme, IndexPath, Sizable};
@@ -431,7 +431,7 @@ impl QrcodeToolView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Textarea::new(&self.input).h_full().w_full())
+                .child(config::text_editor(&self.input, false, 2, cx))
                 .into_any_element(),
             cx,
         );
@@ -511,25 +511,9 @@ impl QrcodeToolView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(
-                    Textarea::new(&self.decoded)
-                        .readonly(true)
-                        .h_full()
-                        .w_full(),
-                )
+                .child(config::text_editor(&self.decoded, true, 2, cx))
                 .into_any_element()
         };
-        let decode_footer = self.status.clone().map(|status| {
-            div()
-                .flex_shrink_0()
-                .border_t_1()
-                .border_color(theme.border)
-                .px(px(8.))
-                .py(px(2.))
-                .text_size(px(11.))
-                .text_color(theme.muted_foreground)
-                .child(status)
-        });
         let decode_section = div()
             .flex()
             .flex_1()
@@ -543,8 +527,7 @@ impl QrcodeToolView {
                 theme.border,
                 theme.popover,
             ))
-            .child(decode_body)
-            .children(decode_footer);
+            .child(decode_body);
 
         let preview_header = config::pane_header(
             i18n::t(lang, "tools.qrcode_tool.preview_title").to_string(),

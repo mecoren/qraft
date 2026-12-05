@@ -1,7 +1,7 @@
 //! AES-256-GCM 加解密（M3）：口令派生 / 原始密钥，自包含 Base64 信封。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
@@ -145,7 +145,7 @@ impl AesCryptoView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.input).h_full().w_full()),
+                    .child(config::text_editor(&self.input, false, 2, cx)),
             );
 
         let actions = vec![
@@ -194,7 +194,7 @@ impl AesCryptoView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.output).readonly(true).h_full().w_full())
+                    .child(config::text_editor(&self.output, true, 2, cx))
                     .into_any_element()
             },
             |error| config::error_banner(error, cx),

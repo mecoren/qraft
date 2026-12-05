@@ -1,7 +1,7 @@
 //! 乱数假文生成器（M3）：词/句/段三种粒度。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
@@ -166,7 +166,7 @@ impl LoremIpsumView {
                             .flex_1()
                             .min_h_0()
                             .w_full()
-                            .child(Textarea::new(&self.output).readonly(true).h_full().w_full()),
+                            .child(config::text_editor(&self.output, true, 2, cx)),
                     ),
             )
             .into_any_element()
