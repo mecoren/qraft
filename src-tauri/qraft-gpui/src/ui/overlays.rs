@@ -6,7 +6,8 @@
 //! 模态栈时只需替换外壳，内容函数可原样复用。
 
 use gpui::component::input::Input;
-use gpui::component::{ActiveTheme, Sizable};
+use gpui::component::{ActiveTheme, Icon, Sizable};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, TestSupportExt, Window, div, hsla, px,
@@ -15,8 +16,8 @@ use gpui::{
 use crate::i18n;
 use crate::ui::shell::{Overlay, QraftShell};
 
-const COMMAND_PALETTE_WIDTH: f32 = 640.;
-const COMMAND_PALETTE_HEIGHT: f32 = 440.;
+const COMMAND_PALETTE_WIDTH: f32 = 768.;
+const COMMAND_PALETTE_HEIGHT: f32 = 560.;
 
 /// 渲染当前浮层（含遮罩）。
 pub fn render(
@@ -195,7 +196,60 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         }
     }
 
-    let count = results.len();
+    // 操作区（固定项）：欢迎页 / 历史 / 设置 / 弹出当前工具。
+    let tools_len = results.len();
+    list = list.child(
+        div()
+            .px(px(12.))
+            .pt(px(8.))
+            .pb(px(4.))
+            .text_size(px(11.))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(theme.muted_foreground)
+            .child(i18n::t(lang, "chrome.palette.group_actions")),
+    );
+    let mut actions: Vec<(&'static str, &'static str)> = vec![
+        ("home", "chrome.palette.back_home"),
+        ("clock-arrow-down", "chrome.palette.open_history"),
+        ("settings", "chrome.palette.open_settings"),
+    ];
+    if !shell.is_popout() && shell.current_tool().is_some() {
+        actions.push(("square-arrow-out-up-right", "chrome.palette.popout_current"));
+    }
+    for (index, (icon, key)) in actions.iter().enumerate() {
+        let selected = shell.palette_selection() == tools_len + index;
+        list = list.child(
+            div()
+                .id(format!("palette-action-{index}"))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .h(px(38.))
+                .mx(px(6.))
+                .px(px(10.))
+                .rounded(px(5.))
+                .when(selected, |this| this.bg(theme.accent))
+                .hover(move |style| style.bg(theme.accent))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_palette_action(index, window, cx);
+                }))
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path(icon))
+                        .size(px(15.))
+                        .text_color(theme.muted_foreground),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(12.))
+                        .text_color(theme.foreground)
+                        .child(i18n::t(lang, key)),
+                ),
+        );
+    }
+
+    let count = results.len() + actions.len();
     let footer = div()
         .flex_shrink_0()
         .flex()

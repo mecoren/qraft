@@ -1845,8 +1845,14 @@ impl QraftShell {
         cx.notify();
     }
 
+    /// 命令面板固定操作数量（欢迎页 / 历史 / 设置 / 弹出当前工具）。
+    pub fn palette_action_count(&self) -> usize {
+        let can_popout = !self.is_popout() && self.current_tool.is_some();
+        3 + usize::from(can_popout)
+    }
+
     pub fn move_palette_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let count = self.palette_results().len();
+        let count = self.palette_results().len() + self.palette_action_count();
         if count == 0 {
             return;
         }
@@ -1863,8 +1869,31 @@ impl QraftShell {
     pub fn confirm_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let results = self.palette_results();
         if let Some(entry) = results.get(self.palette_selection) {
-            self.open_tool(entry.id, window, cx);
+            let id = entry.id;
+            self.overlay = None;
+            self.open_tool(id, window, cx);
+            return;
         }
+        let action = self.palette_selection.saturating_sub(results.len());
+        self.overlay = None;
+        match action {
+            0 => self.show_welcome(window, cx),
+            1 => self.show_history(window, cx),
+            2 => self.open_overlay(Overlay::Settings, window, cx),
+            3 => self.open_popout_current(cx),
+            _ => {}
+        }
+    }
+
+    /// 命令面板操作行的点击入口；`index` 是操作在操作区的序号。
+    pub fn run_palette_action(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.palette_selection = self.palette_results().len() + index;
+        self.confirm_palette(window, cx);
     }
 
     /// 打开当前工具的 popout；已打开则提到前台（单实例）。
@@ -2431,6 +2460,8 @@ pub fn apply_theme(cx: &mut gpui::App, palette: PaletteId) {
         t.button_primary_active = color;
         t.button_primary_foreground = theme::token(palette, "primary-foreground").unwrap_or(color);
         let foreground = t.button_primary_foreground;
+        t.tokens.primary = color.into();
+        t.tokens.ring = color.into();
         t.tokens.button_primary = color.into();
         t.tokens.button_primary_hover = color.into();
         t.tokens.button_primary_active = color.into();
