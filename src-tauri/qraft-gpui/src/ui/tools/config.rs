@@ -441,3 +441,22 @@ pub fn pane_header(
         .children(actions)
         .into_any_element()
 }
+
+/// 与 [`drop_paths`] 等价，但把拖入的一批路径整体交给回调（批量入口使用）。
+pub fn drop_paths_all(
+    cx: &Context<ToolView>,
+    on_paths: impl Fn(&mut ToolView, Vec<std::path::PathBuf>, &mut gpui::Window, &mut Context<ToolView>)
+    + 'static,
+) -> impl Fn(&gpui::ExternalPaths, &mut gpui::Window, &mut gpui::App) + 'static {
+    let entity = cx.entity();
+    move |paths, window, cx| {
+        let paths = paths.paths().to_vec();
+        if paths.is_empty() {
+            return;
+        }
+        entity.update(cx, |this, cx| {
+            on_paths(this, paths, window, cx);
+            cx.notify();
+        });
+    }
+}

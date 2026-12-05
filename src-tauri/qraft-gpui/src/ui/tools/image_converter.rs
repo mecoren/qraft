@@ -1,46 +1,58 @@
-//! 图片转换（GPUI 视图）：解码 → 缩放 → 重编码 → 预览 / 保存。
+//! 图片转换（GPUI 视图）：解码 → 缩放 → 背景合成 → 重编码 → 预览 / 导出。
 //!
 //! 转换逻辑全部在本地完成（`image` crate），不经后端 IPC：图片是二进制，
 //! 塞进 JSON 既无必要也会放大体积。预览把 RGBA 像素交换成 BGRA 后交给
 //! GPUI 的 `img` 元素；GPUI 的内部解码路径同样以 BGRA 交给渲染器。
+//!
+//! 参数变更走 250ms 防抖重转（与 Tauri 基准一致）；批量队列串行执行，
+//! 失败项只标记错误、不中断后续项。
 //!
 //! `image` 的 WebP 编码器只有无损实现，质量参数只对 JPEG 生效（WebP 回落
 //! 到默认无损编码）。
 
 // gpui 事件处理器统一使用 `&mut Context` 签名（与仓库现有工具一致），
 // 即便个别分支只读；视图分支用 `if let/else` 表达错误/正常两态更直观。
-#![allow(clippy::needless_pass_by_ref_mut, clippy::option_if_let_else)]
-
+#![allow(clippy::needless_pass_by_ref_mut)]
 
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
-use gpui::component::select::{Select, SelectState};
-use gpui::component::{ActiveTheme, Disableable, IndexPath, Sizable};
+use gpui::component::select::{Select, SelectEvent, SelectState};
+use gpui::component::slider::{Slider, SliderEvent, SliderState};
+use gpui::component::switch::Switch;
+use gpui::component::{ActiveTheme, Disableable, Icon, IndexPath, Sizable};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, Styled, StyledImage, Window, div, img, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, InteractiveElement, IntoElement,
+    ObjectFit, ParentElement, StatefulInteractiveElement as _, Styled, StyledImage, Subscription,
+    Window, div, img, px,
 };
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use image::{DynamicImage, ImageFormat, RgbaImage};
+use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
-/// 目标格式下拉项；显示名同时作为保存扩展名映射的输入。
-const TARGET_FORMATS: [&str; 6] = ["PNG", "JPEG", "WebP", "BMP", "GIF", "TIFF"];
-/// JPEG 质量档位（范围 1~100，避免自由输入造成的无效编码）。
-const QUALITY_OPTIONS: [&str; 5] = ["60", "75", "85", "92", "100"];
+/// 目标格式（与 Tauri 一致，只暴露 PNG / JPEG / WebP）。
+const TARGET_FORMATS: [&str; 3] = ["PNG", "JPEG", "WebP"];
+/// 背景色预设（带 # 便于直接显示，存储时去掉）。
+const BG_PRESETS: [&str; 3] = ["#ffffff", "#000000", "#0f172a"];
 /// 打开文件对话框接受的图片扩展名。
 const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"];
 /// 单边像素上限，避免手输尺寸触发超大分配。
 const MAX_DIMENSION: u32 = 20_000;
+/// 质量滑杆默认值（Tauri 基准 92）。
+const DEFAULT_QUALITY: f32 = 92.;
+/// 缩放滑杆默认值（百分比）。
+const DEFAULT_SCALE: f32 = 100.;
+/// 参数变更后的重转防抖。
+const CONVERT_DEBOUNCE: Duration = Duration::from_millis(250);
 
 /// 目标格式（与 `image::ImageFormat` 解耦，便于映射扩展名与标签）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,9 +60,6 @@ enum TargetFormat {
     Png,
     Jpeg,
     Webp,
-    Bmp,
-    Gif,
-    Tiff,
 }
 
 impl TargetFormat {
@@ -58,21 +67,7 @@ impl TargetFormat {
         match label.to_ascii_lowercase().as_str() {
             "jpeg" | "jpg" => Self::Jpeg,
             "webp" => Self::Webp,
-            "bmp" => Self::Bmp,
-            "gif" => Self::Gif,
-            "tiff" | "tif" => Self::Tiff,
             _ => Self::Png,
-        }
-    }
-
-    const fn image_format(self) -> ImageFormat {
-        match self {
-            Self::Png => ImageFormat::Png,
-            Self::Jpeg => ImageFormat::Jpeg,
-            Self::Webp => ImageFormat::WebP,
-            Self::Bmp => ImageFormat::Bmp,
-            Self::Gif => ImageFormat::Gif,
-            Self::Tiff => ImageFormat::Tiff,
         }
     }
 
@@ -81,9 +76,6 @@ impl TargetFormat {
             Self::Png => "png",
             Self::Jpeg => "jpg",
             Self::Webp => "webp",
-            Self::Bmp => "bmp",
-            Self::Gif => "gif",
-            Self::Tiff => "tiff",
         }
     }
 
@@ -92,14 +84,16 @@ impl TargetFormat {
             Self::Png => "PNG",
             Self::Jpeg => "JPEG",
             Self::Webp => "WebP",
-            Self::Bmp => "BMP",
-            Self::Gif => "GIF",
-            Self::Tiff => "TIFF",
         }
     }
 
     const fn supports_quality(self) -> bool {
         matches!(self, Self::Jpeg | Self::Webp)
+    }
+
+    /// JPEG 没有透明通道；WebP 在启用背景合成时也先铺底色。
+    const fn needs_background(self, use_bg: bool) -> bool {
+        matches!(self, Self::Jpeg) || (matches!(self, Self::Webp) && use_bg)
     }
 }
 
@@ -121,19 +115,62 @@ struct ConvertedImage {
     preview: Arc<gpui::RenderImage>,
 }
 
+/// 批量队列项的执行态。
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BatchStatus {
+    Pending,
+    Done,
+    Error(String),
+}
+
+/// 批量下载的单项数据：(源文件名, 产物字节, 输出尺寸, 源尺寸)。
+type BatchTransfer = (String, Vec<u8>, (u32, u32), (u32, u32));
+
+/// 批量队列项：文件缓存 + 产物。
+struct BatchItem {
+    name: String,
+    path: PathBuf,
+    input_bytes: usize,
+    source_dims: (u32, u32),
+    status: BatchStatus,
+    output: Option<Vec<u8>>,
+    output_dims: Option<(u32, u32)>,
+}
+
+/// 一次转换的参数快照（批量任务在后台线程里使用）。
+#[derive(Clone, Copy)]
+struct ConvertParams {
+    format: TargetFormat,
+    quality: u8,
+    scale_percent: u32,
+    exact_width: u32,
+    use_bg: bool,
+    bg: [u8; 3],
+}
+
 /// 图片转换工具视图。
 pub struct ImageConverterView {
     format: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
-    quality: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
-    width: gpui::Entity<InputState>,
-    height: gpui::Entity<InputState>,
+    quality: gpui::Entity<SliderState>,
+    scale: gpui::Entity<SliderState>,
+    exact_width: gpui::Entity<InputState>,
+    bg_color: gpui::Entity<InputState>,
+    bg_preset: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
+    use_bg: bool,
     source: Option<SourceImage>,
     output: Option<ConvertedImage>,
+    batch: Vec<BatchItem>,
+    batch_running: bool,
     error: Option<String>,
     status: Option<String>,
+    convert_task: Option<gpui::Task<()>>,
+    batch_task: Option<gpui::Task<()>>,
+    window_handle: AnyWindowHandle,
+    subs: Vec<Subscription>,
 }
 
 impl ImageConverterView {
+    #[allow(clippy::too_many_lines)]
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let format = cx.new(|cx| {
             SelectState::new(
@@ -143,29 +180,137 @@ impl ImageConverterView {
                 cx,
             )
         });
-        let quality = cx.new(|cx| {
+        let quality = cx.new(|_| {
+            SliderState::new()
+                .min(10.)
+                .max(100.)
+                .step(1.)
+                .default_value(DEFAULT_QUALITY)
+        });
+        let scale = cx.new(|_| {
+            SliderState::new()
+                .min(10.)
+                .max(200.)
+                .step(5.)
+                .default_value(DEFAULT_SCALE)
+        });
+        let exact_width = cx.new(|cx| InputState::new(window, cx).placeholder("auto"));
+        let bg_color = cx.new(|cx| InputState::new(window, cx).default_value("ffffff"));
+        let bg_preset = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(QUALITY_OPTIONS.to_vec()),
-                Some(IndexPath::default().row(3)),
+                SearchableVec::new(BG_PRESETS.to_vec()),
+                Some(IndexPath::default().row(0)),
                 window,
                 cx,
             )
         });
-        let width = cx.new(|cx| InputState::new(window, cx).placeholder("W"));
-        let height = cx.new(|cx| InputState::new(window, cx).placeholder("H"));
 
         let mut view = Self {
-            format,
-            quality,
-            width,
-            height,
+            format: format.clone(),
+            quality: quality.clone(),
+            scale: scale.clone(),
+            exact_width: exact_width.clone(),
+            bg_color: bg_color.clone(),
+            bg_preset: bg_preset.clone(),
+            use_bg: true,
             source: None,
             output: None,
+            batch: Vec::new(),
+            batch_running: false,
             error: None,
             status: None,
+            convert_task: None,
+            batch_task: None,
+            window_handle: window.window_handle(),
+            subs: Vec::new(),
         };
+        view.subs.push(cx.subscribe(
+            &format,
+            move |this: &mut ToolView,
+                  _state,
+                  _: &SelectEvent<SearchableVec<&'static str>>,
+                  cx| {
+                if let Some(view) = this.image_converter_mut() {
+                    view.schedule_convert(lang, cx);
+                }
+            },
+        ));
+        view.subs.push(cx.subscribe(
+            &quality,
+            move |this: &mut ToolView, _, event: &SliderEvent, cx| {
+                if matches!(event, SliderEvent::Change(_) | SliderEvent::Release(_))
+                    && let Some(view) = this.image_converter_mut()
+                {
+                    view.schedule_convert(lang, cx);
+                }
+            },
+        ));
+        view.subs.push(cx.subscribe(
+            &scale,
+            move |this: &mut ToolView, _, event: &SliderEvent, cx| {
+                if !matches!(event, SliderEvent::Change(_) | SliderEvent::Release(_)) {
+                    return;
+                }
+                let Some(view) = this.image_converter_mut() else {
+                    return;
+                };
+                // 与基准一致：拖动缩放即清空精确宽度，两者互斥。
+                if view.exact_width_value(cx) > 0 {
+                    let exact_width = view.exact_width.clone();
+                    let handle = view.window_handle;
+                    let _ = handle.update(cx, move |_, window, cx| {
+                        exact_width.update(cx, |state, cx| state.set_value("", window, cx));
+                    });
+                }
+                view.schedule_convert(lang, cx);
+            },
+        ));
+        view.subs.push(cx.subscribe(
+            &exact_width,
+            move |this: &mut ToolView, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.image_converter_mut()
+                {
+                    view.schedule_convert(lang, cx);
+                }
+            },
+        ));
+        view.subs.push(cx.subscribe(
+            &bg_color,
+            move |this: &mut ToolView, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.image_converter_mut()
+                {
+                    view.schedule_convert(lang, cx);
+                }
+            },
+        ));
+        view.subs.push(cx.subscribe(
+            &bg_preset,
+            move |this: &mut ToolView,
+                  state,
+                  _: &SelectEvent<SearchableVec<&'static str>>,
+                  cx| {
+                let Some(view) = this.image_converter_mut() else {
+                    return;
+                };
+                let preset = state
+                    .read(cx)
+                    .selected_value()
+                    .copied()
+                    .unwrap_or("#ffffff");
+                let hex = preset.trim_start_matches('#').to_ascii_lowercase();
+                let bg_color = view.bg_color.clone();
+                let handle = view.window_handle;
+                let _ = handle.update(cx, move |_, window, cx| {
+                    bg_color.update(cx, |input, cx| input.set_value(hex, window, cx));
+                });
+                view.schedule_convert(lang, cx);
+            },
+        ));
+
         if std::env::var("QRAFT_GPUI_PASTE_IMAGE").is_ok() {
-            view.load_clipboard(lang, cx);
+            view.load_clipboard(lang, window, cx);
         }
         view
     }
@@ -180,47 +325,137 @@ impl ImageConverterView {
         )
     }
 
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn quality_value(&self, cx: &App) -> u8 {
         self.quality
             .read(cx)
-            .selected_value()
-            .copied()
-            .unwrap_or("92")
-            .parse::<u8>()
-            .unwrap_or(92)
-            .clamp(1, 100)
+            .value()
+            .start()
+            .round()
+            .clamp(10., 100.) as u8
     }
 
-    /// 读取宽 / 高输入；空、非法或 0 均视为「保持原值」。
-    fn requested_dimensions(&self, cx: &App) -> (u32, u32) {
-        let parse = |state: &gpui::Entity<InputState>| {
-            state
-                .read(cx)
-                .value()
-                .trim()
-                .parse::<u32>()
-                .unwrap_or(0)
-                .min(MAX_DIMENSION)
-        };
-        (parse(&self.width), parse(&self.height))
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn scale_percent(&self, cx: &App) -> u32 {
+        self.scale.read(cx).value().start().round().clamp(10., 200.) as u32
     }
 
-    /// 打开文件并按当前参数生成首轮预览。
-    fn pick_file(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+    /// 读取精确宽度输入；空、非法或 0 均视为「未指定」。
+    fn exact_width_value(&self, cx: &App) -> u32 {
+        self.exact_width
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(0)
+            .min(MAX_DIMENSION)
+    }
+
+    /// 解析背景色；非法 hex 回退白色（与基线 canvas 回退一致）。
+    fn bg_rgb(&self, cx: &App) -> [u8; 3] {
+        parse_hex_color(&self.bg_color.read(cx).value()).unwrap_or([255, 255, 255])
+    }
+
+    /// 当前参数快照（批量后台任务使用）。
+    fn params(&self, cx: &App) -> ConvertParams {
+        ConvertParams {
+            format: self.selected_format(cx),
+            quality: self.quality_value(cx),
+            scale_percent: self.scale_percent(cx),
+            exact_width: self.exact_width_value(cx),
+            use_bg: self.use_bg,
+            bg: self.bg_rgb(cx),
+        }
+    }
+
+    /// 参数变更后 250ms 防抖重转（与 Tauri 基准一致）。
+    fn schedule_convert(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+        let handle = self.window_handle;
+        self.convert_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CONVERT_DEBOUNCE).await;
+            let _ = handle.update(cx, |_, _, app| {
+                let _ = this.update(app, |this: &mut ToolView, cx| {
+                    if let Some(view) = this.image_converter_mut() {
+                        view.convert(lang, cx);
+                        cx.notify();
+                    }
+                });
+            });
+        }));
+    }
+
+    /// 打开文件对话框（支持多选）；选完统一走入口分流。
+    fn pick_file(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
         let picked = rfd::FileDialog::new()
             .add_filter(
                 i18n::t(lang, "tools.image_converter.only_image_files"),
                 &IMAGE_EXTENSIONS,
             )
-            .pick_file();
-        let Some(path) = picked else {
+            .pick_files();
+        let Some(paths) = picked else {
             return;
         };
-        self.load_path(&path, lang, cx);
+        self.intake(paths, lang, window, cx);
+    }
+
+    /// 入口统一分流：0 张提示、1 张实时预览、≥2 张进批量队列。
+    fn intake(
+        &mut self,
+        paths: Vec<PathBuf>,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let images: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|path| is_image_path(path))
+            .collect();
+        match images.len() {
+            0 => {
+                self.error = Some(
+                    i18n::t(lang, "tools.image_converter.only_image_files").to_string(),
+                );
+                cx.notify();
+            }
+            1 => {
+                self.load_path(&images[0], lang, window, cx);
+            }
+            _ => {
+                self.enter_batch(images, window, cx);
+            }
+        }
+    }
+
+    /// 批量模式：构建队列并清空单图预览。
+    fn enter_batch(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.batch = paths
+            .into_iter()
+            .map(|path| {
+                let bytes_len = std::fs::metadata(&path)
+                    .map_or(0, |meta| usize::try_from(meta.len()).unwrap_or(0));
+                BatchItem {
+                    name: file_name(&path),
+                    path,
+                    input_bytes: bytes_len,
+                    source_dims: (0, 0),
+                    status: BatchStatus::Pending,
+                    output: None,
+                    output_dims: None,
+                }
+            })
+            .collect();
+        self.clear(window, cx);
+        cx.notify();
     }
 
     /// 从指定路径载入图片（拖放与文件对话框共用）。
-    pub fn load_path(&mut self, path: &std::path::Path, lang: Lang, cx: &mut Context<ToolView>) {
+    pub fn load_path(
+        &mut self,
+        path: &Path,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
         let name = file_name(path);
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
@@ -235,6 +470,7 @@ impl ImageConverterView {
         };
         match decode_source(&bytes) {
             Ok(decoded) => {
+                let dims = decoded.rgba.dimensions();
                 self.source = Some(SourceImage {
                     name,
                     bytes_len: bytes.len(),
@@ -243,8 +479,10 @@ impl ImageConverterView {
                     format: decoded.format,
                 });
                 self.output = None;
+                self.batch.clear();
                 self.error = None;
                 self.status = None;
+                self.reset_geometry(dims.0, window, cx);
                 self.convert(lang, cx);
             }
             Err(message) => {
@@ -259,13 +497,25 @@ impl ImageConverterView {
         }
     }
 
+    /// 换图时把缩放 / 精确宽度恢复默认，并把占位符更新为源宽。
+    fn reset_geometry(&mut self, width: u32, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.scale
+            .update(cx, |state, cx| state.set_value(DEFAULT_SCALE, window, cx));
+        self.exact_width
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        let placeholder = width.to_string();
+        self.exact_width
+            .update(cx, |state, cx| state.set_placeholder(placeholder, window, cx));
+    }
+
     /// 从剪贴板载入图片（图片转换器支持任意常见位图）。
-    pub fn load_clipboard(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+    pub fn load_clipboard(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
         let Some(rgba) = config::clipboard_rgba() else {
             self.error = Some(i18n::t(lang, "tools.image_converter.error_image_load").to_string());
             cx.notify();
             return;
         };
+        let dims = rgba.dimensions();
         self.source = Some(SourceImage {
             name: "clipboard.png".to_string(),
             bytes_len: rgba.as_raw().len(),
@@ -274,37 +524,39 @@ impl ImageConverterView {
             format: Some(image::ImageFormat::Png),
         });
         self.output = None;
+        self.batch.clear();
         self.error = None;
         self.status = None;
+        self.reset_geometry(dims.0, window, cx);
         self.convert(lang, cx);
     }
 
-    /// 按当前格式 / 质量 / 尺寸重新编码并刷新右侧预览。
+    /// 按当前格式 / 质量 / 缩放 / 背景重新编码并刷新预览。
     fn convert(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
         let Some(source) = self.source.as_ref() else {
             return;
         };
-        let (requested_w, requested_h) = self.requested_dimensions(cx);
-        let (w, h) = target_dimensions(
+        let params = self.params(cx);
+        let (w, h) = target_size(
             source.rgba.width(),
             source.rgba.height(),
-            requested_w,
-            requested_h,
+            params.scale_percent,
+            params.exact_width,
         );
-        let rgba = resize_to(&source.rgba, w, h);
-        let format = self.selected_format(cx);
+        let resized = resize_to(&source.rgba, w, h);
+        let rendered = apply_background(&resized, params.format, params.use_bg, params.bg);
+        let format = params.format;
         self.status = None;
-        match encode_image(&rgba, format, self.quality_value(cx)) {
+        match encode_image(&rendered, format, params.quality) {
             Ok(bytes) => {
                 self.output = Some(ConvertedImage {
                     bytes,
                     width: w,
                     height: h,
                     format,
-                    preview: render_preview(&rgba),
+                    preview: render_preview(&rendered),
                 });
                 self.error = None;
-                self.status = None;
             }
             Err(message) => {
                 self.output = None;
@@ -323,15 +575,22 @@ impl ImageConverterView {
         let Some(output) = self.output.take() else {
             return;
         };
-        let stem = self
+        let source_name = self
             .source
             .as_ref()
-            .and_then(|source| Path::new(&source.name).file_stem())
-            .map_or_else(
-                || "converted".to_string(),
-                |stem| stem.to_string_lossy().into_owned(),
-            );
-        let default_name = format!("{stem}.{}", output.format.extension());
+            .map_or_else(|| "image".to_string(), |source| source.name.clone());
+        let source_dims = self
+            .source
+            .as_ref()
+            .map_or((output.width, output.height), |source| {
+                (source.rgba.width(), source.rgba.height())
+            });
+        let default_name = output_file_name(
+            &source_name,
+            output.format,
+            (output.width, output.height),
+            source_dims,
+        );
         let picked = rfd::FileDialog::new()
             .set_file_name(&default_name)
             .add_filter(output.format.label(), &[output.format.extension()])
@@ -363,7 +622,7 @@ impl ImageConverterView {
         cx.notify();
     }
 
-    fn clear(&mut self, cx: &mut Context<ToolView>) {
+    fn clear(&mut self, _window: &mut Window, cx: &mut Context<ToolView>) {
         self.source = None;
         self.output = None;
         self.error = None;
@@ -371,237 +630,692 @@ impl ImageConverterView {
         cx.notify();
     }
 
-    fn copy_size(&self, cx: &mut Context<ToolView>) {
-        let Some(output) = self.output.as_ref() else {
-            return;
-        };
-        let value = format!(
-            "{}×{} · {}",
-            output.width,
-            output.height,
-            format_bytes(output.bytes.len())
-        );
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+    fn clear_batch(&mut self, cx: &mut Context<ToolView>) {
+        self.batch.clear();
+        self.batch_running = false;
+        self.output = None;
+        self.error = None;
+        self.status = None;
+        cx.notify();
     }
 
-    #[allow(clippy::too_many_lines)] // 单一视图树
-    pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
-        let theme = cx.theme();
-        let selected = self.selected_format(cx);
+    /// 串行转换批量队列（只跑仍为 pending 的项；后台线程解码编码）。
+    fn run_batch(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+        if self.batch_running || self.batch.is_empty() {
+            return;
+        }
+        let params = self.params(cx);
+        let jobs: Vec<(usize, PathBuf)> = self
+            .batch
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.status == BatchStatus::Pending)
+            .map(|(index, item)| (index, item.path.clone()))
+            .collect();
+        if jobs.is_empty() {
+            return;
+        }
+        self.batch_running = true;
+        let handle = self.window_handle;
+        self.batch_task = Some(cx.spawn(async move |this, cx| {
+            for (index, path) in jobs {
+                let result = cx
+                    .background_spawn(async move { convert_file(&path, params) })
+                    .await;
+                let _ = handle.update(cx, |_, _, app| {
+                    let _ = this.update(app, |this: &mut ToolView, cx| {
+                        if let Some(view) = this.image_converter_mut()
+                            && let Some(item) = view.batch.get_mut(index)
+                        {
+                            match result.clone() {
+                                Ok((bytes, dims)) => {
+                                    item.status = BatchStatus::Done;
+                                    item.output = Some(bytes);
+                                    item.output_dims = Some(dims);
+                                }
+                                Err(message) => {
+                                    item.status = BatchStatus::Error(message);
+                                }
+                            }
+                            cx.notify();
+                        }
+                    });
+                });
+            }
+            let _ = handle.update(cx, |_, _, app| {
+                let _ = this.update(app, |this: &mut ToolView, cx| {
+                    if let Some(view) = this.image_converter_mut() {
+                        view.finish_batch(lang, cx);
+                    }
+                });
+            });
+        }));
+    }
 
-        let mut rows = vec![config::config_row(
+    fn finish_batch(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+        self.batch_running = false;
+        let done = self
+            .batch
+            .iter()
+            .filter(|item| item.status == BatchStatus::Done)
+            .count();
+        let error = self
+            .batch
+            .iter()
+            .filter(|item| matches!(item.status, BatchStatus::Error(_)))
+            .count();
+        self.status = Some(if error > 0 {
+            i18n::t_with(
+                lang,
+                "tools.image_converter.batch_partial",
+                &[
+                    ("done", &done.to_string()),
+                    ("error", &error.to_string()),
+                ],
+            )
+        } else {
+            i18n::t_with(
+                lang,
+                "tools.image_converter.batch_done",
+                &[("count", &done.to_string())],
+            )
+        });
+        cx.notify();
+    }
+
+    /// 保存单项产物（批量列表里的下载图标）。
+    fn save_batch_item(&mut self, index: usize, lang: Lang, cx: &mut Context<ToolView>) {
+        let Some(item) = self.batch.get(index) else {
+            return;
+        };
+        let Some(bytes) = item.output.clone() else {
+            return;
+        };
+        let dims = item.output_dims.unwrap_or(item.source_dims);
+        let name = output_file_name(&item.name, self.selected_format(cx), dims, item.source_dims);
+        let picked = rfd::FileDialog::new()
+            .set_file_name(&name)
+            .add_filter(self.selected_format(cx).label(), &[self.selected_format(cx).extension()])
+            .save_file();
+        let Some(path) = picked else {
+            return;
+        };
+        match std::fs::write(&path, bytes) {
+            Ok(()) => {
+                self.status = Some(i18n::t(
+                    lang,
+                    "tools.image_converter.exported_with_size",
+                ).to_string());
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// 全部下载：选目标目录后按各自命名写盘。
+    fn download_all(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+        let done: Vec<BatchTransfer> = self
+            .batch
+            .iter()
+            .filter_map(|item| {
+                let bytes = item.output.clone()?;
+                Some((
+                    item.name.clone(),
+                    bytes,
+                    item.output_dims.unwrap_or(item.source_dims),
+                    item.source_dims,
+                ))
+            })
+            .collect();
+        if done.is_empty() {
+            return;
+        }
+        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        let format = self.selected_format(cx);
+        let mut saved = 0_usize;
+        for (name, bytes, dims, source_dims) in done {
+            let file = output_file_name(&name, format, dims, source_dims);
+            if std::fs::write(folder.join(file), bytes).is_ok() {
+                saved += 1;
+            }
+        }
+        self.status = Some(i18n::t_with(
+            lang,
+            "tools.image_converter.batch_done",
+            &[("count", &saved.to_string())],
+        ));
+        cx.notify();
+    }
+
+    /// 顶部工具栏：标题 + 单图 / 批量两组动作。
+    #[allow(clippy::too_many_lines)]
+    fn render_toolbar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let mut actions = div().flex().items_center().gap(px(4.));
+        actions = actions.child(
+            Button::new("image-converter-pick")
+                .small()
+                .ghost()
+                .label(i18n::t(lang, "tools.image_converter.choose_image"))
+                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.image_converter_mut() {
+                        view.pick_file(lang, window, cx);
+                    }
+                })),
+        );
+        if self.batch.is_empty() {
+            actions = actions
+                .child(
+                    Button::new("image-converter-clear")
+                        .small()
+                        .ghost()
+                        .label(i18n::t(lang, "tools.image_converter.clear"))
+                        .disabled(self.source.is_none())
+                        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                            if let Some(view) = this.image_converter_mut() {
+                                view.clear(window, cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("image-converter-download")
+                        .small()
+                        .primary()
+                        .label(i18n::t(lang, "tools.image_converter.convert_export"))
+                        .disabled(self.output.is_none())
+                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.image_converter_mut() {
+                                view.save(lang, cx);
+                            }
+                        })),
+                );
+        } else {
+            let has_pending = self
+                .batch
+                .iter()
+                .any(|item| item.status == BatchStatus::Pending);
+            let label = if self.batch_running {
+                i18n::t(lang, "tools.image_converter.batch_running")
+            } else {
+                i18n::t(lang, "tools.image_converter.batch_run")
+            };
+            actions = actions
+                .child(
+                    Button::new("image-converter-batch-run")
+                        .small()
+                        .primary()
+                        .label(label)
+                        .disabled(self.batch_running || !has_pending)
+                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.image_converter_mut() {
+                                view.run_batch(lang, cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("image-converter-batch-download-all")
+                        .small()
+                        .ghost()
+                        .label(i18n::t(lang, "tools.image_converter.batch_download_all"))
+                        .disabled(!self
+                            .batch
+                            .iter()
+                            .any(|item| item.status == BatchStatus::Done))
+                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.image_converter_mut() {
+                                view.download_all(lang, cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("image-converter-batch-clear")
+                        .small()
+                        .ghost()
+                        .label(i18n::t(lang, "tools.image_converter.clear"))
+                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.image_converter_mut() {
+                                view.clear_batch(cx);
+                            }
+                        })),
+                );
+        }
+        div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(8.))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.foreground)
+                    .child(i18n::t(lang, "tools.image_converter.section_image")),
+            )
+            .child(actions)
+            .into_any_element()
+    }
+
+    /// 拖放区内容：批量列表 / 单图预览 / 空态三态。
+    fn render_dropzone(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let mut inner = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(10.))
+            .p(px(16.))
+            .min_h(px(280.));
+
+        if !self.batch.is_empty() {
+            inner = inner.child(self.render_batch(lang, cx));
+        } else if let Some(source) = self.source.as_ref() {
+            let mut content = div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    img(source.preview.clone())
+                        .max_w_full()
+                        .max_h(px(300.))
+                        .object_fit(ObjectFit::Contain),
+                );
+            if let Some(output) = self.output.as_ref() {
+                content = content
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.muted_foreground)
+                            .child(i18n::t(lang, "tools.image_converter.output_preview")),
+                    )
+                    .child(
+                        img(output.preview.clone())
+                            .max_w(px(420.))
+                            .max_h(px(160.))
+                            .border_1()
+                            .border_color(theme.border)
+                            .rounded(px(6.))
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.muted_foreground)
+                            .child(format!(
+                                "{} · {}×{} · ~{}",
+                                output.format.label(),
+                                output.width,
+                                output.height,
+                                format_bytes(output.bytes.len())
+                            )),
+                    );
+            }
+            let format_label = source
+                .format
+                .and_then(|format| format.extensions_str().first().copied())
+                .map_or_else(|| "?".to_string(), str::to_uppercase);
+            content = content.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.muted_foreground)
+                    .child(format!(
+                        "{} · {}×{} · {} · {}",
+                        source.name,
+                        source.rgba.width(),
+                        source.rgba.height(),
+                        format_bytes(source.bytes_len),
+                        format_label
+                    )),
+            );
+            inner = inner.child(content);
+        } else {
+            inner = inner
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path("file-image"))
+                        .size(px(32.))
+                        .text_color(theme.muted_foreground),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, "tools.image_converter.dropzone_hint")),
+                );
+        }
+
+        div()
+            .id("image-converter-dropzone")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .child(inner)
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn render_batch(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let total = self.batch.len();
+        let done = self
+            .batch
+            .iter()
+            .filter(|item| item.status == BatchStatus::Done)
+            .count();
+        let saved: usize = self
+            .batch
+            .iter()
+            .filter_map(|item| {
+                item.output
+                    .as_ref()
+                    .map(|bytes| item.input_bytes.saturating_sub(bytes.len()))
+            })
+            .sum();
+        let mut summary = i18n::t_with(
+            lang,
+            "tools.image_converter.batch_summary",
+            &[("count", &total.to_string()), ("done", &done.to_string())],
+        );
+        if saved > 0 {
+            summary = format!(
+                "{summary} · {}",
+                i18n::t_with(
+                    lang,
+                    "tools.image_converter.batch_saved",
+                    &[("size", &format_bytes(saved))],
+                )
+            );
+        }
+
+        let mut list = div().flex().flex_col().w_full().max_w(px(560.)).gap(px(4.));
+        for (index, item) in self.batch.iter().enumerate() {
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(8.))
+                .py(px(4.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(theme.border)
+                .text_size(px(11.))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .child(item.name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(theme.muted_foreground)
+                        .child(format_bytes(item.input_bytes)),
+                );
+            match &item.status {
+                BatchStatus::Done => {
+                    row = row.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(theme.primary)
+                            .child(format_bytes(item.output.as_ref().map_or(0, Vec::len))),
+                    );
+                    row = row.child(
+                        div()
+                            .id(("image-converter-batch-save", index))
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .text_color(theme.muted_foreground)
+                            .hover(move |this| this.text_color(theme.foreground))
+                            .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                                if let Some(view) = this.image_converter_mut() {
+                                    view.save_batch_item(index, lang, cx);
+                                }
+                            }))
+                            .child(
+                                Icon::empty()
+                                    .path(crate::ui::icon_path("download"))
+                                    .size(px(14.)),
+                            ),
+                    );
+                }
+                BatchStatus::Error(message) => {
+                    row = row.child(
+                        div()
+                            .flex_shrink_0()
+                            .max_w(px(160.))
+                            .truncate()
+                            .text_color(theme.danger)
+                            .child(format!(
+                                "{}: {message}",
+                                i18n::t(lang, "tools.image_converter.batch_item_failed")
+                            )),
+                    );
+                }
+                BatchStatus::Pending => {}
+            }
+            list = list.child(row);
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .w_full()
+                    .max_w(px(560.))
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .text_color(theme.muted_foreground)
+                    .child(
+                        Icon::empty()
+                            .path(crate::ui::icon_path("layers"))
+                            .size(px(14.)),
+                    )
+                    .child(summary),
+            )
+            .child(list)
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn render_config(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let format = self.selected_format(cx);
+        let mut rows = vec![config::config_row_icon(
+            "file-image",
             i18n::t(lang, "tools.image_converter.caption_format"),
             None,
             Select::new(&self.format)
                 .small()
-                .w(px(120.))
+                .w(px(112.))
                 .into_any_element(),
             cx,
         )];
 
-        if selected.supports_quality() {
-            rows.push(config::config_row(
+        if format.supports_quality() {
+            rows.push(config::config_row_icon(
+                "file-image",
                 i18n::t(lang, "tools.image_converter.label_quality"),
                 Some(i18n::t(lang, "tools.image_converter.hint_quality")),
-                Select::new(&self.quality)
-                    .small()
-                    .w(px(96.))
+                div()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        Slider::new(&self.quality)
+                            .flex_1()
+                            .max_w(px(140.))
+                            .accessibility_label(i18n::t(lang, "tools.image_converter.label_quality")),
+                    )
+                    .child(
+                        div()
+                            .w(px(28.))
+                            .text_size(px(12.))
+                            .text_color(theme.foreground)
+                            .child(self.quality_value(cx).to_string()),
+                    )
                     .into_any_element(),
                 cx,
             ));
         }
 
-        let dimensions = div()
+        rows.push(config::config_row_icon(
+            "maximize-2",
+            i18n::t(lang, "tools.image_converter.label_scale"),
+            Some(i18n::t(lang, "tools.image_converter.hint_scale")),
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    Slider::new(&self.scale)
+                        .flex_1()
+                        .max_w(px(140.))
+                        .accessibility_label(i18n::t(lang, "tools.image_converter.label_scale")),
+                )
+                .child(
+                    div()
+                        .w(px(40.))
+                        .text_size(px(12.))
+                        .text_color(theme.foreground)
+                        .child(format!("{}%", self.scale_percent(cx))),
+                )
+                .into_any_element(),
+            cx,
+        ));
+
+        let target_label = self.source.as_ref().map(|source| {
+            let (w, h) = target_size(
+                source.rgba.width(),
+                source.rgba.height(),
+                self.scale_percent(cx),
+                self.exact_width_value(cx),
+            );
+            format!("{w}×{h}")
+        });
+        let mut width_controls = div()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .child(Input::new(&self.width).small().w(px(96.)))
-            .child(
+            .gap(px(8.))
+            .child(Input::new(&self.exact_width).small().w(px(112.)));
+        if let Some(label) = target_label {
+            width_controls = width_controls.child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
-                    .child("×"),
-            )
-            .child(Input::new(&self.height).small().w(px(96.)));
-        rows.push(config::config_row(
+                    .child(label),
+            );
+        }
+        rows.push(config::config_row_icon(
+            "maximize-2",
             i18n::t(lang, "tools.image_converter.label_exact_width"),
             Some(i18n::t(lang, "tools.image_converter.hint_exact_width")),
-            dimensions.into_any_element(),
+            width_controls.into_any_element(),
             cx,
         ));
 
-        let file_actions = div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(
-                Button::new("image-converter-pick")
-                    .small()
-                    .primary()
-                    .label(i18n::t(lang, "tools.image_converter.choose_image"))
-                    .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.image_converter_mut() {
-                            view.pick_file(lang, cx);
-                        }
-                    })),
-            )
-            .child(
-                Button::new("image-converter-paste")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "chrome.paste_image"))
-                    .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.image_converter_mut() {
-                            view.load_clipboard(lang, cx);
-                        }
-                    })),
-            )
-            .child(
-                Button::new("image-converter-clear")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "tools.image_converter.clear"))
-                    .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.image_converter_mut() {
-                            view.clear(cx);
-                        }
-                    })),
-            );
-        rows.push(config::config_row(
-            i18n::t(lang, "tools.image_converter.section_image"),
-            Some(i18n::t(lang, "tools.image_converter.only_image_files")),
-            file_actions.into_any_element(),
-            cx,
-        ));
-
-        let left_body = self.source.as_ref().map_or_else(
-            || config::empty_hint(i18n::t(lang, "tools.image_converter.dropzone_hint"), cx),
-            |source| {
-                let format_label = source
-                    .format
-                    .and_then(|format| format.extensions_str().first().copied())
-                    .map_or_else(|| "?".to_string(), str::to_uppercase);
+        if format.supports_quality() {
+            rows.push(config::config_row_icon(
+                "file-image",
+                i18n::t(lang, "tools.image_converter.label_bg"),
+                Some(i18n::t(lang, "tools.image_converter.hint_bg")),
                 div()
                     .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(preview_area(&source.preview))
-                    .child(info_bar(
-                        format!(
-                            "{} · {}×{} · {} · {}",
-                            source.name,
-                            source.rgba.width(),
-                            source.rgba.height(),
-                            format_bytes(source.bytes_len),
-                            format_label
-                        ),
-                        cx,
-                    ))
-                    .into_any_element()
-            },
-        );
-        let left_pane = config::text_pane(
-            i18n::t(lang, "tools.image_converter.section_image").to_string(),
-            Vec::new(),
-            left_body,
-            cx,
-        );
-
-        let actions = vec![
-            Button::new("image-converter-preview")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.image_converter.output_preview"))
-                .disabled(self.source.is_none())
-                .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.image_converter_mut() {
-                        view.convert(lang, cx);
-                    }
-                }))
-                .into_any_element(),
-            Button::new("image-converter-save")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.image_converter.convert_export"))
-                .disabled(self.source.is_none())
-                .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.image_converter_mut() {
-                        view.save(lang, cx);
-                    }
-                }))
-                .into_any_element(),
-            Button::new("image-converter-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .disabled(self.output.is_none())
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.image_converter_mut() {
-                        view.copy_size(cx);
-                    }
-                }))
-                .into_any_element(),
-        ];
-
-        let mut right_body = div().flex().flex_col().flex_1().min_h_0().w_full();
-        if let Some(error) = self.error.as_ref() {
-            right_body = right_body.child(config::error_banner(error, cx));
-        }
-        if let Some(output) = self.output.as_ref() {
-            right_body = right_body
-                .child(preview_area(&output.preview))
-                .child(info_bar(
-                    format!(
-                        "{} · {}×{} · {}",
-                        output.format.label(),
-                        output.width,
-                        output.height,
-                        format_bytes(output.bytes.len())
-                    ),
-                    cx,
-                ));
-        } else if self.error.is_none() {
-            right_body = right_body.child(config::empty_hint(
-                i18n::t(lang, "tools.image_converter.output_preview"),
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        Switch::new("image-converter-bg-switch")
+                            .checked(self.use_bg)
+                            .on_click(cx.listener(move |this: &mut ToolView, checked, _window, cx| {
+                                if let Some(view) = this.image_converter_mut() {
+                                    view.use_bg = *checked;
+                                    view.convert(lang, cx);
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(
+                        div()
+                            .w(px(22.))
+                            .h(px(22.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(gpui::rgb(rgb_value(self.bg_rgb(cx)))),
+                    )
+                    .child(Input::new(&self.bg_color).small().w(px(84.)))
+                    .child(
+                        Select::new(&self.bg_preset)
+                            .small()
+                            .w(px(96.))
+                            .into_any_element(),
+                    )
+                    .into_any_element(),
                 cx,
             ));
         }
-        if let Some(status) = self.status.as_ref() {
-            right_body = right_body.child(info_bar(status.clone(), cx));
-        }
-        let right_pane = config::text_pane(
-            i18n::t(lang, "tools.image_converter.output_preview").to_string(),
-            actions,
-            right_body.into_any_element(),
-            cx,
-        );
 
-        let split = config::split_half(
-            "image-converter-split",
-            window.viewport_size().width.as_f32(),
-            left_pane,
-            right_pane,
-        );
+        config::config_section(
+            i18n::t(lang, "tools.image_converter.section_hint"),
+            rows,
+            cx,
+        )
+        .into_any_element()
+    }
+
+    pub fn render(&self, lang: Lang, _window: &Window, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let mut content = div().flex_1().min_h_0().flex().flex_col();
+        if let Some(error) = self.error.as_ref() {
+            content = content.child(config::error_banner(error, cx));
+        }
+        content = content.child(self.render_dropzone(lang, cx));
+        if let Some(status) = self.status.as_ref() {
+            content = content.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(12.))
+                    .py(px(4.))
+                    .text_size(px(12.))
+                    .text_color(theme.muted_foreground)
+                    .child(status.clone()),
+            );
+        }
 
         div()
             .id("image-converter")
-            .on_drop(config::drop_paths(cx, move |this, path, _window, cx| {
+            .on_drop(config::drop_paths_all(cx, move |this, paths, window, cx| {
                 if let Some(view) = this.image_converter_mut() {
-                    view.load_path(&path, lang, cx);
+                    view.intake(paths, lang, window, cx);
                 }
             }))
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(config::config_section(
-                i18n::t(lang, "tools.image_converter.section_hint"),
-                rows,
-                cx,
-            ))
-            .child(div().flex_1().min_h_0().child(split))
+            .child(self.render_config(lang, cx))
+            .child(self.render_toolbar(lang, cx))
+            .child(content)
             .into_any_element()
     }
 }
@@ -625,21 +1339,25 @@ fn decode_source(bytes: &[u8]) -> Result<DecodedSource, String> {
     })
 }
 
-/// 计算输出尺寸：宽 / 高任一为 0 时按纵横比补齐，两者都为 0 保持原尺寸。
-fn target_dimensions(width: u32, height: u32, requested_w: u32, requested_h: u32) -> (u32, u32) {
+/// 计算输出尺寸：精确宽度优先（锁定纵横比），否则按百分比缩放。
+fn target_size(width: u32, height: u32, scale_percent: u32, exact_width: u32) -> (u32, u32) {
     if width == 0 || height == 0 {
         return (width.max(1), height.max(1));
     }
-    let scale = |value: u32, base: u32, other: u32| {
-        let scaled = u64::from(value) * u64::from(other) / u64::from(base);
-        u32::try_from(scaled.max(1)).unwrap_or(u32::MAX)
-    };
-    match (requested_w, requested_h) {
-        (0, 0) => (width, height),
-        (w, 0) => (w.max(1), scale(w.max(1), width, height)),
-        (0, h) => (scale(h.max(1), height, width), h.max(1)),
-        (w, h) => (w.max(1), h.max(1)),
+    if exact_width > 0 {
+        let target_w = exact_width.max(1);
+        let target_h = scale_dimension(height, width, target_w);
+        return (target_w, target_h);
     }
+    let target_w = scale_dimension(width, 100, scale_percent);
+    let target_h = scale_dimension(height, 100, scale_percent);
+    (target_w, target_h)
+}
+
+/// `value * numerator / denominator`，至少保留 1 像素。
+fn scale_dimension(value: u32, denominator: u32, numerator: u32) -> u32 {
+    let scaled = u64::from(value) * u64::from(numerator.max(1)) / u64::from(denominator.max(1));
+    u32::try_from(scaled.max(1)).unwrap_or(u32::MAX)
 }
 
 /// 尺寸变化才重采样，避免无谓的 Lanczos 开销。
@@ -648,6 +1366,37 @@ fn resize_to(rgba: &RgbaImage, width: u32, height: u32) -> RgbaImage {
         return rgba.clone();
     }
     image::imageops::resize(rgba, width, height, FilterType::Lanczos3)
+}
+
+/// 按目标格式决定是否需要背景合成，需要时把透明像素叠到背景色上。
+fn apply_background(
+    rgba: &RgbaImage,
+    format: TargetFormat,
+    use_bg: bool,
+    bg: [u8; 3],
+) -> RgbaImage {
+    if !format.needs_background(use_bg) {
+        return rgba.clone();
+    }
+    composite_background(rgba, bg)
+}
+
+/// 与 canvas “先铺底色再 drawImage”等价：`out = src·a + bg·(1-a)`。
+#[allow(clippy::cast_possible_truncation)]
+fn composite_background(rgba: &RgbaImage, bg: [u8; 3]) -> RgbaImage {
+    RgbaImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let pixel = rgba.get_pixel(x, y);
+        let alpha = u16::from(pixel[3]);
+        if alpha == 255 {
+            return *pixel;
+        }
+        let blend = |channel: usize| -> u8 {
+            let src = u16::from(pixel[channel]);
+            let dst = u16::from(bg[channel]);
+            ((src * alpha + dst * (255 - alpha)) / 255) as u8
+        };
+        Rgba([blend(0), blend(1), blend(2), 255])
+    })
 }
 
 /// 按目标格式编码；JPEG 走质量参数，WebP 回落为无损。
@@ -667,11 +1416,30 @@ fn encode_image(rgba: &RgbaImage, format: TargetFormat, quality: u8) -> Result<V
                 .write_to(&mut cursor, ImageFormat::WebP)
                 .map_err(|error| error.to_string())?;
         }
-        other => dynamic
-            .write_to(&mut cursor, other.image_format())
+        TargetFormat::Png => dynamic
+            .write_to(&mut cursor, ImageFormat::Png)
             .map_err(|error| error.to_string())?,
     }
     Ok(cursor.into_inner())
+}
+
+/// 读取并转换一个批量项（后台线程执行）。
+fn convert_file(
+    path: &Path,
+    params: ConvertParams,
+) -> Result<(Vec<u8>, (u32, u32)), String> {
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    let source = decode_source(&bytes)?;
+    let (width, height) = target_size(
+        source.rgba.width(),
+        source.rgba.height(),
+        params.scale_percent,
+        params.exact_width,
+    );
+    let resized = resize_to(&source.rgba, width, height);
+    let rendered = apply_background(&resized, params.format, params.use_bg, params.bg);
+    let encoded = encode_image(&rendered, params.format, params.quality)?;
+    Ok((encoded, (width, height)))
 }
 
 /// GPUI 的 `RenderImage` 采样 BGRA；把 `image` 的 RGBA 交换 R/B 后交给渲染器。
@@ -683,40 +1451,19 @@ fn render_preview(rgba: &RgbaImage) -> Arc<gpui::RenderImage> {
     Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buffer)]))
 }
 
-/// 预览区：撑满面板并按 Contain 缩放。
-fn preview_area(preview: &Arc<gpui::RenderImage>) -> AnyElement {
-    div()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .p(px(12.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            img(preview.clone())
-                .max_w_full()
-                .max_h_full()
-                .object_fit(ObjectFit::Contain),
-        )
-        .into_any_element()
+/// 解析 `rrggbb` / `#rrggbb` 背景色。
+fn parse_hex_color(value: &str) -> Option<[u8; 3]> {
+    let hex = value.trim().trim_start_matches('#');
+    if hex.len() != 6 || !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
+    let parse = |range: std::ops::Range<usize>| u8::from_str_radix(&hex[range], 16).ok();
+    Some([parse(0..2)?, parse(2..4)?, parse(4..6)?])
 }
 
-/// 底部信息条（尺寸 / 体积等只读状态）。
-fn info_bar(text: String, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    div()
-        .flex_shrink_0()
-        .w_full()
-        .border_t_1()
-        .border_color(theme.border)
-        .px(px(8.))
-        .py(px(4.))
-        .truncate()
-        .text_size(px(11.))
-        .text_color(theme.muted_foreground)
-        .child(text)
-        .into_any_element()
+/// `[r, g, b]` → `0xRRGGBB`（gpui 颜色入口）。
+const fn rgb_value(bg: [u8; 3]) -> u32 {
+    (bg[0] as u32) << 16 | (bg[1] as u32) << 8 | bg[2] as u32
 }
 
 /// 体积展示（保留一位小数）。
@@ -740,6 +1487,35 @@ fn file_name(path: &Path) -> String {
         || "image".to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
+}
+
+/// 是否为图片路径（拖放 / 多选入口的类型过滤）。
+fn is_image_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            IMAGE_EXTENSIONS
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+}
+
+/// 产物命名：`{base}{-WxH}.{ext}`，尺寸未变时不带后缀。
+fn output_file_name(
+    source_name: &str,
+    format: TargetFormat,
+    dims: (u32, u32),
+    source_dims: (u32, u32),
+) -> String {
+    let base = Path::new(source_name)
+        .file_stem()
+        .map_or_else(|| "image".to_string(), |stem| stem.to_string_lossy().into_owned());
+    let suffix = if dims == source_dims {
+        String::new()
+    } else {
+        format!("-{}x{}", dims.0, dims.1)
+    };
+    format!("{base}{suffix}.{}", format.extension())
 }
 
 #[cfg(test)]
@@ -770,11 +1546,11 @@ mod tests {
     }
 
     #[test]
-    fn resize_keeps_aspect_when_one_dimension_is_zero() {
-        assert_eq!(target_dimensions(400, 200, 100, 0), (100, 50));
-        assert_eq!(target_dimensions(400, 200, 0, 50), (100, 50));
-        assert_eq!(target_dimensions(400, 200, 0, 0), (400, 200));
-        assert_eq!(target_dimensions(400, 200, 300, 300), (300, 300));
+    fn target_size_follows_scale_and_exact_width() {
+        assert_eq!(target_size(400, 200, 100, 0), (400, 200));
+        assert_eq!(target_size(400, 200, 50, 0), (200, 100));
+        assert_eq!(target_size(400, 200, 100, 100), (100, 50));
+        assert_eq!(target_size(400, 200, 100, 300), (300, 150));
 
         let source = decode_source(&sample_png(40, 20)).expect("decode png");
         let resized = resize_to(&source.rgba, 100, 50);
@@ -793,5 +1569,36 @@ mod tests {
         let encoded = encode_image(&source.rgba, TargetFormat::Png, 92).expect("encode png");
         let decoded = decode_source(&encoded).expect("decode re-encoded png");
         assert_eq!(decoded.rgba.dimensions(), (16, 8));
+    }
+
+    #[test]
+    fn background_composition_flattens_alpha() {
+        let rgba = RgbaImage::from_pixel(1, 1, Rgba([255, 0, 0, 128]));
+        let flat = composite_background(&rgba, [255, 255, 255]);
+        let pixel = flat.get_pixel(0, 0);
+        assert_eq!(pixel[3], 255);
+        assert_eq!(pixel[0], 255);
+        assert!(pixel[1] > 120 && pixel[1] < 135);
+        let untouched = apply_background(&rgba, TargetFormat::Png, true, [0, 0, 0]);
+        assert_eq!(untouched.get_pixel(0, 0), rgba.get_pixel(0, 0));
+    }
+
+    #[test]
+    fn hex_colors_parse_with_or_without_hash() {
+        assert_eq!(parse_hex_color("ffffff"), Some([255, 255, 255]));
+        assert_eq!(parse_hex_color("#0f172a"), Some([15, 23, 42]));
+        assert_eq!(parse_hex_color("nope"), None);
+    }
+
+    #[test]
+    fn output_names_only_suffix_changed_dimensions() {
+        assert_eq!(
+            output_file_name("photo.png", TargetFormat::Jpeg, (800, 400), (800, 400)),
+            "photo.jpg"
+        );
+        assert_eq!(
+            output_file_name("photo.png", TargetFormat::Webp, (400, 200), (800, 400)),
+            "photo-400x200.webp"
+        );
     }
 }
