@@ -61,7 +61,7 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
     };
 
     gpui::open_window(options, cx, move |window, cx| {
-        cx.new(|cx| {
+        let shell = cx.new(|cx| {
             QraftShell::with_prefs(
                 PrefsStore::load(prefs_path()),
                 shared,
@@ -69,7 +69,11 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
                 window,
                 cx,
             )
-        })
+        });
+        shell.update(cx, |shell, cx| {
+            shell.install_appearance_observer(window, cx)
+        });
+        shell
     })?;
     Ok(())
 }

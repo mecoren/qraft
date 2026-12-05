@@ -1,24 +1,46 @@
-//! 欢迎页：Hero + KPI + 最近/收藏 + 全部分类工具。
+//! 欢迎页：Hero + KPI + 最近/收藏 + 全部分类工具 + 反馈栏。
+//!
+//! 结构对齐 Tauri `WelcomePage.tsx`：Hero 与 KPI 行重叠（KPI 上移 24px），
+//! KPI 卡片带图标盒；「最近使用 / 收藏」为空时整段隐藏；所有工具按分类分组，
+//! 组标题带分类图标与数量；底部为 GitHub 反馈入口。
 
-use gpui::TestSupportExt;
-use gpui::component::ActiveTheme;
+use gpui::component::{ActiveTheme, Icon};
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, px,
+    TestSupportExt, div, px,
 };
 
 use crate::catalog::{self, Category};
 use crate::ui::shell::{self, QraftShell};
-use crate::ui::tool_card;
 
-#[allow(clippy::too_many_lines)] // 单一视图树，拆分会割裂布局阅读顺序
-pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement {
+const ISSUES_URL: &str = "https://github.com/mecoren/qraft/issues/new";
+
+/// 渲染欢迎页。
+#[allow(
+    clippy::too_many_lines,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::suboptimal_flops
+)] // 单一页面视图树；布局列数换算
+pub fn render(
+    shell: &QraftShell,
+    window: &gpui::Window,
+    cx: &Context<QraftShell>,
+) -> impl IntoElement {
     let theme = cx.theme();
     let foreground = theme.foreground;
     let muted = theme.muted_foreground;
+    let primary = theme.primary;
     let card = theme.popover;
     let border = theme.border;
-    let primary = theme.primary;
+    let lang = shell.lang();
+
+    // 与 Tauri `grid-cols-[repeat(auto-fill,minmax(220px,1fr))]` 等价：
+    // 内容宽 = 窗口宽 - 侧栏 - 两侧 20px 内边距；列宽约 220 + 12 间距。
+    let sidebar = if shell.sidebar_collapsed() { 56. } else { 224. };
+    let content_width = (window.bounds().size.width.as_f32() - sidebar - 40.).max(220.);
+    let columns = (((content_width + 12.) / (220. + 12.)).floor() as u16).max(1);
+    let card_width = (content_width - 12. * f32::from(columns - 1)) / f32::from(columns);
 
     let mut page = div()
         .id("welcome-page")
@@ -27,88 +49,131 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         .min_h_0()
         .overflow_y_scroll()
         .flex()
-        .flex_col()
-        .gap(px(12.))
-        .p(px(16.));
+        .flex_col();
 
-    // Hero。
+    // Hero：图标 + 标题 + 内联版本号 + 副标题（纯背景，无卡片边框）。
     page = page.child(
         div()
+            .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap(px(4.))
-            .p(px(16.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(border)
-            .bg(card)
+            .gap(px(6.))
+            .px(px(20.))
+            .pt(px(24.))
+            .pb(px(8.))
             .child(
                 div()
-                    .text_size(px(22.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(foreground)
-                    .child(shell::label(shell, "chrome.welcome.greeting")),
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(40.))
+                            .rounded(px(10.))
+                            .bg(primary.opacity(0.12))
+                            .child(
+                                Icon::empty()
+                                    .path(crate::ui::icon_path("code-xml"))
+                                    .size(px(22.))
+                                    .text_color(primary),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_size(px(26.))
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(foreground)
+                                    .child(shell::label(shell, "chrome.welcome.greeting")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(muted)
+                                    .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                            ),
+                    ),
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(13.))
                     .text_color(muted)
                     .child(shell::label(shell, "chrome.welcome.tagline")),
-            )
-            .child(
-                div()
-                    .mt(px(4.))
-                    .text_size(px(11.))
-                    .text_color(primary)
-                    .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
             ),
     );
 
-    // KPI。
-    page = page.child(
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(px(8.))
-            .child(kpi(
-                shell,
-                "chrome.welcome.stat_tools",
-                catalog::visible_tools().count().to_string(),
-                foreground,
-                muted,
-                card,
-                border,
-            ))
-            .child(kpi(
-                shell,
-                "chrome.welcome.stat_favorites",
-                shell.favorites().len().to_string(),
-                foreground,
-                muted,
-                card,
-                border,
-            ))
-            .child(kpi(
-                shell,
-                "chrome.welcome.stat_recents",
-                shell.recents().len().to_string(),
-                foreground,
-                muted,
-                card,
-                border,
-            ))
-            .child(kpi(
-                shell,
-                "chrome.welcome.stat_categories",
-                Category::ALL.len().to_string(),
-                foreground,
-                muted,
-                card,
-                border,
-            )),
-    );
+    // KPI 行：与 Hero 重叠 24px。
+    let kpis = div()
+        .flex_shrink_0()
+        .flex()
+        .flex_wrap()
+        .gap(px(12.))
+        .px(px(20.))
+        .mt(px(-24.))
+        .child(kpi_card(
+            shell,
+            "boxes",
+            "chrome.welcome.stat_tools",
+            catalog::visible_tools().count().to_string(),
+            foreground,
+            muted,
+            primary,
+            card,
+            border,
+        ))
+        .child(kpi_card(
+            shell,
+            "heart",
+            "chrome.welcome.stat_favorites",
+            shell.favorites().len().to_string(),
+            foreground,
+            muted,
+            primary,
+            card,
+            border,
+        ))
+        .child(kpi_card(
+            shell,
+            "clock-arrow-down",
+            "chrome.welcome.stat_recents",
+            shell.recents().len().to_string(),
+            foreground,
+            muted,
+            primary,
+            card,
+            border,
+        ))
+        .child(kpi_card(
+            shell,
+            "layout-grid",
+            "chrome.welcome.stat_categories",
+            Category::ALL.len().to_string(),
+            foreground,
+            muted,
+            primary,
+            card,
+            border,
+        ));
 
-    // 最近使用。
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .px(px(20.))
+        .pt(px(20.))
+        .pb(px(16.));
+
+    body = body.child(kpis);
+
+    // 最近使用（最多 6 个，为空隐藏）。
     let recents: Vec<&'static catalog::Entry> = shell
         .recents()
         .iter()
@@ -117,30 +182,29 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         .take(6)
         .collect();
     if !recents.is_empty() {
-        page = page.child(section_title(
-            shell::label(shell, "chrome.welcome.section_recents"),
+        body = body.child(section_title(
+            shell,
+            "chrome.welcome.section_recents",
+            None,
             muted,
         ));
-        page = page.child(cards_row(shell, recents, cx));
+        body = body.child(tool_grid(shell, &recents, card_width, cx));
     }
 
-    // 收藏。
-    let favorites: Vec<&'static catalog::Entry> = shell
-        .favorites()
-        .iter()
-        .filter_map(|id| catalog::find(id))
-        .filter(|entry| !catalog::is_cut(entry.id))
-        .take(6)
-        .collect();
+    // 收藏（为空隐藏）。
+    let favorites = shell.favorite_entries();
     if !favorites.is_empty() {
-        page = page.child(section_title(
-            shell::label(shell, "chrome.welcome.section_favorites"),
+        body = body.child(section_title(
+            shell,
+            "chrome.welcome.section_favorites",
+            None,
             muted,
         ));
-        page = page.child(cards_row(shell, favorites, cx));
+        body = body.child(tool_grid(shell, &favorites, card_width, cx));
     }
 
-    // 全部分类。
+    // 所有工具：按分类分组，组标题带图标与数量。
+    body = body.child(section_title(shell, "chrome.sidebar.tools", None, muted));
     for category in Category::ALL {
         let tools: Vec<&'static catalog::Entry> = catalog::visible_tools()
             .filter(|entry| entry.category == *category)
@@ -148,64 +212,182 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         if tools.is_empty() {
             continue;
         }
-        page = page.child(section_title(
-            shell::label(shell, &format!("catalog.categories.{}", category.id())),
-            muted,
-        ));
-        page = page.child(cards_row(shell, tools, cx));
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .mt(px(6.))
+                .mb(px(6.))
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path(category.icon()))
+                        .size(px(16.))
+                        .text_color(primary),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(foreground)
+                        .child(catalog::category_label(*category, lang)),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(muted)
+                        .child(tools.len().to_string()),
+                ),
+        );
+        body = body.child(tool_grid(shell, &tools, card_width, cx));
     }
 
-    page
+    // 底部反馈栏。
+    body = body.child(
+        div()
+            .mt(px(24.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .p(px(14.))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(border)
+            .bg(card)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(12.))
+                    .text_color(muted)
+                    .child(
+                        Icon::empty()
+                            .path(crate::ui::icon_path("info"))
+                            .size(px(14.))
+                            .text_color(primary),
+                    )
+                    .child(shell::label(shell, "chrome.welcome.feedback")),
+            )
+            .child(
+                div()
+                    .id("welcome-feedback")
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .h(px(28.))
+                    .px(px(12.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(border)
+                    .text_size(px(12.))
+                    .text_color(foreground)
+                    .hover(move |style| style.bg(theme.muted))
+                    .on_click(|_, _, _| {
+                        crate::boot::link::open_external(ISSUES_URL);
+                    })
+                    .child(shell::label(shell, "chrome.welcome.propose_idea")),
+            ),
+    );
+
+    page.child(body)
 }
 
-fn kpi(
+/// KPI 卡片：图标盒 + 数字 + 标签。
+#[allow(clippy::too_many_arguments)]
+fn kpi_card(
     shell: &QraftShell,
-    label_key: &str,
+    icon: &'static str,
+    label_key: &'static str,
     value: String,
     foreground: gpui::Hsla,
     muted: gpui::Hsla,
+    primary: gpui::Hsla,
     card: gpui::Hsla,
     border: gpui::Hsla,
 ) -> impl IntoElement {
     div()
+        .flex_basis(px(190.))
         .flex_1()
         .min_w(px(150.))
-        .p(px(12.))
-        .rounded(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .p(px(14.))
+        .rounded(px(12.))
         .border_1()
         .border_color(border)
         .bg(card)
         .child(
             div()
-                .text_size(px(11.))
-                .text_color(muted)
-                .child(shell::label(shell, label_key)),
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(40.))
+                .rounded(px(8.))
+                .bg(primary.opacity(0.1))
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path(icon))
+                        .size(px(20.))
+                        .text_color(primary),
+                ),
         )
         .child(
             div()
-                .text_size(px(20.))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(foreground)
-                .child(value),
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(24.))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(foreground)
+                        .child(value),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(muted)
+                        .child(shell::label(shell, label_key)),
+                ),
         )
 }
 
-fn section_title(text: &'static str, muted: gpui::Hsla) -> impl IntoElement {
-    div()
-        .mt(px(4.))
+/// 区块标题（小号大写标签风）。
+fn section_title(
+    shell: &QraftShell,
+    key: &'static str,
+    icon: Option<&'static str>,
+    muted: gpui::Hsla,
+) -> impl IntoElement {
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .mt(px(18.))
+        .mb(px(10.))
         .text_size(px(11.))
-        .text_color(muted)
-        .child(text)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(muted);
+    if let Some(icon) = icon {
+        row = row.child(Icon::empty().path(crate::ui::icon_path(icon)).size(px(14.)));
+    }
+    row.child(shell::label(shell, key))
 }
 
-fn cards_row(
+/// 工具卡网格。
+fn tool_grid(
     shell: &QraftShell,
-    tools: Vec<&'static catalog::Entry>,
+    entries: &[&'static catalog::Entry],
+    card_width: f32,
     cx: &Context<QraftShell>,
 ) -> impl IntoElement {
-    let mut cards = Vec::new();
-    for entry in tools {
-        cards.push(tool_card::render(shell, entry, cx).into_any_element());
+    let mut grid = div().flex().flex_wrap().gap(px(12.));
+    for entry in entries {
+        grid = grid.child(crate::ui::tool_card::render(shell, entry, card_width, cx));
     }
-    div().flex().flex_wrap().gap(px(8.)).children(cards)
+    grid
 }

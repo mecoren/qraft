@@ -1,0 +1,258 @@
+#!/usr/bin/env node
+/**
+ * 从 Tauri 前端数据源生成 GPUI「关于」页数据：
+ * - `src/lib/changelog.ts` 的 CHANGELOG_VERSIONS（版本/日期/双语摘要/双语变更）
+ * - `src/components/AboutDialog.tsx` 的 LICENSES / COMPONENTS
+ *
+ * 输出：src-tauri/qraft-gpui/src/about/generated.rs
+ * 与目录生成器一致：只读数据，不做 UI；`--check` 供 CI 校验。
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const CHANGELOG = resolve(ROOT, 'src/lib/changelog.ts');
+const ABOUT = resolve(ROOT, 'src/components/AboutDialog.tsx');
+const OUT = resolve(ROOT, 'src-tauri/qraft-gpui/src/about/generated.rs');
+const checkOnly = process.argv.includes('--check');
+
+function parse(fileName) {
+  const text = readFileSync(fileName, 'utf8');
+  return ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
+}
+
+function findVariable(file, name) {
+  let found;
+  const visit = (node) => {
+    if (found) return;
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name) {
+      found = node.initializer;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
+function unwrap(node) {
+  let current = node;
+  while (
+    current &&
+    (ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isParenthesizedExpression(current) ||
+      ts.isTypeAssertionExpression(current))
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function prop(object, name) {
+  for (const item of object.properties ?? []) {
+    if (ts.isPropertyAssignment(item) && item.name && item.name.text === name) {
+      return item.initializer;
+    }
+  }
+  return null;
+}
+
+function str(node) {
+  if (!node) return null;
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  return null;
+}
+
+function localized(node) {
+  const object = unwrap(node);
+  if (!object || !ts.isObjectLiteralExpression(object)) return { zh: '', en: '' };
+  return { zh: str(prop(object, 'zh')) ?? '', en: str(prop(object, 'en')) ?? '' };
+}
+
+function rustString(value) {
+  let out = '"';
+  for (const char of value) {
+    const code = char.codePointAt(0);
+    switch (char) {
+      case '\\':
+        out += '\\\\';
+        break;
+      case '"':
+        out += '\\"';
+        break;
+      case '\n':
+        out += '\\n';
+        break;
+      case '\r':
+        out += '\\r';
+        break;
+      case '\t':
+        out += '\\t';
+        break;
+      default:
+        out += code < 0x20 || code === 0x7f ? `\\u{${code.toString(16)}}` : char;
+    }
+  }
+  return `${out}"`;
+}
+
+const optional = (value) => (value ? `Some(${rustString(value)})` : 'None');
+
+// ---------- changelog ----------
+const changelogFile = parse(CHANGELOG);
+const versionsNode = unwrap(findVariable(changelogFile, 'CHANGELOG_VERSIONS'));
+if (!versionsNode || !ts.isArrayLiteralExpression(versionsNode)) {
+  throw new Error('cannot find CHANGELOG_VERSIONS');
+}
+const versions = versionsNode.elements.filter(ts.isObjectLiteralExpression).map((object) => {
+  const changesNode = prop(object, 'changes');
+  const changes =
+    changesNode && ts.isArrayLiteralExpression(changesNode)
+      ? changesNode.elements.filter(ts.isObjectLiteralExpression).map((change) => ({
+          category: str(prop(change, 'category')) ?? 'chore',
+          description: localized(prop(change, 'description')),
+        }))
+      : [];
+  return {
+    version: str(prop(object, 'version')) ?? '',
+    date: str(prop(object, 'date')) ?? '',
+    summary: localized(prop(object, 'summary')),
+    changes,
+  };
+});
+
+// ---------- licenses / components ----------
+const aboutFile = parse(ABOUT);
+const licensesNode = unwrap(findVariable(aboutFile, 'LICENSES'));
+if (!licensesNode || !ts.isArrayLiteralExpression(licensesNode)) {
+  throw new Error('cannot find LICENSES');
+}
+const licenses = licensesNode.elements.filter(ts.isObjectLiteralExpression).map((object) => ({
+  name: str(prop(object, 'name')) ?? '',
+  license: str(prop(object, 'license')) ?? '',
+  homepage: str(prop(object, 'homepage')),
+}));
+
+const componentsNode = unwrap(findVariable(aboutFile, 'COMPONENTS'));
+if (!componentsNode || !ts.isArrayLiteralExpression(componentsNode)) {
+  throw new Error('cannot find COMPONENTS');
+}
+const components = componentsNode.elements.filter(ts.isObjectLiteralExpression).map((object) => ({
+  name: str(prop(object, 'name')) ?? '',
+  version: str(prop(object, 'version')) ?? '',
+  source: str(prop(object, 'source')) ?? 'frontend',
+  description: localized(prop(object, 'description')),
+  license: str(prop(object, 'license')) ?? '',
+  repository: str(prop(object, 'repository')),
+  homepage: str(prop(object, 'homepage')),
+}));
+
+const lines = [
+  '// @generated by scripts/gen-gpui-about.mjs — do not edit by hand.',
+  '// sources: src/lib/changelog.ts, src/components/AboutDialog.tsx',
+  '',
+  '#[derive(Clone, Copy, Debug)]',
+  'pub struct Change {',
+  "    pub category: &'static str,",
+  "    pub description_zh: &'static str,",
+  "    pub description_en: &'static str,",
+  '}',
+  '',
+  '#[derive(Clone, Copy, Debug)]',
+  'pub struct Version {',
+  "    pub version: &'static str,",
+  "    pub date: &'static str,",
+  "    pub summary_zh: &'static str,",
+  "    pub summary_en: &'static str,",
+  "    pub changes: &'static [Change],",
+  '}',
+  '',
+  '#[derive(Clone, Copy, Debug)]',
+  'pub struct License {',
+  "    pub name: &'static str,",
+  "    pub license: &'static str,",
+  "    pub homepage: Option<&'static str>,",
+  '}',
+  '',
+  '#[derive(Clone, Copy, Debug)]',
+  'pub struct Component {',
+  "    pub name: &'static str,",
+  "    pub version: &'static str,",
+  "    pub source: &'static str,",
+  "    pub description_zh: &'static str,",
+  "    pub description_en: &'static str,",
+  "    pub license: &'static str,",
+  "    pub repository: Option<&'static str>,",
+  "    pub homepage: Option<&'static str>,",
+  '}',
+  '',
+  '#[rustfmt::skip]',
+  'pub static VERSIONS: &[Version] = &[',
+];
+
+for (const version of versions) {
+  lines.push('    Version {');
+  lines.push(`        version: ${rustString(version.version)},`);
+  lines.push(`        date: ${rustString(version.date)},`);
+  lines.push(`        summary_zh: ${rustString(version.summary.zh)},`);
+  lines.push(`        summary_en: ${rustString(version.summary.en)},`);
+  lines.push('        changes: &[');
+  for (const change of version.changes) {
+    lines.push('            Change {');
+    lines.push(`                category: ${rustString(change.category)},`);
+    lines.push(`                description_zh: ${rustString(change.description.zh)},`);
+    lines.push(`                description_en: ${rustString(change.description.en)},`);
+    lines.push('            },');
+  }
+  lines.push('        ],');
+  lines.push('    },');
+}
+lines.push('];', '');
+
+lines.push('#[rustfmt::skip]');
+lines.push('pub static LICENSES: &[License] = &[');
+for (const license of licenses) {
+  lines.push('    License {');
+  lines.push(`        name: ${rustString(license.name)},`);
+  lines.push(`        license: ${rustString(license.license)},`);
+  lines.push(`        homepage: ${optional(license.homepage)},`);
+  lines.push('    },');
+}
+lines.push('];', '');
+
+lines.push('#[rustfmt::skip]');
+lines.push('pub static COMPONENTS: &[Component] = &[');
+for (const component of components) {
+  lines.push('    Component {');
+  lines.push(`        name: ${rustString(component.name)},`);
+  lines.push(`        version: ${rustString(component.version)},`);
+  lines.push(`        source: ${rustString(component.source)},`);
+  lines.push(`        description_zh: ${rustString(component.description.zh)},`);
+  lines.push(`        description_en: ${rustString(component.description.en)},`);
+  lines.push(`        license: ${rustString(component.license)},`);
+  lines.push(`        repository: ${optional(component.repository)},`);
+  lines.push(`        homepage: ${optional(component.homepage)},`);
+  lines.push('    },');
+}
+lines.push('];', '');
+
+const content = lines.join('\n');
+if (checkOnly) {
+  const current = existsSync(OUT) ? readFileSync(OUT, 'utf8') : '';
+  if (current !== content) {
+    console.error('生成物过期：src-tauri/qraft-gpui/src/about/generated.rs');
+    process.exit(1);
+  }
+  console.log(
+    `about: ${versions.length} versions / ${licenses.length} licenses / ${components.length} components，生成物一致 ✓`,
+  );
+} else {
+  mkdirSync(dirname(OUT), { recursive: true });
+  writeFileSync(OUT, content);
+  console.log(
+    `about: ${versions.length} versions / ${licenses.length} licenses / ${components.length} components，已写入`,
+  );
+}

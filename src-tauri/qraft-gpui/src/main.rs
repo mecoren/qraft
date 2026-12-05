@@ -9,6 +9,8 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 #[cfg(windows)]
+mod about;
+#[cfg(windows)]
 mod boot;
 #[cfg(windows)]
 mod catalog;
@@ -48,7 +50,7 @@ fn main() {
     };
 
     gpui::application()
-        .with_assets(gpui::assets::Assets)
+        .with_assets(gpui::assets::AllAssets)
         .run(|cx| {
             gpui::init(cx);
             state::actions::init(cx);

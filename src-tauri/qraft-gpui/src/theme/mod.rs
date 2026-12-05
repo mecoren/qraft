@@ -20,8 +20,8 @@ pub use generated::ColorSpec;
 /// 调色板 ID，与前端 `data-palette` 一致。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PaletteId {
-    /// `:root` 的未设置 fallback（与 daylight 同值）。
-    Default,
+    /// 跟随系统亮暗（Windows 应用主题）。
+    System,
     Obsidian,
     DeepSea,
     Twilight,
@@ -32,9 +32,9 @@ pub enum PaletteId {
 }
 
 impl PaletteId {
-    /// 设置页展示顺序；`default` 是未设置时的 fallback，与 daylight 同值。
+    /// 设置页展示顺序（与 Tauri 主题网格一致）。
     pub const ALL: [Self; 7] = [
-        Self::Default,
+        Self::System,
         Self::Obsidian,
         Self::DeepSea,
         Self::Twilight,
@@ -46,7 +46,7 @@ impl PaletteId {
     /// 与 localStorage `color_palette` / 设置页一致的字符串。
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Default => "default",
+            Self::System => "system",
             Self::Obsidian => "obsidian",
             Self::DeepSea => "deep-sea",
             Self::Twilight => "twilight",
@@ -59,23 +59,39 @@ impl PaletteId {
     /// 从持久化值解析；未知值回退 daylight。
     pub fn from_str(value: &str) -> Self {
         match value {
-            "default" => Self::Default,
+            "system" => Self::System,
             "obsidian" => Self::Obsidian,
             "deep-sea" => Self::DeepSea,
             "twilight" => Self::Twilight,
             "emerald-night" => Self::EmeraldNight,
             "custom" => Self::Custom,
+            // `default` 是旧版 GPUI prefs 的 fallback 值，等价 daylight。
             _ => Self::Daylight,
         }
     }
 
     pub const fn is_dark(self) -> bool {
-        !matches!(self, Self::Default | Self::Daylight)
+        // System 由调用方先经 `resolve` 解析；这里保守返回亮色。
+        !matches!(self, Self::System | Self::Daylight)
+    }
+
+    /// 把「跟随系统」解析成固定调色板；其余原样返回。
+    pub const fn resolve(self, system_dark: bool) -> Self {
+        match self {
+            Self::System => {
+                if system_dark {
+                    Self::Obsidian
+                } else {
+                    Self::Daylight
+                }
+            }
+            other => other,
+        }
     }
 
     fn table(self) -> &'static [(&'static str, ColorSpec)] {
         match self {
-            Self::Default => generated::DEFAULT,
+            Self::System => generated::DAYLIGHT,
             Self::Obsidian => generated::OBSIDIAN,
             Self::DeepSea => generated::DEEP_SEA,
             Self::Twilight => generated::TWILIGHT,
@@ -87,7 +103,7 @@ impl PaletteId {
 
     fn layers(self) -> &'static [(&'static str, f32)] {
         match self {
-            Self::Default => generated::DEFAULT_LAYERS,
+            Self::System => generated::DAYLIGHT_LAYERS,
             Self::Obsidian => generated::OBSIDIAN_LAYERS,
             Self::DeepSea => generated::DEEP_SEA_LAYERS,
             Self::Twilight => generated::TWILIGHT_LAYERS,
@@ -139,7 +155,7 @@ mod tests {
     #[test]
     fn every_palette_has_a_full_token_set() {
         for palette in [
-            PaletteId::Default,
+            PaletteId::System,
             PaletteId::Obsidian,
             PaletteId::DeepSea,
             PaletteId::Twilight,
@@ -160,7 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn default_and_daylight_are_light() {
+    fn daylight_is_light() {
         assert!(!PaletteId::Daylight.is_dark());
         let color = token(PaletteId::Daylight, "background").expect("background");
         assert!(color.l > 0.9, "daylight background should be light");
@@ -189,7 +205,7 @@ mod tests {
     #[test]
     fn palette_ids_roundtrip() {
         for palette in [
-            PaletteId::Default,
+            PaletteId::System,
             PaletteId::Obsidian,
             PaletteId::DeepSea,
             PaletteId::Twilight,

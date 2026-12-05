@@ -12,7 +12,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::component::input::{InputEvent, InputState};
-use gpui::component::{ActiveTheme, Theme, ThemeMode};
+use gpui::component::searchable_list::SearchableVec;
+use gpui::component::select::{SelectEvent, SelectState};
+use gpui::component::{ActiveTheme, Icon, IndexPath, Theme, ThemeMode};
 use gpui::{
     AppContext as _, Bounds, Context, Entity, Focusable, InteractiveElement, IntoElement,
     ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window,
@@ -34,6 +36,7 @@ pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (1200., 800.);
 
 /// 历史页的一行（与 `history.jsonl` `字段一致，tool_id` 已收窄为 String）。
 #[derive(Clone, Debug)]
+#[allow(dead_code)] // output_summary/duration_ms 属于数据契约，视图暂未全部展示
 pub struct HistoryRow {
     pub tool_id: String,
     pub input_summary: String,
@@ -57,6 +60,69 @@ pub enum Overlay {
     CommandPalette,
     Settings,
     About,
+}
+
+/// Toast 类型；颜色映射见 `toast_layer`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // 三态由后续错误/成功反馈接入
+pub enum ToastKind {
+    Info,
+    Success,
+    Error,
+}
+
+/// 一条 Toast；右下角显示，3 秒后自动消失。
+#[derive(Clone, Debug)]
+pub struct Toast {
+    #[allow(dead_code)]
+    pub id: u64,
+    pub text: String,
+    pub kind: ToastKind,
+}
+
+/// 设置页左侧菜单。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsMenu {
+    Theme,
+    Font,
+    General,
+    Tools,
+    Shortcuts,
+}
+
+impl SettingsMenu {
+    pub const ALL: [Self; 5] = [
+        Self::Theme,
+        Self::Font,
+        Self::General,
+        Self::Tools,
+        Self::Shortcuts,
+    ];
+}
+
+/// 「工具设置」内的二级标签页。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolsTab {
+    Editor,
+    Json,
+}
+
+/// 关于页左侧菜单。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AboutSection {
+    Info,
+    Changelog,
+    Licenses,
+    Components,
+}
+
+impl AboutSection {
+    pub const ALL: [Self; 4] = [
+        Self::Info,
+        Self::Changelog,
+        Self::Licenses,
+        Self::Components,
+    ];
 }
 
 /// 窗口形态：主窗口有侧栏；popout 只显示工具页。
@@ -91,13 +157,49 @@ pub struct QraftShell {
     history_task: Option<gpui::Task<()>>,
     /// 剪贴板检测条的命中建议；空表示不显示。
     clipboard: Vec<crate::logic::clipboard_detect::Detection>,
+    /// 检测到的剪贴板原文；点击 chip 时交给目标工具预填。
+    clipboard_text: String,
     clipboard_task: Option<gpui::Task<()>>,
+    /// 待消费的 handoff（工具 id + 原文）；目标工具激活时取走。
+    handoff: Option<(&'static str, String)>,
+    /// 右下角 Toast 队列。
+    toasts: Vec<Toast>,
+    #[allow(dead_code)]
+    toast_seq: u64,
     mode: WindowMode,
     tracked: bool,
     _search_sub: Subscription,
     _palette_sub: Subscription,
     #[allow(dead_code)] // 持有订阅，Drop 时取消窗口 bounds 监听
     bounds_sub: Option<Subscription>,
+    /// 系统亮暗变化时重新应用「跟随系统」主题。
+    appearance_sub: Option<Subscription>,
+    /// `config.json` 快照；设置页读写，启动时加载。
+    config: qraft_runtime::store::config::UserConfig,
+    /// 系统字体族（启动时枚举一次）。
+    fonts: Vec<String>,
+    /// 设置页当前菜单 / 工具设置页签。
+    settings_menu: SettingsMenu,
+    /// 通用：清空历史前是否确认。
+    confirm_on_clear: bool,
+    /// JSON 工具设置：是否使用 Tab 缩进。
+    json_use_tabs: bool,
+    settings_tools_tab: ToolsTab,
+    /// 正在录制的快捷键字段（settings.shortcuts 的键名）。
+    capturing_shortcut: Option<&'static str>,
+    /// 关于页当前分区与展开的版本（默认展开最新一条）。
+    about_section: AboutSection,
+    about_expanded: Option<usize>,
+    /// 设置页输入控件与下拉（持久 Entity，打开时不重建）。
+    max_history_input: Entity<InputState>,
+    json_indent_input: Entity<InputState>,
+    accent_input: Entity<InputState>,
+    language_select: Entity<SelectState<SearchableVec<String>>>,
+    font_ui_select: Entity<SelectState<SearchableVec<String>>>,
+    font_mono_select: Entity<SelectState<SearchableVec<String>>>,
+    editor_font_size_select: Entity<SelectState<SearchableVec<String>>>,
+    editor_tab_size_select: Entity<SelectState<SearchableVec<String>>>,
+    _settings_subs: Vec<Subscription>,
 }
 
 impl QraftShell {
@@ -120,8 +222,186 @@ impl QraftShell {
             |id| PaletteId::from_str(&id),
         );
         let lang = Lang::from_code(&prefs.data().language);
-        apply_theme(cx, palette);
+        apply_theme(cx, palette.resolve(appearance_dark(window.appearance())));
+        apply_typography(&prefs, cx);
         gpui::component::set_locale(lang.code());
+
+        let config = load_user_config(&qraft_runtime::paths::config_path());
+        let fonts = cx.text_system().all_font_names();
+
+        let select_items = |first: &str, extra: &[String]| -> Vec<String> {
+            let mut items = vec![first.to_string()];
+            items.extend(extra.iter().cloned());
+            items
+        };
+        let ui_font_items = select_items(i18n::t(lang, "settings.font_ui_default"), &fonts);
+        let mono_font_items = select_items(i18n::t(lang, "settings.font_mono_default"), &fonts);
+        let ui_font_index = prefs.data().font_ui.is_empty().then_some(0).or_else(|| {
+            ui_font_items
+                .iter()
+                .position(|item| item == &prefs.data().font_ui)
+        });
+        let mono_font_index = prefs.data().font_mono.is_empty().then_some(0).or_else(|| {
+            mono_font_items
+                .iter()
+                .position(|item| item == &prefs.data().font_mono)
+        });
+        let language_items = vec!["简体中文".to_string(), "English".to_string()];
+        let language_index = usize::from(config.general.language == "en-US");
+
+        let font_sizes: Vec<String> = ["11", "12", "13", "14", "15", "16", "18"]
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let editor_font_size = config.editor.display.font_size.to_string();
+        let font_size_index = font_sizes
+            .iter()
+            .position(|item| item == &editor_font_size)
+            .unwrap_or(2);
+        let tab_sizes: Vec<String> = ["2", "4", "8"].iter().map(ToString::to_string).collect();
+        let editor_tab_size = config.editor.display.tab_size.to_string();
+        let tab_size_index = tab_sizes
+            .iter()
+            .position(|item| item == &editor_tab_size)
+            .unwrap_or(0);
+        let confirm_on_clear_initial = config.general.confirm_on_clear;
+        let json_indent_style = config
+            .tool_prefs
+            .get("json_formatter")
+            .and_then(|value| value.get("values"))
+            .and_then(|value| value.get("indent"))
+            .cloned();
+        let (json_use_tabs_initial, json_indent_initial) = match &json_indent_style {
+            Some(serde_json::Value::Number(number)) => {
+                (false, number.as_u64().unwrap_or(2).to_string())
+            }
+            Some(value) => (
+                value
+                    .get("useTabs")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false),
+                value
+                    .get("size")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(2)
+                    .to_string(),
+            ),
+            None => (false, "2".to_string()),
+        };
+
+        let mut select = |items: Vec<String>, index: usize| {
+            cx.new(|cx| {
+                SelectState::new(
+                    SearchableVec::new(items),
+                    Some(IndexPath::default().row(index)),
+                    window,
+                    cx,
+                )
+            })
+        };
+        let language_select = select(language_items, language_index);
+        let font_ui_select = select(ui_font_items, ui_font_index.unwrap_or(0));
+        let font_mono_select = select(mono_font_items, mono_font_index.unwrap_or(0));
+        let editor_font_size_select = select(font_sizes, font_size_index);
+        let editor_tab_size_select = select(tab_sizes, tab_size_index);
+
+        let max_history_input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_value(config.general.max_history.to_string(), window, cx);
+            state
+        });
+        let json_indent_input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_value(json_indent_initial.clone(), window, cx);
+            state
+        });
+        let accent_input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_value(config.theme.accent_color.clone(), window, cx);
+            state
+        });
+        let default_ui_font = i18n::t(lang, "settings.font_ui_default");
+        let default_mono_font = i18n::t(lang, "settings.font_mono_default");
+        let settings_subs = vec![
+            cx.subscribe(
+                &font_ui_select,
+                move |this, _, event: &SelectEvent<SearchableVec<String>>, cx| {
+                    if let SelectEvent::Confirm(Some(value)) = event {
+                        let name = if value == default_ui_font {
+                            String::new()
+                        } else {
+                            value.clone()
+                        };
+                        this.set_fonts(Some(name), None, None, None, cx);
+                    }
+                },
+            ),
+            cx.subscribe(
+                &font_mono_select,
+                move |this, _, event: &SelectEvent<SearchableVec<String>>, cx| {
+                    if let SelectEvent::Confirm(Some(value)) = event {
+                        let name = if value == default_mono_font {
+                            String::new()
+                        } else {
+                            value.clone()
+                        };
+                        this.set_fonts(None, Some(name), None, None, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &language_select,
+                window,
+                |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
+                    if let SelectEvent::Confirm(Some(value)) = event {
+                        let lang = if value == "English" {
+                            Lang::EnUs
+                        } else {
+                            Lang::ZhCn
+                        };
+                        this.set_language(lang, window, cx);
+                        this.set_config_value(
+                            "general.language",
+                            serde_json::Value::String(lang.code().to_string()),
+                            window,
+                            cx,
+                        );
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &editor_font_size_select,
+                window,
+                |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
+                    if let SelectEvent::Confirm(Some(value)) = event
+                        && let Ok(size) = value.parse::<u32>()
+                    {
+                        this.set_editor_display(
+                            "fontSize",
+                            serde_json::Value::from(size),
+                            window,
+                            cx,
+                        );
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &editor_tab_size_select,
+                window,
+                |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
+                    if let SelectEvent::Confirm(Some(value)) = event
+                        && let Ok(size) = value.parse::<u32>()
+                    {
+                        this.set_editor_display(
+                            "tabSize",
+                            serde_json::Value::from(size),
+                            window,
+                            cx,
+                        );
+                    }
+                },
+            ),
+        ];
 
         let search = cx.new(|cx| {
             InputState::new(window, cx)
@@ -173,18 +453,53 @@ impl QraftShell {
             history_loading: false,
             history_task: None,
             clipboard: Vec::new(),
+            clipboard_text: String::new(),
             clipboard_task: None,
+            handoff: None,
+            toasts: Vec::new(),
+            toast_seq: 0,
             mode,
             tracked: false,
             _search_sub: search_sub,
             _palette_sub: palette_sub,
             bounds_sub: None,
+            appearance_sub: None,
+            config,
+            fonts,
+            settings_menu: match std::env::var("QRAFT_GPUI_SETTINGS_MENU").as_deref() {
+                Ok("font") => SettingsMenu::Font,
+                Ok("general") => SettingsMenu::General,
+                Ok("tools") => SettingsMenu::Tools,
+                Ok("shortcuts") => SettingsMenu::Shortcuts,
+                _ => SettingsMenu::Theme,
+            },
+            confirm_on_clear: confirm_on_clear_initial,
+            json_use_tabs: json_use_tabs_initial,
+            settings_tools_tab: ToolsTab::Editor,
+            capturing_shortcut: None,
+            about_section: match std::env::var("QRAFT_GPUI_ABOUT_SECTION").as_deref() {
+                Ok("changelog") => AboutSection::Changelog,
+                Ok("licenses") => AboutSection::Licenses,
+                Ok("components") => AboutSection::Components,
+                _ => AboutSection::Info,
+            },
+            about_expanded: Some(0),
+            max_history_input,
+            json_indent_input,
+            accent_input,
+            language_select,
+            font_ui_select,
+            font_mono_select,
+            editor_font_size_select,
+            editor_tab_size_select,
+            _settings_subs: settings_subs,
             prefs,
             shared,
         };
         shell.track_window(window, cx);
 
-        if !shell.is_popout() {
+        // 与 Tauri 一致：智能检测是 opt-in，关闭时零剪贴板读取。
+        if !shell.is_popout() && shell.is_smart_detection_enabled() {
             shell.start_clipboard_watch(window, cx);
         }
 
@@ -229,6 +544,10 @@ impl QraftShell {
         self.sidebar_collapsed
     }
 
+    pub const fn view(&self) -> View {
+        self.view
+    }
+
     pub fn search_query(&self) -> &str {
         &self.search_query
     }
@@ -237,7 +556,6 @@ impl QraftShell {
         self.palette_selection
     }
 
-    #[cfg(test)]
     pub const fn overlay(&self) -> Option<Overlay> {
         self.overlay
     }
@@ -271,21 +589,6 @@ impl QraftShell {
         matches!(self.mode, WindowMode::Popout(_))
     }
 
-    /// 标题栏中段只在工具页显示工具名；popout 恒显示自己的工具。
-    pub fn titlebar_tool_name(&self) -> Option<&'static str> {
-        match self.mode {
-            WindowMode::Main => (self.view == View::Tool)
-                .then(|| {
-                    self.current_tool
-                        .map(|entry| catalog::name(entry, self.lang))
-                })
-                .flatten(),
-            WindowMode::Popout(_) => self
-                .current_tool
-                .map(|entry| catalog::name(entry, self.lang)),
-        }
-    }
-
     pub fn is_favorite(&self, id: &str) -> bool {
         self.prefs.data().is_favorite(id)
     }
@@ -296,6 +599,81 @@ impl QraftShell {
 
     pub fn recents(&self) -> &[String] {
         &self.prefs.data().recents
+    }
+
+    /// 收藏工具条目（保留收藏顺序，忽略已不存在的 id）。
+    pub fn favorite_entries(&self) -> Vec<&'static Entry> {
+        self.favorites()
+            .iter()
+            .filter_map(|id| catalog::find(id))
+            .filter(|entry| !catalog::is_cut(entry.id))
+            .collect()
+    }
+
+    pub fn is_category_expanded(&self, category: &str) -> bool {
+        self.prefs
+            .data()
+            .expanded_categories
+            .iter()
+            .any(|id| id == category)
+    }
+
+    pub fn toggle_category(&mut self, category: &'static str, cx: &mut Context<Self>) {
+        let expanded = &mut self.prefs.data_mut().expanded_categories;
+        if let Some(index) = expanded.iter().position(|id| id == category) {
+            expanded.remove(index);
+        } else {
+            expanded.push(category.to_string());
+        }
+        self.prefs.save();
+        cx.notify();
+    }
+
+    pub fn expand_category(&mut self, category: &'static str, cx: &mut Context<Self>) {
+        if !self.is_category_expanded(category) {
+            self.prefs
+                .data_mut()
+                .expanded_categories
+                .push(category.to_string());
+            self.prefs.save();
+            cx.notify();
+        }
+    }
+
+    /// 收藏排序：在当前收藏列表中上移/下移一位。
+    pub fn move_favorite(&mut self, id: &str, delta: isize, cx: &mut Context<Self>) {
+        let favorites = &mut self.prefs.data_mut().favorites;
+        let Some(index) = favorites.iter().position(|item| item == id) else {
+            return;
+        };
+        let next = index.saturating_add_signed(delta);
+        if next < favorites.len() && next != index {
+            favorites.swap(index, next);
+            self.prefs.save();
+            cx.notify();
+        }
+    }
+
+    pub const fn is_smart_detection_enabled(&self) -> bool {
+        self.prefs.data().smart_detection
+    }
+
+    #[allow(dead_code)] // 设置页（P2）接入前先保留接口
+    pub fn set_smart_detection(
+        &mut self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.prefs.data_mut().smart_detection = enabled;
+        self.prefs.save();
+        if enabled {
+            self.start_clipboard_watch(window, cx);
+        } else {
+            self.clipboard_task = None;
+            self.clipboard.clear();
+        }
+        cx.notify();
     }
 
     pub fn search_results(&self) -> Vec<&'static Entry> {
@@ -426,6 +804,7 @@ impl QraftShell {
                 let alive = this
                     .update_in(async_cx, |this, _, cx| {
                         this.clipboard = detections;
+                        this.clipboard_text = text;
                         cx.notify();
                     })
                     .is_ok();
@@ -441,19 +820,622 @@ impl QraftShell {
         cx.notify();
     }
 
+    /// 当前检测到的剪贴板原文（未启用/无命中时为空）。
+    pub fn detected_text(&self) -> &str {
+        &self.clipboard_text
+    }
+
+    /// 为工具设置待预填文本；工具激活时经 `take_handoff` 消费。
+    pub fn request_handoff(&mut self, tool_id: &'static str, text: String) {
+        self.handoff = Some((tool_id, text));
+    }
+
+    /// 取走指定工具待预填文本（只消费一次）。
+    #[allow(dead_code)] // P4 工具接入 handoff 后使用
+    pub fn take_handoff(&mut self, tool_id: &str) -> Option<String> {
+        if self.handoff.as_ref().is_some_and(|(id, _)| *id == tool_id) {
+            self.handoff.take().map(|(_, text)| text)
+        } else {
+            None
+        }
+    }
+
+    pub fn toasts(&self) -> &[Toast] {
+        &self.toasts
+    }
+
+    /// 右下角 Toast；3 秒后自动消失（同一窗口内）。
+    #[allow(dead_code)] // P4/P5 错误与复制反馈接入后使用
+    pub fn push_toast(
+        &mut self,
+        text: impl Into<String>,
+        kind: ToastKind,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toast_seq += 1;
+        let id = self.toast_seq;
+        self.toasts.push(Toast {
+            id,
+            text: text.into(),
+            kind,
+        });
+        cx.notify();
+        cx.spawn_in(window, async move |this, async_cx| {
+            async_cx
+                .background_executor()
+                .timer(std::time::Duration::from_secs(3))
+                .await;
+            let _ = this.update_in(async_cx, |this, _, cx| {
+                this.toasts.retain(|toast| toast.id != id);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn toggle_favorite(&mut self, id: &'static str, cx: &mut Context<Self>) {
         self.prefs.data_mut().toggle_favorite(id);
         self.prefs.save();
         cx.notify();
     }
 
-    pub fn set_palette(&mut self, palette: PaletteId, cx: &mut Context<Self>) {
+    pub fn set_palette(&mut self, palette: PaletteId, window: &mut Window, cx: &mut Context<Self>) {
         self.palette = palette;
         self.prefs.data_mut().palette = palette.as_str().to_string();
-        self.prefs.data_mut().theme_mode = if palette.is_dark() { "dark" } else { "light" }.into();
+        let resolved = palette.resolve(appearance_dark(window.appearance()));
+        self.prefs.data_mut().theme_mode = if resolved.is_dark() { "dark" } else { "light" }.into();
         self.prefs.save();
-        apply_theme(cx, palette);
+        apply_theme(cx, resolved);
         cx.notify();
+    }
+
+    /// 设置字体族/字号档位/字重并立即应用（持久化到 `prefs.json`）。
+    pub fn set_fonts(
+        &mut self,
+        font_ui: Option<String>,
+        font_mono: Option<String>,
+        font_scale: Option<String>,
+        font_weight: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let data = self.prefs.data_mut();
+        if let Some(value) = font_ui {
+            data.font_ui = value;
+        }
+        if let Some(value) = font_mono {
+            data.font_mono = value;
+        }
+        if let Some(value) = font_scale {
+            data.font_scale = value;
+        }
+        if let Some(value) = font_weight {
+            data.font_weight = value;
+        }
+        self.prefs.save();
+        apply_typography(&self.prefs, cx);
+        cx.notify();
+    }
+
+    /// 安装系统外观监听（跟随系统主题）；由窗口创建方在实体建立后调用一次。
+    pub fn install_appearance_observer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        self.appearance_sub = Some(window.observe_window_appearance(move |window, cx| {
+            let _ = this.update(cx, |shell, cx| {
+                if shell.palette == PaletteId::System {
+                    apply_theme(
+                        cx,
+                        shell.palette.resolve(appearance_dark(window.appearance())),
+                    );
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// `config.json` 当前快照（设置页渲染）。
+    pub const fn user_config(&self) -> &qraft_runtime::store::config::UserConfig {
+        &self.config
+    }
+
+    pub const fn settings_menu(&self) -> SettingsMenu {
+        self.settings_menu
+    }
+
+    pub fn set_settings_menu(&mut self, menu: SettingsMenu, cx: &mut Context<Self>) {
+        self.settings_menu = menu;
+        self.capturing_shortcut = None;
+        cx.notify();
+    }
+
+    pub const fn settings_tools_tab(&self) -> ToolsTab {
+        self.settings_tools_tab
+    }
+
+    pub fn set_settings_tools_tab(&mut self, tab: ToolsTab, cx: &mut Context<Self>) {
+        self.settings_tools_tab = tab;
+        cx.notify();
+    }
+
+    pub const fn capturing_shortcut(&self) -> Option<&'static str> {
+        self.capturing_shortcut
+    }
+
+    pub const fn about_section(&self) -> AboutSection {
+        self.about_section
+    }
+
+    pub fn set_about_section(&mut self, section: AboutSection, cx: &mut Context<Self>) {
+        self.about_section = section;
+        cx.notify();
+    }
+
+    pub const fn about_expanded(&self) -> Option<usize> {
+        self.about_expanded
+    }
+
+    pub fn toggle_about_version(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.about_expanded = if self.about_expanded == Some(index) {
+            None
+        } else {
+            Some(index)
+        };
+        cx.notify();
+    }
+
+    pub fn font_scale(&self) -> &str {
+        &self.prefs.data().font_scale
+    }
+
+    pub fn font_weight(&self) -> &str {
+        &self.prefs.data().font_weight
+    }
+
+    pub fn begin_shortcut_capture(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        self.capturing_shortcut = Some(key);
+        cx.notify();
+    }
+
+    pub const fn max_history_input(&self) -> &Entity<InputState> {
+        &self.max_history_input
+    }
+
+    pub const fn json_indent_input(&self) -> &Entity<InputState> {
+        &self.json_indent_input
+    }
+
+    pub const fn accent_input(&self) -> &Entity<InputState> {
+        &self.accent_input
+    }
+
+    pub const fn language_select(&self) -> &Entity<SelectState<SearchableVec<String>>> {
+        &self.language_select
+    }
+
+    pub const fn font_ui_select(&self) -> &Entity<SelectState<SearchableVec<String>>> {
+        &self.font_ui_select
+    }
+
+    pub const fn font_mono_select(&self) -> &Entity<SelectState<SearchableVec<String>>> {
+        &self.font_mono_select
+    }
+
+    pub const fn editor_font_size_select(&self) -> &Entity<SelectState<SearchableVec<String>>> {
+        &self.editor_font_size_select
+    }
+
+    pub const fn editor_tab_size_select(&self) -> &Entity<SelectState<SearchableVec<String>>> {
+        &self.editor_tab_size_select
+    }
+
+    /// 快捷键默认表（与 `src/types/config.ts` 的 `DEFAULT_SHORTCUTS` 一致）。
+    pub const SHORTCUT_FIELDS: [(&'static str, &'static str); 27] = [
+        ("open_command_palette", "settings.sc_open_command_palette"),
+        ("toggle_sidebar", "settings.sc_toggle_sidebar"),
+        ("execute_tool", "settings.sc_execute_tool"),
+        ("clear_input", "settings.sc_clear_input"),
+        ("copy_output", "settings.sc_copy_output"),
+        ("toggle_settings", "settings.sc_toggle_settings"),
+        ("switch_tool", "settings.sc_switch_tool"),
+        ("open_history", "settings.sc_open_history"),
+        ("search", "settings.sc_search"),
+        ("close_panel", "settings.sc_close_panel"),
+        ("save_file", "settings.sc_save_file"),
+        ("global_search", "settings.sc_global_search"),
+        ("cycle_naming_case", "settings.sc_cycle_naming_case"),
+        ("toggle_case", "settings.sc_toggle_case"),
+        ("new_file", "settings.sc_new_file"),
+        ("open_file", "settings.sc_open_file"),
+        ("save_all", "settings.sc_save_all"),
+        ("close_editor", "settings.sc_close_editor"),
+        ("close_all_editors", "settings.sc_close_all_editors"),
+        ("toggle_editor_sidebar", "settings.sc_toggle_editor_sidebar"),
+        ("next_tab", "settings.sc_next_tab"),
+        ("previous_tab", "settings.sc_previous_tab"),
+        ("reopen_closed_tab", "settings.sc_reopen_closed_tab"),
+        ("navigate_edit_back", "settings.sc_navigate_edit_back"),
+        ("navigate_edit_forward", "settings.sc_navigate_edit_forward"),
+        ("diff_prev_change", "settings.sc_diff_prev_change"),
+        ("diff_next_change", "settings.sc_diff_next_change"),
+    ];
+
+    /// 当前快捷键值；空串表示未绑定。
+    pub fn shortcut_value(&self, key: &str) -> &str {
+        match key {
+            "open_command_palette" => &self.config.shortcuts.open_command_palette,
+            "toggle_sidebar" => &self.config.shortcuts.toggle_sidebar,
+            "execute_tool" => &self.config.shortcuts.execute_tool,
+            "clear_input" => &self.config.shortcuts.clear_input,
+            "copy_output" => &self.config.shortcuts.copy_output,
+            "toggle_settings" => &self.config.shortcuts.toggle_settings,
+            "switch_tool" => &self.config.shortcuts.switch_tool,
+            "open_history" => &self.config.shortcuts.open_history,
+            "search" => &self.config.shortcuts.search,
+            "close_panel" => &self.config.shortcuts.close_panel,
+            "save_file" => &self.config.shortcuts.save_file,
+            "global_search" => &self.config.shortcuts.global_search,
+            "cycle_naming_case" => &self.config.shortcuts.cycle_naming_case,
+            "toggle_case" => &self.config.shortcuts.toggle_case,
+            "new_file" => &self.config.shortcuts.new_file,
+            "open_file" => &self.config.shortcuts.open_file,
+            "save_all" => &self.config.shortcuts.save_all,
+            "close_editor" => &self.config.shortcuts.close_editor,
+            "close_all_editors" => &self.config.shortcuts.close_all_editors,
+            "toggle_editor_sidebar" => &self.config.shortcuts.toggle_editor_sidebar,
+            "next_tab" => &self.config.shortcuts.next_tab,
+            "previous_tab" => &self.config.shortcuts.previous_tab,
+            "reopen_closed_tab" => &self.config.shortcuts.reopen_closed_tab,
+            "navigate_edit_back" => &self.config.shortcuts.navigate_edit_back,
+            "navigate_edit_forward" => &self.config.shortcuts.navigate_edit_forward,
+            "diff_prev_change" => &self.config.shortcuts.diff_prev_change,
+            "diff_next_change" => &self.config.shortcuts.diff_next_change,
+            _ => "",
+        }
+    }
+
+    /// 写入一个快捷键（`Ctrl+Shift+F` 形式）；空串表示解绑。
+    pub fn set_shortcut(
+        &mut self,
+        key: &'static str,
+        combo: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.capturing_shortcut = None;
+        let target = match key {
+            "open_command_palette" => &mut self.config.shortcuts.open_command_palette,
+            "toggle_sidebar" => &mut self.config.shortcuts.toggle_sidebar,
+            "execute_tool" => &mut self.config.shortcuts.execute_tool,
+            "clear_input" => &mut self.config.shortcuts.clear_input,
+            "copy_output" => &mut self.config.shortcuts.copy_output,
+            "toggle_settings" => &mut self.config.shortcuts.toggle_settings,
+            "switch_tool" => &mut self.config.shortcuts.switch_tool,
+            "open_history" => &mut self.config.shortcuts.open_history,
+            "search" => &mut self.config.shortcuts.search,
+            "close_panel" => &mut self.config.shortcuts.close_panel,
+            "save_file" => &mut self.config.shortcuts.save_file,
+            "global_search" => &mut self.config.shortcuts.global_search,
+            "cycle_naming_case" => &mut self.config.shortcuts.cycle_naming_case,
+            "toggle_case" => &mut self.config.shortcuts.toggle_case,
+            "new_file" => &mut self.config.shortcuts.new_file,
+            "open_file" => &mut self.config.shortcuts.open_file,
+            "save_all" => &mut self.config.shortcuts.save_all,
+            "close_editor" => &mut self.config.shortcuts.close_editor,
+            "close_all_editors" => &mut self.config.shortcuts.close_all_editors,
+            "toggle_editor_sidebar" => &mut self.config.shortcuts.toggle_editor_sidebar,
+            "next_tab" => &mut self.config.shortcuts.next_tab,
+            "previous_tab" => &mut self.config.shortcuts.previous_tab,
+            "reopen_closed_tab" => &mut self.config.shortcuts.reopen_closed_tab,
+            "navigate_edit_back" => &mut self.config.shortcuts.navigate_edit_back,
+            "navigate_edit_forward" => &mut self.config.shortcuts.navigate_edit_forward,
+            "diff_prev_change" => &mut self.config.shortcuts.diff_prev_change,
+            "diff_next_change" => &mut self.config.shortcuts.diff_next_change,
+            _ => return,
+        };
+        *target = combo.clone();
+        let path = match key {
+            "open_command_palette" => "shortcuts.open_command_palette",
+            "toggle_sidebar" => "shortcuts.toggle_sidebar",
+            "execute_tool" => "shortcuts.execute_tool",
+            "clear_input" => "shortcuts.clear_input",
+            "copy_output" => "shortcuts.copy_output",
+            "toggle_settings" => "shortcuts.toggle_settings",
+            "switch_tool" => "shortcuts.switch_tool",
+            "open_history" => "shortcuts.open_history",
+            "search" => "shortcuts.search",
+            "close_panel" => "shortcuts.close_panel",
+            "save_file" => "shortcuts.save_file",
+            "global_search" => "shortcuts.global_search",
+            "cycle_naming_case" => "shortcuts.cycle_naming_case",
+            "toggle_case" => "shortcuts.toggle_case",
+            "new_file" => "shortcuts.new_file",
+            "open_file" => "shortcuts.open_file",
+            "save_all" => "shortcuts.save_all",
+            "close_editor" => "shortcuts.close_editor",
+            "close_all_editors" => "shortcuts.close_all_editors",
+            "toggle_editor_sidebar" => "shortcuts.toggle_editor_sidebar",
+            "next_tab" => "shortcuts.next_tab",
+            "previous_tab" => "shortcuts.previous_tab",
+            "reopen_closed_tab" => "shortcuts.reopen_closed_tab",
+            "navigate_edit_back" => "shortcuts.navigate_edit_back",
+            "navigate_edit_forward" => "shortcuts.navigate_edit_forward",
+            "diff_prev_change" => "shortcuts.diff_prev_change",
+            "diff_next_change" => "shortcuts.diff_next_change",
+            _ => return,
+        };
+        self.set_config_value(path, serde_json::Value::String(combo), window, cx);
+        cx.notify();
+    }
+
+    /// 保存通用设置（最大历史数）。
+    pub fn save_general(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.max_history_input.read(cx).value().to_string();
+        if let Ok(limit) = raw.trim().parse::<usize>() {
+            self.config.general.max_history = limit;
+            self.set_config_value(
+                "general.max_history",
+                serde_json::Value::from(limit),
+                window,
+                cx,
+            );
+        }
+    }
+
+    /// 写入编辑器展示项（`editor.display.*`）。
+    pub fn set_editor_display(
+        &mut self,
+        key: &'static str,
+        value: serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let display = &mut self.config.editor.display;
+        match key {
+            "bracketPairColorization" => {
+                display.bracket_pair_colorization = value.as_bool().unwrap_or(true);
+            }
+            "stickyScroll" => display.sticky_scroll = value.as_bool().unwrap_or(true),
+            "indentationGuides" => display.indentation_guides = value.as_bool().unwrap_or(true),
+            "wordWrap" => display.word_wrap = value.as_bool().unwrap_or(true),
+            "minimap" => display.minimap = value.as_bool().unwrap_or(true),
+            "insertSpaces" => display.insert_spaces = value.as_bool().unwrap_or(true),
+            "fontSize" => display.font_size = value.as_u64().map_or(13, |n| n as u32),
+            "tabSize" => display.tab_size = value.as_u64().map_or(2, |n| n as u32),
+            _ => return,
+        }
+        let path = match key {
+            "bracketPairColorization" => "editor.display.bracketPairColorization",
+            "stickyScroll" => "editor.display.stickyScroll",
+            "indentationGuides" => "editor.display.indentationGuides",
+            "wordWrap" => "editor.display.wordWrap",
+            "minimap" => "editor.display.minimap",
+            "insertSpaces" => "editor.display.insertSpaces",
+            "fontSize" => "editor.display.fontSize",
+            "tabSize" => "editor.display.tabSize",
+            _ => return,
+        };
+        self.set_config_value(path, value, window, cx);
+        cx.notify();
+    }
+
+    pub const fn confirm_on_clear(&self) -> bool {
+        self.confirm_on_clear
+    }
+
+    pub fn toggle_confirm_on_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_on_clear = !self.confirm_on_clear;
+        self.config.general.confirm_on_clear = self.confirm_on_clear;
+        self.set_config_value(
+            "general.confirm_on_clear",
+            serde_json::Value::Bool(self.confirm_on_clear),
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub const fn json_use_tabs(&self) -> bool {
+        self.json_use_tabs
+    }
+
+    pub fn toggle_json_use_tabs(&mut self, cx: &mut Context<Self>) {
+        self.json_use_tabs = !self.json_use_tabs;
+        cx.notify();
+    }
+
+    /// 保存 JSON 格式化器设置：`tool_prefs.json_formatter` 整槽写入（与 Tauri 同口径）。
+    pub fn save_json_prefs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.json_indent_input.read(cx).value().to_string();
+        let Ok(size) = raw.trim().parse::<u64>() else {
+            return;
+        };
+        if size > 8 {
+            return;
+        }
+        let value = serde_json::json!({
+            "values": {
+                "indent": { "useTabs": self.json_use_tabs, "size": size }
+            }
+        });
+        self.config
+            .tool_prefs
+            .insert("json_formatter".to_string(), value.clone());
+        self.set_config_value("tool_prefs.json_formatter", value, window, cx);
+        self.push_toast(
+            i18n::t(self.lang, "settings.saved_toast"),
+            ToastKind::Success,
+            window,
+            cx,
+        );
+    }
+
+    /// 重置通用设置为默认值（最大历史数 / 清空确认）。
+    pub fn reset_general(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let defaults = qraft_runtime::store::config::GeneralConfig::default();
+        self.config.general = defaults.clone();
+        self.confirm_on_clear = defaults.confirm_on_clear;
+        self.max_history_input.update(cx, |state, cx| {
+            state.set_value(defaults.max_history.to_string(), window, cx);
+        });
+        self.set_config_value(
+            "general.max_history",
+            serde_json::Value::from(defaults.max_history),
+            window,
+            cx,
+        );
+        self.set_config_value(
+            "general.confirm_on_clear",
+            serde_json::Value::Bool(defaults.confirm_on_clear),
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// 恢复全部快捷键默认值。
+    pub fn reset_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let defaults = qraft_runtime::store::config::ShortcutBinding::default();
+        let pairs = [
+            (
+                "open_command_palette",
+                defaults.open_command_palette.clone(),
+            ),
+            ("toggle_sidebar", defaults.toggle_sidebar.clone()),
+            ("execute_tool", defaults.execute_tool.clone()),
+            ("clear_input", defaults.clear_input.clone()),
+            ("copy_output", defaults.copy_output.clone()),
+            ("toggle_settings", defaults.toggle_settings.clone()),
+            ("switch_tool", defaults.switch_tool.clone()),
+            ("open_history", defaults.open_history.clone()),
+            ("search", defaults.search.clone()),
+            ("close_panel", defaults.close_panel.clone()),
+            ("save_file", defaults.save_file.clone()),
+            ("global_search", defaults.global_search.clone()),
+            ("cycle_naming_case", defaults.cycle_naming_case.clone()),
+            ("toggle_case", defaults.toggle_case.clone()),
+            ("new_file", defaults.new_file.clone()),
+            ("open_file", defaults.open_file.clone()),
+            ("save_all", defaults.save_all.clone()),
+            ("close_editor", defaults.close_editor.clone()),
+            ("close_all_editors", defaults.close_all_editors.clone()),
+            (
+                "toggle_editor_sidebar",
+                defaults.toggle_editor_sidebar.clone(),
+            ),
+            ("next_tab", defaults.next_tab.clone()),
+            ("previous_tab", defaults.previous_tab.clone()),
+            ("reopen_closed_tab", defaults.reopen_closed_tab.clone()),
+            ("navigate_edit_back", defaults.navigate_edit_back.clone()),
+            (
+                "navigate_edit_forward",
+                defaults.navigate_edit_forward.clone(),
+            ),
+            ("diff_prev_change", defaults.diff_prev_change.clone()),
+            ("diff_next_change", defaults.diff_next_change.clone()),
+        ];
+        self.config.shortcuts = defaults;
+        for (key, value) in pairs {
+            self.set_config_value(
+                match key {
+                    "open_command_palette" => "shortcuts.open_command_palette",
+                    "toggle_sidebar" => "shortcuts.toggle_sidebar",
+                    "execute_tool" => "shortcuts.execute_tool",
+                    "clear_input" => "shortcuts.clear_input",
+                    "copy_output" => "shortcuts.copy_output",
+                    "toggle_settings" => "shortcuts.toggle_settings",
+                    "switch_tool" => "shortcuts.switch_tool",
+                    "open_history" => "shortcuts.open_history",
+                    "search" => "shortcuts.search",
+                    "close_panel" => "shortcuts.close_panel",
+                    "save_file" => "shortcuts.save_file",
+                    "global_search" => "shortcuts.global_search",
+                    "cycle_naming_case" => "shortcuts.cycle_naming_case",
+                    "toggle_case" => "shortcuts.toggle_case",
+                    "new_file" => "shortcuts.new_file",
+                    "open_file" => "shortcuts.open_file",
+                    "save_all" => "shortcuts.save_all",
+                    "close_editor" => "shortcuts.close_editor",
+                    "close_all_editors" => "shortcuts.close_all_editors",
+                    "toggle_editor_sidebar" => "shortcuts.toggle_editor_sidebar",
+                    "next_tab" => "shortcuts.next_tab",
+                    "previous_tab" => "shortcuts.previous_tab",
+                    "reopen_closed_tab" => "shortcuts.reopen_closed_tab",
+                    "navigate_edit_back" => "shortcuts.navigate_edit_back",
+                    "navigate_edit_forward" => "shortcuts.navigate_edit_forward",
+                    "diff_prev_change" => "shortcuts.diff_prev_change",
+                    "diff_next_change" => "shortcuts.diff_next_change",
+                    _ => "shortcuts.open_command_palette",
+                },
+                serde_json::Value::String(value),
+                window,
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    /// 应用自定义 accent 色（#RRGGBB）；写入 `config.theme.accent_color` 并覆盖主题。
+    pub fn apply_accent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.accent_input.read(cx).value().trim().to_string();
+        let hex = raw.trim_start_matches('#');
+        if hex.len() != 6 {
+            return;
+        }
+        let Ok(value) = u32::from_str_radix(hex, 16) else {
+            return;
+        };
+        let normalized = format!("#{}", hex.to_uppercase());
+        self.config.theme.accent_color = normalized.clone();
+        self.set_config_value(
+            "theme.accent_color",
+            serde_json::Value::String(normalized),
+            window,
+            cx,
+        );
+        let resolved = self.palette.resolve(appearance_dark(window.appearance()));
+        apply_theme(cx, resolved);
+        let accent = gpui::Hsla::from(gpui::rgb(value));
+        let theme = Theme::global_mut(cx);
+        theme.primary = accent;
+        theme.ring = accent;
+        theme.sidebar_primary = accent;
+        Theme::sync_base(cx);
+        cx.notify();
+    }
+
+    /// 剪贴板智能检测开关（立即生效并持久化）。
+    pub fn toggle_smart_detection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let enabled = !self.is_smart_detection_enabled();
+        self.set_smart_detection(enabled, window, cx);
+    }
+
+    pub fn fonts(&self) -> &[String] {
+        &self.fonts
+    }
+
+    /// 写入单个配置键；先更新内存快照再异步落盘（失败时记录日志）。
+    pub fn set_config_value(
+        &mut self,
+        key: &'static str,
+        value: serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(service) = ToolService::global() {
+            cx.spawn_in(window, async move |this, async_cx| {
+                let result = service.config_set(key, value).await;
+                if let Err(error) = result {
+                    tracing::warn!(?error, key, "failed to persist config");
+                    return;
+                }
+                let fresh = service.config_all().await;
+                let _ = this.update_in(async_cx, |this, _window, cx| {
+                    this.config = fresh;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     pub fn set_language(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<Self>) {
@@ -655,46 +1637,51 @@ impl Render for QraftShell {
         let background = cx.theme().background;
 
         let content = match self.view {
-            View::Welcome => crate::ui::welcome::render(self, cx).into_any_element(),
+            View::Welcome => crate::ui::welcome::render(self, window, cx).into_any_element(),
             View::Tool => crate::ui::tool_panel::render(self, cx).into_any_element(),
             View::Extensions => crate::ui::extensions::render(self, cx).into_any_element(),
             View::History => crate::ui::history::render(self, cx).into_any_element(),
         };
 
+        // 剪贴板检测条在内容区顶部（侧栏右侧），与 Tauri `ClipboardDetectBar` 一致。
+        let clipboard = clipboard_bar(self, cx);
+
         let body = if self.is_popout() {
-            div().flex().flex_1().min_h_0().min_w_0().child(content)
+            let mut column = div().flex().flex_1().min_h_0().min_w_0().flex_col();
+            if let Some(bar) = clipboard {
+                column = column.child(bar);
+            }
+            column.child(content)
         } else {
+            let mut column = div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .overflow_hidden();
+            if let Some(bar) = clipboard {
+                column = column.child(bar);
+            }
             div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
                 .child(crate::ui::sidebar::render(self, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .overflow_hidden()
-                        .child(content),
-                )
+                .child(column.child(content))
         };
 
         let mut root = div()
             .id("qraft-root")
             .key_context(actions::KEY_CONTEXT)
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .overflow_hidden()
             .bg(background)
             .child(crate::ui::titlebar::render(self, window, cx));
-
-        if let Some(bar) = clipboard_bar(self, cx) {
-            root = root.child(bar);
-        }
 
         root = root
             .child(body)
@@ -714,11 +1701,25 @@ impl Render for QraftShell {
             }))
             .on_action(cx.listener(|this, _: &actions::FocusSearch, window, cx| {
                 this.focus_search(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &actions::OpenHistory, window, cx| {
+                this.show_history(window, cx);
+            }))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let Some(field) = this.capturing_shortcut() else {
+                    return;
+                };
+                if let Some(combo) = combo_from_keystroke(&event.keystroke) {
+                    this.set_shortcut(field, combo, window, cx);
+                }
+                cx.stop_propagation();
             }));
 
         if let Some(overlay) = self.overlay {
             root = root.child(crate::ui::overlays::render(self, overlay, window, cx));
         }
+
+        root = root.child(toast_layer(self, cx));
 
         root
     }
@@ -732,9 +1733,15 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
     let theme = cx.theme();
     let lang = shell.lang();
     let hover = theme.accent;
-    let foreground = theme.foreground;
+    let primary = theme.primary;
+    let bar_background = theme.primary.opacity(0.05);
 
-    let mut chips = div().flex().items_center().gap(px(6.));
+    let mut chips = div()
+        .flex()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.));
     for detection in &shell.clipboard {
         let tool_id = detection.tool_id;
         let reason = i18n::t(lang, detection.reason);
@@ -743,23 +1750,32 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
             div()
                 .id(format!("clipboard-chip-{tool_id}"))
                 .flex_shrink_0()
-                .h(px(20.))
+                .h(px(22.))
                 .flex()
                 .items_center()
                 .gap(px(4.))
                 .px(px(8.))
-                .rounded(px(4.))
+                .rounded(px(6.))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.background)
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .hover(move |style| style.bg(hover))
                 .on_click(cx.listener(move |this, _, window, cx| {
+                    // 与 Tauri 一致：先写 handoff 原文再切工具，目标工具激活时预填。
+                    let text = this.detected_text().to_string();
+                    if !text.is_empty() {
+                        this.request_handoff(tool_id, text);
+                    }
                     this.open_tool(tool_id, window, cx);
                 }))
                 .child(reason.to_string())
                 .child(div().text_color(theme.muted_foreground).child("·"))
-                .child(name.to_string()),
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child(name.to_string()),
+                ),
         );
     }
 
@@ -770,15 +1786,21 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
             .flex()
             .items_center()
             .gap(px(8.))
-            .px(px(12.))
-            .py(px(4.))
+            .px(px(16.))
+            .py(px(6.))
             .border_b_1()
             .border_color(theme.border)
-            .bg(theme.background)
+            .bg(bar_background)
+            .child(
+                Icon::empty()
+                    .path(crate::ui::icon_path("clipboard-check"))
+                    .size(px(14.))
+                    .text_color(primary),
+            )
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "chrome.detect.bar_label")),
             )
@@ -788,20 +1810,67 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
                 div()
                     .id("clipboard-detect-dismiss")
                     .flex_shrink_0()
-                    .w(px(20.))
-                    .h(px(20.))
+                    .size(px(22.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(4.))
-                    .text_size(px(12.))
-                    .text_color(theme.muted_foreground)
-                    .hover(move |style| style.text_color(foreground))
+                    .rounded(px(6.))
+                    .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(|this, _, _, cx| this.dismiss_clipboard(cx)))
-                    .child("×"),
+                    .child(
+                        Icon::empty()
+                            .path(crate::ui::icon_path("x"))
+                            .size(px(14.))
+                            .text_color(theme.muted_foreground),
+                    ),
             )
             .into_any_element(),
     )
+}
+
+/// 右下角 Toast 层；与 Tauri sonner 的定位/宽度/自动消失对齐。
+fn toast_layer(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement {
+    let theme = cx.theme();
+    let mut layer = div()
+        .absolute()
+        .right(px(20.))
+        .bottom(px(20.))
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap(px(8.));
+
+    for toast in shell.toasts() {
+        let (icon, color) = match toast.kind {
+            ToastKind::Info => ("info", theme.primary),
+            ToastKind::Success => ("circle-check", theme.success),
+            ToastKind::Error => ("circle-alert", theme.danger),
+        };
+        layer = layer.child(
+            div()
+                .w(px(360.))
+                .max_w(px(360.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .p(px(12.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .text_size(px(12.))
+                .text_color(theme.foreground)
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path(icon))
+                        .size(px(16.))
+                        .text_color(color),
+                )
+                .child(div().flex_1().min_w_0().child(toast.text.clone())),
+        );
+    }
+
+    layer.into_any_element()
 }
 
 /// 读取系统剪贴板文本；不可用时返回 `None`。
@@ -811,7 +1880,171 @@ fn read_clipboard_text() -> Option<String> {
 }
 
 /// 正式启动与 popout 共用的 prefs 路径。
+/// 系统外观是否深色（GPUI 只提供枚举，没有便捷方法）。
+const fn appearance_dark(appearance: gpui::WindowAppearance) -> bool {
+    matches!(
+        appearance,
+        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+    )
+}
+
+/// 同步读取 `config.json`；解析失败回退默认值（写回仍走 runtime 的原子存储）。
+///
+/// 读取后做一次**只读修补**：空语言 / 空 accent / 空快捷键 / 0 字号视为
+/// 未写入，回退到默认值，避免旧版或半写文件让设置页显示空字段。
+fn load_user_config(path: &std::path::Path) -> qraft_runtime::store::config::UserConfig {
+    let Some(raw) = std::fs::read_to_string(path).ok() else {
+        return normalize_user_config(qraft_runtime::store::config::UserConfig::default());
+    };
+    let Some(config) = serde_json::from_str::<qraft_runtime::store::config::UserConfig>(&raw).ok()
+    else {
+        return normalize_user_config(qraft_runtime::store::config::UserConfig::default());
+    };
+    normalize_user_config(config)
+}
+
+fn normalize_user_config(
+    mut config: qraft_runtime::store::config::UserConfig,
+) -> qraft_runtime::store::config::UserConfig {
+    use qraft_runtime::store::config::ShortcutBinding;
+
+    if config.general.language.is_empty() {
+        config.general.language = "zh-CN".to_string();
+    }
+    if config.general.max_history == 0 {
+        config.general.max_history = 100;
+    }
+    if config.general.font_size == 0 {
+        config.general.font_size = 14;
+    }
+    if config.theme.accent_color.is_empty() {
+        config.theme.accent_color = "#3B82F6".to_string();
+    }
+    if config.editor.display.font_size == 0 {
+        config.editor.display.font_size = 13;
+    }
+    if config.editor.display.tab_size == 0 {
+        config.editor.display.tab_size = 2;
+    }
+
+    let defaults = ShortcutBinding::default();
+    let shortcuts = &mut config.shortcuts;
+    macro_rules! fill {
+        ($field:ident) => {
+            if shortcuts.$field.is_empty() {
+                shortcuts.$field = defaults.$field.clone();
+            }
+        };
+    }
+    fill!(open_command_palette);
+    fill!(toggle_sidebar);
+    fill!(execute_tool);
+    fill!(clear_input);
+    fill!(copy_output);
+    fill!(toggle_settings);
+    fill!(switch_tool);
+    fill!(open_history);
+    fill!(search);
+    fill!(close_panel);
+    fill!(save_file);
+    fill!(global_search);
+    fill!(cycle_naming_case);
+    fill!(toggle_case);
+    fill!(new_file);
+    fill!(open_file);
+    fill!(save_all);
+    fill!(close_editor);
+    fill!(close_all_editors);
+    fill!(toggle_editor_sidebar);
+    fill!(next_tab);
+    fill!(previous_tab);
+    fill!(reopen_closed_tab);
+    fill!(navigate_edit_back);
+    fill!(navigate_edit_forward);
+    fill!(diff_prev_change);
+    fill!(diff_next_change);
+
+    config
+}
+
+/// 应用字体族/字号档位/字重（`prefs.json` 的字体设置）。
+pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
+    let data = prefs.data();
+    let scale = match data.font_scale.as_str() {
+        "small" => 0.875,
+        "large" => 1.125,
+        "xlarge" => 1.25,
+        "xxlarge" => 1.375,
+        _ => 1.0,
+    };
+    let weight = match data.font_weight.as_str() {
+        "light" => gpui::FontWeight::LIGHT,
+        "medium" => gpui::FontWeight::MEDIUM,
+        "semibold" => gpui::FontWeight::SEMIBOLD,
+        "bold" => gpui::FontWeight::BOLD,
+        _ => gpui::FontWeight::NORMAL,
+    };
+
+    let theme = Theme::global_mut(cx);
+    theme.font_size = px(16. * scale);
+    if !data.font_ui.is_empty() {
+        theme.font_family = data.font_ui.clone().into();
+    }
+    if !data.font_mono.is_empty() {
+        theme.mono_font_family = data.font_mono.clone().into();
+    }
+    let _ = weight;
+    Theme::sync_base(cx);
+}
+
+/// 把 GPUI keystroke 转成设置页的 `Ctrl+Shift+F` 形式；纯修饰键返回 `None`。
+fn combo_from_keystroke(keystroke: &gpui::Keystroke) -> Option<String> {
+    let key = keystroke.key.as_str();
+    if matches!(
+        key,
+        "control" | "ctrl" | "alt" | "shift" | "platform" | "super" | "fn" | "meta"
+    ) {
+        return None;
+    }
+    let mut combo = String::new();
+    if keystroke.modifiers.control {
+        combo.push_str("Ctrl+");
+    }
+    if keystroke.modifiers.alt {
+        combo.push_str("Alt+");
+    }
+    if keystroke.modifiers.shift {
+        combo.push_str("Shift+");
+    }
+    if keystroke.modifiers.platform {
+        combo.push_str("Super+");
+    }
+    let name = match key {
+        "escape" => "Esc".to_string(),
+        "enter" => "Enter".to_string(),
+        "tab" => "Tab".to_string(),
+        "space" => "Space".to_string(),
+        "up" => "Up".to_string(),
+        "down" => "Down".to_string(),
+        "left" => "Left".to_string(),
+        "right" => "Right".to_string(),
+        "backspace" => "Backspace".to_string(),
+        "delete" => "Delete".to_string(),
+        "home" => "Home".to_string(),
+        "end" => "End".to_string(),
+        "pageup" => "PageUp".to_string(),
+        "pagedown" => "PageDown".to_string(),
+        other => other.to_uppercase(),
+    };
+    combo.push_str(&name);
+    Some(combo)
+}
+
 pub fn prefs_path() -> PathBuf {
+    // 证据/测试可用 `QRAFT_GPUI_PREFS` 指向隔离文件，避免改写真实用户偏好。
+    if let Ok(path) = std::env::var("QRAFT_GPUI_PREFS") {
+        return PathBuf::from(path);
+    }
     qraft_runtime::paths::config_dir().join("prefs.json")
 }
 
@@ -838,7 +2071,19 @@ pub fn apply_theme(cx: &mut gpui::App, palette: PaletteId) {
     set!(background, "background");
     set!(foreground, "foreground");
     set!(popover, "card");
-    set!(primary, "primary");
+    if let Some(color) = theme::token(palette, "primary").or_else(|| theme::token(palette, "ring"))
+    {
+        t.primary = color;
+        t.button_primary = color;
+        t.button_primary_hover = color;
+        t.button_primary_active = color;
+        t.button_primary_foreground = theme::token(palette, "primary-foreground").unwrap_or(color);
+        let foreground = t.button_primary_foreground;
+        t.tokens.button_primary = color.into();
+        t.tokens.button_primary_hover = color.into();
+        t.tokens.button_primary_active = color.into();
+        t.tokens.button_primary_foreground = foreground.into();
+    }
     set!(primary_foreground, "primary-foreground");
     set!(secondary, "secondary");
     set!(secondary_foreground, "secondary-foreground");

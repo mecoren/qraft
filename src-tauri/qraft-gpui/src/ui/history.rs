@@ -1,7 +1,8 @@
-//! 历史页：`history.jsonl` 的最近 200 条记录。
+//! 历史页：`history.jsonl` 的最近记录。
 //!
-//! 行高固定 56px，用 `uniform_list` 虚拟化；点击行重新打开对应工具。
-//! 数据由 `QraftShell::reload_history` 异步载入，视图只读。
+//! 对齐 Tauri `HistoryPanel.tsx`：头部标题 + 清空按钮（空列表禁用）；
+//! 行高 56px 的 `uniform_list` 虚拟列表；行内容为 toolId、相对时间与输入摘要；
+//! 点击行重新打开对应工具。数据由 `QraftShell::reload_history` 异步载入。
 
 // gpui 事件处理器统一使用 `&mut Context` 签名（与仓库现有工具一致），
 // 即便个别分支只读；视图分支用 `if let/else` 表达错误/正常两态更直观。
@@ -10,7 +11,8 @@
 use std::ops::Range;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::{ActiveTheme, Icon, IconName, Sizable};
+use gpui::component::{ActiveTheme, Icon};
+use gpui::component::{Disableable, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
@@ -35,40 +37,28 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
         .flex_shrink_0()
         .flex()
         .items_center()
-        .justify_between()
-        .gap(px(12.))
+        .gap(px(8.))
         .px(px(16.))
-        .py(px(10.))
+        .py(px(6.))
         .border_b_1()
         .border_color(theme.border)
         .child(
             div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(i18n::t(lang, "chrome.history.title")),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(theme.muted_foreground)
-                        .child(count.to_string()),
-                ),
+                .flex_1()
+                .min_w_0()
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(i18n::t(lang, "chrome.history.title")),
         )
         .child(
-            div().flex().items_center().gap(px(6.)).child(
-                Button::new("history-clear")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "chrome.history.clear"))
-                    .on_click(cx.listener(|this: &mut QraftShell, _, window, cx| {
-                        this.clear_history(window, cx);
-                    })),
-            ),
+            Button::new("history-clear")
+                .small()
+                .ghost()
+                .disabled(count == 0)
+                .label(i18n::t(lang, "chrome.history.clear"))
+                .on_click(cx.listener(|this: &mut QraftShell, _, window, cx| {
+                    this.clear_history(window, cx);
+                })),
         );
 
     let body = if shell.history_loading() && count == 0 {
@@ -89,7 +79,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(12.))
+            .text_size(px(13.))
             .text_color(theme.muted_foreground)
             .child(i18n::t(lang, "chrome.history.empty"))
             .into_any_element()
@@ -101,7 +91,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
             cx.processor(
                 move |shell: &mut QraftShell, range: Range<usize>, window, cx| {
                     let lang = shell.lang();
-                    let (muted, foreground, accent) = {
+                    let (muted, foreground, hover) = {
                         let t = cx.theme();
                         (t.muted_foreground, t.foreground, t.accent)
                     };
@@ -109,7 +99,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                         .filter_map(|index| {
                             let row = rows.get(index)?;
                             Some(history_row(
-                                row, index, lang, muted, foreground, accent, window, cx,
+                                row, index, lang, muted, foreground, hover, window, cx,
                             ))
                         })
                         .collect::<Vec<_>>()
@@ -146,83 +136,106 @@ fn history_row(
     lang: Lang,
     muted: Hsla,
     foreground: Hsla,
-    accent: Hsla,
+    hover: Hsla,
     _window: &mut gpui::Window,
     cx: &mut Context<QraftShell>,
 ) -> gpui::AnyElement {
     let entry = catalog::find(&row.tool_id);
-    let title = entry.map_or(row.tool_id.as_str(), |entry| catalog::name(entry, lang));
     let id = entry.map(|entry| entry.id);
-    let summary = if row.input_summary.is_empty() {
-        row.output_summary.clone()
-    } else {
-        row.input_summary.clone()
-    };
-    let timestamp = format_timestamp(row.timestamp);
-    let duration = row.duration_ms;
+    let title = row.tool_id.clone();
+    let relative = relative_time(row.timestamp, lang);
+    let summary = row.input_summary.clone();
 
     div()
         .id(format!("history-row-{index}"))
         .h(px(ROW_HEIGHT))
         .flex_shrink_0()
         .flex()
-        .items_center()
-        .gap(px(10.))
-        .mx(px(8.))
-        .px(px(10.))
-        .rounded(px(6.))
-        .hover(move |style| style.bg(accent))
+        .flex_col()
+        .justify_center()
+        .gap(px(2.))
+        .px(px(16.))
+        .hover(move |style| style.bg(hover))
         .when_some(id, |this, id| {
             this.on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
         })
-        .child(Icon::new(IconName::Inbox).size(px(14.)).text_color(muted))
+        .when_some(entry, |this, entry| {
+            this.child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(foreground)
+                    .whitespace_nowrap()
+                    .child(format!("{}  ·  {}", catalog::name(entry, lang), relative)),
+            )
+        })
+        .when(entry.is_none(), |this| {
+            this.child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(foreground)
+                    .whitespace_nowrap()
+                    .child(format!("{title}  ·  {relative}")),
+            )
+        })
         .child(
             div()
-                .flex_1()
-                .min_w_0()
                 .flex()
-                .flex_col()
-                .gap(px(2.))
+                .items_center()
+                .gap(px(6.))
                 .child(
-                    div()
-                        .text_size(px(12.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(foreground)
-                        .truncate()
-                        .child(title.to_string()),
+                    Icon::empty()
+                        .path(crate::ui::icon_path(
+                            entry.map_or("file", |entry| entry.icon),
+                        ))
+                        .size(px(12.))
+                        .text_color(muted),
                 )
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.))
                         .text_color(muted)
+                        .whitespace_nowrap()
                         .truncate()
                         .child(summary),
                 ),
         )
-        .child(
-            div()
-                .flex_shrink_0()
-                .flex()
-                .flex_col()
-                .items_end()
-                .gap(px(2.))
-                .text_size(px(10.))
-                .text_color(muted)
-                .child(timestamp)
-                .child(format!("{duration} ms")),
-        )
         .into_any_element()
 }
 
-/// Unix 毫秒 → 本地时间 `YYYY-MM-DD HH:MM:SS`；越界时间回退空串。
-fn format_timestamp(timestamp: u64) -> String {
-    let Some(datetime) =
-        chrono::DateTime::from_timestamp(i64::try_from(timestamp / 1000).unwrap_or(0), 0)
-    else {
-        return String::new();
+/// 相对时间（与 date-fns `formatDistanceToNow` 同量级，语言跟随界面）。
+fn relative_time(timestamp: u64, lang: Lang) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| {
+            u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+        });
+    let delta_secs = now.saturating_sub(timestamp) / 1000;
+    let (value, unit) = if delta_secs < 60 {
+        (delta_secs, "second")
+    } else if delta_secs < 3600 {
+        (delta_secs / 60, "minute")
+    } else if delta_secs < 86_400 {
+        (delta_secs / 3600, "hour")
+    } else {
+        (delta_secs / 86_400, "day")
     };
-    datetime
-        .with_timezone(&chrono::Local)
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string()
+    match lang {
+        Lang::ZhCn => {
+            let unit = match unit {
+                "second" => "秒",
+                "minute" => "分钟",
+                "hour" => "小时",
+                _ => "天",
+            };
+            format!("{value} {unit}前")
+        }
+        Lang::EnUs => {
+            let suffix = if value == 1 { "" } else { "s" };
+            format!("{value} {unit}{suffix} ago")
+        }
+    }
 }

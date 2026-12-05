@@ -1,35 +1,46 @@
-//! 侧栏：展开 224px / 折叠 56px。
+//! 侧栏：展开 224px / 折叠 56px，结构与 Tauri `Sidebar.tsx` 对齐。
 //!
-//! 工具行数据来自生成目录；图标按分类取 gpui-kit 自带 Lucide 子集。
-//! 搜索框输入即过滤（空查询恢复分类分组），底部保留扩展/设置/关于入口。
+//! 展开态（自上而下）：折叠按钮 + 搜索框；「所有工具」；固定「文本编辑器」；
+//! 收藏工具（平铺）；8 个可折叠分类（图标 + 展开箭头）；底部「管理扩展 / 设置 / 关于」。
+//! 折叠态只留图标栏；点击分类图标会展开侧栏并同时展开该分类。
+//!
+//! 右键菜单：工具行提供「在新窗口打开 / 收藏 / 取消收藏 / 上移 / 下移」；
+//! 固定文本编辑器只提供「在新窗口打开」。收藏顺序持久化到 `prefs.json`。
 
 use gpui::component::input::Input;
-use gpui::component::{ActiveTheme, Icon, IconName, Sizable};
+use gpui::component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui::component::tooltip::Tooltip;
+use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, div, px,
+    Context, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, div, px,
 };
 
-use crate::catalog::{self, Category};
+use crate::catalog::{self, Category, Entry};
 use crate::i18n;
-use crate::ui::shell::{self, QraftShell};
+use crate::ui::shell::{self, Overlay, QraftShell, View};
 
 const SIDEBAR_WIDTH: f32 = 224.;
 const SIDEBAR_COLLAPSED: f32 = 56.;
+const ROW_HEIGHT: f32 = 30.;
 
 /// 渲染侧栏。
 #[allow(clippy::too_many_lines)] // 单一视图树，拆分会割裂布局阅读顺序
-pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement {
+pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement {
     let theme = cx.theme();
     let background = theme.sidebar;
     let border = theme.sidebar_border;
     let foreground = theme.sidebar_foreground;
     let muted = theme.muted_foreground;
     let hover = theme.sidebar_accent;
-    let accent = theme.sidebar_primary;
+    let row_bg = theme.sidebar_accent;
+    let row_fg = theme.sidebar_accent_foreground;
     let collapsed = shell.sidebar_collapsed();
-    let selected = shell.current_tool().map(|entry| entry.id);
+    let lang = shell.lang();
+    let view = shell.view();
+    let current_id = shell.current_tool().map(|entry| entry.id);
+    let filtering = !shell.search_query().trim().is_empty();
 
     let width = if collapsed {
         SIDEBAR_COLLAPSED
@@ -37,7 +48,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         SIDEBAR_WIDTH
     };
 
-    let mut column = div()
+    let column = div()
         .id("qraft-sidebar")
         .test_support()
         .w(px(width))
@@ -51,86 +62,50 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         .bg(background)
         .text_color(foreground);
 
-    // 顶栏：折叠/展开按钮常驻。
-    column = column.child(
+    if collapsed {
+        return render_rail(shell, column, border, foreground, muted, hover, row_bg, cx)
+            .into_any_element();
+    }
+
+    // 顶栏：折叠按钮 + 搜索框（Tauri 的汉堡与搜索同一行）。
+    let column = column.child(
         div()
-            .h(px(40.))
+            .h(px(48.))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .justify_between()
+            .gap(px(6.))
             .px(px(8.))
             .child(
                 div()
                     .id("sidebar-toggle")
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(28.))
-                    .h(px(28.))
+                    .size(px(28.))
                     .rounded(px(6.))
                     .hover(move |style| style.bg(hover))
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(i18n::t(lang, "chrome.sidebar.collapse")).build(window, cx)
+                    })
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
-                    .child(Icon::new(IconName::PanelLeft).small()),
+                    .child(
+                        Icon::empty()
+                            .path(crate::ui::icon_path("menu"))
+                            .size(px(16.))
+                            .text_color(muted),
+                    ),
             )
-            .when(!collapsed, |this| {
-                this.child(
-                    div()
-                        .id("sidebar-home")
-                        .text_size(px(11.))
-                        .text_color(muted)
-                        .on_click(cx.listener(|this, _, window, cx| this.show_welcome(window, cx)))
-                        .child(shell::label(shell, "chrome.sidebar.tools")),
-                )
-            }),
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(shell.search_input())
+                        .small()
+                        .cleanable(true)
+                        .w_full(),
+                ),
+            ),
     );
-
-    if collapsed {
-        // 折叠态只留分类图标：点击展开侧栏，避免误开工具。
-        column = column.child(
-            div()
-                .id("sidebar-rail")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(2.))
-                .py(px(6.))
-                .children(Category::ALL.iter().map(|category| {
-                    div()
-                        .id(SharedString::from(format!("rail-{}", category.id())))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(36.))
-                        .rounded(px(6.))
-                        .hover(move |style| style.bg(hover))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
-                        .child(Icon::new(category_icon(*category)).small())
-                })),
-        );
-        return column;
-    }
-
-    // 搜索框：输入即过滤；清空恢复分类。
-    column = column.child(
-        div().flex_shrink_0().px(px(6.)).pb(px(4.)).child(
-            Input::new(shell.search_input())
-                .small()
-                .cleanable(true)
-                .w_full(),
-        ),
-    );
-
-    let query = shell.search_query().trim().to_string();
-    let filtering = !query.is_empty();
-    let results: Vec<&'static catalog::Entry> = if filtering {
-        shell.search_results()
-    } else {
-        catalog::visible_tools().collect()
-    };
 
     let mut list = div()
         .id("sidebar-list")
@@ -139,116 +114,103 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         .overflow_y_scroll()
         .flex()
         .flex_col()
-        .gap(px(2.))
+        .gap(px(1.))
         .px(px(6.))
-        .py(px(6.));
+        .pb(px(6.));
 
-    if filtering && results.is_empty() {
-        list = list.child(
-            div()
-                .id("sidebar-search-empty")
-                .test_support()
-                .px(px(6.))
-                .py(px(8.))
-                .text_size(px(11.))
-                .text_color(muted)
-                .child(i18n::t_with(
-                    shell.lang(),
-                    "chrome.sidebar.search_empty",
-                    &[("query", &query)],
-                )),
-        );
-    }
-
-    for category in Category::ALL {
-        let tools: Vec<&'static catalog::Entry> = results
-            .iter()
-            .copied()
-            .filter(|entry| entry.category == *category)
-            .collect();
-        if tools.is_empty() {
-            continue;
-        }
-
-        list = list.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .h(px(28.))
-                .px(px(6.))
-                .text_size(px(11.))
-                .text_color(muted)
-                .child(Icon::new(category_icon(*category)).size(px(12.)))
-                .child(shell::label(
-                    shell,
-                    &format!("catalog.categories.{}", category.id()),
-                )),
-        );
-
-        for entry in tools {
-            let id = entry.id;
-            let is_selected = selected == Some(id);
-            let is_favorite = shell.is_favorite(id);
-            let row_background = if is_selected { accent } else { theme.sidebar };
-            let row_foreground = if is_selected {
-                theme.sidebar_primary_foreground
-            } else {
-                foreground
-            };
-
+    if filtering {
+        let results = shell.search_results();
+        if results.is_empty() {
             list = list.child(
                 div()
-                    .id(SharedString::from(format!("tool-{id}")))
+                    .id("sidebar-search-empty")
                     .test_support()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .h(px(28.))
-                    .px(px(6.))
-                    .rounded(px(5.))
-                    .bg(row_background)
-                    .text_color(row_foreground)
-                    .hover(move |style| style.bg(hover))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.))
-                            .child(catalog::name(entry, shell.lang())),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("favorite-{id}")))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(20.))
-                            .rounded(px(4.))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.toggle_favorite(id, cx);
-                            }))
-                            .child(
-                                Icon::new(if is_favorite {
-                                    IconName::StarFill
-                                } else {
-                                    IconName::Star
-                                })
-                                .size(px(12.))
-                                .text_color(if is_favorite { accent } else { muted }),
-                            ),
-                    ),
+                    .px(px(8.))
+                    .py(px(10.))
+                    .text_size(px(12.))
+                    .text_color(muted)
+                    .child(i18n::t_with(
+                        lang,
+                        "chrome.sidebar.search_empty",
+                        &[("query", shell.search_query())],
+                    )),
             );
+        } else {
+            for entry in results {
+                let active = view == View::Tool && Some(entry.id) == current_id;
+                list = list.child(tool_row(
+                    shell, entry, active, foreground, muted, hover, row_bg, row_fg, cx,
+                ));
+            }
+        }
+    } else {
+        // 所有工具 / 固定文本编辑器。
+        list = list
+            .child(nav_row(
+                "sidebar-all-tools",
+                "layout-grid",
+                shell::label(shell, "chrome.sidebar.tools"),
+                view == View::Welcome,
+                foreground,
+                muted,
+                hover,
+                row_bg,
+                row_fg,
+                cx,
+                QraftShell::show_welcome,
+            ))
+            .child(nav_row(
+                "sidebar-text-editor",
+                "file-code",
+                "文本编辑器",
+                view == View::Tool && current_id == Some(catalog::DEFAULT_TOOL_ID),
+                foreground,
+                muted,
+                hover,
+                row_bg,
+                row_fg,
+                cx,
+                |this, window, cx| this.open_tool(catalog::DEFAULT_TOOL_ID, window, cx),
+            ));
+
+        // 收藏区（平铺，无分组标题；与 Tauri 一致）。
+        for entry in shell.favorite_entries() {
+            let active = view == View::Tool && Some(entry.id) == current_id;
+            list = list.child(tool_row(
+                shell, entry, active, foreground, muted, hover, row_bg, row_fg, cx,
+            ));
+        }
+
+        // 分类分组。
+        for category in Category::ALL {
+            let tools: Vec<&'static Entry> = catalog::visible_tools()
+                .filter(|entry| entry.category == *category)
+                .filter(|entry| entry.id != catalog::DEFAULT_TOOL_ID)
+                .collect();
+            if tools.is_empty() {
+                continue;
+            }
+
+            let expanded = shell.is_category_expanded(category.id());
+            list = list.child(category_header(
+                shell, *category, expanded, foreground, muted, hover, cx,
+            ));
+
+            if expanded {
+                for entry in tools {
+                    let active = view == View::Tool && Some(entry.id) == current_id;
+                    list = list.child(tool_row(
+                        shell, entry, active, foreground, muted, hover, row_bg, row_fg, cx,
+                    ));
+                }
+            }
         }
     }
+
+    let active_overlay = shell.overlay();
 
     column
         .child(list)
-        // 底部：扩展 / 设置 / 关于。
         .child(
             div()
                 .flex_shrink_0()
@@ -256,82 +218,463 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
                 .border_color(border)
                 .flex()
                 .flex_col()
+                .gap(px(1.))
                 .px(px(6.))
-                .py(px(4.))
-                .child(footer_row(
-                    "sidebar-history",
-                    IconName::Inbox,
-                    shell::label(shell, "chrome.history.title"),
-                    muted,
-                    hover,
-                    cx,
-                    QraftShell::show_history,
-                ))
+                .py(px(6.))
                 .child(footer_row(
                     "sidebar-extensions",
-                    IconName::GalleryVerticalEnd,
+                    "puzzle",
                     shell::label(shell, "chrome.sidebar.manage_extensions"),
+                    view == View::Extensions,
+                    foreground,
                     muted,
                     hover,
+                    row_bg,
+                    row_fg,
                     cx,
                     QraftShell::show_extensions,
                 ))
                 .child(footer_row(
                     "sidebar-settings",
-                    IconName::Settings,
+                    "settings",
                     shell::label(shell, "settings.title"),
+                    active_overlay == Some(Overlay::Settings),
+                    foreground,
                     muted,
                     hover,
+                    row_bg,
+                    row_fg,
                     cx,
-                    |this, window, cx| this.open_overlay(shell::Overlay::Settings, window, cx),
+                    |this, window, cx| this.open_overlay(Overlay::Settings, window, cx),
                 ))
                 .child(footer_row(
                     "sidebar-about",
-                    IconName::Info,
+                    "info",
                     shell::label(shell, "chrome.about.title"),
+                    active_overlay == Some(Overlay::About),
+                    foreground,
                     muted,
                     hover,
+                    row_bg,
+                    row_fg,
                     cx,
-                    |this, window, cx| this.open_overlay(shell::Overlay::About, window, cx),
+                    |this, window, cx| this.open_overlay(Overlay::About, window, cx),
                 )),
         )
+        .into_any_element()
 }
 
-fn footer_row(
-    id: &'static str,
-    icon: IconName,
-    label: &'static str,
-    muted: gpui::Hsla,
-    hover: gpui::Hsla,
+/// 折叠态图标栏：展开按钮、首页、固定编辑器、分类、底部设置/关于。
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn render_rail<E: ParentElement + Styled + IntoElement>(
+    shell: &QraftShell,
+    mut column: E,
+    border: Hsla,
+    foreground: Hsla,
+    muted: Hsla,
+    hover: Hsla,
+    row_bg: Hsla,
     cx: &Context<QraftShell>,
-    on_click: impl Fn(&mut QraftShell, &mut gpui::Window, &mut Context<QraftShell>) + 'static,
+) -> impl IntoElement {
+    let lang = shell.lang();
+    let view = shell.view();
+    let current_id = shell.current_tool().map(|entry| entry.id);
+
+    column = column
+        .child(
+            div()
+                .h(px(48.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .id("sidebar-expand")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(32.))
+                        .rounded(px(6.))
+                        .hover(move |style| style.bg(hover))
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(i18n::t(lang, "chrome.sidebar.expand")).build(window, cx)
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
+                        .child(
+                            Icon::empty()
+                                .path(crate::ui::icon_path("panel-left"))
+                                .size(px(16.))
+                                .text_color(muted),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .id("sidebar-rail-list")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(2.))
+                .py(px(4.))
+                .child(rail_icon(
+                    "rail-home",
+                    "layout-grid",
+                    view == View::Welcome,
+                    muted,
+                    hover,
+                    row_bg,
+                    cx,
+                    QraftShell::show_welcome,
+                ))
+                .child(rail_icon(
+                    "rail-editor",
+                    "file-code",
+                    view == View::Tool && current_id == Some(catalog::DEFAULT_TOOL_ID),
+                    muted,
+                    hover,
+                    row_bg,
+                    cx,
+                    |this, window, cx| this.open_tool(catalog::DEFAULT_TOOL_ID, window, cx),
+                ))
+                .children(Category::ALL.iter().map(|category| {
+                    let id = category.id();
+                    let icon = category.icon();
+                    let label = catalog::category_label(*category, lang);
+                    div()
+                        .id(SharedString::from(format!("rail-{id}")))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(36.))
+                        .rounded(px(6.))
+                        .hover(move |style| style.bg(hover))
+                        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.expand_category(id, cx);
+                            this.toggle_sidebar(cx);
+                        }))
+                        .child(
+                            Icon::empty()
+                                .path(crate::ui::icon_path(icon))
+                                .size(px(16.))
+                                .text_color(muted),
+                        )
+                })),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(border)
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(2.))
+                .py(px(6.))
+                .child(rail_icon(
+                    "rail-settings",
+                    "settings",
+                    false,
+                    muted,
+                    hover,
+                    row_bg,
+                    cx,
+                    |this, window, cx| this.open_overlay(Overlay::Settings, window, cx),
+                ))
+                .child(rail_icon(
+                    "rail-about",
+                    "info",
+                    false,
+                    muted,
+                    hover,
+                    row_bg,
+                    cx,
+                    |this, window, cx| this.open_overlay(Overlay::About, window, cx),
+                )),
+        );
+
+    column.text_color(foreground)
+}
+
+/// 通用导航行（所有工具 / 固定编辑器 / 底部入口）。
+#[allow(clippy::too_many_arguments)]
+fn nav_row(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    active: bool,
+    foreground: Hsla,
+    muted: Hsla,
+    hover: Hsla,
+    row_bg: Hsla,
+    row_fg: Hsla,
+    cx: &Context<QraftShell>,
+    on_click: impl Fn(&mut QraftShell, &mut Window, &mut Context<QraftShell>) + 'static,
 ) -> impl IntoElement {
     div()
         .id(id)
         .test_support()
         .flex()
         .items_center()
-        .gap(px(6.))
-        .h(px(26.))
-        .px(px(4.))
-        .rounded(px(5.))
-        .text_size(px(12.))
-        .text_color(muted)
+        .gap(px(8.))
+        .h(px(ROW_HEIGHT))
+        .relative()
+        .px(px(8.))
+        .rounded(px(6.))
+        .when(active, |this| this.bg(row_bg))
+        .text_color(if active { row_fg } else { foreground })
         .hover(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
-        .child(Icon::new(icon).size(px(13.)))
-        .child(label)
+        .when(active, |this| {
+            this.child(active_indicator(cx.theme().primary))
+        })
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(icon))
+                .size(px(16.))
+                .text_color(if active { row_fg } else { muted }),
+        )
+        .child(div().flex_1().min_w_0().text_size(px(13.)).child(label))
 }
 
-const fn category_icon(category: Category) -> IconName {
-    match category {
-        Category::Encoder => IconName::FileText,
-        Category::Tester => IconName::CircleCheck,
-        Category::Formatter => IconName::CaseSensitive,
-        Category::Generator => IconName::Plus,
-        Category::Graphic => IconName::GalleryVerticalEnd,
-        Category::Editor => IconName::SquareTerminal,
-        Category::Text => IconName::ALargeSmall,
-        Category::Converter => IconName::ArrowRight,
-    }
+/// 分类标题行：图标 + 名称 + 右侧展开箭头。
+fn category_header(
+    shell: &QraftShell,
+    category: Category,
+    expanded: bool,
+    foreground: Hsla,
+    muted: Hsla,
+    hover: Hsla,
+    cx: &Context<QraftShell>,
+) -> impl IntoElement {
+    let lang = shell.lang();
+    div()
+        .id(SharedString::from(format!("category-{}", category.id())))
+        .test_support()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(ROW_HEIGHT))
+        .px(px(8.))
+        .rounded(px(6.))
+        .text_color(foreground)
+        .hover(move |style| style.bg(hover))
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_category(category.id(), cx)))
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(category.icon()))
+                .size(px(16.))
+                .text_color(muted),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(13.))
+                .child(catalog::category_label(category, lang)),
+        )
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(if expanded {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                }))
+                .size(px(14.))
+                .text_color(muted),
+        )
+}
+
+/// 工具行：图标 + 名称；右键菜单含弹出/收藏/排序。
+#[allow(clippy::too_many_arguments)]
+fn tool_row(
+    shell: &QraftShell,
+    entry: &'static Entry,
+    active: bool,
+    foreground: Hsla,
+    muted: Hsla,
+    hover: Hsla,
+    row_bg: Hsla,
+    row_fg: Hsla,
+    cx: &Context<QraftShell>,
+) -> impl IntoElement {
+    let id = entry.id;
+    let lang = shell.lang();
+    let is_favorite = shell.is_favorite(id);
+    let in_favorites = shell.favorites().iter().any(|item| item == id);
+    let menu_this = cx.entity();
+    let name = catalog::name(entry, lang);
+
+    div()
+        .id(SharedString::from(format!("tool-{id}")))
+        .test_support()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(ROW_HEIGHT))
+        .relative()
+        .pl(px(28.))
+        .pr(px(8.))
+        .rounded(px(6.))
+        .when(active, |this| this.bg(row_bg))
+        .when(active, |this| {
+            this.child(active_indicator(cx.theme().primary))
+        })
+        .text_color(if active { row_fg } else { foreground })
+        .hover(move |style| style.bg(hover))
+        .on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
+        .context_menu(move |menu, _window, _cx| {
+            let popout = PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.popout")).on_click({
+                let this = menu_this.clone();
+                move |_, _window, cx| {
+                    if let Some(entry) = catalog::find(id) {
+                        this.update(cx, |shell, cx| shell.open_popout(entry, cx));
+                    }
+                }
+            });
+            let favorite_label = if is_favorite {
+                i18n::t(lang, "chrome.sidebar.unfavorite")
+            } else {
+                i18n::t(lang, "chrome.sidebar.favorite")
+            };
+            let mut menu =
+                menu.item(popout)
+                    .separator()
+                    .item(PopupMenuItem::new(favorite_label).on_click({
+                        let this = menu_this.clone();
+                        move |_, _, cx| {
+                            this.update(cx, |shell, cx| shell.toggle_favorite(id, cx));
+                        }
+                    }));
+
+            if in_favorites {
+                menu = menu
+                    .item(
+                        PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.move_up")).on_click({
+                            let this = menu_this.clone();
+                            move |_, _, cx| {
+                                this.update(cx, |shell, cx| shell.move_favorite(id, -1, cx));
+                            }
+                        }),
+                    )
+                    .item(
+                        PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.move_down")).on_click({
+                            let this = menu_this.clone();
+                            move |_, _, cx| {
+                                this.update(cx, |shell, cx| shell.move_favorite(id, 1, cx));
+                            }
+                        }),
+                    );
+            }
+            menu
+        })
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(entry.icon))
+                .size(px(16.))
+                .text_color(if active { row_fg } else { muted }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .text_size(px(13.))
+                .child(name),
+        )
+        .when(is_favorite, |this| {
+            this.child(
+                Icon::empty()
+                    .path(crate::ui::icon_path("star"))
+                    .size(px(12.))
+                    .text_color(muted),
+            )
+        })
+}
+
+/// 折叠栏图标按钮。
+#[allow(clippy::too_many_arguments)]
+fn rail_icon(
+    id: &'static str,
+    icon: &'static str,
+    active: bool,
+    muted: Hsla,
+    hover: Hsla,
+    row_bg: Hsla,
+    cx: &Context<QraftShell>,
+    on_click: impl Fn(&mut QraftShell, &mut Window, &mut Context<QraftShell>) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(36.))
+        .rounded(px(6.))
+        .when(active, |this| this.bg(row_bg))
+        .hover(move |style| style.bg(hover))
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(icon))
+                .size(px(16.))
+                .text_color(muted),
+        )
+}
+
+/// 底部入口行。
+#[allow(clippy::too_many_arguments)]
+fn footer_row(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    active: bool,
+    foreground: Hsla,
+    muted: Hsla,
+    hover: Hsla,
+    row_bg: Hsla,
+    row_fg: Hsla,
+    cx: &Context<QraftShell>,
+    on_click: impl Fn(&mut QraftShell, &mut Window, &mut Context<QraftShell>) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(ROW_HEIGHT))
+        .relative()
+        .px(px(8.))
+        .rounded(px(6.))
+        .when(active, |this| this.bg(row_bg))
+        .text_color(if active { row_fg } else { foreground })
+        .hover(move |style| style.bg(hover))
+        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .when(active, |this| {
+            this.child(active_indicator(cx.theme().primary))
+        })
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(icon))
+                .size(px(16.))
+                .text_color(if active { row_fg } else { muted }),
+        )
+        .child(div().flex_1().min_w_0().text_size(px(13.)).child(label))
+}
+
+/// 激活项左侧 3×16 指示条（Tauri 侧栏的 primary 渐变条简化版）。
+fn active_indicator(color: Hsla) -> impl IntoElement {
+    div()
+        .absolute()
+        .left(px(0.))
+        .top(px(7.))
+        .h(px(16.))
+        .w(px(3.))
+        .rounded(px(2.))
+        .bg(color)
 }

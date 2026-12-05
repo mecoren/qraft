@@ -32,6 +32,24 @@ pub struct Prefs {
     pub favorites: Vec<String>,
     #[serde(default)]
     pub recents: Vec<String>,
+    /// 侧栏展开的分类 id（与 Tauri `uiStore.expandedCategories` 同语义，默认全收起）。
+    #[serde(default)]
+    pub expanded_categories: Vec<String>,
+    /// 剪贴板智能检测默认关闭（与 Tauri `smartDetectionEnabled` 一致：opt-in）。
+    #[serde(default)]
+    pub smart_detection: bool,
+    /// 界面字体族；空串表示使用系统默认。
+    #[serde(default)]
+    pub font_ui: String,
+    /// 代码字体族；空串表示由主题选择等宽字体。
+    #[serde(default)]
+    pub font_mono: String,
+    /// 字号档位：small / standard / large / xlarge / xxlarge。
+    #[serde(default = "default_font_scale")]
+    pub font_scale: String,
+    /// 字重档位：light / regular / medium / semibold / bold。
+    #[serde(default = "default_font_weight")]
+    pub font_weight: String,
     /// 预留：窗口 label → 尺寸/位置；M1 窗口态落地后使用。
     #[serde(default)]
     pub windows: HashMap<String, serde_json::Value>,
@@ -53,6 +71,14 @@ fn default_theme_mode() -> String {
     "light".to_string()
 }
 
+fn default_font_scale() -> String {
+    "standard".to_string()
+}
+
+fn default_font_weight() -> String {
+    "regular".to_string()
+}
+
 impl Default for Prefs {
     fn default() -> Self {
         Self {
@@ -63,6 +89,12 @@ impl Default for Prefs {
             sidebar_collapsed: false,
             favorites: Vec::new(),
             recents: Vec::new(),
+            expanded_categories: Vec::new(),
+            smart_detection: false,
+            font_ui: String::new(),
+            font_mono: String::new(),
+            font_scale: default_font_scale(),
+            font_weight: default_font_weight(),
             windows: HashMap::new(),
         }
     }

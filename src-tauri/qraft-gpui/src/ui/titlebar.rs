@@ -1,19 +1,26 @@
 //! 32px 自绘标题栏。
 //!
-//! 左段品牌，右段窗控；中段留给当前工具名（M1 接入）。
-//! 窗控使用 `WindowControlArea` 交给平台命中测试：Windows 自己处理点击、
-//! 贴靠布局与双击最大化，因此这里**不注册** `on_click`。
+//! 与 Tauri `Titlebar.tsx` 对齐：
+//! - 左段：应用图标 + 品牌；当前工具是文本编辑器时，右侧追加以「文件 / 视图」
+//!   菜单栏（工具自注册菜单的 GPUI 等价实现）。
+//! - 中段：绝对居中显示当前工具图标 + 名称 + popout 按钮；两侧保留拖拽填充区。
+//! - 右段：46×32 窗控，交给平台命中测试（不注册 `on_click`）。
+//! - popout 窗口不显示 Qraft 品牌，只显示工具名与窗控。
 //!
 //! 拖拽区必须是窗控按钮的**兄弟**节点，不能把按钮包在拖拽区里，否则按钮
 //! 点击会被窗口移动循环吞掉。
 
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, GlobalState, Icon, IconName, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Context, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    App, ClickEvent, Context, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, TestSupportExt, Window, WindowControlArea, div, px,
 };
 
+use crate::i18n;
 use crate::ui::shell::QraftShell;
 
 /// 与 Tauri 版 `.titlebar` 和 Argus 窗控保持一致的 32px。
@@ -23,21 +30,106 @@ pub const CONTROL_WIDTH: f32 = 46.;
 pub const CONTROL_HEIGHT: f32 = 32.;
 
 /// 渲染标题栏。
-#[allow(clippy::too_many_lines)] // 单一条形布局，拆分会割裂阅读顺序
+#[allow(clippy::too_many_lines)]
 pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> impl IntoElement {
     let theme = cx.theme();
     let background = theme.title_bar;
     let border = theme.title_bar_border;
     let foreground = theme.foreground;
     let muted = theme.muted_foreground;
+    let hover = theme.secondary_hover;
+    let primary = theme.primary;
+    let lang = shell.lang();
 
     let maximized = window.is_maximized();
-    let tool_name = shell.titlebar_tool_name();
-    let can_popout = !shell.is_popout() && tool_name.is_some();
+    let is_popout = shell.is_popout();
+    let view = shell.view();
+    let show_tool = is_popout || view == crate::ui::shell::View::Tool;
+    let tool = shell.current_tool();
+    let show_menus = !is_popout
+        && view == crate::ui::shell::View::Tool
+        && tool.is_some_and(|entry| entry.id == "text_editor");
 
-    div()
+    // 中段绝对居中：两侧是可拖拽填充区，中间是工具图标 + 名称 + popout。
+    let mut center = div()
+        .absolute()
+        .left(px(0.))
+        .right(px(0.))
+        .top(px(0.))
+        .h(px(TITLEBAR_HEIGHT))
+        .flex()
+        .items_center();
+    if show_tool && let Some(entry) = tool {
+        center = center
+            .child(
+                div()
+                    .h_full()
+                    .flex_1()
+                    .window_control_area(WindowControlArea::Drag),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        Icon::empty()
+                            .path(crate::ui::icon_path(entry.icon))
+                            .size(px(16.))
+                            .text_color(muted),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(muted)
+                            .child(crate::catalog::name(entry, lang)),
+                    ),
+            )
+            .when(!is_popout, |this| {
+                this.child(
+                    div()
+                        .id("titlebar-popout")
+                        .test_support()
+                        .flex_shrink_0()
+                        .ml(px(2.))
+                        .size(px(24.))
+                        .rounded(px(4.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(muted)
+                        .hover(move |style| style.bg(hover))
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(i18n::t(lang, "chrome.titlebar.popout")).build(window, cx)
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.open_popout_current(cx)))
+                        .child(
+                            Icon::empty()
+                                .path(crate::ui::icon_path("square-arrow-out-up-right"))
+                                .size(px(14.)),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .h_full()
+                    .flex_1()
+                    .window_control_area(WindowControlArea::Drag),
+            );
+    } else {
+        center = center.child(
+            div()
+                .h_full()
+                .flex_1()
+                .window_control_area(WindowControlArea::Drag),
+        );
+    }
+
+    let mut bar = div()
         .id("qraft-titlebar")
         .test_support()
+        .relative()
         .h(px(TITLEBAR_HEIGHT))
         .flex_shrink_0()
         .flex()
@@ -46,106 +138,183 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .bg(background)
         .border_b_1()
         .border_color(border)
-        // 标题栏按下永远不开始文本选择：Windows 的窗口移动循环会吞掉
-        // release，否则选区会跟着指针走。
+        // 标题栏按下永远不开始文本选择：窗口移动循环会吞掉 release，
+        // 否则选区会跟着指针走。
         .on_mouse_down(MouseButton::Left, |_, _, cx| {
             GlobalState::suppress_text_selection(cx);
         })
-        // 左段：品牌。固定宽度，给中段留出居中参考。
-        .child(
-            div()
-                .h_full()
-                .w(px(160.))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .pl(px(12.))
-                .gap(px(4.))
-                .window_control_area(WindowControlArea::Drag)
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(foreground)
-                        .child("Qraft"),
-                ),
-        )
-        // 中段：当前工具名。整段可拖动。
-        .child(
-            div()
-                .h_full()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .window_control_area(WindowControlArea::Drag)
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(muted)
-                        .child(tool_name.unwrap_or("")),
-                ),
-        )
-        // 右段：popout（主窗口工具页）+ 窗控。
-        .child(
-            div()
-                .h_full()
-                .flex_shrink_0()
-                .flex()
-                .flex_row()
-                .when(can_popout, |this| {
-                    this.child(
-                        div()
-                            .id("titlebar-popout")
-                            .test_support()
-                            .flex_shrink_0()
-                            .w(px(32.))
-                            .h(px(CONTROL_HEIGHT))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(muted)
-                            .hover(move |style| style.bg(theme.secondary_hover))
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.open_popout_current(cx)),
-                            )
-                            .child(Icon::new(IconName::ExternalLink).size(px(14.))),
-                    )
-                })
-                .child(control_button(
-                    "window-minimize",
-                    WindowControlArea::Min,
-                    IconName::WindowMinimize,
-                    theme.secondary_hover,
-                    theme.secondary_active,
-                    theme.secondary_foreground,
-                ))
-                .child(control_button(
-                    if maximized {
-                        "window-restore"
-                    } else {
-                        "window-maximize"
+        .child(center);
+
+    // 左段：品牌 + 工具菜单栏（popout 不显示品牌）。
+    if !is_popout {
+        let mut left = div()
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .pl(px(12.))
+            .pr(px(8.))
+            .child(
+                Icon::empty()
+                    .path(crate::ui::icon_path("code-xml"))
+                    .size(px(16.))
+                    .text_color(primary),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(foreground)
+                    .child("Qraft"),
+            );
+
+        if show_menus {
+            left = left
+                .child(menu_button_file(shell, cx))
+                .child(menu_button_view(shell, cx));
+        }
+
+        bar = bar.child(left);
+    }
+
+    bar.child(div().flex_1()).child(
+        div()
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .child(control_button(
+                "window-minimize",
+                WindowControlArea::Min,
+                IconName::WindowMinimize,
+                theme.secondary_hover,
+                theme.secondary_active,
+                theme.secondary_foreground,
+            ))
+            .child(control_button(
+                if maximized {
+                    "window-restore"
+                } else {
+                    "window-maximize"
+                },
+                WindowControlArea::Max,
+                if maximized {
+                    IconName::WindowRestore
+                } else {
+                    IconName::WindowMaximize
+                },
+                theme.secondary_hover,
+                theme.secondary_active,
+                theme.secondary_foreground,
+            ))
+            .child(control_button(
+                "window-close",
+                WindowControlArea::Close,
+                IconName::WindowClose,
+                theme.danger,
+                theme.danger_active,
+                theme.danger_foreground,
+            )),
+    )
+}
+
+/// 文本编辑器「文件」菜单（与 Tauri `useEditorWorkbenchMenus` 的可用项一致）。
+fn menu_button_file(shell: &QraftShell, _cx: &Context<QraftShell>) -> impl IntoElement {
+    let lang = shell.lang();
+    let editor = shell.tool_view().cloned();
+    let new_editor = editor.clone();
+    let open_editor = editor.clone();
+    let save_editor = editor.clone();
+    let save_as_editor = editor;
+
+    Button::new("titlebar-menu-file")
+        .ghost()
+        .compact()
+        .h(px(24.))
+        .text_size(px(12.))
+        .label(i18n::t(lang, "tools.text_editor.menu_file"))
+        .dropdown_menu(move |menu, _window, _cx| {
+            let new_editor = new_editor.clone();
+            let open_editor = open_editor.clone();
+            let save_editor = save_editor.clone();
+            let save_as_editor = save_as_editor.clone();
+            menu.item(
+                PopupMenuItem::new(i18n::t(lang, "tools.text_editor.menu_new")).on_click(
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        if let Some(editor) = &new_editor {
+                            editor.update(cx, |view, cx| {
+                                if let Some(editor) = view.text_editor_mut() {
+                                    editor.new_tab(window, cx);
+                                }
+                            });
+                        }
                     },
-                    WindowControlArea::Max,
-                    if maximized {
-                        IconName::WindowRestore
-                    } else {
-                        IconName::WindowMaximize
+                ),
+            )
+            .item(
+                PopupMenuItem::new(i18n::t(lang, "tools.text_editor.menu_open")).on_click(
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        if let Some(editor) = &open_editor {
+                            editor.update(cx, |view, cx| {
+                                if let Some(editor) = view.text_editor_mut() {
+                                    editor.open_file(window, cx);
+                                }
+                            });
+                        }
                     },
-                    theme.secondary_hover,
-                    theme.secondary_active,
-                    theme.secondary_foreground,
-                ))
-                .child(control_button(
-                    "window-close",
-                    WindowControlArea::Close,
-                    IconName::WindowClose,
-                    theme.danger,
-                    theme.danger_active,
-                    theme.danger_foreground,
-                )),
-        )
+                ),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(i18n::t(lang, "tools.text_editor.save")).on_click(
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        if let Some(editor) = &save_editor {
+                            editor.update(cx, |view, cx| {
+                                if let Some(editor) = view.text_editor_mut() {
+                                    editor.save(window, cx);
+                                }
+                            });
+                        }
+                    },
+                ),
+            )
+            .item(
+                PopupMenuItem::new(i18n::t(lang, "tools.text_editor.save_as")).on_click(
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        if let Some(editor) = &save_as_editor {
+                            editor.update(cx, |view, cx| {
+                                if let Some(editor) = view.text_editor_mut() {
+                                    editor.save_as(window, cx);
+                                }
+                            });
+                        }
+                    },
+                ),
+            )
+        })
+}
+
+/// 文本编辑器「视图」菜单。
+fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement {
+    let lang = shell.lang();
+    let this = cx.entity();
+    Button::new("titlebar-menu-view")
+        .ghost()
+        .compact()
+        .h(px(24.))
+        .text_size(px(12.))
+        .label(i18n::t(lang, "tools.text_editor.menu_view"))
+        .dropdown_menu(move |menu, _window, _cx| {
+            let this = this.clone();
+            menu.item(
+                PopupMenuItem::new(i18n::t(lang, "tools.text_editor.menu_hide_sidebar")).on_click(
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        this.update(cx, QraftShell::toggle_sidebar);
+                    },
+                ),
+            )
+        })
 }
 
 /// 单个窗控按钮。命中区与图标都由平台负责，只有悬停/按下反馈是自绘的。
@@ -185,7 +354,8 @@ mod tests {
 
     use super::{CONTROL_HEIGHT, CONTROL_WIDTH, TITLEBAR_HEIGHT};
     use crate::state::prefs::PrefsStore;
-    use crate::ui::shell::{QraftShell, WindowMode};
+    use crate::ui::shell::QraftShell;
+    use crate::ui::shell::WindowMode;
 
     /// 打开离屏主窗口，返回 `Root` 句柄。
     fn open_shell(cx: &TestAppContext) -> WindowHandle<gpui::base::Root> {

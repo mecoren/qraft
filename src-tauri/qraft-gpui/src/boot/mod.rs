@@ -3,6 +3,7 @@
 //! 这里只做进程级编排；任何业务规则都留在 `qraft-core` / `qraft-runtime`。
 
 pub mod data_dir;
+pub mod link;
 pub mod logging;
 pub mod single_instance;
 pub mod window;

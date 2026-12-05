@@ -73,6 +73,17 @@ function unwrapExpression(node) {
   return current;
 }
 
+function identifierValue(node) {
+  if (!node) return null;
+  if (ts.isIdentifier(node)) return node.text;
+  return null;
+}
+
+function stringArray(node) {
+  if (!node || !ts.isArrayLiteralExpression(node)) return [];
+  return node.elements.map(stringValue).filter((value) => typeof value === 'string');
+}
+
 function readEntries(name) {
   const array = unwrapExpression(findVariable(name));
   if (!array || !ts.isArrayLiteralExpression(array)) throw new Error(`cannot find ${name}`);
@@ -81,6 +92,8 @@ function readEntries(name) {
     name: stringValue(property(object, 'name')),
     description: stringValue(property(object, 'description')),
     category: stringValue(property(object, 'category')),
+    icon: identifierValue(property(object, 'icon')),
+    keywords: stringArray(property(object, 'keywords')),
     backendId: stringValue(property(object, 'backendId')),
     special: stringValue(property(object, 'special')),
     heavy: Boolean(property(object, 'heavy')),
@@ -93,6 +106,23 @@ function readEntries(name) {
       };
     })(),
   }));
+}
+
+function readCategories() {
+  const array = unwrapExpression(findVariable('CATALOG_CATEGORIES'));
+  if (!array || !ts.isArrayLiteralExpression(array)) {
+    throw new Error('cannot find CATALOG_CATEGORIES');
+  }
+  return array.elements.filter(ts.isObjectLiteralExpression).map((object) => {
+    const label = property(object, 'label');
+    const labelValue = label && ts.isObjectLiteralExpression(label) ? label : null;
+    return {
+      id: stringValue(property(object, 'id')),
+      icon: identifierValue(property(object, 'icon')),
+      labelZh: labelValue ? stringValue(property(labelValue, 'zh')) : null,
+      labelEn: labelValue ? stringValue(property(labelValue, 'en')) : null,
+    };
+  });
 }
 
 const raw = readEntries('RAW_TOOL_CATALOG');
@@ -121,6 +151,36 @@ const CATEGORIES = [
   ['converter', 'Converter'],
 ];
 const categoryMap = new Map(CATEGORIES);
+const sourceCategories = readCategories();
+const categoryMeta = new Map(
+  sourceCategories.map((category) => [category.id, category]),
+);
+for (const [id] of CATEGORIES) {
+  if (!categoryMeta.has(id)) throw new Error(`missing category ${id} in CATALOG_CATEGORIES`);
+}
+
+/**
+ * Lucide 组件名 → gpui-kit 内置图标路径名（kebab-case）。
+ * gpui-kit 的 Lucide 版本略旧，少数图标名已重命名，这里给出等价替换。
+ */
+const ICON_ALIASES = {
+  FileCode2: 'file-code',
+  Fingerprint: 'fingerprint-pattern',
+  Wand2: 'wand-sparkles',
+};
+
+function kebabCase(name) {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1-$2')
+    .replace(/([a-zA-Z])([0-9])/g, '$1-$2')
+    .toLowerCase();
+}
+
+function iconPath(name) {
+  if (!name) return 'file';
+  return kebabCase(ICON_ALIASES[name] ?? name);
+}
 
 const entries = raw.map((entry) => {
   if (!entry.id || !entry.name || !entry.description) {
@@ -185,6 +245,33 @@ const lines = [
   ),
   '        }',
   '    }',
+  '',
+  '    pub const fn label_zh(self) -> &\'static str {',
+  '        match self {',
+  ...CATEGORIES.map(
+    ([id, variant]) =>
+      `            Self::${variant} => ${rustString(categoryMeta.get(id).labelZh ?? id)},`,
+  ),
+  '        }',
+  '    }',
+  '',
+  '    pub const fn label_en(self) -> &\'static str {',
+  '        match self {',
+  ...CATEGORIES.map(
+    ([id, variant]) =>
+      `            Self::${variant} => ${rustString(categoryMeta.get(id).labelEn ?? id)},`,
+  ),
+  '        }',
+  '    }',
+  '',
+  '    pub const fn icon(self) -> &\'static str {',
+  '        match self {',
+  ...CATEGORIES.map(
+    ([id, variant]) =>
+      `            Self::${variant} => ${rustString(iconPath(categoryMeta.get(id).icon))},`,
+  ),
+  '        }',
+  '    }',
   '}',
   '',
   '#[derive(Clone, Copy, Debug)]',
@@ -195,6 +282,9 @@ const lines = [
   '    pub description_zh: &\'static str,',
   '    pub description_en: &\'static str,',
   '    pub category: Category,',
+  '    /// gpui-kit 内置 Lucide 图标路径名（不含 `icons/` 前缀与 `.svg`）。',
+  '    pub icon: &\'static str,',
+  '    pub keywords: &\'static [&\'static str],',
   '    pub backend_id: Option<&\'static str>,',
   '    pub special: Option<&\'static str>,',
   '    pub heavy: bool,',
@@ -218,6 +308,10 @@ for (const entry of entries) {
   lines.push(`        description_zh: ${rustString(entry.description)},`);
   lines.push(`        description_en: ${rustString(entry.descriptionEn)},`);
   lines.push(`        category: Category::${categoryMap.get(entry.category)},`);
+  lines.push(`        icon: ${rustString(iconPath(entry.icon))},`);
+  lines.push(
+    `        keywords: &[${entry.keywords.map((keyword) => rustString(keyword)).join(', ')}],`,
+  );
   lines.push(
     `        backend_id: ${entry.backendId ? `Some(${rustString(entry.backendId)})` : 'None'},`,
   );

@@ -11,7 +11,7 @@ mod generated;
 
 use crate::i18n::Lang;
 
-pub use generated::{CUT_TOOL_IDS, Category, ENTRIES, Entry};
+pub use generated::{CUT_TOOL_IDS, Category, DEFAULT_TOOL_ID, ENTRIES, Entry};
 
 /// 按 id 查条目；目录只有 48 项，线性查找比维护排序表更不易错。
 pub fn find(id: &str) -> Option<&'static Entry> {
@@ -49,10 +49,15 @@ pub const fn description(entry: &Entry, lang: Lang) -> &'static str {
     }
 }
 
-/// 工具是否匹配查询词（不区分大小写，覆盖中英文名/描述/id）。
-///
-/// 与前端 `fuzzyRank` 的差异：M1 先做子串匹配，缩写子序列排序在 M2 的
-/// 命令面板批次补齐；这里保持确定性，便于无头测试。
+/// 分类显示名（zh 源 / en 同步）。
+pub const fn category_label(category: Category, lang: Lang) -> &'static str {
+    match lang {
+        Lang::ZhCn => category.label_zh(),
+        Lang::EnUs => category.label_en(),
+    }
+}
+
+/// 工具是否匹配查询词（不区分大小写，覆盖中英文名/描述/id/keywords）。
 pub fn matches(entry: &Entry, query: &str) -> bool {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -67,6 +72,10 @@ pub fn matches(entry: &Entry, query: &str) -> bool {
     ]
     .iter()
     .any(|field| field.to_lowercase().contains(&query))
+        || entry
+            .keywords
+            .iter()
+            .any(|keyword| keyword.to_lowercase().contains(&query))
 }
 
 /// 在可见工具中搜索，保持目录顺序。

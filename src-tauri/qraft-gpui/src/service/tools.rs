@@ -12,7 +12,7 @@ use qraft_core::{
     HistoryEntry, HistorySink, ToolContext, ToolError, ToolExecutor, ToolInput, ToolOutput,
     ToolRegistry,
 };
-use qraft_runtime::store::config::JsonConfigStore;
+use qraft_runtime::store::config::{ConfigStore, JsonConfigStore, UserConfig};
 use qraft_runtime::store::history::{HistoryStore, JsonlHistoryStore};
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
@@ -26,6 +26,7 @@ pub struct ToolService {
     runtime: Runtime,
     executor: &'static ToolExecutor,
     history: Arc<dyn HistoryStore>,
+    config: Arc<JsonConfigStore>,
 }
 
 static SERVICE: OnceLock<Option<ToolService>> = OnceLock::new();
@@ -56,13 +57,29 @@ impl ToolService {
             .ok()?;
 
         let config = Arc::new(JsonConfigStore::new(config_path));
-        let history: Arc<dyn HistoryStore> = Arc::new(JsonlHistoryStore::new(history_path, config));
+        let history: Arc<dyn HistoryStore> =
+            Arc::new(JsonlHistoryStore::new(history_path, config.clone()));
 
         Some(Self {
             runtime,
             executor: EXECUTOR.get_or_init(|| ToolExecutor::new(ToolRegistry::global())),
             history,
+            config,
         })
+    }
+
+    /// 读取完整 `config.json`（设置页初始值）。
+    pub async fn config_all(&self) -> UserConfig {
+        self.config.get_all().await.unwrap_or_default()
+    }
+
+    /// 按点分路径写入配置（与 Tauri `config_set` 同一实现）。
+    ///
+    /// # Errors
+    ///
+    /// 路径非法或持久化失败时返回 `ToolError`。
+    pub async fn config_set(&self, key: &str, value: serde_json::Value) -> Result<(), ToolError> {
+        self.config.set(key, value).await
     }
 
     /// 读取最近历史（供 `HistoryPanel` 使用）。

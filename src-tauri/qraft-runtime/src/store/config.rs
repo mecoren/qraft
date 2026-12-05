@@ -150,6 +150,8 @@ pub struct ShortcutBinding {
     #[serde(default)]
     pub save_file: String,
     #[serde(default)]
+    pub global_search: String,
+    #[serde(default)]
     pub cycle_naming_case: String,
     #[serde(default)]
     pub toggle_case: String,
@@ -195,6 +197,7 @@ impl Default for ShortcutBinding {
             search: "Ctrl+F".into(),
             close_panel: "Esc".into(),
             save_file: "Ctrl+S".into(),
+            global_search: "Ctrl+Shift+F".into(),
             cycle_naming_case: "Ctrl+Shift+U".into(),
             toggle_case: "Ctrl+Shift+L".into(),
             new_file: "Ctrl+N".into(),
