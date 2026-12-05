@@ -575,6 +575,19 @@ impl QraftShell {
             shell.start_clipboard_watch(window, cx);
         }
 
+        // 文件关联/命令行：打开文本编辑器并载入第一个待打开文件。
+        if let Some(path) = crate::boot::pending::take().into_iter().next()
+            && let Some(entry) = catalog::find(catalog::DEFAULT_TOOL_ID)
+        {
+            let entity = cx.new(|cx| ToolView::create(entry.id, lang, window, cx));
+            entity.update(cx, |view, cx| {
+                view.open_editor_path(path, window, cx);
+            });
+            shell.current_tool = Some(entry);
+            shell.view = View::Tool;
+            shell.tool_view = Some(entity);
+        }
+
         // 证据/开发覆盖：启动即进入指定工具或浮层，截图脚本不必抢焦点。
         if let Ok(id) = std::env::var("QRAFT_GPUI_TOOL")
             && let Some(entry) = catalog::find(&id)

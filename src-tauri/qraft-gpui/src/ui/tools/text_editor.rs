@@ -144,6 +144,16 @@ impl TextEditorView {
         self.open_path(path, window, cx);
     }
 
+    /// 从命令行/文件关联打开一个路径。
+    pub fn open_path_external(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.open_path(path, window, cx);
+    }
+
     fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<ToolView>) {
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,

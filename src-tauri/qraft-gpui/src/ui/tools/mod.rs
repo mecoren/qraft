@@ -78,6 +78,18 @@ impl ToolView {
         }
     }
 
+    /// 在文本编辑器中打开指定路径（文件关联/命令行）。
+    pub fn open_editor_path(
+        &mut self,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Self::TextEditor(view) = self {
+            view.open_path_external(path, window, cx);
+        }
+    }
+
     /// 替换文本编辑器缓冲区内容；返回替换次数。
     pub fn replace_editor_buffer(
         &mut self,

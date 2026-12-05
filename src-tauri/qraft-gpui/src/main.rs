@@ -30,6 +30,8 @@ mod ui;
 #[cfg(windows)]
 fn main() {
     boot::logging::init();
+    // 文件关联/命令行：路径在窗口建立前入队，由 QraftShell 首次构造时取走。
+    boot::pending::push_args(std::env::args().skip(1));
 
     match boot::data_dir::AppData::init() {
         Ok(data) => {
