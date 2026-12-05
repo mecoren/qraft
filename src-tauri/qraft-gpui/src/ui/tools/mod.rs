@@ -69,6 +69,30 @@ macro_rules! tool_views {
     };
 }
 
+impl ToolView {
+    /// 当前文本编辑器缓冲区（非文本编辑器返回 `None`）。
+    pub fn text_editor_buffer(&self, cx: &gpui::App) -> Option<String> {
+        match self {
+            Self::TextEditor(view) => Some(view.buffer_text(cx)),
+            _ => None,
+        }
+    }
+
+    /// 替换文本编辑器缓冲区内容；返回替换次数。
+    pub fn replace_editor_buffer(
+        &mut self,
+        needle: &str,
+        replacement: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        match self {
+            Self::TextEditor(view) => view.replace_buffer_text(needle, replacement, window, cx),
+            _ => 0,
+        }
+    }
+}
+
 tool_views! {
     Aes / aes_mut => aes_crypto: AesCryptoView @ "aes_crypto",
     Base64 / base64_mut => base64_codec: Base64View @ "base64_codec",

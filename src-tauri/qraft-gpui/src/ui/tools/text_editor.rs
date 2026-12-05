@@ -82,6 +82,35 @@ impl TextEditorView {
         }
     }
 
+    /// 当前激活 Tab 的编辑器文本（全局搜索的文本模式）。
+    pub fn buffer_text(&self, cx: &gpui::App) -> String {
+        self.content(cx)
+    }
+
+    /// 简单全局替换（文本模式）；返回替换次数并同步到编辑器与 Tab 草稿。
+    pub fn replace_buffer_text(
+        &mut self,
+        needle: &str,
+        replacement: &str,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) -> usize {
+        let content = self.content(cx);
+        let count = content.matches(needle).count();
+        if count == 0 {
+            return 0;
+        }
+        let next = content.replace(needle, replacement);
+        self.editor
+            .update(cx, |state, cx| state.set_value(next.clone(), window, cx));
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.draft.clone_from(&next);
+            tab.dirty = true;
+        }
+        cx.notify();
+        count
+    }
+
     fn content(&self, cx: &gpui::App) -> String {
         self.editor.read(cx).value().to_string()
     }

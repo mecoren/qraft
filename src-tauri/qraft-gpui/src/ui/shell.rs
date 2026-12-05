@@ -60,6 +60,7 @@ pub enum Overlay {
     CommandPalette,
     Settings,
     About,
+    Search,
 }
 
 /// Toast 类型；颜色映射见 `toast_layer`。
@@ -123,6 +124,33 @@ impl AboutSection {
         Self::Licenses,
         Self::Components,
     ];
+}
+
+/// 全局搜索模式：功能（工具/页面/设置）或编辑器文本。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchMode {
+    Feature,
+    Text,
+}
+
+/// 一条全局搜索结果。
+#[derive(Clone, Debug)]
+pub struct SearchResult {
+    pub title: String,
+    pub subtitle: String,
+    pub icon: &'static str,
+    pub action: SearchAction,
+}
+
+/// 搜索结果的激活动作。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchAction {
+    OpenTool(&'static str),
+    Welcome,
+    Extensions,
+    History,
+    Settings(SettingsMenu),
+    About(AboutSection),
 }
 
 /// 窗口形态：主窗口有侧栏；popout 只显示工具页。
@@ -190,6 +218,17 @@ pub struct QraftShell {
     /// 关于页当前分区与展开的版本（默认展开最新一条）。
     about_section: AboutSection,
     about_expanded: Option<usize>,
+    /// 全局搜索：输入、替换输入、模式与选中项。
+    global_input: Entity<InputState>,
+    global_replace_input: Entity<InputState>,
+    global_query: String,
+    global_mode: SearchMode,
+    global_selection: usize,
+    global_show_replace: bool,
+    global_case_sensitive: bool,
+    global_regex: bool,
+    _global_sub: Subscription,
+    _global_replace_sub: Subscription,
     /// 设置页输入控件与下拉（持久 Entity，打开时不重建）。
     max_history_input: Entity<InputState>,
     json_indent_input: Entity<InputState>,
@@ -320,6 +359,26 @@ impl QraftShell {
             state.set_value(config.theme.accent_color.clone(), window, cx);
             state
         });
+        let global_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(i18n::t(lang, "chrome.search_dialog.placeholder_global"))
+        });
+        let global_replace_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(i18n::t(lang, "chrome.search_dialog.replace_placeholder"))
+        });
+        let global_sub = cx.subscribe(&global_input, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.global_query = this.global_input.read(cx).value().to_string();
+                this.global_selection = 0;
+                cx.notify();
+            }
+        });
+        let global_replace_sub = cx.subscribe(
+            &global_replace_input,
+            |_this, _, _event: &InputEvent, _cx| {},
+        );
+
         let default_ui_font = i18n::t(lang, "settings.font_ui_default");
         let default_mono_font = i18n::t(lang, "settings.font_mono_default");
         let settings_subs = vec![
@@ -484,6 +543,19 @@ impl QraftShell {
                 _ => AboutSection::Info,
             },
             about_expanded: Some(0),
+            global_input,
+            global_replace_input,
+            global_query: String::new(),
+            global_mode: match std::env::var("QRAFT_GPUI_SEARCH_MODE").as_deref() {
+                Ok("text") => SearchMode::Text,
+                _ => SearchMode::Feature,
+            },
+            global_selection: 0,
+            global_show_replace: false,
+            global_case_sensitive: false,
+            global_regex: false,
+            _global_sub: global_sub,
+            _global_replace_sub: global_replace_sub,
             max_history_input,
             json_indent_input,
             accent_input,
@@ -517,6 +589,7 @@ impl QraftShell {
                 "palette" => Some(Overlay::CommandPalette),
                 "settings" => Some(Overlay::Settings),
                 "about" => Some(Overlay::About),
+                "search" => Some(Overlay::Search),
                 _ => None,
             };
         }
@@ -959,6 +1032,270 @@ impl QraftShell {
 
     pub const fn capturing_shortcut(&self) -> Option<&'static str> {
         self.capturing_shortcut
+    }
+
+    pub const fn global_mode(&self) -> SearchMode {
+        self.global_mode
+    }
+
+    pub fn global_query(&self) -> &str {
+        &self.global_query
+    }
+
+    pub const fn global_selection(&self) -> usize {
+        self.global_selection
+    }
+
+    pub const fn global_show_replace(&self) -> bool {
+        self.global_show_replace
+    }
+
+    pub const fn global_case_sensitive(&self) -> bool {
+        self.global_case_sensitive
+    }
+
+    pub const fn global_regex(&self) -> bool {
+        self.global_regex
+    }
+
+    /// 顶部输入框（功能/文本模式共用）。
+    pub const fn global_input(&self) -> &Entity<InputState> {
+        &self.global_input
+    }
+
+    pub const fn global_replace_input(&self) -> &Entity<InputState> {
+        &self.global_replace_input
+    }
+
+    pub fn open_search_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay = Some(Overlay::Search);
+        self.global_query.clear();
+        self.global_selection = 0;
+        self.global_input.update(cx, |state, cx| {
+            state.set_value("", window, cx);
+        });
+        let handle = self.global_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    pub fn set_search_mode(&mut self, mode: SearchMode, cx: &mut Context<Self>) {
+        self.global_mode = mode;
+        self.global_selection = 0;
+        cx.notify();
+    }
+
+    pub fn toggle_search_replace(&mut self, cx: &mut Context<Self>) {
+        self.global_show_replace = !self.global_show_replace;
+        cx.notify();
+    }
+
+    pub fn toggle_search_case(&mut self, cx: &mut Context<Self>) {
+        self.global_case_sensitive = !self.global_case_sensitive;
+        cx.notify();
+    }
+
+    pub fn toggle_search_regex(&mut self, cx: &mut Context<Self>) {
+        self.global_regex = !self.global_regex;
+        cx.notify();
+    }
+
+    pub fn move_global_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let count = self.global_results(cx).len();
+        if count == 0 {
+            return;
+        }
+        let next = self
+            .global_selection
+            .saturating_add_signed(delta)
+            .min(count - 1);
+        if next != self.global_selection {
+            self.global_selection = next;
+            cx.notify();
+        }
+    }
+
+    pub fn confirm_global_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(result) = self.global_results(cx).get(self.global_selection).cloned() {
+            self.activate_search_result(result.action, self.global_query.clone(), window, cx);
+        }
+    }
+
+    pub fn activate_search_result(
+        &mut self,
+        action: SearchAction,
+        query: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.overlay = None;
+        match action {
+            SearchAction::OpenTool(id) => {
+                if !query.is_empty() {
+                    self.request_handoff(id, query);
+                }
+                self.open_tool(id, window, cx);
+            }
+            SearchAction::Welcome => self.show_welcome(window, cx),
+            SearchAction::Extensions => self.show_extensions(window, cx),
+            SearchAction::History => self.show_history(window, cx),
+            SearchAction::Settings(menu) => {
+                self.settings_menu = menu;
+                self.open_overlay(Overlay::Settings, window, cx);
+            }
+            SearchAction::About(section) => {
+                self.about_section = section;
+                self.open_overlay(Overlay::About, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 功能模式的索引结果：当前命中工具 + 页面 + 设置分区 + 关于分区。
+    pub fn global_results(&self, cx: &gpui::App) -> Vec<SearchResult> {
+        if self.global_mode == SearchMode::Text {
+            return self.text_search_results(cx);
+        }
+        let query = self.global_query.trim().to_lowercase();
+        let mut results = Vec::new();
+        let lang = self.lang;
+
+        for entry in catalog::visible_tools() {
+            if !query.is_empty() && !catalog::matches(entry, query.as_str()) {
+                continue;
+            }
+            results.push(SearchResult {
+                title: catalog::name(entry, lang).to_string(),
+                subtitle: catalog::description(entry, lang).to_string(),
+                icon: entry.icon,
+                action: SearchAction::OpenTool(entry.id),
+            });
+        }
+
+        let pages = [
+            (
+                "chrome.welcome.greeting",
+                "chrome.welcome.tagline",
+                "layout-grid",
+                SearchAction::Welcome,
+            ),
+            (
+                "chrome.sidebar.manage_extensions",
+                "extensions.subtitle",
+                "puzzle",
+                SearchAction::Extensions,
+            ),
+            (
+                "chrome.history.title",
+                "chrome.history.empty",
+                "clock-arrow-down",
+                SearchAction::History,
+            ),
+        ];
+        for (title_key, subtitle_key, icon, action) in pages {
+            let title = i18n::t(lang, title_key);
+            if matches_query(title, &query) {
+                results.push(SearchResult {
+                    title: title.to_string(),
+                    subtitle: i18n::t(lang, subtitle_key).to_string(),
+                    icon,
+                    action,
+                });
+            }
+        }
+
+        for menu in SettingsMenu::ALL {
+            let (icon, key) = match menu {
+                SettingsMenu::Theme => ("palette", "settings.theme_title"),
+                SettingsMenu::Font => ("type", "settings.font_title"),
+                SettingsMenu::General => ("sliders-horizontal", "settings.general_title"),
+                SettingsMenu::Tools => ("wrench", "settings.tools_title"),
+                SettingsMenu::Shortcuts => ("keyboard", "settings.shortcut_title"),
+            };
+            let title = i18n::t(lang, key);
+            if matches_query(title, &query) {
+                results.push(SearchResult {
+                    title: format!("{} · {}", i18n::t(lang, "settings.title"), title),
+                    subtitle: i18n::t(lang, "settings.theme_desc").to_string(),
+                    icon,
+                    action: SearchAction::Settings(menu),
+                });
+            }
+        }
+
+        for section in AboutSection::ALL {
+            let (icon, key) = match section {
+                AboutSection::Info => ("info", "chrome.about.nav_info"),
+                AboutSection::Changelog => ("clock-arrow-down", "chrome.about.nav_changelog"),
+                AboutSection::Licenses => ("book-open", "chrome.about.nav_licenses"),
+                AboutSection::Components => ("code", "chrome.about.nav_components"),
+            };
+            let title = i18n::t(lang, key);
+            if matches_query(title, &query) {
+                results.push(SearchResult {
+                    title: format!("{} · {}", i18n::t(lang, "chrome.about.title"), title),
+                    subtitle: i18n::t(lang, "chrome.about.info_desc").to_string(),
+                    icon,
+                    action: SearchAction::About(section),
+                });
+            }
+        }
+
+        results
+    }
+
+    /// 文本模式：搜索当前文本编辑器缓冲区，返回逐行命中（最多 200 条）。
+    fn text_search_results(&self, cx: &gpui::App) -> Vec<SearchResult> {
+        let Some(buffer) = self
+            .tool_view
+            .as_ref()
+            .and_then(|view| view.read(cx).text_editor_buffer(cx))
+        else {
+            return Vec::new();
+        };
+        let needle = self.global_query.trim().to_string();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let mut results = Vec::new();
+        for (index, line) in buffer.lines().enumerate() {
+            let matched = if self.global_case_sensitive {
+                line.contains(&needle)
+            } else {
+                line.to_lowercase().contains(&needle.to_lowercase())
+            };
+            if matched {
+                results.push(SearchResult {
+                    title: line.trim().to_string(),
+                    subtitle: format!(
+                        "{} {}",
+                        i18n::t(self.lang, "chrome.history.title"),
+                        index + 1
+                    ),
+                    icon: "file-text",
+                    action: SearchAction::OpenTool(catalog::DEFAULT_TOOL_ID),
+                });
+                if results.len() >= 200 {
+                    break;
+                }
+            }
+        }
+        results
+    }
+
+    /// 文本模式「全部替换」：替换当前文本编辑器缓冲区。
+    pub fn replace_global(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let needle = self.global_input.read(cx).value().to_string();
+        let replacement = self.global_replace_input.read(cx).value().to_string();
+        if needle.is_empty() {
+            return;
+        }
+        if let Some(view) = &self.tool_view {
+            view.update(cx, |view, cx| {
+                view.replace_editor_buffer(&needle, &replacement, window, cx);
+            });
+        }
+        cx.notify();
     }
 
     pub const fn about_section(&self) -> AboutSection {
@@ -1487,17 +1824,6 @@ impl QraftShell {
         cx.notify();
     }
 
-    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sidebar_collapsed {
-            self.sidebar_collapsed = false;
-            self.prefs.data_mut().sidebar_collapsed = false;
-            self.prefs.save();
-        }
-        let handle = self.search.read(cx).focus_handle(cx);
-        window.focus(&handle, cx);
-        cx.notify();
-    }
-
     pub fn move_palette_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
         let count = self.palette_results().len();
         if count == 0 {
@@ -1700,7 +2026,7 @@ impl Render for QraftShell {
                 this.open_overlay(Overlay::About, window, cx);
             }))
             .on_action(cx.listener(|this, _: &actions::FocusSearch, window, cx| {
-                this.focus_search(window, cx);
+                this.open_search_dialog(window, cx);
             }))
             .on_action(cx.listener(|this, _: &actions::OpenHistory, window, cx| {
                 this.show_history(window, cx);
@@ -1995,6 +2321,11 @@ pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
     }
     let _ = weight;
     Theme::sync_base(cx);
+}
+
+/// 结果标题是否命中查询词（空查询恒真）。
+fn matches_query(text: &str, query: &str) -> bool {
+    query.is_empty() || text.to_lowercase().contains(query)
 }
 
 /// 把 GPUI keystroke 转成设置页的 `Ctrl+Shift+F` 形式；纯修饰键返回 `None`。

@@ -6,6 +6,7 @@ pub mod about;
 pub mod extensions;
 pub mod history;
 pub mod overlays;
+pub mod search_dialog;
 pub mod settings;
 pub mod shell;
 pub mod sidebar;

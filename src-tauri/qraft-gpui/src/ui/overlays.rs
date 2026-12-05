@@ -29,6 +29,7 @@ pub fn render(
         Overlay::CommandPalette => command_palette(shell, cx),
         Overlay::Settings => crate::ui::settings::render(shell, window, cx),
         Overlay::About => crate::ui::about::render(shell, cx),
+        Overlay::Search => crate::ui::search_dialog::render(shell, window, cx),
     };
 
     div()
