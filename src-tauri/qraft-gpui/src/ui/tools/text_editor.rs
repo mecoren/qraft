@@ -55,6 +55,8 @@ pub struct TextEditorView {
     folder_rows: Vec<FolderRow>,
     expanded_dirs: HashSet<PathBuf>,
     pending_close: Option<usize>,
+    /// 「全部关闭」触发确认时置位，确认后清空所有标签。
+    close_all_pending: bool,
     status: Option<String>,
     error: Option<String>,
     _editor_sub: Subscription,
@@ -96,6 +98,7 @@ impl TextEditorView {
             folder_rows: Vec::new(),
             expanded_dirs: HashSet::new(),
             pending_close: None,
+            close_all_pending: false,
             status: None,
             error: None,
             _editor_sub: editor_sub,
@@ -449,6 +452,19 @@ impl TextEditorView {
     }
 
     fn confirm_discard_close(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        if self.close_all_pending {
+            self.pending_close = None;
+            self.close_all_pending = false;
+            self.tabs.clear();
+            self.active = 0;
+            self.editor
+                .update(cx, |state, cx| state.set_value("", window, cx));
+            self.status = None;
+            self.error = None;
+            self.refresh_language(cx);
+            cx.notify();
+            return;
+        }
         if let Some(index) = self.pending_close {
             self.force_close_tab(index, window, cx);
         }
@@ -461,8 +477,97 @@ impl TextEditorView {
         self.select_tab(index, window, cx);
         self.save(window, cx);
         if self.error.is_none() {
+            if self.close_all_pending {
+                self.pending_close = None;
+                self.close_all_pending = false;
+                self.tabs.clear();
+                self.active = 0;
+                self.editor
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                self.refresh_language(cx);
+                cx.notify();
+                return;
+            }
             self.force_close_tab(index, window, cx);
         }
+    }
+
+    /// 保存全部标签：激活标签用编辑器实时内容，其余用草稿回写。
+    pub fn save_all(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let active = self.active;
+        let active_content = self.content(cx);
+        for index in 0..self.tabs.len() {
+            if index == active {
+                self.save(window, cx);
+                continue;
+            }
+            let Some(tab) = self.tabs.get_mut(index) else {
+                continue;
+            };
+            if !tab.dirty {
+                continue;
+            }
+            let Some(path) = tab.path.clone() else {
+                continue;
+            };
+            if std::fs::write(&path, tab.draft.as_bytes()).is_ok() {
+                tab.saved_text.clone_from(&tab.draft);
+                tab.dirty = false;
+            }
+        }
+        if let Some(tab) = self.tabs.get_mut(active) {
+            tab.saved_text.clone_from(&active_content);
+        }
+        cx.notify();
+    }
+
+    /// 关闭当前标签（脏标签走确认态）。
+    pub fn close_active(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.close_all_pending = false;
+        self.close_tab(self.active, window, cx);
+    }
+
+    /// 关闭全部标签；存在脏标签时先走一次确认。
+    pub fn close_all(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        if let Some(index) = self.tabs.iter().position(|tab| tab.dirty) {
+            self.close_all_pending = true;
+            self.pending_close = Some(index);
+            cx.notify();
+            return;
+        }
+        self.tabs.clear();
+        self.active = 0;
+        self.editor
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.status = None;
+        self.error = None;
+        self.refresh_language(cx);
+        cx.notify();
+    }
+
+    /// 是否没有任何标签（标题栏菜单推导可用状态）。
+    pub const fn tabs_empty(&self) -> bool {
+        self.tabs.is_empty()
+    }
+
+    /// 左栏是否可见。
+    pub const fn sidebar_visible(&self) -> bool {
+        self.sidebar_visible
+    }
+
+    /// 切换查找栏。
+    pub fn toggle_find(&mut self, cx: &mut Context<ToolView>) {
+        self.find_visible = !self.find_visible;
+        cx.notify();
+    }
+
+    /// 切换左栏。
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<ToolView>) {
+        self.sidebar_visible = !self.sidebar_visible;
+        cx.notify();
     }
 
     /// 跨文件替换：当前文档用编辑器内容，其余标签用草稿；命中全部标脏。
@@ -521,95 +626,8 @@ impl TextEditorView {
         let theme = cx.theme();
         let dirty = self.is_dirty();
         let content = self.content(cx);
-        let line_count = if content.is_empty() {
-            0
-        } else {
-            content.lines().count()
-        };
         let byte_count = content.len();
         let readonly = byte_count > MAX_EDIT_BYTES;
-
-        let menu = div()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .px(px(10.))
-            .py(px(6.))
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                Button::new("editor-new")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "tools.text_editor.menu_new"))
-                    .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
-                        if let Some(view) = this.text_editor_mut() {
-                            view.new_tab(window, cx);
-                        }
-                    })),
-            )
-            .child(
-                Button::new("editor-open")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "tools.text_editor.menu_open"))
-                    .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
-                        if let Some(view) = this.text_editor_mut() {
-                            view.open_file(window, cx);
-                        }
-                    })),
-            )
-            .child(
-                Button::new("editor-save")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "tools.text_editor.save"))
-                    .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
-                        if let Some(view) = this.text_editor_mut() {
-                            view.save(window, cx);
-                        }
-                    })),
-            )
-            .child(
-                Button::new("editor-find")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "tools.text_editor.large_search_title"))
-                    .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.text_editor_mut() {
-                            view.find_visible = !view.find_visible;
-                        }
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("editor-open-folder")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "tools.text_editor.menu_open_folder"))
-                    .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
-                        if let Some(view) = this.text_editor_mut() {
-                            view.open_folder(window, cx);
-                        }
-                    })),
-            )
-            .child(
-                Button::new("editor-toggle-sidebar")
-                    .small()
-                    .ghost()
-                    .label(if self.sidebar_visible {
-                        i18n::t(lang, "tools.text_editor.menu_hide_sidebar")
-                    } else {
-                        i18n::t(lang, "tools.text_editor.menu_show_sidebar")
-                    })
-                    .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.text_editor_mut() {
-                            view.sidebar_visible = !view.sidebar_visible;
-                        }
-                        cx.notify();
-                    })),
-            );
 
         let mut tabs_bar = div()
             .flex_shrink_0()
@@ -744,33 +762,65 @@ impl TextEditorView {
             editor_body
         };
 
-        let status = div()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_between()
-            .px(px(10.))
-            .py(px(2.))
-            .border_t_1()
-            .border_color(theme.border)
-            .text_size(px(10.))
-            .text_color(theme.muted_foreground)
-            .child(self.status.clone().unwrap_or_else(|| {
-                self.tabs.get(self.active).and_then(|tab| tab.path.as_ref()).map_or_else(
-                    String::new,
-                    |path| path.display().to_string(),
-                )
-            }))
-            .child(format!("{line_count} lines · {byte_count} bytes"));
+        let cursor = self.editor.read(cx).cursor_position();
+        let eol = if content.contains("\r\n") { "CRLF" } else { "LF" };
+        let status = config::editor_status(
+            &content,
+            cursor.line.saturating_add(1),
+            cursor.character.saturating_add(1),
+            2,
+            eol,
+            cx,
+        );
 
         div()
             .id("text-editor")
+            .key_context(crate::state::actions::EDITOR_KEY_CONTEXT)
+            .on_action(cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorNewTab, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.new_tab(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorOpenFile, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.open_file(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorSaveFile, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.save(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorSaveAll, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.save_all(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorCloseTab, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.close_active(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorCloseAll, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.close_all(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorToggleSidebar, _window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.toggle_sidebar(cx);
+                }
+            }))
+            .on_action(cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorFind, _window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.toggle_find(cx);
+                }
+            }))
             .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(menu)
             .when(!self.tabs.is_empty(), |this| this.child(tabs_bar))
             .child(find_bar)
             .child(body)

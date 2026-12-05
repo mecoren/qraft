@@ -80,6 +80,86 @@ impl ToolView {
         }
     }
 
+    /// 文本编辑器是否打开着标签（标题栏菜单据此推导可用状态）。
+    pub const fn editor_has_tabs(&self) -> bool {
+        matches!(self, Self::TextEditor(view) if !view.tabs_empty())
+    }
+
+    /// 文本编辑器左栏当前是否可见。
+    pub const fn editor_sidebar_visible(&self) -> bool {
+        matches!(self, Self::TextEditor(view) if view.sidebar_visible())
+    }
+
+    /// 文本编辑器菜单动作转发：新建标签。
+    pub fn editor_new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.new_tab(window, cx);
+        }
+    }
+
+    /// 文本编辑器菜单动作转发：打开文件。
+    pub fn editor_open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.open_file(window, cx);
+        }
+    }
+
+    /// 文本编辑器菜单动作转发：打开文件夹。
+    pub fn editor_open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.open_folder(window, cx);
+        }
+    }
+
+    /// 文本编辑器菜单动作转发：保存。
+    pub fn editor_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.save(window, cx);
+        }
+    }
+
+    /// 文本编辑器菜单动作转发：另存为。
+    pub fn editor_save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.save_as(window, cx);
+        }
+    }
+
+    /// 文本编辑器菜单动作转发：保存全部。
+    pub fn editor_save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.save_all(window, cx);
+        }
+    }
+
+    /// 文本编辑器菜单动作转发：关闭当前标签。
+    pub fn editor_close_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.close_active(window, cx);
+        }
+    }
+
+    /// 文本编辑器菜单动作转发：关闭全部标签。
+    pub fn editor_close_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.close_all(window, cx);
+        }
+    }
+
+    /// 文本编辑器菜单动作转发：切换查找栏。
+    pub fn editor_toggle_find(&mut self, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.toggle_find(cx);
+        }
+    }
+
+    /// 文本编辑器菜单动作转发：切换左栏。
+    pub fn editor_toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.toggle_sidebar(cx);
+        }
+    }
+
     /// 在文本编辑器中打开指定路径（文件关联/命令行）。
     pub fn open_editor_path(
         &mut self,

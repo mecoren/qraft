@@ -14,6 +14,9 @@ use gpui::{App, KeyBinding, actions};
 /// 根视图 key context；绑定带这个 context 才会在窗口内生效。
 pub const KEY_CONTEXT: &str = "Qraft";
 
+/// 文本编辑器工作区的 key context（编辑器内快捷键只在焦点落进该子树时生效）。
+pub const EDITOR_KEY_CONTEXT: &str = "QraftEditor";
+
 actions!(
     qraft,
     [
@@ -22,7 +25,15 @@ actions!(
         OpenSettings,
         OpenAbout,
         OpenHistory,
-        FocusSearch
+        FocusSearch,
+        EditorNewTab,
+        EditorOpenFile,
+        EditorSaveFile,
+        EditorSaveAll,
+        EditorCloseTab,
+        EditorCloseAll,
+        EditorToggleSidebar,
+        EditorFind
     ]
 );
 
@@ -35,6 +46,18 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-,", OpenSettings, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-h", OpenHistory, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-shift-f", FocusSearch, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-n", EditorNewTab, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("ctrl-o", EditorOpenFile, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("ctrl-s", EditorSaveFile, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-s", EditorSaveAll, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("ctrl-w", EditorCloseTab, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-w", EditorCloseAll, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new(
+            "ctrl-shift-b",
+            EditorToggleSidebar,
+            Some(EDITOR_KEY_CONTEXT),
+        ),
+        KeyBinding::new("ctrl-f", EditorFind, Some(EDITOR_KEY_CONTEXT)),
     ]);
 }
 
@@ -43,7 +66,9 @@ mod tests {
     use gpui::{Action, KeyBinding};
 
     use super::{
-        FocusSearch, OpenAbout, OpenHistory, OpenSettings, ToggleCommandPalette, ToggleSidebar,
+        EditorCloseAll, EditorCloseTab, EditorFind, EditorNewTab, EditorOpenFile, EditorSaveAll,
+        EditorSaveFile, EditorToggleSidebar, FocusSearch, OpenAbout, OpenHistory, OpenSettings,
+        ToggleCommandPalette, ToggleSidebar,
     };
 
     /// 键位字符串必须能被 GPUI 解析；`ctrl-,` 这类标点键最容易静默失败。
@@ -57,8 +82,28 @@ mod tests {
             KeyBinding::new("ctrl-shift-f", FocusSearch, Some(super::KEY_CONTEXT)),
             KeyBinding::new("ctrl-h", OpenHistory, Some(super::KEY_CONTEXT)),
             KeyBinding::new("ctrl-shift-a", OpenAbout, Some(super::KEY_CONTEXT)),
+            KeyBinding::new("ctrl-n", EditorNewTab, Some(super::EDITOR_KEY_CONTEXT)),
+            KeyBinding::new("ctrl-o", EditorOpenFile, Some(super::EDITOR_KEY_CONTEXT)),
+            KeyBinding::new("ctrl-s", EditorSaveFile, Some(super::EDITOR_KEY_CONTEXT)),
+            KeyBinding::new(
+                "ctrl-shift-s",
+                EditorSaveAll,
+                Some(super::EDITOR_KEY_CONTEXT),
+            ),
+            KeyBinding::new("ctrl-w", EditorCloseTab, Some(super::EDITOR_KEY_CONTEXT)),
+            KeyBinding::new(
+                "ctrl-shift-w",
+                EditorCloseAll,
+                Some(super::EDITOR_KEY_CONTEXT),
+            ),
+            KeyBinding::new(
+                "ctrl-shift-b",
+                EditorToggleSidebar,
+                Some(super::EDITOR_KEY_CONTEXT),
+            ),
+            KeyBinding::new("ctrl-f", EditorFind, Some(super::EDITOR_KEY_CONTEXT)),
         ];
-        assert_eq!(bindings.len(), 7);
+        assert_eq!(bindings.len(), 15);
     }
 
     #[test]

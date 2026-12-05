@@ -11,7 +11,7 @@
 //! 点击会被窗口移动循环吞掉。
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, GlobalState, Icon, IconName, Sizable};
 use gpui::prelude::FluentBuilder as _;
@@ -22,6 +22,7 @@ use gpui::{
 
 use crate::i18n;
 use crate::ui::shell::QraftShell;
+use crate::ui::tools::ToolView;
 
 /// 与 Tauri 版 `.titlebar` 和 Argus 窗控保持一致的 32px。
 pub const TITLEBAR_HEIGHT: f32 = 32.;
@@ -220,13 +221,24 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
 }
 
 /// 文本编辑器「文件」菜单（与 Tauri `useEditorWorkbenchMenus` 的可用项一致）。
-fn menu_button_file(shell: &QraftShell, _cx: &Context<QraftShell>) -> impl IntoElement {
+fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement {
     let lang = shell.lang();
     let editor = shell.tool_view().cloned();
-    let new_editor = editor.clone();
-    let open_editor = editor.clone();
-    let save_editor = editor.clone();
-    let save_as_editor = editor;
+    let enabled = editor
+        .as_ref()
+        .is_some_and(|handle| handle.read(cx).editor_has_tabs());
+    let make = move |label: &'static str,
+                     action: fn(&mut ToolView, &mut Window, &mut Context<ToolView>),
+                     disabled: bool| {
+        let handle = editor.clone();
+        PopupMenuItem::new(label).disabled(disabled).on_click(
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                if let Some(handle) = &handle {
+                    handle.update(cx, |view, cx| action(view, window, cx));
+                }
+            },
+        )
+    };
 
     Button::new("titlebar-menu-file")
         .ghost()
@@ -234,86 +246,93 @@ fn menu_button_file(shell: &QraftShell, _cx: &Context<QraftShell>) -> impl IntoE
         .h(px(24.))
         .text_size(px(12.))
         .label(i18n::t(lang, "tools.text_editor.menu_file"))
-        .dropdown_menu(move |menu, _window, _cx| {
-            let new_editor = new_editor.clone();
-            let open_editor = open_editor.clone();
-            let save_editor = save_editor.clone();
-            let save_as_editor = save_as_editor.clone();
-            menu.item(
-                PopupMenuItem::new(i18n::t(lang, "tools.text_editor.menu_new")).on_click(
-                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                        if let Some(editor) = &new_editor {
-                            editor.update(cx, |view, cx| {
-                                if let Some(editor) = view.text_editor_mut() {
-                                    editor.new_tab(window, cx);
-                                }
-                            });
-                        }
-                    },
-                ),
-            )
-            .item(
-                PopupMenuItem::new(i18n::t(lang, "tools.text_editor.menu_open")).on_click(
-                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                        if let Some(editor) = &open_editor {
-                            editor.update(cx, |view, cx| {
-                                if let Some(editor) = view.text_editor_mut() {
-                                    editor.open_file(window, cx);
-                                }
-                            });
-                        }
-                    },
-                ),
-            )
+        .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
+            let make = &make;
+            menu.item(make(
+                i18n::t(lang, "tools.text_editor.menu_new"),
+                ToolView::editor_new_tab,
+                false,
+            ))
+            .item(make(
+                i18n::t(lang, "tools.text_editor.menu_open"),
+                ToolView::editor_open_file,
+                false,
+            ))
+            .item(make(
+                i18n::t(lang, "tools.text_editor.menu_open_folder"),
+                ToolView::editor_open_folder,
+                false,
+            ))
             .separator()
-            .item(
-                PopupMenuItem::new(i18n::t(lang, "tools.text_editor.save")).on_click(
-                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                        if let Some(editor) = &save_editor {
-                            editor.update(cx, |view, cx| {
-                                if let Some(editor) = view.text_editor_mut() {
-                                    editor.save(window, cx);
-                                }
-                            });
-                        }
-                    },
-                ),
-            )
-            .item(
-                PopupMenuItem::new(i18n::t(lang, "tools.text_editor.save_as")).on_click(
-                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                        if let Some(editor) = &save_as_editor {
-                            editor.update(cx, |view, cx| {
-                                if let Some(editor) = view.text_editor_mut() {
-                                    editor.save_as(window, cx);
-                                }
-                            });
-                        }
-                    },
-                ),
-            )
+            .item(make(
+                i18n::t(lang, "tools.text_editor.save"),
+                ToolView::editor_save,
+                !enabled,
+            ))
+            .item(make(
+                i18n::t(lang, "tools.text_editor.save_as"),
+                ToolView::editor_save_as,
+                !enabled,
+            ))
+            .item(make(
+                i18n::t(lang, "tools.text_editor.save_all"),
+                ToolView::editor_save_all,
+                !enabled,
+            ))
+            .separator()
+            .item(make(
+                i18n::t(lang, "tools.text_editor.menu_close"),
+                ToolView::editor_close_active,
+                !enabled,
+            ))
+            .item(make(
+                i18n::t(lang, "tools.text_editor.menu_close_all"),
+                ToolView::editor_close_all,
+                !enabled,
+            ))
         })
 }
 
 /// 文本编辑器「视图」菜单。
 fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement {
     let lang = shell.lang();
-    let this = cx.entity();
+    let editor = shell.tool_view().cloned();
+    let sidebar_visible = editor
+        .as_ref()
+        .is_some_and(|handle| handle.read(cx).editor_sidebar_visible());
+    let sidebar_label = if sidebar_visible {
+        i18n::t(lang, "tools.text_editor.menu_hide_sidebar")
+    } else {
+        i18n::t(lang, "tools.text_editor.menu_show_sidebar")
+    };
+    let make = move |label: &'static str,
+                     run: fn(&mut ToolView, &mut Window, &mut Context<ToolView>)| {
+        let handle = editor.clone();
+        PopupMenuItem::new(label).on_click(
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                if let Some(handle) = &handle {
+                    handle.update(cx, |view, cx| run(view, window, cx));
+                }
+            },
+        )
+    };
+
     Button::new("titlebar-menu-view")
         .ghost()
         .compact()
         .h(px(24.))
         .text_size(px(12.))
         .label(i18n::t(lang, "tools.text_editor.menu_view"))
-        .dropdown_menu(move |menu, _window, _cx| {
-            let this = this.clone();
-            menu.item(
-                PopupMenuItem::new(i18n::t(lang, "tools.text_editor.menu_hide_sidebar")).on_click(
-                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                        this.update(cx, QraftShell::toggle_sidebar);
-                    },
-                ),
-            )
+        .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
+            let make = &make;
+            menu.item(make(
+                i18n::t(lang, "tools.text_editor.large_search_title"),
+                |view: &mut ToolView, _window, cx| view.editor_toggle_find(cx),
+            ))
+            .separator()
+            .item(make(sidebar_label, |view: &mut ToolView, _window, cx| {
+                view.editor_toggle_sidebar(cx);
+            }))
         })
 }
 
