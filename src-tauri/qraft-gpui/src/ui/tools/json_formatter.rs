@@ -26,6 +26,7 @@ use qraft_core::OutputMeta;
 use serde_json::json;
 
 use crate::i18n::{self, Lang};
+use crate::logic::json_formats::{self, DataFormat};
 use crate::service::tools::{ToolService, input_text};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
@@ -36,6 +37,23 @@ use crate::ui::tools::json_repair;
 /// 排序菜单分组：与 Tauri `SORT_MENU_GROUPS` 同构（组名 + 组内条目）。
 /// 一组排序菜单：组标题键 + 组内条目（标签键、模式、是否降序）。
 type SortGroup = (&'static str, &'static [(&'static str, json_ops::SortMode, bool)]);
+
+/// 「转换为」数据格式条目：i18n 键（文字面量可直接展示）、字面量、目标格式。
+type FormatEntry = (Option<&'static str>, &'static str, DataFormat);
+
+const DATA_FORMATS: [FormatEntry; 7] = [
+    (None, "XML", DataFormat::Xml),
+    (None, "YAML", DataFormat::Yaml),
+    (None, "TOML", DataFormat::Toml),
+    (None, "JSON5", DataFormat::Json5),
+    (None, "Properties", DataFormat::Properties),
+    (
+        Some("tools.json_formatter.format_urlparams"),
+        "URL 参数",
+        DataFormat::UrlParams,
+    ),
+    (None, "CSV", DataFormat::Csv),
+];
 
 const SORT_GROUPS: [SortGroup; 3] = [
     (
@@ -711,6 +729,71 @@ impl JsonFormatterView {
         cx.notify();
     }
 
+    /// 转换为指定数据格式：输出写入右侧只读框（与 Tauri 一致，不改输入）。
+    fn convert_to(
+        &mut self,
+        format: DataFormat,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let text = self.input().read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let value = match json_ops::parse_smart(&text) {
+            Ok(value) => value,
+            Err(error) => {
+                let prefix = i18n::t_with(
+                    lang,
+                    "tools.json_formatter.convert_format_failed",
+                    &[("format", &format_label(lang, format))],
+                );
+                self.write_output(&format!("{prefix}{error}"), window, cx);
+                return;
+            }
+        };
+        match json_formats::convert(&value, format) {
+            Ok(output) => self.write_output(&output, window, cx),
+            Err(key) => self.write_output(i18n::t(lang, &key), window, cx),
+        }
+    }
+
+    /// 转换为：数据格式下拉菜单（XML / YAML / TOML / JSON5 / Properties / URL 参数 / CSV）。
+    fn convert_menu(lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let entity = cx.entity();
+        Button::new("json-convert")
+            .ghost()
+            .compact()
+            .h(px(26.))
+            .px(px(6.))
+            .text_size(px(12.))
+            .icon(menu_icon("file-code", theme.muted_foreground))
+            .label(i18n::t(lang, "tools.json_formatter.convert_to"))
+            .dropdown_menu(move |mut menu, _window, _cx| {
+                menu = menu.label(i18n::t(lang, "tools.json_formatter.data_format"));
+                for (label_key, literal, format) in DATA_FORMATS {
+                    let entity = entity.clone();
+                    let label = match label_key {
+                        Some(key) => i18n::t(lang, key),
+                        None => literal,
+                    };
+                    menu = menu.item(PopupMenuItem::new(label).on_click(
+                        move |_, window: &mut Window, cx: &mut gpui::App| {
+                            entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.convert_to(format, lang, window, cx);
+                                }
+                            });
+                        },
+                    ));
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
     /// 排序下拉菜单（三组模式，对齐 Tauri `SORT_MENU_GROUPS`）。
     fn sort_menu(lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
@@ -990,6 +1073,7 @@ impl JsonFormatterView {
             }),
         ));
         input_actions.push(Self::sort_menu(lang, cx));
+        input_actions.push(Self::convert_menu(lang, cx));
         input_actions.push(Self::timestamp_menu(lang, cx));
         input_actions.push(config::header_action(
             "json-clear",
@@ -1252,6 +1336,20 @@ fn menu_icon(name: &'static str, color: gpui::Hsla) -> Icon {
         .path(crate::ui::icon_path(name))
         .size(px(14.))
         .text_color(color)
+}
+
+/// 「转换为」菜单与错误前缀使用的格式名（URL 参数走 i18n，其余为字面量）。
+fn format_label(lang: Lang, format: DataFormat) -> String {
+    for (label_key, literal, candidate) in DATA_FORMATS {
+        if candidate != format {
+            continue;
+        }
+        return match label_key {
+            Some(key) => i18n::t(lang, key).to_string(),
+            None => literal.to_string(),
+        };
+    }
+    String::new()
 }
 
 /// 把 `serde_json::to_string_pretty` 的两空格缩进替换成当前缩进档位。

@@ -11,6 +11,7 @@ pub mod hmac;
 pub mod html_codec;
 pub mod ipv4;
 pub mod json_csv;
+pub mod json_formats;
 pub mod list_compare;
 pub mod lorem;
 pub mod nanoid;
