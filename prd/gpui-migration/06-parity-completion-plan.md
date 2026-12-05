@@ -171,3 +171,17 @@ cd .. && node scripts/check-gpui-tools.mjs && node scripts/gen-gpui-i18n.mjs --c
 2. 工具页公共件：输入/输出编辑器仍用 `TextareaState`，无行号/语法高亮；仅 JSON 格式化器接入状态栏；其余工具状态栏后续按批接入。
 3. 系统集成：单实例文件参数转发、拖放类型路由（文本/图片/超限）、更新检查（当前为打开 Releases 页）、窗口关闭冲刷未完成。
 4. 台账：`01-ui-parity-inventory.md` 尚未按本轮实现回填。
+
+## 7. 第二轮进度（2026-12-05 晚）
+
+| 项 | 状态 | 证据 |
+| -- | ---- | ---- |
+| 代码编辑器 | 完成 | `EditorState` + `gpui-kit/syntect`；13 个代码工具 + 文本编辑器行号/高亮/折叠；文本编辑器按扩展名选语言 |
+| JSON 工作区 | 完成主路径 | 多标签、工具栏（格式化/压缩/排序/树形/JSONPath/清空）、折叠树、`jsonpath-rust` 查询结果 |
+| 正则测试器 | 完成 | 「替换」模式（`regex` crate、i/m/s/x、`$1/$name` 模板、结果复制） |
+| 文本编辑器 | 完成主路径 | 左侧「打开的编辑器」、文件夹树（按需展开）、跨标签替换、未保存关闭确认（取消/放弃/保存） |
+| 图片粘贴 | 完成 | image_converter / png_compressor / image_metadata / color_blindness / qrcode 五工具 |
+| XSD | 子集完成 | sequence/all/choice、min/maxOccurs、必填属性、基础类型、enumeration；9 项单测 |
+| 视频真实解码 | 未做 | 需引入 Media Foundation/纯 Rust H.264 解码链路；当前仍是合成帧管线 |
+| YAML 注释保留 | 未做 | 需评论保留 CST 序列化；`serde_yaml` 无此能力，`glaucus-cst` 仍是 scaffold |
+| 台账回填 | 未做 | 1267 行逐行核对需要按 01 台账逐条对照；本轮未虚标状态 |
