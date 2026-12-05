@@ -192,5 +192,6 @@
   "tools.regex_tester.tpl_comment_block": "块注释(/* ... */)",
   "tools.regex_tester.tpl_js_function": "JavaScript 函数声明",
   "tools.regex_tester.tpl_rust_fn": "Rust 函数定义",
-  "tools.regex_tester.tpl_log_line": "注释行(# 或 //,提取内容)"
+  "tools.regex_tester.tpl_log_line": "注释行(# 或 //,提取内容)",
+  "tools.regex_tester.mode_label": "模式"
 }

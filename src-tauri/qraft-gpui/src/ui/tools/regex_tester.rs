@@ -14,6 +14,8 @@ use std::collections::HashMap;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputState, Editor, EditorState};
 use gpui::component::switch::Switch;
+use gpui::prelude::FluentBuilder as _;
+use regex::RegexBuilder;
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
@@ -169,10 +171,22 @@ fn parse_match_result(extra: &Value) -> MatchResult {
     }
 }
 
+/// 工具模式：匹配或替换。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RegexMode {
+    Match,
+    Replace,
+}
+
 /// 正则测试工具视图。
 pub struct RegexTesterView {
     pattern: gpui::Entity<InputState>,
     text: gpui::Entity<EditorState>,
+    mode: RegexMode,
+    replacement: gpui::Entity<InputState>,
+    replace_output: gpui::Entity<EditorState>,
+    replace_count: usize,
+    replace_error: Option<String>,
     flags: FlagSet,
     matches: Vec<MatchRow>,
     match_count: u64,
@@ -184,24 +198,57 @@ pub struct RegexTesterView {
 impl RegexTesterView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let pattern = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(i18n::t(lang, "tools.regex_tester.pattern_placeholder"))
+            let mut state =
+                InputState::new(window, cx)
+                    .placeholder(i18n::t(lang, "tools.regex_tester.pattern_placeholder"));
+            if let Ok(value) = std::env::var("QRAFT_GPUI_REGEX_PATTERN") {
+                state.set_value(value, window, cx);
+            }
+            state
         });
         let text = cx.new(|cx| {
+            let state = EditorState::new(window, cx).line_number(true).language("text")
+                .placeholder(i18n::t(lang, "tools.regex_tester.text_placeholder"));
+            match std::env::var("QRAFT_GPUI_REGEX_TEXT") {
+                Ok(sample) => state.default_value(sample),
+                Err(_) => state,
+            }
+        });
+        let replacement = cx.new(|cx| {
+            let mut state = InputState::new(window, cx)
+                .placeholder(i18n::t(lang, "tools.regex_tester.substitution_placeholder"));
+            if let Ok(value) = std::env::var("QRAFT_GPUI_REGEX_REPLACE") {
+                state.set_value(value, window, cx);
+            }
+            state
+        });
+        let replace_output = cx.new(|cx| {
             EditorState::new(window, cx).line_number(true).language("text")
-                .placeholder(i18n::t(lang, "tools.regex_tester.text_placeholder"))
+                .placeholder(i18n::t(lang, "tools.regex_tester.substitution_result"))
         });
 
-        Self {
+        let mut view = Self {
             pattern,
             text,
+            mode: match std::env::var("QRAFT_GPUI_REGEX_MODE").as_deref() {
+                Ok("replace") => RegexMode::Replace,
+                _ => RegexMode::Match,
+            },
+            replacement,
+            replace_output,
+            replace_count: 0,
+            replace_error: None,
             flags: FlagSet::default(),
             matches: Vec::new(),
             match_count: 0,
             has_result: false,
             error: None,
             task: None,
+        };
+        if view.mode == RegexMode::Replace && std::env::var("QRAFT_GPUI_REGEX_RUN").is_ok() {
+            view.run_replace(window, cx);
         }
+        view
     }
 
     /// 读取当前输入并异步执行后端 `regex_tester`。
@@ -259,6 +306,51 @@ impl RegexTesterView {
         cx.notify();
     }
 
+    fn set_mode(&mut self, mode: RegexMode, cx: &mut Context<ToolView>) {
+        self.mode = mode;
+        cx.notify();
+    }
+
+    /// 用 `regex` crate 执行替换；模板支持 `$1` / `$name`（与 JS 语义接近）。
+    pub fn run_replace(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let pattern = self.pattern.read(cx).value().to_string();
+        let text = self.text.read(cx).value().to_string();
+        let replacement = self.replacement.read(cx).value().to_string();
+        self.replace_error = None;
+        self.replace_count = 0;
+
+        if pattern.is_empty() {
+            self.replace_output
+                .update(cx, |state, cx| state.set_value("", window, cx));
+            cx.notify();
+            return;
+        }
+
+        let mut builder = RegexBuilder::new(&pattern);
+        builder
+            .case_insensitive(self.flags.ignore_case)
+            .multi_line(self.flags.multi_line)
+            .dot_matches_new_line(self.flags.dot_matches_new_line)
+            .ignore_whitespace(self.flags.ignore_whitespace);
+        match builder.build() {
+            Ok(regex) => {
+                self.replace_count = regex.find_iter(&text).count();
+                let result = regex.replace_all(&text, replacement.as_str()).to_string();
+                self.replace_output
+                    .update(cx, |state, cx| state.set_value(result, window, cx));
+            }
+            Err(error) => {
+                self.replace_output
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                self.replace_error = Some(format!(
+                    "{}: {error}",
+                    i18n::t(Lang::ZhCn, "tools.regex_tester.compile_error_short")
+                ));
+            }
+        }
+        cx.notify();
+    }
+
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
@@ -268,8 +360,33 @@ impl RegexTesterView {
             flag_switches = flag_switches.child(flag_switch(kind, lang, self.flags, cx));
         }
 
-        let rows = vec![
-            config::config_row(
+        let mode_tabs = div()
+            .id("regex-mode-tabs")
+            .flex()
+            .gap(px(4.))
+            .p(px(2.))
+            .rounded(px(7.))
+            .bg(theme.muted)
+            .child(mode_tab(
+                RegexMode::Match,
+                i18n::t(lang, "tools.regex_tester.tab_match"),
+                self.mode,
+                cx,
+            ))
+            .child(mode_tab(
+                RegexMode::Replace,
+                i18n::t(lang, "tools.regex_tester.tab_substitution"),
+                self.mode,
+                cx,
+            ));
+
+        let mut rows = vec![config::config_row(
+            i18n::t(lang, "tools.regex_tester.mode_label"),
+            None,
+            mode_tabs.into_any_element(),
+            cx,
+        )];
+        rows.push(config::config_row(
                 i18n::t(lang, "tools.regex_tester.pattern_label"),
                 Some(i18n::t(lang, "tools.regex_tester.pattern_hint")),
                 Input::new(&self.pattern)
@@ -277,14 +394,24 @@ impl RegexTesterView {
                     .w_full()
                     .into_any_element(),
                 cx,
-            ),
-            config::config_row(
+            ));
+        rows.push(config::config_row(
                 i18n::t(lang, "tools.regex_tester.flags_label"),
                 Some(i18n::t(lang, "tools.regex_tester.flags_hint")),
                 flag_switches.into_any_element(),
                 cx,
-            ),
-        ];
+            ));
+        if self.mode == RegexMode::Replace {
+            rows.push(config::config_row(
+                i18n::t(lang, "tools.regex_tester.substitution_label"),
+                None,
+                Input::new(&self.replacement)
+                    .small()
+                    .w_full()
+                    .into_any_element(),
+                cx,
+            ));
+        }
 
         let text_body = div()
             .flex_1()
@@ -304,10 +431,35 @@ impl RegexTesterView {
             Button::new("regex-run")
                 .small()
                 .primary()
-                .label(i18n::t(lang, "tools.regex_tester.test"))
+                .label(if self.mode == RegexMode::Replace {
+                    i18n::t(lang, "tools.regex_tester.substitution_result")
+                } else {
+                    i18n::t(lang, "tools.regex_tester.test")
+                })
                 .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.regex_mut() {
-                        view.run(run_lang, window, cx);
+                        if view.mode == RegexMode::Replace {
+                            view.run_replace(window, cx);
+                        } else {
+                            view.run(run_lang, window, cx);
+                        }
+                    }
+                }))
+                .into_any_element(),
+            Button::new("regex-copy")
+                .small()
+                .ghost()
+                .label(i18n::t(lang, "chrome.copy"))
+                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.regex_mut() {
+                        let value = if view.mode == RegexMode::Replace {
+                            view.replace_output.read(cx).value().to_string()
+                        } else {
+                            String::new()
+                        };
+                        if !value.is_empty() {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+                        }
                     }
                 }))
                 .into_any_element(),
@@ -315,13 +467,41 @@ impl RegexTesterView {
 
         let pattern_empty = self.pattern.read(cx).value().is_empty();
         let count = self.match_count.to_string();
-        let right_title = if !pattern_empty && self.error.is_none() && self.has_result {
+        let right_title = if self.mode == RegexMode::Replace {
+            i18n::t(lang, "tools.regex_tester.substitution_result").to_string()
+        } else if !pattern_empty && self.error.is_none() && self.has_result {
             i18n::t_with(lang, "tools.regex_tester.match_count", &[("count", &count)])
         } else {
             i18n::t(lang, "tools.regex_tester.result_title").to_string()
         };
 
-        let right_body = if pattern_empty {
+        let right_body = if self.mode == RegexMode::Replace {
+            if let Some(error) = self.replace_error.as_ref() {
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(config::error_banner(error, cx))
+                    .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(Editor::new(&self.replace_output).readonly(true).h_full().w_full()),
+                    )
+                    .into_any_element()
+            }
+        } else if pattern_empty {
             config::empty_hint(i18n::t(lang, "tools.regex_tester.match_info_empty"), cx)
         } else if let Some(error) = self.error.as_ref() {
             div()
@@ -516,6 +696,45 @@ fn render_match_row(
     card.into_any_element()
 }
 
+/// 模式分段按钮（匹配 / 替换）。
+fn mode_tab(
+    mode: RegexMode,
+    label: &'static str,
+    active: RegexMode,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let selected = mode == active;
+    div()
+        .id(match mode {
+            RegexMode::Match => "regex-mode-match",
+            RegexMode::Replace => "regex-mode-replace",
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(24.))
+        .px(px(10.))
+        .rounded(px(5.))
+        .text_size(px(12.))
+        .text_color(if selected {
+            theme.primary
+        } else {
+            theme.muted_foreground
+        })
+        .when(selected, |this| {
+            this.bg(theme.background).border_1().border_color(theme.primary)
+        })
+        .hover(move |style| style.bg(theme.secondary))
+        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+            if let Some(view) = this.regex_mut() {
+                view.set_mode(mode, cx);
+            }
+        }))
+        .child(label)
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -624,3 +843,4 @@ mod tests {
         assert_eq!(parsed.matches[0].text, "ok");
     }
 }
+

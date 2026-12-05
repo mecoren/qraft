@@ -192,5 +192,6 @@
   "tools.regex_tester.tpl_comment_block": "Block comment (/* ... */)",
   "tools.regex_tester.tpl_js_function": "JavaScript function declaration",
   "tools.regex_tester.tpl_rust_fn": "Rust function definition",
-  "tools.regex_tester.tpl_log_line": "Comment line (# or //, extracts content)"
+  "tools.regex_tester.tpl_log_line": "Comment line (# or //, extracts content)",
+  "tools.regex_tester.mode_label": "Mode"
 }
