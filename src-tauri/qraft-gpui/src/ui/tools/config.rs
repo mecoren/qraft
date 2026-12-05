@@ -222,6 +222,29 @@ pub fn drop_paths(
     }
 }
 
+/// 读取系统剪贴板中的图片（RGBA）；没有图片或剪贴板不可用时返回 `None`。
+pub fn clipboard_rgba() -> Option<image::RgbaImage> {
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    let image = clipboard.get_image().ok()?;
+    image::RgbaImage::from_raw(
+        u32::try_from(image.width).ok()?,
+        u32::try_from(image.height).ok()?,
+        image.bytes.into_owned(),
+    )
+}
+
+/// 把 RGBA 缓冲编码为 PNG 字节（供只接收文件字节的工具复用剪贴板图片）。
+pub fn rgba_to_png(rgba: &image::RgbaImage) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    image::DynamicImage::ImageRgba8(rgba.clone())
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .ok()?;
+    Some(bytes)
+}
+
 /// 双向居中的空态提示（承载容器必须带 `min_h_0 + flex_1`）。
 pub fn empty_hint(text: &'static str, cx: &App) -> AnyElement {
     let theme = cx.theme();

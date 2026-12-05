@@ -104,6 +104,27 @@ impl ImageMetadataView {
         cx.notify();
     }
 
+    /// 从剪贴板载入图片（编码为 PNG 后复用解析路径）。
+    pub fn load_clipboard(&mut self, cx: &mut Context<ToolView>) {
+        let Some(rgba) = config::clipboard_rgba() else {
+            self.error = Some(error_text(self.lang, "clipboard has no image"));
+            cx.notify();
+            return;
+        };
+        let Some(bytes) = config::rgba_to_png(&rgba) else {
+            self.error = Some(error_text(self.lang, "failed to encode clipboard image"));
+            cx.notify();
+            return;
+        };
+        let path = std::env::temp_dir().join("qraft-clipboard.png");
+        if std::fs::write(&path, &bytes).is_err() {
+            cx.notify();
+            return;
+        }
+        self.load_path(&path, cx);
+        let _ = std::fs::remove_file(path);
+    }
+
     fn clear(&mut self, cx: &mut Context<ToolView>) {
         self.file = None;
         self.error = None;
@@ -124,6 +145,17 @@ impl ImageMetadataView {
                     .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
                         if let Some(view) = this.image_metadata_mut() {
                             view.pick_file(cx);
+                        }
+                    })),
+            )
+            .child(
+                Button::new("image-metadata-paste")
+                    .small()
+                    .ghost()
+                    .label(i18n::t(lang, "chrome.paste_image"))
+                    .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.image_metadata_mut() {
+                            view.load_clipboard(cx);
                         }
                     })),
             )

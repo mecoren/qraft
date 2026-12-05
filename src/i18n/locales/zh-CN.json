@@ -329,7 +329,8 @@
       "preview_badge": "GPUI 预览版",
       "about_stack": "Rust · GPUI Kit",
       "about_data_dir": "数据目录"
-    }
+    },
+    "paste_image": "粘贴图片"
   },
   "catalog": {
     "categories": {

@@ -183,6 +183,27 @@ impl PngCompressorView {
         cx.notify();
     }
 
+    /// 从剪贴板载入图片（编码为 PNG 后走统一路径）。
+    pub fn load_clipboard(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+        let Some(rgba) = config::clipboard_rgba() else {
+            self.error = Some(i18n::t(lang, "tools.png_compressor.only_png_files").to_string());
+            cx.notify();
+            return;
+        };
+        let Some(bytes) = config::rgba_to_png(&rgba) else {
+            self.error = Some(i18n::t(lang, "tools.png_compressor.only_png_files").to_string());
+            cx.notify();
+            return;
+        };
+        let path = std::env::temp_dir().join("qraft-clipboard.png");
+        if std::fs::write(&path, &bytes).is_err() {
+            cx.notify();
+            return;
+        }
+        self.load_path(&path, lang, cx);
+        let _ = std::fs::remove_file(path);
+    }
+
     /// 后台执行压缩，完成后回到 UI 线程更新结果。
     fn compress(&mut self, lang: Lang, window: &Window, cx: &mut Context<ToolView>) {
         if self.task.is_some() {
@@ -363,6 +384,17 @@ impl PngCompressorView {
                     .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                         if let Some(view) = this.png_compressor_mut() {
                             view.pick_file(lang, cx);
+                        }
+                    })),
+            )
+            .child(
+                Button::new("png-paste")
+                    .small()
+                    .ghost()
+                    .label(i18n::t(lang, "chrome.paste_image"))
+                    .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.png_compressor_mut() {
+                            view.load_clipboard(lang, cx);
                         }
                     })),
             )

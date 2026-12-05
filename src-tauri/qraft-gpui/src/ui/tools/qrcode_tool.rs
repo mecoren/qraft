@@ -331,6 +331,40 @@ impl QrcodeToolView {
         self.load_image_path(&path, window, cx);
     }
 
+    /// 从剪贴板图片解码二维码。
+    pub fn load_clipboard(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(rgba) = config::clipboard_rgba() else {
+            self.scan_error =
+                Some(i18n::t(self.lang, "tools.qrcode_tool.error_image_load").to_string());
+            cx.notify();
+            return;
+        };
+        match decode_luma(image::DynamicImage::ImageRgba8(rgba).to_luma8()) {
+            Ok(payload) => {
+                self.decoded
+                    .update(cx, |state, cx| state.set_value(&payload, window, cx));
+                self.scan_error = None;
+                self.status =
+                    Some(i18n::t(self.lang, "tools.qrcode_tool.scan_success").to_string());
+            }
+            Err(error) => {
+                self.decoded
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                self.status = None;
+                self.scan_error = Some(match error {
+                    DecodeError::NotFound => {
+                        i18n::t(self.lang, "tools.qrcode_tool.error_not_found").to_string()
+                    }
+                    DecodeError::Decode(message) => format!(
+                        "{}: {message}",
+                        i18n::t(self.lang, "tools.qrcode_tool.error_not_found")
+                    ),
+                });
+            }
+        }
+        cx.notify();
+    }
+
     /// 从指定路径解码二维码（拖放与文件对话框共用）。
     pub fn load_image_path(
         &mut self,
@@ -436,6 +470,16 @@ impl QrcodeToolView {
         };
 
         let decode_actions = vec![
+            Button::new("qr-paste-image")
+                .small()
+                .ghost()
+                .label(i18n::t(lang, "chrome.paste_image"))
+                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.qrcode_mut() {
+                        view.load_clipboard(window, cx);
+                    }
+                }))
+                .into_any_element(),
             Button::new("qr-choose-image")
                 .small()
                 .ghost()

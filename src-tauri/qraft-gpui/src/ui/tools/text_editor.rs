@@ -4,6 +4,7 @@
 //! （输入/撤销/剪贴板），不含 Monaco 的多光标/折叠/LSP/语法高亮。
 //! 文件读写全在本地；超过 5MB 的文件只读（大文件窗口化留给后续里程碑）。
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use gpui::component::button::{Button, ButtonVariants};
@@ -11,7 +12,7 @@ use gpui::component::input::{Editor, EditorState, Input, InputEvent, InputState}
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 
@@ -33,6 +34,15 @@ struct EditorTab {
 }
 
 /// 文本编辑器视图。
+/// 文件树中的一行（已展开目录的扁平投影）。
+struct FolderRow {
+    path: PathBuf,
+    name: String,
+    depth: usize,
+    is_dir: bool,
+    expanded: bool,
+}
+
 pub struct TextEditorView {
     tabs: Vec<EditorTab>,
     active: usize,
@@ -40,6 +50,11 @@ pub struct TextEditorView {
     find: gpui::Entity<InputState>,
     replace: gpui::Entity<InputState>,
     find_visible: bool,
+    sidebar_visible: bool,
+    folder: Option<PathBuf>,
+    folder_rows: Vec<FolderRow>,
+    expanded_dirs: HashSet<PathBuf>,
+    pending_close: Option<usize>,
     status: Option<String>,
     error: Option<String>,
     _editor_sub: Subscription,
@@ -69,17 +84,31 @@ impl TextEditorView {
             }
             cx.notify();
         });
-        Self {
+        let mut view = Self {
             tabs: Vec::new(),
             active: 0,
             editor,
             find,
             replace,
             find_visible: false,
+            sidebar_visible: true,
+            folder: None,
+            folder_rows: Vec::new(),
+            expanded_dirs: HashSet::new(),
+            pending_close: None,
             status: None,
             error: None,
             _editor_sub: editor_sub,
+        };
+        if let Ok(folder) = std::env::var("QRAFT_GPUI_EDITOR_FOLDER") {
+            let path = PathBuf::from(folder);
+            if path.is_dir() {
+                view.folder = Some(path.clone());
+                view.expanded_dirs.insert(path);
+                view.rebuild_folder_rows();
+            }
         }
+        view
     }
 
     /// 当前激活 Tab 的编辑器文本（全局搜索的文本模式）。
@@ -239,6 +268,12 @@ impl TextEditorView {
         self.refresh_language(cx);
         self.error = None;
         self.status = None;
+        if std::env::var("QRAFT_GPUI_EDITOR_CONFIRM").is_ok() {
+            if let Some(tab) = self.tabs.get_mut(self.active) {
+                tab.dirty = true;
+            }
+            self.pending_close = Some(self.active);
+        }
         cx.notify();
     }
 
@@ -329,11 +364,24 @@ impl TextEditorView {
     fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<ToolView>) {
         let dirty = self.tabs.get(index).is_some_and(|tab| tab.dirty);
         if dirty {
-            self.status =
-                Some(i18n::t(Lang::ZhCn, "tools.text_editor.unsaved_title_single").to_string());
+            self.pending_close = Some(index);
             cx.notify();
             return;
         }
+        self.force_close_tab(index, window, cx);
+    }
+
+    /// 放弃修改直接关闭。
+    fn force_close_tab(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.pending_close = None;
         self.tabs.remove(index);
         if self.tabs.is_empty() {
             self.active = 0;
@@ -355,25 +403,101 @@ impl TextEditorView {
         cx.notify();
     }
 
-    /// 全部替换（查找栏的「替换全部」）。
+    /// 打开文件夹并在左侧列出文件树；目录按需展开。
+    pub fn open_folder(&mut self, _window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        self.folder = Some(folder.clone());
+        self.expanded_dirs.clear();
+        self.expanded_dirs.insert(folder);
+        self.rebuild_folder_rows();
+        self.sidebar_visible = true;
+        cx.notify();
+    }
+
+    fn rebuild_folder_rows(&mut self) {
+        self.folder_rows.clear();
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        collect_folder_rows(&folder, 0, &self.expanded_dirs, &mut self.folder_rows);
+    }
+
+    fn toggle_folder_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(row) = self.folder_rows.get(index) else {
+            return;
+        };
+        if !row.is_dir {
+            let path = row.path.clone();
+            self.open_path(path, window, cx);
+            return;
+        }
+        let path = row.path.clone();
+        if self.expanded_dirs.contains(&path) {
+            self.expanded_dirs.remove(&path);
+        } else {
+            self.expanded_dirs.insert(path);
+        }
+        self.rebuild_folder_rows();
+        cx.notify();
+    }
+
+    fn cancel_pending_close(&mut self, cx: &mut Context<ToolView>) {
+        self.pending_close = None;
+        cx.notify();
+    }
+
+    fn confirm_discard_close(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        if let Some(index) = self.pending_close {
+            self.force_close_tab(index, window, cx);
+        }
+    }
+
+    fn confirm_save_close(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(index) = self.pending_close else {
+            return;
+        };
+        self.select_tab(index, window, cx);
+        self.save(window, cx);
+        if self.error.is_none() {
+            self.force_close_tab(index, window, cx);
+        }
+    }
+
+    /// 跨文件替换：当前文档用编辑器内容，其余标签用草稿；命中全部标脏。
     pub fn replace_all(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let needle = self.find.read(cx).value().to_string();
         if needle.is_empty() {
             return;
         }
         let replacement = self.replace.read(cx).value().to_string();
-        let content = self.content(cx);
-        let hits = content.matches(&needle).count();
-        if hits == 0 {
-            self.status =
-                Some(i18n::t(Lang::ZhCn, "tools.text_editor.large_search_empty").to_string());
-            cx.notify();
-            return;
+        let active_content = self.content(cx);
+        let mut total = 0usize;
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            let source = if index == self.active {
+                active_content.clone()
+            } else {
+                tab.draft.clone()
+            };
+            let hits = source.matches(&needle).count();
+            if hits == 0 {
+                continue;
+            }
+            total += hits;
+            let replaced = source.replace(&needle, &replacement);
+            tab.draft.clone_from(&replaced);
+            if index == self.active {
+                self.editor
+                    .update(cx, |state, cx| state.set_value(replaced, window, cx));
+            }
+            tab.dirty = true;
         }
-        let replaced = content.replace(&needle, &replacement);
-        self.editor
-            .update(cx, |state, cx| state.set_value(replaced, window, cx));
-        self.status = Some(format!("{hits}"));
+        self.status = Some(if total == 0 {
+            i18n::t(Lang::ZhCn, "tools.text_editor.large_search_empty").to_string()
+        } else {
+            format!("{total}")
+        });
         cx.notify();
     }
 
@@ -455,6 +579,33 @@ impl TextEditorView {
                     .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
                         if let Some(view) = this.text_editor_mut() {
                             view.find_visible = !view.find_visible;
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("editor-open-folder")
+                    .small()
+                    .ghost()
+                    .label(i18n::t(lang, "tools.text_editor.menu_open_folder"))
+                    .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                        if let Some(view) = this.text_editor_mut() {
+                            view.open_folder(window, cx);
+                        }
+                    })),
+            )
+            .child(
+                Button::new("editor-toggle-sidebar")
+                    .small()
+                    .ghost()
+                    .label(if self.sidebar_visible {
+                        i18n::t(lang, "tools.text_editor.menu_hide_sidebar")
+                    } else {
+                        i18n::t(lang, "tools.text_editor.menu_show_sidebar")
+                    })
+                    .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.text_editor_mut() {
+                            view.sidebar_visible = !view.sidebar_visible;
                         }
                         cx.notify();
                     })),
@@ -559,7 +710,7 @@ impl TextEditorView {
             div().into_any_element()
         };
 
-        let body = if self.tabs.is_empty() {
+        let editor_body = if self.tabs.is_empty() {
             config::empty_hint(i18n::t(lang, "tools.text_editor.no_open_editors"), cx)
         } else if let Some(error) = self.error.as_ref() {
             config::error_banner(error, cx)
@@ -570,6 +721,27 @@ impl TextEditorView {
                 .w_full()
                 .child(Editor::new(&self.editor).readonly(readonly).h_full().w_full())
                 .into_any_element()
+        };
+
+        let body = if self.sidebar_visible {
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(editor_sidebar(self, lang, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(editor_body),
+                )
+                .into_any_element()
+        } else {
+            editor_body
         };
 
         let status = div()
@@ -593,6 +765,7 @@ impl TextEditorView {
 
         div()
             .id("text-editor")
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -602,6 +775,311 @@ impl TextEditorView {
             .child(find_bar)
             .child(body)
             .child(status)
+            .when_some(self.pending_close, |this, index| {
+                this.child(confirm_dialog(self, index, lang, cx))
+            })
             .into_any_element()
     }
+}
+
+/// 递归收集目录（目录在前、按名称排序；单层最多 500 项）。
+fn collect_folder_rows(
+    dir: &std::path::Path,
+    depth: usize,
+    expanded: &HashSet<PathBuf>,
+    rows: &mut Vec<FolderRow>,
+) {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<(PathBuf, String, bool)> = read_dir
+        .filter_map(Result::ok)
+        .take(500)
+        .map(|entry| {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_dir = path.is_dir();
+            (path, name, is_dir)
+        })
+        .collect();
+    entries.sort_by(|left, right| {
+        right
+            .2
+            .cmp(&left.2)
+            .then_with(|| left.1.to_lowercase().cmp(&right.1.to_lowercase()))
+    });
+    for (path, name, is_dir) in entries {
+        let is_expanded = is_dir && expanded.contains(&path);
+        rows.push(FolderRow {
+            path: path.clone(),
+            name,
+            depth,
+            is_dir,
+            expanded: is_expanded,
+        });
+        if is_expanded {
+            collect_folder_rows(&path, depth + 1, expanded, rows);
+        }
+    }
+}
+
+/// 左侧「打开的编辑器」+ 文件树。
+#[allow(clippy::too_many_lines)]
+fn editor_sidebar(
+    view: &TextEditorView,
+    lang: Lang,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let mut list = div().flex().flex_col().gap(px(1.)).py(px(4.));
+    for (index, tab) in view.tabs.iter().enumerate() {
+        let active = index == view.active;
+        list = list.child(
+            div()
+                .id(gpui::SharedString::from(format!("editor-side-tab-{index}")))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .h(px(24.))
+                .px(px(6.))
+                .rounded(px(4.))
+                .text_size(px(11.))
+                .when(active, |this| this.bg(theme.accent))
+                .text_color(if active {
+                    theme.accent_foreground
+                } else {
+                    theme.foreground
+                })
+                .hover(move |style| style.bg(theme.secondary))
+                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.select_tab(index, window, cx);
+                    }
+                }))
+                .child(if tab.dirty { "●" } else { " " })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(tab.name.clone()),
+                )
+                .child(
+                    div()
+                        .id(gpui::SharedString::from(format!("editor-side-close-{index}")))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(14.))
+                        .rounded(px(3.))
+                        .hover(move |style| style.bg(theme.danger))
+                        .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                            if let Some(view) = this.text_editor_mut() {
+                                view.close_tab(index, window, cx);
+                            }
+                        }))
+                        .child("×"),
+                ),
+        );
+    }
+
+    let mut tree = div().flex().flex_col().gap(px(1.)).py(px(4.));
+    if let Some(folder) = view.folder.as_ref() {
+        tree = tree.child(
+            div()
+                .px(px(6.))
+                .py(px(3.))
+                .text_size(px(10.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.muted_foreground)
+                .child(
+                    folder
+                        .file_name()
+                        .map_or_else(|| folder.display().to_string(), |name| {
+                            name.to_string_lossy().into_owned()
+                        }),
+                ),
+        );
+        for (index, row) in view.folder_rows.iter().enumerate() {
+            tree = tree.child(
+                div()
+                    .id(gpui::SharedString::from(format!("editor-folder-row-{index}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .h(px(22.))
+                    .pl(px(12.0_f32.mul_add(f32::from(u16::try_from(row.depth).unwrap_or(0)), 6.)))
+                    .pr(px(6.))
+                    .rounded(px(4.))
+                    .text_size(px(11.))
+                    .text_color(theme.foreground)
+                    .hover(move |style| style.bg(theme.secondary))
+                    .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                        if let Some(view) = this.text_editor_mut() {
+                            view.toggle_folder_row(index, window, cx);
+                        }
+                    }))
+                    .child(if row.is_dir {
+                        if row.expanded { "▾" } else { "▸" }
+                    } else {
+                        " "
+                    })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(row.name.clone()),
+                    ),
+            );
+        }
+    }
+
+    div()
+        .id("editor-sidebar")
+        .w(px(200.))
+        .flex_shrink_0()
+        .h_full()
+        .min_h_0()
+        .overflow_y_scroll()
+        .border_r_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .p(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(px(2.))
+                        .py(px(2.))
+                        .text_size(px(10.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, "tools.text_editor.sidebar_open_editors"))
+                        .child(
+                            div()
+                                .id("editor-sidebar-new")
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(px(16.))
+                                .rounded(px(3.))
+                                .hover(move |style| style.bg(theme.secondary))
+                                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                                    if let Some(view) = this.text_editor_mut() {
+                                        view.new_tab(window, cx);
+                                    }
+                                }))
+                                .child("+"),
+                        ),
+                )
+                .child(list)
+                .when(view.folder.is_some(), |this| {
+                    this.child(
+                        div()
+                            .mt(px(6.))
+                            .border_t_1()
+                            .border_color(theme.border)
+                            .child(tree),
+                    )
+                }),
+        )
+        .into_any_element()
+}
+
+/// 未保存关闭确认（放弃 / 保存并关闭 / 取消）。
+fn confirm_dialog(
+    view: &TextEditorView,
+    index: usize,
+    lang: Lang,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let name = view
+        .tabs
+        .get(index)
+        .map_or_else(String::new, |tab| tab.name.clone());
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui::hsla(0., 0., 0., 0.35))
+        .child(
+            div()
+                .id("editor-close-confirm")
+                .w(px(420.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .p(px(16.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child(i18n::t_with(
+                            lang,
+                            "tools.text_editor.unsaved_title_single",
+                            &[("title", &name)],
+                        )),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(6.))
+                        .child(
+                            Button::new("editor-close-cancel")
+                                .small()
+                                .ghost()
+                                .label(i18n::t(lang, "tools.text_editor.cancel"))
+                                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                                    if let Some(view) = this.text_editor_mut() {
+                                        view.cancel_pending_close(cx);
+                                    }
+                                })),
+                        )
+                        .child(
+                            Button::new("editor-close-discard")
+                                .small()
+                                .secondary()
+                                .label(i18n::t(lang, "tools.text_editor.discard_changes"))
+                                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                                    if let Some(view) = this.text_editor_mut() {
+                                        view.confirm_discard_close(window, cx);
+                                    }
+                                })),
+                        )
+                        .child(
+                            Button::new("editor-close-save")
+                                .small()
+                                .primary()
+                                .label(i18n::t(lang, "tools.text_editor.save"))
+                                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                                    if let Some(view) = this.text_editor_mut() {
+                                        view.confirm_save_close(window, cx);
+                                    }
+                                })),
+                        ),
+                ),
+        )
+        .into_any_element()
 }

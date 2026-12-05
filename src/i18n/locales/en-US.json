@@ -329,7 +329,8 @@
       "preview_badge": "GPUI Preview",
       "about_stack": "Rust · GPUI Kit",
       "about_data_dir": "Data directory"
-    }
+    },
+    "paste_image": "Paste image"
   },
   "catalog": {
     "categories": {

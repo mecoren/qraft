@@ -144,6 +144,26 @@ impl ColorBlindnessView {
         cx.notify();
     }
 
+    /// 从剪贴板读取图片并重建模拟结果。
+    pub fn load_clipboard(&mut self, cx: &mut Context<ToolView>) {
+        let Some(rgba) = config::clipboard_rgba() else {
+            self.error = Some(ViewError {
+                key: "tools.color_blindness_simulator.error_image_load",
+                message: None,
+            });
+            cx.notify();
+            return;
+        };
+        let rgba = image::DynamicImage::ImageRgba8(rgba)
+            .thumbnail(MAX_IMAGE_EDGE, MAX_IMAGE_EDGE)
+            .to_rgba8();
+        self.original_image = Some(render_image(&rgba));
+        self.original_pixels = Some(rgba);
+        self.error = None;
+        self.rebuild_simulation();
+        cx.notify();
+    }
+
     fn rebuild_simulation(&mut self) {
         let Some(source) = self.original_pixels.as_ref() else {
             self.simulated_pixels = None;
@@ -222,17 +242,35 @@ impl ColorBlindnessView {
                     lang,
                     "tools.color_blindness_simulator.only_image_files",
                 )),
-                Button::new("cb-choose-image")
-                    .small()
-                    .label(i18n::t(
-                        lang,
-                        "tools.color_blindness_simulator.choose_image",
-                    ))
-                    .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.color_blindness_mut() {
-                            view.pick_image(cx);
-                        }
-                    }))
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        Button::new("cb-choose-image")
+                            .small()
+                            .label(i18n::t(
+                                lang,
+                                "tools.color_blindness_simulator.choose_image",
+                            ))
+                            .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                                if let Some(view) = this.color_blindness_mut() {
+                                    view.pick_image(cx);
+                                }
+                            })),
+                    )
+                    .child(
+                        Button::new("cb-paste-image")
+                            .small()
+                            .ghost()
+                            .label(i18n::t(lang, "chrome.paste_image"))
+                            .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                                if let Some(view) = this.color_blindness_mut() {
+                                    view.load_clipboard(cx);
+                                }
+                            })),
+                    )
+                    .into_any_element()
                     .into_any_element(),
                 cx,
             ),

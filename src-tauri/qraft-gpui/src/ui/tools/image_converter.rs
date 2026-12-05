@@ -134,7 +134,7 @@ pub struct ImageConverterView {
 }
 
 impl ImageConverterView {
-    pub fn new(_lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let format = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(TARGET_FORMATS.to_vec()),
@@ -154,7 +154,7 @@ impl ImageConverterView {
         let width = cx.new(|cx| InputState::new(window, cx).placeholder("W"));
         let height = cx.new(|cx| InputState::new(window, cx).placeholder("H"));
 
-        Self {
+        let mut view = Self {
             format,
             quality,
             width,
@@ -163,7 +163,11 @@ impl ImageConverterView {
             output: None,
             error: None,
             status: None,
+        };
+        if std::env::var("QRAFT_GPUI_PASTE_IMAGE").is_ok() {
+            view.load_clipboard(lang, cx);
         }
+        view
     }
 
     fn selected_format(&self, cx: &App) -> TargetFormat {
@@ -253,6 +257,26 @@ impl ImageConverterView {
                 cx.notify();
             }
         }
+    }
+
+    /// 从剪贴板载入图片（图片转换器支持任意常见位图）。
+    pub fn load_clipboard(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+        let Some(rgba) = config::clipboard_rgba() else {
+            self.error = Some(i18n::t(lang, "tools.image_converter.error_image_load").to_string());
+            cx.notify();
+            return;
+        };
+        self.source = Some(SourceImage {
+            name: "clipboard.png".to_string(),
+            bytes_len: rgba.as_raw().len(),
+            preview: render_preview(&rgba),
+            rgba,
+            format: Some(image::ImageFormat::Png),
+        });
+        self.output = None;
+        self.error = None;
+        self.status = None;
+        self.convert(lang, cx);
     }
 
     /// 按当前格式 / 质量 / 尺寸重新编码并刷新右侧预览。
@@ -418,6 +442,17 @@ impl ImageConverterView {
                     .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                         if let Some(view) = this.image_converter_mut() {
                             view.pick_file(lang, cx);
+                        }
+                    })),
+            )
+            .child(
+                Button::new("image-converter-paste")
+                    .small()
+                    .ghost()
+                    .label(i18n::t(lang, "chrome.paste_image"))
+                    .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.image_converter_mut() {
+                            view.load_clipboard(lang, cx);
                         }
                     })),
             )
