@@ -2062,6 +2062,7 @@ impl QraftShell {
 }
 
 impl Render for QraftShell {
+    #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let background = cx.theme().background;
 
@@ -2134,6 +2135,31 @@ impl Render for QraftShell {
             .on_action(cx.listener(|this, _: &actions::OpenHistory, window, cx| {
                 this.show_history(window, cx);
             }))
+            .on_drop::<gpui::ExternalPaths>({
+                let entity = cx.entity();
+                move |paths, window, cx| {
+                    entity.update(cx, |shell, cx| {
+                        // 媒体/目录工具在各自视图内处理拖放；其余位置按文本文件打开。
+                        const MEDIA_TOOLS: [&str; 6] = [
+                            "qrcode_tool",
+                            "image_converter",
+                            "png_compressor",
+                            "image_metadata",
+                            "video_to_gif",
+                            "folder_analyzer",
+                        ];
+                        if shell
+                            .current_tool
+                            .is_some_and(|entry| MEDIA_TOOLS.contains(&entry.id))
+                        {
+                            return;
+                        }
+                        if let Some(path) = paths.paths().iter().find(|path| path.is_file()) {
+                            shell.open_path_in_editor(path.clone(), window, cx);
+                        }
+                    });
+                }
+            })
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let Some(field) = this.capturing_shortcut() else {
                     return;

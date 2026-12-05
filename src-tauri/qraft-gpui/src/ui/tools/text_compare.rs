@@ -128,7 +128,6 @@ impl TextCompareView {
                 None,
                 Switch::new("tc-ignore-whitespace")
                     .checked(self.ignore_whitespace)
-                    .label(i18n::t(lang, "tools.text_compare.ignore_whitespace"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.text_compare_mut() {
                             view.ignore_whitespace = *checked;
@@ -143,7 +142,6 @@ impl TextCompareView {
                 None,
                 Switch::new("tc-ignore-case")
                     .checked(self.ignore_case)
-                    .label(i18n::t(lang, "tools.text_compare.ignore_case"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.text_compare_mut() {
                             view.ignore_case = *checked;
@@ -158,7 +156,6 @@ impl TextCompareView {
                 None,
                 Switch::new("tc-ignore-eol")
                     .checked(self.ignore_eol)
-                    .label(i18n::t(lang, "tools.text_compare.ignore_eol"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.text_compare_mut() {
                             view.ignore_eol = *checked;

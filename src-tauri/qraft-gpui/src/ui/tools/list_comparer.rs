@@ -117,7 +117,6 @@ impl ListComparerView {
                 None,
                 Switch::new("lc-case")
                     .checked(self.case_sensitive)
-                    .label(i18n::t(lang, "tools.list_comparer.case_sensitive"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.list_compare_mut() {
                             view.case_sensitive = *checked;
@@ -132,7 +131,6 @@ impl ListComparerView {
                 None,
                 Switch::new("lc-trim")
                     .checked(self.trim)
-                    .label(i18n::t(lang, "tools.list_comparer.trim_whitespace"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.list_compare_mut() {
                             view.trim = *checked;
@@ -147,7 +145,6 @@ impl ListComparerView {
                 None,
                 Switch::new("lc-counts")
                     .checked(self.with_counts)
-                    .label(i18n::t(lang, "tools.list_comparer.with_counts"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.list_compare_mut() {
                             view.with_counts = *checked;

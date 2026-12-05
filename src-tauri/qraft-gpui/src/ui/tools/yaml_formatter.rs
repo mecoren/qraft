@@ -66,7 +66,6 @@ impl YamlFormatterView {
             None,
             Switch::new("yaml-sort")
                 .checked(self.sort_keys)
-                .label(i18n::t(lang, "tools.yaml_formatter.sort_keys"))
                 .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                     if let Some(view) = this.yaml_mut() {
                         view.sort_keys = *checked;

@@ -301,7 +301,6 @@ impl FolderAnalyzerView {
             None,
             Switch::new("folder-include-hidden")
                 .checked(self.include_hidden)
-                .label(i18n::t(lang, "tools.folder_analyzer.label_hidden"))
                 .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                     if let Some(view) = this.folder_analyzer_mut() {
                         view.include_hidden = *checked;
@@ -318,7 +317,6 @@ impl FolderAnalyzerView {
                 None,
                 Switch::new("folder-text-metrics")
                     .checked(self.analyze_text_metrics)
-                    .label(i18n::t(lang, "tools.folder_analyzer.tab_text_metrics"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.folder_analyzer_mut() {
                             view.analyze_text_metrics = *checked;
