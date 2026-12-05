@@ -26,6 +26,7 @@ use qraft_core::OutputMeta;
 use serde_json::json;
 
 use crate::i18n::{self, Lang};
+use crate::logic::json_entity::{self, EntityLanguage};
 use crate::logic::json_formats::{self, DataFormat};
 use crate::service::tools::{ToolService, input_text};
 use crate::ui::tools::ToolView;
@@ -53,6 +54,16 @@ const DATA_FORMATS: [FormatEntry; 7] = [
         DataFormat::UrlParams,
     ),
     (None, "CSV", DataFormat::Csv),
+];
+
+/// 「转换为」实体类条目：与 Tauri `ENTITY_LANGUAGE_ITEMS` 同序。
+const ENTITY_LANGUAGES: [EntityLanguage; 6] = [
+    EntityLanguage::TypeScript,
+    EntityLanguage::Java,
+    EntityLanguage::Go,
+    EntityLanguage::Rust,
+    EntityLanguage::Python,
+    EntityLanguage::CSharp,
 ];
 
 const SORT_GROUPS: [SortGroup; 3] = [
@@ -759,7 +770,36 @@ impl JsonFormatterView {
         }
     }
 
-    /// 转换为：数据格式下拉菜单（XML / YAML / TOML / JSON5 / Properties / URL 参数 / CSV）。
+    /// 转换为实体类：按语言生成声明，写入右侧只读框（不改输入）。
+    fn convert_to_entity(
+        &mut self,
+        language: EntityLanguage,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let text = self.input().read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let label = entity_language_label(lang, language);
+        let value = match json_ops::parse_smart(&text) {
+            Ok(value) => value,
+            Err(error) => {
+                let prefix = i18n::t_with(
+                    lang,
+                    "tools.json_formatter.convert_failed",
+                    &[("language", &label)],
+                );
+                self.write_output(&format!("{prefix}{error}"), window, cx);
+                return;
+            }
+        };
+        let output = json_entity::generate_entity_code(&value, language, "Root", lang);
+        self.write_output(&output, window, cx);
+    }
+
+    /// 转换为：实体类与数据格式下拉菜单。
     fn convert_menu(lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let entity = cx.entity();
@@ -772,6 +812,21 @@ impl JsonFormatterView {
             .icon(menu_icon("file-code", theme.muted_foreground))
             .label(i18n::t(lang, "tools.json_formatter.convert_to"))
             .dropdown_menu(move |mut menu, _window, _cx| {
+                menu = menu.label(i18n::t(lang, "tools.json_formatter.entity_class"));
+                for language in ENTITY_LANGUAGES {
+                    let entity = entity.clone();
+                    let label = entity_language_label(lang, language);
+                    menu = menu.item(PopupMenuItem::new(label).on_click(
+                        move |_, window: &mut Window, cx: &mut gpui::App| {
+                            entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.convert_to_entity(language, lang, window, cx);
+                                }
+                            });
+                        },
+                    ));
+                }
+                menu = menu.separator();
                 menu = menu.label(i18n::t(lang, "tools.json_formatter.data_format"));
                 for (label_key, literal, format) in DATA_FORMATS {
                     let entity = entity.clone();
@@ -1339,6 +1394,14 @@ fn menu_icon(name: &'static str, color: gpui::Hsla) -> Icon {
 }
 
 /// 「转换为」菜单与错误前缀使用的格式名（URL 参数走 i18n，其余为字面量）。
+/// 实体类语言展示名：Python 为字面量，其余走 i18n。
+fn entity_language_label(lang: Lang, language: EntityLanguage) -> String {
+    match language.label_key() {
+        "" => "Python dataclass".to_string(),
+        key => i18n::t(lang, key).to_string(),
+    }
+}
+
 fn format_label(lang: Lang, format: DataFormat) -> String {
     for (label_key, literal, candidate) in DATA_FORMATS {
         if candidate != format {
