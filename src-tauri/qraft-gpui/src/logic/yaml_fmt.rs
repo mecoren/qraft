@@ -1,8 +1,14 @@
-//! YAML 格式化：多文档往返 + 可选递归键排序。
+//! YAML 格式化：多文档往返 + 可选递归键排序 + 注释重挂。
 //!
-//! 与前端 `yaml` 库的差异：`serde_yaml` 不保留注释与原始引号风格（降级为
-//!「语义等价」格式化）；多文档用 `---` 分隔保留。
+//! `serde_yaml` 只保留语义，不保留注释与锚点。这里在其输出上按「键名 +
+//! 出现顺序」把整行注释与行尾注释重挂回去：
+//! - 支持块映射与序列项的整行注释、行尾注释；
+//! - 注释缩进跟随格式化后的行缩进；
+//! - 锚点/别名与引号风格仍无法保留（记为已知差异）。
+//!
+//! 多文档用 `---` 分隔；每个文档独立格式化并重挂注释。
 
+use serde::Deserialize;
 use serde_yaml::{Mapping, Value};
 
 /// 格式化 YAML；空输入返回空串。
@@ -10,22 +16,44 @@ pub fn format(text: &str, sort_keys: bool) -> Result<String, String> {
     if text.trim().is_empty() {
         return Ok(String::new());
     }
-    let mut documents = Vec::new();
-    for document in serde_yaml::Deserializer::from_str(text) {
-        let mut value = Value::deserialize(document).map_err(|error| error.to_string())?;
-        if sort_keys {
-            sort_mapping(&mut value);
-        }
-        documents.push(value);
-    }
     let mut output = String::new();
-    for (index, document) in documents.iter().enumerate() {
+    for (index, document) in split_documents(text).iter().enumerate() {
         if index > 0 {
             output.push_str("---\n");
         }
-        output.push_str(&serde_yaml::to_string(document).map_err(|error| error.to_string())?);
+        if document.trim().is_empty() {
+            continue;
+        }
+        let mut value = Value::deserialize(
+            serde_yaml::Deserializer::from_str(document)
+                .next()
+                .ok_or_else(|| "empty document".to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+        if sort_keys {
+            sort_mapping(&mut value);
+        }
+        let formatted = serde_yaml::to_string(&value).map_err(|error| error.to_string())?;
+        output.push_str(&reattach_comments(document, &formatted));
     }
     Ok(output)
+}
+
+/// 按顶层 `---` 行切分文档（行首/行尾空白容忍）。
+fn split_documents(text: &str) -> Vec<&str> {
+    let mut documents = Vec::new();
+    let mut start = 0usize;
+    let mut offset = 0usize;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.trim() == "---" {
+            documents.push(&text[start..offset]);
+            start = offset + line.len();
+        }
+        offset += line.len();
+    }
+    documents.push(&text[start..]);
+    documents
 }
 
 fn sort_mapping(value: &mut Value) {
@@ -55,7 +83,168 @@ fn sort_mapping(value: &mut Value) {
     }
 }
 
-use serde::Deserialize;
+#[derive(Debug, Default)]
+struct CommentEntry {
+    /// 行前的整行注释（已去掉行首空白）。
+    lines: Vec<String>,
+    /// 行尾注释（含 `#`）。
+    inline: Option<String>,
+}
+
+#[derive(Debug)]
+struct Anchor {
+    key: Option<String>,
+    entry: CommentEntry,
+}
+
+/// 从 `line` 提取用于对齐的键：映射键或序列项文本；纯注释/空行返回 `None`。
+fn line_key(line: &str) -> Option<String> {
+    let trimmed = line.trim_start();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let body = trimmed.strip_prefix("- ").unwrap_or(trimmed);
+    let body = body.trim_start();
+    if body.starts_with('#') {
+        return None;
+    }
+    if let Some((key, _)) = body.split_once(':') {
+        let key = key.trim();
+        if !key.is_empty() && !key.contains('#') {
+            return Some(format!("key:{key}"));
+        }
+    }
+    // 序列项：用去除行尾注释后的文本作为锚点。
+    let (content, _) = split_inline_comment(body);
+    let content = content.trim();
+    if content.is_empty() {
+        None
+    } else {
+        Some(format!("item:{content}"))
+    }
+}
+
+/// 拆分行尾注释；引号内的 `#` 不算注释。
+fn split_inline_comment(line: &str) -> (&str, Option<String>) {
+    let mut single = false;
+    let mut double = false;
+    for (index, ch) in line.char_indices() {
+        match ch {
+            '\'' if !double => single = !single,
+            '"' if !single => double = !double,
+            '#' if !single && !double => {
+                let before = &line[..index];
+                if before.ends_with(char::is_whitespace) || before.trim().is_empty() {
+                    return (
+                        before.trim_end(),
+                        Some(line[index..].trim_end().to_string()),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    (line.trim_end(), None)
+}
+
+/// 收集原始文档中每一行的注释锚点。
+fn collect_comments(document: &str) -> Vec<Anchor> {
+    let mut anchors = Vec::new();
+    let mut pending = Vec::new();
+    for line in document.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            pending.push(trimmed.to_string());
+            continue;
+        }
+        let (content, inline) = split_inline_comment(line);
+        let key = line_key(content);
+        anchors.push(Anchor {
+            key,
+            entry: CommentEntry {
+                lines: std::mem::take(&mut pending),
+                inline,
+            },
+        });
+    }
+    // 文末注释挂到最后一个锚点之后；没有锚点时作为独立条目。
+    if !pending.is_empty() {
+        anchors.push(Anchor {
+            key: None,
+            entry: CommentEntry {
+                lines: pending,
+                inline: None,
+            },
+        });
+    }
+    anchors
+}
+
+/// 把注释按「键名 + 出现顺序」重挂到格式化输出上。
+fn reattach_comments(document: &str, formatted: &str) -> String {
+    let anchors = collect_comments(document);
+    let mut used = vec![false; anchors.len()];
+    let mut output = String::new();
+    let mut emitted = 0usize;
+
+    for line in formatted.lines() {
+        let key = line_key(line);
+        let (content, _) = split_inline_comment(line);
+        let indent = line.len() - line.trim_start().len();
+        let mut matched = None;
+        if emitted < anchors.len()
+            && let Some(key_name) = key.as_ref()
+        {
+            for (index, anchor) in anchors.iter().enumerate().skip(emitted) {
+                if used[index] {
+                    continue;
+                }
+                if anchor.key.as_ref() == Some(key_name) {
+                    matched = Some(index);
+                    break;
+                }
+            }
+        }
+        if let Some(index) = matched {
+            used[index] = true;
+            let anchor = &anchors[index];
+            for comment in &anchor.entry.lines {
+                output.push_str(&" ".repeat(indent));
+                output.push_str(comment);
+                output.push('\n');
+            }
+            output.push_str(content);
+            if let Some(inline) = anchor.entry.inline.as_ref() {
+                output.push(' ');
+                output.push_str(inline);
+            }
+            output.push('\n');
+            while emitted < used.len() && used[emitted] {
+                emitted += 1;
+            }
+        } else {
+            output.push_str(line);
+            output.push('\n');
+        }
+    }
+
+    // 未匹配到的整行注释（例如格式化丢掉的结构）追加在文末。
+    let mut trailing = Vec::new();
+    for (index, anchor) in anchors.iter().enumerate() {
+        if !used[index] {
+            trailing.extend(anchor.entry.lines.iter().cloned());
+        }
+    }
+    for comment in trailing {
+        output.push_str(&comment);
+        output.push('\n');
+    }
+
+    output
+}
 
 #[cfg(test)]
 mod tests {
@@ -82,5 +271,25 @@ mod tests {
     fn rejects_invalid_yaml() {
         assert!(format("a: [1,", false).is_err());
         assert_eq!(format("   ", false).unwrap(), "");
+    }
+
+    #[test]
+    fn keeps_full_line_and_inline_comments() {
+        let source = "# header\na: 1 # inline\n# before b\nb:\n  c: 2 # c-inline\n";
+        let output = format(source, false).unwrap();
+        assert!(output.contains("# header"), "missing header: {output}");
+        assert!(output.contains("# inline"), "missing inline: {output}");
+        assert!(output.contains("# before b"), "missing before b: {output}");
+        assert!(output.contains("# c-inline"), "missing c-inline: {output}");
+    }
+
+    #[test]
+    fn comments_follow_sorted_keys() {
+        let source = "# about b\nb: 2\n# about a\na: 1\n";
+        let output = format(source, true).unwrap();
+        let about_a = output.find("# about a").unwrap();
+        let key_a = output.find("a:").unwrap();
+        assert!(about_a < key_a);
+        assert!(output.find("# about b").unwrap() < output.find("b:").unwrap());
     }
 }
