@@ -11,6 +11,7 @@
 
 
 use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui::component::input::{Editor, EditorState, Input, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::SelectState;
@@ -29,6 +30,89 @@ use crate::service::tools::{ToolService, input_text};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 use crate::ui::tools::json_ops;
+
+
+/// 排序菜单分组：与 Tauri `SORT_MENU_GROUPS` 同构（组名 + 组内条目）。
+/// 一组排序菜单：组标题键 + 组内条目（标签键、模式、是否降序）。
+type SortGroup = (&'static str, &'static [(&'static str, json_ops::SortMode, bool)]);
+
+const SORT_GROUPS: [SortGroup; 3] = [
+    (
+        "tools.json_formatter.sort_group_basic",
+        &[
+            (
+                "tools.json_formatter.sort_alpha_asc",
+                json_ops::SortMode::Alpha,
+                false,
+            ),
+            (
+                "tools.json_formatter.sort_alpha_desc",
+                json_ops::SortMode::Alpha,
+                true,
+            ),
+            (
+                "tools.json_formatter.sort_alpha_insensitive_asc",
+                json_ops::SortMode::AlphaInsensitive,
+                false,
+            ),
+            (
+                "tools.json_formatter.sort_alpha_insensitive_desc",
+                json_ops::SortMode::AlphaInsensitive,
+                true,
+            ),
+        ],
+    ),
+    (
+        "tools.json_formatter.sort_group_natural",
+        &[
+            (
+                "tools.json_formatter.sort_natural_asc",
+                json_ops::SortMode::Natural,
+                false,
+            ),
+            (
+                "tools.json_formatter.sort_natural_desc",
+                json_ops::SortMode::Natural,
+                true,
+            ),
+        ],
+    ),
+    (
+        "tools.json_formatter.sort_group_special",
+        &[
+            (
+                "tools.json_formatter.sort_length_asc",
+                json_ops::SortMode::Length,
+                false,
+            ),
+            (
+                "tools.json_formatter.sort_length_desc",
+                json_ops::SortMode::Length,
+                true,
+            ),
+            (
+                "tools.json_formatter.sort_hex_asc",
+                json_ops::SortMode::Hex,
+                false,
+            ),
+            (
+                "tools.json_formatter.sort_hex_desc",
+                json_ops::SortMode::Hex,
+                true,
+            ),
+            (
+                "tools.json_formatter.sort_reverse",
+                json_ops::SortMode::Reverse,
+                false,
+            ),
+            (
+                "tools.json_formatter.sort_random",
+                json_ops::SortMode::Random,
+                false,
+            ),
+        ],
+    ),
+];
 
 /// 缩进选项；`Tab` 走后端 `use_tabs`，其余为空格数。
 const INDENT_OPTIONS: [&str; 4] = ["2", "4", "8", "Tab"];
@@ -507,6 +591,167 @@ impl JsonFormatterView {
         cx.notify();
     }
 
+
+    /// 按指定模式排序键；结果写入输出框（与 Tauri 前端排序分支一致）。
+    fn sort_by_mode(
+        &mut self,
+        mode: json_ops::SortMode,
+        descending: bool,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let text = self.input().read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let value = match json_ops::parse_smart(&text) {
+            Ok(value) => value,
+            Err(error) => {
+                let prefix = i18n::t(lang, "tools.json_formatter.sort_failed");
+                self.write_output(&format!("{prefix}{error}"), window, cx);
+                return;
+            }
+        };
+        let sorted = json_ops::sort_json_keys_by(&value, mode, descending);
+        let (indent, use_tabs) = self.indent_value(cx);
+        let pad = if use_tabs {
+            String::from("\t")
+        } else {
+            " ".repeat(usize::try_from(indent).unwrap_or(2))
+        };
+        let pretty = match serde_json::to_string_pretty(&sorted) {
+            Ok(pretty) => pad_json(&pretty, &pad),
+            Err(_) => return,
+        };
+        self.write_output(&pretty, window, cx);
+    }
+
+    /// 时间戳批量互转：写回输入框后重新格式化，并报告转换条数。
+    fn convert_timestamps(
+        &mut self,
+        to_date: bool,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let text = self.input().read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let value = match json_ops::parse_smart(&text) {
+            Ok(value) => value,
+            Err(error) => {
+                let prefix = i18n::t(lang, "tools.json_formatter.parse_failed");
+                self.notice = Some(format!("{prefix}{error}"));
+                cx.notify();
+                return;
+            }
+        };
+        let (converted, count) = if to_date {
+            json_ops::timestamps_to_dates(&value)
+        } else {
+            json_ops::dates_to_timestamps(&value)
+        };
+        if count == 0 {
+            self.notice = Some(i18n::t(lang, "tools.json_formatter.timestamp_none").to_string());
+            cx.notify();
+            return;
+        }
+        let (indent, use_tabs) = self.indent_value(cx);
+        let pad = if use_tabs {
+            String::from("\t")
+        } else {
+            " ".repeat(usize::try_from(indent).unwrap_or(2))
+        };
+        let pretty = match serde_json::to_string_pretty(&converted) {
+            Ok(pretty) => pad_json(&pretty, &pad),
+            Err(_) => return,
+        };
+        let input = self.input().clone();
+        input.update(cx, |state, cx| state.set_value(&pretty, window, cx));
+        self.format(window, cx);
+        self.notice = Some(i18n::t_with(
+            lang,
+            "tools.json_formatter.timestamp_applied",
+            &[("count", &count.to_string())],
+        ));
+        cx.notify();
+    }
+
+    /// 排序下拉菜单（三组模式，对齐 Tauri `SORT_MENU_GROUPS`）。
+    fn sort_menu(lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let entity = cx.entity();
+        Button::new("json-sort")
+            .ghost()
+            .compact()
+            .h(px(26.))
+            .px(px(6.))
+            .text_size(px(12.))
+            .icon(menu_icon("arrow-down-a-z", theme.muted_foreground))
+            .label(i18n::t(lang, "tools.json_formatter.sort"))
+            .dropdown_menu(move |mut menu, _window, _cx| {
+                for (group_index, (group_key, entries)) in SORT_GROUPS.iter().enumerate() {
+                    if group_index > 0 {
+                        menu = menu.separator();
+                    }
+                    menu = menu.label(i18n::t(lang, group_key));
+                    for (label_key, mode, descending) in *entries {
+                        let entity = entity.clone();
+                        let label = i18n::t(lang, label_key);
+                        let (mode, descending) = (*mode, *descending);
+                        menu = menu.item(PopupMenuItem::new(label).on_click(
+                            move |_, window: &mut Window, cx: &mut gpui::App| {
+                                entity.update(cx, |this, cx| {
+                                    if let Some(view) = this.json_formatter_mut() {
+                                        view.sort_by_mode(mode, descending, lang, window, cx);
+                                    }
+                                });
+                            },
+                        ));
+                    }
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
+    /// 时间戳互转下拉菜单。
+    fn timestamp_menu(lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let entity = cx.entity();
+        Button::new("json-timestamp")
+            .ghost()
+            .compact()
+            .h(px(26.))
+            .px(px(6.))
+            .text_size(px(12.))
+            .icon(menu_icon("clock", theme.muted_foreground))
+            .label(i18n::t(lang, "tools.json_formatter.timestamp"))
+            .dropdown_menu(move |menu, _window, _cx| {
+                let mut menu = menu;
+                for (label_key, to_date) in [
+                    ("tools.json_formatter.timestamp_to_date", true),
+                    ("tools.json_formatter.timestamp_to_timestamp", false),
+                ] {
+                    let entity = entity.clone();
+                    let label = i18n::t(lang, label_key);
+                    menu = menu.item(PopupMenuItem::new(label).on_click(
+                        move |_, window: &mut Window, cx: &mut gpui::App| {
+                            entity.update(cx, |this, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.convert_timestamps(to_date, lang, window, cx);
+                                }
+                            });
+                        },
+                    ));
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
     /// 输出面板状态徽标：结构统计 + 输入/输出字节 + 耗时（对齐 Tauri `StatsMetaBadge`）。
     fn stats_badge(&self, lang: Lang, cx: &App) -> Option<AnyElement> {
         let theme = cx.theme();
@@ -701,17 +946,8 @@ impl JsonFormatterView {
                 }
             }),
         ));
-        input_actions.push(config::header_action(
-            "json-sort",
-            i18n::t(lang, "tools.json_formatter.sort"),
-            Some("arrow-down-a-z"),
-            cx,
-            cx.listener(|this: &mut ToolView, _, window, cx| {
-                if let Some(view) = this.json_formatter_mut() {
-                    view.format_with(view.minify, true, window, cx);
-                }
-            }),
-        ));
+        input_actions.push(Self::sort_menu(lang, cx));
+        input_actions.push(Self::timestamp_menu(lang, cx));
         input_actions.push(config::header_action(
             "json-clear",
             i18n::t(lang, "tools.json_formatter.clear"),
@@ -908,6 +1144,14 @@ fn notice_bar(text: &str, cx: &App) -> AnyElement {
         .text_color(theme.muted_foreground)
         .child(text.to_string())
         .into_any_element()
+}
+
+/// 菜单触发按钮的图标；与 `config::header_action` 同尺寸（14px）。
+fn menu_icon(name: &'static str, color: gpui::Hsla) -> Icon {
+    Icon::empty()
+        .path(crate::ui::icon_path(name))
+        .size(px(14.))
+        .text_color(color)
 }
 
 /// 把 `serde_json::to_string_pretty` 的两空格缩进替换成当前缩进档位。
