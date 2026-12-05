@@ -15,7 +15,7 @@ use gpui::component::input::{Editor, EditorState, Input, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::SelectState;
 use jsonpath_rust::JsonPath as _;
-use gpui::component::{ActiveTheme, IndexPath, Sizable};
+use gpui::component::{ActiveTheme, Icon, IndexPath, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
@@ -28,6 +28,7 @@ use crate::i18n::{self, Lang};
 use crate::service::tools::{ToolService, input_text};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
+use crate::ui::tools::json_ops;
 
 /// 缩进选项；`Tab` 走后端 `use_tabs`，其余为空格数。
 const INDENT_OPTIONS: [&str; 4] = ["2", "4", "8", "Tab"];
@@ -103,6 +104,7 @@ pub struct JsonFormatterView {
     error_location: Option<(usize, usize)>,
     stats: Option<Stats>,
     meta: Option<OutputMeta>,
+    notice: Option<String>,
     task: Option<Task<()>>,
 }
 
@@ -167,6 +169,7 @@ impl JsonFormatterView {
             error_location: None,
             stats: None,
             meta: None,
+            notice: None,
             task: None,
         };
         if std::env::var("QRAFT_GPUI_JSON_PATH_RUN").is_ok() {
@@ -336,6 +339,7 @@ impl JsonFormatterView {
         self.error_location = None;
         self.stats = None;
         self.meta = None;
+        self.notice = None;
         cx.notify();
     }
 
@@ -359,6 +363,7 @@ impl JsonFormatterView {
         self.error_location = None;
         self.stats = None;
         self.meta = None;
+        self.notice = None;
 
         if text.trim().is_empty() {
             self.output()
@@ -422,11 +427,90 @@ impl JsonFormatterView {
         }));
     }
 
-    /// 输出面板底部 26px 状态行：结构统计 + 输入/输出字节 + 耗时。
-    fn footer(&self, lang: Lang, cx: &App) -> Option<AnyElement> {
+    /// 转义 / 去除转义 / 展开嵌套都会直接改写输出框；统一清理上一轮结果。
+    fn write_output(&mut self, text: &str, window: &mut Window, cx: &mut Context<ToolView>) {
+        let output = self.output().clone();
+        output.update(cx, |state, cx| state.set_value(text, window, cx));
+        self.error = None;
+        self.error_location = None;
+        self.stats = None;
+        self.meta = None;
+        self.notice = None;
+        cx.notify();
+    }
+
+    /// 转义：输入原样保留，`JSON.stringify` 结果写入输出框。
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let text = self.input().read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let escaped = json_ops::escape_json_string(&text);
+        self.write_output(&escaped, window, cx);
+    }
+
+    /// 去除转义：解析失败时把错误文本写入输出框（与 Tauri 一致，不打断输入）。
+    fn unescape(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
+        let text = self.input().read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        match json_ops::unescape_json_string(&text) {
+            Ok(raw) => self.write_output(&raw, window, cx),
+            Err(error) => {
+                let prefix = i18n::t(lang, "tools.json_formatter.unescape_failed");
+                self.write_output(&format!("{prefix}{error}"), window, cx);
+            }
+        }
+    }
+
+    /// 展开嵌套：字符串叶子里的 JSON 文本展开后写回输入，再触发一次格式化。
+    fn expand_nested(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
+        let text = self.input().read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let parsed = match json_ops::parse_smart(&text) {
+            Ok(value) => value,
+            Err(error) => {
+                let prefix = i18n::t(lang, "tools.json_formatter.parse_failed");
+                self.notice = Some(format!("{prefix}{error}"));
+                cx.notify();
+                return;
+            }
+        };
+        let (expanded, count) = json_ops::expand_nested_json(&parsed);
+        if count == 0 {
+            self.notice = Some(i18n::t(lang, "tools.json_formatter.expand_none").to_string());
+            cx.notify();
+            return;
+        }
+        let (indent, _) = self.indent_value(cx);
+        let pretty = match &expanded {
+            serde_json::Value::Object(_) | serde_json::Value::Array(_) => {
+                let pad = " ".repeat(usize::try_from(indent).unwrap_or(2));
+                match serde_json::to_string_pretty(&expanded) {
+                    Ok(pretty) => pad_json(&pretty, &pad),
+                    Err(_) => text,
+                }
+            }
+            _ => text,
+        };
+        let input = self.input().clone();
+        input.update(cx, |state, cx| state.set_value(&pretty, window, cx));
+        self.format(window, cx);
+        self.notice = Some(i18n::t_with(
+            lang,
+            "tools.json_formatter.expand_applied",
+            &[("count", &count.to_string())],
+        ));
+        cx.notify();
+    }
+
+    /// 输出面板状态徽标：结构统计 + 输入/输出字节 + 耗时（对齐 Tauri `StatsMetaBadge`）。
+    fn stats_badge(&self, lang: Lang, cx: &App) -> Option<AnyElement> {
         let theme = cx.theme();
         let mut parts = Vec::new();
-
         if let Some(stats) = &self.stats {
             let objects = stats.objects.to_string();
             let arrays = stats.arrays.to_string();
@@ -443,7 +527,6 @@ impl JsonFormatterView {
                 ],
             ));
         }
-
         if let Some(meta) = &self.meta {
             let input = meta.input_bytes.to_string();
             let output = meta.output_bytes.to_string();
@@ -454,26 +537,83 @@ impl JsonFormatterView {
                 &[("input", &input), ("output", &output), ("ms", &ms)],
             ));
         }
-
         if parts.is_empty() {
             return None;
         }
         Some(
             div()
                 .flex_shrink_0()
-                .flex()
-                .items_center()
-                .h(px(26.))
-                .w_full()
+                .min_w_0()
+                .max_w(px(360.))
                 .overflow_hidden()
-                .border_t_1()
-                .border_color(theme.border)
-                .px(px(8.))
                 .text_size(px(11.))
                 .text_color(theme.muted_foreground)
                 .child(div().truncate().child(parts.join(" · ")))
                 .into_any_element(),
         )
+    }
+
+    /// 输出视图三态切换（文本 / 树形 / JSONPath），带选中态；对齐 Tauri `OutputViewToggle`。
+    fn view_toggle(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let jsonpath = self.show_jsonpath;
+        let tree = !jsonpath && self.tree_mode;
+        let text = !jsonpath && !tree;
+        div()
+            .flex()
+            .overflow_hidden()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(theme.border)
+            .child(view_segment(
+                "json-view-text",
+                i18n::t(lang, "tools.json_formatter.text_view_label"),
+                "file-text",
+                text,
+                cx,
+                |this, _, cx| {
+                    if let Some(view) = this.json_formatter_mut() {
+                        if view.tree_mode {
+                            view.toggle_tree(cx);
+                        }
+                        if view.show_jsonpath {
+                            view.toggle_jsonpath(cx);
+                        }
+                    }
+                },
+            ))
+            .child(view_segment(
+                "json-view-tree",
+                i18n::t(lang, "tools.json_formatter.tree_view_label"),
+                "list-tree",
+                tree,
+                cx,
+                |this, _, cx| {
+                    if let Some(view) = this.json_formatter_mut() {
+                        if !view.tree_mode {
+                            view.toggle_tree(cx);
+                        }
+                        if view.show_jsonpath {
+                            view.toggle_jsonpath(cx);
+                        }
+                    }
+                },
+            ))
+            .child(view_segment(
+                "json-view-jsonpath",
+                i18n::t(lang, "tools.json_formatter.jsonpath_view_label"),
+                "braces",
+                jsonpath,
+                cx,
+                |this, _, cx| {
+                    if let Some(view) = this.json_formatter_mut()
+                        && !view.show_jsonpath
+                    {
+                        view.toggle_jsonpath(cx);
+                    }
+                },
+            ))
+            .into_any_element()
     }
 
     #[allow(clippy::too_many_lines)] // 单一视图树
@@ -485,7 +625,13 @@ impl JsonFormatterView {
         } else {
             i18n::t(lang, "tools.json_formatter.format")
         };
-        let input_actions = vec![
+        let input_text = self.input().read(cx).value().to_string();
+        let output_text = self.output().read(cx).value().to_string();
+        let (tab_size, _) = self.indent_value(cx);
+        let tab_size = usize::try_from(tab_size).unwrap_or(2);
+        let eol = |text: &str| if text.contains("\r\n") { "CRLF" } else { "LF" };
+
+        let mut input_actions = vec![
             config::header_action(
                 "json-format",
                 format_label,
@@ -509,35 +655,77 @@ impl JsonFormatterView {
                 }),
             ),
             config::header_action(
-                "json-sort",
-                i18n::t(lang, "tools.json_formatter.sort"),
-                Some("arrow-down-a-z"),
+                "json-escape",
+                i18n::t(lang, "tools.json_formatter.escape"),
+                Some("quote"),
                 cx,
                 cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.json_formatter_mut() {
-                        view.format_with(view.minify, true, window, cx);
+                        view.escape(window, cx);
                     }
                 }),
             ),
             config::header_action(
-                "json-clear",
-                i18n::t(lang, "tools.json_formatter.clear"),
-                Some("eraser"),
+                "json-unescape",
+                i18n::t(lang, "tools.json_formatter.unescape"),
+                Some("remove-formatting"),
                 cx,
-                cx.listener(|this: &mut ToolView, _, window, cx| {
+                cx.listener(move |this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.json_formatter_mut() {
-                        view.clear(window, cx);
+                        view.unescape(lang, window, cx);
                     }
-                    cx.notify();
                 }),
             ),
         ];
+        if json_ops::looks_like_escaped_json(&input_text) {
+            input_actions.push(config::header_action(
+                "json-escaped-hint",
+                i18n::t(lang, "tools.json_formatter.escaped_hint"),
+                Some("zap"),
+                cx,
+                cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.json_formatter_mut() {
+                        view.unescape(lang, window, cx);
+                    }
+                }),
+            ));
+        }
+        input_actions.push(config::header_action(
+            "json-expand-nested",
+            i18n::t(lang, "tools.json_formatter.expand_nested"),
+            Some("chevrons-up-down"),
+            cx,
+            cx.listener(move |this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.json_formatter_mut() {
+                    view.expand_nested(lang, window, cx);
+                }
+            }),
+        ));
+        input_actions.push(config::header_action(
+            "json-sort",
+            i18n::t(lang, "tools.json_formatter.sort"),
+            Some("arrow-down-a-z"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.json_formatter_mut() {
+                    view.format_with(view.minify, true, window, cx);
+                }
+            }),
+        ));
+        input_actions.push(config::header_action(
+            "json-clear",
+            i18n::t(lang, "tools.json_formatter.clear"),
+            Some("eraser"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.json_formatter_mut() {
+                    view.clear(window, cx);
+                }
+                cx.notify();
+            }),
+        ));
 
-        let input_text = self.input().read(cx).value().to_string();
-        let output_text = self.output().read(cx).value().to_string();
-        let (tab_size, _) = self.indent_value(cx);
-        let tab_size = usize::try_from(tab_size).unwrap_or(2);
-        let eol = |text: &str| if text.contains("\r\n") { "CRLF" } else { "LF" };
+        let input_cursor = self.input().read(cx).cursor_position();
         let input_pane = config::editor_pane(
             i18n::t(lang, "tools.json_formatter.input_title").to_string(),
             input_actions,
@@ -549,8 +737,8 @@ impl JsonFormatterView {
                 .into_any_element(),
             config::editor_status(
                 &input_text,
-                self.input().read(cx).cursor_position().line + 1,
-                self.input().read(cx).cursor_position().character + 1,
+                input_cursor.line + 1,
+                input_cursor.character + 1,
                 tab_size,
                 eol(&input_text),
                 cx,
@@ -558,67 +746,25 @@ impl JsonFormatterView {
             cx,
         );
 
-        let output_actions = vec![
-            config::header_action(
-                "json-view-text",
-                i18n::t(lang, "tools.json_formatter.text_view_label"),
-                Some("align-left"),
-                cx,
-                cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        if view.tree_mode {
-                            view.toggle_tree(cx);
-                        }
-                        if view.show_jsonpath {
-                            view.toggle_jsonpath(cx);
-                        }
+        let mut output_actions = Vec::new();
+        if let Some(badge) = self.stats_badge(lang, cx) {
+            output_actions.push(badge);
+        }
+        output_actions.push(self.view_toggle(lang, cx));
+        output_actions.push(config::header_action(
+            "json-copy",
+            i18n::t(lang, "chrome.copy"),
+            Some("copy"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.json_formatter_mut() {
+                    let value = view.output().read(cx).value().to_string();
+                    if !value.is_empty() {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                     }
-                }),
-            ),
-            config::header_action(
-                "json-view-tree",
-                i18n::t(lang, "tools.json_formatter.tree_view_label"),
-                Some("list-tree"),
-                cx,
-                cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        if !view.tree_mode {
-                            view.toggle_tree(cx);
-                        }
-                        if view.show_jsonpath {
-                            view.toggle_jsonpath(cx);
-                        }
-                    }
-                }),
-            ),
-            config::header_action(
-                "json-view-jsonpath",
-                i18n::t(lang, "tools.json_formatter.jsonpath_view_label"),
-                Some("braces"),
-                cx,
-                cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.json_formatter_mut()
-                        && !view.show_jsonpath
-                    {
-                        view.toggle_jsonpath(cx);
-                    }
-                }),
-            ),
-            config::header_action(
-                "json-copy",
-                i18n::t(lang, "chrome.copy"),
-                Some("copy"),
-                cx,
-                cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.json_formatter_mut() {
-                        let value = view.output().read(cx).value().to_string();
-                        if !value.is_empty() {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
-                        }
-                    }
-                }),
-            ),
-        ];
+                }
+            }),
+        ));
 
         let output_body = if self.show_jsonpath {
             jsonpath_body(self, lang, cx)
@@ -660,7 +806,6 @@ impl JsonFormatterView {
                         .w_full()
                         .child(Editor::new(self.output()).readonly(true).h_full().w_full()),
                 )
-                .children(self.footer(lang, cx))
                 .into_any_element()
         };
         let output_pane = config::editor_pane(
@@ -692,12 +837,98 @@ impl JsonFormatterView {
             .flex_1()
             .min_h_0()
             .child(tab_bar(self, lang, cx))
+            .children(
+                self.notice
+                    .as_ref()
+                    .map(|notice| notice_bar(notice, cx)),
+            )
             .when(self.show_jsonpath, |this| {
                 this.child(jsonpath_bar(self, lang, cx))
             })
             .child(div().flex_1().min_h_0().child(split))
             .into_any_element()
     }
+}
+
+/// 输出视图切换段：选中态 `bg-accent`，未选中悬停同色（对齐 Tauri `OutputViewToggle`）。
+fn view_segment<F>(
+    id: &'static str,
+    label: &'static str,
+    icon: &'static str,
+    active: bool,
+    cx: &Context<ToolView>,
+    handler: F,
+) -> AnyElement
+where
+    F: Fn(&mut ToolView, &mut Window, &mut Context<ToolView>) + 'static,
+{
+    let theme = cx.theme();
+    let background = active.then_some(theme.accent);
+    let foreground = if active {
+        theme.accent_foreground
+    } else {
+        theme.muted_foreground
+    };
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .h(px(22.))
+        .px(px(8.))
+        .text_size(px(12.))
+        .text_color(foreground)
+        .cursor_pointer()
+        .when_some(background, gpui::Styled::bg)
+        .when(!active, |this| this.hover(|style| style.bg(theme.accent)))
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(icon))
+                .size(px(14.))
+                .text_color(foreground),
+        )
+        .child(label)
+        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+            handler(this, window, cx);
+        }))
+        .into_any_element()
+}
+
+/// 输入框下方的轻提示条（展开结果 / 智能解析失败等），不占用标题栏。
+fn notice_bar(text: &str, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .flex_shrink_0()
+        .mx(px(12.))
+        .mb(px(6.))
+        .px(px(8.))
+        .py(px(4.))
+        .rounded(px(4.))
+        .text_size(px(11.))
+        .text_color(theme.muted_foreground)
+        .child(text.to_string())
+        .into_any_element()
+}
+
+/// 把 `serde_json::to_string_pretty` 的两空格缩进替换成当前缩进档位。
+fn pad_json(text: &str, pad: &str) -> String {
+    if pad == "  " {
+        return text.to_string();
+    }
+    let mut output = String::with_capacity(text.len());
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            output.push('\n');
+            let depth = line.len() - line.trim_start_matches(' ').len();
+            for _ in 0..depth / 2 {
+                output.push_str(pad);
+            }
+            output.push_str(line.trim_start_matches(' '));
+        } else {
+            output.push_str(line);
+        }
+    }
+    output
 }
 
 /// 从后端错误文本中提取 `serde_json` 的 1-based `(行, 列)` 位置。

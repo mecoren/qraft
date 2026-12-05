@@ -11,6 +11,7 @@
 use gpui::{AnyElement, Context, IntoElement, Render, Window, div};
 
 pub mod config;
+pub mod json_ops;
 
 macro_rules! tool_views {
     ($( $variant:ident / $accessor:ident => $module:ident : $ty:ident @ $id:literal ),* $(,)?) => {
