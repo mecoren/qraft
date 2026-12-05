@@ -1,7 +1,7 @@
 //! JWT 解析器（M3）：调用 `qraft-core` 的 `jwt_parser`，只解码不验签。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Task, Window,
@@ -14,10 +14,10 @@ use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
 pub struct JwtParserView {
-    token: gpui::Entity<TextareaState>,
-    header: gpui::Entity<TextareaState>,
-    payload: gpui::Entity<TextareaState>,
-    signature: gpui::Entity<TextareaState>,
+    token: gpui::Entity<EditorState>,
+    header: gpui::Entity<EditorState>,
+    payload: gpui::Entity<EditorState>,
+    signature: gpui::Entity<EditorState>,
     error: Option<String>,
     status: Option<String>,
     task: Option<Task<()>>,
@@ -26,12 +26,12 @@ pub struct JwtParserView {
 impl JwtParserView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let token = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("text")
                 .placeholder(i18n::t(lang, "tools.jwt_parser.token_placeholder"))
         });
-        let header = cx.new(|cx| TextareaState::new(window, cx));
-        let payload = cx.new(|cx| TextareaState::new(window, cx));
-        let signature = cx.new(|cx| TextareaState::new(window, cx));
+        let header = cx.new(|cx| EditorState::new(window, cx).line_number(true).language("json"));
+        let payload = cx.new(|cx| EditorState::new(window, cx).line_number(true).language("json"));
+        let signature = cx.new(|cx| EditorState::new(window, cx).line_number(true).language("text"));
         Self {
             token,
             header,
@@ -177,10 +177,10 @@ impl JwtParserView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.token).h_full().w_full()),
+                    .child(Editor::new(&self.token).h_full().w_full()),
             );
 
-        let section = |title: &'static str, state: &gpui::Entity<TextareaState>, height: f32| {
+        let section = |title: &'static str, state: &gpui::Entity<EditorState>, height: f32| {
             div()
                 .flex()
                 .flex_col()
@@ -198,7 +198,7 @@ impl JwtParserView {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(Textarea::new(state).readonly(true).h_full().w_full()),
+                        .child(Editor::new(state).readonly(true).h_full().w_full()),
                 )
         };
 
@@ -224,7 +224,7 @@ impl JwtParserView {
                     ))
                     .child(
                         div().flex_1().min_h_0().w_full().child(
-                            Textarea::new(&self.signature)
+                            Editor::new(&self.signature)
                                 .readonly(true)
                                 .h_full()
                                 .w_full(),

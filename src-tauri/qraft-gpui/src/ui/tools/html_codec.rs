@@ -1,7 +1,7 @@
 //! HTML 编码/解码（M3）：方向 + 转义级别，左右分栏。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::tab::{Tab, TabBar};
@@ -19,8 +19,8 @@ use crate::ui::tools::config;
 pub struct HtmlCodecView {
     encode_mode: bool,
     level: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
-    input: gpui::Entity<TextareaState>,
-    output: gpui::Entity<TextareaState>,
+    input: gpui::Entity<EditorState>,
+    output: gpui::Entity<EditorState>,
 }
 
 impl HtmlCodecView {
@@ -34,11 +34,11 @@ impl HtmlCodecView {
             )
         });
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("html")
                 .placeholder(i18n::t(lang, "tools.html_codec.title_input"))
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("html")
                 .placeholder(i18n::t(lang, "tools.html_codec.title_output"))
         });
         Self {
@@ -120,7 +120,7 @@ impl HtmlCodecView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.input).h_full().w_full()),
+                    .child(Editor::new(&self.input).h_full().w_full()),
             );
 
         let actions = vec![
@@ -166,7 +166,7 @@ impl HtmlCodecView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.output).readonly(true).h_full().w_full()),
+                    .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
             );
 
         let half = ((window.viewport_size().width.as_f32() - 300.) / 2.).max(180.);

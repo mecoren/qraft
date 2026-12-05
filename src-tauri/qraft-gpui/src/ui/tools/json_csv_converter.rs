@@ -1,7 +1,7 @@
 //! JSON ↔ CSV 转换（M3）：方向、分隔符、表头/推断/深展平。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
@@ -21,8 +21,8 @@ use crate::ui::tools::config;
 pub struct JsonCsvView {
     json_to_csv: bool,
     delimiter: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
-    input: gpui::Entity<TextareaState>,
-    output: gpui::Entity<TextareaState>,
+    input: gpui::Entity<EditorState>,
+    output: gpui::Entity<EditorState>,
     header: bool,
     infer: bool,
     deep: bool,
@@ -40,11 +40,11 @@ impl JsonCsvView {
             )
         });
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("json")
                 .placeholder(i18n::t(lang, "tools.json_csv_converter.json_input"))
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("json")
                 .placeholder(i18n::t(lang, "tools.json_csv_converter.output_title"))
         });
         Self {
@@ -198,7 +198,7 @@ impl JsonCsvView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.input).h_full().w_full()),
+                    .child(Editor::new(&self.input).h_full().w_full()),
             );
 
         let actions = vec![
@@ -238,7 +238,7 @@ impl JsonCsvView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.output).readonly(true).h_full().w_full())
+                    .child(Editor::new(&self.output).readonly(true).h_full().w_full())
                     .into_any_element()
             },
             |error| config::error_banner(error, cx),

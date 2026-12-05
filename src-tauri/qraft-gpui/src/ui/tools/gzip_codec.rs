@@ -13,7 +13,7 @@ use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
@@ -32,8 +32,8 @@ const MAX_INPUT_BYTES: usize = 10 * 1024 * 1024;
 pub struct GzipCodecView {
     lang: Lang,
     compress: bool,
-    input: gpui::Entity<TextareaState>,
-    output: gpui::Entity<TextareaState>,
+    input: gpui::Entity<EditorState>,
+    output: gpui::Entity<EditorState>,
     /// 最近一次压缩的 (输入字节, gzip 字节)，解压方向为 `None`。
     ratio: Option<(usize, usize)>,
     error: Option<String>,
@@ -42,10 +42,10 @@ pub struct GzipCodecView {
 impl GzipCodecView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("text")
                 .placeholder(i18n::t(lang, "tools.gzip_codec.placeholder_compress_input"))
         });
-        let output = cx.new(|cx| TextareaState::new(window, cx));
+        let output = cx.new(|cx| EditorState::new(window, cx).line_number(true).language("text"));
         Self {
             lang,
             compress: true,
@@ -179,7 +179,7 @@ impl GzipCodecView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Textarea::new(&self.input).h_full().w_full())
+                .child(Editor::new(&self.input).h_full().w_full())
                 .into_any_element(),
             cx,
         );
@@ -221,7 +221,7 @@ impl GzipCodecView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.output).readonly(true).h_full().w_full())
+                    .child(Editor::new(&self.output).readonly(true).h_full().w_full())
                     .into_any_element()
             },
             |error| config::error_banner(error, cx),

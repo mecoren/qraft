@@ -4,7 +4,7 @@
 //! 后端错误消息自带 `L{line}:C{col}`，当前直接展示（可点击跳转留到 M4）。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
@@ -24,8 +24,8 @@ pub struct TomlFormatterView {
     indent: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     align_entries: bool,
     reorder_keys: bool,
-    input: gpui::Entity<TextareaState>,
-    output: gpui::Entity<TextareaState>,
+    input: gpui::Entity<EditorState>,
+    output: gpui::Entity<EditorState>,
     loading: bool,
     error: Option<String>,
     stats: Option<String>,
@@ -43,11 +43,11 @@ impl TomlFormatterView {
             )
         });
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("toml")
                 .placeholder(i18n::t(lang, "tools.toml_formatter.input_placeholder"))
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("toml")
                 .placeholder(i18n::t(lang, "tools.toml_formatter.output_placeholder"))
         });
 
@@ -228,7 +228,7 @@ impl TomlFormatterView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.input).h_full().w_full()),
+                    .child(Editor::new(&self.input).h_full().w_full()),
             );
 
         let format_label = i18n::t(lang, "tools.toml_formatter.format");
@@ -283,7 +283,7 @@ impl TomlFormatterView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Textarea::new(&self.output).readonly(true).h_full().w_full())
+                    .child(Editor::new(&self.output).readonly(true).h_full().w_full())
                     .into_any_element()
             },
             |error| config::error_banner(error, cx),

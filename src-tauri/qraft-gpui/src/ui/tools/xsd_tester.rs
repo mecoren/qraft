@@ -1,7 +1,7 @@
 //! XML/XSD 校验（M3，降级）：良构性 + 根元素声明检查。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
@@ -14,8 +14,8 @@ use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
 pub struct XsdTesterView {
-    xsd: gpui::Entity<TextareaState>,
-    xml: gpui::Entity<TextareaState>,
+    xsd: gpui::Entity<EditorState>,
+    xml: gpui::Entity<EditorState>,
     status: Option<String>,
     error: Option<String>,
 }
@@ -23,11 +23,11 @@ pub struct XsdTesterView {
 impl XsdTesterView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let xsd = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("xml")
                 .placeholder(i18n::t(lang, "tools.xml_xsd_tester.idle_hint"))
         });
         let xml = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("xml")
                 .placeholder(i18n::t(lang, "tools.xml_xsd_tester.structure_ok"))
         });
         Self {
@@ -64,7 +64,7 @@ impl XsdTesterView {
 
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
-        let pane = |title: String, state: &gpui::Entity<TextareaState>| {
+        let pane = |title: String, state: &gpui::Entity<EditorState>| {
             div()
                 .flex()
                 .flex_col()
@@ -82,7 +82,7 @@ impl XsdTesterView {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(Textarea::new(state).h_full().w_full()),
+                        .child(Editor::new(state).h_full().w_full()),
                 )
         };
         let actions = vec![

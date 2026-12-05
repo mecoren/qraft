@@ -18,7 +18,7 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui::component::input::{Input, InputState, Editor, EditorState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
@@ -1167,8 +1167,8 @@ pub struct TextProcessorView {
     extract: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     find: gpui::Entity<InputState>,
     replace: gpui::Entity<InputState>,
-    input: gpui::Entity<TextareaState>,
-    output: gpui::Entity<TextareaState>,
+    input: gpui::Entity<EditorState>,
+    output: gpui::Entity<EditorState>,
     regex_mode: bool,
     case_sensitive: bool,
     error: Option<String>,
@@ -1224,11 +1224,11 @@ impl TextProcessorView {
                 .placeholder(i18n::t(lang, "tools.json_minifier.replace_placeholder"))
         });
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("json")
                 .placeholder(i18n::t(lang, "tools.json_minifier.input_title"))
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("json")
                 .placeholder(i18n::t(lang, "tools.json_minifier.output_title"))
         });
 
@@ -1550,7 +1550,7 @@ impl TextProcessorView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Textarea::new(&self.input).h_full().w_full())
+                .child(Editor::new(&self.input).h_full().w_full())
                 .into_any_element(),
             cx,
         );
@@ -1601,7 +1601,7 @@ impl TextProcessorView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Textarea::new(&self.output).readonly(true).h_full().w_full()),
+                .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
         );
         if let Some(error) = self.error.as_ref() {
             output_body = output_body.child(config::error_banner(error, cx));

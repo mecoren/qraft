@@ -1,7 +1,7 @@
 //! SQL 格式化（M3）：词法级排版，关键字大小写 / 缩进 / 压缩。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
@@ -20,8 +20,8 @@ pub struct SqlFormatterView {
     language: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     case: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     indent: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
-    input: gpui::Entity<TextareaState>,
-    output: gpui::Entity<TextareaState>,
+    input: gpui::Entity<EditorState>,
+    output: gpui::Entity<EditorState>,
     minify: bool,
     error: Option<String>,
 }
@@ -60,11 +60,11 @@ impl SqlFormatterView {
             )
         });
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("sql")
                 .placeholder(i18n::t(lang, "tools.sql_formatter.input_title"))
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("sql")
                 .placeholder(i18n::t(lang, "tools.sql_formatter.output_title"))
         });
         Self {
@@ -151,7 +151,7 @@ impl SqlFormatterView {
             ),
         ];
 
-        let pane = |title: String, state: &gpui::Entity<TextareaState>, readonly: bool| {
+        let pane = |title: String, state: &gpui::Entity<EditorState>, readonly: bool| {
             div()
                 .flex()
                 .flex_col()
@@ -169,7 +169,7 @@ impl SqlFormatterView {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(Textarea::new(state).readonly(readonly).h_full().w_full()),
+                        .child(Editor::new(state).readonly(readonly).h_full().w_full()),
                 )
         };
 
@@ -231,7 +231,7 @@ impl SqlFormatterView {
                                     .min_h_0()
                                     .w_full()
                                     .child(
-                                        Textarea::new(&self.output)
+                                        Editor::new(&self.output)
                                             .readonly(true)
                                             .h_full()
                                             .w_full(),

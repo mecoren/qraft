@@ -1,7 +1,7 @@
 //! YAML 格式化（M3）：多文档、可选键排序（`serde_yaml` 语义往返）。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState};
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
@@ -15,8 +15,8 @@ use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
 pub struct YamlFormatterView {
-    input: gpui::Entity<TextareaState>,
-    output: gpui::Entity<TextareaState>,
+    input: gpui::Entity<EditorState>,
+    output: gpui::Entity<EditorState>,
     sort_keys: bool,
     error: Option<String>,
 }
@@ -24,11 +24,11 @@ pub struct YamlFormatterView {
 impl YamlFormatterView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("yaml")
                 .placeholder(i18n::t(lang, "tools.yaml_formatter.input_title"))
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("yaml")
                 .placeholder(i18n::t(lang, "tools.yaml_formatter.output_title"))
         });
         Self {
@@ -77,7 +77,7 @@ impl YamlFormatterView {
             cx,
         )];
 
-        let pane = |title: String, state: &gpui::Entity<TextareaState>, readonly: bool| {
+        let pane = |title: String, state: &gpui::Entity<EditorState>, readonly: bool| {
             div()
                 .flex()
                 .flex_col()
@@ -95,7 +95,7 @@ impl YamlFormatterView {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(Textarea::new(state).readonly(readonly).h_full().w_full()),
+                        .child(Editor::new(state).readonly(readonly).h_full().w_full()),
                 )
         };
 
@@ -157,7 +157,7 @@ impl YamlFormatterView {
                                     .min_h_0()
                                     .w_full()
                                     .child(
-                                        Textarea::new(&self.output)
+                                        Editor::new(&self.output)
                                             .readonly(true)
                                             .h_full()
                                             .w_full(),

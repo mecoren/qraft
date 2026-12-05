@@ -1,7 +1,7 @@
 //! XML 格式化（M3）：quick-xml 事件往返，2 空格缩进。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
@@ -14,19 +14,19 @@ use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
 pub struct XmlFormatterView {
-    input: gpui::Entity<TextareaState>,
-    output: gpui::Entity<TextareaState>,
+    input: gpui::Entity<EditorState>,
+    output: gpui::Entity<EditorState>,
     error: Option<String>,
 }
 
 impl XmlFormatterView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("xml")
                 .placeholder(i18n::t(lang, "tools.xml_formatter.input_title"))
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("xml")
                 .placeholder(i18n::t(lang, "tools.xml_formatter.output_title"))
         });
         Self {
@@ -57,7 +57,7 @@ impl XmlFormatterView {
 
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
-        let pane = |title: String, state: &gpui::Entity<TextareaState>, readonly: bool| {
+        let pane = |title: String, state: &gpui::Entity<EditorState>, readonly: bool| {
             div()
                 .flex()
                 .flex_col()
@@ -75,7 +75,7 @@ impl XmlFormatterView {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(Textarea::new(state).readonly(readonly).h_full().w_full()),
+                        .child(Editor::new(state).readonly(readonly).h_full().w_full()),
                 )
         };
         let actions = vec![
@@ -136,7 +136,7 @@ impl XmlFormatterView {
                                     .min_h_0()
                                     .w_full()
                                     .child(
-                                        Textarea::new(&self.output)
+                                        Editor::new(&self.output)
                                             .readonly(true)
                                             .h_full()
                                             .w_full(),

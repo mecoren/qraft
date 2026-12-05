@@ -11,7 +11,7 @@
 
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
@@ -81,8 +81,8 @@ pub struct JsonFormatterView {
     indent: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     sort_keys: bool,
     minify: bool,
-    input: gpui::Entity<TextareaState>,
-    output: gpui::Entity<TextareaState>,
+    input: gpui::Entity<EditorState>,
+    output: gpui::Entity<EditorState>,
     loading: bool,
     error: Option<String>,
     error_location: Option<(usize, usize)>,
@@ -102,11 +102,20 @@ impl JsonFormatterView {
             )
         });
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(i18n::t(lang, "tools.json_formatter.input_title"))
+            let state = EditorState::new(window, cx)
+                .language("json")
+                .line_number(true)
+                .placeholder(i18n::t(lang, "tools.json_formatter.input_title"));
+            // 证据/开发覆盖：启动即填入 JSON 样本，便于截图核对高亮与行号。
+            match std::env::var("QRAFT_GPUI_JSON_SAMPLE") {
+                Ok(sample) => state.default_value(sample),
+                Err(_) => state,
+            }
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx)
+                .language("json")
+                .line_number(true)
                 .placeholder(i18n::t(lang, "tools.json_formatter.empty_output"))
         });
         Self {
@@ -336,7 +345,7 @@ impl JsonFormatterView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Textarea::new(&self.input).h_full().w_full())
+                .child(Editor::new(&self.input).h_full().w_full())
                 .into_any_element(),
             config::editor_status(&input_text, tab_size, eol(&input_text), cx),
             cx,
@@ -408,7 +417,7 @@ impl JsonFormatterView {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(Textarea::new(&self.output).readonly(true).h_full().w_full()),
+                        .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
                 )
                 .children(self.footer(lang, cx))
                 .into_any_element()

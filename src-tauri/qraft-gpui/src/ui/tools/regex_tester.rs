@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui::component::input::{Input, InputState, Editor, EditorState};
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
@@ -172,7 +172,7 @@ fn parse_match_result(extra: &Value) -> MatchResult {
 /// 正则测试工具视图。
 pub struct RegexTesterView {
     pattern: gpui::Entity<InputState>,
-    text: gpui::Entity<TextareaState>,
+    text: gpui::Entity<EditorState>,
     flags: FlagSet,
     matches: Vec<MatchRow>,
     match_count: u64,
@@ -188,7 +188,7 @@ impl RegexTesterView {
                 .placeholder(i18n::t(lang, "tools.regex_tester.pattern_placeholder"))
         });
         let text = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("text")
                 .placeholder(i18n::t(lang, "tools.regex_tester.text_placeholder"))
         });
 
@@ -290,7 +290,7 @@ impl RegexTesterView {
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(Textarea::new(&self.text).h_full().w_full())
+            .child(Editor::new(&self.text).h_full().w_full())
             .into_any_element();
         let left = config::text_pane(
             i18n::t(lang, "tools.regex_tester.text_title").to_string(),

@@ -12,7 +12,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState};
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
 use gpui::component::tab::{Tab, TabBar};
@@ -40,8 +40,8 @@ pub struct Base64View {
     strict: bool,
     hex_case_upper: bool,
     data_url_prefix: bool,
-    input: gpui::Entity<TextareaState>,
-    output: gpui::Entity<TextareaState>,
+    input: gpui::Entity<EditorState>,
+    output: gpui::Entity<EditorState>,
     file_name: Option<String>,
     file_bytes: Option<Vec<u8>>,
     error: Option<String>,
@@ -68,11 +68,11 @@ impl Base64View {
             )
         });
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("text")
                 .placeholder(i18n::t(lang, "tools.base64_codec.input_title"))
         });
         let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true).language("text")
                 .placeholder(i18n::t(lang, "tools.base64_codec.output_title"))
         });
         Self {
@@ -456,7 +456,7 @@ impl Base64View {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Textarea::new(&self.input).h_full().w_full())
+                .child(Editor::new(&self.input).h_full().w_full())
                 .into_any_element()
         };
 
@@ -486,7 +486,7 @@ impl Base64View {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(Textarea::new(&self.output).readonly(true).h_full().w_full()),
+                        .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
                 )
                 .children(self.status.as_ref().map(|status| {
                     div()

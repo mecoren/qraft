@@ -1,13 +1,13 @@
 //! 文本编辑器工作区（M6）：多标签 + 打开/保存/另存 + 查找替换 + 状态栏。
 //!
-//! GPUI 版按 CAP-01 降级：以 `TextareaState` 作为编辑内核，提供基础编辑
+//! GPUI 版按 CAP-01 降级：以 `EditorState` 作为编辑内核，提供基础编辑
 //! （输入/撤销/剪贴板），不含 Monaco 的多光标/折叠/LSP/语法高亮。
 //! 文件读写全在本地；超过 5MB 的文件只读（大文件窗口化留给后续里程碑）。
 
 use std::path::PathBuf;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState, Input, InputEvent, InputState};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -36,7 +36,7 @@ struct EditorTab {
 pub struct TextEditorView {
     tabs: Vec<EditorTab>,
     active: usize,
-    editor: gpui::Entity<TextareaState>,
+    editor: gpui::Entity<EditorState>,
     find: gpui::Entity<InputState>,
     replace: gpui::Entity<InputState>,
     find_visible: bool,
@@ -48,7 +48,7 @@ pub struct TextEditorView {
 impl TextEditorView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let editor = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            EditorState::new(window, cx).line_number(true)
                 .placeholder(i18n::t(lang, "tools.text_editor.no_open_editors"))
         });
         let find = cx.new(|cx| {
@@ -111,6 +111,43 @@ impl TextEditorView {
         count
     }
 
+    /// 按扩展名选择高亮语言；未知扩展名回退纯文本。
+    #[allow(clippy::needless_pass_by_ref_mut)]
+    fn refresh_language(&mut self, cx: &mut Context<ToolView>) {
+        let language = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.path.as_deref())
+            .and_then(|path| path.extension())
+            .and_then(|ext| ext.to_str())
+            .map_or("text", |ext| match ext.to_ascii_lowercase().as_str() {
+                "rs" => "rust",
+                "js" | "mjs" | "cjs" => "js",
+                "ts" | "mts" | "cts" => "ts",
+                "tsx" | "jsx" => "tsx",
+                "json" => "json",
+                "html" | "htm" => "html",
+                "css" => "css",
+                "md" | "markdown" | "mdx" => "md",
+                "yaml" | "yml" => "yaml",
+                "toml" => "toml",
+                "xml" | "xsd" | "svg" => "xml",
+                "sql" => "sql",
+                "py" => "py",
+                "sh" | "bash" => "sh",
+                "c" | "h" => "c",
+                "cc" | "cpp" | "hpp" => "cpp",
+                "go" => "go",
+                "java" => "java",
+                "rb" => "rb",
+                "php" => "php",
+                "lua" => "lua",
+                _ => "text",
+            });
+        self.editor
+            .update(cx, |state, cx| state.set_highlighter(language, cx));
+    }
+
     fn content(&self, cx: &gpui::App) -> String {
         self.editor.read(cx).value().to_string()
     }
@@ -131,6 +168,7 @@ impl TextEditorView {
         self.active = self.tabs.len() - 1;
         self.editor
             .update(cx, |state, cx| state.set_value("", window, cx));
+        self.refresh_language(cx);
         self.error = None;
         self.status = None;
         cx.notify();
@@ -198,6 +236,7 @@ impl TextEditorView {
         self.active = self.tabs.len() - 1;
         self.editor
             .update(cx, |state, cx| state.set_value(text, window, cx));
+        self.refresh_language(cx);
         self.error = None;
         self.status = None;
         cx.notify();
@@ -218,6 +257,7 @@ impl TextEditorView {
                 tab.saved_text.clone_from(&content);
                 tab.draft.clone_from(&content);
                 tab.dirty = false;
+                self.refresh_language(cx);
                 self.error = None;
                 self.status = Some(i18n::t(Lang::ZhCn, "tools.text_editor.toast_saved").to_string());
             }
@@ -250,6 +290,7 @@ impl TextEditorView {
                     tab.draft.clone_from(&content);
                     tab.dirty = false;
                 }
+                self.refresh_language(cx);
                 self.error = None;
                 self.status = Some(i18n::t(Lang::ZhCn, "tools.text_editor.toast_saved").to_string());
             }
@@ -280,6 +321,7 @@ impl TextEditorView {
             .unwrap_or_default();
         self.editor
             .update(cx, |state, cx| state.set_value(draft, window, cx));
+        self.refresh_language(cx);
         self.status = None;
         cx.notify();
     }
@@ -307,6 +349,7 @@ impl TextEditorView {
             self.editor
                 .update(cx, |state, cx| state.set_value(draft, window, cx));
         }
+        self.refresh_language(cx);
         self.error = None;
         self.status = None;
         cx.notify();
@@ -525,7 +568,7 @@ impl TextEditorView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Textarea::new(&self.editor).readonly(readonly).h_full().w_full())
+                .child(Editor::new(&self.editor).readonly(readonly).h_full().w_full())
                 .into_any_element()
         };
 
