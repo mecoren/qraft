@@ -266,7 +266,7 @@ impl JsonFormatterView {
         let theme = cx.theme();
         let rows = vec![
             config::config_row(
-                i18n::t(lang, "tools.json_formatter.data_format"),
+                i18n::t(lang, "tools.json_formatter.indent"),
                 None,
                 Select::new(&self.indent)
                     .small()
@@ -279,7 +279,6 @@ impl JsonFormatterView {
                 None,
                 Switch::new("json-sort-keys")
                     .checked(self.sort_keys)
-                    .label(i18n::t(lang, "tools.json_formatter.sort"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.json_formatter_mut() {
                             view.sort_keys = *checked;
@@ -294,7 +293,6 @@ impl JsonFormatterView {
                 None,
                 Switch::new("json-minify")
                     .checked(self.minify)
-                    .label(i18n::t(lang, "tools.json_formatter.minify"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.json_formatter_mut() {
                             view.minify = *checked;
@@ -326,7 +324,13 @@ impl JsonFormatterView {
                 }))
                 .into_any_element(),
         ];
-        let input_pane = config::text_pane(
+        let input_text = self.input.read(cx).value().to_string();
+        let output_text = self.output.read(cx).value().to_string();
+        let (tab_size, _) = self.indent_value(cx);
+        let tab_size = usize::try_from(tab_size).unwrap_or(2);
+        let eol = |text: &str| if text.contains("
+") { "CRLF" } else { "LF" };
+        let input_pane = config::editor_pane(
             i18n::t(lang, "tools.json_formatter.input_title").to_string(),
             input_actions,
             div()
@@ -335,6 +339,7 @@ impl JsonFormatterView {
                 .w_full()
                 .child(Textarea::new(&self.input).h_full().w_full())
                 .into_any_element(),
+            config::editor_status(&input_text, tab_size, eol(&input_text), cx),
             cx,
         );
 
@@ -409,10 +414,11 @@ impl JsonFormatterView {
                 .children(self.footer(lang, cx))
                 .into_any_element()
         };
-        let output_pane = config::text_pane(
+        let output_pane = config::editor_pane(
             i18n::t(lang, "tools.json_formatter.output_title").to_string(),
             output_actions,
             output_body,
+            config::editor_status(&output_text, tab_size, eol(&output_text), cx),
             cx,
         );
 
@@ -430,7 +436,7 @@ impl JsonFormatterView {
             .flex_1()
             .min_h_0()
             .child(config::config_section(
-                i18n::t(lang, "tools.json_formatter.format"),
+                i18n::t(lang, "tools.json_formatter.config_hint"),
                 rows,
                 cx,
             ))

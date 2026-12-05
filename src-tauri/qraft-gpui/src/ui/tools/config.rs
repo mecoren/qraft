@@ -23,24 +23,28 @@ pub fn config_section(
         .flex()
         .flex_col()
         .gap(px(6.))
+        .mx(px(12.))
+        .mt(px(12.))
+        .mb(px(6.))
         .px(px(12.))
         .py(px(8.))
-        .border_b_1()
-        .border_color(theme.border);
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover);
 
+    let mut header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(24.))
+        .text_size(px(11.))
+        .text_color(theme.muted_foreground)
+        .child("配置");
     if !header_hint.is_empty() {
-        container = container.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .h(px(22.))
-                .text_size(px(11.))
-                .text_color(theme.muted_foreground)
-                .child("配置")
-                .child(header_hint),
-        );
+        header = header.child(header_hint);
     }
+    container = container.child(header);
 
     container.children(rows)
 }
@@ -120,6 +124,56 @@ pub fn text_pane(
         .overflow_hidden()
         .child(pane_header(title, actions, theme.border, theme.popover))
         .child(body)
+        .into_any_element()
+}
+
+/// 带底部状态栏的编辑框（字符数 / 行数 / 缩进 / EOL），对齐 Tauri CodeEditor。
+pub fn editor_pane(
+    title: String,
+    actions: Vec<AnyElement>,
+    body: AnyElement,
+    status: AnyElement,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .flex_col()
+        .h_full()
+        .w_full()
+        .min_h_0()
+        .overflow_hidden()
+        .child(pane_header(title, actions, theme.border, theme.popover))
+        .child(body)
+        .child(status)
+        .into_any_element()
+}
+
+/// 编辑器状态栏：字符 / 行数 / 缩进 / EOL。
+pub fn editor_status(text: &str, tab_size: usize, eol: &str, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let chars = text.chars().count();
+    let lines = if text.is_empty() {
+        1
+    } else {
+        text.lines().count().max(1)
+    };
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(10.))
+        .h(px(22.))
+        .px(px(8.))
+        .border_t_1()
+        .border_color(theme.border)
+        .text_size(px(10.))
+        .text_color(theme.muted_foreground)
+        .child(format!("{chars} 字符"))
+        .child(format!("{lines} 行"))
+        .child(format!("空格:{tab_size}"))
+        .child(eol.to_string())
         .into_any_element()
 }
 
