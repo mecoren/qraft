@@ -31,7 +31,8 @@ mod ui;
 fn main() {
     boot::logging::init();
     // 文件关联/命令行：路径在窗口建立前入队，由 QraftShell 首次构造时取走。
-    boot::pending::push_args(std::env::args().skip(1));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    boot::pending::push_args(args.clone());
 
     match boot::data_dir::AppData::init() {
         Ok(data) => {
@@ -47,6 +48,8 @@ fn main() {
     // 单实例：已有 GPUI 实例时提示并退出。mutex 用 `-gpui` 后缀，与 Tauri
     // 的 `-sim` 互不干扰（两壳可同时运行）。
     let Some(_instance) = boot::single_instance::SingleInstance::acquire() else {
+        // 已有实例：把文件参数转发给它的轮询队列，再聚焦并提示。
+        boot::forward::push(&args);
         boot::single_instance::SingleInstance::notify_already_running();
         return;
     };

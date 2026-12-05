@@ -311,7 +311,6 @@ impl Base64View {
                 None,
                 Switch::new("base64-urlsafe")
                     .checked(self.url_safe)
-                    .label(i18n::t(lang, "tools.base64_codec.url_safe_label"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.base64_mut() {
                             view.url_safe = *checked;
@@ -329,7 +328,6 @@ impl Base64View {
                 None,
                 Switch::new("base64-hexcase")
                     .checked(self.hex_case_upper)
-                    .label(i18n::t(lang, "tools.base64_codec.hex_case_upper_label"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.base64_mut() {
                             view.hex_case_upper = *checked;
@@ -347,7 +345,6 @@ impl Base64View {
                 Some(i18n::t(lang, "tools.base64_codec.strict_hint")),
                 Switch::new("base64-strict")
                     .checked(self.strict)
-                    .label(i18n::t(lang, "tools.base64_codec.strict_label"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.base64_mut() {
                             view.strict = *checked;
@@ -365,7 +362,6 @@ impl Base64View {
                 None,
                 Switch::new("base64-dataurl")
                     .checked(self.data_url_prefix)
-                    .label(i18n::t(lang, "tools.base64_codec.data_url_prefix_aria"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.base64_mut() {
                             view.data_url_prefix = *checked;

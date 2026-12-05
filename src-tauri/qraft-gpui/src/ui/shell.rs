@@ -576,6 +576,9 @@ impl QraftShell {
         if !shell.is_popout() && shell.is_smart_detection_enabled() {
             shell.start_clipboard_watch(window, cx);
         }
+        if !shell.is_popout() {
+            shell.start_forward_watch(window, cx);
+        }
 
         // 文件关联/命令行：打开文本编辑器并载入第一个待打开文件。
         if let Some(path) = crate::boot::pending::take().into_iter().next()
@@ -869,6 +872,56 @@ impl QraftShell {
 
     pub const fn history_loading(&self) -> bool {
         self.history_loading
+    }
+
+    /// 轮询第二实例转发的文件参数（1s 一次），在文本编辑器中打开。
+    #[allow(clippy::unused_self)]
+    fn start_forward_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, async_cx| {
+            loop {
+                async_cx
+                    .background_executor()
+                    .timer(std::time::Duration::from_millis(1000))
+                    .await;
+                let executor = async_cx.background_executor().clone();
+                let paths = executor
+                    .spawn(async { crate::boot::forward::drain() })
+                    .await;
+                if paths.is_empty() {
+                    continue;
+                }
+                let alive = this
+                    .update_in(async_cx, |this, window, cx| {
+                        for path in paths {
+                            this.open_path_in_editor(path, window, cx);
+                        }
+                        window.activate_window();
+                        cx.notify();
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// 在文本编辑器中打开路径；自动切换到文本编辑器。
+    fn open_path_in_editor(
+        &mut self,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current_tool.map(|entry| entry.id) != Some(catalog::DEFAULT_TOOL_ID) {
+            self.open_tool(catalog::DEFAULT_TOOL_ID, window, cx);
+        }
+        if let Some(view) = &self.tool_view {
+            view.update(cx, |view, cx| {
+                view.open_editor_path(path, window, cx);
+            });
+        }
     }
 
     /// 启动剪贴板轮询（1.5s 一次；内容变化才重新探测）。

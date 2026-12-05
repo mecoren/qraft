@@ -7,11 +7,11 @@
 //! M1 只做「已有实例则提示并退出」。把已有窗口提到前台需要跨进程消息，
 //! 与 Tauri 插件同级的实现放到 M8。
 
-use std::ffi::c_void;
-
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows_sys::Win32::System::Threading::CreateMutexW;
-use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow,
+};
 
 /// GPUI 壳专用 mutex 名。不要与 Tauri 的 `{identifier}-sim` 相同。
 pub const MUTEX_NAME: &str = "cn.wait.qraft-gpui-sim";
@@ -47,18 +47,17 @@ impl SingleInstance {
         Some(Self { handle })
     }
 
-    /// 提示用户已有一个实例在运行。
+    /// 聚焦已有主窗口（Tauri 单实例插件的同款行为）。
     pub fn notify_already_running() {
-        let text = wide("Qraft 已在运行。\n\nQraft is already running.");
-        let caption = wide("Qraft");
-        // SAFETY: 两个字符串都以 NUL 结尾；窗口句柄传空表示无父窗口。
-        unsafe {
-            MessageBoxW(
-                std::ptr::null_mut::<c_void>(),
-                text.as_ptr(),
-                caption.as_ptr(),
-                MB_OK | MB_ICONINFORMATION,
-            );
+        let title = wide("Qraft");
+        // SAFETY: 标题以 NUL 结尾；句柄为空表示按标题查找。
+        let window = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+        if !window.is_null() {
+            // SAFETY: 句柄来自 FindWindowW；还原并置前是幂等操作。
+            unsafe {
+                ShowWindow(window, SW_RESTORE);
+                SetForegroundWindow(window);
+            }
         }
     }
 }
