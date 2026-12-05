@@ -91,24 +91,22 @@ impl PaletteId {
 
     fn table(self) -> &'static [(&'static str, ColorSpec)] {
         match self {
-            Self::System => generated::DAYLIGHT,
+            Self::System | Self::Daylight => generated::DAYLIGHT,
             Self::Obsidian => generated::OBSIDIAN,
             Self::DeepSea => generated::DEEP_SEA,
             Self::Twilight => generated::TWILIGHT,
             Self::EmeraldNight => generated::EMERALD_NIGHT,
-            Self::Daylight => generated::DAYLIGHT,
             Self::Custom => generated::CUSTOM,
         }
     }
 
     fn layers(self) -> &'static [(&'static str, f32)] {
         match self {
-            Self::System => generated::DAYLIGHT_LAYERS,
+            Self::System | Self::Daylight => generated::DAYLIGHT_LAYERS,
             Self::Obsidian => generated::OBSIDIAN_LAYERS,
             Self::DeepSea => generated::DEEP_SEA_LAYERS,
             Self::Twilight => generated::TWILIGHT_LAYERS,
             Self::EmeraldNight => generated::EMERALD_NIGHT_LAYERS,
-            Self::Daylight => generated::DAYLIGHT_LAYERS,
             Self::Custom => generated::CUSTOM_LAYERS,
         }
     }

@@ -22,6 +22,7 @@ const MENU_WIDTH: f32 = 200.;
 const RELEASES_URL: &str = "https://github.com/mecoren/qraft/releases";
 
 /// 渲染关于面板（遮罩由 `overlays` 负责）。
+#[allow(clippy::too_many_lines)]
 pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
@@ -187,6 +188,7 @@ fn menu_item(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
@@ -338,6 +340,7 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 fn changelog_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
@@ -385,6 +388,7 @@ fn changelog_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
         .into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 fn version_card(
     shell: &QraftShell,
     version: &Version,

@@ -71,7 +71,7 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
             )
         });
         shell.update(cx, |shell, cx| {
-            shell.install_appearance_observer(window, cx)
+            shell.install_appearance_observer(window, cx);
         });
         shell
     })?;

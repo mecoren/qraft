@@ -28,6 +28,7 @@ const HEIGHT: f32 = 620.;
 const MENU_WIDTH: f32 = 176.;
 
 /// 渲染设置面板（含遮罩由 `overlays` 负责）。
+#[allow(clippy::too_many_lines)]
 pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
@@ -399,6 +400,7 @@ fn palette_name(lang: Lang, palette: PaletteId) -> &'static str {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
@@ -581,7 +583,7 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             i18n::t(lang, "settings.confirm_clear"),
             "",
             shell.confirm_on_clear(),
-            |this, window, cx| this.toggle_confirm_on_clear(window, cx),
+            QraftShell::toggle_confirm_on_clear,
             cx,
         ))
         .child(field_label(i18n::t(lang, "settings.language_label"), theme))
@@ -726,6 +728,7 @@ fn tools_tab_button(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_lines, clippy::let_and_return)]
 fn editor_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
@@ -909,7 +912,7 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
                             } else if value.is_empty() {
                                 i18n::t(lang, "settings.shortcut_none").to_string()
                             } else {
-                                value.clone()
+                                value
                             }),
                     )
                     .child(

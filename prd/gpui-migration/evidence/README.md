@@ -1,0 +1,40 @@
+# 证据采集与对照方法（GPUI 迁移）
+
+本目录截图全部由固定流程采集，便于与 `baseline/` 的 Tauri 参考并排核对。
+
+## 参考基准（Tauri 版）
+
+`baseline/` 由 Vite dev server（`pnpm dev`，127.0.0.1:14200）在 ZCode 内置浏览器中以
+**1216×800** 视口截取；窗口 chrome（标题栏/窗控）不包含在内，仅用于页面内容对照。
+工具页基准为真实 React 界面；设置/关于/搜索/命令面板为真实弹层。
+
+## GPUI 证据
+
+`evidence/p1-*.png`、`p2-*.png`、`p3-*.png`、`p4-*.png`：
+
+```powershell
+# 需要先构建：CARGO_TARGET_DIR=C:/qraft-target cargo build -p qraft-gpui
+pwsh -File C:\Users\wait\AppData\Local\Temp\qraft-capture.ps1 `
+  -Out prd/gpui-migration/evidence/<name>.png `
+  -Tool <toolId> -Overlay settings|about|search|palette `
+  -Menu theme|font|general|tools|shortcuts -Section changelog|licenses|components `
+  -Wait 3
+```
+
+脚本行为：`QRAFT_GPUI_THEME=light` 固定亮色；`MoveWindow` 固定 1200×800；
+`PrintWindow(PW_RENDERFULLCONTENT)` 抓取窗口客户区。
+
+`QRAFT_GPUI_PREFS` 可指向隔离的 `prefs.json`，避免证据采集改写真实偏好。
+
+## 环境变量（开发/证据）
+
+| 变量 | 作用 |
+| ---- | ---- |
+| `QRAFT_GPUI_THEME` | `light` / `dark` 覆盖主题 |
+| `QRAFT_GPUI_PALETTE` | 覆盖调色板 id |
+| `QRAFT_GPUI_TOOL` | 启动即打开指定工具 |
+| `QRAFT_GPUI_OVERLAY` | 启动即打开 `settings` / `about` / `search` / `palette` |
+| `QRAFT_GPUI_SETTINGS_MENU` | 设置页初始分区 |
+| `QRAFT_GPUI_ABOUT_SECTION` | 关于页初始分区 |
+| `QRAFT_GPUI_SEARCH_MODE` | 全局搜索初始模式 `text` |
+| `QRAFT_GPUI_PREFS` | `prefs.json` 路径覆盖（隔离测试） |

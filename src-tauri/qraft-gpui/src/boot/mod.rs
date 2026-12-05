@@ -4,7 +4,7 @@
 
 pub mod data_dir;
 pub mod link;
-pub mod pending;
 pub mod logging;
+pub mod pending;
 pub mod single_instance;
 pub mod window;

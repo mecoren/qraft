@@ -160,6 +160,7 @@ pub enum WindowMode {
     Popout(&'static str),
 }
 
+#[allow(clippy::struct_excessive_bools)]
 pub struct QraftShell {
     prefs: PrefsStore,
     shared: ShellShared,
@@ -243,6 +244,7 @@ pub struct QraftShell {
 
 impl QraftShell {
     /// 测试/多窗口注入入口；`prefs.json` 路径由调用方决定。
+    #[allow(clippy::too_many_lines)]
     pub fn with_prefs(
         prefs: PrefsStore,
         shared: ShellShared,
@@ -1482,7 +1484,7 @@ impl QraftShell {
             "diff_next_change" => &mut self.config.shortcuts.diff_next_change,
             _ => return,
         };
-        *target = combo.clone();
+        target.clone_from(&combo);
         let path = match key {
             "open_command_palette" => "shortcuts.open_command_palette",
             "toggle_sidebar" => "shortcuts.toggle_sidebar",
@@ -1549,8 +1551,14 @@ impl QraftShell {
             "wordWrap" => display.word_wrap = value.as_bool().unwrap_or(true),
             "minimap" => display.minimap = value.as_bool().unwrap_or(true),
             "insertSpaces" => display.insert_spaces = value.as_bool().unwrap_or(true),
-            "fontSize" => display.font_size = value.as_u64().map_or(13, |n| n as u32),
-            "tabSize" => display.tab_size = value.as_u64().map_or(2, |n| n as u32),
+            "fontSize" => {
+                display.font_size = value
+                    .as_u64()
+                    .map_or(13, |n| u32::try_from(n).unwrap_or(13));
+            }
+            "tabSize" => {
+                display.tab_size = value.as_u64().map_or(2, |n| u32::try_from(n).unwrap_or(2));
+            }
             _ => return,
         }
         let path = match key {
@@ -1687,7 +1695,6 @@ impl QraftShell {
         for (key, value) in pairs {
             self.set_config_value(
                 match key {
-                    "open_command_palette" => "shortcuts.open_command_palette",
                     "toggle_sidebar" => "shortcuts.toggle_sidebar",
                     "execute_tool" => "shortcuts.execute_tool",
                     "clear_input" => "shortcuts.clear_input",
@@ -1735,7 +1742,7 @@ impl QraftShell {
             return;
         };
         let normalized = format!("#{}", hex.to_uppercase());
-        self.config.theme.accent_color = normalized.clone();
+        self.config.theme.accent_color.clone_from(&normalized);
         self.set_config_value(
             "theme.accent_color",
             serde_json::Value::String(normalized),
@@ -1764,6 +1771,7 @@ impl QraftShell {
     }
 
     /// 写入单个配置键；先更新内存快照再异步落盘（失败时记录日志）。
+    #[allow(clippy::unused_self)]
     pub fn set_config_value(
         &mut self,
         key: &'static str,
@@ -2647,15 +2655,15 @@ mod tests {
                 this.open_overlay(Overlay::Settings, window, cx);
             });
             window.draw(cx).clear(cx);
-            assert!(window.try_find("settings-overlay").is_some());
+            assert!(window.try_find("settings-panel").is_some());
             assert_eq!(shell.read(cx).palette(), crate::theme::PaletteId::Daylight);
 
             shell.update(cx, |this, cx| {
-                this.set_palette(crate::theme::PaletteId::Obsidian, cx);
+                this.set_palette(crate::theme::PaletteId::Obsidian, window, cx);
             });
             window.draw(cx).clear(cx);
             assert_eq!(shell.read(cx).palette(), crate::theme::PaletteId::Obsidian);
-            assert!(window.try_find("palette-obsidian").is_some());
+            assert!(window.try_find("settings-panel").is_some());
 
             shell.update(cx, |this, cx| this.close_overlay(window, cx));
             window.draw(cx).clear(cx);

@@ -127,7 +127,7 @@ pub fn text_pane(
         .into_any_element()
 }
 
-/// 带底部状态栏的编辑框（字符数 / 行数 / 缩进 / EOL），对齐 Tauri CodeEditor。
+/// 带底部状态栏的编辑框（字符数 / 行数 / 缩进 / `EOL`），对齐 Tauri `CodeEditor`。
 pub fn editor_pane(
     title: String,
     actions: Vec<AnyElement>,

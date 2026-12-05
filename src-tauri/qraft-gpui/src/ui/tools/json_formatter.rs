@@ -328,8 +328,7 @@ impl JsonFormatterView {
         let output_text = self.output.read(cx).value().to_string();
         let (tab_size, _) = self.indent_value(cx);
         let tab_size = usize::try_from(tab_size).unwrap_or(2);
-        let eol = |text: &str| if text.contains("
-") { "CRLF" } else { "LF" };
+        let eol = |text: &str| if text.contains("\r\n") { "CRLF" } else { "LF" };
         let input_pane = config::editor_pane(
             i18n::t(lang, "tools.json_formatter.input_title").to_string(),
             input_actions,

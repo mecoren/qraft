@@ -10,7 +10,9 @@ static PENDING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// 把命令行中的文件路径加入队列（只接受存在的文件）。
 pub fn push_args(args: impl IntoIterator<Item = String>) {
-    let mut pending = PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut pending = PENDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for arg in args {
         let path = PathBuf::from(&arg);
         if path.is_file() {
@@ -21,6 +23,8 @@ pub fn push_args(args: impl IntoIterator<Item = String>) {
 
 /// 取走全部待打开文件。
 pub fn take() -> Vec<PathBuf> {
-    let mut pending = PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut pending = PENDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     std::mem::take(&mut *pending)
 }

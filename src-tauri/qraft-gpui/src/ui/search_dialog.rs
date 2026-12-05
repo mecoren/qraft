@@ -23,6 +23,7 @@ const WIDTH: f32 = 760.;
 const HEIGHT: f32 = 560.;
 
 /// 渲染全局搜索面板（遮罩由 `overlays` 负责）。
+#[allow(clippy::too_many_lines)]
 pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
@@ -78,21 +79,21 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                 "case-sensitive",
                 shell.global_case_sensitive(),
                 cx,
-                |this, cx| this.toggle_search_case(cx),
+                QraftShell::toggle_search_case,
             ))
             .child(toggle_button(
                 "search-regex",
                 "regex",
                 shell.global_regex(),
                 cx,
-                |this, cx| this.toggle_search_regex(cx),
+                QraftShell::toggle_search_regex,
             ))
             .child(toggle_button(
                 "search-replace",
                 "replace",
                 shell.global_show_replace(),
                 cx,
-                |this, cx| this.toggle_search_replace(cx),
+                QraftShell::toggle_search_replace,
             ))
     } else {
         div()

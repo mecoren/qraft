@@ -9,6 +9,7 @@ pub struct Change {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[allow(clippy::struct_field_names)]
 pub struct Version {
     pub version: &'static str,
     pub date: &'static str,
@@ -18,6 +19,7 @@ pub struct Version {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[allow(clippy::struct_field_names)]
 pub struct License {
     pub name: &'static str,
     pub license: &'static str,

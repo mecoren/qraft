@@ -34,8 +34,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
     let foreground = theme.sidebar_foreground;
     let muted = theme.muted_foreground;
     let hover = theme.sidebar_accent;
-    let row_bg = theme.sidebar_accent;
-    let row_fg = theme.sidebar_accent_foreground;
+    let item_background = theme.sidebar_accent;
+    let item_foreground = theme.sidebar_accent_foreground;
     let collapsed = shell.sidebar_collapsed();
     let lang = shell.lang();
     let view = shell.view();
@@ -63,8 +63,17 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
         .text_color(foreground);
 
     if collapsed {
-        return render_rail(shell, column, border, foreground, muted, hover, row_bg, cx)
-            .into_any_element();
+        return render_rail(
+            shell,
+            column,
+            border,
+            foreground,
+            muted,
+            hover,
+            item_background,
+            cx,
+        )
+        .into_any_element();
     }
 
     // 顶栏：折叠按钮 + 搜索框（Tauri 的汉堡与搜索同一行）。
@@ -139,7 +148,15 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
             for entry in results {
                 let active = view == View::Tool && Some(entry.id) == current_id;
                 list = list.child(tool_row(
-                    shell, entry, active, foreground, muted, hover, row_bg, row_fg, cx,
+                    shell,
+                    entry,
+                    active,
+                    foreground,
+                    muted,
+                    hover,
+                    item_background,
+                    item_foreground,
+                    cx,
                 ));
             }
         }
@@ -154,8 +171,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 foreground,
                 muted,
                 hover,
-                row_bg,
-                row_fg,
+                item_background,
+                item_foreground,
                 cx,
                 QraftShell::show_welcome,
             ))
@@ -167,8 +184,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 foreground,
                 muted,
                 hover,
-                row_bg,
-                row_fg,
+                item_background,
+                item_foreground,
                 cx,
                 |this, window, cx| this.open_tool(catalog::DEFAULT_TOOL_ID, window, cx),
             ));
@@ -177,7 +194,15 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
         for entry in shell.favorite_entries() {
             let active = view == View::Tool && Some(entry.id) == current_id;
             list = list.child(tool_row(
-                shell, entry, active, foreground, muted, hover, row_bg, row_fg, cx,
+                shell,
+                entry,
+                active,
+                foreground,
+                muted,
+                hover,
+                item_background,
+                item_foreground,
+                cx,
             ));
         }
 
@@ -200,7 +225,15 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 for entry in tools {
                     let active = view == View::Tool && Some(entry.id) == current_id;
                     list = list.child(tool_row(
-                        shell, entry, active, foreground, muted, hover, row_bg, row_fg, cx,
+                        shell,
+                        entry,
+                        active,
+                        foreground,
+                        muted,
+                        hover,
+                        item_background,
+                        item_foreground,
+                        cx,
                     ));
                 }
             }
@@ -229,8 +262,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                     foreground,
                     muted,
                     hover,
-                    row_bg,
-                    row_fg,
+                    item_background,
+                    item_foreground,
                     cx,
                     QraftShell::show_extensions,
                 ))
@@ -242,8 +275,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                     foreground,
                     muted,
                     hover,
-                    row_bg,
-                    row_fg,
+                    item_background,
+                    item_foreground,
                     cx,
                     |this, window, cx| this.open_overlay(Overlay::Settings, window, cx),
                 ))
@@ -255,8 +288,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                     foreground,
                     muted,
                     hover,
-                    row_bg,
-                    row_fg,
+                    item_background,
+                    item_foreground,
                     cx,
                     |this, window, cx| this.open_overlay(Overlay::About, window, cx),
                 )),
@@ -273,7 +306,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
     foreground: Hsla,
     muted: Hsla,
     hover: Hsla,
-    row_bg: Hsla,
+    item_background: Hsla,
     cx: &Context<QraftShell>,
 ) -> impl IntoElement {
     let lang = shell.lang();
@@ -326,7 +359,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     view == View::Welcome,
                     muted,
                     hover,
-                    row_bg,
+                    item_background,
                     cx,
                     QraftShell::show_welcome,
                 ))
@@ -336,7 +369,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     view == View::Tool && current_id == Some(catalog::DEFAULT_TOOL_ID),
                     muted,
                     hover,
-                    row_bg,
+                    item_background,
                     cx,
                     |this, window, cx| this.open_tool(catalog::DEFAULT_TOOL_ID, window, cx),
                 ))
@@ -381,7 +414,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     false,
                     muted,
                     hover,
-                    row_bg,
+                    item_background,
                     cx,
                     |this, window, cx| this.open_overlay(Overlay::Settings, window, cx),
                 ))
@@ -391,7 +424,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     false,
                     muted,
                     hover,
-                    row_bg,
+                    item_background,
                     cx,
                     |this, window, cx| this.open_overlay(Overlay::About, window, cx),
                 )),
@@ -410,8 +443,8 @@ fn nav_row(
     foreground: Hsla,
     muted: Hsla,
     hover: Hsla,
-    row_bg: Hsla,
-    row_fg: Hsla,
+    item_background: Hsla,
+    item_foreground: Hsla,
     cx: &Context<QraftShell>,
     on_click: impl Fn(&mut QraftShell, &mut Window, &mut Context<QraftShell>) + 'static,
 ) -> impl IntoElement {
@@ -425,8 +458,8 @@ fn nav_row(
         .relative()
         .px(px(8.))
         .rounded(px(6.))
-        .when(active, |this| this.bg(row_bg))
-        .text_color(if active { row_fg } else { foreground })
+        .when(active, |this| this.bg(item_background))
+        .text_color(if active { item_foreground } else { foreground })
         .hover(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
         .when(active, |this| {
@@ -436,7 +469,7 @@ fn nav_row(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))
                 .size(px(16.))
-                .text_color(if active { row_fg } else { muted }),
+                .text_color(if active { item_foreground } else { muted }),
         )
         .child(div().flex_1().min_w_0().text_size(px(13.)).child(label))
 }
@@ -498,8 +531,8 @@ fn tool_row(
     foreground: Hsla,
     muted: Hsla,
     hover: Hsla,
-    row_bg: Hsla,
-    row_fg: Hsla,
+    item_background: Hsla,
+    item_foreground: Hsla,
     cx: &Context<QraftShell>,
 ) -> impl IntoElement {
     let id = entry.id;
@@ -520,11 +553,11 @@ fn tool_row(
         .pl(px(28.))
         .pr(px(8.))
         .rounded(px(6.))
-        .when(active, |this| this.bg(row_bg))
+        .when(active, |this| this.bg(item_background))
         .when(active, |this| {
             this.child(active_indicator(cx.theme().primary))
         })
-        .text_color(if active { row_fg } else { foreground })
+        .text_color(if active { item_foreground } else { foreground })
         .hover(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
         .context_menu(move |menu, _window, _cx| {
@@ -576,7 +609,7 @@ fn tool_row(
             Icon::empty()
                 .path(crate::ui::icon_path(entry.icon))
                 .size(px(16.))
-                .text_color(if active { row_fg } else { muted }),
+                .text_color(if active { item_foreground } else { muted }),
         )
         .child(
             div()
@@ -604,7 +637,7 @@ fn rail_icon(
     active: bool,
     muted: Hsla,
     hover: Hsla,
-    row_bg: Hsla,
+    item_background: Hsla,
     cx: &Context<QraftShell>,
     on_click: impl Fn(&mut QraftShell, &mut Window, &mut Context<QraftShell>) + 'static,
 ) -> impl IntoElement {
@@ -615,7 +648,7 @@ fn rail_icon(
         .justify_center()
         .size(px(36.))
         .rounded(px(6.))
-        .when(active, |this| this.bg(row_bg))
+        .when(active, |this| this.bg(item_background))
         .hover(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
         .child(
@@ -636,8 +669,8 @@ fn footer_row(
     foreground: Hsla,
     muted: Hsla,
     hover: Hsla,
-    row_bg: Hsla,
-    row_fg: Hsla,
+    item_background: Hsla,
+    item_foreground: Hsla,
     cx: &Context<QraftShell>,
     on_click: impl Fn(&mut QraftShell, &mut Window, &mut Context<QraftShell>) + 'static,
 ) -> impl IntoElement {
@@ -651,8 +684,8 @@ fn footer_row(
         .relative()
         .px(px(8.))
         .rounded(px(6.))
-        .when(active, |this| this.bg(row_bg))
-        .text_color(if active { row_fg } else { foreground })
+        .when(active, |this| this.bg(item_background))
+        .text_color(if active { item_foreground } else { foreground })
         .hover(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
         .when(active, |this| {
@@ -662,7 +695,7 @@ fn footer_row(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))
                 .size(px(16.))
-                .text_color(if active { row_fg } else { muted }),
+                .text_color(if active { item_foreground } else { muted }),
         )
         .child(div().flex_1().min_w_0().text_size(px(13.)).child(label))
 }
