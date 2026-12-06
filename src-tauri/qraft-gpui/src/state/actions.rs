@@ -75,6 +75,38 @@ pub fn init(cx: &mut App) {
             EditorNavForward,
             Some("Input && mode == editor"),
         ),
+        // 其余编辑器快捷键同步覆盖：编辑器内部默认无绑定，但显式声明
+        // 可避免未来 gpui-base 新增同名默认键位时静默抢键。
+        KeyBinding::new("ctrl-n", EditorNewTab, Some("Input && mode == editor")),
+        KeyBinding::new("ctrl-o", EditorOpenFile, Some("Input && mode == editor")),
+        KeyBinding::new("ctrl-s", EditorSaveFile, Some("Input && mode == editor")),
+        KeyBinding::new(
+            "ctrl-shift-s",
+            EditorSaveAll,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new("ctrl-w", EditorCloseTab, Some("Input && mode == editor")),
+        KeyBinding::new(
+            "ctrl-shift-w",
+            EditorCloseAll,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
+            "ctrl-shift-b",
+            EditorToggleSidebar,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new("ctrl-tab", EditorNextTab, Some("Input && mode == editor")),
+        KeyBinding::new(
+            "ctrl-shift-tab",
+            EditorPrevTab,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
+            "ctrl-shift-t",
+            EditorReopenClosed,
+            Some("Input && mode == editor"),
+        ),
         KeyBinding::new("ctrl-tab", EditorNextTab, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-shift-tab", EditorPrevTab, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-shift-t", EditorReopenClosed, Some(EDITOR_KEY_CONTEXT)),

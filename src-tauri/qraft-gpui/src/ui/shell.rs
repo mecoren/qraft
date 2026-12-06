@@ -2747,6 +2747,16 @@ mod tests {
     use crate::state::actions;
     use crate::state::prefs::PrefsStore;
 
+    /// 读取编辑器的查找栏/Tab 状态。
+    fn editor_test_state(shell: &Entity<QraftShell>, cx: &gpui::App) -> (bool, usize) {
+        shell
+            .read(cx)
+            .tool_view()
+            .expect("text editor view")
+            .read(cx)
+            .editor_test_state()
+    }
+
     fn open_shell(
         cx: &TestAppContext,
         dir: &std::path::Path,
@@ -2841,6 +2851,47 @@ mod tests {
             });
             assert_eq!(first, again, "工具视图必须常驻，切走再切回不重建");
         });
+    }
+
+    #[gpui::test]
+    fn editor_ctrl_f_opens_workspace_find_bar(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        // SAFETY: 该变量仅编辑器读写；用例串行控制（无其它用例打开编辑器）。
+        unsafe { std::env::set_var("QRAFT_GPUI_EDITOR_WORKSPACE", &workspace) };
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| view.editor_new_tab(window, cx));
+            tool.update(cx, |view, cx| view.editor_new_tab(window, cx));
+            window.draw(cx).clear(cx);
+            tool.update(cx, |view, cx| view.editor_test_focus(window, cx));
+        });
+
+        // 编辑器内 Ctrl+F：应打开工作区查找栏而不是 gpui-base 的内置 Search。
+        cx.simulate_keystrokes(any, "ctrl-f");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let (find_visible, tabs) = editor_test_state(&shell, cx);
+            assert!(find_visible, "Ctrl+F 应打开查找栏");
+            assert_eq!(tabs, 2);
+        });
+
+        // Esc 关闭查找栏。
+        cx.simulate_keystrokes(any, "escape");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(!editor_test_state(&shell, cx).0, "Esc 应关闭查找栏");
+        });
+
+        unsafe { std::env::remove_var("QRAFT_GPUI_EDITOR_WORKSPACE") };
     }
 
     #[gpui::test]

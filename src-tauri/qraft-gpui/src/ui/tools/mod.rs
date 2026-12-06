@@ -225,6 +225,26 @@ impl ToolView {
     }
 }
 
+#[cfg(test)]
+impl ToolView {
+    /// 无头测试：聚焦当前编辑器的编辑区。
+    pub fn editor_test_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self
+            && let Some(editor) = view.active_editor()
+        {
+            editor.update(cx, |state, cx| state.focus(window, cx));
+        }
+    }
+
+    /// 无头测试：读取查找栏可见性与 Tab 数。
+    pub fn editor_test_state(&self) -> (bool, usize) {
+        match self {
+            Self::TextEditor(view) => (view.test_find_visible(), view.test_tab_count()),
+            _ => (false, 0),
+        }
+    }
+}
+
 tool_views! {
     Aes / aes_mut => aes_crypto: AesCryptoView @ "aes_crypto",
     Base64 / base64_mut => base64_codec: Base64View @ "base64_codec",

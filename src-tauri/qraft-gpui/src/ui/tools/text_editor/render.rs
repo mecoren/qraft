@@ -628,10 +628,14 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
         .border_color(theme.border)
         .bg(theme.background)
         .child(tabs_bar(view, lang, cx))
-        .when(view.active_compare.is_none(), |this| {
-            this.child(breadcrumb(view, cx))
-                .when(view.find_visible, |this| this.child(find_bar(view, lang, cx)))
-        })
+        .when(
+            view.active_compare.is_none()
+                && !view.active_tab().is_some_and(|tab| tab.is_large()),
+            |this| {
+                this.child(breadcrumb(view, cx))
+                    .when(view.find_visible, |this| this.child(find_bar(view, lang, cx)))
+            },
+        )
         .when_some(external_banner(view, lang, cx), ParentElement::child)
         .when_some(view.error.as_ref(), |this, error| {
             this.child(
@@ -1625,30 +1629,33 @@ fn tree_menu(
             ))
             .separator();
     }
+    if !is_root {
+        menu = menu
+            .item(menu_item(
+                i18n::t(lang, "tools.text_editor.rename"),
+                entity.clone(),
+                {
+                    let path = path.clone();
+                    let name = name.to_string();
+                    move |view, window, cx| {
+                        view.open_rename_entry(path.clone(), &name, is_dir, window, cx);
+                    }
+                },
+            ))
+            .item(menu_item(
+                i18n::t(lang, "tools.text_editor.tree_delete"),
+                entity.clone(),
+                {
+                    let path = path.clone();
+                    let name = name.to_string();
+                    move |view, _window, cx| {
+                        view.open_delete_entry(path.clone(), name.clone(), is_dir, cx);
+                    }
+                },
+            ))
+            .separator();
+    }
     menu = menu
-        .item(menu_item(
-            i18n::t(lang, "tools.text_editor.rename"),
-            entity.clone(),
-            {
-                let path = path.clone();
-                let name = name.to_string();
-                move |view, window, cx| {
-                    view.open_rename_entry(path.clone(), &name, is_dir, window, cx);
-                }
-            },
-        ))
-        .item(menu_item(
-            i18n::t(lang, "tools.text_editor.tree_delete"),
-            entity.clone(),
-            {
-                let path = path.clone();
-                let name = name.to_string();
-                move |view, _window, cx| {
-                    view.open_delete_entry(path.clone(), name.clone(), is_dir, cx);
-                }
-            },
-        ))
-        .separator()
         .item(menu_item(
             i18n::t(lang, "tools.text_editor.reveal_in_explorer"),
             entity.clone(),

@@ -579,6 +579,8 @@ impl TextEditorView {
             .position(|tab| tab.path.as_deref() == Some(path.as_path()))
         {
             self.active = index;
+            self.active_compare = None;
+            self.compare_diff = None;
             self.sync_find_after_switch(cx);
             self.error = None;
             self.status = None;
@@ -1105,7 +1107,10 @@ impl TextEditorView {
     }
 
     fn select_tab(&mut self, index: usize, _window: &Window, cx: &mut Context<ToolView>) {
-        if index >= self.tabs.len() || index == self.active {
+        if index >= self.tabs.len() {
+            return;
+        }
+        if index == self.active && self.active_compare.is_none() {
             return;
         }
         self.active_compare = None;
@@ -1683,6 +1688,7 @@ impl TextEditorView {
         };
         let replacement = self.replace.read(cx).value().to_string();
         let content = self.active_content(cx);
+        let replaced_at = range.start;
         let next = if self.find_regex {
             let needle = self.find.read(cx).value().to_string();
             regex::RegexBuilder::new(&needle)
@@ -1704,6 +1710,16 @@ impl TextEditorView {
             tab.dirty = true;
         }
         self.refresh_find(cx);
+        // 替换后光标/当前项推进到替换点之后的下一个匹配，便于连续替换。
+        let next_index = self
+            .find_ranges
+            .iter()
+            .position(|candidate| candidate.start >= replaced_at)
+            .unwrap_or(0);
+        self.find_current = next_index.min(self.find_ranges.len().saturating_sub(1));
+        let caret = replaced_at.min(self.active_content(cx).len());
+        editor.update(cx, |state, cx| state.set_selected_range(caret..caret, cx));
+        self.apply_find_decorations(cx);
         self.workspace_dirty = true;
         cx.notify();
     }
@@ -3207,6 +3223,10 @@ fn history_store() -> FileHistoryStore {
 }
 
 fn workspace_path() -> PathBuf {
+    // 测试可注入工作区路径，避免无头用例读写用户数据目录。
+    if let Ok(path) = std::env::var("QRAFT_GPUI_EDITOR_WORKSPACE") {
+        return PathBuf::from(path);
+    }
     qraft_runtime::paths::data_dir().join("editor-workspace.json")
 }
 
@@ -3253,6 +3273,19 @@ fn tree_error_message(error: &str, kind: &str) -> String {
             },
             &[("name", error)],
         ),
+    }
+}
+
+#[cfg(test)]
+impl TextEditorView {
+    /// 无头测试：查找栏是否可见。
+    pub fn test_find_visible(&self) -> bool {
+        self.find_visible
+    }
+
+    /// 无头测试：Tab 数。
+    pub fn test_tab_count(&self) -> usize {
+        self.tabs.len()
     }
 }
 
