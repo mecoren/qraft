@@ -1,5 +1,9 @@
 {
   "tools.text_editor.save": "Save",
+  "tools.text_editor.find_prev": "Previous",
+  "tools.text_editor.find_next": "Next",
+  "tools.text_editor.find_whole_word": "Match whole word",
+  "tools.text_editor.find_regex": "Regular expression",
   "tools.text_editor.save_all": "Save All",
   "tools.text_editor.close": "Close",
   "tools.text_editor.close_all": "Close All",

@@ -43,6 +43,7 @@ struct FolderRow {
     expanded: bool,
 }
 
+#[allow(clippy::struct_excessive_bools)] // 查找选项本身就是一组开关
 pub struct TextEditorView {
     tabs: Vec<EditorTab>,
     active: usize,
@@ -50,6 +51,10 @@ pub struct TextEditorView {
     find: gpui::Entity<InputState>,
     replace: gpui::Entity<InputState>,
     find_visible: bool,
+    /// 查找选项：区分大小写 / 全词 / 正则。
+    find_case: bool,
+    find_word: bool,
+    find_regex: bool,
     sidebar_visible: bool,
     folder: Option<PathBuf>,
     folder_rows: Vec<FolderRow>,
@@ -93,6 +98,9 @@ impl TextEditorView {
             find,
             replace,
             find_visible: false,
+            find_case: false,
+            find_word: false,
+            find_regex: false,
             sidebar_visible: true,
             folder: None,
             folder_rows: Vec::new(),
@@ -564,6 +572,76 @@ impl TextEditorView {
         cx.notify();
     }
 
+    pub fn toggle_find_case(&mut self, cx: &mut Context<ToolView>) {
+        self.find_case = !self.find_case;
+        cx.notify();
+    }
+
+    pub fn toggle_find_word(&mut self, cx: &mut Context<ToolView>) {
+        self.find_word = !self.find_word;
+        cx.notify();
+    }
+
+    pub fn toggle_find_regex(&mut self, cx: &mut Context<ToolView>) {
+        self.find_regex = !self.find_regex;
+        cx.notify();
+    }
+
+    const fn find_options(&self) -> FindOptions {
+        FindOptions {
+            case_sensitive: self.find_case,
+            whole_word: self.find_word,
+            regex: self.find_regex,
+        }
+    }
+
+    /// 跳到下一个/上一个匹配并选中；状态栏显示 `当前/总数`。
+    pub fn find_move(&mut self, forward: bool, cx: &mut Context<ToolView>) {
+        let needle = self.find.read(cx).value().to_string();
+        if needle.is_empty() {
+            return;
+        }
+        let content = self.content(cx);
+        let Some(ranges) = find_ranges(&content, &needle, self.find_options()) else {
+            self.status = Some(
+                i18n::t(i18n::current(), "chrome.search_dialog.invalid_regex").to_string(),
+            );
+            cx.notify();
+            return;
+        };
+        if ranges.is_empty() {
+            self.status =
+                Some(i18n::t(i18n::current(), "tools.text_editor.large_search_empty").to_string());
+            cx.notify();
+            return;
+        }
+        let current = self.editor.read(cx).selected_range().start;
+        let index = if forward {
+            ranges
+                .iter()
+                .position(|range| range.start >= current)
+                .unwrap_or(0)
+        } else {
+            ranges
+                .iter()
+                .rposition(|range| range.start < current)
+                .unwrap_or(ranges.len() - 1)
+        };
+        let range = ranges[index].clone();
+        let line = content
+            .chars()
+            .take(range.start)
+            .filter(|ch| *ch == '\n')
+            .count();
+        self.editor.update(cx, |state, cx| {
+            state.set_selected_range(range, cx);
+            let offset = u32::try_from(line).map_or(0., |line| f64::from(line) * 20.);
+            state.set_scroll_y_f64(offset, cx);
+        });
+        self.status = Some(format!("{}/{}", index + 1, ranges.len()));
+        cx.notify();
+    }
+
     /// 切换左栏。
     pub fn toggle_sidebar(&mut self, cx: &mut Context<ToolView>) {
         self.sidebar_visible = !self.sidebar_visible;
@@ -577,6 +655,14 @@ impl TextEditorView {
             return;
         }
         let replacement = self.replace.read(cx).value().to_string();
+        let options = self.find_options();
+        let Some(pattern) = find_pattern(&needle, options) else {
+            self.status = Some(
+                i18n::t(i18n::current(), "chrome.search_dialog.invalid_regex").to_string(),
+            );
+            cx.notify();
+            return;
+        };
         let active_content = self.content(cx);
         let mut total = 0usize;
         for (index, tab) in self.tabs.iter_mut().enumerate() {
@@ -585,12 +671,18 @@ impl TextEditorView {
             } else {
                 tab.draft.clone()
             };
-            let hits = source.matches(&needle).count();
+            let hits = pattern.find_iter(&source).count();
             if hits == 0 {
                 continue;
             }
             total += hits;
-            let replaced = source.replace(&needle, &replacement);
+            let replaced = if options.regex {
+                pattern.replace_all(&source, replacement.as_str()).into_owned()
+            } else {
+                pattern
+                    .replace_all(&source, regex::NoExpand(&replacement))
+                    .into_owned()
+            };
             tab.draft.clone_from(&replaced);
             if index == self.active {
                 self.editor
@@ -599,24 +691,9 @@ impl TextEditorView {
             tab.dirty = true;
         }
         self.status = Some(if total == 0 {
-            i18n::t(Lang::ZhCn, "tools.text_editor.large_search_empty").to_string()
+            i18n::t(i18n::current(), "tools.text_editor.large_search_empty").to_string()
         } else {
             format!("{total}")
-        });
-        cx.notify();
-    }
-
-    /// 统计命中次数（只读，不改文本）。
-    pub fn count_hits(&mut self, cx: &mut Context<ToolView>) {
-        let needle = self.find.read(cx).value().to_string();
-        if needle.is_empty() {
-            return;
-        }
-        let hits = self.content(cx).matches(&needle).count();
-        self.status = Some(if hits == 0 {
-            i18n::t(Lang::ZhCn, "tools.text_editor.large_search_empty").to_string()
-        } else {
-            format!("{hits}")
         });
         cx.notify();
     }
@@ -690,28 +767,83 @@ impl TextEditorView {
         }
 
         let find_bar = if self.find_visible {
+            let case_button = if self.find_case {
+                Button::new("editor-find-case").small().primary()
+            } else {
+                Button::new("editor-find-case").small().ghost()
+            };
+            let word_button = if self.find_word {
+                Button::new("editor-find-word").small().primary()
+            } else {
+                Button::new("editor-find-word").small().ghost()
+            };
+            let regex_button = if self.find_regex {
+                Button::new("editor-find-regex").small().primary()
+            } else {
+                Button::new("editor-find-regex").small().ghost()
+            };
+
             div()
                 .flex_shrink_0()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(6.))
                 .px(px(10.))
                 .py(px(4.))
                 .border_b_1()
                 .border_color(theme.border)
-                .child(Input::new(&self.find).small().w(px(180.)))
-                .child(Input::new(&self.replace).small().w(px(180.)))
+                .child(Input::new(&self.find).small().w(px(170.)))
                 .child(
-                    Button::new("editor-count")
-                        .small()
-                        .ghost()
-                        .label(i18n::t(lang, "tools.text_editor.large_search_title"))
+                    case_button
+                        .label("Aa")
                         .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
                             if let Some(view) = this.text_editor_mut() {
-                                view.count_hits(cx);
+                                view.toggle_find_case(cx);
                             }
                         })),
                 )
+                .child(
+                    word_button
+                        .label("W")
+                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.text_editor_mut() {
+                                view.toggle_find_word(cx);
+                            }
+                        })),
+                )
+                .child(
+                    regex_button
+                        .label(".*")
+                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.text_editor_mut() {
+                                view.toggle_find_regex(cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("editor-find-prev")
+                        .small()
+                        .ghost()
+                        .label(i18n::t(lang, "tools.text_editor.find_prev"))
+                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.text_editor_mut() {
+                                view.find_move(false, cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("editor-find-next")
+                        .small()
+                        .ghost()
+                        .label(i18n::t(lang, "tools.text_editor.find_next"))
+                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.text_editor_mut() {
+                                view.find_move(true, cx);
+                            }
+                        })),
+                )
+                .child(Input::new(&self.replace).small().w(px(170.)))
                 .child(
                     Button::new("editor-replace")
                         .small()
@@ -830,6 +962,60 @@ impl TextEditorView {
             })
             .into_any_element()
     }
+}
+
+/// 查找选项（区分大小写 / 全词 / 正则）。
+#[derive(Clone, Copy)]
+struct FindOptions {
+    case_sensitive: bool,
+    whole_word: bool,
+    regex: bool,
+}
+
+/// 按选项编译匹配器；字面量走 escape，全词用 `\b` 包裹。
+fn find_pattern(needle: &str, options: FindOptions) -> Option<regex::Regex> {
+    let pattern = if options.regex {
+        needle.to_string()
+    } else {
+        let escaped = regex::escape(needle);
+        if options.whole_word {
+            format!(r"\b{escaped}\b")
+        } else {
+            escaped
+        }
+    };
+    regex::RegexBuilder::new(&pattern)
+        .case_insensitive(!options.case_sensitive)
+        .build()
+        .ok()
+}
+
+/// 字节偏移 → 字符偏移映射（编辑器选区使用字符下标）。
+fn byte_to_char_map(content: &str) -> Vec<usize> {
+    let mut map = vec![0usize; content.len() + 1];
+    let mut chars = 0usize;
+    for (byte, _) in content.char_indices() {
+        map[byte] = chars;
+        chars += 1;
+    }
+    map[content.len()] = chars;
+    map
+}
+
+/// 返回所有匹配的字符区间；正则非法时返回 `None`。
+fn find_ranges(
+    content: &str,
+    needle: &str,
+    options: FindOptions,
+) -> Option<Vec<std::ops::Range<usize>>> {
+    let pattern = find_pattern(needle, options)?;
+    let map = byte_to_char_map(content);
+    Some(
+        pattern
+            .find_iter(content)
+            .map(|matched| map[matched.start()]..map[matched.end()])
+            .collect(),
+    )
 }
 
 /// 递归收集目录（目录在前、按名称排序；单层最多 500 项）。
@@ -1132,4 +1318,63 @@ fn confirm_dialog(
                 ),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FindOptions, find_ranges};
+
+    fn options() -> FindOptions {
+        FindOptions {
+            case_sensitive: false,
+            whole_word: false,
+            regex: false,
+        }
+    }
+
+    #[test]
+    fn literal_search_is_case_insensitive_by_default() {
+        let ranges = find_ranges("Hello hello HELLO", "hello", options()).unwrap();
+        assert_eq!(ranges, vec![0..5, 6..11, 12..17]);
+    }
+
+    #[test]
+    fn case_sensitive_and_whole_word_filter_matches() {
+        let case = FindOptions {
+            case_sensitive: true,
+            ..options()
+        };
+        assert_eq!(
+            find_ranges("Hello hello", "hello", case).unwrap(),
+            vec![6..11]
+        );
+
+        let word = FindOptions {
+            whole_word: true,
+            ..options()
+        };
+        assert_eq!(
+            find_ranges("cat category cat", "cat", word).unwrap(),
+            vec![0..3, 13..16]
+        );
+    }
+
+    #[test]
+    fn regex_supports_groups_and_invalid_pattern_is_none() {
+        let regex = FindOptions {
+            regex: true,
+            ..options()
+        };
+        assert_eq!(
+            find_ranges("a1 b22", r"\d+", regex).unwrap(),
+            vec![1..2, 4..6]
+        );
+        assert!(find_ranges("abc", "(", regex).is_none());
+    }
+
+    #[test]
+    fn char_offsets_survive_multibyte_text() {
+        let ranges = find_ranges("中文匹配中文", "匹配", options()).unwrap();
+        assert_eq!(ranges, vec![2..4]);
+    }
 }

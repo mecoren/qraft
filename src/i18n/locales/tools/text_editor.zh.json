@@ -1,5 +1,9 @@
 {
   "tools.text_editor.save": "保存",
+  "tools.text_editor.find_prev": "上一个",
+  "tools.text_editor.find_next": "下一个",
+  "tools.text_editor.find_whole_word": "全词匹配",
+  "tools.text_editor.find_regex": "正则表达式",
   "tools.text_editor.save_all": "全部保存",
   "tools.text_editor.close": "关闭",
   "tools.text_editor.close_all": "全部关闭",
