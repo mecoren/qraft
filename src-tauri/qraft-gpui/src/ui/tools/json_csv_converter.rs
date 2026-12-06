@@ -200,7 +200,7 @@ impl JsonCsvView {
                     .child(Editor::new(&self.input).h_full().w_full()),
             );
 
-        let actions = vec![
+        let mut actions = vec![
             config::header_action_disabled("jcsv-run", i18n::t(lang, "tools.json_csv_converter.convert"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.json_csv_mut() {
                         view.run(window, cx);
@@ -217,6 +217,12 @@ impl JsonCsvView {
                 })),
             
         ];
+        let output_text = self.output.read(cx).value().to_string();
+        if let Some(send) =
+            config::send_to_menu("jcsv-send", &output_text, "json_csv_converter", cx)
+        {
+            actions.push(send);
+        }
         let output_header = config::pane_header(
             i18n::t(lang, "tools.json_csv_converter.output_title").to_string(),
             actions,

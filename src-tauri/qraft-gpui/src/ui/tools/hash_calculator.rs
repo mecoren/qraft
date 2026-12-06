@@ -25,6 +25,20 @@ pub struct HashCalculatorView {
 }
 
 impl HashCalculatorView {
+    /// 跨工具 handoff：写入待哈希文本。
+    pub fn set_handoff_text(
+        &self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.input
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        self.output
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let algorithm = cx.new(|cx| {
             SelectState::new(
@@ -134,7 +148,7 @@ impl HashCalculatorView {
                     .child(config::text_editor(&self.input, false, 2, cx)),
             );
 
-        let actions = vec![
+        let mut actions = vec![
             config::header_action_disabled("hash-run", if self.loading {
                     i18n::t(lang, "tools.hash_calculator.computing")
                 } else {
@@ -155,6 +169,12 @@ impl HashCalculatorView {
                 })),
             
         ];
+        let output_text = self.output.read(cx).value().to_string();
+        if let Some(send) =
+            config::send_to_menu("hash-send", &output_text, "hash_calculator", cx)
+        {
+            actions.push(send);
+        }
         let output_header = config::pane_header(
             i18n::t(lang, "tools.hash_calculator.output_title").to_string(),
             actions,

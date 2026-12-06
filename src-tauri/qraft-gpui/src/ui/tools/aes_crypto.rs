@@ -147,7 +147,7 @@ impl AesCryptoView {
                     .child(config::text_editor(&self.input, false, 2, cx)),
             );
 
-        let actions = vec![
+        let mut actions = vec![
             config::header_action_disabled("aes-run", if self.encrypt_mode {
                     i18n::t(lang, "tools.aes_crypto.mode_encrypt")
                 } else {
@@ -168,6 +168,10 @@ impl AesCryptoView {
                 })),
             
         ];
+        let output_text = self.output.read(cx).value().to_string();
+        if let Some(send) = config::send_to_menu("aes-send", &output_text, "aes_crypto", cx) {
+            actions.push(send);
+        }
         let output_header = config::pane_header(
             if self.encrypt_mode {
                 i18n::t(lang, "tools.aes_crypto.ciphertext_output")

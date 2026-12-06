@@ -9,7 +9,7 @@
 
 #![allow(clippy::derive_partial_eq_without_eq)] // actions! 宏固定派生 PartialEq
 
-use gpui::{App, KeyBinding, actions};
+use gpui::{App, KeyBinding, SharedString, actions};
 
 /// 根视图 key context；绑定带这个 context 才会在窗口内生效。
 pub const KEY_CONTEXT: &str = "Qraft";
@@ -25,6 +25,7 @@ actions!(
         OpenSettings,
         OpenAbout,
         OpenHistory,
+        ClosePanel,
         FocusSearch,
         EditorNewTab,
         EditorOpenFile,
@@ -44,6 +45,18 @@ actions!(
     ]
 );
 
+/// 输出区「发送到」：把文本交给目标工具，并在主窗口切换到该工具。
+///
+/// 工具视图不持有 shell 实体，用带载荷的 action 冒泡到根节点统一处理；
+/// `side` 仅对文本比较生效（`0` 修改后 / `1` 修改前），其余工具忽略。
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = qraft, no_json)]
+pub struct SendToTool {
+    pub tool_id: SharedString,
+    pub text: SharedString,
+    pub side: u8,
+}
+
 /// 启动时一次性注册全部全局键位。
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -59,11 +72,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-shift-s", EditorSaveAll, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-w", EditorCloseTab, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-shift-w", EditorCloseAll, Some(EDITOR_KEY_CONTEXT)),
-        KeyBinding::new(
-            "ctrl-shift-b",
-            EditorToggleSidebar,
-            Some(EDITOR_KEY_CONTEXT),
-        ),
+        KeyBinding::new("ctrl-b", EditorToggleSidebar, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-f", EditorFind, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-h", EditorReplace, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-g", EditorGoto, Some(EDITOR_KEY_CONTEXT)),
@@ -95,7 +104,7 @@ pub fn init(cx: &mut App) {
             Some("Input && mode == editor"),
         ),
         KeyBinding::new(
-            "ctrl-shift-b",
+            "ctrl-b",
             EditorToggleSidebar,
             Some("Input && mode == editor"),
         ),
@@ -116,6 +125,178 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("alt-left", EditorNavBack, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("alt-right", EditorNavForward, Some(EDITOR_KEY_CONTEXT)),
     ]);
+}
+
+/// 重新应用 `config.json` 里的快捷键：只替换本应用注册的动作绑定，
+/// 保留 gpui-component 的输入框/编辑器默认键位。
+///
+/// 设置页保存或恢复默认后调用，避免「录制了新键位但仍是旧绑定」。
+pub fn apply_config(cx: &App, shortcuts: &qraft_runtime::store::config::ShortcutBinding) {
+    let keep: Vec<KeyBinding> = {
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        keymap
+            .bindings()
+            .filter(|binding| !is_qraft_action(binding.action()))
+            .cloned()
+            .collect()
+    };
+
+    let mut bindings = Vec::new();
+    let mut add = |combo: &str, action: Box<dyn gpui::Action>, context: &str| {
+        let Some(keystrokes) = combo_to_keystrokes(combo) else {
+            return;
+        };
+        let Ok(predicate) = gpui::KeyBindingContextPredicate::parse(context) else {
+            return;
+        };
+        if let Ok(binding) = KeyBinding::load(
+            &keystrokes,
+            action,
+            Some(std::rc::Rc::new(predicate)),
+            false,
+            None,
+            cx,
+        ) {
+            bindings.push(binding);
+        }
+    };
+
+    add(
+        &shortcuts.open_command_palette,
+        Box::new(ToggleCommandPalette),
+        KEY_CONTEXT,
+    );
+    if !shortcuts.switch_tool.is_empty() && shortcuts.switch_tool != shortcuts.open_command_palette
+    {
+        add(
+            &shortcuts.switch_tool,
+            Box::new(ToggleCommandPalette),
+            KEY_CONTEXT,
+        );
+    }
+    add(
+        &shortcuts.toggle_sidebar,
+        Box::new(ToggleSidebar),
+        KEY_CONTEXT,
+    );
+    add(
+        &shortcuts.toggle_settings,
+        Box::new(OpenSettings),
+        KEY_CONTEXT,
+    );
+    add(&shortcuts.open_history, Box::new(OpenHistory), KEY_CONTEXT);
+    add(&shortcuts.global_search, Box::new(FocusSearch), KEY_CONTEXT);
+    // Esc 由根节点 key_down 处理（避免抢占输入框/浮层的 Esc 语义）；
+    // 用户改成其它组合时才注册成 action。
+    if shortcuts.close_panel != "Esc" && !shortcuts.close_panel.is_empty() {
+        add(&shortcuts.close_panel, Box::new(ClosePanel), KEY_CONTEXT);
+    }
+
+    for context in [EDITOR_KEY_CONTEXT, "Input && mode == editor"] {
+        add(&shortcuts.new_file, Box::new(EditorNewTab), context);
+        add(&shortcuts.open_file, Box::new(EditorOpenFile), context);
+        add(&shortcuts.save_file, Box::new(EditorSaveFile), context);
+        add(&shortcuts.save_all, Box::new(EditorSaveAll), context);
+        add(&shortcuts.close_editor, Box::new(EditorCloseTab), context);
+        add(
+            &shortcuts.close_all_editors,
+            Box::new(EditorCloseAll),
+            context,
+        );
+        add(
+            &shortcuts.toggle_editor_sidebar,
+            Box::new(EditorToggleSidebar),
+            context,
+        );
+        // 查找/替换/转到行覆盖 gpui-base 的默认键位。
+        add(&shortcuts.search, Box::new(EditorFind), context);
+        add(&shortcuts.next_tab, Box::new(EditorNextTab), context);
+        add(&shortcuts.previous_tab, Box::new(EditorPrevTab), context);
+        add(
+            &shortcuts.reopen_closed_tab,
+            Box::new(EditorReopenClosed),
+            context,
+        );
+        add(
+            &shortcuts.navigate_edit_back,
+            Box::new(EditorNavBack),
+            context,
+        );
+        add(
+            &shortcuts.navigate_edit_forward,
+            Box::new(EditorNavForward),
+            context,
+        );
+    }
+
+    let keymap = cx.key_bindings();
+    let mut keymap = keymap.borrow_mut();
+    keymap.clear();
+    keymap.add_bindings(keep);
+    keymap.add_bindings(bindings);
+}
+
+/// 是否为本应用注册的动作（重绑定时整体替换）。
+fn is_qraft_action(action: &dyn gpui::Action) -> bool {
+    const NAMES: [&str; 23] = [
+        "ToggleSidebar",
+        "ToggleCommandPalette",
+        "OpenSettings",
+        "OpenAbout",
+        "OpenHistory",
+        "ClosePanel",
+        "FocusSearch",
+        "EditorNewTab",
+        "EditorOpenFile",
+        "EditorSaveFile",
+        "EditorSaveAll",
+        "EditorCloseTab",
+        "EditorCloseAll",
+        "EditorToggleSidebar",
+        "EditorFind",
+        "EditorReplace",
+        "EditorGoto",
+        "EditorNextTab",
+        "EditorPrevTab",
+        "EditorReopenClosed",
+        "EditorNavBack",
+        "EditorNavForward",
+        "SendToTool",
+    ];
+    let name = action.name();
+    NAMES.iter().any(|candidate| name.ends_with(candidate))
+}
+
+/// `Ctrl+Shift+F` → `ctrl-shift-f`；空串或含未知修饰键时返回 `None`。
+fn combo_to_keystrokes(combo: &str) -> Option<String> {
+    let mut parts = combo
+        .split('+')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>();
+    let key = parts.pop()?;
+    let mut keystrokes = String::new();
+    for modifier in parts {
+        let modifier = match modifier.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => "ctrl",
+            "alt" => "alt",
+            "shift" => "shift",
+            "super" | "meta" | "cmd" | "platform" => "platform",
+            _ => return None,
+        };
+        keystrokes.push_str(modifier);
+        keystrokes.push('-');
+    }
+    let lower = key.to_ascii_lowercase();
+    let key = match lower.as_str() {
+        "esc" | "escape" => "escape",
+        "return" => "enter",
+        "del" => "delete",
+        other => other,
+    };
+    keystrokes.push_str(key);
+    Some(keystrokes)
 }
 
 #[cfg(test)]
@@ -155,7 +336,7 @@ mod tests {
                 Some(super::EDITOR_KEY_CONTEXT),
             ),
             KeyBinding::new(
-                "ctrl-shift-b",
+                "ctrl-b",
                 EditorToggleSidebar,
                 Some(super::EDITOR_KEY_CONTEXT),
             ),
@@ -187,5 +368,26 @@ mod tests {
         assert!(ToggleSidebar::name_for_type().contains("ToggleSidebar"));
         assert!(ToggleCommandPalette::name_for_type().contains("ToggleCommandPalette"));
         assert!(OpenSettings::name_for_type().contains("OpenSettings"));
+    }
+
+    /// 设置页的 `Ctrl+Shift+F` 形式必须能转成 GPUI 可解析的键位串。
+    #[test]
+    fn config_combos_convert_to_keystrokes() {
+        assert_eq!(
+            super::combo_to_keystrokes("Ctrl+Shift+F").as_deref(),
+            Some("ctrl-shift-f")
+        );
+        assert_eq!(
+            super::combo_to_keystrokes("Ctrl+,").as_deref(),
+            Some("ctrl-,")
+        );
+        assert_eq!(super::combo_to_keystrokes("F7").as_deref(), Some("f7"));
+        assert_eq!(
+            super::combo_to_keystrokes("Shift+F7").as_deref(),
+            Some("shift-f7")
+        );
+        assert_eq!(super::combo_to_keystrokes("Esc").as_deref(), Some("escape"));
+        assert_eq!(super::combo_to_keystrokes("Ctrl+Hyper+X"), None);
+        assert_eq!(super::combo_to_keystrokes(""), None);
     }
 }

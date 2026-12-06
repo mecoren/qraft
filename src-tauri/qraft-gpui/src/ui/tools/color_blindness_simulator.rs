@@ -9,8 +9,8 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
-    RenderImage, Styled, StyledImage, Window, div, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, RenderImage, Styled,
+    StyledImage, Window, div, px,
 };
 use image::RgbaImage;
 
@@ -115,6 +115,38 @@ impl ColorBlindnessView {
             return;
         };
         let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(ViewError {
+                    key: "tools.color_blindness_simulator.read_failed",
+                    message: Some(error.to_string()),
+                });
+                cx.notify();
+                return;
+            }
+        };
+        let decoded = match image::load_from_memory(&bytes) {
+            Ok(image) => image,
+            Err(error) => {
+                self.error = Some(ViewError {
+                    key: "tools.color_blindness_simulator.error_image_load",
+                    message: Some(error.to_string()),
+                });
+                cx.notify();
+                return;
+            }
+        };
+        let rgba = decoded.thumbnail(MAX_IMAGE_EDGE, MAX_IMAGE_EDGE).to_rgba8();
+        self.original_image = Some(render_image(&rgba));
+        self.original_pixels = Some(rgba);
+        self.error = None;
+        self.rebuild_simulation();
+        cx.notify();
+    }
+
+    /// 从拖放的图片文件读取并重建模拟结果（对齐 Tauri 的 drop zone）。
+    pub fn load_path(&mut self, path: &std::path::Path, cx: &mut Context<ToolView>) {
+        let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
                 self.error = Some(ViewError {
@@ -350,6 +382,11 @@ impl ColorBlindnessView {
             .min_h_0()
             .border_1()
             .border_color(theme.border)
+            .on_drop(config::drop_paths(cx, |this, path, _window, cx| {
+                if let Some(view) = this.color_blindness_mut() {
+                    view.load_path(&path, cx);
+                }
+            }))
             .child(config::config_section("", rows, cx))
             .children(error)
             .child(body)

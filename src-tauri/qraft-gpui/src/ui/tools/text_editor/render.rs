@@ -15,8 +15,8 @@ use gpui::component::resizable::{h_resizable, resizable_panel};
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -689,6 +689,33 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
     card.into_any_element()
 }
 
+/// 拖拽中的 Tab 载荷（拖影与落点都用它定位）。
+#[derive(Clone)]
+struct TabDrag {
+    index: usize,
+    title: SharedString,
+}
+
+/// Tab 拖影：跟随指针的小标签。
+struct TabDragGhost {
+    title: SharedString,
+}
+
+impl gpui::Render for TabDragGhost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.))
+            .py(px(3.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().popover)
+            .text_size(px(11.))
+            .text_color(cx.theme().foreground)
+            .child(self.title.clone())
+    }
+}
+
 fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
     let mut scroll = div()
@@ -741,6 +768,24 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                     view.select_tab(index, window, cx);
                 }
             }))
+            .on_drag(
+                TabDrag {
+                    index,
+                    title: tab.title.clone().into(),
+                },
+                |drag: &TabDrag, _, _, cx| {
+                    cx.new(|_| TabDragGhost {
+                        title: drag.title.clone(),
+                    })
+                },
+            )
+            .on_drop(
+                cx.listener(move |this: &mut ToolView, drag: &TabDrag, _window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.move_tab(drag.index, index, cx);
+                    }
+                }),
+            )
             .context_menu(move |menu, _window, _cx| {
                 tab_context_menu(menu, entity.clone(), tab_id, index)
             })

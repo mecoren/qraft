@@ -221,8 +221,8 @@ pub struct QraftShell {
     /// 检测到的剪贴板原文；点击 chip 时交给目标工具预填。
     clipboard_text: String,
     clipboard_task: Option<gpui::Task<()>>,
-    /// 待消费的 handoff（工具 id + 原文）；目标工具激活时取走。
-    handoff: Option<(&'static str, String)>,
+    /// 待消费的 handoff（工具 id + 原文 + 文本比较接收侧）；目标工具激活时取走。
+    handoff: Option<(&'static str, String, u8)>,
     /// 右下角 Toast 队列。
     toasts: Vec<Toast>,
     #[allow(dead_code)]
@@ -271,6 +271,8 @@ pub struct QraftShell {
     font_mono_select: Entity<SelectState<SearchableVec<String>>>,
     editor_font_size_select: Entity<SelectState<SearchableVec<String>>>,
     editor_tab_size_select: Entity<SelectState<SearchableVec<String>>>,
+    /// 系统字体列表是否已枚举（首次打开设置页时补全，避免阻塞启动首帧）。
+    fonts_loaded: bool,
     _settings_subs: Vec<Subscription>,
     /// 更新检查：进行中标志、结果与后台任务。
     update_checking: bool,
@@ -305,15 +307,23 @@ impl QraftShell {
         i18n::set_current(lang);
 
         let config = load_user_config(&qraft_runtime::paths::config_path());
-        let fonts = cx.text_system().all_font_names();
+        crate::state::actions::apply_config(cx, &config.shortcuts);
+        // 首帧不枚举系统字体：设置页第一次打开时才展开下拉候选。
+        let saved_ui_font = prefs.data().font_ui.clone();
+        let saved_mono_font = prefs.data().font_mono.clone();
 
-        let select_items = |first: &str, extra: &[String]| -> Vec<String> {
+        let font_items = |first: &str, saved: &str| -> Vec<String> {
             let mut items = vec![first.to_string()];
-            items.extend(extra.iter().cloned());
+            if !saved.is_empty() {
+                items.push(saved.to_string());
+            }
             items
         };
-        let ui_font_items = select_items(i18n::t(lang, "settings.font_ui_default"), &fonts);
-        let mono_font_items = select_items(i18n::t(lang, "settings.font_mono_default"), &fonts);
+        let ui_font_items = font_items(i18n::t(lang, "settings.font_ui_default"), &saved_ui_font);
+        let mono_font_items = font_items(
+            i18n::t(lang, "settings.font_mono_default"),
+            &saved_mono_font,
+        );
         let ui_font_index = prefs.data().font_ui.is_empty().then_some(0).or_else(|| {
             ui_font_items
                 .iter()
@@ -564,7 +574,7 @@ impl QraftShell {
             bounds_sub: None,
             appearance_sub: None,
             config,
-            fonts,
+            fonts: Vec::new(),
             settings_menu: match std::env::var("QRAFT_GPUI_SETTINGS_MENU").as_deref() {
                 Ok("font") => SettingsMenu::Font,
                 Ok("general") => SettingsMenu::General,
@@ -604,6 +614,7 @@ impl QraftShell {
             font_mono_select,
             editor_font_size_select,
             editor_tab_size_select,
+            fonts_loaded: false,
             _settings_subs: settings_subs,
             update_checking: false,
             update_status: None,
@@ -856,6 +867,9 @@ impl QraftShell {
         self.view = View::Tool;
         self.overlay = None;
         let view = self.ensure_tool_view(id, window, cx);
+        if let Some((text, side)) = self.take_handoff(id) {
+            view.update(cx, |view, cx| view.apply_handoff(text, side, window, cx));
+        }
         self.tool_view = Some(view);
         self.prefs.data_mut().push_recent(id);
         self.prefs.save();
@@ -1035,14 +1049,22 @@ impl QraftShell {
 
     /// 为工具设置待预填文本；工具激活时经 `take_handoff` 消费。
     pub fn request_handoff(&mut self, tool_id: &'static str, text: String) {
-        self.handoff = Some((tool_id, text));
+        self.request_handoff_side(tool_id, text, 0);
+    }
+
+    /// 带接收侧语义的 handoff；`side` 仅文本比较使用（0 修改后 / 1 修改前）。
+    pub fn request_handoff_side(&mut self, tool_id: &'static str, text: String, side: u8) {
+        self.handoff = Some((tool_id, text, side));
     }
 
     /// 取走指定工具待预填文本（只消费一次）。
-    #[allow(dead_code)] // P4 工具接入 handoff 后使用
-    pub fn take_handoff(&mut self, tool_id: &str) -> Option<String> {
-        if self.handoff.as_ref().is_some_and(|(id, _)| *id == tool_id) {
-            self.handoff.take().map(|(_, text)| text)
+    pub fn take_handoff(&mut self, tool_id: &str) -> Option<(String, u8)> {
+        if self
+            .handoff
+            .as_ref()
+            .is_some_and(|(id, _, _)| *id == tool_id)
+        {
+            self.handoff.take().map(|(_, text, side)| (text, side))
         } else {
             None
         }
@@ -1487,6 +1509,12 @@ impl QraftShell {
         cx.notify();
     }
 
+    /// Esc 取消录制，保留原有键位。
+    pub fn cancel_shortcut_capture(&mut self, cx: &mut Context<Self>) {
+        self.capturing_shortcut = None;
+        cx.notify();
+    }
+
     pub const fn max_history_input(&self) -> &Entity<InputState> {
         &self.max_history_input
     }
@@ -1655,6 +1683,7 @@ impl QraftShell {
             _ => return,
         };
         self.set_config_value(path, serde_json::Value::String(combo), window, cx);
+        crate::state::actions::apply_config(cx, &self.config.shortcuts);
         cx.notify();
     }
 
@@ -1670,6 +1699,12 @@ impl QraftShell {
                 cx,
             );
         }
+        self.push_toast(
+            i18n::t(self.lang, "settings.saved_toast"),
+            ToastKind::Success,
+            window,
+            cx,
+        );
     }
 
     /// 写入编辑器展示项（`editor.display.*`）。
@@ -1867,6 +1902,13 @@ impl QraftShell {
                 cx,
             );
         }
+        crate::state::actions::apply_config(cx, &self.config.shortcuts);
+        self.push_toast(
+            i18n::t(self.lang, "settings.shortcuts_saved_toast"),
+            ToastKind::Success,
+            window,
+            cx,
+        );
         cx.notify();
     }
 
@@ -1874,7 +1916,13 @@ impl QraftShell {
     pub fn apply_accent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.accent_input.read(cx).value().trim().to_string();
         let hex = raw.trim_start_matches('#');
-        if hex.len() != 6 {
+        if hex.len() != 6 || u32::from_str_radix(hex, 16).is_err() {
+            self.push_toast(
+                i18n::t(self.lang, "settings.accent_invalid"),
+                ToastKind::Error,
+                window,
+                cx,
+            );
             return;
         }
         let Ok(value) = u32::from_str_radix(hex, 16) else {
@@ -2005,10 +2053,34 @@ impl QraftShell {
     }
 
     pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(overlay, Overlay::Settings) {
+            self.ensure_fonts_loaded(window, cx);
+        }
         self.overlay = Some(overlay);
         let handle = self.overlay_focus.clone();
         window.focus(&handle, cx);
         cx.notify();
+    }
+
+    /// 首次打开设置页时枚举系统字体并补全两个下拉；之后复用缓存。
+    fn ensure_fonts_loaded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fonts_loaded {
+            return;
+        }
+        self.fonts_loaded = true;
+        let fonts = cx.text_system().all_font_names();
+        self.fonts.clone_from(&fonts);
+        let lang = self.lang;
+        let mut ui_items = vec![i18n::t(lang, "settings.font_ui_default").to_string()];
+        ui_items.extend(fonts.iter().cloned());
+        let mut mono_items = vec![i18n::t(lang, "settings.font_mono_default").to_string()];
+        mono_items.extend(fonts);
+        self.font_ui_select.update(cx, |state, cx| {
+            state.set_items(SearchableVec::new(ui_items), window, cx);
+        });
+        self.font_mono_select.update(cx, |state, cx| {
+            state.set_items(SearchableVec::new(mono_items), window, cx);
+        });
     }
 
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2016,6 +2088,26 @@ impl QraftShell {
             self.focus_main_search(window, cx);
             cx.notify();
         }
+    }
+
+    /// 关闭当前浮层；历史/扩展页返回当前工具或欢迎页（`Esc` / `close_panel`）。
+    pub fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay.is_some() {
+            self.close_overlay(window, cx);
+            return;
+        }
+        if !matches!(self.view, View::History | View::Extensions) {
+            return;
+        }
+        if let Some(id) = self.current_tool.map(|entry| entry.id) {
+            let view = self.ensure_tool_view(id, window, cx);
+            self.tool_view = Some(view);
+            self.view = View::Tool;
+        } else {
+            self.view = View::Welcome;
+        }
+        self.focus_main_search(window, cx);
+        cx.notify();
     }
 
     /// Ctrl+K。打开时清空查询并聚焦输入框；再按一次关闭。
@@ -2252,38 +2344,67 @@ impl Render for QraftShell {
 
         root = root
             .child(body)
-            .on_action(
-                cx.listener(|this, _: &actions::ToggleSidebar, _, cx| this.toggle_sidebar(cx)),
-            )
+            .on_action(cx.listener(|this, _: &actions::ToggleSidebar, _, cx| {
+                if !this.is_popout() {
+                    this.toggle_sidebar(cx);
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &actions::ToggleCommandPalette, window, cx| {
-                    this.toggle_command_palette(window, cx);
+                    if !this.is_popout() {
+                        this.toggle_command_palette(window, cx);
+                    }
                 }),
             )
             .on_action(cx.listener(|this, _: &actions::OpenSettings, window, cx| {
-                this.open_overlay(Overlay::Settings, window, cx);
+                if !this.is_popout() {
+                    this.open_overlay(Overlay::Settings, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &actions::OpenAbout, window, cx| {
-                this.open_overlay(Overlay::About, window, cx);
+                if !this.is_popout() {
+                    this.open_overlay(Overlay::About, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &actions::FocusSearch, window, cx| {
-                this.open_search_dialog(window, cx);
+                if !this.is_popout() {
+                    this.open_search_dialog(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &actions::OpenHistory, window, cx| {
-                this.show_history(window, cx);
+                if !this.is_popout() {
+                    this.show_history(window, cx);
+                }
             }))
+            .on_action(cx.listener(|this, _: &actions::ClosePanel, window, cx| {
+                if !this.is_popout() {
+                    this.close_panel(window, cx);
+                }
+            }))
+            .on_action(
+                cx.listener(|this, action: &actions::SendToTool, window, cx| {
+                    if this.is_popout() {
+                        return;
+                    }
+                    let Some(entry) = catalog::find(&action.tool_id) else {
+                        return;
+                    };
+                    this.request_handoff_side(entry.id, action.text.to_string(), action.side);
+                    this.open_tool(entry.id, window, cx);
+                }),
+            )
             .on_drop::<gpui::ExternalPaths>({
                 let entity = cx.entity();
                 move |paths, window, cx| {
                     entity.update(cx, |shell, cx| {
-                        // 媒体/目录工具在各自视图内处理拖放；其余位置按文本文件打开。
+                        // 媒体工具在各自视图内处理拖放；其余位置按文本文件打开。
                         const MEDIA_TOOLS: [&str; 6] = [
                             "qrcode_tool",
                             "image_converter",
                             "png_compressor",
                             "image_metadata",
+                            "color_blindness_simulator",
                             "video_to_gif",
-                            "folder_analyzer",
                         ];
                         if shell
                             .current_tool
@@ -2291,23 +2412,42 @@ impl Render for QraftShell {
                         {
                             return;
                         }
-                        if let Some(path) = paths.paths().iter().find(|path| path.is_file()) {
+                        for path in paths.paths().iter().filter(|path| path.is_file()) {
                             shell.open_path_in_editor(path.clone(), window, cx);
                         }
                     });
                 }
             })
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                let Some(field) = this.capturing_shortcut() else {
+                let key = event.keystroke.key.as_str();
+                if let Some(field) = this.capturing_shortcut() {
+                    if key == "escape" {
+                        this.cancel_shortcut_capture(cx);
+                    } else if matches!(key, "backspace" | "delete")
+                        && !event.keystroke.modifiers.control
+                        && !event.keystroke.modifiers.alt
+                        && !event.keystroke.modifiers.shift
+                        && !event.keystroke.modifiers.platform
+                    {
+                        this.set_shortcut(field, String::new(), window, cx);
+                    } else if let Some(combo) = combo_from_keystroke(&event.keystroke) {
+                        this.set_shortcut(field, combo, window, cx);
+                    }
+                    cx.stop_propagation();
                     return;
-                };
-                if let Some(combo) = combo_from_keystroke(&event.keystroke) {
-                    this.set_shortcut(field, combo, window, cx);
                 }
-                cx.stop_propagation();
+                if key == "escape"
+                    && this.overlay.is_none()
+                    && matches!(this.view, View::History | View::Extensions)
+                {
+                    this.close_panel(window, cx);
+                    cx.stop_propagation();
+                }
             }));
 
-        if let Some(overlay) = self.overlay {
+        if let Some(overlay) = self.overlay
+            && !self.is_popout()
+        {
             root = root.child(crate::ui::overlays::render(self, overlay, window, cx));
         }
 

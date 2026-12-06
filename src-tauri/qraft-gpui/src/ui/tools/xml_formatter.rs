@@ -77,7 +77,7 @@ impl XmlFormatterView {
                         .child(Editor::new(state).readonly(readonly).h_full().w_full()),
                 )
         };
-        let actions = vec![
+        let mut actions = vec![
             config::header_action_disabled("xml-run", i18n::t(lang, "tools.xml_formatter.format"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.xml_mut() {
                         view.run(window, cx);
@@ -94,6 +94,12 @@ impl XmlFormatterView {
                 })),
             
         ];
+        let output_text = self.output.read(cx).value().to_string();
+        if let Some(send) =
+            config::send_to_menu("xml-send", &output_text, "xml_formatter", cx)
+        {
+            actions.push(send);
+        }
 
         let half = ((window.viewport_size().width.as_f32() - 300.) / 2.).max(180.);
         let split = gpui::component::h_resizable("xml-split")

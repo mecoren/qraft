@@ -188,6 +188,18 @@ pub struct QrcodeToolView {
 }
 
 impl QrcodeToolView {
+    /// 跨工具 handoff：写入待生成二维码的文本。
+    pub fn set_handoff_text(
+        &self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.input
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        cx.notify();
+    }
+
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let ec = cx.new(|cx| {
             SelectState::new(
@@ -469,7 +481,7 @@ impl QrcodeToolView {
             config::empty_hint(i18n::t(lang, "tools.qrcode_tool.preview_empty"), cx)
         };
 
-        let decode_actions = vec![
+        let mut decode_actions = vec![
             Button::new("qr-paste-image")
                 .small()
                 .ghost()
@@ -504,6 +516,12 @@ impl QrcodeToolView {
                 }))
                 .into_any_element(),
         ];
+        let decoded_text = self.decoded.read(cx).value().to_string();
+        if let Some(send) =
+            config::send_to_menu("qr-send", &decoded_text, "qrcode_tool", cx)
+        {
+            decode_actions.push(send);
+        }
         let decode_body: AnyElement = if let Some(error) = self.scan_error.as_ref() {
             config::error_banner(error, cx)
         } else {

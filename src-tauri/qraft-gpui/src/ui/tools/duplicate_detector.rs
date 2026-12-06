@@ -293,6 +293,18 @@ pub struct DuplicateDetectorView {
 }
 
 impl DuplicateDetectorView {
+    /// 跨工具 handoff：写入待去重文本。
+    pub fn set_handoff_text(
+        &self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.input
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        cx.notify();
+    }
+
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let offset = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
         let length = cx.new(|cx| InputState::new(window, cx).placeholder("1"));

@@ -32,6 +32,22 @@ pub struct TomlFormatterView {
 }
 
 impl TomlFormatterView {
+    /// 跨工具 handoff：写入待格式化 TOML。
+    pub fn set_handoff_text(
+        &mut self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.input
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        self.output
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.error = None;
+        self.stats = None;
+        cx.notify();
+    }
+
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let indent = cx.new(|cx| {
             SelectState::new(
@@ -260,6 +276,13 @@ impl TomlFormatterView {
                 })),
             
         );
+
+        let output_text = self.output.read(cx).value().to_string();
+        if let Some(send) =
+            config::send_to_menu("toml-send", &output_text, "toml_formatter", cx)
+        {
+            actions.push(send);
+        }
 
         let output_header = config::pane_header(
             i18n::t(lang, "tools.toml_formatter.output_title").to_string(),

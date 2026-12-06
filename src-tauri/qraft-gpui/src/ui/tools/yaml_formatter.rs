@@ -97,7 +97,7 @@ impl YamlFormatterView {
                 )
         };
 
-        let actions = vec![
+        let mut actions = vec![
             config::header_action_disabled("yaml-run", i18n::t(lang, "tools.yaml_formatter.format"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.yaml_mut() {
                         view.run(window, cx);
@@ -114,6 +114,12 @@ impl YamlFormatterView {
                 })),
             
         ];
+        let output_text = self.output.read(cx).value().to_string();
+        if let Some(send) =
+            config::send_to_menu("yaml-send", &output_text, "yaml_formatter", cx)
+        {
+            actions.push(send);
+        }
 
         let half = ((window.viewport_size().width.as_f32() - 300.) / 2.).max(180.);
         let split = gpui::component::h_resizable("yaml-split")

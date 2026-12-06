@@ -53,6 +53,20 @@ pub struct CertificateDecoderView {
 }
 
 impl CertificateDecoderView {
+    /// 跨工具 handoff：写入待解析的 PEM 文本。
+    pub fn set_handoff_text(
+        &mut self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.input
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        self.report = None;
+        self.error = None;
+        cx.notify();
+    }
+
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)

@@ -135,7 +135,7 @@ impl BasicAuthView {
             ));
         }
 
-        let actions = vec![
+        let mut actions = vec![
             config::header_action_disabled("auth-run", if self.encode_mode {
                     i18n::t(lang, "tools.basic_auth_generator.mode_encode")
                 } else {
@@ -156,6 +156,12 @@ impl BasicAuthView {
                 })),
             
         ];
+        let output_text = self.output.read(cx).value().to_string();
+        if let Some(send) =
+            config::send_to_menu("auth-send", &output_text, "basic_auth_generator", cx)
+        {
+            actions.push(send);
+        }
         let header = config::pane_header(
             i18n::t(lang, "tools.basic_auth_generator.output_title").to_string(),
             actions,

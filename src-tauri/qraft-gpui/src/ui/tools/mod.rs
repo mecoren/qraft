@@ -84,6 +84,35 @@ impl ToolView {
         matches!(self, Self::TextEditor(view) if view.sidebar_visible())
     }
 
+    /// 把跨工具 handoff 文本写入接收方主输入位；未接入的工具忽略。
+    ///
+    /// `side` 只对文本比较有意义（0 修改后 / 1 修改前），其余工具忽略。
+    pub fn apply_handoff(
+        &mut self,
+        text: String,
+        side: u8,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = side;
+        match self {
+            Self::Base64(view) => view.set_handoff_text(text, window, cx),
+            Self::Certificate(view) => view.set_handoff_text(text, window, cx),
+            Self::Duplicate(view) => view.set_handoff_text(text, window, cx),
+            Self::Hash(view) => view.set_handoff_text(text, window, cx),
+            Self::Jwt(view) => view.set_handoff_text(text, window, cx),
+            Self::ListCompare(view) => view.set_handoff_text(text, window, cx),
+            Self::PublicKey(view) => view.set_handoff_text(text, window, cx),
+            Self::Qrcode(view) => view.set_handoff_text(text, window, cx),
+            Self::TextEditor(view) => view.open_dropped_text(&text, window, cx),
+            Self::TextCompare(view) => view.set_handoff_document(text, side, window, cx),
+            Self::TextProcessor(view) => view.set_handoff_text(text, window, cx),
+            Self::Timestamp(view) => view.set_handoff_text(text, window, cx),
+            Self::Toml(view) => view.set_handoff_text(text, window, cx),
+            _ => {}
+        }
+    }
+
     /// 文本编辑器菜单动作转发：新建标签。
     pub fn editor_new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Self::TextEditor(view) = self {

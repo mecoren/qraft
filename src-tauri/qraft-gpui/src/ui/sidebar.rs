@@ -312,6 +312,8 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
     let lang = shell.lang();
     let view = shell.view();
     let current_id = shell.current_tool().map(|entry| entry.id);
+    let settings_active = shell.overlay() == Some(Overlay::Settings);
+    let about_active = shell.overlay() == Some(Overlay::About);
 
     column = column
         .child(
@@ -411,7 +413,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                 .child(rail_icon(
                     "rail-settings",
                     "settings",
-                    false,
+                    settings_active,
                     muted,
                     hover,
                     item_background,
@@ -421,7 +423,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                 .child(rail_icon(
                     "rail-about",
                     "info",
-                    false,
+                    about_active,
                     muted,
                     hover,
                     item_background,
@@ -619,14 +621,6 @@ fn tool_row(
                 .text_size(px(13.))
                 .child(name),
         )
-        .when(is_favorite, |this| {
-            this.child(
-                Icon::empty()
-                    .path(crate::ui::icon_path("star"))
-                    .size(px(12.))
-                    .text_color(muted),
-            )
-        })
 }
 
 /// 折叠栏图标按钮。
@@ -643,6 +637,7 @@ fn rail_icon(
 ) -> impl IntoElement {
     div()
         .id(id)
+        .relative()
         .flex()
         .items_center()
         .justify_center()
@@ -651,6 +646,18 @@ fn rail_icon(
         .when(active, |this| this.bg(item_background))
         .hover(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .when(active, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .top(px(1.))
+                    .left(px(6.))
+                    .right(px(6.))
+                    .h(px(2.))
+                    .rounded(px(1.))
+                    .bg(hover),
+            )
+        })
         .child(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))

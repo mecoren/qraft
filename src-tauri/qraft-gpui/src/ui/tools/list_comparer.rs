@@ -27,6 +27,18 @@ pub struct ListComparerView {
 }
 
 impl ListComparerView {
+    /// 跨工具 handoff：写入 A 列（首个输入位）。
+    pub fn set_handoff_text(
+        &self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.list_a
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        cx.notify();
+    }
+
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let mode = cx.new(|cx| {
             SelectState::new(

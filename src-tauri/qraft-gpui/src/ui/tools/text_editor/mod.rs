@@ -399,6 +399,24 @@ impl TextEditorView {
         order
     }
 
+    /// 拖拽排序：把 `from` 位置的 Tab 插入到 `to` 位置，并跟随激活项。
+    pub(super) fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<ToolView>) {
+        if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
+            return;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        if self.active == from {
+            self.active = to;
+        } else if from < self.active && to >= self.active {
+            self.active -= 1;
+        } else if from > self.active && to <= self.active {
+            self.active += 1;
+        }
+        self.workspace_dirty = true;
+        cx.notify();
+    }
+
     pub(super) fn active_display_position(&self) -> Option<usize> {
         self.display_order()
             .iter()
@@ -530,6 +548,56 @@ impl TextEditorView {
             language_auto: true,
             saved_text: String::new(),
             dirty: false,
+            mtime_ms: None,
+            disk_changed: false,
+            disk_deleted: false,
+            pinned: false,
+            word_wrap: self.global_word_wrap,
+            indent_override: None,
+            encoding: "utf-8".to_string(),
+            large_file: None,
+            editor: Some(editor),
+            decorations: None,
+            _sub: Some(sub),
+        });
+        self.active = self.tabs.len() - 1;
+        self.active_compare = None;
+        self.compare_diff = None;
+        self.status = None;
+        self.error = None;
+        self.workspace_dirty = true;
+        self.refresh_find(cx);
+        cx.notify();
+    }
+
+    /// 跨工具 handoff：以新标签承载发来的文本（对齐 Tauri `openDroppedText`）。
+    pub fn open_dropped_text(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let id = self.alloc_id();
+        let title = i18n::t(i18n::current(), "chrome.send_to.dropped_tab_name").to_string();
+        let editor = Self::build_editor(
+            text,
+            "plaintext",
+            self.global_word_wrap,
+            self.global_indent,
+            window,
+            cx,
+        );
+        let sub = Self::subscribe_editor(&editor, id, cx);
+        let dirty = !text.is_empty();
+        self.tabs.push(EditorTab {
+            id,
+            path: None,
+            title: title.clone(),
+            auto_title: Some(title),
+            language: "plaintext".to_string(),
+            language_auto: true,
+            saved_text: String::new(),
+            dirty,
             mtime_ms: None,
             disk_changed: false,
             disk_deleted: false,

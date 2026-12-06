@@ -28,6 +28,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # GPUI 侧只 await oneshot，不把 Tokio runtime 泄漏进 UI 线程。
 tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "time"] }
 tokio-util = "0.7"
+# 流式工具事件流（folder analyzer 等）需要 StreamExt；与 qraft-core 同版本。
+futures = "0.3"
 async-trait = "0.1"
 # M3 纯前端工具的 Rust 侧算法（与 TS 实现同语义）。
 base64 = "0.22"
@@ -61,8 +63,9 @@ oxipng = { version = "9", default-features = false, features = ["parallel", "zop
 gif = "0.13"
 qrcode = "0.14"
 rqrr = "0.7"
-# JSONPath 查询（JSON 格式化器工作区）
+# JSONPath / JMESPath 查询（JSON 格式化器工作区）
 jsonpath-rust = "1.0"
+jmespath = "0.5"
 regex = "1"
 # 单实例命名 mutex 与「已在运行」提示框；只在 Windows 目标编译。
 windows = { version = "0.61", features = [

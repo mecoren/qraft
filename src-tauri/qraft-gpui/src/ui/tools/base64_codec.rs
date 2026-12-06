@@ -282,6 +282,22 @@ pub struct Base64View {
 }
 
 impl Base64View {
+    /// 跨工具 handoff：写入输入区并清空上一次结果。
+    pub fn set_handoff_text(
+        &mut self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.input
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        self.output
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.error = None;
+        self.status = None;
+        cx.notify();
+    }
+
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let encode_labels: Vec<&'static str> = ENCODE_MODES
             .iter()
@@ -884,6 +900,9 @@ impl Base64View {
                     .child(status.clone())
                     .into_any_element(),
             );
+        }
+        if let Some(send) = config::send_to_menu("base64-send", &output_text, "base64_codec", cx) {
+            output_actions.push(send);
         }
         output_actions.push(copy_action);
         if !self.encode && file_kind {

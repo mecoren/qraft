@@ -848,7 +848,9 @@ fn json_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                             this.json_indent_input().update(cx, |state, cx| {
                                 state.set_value("2", window, cx);
                             });
-                            this.toggle_json_use_tabs(cx);
+                            if this.json_use_tabs() {
+                                this.toggle_json_use_tabs(cx);
+                            }
                         })),
                 ),
         )

@@ -1187,6 +1187,22 @@ fn input_too_large_message(lang: Lang, label: &str, size: usize) -> String {
 }
 
 impl TextProcessorView {
+    /// 跨工具 handoff：写入待处理文本。
+    pub fn set_handoff_text(
+        &mut self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.input
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        self.output
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.error = None;
+        self.status = None;
+        cx.notify();
+    }
+
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let transform_labels: Vec<&'static str> = Transform::ALL
             .iter()
@@ -1542,7 +1558,7 @@ impl TextProcessorView {
             cx,
         );
 
-        let actions = vec![
+        let mut actions = vec![
             config::header_action("textproc-use-output", i18n::t(
                     lang,
                     "tools.json_minifier.use_output_as_input_short",
@@ -1564,6 +1580,11 @@ impl TextProcessorView {
         ];
 
         let output_text = self.output_text(cx);
+        if let Some(send) =
+            config::send_to_menu("textproc-send", &output_text, "json_minifier", cx)
+        {
+            actions.push(send);
+        }
         let stats = compute_stats(&output_text);
         let stats_footer = div()
             .flex_shrink_0()

@@ -23,6 +23,18 @@ pub struct JwtParserView {
 }
 
 impl JwtParserView {
+    /// 跨工具 handoff：写入待解析的 JWT。
+    pub fn set_handoff_text(
+        &self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.token
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        cx.notify();
+    }
+
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let token = cx.new(|cx| {
             EditorState::new(window, cx).line_number(true).language("text")

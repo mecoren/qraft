@@ -3,15 +3,19 @@
 //! 与仓库前端约定一致：左侧 96px caption 微标签列，右侧控件列占满并允许
 //! 换行；行级说明通过 caption 的原生 title 浮层展示（M2 的全局限定浮层）。
 
+use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui::component::tooltip::Tooltip;
-use gpui::component::{ActiveTheme, Icon};
+use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::{
     AnyElement, App, Context, Hsla, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
 
+use crate::catalog;
 use crate::i18n;
+use crate::state::actions::SendToTool;
 use crate::ui::tools::ToolView;
 
 /// 配置区：扁平区块，顶部 28px「配置 + 行内说明」标题行 + 若干 `config_row`。
@@ -476,6 +480,96 @@ pub fn header_action_disabled(
     }
 
     action.into_any_element()
+}
+
+/// 「发送到」目标清单（与 Tauri `send-to-menu.tsx` 一致；文本比较单列两侧）。
+const SEND_TARGETS: [&str; 5] = [
+    crate::catalog::DEFAULT_TOOL_ID,
+    "json_formatter",
+    "base64_codec",
+    "hash_calculator",
+    "json_minifier",
+];
+
+/// 输出区「发送到…」菜单：把当前输出作为另一工具的输入。
+///
+/// 目标清单与 Tauri `send-to-menu.tsx` 一致（文本编辑器 / JSON 格式化器 /
+/// Base64 / 哈希 / 文本处理器 / 文本比较两侧）；工具视图不持有 shell，
+/// 通过 [`SendToTool`] action 冒泡到根节点执行切换与预填。
+pub fn send_to_menu(
+    id: &'static str,
+    text: &str,
+    current_tool_id: &'static str,
+    _cx: &App,
+) -> Option<AnyElement> {
+    if text.is_empty() {
+        return None;
+    }
+    let lang = i18n::current();
+    let menu_text = text.to_string();
+
+    let trigger = Button::new(id)
+        .small()
+        .ghost()
+        .text_size(px(12.))
+        .icon(
+            Icon::empty()
+                .path(crate::ui::icon_path("forward"))
+                .size(px(14.)),
+        )
+        .label(i18n::t(lang, "chrome.send_to.send_to"))
+        .tooltip(i18n::t(lang, "chrome.send_to.send_aria"))
+        .dropdown_menu(move |mut menu, _window, _cx| {
+            let name = |tool_id: &str| {
+                catalog::find(tool_id).map_or_else(
+                    || tool_id.to_string(),
+                    |entry| catalog::name(entry, lang).to_string(),
+                )
+            };
+            for target in SEND_TARGETS {
+                if target == current_tool_id {
+                    continue;
+                }
+                let label = name(target);
+                let text = menu_text.clone();
+                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    window.dispatch_action(
+                        Box::new(SendToTool {
+                            tool_id: target.into(),
+                            text: text.clone().into(),
+                            side: 0,
+                        }),
+                        cx,
+                    );
+                }));
+            }
+            if current_tool_id != "text_compare" {
+                let compare = name("text_compare");
+                let sides = [
+                    ("original", i18n::t(lang, "chrome.send_to.side_original")),
+                    ("modified", i18n::t(lang, "chrome.send_to.side_modified")),
+                ];
+                for (index, (_, side_label)) in sides.into_iter().enumerate() {
+                    let text = menu_text.clone();
+                    let item_label = format!("{compare} · {side_label}");
+                    menu = menu.item(PopupMenuItem::new(item_label).on_click(
+                        move |_, window, cx| {
+                            window.dispatch_action(
+                                Box::new(SendToTool {
+                                    tool_id: "text_compare".into(),
+                                    text: text.clone().into(),
+                                    side: u8::from(index == 0),
+                                }),
+                                cx,
+                            );
+                        },
+                    ));
+                }
+            }
+            menu
+        });
+
+    Some(trigger.into_any_element())
 }
 
 /// 面板标题栏（26px），与证书解码器等结果面板同构。

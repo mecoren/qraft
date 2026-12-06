@@ -24,6 +24,18 @@ pub struct TimestampConverterView {
 }
 
 impl TimestampConverterView {
+    /// 跨工具 handoff：写入待转换的时间戳。
+    pub fn set_handoff_text(
+        &self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.input
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        cx.notify();
+    }
+
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let input = cx.new(|cx| {
             InputState::new(window, cx)

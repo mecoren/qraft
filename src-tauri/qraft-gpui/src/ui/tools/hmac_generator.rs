@@ -144,7 +144,7 @@ impl HmacView {
                     .child(config::text_editor(&self.message, false, 2, cx)),
             );
 
-        let actions = vec![
+        let mut actions = vec![
             config::header_action_disabled("hmac-run", i18n::t(lang, "tools.hmac_generator.compute"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.hmac_mut() {
                         view.run(window, cx);
@@ -161,6 +161,12 @@ impl HmacView {
                 })),
             
         ];
+        let output_text = self.output.read(cx).value().to_string();
+        if let Some(send) =
+            config::send_to_menu("hmac-send", &output_text, "hmac_generator", cx)
+        {
+            actions.push(send);
+        }
         let output_header = config::pane_header(
             i18n::t(lang, "tools.hmac_generator.output_title").to_string(),
             actions,
