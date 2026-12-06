@@ -660,13 +660,18 @@ impl QraftShell {
             shell.tool_view = Some(view);
         }
         if let Ok(overlay) = std::env::var("QRAFT_GPUI_OVERLAY") {
-            shell.overlay = match overlay.as_str() {
+            let overlay = match overlay.as_str() {
                 "palette" => Some(Overlay::CommandPalette),
                 "settings" => Some(Overlay::Settings),
                 "about" => Some(Overlay::About),
                 "search" => Some(Overlay::Search),
                 _ => None,
             };
+            // 与设置按钮同一路径：证据/开发直接开设置页时也补全字体列表。
+            if matches!(overlay, Some(Overlay::Settings)) {
+                shell.ensure_fonts_loaded(window, cx);
+            }
+            shell.overlay = overlay;
         }
         // 证据/开发：启动即发起更新检查（网络失败也会显示失败态）。
         if std::env::var("QRAFT_GPUI_CHECK_UPDATE").is_ok() {

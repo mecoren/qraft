@@ -48,6 +48,7 @@
   "tools.folder_analyzer.search_cancelled": " (cancelled)",
   "tools.folder_analyzer.match_group_header": "// {{path}} · {{count}} matches",
 
+  "tools.folder_analyzer.label_mode": "Mode",
   "tools.folder_analyzer.field_path": "Path",
   "tools.folder_analyzer.field_type": "Type",
   "tools.folder_analyzer.field_size": "Size",

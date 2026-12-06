@@ -616,7 +616,7 @@ impl FolderAnalyzerView {
             .child(Tab::new().label(i18n::t(lang, "tools.folder_analyzer.tab_file")));
 
         let mut rows = vec![config::config_row(
-            i18n::t(lang, "tools.folder_analyzer.field_type"),
+            i18n::t(lang, "tools.folder_analyzer.label_mode"),
             None,
             mode_tabs.into_any_element(),
             cx,

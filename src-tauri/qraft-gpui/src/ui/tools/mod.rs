@@ -94,7 +94,6 @@ impl ToolView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let _ = side;
         match self {
             Self::Base64(view) => view.set_handoff_text(text, window, cx),
             Self::Certificate(view) => view.set_handoff_text(text, window, cx),

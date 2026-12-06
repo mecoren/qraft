@@ -48,6 +48,7 @@
   "tools.folder_analyzer.search_cancelled": "(已取消)",
   "tools.folder_analyzer.match_group_header": "// {{path}} · {{count}} 处匹配",
 
+  "tools.folder_analyzer.label_mode": "模式",
   "tools.folder_analyzer.field_path": "路径",
   "tools.folder_analyzer.field_type": "类型",
   "tools.folder_analyzer.field_size": "大小",

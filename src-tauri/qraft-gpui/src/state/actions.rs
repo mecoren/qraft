@@ -211,6 +211,10 @@ pub fn apply_config(cx: &App, shortcuts: &qraft_runtime::store::config::Shortcut
         );
         // 查找/替换/转到行覆盖 gpui-base 的默认键位。
         add(&shortcuts.search, Box::new(EditorFind), context);
+        // 替换 / 转到行没有设置项（Tauri 快捷键表同样不含），保持固定键位；
+        // 显式注册以覆盖 gpui-base 输入框的默认 Ctrl+H。
+        add("Ctrl+H", Box::new(EditorReplace), context);
+        add("Ctrl+G", Box::new(EditorGoto), context);
         add(&shortcuts.next_tab, Box::new(EditorNextTab), context);
         add(&shortcuts.previous_tab, Box::new(EditorPrevTab), context);
         add(
