@@ -35,6 +35,22 @@ use crate::ui::tools::ToolView;
 /// 主窗口默认尺寸（与 `tauri.conf.json` 的 main window 对齐）。
 pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (1200., 800.);
 
+/// 更新清单地址（与 `tauri.conf.json` 的 updater endpoint 一致）。
+const UPDATE_LATEST_URL: &str =
+    "https://github.com/mecoren/qraft/releases/latest/download/latest.json";
+
+/// 语义化版本比较：远程版本是否比本地新。
+fn is_newer_version(remote: &str, local: &str) -> bool {
+    fn parts(version: &str) -> Vec<u64> {
+        version
+            .trim_start_matches('v')
+            .split(['.', '-', '+'])
+            .map(|part| part.parse::<u64>().unwrap_or(0))
+            .collect()
+    }
+    parts(remote) > parts(local)
+}
+
 /// 历史页的一行（与 `history.jsonl` `字段一致，tool_id` 已收窄为 String）。
 #[derive(Clone, Debug)]
 #[allow(dead_code)] // output_summary/duration_ms 属于数据契约，视图暂未全部展示
@@ -80,6 +96,14 @@ pub struct Toast {
     pub id: u64,
     pub text: String,
     pub kind: ToastKind,
+}
+
+/// 更新检查结果。
+#[derive(Clone, Debug)]
+pub enum UpdateStatus {
+    Latest,
+    Available(String),
+    Failed,
 }
 
 /// 设置页左侧菜单。
@@ -243,6 +267,10 @@ pub struct QraftShell {
     editor_font_size_select: Entity<SelectState<SearchableVec<String>>>,
     editor_tab_size_select: Entity<SelectState<SearchableVec<String>>>,
     _settings_subs: Vec<Subscription>,
+    /// 更新检查：进行中标志、结果与后台任务。
+    update_checking: bool,
+    update_status: Option<UpdateStatus>,
+    update_task: Option<gpui::Task<()>>,
 }
 
 impl QraftShell {
@@ -572,6 +600,9 @@ impl QraftShell {
             editor_font_size_select,
             editor_tab_size_select,
             _settings_subs: settings_subs,
+            update_checking: false,
+            update_status: None,
+            update_task: None,
             prefs,
             shared,
         };
@@ -620,6 +651,10 @@ impl QraftShell {
                 "search" => Some(Overlay::Search),
                 _ => None,
             };
+        }
+        // 证据/开发：启动即发起更新检查（网络失败也会显示失败态）。
+        if std::env::var("QRAFT_GPUI_CHECK_UPDATE").is_ok() {
+            shell.check_update(window, cx);
         }
 
         if !shell.is_popout() {
@@ -1898,6 +1933,50 @@ impl QraftShell {
             let view = self.ensure_tool_view(entry.id, window, cx);
             self.tool_view = Some(view);
         }
+        cx.notify();
+    }
+
+    pub const fn update_checking(&self) -> bool {
+        self.update_checking
+    }
+
+    pub const fn update_status(&self) -> Option<&UpdateStatus> {
+        self.update_status.as_ref()
+    }
+
+    /// 检查 GitHub Releases 的 `latest.json`；只读版本号，不自动下载。
+    pub fn check_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        self.update_status = None;
+        self.update_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let remote = async_cx
+                .background_executor()
+                .spawn(async {
+                    let response = ureq::get(UPDATE_LATEST_URL)
+                        .timeout(std::time::Duration::from_secs(6))
+                        .call()
+                        .ok()?;
+                    let body = response.into_string().ok()?;
+                    let json: serde_json::Value = serde_json::from_str(&body).ok()?;
+                    json.get("version")?.as_str().map(ToString::to_string)
+                })
+                .await;
+            let status = match remote {
+                Some(version) if is_newer_version(&version, env!("CARGO_PKG_VERSION")) => {
+                    UpdateStatus::Available(version)
+                }
+                Some(_) => UpdateStatus::Latest,
+                None => UpdateStatus::Failed,
+            };
+            let _ = this.update_in(async_cx, |this, _, cx| {
+                this.update_checking = false;
+                this.update_status = Some(status);
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 

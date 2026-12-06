@@ -21,6 +21,57 @@ const HEIGHT: f32 = 640.;
 const MENU_WIDTH: f32 = 200.;
 const RELEASES_URL: &str = "https://github.com/mecoren/qraft/releases";
 
+/// 更新检查结果行：状态文字 + 需要时给出手动下载入口。
+fn update_status_line(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> AnyElement {
+    use crate::ui::shell::UpdateStatus;
+
+    let theme = cx.theme();
+    let mut row = div().flex().items_center().gap(px(8.)).text_size(px(11.));
+    match shell.update_status() {
+        None if shell.update_checking() => {
+            row = row
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, "settings.checking"));
+        }
+        None => {}
+        Some(UpdateStatus::Latest) => {
+            row = row.text_color(theme.success).child(i18n::t_with(
+                lang,
+                "settings.up_to_date_toast",
+                &[("version", env!("CARGO_PKG_VERSION"))],
+            ));
+        }
+        Some(UpdateStatus::Available(version)) => {
+            row = row.text_color(theme.primary).child(i18n::t_with(
+                lang,
+                "settings.new_version_found",
+                &[("version", version)],
+            ));
+        }
+        Some(UpdateStatus::Failed) => {
+            row = row
+                .text_color(theme.danger)
+                .child(i18n::t(lang, "settings.update_unreachable"));
+        }
+    }
+
+    if matches!(
+        shell.update_status(),
+        Some(UpdateStatus::Available(_) | UpdateStatus::Failed)
+    ) {
+        row = row.child(
+            Button::new("about-open-releases")
+                .small()
+                .ghost()
+                .label("GitHub Releases")
+                .on_click(|_, _, _| {
+                    crate::boot::link::open_external(RELEASES_URL);
+                }),
+        );
+    }
+    row.into_any_element()
+}
+
 /// 渲染关于面板（遮罩由 `overlays` 负责）。
 #[allow(clippy::too_many_lines)]
 pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
@@ -251,12 +302,17 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                     Button::new("about-check-update")
                         .small()
                         .secondary()
-                        .label(i18n::t(lang, "settings.check_update"))
-                        .on_click(|_, _, _| {
-                            crate::boot::link::open_external(RELEASES_URL);
-                        }),
+                        .label(if shell.update_checking() {
+                            i18n::t(lang, "settings.checking")
+                        } else {
+                            i18n::t(lang, "settings.check_update")
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.check_update(window, cx);
+                        })),
                 ),
-        );
+        )
+        .child(update_status_line(shell, lang, cx));
 
     let rows = [
         ("chrome.about.item_name", "Qraft".to_string()),

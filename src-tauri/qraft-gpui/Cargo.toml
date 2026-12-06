@@ -70,6 +70,8 @@ windows = { version = "0.61", features = [
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
 ] }
+# 更新检查（GitHub Releases latest.json）；仅出网到更新源，符合本地优先白名单。
+ureq = "2"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",

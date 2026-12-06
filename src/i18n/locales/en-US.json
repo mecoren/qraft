@@ -474,6 +474,7 @@
     "check_update": "Check for updates",
     "up_to_date_toast": "Up to date (v{{version}})",
     "check_failed_toast": "Update check failed: {{message}}",
+    "update_unreachable": "Cannot reach the update service; try again later",
     "new_version_found": "New version v{{version}} available",
     "current_version": "Current version v{{version}}",
     "install_mode_label": "Install mode:",
