@@ -279,6 +279,11 @@ fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
                 ToolView::editor_save_all,
                 !enabled,
             ))
+            .item(make(
+                i18n::t(lang, "tools.text_editor.history_menu"),
+                ToolView::editor_open_history,
+                !enabled,
+            ))
             .separator()
             .item(make(
                 i18n::t(lang, "tools.text_editor.menu_close"),

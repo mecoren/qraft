@@ -19,8 +19,41 @@ use gpui::{
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
+use qraft_runtime::store::file_history::FileHistoryStore;
+
+use serde::{Deserialize, Serialize};
 
 const MAX_EDIT_BYTES: usize = 5 * 1024 * 1024;
+/// 工作区持久化时每个 Tab 保留的最大字符数（与 Tauri 200k 截断一致）。
+const WORKSPACE_MAX_CHARS: usize = 200_000;
+
+/// 重启后恢复的编辑器工作区（`data_dir/editor-workspace.json`）。
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceFile {
+    #[serde(default)]
+    tabs: Vec<WorkspaceTab>,
+    #[serde(default)]
+    active: usize,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default = "default_true")]
+    sidebar_visible: bool,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct WorkspaceTab {
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    draft: String,
+    #[serde(default)]
+    dirty: bool,
+}
+
+const fn default_true() -> bool {
+    true
+}
 
 /// 单个打开的文件标签。
 struct EditorTab {
@@ -70,6 +103,11 @@ pub struct TextEditorView {
     close_all_pending: bool,
     status: Option<String>,
     error: Option<String>,
+    /// 历史版本浮层是否打开，以及当前文件的快照列表 `(id, saved_at_ms, bytes)`。
+    history_open: bool,
+    history_items: Vec<(String, u64, u64)>,
+    /// 工作区状态已变化，等待下一次 2 秒轮询落盘。
+    workspace_dirty: bool,
     _editor_sub: Subscription,
     /// 2 秒轮询各标签磁盘 mtime，发现外部修改/删除。
     _external_task: gpui::Task<()>,
@@ -96,6 +134,7 @@ impl TextEditorView {
             {
                 tab.dirty = true;
                 view.status = None;
+                view.workspace_dirty = true;
             }
             cx.notify();
         });
@@ -117,6 +156,9 @@ impl TextEditorView {
             close_all_pending: false,
             status: None,
             error: None,
+            history_open: false,
+            history_items: Vec::new(),
+            workspace_dirty: false,
             _editor_sub: editor_sub,
             _external_task: cx.spawn_in(window, async move |this, async_cx| loop {
                 async_cx
@@ -127,6 +169,9 @@ impl TextEditorView {
                     .update_in(async_cx, |this, _window, cx| {
                         if let Some(view) = this.text_editor_mut() {
                             view.check_external(cx);
+                            if view.workspace_dirty {
+                                view.persist_workspace(cx);
+                            }
                         }
                     })
                     .is_ok();
@@ -135,6 +180,7 @@ impl TextEditorView {
                 }
             }),
         };
+        view.restore_workspace(window, cx);
         if let Ok(folder) = std::env::var("QRAFT_GPUI_EDITOR_FOLDER") {
             let path = PathBuf::from(folder);
             if path.is_dir() {
@@ -238,6 +284,7 @@ impl TextEditorView {
         self.refresh_language(cx);
         self.error = None;
         self.status = None;
+        self.workspace_dirty = true;
         cx.notify();
     }
 
@@ -310,6 +357,7 @@ impl TextEditorView {
         self.refresh_language(cx);
         self.error = None;
         self.status = None;
+        self.workspace_dirty = true;
         if std::env::var("QRAFT_GPUI_EDITOR_CONFIRM").is_ok() {
             if let Some(tab) = self.tabs.get_mut(self.active) {
                 tab.dirty = true;
@@ -340,6 +388,7 @@ impl TextEditorView {
         }
         let recreated = !path.exists();
         let name = tab.name.clone();
+        let _ = history_store().snapshot_before_write(&path.to_string_lossy(), unix_now_ms());
         match std::fs::write(&path, content.as_bytes()) {
             Ok(()) => {
                 tab.saved_text.clone_from(&content);
@@ -416,6 +465,198 @@ impl TextEditorView {
         cx.notify();
     }
 
+    /// 从 `data_dir/editor-workspace.json` 恢复上次的 Tab/文件夹/草稿。
+    fn restore_workspace(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let path = workspace_path();
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let Ok(state) = serde_json::from_str::<WorkspaceFile>(&raw) else {
+            return;
+        };
+        if state.tabs.is_empty() {
+            return;
+        }
+        for saved in state.tabs {
+            let file_path = saved.path.map(PathBuf::from);
+            let (saved_text, mtime_ms, disk_deleted) = file_path.as_ref().map_or_else(
+                || (String::new(), None, false),
+                |file_path| {
+                    std::fs::read_to_string(file_path).map_or_else(
+                        |_| (String::new(), None, true),
+                        |text| (text, file_mtime_ms(file_path), false),
+                    )
+                },
+            );
+            let draft = if saved.draft.is_empty() {
+                saved_text.clone()
+            } else {
+                saved.draft
+            };
+            let name = file_path
+                .as_ref()
+                .and_then(|file_path| file_path.file_name())
+                .map_or_else(
+                    || {
+                        i18n::t(i18n::current(), "tools.text_editor.new_blank_file").to_string()
+                    },
+                    |name| name.to_string_lossy().into_owned(),
+                );
+            self.tabs.push(EditorTab {
+                path: file_path,
+                name,
+                saved_text,
+                draft,
+                dirty: saved.dirty,
+                mtime_ms,
+                disk_changed: false,
+                disk_deleted,
+            });
+        }
+        self.active = state.active.min(self.tabs.len() - 1);
+        self.sidebar_visible = state.sidebar_visible;
+        if let Some(folder) = state.folder {
+            let folder = PathBuf::from(folder);
+            if folder.is_dir() {
+                self.folder = Some(folder.clone());
+                self.expanded_dirs.insert(folder);
+            }
+        }
+        let draft = self
+            .tabs
+            .get(self.active)
+            .map(|tab| tab.draft.clone())
+            .unwrap_or_default();
+        self.editor
+            .update(cx, |state, cx| state.set_value(draft, window, cx));
+        self.rebuild_folder_rows();
+        self.refresh_language(cx);
+    }
+
+    /// 原子写工作区；活跃 Tab 用编辑器实时内容，其余用草稿（200k 字符截断）。
+    fn persist_workspace(&mut self, cx: &gpui::App) {
+        let active_content = self.content(cx);
+        let mut tabs = Vec::with_capacity(self.tabs.len());
+        for (index, tab) in self.tabs.iter().enumerate() {
+            let source = if index == self.active {
+                active_content.as_str()
+            } else {
+                tab.draft.as_str()
+            };
+            let draft: String = source.chars().take(WORKSPACE_MAX_CHARS).collect();
+            tabs.push(WorkspaceTab {
+                path: tab.path.as_ref().map(|path| path.to_string_lossy().into_owned()),
+                draft,
+                dirty: tab.dirty,
+            });
+        }
+        let state = WorkspaceFile {
+            tabs,
+            active: self.active,
+            folder: self.folder.as_ref().map(|path| path.to_string_lossy().into_owned()),
+            sidebar_visible: self.sidebar_visible,
+        };
+        let Ok(json) = serde_json::to_vec_pretty(&state) else {
+            return;
+        };
+        let path = workspace_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        self.workspace_dirty = false;
+    }
+
+    /// 打开当前文件的历史版本列表。
+    pub fn open_history(&mut self, cx: &mut Context<ToolView>) {
+        let Some(path) = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.path.as_ref())
+            .cloned()
+        else {
+            return;
+        };
+        self.history_items = history_store()
+            .list_snapshots(&path.to_string_lossy())
+            .into_iter()
+            .map(|item| (item.id, item.saved_at_ms, item.original_bytes))
+            .collect();
+        self.history_open = true;
+        cx.notify();
+    }
+
+    pub fn close_history(&mut self, cx: &mut Context<ToolView>) {
+        self.history_open = false;
+        cx.notify();
+    }
+
+    /// 把某个历史版本读回编辑器（仅改内存草稿，需用户再保存）。
+    pub fn restore_history(
+        &mut self,
+        snapshot_id: &str,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(path) = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.path.as_ref())
+            .cloned()
+        else {
+            return;
+        };
+        let bytes = match history_store().read_snapshot(&path.to_string_lossy(), snapshot_id) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.history_load_error",
+                    &[("message", &error.to_string())],
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.draft.clone_from(&text);
+            tab.dirty = true;
+        }
+        self.editor
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        self.history_open = false;
+        self.status = Some(
+            i18n::t(i18n::current(), "tools.text_editor.history_restore").to_string(),
+        );
+        self.error = None;
+        cx.notify();
+    }
+
+    /// 清空当前文件的历史版本。
+    pub fn clear_history(&mut self, cx: &mut Context<ToolView>) {
+        let Some(path) = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.path.as_ref())
+            .cloned()
+        else {
+            return;
+        };
+        if history_store()
+            .clear_snapshots(&path.to_string_lossy())
+            .is_ok()
+        {
+            self.history_items.clear();
+            self.status =
+                Some(i18n::t(i18n::current(), "tools.text_editor.history_cleared").to_string());
+        }
+        cx.notify();
+    }
+
     /// 另存为并更新标签路径。
     pub fn save_as(&mut self, _window: &mut Window, cx: &mut Context<ToolView>) {
         let Some(path) = rfd::FileDialog::new().save_file() else {
@@ -423,6 +664,7 @@ impl TextEditorView {
         };
         let content = self.content(cx);
         let saved_path = path.clone();
+        let _ = history_store().snapshot_before_write(&path.to_string_lossy(), unix_now_ms());
         match std::fs::write(&path, content.as_bytes()) {
             Ok(()) => {
                 let mut saved_name = String::new();
@@ -477,6 +719,7 @@ impl TextEditorView {
             .update(cx, |state, cx| state.set_value(draft, window, cx));
         self.refresh_language(cx);
         self.status = None;
+        self.workspace_dirty = true;
         cx.notify();
     }
 
@@ -519,6 +762,7 @@ impl TextEditorView {
         self.refresh_language(cx);
         self.error = None;
         self.status = None;
+        self.workspace_dirty = true;
         cx.notify();
     }
 
@@ -532,6 +776,7 @@ impl TextEditorView {
         self.expanded_dirs.insert(folder);
         self.rebuild_folder_rows();
         self.sidebar_visible = true;
+        self.workspace_dirty = true;
         cx.notify();
     }
 
@@ -786,6 +1031,7 @@ impl TextEditorView {
     /// 切换左栏。
     pub fn toggle_sidebar(&mut self, cx: &mut Context<ToolView>) {
         self.sidebar_visible = !self.sidebar_visible;
+        self.workspace_dirty = true;
         cx.notify();
     }
 
@@ -1177,6 +1423,9 @@ impl TextEditorView {
             .when_some(self.pending_close, |this, index| {
                 this.child(confirm_dialog(self, index, lang, cx))
             })
+            .when(self.history_open, |this| {
+                this.child(history_dialog(self, lang, cx))
+            })
             .into_any_element()
     }
 }
@@ -1186,6 +1435,23 @@ fn file_mtime_ms(path: &std::path::Path) -> Option<u64> {
     let modified = std::fs::metadata(path).ok()?.modified().ok()?;
     let elapsed = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
     u64::try_from(elapsed.as_millis()).ok()
+}
+
+fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+/// 与 Tauri 共用 `data_dir/file-history`（覆盖保存前快照 20 版）。
+fn history_store() -> FileHistoryStore {
+    FileHistoryStore::new(qraft_runtime::paths::data_dir().join("file-history"))
+}
+
+fn workspace_path() -> PathBuf {
+    qraft_runtime::paths::data_dir().join("editor-workspace.json")
 }
 
 /// 查找选项（区分大小写 / 全词 / 正则）。
@@ -1453,6 +1719,191 @@ fn editor_sidebar(
 }
 
 /// 未保存关闭确认（放弃 / 保存并关闭 / 取消）。
+/// 历史版本浮层：列出覆盖保存前的快照，可恢复内容或清空。
+#[allow(clippy::too_many_lines)] // 单一浮层视图树
+fn history_dialog(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    let name = view
+        .tabs
+        .get(view.active)
+        .map_or_else(String::new, |tab| tab.name.clone());
+    let mut list = div()
+        .id("editor-history-list")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(theme.border);
+
+    if view.history_items.is_empty() {
+        list = list.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .py(px(24.))
+                .text_size(px(12.))
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, "tools.text_editor.history_empty")),
+        );
+    } else {
+        for (index, (snapshot_id, saved_at_ms, bytes)) in view.history_items.iter().enumerate() {
+            let id = snapshot_id.clone();
+            list = list.child(
+                div()
+                    .id(("editor-history-item", index))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .child(i18n::t_with(
+                                        lang,
+                                        "tools.text_editor.history_version_nth",
+                                        &[("num", &(index + 1).to_string())],
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!(
+                                        "{} · {}",
+                                        timestamp_label(*saved_at_ms),
+                                        i18n::t_with(
+                                            lang,
+                                            "tools.text_editor.history_version_size",
+                                            &[("size", &format_bytes(*bytes))],
+                                        )
+                                    )),
+                            ),
+                    )
+                    .child(
+                        Button::new(("editor-history-restore", index))
+                            .small()
+                            .secondary()
+                            .label(i18n::t(lang, "tools.text_editor.history_restore"))
+                            .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                                if let Some(view) = this.text_editor_mut() {
+                                    view.restore_history(&id, window, cx);
+                                }
+                            })),
+                    ),
+            );
+        }
+    }
+
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui::hsla(0., 0., 0., 0.35))
+        .child(
+            div()
+                .id("editor-history-dialog")
+                .w(px(520.))
+                .h(px(420.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .p(px(16.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child(i18n::t(lang, "tools.text_editor.history_title")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t_with(
+                            lang,
+                            "tools.text_editor.history_desc",
+                            &[("name", &name)],
+                        )),
+                )
+                .child(list)
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .gap(px(6.))
+                        .child(
+                            Button::new("editor-history-clear")
+                                .small()
+                                .ghost()
+                                .label(i18n::t(lang, "tools.text_editor.history_clear"))
+                                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                                    if let Some(view) = this.text_editor_mut() {
+                                        view.clear_history(cx);
+                                    }
+                                })),
+                        )
+                        .child(
+                            Button::new("editor-history-close")
+                                .small()
+                                .ghost()
+                                .label(i18n::t(lang, "tools.text_editor.cancel"))
+                                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                                    if let Some(view) = this.text_editor_mut() {
+                                        view.close_history(cx);
+                                    }
+                                })),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
+fn timestamp_label(saved_at_ms: u64) -> String {
+    let millis = i64::try_from(saved_at_ms).unwrap_or(0);
+    chrono::DateTime::from_timestamp_millis(millis).map_or_else(
+        || "—".to_string(),
+        |time| {
+            time.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        },
+    )
+}
+
+#[allow(clippy::cast_precision_loss)] // 仅用于展示大小，KB/MB 精度足够
+fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.;
+    let value = bytes as f64;
+    if value < KB {
+        return format!("{bytes} B");
+    }
+    if value < KB * KB {
+        return format!("{:.1} KB", value / KB);
+    }
+    format!("{:.1} MB", value / (KB * KB))
+}
+
 fn confirm_dialog(
     view: &TextEditorView,
     index: usize,

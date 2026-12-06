@@ -160,6 +160,13 @@ impl ToolView {
         }
     }
 
+    /// 文本编辑器菜单动作转发：打开历史版本。
+    pub fn editor_open_history(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.open_history(cx);
+        }
+    }
+
     /// 在文本编辑器中打开指定路径（文件关联/命令行）。
     pub fn open_editor_path(
         &mut self,
