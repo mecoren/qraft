@@ -28,3 +28,25 @@
 
 > 说明：GPU 滚动帧率、万级列表、10 万行编辑器未在本轮量化；相关实现均使用
 > `uniform_list` / `virtual_list` 与后台编码，留待 M9 在 release 构建上补测。
+
+## 2026-12-06 release 实测
+
+环境：Windows 11 x64，release 构建（`cargo build -p qraft-gpui --release`，
+thin LTO + codegen-units=1，strip；45.7 MB exe）。测量脚本
+`C:/qraft-capture/perf.ps1`：PowerShell `Start-Process` → `MainWindowHandle`
+轮询（5ms）→ 3s 后读 `WorkingSet64`，再取 5s CPU 时间。
+
+| 场景 | 启动到窗口可见 | 稳定后工作集 | 空闲 CPU（5s 平均） |
+| ---- | -------------- | ------------ | ------------------- |
+| JSON 格式化器（首次运行，Defender 扫描新二进制） | 2891 ms | 62.5 MB | 0.10% |
+| JSON 格式化器（热缓存，同口径） | 454 ms | 62.6 MB | 0.14% |
+| 文本编辑器打开 10 万行 / 3.99 MB 文件 | 405 ms | 94.7 MB | 0.27% |
+
+- 首次 2891ms 为 Windows Defender 对 45MB 新二进制的扫描，不代表稳态；热缓存
+  454ms 含 PowerShell 启动与句柄轮询开销，应用自身首帧远低于该值。
+- 空闲内存 62.6 MB（JSON 页）/ 94.7 MB（10 万行编辑器），均低于 150 MB 预算；
+  对照 Tauri「主进程 33 MB + WebView2 ~350 MB」仍显著更低。
+- 10 万行文件完整载入并渲染行号（截图 `p4-large-100k.png`），空闲 CPU 0.27%。
+- 附件：`p2-editor-open.png`、`p2-editor-external.png`、`p2-editor-restored.png`、
+  `p4-about-update-final.png`、`p4-large-100k.png`。
+

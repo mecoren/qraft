@@ -48,3 +48,12 @@ pwsh -File C:\Users\wait\AppData\Local\Temp\qraft-capture.ps1 `
 | `QRAFT_GPUI_VIDEO_SAMPLE` | 视频转 GIF 启动即载入样本视频（证据） |
 | `QRAFT_GPUI_VIDEO_ENCODE` | 载入后自动编码 GIF（证据） |
 | `QRAFT_GPUI_PASTE_IMAGE` | 启动即从剪贴板粘贴图片（证据） |
+| `QRAFT_GPUI_CHECK_UPDATE` | 启动即发起更新检查（关于页显示检查中/失败态） |
+
+## 第三轮证据（2026-12-06）
+
+- `p0-{base64,json,textcompare}.png`：工具动作收敛到面板标题栏后的主路径。
+- `p2-editor-open/external/restored.png`：编辑器打开文件、外部修改提示条、重启恢复工作区。
+- `p4-about-update*.png`：关于页更新检查（检查中 → 不可达失败态）。
+- `p4-large-100k*.png`：release 打开 10 万行 / 3.99MB 文本；`-reuse` 验证同路径只保留一个 Tab。
+- `performance-gpui.md`：release 启动、RSS、空闲 CPU 与 10 万行文件实测。

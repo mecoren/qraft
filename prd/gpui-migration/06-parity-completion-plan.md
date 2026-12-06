@@ -185,3 +185,32 @@ cd .. && node scripts/check-gpui-tools.mjs && node scripts/gen-gpui-i18n.mjs --c
 | 视频真实解码 | 完成 | `logic/video_decode.rs`（Media Foundation，`MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING`，RGB32→RGBA + stride 翻转）；`video_to_gif` 接入真实视频源并跑通 GIF 编码（640×360 / 201 帧 / 13.2s 样本；30 帧 · 256 色 · 1.9MB） |
 | YAML 注释保留 | 完成 | `logic/yaml_fmt.rs` 按「键名 + 出现顺序」重挂整行/行尾注释；多文档与排序后注释跟随；5 项单测 |
 | 台账回填 | 完成 | 1267 行按 GPUI 代码逐行回填：已实现 600 / 降级 405 / 砍掉 262，零 `待实现`；`check-gpui-ledger.mjs --strict` 通过；降级/砍掉均登记 CAP/DIFF 编号 |
+
+## 8. 第三轮进度（2026-12-06）
+
+本轮以「可直接使用」为目标，完成并逐项验证：
+
+| 项 | 状态 | 证据/提交 |
+| -- | ---- | -------- |
+| 工具动作收敛 | 完成 | 31 个工具的标题栏按钮统一走 `config::header_action*`；修复 ghost 按钮 disabled 语义与未使用导入；`8f5a07a` |
+| 工具 keepalive | 完成 | `QraftShell::ensure_tool_view` 按 toolId 缓存；切走再切回保留输入；换语言清理重建；单测 `tool_views_stay_alive_when_switching`；`b8aed89` |
+| 配置行说明 | 完成 | `caption_hint` 接入标题浮层（420px 上限、GPUI 500ms 延迟）；`b8aed89` |
+| 公共件 i18n | 完成 | 配置区标题与编辑器状态栏改走 `chrome.config_card.title` / `chrome.code_editor.*`；工具动态错误改 `i18n::current()`；`b8aed89`、`69867f2` |
+| 浮层/Toast 动效 | 完成 | 浮层与 Toast 150ms 淡入；遵循 Argus「菜单/提示关闭投影」规范；`b8aed89` |
+| 编辑器查找 | 完成 | 上一个/下一个（选中并滚动）、Aa/全词/正则、跨标签替换走 `regex` 引擎；4 项单测；`89f2790` |
+| 外部修改检测 | 完成 | 2s 轮询 mtime；提示条提供覆盖/重新加载；保存前乐观校验；`f81d399` |
+| 本地历史 | 完成 | 覆盖保存前快照到 `file-history/`（与 Tauri 共用）；File > 历史版本对话框可恢复/清空；`f81d399` |
+| 工作区恢复 | 完成 | `editor-workspace.json` 持久化 Tab/文件夹/草稿（20 万字符截断），重启恢复已验证；`f81d399` |
+| 更新检查 | 完成 | 关于页访问 GitHub `latest.json`（6s 超时），显示最新/新版本/不可达；`69867f2` 后提交 |
+| 43 工具冒烟 | 通过 | `QRAFT_GPUI_TOOL` 逐个启动 43/43，FAIL 0 |
+| release 便携版 | 进行中 | `qraft-gpui.exe` + `PORTABLE-README.md`；性能数据待写入 `evidence/performance-gpui.md` |
+
+### 8.1 仍未收口（按影响排序）
+
+1. 编辑器：文件树右键新建/重命名/删除、编码/EOL 切换、>20MB 大文件窗口化、Alt+←/→ 位置历史、Markdown 三视图（CAP-04 砍掉）。
+2. 文本比较：多文档 Tab、F7 差异导航、WinMerge 块拷贝、同步滚动（现为单文档并排 + 统计/导出）。
+3. 文件夹分析：进度/取消、search 模式、四类明细表（当前扫描主路径可用）。
+4. JSON 格式化器：历史 popover、剪贴板填充条、精度警示、JSONPath/JMESPath 引擎切换。
+5. 工具级「发送到」菜单与部分快捷键接线。
+6. 安装包/文件关联注册：便携版不写注册表。
+
