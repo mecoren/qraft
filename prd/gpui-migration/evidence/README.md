@@ -57,3 +57,24 @@ pwsh -File C:\Users\wait\AppData\Local\Temp\qraft-capture.ps1 `
 - `p4-about-update*.png`：关于页更新检查（检查中 → 不可达失败态）。
 - `p4-large-100k*.png`：release 打开 10 万行 / 3.99MB 文本；`-reuse` 验证同路径只保留一个 Tab。
 - `performance-gpui.md`：release 启动、RSS、空闲 CPU 与 10 万行文件实测。
+
+## 第五轮证据（2026-12-07）
+
+- `r5-text-compare.png`：文本比较多文档 Tab、F7 / 上一处下一处、只看差异开关、
+  交换 + 导出 `.patch`、双输入与对齐结果状态栏。
+- `r5-folder-analyzer.png`：scan/search/file 三段模式、文件夹选择、运行禁用态、
+  隐藏文件 / 文本行数开关。
+- `r5-json-formatter.png`：JSON 历史入口、缩进 Select、文本/树/JSONPath 视图与
+  发送到/复制动作。
+- `r5-settings-font.png`：设置浮层与字体页（字体列表首次打开设置页时才枚举）。
+
+采集命令（release）：
+
+```powershell
+$env:QRAFT_APP_IDENTIFIER='cn.wait.qraft.r5.shots'
+$env:QRAFT_GPUI_THEME='light'
+$env:QRAFT_GPUI_PREFS='C:/qraft-capture/r5-shots-prefs.json'
+$env:QRAFT_GPUI_TOOL='text_compare'   # 或 folder_analyzer / json_formatter
+$env:QRAFT_GPUI_SETTINGS_MENU='font'  # 设置浮层时固定字体页
+pwsh -File scripts/gpui-capture.ps1 -Out prd/gpui-migration/evidence/<name>.png
+```

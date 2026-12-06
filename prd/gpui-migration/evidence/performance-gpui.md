@@ -71,3 +71,25 @@ thin LTO + codegen-units=1，strip；45.7 MB exe）。测量脚本
   预算，与 Tauri「主进程 + WebView2」口径相比仍显著更低。
 - 附件：`editor-workspace-main.png`（左栏/Tab/面包屑/状态栏）、`editor-large-file.png`
   （大文件只读视图）、`editor-compare.png`（文件对比 + 统计 + 忽略选项/交换/导出补丁）。
+
+## 2026-12-07 第五轮收口实测（release）
+
+环境同上一节（release，thin LTO + codegen-units=1 + strip，`qraft-gpui.exe` 47MB），
+脚本 `C:/qraft-capture/perf.ps1`：`Start-Process` → 5ms 轮询 `MainWindowHandle` →
+3s 后取工作集，再取 5s CPU；场景为 JSON 格式化器（`QRAFT_GPUI_TOOL=json_formatter`）。
+本轮把系统字体枚举从启动路径移到首次打开设置页，启动不再调用 `all_font_names()`。
+
+| 轮次 | 启动到窗口可见 | 稳定后工作集 | 空闲 CPU（5s 平均） |
+| ---- | -------------- | ------------ | ------------------- |
+| 1 | 579 ms | 63.4 MB | 0.14% |
+| 2 | 545 ms | 63.2 MB | 0.16% |
+| 3 | 590 ms | 63.2 MB | 0.16% |
+
+- 对照上一轮同脚本热缓存读数 454 ms，本轮外部读数慢约 75–125 ms；同时欢迎页空壳
+  实测也是 526–582 ms，说明差异不在 JSON 页专属初始化，而在进程启动 / 加载 /
+  系统负载层面。字体枚举已移出启动路径，本轮不把它归因到工具视图。
+- 工作集 63.2–63.4 MB、空闲 CPU ≤0.16%，仍低于 150MB 预算，与 Tauri
+  「主进程 + WebView2 ~350MB」相比显著更低。
+- 43 工具 release 冒烟 `C:/qraft-capture/smoke.ps1`：`TOTAL 43 FAIL 0`。
+- 启动计时包含 PowerShell 启动、进程创建与句柄轮询开销，不是应用内部首帧耗时；
+  横向比较应使用同一脚本的读数。
