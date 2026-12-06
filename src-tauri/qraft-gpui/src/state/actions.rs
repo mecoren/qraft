@@ -33,7 +33,13 @@ actions!(
         EditorCloseTab,
         EditorCloseAll,
         EditorToggleSidebar,
-        EditorFind
+        EditorFind,
+        EditorReplace,
+        EditorNextTab,
+        EditorPrevTab,
+        EditorReopenClosed,
+        EditorNavBack,
+        EditorNavForward
     ]
 );
 
@@ -58,6 +64,22 @@ pub fn init(cx: &mut App) {
             Some(EDITOR_KEY_CONTEXT),
         ),
         KeyBinding::new("ctrl-f", EditorFind, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("ctrl-h", EditorReplace, Some(EDITOR_KEY_CONTEXT)),
+        // 编辑器内部 context：覆盖 gpui-base 的 Search / 词移动默认键位，
+        // 让 Ctrl+F / Ctrl+H / Alt+←→ 走工作区自己的查找与位置历史。
+        KeyBinding::new("ctrl-f", EditorFind, Some("Input && mode == editor")),
+        KeyBinding::new("ctrl-h", EditorReplace, Some("Input && mode == editor")),
+        KeyBinding::new("alt-left", EditorNavBack, Some("Input && mode == editor")),
+        KeyBinding::new(
+            "alt-right",
+            EditorNavForward,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new("ctrl-tab", EditorNextTab, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-tab", EditorPrevTab, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-t", EditorReopenClosed, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("alt-left", EditorNavBack, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("alt-right", EditorNavForward, Some(EDITOR_KEY_CONTEXT)),
     ]);
 }
 
@@ -66,9 +88,10 @@ mod tests {
     use gpui::{Action, KeyBinding};
 
     use super::{
-        EditorCloseAll, EditorCloseTab, EditorFind, EditorNewTab, EditorOpenFile, EditorSaveAll,
-        EditorSaveFile, EditorToggleSidebar, FocusSearch, OpenAbout, OpenHistory, OpenSettings,
-        ToggleCommandPalette, ToggleSidebar,
+        EditorCloseAll, EditorCloseTab, EditorFind, EditorNavBack, EditorNavForward, EditorNewTab,
+        EditorNextTab, EditorOpenFile, EditorPrevTab, EditorReopenClosed, EditorReplace,
+        EditorSaveAll, EditorSaveFile, EditorToggleSidebar, FocusSearch, OpenAbout, OpenHistory,
+        OpenSettings, ToggleCommandPalette, ToggleSidebar,
     };
 
     /// 键位字符串必须能被 GPUI 解析；`ctrl-,` 这类标点键最容易静默失败。
@@ -102,8 +125,26 @@ mod tests {
                 Some(super::EDITOR_KEY_CONTEXT),
             ),
             KeyBinding::new("ctrl-f", EditorFind, Some(super::EDITOR_KEY_CONTEXT)),
+            KeyBinding::new("ctrl-h", EditorReplace, Some(super::EDITOR_KEY_CONTEXT)),
+            KeyBinding::new("ctrl-tab", EditorNextTab, Some(super::EDITOR_KEY_CONTEXT)),
+            KeyBinding::new(
+                "ctrl-shift-tab",
+                EditorPrevTab,
+                Some(super::EDITOR_KEY_CONTEXT),
+            ),
+            KeyBinding::new(
+                "ctrl-shift-t",
+                EditorReopenClosed,
+                Some(super::EDITOR_KEY_CONTEXT),
+            ),
+            KeyBinding::new("alt-left", EditorNavBack, Some(super::EDITOR_KEY_CONTEXT)),
+            KeyBinding::new(
+                "alt-right",
+                EditorNavForward,
+                Some(super::EDITOR_KEY_CONTEXT),
+            ),
         ];
-        assert_eq!(bindings.len(), 15);
+        assert_eq!(bindings.len(), 21);
     }
 
     #[test]

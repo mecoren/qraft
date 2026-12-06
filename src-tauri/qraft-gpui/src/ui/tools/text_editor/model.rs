@@ -1,0 +1,784 @@
+//! 文本编辑器工作区：纯数据模型与纯逻辑。
+//!
+//! 这里只放可以脱离 GPUI 单测的部分：语言表、编码/EOL/缩进转换、查找匹配、
+//! 位置历史、工作区持久化结构。视图状态与实体持有放在 `mod.rs`。
+
+use std::ops::Range;
+
+use serde::{Deserialize, Serialize};
+
+/// 编辑器整读上限（与 Tauri `EDITOR_FILE_MAX_BYTES` 对齐）：超过该大小进入
+/// 大文件只读窗口，不把内容整体读进内存。
+pub const MAX_EDIT_BYTES: u64 = 20 * 1024 * 1024;
+
+/// 工作区持久化时每个 Tab 保留的最大字符数（与 Tauri 200k 截断一致）。
+pub const WORKSPACE_MAX_CHARS: usize = 200_000;
+
+/// 每 Tab 缩进设置；`None` 覆盖表示跟随全局设置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndentStyle {
+    pub insert_spaces: bool,
+    pub tab_size: usize,
+}
+
+impl Default for IndentStyle {
+    fn default() -> Self {
+        Self {
+            insert_spaces: true,
+            tab_size: 2,
+        }
+    }
+}
+
+/// 支持的编码标识与显示名（与 `lib/text-encodings.ts` 对齐）。
+pub const ENCODINGS: &[(&str, &str)] = &[
+    ("utf-8", "UTF-8"),
+    ("utf-8-bom", "UTF-8 BOM"),
+    ("gb18030", "GB18030"),
+    ("big5", "Big5"),
+    ("shift_jis", "Shift-JIS"),
+    ("euc-kr", "EUC-KR"),
+    ("windows-1252", "Windows-1252"),
+    ("utf-16le", "UTF-16 LE"),
+    ("utf-16be", "UTF-16 BE"),
+];
+
+/// 编码标识的显示名；未知标识回退 UTF-8。
+#[must_use]
+pub fn encoding_label(id: &str) -> &'static str {
+    ENCODINGS
+        .iter()
+        .find(|(known, _)| *known == id)
+        .map_or("UTF-8", |(_, label)| *label)
+}
+
+/// 行尾序列。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Eol {
+    Lf,
+    Crlf,
+}
+
+impl Eol {
+    /// 状态栏短标签。
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Lf => "LF",
+            Self::Crlf => "CRLF",
+        }
+    }
+
+    /// 内容中的首个换行是否 CRLF（与 Tauri 的 `includes('\r\n')` 口径一致）。
+    #[must_use]
+    pub fn of(content: &str) -> Self {
+        if content.contains("\r\n") {
+            Self::Crlf
+        } else {
+            Self::Lf
+        }
+    }
+}
+
+/// 切换行尾序列；只做文本转换，不落盘。
+#[must_use]
+pub fn convert_eol(content: &str, target: Eol) -> String {
+    match target {
+        Eol::Lf => content.replace("\r\n", "\n"),
+        Eol::Crlf => {
+            let mut out = String::with_capacity(content.len() + content.len() / 16);
+            let mut chars = content.chars().peekable();
+            while let Some(ch) = chars.next() {
+                if ch == '\r' && chars.peek() == Some(&'\n') {
+                    continue;
+                }
+                if ch == '\n' {
+                    out.push('\r');
+                }
+                out.push(ch);
+            }
+            out
+        }
+    }
+}
+
+/// 语言定义（名称、显示标签、扩展名/特殊文件名）。
+pub struct LanguageSpec {
+    pub id: &'static str,
+    pub label: &'static str,
+    /// 不带点的扩展名。
+    pub extensions: &'static [&'static str],
+    /// 无扩展名时的特殊文件名（小写）。
+    pub filenames: &'static [&'static str],
+    /// gpui-component/syntect 高亮语言名（别名见 highlighter 注册表）。
+    pub highlight: &'static str,
+}
+
+pub const LANGUAGES: &[LanguageSpec] = &[
+    LanguageSpec { id: "plaintext", label: "纯文本", extensions: &[], filenames: &[], highlight: "text" },
+    LanguageSpec { id: "json", label: "JSON", extensions: &["json", "jsonc", "json5"], filenames: &[], highlight: "json" },
+    LanguageSpec { id: "yaml", label: "YAML", extensions: &["yaml", "yml"], filenames: &[], highlight: "yaml" },
+    LanguageSpec { id: "sql", label: "SQL", extensions: &["sql"], filenames: &[], highlight: "sql" },
+    LanguageSpec { id: "html", label: "HTML", extensions: &["html", "htm"], filenames: &[], highlight: "html" },
+    LanguageSpec { id: "css", label: "CSS", extensions: &["css", "scss", "less"], filenames: &[], highlight: "css" },
+    LanguageSpec { id: "javascript", label: "JavaScript", extensions: &["js", "jsx", "mjs", "cjs"], filenames: &[], highlight: "js" },
+    LanguageSpec { id: "typescript", label: "TypeScript", extensions: &["ts", "tsx", "mts", "cts"], filenames: &[], highlight: "ts" },
+    LanguageSpec { id: "markdown", label: "Markdown", extensions: &["md", "markdown"], filenames: &[], highlight: "md" },
+    LanguageSpec { id: "xml", label: "XML", extensions: &["xml", "svg", "xsd", "xsl"], filenames: &[], highlight: "xml" },
+    LanguageSpec { id: "ini", label: "INI", extensions: &["ini", "conf", "cfg", "properties"], filenames: &[], highlight: "ini" },
+    LanguageSpec { id: "shell", label: "Shell", extensions: &["sh", "bash", "zsh"], filenames: &["makefile", "cmakelists.txt", "justfile"], highlight: "sh" },
+    LanguageSpec { id: "diff", label: "Diff", extensions: &["diff", "patch"], filenames: &[], highlight: "diff" },
+    LanguageSpec { id: "rust", label: "Rust", extensions: &["rs"], filenames: &[], highlight: "rust" },
+    LanguageSpec { id: "go", label: "Go", extensions: &["go"], filenames: &[], highlight: "go" },
+    LanguageSpec { id: "python", label: "Python", extensions: &["py", "pyw"], filenames: &[], highlight: "py" },
+    LanguageSpec { id: "java", label: "Java", extensions: &["java"], filenames: &[], highlight: "java" },
+    LanguageSpec { id: "c", label: "C", extensions: &["c", "h"], filenames: &[], highlight: "c" },
+    LanguageSpec { id: "cpp", label: "C++", extensions: &["cpp", "cc", "cxx", "hpp", "hh", "hxx"], filenames: &[], highlight: "cpp" },
+    LanguageSpec { id: "csharp", label: "C#", extensions: &["cs", "csx", "cake"], filenames: &[], highlight: "csharp" },
+    LanguageSpec { id: "php", label: "PHP", extensions: &["php", "php4", "php5", "phtml"], filenames: &[], highlight: "php" },
+    LanguageSpec { id: "swift", label: "Swift", extensions: &["swift"], filenames: &[], highlight: "swift" },
+    LanguageSpec { id: "kotlin", label: "Kotlin", extensions: &["kt", "kts"], filenames: &[], highlight: "kotlin" },
+    LanguageSpec { id: "dart", label: "Dart", extensions: &["dart"], filenames: &[], highlight: "dart" },
+    LanguageSpec { id: "ruby", label: "Ruby", extensions: &["rb", "rbx", "rjs", "gemspec"], filenames: &["gemfile", "rakefile"], highlight: "rb" },
+    LanguageSpec { id: "lua", label: "Lua", extensions: &["lua"], filenames: &[], highlight: "lua" },
+    LanguageSpec { id: "r", label: "R", extensions: &["r", "rmd", "rhistory", "rprofile"], filenames: &[], highlight: "r" },
+    LanguageSpec { id: "perl", label: "Perl", extensions: &["pl", "pm"], filenames: &[], highlight: "perl" },
+    LanguageSpec { id: "scala", label: "Scala", extensions: &["scala", "sc", "sbt"], filenames: &[], highlight: "scala" },
+    LanguageSpec { id: "objective-c", label: "Objective-C", extensions: &["m"], filenames: &[], highlight: "objc" },
+    LanguageSpec { id: "powershell", label: "PowerShell", extensions: &["ps1", "psm1", "psd1"], filenames: &[], highlight: "powershell" },
+    LanguageSpec { id: "dockerfile", label: "Dockerfile", extensions: &["dockerfile"], filenames: &["dockerfile"], highlight: "dockerfile" },
+    LanguageSpec { id: "graphql", label: "GraphQL", extensions: &["graphql", "gql"], filenames: &[], highlight: "graphql" },
+    LanguageSpec { id: "hcl", label: "Terraform", extensions: &["tf", "tfvars", "hcl"], filenames: &[], highlight: "hcl" },
+    LanguageSpec { id: "bat", label: "Batch", extensions: &["bat", "cmd"], filenames: &[], highlight: "bat" },
+    LanguageSpec { id: "fsharp", label: "F#", extensions: &["fs", "fsi", "fsx", "ml", "mli"], filenames: &[], highlight: "fsharp" },
+    LanguageSpec { id: "julia", label: "Julia", extensions: &["jl"], filenames: &[], highlight: "julia" },
+    LanguageSpec { id: "proto", label: "Protocol Buffers", extensions: &["proto"], filenames: &[], highlight: "proto" },
+    LanguageSpec { id: "pascal", label: "Pascal", extensions: &["pas", "p"], filenames: &[], highlight: "pascal" },
+    LanguageSpec { id: "vb", label: "Visual Basic", extensions: &["vb"], filenames: &[], highlight: "vb" },
+    LanguageSpec { id: "clojure", label: "Clojure", extensions: &["clj", "cljs", "cljc", "edn"], filenames: &[], highlight: "clojure" },
+    LanguageSpec { id: "elixir", label: "Elixir", extensions: &["ex", "exs"], filenames: &[], highlight: "elixir" },
+    LanguageSpec { id: "toml", label: "TOML", extensions: &["toml"], filenames: &[], highlight: "toml" },
+];
+
+/// 按 id 查语言定义。
+#[must_use]
+pub fn language_spec(id: &str) -> Option<&'static LanguageSpec> {
+    LANGUAGES.iter().find(|spec| spec.id == id)
+}
+
+/// 语言显示名；未知 id 原样返回。
+#[must_use]
+pub fn language_label(id: &str) -> &str {
+    language_spec(id).map_or(id, |spec| spec.label)
+}
+
+/// 高亮语言名；未知回退纯文本。
+#[must_use]
+pub fn highlight_language(id: &str) -> &'static str {
+    language_spec(id).map_or("text", |spec| spec.highlight)
+}
+
+/// 按路径推断语言；未知回退纯文本。
+#[must_use]
+pub fn infer_language_from_path(path: &std::path::Path) -> &'static str {
+    let filename = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if let Some(spec) = LANGUAGES
+        .iter()
+        .find(|spec| spec.filenames.iter().any(|name| *name == filename))
+    {
+        return spec.id;
+    }
+    let extension = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    LANGUAGES
+        .iter()
+        .find(|spec| spec.extensions.iter().any(|ext| *ext == extension))
+        .map_or("plaintext", |spec| spec.id)
+}
+
+/// 按内容特征嗅探语言（自动检测时无路径 Tab 的兜底）。
+#[must_use]
+pub fn detect_language_from_content(content: &str) -> Option<&'static str> {
+    let head: &str = content.get(..content.len().min(2000)).unwrap_or(content);
+    let head = head.trim_start();
+    if head.is_empty() {
+        return None;
+    }
+    let first_line = head.lines().next().unwrap_or_default();
+    if let Some(rest) = first_line.strip_prefix("#!") {
+        let lower = rest.to_ascii_lowercase();
+        if lower.contains("pwsh") || lower.contains("powershell") {
+            return Some("powershell");
+        }
+        if lower.contains("python") {
+            return Some("python");
+        }
+        if lower.contains("perl") {
+            return Some("perl");
+        }
+        if lower.contains("node") {
+            return Some("javascript");
+        }
+        return Some("shell");
+    }
+    if (head.starts_with('{') || head.starts_with('['))
+        && serde_json::from_str::<serde_json::Value>(head).is_ok()
+    {
+        return Some("json");
+    }
+    if head.starts_with("<?xml") || head.starts_with("<svg") {
+        return Some("xml");
+    }
+    if head.starts_with("<!DOCTYPE html") || head.starts_with("<html") || head.starts_with("<div") {
+        return Some("html");
+    }
+    if head.starts_with("diff ") || head.starts_with("--- ") {
+        return Some("diff");
+    }
+    if first_line.starts_with("FROM ") || first_line.starts_with("RUN ") {
+        return Some("dockerfile");
+    }
+    if head.starts_with("fn ") || head.contains("\nfn main(") {
+        return Some("rust");
+    }
+    if head.starts_with("use ") && head.contains("::") {
+        return Some("rust");
+    }
+    if head.starts_with("import ") && head.contains(" from ") {
+        return Some("typescript");
+    }
+    if head.starts_with("def ") || head.starts_with("class ") && head.contains(":\n") {
+        return Some("python");
+    }
+    if head.starts_with("SELECT ") || head.starts_with("select ") || head.contains(" FROM ") {
+        return Some("sql");
+    }
+    None
+}
+
+/// 查找选项：大小写 / 全词 / 正则。
+#[derive(Debug, Clone, Copy)]
+pub struct FindOptions {
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    pub regex: bool,
+}
+
+/// 按选项编译匹配器；字面量走 escape，全词用 `\b` 包裹。
+fn find_pattern(needle: &str, options: FindOptions) -> Result<regex::Regex, String> {
+    let pattern = if options.regex {
+        needle.to_string()
+    } else {
+        let escaped = regex::escape(needle);
+        if options.whole_word {
+            format!(r"\b{escaped}\b")
+        } else {
+            escaped
+        }
+    };
+    regex::RegexBuilder::new(&pattern)
+        .case_insensitive(!options.case_sensitive)
+        .build()
+        .map_err(|error| error.to_string())
+}
+
+/// 返回所有匹配的字节区间；正则在编译失败时返回 `Err(错误文案)`。
+pub fn find_ranges(
+    content: &str,
+    needle: &str,
+    options: FindOptions,
+) -> Result<Vec<Range<usize>>, String> {
+    if needle.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pattern = find_pattern(needle, options)?;
+    Ok(pattern.find_iter(content).map(|m| m.range()).collect())
+}
+
+/// 把指定区间替换为替换串（纯字面量）。
+#[must_use]
+pub fn replace_ranges(content: &str, ranges: &[Range<usize>], replacement: &str) -> String {
+    let mut out = String::with_capacity(content.len());
+    let mut cursor = 0usize;
+    for range in ranges {
+        if range.start < cursor || range.end > content.len() {
+            continue;
+        }
+        out.push_str(&content[cursor..range.start]);
+        out.push_str(replacement);
+        cursor = range.end;
+    }
+    out.push_str(&content[cursor..]);
+    out
+}
+
+/// 用原始正则 pattern 替换全部匹配（支持 `$1/$name`）。
+#[must_use]
+pub fn regex_replace_all(content: &str, pattern: &regex::Regex, replacement: &str) -> String {
+    pattern.replace_all(content, replacement).into_owned()
+}
+
+/// 用原始正则 pattern 替换单个匹配区间（区间由 `find_ranges` 给出）。
+#[must_use]
+pub fn regex_replace_range(
+    content: &str,
+    pattern: &regex::Regex,
+    range: Range<usize>,
+    replacement: &str,
+) -> Option<String> {
+    let captures = pattern.captures_at(content, range.start)?;
+    if captures.get(0).map(|m| m.range()) != Some(range.clone()) {
+        return None;
+    }
+    let mut expanded = String::new();
+    captures.expand(replacement, &mut expanded);
+    let mut out = String::with_capacity(content.len() + expanded.len());
+    out.push_str(&content[..range.start]);
+    out.push_str(&expanded);
+    out.push_str(&content[range.end..]);
+    Some(out)
+}
+
+/// 从内容检测缩进方式（最多采样 1000 行）。
+#[must_use]
+pub fn detect_indent(content: &str) -> Option<IndentStyle> {
+    let mut tabs = 0usize;
+    let mut spaces = 0usize;
+    let mut space_widths = std::collections::BTreeMap::<usize, usize>::new();
+    for line in content.lines().take(1000) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut leading_spaces = 0usize;
+        let mut has_tab = false;
+        for ch in line.chars() {
+            match ch {
+                '\t' => {
+                    has_tab = true;
+                    break;
+                }
+                ' ' => leading_spaces += 1,
+                _ => break,
+            }
+        }
+        if has_tab {
+            tabs += 1;
+        } else if leading_spaces > 0 {
+            spaces += 1;
+            *space_widths.entry(leading_spaces).or_default() += 1;
+        }
+    }
+    if tabs == 0 && spaces == 0 {
+        return None;
+    }
+    if tabs > spaces {
+        return Some(IndentStyle {
+            insert_spaces: false,
+            tab_size: 4,
+        });
+    }
+    let width = space_widths
+        .into_iter()
+        .max_by_key(|(width, count)| (*count, std::cmp::Reverse(*width)))
+        .map_or(4, |(width, _)| width);
+    Some(IndentStyle {
+        insert_spaces: true,
+        tab_size: width.clamp(1, 8),
+    })
+}
+
+/// 把前导 Tab 转成空格（每层 `tab_size` 个）。
+#[must_use]
+pub fn convert_indent_to_spaces(content: &str, tab_size: usize) -> String {
+    let mut out = String::with_capacity(content.len() + content.len() / 8);
+    for (index, line) in content.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        let leading = line.len() - line.trim_start_matches([' ', '\t']).len();
+        let (prefix, rest) = line.split_at(leading);
+        let mut column = 0usize;
+        for ch in prefix.chars() {
+            if ch == '\t' {
+                let next = (column / tab_size + 1) * tab_size;
+                out.push_str(&" ".repeat(next - column));
+                column = next;
+            } else {
+                out.push(' ');
+                column += 1;
+            }
+        }
+        out.push_str(rest);
+    }
+    out
+}
+
+/// 把前导空格按 `tab_size` 转成 Tab。
+#[must_use]
+pub fn convert_indent_to_tabs(content: &str, tab_size: usize) -> String {
+    let mut out = String::with_capacity(content.len());
+    for (index, line) in content.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        let leading = line.len() - line.trim_start_matches([' ', '\t']).len();
+        let (prefix, rest) = line.split_at(leading);
+        let mut column = 0usize;
+        for ch in prefix.chars() {
+            if ch == '\t' {
+                column += tab_size;
+            } else {
+                column += 1;
+            }
+        }
+        out.push_str(&"\t".repeat(column / tab_size));
+        out.push_str(&" ".repeat(column % tab_size));
+        out.push_str(rest);
+    }
+    out
+}
+
+/// 删除行尾空白（保留换行）。
+#[must_use]
+pub fn trim_trailing_whitespace(content: &str) -> String {
+    let mut out = String::with_capacity(content.len());
+    for (index, line) in content.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str(line.trim_end());
+    }
+    out
+}
+
+/// 编辑器位置记录（Alt+←/→ 导航栈）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocationEntry {
+    pub tab_id: u64,
+    pub line: usize,
+    pub column: usize,
+    pub at_ms: u64,
+}
+
+const EDIT_GAP_MS: u64 = 2000;
+const JUMP_MIN_LINES: usize = 10;
+const HISTORY_MAX: usize = 100;
+
+/// 位置历史：后退栈 + 前进栈。
+#[derive(Default)]
+pub struct LocationHistory {
+    back: Vec<LocationEntry>,
+    forward: Vec<LocationEntry>,
+}
+
+impl LocationHistory {
+    /// 记录一次位置（合并规则与 Tauri `editLocationHistory` 一致）。
+    pub fn record(&mut self, entry: LocationEntry) {
+        if let Some(top) = self.back.last_mut()
+            && top.tab_id == entry.tab_id
+        {
+            let within_gap = entry.at_ms.saturating_sub(top.at_ms) < EDIT_GAP_MS;
+            let nearby = top.line.abs_diff(entry.line) < JUMP_MIN_LINES;
+            if within_gap || nearby {
+                *top = entry;
+                return;
+            }
+        }
+        self.back.push(entry);
+        if self.back.len() > HISTORY_MAX {
+            let excess = self.back.len() - HISTORY_MAX;
+            self.back.drain(0..excess);
+        }
+        self.forward.clear();
+    }
+
+    /// 后退：当前栈顶进前进栈，返回新的栈顶（目标位置）。
+    pub fn go_back(&mut self) -> Option<LocationEntry> {
+        let current = self.back.pop()?;
+        self.forward.push(current);
+        self.back.last().cloned()
+    }
+
+    /// 前进：前进栈顶弹回后退栈，返回该位置。
+    pub fn go_forward(&mut self) -> Option<LocationEntry> {
+        let next = self.forward.pop()?;
+        self.back.push(next.clone());
+        Some(next)
+    }
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// 重启后恢复的编辑器工作区（`data_dir/editor-workspace.json`）。
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceFile {
+    #[serde(default)]
+    pub tabs: Vec<WorkspaceTab>,
+    #[serde(default)]
+    pub active: usize,
+    /// 旧版单根字段：读取时迁移到 `folders`。
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub folders: Vec<String>,
+    #[serde(default)]
+    pub expanded_dirs: Vec<String>,
+    #[serde(default = "default_true")]
+    pub sidebar_visible: bool,
+    #[serde(default)]
+    pub sidebar_width: f32,
+}
+
+/// 工作区里的单个 Tab（草稿最多 200k 字符）。
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // 持久化字段与 Tauri 工作区格式一一对应
+pub struct WorkspaceTab {
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub draft: String,
+    #[serde(default)]
+    pub dirty: bool,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub auto_title: Option<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default = "default_true")]
+    pub language_auto: bool,
+    #[serde(default)]
+    pub word_wrap: Option<bool>,
+    #[serde(default)]
+    pub indent: Option<IndentStyle>,
+    #[serde(default)]
+    pub encoding: Option<String>,
+    #[serde(default)]
+    pub large_file: bool,
+}
+
+/// 文件大小展示（B/KB/MB/GB）。
+#[allow(clippy::cast_precision_loss)] // 仅用于展示，精度足够
+#[must_use]
+pub fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.;
+    let value = bytes as f64;
+    if value < KB {
+        return format!("{bytes} B");
+    }
+    if value < KB * KB {
+        return format!("{:.1} KB", value / KB);
+    }
+    if value < KB * KB * KB {
+        return format!("{:.1} MB", value / (KB * KB));
+    }
+    format!("{:.2} GB", value / (KB * KB * KB))
+}
+
+/// 历史版本时间戳（本地时区 `YYYY-MM-DD HH:MM`）。
+#[must_use]
+pub fn timestamp_label(saved_at_ms: u64) -> String {
+    let millis = i64::try_from(saved_at_ms).unwrap_or(0);
+    chrono::DateTime::from_timestamp_millis(millis).map_or_else(
+        || "—".to_string(),
+        |time| {
+            time.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn languages_infer_by_extension_and_filename() {
+        assert_eq!(
+            infer_language_from_path(std::path::Path::new("C:/a/main.rs")),
+            "rust"
+        );
+        assert_eq!(
+            infer_language_from_path(std::path::Path::new("C:/a/Dockerfile")),
+            "dockerfile"
+        );
+        assert_eq!(
+            infer_language_from_path(std::path::Path::new("C:/a/Gemfile")),
+            "ruby"
+        );
+        assert_eq!(
+            infer_language_from_path(std::path::Path::new("C:/a/unknown.xyz")),
+            "plaintext"
+        );
+    }
+
+    #[test]
+    fn content_sniff_detects_json_shebang_and_sql() {
+        assert_eq!(
+            detect_language_from_content("{\n  \"a\": 1\n}"),
+            Some("json")
+        );
+        assert_eq!(
+            detect_language_from_content("#!/usr/bin/env python3\nprint(1)"),
+            Some("python")
+        );
+        assert_eq!(
+            detect_language_from_content("SELECT * FROM t"),
+            Some("sql")
+        );
+        assert_eq!(detect_language_from_content("   "), None);
+    }
+
+    #[test]
+    fn eol_conversion_roundtrip() {
+        let lf = "a\nb\nc";
+        let crlf = convert_eol(lf, Eol::Crlf);
+        assert_eq!(crlf, "a\r\nb\r\nc");
+        assert_eq!(convert_eol(&crlf, Eol::Lf), lf);
+        assert_eq!(Eol::of(&crlf), Eol::Crlf);
+        assert_eq!(Eol::of(lf), Eol::Lf);
+    }
+
+    #[test]
+    fn literal_and_regex_find_ranges_are_byte_offsets() {
+        let text = "你好 Hello hello";
+        let ranges = find_ranges(
+            text,
+            "hello",
+            FindOptions {
+                case_sensitive: false,
+                whole_word: false,
+                regex: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(ranges.len(), 2);
+        // 字节区间：前 7 个字节是「你好」+ 空格。
+        assert_eq!(&text[ranges[0].clone()], "Hello");
+
+        let regex = find_ranges(
+            "a1 b22 c333",
+            r"\d+",
+            FindOptions {
+                case_sensitive: true,
+                whole_word: false,
+                regex: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(regex.len(), 3);
+
+        assert!(find_ranges(
+            "x",
+            "(",
+            FindOptions {
+                case_sensitive: true,
+                whole_word: false,
+                regex: true
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn whole_word_respects_boundaries() {
+        let ranges = find_ranges(
+            "cat category cat",
+            "cat",
+            FindOptions {
+                case_sensitive: true,
+                whole_word: true,
+                regex: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(ranges.len(), 2);
+    }
+
+    #[test]
+    fn replace_ranges_preserves_other_text() {
+        let text = "one two one";
+        let ranges = find_ranges(
+            text,
+            "one",
+            FindOptions {
+                case_sensitive: true,
+                whole_word: false,
+                regex: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            replace_ranges(text, &ranges, "1"),
+            "1 two 1"
+        );
+    }
+
+    #[test]
+    fn indent_helpers_convert_between_tabs_and_spaces() {
+        let text = "\ta\n  \tb\nc";
+        assert_eq!(convert_indent_to_spaces(text, 4), "    a\n    b\nc");
+        let with_spaces = "    a\n    b\nc";
+        assert_eq!(convert_indent_to_tabs(with_spaces, 4), "\ta\n\tb\nc");
+        assert_eq!(trim_trailing_whitespace("a  \nb\t\n"), "a\nb\n");
+        assert_eq!(
+            detect_indent("    a\n        b\n"),
+            Some(IndentStyle {
+                insert_spaces: true,
+                tab_size: 4
+            })
+        );
+        assert_eq!(
+            detect_indent("\ta\n\t\tb\n"),
+            Some(IndentStyle {
+                insert_spaces: false,
+                tab_size: 4
+            })
+        );
+    }
+
+    #[test]
+    fn location_history_merges_and_navigates() {
+        let mut history = LocationHistory::default();
+        history.record(LocationEntry {
+            tab_id: 1,
+            line: 1,
+            column: 1,
+            at_ms: 1_000,
+        });
+        // 同一 Tab 短时间内合并。
+        history.record(LocationEntry {
+            tab_id: 1,
+            line: 2,
+            column: 1,
+            at_ms: 1_500,
+        });
+        assert_eq!(history.back.len(), 1);
+        // 跨 Tab 分条。
+        history.record(LocationEntry {
+            tab_id: 2,
+            line: 30,
+            column: 1,
+            at_ms: 5_000,
+        });
+        assert_eq!(history.back.len(), 2);
+        let target = history.go_back().unwrap();
+        assert_eq!(target.tab_id, 1);
+        assert_eq!(target.line, 2);
+        let target = history.go_forward().unwrap();
+        assert_eq!(target.tab_id, 2);
+    }
+}

@@ -331,8 +331,12 @@ fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
         .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
             let make = &make;
             menu.item(make(
-                i18n::t(lang, "tools.text_editor.large_search_title"),
-                |view: &mut ToolView, _window, cx| view.editor_toggle_find(cx),
+                i18n::t(lang, "tools.text_editor.find_title"),
+                |view: &mut ToolView, window, cx| view.editor_toggle_find(window, cx),
+            ))
+            .item(make(
+                i18n::t(lang, "tools.text_editor.word_wrap"),
+                |view: &mut ToolView, window, cx| view.editor_toggle_word_wrap(window, cx),
             ))
             .separator()
             .item(make(sidebar_label, |view: &mut ToolView, _window, cx| {

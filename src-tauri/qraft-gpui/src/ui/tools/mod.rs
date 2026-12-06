@@ -146,10 +146,17 @@ impl ToolView {
         }
     }
 
-    /// 文本编辑器菜单动作转发：切换查找栏。
-    pub fn editor_toggle_find(&mut self, cx: &mut Context<Self>) {
+    /// 文本编辑器菜单动作转发：切换自动换行。
+    pub fn editor_toggle_word_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Self::TextEditor(view) = self {
-            view.toggle_find(cx);
+            view.toggle_word_wrap(window, cx);
+        }
+    }
+
+    /// 文本编辑器菜单动作转发：切换查找栏。
+    pub fn editor_toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.toggle_find(window, cx);
         }
     }
 

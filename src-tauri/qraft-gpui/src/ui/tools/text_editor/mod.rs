@@ -1,0 +1,2773 @@
+//! 文本编辑器工作区（Tauri `code-editor-workspace` 的 GPUI 实现）。
+//!
+//! 布局对齐 Tauri：左侧「打开的编辑器 + 文件夹」卡片、右侧「Tab 栏 + 面包屑 +
+//! 编辑器 + 状态栏」卡片，中间可拖拽分隔条。每个 Tab 独立持有一个
+//! `EditorState`，切换 Tab 不重建编辑器（撤销栈 / 滚动 / 选区按 Tab 保留）。
+//!
+//! 文件读写全部在本地；编码探测/转换与大文件行窗口读取复用
+//! `qraft-runtime::media`。超过 [`MAX_EDIT_BYTES`] 的文件进入只读大文件视图
+//! （`large_file.rs`），内容不进内存。
+
+#![allow(
+    clippy::too_many_lines,
+    clippy::option_if_let_else,
+    clippy::redundant_closure_for_method_calls
+)] // 编辑器工作区是单一视图树，拆函数只为可读性
+
+
+mod large_file;
+mod model;
+mod pickers;
+mod render;
+mod tree;
+
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+use gpui::component::input::{
+    Editor, EditorState, InputEvent, InputState, RangeDecoration, RangeDecorationCollection,
+    RangeDecorationStyle, TabSize,
+};
+use gpui::component::resizable::ResizableState;
+use gpui::component::ActiveTheme;
+use gpui::{
+    AnyElement, AppContext as _, Context, IntoElement, Styled, Subscription, Task, Window, div,
+    px,
+};
+
+use crate::i18n::{self, Lang};
+use crate::ui::tools::ToolView;
+use qraft_runtime::media::text_encoding::{
+    decode_text, detect_encoding, encode_text,
+};
+use qraft_runtime::store::file_history::FileHistoryStore;
+
+use large_file::LargeFileState;
+use model::{
+    Eol, FindOptions, IndentStyle, LocationEntry, LocationHistory, MAX_EDIT_BYTES,
+    WORKSPACE_MAX_CHARS, WorkspaceFile, WorkspaceTab, convert_eol, convert_indent_to_spaces,
+    convert_indent_to_tabs, detect_indent, find_ranges, highlight_language,
+    infer_language_from_path, regex_replace_all, regex_replace_range,
+    replace_ranges, trim_trailing_whitespace,
+};
+use tree::FolderTree;
+
+/// 编码快捷选择器的三种入口：仅切换 / 通过编码重新打开 / 通过编码保存。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EncodingMode {
+    Change,
+    Reopen,
+    Save,
+}
+
+/// 当前打开的浮层（一次只显示一个）。
+pub(super) enum Picker {
+    Language,
+    Encoding { mode: EncodingMode },
+    Eol,
+    Indent,
+    Goto,
+    RenameTab { tab_id: u64 },
+    CreateEntry { parent: PathBuf, is_dir: bool },
+    RenameEntry { path: PathBuf, name: String, is_dir: bool },
+    DeleteEntry { path: PathBuf, name: String, is_dir: bool },
+    /// 已选编码待确认「重新打开」：覆盖未保存内容前先确认。
+    ConfirmReopen { encoding: String },
+    History,
+    Conflict { tab_id: u64 },
+}
+
+/// 批量关闭的确认类型。
+#[derive(Debug, Clone, Copy)]
+pub(super) enum BatchClose {
+    Others,
+    Right,
+    All,
+}
+
+/// 关闭确认：单个 Tab / 批量关闭。
+#[derive(Debug, Clone, Copy)]
+pub(super) enum PendingClose {
+    Single { tab_id: u64, pinned: bool },
+    Batch { mode: BatchClose, anchor: u64 },
+}
+
+/// 关闭后放入「重开已关闭」栈的快照（最多 10 条）。
+struct ClosedTab {
+    original_path: Option<PathBuf>,
+    title: String,
+    auto_title: Option<String>,
+    language: String,
+    language_auto: bool,
+    content: String,
+    dirty: bool,
+    encoding: String,
+}
+
+/// 单个编辑器 Tab。
+#[allow(clippy::struct_excessive_bools)] // 编辑态/磁盘态/固定/换行是独立状态位
+pub(super) struct EditorTab {
+    pub(super) id: u64,
+    pub(super) path: Option<PathBuf>,
+    pub(super) title: String,
+    /// 未命名 Tab 的原始自动名（untitled-N），清空内容时回退。
+    pub(super) auto_title: Option<String>,
+    pub(super) language: String,
+    pub(super) language_auto: bool,
+    /// 最近一次保存/打开时的内容（dirty 判定基线）。
+    pub(super) saved_text: String,
+    pub(super) dirty: bool,
+    pub(super) mtime_ms: Option<u64>,
+    pub(super) disk_changed: bool,
+    pub(super) disk_deleted: bool,
+    pub(super) pinned: bool,
+    pub(super) word_wrap: bool,
+    pub(super) indent_override: Option<IndentStyle>,
+    pub(super) encoding: String,
+    pub(super) large_file: Option<LargeFileState>,
+    pub(super) editor: Option<gpui::Entity<EditorState>>,
+    pub(super) decorations: Option<RangeDecorationCollection>,
+    _sub: Option<Subscription>,
+}
+
+impl EditorTab {
+    const fn is_large(&self) -> bool {
+        self.large_file.is_some()
+    }
+
+    fn content(&self, cx: &gpui::App) -> String {
+        self.editor
+            .as_ref()
+            .map_or_else(String::new, |editor| editor.read(cx).value().to_string())
+    }
+}
+
+/// 文本编辑器视图。
+#[allow(clippy::struct_excessive_bools)] // 查找选项与面板可见性彼此独立
+pub struct TextEditorView {
+    pub(super) tabs: Vec<EditorTab>,
+    pub(super) active: usize,
+    next_id: u64,
+    pub(super) editor_font_size: f32,
+    pub(super) global_indent: IndentStyle,
+    pub(super) global_word_wrap: bool,
+    pub(super) find: gpui::Entity<InputState>,
+    pub(super) replace: gpui::Entity<InputState>,
+    pub(super) find_visible: bool,
+    pub(super) find_case: bool,
+    pub(super) find_word: bool,
+    pub(super) find_regex: bool,
+    pub(super) find_ranges: Vec<Range<usize>>,
+    pub(super) find_current: usize,
+    find_query: String,
+    pub(super) sidebar_visible: bool,
+    pub(super) sidebar_width: f32,
+    pub(super) resizable: gpui::Entity<ResizableState>,
+    pub(super) folder_tree: FolderTree,
+    pub(super) picker: Option<Picker>,
+    pub(super) picker_input: Option<gpui::Entity<InputState>>,
+    picker_sub: Option<Subscription>,
+    pub(super) pending_close: Option<PendingClose>,
+    closed_tabs: Vec<ClosedTab>,
+    pub(super) history_items: Vec<(String, u64, u64)>,
+    pub(super) history_tab_id: Option<u64>,
+    pub(super) status: Option<String>,
+    pub(super) error: Option<String>,
+    workspace_dirty: bool,
+    locations: LocationHistory,
+    last_sample_ms: u64,
+    _find_subs: Vec<Subscription>,
+    _external_task: Task<()>,
+}
+
+/// 编辑器默认配置（`config.json` 的 `editor.display`）。
+struct EditorDefaults {
+    font_size: f32,
+    indent: IndentStyle,
+    word_wrap: bool,
+}
+
+fn load_editor_defaults() -> EditorDefaults {
+    let path = qraft_runtime::paths::config_path();
+    let config = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<qraft_runtime::store::config::UserConfig>(&raw).ok());
+    let Some(config) = config else {
+        return EditorDefaults {
+            font_size: 13.,
+            indent: IndentStyle::default(),
+            word_wrap: true,
+        };
+    };
+    let display = config.editor.display;
+    let font_size = if display.font_size == 0 {
+        13.
+    } else {
+        f32::from(u16::try_from(display.font_size).unwrap_or(13))
+    };
+    let tab_size = if display.tab_size == 0 { 2 } else { display.tab_size as usize };
+    EditorDefaults {
+        font_size,
+        indent: IndentStyle {
+            insert_spaces: display.insert_spaces,
+            tab_size: tab_size.clamp(1, 8),
+        },
+        // `editor.display.wordWrap` 缺省值为 true；若整个 editor 段缺失
+        // （font_size == 0）也按 Tauri 默认开启处理。
+        word_wrap: display.word_wrap || display.font_size == 0,
+    }
+}
+
+impl TextEditorView {
+    /// 构造编辑器：恢复工作区、创建查找输入与后台轮询。
+    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+        let defaults = load_editor_defaults();
+        let find = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(i18n::t(lang, "tools.text_editor.large_search_placeholder"))
+        });
+        let replace = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(i18n::t(lang, "chrome.search_dialog.replace_placeholder"))
+        });
+        let find_sub = cx.subscribe(&find, move |this, _, event: &InputEvent, cx| {
+            if let Some(view) = this.text_editor_mut() {
+                match event {
+                    InputEvent::Change => view.refresh_find(cx),
+                    InputEvent::PressEnter { shift, .. } => view.find_move(!*shift, cx),
+                    _ => {}
+                }
+            }
+            cx.notify();
+        });
+        let resizable = cx.new(|_| ResizableState::default());
+        let mut view = Self {
+            tabs: Vec::new(),
+            active: 0,
+            next_id: 1,
+            editor_font_size: defaults.font_size,
+            global_indent: defaults.indent,
+            global_word_wrap: defaults.word_wrap,
+            find,
+            replace,
+            find_visible: false,
+            find_case: false,
+            find_word: false,
+            find_regex: false,
+            find_ranges: Vec::new(),
+            find_current: 0,
+            find_query: String::new(),
+            sidebar_visible: true,
+            sidebar_width: 288.,
+            resizable,
+            folder_tree: FolderTree::default(),
+            picker: None,
+            picker_input: None,
+            picker_sub: None,
+            pending_close: None,
+            closed_tabs: Vec::new(),
+            history_items: Vec::new(),
+            history_tab_id: None,
+            status: None,
+            error: None,
+            workspace_dirty: false,
+            locations: LocationHistory::default(),
+            last_sample_ms: 0,
+            _find_subs: vec![find_sub],
+            _external_task: cx.spawn_in(window, async move |this, async_cx| {
+                let mut tick = 0u32;
+                loop {
+                    async_cx
+                        .background_executor()
+                        .timer(std::time::Duration::from_millis(700))
+                        .await;
+                    let alive = this
+                        .update_in(async_cx, |this, _window, cx| {
+                            if let Some(view) = this.text_editor_mut() {
+                                view.sample_location(cx);
+                                tick = tick.wrapping_add(1);
+                                if tick.is_multiple_of(3) {
+                                    view.check_external(cx);
+                                    view.sync_sidebar_width(cx);
+                                    if view.workspace_dirty {
+                                        view.persist_workspace(cx);
+                                    }
+                                }
+                            }
+                        })
+                        .is_ok();
+                    if !alive {
+                        break;
+                    }
+                }
+            }),
+        };
+        view.restore_workspace(window, cx);
+        if let Ok(folder) = std::env::var("QRAFT_GPUI_EDITOR_FOLDER") {
+            let path = PathBuf::from(folder);
+            if path.is_dir() {
+                view.folder_tree.add_root(&path);
+                view.sidebar_visible = true;
+            }
+        }
+        view
+    }
+
+    const fn alloc_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    pub(super) fn active_tab(&self) -> Option<&EditorTab> {
+        self.tabs.get(self.active)
+    }
+
+    pub(super) fn active_tab_mut(&mut self) -> Option<&mut EditorTab> {
+        self.tabs.get_mut(self.active)
+    }
+
+    pub(super) fn tab_index(&self, id: u64) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.id == id)
+    }
+
+    pub(super) fn tab(&self, id: u64) -> Option<&EditorTab> {
+        self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    pub(super) fn tab_mut(&mut self, id: u64) -> Option<&mut EditorTab> {
+        self.tabs.iter_mut().find(|tab| tab.id == id)
+    }
+
+    /// 按显示顺序（固定 Tab 在前）返回 Tab 下标。
+    pub(super) fn display_order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.tabs.len()).collect();
+        order.sort_by_key(|index| !self.tabs[*index].pinned);
+        order
+    }
+
+    pub(super) fn active_display_position(&self) -> Option<usize> {
+        self.display_order()
+            .iter()
+            .position(|index| *index == self.active)
+    }
+
+    /// 当前激活 Tab 的编辑器实体。
+    pub(super) fn active_editor(&self) -> Option<&gpui::Entity<EditorState>> {
+        self.active_tab().and_then(|tab| tab.editor.as_ref())
+    }
+
+    fn active_content(&self, cx: &gpui::App) -> String {
+        self.active_tab().map_or_else(String::new, |tab| tab.content(cx))
+    }
+
+    fn active_content_or_empty(&self, cx: &gpui::App) -> String {
+        self.active_content(cx)
+    }
+
+    /// 全局搜索文本模式的当前缓冲区内容。
+    pub fn buffer_text(&self, cx: &gpui::App) -> String {
+        self.active_content_or_empty(cx)
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.active_tab().is_some_and(|tab| tab.dirty)
+    }
+
+    /// 是否没有任何标签（标题栏菜单据此推导可用状态）。
+    pub const fn tabs_empty(&self) -> bool {
+        self.tabs.is_empty()
+    }
+
+    /// 左栏是否可见。
+    pub const fn sidebar_visible(&self) -> bool {
+        self.sidebar_visible
+    }
+
+    /// 创建 Tab 专属编辑器实体并订阅内容变化。
+    #[allow(clippy::too_many_arguments)]
+    fn build_editor(
+        text: &str,
+        language: &str,
+        word_wrap: bool,
+        indent: IndentStyle,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) -> gpui::Entity<EditorState> {
+        let highlight = highlight_language(language);
+        let text = text.to_string();
+        cx.new(|cx| {
+            let mut state = EditorState::new(window, cx).line_number(true);
+            state.set_tab_size(
+                TabSize {
+                    tab_size: indent.tab_size,
+                    hard_tabs: !indent.insert_spaces,
+                },
+                cx,
+            );
+            state.set_soft_wrap(word_wrap, window, cx);
+            state.set_highlighter(highlight, cx);
+            state.set_value(text, window, cx);
+            state
+        })
+    }
+
+    fn subscribe_editor(
+        editor: &gpui::Entity<EditorState>,
+        id: u64,
+        cx: &mut Context<ToolView>,
+    ) -> Subscription {
+        cx.subscribe(editor, move |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(view) = this.text_editor_mut()
+            {
+                view.on_change(id, cx);
+            }
+            cx.notify();
+        })
+    }
+
+    /// 内容变化：标脏、未命名 Tab 按首行派生标题、刷新查找匹配。
+    fn on_change(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        let is_active = self.active_tab().map(|tab| tab.id) == Some(id);
+        if let Some(tab) = self.tab_mut(id) {
+            tab.dirty = true;
+            if tab.path.is_none()
+                && let Some(auto_title) = tab.auto_title.clone()
+            {
+                let content = tab.content(cx);
+                tab.title = derive_untitled_title(&content).unwrap_or(auto_title);
+            }
+            if tab.language_auto
+                && tab.path.is_none()
+                && let Some(language) = model::detect_language_from_content(&tab.content(cx))
+                && language != tab.language
+                && let Some(editor) = tab.editor.as_ref()
+            {
+                tab.language = language.to_string();
+                editor.update(cx, |state, cx| {
+                    state.set_highlighter(highlight_language(language), cx);
+                });
+            }
+        }
+        self.status = None;
+        self.workspace_dirty = true;
+        if is_active && self.find_visible {
+            self.refresh_find(cx);
+        }
+    }
+
+    /// 新建空白标签。
+    pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let id = self.alloc_id();
+        let title = next_untitled_title(&self.tabs);
+        let editor = Self::build_editor(
+            "",
+            "plaintext",
+            self.global_word_wrap,
+            self.global_indent,
+            window,
+            cx,
+        );
+        let sub = Self::subscribe_editor(&editor, id, cx);
+        self.tabs.push(EditorTab {
+            id,
+            path: None,
+            title: title.clone(),
+            auto_title: Some(title),
+            language: "plaintext".to_string(),
+            language_auto: true,
+            saved_text: String::new(),
+            dirty: false,
+            mtime_ms: None,
+            disk_changed: false,
+            disk_deleted: false,
+            pinned: false,
+            word_wrap: self.global_word_wrap,
+            indent_override: None,
+            encoding: "utf-8".to_string(),
+            large_file: None,
+            editor: Some(editor),
+            decorations: None,
+            _sub: Some(sub),
+        });
+        self.active = self.tabs.len() - 1;
+        self.status = None;
+        self.error = None;
+        self.workspace_dirty = true;
+        self.refresh_find(cx);
+        cx.notify();
+    }
+
+    /// 选择文件并读入新标签。
+    pub fn open_file(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(path) = rfd::FileDialog::new().pick_file() else {
+            return;
+        };
+        self.open_path(path, window, cx);
+    }
+
+    /// 从命令行/文件关联打开一个路径。
+    pub fn open_path_external(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.open_path(path, window, cx);
+    }
+
+    /// 打开本地文件：探测编码、二进制判定、去重、创建 Tab。
+    fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<ToolView>) {
+        let name = file_name_of(&path);
+        let size = std::fs::metadata(&path).map_or(0, |meta| meta.len());
+        if size > MAX_EDIT_BYTES {
+            self.error = Some(i18n::t_with(
+                i18n::current(),
+                "tools.text_editor.err_file_too_large",
+                &[("size", &model::format_bytes(size)), ("max", &model::format_bytes(MAX_EDIT_BYTES))],
+            ));
+            cx.notify();
+            return;
+        }
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.err_open_named",
+                    &[("name", &name), ("message", &error.to_string())],
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        if bytes.iter().take(8192).any(|byte| *byte == 0) {
+            self.error = Some(i18n::t_with(
+                i18n::current(),
+                "tools.text_editor.err_open_named",
+                &[
+                    ("name", &name),
+                    (
+                        "message",
+                        i18n::t(i18n::current(), "tools.text_editor.err_file_binary"),
+                    ),
+                ],
+            ));
+            cx.notify();
+            return;
+        }
+        let encoding = detect_encoding(&bytes).to_string();
+        let text = decode_text(&bytes, &encoding);
+        // 同一路径只保留一个 Tab（Tauri 语义）。
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.path.as_deref() == Some(path.as_path()))
+        {
+            self.active = index;
+            let replace_clean = self.tabs.get(index).is_some_and(|tab| !tab.dirty);
+            if replace_clean {
+                let tab_id = self.tabs[index].id;
+                let editor = self.tabs[index].editor.clone();
+                if let (Some(tab), Some(editor)) = (self.tabs.get_mut(index), editor) {
+                    tab.saved_text.clone_from(&text);
+                    tab.mtime_ms = file_mtime_ms(&path);
+                    tab.disk_changed = false;
+                    tab.disk_deleted = false;
+                    tab.dirty = false;
+                    editor.update(cx, |state, cx| state.set_value(text, window, cx));
+                }
+                self.refresh_tab_language(tab_id, cx);
+            }
+            self.sync_find_after_switch(cx);
+            self.error = None;
+            self.status = None;
+            cx.notify();
+            return;
+        }
+        let language = infer_language_from_path(&path).to_string();
+        let mtime_ms = file_mtime_ms(&path);
+        let id = self.alloc_id();
+        let editor = Self::build_editor(
+            &text,
+            &language,
+            true,
+            self.global_indent,
+            window,
+            cx,
+        );
+        let sub = Self::subscribe_editor(&editor, id, cx);
+        self.tabs.push(EditorTab {
+            id,
+            path: Some(path),
+            title: name,
+            auto_title: None,
+            language,
+            language_auto: true,
+            saved_text: text.clone(),
+            dirty: false,
+            mtime_ms,
+            disk_changed: false,
+            disk_deleted: false,
+            pinned: false,
+            word_wrap: true,
+            indent_override: None,
+            encoding,
+            large_file: None,
+            editor: Some(editor),
+            decorations: None,
+            _sub: Some(sub),
+        });
+        self.active = self.tabs.len() - 1;
+        self.error = None;
+        self.status = None;
+        self.workspace_dirty = true;
+        self.sync_find_after_switch(cx);
+        if std::env::var("QRAFT_GPUI_EDITOR_CONFIRM").is_ok()
+            && let Some(tab) = self.active_tab_mut()
+        {
+            tab.dirty = true;
+            let id = tab.id;
+            self.pending_close = Some(PendingClose::Single {
+                tab_id: id,
+                pinned: false,
+            });
+        }
+        cx.notify();
+    }
+
+    /// 按扩展名/自动检测刷新 Tab 高亮语言。
+    fn refresh_tab_language(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.tab(id) else {
+            return;
+        };
+        if !tab.language_auto {
+            return;
+        }
+        let language = tab.path.as_deref().map_or_else(
+            || {
+                model::detect_language_from_content(&tab.content(cx))
+                    .unwrap_or("plaintext")
+                    .to_string()
+            },
+            |path| infer_language_from_path(path).to_string(),
+        );
+        let Some(editor) = tab.editor.clone() else {
+            return;
+        };
+        if let Some(tab) = self.tab_mut(id) {
+            tab.language.clone_from(&language);
+        }
+        editor.update(cx, |state, cx| {
+            state.set_highlighter(highlight_language(&language), cx);
+        });
+    }
+
+    /// 保存当前标签；无路径时转到另存为。
+    pub fn save(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if tab.is_large() {
+            return;
+        }
+        let tab_id = tab.id;
+        let Some(path) = tab.path.clone() else {
+            self.save_as(window, cx);
+            return;
+        };
+        let content = self.active_content(cx);
+        let expected = tab.mtime_ms;
+        // 打开/上次保存后磁盘被外部改写：先让用户选择覆盖或重新加载。
+        if let Some(expected) = expected
+            && file_mtime_ms(&path) != Some(expected)
+            && path.exists()
+        {
+            self.picker = Some(Picker::Conflict { tab_id });
+            if let Some(tab) = self.tab_mut(tab_id) {
+                tab.disk_changed = true;
+            }
+            cx.notify();
+            return;
+        }
+        self.write_tab(tab_id, &content, &path, window, cx);
+    }
+
+    /// 写盘并按 Tab 编码编码；成功后更新基线。
+    fn write_tab(
+        &mut self,
+        tab_id: u64,
+        content: &str,
+        path: &Path,
+        _window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(tab) = self.tab(tab_id) else {
+            return;
+        };
+        let name = tab.title.clone();
+        let encoding = tab.encoding.clone();
+        let recreated = !path.exists();
+        let _ = history_store().snapshot_before_write(&path.to_string_lossy(), unix_now_ms());
+        let bytes = match encode_text(content, &encoding) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.err_save",
+                    &[("message", &error.to_string())],
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        match std::fs::write(path, bytes) {
+            Ok(()) => {
+                let mtime = file_mtime_ms(path);
+                if let Some(tab) = self.tab_mut(tab_id) {
+                    tab.saved_text = content.to_string();
+                    tab.dirty = false;
+                    tab.mtime_ms = mtime;
+                    tab.disk_changed = false;
+                    tab.disk_deleted = false;
+                }
+                self.workspace_dirty = true;
+                self.error = None;
+                self.status = Some(i18n::t_with(
+                    i18n::current(),
+                    if recreated {
+                        "tools.text_editor.toast_recreated"
+                    } else {
+                        "tools.text_editor.toast_saved"
+                    },
+                    &[("name", &name)],
+                ));
+            }
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.err_save",
+                    &[("message", &error.to_string())],
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 外部修改提示中的「覆盖」：忽略 mtime 检查直接写回。
+    pub fn overwrite_active(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let content = self.active_content(cx);
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        let id = tab.id;
+        tab.mtime_ms = None;
+        tab.disk_changed = false;
+        tab.disk_deleted = false;
+        if let Some(path) = tab.path.clone() {
+            self.picker = None;
+            self.write_tab(id, &content, &path, window, cx);
+        }
+    }
+
+    /// 外部修改提示中的「重新加载」：用磁盘内容覆盖编辑器。
+    pub fn reload_active(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some(path) = tab.path.clone() else {
+            return;
+        };
+        let id = tab.id;
+        let encoding = tab.encoding.clone();
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                let text = decode_text(&bytes, &encoding);
+                let mtime = file_mtime_ms(&path);
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.saved_text.clone_from(&text);
+                    tab.dirty = false;
+                    tab.mtime_ms = mtime;
+                    tab.disk_changed = false;
+                    tab.disk_deleted = false;
+                    if let Some(editor) = tab.editor.as_ref() {
+                        editor.update(cx, |state, cx| state.set_value(text, window, cx));
+                    }
+                }
+                self.picker = None;
+                self.refresh_tab_language(id, cx);
+                self.sync_find_after_switch(cx);
+                self.status = Some(
+                    i18n::t(i18n::current(), "tools.text_editor.toast_reloaded").to_string(),
+                );
+                self.error = None;
+                self.workspace_dirty = true;
+            }
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.err_open_file",
+                    &[("message", &error.to_string())],
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 重新打开（按选定编码重读磁盘；未保存先确认）。
+    fn reopen_with_encoding(
+        &mut self,
+        encoding: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some(path) = tab.path.clone() else {
+            return;
+        };
+        if tab.dirty {
+            self.picker = Some(Picker::ConfirmReopen { encoding });
+            cx.notify();
+            return;
+        }
+        self.do_reopen_with_encoding(&path, &encoding, window, cx);
+    }
+
+    fn do_reopen_with_encoding(
+        &mut self,
+        path: &Path,
+        encoding: &str,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let text = decode_text(&bytes, encoding);
+                let active = self.active;
+                let id = self.tabs[active].id;
+                let mtime = file_mtime_ms(path);
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.encoding = encoding.to_string();
+                    tab.saved_text.clone_from(&text);
+                    tab.dirty = false;
+                    tab.mtime_ms = mtime;
+                    tab.disk_changed = false;
+                    tab.disk_deleted = false;
+                    if let Some(editor) = tab.editor.as_ref() {
+                        editor.update(cx, |state, cx| state.set_value(text, window, cx));
+                    }
+                }
+                self.picker = None;
+                self.refresh_tab_language(id, cx);
+                self.sync_find_after_switch(cx);
+                self.status = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.toast_reopened",
+                    &[("encoding", encoding)],
+                ));
+                self.error = None;
+                self.workspace_dirty = true;
+            }
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.err_open_file",
+                    &[("message", &error.to_string())],
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 按指定编码保存（无路径时走另存为）。
+    fn save_with_encoding(
+        &mut self,
+        encoding: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if let Some(tab) = self.active_tab_mut() {
+            tab.encoding = encoding;
+        }
+        self.save(window, cx);
+    }
+
+    /// 另存为并更新标签路径。
+    pub fn save_as(&mut self, _window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let tab_id = tab.id;
+        let suggested = if tab.path.is_none() {
+            let mut name = tab.title.clone();
+            if !Path::new(&name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("txt")) {
+                name.push_str(".txt");
+            }
+            name
+        } else {
+            tab.title.clone()
+        };
+        let Some(path) = rfd::FileDialog::new().set_file_name(suggested).save_file() else {
+            return;
+        };
+        let content = self.active_content(cx);
+        let encoding = tab.encoding.clone();
+        let _ = history_store().snapshot_before_write(&path.to_string_lossy(), unix_now_ms());
+        let bytes = match encode_text(&content, &encoding) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.err_save",
+                    &[("message", &error.to_string())],
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        match std::fs::write(&path, bytes) {
+            Ok(()) => {
+                let name = file_name_of(&path);
+                let mtime = file_mtime_ms(&path);
+                let language = infer_language_from_path(&path).to_string();
+                if let Some(tab) = self.tab_mut(tab_id) {
+                    tab.path = Some(path);
+                    tab.title.clone_from(&name);
+                    tab.auto_title = None;
+                    tab.saved_text.clone_from(&content);
+                    tab.dirty = false;
+                    tab.mtime_ms = mtime;
+                    tab.disk_changed = false;
+                    tab.disk_deleted = false;
+                    tab.language_auto = true;
+                    tab.language.clone_from(&language);
+                }
+                self.refresh_tab_language(tab_id, cx);
+                self.error = None;
+                self.status = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.toast_saved",
+                    &[("name", &name)],
+                ));
+                self.workspace_dirty = true;
+            }
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.err_save",
+                    &[("message", &error.to_string())],
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 保存全部标签（未命名 Tab 逐个弹另存为；冲突时切到该 Tab 并弹三选）。
+    pub fn save_all(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let dirty_ids: Vec<u64> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.dirty && !tab.is_large())
+            .map(|tab| tab.id)
+            .collect();
+        for id in dirty_ids {
+            let Some(index) = self.tab_index(id) else {
+                continue;
+            };
+            let has_path = self.tabs[index].path.is_some();
+            if !has_path {
+                self.active = index;
+                self.save_as(window, cx);
+                continue;
+            }
+            let Some(tab) = self.tabs.get(index) else {
+                continue;
+            };
+            let Some(path) = tab.path.clone() else {
+                continue;
+            };
+            let content = tab.content(cx);
+            let expected = tab.mtime_ms;
+            if let Some(expected) = expected
+                && file_mtime_ms(&path) != Some(expected)
+                && path.exists()
+            {
+                self.active = index;
+                self.picker = Some(Picker::Conflict { tab_id: id });
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.disk_changed = true;
+                }
+                break;
+            }
+            self.write_tab(id, &content, &path, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn select_tab(&mut self, index: usize, _window: &Window, cx: &mut Context<ToolView>) {
+        if index >= self.tabs.len() || index == self.active {
+            return;
+        }
+        self.record_location(cx);
+        self.active = index;
+        self.status = None;
+        self.error = None;
+        self.workspace_dirty = true;
+        self.refresh_tab_language(self.tabs[index].id, cx);
+        self.sync_find_after_switch(cx);
+        self.record_location(cx);
+        cx.notify();
+    }
+
+    fn select_tab_id(&mut self, id: u64, window: &Window, cx: &mut Context<ToolView>) {
+        if let Some(index) = self.tab_index(id) {
+            self.select_tab(index, window, cx);
+        }
+    }
+
+    /// 关闭当前 Tab；脏标签走确认态。
+    pub fn close_active(&mut self, window: &Window, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let id = tab.id;
+        self.request_close(id, window, cx);
+    }
+
+    /// 关闭指定 Tab（固定/脏标签弹确认）。
+    fn request_close(&mut self, id: u64, _window: &Window, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.tab(id) else {
+            return;
+        };
+        let pinned = tab.pinned;
+        let dirty = tab.dirty;
+        if pinned || dirty {
+            self.pending_close = Some(PendingClose::Single { tab_id: id, pinned });
+            cx.notify();
+            return;
+        }
+        self.force_close(id, cx);
+    }
+
+    /// 关闭全部：固定 Tab 保留；存在未保存改动时先确认。
+    pub fn close_all(&mut self, _window: &mut Window, cx: &mut Context<ToolView>) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        let anchor = self
+            .active_tab()
+            .map_or_else(|| self.tabs[0].id, |tab| tab.id);
+        let has_dirty = self.tabs.iter().any(|tab| tab.dirty && !tab.pinned);
+        if has_dirty {
+            self.pending_close = Some(PendingClose::Batch {
+                mode: BatchClose::All,
+                anchor,
+            });
+            cx.notify();
+            return;
+        }
+        self.close_batch(BatchClose::All, anchor, cx);
+    }
+
+    /// 关闭其他/右侧/全部（由右键菜单或 Tab 栏发起）。
+    fn close_batch(
+        &mut self,
+        mode: BatchClose,
+        anchor: u64,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(anchor_index) = self.tab_index(anchor) else {
+            return;
+        };
+        let targets: Vec<u64> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(index, tab)| {
+                if tab.pinned {
+                    return false;
+                }
+                match mode {
+                    BatchClose::Others => *index != anchor_index,
+                    BatchClose::Right => *index > anchor_index,
+                    BatchClose::All => true,
+                }
+            })
+            .map(|(_, tab)| tab.id)
+            .collect();
+        let has_dirty = targets
+            .iter()
+            .any(|id| self.tab(*id).is_some_and(|tab| tab.dirty));
+        if has_dirty {
+            self.pending_close = Some(PendingClose::Batch { mode, anchor });
+            cx.notify();
+            return;
+        }
+        self.force_close_many(&targets, anchor, cx);
+    }
+
+    /// 关闭所有已保存（无未保存改动）的非固定 Tab。
+    fn close_saved(&mut self, _window: &Window, cx: &mut Context<ToolView>) {
+        let ids: Vec<u64> = self
+            .tabs
+            .iter()
+            .filter(|tab| !tab.pinned && !tab.dirty)
+            .map(|tab| tab.id)
+            .collect();
+        self.force_close_many(&ids, self.active_tab().map_or(0, |tab| tab.id), cx);
+    }
+
+    fn cancel_pending_close(&mut self, cx: &mut Context<ToolView>) {
+        self.pending_close = None;
+        cx.notify();
+    }
+
+    fn confirm_pending_close(&mut self, cx: &mut Context<ToolView>) {
+        let Some(pending) = self.pending_close.take() else {
+            return;
+        };
+        match pending {
+            PendingClose::Single { tab_id, pinned: _ } => {
+                self.force_close(tab_id, cx);
+            }
+            PendingClose::Batch { mode, anchor } => {
+                self.close_batch_now(mode, anchor, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 确认「保存并关闭」单个 Tab。
+    fn save_and_close_pending(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(PendingClose::Single { tab_id, .. }) = self.pending_close else {
+            return;
+        };
+        let Some(index) = self.tab_index(tab_id) else {
+            self.pending_close = None;
+            return;
+        };
+        self.active = index;
+        self.save(window, cx);
+        if self.error.is_none() && !self.is_dirty() {
+            self.pending_close = None;
+            self.force_close(tab_id, cx);
+        }
+        cx.notify();
+    }
+
+    fn close_batch_now(
+        &mut self,
+        mode: BatchClose,
+        anchor: u64,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(anchor_index) = self.tab_index(anchor) else {
+            return;
+        };
+        let ids: Vec<u64> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(index, tab)| {
+                if tab.pinned {
+                    return false;
+                }
+                match mode {
+                    BatchClose::Others => *index != anchor_index,
+                    BatchClose::Right => *index > anchor_index,
+                    BatchClose::All => true,
+                }
+            })
+            .map(|(_, tab)| tab.id)
+            .collect();
+        self.force_close_many(&ids, anchor, cx);
+    }
+
+    fn force_close(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        self.force_close_many(&[id], id, cx);
+    }
+
+    fn force_close_many(&mut self, ids: &[u64], _anchor: u64, cx: &mut Context<ToolView>) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut closed = Vec::new();
+        for id in ids {
+            let Some(index) = self.tab_index(*id) else {
+                continue;
+            };
+            let tab = &self.tabs[index];
+            if !tab.pinned && !tab.is_large() {
+                closed.push(ClosedTab {
+                    original_path: tab.path.clone(),
+                    title: tab.title.clone(),
+                    auto_title: tab.auto_title.clone(),
+                    language: tab.language.clone(),
+                    language_auto: tab.language_auto,
+                    content: tab.content(cx),
+                    dirty: tab.dirty,
+                    encoding: tab.encoding.clone(),
+                });
+            }
+        }
+        let active_id = self.active_tab().map(|tab| tab.id);
+        for id in ids {
+            if let Some(index) = self.tab_index(*id) {
+                self.tabs.remove(index);
+            }
+        }
+        for tab in closed {
+            self.closed_tabs.push(tab);
+        }
+        while self.closed_tabs.len() > 10 {
+            self.closed_tabs.remove(0);
+        }
+        self.active = active_id
+            .and_then(|id| self.tab_index(id))
+            .unwrap_or_else(|| self.active.min(self.tabs.len().saturating_sub(1)));
+        self.pending_close = None;
+        self.status = None;
+        self.error = None;
+        self.workspace_dirty = true;
+        self.sync_find_after_switch(cx);
+        cx.notify();
+    }
+
+    /// 重开最近关闭的 Tab（Ctrl+Shift+T）。
+    pub fn reopen_closed(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(snapshot) = self.closed_tabs.pop() else {
+            return;
+        };
+        // 同路径/同标题已经打开时只激活。
+        if let Some(path) = snapshot.original_path.as_ref()
+            && let Some(index) = self
+                .tabs
+                .iter()
+                .position(|tab| tab.path.as_ref() == Some(path))
+        {
+            self.select_tab(index, window, cx);
+            return;
+        }
+        if snapshot.original_path.is_none()
+            && let Some(index) = self
+                .tabs
+                .iter()
+                .position(|tab| tab.title == snapshot.title)
+        {
+            self.select_tab(index, window, cx);
+            return;
+        }
+        let id = self.alloc_id();
+        let indent = self.global_indent;
+        let editor = Self::build_editor(
+            &snapshot.content,
+            &snapshot.language,
+            self.global_word_wrap,
+            indent,
+            window,
+            cx,
+        );
+        let sub = Self::subscribe_editor(&editor, id, cx);
+        self.tabs.push(EditorTab {
+            id,
+            path: snapshot.original_path,
+            title: snapshot.title,
+            auto_title: snapshot.auto_title,
+            language: snapshot.language,
+            language_auto: snapshot.language_auto,
+            saved_text: if snapshot.dirty {
+                String::new()
+            } else {
+                snapshot.content
+            },
+            dirty: snapshot.dirty,
+            mtime_ms: None,
+            disk_changed: false,
+            disk_deleted: false,
+            pinned: false,
+            word_wrap: self.global_word_wrap,
+            indent_override: None,
+            encoding: snapshot.encoding,
+            large_file: None,
+            editor: Some(editor),
+            decorations: None,
+            _sub: Some(sub),
+        });
+        self.active = self.tabs.len() - 1;
+        self.workspace_dirty = true;
+        self.sync_find_after_switch(cx);
+        cx.notify();
+    }
+
+    fn cycle_tab(&mut self, forward: bool, window: &Window, cx: &mut Context<ToolView>) {
+        let order = self.display_order();
+        if order.is_empty() {
+            return;
+        }
+        let Some(position) = self.active_display_position() else {
+            return;
+        };
+        let next = if forward {
+            (position + 1) % order.len()
+        } else {
+            (position + order.len() - 1) % order.len()
+        };
+        self.select_tab(order[next], window, cx);
+    }
+
+    fn jump_to_tab_number(&mut self, number: usize, window: &Window, cx: &mut Context<ToolView>) {
+        let order = self.display_order();
+        if order.is_empty() {
+            return;
+        }
+        let index = order[number.min(order.len()) - 1];
+        self.select_tab(index, window, cx);
+    }
+
+    /// 打开文件夹并加入多根树。
+    pub fn open_folder(&mut self, _window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        self.folder_tree.add_root(&folder);
+        self.sidebar_visible = true;
+        self.workspace_dirty = true;
+        cx.notify();
+    }
+
+    fn toggle_folder_row(&mut self, path: PathBuf, is_dir: bool, window: &mut Window, cx: &mut Context<ToolView>) {
+        if is_dir {
+            self.folder_tree.toggle(&path);
+            self.workspace_dirty = true;
+            cx.notify();
+            return;
+        }
+        self.open_path(path, window, cx);
+    }
+
+    /// 切换查找栏：首次打开聚焦查找框，已打开时再次触发只聚焦（不关闭）。
+    pub fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        if self.find_visible {
+            self.find
+                .update(cx, |state, cx| state.focus(window, cx));
+            cx.notify();
+            return;
+        }
+        self.find_visible = true;
+        self.refresh_find(cx);
+        self.find
+            .update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    /// 打开展开替换栏并聚焦替换框（Ctrl+H）。
+    pub fn open_replace(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.find_visible = true;
+        self.refresh_find(cx);
+        self.replace
+            .update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    fn close_find(&mut self, cx: &mut Context<ToolView>) {
+        if self.find_visible {
+            self.find_visible = false;
+            self.clear_find_decorations(cx);
+            self.find_ranges.clear();
+            self.find_current = 0;
+            self.find_query.clear();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn toggle_find_case(&mut self, cx: &mut Context<ToolView>) {
+        self.find_case = !self.find_case;
+        self.refresh_find(cx);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_find_word(&mut self, cx: &mut Context<ToolView>) {
+        self.find_word = !self.find_word;
+        self.refresh_find(cx);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_find_regex(&mut self, cx: &mut Context<ToolView>) {
+        self.find_regex = !self.find_regex;
+        self.refresh_find(cx);
+        cx.notify();
+    }
+
+    /// 切换左栏。
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<ToolView>) {
+        self.sidebar_visible = !self.sidebar_visible;
+        self.workspace_dirty = true;
+        cx.notify();
+    }
+
+    /// 切换当前 Tab 自动换行（标题栏「视图」菜单）。
+    pub fn toggle_word_wrap(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        tab.word_wrap = !tab.word_wrap;
+        let wrap = tab.word_wrap;
+        if let Some(editor) = tab.editor.as_ref() {
+            editor.update(cx, |state, cx| state.set_soft_wrap(wrap, window, cx));
+        }
+        self.workspace_dirty = true;
+        cx.notify();
+    }
+
+    const fn find_options(&self) -> FindOptions {
+        FindOptions {
+            case_sensitive: self.find_case,
+            whole_word: self.find_word,
+            regex: self.find_regex,
+        }
+    }
+
+    /// 重算当前 Tab 的匹配区间（不改变当前项，除非越界）。
+    fn refresh_find(&mut self, cx: &mut Context<ToolView>) {
+        if !self.find_visible {
+            self.clear_find_decorations(cx);
+            return;
+        }
+        let needle = self.find.read(cx).value().to_string();
+        let content = self.active_content(cx);
+        match find_ranges(&content, &needle, self.find_options()) {
+            Ok(ranges) => {
+                let query_changed = needle != self.find_query;
+                self.find_query.clone_from(&needle);
+                self.find_ranges = ranges;
+                if query_changed {
+                    // 从光标位置向后找第一个匹配（与 Monaco 的「下一个」语义一致）。
+                    let cursor = self
+                        .active_editor()
+                        .map_or(0, |editor| editor.read(cx).selected_range().start);
+                    self.find_current = self
+                        .find_ranges
+                        .iter()
+                        .position(|range| range.start >= cursor)
+                        .unwrap_or(0);
+                } else if self.find_current >= self.find_ranges.len() {
+                    self.find_current = 0;
+                }
+                self.apply_find_decorations(cx);
+            }
+            Err(error) => {
+                self.find_ranges.clear();
+                self.find_current = 0;
+                self.status = Some(error);
+                self.clear_find_decorations(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 把匹配区间写入当前 Tab 的装饰集合（当前项高亮更强）。
+    fn apply_find_decorations(&mut self, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some(editor) = tab.editor.clone() else {
+            return;
+        };
+        let collection = if let Some(collection) = tab.decorations.clone() {
+            collection
+        } else {
+            let collection = editor.update(cx, |state, cx| {
+                state.create_range_decorations_collection(Vec::new(), cx)
+            });
+            if let Some(tab) = self.active_tab_mut() {
+                tab.decorations = Some(collection.clone());
+            }
+            collection
+        };
+        let theme = cx.theme();
+        let base = theme.warning.opacity(0.28);
+        let current = theme.primary.opacity(0.55);
+        let ranges = self.find_ranges.clone();
+        let current_index = self.find_current;
+        let decorations = ranges
+            .iter()
+            .enumerate()
+            .map(|(index, range)| {
+                RangeDecoration::new(range.clone())
+                    .with_style(RangeDecorationStyle::Fill)
+                    .with_color(if index == current_index { current } else { base })
+            })
+            .collect();
+        collection.set(decorations, cx);
+    }
+
+    fn clear_find_decorations(&mut self, cx: &mut Context<ToolView>) {
+        for tab in &mut self.tabs {
+            if let Some(collection) = tab.decorations.clone() {
+                collection.clear(cx);
+            }
+        }
+    }
+
+    /// 查找栏切换时清空/重算高亮与计数。
+    fn sync_find_after_switch(&mut self, cx: &mut Context<ToolView>) {
+        self.find_ranges.clear();
+        self.find_current = 0;
+        self.find_query.clear();
+        if self.find_visible {
+            self.refresh_find(cx);
+        } else {
+            self.clear_find_decorations(cx);
+        }
+    }
+
+    /// 跳到下一个/上一个匹配并选中；状态栏显示 `当前/总数`。
+    pub fn find_move(&mut self, forward: bool, cx: &mut Context<ToolView>) {
+        if self.find_ranges.is_empty() {
+            self.refresh_find(cx);
+        }
+        if self.find_ranges.is_empty() {
+            return;
+        }
+        let len = self.find_ranges.len();
+        self.find_current = if forward {
+            (self.find_current + 1) % len
+        } else {
+            (self.find_current + len - 1) % len
+        };
+        let range = self.find_ranges[self.find_current].clone();
+        let content = self.active_content(cx);
+        let line = content[..range.start].bytes().filter(|byte| *byte == b'\n').count();
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        let line_height = editor.read(cx).line_height().map_or(20., f32::from);
+        editor.update(cx, |state, cx| {
+            state.set_selected_range(range, cx);
+            let offset = f64::from(u32::try_from(line).unwrap_or(0)) * f64::from(line_height);
+            state.set_scroll_y_f64(offset, cx);
+        });
+        self.apply_find_decorations(cx);
+        cx.notify();
+    }
+
+    fn find_label(&self) -> Option<String> {
+        if self.find_ranges.is_empty() {
+            return None;
+        }
+        Some(format!("{}/{}", self.find_current + 1, self.find_ranges.len()))
+    }
+
+    /// 替换当前匹配（正则展开 `$1`）。
+    pub(super) fn replace_current(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.refresh_find(cx);
+        let Some(range) = self.find_ranges.get(self.find_current).cloned() else {
+            return;
+        };
+        let replacement = self.replace.read(cx).value().to_string();
+        let content = self.active_content(cx);
+        let next = if self.find_regex {
+            let needle = self.find.read(cx).value().to_string();
+            regex::RegexBuilder::new(&needle)
+                .case_insensitive(!self.find_case)
+                .build()
+                .ok()
+                .and_then(|pattern| regex_replace_range(&content, &pattern, range, &replacement))
+        } else {
+            Some(replace_ranges(&content, &[range], &replacement))
+        };
+        let Some(next) = next else {
+            return;
+        };
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| state.replace_all(next, window, cx));
+        if let Some(tab) = self.active_tab_mut() {
+            tab.dirty = true;
+        }
+        self.refresh_find(cx);
+        self.workspace_dirty = true;
+        cx.notify();
+    }
+
+    /// 替换全部（当前 Tab）。
+    pub(super) fn replace_all_active(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.refresh_find(cx);
+        if self.find_ranges.is_empty() {
+            return;
+        }
+        let replacement = self.replace.read(cx).value().to_string();
+        let content = self.active_content(cx);
+        let next = if self.find_regex {
+            let needle = self.find.read(cx).value().to_string();
+            regex::RegexBuilder::new(&needle)
+                .case_insensitive(!self.find_case)
+                .build()
+                .ok()
+                .map(|pattern| regex_replace_all(&content, &pattern, &replacement))
+        } else {
+            Some(replace_ranges(&content, &self.find_ranges, &replacement))
+        };
+        let Some(next) = next else {
+            return;
+        };
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| state.replace_all(next, window, cx));
+        if let Some(tab) = self.active_tab_mut() {
+            tab.dirty = true;
+        }
+        self.refresh_find(cx);
+        self.workspace_dirty = true;
+        cx.notify();
+    }
+
+    /// 简单全局替换（文本模式，所有打开标签）；返回替换次数。
+    pub fn replace_buffer_text(
+        &mut self,
+        needle: &str,
+        replacement: &str,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) -> usize {
+        if needle.is_empty() {
+            return 0;
+        }
+        let mut total = 0usize;
+        let ids: Vec<u64> = self.tabs.iter().map(|tab| tab.id).collect();
+        for id in ids {
+            let Some(tab) = self.tab(id) else {
+                continue;
+            };
+            let Some(editor) = tab.editor.clone() else {
+                continue;
+            };
+            let content = tab.content(cx);
+            let hits = content.matches(needle).count();
+            if hits == 0 {
+                continue;
+            }
+            total += hits;
+            let next = content.replace(needle, replacement);
+            editor.update(cx, |state, cx| state.replace_all(next, window, cx));
+            if let Some(tab) = self.tab_mut(id) {
+                tab.dirty = true;
+            }
+        }
+        if total > 0 {
+            self.workspace_dirty = true;
+            self.status = Some(format!("{total}"));
+            // 替换命中后当前匹配集合已失效。
+            self.refresh_find(cx);
+            cx.notify();
+        }
+        total
+    }
+
+    /// 2 秒轮询：检查所有已打开文件的 mtime，标记外部修改/删除。
+    fn check_external(&mut self, cx: &mut Context<ToolView>) {
+        let mut changed = false;
+        for tab in &mut self.tabs {
+            let Some(path) = tab.path.as_ref() else {
+                continue;
+            };
+            match std::fs::metadata(path) {
+                Ok(_) => {
+                    let mtime = file_mtime_ms(path);
+                    if mtime.is_some() && tab.mtime_ms.is_some() && mtime != tab.mtime_ms {
+                        tab.disk_changed = true;
+                        changed = true;
+                    }
+                    if tab.disk_deleted {
+                        tab.disk_deleted = false;
+                        changed = true;
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    if !tab.disk_deleted {
+                        tab.disk_deleted = true;
+                        changed = true;
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// 位置历史采样（700ms 定时器调用；合并规则在 `LocationHistory`）。
+    fn sample_location(&mut self, cx: &Context<ToolView>) {
+        self.sync_sidebar_width(cx);
+        self.record_location_at(cx, unix_now_ms());
+    }
+
+    fn record_location(&mut self, cx: &Context<ToolView>) {
+        let now = unix_now_ms();
+        self.record_location_at(cx, now);
+    }
+
+    fn record_location_at(&mut self, cx: &Context<ToolView>, now: u64) {
+        if now.saturating_sub(self.last_sample_ms) < 200 && now != 0 {
+            return;
+        }
+        self.last_sample_ms = now;
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some(editor) = tab.editor.as_ref() else {
+            return;
+        };
+        let cursor = editor.read(cx).cursor_position();
+        self.locations.record(LocationEntry {
+            tab_id: tab.id,
+            line: cursor.line as usize + 1,
+            column: cursor.character as usize + 1,
+            at_ms: now,
+        });
+    }
+
+    fn navigate_location(&mut self, forward: bool, _window: &Window, cx: &mut Context<ToolView>) {
+        let mut target = if forward {
+            self.locations.go_forward()
+        } else {
+            self.locations.go_back()
+        };
+        // 目标 Tab 已关闭时丢弃该条，继续尝试下一条。
+        for _ in 0..20 {
+            let Some(entry) = target.clone() else {
+                return;
+            };
+            let Some(index) = self.tab_index(entry.tab_id) else {
+                target = if forward {
+                    self.locations.go_forward()
+                } else {
+                    self.locations.go_back()
+                };
+                continue;
+            };
+            self.active = index;
+            let Some(tab) = self.tabs.get(index) else {
+                return;
+            };
+            let Some(editor) = tab.editor.clone() else {
+                return;
+            };
+            let content = tab.content(cx);
+            let offset = line_column_to_offset(&content, entry.line, entry.column);
+            let line_height = editor.read(cx).line_height().map_or(20., f32::from);
+            editor.update(cx, |state, cx| {
+                state.set_selected_range(offset..offset, cx);
+                state.set_scroll_y_f64(
+                    f64::from(u32::try_from(entry.line.saturating_sub(1)).unwrap_or(0))
+                        * f64::from(line_height),
+                    cx,
+                );
+            });
+            self.workspace_dirty = true;
+            cx.notify();
+            return;
+        }
+    }
+
+    /// 拖动分隔条后把宽度写回状态（2 秒节流，避免拖动中频繁 notify）。
+    fn sync_sidebar_width(&mut self, cx: &gpui::App) {
+        let sizes = self.resizable.read(cx).sizes();
+        if let Some(width) = sizes.first() {
+            let width: f32 = (*width).into();
+            if self.sidebar_visible && (width - self.sidebar_width).abs() > 1. {
+                self.sidebar_width = width.clamp(180., 1200.);
+                self.workspace_dirty = true;
+            }
+        }
+    }
+
+    /// 打开当前文件的历史版本列表。
+    pub fn open_history(&mut self, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some(path) = tab.path.clone() else {
+            return;
+        };
+        self.history_tab_id = Some(tab.id);
+        self.history_items = history_store()
+            .list_snapshots(&path.to_string_lossy())
+            .into_iter()
+            .map(|item| (item.id, item.saved_at_ms, item.original_bytes))
+            .collect();
+        self.picker = Some(Picker::History);
+        cx.notify();
+    }
+
+    pub(super) fn close_picker(&mut self, cx: &mut Context<ToolView>) {
+        self.picker = None;
+        self.picker_input = None;
+        self.picker_sub = None;
+        cx.notify();
+    }
+
+    /// 把某个历史版本读回编辑器（仅改内存草稿，需用户再保存）。
+    pub(super) fn restore_history(
+        &mut self,
+        snapshot_id: &str,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(tab_id) = self.history_tab_id else {
+            return;
+        };
+        let Some(tab) = self.tab(tab_id) else {
+            return;
+        };
+        let Some(path) = tab.path.clone() else {
+            return;
+        };
+        let bytes = match history_store().read_snapshot(&path.to_string_lossy(), snapshot_id) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.history_load_error",
+                    &[("message", &error.to_string())],
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let Some(editor) = tab.editor.clone() else {
+            return;
+        };
+        editor.update(cx, |state, cx| state.replace_all(text, window, cx));
+        if let Some(tab) = self.tab_mut(tab_id) {
+            tab.dirty = true;
+        }
+        let index = self.tab_index(tab_id).unwrap_or(self.active);
+        self.active = index;
+        self.picker = None;
+        self.status = Some(
+            i18n::t(i18n::current(), "tools.text_editor.history_restore").to_string(),
+        );
+        self.error = None;
+        self.workspace_dirty = true;
+        self.refresh_find(cx);
+        cx.notify();
+    }
+
+    /// 清空当前文件的历史版本。
+    pub(super) fn clear_history(&mut self, cx: &mut Context<ToolView>) {
+        let Some(tab_id) = self.history_tab_id else {
+            return;
+        };
+        let Some(tab) = self.tab(tab_id) else {
+            return;
+        };
+        let Some(path) = tab.path.clone() else {
+            return;
+        };
+        if history_store()
+            .clear_snapshots(&path.to_string_lossy())
+            .is_ok()
+        {
+            self.history_items.clear();
+            self.status =
+                Some(i18n::t(i18n::current(), "tools.text_editor.history_cleared").to_string());
+        }
+        cx.notify();
+    }
+
+    fn dismiss_overlay(&mut self, cx: &mut Context<ToolView>) -> bool {
+        if self.picker.is_some() {
+            self.close_picker(cx);
+            return true;
+        }
+        if self.pending_close.is_some() {
+            self.pending_close = None;
+            cx.notify();
+            return true;
+        }
+        if self.find_visible {
+            self.close_find(cx);
+            return true;
+        }
+        false
+    }
+
+    /// 恢复工作区（`data_dir/editor-workspace.json`）。
+    fn restore_workspace(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let path = workspace_path();
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let Ok(state) = serde_json::from_str::<WorkspaceFile>(&raw) else {
+            return;
+        };
+        self.sidebar_visible = state.sidebar_visible;
+        if state.sidebar_width >= 180. {
+            self.sidebar_width = state.sidebar_width.clamp(180., 1200.);
+        }
+        let mut folders = state.folders;
+        if folders.is_empty()
+            && let Some(folder) = state.folder
+        {
+            folders.push(folder);
+        }
+        for folder in folders {
+            let path = PathBuf::from(folder);
+            if path.is_dir() {
+                self.folder_tree.add_root(&path);
+            }
+        }
+        self.folder_tree
+            .restore_expanded(state.expanded_dirs.into_iter().map(PathBuf::from));
+        if state.tabs.is_empty() {
+            return;
+        }
+        let mut seen_paths = std::collections::HashSet::new();
+        let mut active_index = state.active;
+        for (saved_index, saved) in state.tabs.into_iter().enumerate() {
+            let file_path = saved.path.map(PathBuf::from);
+            if let Some(path) = &file_path
+                && !seen_paths.insert(path.clone())
+            {
+                if saved_index < active_index {
+                    active_index = active_index.saturating_sub(1);
+                }
+                continue;
+            }
+            if saved.large_file {
+                // 大文件 Tab 不持久化内容；E5 接入后按路径重新扫描。
+                continue;
+            }
+            let (disk_text, mtime_ms, disk_deleted) = file_path.as_ref().map_or_else(
+                || (String::new(), None, false),
+                |path| {
+                    std::fs::read(path).map_or_else(
+                        |_| (String::new(), None, true),
+                        |bytes| {
+                            let encoding = saved
+                                .encoding
+                                .clone()
+                                .filter(|encoding| {
+                                    qraft_runtime::media::text_encoding::is_supported_encoding(
+                                        encoding,
+                                    )
+                                })
+                                .unwrap_or_else(|| detect_encoding(&bytes).to_string());
+                            (decode_text(&bytes, &encoding), file_mtime_ms(path), false)
+                        },
+                    )
+                },
+            );
+            let content = if saved.draft.is_empty() {
+                disk_text.clone()
+            } else {
+                saved.draft
+            };
+            let title = saved.title.unwrap_or_else(|| {
+                file_path
+                    .as_ref()
+                    .map_or_else(|| "untitled".to_string(), |path| file_name_of(path))
+            });
+            let auto_title = saved.auto_title;
+            let language = saved.language.unwrap_or_else(|| {
+                file_path
+                    .as_deref()
+                    .map_or_else(|| "plaintext".to_string(), |path| infer_language_from_path(path).to_string())
+            });
+            let id = self.alloc_id();
+            let indent = saved.indent.unwrap_or(self.global_indent);
+            let word_wrap = saved.word_wrap.unwrap_or(true);
+            let editor = Self::build_editor(
+                &content,
+                &language,
+                word_wrap,
+                indent,
+                window,
+                cx,
+            );
+            let sub = Self::subscribe_editor(&editor, id, cx);
+            self.tabs.push(EditorTab {
+                id,
+                path: file_path,
+                title,
+                auto_title,
+                language,
+                language_auto: saved.language_auto,
+                saved_text: disk_text,
+                dirty: saved.dirty,
+                mtime_ms,
+                disk_changed: false,
+                disk_deleted,
+                pinned: saved.pinned,
+                word_wrap,
+                indent_override: saved.indent,
+                encoding: saved.encoding.unwrap_or_else(|| "utf-8".to_string()),
+                large_file: None,
+                editor: Some(editor),
+                decorations: None,
+                _sub: Some(sub),
+            });
+        }
+        self.active = active_index.min(self.tabs.len().saturating_sub(1));
+        for index in 0..self.tabs.len() {
+            let id = self.tabs[index].id;
+            self.refresh_tab_language(id, cx);
+        }
+    }
+
+    /// 原子写工作区；活跃 Tab 用编辑器实时内容，其余同样直接读取（每 Tab 独立编辑器）。
+    fn persist_workspace(&mut self, cx: &gpui::App) {
+        let mut tabs = Vec::with_capacity(self.tabs.len());
+        for tab in &self.tabs {
+            let content: String = tab.content(cx).chars().take(WORKSPACE_MAX_CHARS).collect();
+            tabs.push(WorkspaceTab {
+                path: tab.path.as_ref().map(|path| path.to_string_lossy().into_owned()),
+                draft: content,
+                dirty: tab.dirty,
+                title: Some(tab.title.clone()),
+                auto_title: tab.auto_title.clone(),
+                pinned: tab.pinned,
+                language: Some(tab.language.clone()),
+                language_auto: tab.language_auto,
+                word_wrap: Some(tab.word_wrap),
+                indent: tab.indent_override,
+                encoding: Some(tab.encoding.clone()),
+                large_file: tab.is_large(),
+            });
+        }
+        let state = WorkspaceFile {
+            tabs,
+            active: self.active,
+            folder: None,
+            folders: self
+                .folder_tree
+                .roots()
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
+            expanded_dirs: self
+                .folder_tree
+                .expanded_dirs()
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
+            sidebar_visible: self.sidebar_visible,
+            sidebar_width: self.sidebar_width,
+        };
+        let Ok(json) = serde_json::to_vec_pretty(&state) else {
+            return;
+        };
+        let path = workspace_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        self.workspace_dirty = false;
+    }
+
+    /// 应用编码快捷选择（仅切换，等待下次保存）。
+    fn set_encoding(&mut self, encoding: String, cx: &mut Context<ToolView>) {
+        if let Some(tab) = self.active_tab_mut() {
+            tab.encoding = encoding;
+            self.workspace_dirty = true;
+        }
+        self.picker = None;
+        cx.notify();
+    }
+
+    /// 应用 EOL 切换（转换内容并标脏）。
+    fn set_eol(&mut self, target: Eol, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let content = tab.content(cx);
+        let next = convert_eol(&content, target);
+        if next != content {
+            if let Some(editor) = tab.editor.clone() {
+                editor.update(cx, |state, cx| state.replace_all(next, window, cx));
+            }
+            if let Some(tab) = self.active_tab_mut() {
+                tab.dirty = true;
+            }
+            self.workspace_dirty = true;
+        }
+        self.picker = None;
+        cx.notify();
+    }
+
+    /// 应用每 Tab 缩进覆盖。
+    fn set_indent(&mut self, style: Option<IndentStyle>, _window: &Window, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let indent = style.unwrap_or(self.global_indent);
+        if let Some(editor) = tab.editor.clone() {
+            editor.update(cx, |state, cx| {
+                state.set_tab_size(
+                    TabSize {
+                        tab_size: indent.tab_size,
+                        hard_tabs: !indent.insert_spaces,
+                    },
+                    cx,
+                );
+            });
+        }
+        if let Some(tab) = self.active_tab_mut() {
+            tab.indent_override = style;
+        }
+        self.workspace_dirty = true;
+        self.picker = None;
+        cx.notify();
+    }
+
+    /// 缩进转换（重写内容并标脏）。
+    fn convert_indent(&mut self, to_spaces: bool, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let width = tab
+            .indent_override
+            .unwrap_or(self.global_indent)
+            .tab_size;
+        let content = tab.content(cx);
+        let next = if to_spaces {
+            convert_indent_to_spaces(&content, width)
+        } else {
+            convert_indent_to_tabs(&content, width)
+        };
+        self.apply_content_rewrite(next, window, cx);
+    }
+
+    fn trim_trailing(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let content = self.active_content(cx);
+        self.apply_content_rewrite(trim_trailing_whitespace(&content), window, cx);
+    }
+
+    fn apply_content_rewrite(
+        &mut self,
+        next: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if next == tab.content(cx) {
+            self.picker = None;
+            return;
+        }
+        if let Some(editor) = tab.editor.clone() {
+            editor.update(cx, |state, cx| state.replace_all(next, window, cx));
+        }
+        if let Some(tab) = self.active_tab_mut() {
+            tab.dirty = true;
+        }
+        self.workspace_dirty = true;
+        self.picker = None;
+        self.refresh_find(cx);
+        cx.notify();
+    }
+
+    /// 应用语言选择；`None` 表示恢复自动检测。
+    fn set_language(&mut self, language: Option<&str>, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let id = tab.id;
+        let chosen = if let Some(language) = language {
+            language.to_string()
+        } else {
+            tab.path.as_deref().map_or_else(
+                || {
+                    model::detect_language_from_content(&tab.content(cx))
+                        .unwrap_or("plaintext")
+                        .to_string()
+                },
+                |path| infer_language_from_path(path).to_string(),
+            )
+        };
+        let Some(editor) = tab.editor.clone() else {
+            return;
+        };
+        editor.update(cx, |state, cx| {
+            state.set_highlighter(highlight_language(&chosen), cx);
+        });
+        if let Some(tab) = self.tab_mut(id) {
+            tab.language = chosen;
+            tab.language_auto = language.is_none();
+        }
+        self.workspace_dirty = true;
+        self.picker = None;
+        cx.notify();
+    }
+
+    /// 跳转到行/列（1-based）。
+    fn goto_line_col(&mut self, line: usize, column: usize, cx: &mut Context<ToolView>) {
+        let content = self.active_content(cx);
+        let offset = line_column_to_offset(&content, line, column);
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        let line_height = editor.read(cx).line_height().map_or(20., f32::from);
+        editor.update(cx, |state, cx| {
+            state.set_selected_range(offset..offset, cx);
+            state.set_scroll_y_f64(
+                f64::from(u32::try_from(line.saturating_sub(1)).unwrap_or(0))
+                    * f64::from(line_height),
+                cx,
+            );
+        });
+        self.picker = None;
+        cx.notify();
+    }
+
+    /// 确认当前输入型浮层（Enter）。
+    fn confirm_picker(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let value = self
+            .picker_input
+            .as_ref()
+            .map(|input| input.read(cx).value().to_string())
+            .unwrap_or_default();
+        let Some(picker) = self.picker.take() else {
+            return;
+        };
+        match picker {
+            Picker::Goto => {
+                if let Some((line, column)) = parse_goto(&value) {
+                    self.goto_line_col(line, column, cx);
+                } else {
+                    self.status =
+                        Some(i18n::t(i18n::current(), "chrome.code_editor.quick_pick_goto_invalid").to_string());
+                    self.picker = Some(Picker::Goto);
+                    cx.notify();
+                }
+            }
+            Picker::RenameTab { tab_id } => {
+                if let Some(tab) = self.tab_mut(tab_id) {
+                    let name = value.trim();
+                    if !name.is_empty() {
+                        tab.title = name.to_string();
+                        tab.auto_title = None;
+                        self.workspace_dirty = true;
+                    }
+                }
+                self.picker = None;
+                self.picker_input = None;
+                cx.notify();
+            }
+            Picker::CreateEntry { parent, is_dir } => {
+                match tree::create_entry(&self.folder_tree, &parent, &value, is_dir) {
+                    Ok(path) => {
+                        self.folder_tree.expand(&parent);
+                        self.folder_tree.prune();
+                        self.folder_tree.refresh();
+                        self.status = Some(i18n::t_with(
+                            i18n::current(),
+                            if is_dir {
+                                "tools.text_editor.tree_created_folder"
+                            } else {
+                                "tools.text_editor.tree_created_file"
+                            },
+                            &[("name", &file_name_of(&path))],
+                        ));
+                        self.workspace_dirty = true;
+                    }
+                    Err(error) => {
+                        self.error = Some(tree_error_message(&error, "create"));
+                    }
+                }
+                self.picker = None;
+                self.picker_input = None;
+                cx.notify();
+            }
+            Picker::RenameEntry { path, name, is_dir } => {
+                match tree::rename_entry(&self.folder_tree, &path, &value) {
+                    Ok(new_path) => {
+                        self.retarget_tab_paths(&path, &new_path);
+                        self.folder_tree.prune();
+                        self.folder_tree.refresh();
+                        self.status = Some(i18n::t_with(
+                            i18n::current(),
+                            "tools.text_editor.tree_renamed",
+                            &[("name", &file_name_of(&new_path))],
+                        ));
+                        self.workspace_dirty = true;
+                    }
+                    Err(error) => {
+                        self.error = Some(tree_error_message(&error, "rename"));
+                    }
+                }
+                let _ = (name, is_dir);
+                self.picker = None;
+                self.picker_input = None;
+                cx.notify();
+            }
+            Picker::Language => {
+                let query = value.trim().to_lowercase();
+                let language = if query.is_empty() || query == "auto" {
+                    None
+                } else {
+                    model::LANGUAGES
+                        .iter()
+                        .find(|spec| {
+                            spec.id.to_lowercase() == query
+                                || spec.label.to_lowercase() == query
+                                || spec.label.to_lowercase().contains(&query)
+                        })
+                        .map(|spec| spec.id)
+                };
+                self.set_language(language, cx);
+            }
+            Picker::ConfirmReopen { encoding } => {
+                if let Some(path) = self.active_tab().and_then(|tab| tab.path.clone()) {
+                    self.do_reopen_with_encoding(&path, &encoding, window, cx);
+                }
+            }
+            other => {
+                self.picker = Some(other);
+            }
+        }
+    }
+
+    /// 重命名后把子树内 Tab 的路径迁移到新路径。
+    fn retarget_tab_paths(&mut self, old: &Path, new: &Path) {
+        for tab in &mut self.tabs {
+            let Some(path) = tab.path.as_ref() else {
+                continue;
+            };
+            if tree::is_under_dir(path, old) {
+                let suffix = path.strip_prefix(old).unwrap_or_else(|_| Path::new(""));
+                let next = new.join(suffix);
+                tab.path = Some(next.clone());
+                tab.title = file_name_of(&next);
+            }
+        }
+    }
+
+    /// 确认删除文件/目录。
+    fn confirm_delete_entry(&mut self, cx: &mut Context<ToolView>) {
+        let Some(Picker::DeleteEntry { path, name, is_dir }) = self.picker.take() else {
+            return;
+        };
+        match tree::delete_entry(&self.folder_tree, &path, is_dir) {
+            Ok(()) => {
+                if is_dir {
+                    let ids: Vec<u64> = self
+                        .tabs
+                        .iter()
+                        .filter(|tab| {
+                            tab.path
+                                .as_deref()
+                                .is_some_and(|tab_path| tree::is_under_dir(tab_path, &path))
+                        })
+                        .map(|tab| tab.id)
+                        .collect();
+                    self.force_close_many(&ids, self.active_tab().map_or(0, |tab| tab.id), cx);
+                } else {
+                    let ids: Vec<u64> = self
+                        .tabs
+                        .iter()
+                        .filter(|tab| tab.path.as_deref() == Some(path.as_path()))
+                        .map(|tab| tab.id)
+                        .collect();
+                    self.force_close_many(&ids, self.active_tab().map_or(0, |tab| tab.id), cx);
+                }
+                self.folder_tree.prune();
+                self.folder_tree.refresh();
+                self.status = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.tree_deleted",
+                    &[("name", &name)],
+                ));
+                self.workspace_dirty = true;
+            }
+            Err(error) => {
+                self.error = Some(tree_error_message(&error, "delete"));
+            }
+        }
+        cx.notify();
+    }
+
+
+    /// 打开语言选择器。
+    fn open_language_picker(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.open_input_picker(Picker::Language, "", window, cx);
+    }
+
+    fn open_input_picker(
+        &mut self,
+        picker: Picker,
+        initial: &str,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let lang = i18n::current();
+        let placeholder = picker_placeholder(&picker, lang);
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        if !initial.is_empty() {
+            let initial = initial.to_string();
+            input.update(cx, |state, cx| {
+                state.set_value(initial, window, cx);
+                state.select_all(window, cx);
+            });
+        }
+        input.update(cx, |state, cx| state.focus(window, cx));
+        let sub = cx.subscribe(&input, move |_, _, _event: &InputEvent, cx| cx.notify());
+        self.picker = Some(picker);
+        self.picker_input = Some(input);
+        self.picker_sub = Some(sub);
+        cx.notify();
+    }
+
+    fn open_encoding_picker(
+        &mut self,
+        mode: EncodingMode,
+        _window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.picker = Some(Picker::Encoding { mode });
+        self.picker_input = None;
+        self.picker_sub = None;
+        cx.notify();
+    }
+
+    fn open_indent_picker(&mut self, cx: &mut Context<ToolView>) {
+        self.picker = Some(Picker::Indent);
+        self.picker_input = None;
+        self.picker_sub = None;
+        cx.notify();
+    }
+
+    fn open_eol_picker(&mut self, cx: &mut Context<ToolView>) {
+        self.picker = Some(Picker::Eol);
+        self.picker_input = None;
+        self.picker_sub = None;
+        cx.notify();
+    }
+
+    fn open_goto_picker(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let cursor = self
+            .active_editor()
+            .map(|editor| editor.read(cx).cursor_position())
+            .unwrap_or_default();
+        let initial = format!("{}:{}", cursor.line.saturating_add(1), cursor.character.saturating_add(1));
+        self.open_input_picker(Picker::Goto, &initial, window, cx);
+    }
+
+    fn open_rename_tab_picker(&mut self, id: u64, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.tab(id) else {
+            return;
+        };
+        let title = tab.title.clone();
+        self.open_input_picker(Picker::RenameTab { tab_id: id }, &title, window, cx);
+    }
+
+    fn open_create_entry(
+        &mut self,
+        parent: PathBuf,
+        is_dir: bool,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.open_input_picker(Picker::CreateEntry { parent, is_dir }, "", window, cx);
+    }
+
+    fn open_rename_entry(
+        &mut self,
+        path: PathBuf,
+        name: &str,
+        is_dir: bool,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.open_input_picker(
+            Picker::RenameEntry { path, name: name.to_string(), is_dir },
+            name,
+            window,
+            cx,
+        );
+    }
+
+    fn open_delete_entry(&mut self, path: PathBuf, name: String, is_dir: bool, cx: &mut Context<ToolView>) {
+        self.picker = Some(Picker::DeleteEntry { path, name, is_dir });
+        self.picker_input = None;
+        self.picker_sub = None;
+        cx.notify();
+    }
+
+    fn toggle_pin(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        if let Some(tab) = self.tab_mut(id) {
+            tab.pinned = !tab.pinned;
+            self.workspace_dirty = true;
+        }
+        cx.notify();
+    }
+
+    fn save_tab_by_id(&mut self, id: u64, window: &mut Window, cx: &mut Context<ToolView>) {
+        if let Some(index) = self.tab_index(id) {
+            self.active = index;
+            self.save(window, cx);
+        }
+    }
+
+    const fn select_tab_index(&mut self, index: usize) {
+        if index < self.tabs.len() {
+            self.active = index;
+            self.workspace_dirty = true;
+        }
+    }
+
+    fn close_folder_root(&mut self, path: &Path, cx: &mut Context<ToolView>) {
+        self.folder_tree.remove_root(path);
+        self.workspace_dirty = true;
+        cx.notify();
+    }
+
+    /// 编码选择器内切换「仅切换 / 重新打开 / 保存」模式。
+    fn set_picker_encoding_mode(
+        &mut self,
+        mode: EncodingMode,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.picker = Some(Picker::Encoding { mode });
+        cx.notify();
+    }
+
+    /// 从内容检测缩进并应用为当前 Tab 覆盖。
+    fn detect_indent_action(&mut self, window: &Window, cx: &mut Context<ToolView>) {
+        let content = self.active_content(cx);
+        if let Some(style) = detect_indent(&content) {
+            self.set_indent(Some(style), window, cx);
+        } else {
+            self.status = Some(
+                i18n::t(i18n::current(), "chrome.code_editor.indent_pick_detect_none").to_string(),
+            );
+            self.picker = None;
+            cx.notify();
+        }
+    }
+
+    fn copy_path(&mut self, path: &Path, cx: &mut Context<ToolView>) {
+        match arboard::Clipboard::new().and_then(|mut clipboard| {
+            clipboard.set_text(path.to_string_lossy().into_owned())
+        }) {
+            Ok(()) => {
+                self.status = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.toast_path_copied",
+                    &[("path", &path.to_string_lossy())],
+                ));
+            }
+            Err(error) => {
+                self.error = Some(error.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    fn reveal_in_explorer(&mut self, path: &Path, cx: &mut Context<ToolView>) {
+        match reveal_path(path) {
+            Ok(()) => {}
+            Err(error) => {
+                self.error = Some(error);
+            }
+        }
+        cx.notify();
+    }
+}
+
+
+/// 解析「行」或「行:列」。
+fn parse_goto(value: &str) -> Option<(usize, usize)> {
+    let value = value.trim().replace('：', ":");
+    let mut parts = value.split(':');
+    let line = parts.next()?.trim().parse::<usize>().ok()?;
+    if line == 0 {
+        return None;
+    }
+    let column = parts
+        .next()
+        .and_then(|part| part.trim().parse::<usize>().ok())
+        .unwrap_or(1)
+        .max(1);
+    Some((line, column))
+}
+
+/// 行/列（1-based）转字节偏移。
+fn line_column_to_offset(content: &str, line: usize, column: usize) -> usize {
+    let mut current_line = 1usize;
+    let mut offset = 0usize;
+    for (index, ch) in content.char_indices() {
+        if current_line >= line {
+            break;
+        }
+        if ch == '\n' {
+            current_line += 1;
+            offset = index + 1;
+        }
+    }
+    let line_end = content[offset..]
+        .find('\n')
+        .map_or(content.len(), |index| offset + index);
+    for (current_column, (index, _)) in (1usize..).zip(content[offset..line_end].char_indices()) {
+        if current_column >= column {
+            return offset + index;
+        }
+    }
+    line_end
+}
+
+/// 派生未命名 Tab 标题：首个非空行，超过 3 字符才使用，截断 32 字符。
+fn derive_untitled_title(content: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.chars().count() <= 3 {
+            return None;
+        }
+        let mut title: String = trimmed.chars().take(32).collect();
+        if trimmed.chars().count() > 32 {
+            title.push('…');
+        }
+        return Some(title);
+    }
+    None
+}
+
+fn next_untitled_title(tabs: &[EditorTab]) -> String {
+    let mut max = 0usize;
+    for tab in tabs {
+        for name in [Some(tab.title.as_str()), tab.auto_title.as_deref()] {
+            if let Some(name) = name
+                && let Some(rest) = name.strip_prefix("untitled-")
+                && let Ok(number) = rest.parse::<usize>()
+            {
+                max = max.max(number);
+            }
+        }
+    }
+    format!("untitled-{}", max + 1)
+}
+
+fn file_name_of(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// 文件 mtime（Unix 毫秒）；不可用返回 `None`。
+fn file_mtime_ms(path: &Path) -> Option<u64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let elapsed = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    u64::try_from(elapsed.as_millis()).ok()
+}
+
+fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+/// 与 Tauri 共用 `data_dir/file-history`（覆盖保存前快照 20 版）。
+fn history_store() -> FileHistoryStore {
+    FileHistoryStore::new(qraft_runtime::paths::data_dir().join("file-history"))
+}
+
+fn workspace_path() -> PathBuf {
+    qraft_runtime::paths::data_dir().join("editor-workspace.json")
+}
+
+fn picker_placeholder(picker: &Picker, lang: Lang) -> String {
+    match picker {
+        Picker::Language => {
+            i18n::t(lang, "tools.text_editor.picker_search_placeholder").to_string()
+        }
+        Picker::Goto => i18n::t(lang, "chrome.code_editor.quick_pick_goto_placeholder").to_string(),
+        Picker::RenameTab { .. } | Picker::RenameEntry { .. } => {
+            i18n::t(lang, "tools.text_editor.rename").to_string()
+        }
+        Picker::CreateEntry { is_dir, .. } => i18n::t(
+            lang,
+            if *is_dir {
+                "tools.text_editor.tree_name_placeholder_folder"
+            } else {
+                "tools.text_editor.tree_name_placeholder_file"
+            },
+        )
+        .to_string(),
+        _ => String::new(),
+    }
+}
+
+fn tree_error_message(error: &str, kind: &str) -> String {
+    let lang = i18n::current();
+    match error {
+        "ERR_ALREADY_EXISTS" => {
+            i18n::t(lang, "tools.text_editor.tree_err_exists").to_string()
+        }
+        "ERR_DIR_NOT_EMPTY" => {
+            i18n::t(lang, "tools.text_editor.tree_err_dir_not_empty").to_string()
+        }
+        _ => i18n::t_with(
+            lang,
+            match kind {
+                "create" => "tools.text_editor.tree_err_create",
+                "rename" => "tools.text_editor.tree_err_rename",
+                _ => "tools.text_editor.tree_err_delete",
+            },
+            &[("name", error)],
+        ),
+    }
+}
+
+#[cfg(windows)]
+fn reveal_path(path: &Path) -> Result<(), String> {
+    std::process::Command::new("explorer")
+        .arg("/select,")
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(not(windows))]
+fn reveal_path(_path: &Path) -> Result<(), String> {
+    Err("reveal in file manager is unsupported on this platform".to_string())
+}
+
+
+/// 渲染整个工作区（实现在 `render.rs`）。
+impl TextEditorView {
+    #[allow(clippy::too_many_lines)]
+    pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
+        render::render(self, lang, window, cx)
+    }
+}
+
+/// 编辑器需要调用编辑器组件的 `Editor`（供 render 使用）。
+pub(super) fn editor_element(tab: &EditorTab, font_size: f32) -> AnyElement {
+    let Some(editor) = tab.editor.as_ref() else {
+        return div().into_any_element();
+    };
+    Editor::new(editor)
+        .h_full()
+        .w_full()
+        .text_size(px(font_size))
+        .into_any_element()
+}

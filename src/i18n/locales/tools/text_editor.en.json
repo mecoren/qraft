@@ -156,5 +156,10 @@
   "tools.text_editor.history_cleared": "Local history cleared for this file",
   "tools.text_editor.history_clear_confirm": "Confirm clear?",
   "tools.text_editor.sidebar_open_editors": "Open editors",
-  "tools.text_editor.discard_changes": "Discard changes"
+  "tools.text_editor.discard_changes": "Discard changes",
+  "tools.text_editor.replace": "Replace",
+  "tools.text_editor.replace_all": "Replace All",
+  "tools.text_editor.save_as": "Save As",
+  "tools.text_editor.word_wrap": "Word Wrap",
+  "tools.text_editor.find_title": "Find"
 }

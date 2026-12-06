@@ -27,6 +27,21 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
 
     match shell.tool_view() {
         Some(view) => {
+            // 文本编辑器工作区自带左右卡片与内边距，直接铺满工具区；
+            // 再包一层工具卡片会形成双层边框（Tauri 版同为满幅工作区）。
+            if shell
+                .current_tool()
+                .is_some_and(|entry| entry.id == "text_editor")
+            {
+                return div()
+                    .id("tool-panel")
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(view.clone())
+                    .into_any_element();
+            }
             let empty = view.read(cx).is_empty();
             if empty {
                 div()

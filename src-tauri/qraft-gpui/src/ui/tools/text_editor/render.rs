@@ -1,0 +1,1466 @@
+//! 编辑器工作区渲染：左栏卡片、Tab 栏、面包屑、查找栏、状态栏、空态。
+
+#![allow(
+    clippy::too_many_lines,
+    clippy::option_if_let_else,
+    clippy::redundant_closure_for_method_calls
+)] // 视图树按区域拆函数，回调保持闭包形态便于注入上下文
+
+
+use std::path::Path;
+
+use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui::component::resizable::{h_resizable, resizable_panel};
+use gpui::component::{ActiveTheme, Icon, Sizable};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
+};
+
+use crate::i18n::{self, Lang};
+use crate::ui::tools::ToolView;
+
+use super::{BatchClose, TextEditorView, model, pickers};
+
+/// 渲染整个编辑器工作区。
+pub(super) fn render(
+    view: &TextEditorView,
+    lang: Lang,
+    window: &Window,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let split = h_resizable("editor-split")
+        .with_state(&view.resizable)
+        .child(
+            resizable_panel()
+                .size(px(view.sidebar_width))
+                .size_range(px(180.)..px(1200.))
+                .visible(view.sidebar_visible)
+                .child(sidebar_card(view, lang, cx)),
+        )
+        .child(resizable_panel().child(main_card(view, lang, cx)));
+
+    div()
+        .id("text-editor")
+        .key_context(crate::state::actions::EDITOR_KEY_CONTEXT)
+        .on_action(
+            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorNewTab, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.new_tab(window, cx);
+                }
+            }),
+        )
+        .on_action(
+            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorOpenFile, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.open_file(window, cx);
+                }
+            }),
+        )
+        .on_action(
+            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorSaveFile, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.save(window, cx);
+                }
+            }),
+        )
+        .on_action(
+            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorSaveAll, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.save_all(window, cx);
+                }
+            }),
+        )
+        .on_action(
+            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorCloseTab, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.close_active(window, cx);
+                }
+            }),
+        )
+        .on_action(
+            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorCloseAll, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.close_all(window, cx);
+                }
+            }),
+        )
+        .on_action(
+            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorToggleSidebar, _window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.toggle_sidebar(cx);
+                }
+            }),
+        )
+        .on_action(
+            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorFind, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.toggle_find(window, cx);
+                }
+            }),
+        )
+        .on_action(
+            cx.listener(
+                |this: &mut ToolView, _: &crate::state::actions::EditorReplace, window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.open_replace(window, cx);
+                    }
+                },
+            ),
+        )
+        .on_action(
+            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorNextTab, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.cycle_tab(true, window, cx);
+                }
+            }),
+        )
+        .on_action(
+            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorPrevTab, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.cycle_tab(false, window, cx);
+                }
+            }),
+        )
+        .on_action(
+            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorReopenClosed, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.reopen_closed(window, cx);
+                }
+            }),
+        )
+        .on_action(
+            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorNavBack, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.navigate_location(false, window, cx);
+                }
+            }),
+        )
+        .on_action(
+            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorNavForward, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.navigate_location(true, window, cx);
+                }
+            }),
+        )
+        .on_key_down(cx.listener(|this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
+            let key = event.keystroke.key.as_str();
+            if key == "escape"
+                && let Some(view) = this.text_editor_mut()
+                && view.dismiss_overlay(cx)
+            {
+                cx.stop_propagation();
+                return;
+            }
+            if let Some(view) = this.text_editor_mut() {
+                let modifiers = &event.keystroke.modifiers;
+                if modifiers.alt
+                    && !modifiers.control
+                    && !modifiers.shift
+                    && !modifiers.platform
+                    && let Ok(number) = key.parse::<usize>()
+                    && (1..=9).contains(&number)
+                {
+                    view.jump_to_tab_number(number, window, cx);
+                    cx.stop_propagation();
+                }
+            }
+        }))
+        .relative()
+        .flex()
+        .h_full()
+        .w_full()
+        .bg(theme.background)
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .gap(px(2.))
+                .p(px(1.))
+                .child(split),
+        )
+        .when_some(
+            pickers::render_picker(view, lang, window, cx),
+            ParentElement::child,
+        )
+        .when_some(pickers::render_unsaved(view, lang, cx), ParentElement::child)
+        .into_any_element()
+}
+
+/// 左侧卡片：打开的编辑器 + 文件夹树。
+fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    let dirty_count = view.tabs.iter().filter(|tab| tab.dirty).count();
+    let mut header = div()
+        .flex()
+        .h(px(28.))
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(6.))
+        .border_b_1()
+        .border_color(theme.sidebar_border)
+        .px(px(10.));
+    header = header.child(
+        div()
+            .min_w_0()
+            .flex_1()
+            .truncate()
+            .text_size(px(10.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(theme.muted_foreground)
+            .child(i18n::t(lang, "tools.text_editor.open_editors")),
+    );
+    if dirty_count > 0 {
+        header = header.child(
+            div()
+                .flex_shrink_0()
+                .rounded(px(3.))
+                .bg(theme.sidebar_primary.opacity(0.15))
+                .px(px(5.))
+                .py(px(1.))
+                .text_size(px(10.))
+                .text_color(theme.sidebar_primary)
+                .child(i18n::t_with(
+                    lang,
+                    "tools.text_editor.dirty_badge",
+                    &[("num", &dirty_count.to_string())],
+                )),
+        );
+    }
+    header = header
+        .child(sidebar_action(
+            "editor-sidebar-action-new",
+            "file-plus",
+            i18n::t(lang, "tools.text_editor.menu_new"),
+            false,
+            cx,
+            |view, window, cx| view.new_tab(window, cx),
+        ))
+        .child(sidebar_action(
+            "editor-sidebar-action-save-all",
+            "save",
+            i18n::t(lang, "tools.text_editor.save_all"),
+            view.tabs.is_empty(),
+            cx,
+            |view, window, cx| view.save_all(window, cx),
+        ))
+        .child(sidebar_action(
+            "editor-sidebar-action-close-all",
+            "x",
+            i18n::t(lang, "tools.text_editor.close_all"),
+            view.tabs.is_empty(),
+            cx,
+            |view, window, cx| view.close_all(window, cx),
+        ));
+
+    let mut list = div().flex().flex_col().gap(px(1.)).p(px(6.));
+    if view.tabs.is_empty() {
+        list = list.child(
+            div()
+                .px(px(6.))
+                .py(px(10.))
+                .text_size(px(11.))
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, "tools.text_editor.list_empty")),
+        );
+    }
+    for (index, tab) in view.tabs.iter().enumerate() {
+        let active = index == view.active;
+        let tab_id = tab.id;
+        let entity = cx.entity();
+        let description = tab.path.as_ref().map_or_else(
+            || tab.auto_title.clone().unwrap_or_default(),
+            |path| {
+                path.parent()
+                    .map_or_else(String::new, |parent| parent.display().to_string())
+            },
+        );
+        list = list.child(
+            div()
+                .id(SharedString::from(format!("editor-side-tab-{}", tab.id)))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .h(px(24.))
+                .px(px(6.))
+                .rounded(px(4.))
+                .text_size(px(11.))
+                .when(active, |this| this.bg(theme.sidebar_accent))
+                .text_color(theme.sidebar_foreground)
+                .hover(move |style| style.bg(theme.sidebar_accent))
+                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.select_tab(index, window, cx);
+                    }
+                }))
+                .context_menu(move |menu, _window, _cx| {
+                    sidebar_tab_menu(menu, entity.clone(), tab_id)
+                })
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .w(px(7.))
+                        .child(if tab.dirty {
+                            div()
+                                .size(px(6.))
+                                .rounded_full()
+                                .bg(theme.sidebar_primary)
+                                .into_any_element()
+                        } else {
+                            div().into_any_element()
+                        }),
+                )
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path("file"))
+                        .size(px(13.))
+                        .text_color(theme.muted_foreground),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(tab.title.clone()),
+                )
+                .when(!description.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .max_w(px(90.))
+                            .truncate()
+                            .text_size(px(10.))
+                            .text_color(theme.muted_foreground)
+                            .child(description),
+                    )
+                })
+                .when(tab.pinned, |this| {
+                    this.child(
+                        Icon::empty()
+                            .path(crate::ui::icon_path("pin"))
+                            .size(px(11.))
+                            .text_color(theme.sidebar_primary),
+                    )
+                })
+                .child(
+                    div()
+                        .id(SharedString::from(format!("editor-side-close-{}", tab.id)))
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .size(px(16.))
+                        .rounded(px(3.))
+                        .text_color(theme.muted_foreground)
+                        .hover(move |style| {
+                            style
+                                .bg(theme.danger)
+                                .text_color(theme.danger_foreground)
+                        })
+                        .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                            cx.stop_propagation();
+                            if let Some(view) = this.text_editor_mut() {
+                                view.request_close(tab_id, window, cx);
+                            }
+                        }))
+                        .child("×"),
+                ),
+        );
+    }
+
+    div()
+        .id("editor-sidebar")
+        .h_full()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.sidebar_border)
+        .bg(theme.sidebar)
+        .child(header)
+        .child(
+            div()
+                .id("editor-open-editors-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(list),
+        )
+        .when_some(folder_section(view, lang, cx), ParentElement::child)
+        .into_any_element()
+}
+
+fn sidebar_action(
+    id: &'static str,
+    icon: &'static str,
+    _label: &'static str,
+    disabled: bool,
+    cx: &Context<ToolView>,
+    action: fn(&mut TextEditorView, &mut Window, &mut Context<ToolView>),
+) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(18.))
+        .rounded(px(3.))
+        .when(disabled, |this| this.opacity(0.3))
+        .when(!disabled, |this| {
+            this.hover(move |style| style.bg(theme.sidebar_accent))
+        })
+        .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+            if !disabled
+                && let Some(view) = this.text_editor_mut()
+            {
+                action(view, window, cx);
+            }
+        }))
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(icon))
+                .size(px(13.))
+                .text_color(theme.muted_foreground),
+        )
+        .into_any_element()
+}
+
+/// 文件夹树分组（多根、懒加载）。
+fn folder_section(
+    view: &TextEditorView,
+    lang: Lang,
+    cx: &Context<ToolView>,
+) -> Option<AnyElement> {
+    if view.folder_tree.roots().is_empty() {
+        return None;
+    }
+    let theme = cx.theme();
+    let rows = view.folder_tree.visible_rows();
+    let mut list = div().flex().flex_col().gap(px(1.)).p(px(6.));
+    for row in &rows {
+        let click_path = row.path.clone();
+        let menu_path = row.path.clone();
+        let close_path = row.path.clone();
+        let is_dir = row.is_dir;
+        let name = row.name.clone();
+        let menu_name = row.name.clone();
+        let is_root = row.is_root;
+        let entity = cx.entity();
+        let active = view
+            .active_tab()
+            .and_then(|tab| tab.path.as_ref())
+            .is_some_and(|active_path| active_path == &row.path);
+        list = list.child(
+            div()
+                .id(SharedString::from(format!(
+                    "editor-tree-{}",
+                    click_path.display()
+                )))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .h(px(22.))
+                .pl(px(10.0_f32.mul_add(f32::from(u16::try_from(row.depth).unwrap_or(0)), 6.0)))
+                .pr(px(6.))
+                .rounded(px(4.))
+                .text_size(px(11.))
+                .when(active, |this| this.bg(theme.sidebar_accent))
+                .text_color(theme.sidebar_foreground)
+                .hover(move |style| style.bg(theme.sidebar_accent))
+                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.toggle_folder_row(click_path.clone(), is_dir, window, cx);
+                    }
+                }))
+                .context_menu(move |menu, _window, _cx| {
+                    tree_menu(
+                        menu,
+                        entity.clone(),
+                        menu_path.clone(),
+                        &menu_name,
+                        is_dir,
+                        is_root,
+                    )
+                })
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path(if is_dir {
+                            if row.expanded {
+                                "chevron-down"
+                            } else {
+                                "chevron-right"
+                            }
+                        } else {
+                            "file"
+                        }))
+                        .size(px(12.))
+                        .text_color(theme.muted_foreground),
+                )
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path(if is_dir {
+                            if row.expanded { "folder-open" } else { "folder" }
+                        } else {
+                            "file"
+                        }))
+                        .size(px(13.))
+                        .text_color(theme.muted_foreground),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .when(is_root, |this| {
+                    this.child(
+                        div()
+                            .id(SharedString::from(format!(
+                                "editor-tree-close-{}",
+                                row.path.display()
+                            )))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(16.))
+                            .rounded(px(3.))
+                            .text_color(theme.muted_foreground)
+                            .hover(move |style| {
+                                style
+                                    .bg(theme.danger)
+                                    .text_color(theme.danger_foreground)
+                            })
+                            .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(view) = this.text_editor_mut() {
+                                    view.close_folder_root(&close_path, cx);
+                                }
+                            }))
+                            .child("×"),
+                    )
+                }),
+        );
+    }
+
+    Some(
+        div()
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(theme.sidebar_border)
+            .child(
+                div()
+                    .flex()
+                    .h(px(26.))
+                    .items_center()
+                    .justify_between()
+                    .px(px(10.))
+                    .text_size(px(10.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t(lang, "tools.text_editor.folder_section"))
+                    .child(
+                        div()
+                            .rounded(px(3.))
+                            .bg(theme.sidebar_primary.opacity(0.15))
+                            .px(px(5.))
+                            .text_color(theme.sidebar_primary)
+                            .child(view.folder_tree.roots().len().to_string()),
+                    ),
+            )
+            .child(
+                div()
+                    .id("editor-folder-tree-scroll")
+                    .max_h(px(320.))
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(list),
+            )
+            .into_any_element(),
+    )
+}
+
+/// 右侧主卡片：Tab 栏 + 面包屑 + 查找 + 编辑器 + 状态栏。
+fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    let body = if view.tabs.is_empty() {
+        empty_state(lang, cx)
+    } else if let Some(tab) = view.active_tab() {
+        if let Some(large) = tab.large_file.as_ref() {
+            super::large_file::render(tab, large, lang, cx)
+        } else {
+            super::editor_element(tab, view.editor_font_size)
+        }
+    } else {
+        div().into_any_element()
+    };
+
+    let mut card = div()
+        .h_full()
+        .w_full()
+        .min_w_0()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .child(tabs_bar(view, lang, cx))
+        .child(breadcrumb(view, cx))
+        .when(view.find_visible, |this| this.child(find_bar(view, lang, cx)))
+        .when_some(external_banner(view, lang, cx), ParentElement::child)
+        .when_some(view.error.as_ref(), |this, error| {
+            this.child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .border_b_1()
+                    .border_color(theme.danger)
+                    .bg(theme.danger.opacity(0.1))
+                    .px(px(10.))
+                    .py(px(4.))
+                    .text_size(px(11.))
+                    .text_color(theme.danger)
+                    .child(error.clone()),
+            )
+        })
+        .child(div().flex_1().min_h_0().min_w_0().child(body))
+        .child(status_bar(view, lang, cx));
+    if let Some(status) = view.status.as_ref() {
+        card = card.child(
+            div()
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(theme.border)
+                .bg(theme.accent.opacity(0.08))
+                .px(px(10.))
+                .py(px(3.))
+                .text_size(px(11.))
+                .text_color(theme.muted_foreground)
+                .child(status.clone()),
+        );
+    }
+    card.into_any_element()
+}
+
+fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    let mut scroll = div()
+        .id("editor-tabs")
+        .flex()
+        .h_full()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(px(1.))
+        .overflow_x_scroll()
+        .px(px(1.));
+    let order = view.display_order();
+    if order.is_empty() {
+        scroll = scroll.child(
+            div()
+                .px(px(8.))
+                .text_size(px(11.))
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, "tools.text_editor.no_open_editors")),
+        );
+    }
+    for index in order {
+        let tab = &view.tabs[index];
+        let active = index == view.active;
+        let tab_id = tab.id;
+        let entity = cx.entity();
+        let title = tab.title.clone();
+        let mut item = div()
+            .id(SharedString::from(format!("editor-tab-{}", tab.id)))
+            .relative()
+            .flex_shrink_0()
+            .h_full()
+            .min_w(px(96.))
+            .max_w(px(208.))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px(px(8.))
+            .text_size(px(11.))
+            .text_color(if active {
+                theme.foreground
+            } else {
+                theme.muted_foreground
+            })
+            .when(active, |this| this.bg(theme.popover))
+            .when(!active, |this| this.hover(move |style| style.bg(theme.accent)))
+            .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.select_tab(index, window, cx);
+                }
+            }))
+            .context_menu(move |menu, _window, _cx| {
+                tab_context_menu(menu, entity.clone(), tab_id, index)
+            })
+            .child(
+                Icon::empty()
+                    .path(crate::ui::icon_path(if tab.pinned { "pin" } else { "file" }))
+                    .size(px(12.))
+                    .text_color(if tab.pinned {
+                        theme.primary
+                    } else {
+                        theme.muted_foreground
+                    }),
+            )
+            .child(div().min_w_0().flex_1().truncate().child(title))
+            .when(tab.is_large(), |this| {
+                this.child(
+                    div()
+                        .flex_shrink_0()
+                        .rounded(px(3.))
+                        .bg(theme.accent)
+                        .px(px(4.))
+                        .text_size(px(9.))
+                        .child(i18n::t(lang, "tools.text_editor.large_badge")),
+                )
+            });
+        if tab.dirty {
+            item = item.child(
+                div()
+                    .flex_shrink_0()
+                    .size(px(6.))
+                    .rounded_full()
+                    .bg(theme.primary),
+            );
+        }
+        item = item.child(
+            div()
+                .id(SharedString::from(format!("editor-tab-close-{}", tab.id)))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .size(px(15.))
+                .rounded(px(3.))
+                .text_color(theme.muted_foreground)
+                .hover(move |style| style.bg(theme.danger).text_color(theme.danger_foreground))
+                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(view) = this.text_editor_mut() {
+                        view.request_close(tab_id, window, cx);
+                    }
+                }))
+                .child("×"),
+        );
+        if active {
+            item = item.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(2.))
+                    .bg(theme.primary),
+            );
+        }
+        scroll = scroll.child(item);
+    }
+
+    let mut bar = div()
+        .flex()
+        .h(px(28.))
+        .flex_shrink_0()
+        .items_center()
+        .border_b_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .child(scroll);
+    if !view.tabs.is_empty() {
+        let entity = cx.entity();
+        let tabs: Vec<(u64, String, bool)> = view
+            .display_order()
+            .into_iter()
+            .map(|index| {
+                let tab = &view.tabs[index];
+                let title = if tab.dirty {
+                    format!("• {}", tab.title)
+                } else {
+                    tab.title.clone()
+                };
+                (tab.id, title, tab.pinned)
+            })
+            .collect();
+        bar = bar.child(
+            Button::new("editor-tabs-overflow")
+                .ghost()
+                .compact()
+                .h(px(26.))
+                .w(px(24.))
+                .icon(
+                    Icon::empty()
+                        .path(crate::ui::icon_path("chevron-down"))
+                        .size(px(12.)),
+                )
+                .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
+                    let mut menu = menu;
+                    for (id, title, _pinned) in &tabs {
+                        let entity = entity.clone();
+                        let id = *id;
+                        menu = menu.item(PopupMenuItem::new(title.clone()).on_click(
+                            move |_, window, cx| {
+                                entity.update(cx, |tool, cx| {
+                                    if let Some(view) = tool.text_editor_mut() {
+                                        view.select_tab_id(id, window, cx);
+                                    }
+                                });
+                            },
+                        ));
+                    }
+                    menu
+                }),
+        );
+    }
+    bar.into_any_element()
+}
+
+fn breadcrumb(view: &TextEditorView, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    let Some(tab) = view.active_tab() else {
+        return div().h(px(0.)).into_any_element();
+    };
+    let mut crumb = div()
+        .flex()
+        .h(px(26.))
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(3.))
+        .border_b_1()
+        .border_color(theme.border)
+        .px(px(10.))
+        .text_size(px(11.))
+        .overflow_hidden();
+    if let Some(path) = tab.path.as_ref() {
+        let segments = split_path(path);
+        let last_index = segments.len().saturating_sub(1);
+        for (index, segment) in segments.into_iter().enumerate() {
+            if index > 0 {
+                crumb = crumb.child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path("chevron-right"))
+                        .size(px(10.))
+                        .text_color(theme.muted_foreground),
+                );
+            }
+            let last = index == last_index;
+            crumb = crumb.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(if last {
+                        gpui::FontWeight::MEDIUM
+                    } else {
+                        gpui::FontWeight::NORMAL
+                    })
+                    .text_color(if last {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .child(segment),
+            );
+        }
+    } else {
+        crumb = crumb.child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.foreground)
+                .child(tab.title.clone()),
+        );
+    }
+    crumb.into_any_element()
+}
+
+fn find_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    let toggle = |id: &'static str,
+                  label: &'static str,
+                  active: bool,
+                  cx: &Context<ToolView>,
+                  action: fn(&mut TextEditorView, &mut Context<ToolView>)| {
+        let mut button = Button::new(id).small();
+        button = if active {
+            button.primary()
+        } else {
+            button.ghost()
+        };
+        button.label(label).on_click(cx.listener(
+            move |this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    action(view, cx);
+                }
+            },
+        ))
+    };
+    let mut bar = div()
+        .flex()
+        .flex_wrap()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(6.))
+        .border_b_1()
+        .border_color(theme.border)
+        .px(px(10.))
+        .py(px(4.))
+        .child(
+            gpui::component::input::Input::new(&view.find)
+                .small()
+                .w(px(200.)),
+        )
+        .child(toggle("editor-find-case", "Aa", view.find_case, cx, |view, cx| {
+            view.toggle_find_case(cx);
+        }))
+        .child(toggle("editor-find-word", "W", view.find_word, cx, |view, cx| {
+            view.toggle_find_word(cx);
+        }))
+        .child(toggle("editor-find-regex", ".*", view.find_regex, cx, |view, cx| {
+            view.toggle_find_regex(cx);
+        }));
+    if let Some(label) = view.find_label() {
+        bar = bar.child(
+            div()
+                .rounded(px(3.))
+                .bg(theme.accent)
+                .px(px(5.))
+                .py(px(1.))
+                .text_size(px(10.))
+                .child(label),
+        );
+    }
+    bar = bar
+        .child(
+            Button::new("editor-find-prev")
+                .small()
+                .ghost()
+                .label(i18n::t(lang, "tools.text_editor.find_prev"))
+                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.find_move(false, cx);
+                    }
+                })),
+        )
+        .child(
+            Button::new("editor-find-next")
+                .small()
+                .ghost()
+                .label(i18n::t(lang, "tools.text_editor.find_next"))
+                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.find_move(true, cx);
+                    }
+                })),
+        )
+        .child(
+            gpui::component::input::Input::new(&view.replace)
+                .small()
+                .w(px(180.)),
+        )
+        .child(
+            Button::new("editor-replace")
+                .small()
+                .ghost()
+                .label(i18n::t(lang, "tools.text_editor.replace"))
+                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.replace_current(window, cx);
+                    }
+                })),
+        )
+        .child(
+            Button::new("editor-replace-all")
+                .small()
+                .ghost()
+                .label(i18n::t(lang, "tools.text_editor.replace_all"))
+                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.replace_all_active(window, cx);
+                    }
+                })),
+        )
+        .child(
+            Button::new("editor-find-close")
+                .small()
+                .ghost()
+                .label("×")
+                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.close_find(cx);
+                    }
+                })),
+        );
+    bar.into_any_element()
+}
+
+fn external_banner(
+    view: &TextEditorView,
+    lang: Lang,
+    cx: &Context<ToolView>,
+) -> Option<AnyElement> {
+    let tab = view.active_tab()?;
+    let (hint_key, modified) = if tab.disk_deleted {
+        ("tools.text_editor.external_deleted_hint", false)
+    } else if tab.disk_changed {
+        ("tools.text_editor.external_modified_hint", true)
+    } else {
+        return None;
+    };
+    let theme = cx.theme();
+    let name = tab.title.clone();
+    let mut bar = div()
+        .flex()
+        .flex_wrap()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(8.))
+        .border_b_1()
+        .border_color(theme.warning)
+        .bg(theme.warning.opacity(0.12))
+        .px(px(10.))
+        .py(px(4.))
+        .text_size(px(11.))
+        .text_color(theme.foreground)
+        .child(i18n::t_with(lang, hint_key, &[("title", &name)]))
+        .child(
+            Button::new("editor-overwrite")
+                .small()
+                .primary()
+                .label(i18n::t(lang, "tools.text_editor.modified_overwrite"))
+                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.overwrite_active(window, cx);
+                    }
+                })),
+        );
+    if modified {
+        bar = bar.child(
+            Button::new("editor-reload")
+                .small()
+                .ghost()
+                .label(i18n::t(lang, "tools.text_editor.modified_reload"))
+                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.reload_active(window, cx);
+                    }
+                })),
+        );
+    }
+    Some(bar.into_any_element())
+}
+
+fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    let Some(tab) = view.active_tab() else {
+        return div()
+            .h(px(24.))
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(theme.input)
+            .into_any_element();
+    };
+    let content = tab.content(cx);
+    let chars = content.chars().count();
+    let selected = tab.editor.as_ref().map_or(0, |editor| {
+        let range = editor.read(cx).selected_range();
+        content.get(range).map_or(0, |slice| slice.chars().count())
+    });
+    let (line, column) = tab
+        .editor
+        .as_ref()
+        .map_or((1, 1), |editor| {
+            let position = editor.read(cx).cursor_position();
+            (position.line + 1, position.character + 1)
+        });
+    let eol = model::Eol::of(&content);
+    let indent = tab.indent_override.unwrap_or(view.global_indent);
+    let size = content.len();
+
+    let item = |id: &'static str,
+                text: String,
+                cx: &Context<ToolView>,
+                action: fn(&mut TextEditorView, &mut Window, &mut Context<ToolView>)| {
+        div()
+            .id(id)
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .rounded(px(3.))
+            .px(px(4.))
+            .py(px(1.))
+            .hover(move |style| style.bg(theme.accent))
+            .on_click(
+                cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        action(view, window, cx);
+                    }
+                }),
+            )
+            .child(text)
+    };
+
+    div()
+        .flex()
+        .h(px(24.))
+        .flex_shrink_0()
+        .items_center()
+        .justify_end()
+        .gap(px(8.))
+        .border_t_1()
+        .border_color(theme.input)
+        .px(px(8.))
+        .text_size(px(11.))
+        .text_color(theme.muted_foreground)
+        .child(div().flex_1())
+        .child(i18n::t_with(
+            lang,
+            "chrome.code_editor.char_count",
+            &[("count", &chars.to_string())],
+        ))
+        .when(selected > 0, |this| {
+            this.child(i18n::t_with(
+                lang,
+                "chrome.code_editor.selected",
+                &[("count", &selected.to_string())],
+            ))
+        })
+        .child(item(
+            "editor-status-pos",
+            i18n::t_with(
+                lang,
+                "chrome.code_editor.status_pos",
+                &[("line", &line.to_string()), ("column", &column.to_string())],
+            ),
+            cx,
+            |view, window, cx| view.open_goto_picker(window, cx),
+        ))
+        .child(item(
+            "editor-status-indent",
+            if indent.insert_spaces {
+                i18n::t_with(
+                    lang,
+                    "chrome.code_editor.indent_label",
+                    &[("size", &indent.tab_size.to_string())],
+                )
+            } else {
+                i18n::t(lang, "chrome.code_editor.indent_label_tabs").to_string()
+            },
+            cx,
+            |view, _window, cx| view.open_indent_picker(cx),
+        ))
+        .child(item(
+            "editor-status-encoding",
+            model::encoding_label(&tab.encoding).to_string(),
+            cx,
+            |view, window, cx| view.open_encoding_picker(super::EncodingMode::Change, window, cx),
+        ))
+        .child(item(
+            "editor-status-eol",
+            eol.label().to_string(),
+            cx,
+            |view, _window, cx| view.open_eol_picker(cx),
+        ))
+        .child(
+            div()
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .child(model::format_bytes(u64::try_from(size).unwrap_or(0))),
+        )
+        .child(item(
+            "editor-language-badge",
+            model::language_label(&tab.language).to_string(),
+            cx,
+            |view, window, cx| view.open_language_picker(window, cx),
+        ))
+        .into_any_element()
+}
+
+fn empty_state(lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .h_full()
+        .w_full()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(12.))
+        .text_size(px(12.))
+        .text_color(theme.muted_foreground)
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path("file-plus"))
+                .size(px(40.))
+                .text_color(theme.muted_foreground.opacity(0.4)),
+        )
+        .child(i18n::t(lang, "tools.text_editor.no_open_editors"))
+        .child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(
+                    Button::new("empty-open")
+                        .small()
+                        .secondary()
+                        .label(i18n::t(lang, "tools.text_editor.action_open_file"))
+                        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                            if let Some(view) = this.text_editor_mut() {
+                                view.open_file(window, cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("empty-open-folder")
+                        .small()
+                        .secondary()
+                        .label(i18n::t(lang, "tools.text_editor.action_open_folder"))
+                        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                            if let Some(view) = this.text_editor_mut() {
+                                view.open_folder(window, cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("empty-new")
+                        .small()
+                        .secondary()
+                        .label(i18n::t(lang, "tools.text_editor.menu_new"))
+                        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                            if let Some(view) = this.text_editor_mut() {
+                                view.new_tab(window, cx);
+                            }
+                        })),
+                ),
+        )
+        .into_any_element()
+}
+
+fn split_path(path: &Path) -> Vec<String> {
+    path.display()
+        .to_string()
+        .split(['/', '\\'])
+        .filter(|segment| !segment.is_empty())
+        .map(ToString::to_string)
+        .collect()
+}
+
+// —— 右键菜单 ——
+
+fn menu_item(
+    label: impl Into<SharedString>,
+    entity: gpui::Entity<ToolView>,
+    action: impl Fn(&mut TextEditorView, &mut Window, &mut Context<ToolView>) + 'static,
+) -> PopupMenuItem {
+    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+        entity.update(cx, |tool, cx| {
+            if let Some(view) = tool.text_editor_mut() {
+                action(view, window, cx);
+            }
+        });
+    })
+}
+
+fn tab_context_menu(
+    mut menu: PopupMenu,
+    entity: gpui::Entity<ToolView>,
+    tab_id: u64,
+    index: usize,
+) -> PopupMenu {
+    let lang = i18n::current();
+    menu = menu
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.rename"),
+            entity.clone(),
+            move |view, window, cx| view.open_rename_tab_picker(tab_id, window, cx),
+        ))
+        .separator()
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.close"),
+            entity.clone(),
+            move |view, window, cx| view.request_close(tab_id, window, cx),
+        ))
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.close_others"),
+            entity.clone(),
+            move |view, _window, cx| view.close_batch(BatchClose::Others, tab_id, cx),
+        ))
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.close_right"),
+            entity.clone(),
+            move |view, _window, cx| view.close_batch(BatchClose::Right, tab_id, cx),
+        ))
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.close_saved"),
+            entity.clone(),
+            move |view, window, cx| view.close_saved(window, cx),
+        ))
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.close_all"),
+            entity.clone(),
+            move |view, window, cx| view.close_all(window, cx),
+        ))
+        .separator()
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.pin"),
+            entity.clone(),
+            move |view, _window, cx| view.toggle_pin(tab_id, cx),
+        ))
+        .separator()
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.reveal_in_explorer"),
+            entity.clone(),
+            move |view, _window, cx| {
+                if let Some(path) = view.tab(tab_id).and_then(|tab| tab.path.clone()) {
+                    view.reveal_in_explorer(&path, cx);
+                }
+            },
+        ))
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.copy_path"),
+            entity.clone(),
+            move |view, _window, cx| {
+                if let Some(path) = view.tab(tab_id).and_then(|tab| tab.path.clone()) {
+                    view.copy_path(&path, cx);
+                }
+            },
+        ))
+        .item(
+            PopupMenuItem::new(i18n::t(lang, "tools.text_editor.copy_relative_path"))
+                .disabled(true),
+        )
+        .separator()
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.save"),
+            entity.clone(),
+            move |view, window, cx| view.save_tab_by_id(tab_id, window, cx),
+        ))
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.history_menu"),
+            entity,
+            move |view, _window, cx| {
+                if view.tab(tab_id).and_then(|tab| tab.path.as_ref()).is_some() {
+                    view.select_tab_index(index);
+                    view.open_history(cx);
+                }
+            },
+        ));
+    menu
+}
+
+fn sidebar_tab_menu(
+    mut menu: PopupMenu,
+    entity: gpui::Entity<ToolView>,
+    tab_id: u64,
+) -> PopupMenu {
+    let lang = i18n::current();
+    menu = menu
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.close"),
+            entity.clone(),
+            move |view, window, cx| view.request_close(tab_id, window, cx),
+        ))
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.save"),
+            entity,
+            move |view, window, cx| view.save_tab_by_id(tab_id, window, cx),
+        ));
+    menu
+}
+
+fn tree_menu(
+    mut menu: PopupMenu,
+    entity: gpui::Entity<ToolView>,
+    path: std::path::PathBuf,
+    name: &str,
+    is_dir: bool,
+    is_root: bool,
+) -> PopupMenu {
+    let lang = i18n::current();
+    if is_dir {
+        menu = menu
+            .item(menu_item(
+                i18n::t(lang, "tools.text_editor.tree_new_file"),
+                entity.clone(),
+                {
+                    let path = path.clone();
+                    move |view, window, cx| {
+                        view.open_create_entry(path.clone(), false, window, cx);
+                    }
+                },
+            ))
+            .item(menu_item(
+                i18n::t(lang, "tools.text_editor.tree_new_folder"),
+                entity.clone(),
+                {
+                    let path = path.clone();
+                    move |view, window, cx| {
+                        view.open_create_entry(path.clone(), true, window, cx);
+                    }
+                },
+            ))
+            .separator();
+    }
+    menu = menu
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.rename"),
+            entity.clone(),
+            {
+                let path = path.clone();
+                let name = name.to_string();
+                move |view, window, cx| {
+                    view.open_rename_entry(path.clone(), &name, is_dir, window, cx);
+                }
+            },
+        ))
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.tree_delete"),
+            entity.clone(),
+            {
+                let path = path.clone();
+                let name = name.to_string();
+                move |view, _window, cx| {
+                    view.open_delete_entry(path.clone(), name.clone(), is_dir, cx);
+                }
+            },
+        ))
+        .separator()
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.reveal_in_explorer"),
+            entity.clone(),
+            {
+                let path = path.clone();
+                move |view, _window, cx| view.reveal_in_explorer(&path, cx)
+            },
+        ))
+        .item(menu_item(
+            i18n::t(lang, "tools.text_editor.copy_path"),
+            entity.clone(),
+            {
+                let path = path.clone();
+                move |view, _window, cx| view.copy_path(&path, cx)
+            },
+        ));
+    if is_root {
+        menu = menu.separator().item(menu_item(
+            i18n::t_with(
+                lang,
+                "tools.text_editor.folder_close_aria",
+                &[("name", name)],
+            ),
+            entity,
+            move |view, _window, cx| view.close_folder_root(&path, cx),
+        ));
+    }
+    menu
+}
