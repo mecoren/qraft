@@ -171,6 +171,11 @@ pub struct SearchResult {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchAction {
     OpenTool(&'static str),
+    /// 打开文本编辑器并跳到指定 Tab 的命中行（全局文本搜索）。
+    EditorLocation {
+        tab_id: u64,
+        line: u64,
+    },
     Welcome,
     Extensions,
     History,
@@ -1266,6 +1271,14 @@ impl QraftShell {
                 }
                 self.open_tool(id, window, cx);
             }
+            SearchAction::EditorLocation { tab_id, line } => {
+                self.open_tool("text_editor", window, cx);
+                if let Some(view) = &self.tool_view {
+                    view.update(cx, |view, cx| {
+                        view.editor_jump_to(tab_id, line, window, cx);
+                    });
+                }
+            }
             SearchAction::Welcome => self.show_welcome(window, cx),
             SearchAction::Extensions => self.show_extensions(window, cx),
             SearchAction::History => self.show_history(window, cx),
@@ -1374,39 +1387,43 @@ impl QraftShell {
         results
     }
 
-    /// 文本模式：搜索当前文本编辑器缓冲区，返回逐行命中（最多 200 条）。
+    /// 文本模式：搜索全部打开的编辑器 Tab，返回逐行命中（最多 200 条）。
     fn text_search_results(&self, cx: &gpui::App) -> Vec<SearchResult> {
-        let Some(buffer) = self
-            .tool_view
-            .as_ref()
-            .and_then(|view| view.read(cx).text_editor_buffer(cx))
-        else {
+        let Some(view) = self.tool_view.as_ref() else {
             return Vec::new();
         };
         let needle = self.global_query.trim().to_string();
         if needle.is_empty() {
             return Vec::new();
         }
+        let pattern_text = if self.global_regex {
+            needle
+        } else {
+            regex::escape(&needle)
+        };
+        let Ok(pattern) = regex::RegexBuilder::new(&pattern_text)
+            .case_insensitive(!self.global_case_sensitive)
+            .build()
+        else {
+            return Vec::new();
+        };
+        let buffers = view.read(cx).editor_buffers(cx);
         let mut results = Vec::new();
-        for (index, line) in buffer.lines().enumerate() {
-            let matched = if self.global_case_sensitive {
-                line.contains(&needle)
-            } else {
-                line.to_lowercase().contains(&needle.to_lowercase())
-            };
-            if matched {
-                results.push(SearchResult {
-                    title: line.trim().to_string(),
-                    subtitle: format!(
-                        "{} {}",
-                        i18n::t(self.lang, "chrome.history.title"),
-                        index + 1
-                    ),
-                    icon: "file-text",
-                    action: SearchAction::OpenTool(catalog::DEFAULT_TOOL_ID),
-                });
-                if results.len() >= 200 {
-                    break;
+        for (tab_id, title, buffer) in buffers {
+            for (index, line) in buffer.lines().enumerate() {
+                if pattern.is_match(line) {
+                    results.push(SearchResult {
+                        title: line.trim().to_string(),
+                        subtitle: format!("{title} · {}", index + 1),
+                        icon: "file-text",
+                        action: SearchAction::EditorLocation {
+                            tab_id,
+                            line: u64::try_from(index + 1).unwrap_or(1),
+                        },
+                    });
+                    if results.len() >= 200 {
+                        return results;
+                    }
                 }
             }
         }
@@ -1422,7 +1439,14 @@ impl QraftShell {
         }
         if let Some(view) = &self.tool_view {
             view.update(cx, |view, cx| {
-                view.replace_editor_buffer(&needle, &replacement, window, cx);
+                view.replace_editor_buffer(
+                    &needle,
+                    &replacement,
+                    self.global_case_sensitive,
+                    self.global_regex,
+                    window,
+                    cx,
+                );
             });
         }
         cx.notify();

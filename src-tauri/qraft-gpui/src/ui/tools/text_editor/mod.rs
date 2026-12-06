@@ -412,15 +412,6 @@ impl TextEditorView {
         self.active_tab().map_or_else(String::new, |tab| tab.content(cx))
     }
 
-    fn active_content_or_empty(&self, cx: &gpui::App) -> String {
-        self.active_content(cx)
-    }
-
-    /// 全局搜索文本模式的当前缓冲区内容。
-    pub fn buffer_text(&self, cx: &gpui::App) -> String {
-        self.active_content_or_empty(cx)
-    }
-
     fn is_dirty(&self) -> bool {
         self.active_tab().is_some_and(|tab| tab.dirty)
     }
@@ -1750,17 +1741,61 @@ impl TextEditorView {
         cx.notify();
     }
 
-    /// 简单全局替换（文本模式，所有打开标签）；返回替换次数。
+    /// 所有可编辑 Tab 的 `(id, 标题, 内容)`（全局搜索文本模式）。
+    pub fn buffers(&self, cx: &gpui::App) -> Vec<(u64, String, String)> {
+        self.tabs
+            .iter()
+            .filter_map(|tab| {
+                tab.editor.as_ref().map(|_| {
+                    (tab.id, tab.title.clone(), tab.content(cx))
+                })
+            })
+            .collect()
+    }
+
+    /// 跳转到指定 Tab 的行（全局搜索结果激活）。
+    pub fn jump_to_location(
+        &mut self,
+        tab_id: u64,
+        line: u64,
+        window: &Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(index) = self.tab_index(tab_id) else {
+            return;
+        };
+        self.select_tab(index, window, cx);
+        self.goto_line_col(usize::try_from(line).unwrap_or(1), 1, cx);
+    }
+
+    /// 跨标签替换（文本模式，支持大小写与正则）；返回替换次数。
     pub fn replace_buffer_text(
         &mut self,
         needle: &str,
         replacement: &str,
+        case_sensitive: bool,
+        regex_mode: bool,
         window: &mut Window,
         cx: &mut Context<ToolView>,
     ) -> usize {
         if needle.is_empty() {
             return 0;
         }
+        let pattern_text = if regex_mode {
+            needle.to_string()
+        } else {
+            regex::escape(needle)
+        };
+        let Ok(pattern) = regex::RegexBuilder::new(&pattern_text)
+            .case_insensitive(!case_sensitive)
+            .build()
+        else {
+            self.status = Some(
+                i18n::t(i18n::current(), "chrome.search_dialog.invalid_regex").to_string(),
+            );
+            cx.notify();
+            return 0;
+        };
         let mut total = 0usize;
         let ids: Vec<u64> = self.tabs.iter().map(|tab| tab.id).collect();
         for id in ids {
@@ -1771,12 +1806,18 @@ impl TextEditorView {
                 continue;
             };
             let content = tab.content(cx);
-            let hits = content.matches(needle).count();
+            let hits = pattern.find_iter(&content).count();
             if hits == 0 {
                 continue;
             }
             total += hits;
-            let next = content.replace(needle, replacement);
+            let next = if regex_mode {
+                pattern.replace_all(&content, replacement).into_owned()
+            } else {
+                pattern
+                    .replace_all(&content, regex::NoExpand(replacement))
+                    .into_owned()
+            };
             editor.update(cx, |state, cx| state.replace_all(next, window, cx));
             if let Some(tab) = self.tab_mut(id) {
                 tab.dirty = true;

@@ -74,14 +74,6 @@ macro_rules! tool_views {
 }
 
 impl ToolView {
-    /// 当前文本编辑器缓冲区（非文本编辑器返回 `None`）。
-    pub fn text_editor_buffer(&self, cx: &gpui::App) -> Option<String> {
-        match self {
-            Self::TextEditor(view) => Some(view.buffer_text(cx)),
-            _ => None,
-        }
-    }
-
     /// 文本编辑器是否打开着标签（标题栏菜单据此推导可用状态）。
     pub const fn editor_has_tabs(&self) -> bool {
         matches!(self, Self::TextEditor(view) if !view.tabs_empty())
@@ -188,16 +180,46 @@ impl ToolView {
         }
     }
 
+    /// 文本编辑器全部可编辑 Tab 的 `(id, 标题, 内容)`（全局搜索使用）。
+    pub fn editor_buffers(&self, cx: &gpui::App) -> Vec<(u64, String, String)> {
+        match self {
+            Self::TextEditor(view) => view.buffers(cx),
+            _ => Vec::new(),
+        }
+    }
+
+    /// 跳到文本编辑器指定 Tab 的行（全局搜索结果激活）。
+    pub fn editor_jump_to(
+        &mut self,
+        tab_id: u64,
+        line: u64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Self::TextEditor(view) = self {
+            view.jump_to_location(tab_id, line, window, cx);
+        }
+    }
+
     /// 替换文本编辑器缓冲区内容；返回替换次数。
     pub fn replace_editor_buffer(
         &mut self,
         needle: &str,
         replacement: &str,
+        case_sensitive: bool,
+        regex_mode: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
         match self {
-            Self::TextEditor(view) => view.replace_buffer_text(needle, replacement, window, cx),
+            Self::TextEditor(view) => view.replace_buffer_text(
+                needle,
+                replacement,
+                case_sensitive,
+                regex_mode,
+                window,
+                cx,
+            ),
             _ => 0,
         }
     }
