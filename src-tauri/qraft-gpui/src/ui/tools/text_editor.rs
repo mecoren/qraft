@@ -341,6 +341,31 @@ impl TextEditorView {
             |name| name.to_string_lossy().into_owned(),
         );
         let mtime_ms = file_mtime_ms(&path);
+        // 同一路径只保留一个 Tab（Tauri 语义）；重启恢复后命令行再开同一文件不会叠两页。
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.path.as_deref() == Some(path.as_path()))
+        {
+            self.active = index;
+            let replace = self.tabs.get(index).is_some_and(|tab| !tab.dirty);
+            if replace {
+                if let Some(tab) = self.tabs.get_mut(index) {
+                    tab.saved_text.clone_from(&text);
+                    tab.draft.clone_from(&text);
+                    tab.mtime_ms = mtime_ms;
+                    tab.disk_changed = false;
+                    tab.disk_deleted = false;
+                }
+                self.editor
+                    .update(cx, |state, cx| state.set_value(text, window, cx));
+            }
+            self.refresh_language(cx);
+            self.error = None;
+            self.status = None;
+            cx.notify();
+            return;
+        }
         self.tabs.push(EditorTab {
             path: Some(path),
             name,
@@ -477,8 +502,19 @@ impl TextEditorView {
         if state.tabs.is_empty() {
             return;
         }
-        for saved in state.tabs {
+        let mut seen_paths = HashSet::new();
+        let mut active_index = state.active;
+        for (saved_index, saved) in state.tabs.into_iter().enumerate() {
             let file_path = saved.path.map(PathBuf::from);
+            // 旧版本可能持久化了重复路径；恢复时按路径去重（保留先出现的一页）。
+            if let Some(path) = &file_path
+                && !seen_paths.insert(path.clone())
+            {
+                if saved_index < active_index {
+                    active_index = active_index.saturating_sub(1);
+                }
+                continue;
+            }
             let (saved_text, mtime_ms, disk_deleted) = file_path.as_ref().map_or_else(
                 || (String::new(), None, false),
                 |file_path| {
@@ -513,7 +549,7 @@ impl TextEditorView {
                 disk_deleted,
             });
         }
-        self.active = state.active.min(self.tabs.len() - 1);
+        self.active = active_index.min(self.tabs.len() - 1);
         self.sidebar_visible = state.sidebar_visible;
         if let Some(folder) = state.folder {
             let folder = PathBuf::from(folder);
