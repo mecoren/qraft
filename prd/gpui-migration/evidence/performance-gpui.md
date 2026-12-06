@@ -50,3 +50,24 @@ thin LTO + codegen-units=1，strip；45.7 MB exe）。测量脚本
 - 附件：`p2-editor-open.png`、`p2-editor-external.png`、`p2-editor-restored.png`、
   `p4-about-update-final.png`、`p4-large-100k.png`。
 
+
+## 2026-12-06 编辑器重写实测（release）
+
+环境同上一节（release，`qraft-gpui.exe`），工作区为 3 个 Tab（main.rs / package.json /
+39.4 MB 大文件 big.txt），测量脚本 `C:/Users/wait/AppData/Local/Temp/qraft-editor-perf.ps1`：
+`ProcessStartInfo` 注入 `QRAFT_APP_IDENTIFIER=cn.wait.qraft.editor-test`，5ms 轮询
+`MainWindowHandle`，窗口可见后 4s 取工作集，再取 5s CPU 时间。首次运行含 Defender
+扫描为 2745 ms（同上一节口径），下表为热缓存读数。
+
+| 场景 | 启动到窗口可见 | 稳定后工作集 | 空闲 CPU（5s） |
+| ---- | -------------- | ------------ | -------------- |
+| 大文件只读视图（39.4 MB / 60 万行，扫描完成后） | 320 / 339 / 347 ms | 66.8–66.9 MB | 0.94–2.19% |
+| 普通编辑器（10 万行 / 4.59 MB，整读 + 行号渲染） | 314 / 316 / 318 ms | 88.8–97.2 MB | 3.12–4.38% |
+
+- 大文件视图不把文件内容读进内存：60 万行、39.4 MB 文件打开后进程仅比空壳多约 7 MB，
+  行窗口按需读取（2000 行/窗，锚点为最近校准点）；滚轮实测从第 1 行滚动到第 40–72 行
+  连续渲染（截图 `editor-large-file.png`）。
+- 10 万行整读编辑器 5s CPU 含失焦/闪烁与首次绘制尾流，仍低于单核 5%；内存低于 150 MB
+  预算，与 Tauri「主进程 + WebView2」口径相比仍显著更低。
+- 附件：`editor-workspace-main.png`（左栏/Tab/面包屑/状态栏）、`editor-large-file.png`
+  （大文件只读视图）、`editor-compare.png`（文件对比 + 统计 + 忽略选项/交换/导出补丁）。

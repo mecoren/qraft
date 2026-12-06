@@ -151,3 +151,29 @@ GPUI 已有：多标签打开/新建/保存/另存/保存全部、关闭确认�
 - 大文件视图在 UI 线程按锚点窗口读盘：窗口 ≤ 4MB 且带预取，避免滚动抖动；超长行截断。
 - 对比视图不做 Monaco 式行对齐编辑：降级为只读 diff 可视化 + 在各自 Tab 编辑；登记为差异项。
 - 不改变 `config.json` / `history.jsonl` 已发布契约；GPUI 工作区文件新增字段全部 `serde(default)`。
+
+## 5. 执行结果（2026-12-06）
+
+E0–E6 已全部落地，按阶段提交：
+
+| 阶段 | 提交 | 交付 |
+| --- | --- | --- |
+| E0 | `ac58a7a` | `text_encoding` / `large_file` 下沉 `qraft-runtime`，Tauri 侧薄 `pub use`，77 runtime 测试绿 |
+| E1–E4 | `9e00d63` | 编辑器拆分为 `model/render/tree/pickers/large_file`；左右卡片 + 可拖拽左栏、Tab 栏（固定/脏点/关闭/右键/重开/Ctrl+Tab/Alt+1..9）、面包屑、可点击状态栏（字符/选区/行列/缩进/编码/EOL/大小/语言）、空态三按钮；打开/保存/另存/全部保存/关闭族；多根懒加载文件树 + 新建/重命名/删除/右键菜单；编码探测与切换、EOL、缩进（含检测/转换/去尾空格）、逐 Tab 换行、语言自动检测与选择器；查找计数/前后跳转/Aa/全词/正则/替换当前位置与全部；Alt+←/→ 位置历史；关闭还原 |
+| E5 | `3b8a9fb` | >20 MB 大文件只读视图：后台行索引扫描 + 进度、`uniform_list` 虚拟滚动（超 16M px 按滚动单元分组）、行窗口缓存、全文搜索（大小写、命中列表、跳转）、转到行、复制选中行、EOL/编码/行数/大小状态栏；关闭取消扫描/搜索 |
+| E6 | `537a921`、`0f7ea32` | 左栏 Ctrl+多选（最多 2 个）→ 对比差异分组 + Tab 栏对比项；只读对齐 diff（忽略空白/大小写/EOL、统计、交换、导出 patch）；历史版本「对比当前」与保存冲突「对比」均落为快照 Tab + 对比；全局搜索文本模式覆盖全部打开标签（大小写/正则），命中可跳转到对应 Tab 行，全部替换按大小写/正则跨标签执行 |
+
+### 仍未实现（与 Tauri 的已登记差异）
+
+- 多光标、代码折叠、Minimap、LSP 补全/悬浮（CAP-01d/g，既定砍掉）。
+- Tab 栏与左栏文件行的拖拽排序（Tauri 为 Pointer Events 自实现；GPUI 拖放未接）。
+- 对比视图为只读 diff（Tauri 为可编辑 Monaco 对齐视图）；编辑需切回各自 Tab。
+- Markdown 编辑/分屏预览随 CAP-04 暂缓。
+- 状态栏便捷弹层（编码/EOL/缩进/语言/跳转）与右键菜单为鼠标交互；键盘导航（方向键选择）未做。
+
+### 验证（本地）
+
+- `cargo fmt --check`、`cargo clippy -p qraft-gpui --all-targets -- -D warnings`、`cargo test -p qraft-gpui`（325 passed）全绿。
+- `cargo test -p qraft-runtime`（77 passed）、根包 `cargo test --lib`（85 passed）全绿。
+- 真实进程截图：`evidence/editor-workspace-main.png`、`editor-large-file.png`、`editor-compare.png`；性能数值见 `evidence/performance-gpui.md`。
+- `node scripts/check-gpui-tools.mjs` 43/43；`gen-gpui-* --check` 一致。
