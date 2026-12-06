@@ -11,6 +11,7 @@
 use gpui::{AnyElement, Context, IntoElement, Render, Window, div};
 
 pub mod config;
+pub mod diff;
 pub mod json_ops;
 pub mod json_repair;
 
