@@ -7,7 +7,7 @@
 //! 模块边界：
 //! - [`paths`]：跨平台应用目录，规则与 Tauri v2 的 `app_config_dir` / `app_data_dir` 一致
 //! - [`store`]：`config.json` / `history.jsonl` / `file-history/` 的已发布数据契约实现
-//! - [`media`]：壳层共用的纯 I/O 原语（目前为原子写盘）
+//! - [`media`]：壳层共用的纯 I/O 原语（原子写盘、文本编码、大文件流式读取）
 
 pub mod media;
 pub mod paths;

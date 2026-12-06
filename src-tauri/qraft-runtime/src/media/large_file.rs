@@ -26,9 +26,9 @@ use std::io::{Read, Seek, SeekFrom};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
-use crate::core::error::ToolError;
-use crate::media::text_encoding::{decode_text, is_supported_encoding};
-use crate::shell::AppError;
+use super::text_encoding::{decode_text, is_supported_encoding};
+use qraft_core::AppError;
+use qraft_core::ToolError;
 
 /// 校准点密度目标:每 2MB 一个点,在 [64, 4096] 内夹取。
 /// 10GB → 4096 点 → 相邻点 ~2.5MB,跳转的数行扫描代价可忽略(NVMe)
@@ -161,7 +161,7 @@ impl LargeFileEncoding {
 /// 两条路径的规则需保持同步。
 fn text_kind_of_head(bytes: &[u8]) -> HeadTextKind {
     // BOM(含 UTF-16 LE/BE)一律视为文本,编码交给 detect_encoding 分流
-    if crate::media::text_encoding::bom_of(bytes).is_some() {
+    if super::text_encoding::bom_of(bytes).is_some() {
         return HeadTextKind::Text;
     }
     let window = &bytes[..bytes.len().min(512)];
@@ -210,7 +210,7 @@ pub fn detect_large_file_encoding(head: &[u8]) -> LargeFileEncoding {
         // 普通文本:BOM 优先(含 UTF-16 方向),否则按 head 探测
         // (严格 UTF-8 → GBK 系 → 兜底 windows-1252,均对行边界安全)
         HeadTextKind::Text => {
-            LargeFileEncoding::from_id(crate::media::text_encoding::detect_encoding(head))
+            LargeFileEncoding::from_id(super::text_encoding::detect_encoding(head))
         }
         // 无 BOM UTF-16:LE 回退约定(与 shell/file_open 一致)
         HeadTextKind::Utf16NoBom => LargeFileEncoding {

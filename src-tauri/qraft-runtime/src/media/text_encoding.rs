@@ -7,7 +7,7 @@
 // 编码标识即 encoding_rs 的 whatwg label 小写形式,另加 `utf-8-bom`
 // (标识 UTF-8 带 BOM 变体);与前端 lib/text-encodings.ts 对齐。
 
-use crate::shell::AppError;
+use qraft_core::AppError;
 
 /// 编码标识与显示名的映射(与前端 `TEXT_ENCODINGS` 对齐)
 pub const ENCODING_IDS: &[(&str, &str)] = &[

@@ -7474,6 +7474,7 @@ version = "0.3.8"
 dependencies = [
  "async-trait",
  "atomicwrites",
+ "encoding_rs",
  "parking_lot",
  "qraft-core",
  "serde",
@@ -7481,6 +7482,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tracing",
 ]
 
