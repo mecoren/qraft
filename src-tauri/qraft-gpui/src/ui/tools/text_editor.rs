@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Editor, EditorState, Input, InputEvent, InputState};
-use gpui::component::{ActiveTheme, Sizable};
+use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
@@ -31,6 +31,12 @@ struct EditorTab {
     /// 切走时暂存的编辑草稿。
     draft: String,
     dirty: bool,
+    /// 打开/保存时的磁盘 mtime（毫秒）；用于外部修改检测。
+    mtime_ms: Option<u64>,
+    /// 磁盘内容自打开/保存后被外部修改。
+    disk_changed: bool,
+    /// 文件已从磁盘消失（外部删除/移动）。
+    disk_deleted: bool,
 }
 
 /// 文本编辑器视图。
@@ -65,6 +71,8 @@ pub struct TextEditorView {
     status: Option<String>,
     error: Option<String>,
     _editor_sub: Subscription,
+    /// 2 秒轮询各标签磁盘 mtime，发现外部修改/删除。
+    _external_task: gpui::Task<()>,
 }
 
 impl TextEditorView {
@@ -110,6 +118,22 @@ impl TextEditorView {
             status: None,
             error: None,
             _editor_sub: editor_sub,
+            _external_task: cx.spawn_in(window, async move |this, async_cx| loop {
+                async_cx
+                    .background_executor()
+                    .timer(std::time::Duration::from_millis(2000))
+                    .await;
+                let alive = this
+                    .update_in(async_cx, |this, _window, cx| {
+                        if let Some(view) = this.text_editor_mut() {
+                            view.check_external(cx);
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }),
         };
         if let Ok(folder) = std::env::var("QRAFT_GPUI_EDITOR_FOLDER") {
             let path = PathBuf::from(folder);
@@ -204,6 +228,9 @@ impl TextEditorView {
             saved_text: String::new(),
             draft: String::new(),
             dirty: false,
+            mtime_ms: None,
+            disk_changed: false,
+            disk_deleted: false,
         });
         self.active = self.tabs.len() - 1;
         self.editor
@@ -266,12 +293,16 @@ impl TextEditorView {
             || path.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
         );
+        let mtime_ms = file_mtime_ms(&path);
         self.tabs.push(EditorTab {
             path: Some(path),
             name,
             saved_text: text.clone(),
             draft: text.clone(),
             dirty: false,
+            mtime_ms,
+            disk_changed: false,
+            disk_deleted: false,
         });
         self.active = self.tabs.len() - 1;
         self.editor
@@ -298,19 +329,86 @@ impl TextEditorView {
             self.save_as(window, cx);
             return;
         };
+        // 打开/上次保存后磁盘被外部改写：先让用户选择覆盖或重新加载。
+        if let Some(expected) = tab.mtime_ms
+            && file_mtime_ms(&path) != Some(expected)
+            && path.exists()
+        {
+            tab.disk_changed = true;
+            cx.notify();
+            return;
+        }
+        let recreated = !path.exists();
+        let name = tab.name.clone();
         match std::fs::write(&path, content.as_bytes()) {
             Ok(()) => {
                 tab.saved_text.clone_from(&content);
                 tab.draft.clone_from(&content);
                 tab.dirty = false;
+                tab.mtime_ms = file_mtime_ms(&path);
+                tab.disk_changed = false;
+                tab.disk_deleted = false;
                 self.refresh_language(cx);
                 self.error = None;
-                self.status = Some(i18n::t(Lang::ZhCn, "tools.text_editor.toast_saved").to_string());
+                self.status = Some(i18n::t_with(
+                    i18n::current(),
+                    if recreated {
+                        "tools.text_editor.toast_recreated"
+                    } else {
+                        "tools.text_editor.toast_saved"
+                    },
+                    &[("name", &name)],
+                ));
             }
             Err(error) => {
                 self.error = Some(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.text_editor.err_save",
+                    &[("message", &error.to_string())],
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 外部修改提示中的「覆盖」：忽略 mtime 检查直接写回。
+    pub fn overwrite_active(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.mtime_ms = None;
+            tab.disk_changed = false;
+            tab.disk_deleted = false;
+        }
+        self.save(window, cx);
+    }
+
+    /// 外部修改提示中的「重新加载」：用磁盘内容覆盖编辑器与草稿。
+    pub fn reload_active(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        let Some(path) = tab.path.clone() else {
+            return;
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                tab.saved_text.clone_from(&text);
+                tab.draft.clone_from(&text);
+                tab.dirty = false;
+                tab.mtime_ms = file_mtime_ms(&path);
+                tab.disk_changed = false;
+                tab.disk_deleted = false;
+                self.editor
+                    .update(cx, |state, cx| state.set_value(text, window, cx));
+                self.refresh_language(cx);
+                self.status = Some(
+                    i18n::t(i18n::current(), "tools.text_editor.toast_reloaded").to_string(),
+                );
+                self.error = None;
+            }
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.err_open_file",
                     &[("message", &error.to_string())],
                 ));
             }
@@ -324,25 +422,35 @@ impl TextEditorView {
             return;
         };
         let content = self.content(cx);
+        let saved_path = path.clone();
         match std::fs::write(&path, content.as_bytes()) {
             Ok(()) => {
+                let mut saved_name = String::new();
                 if let Some(tab) = self.tabs.get_mut(self.active) {
                     tab.name = path.file_name().map_or_else(
                         || path.display().to_string(),
                         |name| name.to_string_lossy().into_owned(),
                     );
+                    saved_name.clone_from(&tab.name);
                     tab.path = Some(path);
                     tab.saved_text.clone_from(&content);
                     tab.draft.clone_from(&content);
                     tab.dirty = false;
+                    tab.mtime_ms = file_mtime_ms(&saved_path);
+                    tab.disk_changed = false;
+                    tab.disk_deleted = false;
                 }
                 self.refresh_language(cx);
                 self.error = None;
-                self.status = Some(i18n::t(Lang::ZhCn, "tools.text_editor.toast_saved").to_string());
+                self.status = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.toast_saved",
+                    &[("name", &saved_name)],
+                ));
             }
             Err(error) => {
                 self.error = Some(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.text_editor.err_save",
                     &[("message", &error.to_string())],
                 ));
@@ -592,6 +700,39 @@ impl TextEditorView {
             case_sensitive: self.find_case,
             whole_word: self.find_word,
             regex: self.find_regex,
+        }
+    }
+
+    /// 2 秒轮询：检查所有已打开文件的 mtime，标记外部修改/删除。
+    fn check_external(&mut self, cx: &mut Context<ToolView>) {
+        let mut changed = false;
+        for tab in &mut self.tabs {
+            let Some(path) = tab.path.as_ref() else {
+                continue;
+            };
+            match std::fs::metadata(path) {
+                Ok(_) => {
+                    let mtime = file_mtime_ms(path);
+                    if mtime.is_some() && tab.mtime_ms.is_some() && mtime != tab.mtime_ms {
+                        tab.disk_changed = true;
+                        changed = true;
+                    }
+                    if tab.disk_deleted {
+                        tab.disk_deleted = false;
+                        changed = true;
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    if !tab.disk_deleted {
+                        tab.disk_deleted = true;
+                        changed = true;
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        if changed {
+            cx.notify();
         }
     }
 
@@ -860,6 +1001,81 @@ impl TextEditorView {
             div().into_any_element()
         };
 
+        // 外部修改/删除提示条：覆盖保存或重新加载。
+        let external_bar = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| {
+                if tab.disk_deleted {
+                    Some((tab.name.clone(), false))
+                } else if tab.disk_changed {
+                    Some((tab.name.clone(), true))
+                } else {
+                    None
+                }
+            })
+            .map(|(name, modified)| {
+                let hint_key = if modified {
+                    "tools.text_editor.external_modified_hint"
+                } else {
+                    "tools.text_editor.external_deleted_hint"
+                };
+                let mut bar = div()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(5.))
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .bg(theme.warning.opacity(0.12))
+                    .text_size(px(12.))
+                    .text_color(theme.foreground)
+                    .child(
+                        Icon::empty()
+                            .path(crate::ui::icon_path("triangle-alert"))
+                            .size(px(14.))
+                            .text_color(theme.warning),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .child(i18n::t_with(
+                                i18n::current(),
+                                hint_key,
+                                &[("title", &name)],
+                            )),
+                    )
+                    .child(
+                        Button::new("editor-overwrite")
+                            .small()
+                            .primary()
+                            .label(i18n::t(lang, "tools.text_editor.modified_overwrite"))
+                            .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                                if let Some(view) = this.text_editor_mut() {
+                                    view.overwrite_active(window, cx);
+                                }
+                            })),
+                    );
+                if modified {
+                    bar = bar.child(
+                        Button::new("editor-reload")
+                            .small()
+                            .ghost()
+                            .label(i18n::t(lang, "tools.text_editor.modified_reload"))
+                            .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                                if let Some(view) = this.text_editor_mut() {
+                                    view.reload_active(window, cx);
+                                }
+                            })),
+                    );
+                }
+                bar.into_any_element()
+            });
+
         let editor_body = if self.tabs.is_empty() {
             config::empty_hint(i18n::t(lang, "tools.text_editor.no_open_editors"), cx)
         } else if let Some(error) = self.error.as_ref() {
@@ -954,6 +1170,7 @@ impl TextEditorView {
             .flex_1()
             .min_h_0()
             .when(!self.tabs.is_empty(), |this| this.child(tabs_bar))
+            .when_some(external_bar, ParentElement::child)
             .child(find_bar)
             .child(body)
             .child(status)
@@ -962,6 +1179,13 @@ impl TextEditorView {
             })
             .into_any_element()
     }
+}
+
+/// 文件 mtime（Unix 毫秒）；不可用返回 `None`。
+fn file_mtime_ms(path: &std::path::Path) -> Option<u64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let elapsed = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    u64::try_from(elapsed.as_millis()).ok()
 }
 
 /// 查找选项（区分大小写 / 全词 / 正则）。
