@@ -112,6 +112,13 @@ pub(super) fn render(
             ),
         )
         .on_action(
+            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorGoto, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.open_goto_picker(window, cx);
+                }
+            }),
+        )
+        .on_action(
             cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorNextTab, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.cycle_tab(true, window, cx);
@@ -654,7 +661,14 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
                     .child(error.clone()),
             )
         })
-        .child(div().flex_1().min_h_0().min_w_0().child(body));
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .child(body),
+        );
     if view.active_compare.is_none() && !view.active_tab().is_some_and(|tab| tab.is_large()) {
         card = card.child(status_bar(view, lang, cx));
     }

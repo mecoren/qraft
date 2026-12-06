@@ -35,6 +35,7 @@ actions!(
         EditorToggleSidebar,
         EditorFind,
         EditorReplace,
+        EditorGoto,
         EditorNextTab,
         EditorPrevTab,
         EditorReopenClosed,
@@ -65,10 +66,12 @@ pub fn init(cx: &mut App) {
         ),
         KeyBinding::new("ctrl-f", EditorFind, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-h", EditorReplace, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("ctrl-g", EditorGoto, Some(EDITOR_KEY_CONTEXT)),
         // 编辑器内部 context：覆盖 gpui-base 的 Search / 词移动默认键位，
         // 让 Ctrl+F / Ctrl+H / Alt+←→ 走工作区自己的查找与位置历史。
         KeyBinding::new("ctrl-f", EditorFind, Some("Input && mode == editor")),
         KeyBinding::new("ctrl-h", EditorReplace, Some("Input && mode == editor")),
+        KeyBinding::new("ctrl-g", EditorGoto, Some("Input && mode == editor")),
         KeyBinding::new("alt-left", EditorNavBack, Some("Input && mode == editor")),
         KeyBinding::new(
             "alt-right",

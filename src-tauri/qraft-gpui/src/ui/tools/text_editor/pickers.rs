@@ -45,6 +45,7 @@ pub(super) fn render_picker(
         }
         Picker::History => history_picker(view, lang, cx),
         Picker::Conflict { tab_id } => conflict_picker(view, lang, *tab_id, cx),
+        Picker::ForceOpen { name, .. } => force_open_picker(lang, name, cx),
     })
 }
 
@@ -764,6 +765,55 @@ fn confirm_reopen_picker(
         )
         .into_any_element();
     modal("editor-reopen-confirm", 440., None, content, cx)
+}
+
+fn force_open_picker(
+    lang: Lang,
+    name: &str,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let content = div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(title(
+            i18n::t_with(lang, "tools.text_editor.err_open_named", &[("name", name), ("message", i18n::t(lang, "tools.text_editor.err_file_binary"))]),
+            cx,
+        ))
+        .child(caption(
+            i18n::t(lang, "tools.text_editor.err_file_binary"),
+            cx,
+        ))
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .child(
+                    Button::new("editor-force-cancel")
+                        .small()
+                        .ghost()
+                        .label(i18n::t(lang, "tools.text_editor.cancel"))
+                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.text_editor_mut() {
+                                view.close_picker(cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("editor-force-open")
+                        .small()
+                        .primary()
+                        .label(i18n::t(lang, "tools.text_editor.open_anyway"))
+                        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                            if let Some(view) = this.text_editor_mut() {
+                                view.confirm_picker(window, cx);
+                            }
+                        })),
+                ),
+        )
+        .into_any_element();
+    modal("editor-force-open-picker", 460., None, content, cx)
 }
 
 fn conflict_picker(

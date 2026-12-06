@@ -74,6 +74,8 @@ pub(super) enum Picker {
     Goto,
     /// 大文件「转到行」输入框。
     LargeGoto,
+    /// 二进制文件确认「仍要打开」。
+    ForceOpen { path: PathBuf, name: String },
     RenameTab { tab_id: u64 },
     CreateEntry { parent: PathBuf, is_dir: bool },
     RenameEntry { path: PathBuf, name: String, is_dir: bool },
@@ -570,6 +572,27 @@ impl TextEditorView {
 
     /// 打开本地文件：探测编码、二进制判定、去重、创建 Tab。
     fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.open_path_inner(path, false, window, cx);
+    }
+
+    /// 二进制文件确认后的强制打开（按探测编码有损解码）。
+    fn open_path_forced(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.open_path_inner(path, true, window, cx);
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn open_path_inner(
+        &mut self,
+        path: PathBuf,
+        force: bool,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
         let name = file_name_of(&path);
         let size = std::fs::metadata(&path).map_or(0, |meta| meta.len());
         // 同一路径只保留一个 Tab（含大文件 Tab）。
@@ -603,18 +626,11 @@ impl TextEditorView {
                 return;
             }
         };
-        if bytes.iter().take(8192).any(|byte| *byte == 0) {
-            self.error = Some(i18n::t_with(
-                i18n::current(),
-                "tools.text_editor.err_open_named",
-                &[
-                    ("name", &name),
-                    (
-                        "message",
-                        i18n::t(i18n::current(), "tools.text_editor.err_file_binary"),
-                    ),
-                ],
-            ));
+        if !force && bytes.iter().take(8192).any(|byte| *byte == 0) {
+            self.picker = Some(Picker::ForceOpen {
+                path,
+                name,
+            });
             cx.notify();
             return;
         }
@@ -2753,6 +2769,9 @@ impl TextEditorView {
             return;
         };
         match picker {
+            Picker::ForceOpen { path, .. } => {
+                self.open_path_forced(path, window, cx);
+            }
             Picker::Goto => {
                 if let Some((line, column)) = parse_goto(&value) {
                     self.goto_line_col(line, column, cx);
@@ -3251,6 +3270,7 @@ fn picker_placeholder(picker: &Picker, lang: Lang) -> String {
             },
         )
         .to_string(),
+        // ForceOpen / Eol / Indent / Encoding / History / Conflict 无输入框。
         _ => String::new(),
     }
 }
