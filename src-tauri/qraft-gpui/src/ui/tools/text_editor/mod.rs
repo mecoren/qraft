@@ -67,6 +67,8 @@ pub(super) enum Picker {
     Eol,
     Indent,
     Goto,
+    /// 大文件「转到行」输入框。
+    LargeGoto,
     RenameTab { tab_id: u64 },
     CreateEntry { parent: PathBuf, is_dir: bool },
     RenameEntry { path: PathBuf, name: String, is_dir: bool },
@@ -124,7 +126,7 @@ pub(super) struct EditorTab {
     pub(super) word_wrap: bool,
     pub(super) indent_override: Option<IndentStyle>,
     pub(super) encoding: String,
-    pub(super) large_file: Option<LargeFileState>,
+    large_file: Option<LargeFileState>,
     pub(super) editor: Option<gpui::Entity<EditorState>>,
     pub(super) decorations: Option<RangeDecorationCollection>,
     _sub: Option<Subscription>,
@@ -285,6 +287,7 @@ impl TextEditorView {
                         .update_in(async_cx, |this, _window, cx| {
                             if let Some(view) = this.text_editor_mut() {
                                 view.sample_location(cx);
+                                view.poll_large_progress(cx);
                                 tick = tick.wrapping_add(1);
                                 if tick.is_multiple_of(3) {
                                     view.check_external(cx);
@@ -303,6 +306,20 @@ impl TextEditorView {
             }),
         };
         view.restore_workspace(window, cx);
+        // 冒烟/截图用钩子：预置查找栏或浮层，避免自动化驱动输入。
+        if std::env::var("QRAFT_GPUI_EDITOR_FIND").as_deref() == Ok("1") {
+            view.find_visible = true;
+            view.refresh_find(cx);
+        }
+        match std::env::var("QRAFT_GPUI_EDITOR_PICKER").as_deref() {
+            Ok("indent") => view.open_indent_picker(cx),
+            Ok("eol") => view.open_eol_picker(cx),
+            Ok("encoding") => view.open_encoding_picker(EncodingMode::Change, window, cx),
+            Ok("language") => view.open_language_picker(window, cx),
+            Ok("goto") => view.open_goto_picker(window, cx),
+            Ok("history") => view.open_history(cx),
+            _ => {}
+        }
         if let Ok(folder) = std::env::var("QRAFT_GPUI_EDITOR_FOLDER") {
             let path = PathBuf::from(folder);
             if path.is_dir() {
@@ -521,13 +538,21 @@ impl TextEditorView {
     fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<ToolView>) {
         let name = file_name_of(&path);
         let size = std::fs::metadata(&path).map_or(0, |meta| meta.len());
-        if size > MAX_EDIT_BYTES {
-            self.error = Some(i18n::t_with(
-                i18n::current(),
-                "tools.text_editor.err_file_too_large",
-                &[("size", &model::format_bytes(size)), ("max", &model::format_bytes(MAX_EDIT_BYTES))],
-            ));
+        // 同一路径只保留一个 Tab（含大文件 Tab）。
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.path.as_deref() == Some(path.as_path()))
+        {
+            self.active = index;
+            self.sync_find_after_switch(cx);
+            self.error = None;
+            self.status = None;
             cx.notify();
+            return;
+        }
+        if size > MAX_EDIT_BYTES {
+            self.open_large_tab(path, name, window, cx);
             return;
         }
         let bytes = match std::fs::read(&path) {
@@ -559,33 +584,6 @@ impl TextEditorView {
         }
         let encoding = detect_encoding(&bytes).to_string();
         let text = decode_text(&bytes, &encoding);
-        // 同一路径只保留一个 Tab（Tauri 语义）。
-        if let Some(index) = self
-            .tabs
-            .iter()
-            .position(|tab| tab.path.as_deref() == Some(path.as_path()))
-        {
-            self.active = index;
-            let replace_clean = self.tabs.get(index).is_some_and(|tab| !tab.dirty);
-            if replace_clean {
-                let tab_id = self.tabs[index].id;
-                let editor = self.tabs[index].editor.clone();
-                if let (Some(tab), Some(editor)) = (self.tabs.get_mut(index), editor) {
-                    tab.saved_text.clone_from(&text);
-                    tab.mtime_ms = file_mtime_ms(&path);
-                    tab.disk_changed = false;
-                    tab.disk_deleted = false;
-                    tab.dirty = false;
-                    editor.update(cx, |state, cx| state.set_value(text, window, cx));
-                }
-                self.refresh_tab_language(tab_id, cx);
-            }
-            self.sync_find_after_switch(cx);
-            self.error = None;
-            self.status = None;
-            cx.notify();
-            return;
-        }
         let language = infer_language_from_path(&path).to_string();
         let mtime_ms = file_mtime_ms(&path);
         let id = self.alloc_id();
@@ -634,6 +632,67 @@ impl TextEditorView {
                 pinned: false,
             });
         }
+        cx.notify();
+    }
+
+    /// 创建大文件只读 Tab 并启动后台行索引扫描。
+    fn open_large_tab(
+        &mut self,
+        path: PathBuf,
+        title: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let mut state = LargeFileState::new();
+        let placeholder = i18n::t(i18n::current(), "tools.text_editor.large_search_placeholder");
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let search_sub = cx.subscribe(&search_input, move |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. })
+                && let Some(view) = this.text_editor_mut()
+            {
+                view.start_large_search(cx);
+            }
+            cx.notify();
+        });
+        state.search_input = Some(search_input);
+        let scan_cancel = state.scan_cancel.clone();
+        let progress = state.scan_progress.clone();
+        let id = self.alloc_id();
+        let tab = EditorTab {
+            id,
+            path: Some(path.clone()),
+            title,
+            auto_title: None,
+            language: "plaintext".to_string(),
+            language_auto: false,
+            saved_text: String::new(),
+            dirty: false,
+            mtime_ms: file_mtime_ms(&path),
+            disk_changed: false,
+            disk_deleted: false,
+            pinned: false,
+            word_wrap: false,
+            indent_override: None,
+            encoding: "utf-8".to_string(),
+            large_file: Some(state),
+            editor: None,
+            decorations: None,
+            _sub: Some(search_sub),
+        };
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        self.status = None;
+        self.error = None;
+        self.workspace_dirty = true;
+        self.sync_find_after_switch(cx);
+        large_file::spawn_scan(
+            path,
+            scan_cancel,
+            progress,
+            cx.entity().downgrade(),
+            window,
+            cx,
+        );
         cx.notify();
     }
 
@@ -1215,6 +1274,7 @@ impl TextEditorView {
         }
         let active_id = self.active_tab().map(|tab| tab.id);
         for id in ids {
+            self.cancel_large_jobs(*id);
             if let Some(index) = self.tab_index(*id) {
                 self.tabs.remove(index);
             }
@@ -1943,7 +2003,11 @@ impl TextEditorView {
                 continue;
             }
             if saved.large_file {
-                // 大文件 Tab 不持久化内容；E5 接入后按路径重新扫描。
+                let Some(path) = file_path else {
+                    continue;
+                };
+                let title = saved.title.unwrap_or_else(|| file_name_of(&path));
+                self.open_large_tab(path, title, window, cx);
                 continue;
             }
             let (disk_text, mtime_ms, disk_deleted) = file_path.as_ref().map_or_else(
@@ -2247,9 +2311,32 @@ impl TextEditorView {
                 if let Some((line, column)) = parse_goto(&value) {
                     self.goto_line_col(line, column, cx);
                 } else {
-                    self.status =
-                        Some(i18n::t(i18n::current(), "chrome.code_editor.quick_pick_goto_invalid").to_string());
+                    self.status = Some(
+                        i18n::t(
+                            i18n::current(),
+                            "chrome.code_editor.quick_pick_goto_invalid",
+                        )
+                        .to_string(),
+                    );
                     self.picker = Some(Picker::Goto);
+                    cx.notify();
+                }
+            }
+            Picker::LargeGoto => {
+                if let Ok(line) = value.trim().parse::<u64>() {
+                    self.jump_large_to_line(line, cx);
+                    self.picker = None;
+                    self.picker_input = None;
+                    self.picker_sub = None;
+                } else {
+                    self.status = Some(
+                        i18n::t(
+                            i18n::current(),
+                            "chrome.code_editor.quick_pick_goto_invalid",
+                        )
+                        .to_string(),
+                    );
+                    self.picker = Some(Picker::LargeGoto);
                     cx.notify();
                 }
             }
@@ -2698,7 +2785,10 @@ fn picker_placeholder(picker: &Picker, lang: Lang) -> String {
         Picker::Language => {
             i18n::t(lang, "tools.text_editor.picker_search_placeholder").to_string()
         }
-        Picker::Goto => i18n::t(lang, "chrome.code_editor.quick_pick_goto_placeholder").to_string(),
+        Picker::Goto => {
+            i18n::t(lang, "chrome.code_editor.quick_pick_goto_placeholder").to_string()
+        }
+        Picker::LargeGoto => i18n::t(lang, "tools.text_editor.large_goto_title").to_string(),
         Picker::RenameTab { .. } | Picker::RenameEntry { .. } => {
             i18n::t(lang, "tools.text_editor.rename").to_string()
         }

@@ -631,8 +631,10 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
                     .child(error.clone()),
             )
         })
-        .child(div().flex_1().min_h_0().min_w_0().child(body))
-        .child(status_bar(view, lang, cx));
+        .child(div().flex_1().min_h_0().min_w_0().child(body));
+    if !view.active_tab().is_some_and(|tab| tab.is_large()) {
+        card = card.child(status_bar(view, lang, cx));
+    }
     if let Some(status) = view.status.as_ref() {
         card = card.child(
             div()

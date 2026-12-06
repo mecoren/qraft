@@ -35,7 +35,7 @@ pub(super) fn render_picker(
         Picker::Encoding { mode } => encoding_picker(view, lang, *mode, cx),
         Picker::Eol => eol_picker(view, lang, cx),
         Picker::Indent => indent_picker(view, lang, cx),
-        Picker::Goto => goto_picker(view, lang, window, cx),
+        Picker::Goto | Picker::LargeGoto => goto_picker(view, lang, window, cx),
         Picker::RenameTab { .. }
         | Picker::CreateEntry { .. }
         | Picker::RenameEntry { .. } => name_picker(view, lang, cx),
