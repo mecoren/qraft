@@ -101,6 +101,7 @@ impl ToolView {
             Self::Duplicate(view) => view.set_handoff_text(text, window, cx),
             Self::Hash(view) => view.set_handoff_text(text, window, cx),
             Self::Jwt(view) => view.set_handoff_text(text, window, cx),
+            Self::JsonFormatter(view) => view.set_handoff_text(text, window, cx),
             Self::ListCompare(view) => view.set_handoff_text(text, window, cx),
             Self::PublicKey(view) => view.set_handoff_text(text, window, cx),
             Self::Qrcode(view) => view.set_handoff_text(text, window, cx),
