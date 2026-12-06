@@ -8,6 +8,7 @@
 // 即便个别分支只读；视图分支用 `if let/else` 表达错误/正常两态更直观。
 #![allow(clippy::needless_pass_by_ref_mut, clippy::option_if_let_else)]
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,9 +17,9 @@ use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{SelectEvent, SelectState};
 use gpui::component::{ActiveTheme, Icon, IndexPath, Theme, ThemeMode};
 use gpui::{
-    AppContext as _, Bounds, Context, Entity, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowOptions, div, px, size,
+    Animation, AnimationExt as _, AppContext as _, Bounds, Context, Entity, Focusable,
+    InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled,
+    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, div, px, size,
 };
 
 use crate::catalog::{self, Entry};
@@ -180,6 +181,8 @@ pub struct QraftShell {
     overlay_focus: gpui::FocusHandle,
     /// 当前工具视图实体；未接入 M3 的工具为 None（显示占位）。
     tool_view: Option<Entity<ToolView>>,
+    /// 按 toolId 常驻的工具视图（与 Tauri keepalive 对齐，切走保留输入）。
+    tool_views: HashMap<&'static str, Entity<ToolView>>,
     /// 历史页数据；打开页面时异步载入，清空后重新载入。
     history: Arc<Vec<HistoryRow>>,
     history_loading: bool,
@@ -266,6 +269,7 @@ impl QraftShell {
         apply_theme(cx, palette.resolve(appearance_dark(window.appearance())));
         apply_typography(&prefs, cx);
         gpui::component::set_locale(lang.code());
+        i18n::set_current(lang);
 
         let config = load_user_config(&qraft_runtime::paths::config_path());
         let fonts = cx.text_system().all_font_names();
@@ -491,8 +495,8 @@ impl QraftShell {
             WindowMode::Popout(id) => (View::Tool, catalog::find(id)),
         };
         let overlay_focus = cx.focus_handle();
-        let tool_view = match mode {
-            WindowMode::Popout(id) => Some(cx.new(|cx| ToolView::create(id, lang, window, cx))),
+        let popout_id = match mode {
+            WindowMode::Popout(id) => Some(id),
             WindowMode::Main => None,
         };
 
@@ -509,7 +513,8 @@ impl QraftShell {
             palette_selection: 0,
             overlay: None,
             overlay_focus,
-            tool_view,
+            tool_view: None,
+            tool_views: HashMap::new(),
             history: Arc::new(Vec::new()),
             history_loading: false,
             history_task: None,
@@ -571,6 +576,10 @@ impl QraftShell {
             shared,
         };
         shell.track_window(window, cx);
+        if let Some(id) = popout_id {
+            let view = shell.ensure_tool_view(id, window, cx);
+            shell.tool_view = Some(view);
+        }
 
         // 与 Tauri 一致：智能检测是 opt-in，关闭时零剪贴板读取。
         if !shell.is_popout() && shell.is_smart_detection_enabled() {
@@ -584,7 +593,7 @@ impl QraftShell {
         if let Some(path) = crate::boot::pending::take().into_iter().next()
             && let Some(entry) = catalog::find(catalog::DEFAULT_TOOL_ID)
         {
-            let entity = cx.new(|cx| ToolView::create(entry.id, lang, window, cx));
+            let entity = shell.ensure_tool_view(entry.id, window, cx);
             entity.update(cx, |view, cx| {
                 view.open_editor_path(path, window, cx);
             });
@@ -598,9 +607,10 @@ impl QraftShell {
             && let Some(entry) = catalog::find(&id)
             && !catalog::is_cut(entry.id)
         {
+            let view = shell.ensure_tool_view(entry.id, window, cx);
             shell.current_tool = Some(entry);
             shell.view = View::Tool;
-            shell.tool_view = Some(cx.new(|cx| ToolView::create(entry.id, lang, window, cx)));
+            shell.tool_view = Some(view);
         }
         if let Ok(overlay) = std::env::var("QRAFT_GPUI_OVERLAY") {
             shell.overlay = match overlay.as_str() {
@@ -657,6 +667,22 @@ impl QraftShell {
 
     pub const fn tool_view(&self) -> Option<&Entity<ToolView>> {
         self.tool_view.as_ref()
+    }
+
+    /// 取常驻的工具视图；首次打开时创建并缓存。
+    fn ensure_tool_view(
+        &mut self,
+        id: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ToolView> {
+        if let Some(view) = self.tool_views.get(id) {
+            return view.clone();
+        }
+        let lang = self.lang;
+        let view = cx.new(|cx| ToolView::create(id, lang, window, cx));
+        self.tool_views.insert(id, view.clone());
+        view
     }
 
     pub const fn palette(&self) -> PaletteId {
@@ -789,7 +815,8 @@ impl QraftShell {
         self.current_tool = catalog::find(id);
         self.view = View::Tool;
         self.overlay = None;
-        self.tool_view = Some(cx.new(|cx| ToolView::create(id, self.lang, window, cx)));
+        let view = self.ensure_tool_view(id, window, cx);
+        self.tool_view = Some(view);
         self.prefs.data_mut().push_recent(id);
         self.prefs.save();
         self.focus_main_search(window, cx);
@@ -1864,6 +1891,13 @@ impl QraftShell {
             state.set_placeholder(i18n::t(lang, "chrome.palette.placeholder"), window, cx);
         });
         gpui::component::set_locale(lang.code());
+        i18n::set_current(lang);
+        // 视图在构造时缓存了占位文案；换语言后重建当前工具，避免旧语言残留。
+        self.tool_views.clear();
+        if let Some(entry) = self.current_tool {
+            let view = self.ensure_tool_view(entry.id, window, cx);
+            self.tool_view = Some(view);
+        }
         cx.notify();
     }
 
@@ -2321,7 +2355,12 @@ fn toast_layer(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement
                         .size(px(16.))
                         .text_color(color),
                 )
-                .child(div().flex_1().min_w_0().child(toast.text.clone())),
+                .child(div().flex_1().min_w_0().child(toast.text.clone()))
+                .with_animation(
+                    format!("toast-{}", toast.id),
+                    Animation::new(std::time::Duration::from_millis(150)),
+                    Styled::opacity,
+                ),
         );
     }
 
@@ -2680,6 +2719,24 @@ mod tests {
                 .expect("sidebar must render collapsed")
                 .bounds();
             assert!((collapsed.size.width.as_f32() - 56.).abs() < 0.5);
+        });
+    }
+
+    #[gpui::test]
+    fn tool_views_stay_alive_when_switching(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let _ = cx.update_window(handle.into(), |_, window, cx| {
+            let first = shell.update(cx, |this, cx| {
+                this.open_tool("base64_codec", window, cx);
+                this.tool_view().expect("base64 view").entity_id()
+            });
+            shell.update(cx, |this, cx| this.open_tool("uuid_generator", window, cx));
+            let again = shell.update(cx, |this, cx| {
+                this.open_tool("base64_codec", window, cx);
+                this.tool_view().expect("base64 view").entity_id()
+            });
+            assert_eq!(first, again, "工具视图必须常驻，切走再切回不重建");
         });
     }
 

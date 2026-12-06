@@ -4,12 +4,14 @@
 //! 换行；行级说明通过 caption 的原生 title 浮层展示（M2 的全局限定浮层）。
 
 use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon};
 use gpui::{
     AnyElement, App, Context, Hsla, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
 
+use crate::i18n;
 use crate::ui::tools::ToolView;
 
 /// 配置区：扁平区块，顶部 28px「配置 + 行内说明」标题行 + 若干 `config_row`。
@@ -28,7 +30,7 @@ pub fn config_section(
             .text_size(px(12.))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme.foreground)
-            .child("配置"),
+            .child(i18n::t(i18n::current(), "chrome.config_card.title")),
     );
     if !header_hint.is_empty() {
         title = title.child(
@@ -91,6 +93,7 @@ fn config_row_inner(
 ) -> AnyElement {
     let theme = cx.theme();
     let mut label = div()
+        .id(caption)
         .flex()
         .w(px(96.))
         .flex_shrink_0()
@@ -104,7 +107,6 @@ fn config_row_inner(
                 .text_color(theme.muted_foreground),
         );
     }
-    let _ = caption_hint;
     let label = label.child(
         div()
             .min_w_0()
@@ -114,6 +116,11 @@ fn config_row_inner(
             .text_color(theme.muted_foreground)
             .child(caption),
     );
+    let label = if let Some(hint) = caption_hint {
+        label.tooltip(move |window, cx| Tooltip::new(hint).max_w(px(420.)).build(window, cx))
+    } else {
+        label
+    };
 
     div()
         .flex()
@@ -270,7 +277,12 @@ pub fn editor_status(
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
+    let lang = i18n::current();
     let chars = text.chars().count();
+    let chars_text = chars.to_string();
+    let line_text = line.to_string();
+    let column_text = column.to_string();
+    let indent_text = tab_size.to_string();
     div()
         .flex_shrink_0()
         .flex()
@@ -283,9 +295,21 @@ pub fn editor_status(
         .border_color(theme.input)
         .text_size(px(12.))
         .text_color(theme.muted_foreground)
-        .child(format!("{chars} 字符"))
-        .child(format!("行 {line}, 列 {column}"))
-        .child(format!("空格:{tab_size}"))
+        .child(i18n::t_with(
+            lang,
+            "chrome.code_editor.char_count",
+            &[("count", &chars_text)],
+        ))
+        .child(i18n::t_with(
+            lang,
+            "chrome.code_editor.status_pos",
+            &[("line", &line_text), ("column", &column_text)],
+        ))
+        .child(i18n::t_with(
+            lang,
+            "chrome.code_editor.indent_label",
+            &[("size", &indent_text)],
+        ))
         .child(eol.to_string())
         .into_any_element()
 }

@@ -5,12 +5,15 @@
 //! `capture_key_down`，不依赖 gpui-component 的 Dialog 栈；M2 换成正式
 //! 模态栈时只需替换外壳，内容函数可原样复用。
 
+use std::time::Duration;
+
 use gpui::component::input::Input;
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, TestSupportExt, Window, div, hsla, px,
+    Animation, AnimationExt as _, AnyElement, Context, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement, StatefulInteractiveElement, Styled, TestSupportExt,
+    Window, div, hsla, px,
 };
 
 use crate::i18n;
@@ -51,6 +54,11 @@ pub fn render(
             }),
         )
         .child(panel)
+        .with_animation(
+            "qraft-overlay-fade",
+            Animation::new(Duration::from_millis(150)),
+            Styled::opacity,
+        )
         .into_any_element()
 }
 

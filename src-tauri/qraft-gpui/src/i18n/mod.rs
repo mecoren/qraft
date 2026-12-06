@@ -10,6 +10,8 @@
 // M1 才接入完整查表/插值调用；M0 先让 codegen 产物与纯逻辑可测。
 #![allow(dead_code)]
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 pub mod generated {
     pub mod en_us;
     pub mod zh_cn;
@@ -47,6 +49,31 @@ impl Lang {
             Self::ZhCn => generated::zh_cn::KEYS,
             Self::EnUs => generated::en_us::KEYS,
         }
+    }
+}
+
+/// 进程级当前语言；壳层切换语言时写入，公共组件（配置区/状态栏）读取。
+///
+/// 工具视图在渲染时拿到显式 `lang`，仅跨工具共享的公共件需要这个全局值。
+static CURRENT_LANG: AtomicU8 = AtomicU8::new(0);
+
+/// 写入当前界面语言（与 `component::set_locale` 同步调用）。
+pub fn set_current(lang: Lang) {
+    CURRENT_LANG.store(
+        match lang {
+            Lang::ZhCn => 0,
+            Lang::EnUs => 1,
+        },
+        Ordering::Relaxed,
+    );
+}
+
+/// 读取当前界面语言；未设置时回退 zh-CN。
+pub fn current() -> Lang {
+    if CURRENT_LANG.load(Ordering::Relaxed) == 1 {
+        Lang::EnUs
+    } else {
+        Lang::ZhCn
     }
 }
 
