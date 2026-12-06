@@ -88,7 +88,7 @@ impl PasswordGeneratorView {
             match generate(options) {
                 Ok(password) => lines.push(password),
                 Err(key) => {
-                    self.error = Some(i18n::t(Lang::ZhCn, key).to_string());
+                    self.error = Some(i18n::t(i18n::current(), key).to_string());
                     cx.notify();
                     return;
                 }

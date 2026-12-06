@@ -53,14 +53,14 @@ impl XsdTesterView {
         match validate(&xsd, &xml) {
             Ok(root) => {
                 self.status = Some(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.xml_xsd_tester.structure_ok",
                     &[("root", &root)],
                 ));
             }
             Err(message) => {
                 self.error = Some(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.xml_xsd_tester.xml_invalid",
                     &[("message", &message)],
                 ));

@@ -84,7 +84,7 @@ impl JsonCsvView {
             }
             Err(message) => {
                 self.error = Some(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.json_csv_converter.convert_failed",
                     &[("message", &message)],
                 ));

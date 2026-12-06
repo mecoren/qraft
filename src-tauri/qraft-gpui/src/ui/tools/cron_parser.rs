@@ -70,7 +70,7 @@ impl CronParserView {
                     .update(cx, |state, cx| state.set_value(text, window, cx));
             }
             Err(error) => {
-                self.error = Some(i18n::t(Lang::ZhCn, error.0).to_string());
+                self.error = Some(i18n::t(i18n::current(), error.0).to_string());
             }
         }
         cx.notify();

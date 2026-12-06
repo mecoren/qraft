@@ -242,6 +242,6 @@ tool_views! {
 
 impl Render for ToolView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.render(crate::i18n::Lang::ZhCn, window, cx)
+        self.render(crate::i18n::current(), window, cx)
     }
 }

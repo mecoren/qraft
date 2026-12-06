@@ -61,7 +61,7 @@ impl AesCryptoView {
             }
             Err(message) => {
                 self.error = Some(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.aes_crypto.error_generic",
                     &[("message", &message)],
                 ));

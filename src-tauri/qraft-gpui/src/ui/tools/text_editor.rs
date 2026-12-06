@@ -270,7 +270,7 @@ impl TextEditorView {
     pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         self.tabs.push(EditorTab {
             path: None,
-            name: i18n::t(Lang::ZhCn, "tools.text_editor.new_blank_file").to_string(),
+            name: i18n::t(i18n::current(), "tools.text_editor.new_blank_file").to_string(),
             saved_text: String::new(),
             draft: String::new(),
             dirty: false,
@@ -311,7 +311,7 @@ impl TextEditorView {
             Ok(bytes) => bytes,
             Err(error) => {
                 self.error = Some(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.text_editor.err_open_file",
                     &[("message", &error.to_string())],
                 ));
@@ -321,18 +321,18 @@ impl TextEditorView {
         };
         if bytes.len() > MAX_EDIT_BYTES {
             self.error =
-                Some(i18n::t(Lang::ZhCn, "tools.text_editor.err_file_too_large").to_string());
+                Some(i18n::t(i18n::current(), "tools.text_editor.err_file_too_large").to_string());
             cx.notify();
             return;
         }
         if bytes.iter().take(8192).any(|byte| *byte == 0) {
-            self.error = Some(i18n::t(Lang::ZhCn, "tools.text_editor.err_file_binary").to_string());
+            self.error = Some(i18n::t(i18n::current(), "tools.text_editor.err_file_binary").to_string());
             cx.notify();
             return;
         }
         let Ok(text) = String::from_utf8(bytes) else {
             self.error =
-                Some(i18n::t(Lang::ZhCn, "tools.text_editor.err_file_unsupported").to_string());
+                Some(i18n::t(i18n::current(), "tools.text_editor.err_file_unsupported").to_string());
             cx.notify();
             return;
         };

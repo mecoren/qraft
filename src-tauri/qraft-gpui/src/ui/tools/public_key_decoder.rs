@@ -106,7 +106,7 @@ impl PublicKeyDecoderView {
                 self.report = None;
                 self.error = Some(format!(
                     "{}\n{detail}",
-                    i18n::t(Lang::ZhCn, "tools.public_key_decoder.error_parse_failed")
+                    i18n::t(i18n::current(), "tools.public_key_decoder.error_parse_failed")
                 ));
             }
         }

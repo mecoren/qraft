@@ -417,7 +417,7 @@ impl JsonFormatterView {
             Ok(value) => value,
             Err(error) => {
                 self.jsonpath_result = Some(Err(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.json_formatter.jsonpath_parse_failed",
                     &[("message", &error.to_string())],
                 )));
@@ -437,7 +437,7 @@ impl JsonFormatterView {
             }
             Err(error) => {
                 self.jsonpath_result = Some(Err(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.json_formatter.jsonpath_expression_error",
                     &[("message", &error.to_string())],
                 )));
@@ -489,7 +489,7 @@ impl JsonFormatterView {
         }
 
         let Some(service) = ToolService::global() else {
-            let prefix = i18n::t(Lang::ZhCn, "tools.json_formatter.format_failed");
+            let prefix = i18n::t(i18n::current(), "tools.json_formatter.format_failed");
             self.error = Some(format!("{prefix}工具执行服务初始化失败"));
             cx.notify();
             return;

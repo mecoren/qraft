@@ -100,7 +100,7 @@ impl JwtParserView {
                             extra.get("expires_at").and_then(serde_json::Value::as_str)
                         {
                             view.status = Some(i18n::t_with(
-                                Lang::ZhCn,
+                                i18n::current(),
                                 "tools.jwt_parser.expires_at",
                                 &[("time", expires)],
                             ));
@@ -109,7 +109,7 @@ impl JwtParserView {
                     Err(error) => {
                         view.clear_output(window, cx);
                         view.error = Some(i18n::t_with(
-                            Lang::ZhCn,
+                            i18n::current(),
                             "tools.jwt_parser.error_parse",
                             &[("message", &error.to_string())],
                         ));
@@ -268,8 +268,8 @@ fn jwt_status(extra: &serde_json::Value) -> Option<String> {
         .ok()?
         .as_secs();
     Some(if now >= u64::try_from(exp).ok()? {
-        i18n::t(Lang::ZhCn, "tools.jwt_parser.status_expired").to_string()
+        i18n::t(i18n::current(), "tools.jwt_parser.status_expired").to_string()
     } else {
-        i18n::t(Lang::ZhCn, "tools.jwt_parser.status_valid").to_string()
+        i18n::t(i18n::current(), "tools.jwt_parser.status_valid").to_string()
     })
 }

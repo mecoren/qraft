@@ -83,7 +83,7 @@ impl CertificateDecoderView {
                 self.report = None;
                 self.error = Some(format!(
                     "{}\n{detail}",
-                    i18n::t(Lang::ZhCn, "tools.certificate_decoder.error_parse_failed")
+                    i18n::t(i18n::current(), "tools.certificate_decoder.error_parse_failed")
                 ));
             }
         }

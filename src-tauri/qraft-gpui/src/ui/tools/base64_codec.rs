@@ -517,7 +517,7 @@ impl Base64View {
                             state.set_value("", window, cx);
                         });
                         view.error = Some(i18n::t_with(
-                            Lang::ZhCn,
+                            i18n::current(),
                             "tools.base64_codec.error_execute_prefix",
                             &[("message", &error.to_string())],
                         ));
@@ -551,7 +551,7 @@ impl Base64View {
             }
             Err(error) => {
                 self.error = Some(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.base64_codec.read_failed",
                     &[("message", &error.to_string())],
                 ));
@@ -581,7 +581,7 @@ impl Base64View {
             }
             Err(error) => {
                 self.error = Some(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.base64_codec.read_failed",
                     &[("message", &error.to_string())],
                 ));
@@ -602,7 +602,7 @@ impl Base64View {
             Ok(bytes) => bytes,
             Err(error) => {
                 self.error = Some(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.base64_codec.error_decode_prefix",
                     &[("message", &error.to_string())],
                 ));
@@ -616,7 +616,7 @@ impl Base64View {
         match std::fs::write(&path, &bytes) {
             Ok(()) => {
                 self.status = Some(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.base64_codec.saved_to_path",
                     &[("path", &path.display().to_string())],
                 ));
@@ -624,7 +624,7 @@ impl Base64View {
             }
             Err(error) => {
                 self.error = Some(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.base64_codec.save_failed",
                     &[("message", &error.to_string())],
                 ));

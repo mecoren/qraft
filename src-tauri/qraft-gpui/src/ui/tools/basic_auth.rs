@@ -62,9 +62,9 @@ impl BasicAuthView {
                 Ok(decoded) => {
                     let text = format!(
                         "{}: {}\n{}: {}",
-                        i18n::t(Lang::ZhCn, "tools.basic_auth_generator.username"),
+                        i18n::t(i18n::current(), "tools.basic_auth_generator.username"),
                         decoded.user,
-                        i18n::t(Lang::ZhCn, "tools.basic_auth_generator.password"),
+                        i18n::t(i18n::current(), "tools.basic_auth_generator.password"),
                         decoded.password
                     );
                     self.output
@@ -72,7 +72,7 @@ impl BasicAuthView {
                 }
                 Err(message) => {
                     self.error = Some(i18n::t_with(
-                        Lang::ZhCn,
+                        i18n::current(),
                         "tools.basic_auth_generator.error_decode",
                         &[("message", message)],
                     ));

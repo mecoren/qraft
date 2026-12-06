@@ -40,7 +40,7 @@ impl Ipv4SubnetView {
         self.error = None;
         match parse_cidr(&text) {
             Some(info) => {
-                let lang = Lang::ZhCn;
+                let lang = i18n::current();
                 let mut lines = Vec::new();
                 let mut push = |key: &str, value: String| {
                     lines.push(format!("{}: {value}", i18n::t(lang, key)));
@@ -101,7 +101,7 @@ impl Ipv4SubnetView {
             }
             None => {
                 self.error = Some(
-                    i18n::t(Lang::ZhCn, "tools.ipv4_subnet_calculator.parse_error").to_string(),
+                    i18n::t(i18n::current(), "tools.ipv4_subnet_calculator.parse_error").to_string(),
                 );
             }
         }

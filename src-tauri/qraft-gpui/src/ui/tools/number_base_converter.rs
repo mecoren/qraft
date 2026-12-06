@@ -98,15 +98,15 @@ impl NumberBaseView {
                 for target in BASES {
                     let formatted = format(&value, *target, self.grouped, width);
                     let label = match target {
-                        2 => i18n::t(Lang::ZhCn, "tools.number_base_converter.base_binary"),
-                        8 => i18n::t(Lang::ZhCn, "tools.number_base_converter.base_octal"),
-                        10 => i18n::t(Lang::ZhCn, "tools.number_base_converter.base_decimal"),
-                        _ => i18n::t(Lang::ZhCn, "tools.number_base_converter.base_hex"),
+                        2 => i18n::t(i18n::current(), "tools.number_base_converter.base_binary"),
+                        8 => i18n::t(i18n::current(), "tools.number_base_converter.base_octal"),
+                        10 => i18n::t(i18n::current(), "tools.number_base_converter.base_decimal"),
+                        _ => i18n::t(i18n::current(), "tools.number_base_converter.base_hex"),
                     };
                     lines.push(format!("{label}: {formatted}"));
                     if *target != 10 && overflow(&value, width) {
                         self.note = Some(i18n::t_with(
-                            Lang::ZhCn,
+                            i18n::current(),
                             "tools.number_base_converter.overflow_note",
                             &[("width", &width.to_string())],
                         ));
@@ -118,9 +118,9 @@ impl NumberBaseView {
             }
             Err(error) => {
                 let message = if error.base > 0 {
-                    i18n::t_with(Lang::ZhCn, error.key, &[("base", &error.base.to_string())])
+                    i18n::t_with(i18n::current(), error.key, &[("base", &error.base.to_string())])
                 } else {
-                    i18n::t(Lang::ZhCn, error.key).to_string()
+                    i18n::t(i18n::current(), error.key).to_string()
                 };
                 self.error = Some(message);
             }

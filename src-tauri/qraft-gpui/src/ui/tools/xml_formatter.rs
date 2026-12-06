@@ -45,7 +45,7 @@ impl XmlFormatterView {
             }
             Err(message) => {
                 self.error = Some(i18n::t_with(
-                    Lang::ZhCn,
+                    i18n::current(),
                     "tools.xml_formatter.format_failed",
                     &[("message", &message)],
                 ));

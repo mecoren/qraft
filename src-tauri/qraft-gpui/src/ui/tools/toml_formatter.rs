@@ -124,7 +124,7 @@ impl TomlFormatterView {
                     Ok(result) => {
                         view.stats = result.meta.as_ref().map(|meta| {
                             i18n::t_with(
-                                Lang::ZhCn,
+                                i18n::current(),
                                 "tools.toml_formatter.stats",
                                 &[
                                     ("ms", &meta.duration_ms.to_string()),
