@@ -1,6 +1,5 @@
 //! ULID 生成器（M3）：48bit 时间戳 + 80bit 随机，Crockford Base32。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
@@ -61,29 +60,21 @@ impl UlidGeneratorView {
         )];
 
         let actions = vec![
-            Button::new("ulid-generate")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.ulid_generator.generate"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("ulid-generate", i18n::t(lang, "tools.ulid_generator.generate"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.ulid_mut() {
                         view.generate(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("ulid-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("ulid-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.ulid_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
         let header = config::pane_header(
             i18n::t(lang, "tools.ulid_generator.generate").to_string(),

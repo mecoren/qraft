@@ -1,4 +1,5 @@
 {
+  "tools.certificate_decoder.btn_parse": "解析",
   "tools.certificate_decoder.title_input": "输入证书(PEM / Base64 DER / HEX)",
   "tools.certificate_decoder.title_output": "解码结果",
   "tools.certificate_decoder.error_parse_failed": "解析失败:请输入有效的 PEM、Base64 DER 或 HEX 格式证书",

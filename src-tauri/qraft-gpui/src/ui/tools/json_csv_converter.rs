@@ -1,6 +1,5 @@
 //! JSON ↔ CSV 转换（M3）：方向、分隔符、表头/推断/深展平。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Editor, EditorState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
@@ -202,29 +201,21 @@ impl JsonCsvView {
             );
 
         let actions = vec![
-            Button::new("jcsv-run")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.json_csv_converter.convert"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("jcsv-run", i18n::t(lang, "tools.json_csv_converter.convert"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.json_csv_mut() {
                         view.run(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("jcsv-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("jcsv-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.json_csv_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
         let output_header = config::pane_header(
             i18n::t(lang, "tools.json_csv_converter.output_title").to_string(),

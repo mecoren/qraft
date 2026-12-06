@@ -17,7 +17,6 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputState, Editor, EditorState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
@@ -1430,16 +1429,12 @@ impl TextProcessorView {
                     .into_any_element(),
             )
             .child(
-                Button::new("textproc-run")
-                    .small()
-                    .primary()
-                    .label(i18n::t(lang, "tools.json_minifier.row_transform"))
-                    .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                config::header_action_disabled("textproc-run", i18n::t(lang, "tools.json_minifier.row_transform"), Some("play"), false, cx, cx.listener(move |this: &mut ToolView, _, window, cx| {
                         if let Some(view) = this.text_processor_mut() {
                             view.run_transform(lang, window, cx);
                         }
-                    }))
-                    .into_any_element(),
+                    })),
+                
             );
 
         let find_control = div()
@@ -1461,16 +1456,12 @@ impl TextProcessorView {
                     .into_any_element(),
             )
             .child(
-                Button::new("textproc-replace")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "tools.json_minifier.btn_replace"))
-                    .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                config::header_action("textproc-replace", i18n::t(lang, "tools.json_minifier.btn_replace"), None, cx, cx.listener(move |this: &mut ToolView, _, window, cx| {
                         if let Some(view) = this.text_processor_mut() {
                             view.run_find_replace(lang, window, cx);
                         }
-                    }))
-                    .into_any_element(),
+                    })),
+                
             )
             .child(
                 Switch::new("textproc-regex")
@@ -1510,16 +1501,12 @@ impl TextProcessorView {
                     .into_any_element(),
             )
             .child(
-                Button::new("textproc-extract")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "tools.json_minifier.btn_extract"))
-                    .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                config::header_action("textproc-extract", i18n::t(lang, "tools.json_minifier.btn_extract"), None, cx, cx.listener(move |this: &mut ToolView, _, window, cx| {
                         if let Some(view) = this.text_processor_mut() {
                             view.run_extract(lang, window, cx);
                         }
-                    }))
-                    .into_any_element(),
+                    })),
+                
             );
 
         let rows = vec![
@@ -1556,32 +1543,24 @@ impl TextProcessorView {
         );
 
         let actions = vec![
-            Button::new("textproc-use-output")
-                .small()
-                .ghost()
-                .label(i18n::t(
+            config::header_action("textproc-use-output", i18n::t(
                     lang,
                     "tools.json_minifier.use_output_as_input_short",
-                ))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                ), None, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.text_processor_mut() {
                         view.use_output_as_input(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("textproc-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("textproc-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.text_processor_mut() {
                         let value = view.output_text(cx);
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
 
         let output_text = self.output_text(cx);

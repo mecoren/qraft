@@ -1,8 +1,7 @@
 //! JWT 解析器（M3）：调用 `qraft-core` 的 `jwt_parser`，只解码不验签。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Editor, EditorState};
-use gpui::component::{ActiveTheme, Sizable};
+use gpui::component::ActiveTheme;
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Task, Window,
     div, px,
@@ -134,29 +133,21 @@ impl JwtParserView {
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
         let actions = vec![
-            Button::new("jwt-parse")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.jwt_parser.parse"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("jwt-parse", i18n::t(lang, "tools.jwt_parser.parse"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.jwt_mut() {
                         view.parse(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("jwt-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("jwt-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.jwt_mut() {
                         let value = view.payload.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
 
         let token_header = config::pane_header(

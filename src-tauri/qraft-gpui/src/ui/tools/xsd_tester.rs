@@ -1,8 +1,7 @@
 //! XML/XSD 结构校验：良构性 + 元素/属性/出现次数/基础类型（XSD 子集）。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Editor, EditorState};
-use gpui::component::{ActiveTheme, Sizable};
+use gpui::component::ActiveTheme;
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
     px,
@@ -94,16 +93,12 @@ impl XsdTesterView {
                 )
         };
         let actions = vec![
-            Button::new("xsd-run")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.xml_xsd_tester.validate"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("xsd-run", i18n::t(lang, "tools.xml_xsd_tester.validate"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.xsd_mut() {
                         view.run(window, cx);
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
 
         let half = ((window.viewport_size().width.as_f32() - 300.) / 2.).max(180.);

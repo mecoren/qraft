@@ -12,7 +12,6 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Editor, EditorState};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
@@ -185,29 +184,21 @@ impl GzipCodecView {
         );
 
         let actions = vec![
-            Button::new("gzip-run")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.gzip_codec.caption_convert"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("gzip-run", i18n::t(lang, "tools.gzip_codec.caption_convert"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.gzip_mut() {
                         view.run(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("gzip-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("gzip-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.gzip_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
         let output_header = config::pane_header(
             i18n::t(lang, "tools.gzip_codec.title_output").to_string(),

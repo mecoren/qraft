@@ -1,6 +1,5 @@
 //! HMAC 计算（M3）：算法/输出编码可选，左右分栏输入与结果。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
@@ -146,29 +145,21 @@ impl HmacView {
             );
 
         let actions = vec![
-            Button::new("hmac-run")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.hmac_generator.compute"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("hmac-run", i18n::t(lang, "tools.hmac_generator.compute"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.hmac_mut() {
                         view.run(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("hmac-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("hmac-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.hmac_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
         let output_header = config::pane_header(
             i18n::t(lang, "tools.hmac_generator.output_title").to_string(),

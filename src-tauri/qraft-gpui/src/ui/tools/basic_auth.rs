@@ -1,6 +1,5 @@
 //! Basic Auth 生成/解码（M3，RFC 7617）。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
@@ -137,33 +136,25 @@ impl BasicAuthView {
         }
 
         let actions = vec![
-            Button::new("auth-run")
-                .small()
-                .primary()
-                .label(if self.encode_mode {
+            config::header_action_disabled("auth-run", if self.encode_mode {
                     i18n::t(lang, "tools.basic_auth_generator.mode_encode")
                 } else {
                     i18n::t(lang, "tools.basic_auth_generator.mode_decode")
-                })
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                }, Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.basic_auth_mut() {
                         view.run(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("auth-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("auth-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.basic_auth_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
         let header = config::pane_header(
             i18n::t(lang, "tools.basic_auth_generator.output_title").to_string(),

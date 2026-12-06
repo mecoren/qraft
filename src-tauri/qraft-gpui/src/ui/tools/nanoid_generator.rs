@@ -1,6 +1,5 @@
 //! `NanoID` 生成器（M3）：拒绝采样算法与 TS 版同语义。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
@@ -132,29 +131,21 @@ impl NanoidGeneratorView {
         ];
 
         let actions = vec![
-            Button::new("nanoid-generate")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.nanoid_generator.generate"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("nanoid-generate", i18n::t(lang, "tools.nanoid_generator.generate"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.nanoid_mut() {
                         view.generate(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("nanoid-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("nanoid-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.nanoid_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
         let header = config::pane_header(
             i18n::t(lang, "tools.nanoid_generator.generate").to_string(),

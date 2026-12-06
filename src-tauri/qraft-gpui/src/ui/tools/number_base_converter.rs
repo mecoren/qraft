@@ -1,6 +1,5 @@
 //! 进制转换器（M3）：2..=36 任意精度、位宽与分组格式。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
@@ -186,29 +185,21 @@ impl NumberBaseView {
             );
 
         let actions = vec![
-            Button::new("nb-run")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.number_base_converter.convert"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("nb-run", i18n::t(lang, "tools.number_base_converter.convert"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.number_base_mut() {
                         view.run(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("nb-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.number_base_converter.copy_all"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("nb-copy", i18n::t(lang, "tools.number_base_converter.copy_all"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.number_base_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
         let output_header = config::pane_header(
             i18n::t(lang, "tools.number_base_converter.result_title").to_string(),

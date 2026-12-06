@@ -114,18 +114,18 @@ impl PublicKeyDecoderView {
     }
 
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
-        let actions = vec![
-            Button::new("pk-parse")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.cron_parser.parse"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.public_key_mut() {
-                        view.parse(cx);
-                    }
-                }))
-                .into_any_element(),
-        ];
+        let actions = vec![config::header_action_disabled(
+            "pk-parse",
+            i18n::t(lang, "tools.public_key_decoder.btn_parse"),
+            Some("play"),
+            false,
+            cx,
+            cx.listener(|this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.public_key_mut() {
+                    view.parse(cx);
+                }
+            }),
+        )];
 
         let input_body = div()
             .flex_1()
@@ -140,18 +140,19 @@ impl PublicKeyDecoderView {
             cx,
         );
 
-        let copy_pem = Button::new("pk-copy-pem")
-            .small()
-            .ghost()
-            .label(i18n::t(lang, "chrome.copy"))
-            .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+        let copy_pem = config::header_action(
+            "pk-copy-pem",
+            i18n::t(lang, "chrome.copy"),
+            Some("copy"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, _, cx| {
                 if let Some(view) = this.public_key_mut()
                     && let Some(report) = view.report.as_ref()
                 {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(report.pem.clone()));
                 }
-            }))
-            .into_any_element();
+            }),
+        );
 
         let output_body = if let Some(error) = self.error.as_ref() {
             div()

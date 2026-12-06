@@ -1,6 +1,5 @@
 //! 乱数假文生成器（M3）：词/句/段三种粒度。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
@@ -112,29 +111,21 @@ impl LoremIpsumView {
         ];
 
         let actions = vec![
-            Button::new("lorem-generate")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.lorem_ipsum.regenerate"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("lorem-generate", i18n::t(lang, "tools.lorem_ipsum.regenerate"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.lorem_mut() {
                         view.generate(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("lorem-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("lorem-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.lorem_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
         let header = config::pane_header(
             i18n::t(lang, "tools.lorem_ipsum.output_title").to_string(),

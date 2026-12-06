@@ -1,6 +1,5 @@
 //! 列表比对（M3）：A/B/结果三栏，交集/并集/仅 A/仅 B。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
@@ -175,29 +174,21 @@ impl ListComparerView {
         };
 
         let actions = vec![
-            Button::new("lc-run")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.list_comparer.compare"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("lc-run", i18n::t(lang, "tools.list_comparer.compare"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.list_compare_mut() {
                         view.run(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("lc-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("lc-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.list_compare_mut() {
                         let value = view.result.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
 
         let half = ((window.viewport_size().width.as_f32() - 300.) / 2.).max(150.);

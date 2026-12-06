@@ -410,6 +410,50 @@ pub fn header_action(
         .into_any_element()
 }
 
+/// 带禁用态的标题栏动作：禁用时半透明且不响应点击。
+pub fn header_action_disabled(
+    id: &'static str,
+    label: impl Into<gpui::SharedString>,
+    icon: Option<&'static str>,
+    disabled: bool,
+    cx: &App,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let foreground = theme.foreground;
+    let hover_bg = theme.accent;
+
+    let mut action = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .h(px(26.))
+        .rounded(px(4.))
+        .px(px(6.))
+        .text_size(px(12.))
+        .text_color(muted)
+        .children(icon.map(|name| {
+            Icon::empty()
+                .path(crate::ui::icon_path(name))
+                .size(px(14.))
+                .text_color(muted)
+        }))
+        .child(label.into());
+
+    if disabled {
+        action = action.opacity(0.5);
+    } else {
+        action = action
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg).text_color(foreground))
+            .on_click(on_click);
+    }
+
+    action.into_any_element()
+}
+
 /// 面板标题栏（26px），与证书解码器等结果面板同构。
 pub fn pane_header(
     title: String,

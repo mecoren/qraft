@@ -1,10 +1,9 @@
 //! 时间戳转换器（M4）：Unix 秒/毫秒/微秒/纳秒、ISO 8601、时区。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
-use gpui::component::{ActiveTheme, Disableable, IndexPath, Sizable};
+use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Task, Window,
     div, px,
@@ -162,44 +161,31 @@ impl TimestampConverterView {
             );
 
         let actions = vec![
-            Button::new("ts-convert")
-                .small()
-                .primary()
-                .label(if self.loading {
+            config::header_action_disabled("ts-convert", if self.loading {
                     i18n::t(lang, "tools.timestamp_converter.converting")
                 } else {
                     i18n::t(lang, "tools.timestamp_converter.convert")
-                })
-                .disabled(self.loading)
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                }, Some("play"), self.loading, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.timestamp_mut() {
                         view.convert(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("ts-now")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.timestamp_converter.now_btn"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                })),
+            
+            config::header_action("ts-now", i18n::t(lang, "tools.timestamp_converter.now_btn"), Some("play"), cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.timestamp_mut() {
                         view.now(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("ts-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.timestamp_converter.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("ts-copy", i18n::t(lang, "tools.timestamp_converter.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.timestamp_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
         let output_header = config::pane_header(
             i18n::t(lang, "tools.timestamp_converter.result_title").to_string(),

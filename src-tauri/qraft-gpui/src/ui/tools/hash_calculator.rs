@@ -1,11 +1,10 @@
 //! 哈希计算器（M4）：文本哈希，调用 `qraft-core` 的 `hash_calculator`。
 //! 文件哈希依赖系统文件选择器，M8 接入；当前仅文本模式（工具栏提示降级）。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
-use gpui::component::{ActiveTheme, Disableable, IndexPath, Sizable};
+use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Task, Window,
     div, px,
@@ -136,34 +135,25 @@ impl HashCalculatorView {
             );
 
         let actions = vec![
-            Button::new("hash-run")
-                .small()
-                .primary()
-                .label(if self.loading {
+            config::header_action_disabled("hash-run", if self.loading {
                     i18n::t(lang, "tools.hash_calculator.computing")
                 } else {
                     i18n::t(lang, "tools.hash_calculator.compute")
-                })
-                .disabled(self.loading)
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                }, Some("play"), self.loading, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.hash_mut() {
                         view.compute(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("hash-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("hash-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.hash_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
         let output_header = config::pane_header(
             i18n::t(lang, "tools.hash_calculator.output_title").to_string(),

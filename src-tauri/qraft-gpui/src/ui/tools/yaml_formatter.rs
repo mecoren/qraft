@@ -1,9 +1,8 @@
 //! YAML 格式化（M3）：多文档、可选键排序（`serde_yaml` 语义往返）。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Editor, EditorState};
 use gpui::component::switch::Switch;
-use gpui::component::{ActiveTheme, Sizable};
+use gpui::component::ActiveTheme;
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
     px,
@@ -99,29 +98,21 @@ impl YamlFormatterView {
         };
 
         let actions = vec![
-            Button::new("yaml-run")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.yaml_formatter.format"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("yaml-run", i18n::t(lang, "tools.yaml_formatter.format"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.yaml_mut() {
                         view.run(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("yaml-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("yaml-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.yaml_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
 
         let half = ((window.viewport_size().width.as_f32() - 300.) / 2.).max(180.);

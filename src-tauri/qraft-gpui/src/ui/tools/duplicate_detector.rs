@@ -21,7 +21,6 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui::component::switch::Switch;
 use gpui::component::tab::{Tab, TabBar};
@@ -644,16 +643,12 @@ impl DuplicateDetectorView {
         ));
 
         let input_actions = vec![
-            Button::new("duplicate-dedupe")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.duplicate_detector.dedupe_btn"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("duplicate-dedupe", i18n::t(lang, "tools.duplicate_detector.dedupe_btn"), None, false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.duplicate_mut() {
                         view.dedupe(window, cx);
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
         let input_pane = config::text_pane(
             i18n::t(lang, "tools.duplicate_detector.input_title").to_string(),
@@ -668,28 +663,20 @@ impl DuplicateDetectorView {
         );
 
         let report_actions = vec![
-            Button::new("duplicate-copy-deduped")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.duplicate_detector.copy_btn"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+            config::header_action("duplicate-copy-deduped", i18n::t(lang, "tools.duplicate_detector.copy_btn"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.duplicate_mut() {
                         view.copy_deduped(cx);
                     }
                     cx.notify();
-                }))
-                .into_any_element(),
-            Button::new("duplicate-copy-report")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.duplicate_detector.copy_table"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("duplicate-copy-report", i18n::t(lang, "tools.duplicate_detector.copy_table"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.duplicate_mut() {
                         view.copy_report(cx);
                     }
                     cx.notify();
-                }))
-                .into_any_element(),
+                })),
+            
         ];
 
         let result_header = config::pane_header(

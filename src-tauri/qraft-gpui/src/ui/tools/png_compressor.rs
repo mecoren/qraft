@@ -22,7 +22,7 @@ use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
 use gpui::component::tab::{Tab, TabBar};
-use gpui::component::{ActiveTheme, Disableable, IndexPath, Sizable};
+use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
     AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ObjectFit,
     ParentElement, Styled, StyledImage, Task, Window, div, img, px,
@@ -458,32 +458,29 @@ impl PngCompressorView {
         let left_pane = config::text_pane(left_title, Vec::new(), left_body, cx);
 
         let actions = vec![
-            Button::new("png-compress")
-                .small()
-                .primary()
-                .label(if busy {
+            config::header_action_disabled("png-compress", if busy {
                     i18n::t(lang, "tools.png_compressor.compressing")
                 } else {
                     i18n::t(lang, "tools.png_compressor.compress")
-                })
-                .disabled(busy || self.source.is_none())
-                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                }, None, busy || self.source.is_none(), cx, cx.listener(move |this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.png_compressor_mut() {
                         view.compress(lang, window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("png-save")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.png_compressor.save_result"))
-                .disabled(self.result.is_none())
-                .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action_disabled(
+                "png-save",
+                i18n::t(lang, "tools.png_compressor.save_result"),
+                None,
+                self.result.is_none(),
+                cx,
+                cx.listener(move |this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.png_compressor_mut() {
                         view.save(lang, cx);
                     }
-                }))
-                .into_any_element(),
+                }),
+            ),
+            
         ];
 
         let mut right_body = div().flex().flex_col().flex_1().min_h_0().w_full();

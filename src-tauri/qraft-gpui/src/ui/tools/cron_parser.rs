@@ -1,7 +1,6 @@
 //! Cron 表达式解析（M3）：5/6 段、未来执行时间。
 
 use chrono::Local;
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Sizable};
@@ -116,29 +115,21 @@ impl CronParserView {
         ];
 
         let actions = vec![
-            Button::new("cron-run")
-                .small()
-                .primary()
-                .label(i18n::t(lang, "tools.cron_parser.parse"))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("cron-run", i18n::t(lang, "tools.cron_parser.parse"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.cron_mut() {
                         view.run(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("cron-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("cron-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.cron_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
         let header = config::pane_header(
             i18n::t(lang, "tools.cron_parser.upcoming_dates").to_string(),

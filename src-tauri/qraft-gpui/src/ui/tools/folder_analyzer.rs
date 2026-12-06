@@ -13,12 +13,11 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
-use gpui::component::{ActiveTheme, Disableable, IndexPath, Sizable};
+use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Task, Window,
     div, px, uniform_list,
@@ -247,29 +246,20 @@ impl FolderAnalyzerView {
                 .items_center()
                 .gap(px(8.))
                 .child(
-                    Button::new("folder-pick")
-                        .small()
-                        .ghost()
-                        .label(i18n::t(lang, "tools.folder_analyzer.pick_folder"))
-                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                    config::header_action("folder-pick", i18n::t(lang, "tools.folder_analyzer.pick_folder"), None, cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                             if let Some(view) = this.folder_analyzer_mut() {
                                 view.pick_folder(cx);
                             }
-                        }))
-                        .into_any_element(),
+                        })),
+                    
                 )
                 .child(
-                    Button::new("folder-scan")
-                        .small()
-                        .primary()
-                        .disabled(!can_scan)
-                        .label(scan_label)
-                        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                    config::header_action_disabled("folder-scan", scan_label, None, !can_scan, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                             if let Some(view) = this.folder_analyzer_mut() {
                                 view.scan(window, cx);
                             }
-                        }))
-                        .into_any_element(),
+                        })),
+                    
                 )
                 .child(
                     div()

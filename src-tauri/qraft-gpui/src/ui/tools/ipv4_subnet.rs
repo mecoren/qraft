@@ -1,6 +1,5 @@
 //! IPv4 子网计算器（M3）：CIDR/点分掩码解析与结果表。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
@@ -121,32 +120,24 @@ impl Ipv4SubnetView {
             cx,
         )];
         let actions = vec![
-            Button::new("ipv4-run")
-                .small()
-                .primary()
-                .label(i18n::t(
+            config::header_action_disabled("ipv4-run", i18n::t(
                     lang,
                     "tools.ipv4_subnet_calculator.network_address",
-                ))
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                ), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.ipv4_mut() {
                         view.run(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("ipv4-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("ipv4-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.ipv4_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
         let header = config::pane_header(
             i18n::t(lang, "tools.ipv4_subnet_calculator.network_address").to_string(),

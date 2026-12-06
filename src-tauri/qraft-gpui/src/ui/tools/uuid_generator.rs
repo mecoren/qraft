@@ -3,12 +3,11 @@
 //! 参数经 `ToolInput.params` 传给 `qraft-core` 的 `uuid_generator`：
 //! version(v4/v7)、count(1..=1000)、uppercase、hyphens。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
-use gpui::component::{ActiveTheme, Disableable, IndexPath, Sizable};
+use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Task, Window,
     div, px,
@@ -192,30 +191,21 @@ impl UuidGeneratorView {
             i18n::t(lang, "tools.uuid_generator.generate")
         };
         let actions = vec![
-            Button::new("uuid-generate")
-                .small()
-                .primary()
-                .label(generate_label)
-                .disabled(self.loading)
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("uuid-generate", generate_label, Some("play"), self.loading, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(uuid) = this.uuid_mut() {
                         uuid.generate(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("uuid-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("uuid-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(uuid) = this.uuid_mut() {
                         let value = uuid.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
 
         let header = config::pane_header(

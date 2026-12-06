@@ -3,12 +3,11 @@
 //! 左右分栏：左输入、右输出，配置在顶部；格式化按钮位于输出面板标题栏。
 //! 后端错误消息自带 `L{line}:C{col}`，当前直接展示（可点击跳转留到 M4）。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Editor, EditorState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
-use gpui::component::{ActiveTheme, Disableable, IndexPath, Sizable};
+use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Task, Window,
     div, px,
@@ -243,32 +242,23 @@ impl TomlFormatterView {
             );
         }
         actions.push(
-            Button::new("toml-format")
-                .small()
-                .primary()
-                .label(format_label)
-                .disabled(self.loading)
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("toml-format", format_label, Some("play"), self.loading, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.toml_mut() {
                         view.format(window, cx);
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         );
         actions.push(
-            Button::new("toml-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.toml_formatter.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+            config::header_action("toml-copy", i18n::t(lang, "tools.toml_formatter.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.toml_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         );
 
         let output_header = config::pane_header(

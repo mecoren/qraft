@@ -1,6 +1,5 @@
 //! AES-256-GCM 加解密（M3）：口令派生 / 原始密钥，自包含 Base64 信封。
 
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputState, TextareaState};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
@@ -149,33 +148,25 @@ impl AesCryptoView {
             );
 
         let actions = vec![
-            Button::new("aes-run")
-                .small()
-                .primary()
-                .label(if self.encrypt_mode {
+            config::header_action_disabled("aes-run", if self.encrypt_mode {
                     i18n::t(lang, "tools.aes_crypto.mode_encrypt")
                 } else {
                     i18n::t(lang, "tools.aes_crypto.mode_decrypt")
-                })
-                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                }, Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.aes_mut() {
                         view.run(window, cx);
                     }
-                }))
-                .into_any_element(),
-            Button::new("aes-copy")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                })),
+            
+            config::header_action("aes-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.aes_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                }))
-                .into_any_element(),
+                })),
+            
         ];
         let output_header = config::pane_header(
             if self.encrypt_mode {
