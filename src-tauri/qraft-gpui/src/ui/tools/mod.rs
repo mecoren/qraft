@@ -21,6 +21,7 @@ macro_rules! tool_views {
         $( use $module::$ty; )*
 
         /// 当前打开的工具视图。
+        #[allow(clippy::large_enum_variant)] // 各工具视图体量差异大，变体按值持有以保持访问简单
         pub enum ToolView {
             /// 未接入的工具；面板显示占位提示。
             Empty,

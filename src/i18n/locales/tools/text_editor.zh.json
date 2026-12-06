@@ -161,5 +161,9 @@
   "tools.text_editor.replace_all": "全部替换",
   "tools.text_editor.save_as": "另存为",
   "tools.text_editor.word_wrap": "自动换行",
-  "tools.text_editor.find_title": "查找"
+  "tools.text_editor.find_title": "查找",
+  "tools.text_editor.err_file_too_large_compare": "大文件只读 Tab 不支持内容对比",
+  "tools.text_editor.toast_patch_saved": "已导出补丁:{{name}}",
+  "tools.text_editor.compare_readonly_note": "只读对比视图；编辑请在各自 Tab 中进行",
+  "tools.text_editor.compare_close_aria": "关闭对比 {{left}} ⟷ {{right}}"
 }

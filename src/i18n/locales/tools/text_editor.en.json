@@ -161,5 +161,9 @@
   "tools.text_editor.replace_all": "Replace All",
   "tools.text_editor.save_as": "Save As",
   "tools.text_editor.word_wrap": "Word Wrap",
-  "tools.text_editor.find_title": "Find"
+  "tools.text_editor.find_title": "Find",
+  "tools.text_editor.err_file_too_large_compare": "Large-file tabs cannot be compared",
+  "tools.text_editor.toast_patch_saved": "Patch exported: {{name}}",
+  "tools.text_editor.compare_readonly_note": "Read-only comparison; edit in each tab",
+  "tools.text_editor.compare_close_aria": "Close comparison {{left}} ⟷ {{right}}"
 }

@@ -280,6 +280,8 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
                     .map_or_else(String::new, |parent| parent.display().to_string())
             },
         );
+        let selected = view.compare_selected.contains(&tab.id);
+        let selected_count = view.compare_selected.len();
         list = list.child(
             div()
                 .id(SharedString::from(format!("editor-side-tab-{}", tab.id)))
@@ -291,15 +293,27 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
                 .rounded(px(4.))
                 .text_size(px(11.))
                 .when(active, |this| this.bg(theme.sidebar_accent))
+                .when(selected, |this| this.bg(theme.sidebar_primary.opacity(0.12)))
                 .text_color(theme.sidebar_foreground)
                 .hover(move |style| style.bg(theme.sidebar_accent))
-                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.text_editor_mut() {
-                        view.select_tab(index, window, cx);
-                    }
-                }))
+                .on_click(cx.listener(
+                    move |this: &mut ToolView, event: &gpui::ClickEvent, window, cx| {
+                        if let Some(view) = this.text_editor_mut() {
+                            let ctrl = matches!(
+                                event,
+                                gpui::ClickEvent::Mouse(mouse)
+                                    if mouse.down.modifiers.control || mouse.down.modifiers.platform
+                            );
+                            if ctrl {
+                                view.toggle_compare_selection(tab_id, window, cx);
+                            } else {
+                                view.select_tab(index, window, cx);
+                            }
+                        }
+                    },
+                ))
                 .context_menu(move |menu, _window, _cx| {
-                    sidebar_tab_menu(menu, entity.clone(), tab_id)
+                    sidebar_tab_menu(menu, entity.clone(), tab_id, selected_count)
                 })
                 .child(
                     div()
@@ -394,6 +408,7 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
                 .child(list),
         )
         .when_some(folder_section(view, lang, cx), ParentElement::child)
+        .when_some(compare_section(view, lang, cx), ParentElement::child)
         .into_any_element()
 }
 
@@ -586,7 +601,9 @@ fn folder_section(
 /// 右侧主卡片：Tab 栏 + 面包屑 + 查找 + 编辑器 + 状态栏。
 fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
-    let body = if view.tabs.is_empty() {
+    let body = if view.active_compare.is_some() {
+        super::compare::render(view, lang, cx)
+    } else if view.tabs.is_empty() {
         empty_state(lang, cx)
     } else if let Some(tab) = view.active_tab() {
         if let Some(large) = tab.large_file.as_ref() {
@@ -611,8 +628,10 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
         .border_color(theme.border)
         .bg(theme.background)
         .child(tabs_bar(view, lang, cx))
-        .child(breadcrumb(view, cx))
-        .when(view.find_visible, |this| this.child(find_bar(view, lang, cx)))
+        .when(view.active_compare.is_none(), |this| {
+            this.child(breadcrumb(view, cx))
+                .when(view.find_visible, |this| this.child(find_bar(view, lang, cx)))
+        })
         .when_some(external_banner(view, lang, cx), ParentElement::child)
         .when_some(view.error.as_ref(), |this, error| {
             this.child(
@@ -632,7 +651,7 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
             )
         })
         .child(div().flex_1().min_h_0().min_w_0().child(body));
-    if !view.active_tab().is_some_and(|tab| tab.is_large()) {
+    if view.active_compare.is_none() && !view.active_tab().is_some_and(|tab| tab.is_large()) {
         card = card.child(status_bar(view, lang, cx));
     }
     if let Some(status) = view.status.as_ref() {
@@ -771,6 +790,85 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
         scroll = scroll.child(item);
     }
 
+    for pair in &view.compares {
+        let id = pair.id;
+        let active = view.active_compare == Some(id);
+        let (left, right) = view.compare_titles(id);
+        scroll = scroll.child(
+            div()
+                .id(SharedString::from(format!("editor-compare-tab-{id}")))
+                .relative()
+                .flex_shrink_0()
+                .h_full()
+                .min_w(px(96.))
+                .max_w(px(208.))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .px(px(8.))
+                .text_size(px(11.))
+                .text_color(if active {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
+                .when(active, |this| this.bg(theme.popover))
+                .when(!active, |this| this.hover(move |style| style.bg(theme.accent)))
+                .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.activate_compare(id, cx);
+                    }
+                }))
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path("git-compare-arrows"))
+                        .size(px(12.))
+                        .text_color(theme.muted_foreground),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .child(format!("{left} ⟷ {right}")),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!("editor-compare-tab-close-{id}")))
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .size(px(15.))
+                        .rounded(px(3.))
+                        .text_color(theme.muted_foreground)
+                        .hover(move |style| {
+                            style
+                                .bg(theme.danger)
+                                .text_color(theme.danger_foreground)
+                        })
+                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                            cx.stop_propagation();
+                            if let Some(view) = this.text_editor_mut() {
+                                view.close_compare(id, cx);
+                            }
+                        }))
+                        .child("×"),
+                )
+                .when(active, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(2.))
+                            .bg(theme.primary),
+                    )
+                }),
+        );
+    }
+
     let mut bar = div()
         .flex()
         .h(px(28.))
@@ -780,7 +878,7 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
         .border_color(theme.border)
         .bg(theme.background)
         .child(scroll);
-    if !view.tabs.is_empty() {
+    if !view.tabs.is_empty() || !view.compares.is_empty() {
         let entity = cx.entity();
         let tabs: Vec<(u64, String, bool)> = view
             .display_order()
@@ -1248,6 +1346,106 @@ fn empty_state(lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         .into_any_element()
 }
 
+/// 左栏「对比差异」分组：点击激活对比，X 关闭。
+fn compare_section(
+    view: &TextEditorView,
+    lang: Lang,
+    cx: &Context<ToolView>,
+) -> Option<AnyElement> {
+    if view.compares.is_empty() {
+        return None;
+    }
+    let theme = cx.theme();
+    let mut list = div().flex().flex_col().gap(px(1.)).p(px(6.));
+    for pair in &view.compares {
+        let id = pair.id;
+        let active = view.active_compare == Some(id);
+        let (left, right) = view.compare_titles(id);
+        list = list.child(
+            div()
+                .id(SharedString::from(format!("editor-compare-item-{id}")))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .h(px(24.))
+                .px(px(6.))
+                .rounded(px(4.))
+                .text_size(px(11.))
+                .when(active, |this| this.bg(theme.sidebar_accent))
+                .text_color(theme.sidebar_foreground)
+                .hover(move |style| style.bg(theme.sidebar_accent))
+                .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.activate_compare(id, cx);
+                    }
+                }))
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path("git-compare-arrows"))
+                        .size(px(12.))
+                        .text_color(theme.muted_foreground),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .child(format!("{left} ⟷ {right}")),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!("editor-compare-close-{id}")))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(16.))
+                        .rounded(px(3.))
+                        .text_color(theme.muted_foreground)
+                        .hover(move |style| {
+                            style
+                                .bg(theme.danger)
+                                .text_color(theme.danger_foreground)
+                        })
+                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                            cx.stop_propagation();
+                            if let Some(view) = this.text_editor_mut() {
+                                view.close_compare(id, cx);
+                            }
+                        }))
+                        .child("×"),
+                ),
+        );
+    }
+    Some(
+        div()
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(theme.sidebar_border)
+            .child(
+                div()
+                    .flex()
+                    .h(px(26.))
+                    .items_center()
+                    .justify_between()
+                    .px(px(10.))
+                    .text_size(px(10.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t(lang, "tools.text_editor.compare_section"))
+                    .child(view.compares.len().to_string()),
+            )
+            .child(
+                div()
+                    .id("editor-compare-list-scroll")
+                    .max_h(px(160.))
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(list),
+            )
+            .into_any_element(),
+    )
+}
+
 fn split_path(path: &Path) -> Vec<String> {
     path.display()
         .to_string()
@@ -1364,8 +1562,22 @@ fn sidebar_tab_menu(
     mut menu: PopupMenu,
     entity: gpui::Entity<ToolView>,
     tab_id: u64,
+    selected_count: usize,
 ) -> PopupMenu {
     let lang = i18n::current();
+    if selected_count >= 2 {
+        menu = menu
+            .item(menu_item(
+                i18n::t_with(
+                    lang,
+                    "tools.text_editor.compare_selected_num",
+                    &[("num", &selected_count.to_string())],
+                ),
+                entity.clone(),
+                move |view, _window, cx| view.create_compare_from_selection(cx),
+            ))
+            .separator();
+    }
     menu = menu
         .item(menu_item(
             i18n::t(lang, "tools.text_editor.close"),

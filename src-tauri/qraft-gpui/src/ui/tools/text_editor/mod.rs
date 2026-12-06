@@ -15,6 +15,7 @@
 )] // 编辑器工作区是单一视图树，拆函数只为可读性
 
 
+mod compare;
 mod large_file;
 mod model;
 mod pickers;
@@ -37,6 +38,7 @@ use gpui::{
 
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
+use crate::ui::tools::diff::{DiffOptions, DiffResult, compute_diff};
 use qraft_runtime::media::text_encoding::{
     decode_text, detect_encoding, encode_text,
 };
@@ -51,6 +53,9 @@ use model::{
     replace_ranges, trim_trailing_whitespace,
 };
 use tree::FolderTree;
+
+/// 对比视图单侧内容上限：超过后不计算 diff，避免 UI 冻结。
+const MAX_COMPARE_BYTES: usize = 2 * 1024 * 1024;
 
 /// 编码快捷选择器的三种入口：仅切换 / 通过编码重新打开 / 通过编码保存。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +97,13 @@ pub(super) enum BatchClose {
 pub(super) enum PendingClose {
     Single { tab_id: u64, pinned: bool },
     Batch { mode: BatchClose, anchor: u64 },
+}
+
+/// 一次文件对比（仅会话内有效）：左侧 / 右侧 Tab id。
+struct ComparePair {
+    id: u64,
+    left: u64,
+    right: u64,
 }
 
 /// 关闭后放入「重开已关闭」栈的快照（最多 10 条）。
@@ -170,6 +182,16 @@ pub struct TextEditorView {
     pub(super) picker_input: Option<gpui::Entity<InputState>>,
     picker_sub: Option<Subscription>,
     pub(super) pending_close: Option<PendingClose>,
+    /// 已建立的文件对比（会话内）。
+    compares: Vec<ComparePair>,
+    /// 当前展示的对比 id；None 时显示普通编辑器。
+    active_compare: Option<u64>,
+    /// 左栏多选（Ctrl+点击，最多 2 个）。
+    compare_selected: Vec<u64>,
+    compare_options: DiffOptions,
+    /// 当前对比的缓存结果（激活/内容变化/选项切换时重算）。
+    compare_diff: Option<DiffResult>,
+    next_compare_id: u64,
     closed_tabs: Vec<ClosedTab>,
     pub(super) history_items: Vec<(String, u64, u64)>,
     pub(super) history_tab_id: Option<u64>,
@@ -267,6 +289,12 @@ impl TextEditorView {
             picker_input: None,
             picker_sub: None,
             pending_close: None,
+            compares: Vec::new(),
+            active_compare: None,
+            compare_selected: Vec::new(),
+            compare_options: DiffOptions::default(),
+            compare_diff: None,
+            next_compare_id: 1,
             closed_tabs: Vec::new(),
             history_items: Vec::new(),
             history_tab_id: None,
@@ -310,6 +338,12 @@ impl TextEditorView {
         if std::env::var("QRAFT_GPUI_EDITOR_FIND").as_deref() == Ok("1") {
             view.find_visible = true;
             view.refresh_find(cx);
+        }
+        if std::env::var("QRAFT_GPUI_EDITOR_COMPARE").as_deref() == Ok("1")
+            && view.tabs.len() >= 2
+        {
+            view.compare_selected = vec![view.tabs[0].id, view.tabs[1].id];
+            view.create_compare_from_selection(cx);
         }
         match std::env::var("QRAFT_GPUI_EDITOR_PICKER").as_deref() {
             Ok("indent") => view.open_indent_picker(cx),
@@ -472,6 +506,13 @@ impl TextEditorView {
         if is_active && self.find_visible {
             self.refresh_find(cx);
         }
+        if self
+            .active_compare
+            .and_then(|id| self.compare_ids(id))
+            .is_some_and(|(left, right)| left == id || right == id)
+        {
+            self.recompute_compare(cx);
+        }
     }
 
     /// 新建空白标签。
@@ -509,6 +550,8 @@ impl TextEditorView {
             _sub: Some(sub),
         });
         self.active = self.tabs.len() - 1;
+        self.active_compare = None;
+        self.compare_diff = None;
         self.status = None;
         self.error = None;
         self.workspace_dirty = true;
@@ -618,6 +661,8 @@ impl TextEditorView {
             _sub: Some(sub),
         });
         self.active = self.tabs.len() - 1;
+        self.active_compare = None;
+        self.compare_diff = None;
         self.error = None;
         self.status = None;
         self.workspace_dirty = true;
@@ -681,6 +726,8 @@ impl TextEditorView {
         };
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
+        self.active_compare = None;
+        self.compare_diff = None;
         self.status = None;
         self.error = None;
         self.workspace_dirty = true;
@@ -1070,6 +1117,9 @@ impl TextEditorView {
         if index >= self.tabs.len() || index == self.active {
             return;
         }
+        self.active_compare = None;
+        self.compare_diff = None;
+        self.compare_selected.clear();
         self.record_location(cx);
         self.active = index;
         self.status = None;
@@ -1285,6 +1335,17 @@ impl TextEditorView {
         while self.closed_tabs.len() > 10 {
             self.closed_tabs.remove(0);
         }
+        let open_ids: Vec<u64> = self.tabs.iter().map(|tab| tab.id).collect();
+        self.compares
+            .retain(|pair| open_ids.contains(&pair.left) && open_ids.contains(&pair.right));
+        if self
+            .active_compare
+            .is_some_and(|id| !self.compares.iter().any(|pair| pair.id == id))
+        {
+            self.active_compare = None;
+            self.compare_diff = None;
+        }
+        self.compare_selected.retain(|id| open_ids.contains(id));
         self.active = active_id
             .and_then(|id| self.tab_index(id))
             .unwrap_or_else(|| self.active.min(self.tabs.len().saturating_sub(1)));
@@ -1357,6 +1418,8 @@ impl TextEditorView {
             _sub: Some(sub),
         });
         self.active = self.tabs.len() - 1;
+        self.active_compare = None;
+        self.compare_diff = None;
         self.workspace_dirty = true;
         self.sync_find_after_switch(cx);
         cx.notify();
@@ -1941,6 +2004,332 @@ impl TextEditorView {
                 Some(i18n::t(i18n::current(), "tools.text_editor.history_cleared").to_string());
         }
         cx.notify();
+    }
+
+    /// 左栏 Ctrl+点击：多选 / 取消多选（最多 2 个）。
+    pub(super) fn toggle_compare_selection(
+        &mut self,
+        id: u64,
+        window: &Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if let Some(index) = self.tab_index(id) {
+            self.active = index;
+            self.active_compare = None;
+            self.compare_diff = None;
+        }
+        if let Some(pos) = self.compare_selected.iter().position(|selected| *selected == id) {
+            self.compare_selected.remove(pos);
+        } else if self.compare_selected.len() >= 2 {
+            self.status = Some(
+                i18n::t(i18n::current(), "tools.text_editor.err_max_two_compare").to_string(),
+            );
+        } else {
+            self.compare_selected.push(id);
+        }
+        self.workspace_dirty = true;
+        let _ = window;
+        cx.notify();
+    }
+
+    /// 用左栏当前多选（必须恰好 2 个）建立对比并展示。
+    fn create_compare_from_selection(&mut self, cx: &mut Context<ToolView>) {
+        if self.compare_selected.len() != 2 {
+            self.status = Some(
+                i18n::t(i18n::current(), "tools.text_editor.err_only_two_compare").to_string(),
+            );
+            cx.notify();
+            return;
+        }
+        let left = self.compare_selected[0];
+        let right = self.compare_selected[1];
+        if self.tab(left).is_none() || self.tab(right).is_none() {
+            self.compare_selected.clear();
+            return;
+        }
+        let id = self.next_compare_id;
+        self.next_compare_id += 1;
+        self.compares.push(ComparePair { id, left, right });
+        self.active_compare = Some(id);
+        self.compare_selected.clear();
+        self.recompute_compare(cx);
+        cx.notify();
+    }
+
+    fn compare_ids(&self, id: u64) -> Option<(u64, u64)> {
+        self.compares
+            .iter()
+            .find(|pair| pair.id == id)
+            .map(|pair| (pair.left, pair.right))
+    }
+
+    pub(super) fn activate_compare(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        if self.compare_ids(id).is_some() {
+            self.active_compare = Some(id);
+            self.recompute_compare(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn close_compare(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        self.compares.retain(|pair| pair.id != id);
+        if self.active_compare == Some(id) {
+            self.active_compare = None;
+            self.compare_diff = None;
+        }
+        cx.notify();
+    }
+
+    /// 重算当前对比：两侧内容超过 2MB 时跳过并提示。
+    fn recompute_compare(&mut self, cx: &Context<ToolView>) {
+        let Some(id) = self.active_compare else {
+            return;
+        };
+        let Some((left_id, right_id)) = self.compare_ids(id) else {
+            self.compare_diff = None;
+            return;
+        };
+        let (Some(left), Some(right)) = (self.tab(left_id), self.tab(right_id)) else {
+            self.compare_diff = None;
+            return;
+        };
+        if left.is_large() || right.is_large() {
+            self.compare_diff = None;
+            self.status = Some(
+                i18n::t(i18n::current(), "tools.text_editor.err_file_too_large_compare")
+                    .to_string(),
+            );
+            return;
+        }
+        let left_content = left.content(cx);
+        let right_content = right.content(cx);
+        if left_content.len() > MAX_COMPARE_BYTES || right_content.len() > MAX_COMPARE_BYTES {
+            self.compare_diff = None;
+            self.status = Some(
+                i18n::t(i18n::current(), "tools.text_compare.degraded_badge").to_string(),
+            );
+            return;
+        }
+        self.compare_diff = Some(compute_diff(
+            &left_content,
+            &right_content,
+            self.compare_options,
+        ));
+    }
+
+    pub(super) fn toggle_compare_option(
+        &mut self,
+        which: u8,
+        cx: &mut Context<ToolView>,
+    ) {
+        match which {
+            0 => self.compare_options.ignore_whitespace = !self.compare_options.ignore_whitespace,
+            1 => self.compare_options.ignore_case = !self.compare_options.ignore_case,
+            _ => self.compare_options.ignore_eol = !self.compare_options.ignore_eol,
+        }
+        self.recompute_compare(cx);
+        cx.notify();
+    }
+
+    pub(super) fn swap_compare(&mut self, cx: &mut Context<ToolView>) {
+        let Some(id) = self.active_compare else {
+            return;
+        };
+        if let Some(pair) = self.compares.iter_mut().find(|pair| pair.id == id) {
+            std::mem::swap(&mut pair.left, &mut pair.right);
+        }
+        self.recompute_compare(cx);
+        cx.notify();
+    }
+
+    pub(super) fn export_compare_patch(&mut self, cx: &mut Context<ToolView>) {
+        let Some(diff) = self.compare_diff.as_ref() else {
+            self.status = Some(
+                i18n::t(i18n::current(), "tools.text_compare.patch_empty_toast").to_string(),
+            );
+            cx.notify();
+            return;
+        };
+        let Some(id) = self.active_compare else {
+            return;
+        };
+        let Some((left_id, right_id)) = self.compare_ids(id) else {
+            return;
+        };
+        let left_title = self
+            .tab(left_id)
+            .map_or_else(String::new, |tab| tab.title.clone());
+        let right_title = self
+            .tab(right_id)
+            .map_or_else(String::new, |tab| tab.title.clone());
+        let suggested = format!("{left_title}-{right_title}.patch");
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(suggested)
+            .save_file()
+        else {
+            return;
+        };
+        let patch_text = diff.patch.clone();
+        self.status = match std::fs::write(&path, patch_text) {
+            Ok(()) => Some(i18n::t_with(
+                i18n::current(),
+                "tools.text_editor.toast_patch_saved",
+                &[("name", &file_name_of(&path))],
+            )),
+            Err(error) => Some(error.to_string()),
+        };
+        cx.notify();
+    }
+
+    /// 把一段内容作为未命名 Tab 打开（历史版本 / 磁盘快照对比用）。
+    fn push_snapshot_tab(
+        &mut self,
+        title: String,
+        content: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) -> u64 {
+        let id = self.alloc_id();
+        let editor = Self::build_editor(
+            &content,
+            "plaintext",
+            true,
+            self.global_indent,
+            window,
+            cx,
+        );
+        let sub = Self::subscribe_editor(&editor, id, cx);
+        self.tabs.push(EditorTab {
+            id,
+            path: None,
+            title: title.clone(),
+            auto_title: Some(title),
+            language: "plaintext".to_string(),
+            language_auto: true,
+            saved_text: content,
+            dirty: false,
+            mtime_ms: None,
+            disk_changed: false,
+            disk_deleted: false,
+            pinned: false,
+            word_wrap: true,
+            indent_override: None,
+            encoding: "utf-8".to_string(),
+            large_file: None,
+            editor: Some(editor),
+            decorations: None,
+            _sub: Some(sub),
+        });
+        self.active = self.tabs.len() - 1;
+        self.active_compare = None;
+        self.compare_diff = None;
+        id
+    }
+
+    /// 历史版本「对比当前」：快照作为右侧未命名 Tab，与原 Tab 建立对比。
+    pub(super) fn compare_history_snapshot(
+        &mut self,
+        snapshot_id: &str,
+        snapshot_label: &str,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(tab_id) = self.history_tab_id else {
+            return;
+        };
+        let Some(tab) = self.tab(tab_id) else {
+            return;
+        };
+        let Some(path) = tab.path.clone() else {
+            return;
+        };
+        let bytes = match history_store().read_snapshot(&path.to_string_lossy(), snapshot_id) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.history_load_error",
+                    &[("message", &error.to_string())],
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        let content = String::from_utf8_lossy(&bytes).into_owned();
+        let title = i18n::t_with(
+            i18n::current(),
+            "tools.text_editor.history_snapshot_title",
+            &[("name", &tab.title), ("time", snapshot_label)],
+        );
+        let snapshot_tab = self.push_snapshot_tab(title, content, window, cx);
+        let id = self.next_compare_id;
+        self.next_compare_id += 1;
+        self.compares.push(ComparePair {
+            id,
+            left: tab_id,
+            right: snapshot_tab,
+        });
+        self.active_compare = Some(id);
+        self.picker = None;
+        self.picker_input = None;
+        self.picker_sub = None;
+        self.recompute_compare(cx);
+        cx.notify();
+    }
+
+    /// 外部修改冲突「对比」：磁盘内容作为右侧快照 Tab，与当前 Tab 建立对比。
+    pub(super) fn compare_conflict(
+        &mut self,
+        tab_id: u64,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(tab) = self.tab(tab_id) else {
+            return;
+        };
+        let Some(path) = tab.path.clone() else {
+            return;
+        };
+        let encoding = tab.encoding.clone();
+        let title = tab.title.clone();
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                let content = decode_text(&bytes, &encoding);
+                let snapshot_title = i18n::t_with(
+                    i18n::current(),
+                    "tools.text_editor.modified_disk_copy",
+                    &[("name", &title)],
+                );
+                let snapshot_tab =
+                    self.push_snapshot_tab(snapshot_title, content, window, cx);
+                let id = self.next_compare_id;
+                self.next_compare_id += 1;
+                self.compares.push(ComparePair {
+                    id,
+                    left: tab_id,
+                    right: snapshot_tab,
+                });
+                self.active_compare = Some(id);
+                self.picker = None;
+                self.recompute_compare(cx);
+            }
+            Err(error) => {
+                self.error = Some(error.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn compare_titles(&self, id: u64) -> (String, String) {
+        let Some((left, right)) = self.compare_ids(id) else {
+            return (String::new(), String::new());
+        };
+        (
+            self.tab(left)
+                .map_or_else(String::new, |tab| tab.title.clone()),
+            self.tab(right)
+                .map_or_else(String::new, |tab| tab.title.clone()),
+        )
     }
 
     fn dismiss_overlay(&mut self, cx: &mut Context<ToolView>) -> bool {

@@ -812,6 +812,17 @@ fn conflict_picker(
                         })),
                 )
                 .child(
+                    Button::new("editor-conflict-compare")
+                        .small()
+                        .ghost()
+                        .label(i18n::t(lang, "tools.text_editor.modified_compare"))
+                        .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                            if let Some(view) = this.text_editor_mut() {
+                                view.compare_conflict(tab_id, window, cx);
+                            }
+                        })),
+                )
+                .child(
                     Button::new("editor-conflict-overwrite")
                         .small()
                         .primary()
@@ -897,6 +908,21 @@ fn history_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> 
                                     )
                                 )),
                         ),
+                )
+                .child(
+                    Button::new(("editor-history-compare", index))
+                        .small()
+                        .ghost()
+                        .label(i18n::t(lang, "tools.text_editor.history_compare"))
+                        .on_click(cx.listener({
+                            let id = id.clone();
+                            let label = model::timestamp_label(*saved_at_ms);
+                            move |this: &mut ToolView, _, window, cx| {
+                                if let Some(view) = this.text_editor_mut() {
+                                    view.compare_history_snapshot(&id, &label, window, cx);
+                                }
+                            }
+                        })),
                 )
                 .child(
                     Button::new(("editor-history-restore", index))
