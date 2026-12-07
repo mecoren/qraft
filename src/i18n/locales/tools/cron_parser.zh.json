@@ -32,5 +32,19 @@
   "tools.cron_parser.error_five_parts_required": "标准 Cron 表达式应为 5 段(分 时 日 月 周)",
   "tools.cron_parser.error_invalid_expression": "表达式无效: {{message}}",
   "tools.cron_parser.error_compute_failed": "计算执行时间失败: {{message}}",
-  "tools.cron_parser.parse": "解析"
+  "tools.cron_parser.parse": "解析",
+  "tools.cron_parser.desc_every_n_minutes": "每 {{n}} 分钟执行一次",
+  "tools.cron_parser.desc_every_hour": "每小时整点执行一次",
+  "tools.cron_parser.desc_daily_at": "每天 {{time}} 执行",
+  "tools.cron_parser.desc_weekdays_at": "工作日 {{time}} 执行",
+  "tools.cron_parser.desc_monthly_at": "每月 {{day}} 日 {{time}} 执行",
+  "tools.cron_parser.desc_weekly_at": "每周{{day}} {{time}} 执行",
+  "tools.cron_parser.desc_custom": "表达式 {{expr}}",
+  "tools.cron_parser.weekday_sun": "周日",
+  "tools.cron_parser.weekday_mon": "周一",
+  "tools.cron_parser.weekday_tue": "周二",
+  "tools.cron_parser.weekday_wed": "周三",
+  "tools.cron_parser.weekday_thu": "周四",
+  "tools.cron_parser.weekday_fri": "周五",
+  "tools.cron_parser.weekday_sat": "周六"
 }

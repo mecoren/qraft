@@ -8,11 +8,12 @@ use std::net::Ipv6Addr;
 
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState};
-use gpui::component::{ActiveTheme, Sizable};
+use gpui::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui::{
     AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Subscription, Window, div, px,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
+use qraft_runtime::net::ip_lookup::{self, IpGeoData};
 
 use crate::i18n::{self, Lang};
 use crate::logic::ipv4::{class_key, parse_ipv4, to_binary, to_ip};
@@ -102,10 +103,20 @@ impl ParseError {
     }
 }
 
+/// 归属地查询状态（手动触发，不自动出网）。
+enum GeoState {
+    Idle,
+    Loading,
+    Ready(Box<IpGeoData>),
+    Error(String),
+}
+
 pub struct IpParserView {
     input: gpui::Entity<InputState>,
     result: Option<IpAnalysis>,
     error: Option<ParseError>,
+    geo: GeoState,
+    geo_task: Option<Task<()>>,
     _input_sub: Subscription,
 }
 
@@ -128,8 +139,43 @@ impl IpParserView {
             input,
             result: None,
             error: None,
+            geo: GeoState::Idle,
+            geo_task: None,
             _input_sub: input_sub,
         }
+    }
+
+    /// 查询归属地：输入为空时查本机公网 IP；网络调用在后台线程执行。
+    fn query_geo(&mut self, window: &Window, cx: &mut Context<ToolView>) {
+        if matches!(self.geo, GeoState::Loading) {
+            return;
+        }
+        let raw = self.input.read(cx).value().to_string();
+        let ip = raw
+            .trim()
+            .split('/')
+            .next()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string);
+        self.geo = GeoState::Loading;
+        cx.notify();
+        let executor = cx.background_executor().clone();
+        self.geo_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = executor
+                .spawn(async move { ip_lookup::lookup(ip.as_deref()) })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                if let Some(view) = this.ip_parser_mut() {
+                    view.geo_task = None;
+                    view.geo = match result {
+                        Ok(data) => GeoState::Ready(Box::new(data)),
+                        Err(message) => GeoState::Error(message),
+                    };
+                }
+                cx.notify();
+            });
+        }));
     }
 
     fn parse(&mut self, cx: &App) {
@@ -175,31 +221,30 @@ impl IpParserView {
             cx,
         )];
 
-        let body = if input_text.trim().is_empty() {
-            config::empty_hint(i18n::t(lang, "tools.ip_parser.empty_state"), cx)
+        let mut content = div()
+            .id("ip-parser-content")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap(px(8.))
+            .p(px(12.));
+
+        if input_text.trim().is_empty() {
+            content = content.child(config::empty_hint(
+                i18n::t(lang, "tools.ip_parser.empty_state"),
+                cx,
+            ));
         } else if let Some(error) = self.error.as_ref() {
             let message = error.value.as_ref().map_or_else(
                 || i18n::t(lang, error.key).to_string(),
                 |value| i18n::t_with(lang, error.key, &[("value", value.as_str())]),
             );
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(config::error_banner(&message, cx))
-                .into_any_element()
+            content = content.child(config::error_banner(&message, cx));
         } else if let Some(analysis) = self.result.as_ref() {
             let fields = analysis_fields(analysis, lang);
-            div()
-                .id("ip-parser-content")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .gap(px(8.))
-                .p(px(12.))
+            content = content
                 .child(summary_card(analysis, lang, cx))
                 .child(
                     div()
@@ -212,18 +257,10 @@ impl IpParserView {
                     fields
                         .into_iter()
                         .map(|(label, value)| field_row(&label, &value, cx)),
-                )
-                .child(
-                    div()
-                        .mt(px(4.))
-                        .text_size(px(11.))
-                        .text_color(theme.muted_foreground)
-                        .child(i18n::t(lang, "tools.ip_parser.offline_note")),
-                )
-                .into_any_element()
-        } else {
-            config::empty_hint(i18n::t(lang, "tools.ip_parser.empty_state"), cx)
-        };
+                );
+        }
+
+        let content = content.child(self.geo_section(lang, cx));
 
         div()
             .id("ip-parser")
@@ -232,9 +269,217 @@ impl IpParserView {
             .flex_1()
             .min_h_0()
             .child(config::config_section("", config_rows, cx))
-            .child(body)
+            .child(content)
             .into_any_element()
     }
+
+    /// 归属地与运营商：手动查询按钮 + 加载/错误态 + 结果卡片网格。
+    #[allow(clippy::too_many_lines)] // 单一视图树
+    fn geo_section(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let loading = matches!(self.geo, GeoState::Loading);
+        let button = Button::new("ip-geo-query")
+            .small()
+            .secondary()
+            .disabled(loading)
+            .label(if loading {
+                i18n::t(lang, "tools.ip_parser.geo_querying")
+            } else {
+                i18n::t(lang, "tools.ip_parser.geo_query_btn")
+            })
+            .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.ip_parser_mut() {
+                    view.query_geo(window, cx);
+                }
+            }));
+
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme.foreground)
+                                    .child(i18n::t(lang, "tools.ip_parser.geo_heading")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme.muted_foreground)
+                                    .child(i18n::t(lang, "tools.ip_parser.geo_hint")),
+                            ),
+                    )
+                    .child(button),
+            );
+
+        match &self.geo {
+            GeoState::Idle | GeoState::Loading => {}
+            GeoState::Error(message) => {
+                section = section.child(config::error_banner(message, cx));
+            }
+            GeoState::Ready(data) => {
+                let unavailable = i18n::t(lang, "tools.ip_parser.unavailable").to_string();
+                let country = data.country.clone().unwrap_or_else(|| unavailable.clone());
+                let region = data.region.clone().unwrap_or_else(|| unavailable.clone());
+                let city = data.city.clone().unwrap_or_else(|| unavailable.clone());
+                let org = data.org_isp.clone().unwrap_or_else(|| unavailable.clone());
+                let asn = data
+                    .asn_number
+                    .map_or_else(|| unavailable.clone(), |number| number.to_string());
+                let timezone = data
+                    .timezone_display
+                    .clone()
+                    .unwrap_or_else(|| unavailable.clone());
+                let postal = data
+                    .postal_code
+                    .clone()
+                    .unwrap_or_else(|| unavailable.clone());
+                let cards = vec![
+                    geo_card(
+                        "country",
+                        "Country",
+                        country_badge_value(data.as_ref(), country.clone(), cx),
+                        country,
+                        cx,
+                    ),
+                    geo_card("region", "Region", plain_value(&region, cx), region, cx),
+                    geo_card("city", "City", plain_value(&city, cx), city, cx),
+                    geo_card("org", "Org&ISP", plain_value(&org, cx), org, cx),
+                    geo_card(
+                        "network",
+                        "Network Type",
+                        plain_value(&data.network_type, cx),
+                        data.network_type.clone(),
+                        cx,
+                    ),
+                    geo_card("asn", "ASN", plain_value(&asn, cx), asn, cx),
+                    geo_card(
+                        "timezone",
+                        "Time Zone",
+                        plain_value(&timezone, cx),
+                        timezone,
+                        cx,
+                    ),
+                    geo_card(
+                        "postal",
+                        "Postal Code",
+                        plain_value(&postal, cx),
+                        postal,
+                        cx,
+                    ),
+                ];
+                section = section.child(div().flex().flex_wrap().gap(px(8.)).children(cards));
+            }
+        }
+        section.into_any_element()
+    }
+}
+
+/// 国籍卡片值：国家码徽标 + 国家名（无国旗图片，避免额外出网与解码）。
+fn country_badge_value(data: &IpGeoData, country: String, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let mut row = div().flex().items_center().gap(px(6.));
+    if let Some(code) = data.country_code.as_ref() {
+        row = row.child(
+            div()
+                .rounded(px(3.))
+                .bg(theme.muted)
+                .px(px(4.))
+                .py(px(1.))
+                .font_family(theme.mono_font_family.clone())
+                .text_size(px(10.))
+                .text_color(theme.muted_foreground)
+                .child(code.to_uppercase()),
+        );
+    }
+    row.child(country).into_any_element()
+}
+
+/// 地理卡片普通值。
+fn plain_value(value: &str, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .text_size(px(13.))
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(theme.foreground)
+        .child(value.to_string())
+        .into_any_element()
+}
+
+/// 单张地理卡片：标签 + 复制动作 + 值。
+fn geo_card(
+    id: &'static str,
+    label: &'static str,
+    value: AnyElement,
+    copy_text: String,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    div()
+        .id(gpui::SharedString::from(format!("ip-geo-card-{id}")))
+        .min_w(px(200.))
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover)
+        .px(px(12.))
+        .py(px(10.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(10.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.primary)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .id(gpui::SharedString::from(format!("ip-geo-copy-{id}")))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(18.))
+                        .rounded(px(4.))
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(theme.secondary))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                copy_text.clone(),
+                            ));
+                        }))
+                        .child(
+                            Icon::empty()
+                                .path(crate::ui::icon_path("copy"))
+                                .size(px(12.))
+                                .text_color(muted),
+                        ),
+                ),
+        )
+        .child(value)
+        .into_any_element()
 }
 
 /// 摘要卡：大号 IP + 版本与作用域徽标。

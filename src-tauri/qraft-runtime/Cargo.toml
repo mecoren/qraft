@@ -21,6 +21,8 @@ sha2 = "0.10"
 tokio = { version = "1.40", features = ["fs", "macros", "rt", "sync", "time"] }
 tokio-util = "0.7"
 tracing = "0.1"
+# IP 归属地查询（仅 ip-api.com 白名单，见 net/ip_lookup.rs）
+ureq = "2"
 
 [dev-dependencies]
 tempfile = "3.10"

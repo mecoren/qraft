@@ -32,5 +32,19 @@
   "tools.cron_parser.error_five_parts_required": "A standard cron expression must have 5 fields (minute hour day month weekday)",
   "tools.cron_parser.error_invalid_expression": "Invalid expression: {{message}}",
   "tools.cron_parser.error_compute_failed": "Failed to compute execution times: {{message}}",
-  "tools.cron_parser.parse": "Parse"
+  "tools.cron_parser.parse": "Parse",
+  "tools.cron_parser.desc_every_n_minutes": "Runs every {{n}} minutes",
+  "tools.cron_parser.desc_every_hour": "Runs at the start of every hour",
+  "tools.cron_parser.desc_daily_at": "Runs daily at {{time}}",
+  "tools.cron_parser.desc_weekdays_at": "Runs on weekdays at {{time}}",
+  "tools.cron_parser.desc_monthly_at": "Runs on day {{day}} of every month at {{time}}",
+  "tools.cron_parser.desc_weekly_at": "Runs every {{day}} at {{time}}",
+  "tools.cron_parser.desc_custom": "Expression {{expr}}",
+  "tools.cron_parser.weekday_sun": "Sunday",
+  "tools.cron_parser.weekday_mon": "Monday",
+  "tools.cron_parser.weekday_tue": "Tuesday",
+  "tools.cron_parser.weekday_wed": "Wednesday",
+  "tools.cron_parser.weekday_thu": "Thursday",
+  "tools.cron_parser.weekday_fri": "Friday",
+  "tools.cron_parser.weekday_sat": "Saturday"
 }

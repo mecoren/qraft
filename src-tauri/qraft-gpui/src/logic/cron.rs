@@ -75,25 +75,62 @@ impl Schedule {
 
     /// 从 `after` 之后开始，返回接下来 `count` 个执行时间。
     pub fn upcoming(&self, after: DateTime<Local>, count: usize) -> Vec<DateTime<Local>> {
+        self.upcoming_in(after, count)
+    }
+
+    /// 任意时区：从 `after` 之后开始，返回接下来 `count` 个执行时间。
+    pub fn upcoming_in<Tz: TimeZone>(
+        &self,
+        after: DateTime<Tz>,
+        count: usize,
+    ) -> Vec<DateTime<Tz>> {
         let mut result = Vec::with_capacity(count);
-        let step = if self.with_seconds {
-            chrono::Duration::seconds(1)
-        } else {
-            chrono::Duration::minutes(1)
-        };
-        let mut cursor = if self.with_seconds {
-            after.with_nanosecond(0).unwrap_or(after) + step
-        } else {
-            after.with_second(0).unwrap_or(after) + step
-        };
+        let step = self.step();
+        let mut cursor = self.start_cursor(after.clone()) + step;
         let limit = after + chrono::Duration::days(366 * 3);
         while result.len() < count && cursor <= limit {
             if self.matches(&cursor) {
-                result.push(cursor);
+                result.push(cursor.clone());
             }
             cursor += step;
         }
         result
+    }
+
+    /// 任意时区：从 `before` 之前开始，返回最近 `count` 个执行时间（由近到远）。
+    pub fn previous_in<Tz: TimeZone>(
+        &self,
+        before: DateTime<Tz>,
+        count: usize,
+    ) -> Vec<DateTime<Tz>> {
+        let mut result = Vec::with_capacity(count);
+        let step = self.step();
+        let mut cursor = self.start_cursor(before.clone()) - step;
+        let limit = before - chrono::Duration::days(366 * 3);
+        while result.len() < count && cursor >= limit {
+            if self.matches(&cursor) {
+                result.push(cursor.clone());
+            }
+            cursor -= step;
+        }
+        result
+    }
+
+    const fn step(&self) -> chrono::Duration {
+        if self.with_seconds {
+            chrono::Duration::seconds(1)
+        } else {
+            chrono::Duration::minutes(1)
+        }
+    }
+
+    /// 对齐到秒 / 分的起点，避免从当前秒数开始漏掉本分钟。
+    fn start_cursor<Tz: TimeZone>(&self, time: DateTime<Tz>) -> DateTime<Tz> {
+        if self.with_seconds {
+            time.with_nanosecond(0).unwrap_or(time)
+        } else {
+            time.with_second(0).unwrap_or(time)
+        }
     }
 }
 
