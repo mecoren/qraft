@@ -1,650 +1,381 @@
-//! XSD 子集校验：良构性 + 元素/属性/出现次数/基础类型。
+//! XSD 校验：`xsd-schema` 纯 Rust 实现，替代 Tauri 侧 libxml2 WASM。
 //!
-//! 完整 XSD（`libxml2`）语义校验不在纯 Rust 范围内；GPUI 壳实现一个确定性
-//! 子集，覆盖 `DevToys` 类工具最常见的结构校验：
-//! - `xs:element` 顶层根声明与 `xs:complexType`/`xs:simpleType` 命名类型；
-//! - `xs:sequence` / `xs:all` / `xs:choice`（基础顺序/出现次数）；
-//! - 属性必填（`use="required"`）与基础类型；
-//! - 基础类型 string / int / decimal / boolean / date / dateTime 与 `xs:enumeration`。
+//! 流程与 Tauri 版一致：
+//! 1. 先对 XML 与 XSD 各做一次良构性预检（quick-xml 可解析性），
+//!    语法错误直接归类到对应输入侧并带行号；
+//! 2. XSD 交给 `SchemaSetBuilder` 编译成 `SchemaSet`；
+//! 3. 用 `SchemaValidator` + `CollectingValidationSink` 驱动 `quick-xml`
+//!    事件流，收集全部校验错误。
 //!
-//! 未支持的 XSD 特性（`substitutionGroup`、`key/keyref`、复杂内容模型等）按
-//! 「忽略该约束」处理，不误报为合法/非法；UI 文案保持「结构校验」定位。
+//! 单侧输入为空时只检查另一侧的良构性；两侧都为空返回 [`ValidateOutcome::Idle`]。
 
-use std::collections::HashMap;
-
+use quick_xml::Reader;
 use quick_xml::events::Event;
-use quick_xml::reader::Reader;
+use xsd_schema::SchemaSetBuilder;
+use xsd_schema::validation::{
+    CollectingValidationSink, DriveError, SchemaValidator, SchemaValidity, ValidationError,
+    ValidationFlags, drive_quick_xml,
+};
 
-/// 校验结果：成功时返回根元素名。
-///
-/// # Errors
-///
-/// XSD/XML 非良构、根元素未声明或结构/类型/属性不满足时返回可读错误。
-pub fn validate(xsd: &str, xml: &str) -> Result<String, String> {
-    if xsd.trim().is_empty() || xml.trim().is_empty() {
-        return Err("empty input".to_string());
+/// 一条校验问题：消息 + 可选 1 基行号。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Issue {
+    pub message: String,
+    pub line: Option<usize>,
+}
+
+/// 逻辑层校验结论（UI 的 running 状态由视图自己维护）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ValidateOutcome {
+    /// 输入不足以校验（两侧都为空，或单侧为空且非空侧良构）。
+    Idle,
+    /// XML 不是良构文档。
+    XmlInvalid(Issue),
+    /// XSD 不是良构文档，或模式编译失败。
+    XsdInvalid(Issue),
+    /// XML 通过 XSD 校验。
+    Valid,
+    /// XML 违反 XSD 约束；列出全部可收集的错误。
+    Invalid(Vec<Issue>),
+}
+
+/// 执行一次完整校验；单侧为空时只做良构性检查。
+pub fn validate(xsd: &str, xml: &str) -> ValidateOutcome {
+    let xsd_empty = xsd.trim().is_empty();
+    let xml_empty = xml.trim().is_empty();
+
+    if xsd_empty && xml_empty {
+        return ValidateOutcome::Idle;
     }
-    let schema_xml = parse_xml(xsd)?;
-    let schema = Schema::from_root(&schema_xml)?;
-    let root = parse_xml(xml)?;
-    let Some(def) = schema.roots.get(&root.name) else {
-        return Err(format!(
-            "root element <{}> is not declared in XSD",
-            root.name
-        ));
+    if xml_empty {
+        return match check_well_formed(xsd) {
+            Ok(()) => ValidateOutcome::Idle,
+            Err(issue) => ValidateOutcome::XsdInvalid(issue),
+        };
+    }
+    if xsd_empty {
+        return match check_well_formed(xml) {
+            Ok(()) => ValidateOutcome::Idle,
+            Err(issue) => ValidateOutcome::XmlInvalid(issue),
+        };
+    }
+
+    if let Err(issue) = check_well_formed(xml) {
+        return ValidateOutcome::XmlInvalid(issue);
+    }
+    if let Err(issue) = check_well_formed(xsd) {
+        return ValidateOutcome::XsdInvalid(issue);
+    }
+
+    let schema_set = match SchemaSetBuilder::new()
+        .add_source(xsd, "schema.xsd")
+        .and_then(xsd_schema::SchemaSetBuilder::compile)
+    {
+        Ok(compiled) => compiled.into_schema_set(),
+        Err(error) => {
+            return ValidateOutcome::XsdInvalid(issue_from_message(&error.to_string()));
+        }
     };
-    validate_element(&root, def, &schema, &format!("/{}", root.name))?;
-    Ok(root.name)
-}
 
-// ---------------------------------------------------------------------------
-// XML 树
-// ---------------------------------------------------------------------------
+    let validator = SchemaValidator::new(&schema_set, ValidationFlags::default());
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    let mut runtime = validator.start_run(CollectingValidationSink {
+        errors: &mut errors,
+        warnings: &mut warnings,
+    });
+    let drive = drive_quick_xml(xml.as_bytes(), &mut runtime, &schema_set);
+    // 先释放 runtime 对 errors 的可变借用，再读取收集结果。
+    drop(runtime);
 
-#[derive(Debug, Clone, Default)]
-struct XNode {
-    name: String,
-    attributes: Vec<(String, String)>,
-    children: Vec<Self>,
-    text: String,
-}
-
-impl XNode {
-    fn attribute(&self, name: &str) -> Option<&str> {
-        self.attributes
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.as_str())
+    let issues: Vec<Issue> = errors.iter().map(issue_from_error).collect();
+    // 模式组件解析错误（未知类型 / 非法组合）属于 XSD 侧失败，与 libxml2 的
+    // 分类一致；xsd-schema 把它们和实例校验错误一起收集，这里按前缀区分。
+    if let Some(issue) = issues.iter().find(|issue| {
+        issue.message.starts_with("[src-resolve]") || issue.message.starts_with("[s4s-")
+    }) {
+        return ValidateOutcome::XsdInvalid(issue.clone());
+    }
+    match drive {
+        Ok(outcome) => match outcome.root_validity {
+            Some(SchemaValidity::Invalid) => {
+                if issues.is_empty() {
+                    ValidateOutcome::Invalid(vec![Issue {
+                        message: "document is not valid against the XSD".to_string(),
+                        line: None,
+                    }])
+                } else {
+                    ValidateOutcome::Invalid(issues)
+                }
+            }
+            _ if !issues.is_empty() => ValidateOutcome::Invalid(issues),
+            _ => ValidateOutcome::Valid,
+        },
+        Err(error @ (DriveError::NotWellFormed(_) | DriveError::LimitExceeded(_))) => {
+            ValidateOutcome::XmlInvalid(issue_from_drive_message(&error.to_string(), xml))
+        }
+        Err(DriveError::Io(error)) => ValidateOutcome::XmlInvalid(Issue {
+            message: format!("I/O error: {error}"),
+            line: None,
+        }),
+        Err(DriveError::Validation(error)) => {
+            if issues.is_empty() {
+                ValidateOutcome::Invalid(vec![issue_from_error(&error)])
+            } else {
+                ValidateOutcome::Invalid(issues)
+            }
+        }
+        Err(other) => {
+            ValidateOutcome::XmlInvalid(issue_from_drive_message(&other.to_string(), xml))
+        }
     }
 }
 
-/// 解析 XML 为节点树；元素名去命名空间前缀。
-fn parse_xml(text: &str) -> Result<XNode, String> {
+/// quick-xml 良构性预检：标签配对、单一根元素、根外不得有非空白文本。
+fn check_well_formed(text: &str) -> Result<(), Issue> {
     let mut reader = Reader::from_str(text);
     reader.config_mut().trim_text(false);
-    let mut stack: Vec<XNode> = Vec::new();
-    let mut root: Option<XNode> = None;
+
+    let mut depth = 0usize;
+    let mut roots = 0usize;
 
     loop {
         match reader.read_event() {
-            Ok(Event::Eof) => break,
-            Ok(Event::Start(element)) => {
-                stack.push(node_from_start(&element)?);
+            Ok(Event::Start(_)) => {
+                if depth == 0 {
+                    roots += 1;
+                }
+                depth += 1;
             }
-            Ok(Event::Empty(element)) => {
-                let node = node_from_start(&element)?;
-                attach(&mut stack, &mut root, node);
+            Ok(Event::Empty(_)) => {
+                if depth == 0 {
+                    roots += 1;
+                }
             }
             Ok(Event::End(_)) => {
-                let Some(node) = stack.pop() else {
-                    return Err("unexpected closing tag".to_string());
-                };
-                attach(&mut stack, &mut root, node);
+                depth = depth.saturating_sub(1);
             }
             Ok(Event::Text(content)) => {
-                let raw = String::from_utf8_lossy(content.as_ref());
-                let value = quick_xml::escape::unescape(&raw).map_err(|error| error.to_string())?;
-                if let Some(node) = stack.last_mut() {
-                    node.text.push_str(value.as_ref());
+                if depth == 0 && !String::from_utf8_lossy(content.as_ref()).trim().is_empty() {
+                    return Err(Issue {
+                        message: "text outside the root element".to_string(),
+                        line: Some(line_at_byte(
+                            text,
+                            usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX),
+                        )),
+                    });
                 }
             }
-            Ok(Event::CData(content)) => {
-                let value = String::from_utf8_lossy(content.as_ref());
-                if let Some(node) = stack.last_mut() {
-                    node.text.push_str(value.as_ref());
+            Ok(Event::Eof) => {
+                if depth > 0 {
+                    return Err(Issue {
+                        message: "unexpected end of input: unclosed element".to_string(),
+                        line: Some(line_at_byte(text, text.len())),
+                    });
                 }
+                if roots == 0 {
+                    return Err(Issue {
+                        message: "no root element".to_string(),
+                        line: None,
+                    });
+                }
+                if roots > 1 {
+                    return Err(Issue {
+                        message: "multiple root elements".to_string(),
+                        line: None,
+                    });
+                }
+                return Ok(());
             }
             Ok(_) => {}
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-
-    if !stack.is_empty() {
-        return Err("malformed XML".to_string());
-    }
-    root.ok_or_else(|| "no root element".to_string())
-}
-
-fn node_from_start(element: &quick_xml::events::BytesStart<'_>) -> Result<XNode, String> {
-    let mut node = XNode {
-        name: local_name(element.name().as_ref()),
-        ..XNode::default()
-    };
-    for attribute in element.attributes() {
-        let attribute = attribute.map_err(|error| error.to_string())?;
-        let key = local_name(attribute.key.as_ref());
-        let value = attribute
-            .unescape_value()
-            .map_err(|error| error.to_string())?
-            .into_owned();
-        node.attributes.push((key, value));
-    }
-    Ok(node)
-}
-
-fn attach(stack: &mut [XNode], root: &mut Option<XNode>, node: XNode) {
-    if let Some(parent) = stack.last_mut() {
-        parent.children.push(node);
-    } else if root.is_none() {
-        *root = Some(node);
-    }
-}
-
-fn local_name(name: &[u8]) -> String {
-    let full = String::from_utf8_lossy(name);
-    full.rsplit(':').next().unwrap_or(&full).to_string()
-}
-
-// ---------------------------------------------------------------------------
-// XSD 模式
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Default)]
-struct Schema {
-    roots: HashMap<String, ElementDef>,
-    complex_types: HashMap<String, ElementDef>,
-    simple_types: HashMap<String, SimpleType>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct ElementDef {
-    type_name: Option<String>,
-    complex: Option<ComplexDef>,
-    simple: Option<SimpleType>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct ComplexDef {
-    sequence: Vec<Child>,
-    all: Vec<Child>,
-    choice: Vec<Child>,
-    attributes: Vec<Attr>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct Child {
-    name: String,
-    type_name: Option<String>,
-    min: usize,
-    max: Option<usize>,
-    inline: Option<Box<ElementDef>>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct Attr {
-    name: String,
-    type_name: Option<String>,
-    required: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum SimpleType {
-    Any,
-    String,
-    Integer,
-    Decimal,
-    Boolean,
-    Date,
-    Enum(Vec<String>),
-    Unknown,
-}
-
-impl Schema {
-    fn from_root(root: &XNode) -> Result<Self, String> {
-        if root.name != "schema" {
-            return Err("XSD root must be <xs:schema>".to_string());
-        }
-        let mut schema = Self::default();
-        for node in &root.children {
-            match node.name.as_str() {
-                "element" => {
-                    if let Some(name) = node.attribute("name") {
-                        schema.roots.insert(name.to_string(), element_def(node));
-                    }
-                }
-                "complexType" => {
-                    if let Some(name) = node.attribute("name") {
-                        schema.complex_types.insert(
-                            name.to_string(),
-                            ElementDef {
-                                complex: Some(parse_complex(node)),
-                                ..ElementDef::default()
-                            },
-                        );
-                    }
-                }
-                "simpleType" => {
-                    if let Some(name) = node.attribute("name") {
-                        schema
-                            .simple_types
-                            .insert(name.to_string(), parse_simple(node));
-                    }
-                }
-                _ => {}
+            Err(error) => {
+                return Err(Issue {
+                    message: error.to_string(),
+                    line: Some(line_at_byte(
+                        text,
+                        usize::try_from(reader.error_position()).unwrap_or(usize::MAX),
+                    )),
+                });
             }
         }
-        if schema.roots.is_empty() {
-            return Err("no xs:element declarations found in XSD".to_string());
-        }
-        Ok(schema)
     }
 }
 
-fn element_def(node: &XNode) -> ElementDef {
-    let mut def = ElementDef {
-        type_name: node.attribute("type").map(ToString::to_string),
-        ..ElementDef::default()
-    };
-    for child in &node.children {
-        match child.name.as_str() {
-            "complexType" => def.complex = Some(parse_complex(child)),
-            "simpleType" => def.simple = Some(parse_simple(child)),
-            _ => {}
-        }
-    }
-    def
+/// 优先使用结构化 `location` 的行号，缺失时从 `Display` 文本提取。
+fn issue_from_error(error: &ValidationError) -> Issue {
+    let message = error.to_string();
+    let line = error
+        .location
+        .as_ref()
+        .map(|location| location.line)
+        .or_else(|| extract_line(&message));
+    Issue { message, line }
 }
 
-fn parse_complex(node: &XNode) -> ComplexDef {
-    let mut complex = ComplexDef::default();
-    for child in &node.children {
-        match child.name.as_str() {
-            "sequence" => complex.sequence = parse_children(child),
-            "all" => complex.all = parse_children(child),
-            "choice" => complex.choice = parse_children(child),
-            "attribute" => complex.attributes.push(parse_attr(child)),
-            _ => {}
-        }
-    }
-    complex
-}
-
-fn parse_children(node: &XNode) -> Vec<Child> {
-    node.children
-        .iter()
-        .filter(|child| child.name == "element")
-        .filter_map(|child| {
-            let name = child.attribute("name")?.to_string();
-            let min = child
-                .attribute("minOccurs")
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(1);
-            let max = match child.attribute("maxOccurs") {
-                Some("unbounded") => None,
-                Some(value) => Some(value.parse().ok()?),
-                None => Some(1),
-            };
-            let inline = if child
-                .children
-                .iter()
-                .any(|nested| nested.name == "complexType" || nested.name == "simpleType")
-            {
-                Some(Box::new(element_def(child)))
-            } else {
-                None
-            };
-            Some(Child {
-                name,
-                type_name: child.attribute("type").map(ToString::to_string),
-                min,
-                max,
-                inline,
-            })
-        })
-        .collect()
-}
-
-fn parse_attr(node: &XNode) -> Attr {
-    Attr {
-        name: node.attribute("name").unwrap_or_default().to_string(),
-        type_name: node.attribute("type").map(ToString::to_string),
-        required: node.attribute("use") == Some("required"),
+/// `drive_quick_xml` 的错误消息通常带 `at byte N`，据此换算行号。
+fn issue_from_drive_message(message: &str, xml: &str) -> Issue {
+    let line = extract_byte_offset(message)
+        .map(|offset| line_at_byte(xml, offset))
+        .or_else(|| extract_line(message));
+    Issue {
+        message: message.to_string(),
+        line,
     }
 }
 
-fn parse_simple(node: &XNode) -> SimpleType {
-    let Some(restriction) = node
-        .children
-        .iter()
-        .find(|child| child.name == "restriction")
-    else {
-        return SimpleType::Unknown;
-    };
-    let enum_values: Vec<String> = restriction
-        .children
-        .iter()
-        .filter(|child| child.name == "enumeration")
-        .filter_map(|child| child.attribute("value").map(ToString::to_string))
-        .collect();
-    if !enum_values.is_empty() {
-        return SimpleType::Enum(enum_values);
-    }
-    restriction
-        .attribute("base")
-        .map_or(SimpleType::Unknown, simple_type)
-}
-
-fn simple_type(name: &str) -> SimpleType {
-    match name.rsplit(':').next().unwrap_or(name) {
-        "string" | "normalizedString" | "token" | "anyURI" | "NMTOKEN" | "Name" => {
-            SimpleType::String
-        }
-        "int" | "integer" | "long" | "short" | "byte" | "unsignedInt" | "unsignedLong"
-        | "nonNegativeInteger" | "positiveInteger" => SimpleType::Integer,
-        "decimal" | "double" | "float" => SimpleType::Decimal,
-        "boolean" => SimpleType::Boolean,
-        "date" | "dateTime" | "time" => SimpleType::Date,
-        "anyType" => SimpleType::Any,
-        _ => SimpleType::Unknown,
+/// 模式编译错误：错误文本形如 `... at schema.xsd:2:5: ...`。
+fn issue_from_message(message: &str) -> Issue {
+    Issue {
+        message: message.to_string(),
+        line: extract_line(message),
     }
 }
 
-// ---------------------------------------------------------------------------
-// 校验
-// ---------------------------------------------------------------------------
-
-fn validate_element(
-    node: &XNode,
-    def: &ElementDef,
-    schema: &Schema,
-    path: &str,
-) -> Result<(), String> {
-    // 命名类型解析：复杂类型优先于简单类型。
-    if let Some(type_name) = def.type_name.as_deref() {
-        if let Some(named) = schema.complex_types.get(local_type(type_name)) {
-            return validate_element(node, named, schema, path);
-        }
-        if let Some(simple) = schema.simple_types.get(local_type(type_name)) {
-            return validate_text(node, simple, path);
-        }
-        let simple = simple_type(type_name);
-        if simple != SimpleType::Unknown {
-            return validate_text(node, &simple, path);
-        }
+/// 1 基行号；偏移落在 UTF-8 字符中间时回退到最近的字符边界。
+fn line_at_byte(text: &str, byte: usize) -> usize {
+    let mut boundary = byte.min(text.len());
+    while boundary > 0 && !text.is_char_boundary(boundary) {
+        boundary -= 1;
     }
-
-    if let Some(simple) = def.simple.as_ref() {
-        return validate_text(node, simple, path);
-    }
-
-    let Some(complex) = def.complex.as_ref() else {
-        return Ok(());
-    };
-
-    for attr in &complex.attributes {
-        match node.attribute(&attr.name) {
-            Some(value) => {
-                if let Some(type_name) = attr.type_name.as_deref() {
-                    let simple = schema
-                        .simple_types
-                        .get(local_type(type_name))
-                        .cloned()
-                        .unwrap_or_else(|| simple_type(type_name));
-                    validate_scalar(value, &simple, &format!("{path}@{}", attr.name))?;
-                }
-            }
-            None if attr.required => {
-                return Err(format!(
-                    "{path}: missing required attribute `{}`",
-                    attr.name
-                ));
-            }
-            None => {}
-        }
-    }
-
-    if !complex.sequence.is_empty() {
-        validate_sequence(node, &complex.sequence, schema, path)?;
-    } else if !complex.all.is_empty() {
-        validate_all(node, &complex.all, schema, path)?;
-    } else if !complex.choice.is_empty() {
-        validate_choice(node, &complex.choice, schema, path)?;
-    }
-    Ok(())
+    text[..boundary].matches('\n').count() + 1
 }
 
-fn validate_sequence(
-    node: &XNode,
-    expected: &[Child],
-    schema: &Schema,
-    path: &str,
-) -> Result<(), String> {
-    let mut index = 0;
-    for child in expected {
-        let mut count = 0;
-        while index < node.children.len() && node.children[index].name == child.name {
-            validate_child(&node.children[index], child, schema, path)?;
-            count += 1;
-            index += 1;
-            if child.max.is_some_and(|max| count >= max) {
-                break;
+fn extract_byte_offset(message: &str) -> Option<usize> {
+    let lower = message.to_ascii_lowercase();
+    let start = lower.find("byte ")? + "byte ".len();
+    lower[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()
+}
+
+/// 从错误文本提取行号：先找 `line N`，再找 `uri:line:column`。
+fn extract_line(message: &str) -> Option<usize> {
+    let lower = message.to_ascii_lowercase();
+    let mut search_from = 0;
+    while let Some(found) = lower[search_from..].find("line") {
+        let after = search_from + found + "line".len();
+        let rest = lower[after..].trim_start_matches([' ', ':']);
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        if let Ok(line) = digits.parse::<usize>() {
+            return Some(line);
+        }
+        search_from = after;
+    }
+    extract_colon_line(&lower)
+}
+
+/// 解析 `uri:line:column` 形式（`SourceLocation` 的 `Display` 输出）。
+fn extract_colon_line(message: &str) -> Option<usize> {
+    for token in message.split_whitespace() {
+        let segments: Vec<&str> = token.split(':').collect();
+        for pair in segments.windows(2) {
+            if let (Ok(line), Ok(_column)) = (pair[0].parse::<usize>(), pair[1].parse::<usize>()) {
+                return Some(line);
             }
         }
-        if count < child.min {
-            return Err(format!(
-                "{path}: expected at least {} <{}>, found {count}",
-                child.min, child.name
-            ));
-        }
-        if child.max.is_some_and(|max| count > max) {
-            return Err(format!(
-                "{path}: <{}> occurs more than {} times",
-                child.name,
-                child.max.unwrap_or_default()
-            ));
-        }
     }
-    if index < node.children.len() {
-        return Err(format!(
-            "{path}: unexpected element <{}>",
-            node.children[index].name
-        ));
-    }
-    Ok(())
-}
-
-fn validate_all(
-    node: &XNode,
-    expected: &[Child],
-    schema: &Schema,
-    path: &str,
-) -> Result<(), String> {
-    let mut counts = vec![0usize; expected.len()];
-    for actual in &node.children {
-        let Some(position) = expected.iter().position(|child| child.name == actual.name) else {
-            return Err(format!("{path}: unexpected element <{}>", actual.name));
-        };
-        validate_child(actual, &expected[position], schema, path)?;
-        counts[position] += 1;
-        if expected[position]
-            .max
-            .is_some_and(|max| counts[position] > max)
-        {
-            return Err(format!(
-                "{path}: <{}> occurs more than {} times",
-                actual.name,
-                expected[position].max.unwrap_or(1)
-            ));
-        }
-    }
-    for (position, child) in expected.iter().enumerate() {
-        if counts[position] < child.min {
-            return Err(format!(
-                "{path}: expected at least {} <{}>, found {}",
-                child.min, child.name, counts[position]
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn validate_choice(
-    node: &XNode,
-    options: &[Child],
-    schema: &Schema,
-    path: &str,
-) -> Result<(), String> {
-    let mut matched = 0;
-    for actual in &node.children {
-        let Some(option) = options.iter().find(|child| child.name == actual.name) else {
-            return Err(format!("{path}: unexpected element <{}>", actual.name));
-        };
-        validate_child(actual, option, schema, path)?;
-        matched += 1;
-    }
-    if matched == 0 {
-        return Err(format!("{path}: none of the choice elements were found"));
-    }
-    Ok(())
-}
-
-fn validate_child(node: &XNode, child: &Child, schema: &Schema, path: &str) -> Result<(), String> {
-    let child_path = format!("{path}/{}", child.name);
-    if let Some(inline) = child.inline.as_deref() {
-        return validate_element(node, inline, schema, &child_path);
-    }
-    let def = ElementDef {
-        type_name: child.type_name.clone(),
-        ..ElementDef::default()
-    };
-    validate_element(node, &def, schema, &child_path)
-}
-
-fn validate_text(node: &XNode, simple: &SimpleType, path: &str) -> Result<(), String> {
-    if !node.children.is_empty() {
-        return Err(format!("{path}: simple type cannot contain child elements"));
-    }
-    validate_scalar(node.text.trim(), simple, path)
-}
-
-fn validate_scalar(value: &str, simple: &SimpleType, path: &str) -> Result<(), String> {
-    let valid = match simple {
-        SimpleType::Any | SimpleType::String | SimpleType::Unknown => true,
-        SimpleType::Integer => value.parse::<i64>().is_ok(),
-        SimpleType::Decimal => value.parse::<f64>().is_ok(),
-        SimpleType::Boolean => matches!(value, "true" | "false" | "1" | "0"),
-        SimpleType::Date => looks_like_date(value),
-        SimpleType::Enum(values) => values.iter().any(|item| item == value),
-    };
-    if valid {
-        Ok(())
-    } else {
-        Err(format!("{path}: invalid value `{value}` for expected type"))
-    }
-}
-
-fn looks_like_date(value: &str) -> bool {
-    let date = value.split('T').next().unwrap_or(value);
-    let mut parts = date.split('-');
-    let (Some(year), Some(month), Some(day), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    year.len() == 4
-        && year.chars().all(|ch| ch.is_ascii_digit())
-        && month.len() == 2
-        && day.len() == 2
-        && month.parse::<u8>().is_ok()
-        && day.parse::<u8>().is_ok()
-}
-
-fn local_type(name: &str) -> &str {
-    name.rsplit(':').next().unwrap_or(name)
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const XSD: &str = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
-      <xs:element name="note" type="xs:string"/>
+    const QTY_XSD: &str = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+      <xs:element name="qty" type="xs:positiveInteger"/>
     </xs:schema>"#;
 
-    #[test]
-    fn accepts_declared_root() {
-        assert_eq!(validate(XSD, "<note>hi</note>").unwrap(), "note");
-    }
-
-    #[test]
-    fn rejects_undeclared_root() {
-        assert!(validate(XSD, "<other/>").is_err());
-    }
-
-    #[test]
-    fn rejects_malformed_inputs() {
-        assert!(validate("<xs:schema>", "<note/>").is_err());
-        assert!(validate(XSD, "<note>").is_err());
-        assert!(validate("", "<note/>").is_err());
-    }
-
-    const SHAPE_XSD: &str = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+    const BOOK_XSD: &str = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
       <xs:element name="book">
         <xs:complexType>
           <xs:sequence>
             <xs:element name="title" type="xs:string"/>
             <xs:element name="year" type="xs:int"/>
-            <xs:element name="tag" type="xs:string" minOccurs="0" maxOccurs="unbounded"/>
           </xs:sequence>
-          <xs:attribute name="id" type="xs:int" use="required"/>
         </xs:complexType>
       </xs:element>
     </xs:schema>"#;
 
     #[test]
-    fn validates_sequence_and_attributes() {
-        let xml =
-            r#"<book id="7"><title>Rust</title><year>2024</year><tag>a</tag><tag>b</tag></book>"#;
-        assert_eq!(validate(SHAPE_XSD, xml).unwrap(), "book");
+    fn accepts_valid_instance() {
+        assert_eq!(validate(QTY_XSD, "<qty>5</qty>"), ValidateOutcome::Valid);
     }
 
     #[test]
-    fn rejects_missing_required_attribute() {
-        let xml = "<book><title>Rust</title><year>2024</year></book>";
-        assert!(validate(SHAPE_XSD, xml).is_err());
+    fn rejects_positive_integer_out_of_range() {
+        assert!(matches!(
+            validate(QTY_XSD, "<qty>0</qty>"),
+            ValidateOutcome::Invalid(issues) if !issues.is_empty()
+        ));
     }
 
     #[test]
-    fn rejects_wrong_child_order() {
-        let xml = r#"<book id="1"><year>2024</year><title>Rust</title></book>"#;
-        assert!(validate(SHAPE_XSD, xml).is_err());
+    fn rejects_missing_required_element() {
+        assert!(matches!(
+            validate(BOOK_XSD, "<book><title>Rust</title></book>"),
+            ValidateOutcome::Invalid(issues) if !issues.is_empty()
+        ));
     }
 
     #[test]
-    fn rejects_invalid_integer() {
-        let xml = r#"<book id="1"><title>Rust</title><year>abc</year></book>"#;
-        assert!(validate(SHAPE_XSD, xml).is_err());
+    fn rejects_type_mismatch() {
+        assert!(matches!(
+            validate(
+                BOOK_XSD,
+                "<book><title>Rust</title><year>abc</year></book>"
+            ),
+            ValidateOutcome::Invalid(issues) if !issues.is_empty()
+        ));
     }
 
     #[test]
-    fn validates_enumeration() {
-        let xsd = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
-          <xs:element name="color">
-            <xs:simpleType>
-              <xs:restriction base="xs:string">
-                <xs:enumeration value="red"/>
-                <xs:enumeration value="blue"/>
-              </xs:restriction>
-            </xs:simpleType>
-          </xs:element>
+    fn accepts_well_formed_book() {
+        assert_eq!(
+            validate(
+                BOOK_XSD,
+                "<book><title>Rust</title><year>2024</year></book>"
+            ),
+            ValidateOutcome::Valid
+        );
+    }
+
+    #[test]
+    fn reports_xml_syntax_error() {
+        assert!(matches!(
+            validate(QTY_XSD, "<qty>5</other>"),
+            ValidateOutcome::XmlInvalid(issue) if issue.line.is_some()
+        ));
+    }
+
+    #[test]
+    fn reports_xsd_syntax_error() {
+        assert!(matches!(
+            validate("<xs:schema>", "<qty>5</qty>"),
+            ValidateOutcome::XsdInvalid(_)
+        ));
+
+        let bad_type = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+          <xs:element name="qty" type="xs:not-a-real-type"/>
         </xs:schema>"#;
-        assert!(validate(xsd, "<color>blue</color>").is_ok());
-        assert!(validate(xsd, "<color>green</color>").is_err());
+        assert!(matches!(
+            validate(bad_type, "<qty>5</qty>"),
+            ValidateOutcome::XsdInvalid(_)
+        ));
     }
 
     #[test]
-    fn validates_all_and_min_occurs() {
-        let xsd = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
-          <xs:element name="config">
-            <xs:complexType>
-              <xs:all>
-                <xs:element name="a" type="xs:string" minOccurs="1"/>
-                <xs:element name="b" type="xs:int" minOccurs="0"/>
-              </xs:all>
-            </xs:complexType>
-          </xs:element>
-        </xs:schema>"#;
-        assert!(validate(xsd, "<config><b>2</b><a>x</a></config>").is_ok());
-        assert!(validate(xsd, "<config><b>2</b></config>").is_err());
+    fn empty_sides_stay_idle() {
+        assert_eq!(validate("", ""), ValidateOutcome::Idle);
+        assert_eq!(validate("   ", "<qty>5</qty>"), ValidateOutcome::Idle);
+    }
+
+    #[test]
+    fn extracts_line_numbers_from_error_text() {
+        assert_eq!(extract_line("error at line 12: bad value"), Some(12));
+        assert_eq!(extract_line("schema.xsd:3:10: bad type"), Some(3));
+        assert_eq!(extract_line("no location here"), None);
     }
 }

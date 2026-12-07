@@ -1,9 +1,79 @@
-//! 轻量 SQL 格式化：词法切分 + 子句换行 + 关键字大小写。
+//! SQL 格式化：基于 `sqlformat` crate（npm `sql-formatter` 的 Rust 移植）。
 //!
-//! 范围说明：没有引入完整 SQL 方言解析器（GPUI 侧不依赖 WebAssembly），这里
-//! 只做「词法级」排版：字符串/引号标识符/注释原样保留，关键字识别 + 子句换行。
-//! 复杂嵌套查询的结构化缩进降级为平铺，输出始终语义等价。
+//! `sqlformat` 只提供三种词法方言：Generic / PostgreSQL / SQL Server。
+//! 这里的 12 种数据库方言中，只有 PostgreSQL 与 T-SQL 有专属词法
+//! （数组下标 / `::` 转换、`[方括号标识符]` / `@变量`），其余方言共用
+//! Generic 词法：它们的关键字与常见语法是 Generic 的超集，交给 sqlformat
+//! 排版不会改写语义。方言列表与 Tauri `SqlFormatter.tsx` 的 `DIALECTS` 同序。
 
+use sqlformat::{Dialect, FormatOptions, Indent as SqlIndent, QueryParams};
+
+/// SQL 方言；与 Tauri 工具下拉的 12 项一一对应。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SqlDialect {
+    StandardSql,
+    MySql,
+    PostgreSql,
+    Sqlite,
+    MariaDb,
+    TransactSql,
+    PlSql,
+    BigQuery,
+    Db2,
+    Hive,
+    SingleStoreDb,
+    Trino,
+}
+
+impl SqlDialect {
+    /// 下拉顺序（与 Tauri `DIALECTS` 一致）。
+    pub const ALL: [Self; 12] = [
+        Self::StandardSql,
+        Self::MySql,
+        Self::PostgreSql,
+        Self::Sqlite,
+        Self::MariaDb,
+        Self::TransactSql,
+        Self::PlSql,
+        Self::BigQuery,
+        Self::Db2,
+        Self::Hive,
+        Self::SingleStoreDb,
+        Self::Trino,
+    ];
+
+    /// 对应 `tools.sql_formatter.*` 文案片段里的方言标签 key。
+    ///
+    /// 次序与 Tauri `SqlFormatter.tsx` 的 `DIALECTS` 一致，标签文案直接复用
+    /// 现有 `dialect_*` 翻译（英文即 Standard SQL / SQL Server (T-SQL) 等）。
+    pub const fn i18n_key(self) -> &'static str {
+        match self {
+            Self::StandardSql => "tools.sql_formatter.dialect_standard_sql",
+            Self::MySql => "tools.sql_formatter.dialect_mysql",
+            Self::PostgreSql => "tools.sql_formatter.dialect_postgresql",
+            Self::Sqlite => "tools.sql_formatter.dialect_sqlite",
+            Self::MariaDb => "tools.sql_formatter.dialect_mariadb",
+            Self::TransactSql => "tools.sql_formatter.dialect_transactsql",
+            Self::PlSql => "tools.sql_formatter.dialect_plsql",
+            Self::BigQuery => "tools.sql_formatter.dialect_bigquery",
+            Self::Db2 => "tools.sql_formatter.dialect_db2",
+            Self::Hive => "tools.sql_formatter.dialect_hive",
+            Self::SingleStoreDb => "tools.sql_formatter.dialect_singlestoredb",
+            Self::Trino => "tools.sql_formatter.dialect_trino",
+        }
+    }
+
+    /// 映射到 sqlformat 的词法方言；不支持的方言回退 Generic。
+    const fn sqlformat_dialect(self) -> Dialect {
+        match self {
+            Self::PostgreSql => Dialect::PostgreSql,
+            Self::TransactSql => Dialect::SQLServer,
+            _ => Dialect::Generic,
+        }
+    }
+}
+
+/// 关键字大小写。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeywordCase {
     Upper,
@@ -11,6 +81,7 @@ pub enum KeywordCase {
     Preserve,
 }
 
+/// 缩进方式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Indent {
     Two,
@@ -19,323 +90,192 @@ pub enum Indent {
 }
 
 impl Indent {
-    const fn as_str(self) -> &'static str {
+    const fn sqlformat_indent(self) -> SqlIndent {
         match self {
-            Self::Two => "  ",
-            Self::Four => "    ",
-            Self::Tab => "\t",
+            Self::Two => SqlIndent::Spaces(2),
+            Self::Four => SqlIndent::Spaces(4),
+            Self::Tab => SqlIndent::Tabs,
         }
     }
 }
 
-const CLAUSE_KEYWORDS: &[&str] = &[
-    "SELECT",
-    "FROM",
-    "WHERE",
-    "GROUP BY",
-    "ORDER BY",
-    "HAVING",
-    "LIMIT",
-    "OFFSET",
-    "UNION",
-    "UNION ALL",
-    "INTERSECT",
-    "EXCEPT",
-    "INSERT INTO",
-    "VALUES",
-    "UPDATE",
-    "SET",
-    "DELETE FROM",
-    "CREATE TABLE",
-    "ALTER TABLE",
-    "DROP TABLE",
-    "WITH",
-    "JOIN",
-    "LEFT JOIN",
-    "RIGHT JOIN",
-    "INNER JOIN",
-    "OUTER JOIN",
-    "FULL JOIN",
-    "CROSS JOIN",
-    "ON",
-    "RETURNING",
-];
-
-const KEYWORDS: &[&str] = &[
-    "SELECT",
-    "FROM",
-    "WHERE",
-    "GROUP",
-    "BY",
-    "ORDER",
-    "HAVING",
-    "LIMIT",
-    "OFFSET",
-    "UNION",
-    "ALL",
-    "INTERSECT",
-    "EXCEPT",
-    "INSERT",
-    "INTO",
-    "VALUES",
-    "UPDATE",
-    "SET",
-    "DELETE",
-    "CREATE",
-    "TABLE",
-    "ALTER",
-    "DROP",
-    "WITH",
-    "JOIN",
-    "LEFT",
-    "RIGHT",
-    "INNER",
-    "OUTER",
-    "FULL",
-    "CROSS",
-    "ON",
-    "AS",
-    "AND",
-    "OR",
-    "NOT",
-    "NULL",
-    "IS",
-    "IN",
-    "LIKE",
-    "BETWEEN",
-    "CASE",
-    "WHEN",
-    "THEN",
-    "ELSE",
-    "END",
-    "DISTINCT",
-    "COUNT",
-    "SUM",
-    "AVG",
-    "MIN",
-    "MAX",
-    "ASC",
-    "DESC",
-    "RETURNING",
-    "PRIMARY",
-    "KEY",
-    "FOREIGN",
-    "REFERENCES",
-    "DEFAULT",
-    "CONSTRAINT",
-    "INDEX",
-    "VIEW",
-    "IF",
-    "EXISTS",
-    "TRUE",
-    "FALSE",
-];
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Token {
-    Word(String),
-    Quoted(String),
-    Comment(String),
-}
-
-pub fn format(text: &str, case: KeywordCase, indent: Indent, minify: bool) -> String {
-    let tokens = tokenize(text);
-    if tokens.is_empty() {
-        return String::new();
+/// 按方言、大小写与缩进格式化 SQL；`minify` 时输出折叠空白后的单行。
+///
+/// # Errors
+///
+/// `sqlformat::format` 返回 `String` 而不是 `Result`，正常输入不会失败；
+/// 这里用 `catch_unwind` 兜住极端输入引发的内部 panic，转为可展示的错误。
+pub fn format(
+    text: &str,
+    dialect: SqlDialect,
+    case: KeywordCase,
+    indent: Indent,
+    minify: bool,
+) -> Result<String, String> {
+    if text.trim().is_empty() {
+        return Ok(String::new());
     }
-    let mut output = String::new();
-    let indent_text = indent.as_str();
-    let mut line_start = true;
-    let mut previous_word = String::new();
 
-    for token in &tokens {
-        let Token::Word(word) = token else {
-            if !minify {
-                if line_start {
-                    line_start = false;
-                } else if needs_space(&output, token) {
-                    output.push(' ');
-                }
-            }
-            match token {
-                Token::Quoted(value) | Token::Comment(value) => output.push_str(value),
-                Token::Word(_) => {}
-            }
-            continue;
-        };
-        let upper = word.to_uppercase();
-        let keyword = KEYWORDS.contains(&upper.as_str());
-        let clause = clause_match(&previous_word, &upper);
-        if clause && !minify && !line_start && !output.is_empty() {
-            output.push('\n');
-            line_start = true;
-        }
-        if !minify {
-            if line_start {
-                output.push_str(indent_text);
-                line_start = false;
-            } else if !output.ends_with('(') && !output.ends_with(' ') && !output.ends_with('\n') {
-                output.push(' ');
-            }
-        } else if !output.is_empty() && !output.ends_with('(') && !output.ends_with(' ') {
-            output.push(' ');
-        }
-        output.push_str(&apply_case(word, keyword, case));
-        previous_word = upper;
-    }
-    output.trim().to_string()
-}
+    let options = FormatOptions {
+        indent: indent.sqlformat_indent(),
+        uppercase: match case {
+            KeywordCase::Upper => Some(true),
+            KeywordCase::Lower => Some(false),
+            KeywordCase::Preserve => None,
+        },
+        lines_between_queries: 1,
+        dialect: dialect.sqlformat_dialect(),
+        ..FormatOptions::default()
+    };
 
-fn clause_match(previous: &str, current: &str) -> bool {
-    if current == "GROUP" || current == "ORDER" {
-        return true;
-    }
-    if current == "BY" {
-        return false;
-    }
-    CLAUSE_KEYWORDS.contains(&current)
-        && previous != "GROUP"
-        && previous != "ORDER"
-        && !matches!(current, "ON" | "ALL")
-}
+    let formatted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sqlformat::format(text, &QueryParams::None, &options)
+    }))
+    .map_err(|_| "SQL formatter failed".to_string())?;
 
-fn apply_case(word: &str, keyword: bool, case: KeywordCase) -> String {
-    if !keyword {
-        return word.to_string();
+    if minify {
+        // 与 Tauri 的 `formatted.replace(/\s+/g, ' ').trim()` 同语义。
+        Ok(formatted.split_whitespace().collect::<Vec<_>>().join(" "))
+    } else {
+        Ok(formatted)
     }
-    match case {
-        KeywordCase::Upper => word.to_uppercase(),
-        KeywordCase::Lower => word.to_lowercase(),
-        KeywordCase::Preserve => word.to_string(),
-    }
-}
-
-fn needs_space(output: &str, token: &Token) -> bool {
-    match token {
-        Token::Quoted(value) => {
-            let tight = matches!(value.as_str(), "," | ")" | "." | ";" | "(");
-            !tight && !output.ends_with('(') && !output.ends_with('.')
-        }
-        Token::Comment(_) => !output.ends_with(' '),
-        Token::Word(_) => true,
-    }
-}
-
-fn tokenize(text: &str) -> Vec<Token> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut tokens = Vec::new();
-    let mut index = 0;
-    while index < chars.len() {
-        let ch = chars[index];
-        if ch.is_whitespace() {
-            index += 1;
-            continue;
-        }
-        if ch == '\'' || ch == '"' || ch == '`' || ch == '[' {
-            let close = if ch == '[' { ']' } else { ch };
-            let start = index;
-            index += 1;
-            while index < chars.len() {
-                if chars[index] == close {
-                    index += 1;
-                    break;
-                }
-                index += 1;
-            }
-            tokens.push(Token::Quoted(chars[start..index].iter().collect()));
-            continue;
-        }
-        if ch == '-' && chars.get(index + 1) == Some(&'-') {
-            let start = index;
-            while index < chars.len() && chars[index] != '\n' {
-                index += 1;
-            }
-            tokens.push(Token::Comment(chars[start..index].iter().collect()));
-            continue;
-        }
-        if ch == '/' && chars.get(index + 1) == Some(&'*') {
-            let start = index;
-            index += 2;
-            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
-                index += 1;
-            }
-            index = (index + 2).min(chars.len());
-            tokens.push(Token::Comment(chars[start..index].iter().collect()));
-            continue;
-        }
-        if ch == '(' || ch == ')' || ch == ',' || ch == ';' || ch == '.' {
-            tokens.push(Token::Quoted(ch.to_string()));
-            index += 1;
-            continue;
-        }
-        let start = index;
-        while index < chars.len()
-            && !chars[index].is_whitespace()
-            && !matches!(chars[index], '(' | ')' | ',' | ';' | '\'' | '"' | '`' | '[')
-        {
-            index += 1;
-        }
-        if start == index {
-            index += 1;
-            continue;
-        }
-        tokens.push(Token::Word(chars[start..index].iter().collect()));
-    }
-    tokens
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const SAMPLE: &str = "select a, b from t where x = 1";
+
     #[test]
-    fn uppercases_keywords_and_breaks_clauses() {
-        let output = format(
-            "select a, b from t where x = 1",
-            KeywordCase::Upper,
-            Indent::Two,
-            false,
-        );
-        assert!(output.starts_with("SELECT a, b"));
-        assert!(output.lines().any(|line| line.trim() == "FROM t"));
-        assert!(output.lines().any(|line| line.trim() == "WHERE x = 1"));
+    fn formats_every_dialect() {
+        for dialect in SqlDialect::ALL {
+            let output = format(SAMPLE, dialect, KeywordCase::Upper, Indent::Two, false).unwrap();
+            assert!(
+                !output.trim().is_empty(),
+                "{dialect:?} produced empty output"
+            );
+            assert!(output.contains("SELECT"), "{dialect:?}: {output}");
+            assert!(output.contains("FROM"), "{dialect:?}: {output}");
+        }
     }
 
     #[test]
-    fn preserves_strings_and_comments() {
-        let output = format(
-            "select 'from where', \"col\" from t -- note",
+    fn applies_keyword_case() {
+        let upper = format(
+            SAMPLE,
+            SqlDialect::StandardSql,
             KeywordCase::Upper,
             Indent::Two,
             false,
-        );
-        assert!(output.contains("'from where'"));
-        assert!(output.contains("\"col\""));
-        assert!(output.contains("-- note"));
+        )
+        .unwrap();
+        assert!(upper.contains("SELECT"));
+
+        let lower = format(
+            "SELECT A FROM T",
+            SqlDialect::StandardSql,
+            KeywordCase::Lower,
+            Indent::Two,
+            false,
+        )
+        .unwrap();
+        assert!(lower.contains("select"));
+        assert!(lower.contains("from"));
+        assert!(!lower.contains("SELECT"));
+
+        let preserved = format(
+            "Select A From T",
+            SqlDialect::StandardSql,
+            KeywordCase::Preserve,
+            Indent::Two,
+            false,
+        )
+        .unwrap();
+        assert!(preserved.contains("Select"));
+        assert!(preserved.contains("From"));
     }
 
     #[test]
-    fn minifies_to_single_line() {
+    fn applies_space_and_tab_indent() {
+        let four = format(
+            SAMPLE,
+            SqlDialect::StandardSql,
+            KeywordCase::Upper,
+            Indent::Four,
+            false,
+        )
+        .unwrap();
+        assert!(
+            four.lines().skip(1).any(|line| line.starts_with("    ")),
+            "{four}"
+        );
+
+        let tab = format(
+            SAMPLE,
+            SqlDialect::StandardSql,
+            KeywordCase::Upper,
+            Indent::Tab,
+            false,
+        )
+        .unwrap();
+        assert!(
+            tab.lines().skip(1).any(|line| line.starts_with('\t')),
+            "{tab}"
+        );
+    }
+
+    #[test]
+    fn minify_collapses_to_single_line() {
         let output = format(
             "select a,\n b\nfrom t",
+            SqlDialect::StandardSql,
             KeywordCase::Upper,
             Indent::Two,
             true,
-        );
+        )
+        .unwrap();
         assert!(!output.contains('\n'));
+        assert!(!output.contains("  "));
         assert!(output.starts_with("SELECT a, b"));
     }
 
     #[test]
-    fn handles_lower_and_preserve_case() {
-        assert!(
-            format("SELECT A FROM T", KeywordCase::Lower, Indent::Two, false).contains("select")
-        );
-        assert!(format("Select A", KeywordCase::Preserve, Indent::Two, false).contains("Select"));
+    fn preserves_postgres_and_sqlserver_syntax() {
+        let postgres = format(
+            "SELECT ARRAY[]::UUID[] FROM t",
+            SqlDialect::PostgreSql,
+            KeywordCase::Preserve,
+            Indent::Two,
+            false,
+        )
+        .unwrap();
+        assert!(postgres.contains("ARRAY[]::UUID[]"), "{postgres}");
+
+        let sqlserver = format(
+            "select [user name] from [order]",
+            SqlDialect::TransactSql,
+            KeywordCase::Upper,
+            Indent::Two,
+            false,
+        )
+        .unwrap();
+        assert!(sqlserver.contains("[user name]"), "{sqlserver}");
+        assert!(sqlserver.contains("[order]"), "{sqlserver}");
     }
 
     #[test]
     fn empty_input_is_empty() {
-        assert_eq!(format("   ", KeywordCase::Upper, Indent::Two, false), "");
+        assert_eq!(
+            format(
+                "   ",
+                SqlDialect::StandardSql,
+                KeywordCase::Upper,
+                Indent::Two,
+                false
+            )
+            .unwrap(),
+            ""
+        );
     }
 }

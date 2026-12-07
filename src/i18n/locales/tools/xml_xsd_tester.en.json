@@ -1,9 +1,10 @@
 {
   "tools.xml_xsd_tester.xml_invalid": "Invalid XML:",
   "tools.xml_xsd_tester.xsd_invalid": "Invalid XSD:",
+  "tools.xml_xsd_tester.validation_failed": "Validation failed:",
   "tools.xml_xsd_tester.structure_ok": "XML is valid against the XSD",
-  "tools.xml_xsd_tester.idle_hint": "Enter an XSD and XML to run real XSD validation (libxml2)",
+  "tools.xml_xsd_tester.idle_hint": "Enter an XSD and XML to run real XSD validation",
   "tools.xml_xsd_tester.validating": "Validating…",
-  "tools.xml_xsd_tester.degraded_note": "Degraded validation: XML well-formedness and root declaration only; full XSD semantics are not evaluated.",
+  "tools.xml_xsd_tester.input_too_large": "{side} input exceeds the 2 MB limit; validation was skipped.",
   "tools.xml_xsd_tester.validate": "Validate"
 }
