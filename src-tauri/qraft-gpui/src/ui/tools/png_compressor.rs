@@ -1387,7 +1387,7 @@ fn colors_for_index(index: usize) -> usize {
         .unwrap_or(192)
 }
 
-/// 无损等级索引 → OxiPNG preset（1 / 2 / 4 / 6）。
+/// 无损等级索引 → `OxiPNG` preset（1 / 2 / 4 / 6）。
 fn level_for_index(index: usize) -> u8 {
     LOSSLESS_LEVELS[index.min(LOSSLESS_LEVELS.len() - 1)]
 }
