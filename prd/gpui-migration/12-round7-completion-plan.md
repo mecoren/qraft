@@ -57,30 +57,33 @@
 
 | 节点 | 任务 | 交付标准 | 验证 |
 | ---- | ---- | -------- | ---- |
-| 2-1 | 文本比较内联视图：并排 / 内联分段控件，内联按对齐行渲染 `-`/`+`/上下文，差异行红绿底 | 与 Tauri `inlineMode` 观感一致 | 单测 + 截图 |
-| 2-2 | 内联模式与导航/只看差异/统计联动；编辑仍走并排（内联只读，UI 明示） | 模式切换不丢内容 | 单测 |
+| 2-1 | 文本比较内联视图：并排 / 内联分段控件，内联按对齐行渲染 `-`/`+`/上下文，差异行红绿底，修改侧可编辑 | 与 Tauri `inlineMode` 观感一致 | 单测 + 截图 |
+| 2-2 | 内联模式与导航/只看差异/统计联动；同步滚动开关；只看差异在编辑器中隐藏未变更行（保留 3 行上下文） | 模式切换不丢内容 | 单测 |
 | 2-3 | 正则 flags 补全：`g/i/m/s/x/U/u/y/R` 九枚与 Tauri 同排布；U/R 映射 `swap_greed`/`crlf`，g/u/y 接受但忽略 | 与后端 flags 契约一致 | 单测 |
-| 2-4 | 正则计时 + 截断徽标 + 错误定位：`durationMs`、文本/匹配截断提示、编译错误列号点击定位 | 与 `regex_live` 输出字段同义 | 单测 |
-| 2-5 | 提交 | `feat(gpui): 文本比较内联视图与正则 flags 补全` | fmt/clippy/test |
+| 2-4 | 正则截断徽标（文本 1MB / 匹配 5000）+ 错误列定位（`@N` + 点击聚焦选中）+ 匹配列表 200 条先渲染可继续加载 | 与 `regex_live` 输出字段同义 | 单测 |
+| 2-5 | 正则 Unit tests 模式：用例增删、Should match 断言、运行统计、pattern 无效提示 | 与 Tauri 同语义 | 单测 |
+| 2-6 | 正则 Tools 模式：六语言代码生成 + 解释树（token 级） | 可复制、可读 | 单测 |
+| 2-7 | 提交 | `feat(gpui): 文本比较内联视图与正则模式补全` | fmt/clippy/test |
 
 ### R7-3 图片元数据 + 证书解码（D3，1 天）
 
 | 节点 | 任务 | 交付标准 | 验证 |
 | ---- | ---- | -------- | ---- |
-| 3-1 | `image-metadata` 纯函数库移植：PNG chunk 表、JPEG EXIF（IFD0/ExifIFD/GPS）、WebP/GIF/BMP 容器头、文本块 | 字段与 Tauri `image-metadata-utils.ts` 同义 | 单测（真实样本） |
+| 3-1 | `image-metadata` 纯函数库移植：PNG chunk 表（≤200）、JPEG EXIF 30 项白名单（IFD0 + ExifSubIFD）、WebP/GIF/BMP 容器头、tEXt/zTXt/iTXt、DPI/透明/帧数/背景 | 字段与 Tauri `image-metadata-utils.ts` 同义 | 单测（真实样本） |
 | 3-2 | 报告视图：文件 / 结构 / EXIF / 文本 / chunk 分节 + 一键复制报告 | 与 Tauri 分节一致 | 单测 + 截图 |
-| 3-3 | 证书扩展：KeyUsage、EKU、BasicConstraints、SKI、AKI、AIA、CRL DP、CertificatePolicies、critical 标记 | 与 Tauri `@peculiar/x509` 展示同义 | 单测（真实证书） |
-| 3-4 | ASN.1 原文视图 + 复制 | 可展开/复制 | 单测 |
+| 3-3 | 证书扩展：SAN、KeyUsage、EKU、BasicConstraints 摘要；其余扩展列类型 + critical；自签名判断 | 与 Tauri `@peculiar/x509` 展示同义 | 单测（真实证书） |
+| 3-4 | ASN.1 原文视图 + 整份报告复制（不含 ASN.1 与 PEM） | 与 Tauri 复制格式同义 | 单测 |
 | 3-5 | 提交 | `feat(gpui): 图片元数据全量解析与证书扩展补全` | fmt/clippy/test |
 
 ### R7-4 PNG 批量 + SQL 方言 + XSD 真校验（D3 下午–D4，1.5 天）
 
 | 节点 | 任务 | 交付标准 | 验证 |
 | ---- | ---- | -------- | ---- |
-| 4-1 | PNG 批量队列：多文件入队、逐项状态/进度、统一参数、批量结果列表与逐个导出 | 与 Tauri `image-batch` 同语义 | 单测 |
-| 4-2 | SQL 真方言：接入 `sqlformat` crate（Generic/PostgreSQL/SQL Server 映射），12 方言选项、关键字大小写、缩进/Tab、压缩 | 输出与 npm `sql-formatter` 同档（差异登记） | 单测 |
-| 4-3 | XSD 真校验：评估并接入 `xsd-schema`（纯 Rust XSD 1.0/1.1），保留错误行号与消息；依赖过重则维持子集并在 UI 明示 | 真实 XSD 校验通过 | 单测（合法/非法样本） |
-| 4-4 | 提交 | `feat(gpui): PNG 批量、SQL 方言与 XSD 校验` | fmt/clippy/test |
+| 4-1 | PNG 批量队列：≥2 文件入队、逐项状态、统一参数、批量压缩/下载/清空、汇总 | 与 Tauri `image-batch` 同语义 | 单测 |
+| 4-2 | PNG 参数对齐：OxiPNG 1/2/4/6 等级 + 有损固定 64/128/192/255 四档 + Floyd 抖动 | 与 `media/png.rs` 参数一致 | 单测 |
+| 4-3 | SQL 真方言：接入 `sqlformat`（Generic/PostgreSQL/SQL Server 映射），12 方言选项、关键字大小写、缩进/Tab、minify；改为实时格式化 | 与 npm `sql-formatter` 同档（差异登记） | 单测 |
+| 4-4 | XSD 真校验：接入 `xsd-schema`（纯 Rust XSD 1.0），错误列表 + 行号，400ms 防抖，XML/XSD 分侧预检 | 合法/非法样本判定与 libxml2 一致 | 单测（合法/非法样本） |
+| 4-5 | 提交 | `feat(gpui): PNG 批量、SQL 方言与 XSD 校验` | fmt/clippy/test |
 
 ### R7-5 壳层 popout 与系统集成（D4 下午，0.5 天）
 
@@ -97,7 +100,7 @@
 | ---- | ---- | -------- | ---- |
 | 6-1 | 43 工具逐项对照 Tauri：配置栏（caption 微标签 / h-7 / 分段控件）、主区左右分栏契约、26px 标题栏、空态双向居中、状态栏 | 审计表逐项「一致 / 已修 / 已登记差异」 | `13-round7-ui-audit.md` |
 | 6-2 | 4 页面 + 4 浮层：标题栏、侧栏、欢迎、历史、扩展、设置、关于、搜索、命令面板 | 同上 | 截图 |
-| 6-3 | hover / active / focus / 动效抽查（167ms / 150ms / 120ms）与 `reduce_motion` | 无样式断裂 | 截图 |
+| 6-3 | hover / active / focus / 动效抽查：遮罩 167ms 线性；浮层 250ms 96% 缩放入场 + 83ms 淡入、167ms 退场；Toast 250ms 滑入 / 167ms 退场 / 2.5s 停留；菜单 167ms；`reduce_motion` 直落 | 与 Argus 规范一致，无样式断裂 | 截图 + 无头测试 |
 | 6-4 | 修正本轮发现的所有可修偏差 | 审计表无「待修」 | fmt/clippy/test |
 | 6-5 | 提交 | `fix(gpui): UI 偏差审计修正` | fmt/clippy/test |
 
@@ -135,17 +138,18 @@
 
 | 区域 | 差距 | Tauri 基准 | GPUI 现状 | 本轮 |
 | ---- | ---- | ---------- | --------- | ---- |
-| json_formatter | 文档固定 / 重命名 / 关闭确认 / 每文档缩进 | `JsonFormatter.tsx` 多文档工作流 | 已有 tabs/历史，缺上述四项 | R7-1 |
-| text_compare | 内联视图 | `TextDiffView.tsx` `inlineMode` | 仅并排 + 对齐差异列表 | R7-2 |
-| regex_tester | 9 flags / 耗时 / 截断 / 错误定位 | `RegexTester.tsx` + `regex_live` | 4 flags、无耗时/截断徽标 | R7-2 |
-| image_metadata | PNG chunk / JPEG EXIF / 容器头 / 报告复制 | `image-metadata-utils.ts` | 仅格式/尺寸/IHDR 摘要 | R7-3 |
-| certificate_decoder | 扩展全集 / ASN.1 / critical | `certificate-utils.ts` | 仅 SAN | R7-3 |
-| png_compressor | 多文件批量队列 / 逐个导出 | `image-batch.ts` | 单文件 | R7-4 |
-| sql_formatter | 真方言解析 | npm `sql-formatter` 12 方言 | 选项仅外观 | R7-4 |
-| xml_xsd_tester | 真实 XSD 校验 | libxml2 WASM | 子集校验 + 降级提示 | R7-4 |
-| popout | 关闭回写 / 状态共享 | `rehydrateToolStateFromPopout` | 独立实体、不写回 | R7-5 |
+| json_formatter | 文档固定 / 重命名 / 关闭确认（一律弹）/ 每文档缩进 / 内容派生标题 / 文档持久化 | `jsonFormatterStore.ts`、`JsonFormatter.tsx` | 已有 tabs/历史，缺上述全部文档工作流 | R7-1 |
+| text_compare | 内联视图 + 行内折叠 + 同步滚动开关 + 只看差异作用于编辑器 + 行对齐 view zone | `TextDiffView.tsx` | 仅并排 + 对齐差异列表；同步滚动恒开 | R7-2 |
+| regex_tester | 9 flags / 截断徽标 / 错误列定位 / Unit tests / Tools（调试器 + 六语言代码生成） | `RegexTester.tsx`、`regex_lab/mod.rs` | 4 flags、Match/Replace 两模式；耗时已有 | R7-2 |
+| image_metadata | 30 项 EXIF 白名单 / PNG tEXt·zTXt·iTXt / chunk 表（≤200）/ DPI·透明·帧数·背景 / 报告复制 | `image-metadata-utils.ts` | 仅格式/尺寸/IHDR 摘要 | R7-3 |
+| certificate_decoder | 扩展列表（SAN/KeyUsage/EKU/BC 摘要 + 其余类型与 critical）/ 自签名 / ASN.1 原文 / 整份报告复制 | `certificate-utils.ts`、`CertificateDecoder.tsx` | 仅 SAN | R7-3 |
+| png_compressor | 批量队列（≥2 文件）/ OxiPNG 1·2·4·6 / 固定 64·128·192·255 四档 / 批量下载 | `PngCompressor.tsx`、`image-batch.ts` | 单文件、百分比质量、固定 preset 4 | R7-4 |
+| sql_formatter | 12 方言真解析 / 实时格式化（无按钮）/ minify 折叠空白 | npm `sql-formatter` | 6 方言仅外观、显式按钮 | R7-4 |
+| xml_xsd_tester | 真实 XSD 校验（xsd-schema 纯 Rust）/ 错误列表 + 行号 / 400ms 防抖 / XML·XSD 分侧预检 | libxml2 WASM | 子集校验 + 降级提示、单条错误 | R7-4 |
+| popout | 关闭前 flush + 关闭后回写主窗（Tauri 方案，非共享实体） | `popout-sync.ts`、`App.tsx` | 独立实体、不写回 | R7-5 |
+| 动效工艺 | 遮罩 167ms 线性 + 面板 250ms 96% 缩放入场 / 83ms 淡入、167ms 退场；Toast 250ms 入场 / 167ms 退场 / 2.5s 停留；菜单 167ms；Tooltip 500ms；`reduce_motion` 直落 | Argus `dialogs/presence.rs`、`toasts.rs`、`menus.rs` | 浮层整体 150/167ms 淡入，Toast 150ms 淡入 | R7-6 |
 | PDF/Office/Markdown | — | — | 砍掉（CAP-02/03/04） | 不做 |
-| Monaco 多光标等 | — | — | 砍掉（CAP-01） | 不做 |
+| Monaco 多光标 / 折叠 / Minimap / LSP / view zone | — | — | 砍掉（CAP-01） | 不做（view zone 用对齐差异列表等价呈现并登记） |
 
 ---
 
