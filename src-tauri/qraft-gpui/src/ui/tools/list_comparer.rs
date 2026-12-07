@@ -203,7 +203,7 @@ impl ListComparerView {
             
         ];
 
-        let half = ((window.viewport_size().width.as_f32() - 300.) / 2.).max(150.);
+        let half = ((crate::ui::tools::config::viewport_size(window).0 - 300.) / 2.).max(150.);
         let split =
             gpui::component::h_resizable("list-compare-split")
                 .child(

@@ -18,9 +18,14 @@ public static class QraftCapture {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 }
 "@
+
+# 先声明 DPI 感知，否则 GetWindowRect/PrintWindow 在 175% 缩放下只拿到
+# 虚拟化后的局部区域，截图会被裁切。
+[QraftCapture]::SetProcessDPIAware() | Out-Null
 
 $proc = Get-Process -Name $ProcessName -ErrorAction Stop | Select-Object -First 1
 $hwnd = $proc.MainWindowHandle

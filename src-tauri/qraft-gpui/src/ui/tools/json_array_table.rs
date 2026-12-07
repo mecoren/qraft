@@ -369,7 +369,7 @@ impl JsonArrayTableView {
 
         let split = config::split_half(
             "json-array-table-split",
-            window.viewport_size().width.as_f32(),
+            crate::ui::tools::config::viewport_size(window).0,
             input_pane,
             table_pane.into_any_element(),
         );

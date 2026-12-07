@@ -1000,7 +1000,7 @@ impl Base64View {
 
         let split = config::split_half(
             "base64-split",
-            window.viewport_size().width.as_f32(),
+            crate::ui::tools::config::viewport_size(window).0,
             input_pane,
             output_pane,
         );

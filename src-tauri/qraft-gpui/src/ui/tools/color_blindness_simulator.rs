@@ -362,7 +362,7 @@ impl ColorBlindnessView {
                 .min_h_0()
                 .child(config::split_half(
                     "color-blindness-split",
-                    window.viewport_size().width.as_f32(),
+                    crate::ui::tools::config::viewport_size(window).0,
                     left_pane,
                     right_pane,
                 ))

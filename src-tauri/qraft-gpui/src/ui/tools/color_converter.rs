@@ -253,7 +253,7 @@ impl ColorConverterView {
 
         let split = config::split_half(
             "color-converter-split",
-            window.viewport_size().width.as_f32(),
+            crate::ui::tools::config::viewport_size(window).0,
             preview_pane,
             result_pane,
         );

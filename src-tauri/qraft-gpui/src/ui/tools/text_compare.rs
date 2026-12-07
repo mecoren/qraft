@@ -1161,11 +1161,11 @@ impl TextCompareView {
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
-        let editor_height = (window.viewport_size().height.as_f32() * 0.42).clamp(150., 460.);
+        let editor_height = (crate::ui::tools::config::viewport_size(window).1 * 0.42).clamp(150., 460.);
         let editors = render_editors(
             self,
             lang,
-            window.viewport_size().width.as_f32(),
+            crate::ui::tools::config::viewport_size(window).0,
             cx,
         );
         let result_pane = render_result_pane(self, lang, cx);

@@ -239,7 +239,7 @@ impl ImageMetadataView {
 
         let split = config::split_half(
             "image-metadata-split",
-            window.viewport_size().width.as_f32(),
+            crate::ui::tools::config::viewport_size(window).0,
             preview_pane,
             output_pane,
         );

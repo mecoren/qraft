@@ -920,7 +920,7 @@ impl DuplicateDetectorView {
             ))
             .child(div().flex_1().min_h_0().child(config::split_half(
                 "duplicate-split",
-                window.viewport_size().width.as_f32(),
+                crate::ui::tools::config::viewport_size(window).0,
                 input_pane,
                 result_pane,
             )))

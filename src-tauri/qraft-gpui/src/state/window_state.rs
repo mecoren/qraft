@@ -82,18 +82,21 @@ impl WindowStateEntry {
         }
     }
 
-    const fn restore_size(&self) -> gpui::Size<Pixels> {
+    /// 插件存物理像素，GPUI 布局用逻辑像素；按显示器缩放换算后还原。
+    fn restore_size(&self, scale: f32) -> gpui::Size<Pixels> {
+        let scale = scale.max(1.0);
         size(
-            px(self.width.max(MIN_WIDTH)),
-            px(self.height.max(MIN_HEIGHT)),
+            px((self.width / scale).max(MIN_WIDTH)),
+            px((self.height / scale).max(MIN_HEIGHT)),
         )
     }
 
     /// 生成用于 `WindowOptions::window_bounds` 的值。
-    pub fn window_bounds(&self, fallback: Bounds<Pixels>) -> WindowBounds {
+    pub fn window_bounds(&self, fallback: Bounds<Pixels>, scale: f32) -> WindowBounds {
+        let scale = scale.max(1.0);
         let windowed = self.restore_origin().map_or(fallback, |(x, y)| Bounds {
-            origin: point(px(x), px(y)),
-            size: self.restore_size(),
+            origin: point(px(x / scale), px(y / scale)),
+            size: self.restore_size(scale),
         });
         if self.fullscreen {
             WindowBounds::Fullscreen(windowed)
@@ -141,7 +144,13 @@ impl WindowStateStore {
 
     /// 记录窗口当前几何。最大化/全屏时保留已有的还原位置与还原尺寸。
     pub fn record_window(&mut self, label: &str, window: &Window) {
+        // 与 Tauri window-state 插件一致：文件里存物理像素。
+        let scale = window.scale_factor().max(1.0);
         let bounds = window.bounds();
+        let bounds = Bounds {
+            origin: point(bounds.origin.x * scale, bounds.origin.y * scale),
+            size: size(bounds.size.width * scale, bounds.size.height * scale),
+        };
         let maximized = window.is_maximized();
         let fullscreen = window.is_fullscreen();
         let entry = self.entries.entry(label.to_string()).or_default();
@@ -220,6 +229,21 @@ impl WindowStateStore {
     }
 }
 
+/// 系统当前 DPI 缩放（窗口创建前用于把插件存的物理像素换算成逻辑像素）。
+#[must_use]
+pub fn system_scale() -> f32 {
+    #[cfg(windows)]
+    {
+        // SAFETY: GetDpiForSystem 无参数、无副作用。
+        let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() };
+        f32::from(u16::try_from(dpi).unwrap_or(96)) / 96.
+    }
+    #[cfg(not(windows))]
+    {
+        1.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,7 +304,7 @@ mod tests {
             origin: point(px(0.), px(0.)),
             size: size(px(1200.), px(800.)),
         };
-        match entry.window_bounds(fallback) {
+        match entry.window_bounds(fallback, 1.0) {
             WindowBounds::Maximized(bounds) => {
                 assert_eq!(bounds.origin.x.as_f32(), 97.);
                 assert_eq!(bounds.origin.y.as_f32(), 143.);
@@ -301,7 +325,7 @@ mod tests {
             origin: point(px(11.), px(22.)),
             size: size(px(1200.), px(800.)),
         };
-        match entry.window_bounds(fallback) {
+        match entry.window_bounds(fallback, 1.0) {
             WindowBounds::Windowed(bounds) => {
                 assert_eq!(bounds.origin.x.as_f32(), 11.);
                 assert_eq!(bounds.origin.y.as_f32(), 22.);

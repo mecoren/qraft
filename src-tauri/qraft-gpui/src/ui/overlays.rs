@@ -29,8 +29,7 @@ pub fn render(
     window: &mut Window,
     cx: &Context<QraftShell>,
 ) -> AnyElement {
-    let viewport = window.viewport_size();
-    let viewport = (viewport.width.as_f32(), viewport.height.as_f32());
+    let viewport = crate::ui::tools::config::viewport_size(window);
     let rect = shell.overlay_rect(overlay, viewport);
     let panel = match overlay {
         Overlay::CommandPalette => command_palette(shell, cx),
@@ -74,12 +73,8 @@ pub fn render(
         .on_mouse_move(cx.listener(
             |this: &mut QraftShell, event: &gpui::MouseMoveEvent, window, cx| {
                 if this.is_overlay_dragging() {
-                    let viewport = window.viewport_size();
-                    this.update_overlay_drag(
-                        event.position,
-                        (viewport.width.as_f32(), viewport.height.as_f32()),
-                        cx,
-                    );
+                    let viewport = crate::ui::tools::config::viewport_size(window);
+                    this.update_overlay_drag(event.position, viewport, cx);
                 }
             },
         ))

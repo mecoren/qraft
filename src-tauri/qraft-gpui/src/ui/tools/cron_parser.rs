@@ -67,10 +67,12 @@ const WEEKDAY_KEYS: [&str; 7] = [
 pub struct CronParserView {
     expression: gpui::Entity<InputState>,
     count: gpui::Entity<InputState>,
-    timezone: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
+    timezone: gpui::Entity<SelectState<SearchableVec<String>>>,
     upcoming: gpui::Entity<TextareaState>,
     previous: gpui::Entity<TextareaState>,
     include_seconds: bool,
+    /// 时区下拉里「本地时区」的展示文案（选择后映射回 `local`）。
+    local_label: String,
     description: Option<String>,
     error: Option<String>,
     debounce: Option<Task<()>>,
@@ -94,9 +96,13 @@ impl CronParserView {
                 .placeholder("10")
                 .default_value("10")
         });
+        let local_label = i18n::t(lang, "tools.cron_parser.timezone_local").to_string();
+        let timezone_items = std::iter::once(local_label.clone())
+            .chain(TIMEZONES.iter().skip(1).map(ToString::to_string))
+            .collect::<Vec<String>>();
         let timezone = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(TIMEZONES.to_vec()),
+                SearchableVec::new(timezone_items),
                 Some(IndexPath::default().row(0)),
                 window,
                 cx,
@@ -127,19 +133,20 @@ impl CronParserView {
         });
         let timezone_sub = cx.subscribe(
             &timezone,
-            |this: &mut ToolView, _, _: &SelectEvent<SearchableVec<&'static str>>, cx| {
+            |this: &mut ToolView, _, _: &SelectEvent<SearchableVec<String>>, cx| {
                 if let Some(view) = this.cron_mut() {
                     view.schedule_run(cx);
                 }
             },
         );
-        Self {
+        let mut view = Self {
             expression,
             count,
             timezone,
             upcoming,
             previous,
             include_seconds: false,
+            local_label,
             description: None,
             error: None,
             debounce: None,
@@ -148,7 +155,10 @@ impl CronParserView {
             _expression_sub: expression_sub,
             _count_sub: count_sub,
             _timezone_sub: timezone_sub,
-        }
+        };
+        // 打开即按默认表达式解析一次（Tauri 的 useEffect 首跑）。
+        view.run(window, cx);
+        view
     }
 
     /// 300ms 防抖后再解析；输入连续变化只保留最后一拍。
@@ -173,12 +183,16 @@ impl CronParserView {
     }
 
     fn timezone_id(&self, cx: &Context<ToolView>) -> String {
-        self.timezone
+        let selected = self
+            .timezone
             .read(cx)
             .selected_value()
-            .copied()
-            .unwrap_or("local")
-            .to_string()
+            .map_or("local", String::as_str);
+        if selected == self.local_label || selected == "local" {
+            "local".to_string()
+        } else {
+            selected.to_string()
+        }
     }
 
     /// 解析表达式并刷新描述 / 接下来 / 之前三块结果。
@@ -392,7 +406,7 @@ impl CronParserView {
                             .text_color(theme.foreground)
                             .child(i18n::t(lang, "tools.cron_parser.expression_label")),
                     )
-                    .child(Input::new(&self.expression).w_full())
+                    .child(Input::new(&self.expression).small().w_full())
                     .when(!badges.is_empty(), |this| {
                         this.child(div().flex().flex_wrap().gap(px(4.)).children(badges))
                     })

@@ -2547,13 +2547,14 @@ impl QraftShell {
         let label = format!("{POPOUT_LABEL_PREFIX}{}", entry.id);
         let (width, height) = catalog::popout_size(entry);
         let fallback = Bounds::centered(None, size(px(width), px(height)), cx);
+        let scale = crate::state::window_state::system_scale();
         let window_bounds = self
             .shared
             .window_state
             .borrow()
             .get(&label)
             .map_or(WindowBounds::Windowed(fallback), |state| {
-                state.window_bounds(fallback)
+                state.window_bounds(fallback, scale)
             });
 
         let options = WindowOptions {
@@ -2637,6 +2638,7 @@ impl QraftShell {
 impl Render for QraftShell {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::boot::startup::first_frame();
         let background = cx.theme().background;
 
         let content = match self.view {
@@ -3322,8 +3324,7 @@ mod tests {
         let _ = cx.update_window(any, |_, window, cx| {
             shell.update(cx, |this, cx| {
                 this.open_overlay(Overlay::Settings, window, cx);
-                let viewport = window.viewport_size();
-                let vp = (viewport.width.as_f32(), viewport.height.as_f32());
+                let vp = crate::ui::tools::config::viewport_size(window);
                 let before = this.overlay_rect(Overlay::Settings, vp).expect("rect");
                 this.begin_overlay_move(
                     Overlay::Settings,
@@ -3332,14 +3333,10 @@ mod tests {
                     cx,
                 );
                 assert!(this.is_overlay_dragging());
-                this.update_overlay_drag(
-                    gpui::point(px(before.x + 40.), px(before.y + 30.)),
-                    vp,
-                    cx,
-                );
+                this.update_overlay_drag(gpui::point(px(before.x + 40.), px(before.y)), vp, cx);
                 let moved = this.overlay_rect(Overlay::Settings, vp).expect("rect");
-                assert_eq!(moved.x, before.x + 40.);
-                assert_eq!(moved.y, before.y + 30.);
+                let expected = moved_rect(before, (40., 0.), vp, crate::ui::settings::MIN_SIZE);
+                assert_eq!(moved, expected);
                 assert_eq!(moved.width, before.width);
                 this.end_overlay_drag(cx);
                 assert!(!this.is_overlay_dragging());
@@ -3366,7 +3363,7 @@ mod tests {
             actions::init(cx);
             let bounds = Bounds {
                 origin: Point::default(),
-                size: size(px(1200.), px(800.)),
+                size: size(px(1600.), px(1200.)),
             };
             let prefs_path = dir.join("prefs.json");
             let shared = super::test_shared(dir);

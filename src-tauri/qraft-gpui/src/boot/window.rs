@@ -36,12 +36,13 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
         size(px(DEFAULT_WINDOW_SIZE.0), px(DEFAULT_WINDOW_SIZE.1)),
         cx,
     );
+    let scale = crate::state::window_state::system_scale();
     let window_bounds = shared
         .window_state
         .borrow()
         .get(MAIN_WINDOW_LABEL)
         .map_or(WindowBounds::Windowed(fallback), |state| {
-            state.window_bounds(fallback)
+            state.window_bounds(fallback, scale)
         });
 
     let options = WindowOptions {
@@ -61,6 +62,7 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
     };
 
     gpui::open_window(options, cx, move |window, cx| {
+        crate::boot::startup::window_geometry(window);
         let shell = cx.new(|cx| {
             QraftShell::with_prefs(
                 PrefsStore::load(prefs_path()),

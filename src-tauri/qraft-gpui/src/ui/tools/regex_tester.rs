@@ -612,7 +612,7 @@ impl RegexTesterView {
 
         let split = config::split_half(
             "regex-split",
-            window.viewport_size().width.as_f32(),
+            crate::ui::tools::config::viewport_size(window).0,
             left,
             right.into_any_element(),
         );

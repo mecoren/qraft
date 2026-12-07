@@ -228,7 +228,7 @@ impl GzipCodecView {
 
         let split = config::split_half(
             "gzip-split",
-            window.viewport_size().width.as_f32(),
+            crate::ui::tools::config::viewport_size(window).0,
             input_pane,
             output_pane.into_any_element(),
         );

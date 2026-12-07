@@ -697,3 +697,9 @@ pub fn highlight_for_path(path: &std::path::Path) -> &'static str {
         _ => "text",
     }
 }
+
+/// 窗口视口尺寸（GPUI `viewport_size` 已是逻辑像素，与布局 `px` 同单位）。
+pub fn viewport_size(window: &gpui::Window) -> (f32, f32) {
+    let size = window.viewport_size();
+    (size.width.as_f32(), size.height.as_f32())
+}

@@ -188,7 +188,7 @@ impl HmacView {
                     .child(config::text_editor(&self.output, true, 2, cx)),
             );
 
-        let half = ((window.viewport_size().width.as_f32() - 300.) / 2.).max(180.);
+        let half = ((crate::ui::tools::config::viewport_size(window).0 - 300.) / 2.).max(180.);
         let split = gpui::component::h_resizable("hmac-split")
             .child(
                 gpui::component::resizable_panel()

@@ -174,13 +174,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                     cx.listener(
                         |this: &mut QraftShell, event: &gpui::MouseDownEvent, window, cx| {
                             cx.stop_propagation();
-                            let viewport = window.viewport_size();
-                            this.begin_overlay_move(
-                                Overlay::About,
-                                event.position,
-                                (viewport.width.as_f32(), viewport.height.as_f32()),
-                                cx,
-                            );
+                            let viewport = crate::ui::tools::config::viewport_size(window);
+                            this.begin_overlay_move(Overlay::About, event.position, viewport, cx);
                         },
                     ),
                 )
@@ -287,12 +282,12 @@ fn resize_handles(cx: &Context<QraftShell>) -> Vec<AnyElement> {
                 cx.listener(
                     move |this: &mut QraftShell, event: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        let viewport = window.viewport_size();
+                        let viewport = crate::ui::tools::config::viewport_size(window);
                         this.begin_overlay_resize(
                             Overlay::About,
                             corner,
                             event.position,
-                            (viewport.width.as_f32(), viewport.height.as_f32()),
+                            viewport,
                             cx,
                         );
                     },

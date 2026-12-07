@@ -1630,7 +1630,7 @@ impl TextProcessorView {
 
         let split = config::split_half(
             "json-minifier-split",
-            window.viewport_size().width.as_f32(),
+            crate::ui::tools::config::viewport_size(window).0,
             input_pane,
             output_pane,
         );

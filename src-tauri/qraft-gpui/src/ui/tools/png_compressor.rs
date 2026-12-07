@@ -509,7 +509,7 @@ impl PngCompressorView {
 
         let split = config::split_half(
             "png-compressor-split",
-            window.viewport_size().width.as_f32(),
+            crate::ui::tools::config::viewport_size(window).0,
             left_pane,
             right_pane,
         );

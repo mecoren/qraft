@@ -174,3 +174,21 @@ CARGO_TARGET_DIR=C:/qraft-target cargo build -p qraft-gpui --release
 - 回退单位是提交；Tauri 壳与 `src/` 前端零改动。
 - 删除 `qraft-gpui.exe` / `prefs.json` / 注册表项即可回到 Tauri 版。
 - 数据层只新增 GPUI 专属槽位，`config.json` 其它字段原样保留。
+
+## 8. 执行进度（2026-12-07）
+
+- R0 完成：在途第六轮批次（`e486535`）与计划入库。
+- R1 完成：设置 / 关于拖动、四角缩放、clamp、会话内几何（`3a25775`）。
+- R2 完成：侧栏 167ms 折叠、遮罩 167ms 淡入、`reduce_motion` 跳过（`2b8c36e`）。
+- R3 部分完成：文件哈希、IP 归属地、Cron 时区/描述/历史时间（`553e575`）；
+  JWT 状态与分节复制、进制逐项复制、二维码 SVG、CSV/TSV 下载、Base64 错误定位
+  （`4155320`）；IPv4 子网划分（`f7ca603`）。
+- R4 部分完成：便携版文件关联（HKCU、可撤销）与更新包信息（`d5bf8c9`）；
+  popout 状态写回未实现，已登记在 `11-round6-verification.md` §4。
+- R5 完成：启动埋点（`QRAFT_GPUI_STARTUP_TRACE[_FILE]`）；发现并修复高 DPI 窗口/
+  浮层/分栏单位换算与截图脚本 DPI 感知问题；release 实测写入 `11` 与
+  `evidence/performance-gpui.md`。
+- R6：门禁、冒烟、截图与最终提交按 `11-round6-verification.md` 收口。
+- 未纳入本轮且已登记的差距见 `11` §4（json_formatter 多文档 pin/重命名/关闭确认、
+  text_compare 内联 diff、image_metadata EXIF、certificate_decoder 扩展/ASN.1、
+  sql_formatter 真方言、xsd 完整校验、png 批量、regex flags 等）。

@@ -672,7 +672,7 @@ impl QrcodeToolView {
             ))
             .child(div().flex_1().min_h_0().child(config::split_half(
                 "qrcode-split",
-                window.viewport_size().width.as_f32(),
+                crate::ui::tools::config::viewport_size(window).0,
                 input_pane,
                 right_pane,
             )))

@@ -29,11 +29,14 @@ mod ui;
 
 #[cfg(windows)]
 fn main() {
+    boot::startup::init();
     boot::logging::init();
+    boot::startup::mark("logging");
     // 文件关联/命令行：路径在窗口建立前入队，由 QraftShell 首次构造时取走。
     let args: Vec<String> = std::env::args().skip(1).collect();
     boot::pending::push_args(args.clone());
 
+    boot::startup::mark("args");
     match boot::data_dir::AppData::init() {
         Ok(data) => {
             tracing::info!(
@@ -45,6 +48,7 @@ fn main() {
         Err(error) => tracing::warn!(?error, "failed to prepare data directories"),
     }
 
+    boot::startup::mark("data-dir");
     // 单实例：已有 GPUI 实例时提示并退出。mutex 用 `-gpui` 后缀，与 Tauri
     // 的 `-sim` 互不干扰（两壳可同时运行）。
     let Some(_instance) = boot::single_instance::SingleInstance::acquire() else {
@@ -54,16 +58,19 @@ fn main() {
         return;
     };
 
+    boot::startup::mark("single-instance");
     gpui::application()
         .with_assets(gpui::assets::AllAssets)
         .run(|cx| {
             gpui::init(cx);
             state::actions::init(cx);
+            boot::startup::mark("app-init");
 
             if let Err(error) = boot::window::open_main_window(cx) {
                 tracing::error!(?error, "failed to open main window");
                 cx.quit();
             }
+            boot::startup::mark("window-open");
         });
 }
 

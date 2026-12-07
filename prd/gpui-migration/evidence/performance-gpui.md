@@ -54,7 +54,7 @@ thin LTO + codegen-units=1，strip；45.7 MB exe）。测量脚本
 ## 2026-12-06 编辑器重写实测（release）
 
 环境同上一节（release，`qraft-gpui.exe`），工作区为 3 个 Tab（main.rs / package.json /
-39.4 MB 大文件 big.txt），测量脚本 `C:/Users/wait/AppData/Local/Temp/qraft-editor-perf.ps1`：
+39.4 MB 大文件 big.txt），测量脚本 `%TEMP%/qraft-editor-perf.ps1`：
 `ProcessStartInfo` 注入 `QRAFT_APP_IDENTIFIER=cn.wait.qraft.editor-test`，5ms 轮询
 `MainWindowHandle`，窗口可见后 4s 取工作集，再取 5s CPU 时间。首次运行含 Defender
 扫描为 2745 ms（同上一节口径），下表为热缓存读数。
@@ -93,3 +93,28 @@ thin LTO + codegen-units=1，strip；45.7 MB exe）。测量脚本
 - 43 工具 release 冒烟 `C:/qraft-capture/smoke.ps1`：`TOTAL 43 FAIL 0`。
 - 启动计时包含 PowerShell 启动、进程创建与句柄轮询开销，不是应用内部首帧耗时；
   横向比较应使用同一脚本的读数。
+
+## 2026-12-07 第六轮实测（release，175% DPI）
+
+环境：Windows 11 x64，显示 175%（168 DPI / 2194×1234 物理），release
+（thin LTO + codegen-units=1 + strip，50.7 MB exe）。脚本
+`%TEMP%/qraft-perf3.ps1`：`ProcessStartInfo` 注入
+`QRAFT_GPUI_STARTUP_TRACE=1` + `QRAFT_GPUI_STARTUP_TRACE_FILE`，20ms 轮询
+`MainWindowHandle`；窗口可见后再等 5s 读工作集，再 5s 读 CPU。
+
+| 轮次 | 外部可见 | app-init | first-frame | window-open | RSS |
+| ---- | -------- | -------- | ----------- | ----------- | --- |
+| 1 | 843 ms | 656 ms | 903 ms | 938 ms | 75.5 MB |
+| 2 | 780 ms | 622 ms | 824 ms | 875 ms | 62.3 MB |
+| 3 | 529 ms | 404 ms | 548 ms | 592 ms | 62.3 MB |
+
+- 内部阶段：`logging / args / data-dir / single-instance` 均 ≤1ms；主要成本是
+  `gpui::init`（文本系统 / DirectWrite 字体，约 400–650ms）与首帧
+  （shell 构建 + 首次布局/字形，约 150–250ms）。
+- 空闲 CPU（10s 采样，聚焦输入）：设置浮层 0%；欢迎页约 2.0%；关于页 2.5%；
+  文本比较 4.5%。读数包含光标闪烁与对应编辑器重绘；无持续动画或轮询空转
+  （剪贴板 / 转发队列按 1–1.5s 检查，无变化不 notify）。
+- 43 工具 release 冒烟：`TOTAL 43 FAIL 0`（`qraft-smoke.ps1`，逐个
+  `QRAFT_GPUI_TOOL` 启动并等待主窗口句柄）。
+- 本轮修复：`.window-state.json` 物理像素与 GPUI 逻辑像素换算（`system_scale`）、
+  浮层/分栏统一 `config::viewport_size`（逻辑）、截图脚本 `SetProcessDPIAware`。
