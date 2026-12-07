@@ -54,7 +54,7 @@ pub fn render(
         panel
     };
 
-    div()
+    let layer = div()
         .id("qraft-overlay")
         .test_support()
         .absolute()
@@ -87,13 +87,20 @@ pub fn render(
             MouseButton::Left,
             cx.listener(|this: &mut QraftShell, _, _, cx| this.end_overlay_drag(cx)),
         )
-        .child(panel)
-        .with_animation(
-            "qraft-overlay-fade",
-            Animation::new(Duration::from_millis(150)),
-            Styled::opacity,
-        )
-        .into_any_element()
+        .child(panel);
+
+    // 遮罩淡入 167ms（Argus scrim 同档）；减少动效时直接呈现。
+    if cx.reduce_motion() {
+        layer.into_any_element()
+    } else {
+        layer
+            .with_animation(
+                "qraft-overlay-fade",
+                Animation::new(Duration::from_millis(167)),
+                Styled::opacity,
+            )
+            .into_any_element()
+    }
 }
 
 /// 面板骨架：固定宽高、圆角边框、焦点与 Esc 处理。

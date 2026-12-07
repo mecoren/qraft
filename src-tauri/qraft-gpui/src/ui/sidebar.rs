@@ -12,18 +12,23 @@ use gpui::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
+use std::time::Duration;
+
 use gpui::{
-    Context, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, Window, div, px,
+    Animation, AnimationExt as _, AnyElement, Context, Hsla, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, div,
+    px,
 };
 
 use crate::catalog::{self, Category, Entry};
 use crate::i18n;
 use crate::ui::shell::{self, Overlay, QraftShell, View};
 
-const SIDEBAR_WIDTH: f32 = 224.;
-const SIDEBAR_COLLAPSED: f32 = 56.;
+pub const SIDEBAR_WIDTH: f32 = 224.;
+pub const SIDEBAR_COLLAPSED: f32 = 56.;
 const ROW_HEIGHT: f32 = 30.;
+/// 折叠 / 展开宽度过渡（Argus 导航栏同档）。
+const COLLAPSE_ANIMATION: Duration = Duration::from_millis(167);
 
 /// 渲染侧栏。
 #[allow(clippy::too_many_lines)] // 单一视图树，拆分会割裂布局阅读顺序
@@ -51,7 +56,6 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
     let column = div()
         .id("qraft-sidebar")
         .test_support()
-        .w(px(width))
         .h_full()
         .flex_shrink_0()
         .flex()
@@ -63,17 +67,20 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
         .text_color(foreground);
 
     if collapsed {
-        return render_rail(
+        return animated_width(
+            render_rail(
+                shell,
+                column,
+                border,
+                foreground,
+                muted,
+                hover,
+                item_background,
+                cx,
+            ),
             shell,
-            column,
-            border,
-            foreground,
-            muted,
-            hover,
-            item_background,
-            cx,
-        )
-        .into_any_element();
+            width,
+        );
     }
 
     // 顶栏：折叠按钮 + 搜索框（Tauri 的汉堡与搜索同一行）。
@@ -242,57 +249,73 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
 
     let active_overlay = shell.overlay();
 
-    column
-        .child(list)
-        .child(
-            div()
-                .flex_shrink_0()
-                .border_t_1()
-                .border_color(border)
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .px(px(6.))
-                .py(px(6.))
-                .child(footer_row(
-                    "sidebar-extensions",
-                    "puzzle",
-                    shell::label(shell, "chrome.sidebar.manage_extensions"),
-                    view == View::Extensions,
-                    foreground,
-                    muted,
-                    hover,
-                    item_background,
-                    item_foreground,
-                    cx,
-                    QraftShell::show_extensions,
-                ))
-                .child(footer_row(
-                    "sidebar-settings",
-                    "settings",
-                    shell::label(shell, "settings.title"),
-                    active_overlay == Some(Overlay::Settings),
-                    foreground,
-                    muted,
-                    hover,
-                    item_background,
-                    item_foreground,
-                    cx,
-                    |this, window, cx| this.open_overlay(Overlay::Settings, window, cx),
-                ))
-                .child(footer_row(
-                    "sidebar-about",
-                    "info",
-                    shell::label(shell, "chrome.about.title"),
-                    active_overlay == Some(Overlay::About),
-                    foreground,
-                    muted,
-                    hover,
-                    item_background,
-                    item_foreground,
-                    cx,
-                    |this, window, cx| this.open_overlay(Overlay::About, window, cx),
-                )),
+    let column = column.child(list).child(
+        div()
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(border)
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .px(px(6.))
+            .py(px(6.))
+            .child(footer_row(
+                "sidebar-extensions",
+                "puzzle",
+                shell::label(shell, "chrome.sidebar.manage_extensions"),
+                view == View::Extensions,
+                foreground,
+                muted,
+                hover,
+                item_background,
+                item_foreground,
+                cx,
+                QraftShell::show_extensions,
+            ))
+            .child(footer_row(
+                "sidebar-settings",
+                "settings",
+                shell::label(shell, "settings.title"),
+                active_overlay == Some(Overlay::Settings),
+                foreground,
+                muted,
+                hover,
+                item_background,
+                item_foreground,
+                cx,
+                |this, window, cx| this.open_overlay(Overlay::Settings, window, cx),
+            ))
+            .child(footer_row(
+                "sidebar-about",
+                "info",
+                shell::label(shell, "chrome.about.title"),
+                active_overlay == Some(Overlay::About),
+                foreground,
+                muted,
+                hover,
+                item_background,
+                item_foreground,
+                cx,
+                |this, window, cx| this.open_overlay(Overlay::About, window, cx),
+            )),
+    );
+
+    animated_width(column, shell, width)
+}
+
+/// 侧栏宽度：首次渲染直接使用目标值；折叠切换时按 167ms 插值（与 Argus 导航栏同档）。
+fn animated_width<E>(element: E, shell: &QraftShell, target: f32) -> AnyElement
+where
+    E: Styled + IntoElement + 'static,
+{
+    let Some((epoch, from)) = shell.sidebar_transition() else {
+        return element.w(px(target)).into_any_element();
+    };
+    element
+        .with_animation(
+            format!("sidebar-width-{epoch}"),
+            Animation::new(COLLAPSE_ANIMATION),
+            move |el, delta| el.w(px((target - from).mul_add(delta, from))),
         )
         .into_any_element()
 }
@@ -308,7 +331,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
     hover: Hsla,
     item_background: Hsla,
     cx: &Context<QraftShell>,
-) -> impl IntoElement {
+) -> E {
     let lang = shell.lang();
     let view = shell.view();
     let current_id = shell.current_tool().map(|entry| entry.id);

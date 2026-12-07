@@ -348,6 +348,8 @@ pub struct QraftShell {
     lang: Lang,
     palette: PaletteId,
     sidebar_collapsed: bool,
+    /// 侧栏宽度过渡：`(epoch, from_width)`；首次启动为 `None`，不播放入场动画。
+    sidebar_transition: Option<(u64, f32)>,
     /// 侧栏搜索框；输入即过滤，Esc 清空（浮层关闭由 overlay 捕获）。
     search: Entity<InputState>,
     /// 命令面板搜索框；每次打开重置。
@@ -702,6 +704,7 @@ impl QraftShell {
             lang,
             palette,
             sidebar_collapsed: prefs.data().sidebar_collapsed,
+            sidebar_transition: None,
             search,
             palette_input,
             search_query: String::new(),
@@ -855,6 +858,11 @@ impl QraftShell {
 
     pub const fn sidebar_collapsed(&self) -> bool {
         self.sidebar_collapsed
+    }
+
+    /// 侧栏宽度过渡状态：`(epoch, from_width)`；`None` 表示直接使用目标宽度。
+    pub const fn sidebar_transition(&self) -> Option<(u64, f32)> {
+        self.sidebar_transition
     }
 
     pub const fn view(&self) -> View {
@@ -1118,7 +1126,19 @@ impl QraftShell {
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        let from = if self.sidebar_collapsed {
+            crate::ui::sidebar::SIDEBAR_COLLAPSED
+        } else {
+            crate::ui::sidebar::SIDEBAR_WIDTH
+        };
         self.sidebar_collapsed = !self.sidebar_collapsed;
+        // 减少动效：直接切换；否则用单调 epoch 触发一次 167ms 宽度过渡。
+        self.sidebar_transition = if cx.reduce_motion() {
+            None
+        } else {
+            let epoch = self.sidebar_transition.map_or(1, |(epoch, _)| epoch + 1);
+            Some((epoch, from))
+        };
         self.prefs.data_mut().sidebar_collapsed = self.sidebar_collapsed;
         self.prefs.save();
         cx.notify();
@@ -3350,6 +3370,10 @@ mod tests {
 
             shell.update(cx, QraftShell::toggle_sidebar);
             window.draw(cx).clear(cx);
+            // 折叠宽度 167ms 过渡：推进时钟后再取布局。
+            cx.background_executor()
+                .advance_clock(std::time::Duration::from_millis(200));
+            window.draw(cx).clear(cx);
             let collapsed = window
                 .try_find("qraft-sidebar")
                 .expect("sidebar must render collapsed")
@@ -3740,6 +3764,26 @@ mod tests {
         let _ = cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
             assert!(shell.read(cx).sidebar_collapsed());
+        });
+    }
+
+    #[gpui::test]
+    fn sidebar_toggle_records_width_transition(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_handle, shell) = open_shell(cx, dir.path());
+
+        shell.update(cx, |this, cx| {
+            assert_eq!(this.sidebar_transition(), None);
+            this.toggle_sidebar(cx);
+            assert_eq!(
+                this.sidebar_transition(),
+                Some((1, crate::ui::sidebar::SIDEBAR_WIDTH))
+            );
+            this.toggle_sidebar(cx);
+            assert_eq!(
+                this.sidebar_transition(),
+                Some((2, crate::ui::sidebar::SIDEBAR_COLLAPSED))
+            );
         });
     }
 }
