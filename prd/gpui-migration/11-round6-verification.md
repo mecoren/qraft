@@ -63,12 +63,15 @@
 | 项 | 结果 |
 | --- | --- |
 | `cargo test -p qraft-gpui` | 403 passed / 0 failed |
-| `cargo test -p qraft-runtime` | 77 passed（含 5 项 ip_lookup） |
+| `cargo test -p qraft-core` | 261 passed / 0 failed |
+| 根包 `cargo test`（Tauri + core + runtime） | 全绿 |
+| `cargo test -p qraft-runtime` | 82 passed（含 5 项 ip_lookup） |
 | `cargo clippy -p qraft-gpui --all-targets -- -D warnings` | 通过 |
 | `cargo fmt --check -p qraft-gpui` | 通过 |
 | `gen-gpui-i18n --check` | 一致（2185 keys，zh 缺 5 / en 缺 0） |
 | `pnpm vitest run src/en-locale-sweep.test.tsx` | 8 passed |
-| 43 工具 release 冒烟 | `TOTAL 43 FAIL 0` |
+| `pnpm test`（全量） | 190 文件 / 2217 用例通过（第二次全量；首次与 release 构建并行时 1 例超时，单独重跑全量通过） |
+| 43 工具 release 冒烟 | `TOTAL 43 FAIL 0`（连续两轮；首轮与全量 vitest 并行时出现 14 例启动超时，串行重跑两次均通过） |
 | release 性能 | 见 §3（内部首帧 548–903ms，RSS 62–78MB，空闲 CPU 0–4.5%） |
 
 ## 3. 性能实测（release，2026-12-07）
@@ -117,8 +120,9 @@
 
 ## 5. 证据与回退
 
-- 截图（DPI 感知重拍）：`evidence/r6-settings-general.png`、`r6-about.png`、
-  `r6-json-formatter.png`、`r6-cron-parser.png`、`r6-ip-parser.png`、`r6-text-editor.png`。
+- 截图（DPI 感知重拍，按仓库新规**仅本地留存、不入库**）：`evidence/r6-settings-general.png`、
+  `r6-about.png`、`r6-json-formatter.png`、`r6-cron-parser.png`、`r6-ip-parser.png`、
+  `r6-text-editor.png`。
 - 冒烟：`TOTAL 43 FAIL 0`（43 个 toolId 逐个启动并等待主窗口句柄）。
 - 性能：`evidence/performance-gpui.md` 第六轮小节。
 - 回退：Tauri 壳与 `src/` 前端未改；删除 `qraft-gpui` 构建产物、`prefs.json` 与
