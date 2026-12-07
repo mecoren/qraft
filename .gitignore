@@ -72,4 +72,5 @@ coverage/
 # evidence/ 目录只提交 .md 文字记录,截图留本地)
 gui-test-screenshots/
 prd/gpui-migration/evidence/*.png
+prd/gpui-migration/evidence/**/*.png
 prd/gpui-migration/baseline/*.png

@@ -932,7 +932,8 @@ impl QraftShell {
         self.overlay
     }
 
-    /// 正在播放退场动画的浮层（仅渲染用；逻辑上已关闭）。
+    /// 正在播放退场动画的浮层（渲染与测试使用；逻辑上已关闭）。
+    #[allow(dead_code)] // 无头测试断言退场槽位
     pub const fn overlay_leaving(&self) -> Option<Overlay> {
         self.overlay_leaving
     }
@@ -1507,14 +1508,14 @@ impl QraftShell {
                 }
                 this.toasts[index].leaving = true;
                 cx.notify();
-                this.finish_toast_removal(id, window, cx);
+                Self::finish_toast_removal(id, window, cx);
             });
         })
         .detach();
     }
 
     /// 退场动画结束后从队列移除。
-    fn finish_toast_removal(&mut self, id: u64, window: &mut gpui::Window, cx: &mut Context<Self>) {
+    fn finish_toast_removal(id: u64, window: &mut gpui::Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, async_cx| {
             async_cx
                 .background_executor()

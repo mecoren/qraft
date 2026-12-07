@@ -20,7 +20,8 @@ pub fn enabled() -> bool {
     std::env::var_os("QRAFT_GPUI_STARTUP_TRACE").is_some()
 }
 
-/// 输出某个阶段的累计耗时。
+/// 输出某个阶段的累计耗时；`QRAFT_GPUI_STARTUP_TRACE_FILE` 存在时同时落文件
+/// （release 是无控制台的 windows 子系统，stderr 不可见）。
 pub fn mark(label: &str) {
     if !enabled() {
         return;
@@ -28,7 +29,24 @@ pub fn mark(label: &str) {
     let Some(start) = START.get() else {
         return;
     };
-    eprintln!("[startup] {label}: {} ms", start.elapsed().as_millis());
+    let line = format!("[startup] {label}: {} ms", start.elapsed().as_millis());
+    eprintln!("{line}");
+    append_trace_file(&line);
+}
+
+/// 把一行埋点追加到 `QRAFT_GPUI_STARTUP_TRACE_FILE`；写入失败不影响启动。
+fn append_trace_file(line: &str) {
+    use std::io::Write as _;
+    let Some(path) = std::env::var_os("QRAFT_GPUI_STARTUP_TRACE_FILE") else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{line}");
+    }
 }
 
 /// 首帧只记录一次（render 可能高频调用）。
@@ -57,14 +75,5 @@ pub fn window_geometry(window: &gpui::Window) {
         window.scale_factor()
     );
     eprintln!("{line}");
-    if let Some(path) = std::env::var_os("QRAFT_GPUI_STARTUP_TRACE_FILE") {
-        use std::io::Write as _;
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            let _ = writeln!(file, "{line}");
-        }
-    }
+    append_trace_file(&line);
 }

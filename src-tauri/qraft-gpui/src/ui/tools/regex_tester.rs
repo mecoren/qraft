@@ -261,6 +261,8 @@ pub struct RegexTesterView {
     codegen_language: CodegenLanguage,
     codegen_code: String,
     task: Option<Task<()>>,
+    /// 代次：大文本计算可能被下一次输入超前，旧结果不得覆盖新结果。
+    run_seq: u64,
     debounce: Option<Task<()>>,
     window_handle: AnyWindowHandle,
     subs: Vec<Subscription>,
@@ -321,6 +323,7 @@ impl RegexTesterView {
             codegen_language: CodegenLanguage::Rust,
             codegen_code: String::new(),
             task: None,
+            run_seq: 0,
             debounce: None,
             window_handle: window.window_handle(),
             subs: Vec::new(),
@@ -391,6 +394,8 @@ impl RegexTesterView {
 
     /// 本地计算一次 Regex Lab 输出；后台执行，避免大文本阻塞首帧。
     pub fn run(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.run_seq = self.run_seq.wrapping_add(1);
+        let seq = self.run_seq;
         let input = self.live_input(cx);
         self.error = None;
         self.loading = !input.pattern.is_empty();
@@ -414,6 +419,9 @@ impl RegexTesterView {
                 let Some(view) = this.regex_mut() else {
                     return;
                 };
+                if view.run_seq != seq {
+                    return;
+                }
                 let _ = lang;
                 view.task = None;
                 view.loading = false;
