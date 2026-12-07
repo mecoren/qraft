@@ -202,3 +202,16 @@ CARGO_TARGET_DIR=C:/qraft-target cargo build -p qraft-gpui --release
 - 回退单位是提交；Tauri 壳与 `src/` 前端零改动。
 - 新增依赖只在 `qraft-gpui`；删除依赖 + 恢复提交即可。
 - 数据层只新增 GPUI 专属槽位，旧数据保持可读。
+
+## 9. 执行进度（2026-12-08）
+
+- R7-0 完成：基线 403 → 435 GPUI 测试，计划与差距表入库。
+- R7-1 完成：JSON 多文档工作流（`d31abc7`）。
+- R7-2 完成：文本比较内联 / 同步开关 / 只看差异，正则四模式与截断（`7e7c24e`）。
+- R7-3 完成：图片元数据全量解析、证书扩展 / ASN.1（`0facc30`）。
+- R7-4 完成：SQL 真方言、XSD 真校验（`8e259ef`）。
+- R7-5 完成：popout 共享实体与关闭回写，真实进程验证通过（`ec3c290`）。
+- R7-6 进行中：43 工具截图 `TOTAL 43 FAIL 0`；空态溢出、SQL 标签、XSD 预填与行号、
+  popout 占位已修；Argus 动效常量与 Toast / 浮层出入场正在收口。
+- R7-7 待办：release 性能、43 工具 release 冒烟、验收文档与最终提交。
+
