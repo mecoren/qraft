@@ -14,7 +14,7 @@
 
 ```powershell
 # 需要先构建：CARGO_TARGET_DIR=C:/qraft-target cargo build -p qraft-gpui
-pwsh -File C:\Users\wait\AppData\Local\Temp\qraft-capture.ps1 `
+pwsh -File $env:TEMP\qraft-capture.ps1 `
   -Out prd/gpui-migration/evidence/<name>.png `
   -Tool <toolId> -Overlay settings|about|search|palette `
   -Menu theme|font|general|tools|shortcuts -Section changelog|licenses|components `

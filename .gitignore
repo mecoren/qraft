@@ -36,12 +36,23 @@ desktop.ini
 
 # Environment
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
-# Secrets — Tauri updater signing keys etc.
+# Secrets — Tauri updater signing keys, certificates, credentials
 *.key
 *.key.pub
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+.npmrc
+.pypirc
+credentials.json
+secrets.json
 
 # Logs
 *.log
@@ -57,5 +68,8 @@ vitest-check.json
 # Testing
 coverage/
 
-# 浏览器 UI 实测截图(会话性验证证据,不入库)
+# 测试 / 验证截图(会话性证据,可能含账号、本机路径、IP、令牌等隐私信息,不入库;
+# evidence/ 目录只提交 .md 文字记录,截图留本地)
 gui-test-screenshots/
+prd/gpui-migration/evidence/*.png
+prd/gpui-migration/baseline/*.png
