@@ -17,6 +17,14 @@
 | `8e259ef` | SQL 真方言 + XSD 真校验 |
 | `ec3c290` | popout 共享工具实体与关闭回写 |
 | `e808b7a` | i18n 生成物 |
+| `bf91178` | 动效与交互节奏对齐 Argus（Toast / 浮层出入场 / 常量收口） |
+| `34137c1` | PNG 批量压缩队列与参数对齐 |
+| `dfdd110` | 启动埋点落文件、正则结果代次、动效 lint 收尾 |
+| `6a18608` | 第七轮 UI 审计与验收记录 |
+| `605bd69` | 第六轮审计修正（空态 / 配置区 / 实时重算 / 密钥遮罩） |
+| `0f5365c` | OxiPNG 文档标记修正 |
+| `57deb10` | 启动聚焦根视图，消除搜索光标空转 |
+| `6489c14` | 第八轮审计与验收记录（同工作区并行批次） |
 
 ## 2. 本轮落地
 
@@ -53,7 +61,7 @@
 ### 2.5 PNG / SQL / XSD
 
 - PNG：OxiPNG 1/2/4/6 等级、有损 64/128/192/255 四档 + Floyd 抖动、批量队列
-  （逐项状态、批量压缩/下载/清空、汇总）。
+  （≥2 文件入队、逐项状态、批量压缩/清空/下载、汇总）。
 - SQL：`sqlformat` 真解析；12 方言（PostgreSQL / SQL Server 用对应词法器，其余 Generic）；
   upper/lower/preserve、2/4 空格/Tab、minify；输入或选项变化 200ms 防抖实时输出，无显式按钮。
 - XSD：`xsd-schema` 真实 XSD 1.0 校验；400ms 防抖、XML/XSD 分侧预检、错误列表 +
@@ -72,10 +80,10 @@
 
 | 项 | 结果 |
 | --- | --- |
-| `cargo test -p qraft-gpui` | 435 passed / 0 failed |
+| `cargo test -p qraft-gpui` | 441 passed / 0 failed |
 | `cargo test -p qraft-core` | 261 passed / 0 failed |
 | `cargo test -p qraft-runtime` | 82 passed / 0 failed |
-| 根包 `cargo test` | 全绿 |
+| 根包 `cargo test` | lib 85 passed / 0 failed（集成测试全绿） |
 | `cargo clippy -p qraft-gpui --all-targets -- -D warnings` | 通过 |
 | workspace `cargo clippy --all-targets -- -D warnings` | 通过 |
 | `cargo fmt --check` | 通过 |
@@ -108,7 +116,9 @@
 8. **popout**：主窗在弹窗存在期间显示占位（同一实体不能双窗口渲染）；关闭即恢复。
 9. **面板缩放入场**：GPUI Kit 0.11 无 `paint_transform`，仅 83ms 淡入；96%→100% 缩放
    需升级 0.12（Argus vendored 补丁）。
-10. **CAP 决策不变**：PDF / Office / Markdown 入口砍掉（CAP-02/03/04）；Monaco 多光标 /
+10. **空闲帧时钟**：可见窗口空闲 CPU 1.6–1.7%，高于 Argus 的约 1%（其 gpui-pre
+    按需失效补丁）；无操作响应差异，登记待升级。
+11. **CAP 决策不变**：PDF / Office / Markdown 入口砍掉（CAP-02/03/04）；Monaco 多光标 /
     折叠 / Minimap / LSP 砍掉（CAP-01）。
 
 ## 5. 性能（release，2026-12-08）
@@ -118,13 +128,21 @@
 
 | 轮次 | 外部可见 | app-init | first-frame | window-open | 稳定 RSS | 空闲 CPU |
 | ---- | -------- | -------- | ----------- | ----------- | -------- | -------- |
-| 待填 | — | — | — | — | — | — |
+| 1 | 3169 ms（首跑 Defender 扫新 exe） | 387 ms | 473 ms | 508 ms | 66.5 MB | 1.56% |
+| 2 | 499 ms | 374 ms | 462 ms | 482 ms | 66.3 MB | 1.56% |
+| 3 | 471 ms | 359 ms | 440 ms | 462 ms | 66.4 MB | 1.56% |
 
-- 冒烟：待填。
+- 内部首帧中位数 **462 ms**（≤ 550ms 目标达成）；RSS 66.3–66.5MB（≤100MB）。
+- 空闲 CPU 20s 复测 1.72%：高于 1.0% 目标，原因是 GPUI Kit 0.11 可见窗口的帧时钟
+  持续提交空帧；Argus 用 vendored gpui-pre 的按需帧时钟补丁降到约 1%。升级 0.12 /
+  vendor 补丁前登记为已知差异（不影响操作响应）。
+- 冒烟：最终 04:01 二进制（含全部审计修正）连续两轮 `TOTAL 43 FAIL 0`；
+  并行负载下曾出现单次启动竞态（单实例/窗口句柄），串行重跑稳定复现 FAIL 0。
 - 对照第六轮：启动 548–903ms、RSS 62–78MB、空闲 CPU 0–4.5%。
 
 ## 6. 证据与回退
 
-- 截图：`evidence/r7-*.png` 与 `evidence/r7-audit/*.png`（按仓库规则仅本地留存）。
+- 截图：`evidence/r7-*.png`、`evidence/r7-audit/*.png`、`evidence/r7-final-smoke5|6/`（本地留存）。
+- 本文件是第七轮范围记录；全仓库最终门禁与第八轮审计修正以 `16-round8-verification.md` 为准。
 - 回退：回退单位是提交；Tauri 壳与 `src/` 前端零改动；删除 `qraft-gpui` 产物 / `prefs.json` /
   注册表项即可回到 Tauri 版。
