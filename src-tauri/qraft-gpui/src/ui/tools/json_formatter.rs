@@ -26,15 +26,15 @@ use std::time::Duration;
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{Editor, EditorState, Input, InputEvent, InputState};
-use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Disableable, Icon, IndexPath, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, StatefulInteractiveElement, Styled, Subscription, Task, Window,
     div, px,
 };
 use jsonpath_rust::JsonPath as _;
@@ -53,11 +53,21 @@ use crate::ui::tools::json_repair;
 /// 历史持久化槽位（与 Tauri `HISTORY_CONFIG_KEY` 同槽，双壳共享）。
 const HISTORY_CONFIG_KEY: &str = "tool_prefs.json_formatter_history_v1";
 
+/// 文档工作区持久化槽位（与 Tauri `DOCS_CONFIG_KEY` 同槽，双壳共享）。
+const DOCS_CONFIG_KEY: &str = "tool_prefs.json_formatter_docs_v1";
+
 /// 输入 / 缩进变化后的自动格式化延迟（Tauri 为 400ms）。
 const AUTO_FORMAT_DELAY_MS: u64 = 350;
 
 /// 历史写盘防抖（单条上限 256K × 50 条，合并连续操作）。
 const HISTORY_PERSIST_DELAY_MS: u64 = 500;
+
+/// 未命名 Tab 标题的最大显示长度（与 Tauri `TITLE_MAX` 一致）。
+const TITLE_MAX: usize = 32;
+
+/// 内容派生标题门槛：首个非空行需超过 3 个字符（与 Tauri `TITLE_MIN_CHARS` 一致）。
+const TITLE_MIN_CHARS: usize = 3;
+
 
 /// `JSONPath` 表达式占位（Tauri 查询视图默认展示的根路径）。
 const QUERY_PLACEHOLDER: &str = "$.";
@@ -267,19 +277,119 @@ impl Stats {
     }
 }
 
-/// 一个 JSON 文档标签页：独立的输入/输出编辑器。
+/// 一个 JSON 文档标签页：独立的输入/输出编辑器 + 可持久化身份。
 struct JsonTab {
+    /// 稳定 id（持久化 / 激活定位；旧 Tauri 数据可能为 UUID 字符串）。
+    id: String,
+    /// Tab 显示名（内容首行派生或 `json-N` 自动命名）。
     title: String,
+    /// 自动命名的原始标题；手动重命名后清空，内容不再派生标题。
+    auto_title: Option<String>,
+    /// 固定 Tab 始终排在 Tab 栏最前（稳定排序）。
+    pinned: bool,
+    /// 本文档的缩进覆盖；`None` 表示跟随全局设置。
+    indent_override: Option<json_ops::IndentChoice>,
     input: gpui::Entity<EditorState>,
     output: gpui::Entity<EditorState>,
+    /// 输入事件订阅；随 Tab 生命周期释放（hydrate 重建 Tab 时旧实体不泄漏）。
+    _sub: Subscription,
 }
+
+/// 由内容首行派生标题：首个非空行去除首尾空白，超过 3 字符才采用，
+/// 最长 32 字符加省略号（与 Tauri `deriveTitleFromContent` 同语义）。
+fn derive_title_from_content(content: &str) -> Option<String> {
+    for line in content.split('\n') {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.chars().count() <= TITLE_MIN_CHARS {
+            return None;
+        }
+        if trimmed.chars().count() > TITLE_MAX {
+            let mut title: String = trimmed.chars().take(TITLE_MAX).collect();
+            title.push('…');
+            return Some(title);
+        }
+        return Some(trimmed.to_string());
+    }
+    None
+}
+
+/// 扫描现有文档（含旧自动名）的最大 `json-N` 序号，返回下一个可用序号。
+fn next_auto_number(tabs: &[JsonTab]) -> usize {
+    let mut max = 0;
+    for tab in tabs {
+        for name in std::iter::once(&tab.title).chain(tab.auto_title.iter()) {
+            if let Some(number) = name.strip_prefix("json-")
+                && let Ok(number) = number.parse::<usize>()
+            {
+                max = max.max(number);
+            }
+        }
+    }
+    max + 1
+}
+
+/// 扫描持久化文档的最大 `json-N` 序号，返回下一个可用序号。
+fn next_auto_number_persist(docs: &[PersistDoc]) -> usize {
+    let mut max = 0;
+    for doc in docs {
+        for name in std::iter::once(&doc.title).chain(doc.auto_title.iter()) {
+            if let Some(number) = name.strip_prefix("json-")
+                && let Ok(number) = number.parse::<usize>()
+            {
+                max = max.max(number);
+            }
+        }
+    }
+    max + 1
+}
+
+/// 持久化文档（与 Tauri `JsonDoc` 字段同形；缺省字段容忍旧数据）。
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PersistDoc {
+    id: String,
+    title: String,
+    #[serde(rename = "autoTitle", default, skip_serializing_if = "Option::is_none")]
+    auto_title: Option<String>,
+    #[serde(default)]
+    pinned: bool,
+    #[serde(default)]
+    content: String,
+    #[serde(
+        rename = "indentOverride",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    indent_override: Option<PersistIndent>,
+}
+
+/// 持久化缩进覆盖（`useTabs` + `size`，与 Tauri `JsonIndent` 同形）。
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PersistIndent {
+    #[serde(rename = "useTabs")]
+    use_tabs: bool,
+    size: u32,
+}
+
+/// 文档工作区整体持久化单元。
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct PersistWorkspace {
+    #[serde(default)]
+    docs: Vec<PersistDoc>,
+    #[serde(rename = "activeDocId", default)]
+    active_doc_id: Option<String>,
+}
+
 
 #[allow(clippy::struct_excessive_bools)]
 pub struct JsonFormatterView {
     indent: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
+    /// 设置页写入的全局缩进；文档未覆盖时由它决定。
+    global_indent: json_ops::IndentChoice,
     tabs: Vec<JsonTab>,
     active: usize,
-    next_tab_id: usize,
     tree_mode: bool,
     collapsed: HashSet<String>,
     show_jsonpath: bool,
@@ -305,6 +415,17 @@ pub struct JsonFormatterView {
     history_clear_confirm: bool,
     history_remove_confirm: Option<String>,
     next_history_id: u64,
+    /// 文档工作区是否已从 config 还原；还原前不写盘。
+    docs_ready: bool,
+    /// 还原完成前用户是否已修改文档；为真时保留用户操作并补写盘。
+    docs_touched: bool,
+    docs_task: Option<Task<()>>,
+    next_doc_id: u64,
+    /// 待关闭确认的文档 id（一律确认，与 Tauri 一致）。
+    close_target: Option<String>,
+    /// 待重命名的文档 id。
+    rename_target: Option<String>,
+    rename_input: gpui::Entity<InputState>,
     clipboard_candidate: Option<String>,
     clipboard_dismissed: HashSet<String>,
     auto_format_task: Option<Task<()>>,
@@ -330,6 +451,10 @@ impl JsonFormatterView {
             )
         });
         let (input, output) = Self::create_doc_editors(window, cx);
+        let rename_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(i18n::t(i18n::current(), "tools.json_formatter.rename_dialog_title"))
+        });
         let jsonpath_input = cx.new(|cx| {
             let state = InputState::new(window, cx).placeholder(QUERY_PLACEHOLDER);
             match std::env::var("QRAFT_GPUI_JSON_PATH_QUERY") {
@@ -346,15 +471,21 @@ impl JsonFormatterView {
                 .language("json")
                 .line_number(true)
         });
+        let initial_sub = Self::subscribe_input(cx, &input);
         let mut view = Self {
             indent,
+            global_indent: indent_choice,
             tabs: vec![JsonTab {
+                id: "default".to_string(),
                 title: "json-1".to_string(),
+                auto_title: Some("json-1".to_string()),
+                pinned: false,
+                indent_override: None,
                 input,
                 output,
+                _sub: initial_sub,
             }],
             active: 0,
-            next_tab_id: 2,
             tree_mode: std::env::var("QRAFT_GPUI_JSON_TREE").is_ok(),
             collapsed: HashSet::new(),
             show_jsonpath: std::env::var("QRAFT_GPUI_JSON_PATH").is_ok(),
@@ -380,6 +511,13 @@ impl JsonFormatterView {
             history_clear_confirm: false,
             history_remove_confirm: None,
             next_history_id: 0,
+            docs_ready: false,
+            docs_touched: false,
+            docs_task: None,
+            next_doc_id: 1,
+            close_target: None,
+            rename_target: None,
+            rename_input,
             clipboard_candidate: None,
             clipboard_dismissed: HashSet::new(),
             auto_format_task: None,
@@ -390,18 +528,28 @@ impl JsonFormatterView {
             _subs: Vec::new(),
         };
 
-        let input_sub = Self::subscribe_input(cx, &view.tabs[0].input);
-        view._subs.push(input_sub);
         let indent_sub = cx.subscribe(
             &view.indent,
             |this: &mut ToolView, _, _: &SelectEvent<SearchableVec<&'static str>>, cx| {
                 if let Some(view) = this.json_formatter_mut() {
-                    view.schedule_auto_format(cx);
+                    let choice = view.indent_choice(cx);
+                    view.set_active_doc_indent(choice, cx);
                 }
                 cx.notify();
             },
         );
         view._subs.push(indent_sub);
+        let rename_sub = cx.subscribe(
+            &view.rename_input,
+            |this: &mut ToolView, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && let Some(view) = this.json_formatter_mut()
+                {
+                    view.apply_rename(cx);
+                }
+            },
+        );
+        view._subs.push(rename_sub);
         let query_handle = view.window_handle;
         let query_sub = cx.subscribe(
             &view.jsonpath_input,
@@ -495,45 +643,74 @@ impl JsonFormatterView {
     fn add_tab_inner(&mut self, window: &mut Window, cx: &mut Context<ToolView>) -> usize {
         let (input, output) = Self::create_doc_editors(window, cx);
         let sub = Self::subscribe_input(cx, &input);
-        let title = format!("json-{}", self.next_tab_id);
-        self.next_tab_id += 1;
+        let title = format!("json-{}", next_auto_number(&self.tabs));
+        let id = format!("doc-{}", self.next_doc_id);
+        self.next_doc_id += 1;
         self.tabs.push(JsonTab {
-            title,
+            id,
+            title: title.clone(),
+            auto_title: Some(title),
+            pinned: false,
+            indent_override: None,
             input,
             output,
+            _sub: sub,
         });
         self.active = self.tabs.len() - 1;
-        self._subs.push(sub);
+        self.docs_touched = true;
         self.reset_output_state(window, cx);
         self.refresh_clipboard_candidate(cx);
+        self.schedule_docs_persist(cx);
         cx.notify();
         self.active
     }
 
-    /// 关闭标签页；非空内容先快照进历史，至少保留一个空标签。
+    /// 请求关闭标签页：一律先弹确认（与 Tauri 一致），确认后才真正关闭。
     pub fn close_tab(
         &mut self,
         index: usize,
+        _lang: Lang,
+        _window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if let Some(tab) = self.tabs.get(index) {
+            self.close_target = Some(tab.id.clone());
+            cx.notify();
+        }
+    }
+
+    /// 确认关闭当前待关闭文档：非空内容先快照进历史，再关闭。
+    fn confirm_close_doc(
+        &mut self,
         lang: Lang,
         window: &mut Window,
         cx: &mut Context<ToolView>,
     ) {
-        if index >= self.tabs.len() {
+        let Some(id) = self.close_target.take() else {
             return;
-        }
+        };
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
+            cx.notify();
+            return;
+        };
         let content = self.tabs[index].input.read(cx).value().to_string();
         if !content.trim().is_empty() {
             self.record_history(&content, cx);
         }
         self.tabs.remove(index);
+        self.docs_touched = true;
         if self.tabs.is_empty() {
             self.add_tab(lang, window, cx);
+            self.schedule_docs_persist(cx);
+            cx.notify();
             return;
         }
         self.active = self.active.min(self.tabs.len() - 1);
+        self.sync_indent_ui(window, cx);
         self.reset_output_state(window, cx);
         self.refresh_clipboard_candidate(cx);
         self.schedule_auto_format(cx);
+        self.schedule_docs_persist(cx);
         cx.notify();
     }
 
@@ -541,6 +718,7 @@ impl JsonFormatterView {
         if index < self.tabs.len() && index != self.active {
             self.active = index;
             // 与 Tauri 一致：切 Tab 先清空上一文档的输出，防抖后为新文档重算。
+            self.sync_indent_ui(window, cx);
             self.reset_output_state(window, cx);
             self.refresh_clipboard_candidate(cx);
             self.schedule_auto_format(cx);
@@ -562,13 +740,26 @@ impl JsonFormatterView {
         self.precision_issues = None;
     }
 
-    /// 输入变化：空文档时按需探测剪贴板，并安排 350ms 防抖自动格式化。
+    /// 输入变化：同步派生标题、刷新剪贴板探测，并安排 350ms 自动格式化。
     fn note_input_change(&mut self, cx: &mut Context<ToolView>) {
-        if self.input().read(cx).value().trim().is_empty() {
+        let content = self.input().read(cx).value().to_string();
+        if let Some(tab) = self.tabs.get_mut(self.active)
+            && tab.auto_title.is_some()
+        {
+            let auto = tab
+                .auto_title
+                .clone()
+                .unwrap_or_else(|| tab.title.clone());
+            tab.title = derive_title_from_content(&content).unwrap_or_else(|| auto.clone());
+            tab.auto_title = Some(auto);
+        }
+        if content.trim().is_empty() {
             self.refresh_clipboard_candidate(cx);
         } else {
             self.clipboard_candidate = None;
         }
+        self.docs_touched = true;
+        self.schedule_docs_persist(cx);
         self.schedule_auto_format(cx);
         cx.notify();
     }
@@ -768,7 +959,7 @@ impl JsonFormatterView {
             return;
         };
 
-        let choice = self.indent_choice(cx);
+        let choice = self.resolved_indent();
         let params = [
             ("indent".to_string(), json!(choice.size)),
             ("use_tabs".to_string(), json!(choice.use_tabs)),
@@ -930,7 +1121,7 @@ impl JsonFormatterView {
             cx.notify();
             return;
         }
-        let choice = self.indent_choice(cx);
+        let choice = self.resolved_indent();
         let pretty = match &expanded {
             serde_json::Value::Object(_) | serde_json::Value::Array(_) => {
                 let pad = " ".repeat(usize::try_from(choice.size).unwrap_or(2));
@@ -975,7 +1166,7 @@ impl JsonFormatterView {
             }
         };
         let sorted = json_ops::sort_json_keys_by(&value, mode, descending);
-        let choice = self.indent_choice(cx);
+        let choice = self.resolved_indent();
         let pad = if choice.use_tabs {
             String::from("\t")
         } else {
@@ -1020,7 +1211,7 @@ impl JsonFormatterView {
             cx.notify();
             return;
         }
-        let choice = self.indent_choice(cx);
+        let choice = self.resolved_indent();
         let pad = if choice.use_tabs {
             String::from("\t")
         } else {
@@ -1107,25 +1298,129 @@ impl JsonFormatterView {
     // 文档历史
     // ============================================================
 
-    /// 启动时从 `config.json` 还原历史；完成后才允许写盘。
+    /// 启动时从 `config.json` 还原文档与历史；两者完成后才允许写盘。
     fn start_history_hydrate(&mut self, window: &Window, cx: &Context<ToolView>) {
         let Some(service) = ToolService::global() else {
             self.history_ready = true;
+            self.docs_ready = true;
             return;
         };
         let handle = window.window_handle();
         self.hydrate_task = Some(cx.spawn(async move |this, cx| {
             let config = service.config_all().await;
-            let raw = config.tool_prefs.get(HISTORY_CONFIG_KEY).cloned();
-            let _ = handle.update(cx, |_, _window, cx| {
+            let history = config.tool_prefs.get(HISTORY_CONFIG_KEY).cloned();
+            let docs = config.tool_prefs.get(DOCS_CONFIG_KEY).cloned();
+            let _ = handle.update(cx, |_, window, cx| {
                 let _ = this.update(cx, |this: &mut ToolView, cx| {
                     if let Some(view) = this.json_formatter_mut() {
-                        view.apply_hydrated_history(raw, cx);
+                        view.apply_hydrated_history(history, cx);
+                        view.apply_hydrated_docs(docs, window, cx);
                     }
                 });
             });
         }));
     }
+
+    /// 还原文档工作区；用户已先操作时保留现状并补一次落盘。
+    fn apply_hydrated_docs(
+        &mut self,
+        raw: Option<serde_json::Value>,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if self.docs_ready {
+            return;
+        }
+        self.docs_ready = true;
+        if self.docs_touched {
+            self.schedule_docs_persist(cx);
+            return;
+        }
+
+        let workspace: PersistWorkspace = raw
+            .as_ref()
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+            .unwrap_or_default();
+        let mut restored: Vec<PersistDoc> = workspace
+            .docs
+            .into_iter()
+            .filter(|doc| !doc.id.is_empty() && !doc.title.is_empty())
+            .collect();
+        if restored.is_empty() {
+            // 首次使用 / 数据损坏：保留当前空文档并落盘一次。
+            self.schedule_docs_persist(cx);
+            return;
+        }
+
+        // 「发送到」注入的文档保留为追加项：初始空白文档不参与合并。
+        let injected: Vec<(String, String, Option<String>)> = self
+            .tabs
+            .iter()
+            .filter(|tab| !tab.input.read(cx).value().trim().is_empty())
+            .map(|tab| {
+                (
+                    tab.input.read(cx).value().to_string(),
+                    tab.title.clone(),
+                    tab.auto_title.clone(),
+                )
+            })
+            .collect();
+        let auto_start = next_auto_number_persist(&restored);
+        for (offset, (content, title, auto_title)) in injected.into_iter().enumerate() {
+            let mut id = format!("doc-{}", self.next_doc_id);
+            self.next_doc_id += 1;
+            while restored.iter().any(|doc| doc.id == id) {
+                id.push('-');
+            }
+            let auto = format!("json-{}", auto_start + offset);
+            let derived = derive_title_from_content(&content);
+            restored.push(PersistDoc {
+                id,
+                title: derived.unwrap_or(title),
+                auto_title: auto_title.map(|_| auto),
+                pinned: false,
+                content,
+                indent_override: None,
+            });
+        }
+
+        self.tabs.clear();
+        for doc in restored {
+            let (input, output) = Self::create_doc_editors(window, cx);
+            let indent_override = doc.indent_override.and_then(|indent| {
+                (1..=8).contains(&indent.size).then_some(json_ops::IndentChoice {
+                    size: indent.size,
+                    use_tabs: indent.use_tabs,
+                })
+            });
+            input.update(cx, |state, cx| {
+                state.set_value(doc.content.clone(), window, cx);
+            });
+            let sub = Self::subscribe_input(cx, &input);
+            self.tabs.push(JsonTab {
+                id: doc.id.clone(),
+                title: doc.title,
+                auto_title: doc.auto_title,
+                pinned: doc.pinned,
+                indent_override,
+                input,
+                output,
+                _sub: sub,
+            });
+        }
+
+        self.active = workspace
+            .active_doc_id
+            .and_then(|id| self.tabs.iter().position(|tab| tab.id == id))
+            .unwrap_or(0);
+        self.sync_indent_ui(window, cx);
+        self.reset_output_state(window, cx);
+        self.refresh_clipboard_candidate(cx);
+        self.schedule_auto_format(cx);
+        self.schedule_docs_persist(cx);
+        cx.notify();
+    }
+
 
     fn apply_hydrated_history(
         &mut self,
@@ -1173,6 +1468,163 @@ impl JsonFormatterView {
                 tracing::warn!(?error, "failed to persist json formatter history");
             }
         }));
+    }
+
+    /// 文档工作区写盘防抖：载荷越大窗口越长（与 Tauri `persistDelayFor` 同口径）。
+    fn schedule_docs_persist(&mut self, cx: &Context<ToolView>) {
+        if !self.docs_ready {
+            return;
+        }
+        let Some(service) = ToolService::global() else {
+            return;
+        };
+        let workspace = self.snapshot_workspace(cx);
+        let Ok(value) = serde_json::to_value(&workspace) else {
+            return;
+        };
+        let total: usize = self
+            .tabs
+            .iter()
+            .map(|tab| tab.input.read(cx).value().len())
+            .sum();
+        let delay = if total > 1024 * 1024 {
+            5000
+        } else if total > 256 * 1024 {
+            2000
+        } else {
+            HISTORY_PERSIST_DELAY_MS
+        };
+        self.docs_task.take();
+        self.docs_task = Some(cx.spawn(async move |_this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(delay))
+                .await;
+            if let Err(error) = service.config_set(DOCS_CONFIG_KEY, value).await {
+                tracing::warn!(?error, "failed to persist json formatter docs");
+            }
+        }));
+    }
+
+    /// 快照当前文档工作区（持久化形状与 Tauri 同字段）。
+    fn snapshot_workspace(&self, cx: &App) -> PersistWorkspace {
+        let docs = self
+            .tabs
+            .iter()
+            .map(|tab| PersistDoc {
+                id: tab.id.clone(),
+                title: tab.title.clone(),
+                auto_title: tab.auto_title.clone(),
+                pinned: tab.pinned,
+                content: tab.input.read(cx).value().to_string(),
+                indent_override: tab.indent_override.map(|indent| PersistIndent {
+                    use_tabs: indent.use_tabs,
+                    size: indent.size,
+                }),
+            })
+            .collect();
+        PersistWorkspace {
+            docs,
+            active_doc_id: self.tabs.get(self.active).map(|tab| tab.id.clone()),
+        }
+    }
+
+    /// 切换文档固定状态：固定项稳定排到 Tab 栏最前。
+    fn toggle_pin_doc(&mut self, id: &str, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
+            return;
+        };
+        tab.pinned = !tab.pinned;
+        self.docs_touched = true;
+        self.schedule_docs_persist(cx);
+        cx.notify();
+    }
+
+    /// 打开重命名对话框并预填当前标题。
+    fn open_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
+            return;
+        };
+        let title = tab.title.clone();
+        self.rename_target = Some(id.to_string());
+        let input = self.rename_input.clone();
+        input.update(cx, |state, cx| {
+            state.set_value(title, window, cx);
+            state.select_all(window, cx);
+        });
+        let handle = input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// 应用重命名：空名忽略（与 Tauri 一致），成功后清除自动命名标记。
+    fn apply_rename(&mut self, cx: &mut Context<ToolView>) {
+        let Some(id) = self.rename_target.clone() else {
+            return;
+        };
+        let title = self.rename_input.read(cx).value().trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.title = title;
+            tab.auto_title = None;
+            self.docs_touched = true;
+            self.schedule_docs_persist(cx);
+        }
+        self.rename_target = None;
+        cx.notify();
+    }
+
+    /// 取消重命名对话框。
+    fn cancel_rename(&mut self, cx: &mut Context<ToolView>) {
+        self.rename_target = None;
+        cx.notify();
+    }
+
+    /// 当前激活文档解析后的缩进：文档覆盖优先，否则跟随全局设置。
+    fn resolved_indent(&self) -> json_ops::IndentChoice {
+        self.active_tab()
+            .indent_override
+            .unwrap_or(self.global_indent)
+    }
+
+    /// 把缩进下拉同步为当前文档的解析值（程序性设置不触发 override）。
+    fn sync_indent_ui(&self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let index = json_ops::indent_option_index(self.resolved_indent());
+        self.indent.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::default().row(index)), window, cx);
+        });
+    }
+
+    /// 设置当前文档的缩进覆盖并立即重算（不写全局设置）。
+    fn set_active_doc_indent(
+        &mut self,
+        choice: json_ops::IndentChoice,
+        cx: &mut Context<ToolView>,
+    ) {
+        if let Some(tab) = self.active_tab_mut() {
+            tab.indent_override = Some(choice);
+        }
+        self.docs_touched = true;
+        self.schedule_docs_persist(cx);
+        self.schedule_auto_format(cx);
+        cx.notify();
+    }
+
+    /// 清除当前文档的缩进覆盖，回到跟随全局。
+    fn reset_active_doc_indent(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if let Some(tab) = self.active_tab_mut() {
+            tab.indent_override = None;
+        }
+        self.sync_indent_ui(window, cx);
+        self.docs_touched = true;
+        self.schedule_docs_persist(cx);
+        self.schedule_auto_format(cx);
+        cx.notify();
     }
 
     fn toggle_pin_history(&mut self, id: &str, cx: &mut Context<ToolView>) {
@@ -2059,7 +2511,7 @@ impl JsonFormatterView {
         };
         let input_text = self.input().read(cx).value().to_string();
         let output_text = self.output().read(cx).value().to_string();
-        let choice = self.indent_choice(cx);
+        let choice = self.resolved_indent();
         let tab_size = usize::try_from(choice.size).unwrap_or(2);
         let disabled = self.loading || input_text.trim().is_empty();
         let eol = |text: &str| if text.contains("\r\n") { "CRLF" } else { "LF" };
@@ -2354,20 +2806,135 @@ impl JsonFormatterView {
             output_pane,
         );
 
+        let has_override = self.active_tab().indent_override.is_some();
         let config_section = config::config_section(
             i18n::t(lang, "tools.json_formatter.config_hint"),
             vec![config::config_row(
                 i18n::t(lang, "tools.json_formatter.indent"),
                 None,
                 div()
-                    .w(px(120.))
+                    .flex()
                     .flex_shrink_0()
-                    .child(Select::new(&self.indent).small())
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .w(px(120.))
+                            .flex_shrink_0()
+                            .child(Select::new(&self.indent).small()),
+                    )
+                    .children(has_override.then(|| {
+                        div()
+                            .id("json-indent-follow")
+                            .flex()
+                            .items_center()
+                            .h(px(26.))
+                            .px(px(6.))
+                            .rounded(px(4.))
+                            .text_size(px(11.))
+                            .text_color(theme.muted_foreground)
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(theme.accent))
+                            .child(i18n::t(lang, "chrome.code_editor.indent_pick_follow"))
+                            .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.reset_active_doc_indent(window, cx);
+                                }
+                            }))
+                    }))
                     .into_any_element(),
                 cx,
             )],
             cx,
         );
+
+        let close_overlay = self
+            .close_target
+            .as_ref()
+            .and_then(|id| self.tabs.iter().find(|tab| &tab.id == id))
+            .map(|tab| {
+                let empty = tab.input.read(cx).value().trim().is_empty();
+                let title = i18n::t_with(
+                    lang,
+                    "tools.json_formatter.close_confirm_title",
+                    &[("title", &tab.title)],
+                );
+                let description = i18n::t(
+                    lang,
+                    if empty {
+                        "tools.json_formatter.close_confirm_empty_desc"
+                    } else {
+                        "tools.json_formatter.close_confirm_snapshot_desc"
+                    },
+                );
+                modal_overlay(
+                    title,
+                    div().child(description).into_any_element(),
+                    vec![
+                        dialog_button(
+                            "json-close-cancel",
+                            i18n::t(lang, "tools.json_formatter.cancel").to_string(),
+                            false,
+                            cx,
+                            cx.listener(|this: &mut ToolView, _, _, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.close_target = None;
+                                }
+                                cx.notify();
+                            }),
+                        ),
+                        dialog_button(
+                            "json-close-confirm",
+                            i18n::t(lang, "chrome.common.confirm").to_string(),
+                            true,
+                            cx,
+                            cx.listener(move |this: &mut ToolView, _, window, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    view.confirm_close_doc(lang, window, cx);
+                                }
+                            }),
+                        ),
+                    ],
+                    "json-close-dialog",
+                    cx,
+                )
+            });
+
+        let rename_overlay = self.rename_target.as_ref().map(|_| {
+            modal_overlay(
+                i18n::t(lang, "tools.json_formatter.rename_dialog_title").to_string(),
+                div()
+                    .w_full()
+                    .child(Input::new(&self.rename_input))
+                    .into_any_element(),
+                vec![
+                    dialog_button(
+                        "json-rename-cancel",
+                        i18n::t(lang, "tools.json_formatter.cancel").to_string(),
+                        false,
+                        cx,
+                        cx.listener(|this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.json_formatter_mut() {
+                                view.cancel_rename(cx);
+                            }
+                        }),
+                    ),
+                    dialog_button(
+                        "json-rename-confirm",
+                        i18n::t(lang, "chrome.common.confirm").to_string(),
+                        true,
+                        cx,
+                        cx.listener(|this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.json_formatter_mut() {
+                                view.apply_rename(cx);
+                            }
+                        }),
+                    ),
+                ],
+                "json-rename-dialog",
+                cx,
+            )
+        });
 
         div()
             .id("json-formatter")
@@ -2380,6 +2947,8 @@ impl JsonFormatterView {
             .children(self.notice.as_ref().map(|notice| notice_bar(notice, cx)))
             .child(config_section)
             .child(div().flex_1().min_h_0().child(split))
+            .children(close_overlay)
+            .children(rename_overlay)
             .into_any_element()
     }
 }
@@ -2726,6 +3295,21 @@ fn collect_stats(value: &serde_json::Value) -> Stats {
 }
 
 /// 标签栏：文档标签 + 关闭 + 新建。
+/// 文档 Tab 右键菜单项：把动作转发到 `JsonFormatterView`。
+fn doc_menu_item<F>(label: impl Into<gpui::SharedString>, entity: Entity<ToolView>, action: F) -> PopupMenuItem
+where
+    F: Fn(&mut JsonFormatterView, &mut Window, &mut Context<ToolView>) + 'static,
+{
+    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+        entity.update(cx, |tool, cx| {
+            if let Some(view) = tool.json_formatter_mut() {
+                action(view, window, cx);
+            }
+        });
+    })
+}
+
+/// 文档 Tab 栏：固定项恒排最前；点击切换，× 一律走关闭确认，右键重命名/固定/关闭。
 fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
     let mut bar = div()
@@ -2738,8 +3322,19 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
         .border_b_1()
         .border_color(theme.border)
         .bg(theme.title_bar);
-    for (index, tab) in view.tabs.iter().enumerate() {
+    let mut order: Vec<usize> = (0..view.tabs.len()).collect();
+    order.sort_by_key(|&index| !view.tabs[index].pinned);
+    for index in order {
+        let tab = &view.tabs[index];
         let active = index == view.active;
+        let entity = cx.entity();
+        let rename_id = tab.id.clone();
+        let pin_id = tab.id.clone();
+        let close_id = tab.id.clone();
+        let rename_label = i18n::t(lang, "tools.json_formatter.rename").to_string();
+        let pin_label = i18n::t(lang, "tools.json_formatter.pin").to_string();
+        let close_label = i18n::t(lang, "tools.json_formatter.close").to_string();
+        let pinned = tab.pinned;
         bar = bar.child(
             div()
                 .id(gpui::SharedString::from(format!("json-tab-{index}")))
@@ -2772,6 +3367,43 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                         view.select_tab(index, window, cx);
                     }
                 }))
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this: &mut ToolView, _, window, cx| {
+                        if let Some(view) = this.json_formatter_mut() {
+                            view.close_tab(index, lang, window, cx);
+                        }
+                    }),
+                )
+                .context_menu(move |mut menu, _window, _cx| {
+                    let rename_id = rename_id.clone();
+                    let pin_id = pin_id.clone();
+                    let close_id = close_id.clone();
+                    menu = menu
+                        .item(doc_menu_item(
+                            rename_label.clone(),
+                            entity.clone(),
+                            move |view, window, cx| view.open_rename(&rename_id, window, cx),
+                        ))
+                        .item(
+                            doc_menu_item(pin_label.clone(), entity.clone(), {
+                                move |view, _window, cx| view.toggle_pin_doc(&pin_id, cx)
+                            })
+                            .checked(pinned),
+                        )
+                        .separator()
+                        .item(doc_menu_item(close_label.clone(), entity.clone(), {
+                            move |view, window, cx| {
+                                if let Some(index) =
+                                    view.tabs.iter().position(|tab| tab.id == close_id)
+                                {
+                                    view.close_tab(index, i18n::current(), window, cx);
+                                }
+                            }
+                        }));
+                    menu
+                })
+                .children(pinned.then(|| menu_icon("pin", theme.primary)))
                 .child(tab.title.clone())
                 .child(
                     div()
@@ -2811,6 +3443,110 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
             .child("+"),
     )
     .into_any_element()
+}
+
+/// 工具内模态按钮：`primary` 为确认动作，否则为取消动作。
+fn dialog_button(
+    id: &'static str,
+    label: String,
+    primary: bool,
+    cx: &Context<ToolView>,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(26.))
+        .px(px(12.))
+        .rounded(px(5.))
+        .text_size(px(12.))
+        .text_color(if primary {
+            theme.primary_foreground
+        } else {
+            theme.foreground
+        })
+        .bg(if primary {
+            theme.primary
+        } else {
+            theme.secondary
+        })
+        .cursor_pointer()
+        .hover(move |style| {
+            style.bg(if primary {
+                theme.primary.opacity(0.9)
+            } else {
+                theme.accent
+            })
+        })
+        .child(label)
+        .on_click(on_click)
+        .into_any_element()
+}
+
+/// 工具内模态卡片：全屏遮罩 + 居中面板；点击遮罩取消。
+fn modal_overlay(
+    title: String,
+    body: AnyElement,
+    actions: Vec<AnyElement>,
+    cancel_id: &'static str,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .id("json-modal-layer")
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme.background.opacity(0.55))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.json_formatter_mut() {
+                    match cancel_id {
+                        "json-close-dialog" => view.close_target = None,
+                        _ => view.rename_target = None,
+                    }
+                }
+                cx.notify();
+            }),
+        )
+        .child(
+            div()
+                .w(px(380.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .p(px(16.))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_: &mut ToolView, _, _, cx| {
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.foreground)
+                        .child(title),
+                )
+                .child(div().mt(px(8.)).text_size(px(12.)).text_color(theme.muted_foreground).child(body))
+                .child(
+                    div()
+                        .mt(px(14.))
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .children(actions),
+                ),
+        )
+        .into_any_element()
 }
 
 struct TreeRow {
@@ -3181,5 +3917,66 @@ mod tests {
             None
         );
         assert_eq!(format_error_location("line 3 without column"), None);
+    }
+
+    #[test]
+    fn derive_title_requires_four_chars_and_truncates_at_32() {
+        assert_eq!(derive_title_from_content(""), None);
+        assert_eq!(derive_title_from_content("{"), None);
+        assert_eq!(derive_title_from_content("abc"), None);
+        assert_eq!(
+            derive_title_from_content("\n  abcd  \n"),
+            Some("abcd".to_string())
+        );
+        let long = "x".repeat(40);
+        let title = derive_title_from_content(&long).expect("long title");
+        assert_eq!(title.chars().count(), 33);
+        assert!(title.ends_with('…'));
+    }
+
+    #[test]
+    fn persist_workspace_round_trips_camel_case_fields() {
+        let raw = json!({
+            "docs": [{
+                "id": "default",
+                "title": "json-1",
+                "autoTitle": "json-1",
+                "pinned": true,
+                "content": "{\"a\":1}",
+                "indentOverride": { "useTabs": true, "size": 4 }
+            }],
+            "activeDocId": "default"
+        });
+        let workspace: PersistWorkspace =
+            serde_json::from_value(raw).expect("workspace shape should parse");
+        assert_eq!(workspace.docs.len(), 1);
+        assert_eq!(workspace.docs[0].auto_title.as_deref(), Some("json-1"));
+        assert!(workspace.docs[0].pinned);
+        let indent = workspace.docs[0]
+            .indent_override
+            .as_ref()
+            .expect("indent override");
+        assert!(indent.use_tabs);
+        assert_eq!(indent.size, 4);
+        assert_eq!(workspace.active_doc_id.as_deref(), Some("default"));
+
+        let encoded = serde_json::to_value(&workspace).expect("workspace should encode");
+        assert!(encoded["docs"][0].get("autoTitle").is_some());
+        assert!(encoded["docs"][0].get("indentOverride").is_some());
+        assert!(encoded.get("activeDocId").is_some());
+    }
+
+    #[test]
+    fn persist_workspace_tolerates_old_docs_without_new_fields() {
+        let raw = json!({
+            "docs": [{ "id": "old", "title": "json-2", "content": "{}" }],
+        });
+        let workspace: PersistWorkspace =
+            serde_json::from_value(raw).expect("old shape should parse");
+        assert_eq!(workspace.docs.len(), 1);
+        assert!(!workspace.docs[0].pinned);
+        assert!(workspace.docs[0].auto_title.is_none());
+        assert!(workspace.docs[0].indent_override.is_none());
+        assert!(workspace.active_doc_id.is_none());
     }
 }
