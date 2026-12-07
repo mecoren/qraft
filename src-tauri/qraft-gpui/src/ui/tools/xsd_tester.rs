@@ -71,7 +71,7 @@ impl XsdTesterView {
         });
         let xsd_sub = Self::subscribe_editor(cx, &xsd);
         let xml_sub = Self::subscribe_editor(cx, &xml);
-        Self {
+        let mut view = Self {
             xsd,
             xml,
             verdict: Verdict::Idle,
@@ -80,7 +80,14 @@ impl XsdTesterView {
             run_seq: 0,
             window_handle: window.window_handle(),
             _subs: vec![xsd_sub, xml_sub],
+        };
+        // 预填样本（截图钩子 / handoff）不经过 Change 事件，构造后补一次校验。
+        if !view.xml.read(cx).value().trim().is_empty()
+            || !view.xsd.read(cx).value().trim().is_empty()
+        {
+            view.schedule_validate(cx);
         }
+        view
     }
 
     /// 订阅输入变化：`Change` 走 400ms 防抖，`Ctrl+Enter` 立即校验。

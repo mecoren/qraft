@@ -333,6 +333,7 @@
     },
     "gpui": {
       "preview_notice": "GPUI 版工具视图将在后续批次接入；当前页面仅验证壳层。",
+      "popout_open_notice": "该工具已在独立窗口中打开。关闭独立窗口后可在此继续编辑。",
       "preview_badge": "GPUI 预览版",
       "about_stack": "Rust · GPUI Kit",
       "about_data_dir": "数据目录"

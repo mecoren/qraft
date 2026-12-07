@@ -9,7 +9,11 @@ use gpui::{Context, InteractiveElement, IntoElement, ParentElement, Styled, div,
 use crate::i18n;
 use crate::ui::shell::QraftShell;
 
-#[allow(clippy::too_many_lines, clippy::option_if_let_else)] // 单一视图树
+#[allow(
+    clippy::too_many_lines,
+    clippy::option_if_let_else,
+    clippy::single_match_else // Some 分支全程 return，None 分支保留 match 更直观
+)] // 单一视图树
 pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
@@ -93,26 +97,33 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                     .into_any_element()
             }
         }
-        None => div()
-            .id("tool-panel")
-            .test_support()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(24.))
-            .child(
-                div()
-                    .max_w(px(520.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(warning)
-                    .p(px(12.))
-                    .text_size(px(12.))
-                    .text_color(muted)
-                    .child(i18n::t(shell.lang(), "chrome.gpui.preview_notice")),
-            )
-            .into_any_element(),
+        None => {
+            let notice = if shell.current_tool_popout_open() {
+                "chrome.gpui.popout_open_notice"
+            } else {
+                "chrome.gpui.preview_notice"
+            };
+            div()
+                .id("tool-panel")
+                .test_support()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(24.))
+                .child(
+                    div()
+                        .max_w(px(520.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(warning)
+                        .p(px(12.))
+                        .text_size(px(12.))
+                        .text_color(muted)
+                        .child(i18n::t(shell.lang(), notice)),
+                )
+                .into_any_element()
+        }
     }
 }

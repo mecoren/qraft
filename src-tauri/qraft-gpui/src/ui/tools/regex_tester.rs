@@ -25,8 +25,8 @@ use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, HighlightStyle, InteractiveElement,
-    IntoElement, ParentElement, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Focusable as _, HighlightStyle,
+    InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Subscription, Task, Window,
     div, px,
 };
 
@@ -1488,6 +1488,13 @@ fn compile_error_bar(error: &str, column: Option<usize>, cx: &Context<ToolView>)
         .border_color(theme.danger.opacity(0.35))
         .text_size(px(12.))
         .text_color(theme.danger)
+        .cursor_pointer()
+        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            if let Some(view) = this.regex_mut() {
+                let handle = view.pattern.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+            }
+        }))
         .child(
             Icon::empty()
                 .path(crate::ui::icon_path("circle-alert"))

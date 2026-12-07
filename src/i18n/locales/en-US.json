@@ -333,6 +333,7 @@
     },
     "gpui": {
       "preview_notice": "The GPUI tool view lands in a later batch; this page verifies the shell only.",
+      "popout_open_notice": "This tool is open in a separate window. Close it to continue editing here.",
       "preview_badge": "GPUI Preview",
       "about_stack": "Rust · GPUI Kit",
       "about_data_dir": "Data directory"

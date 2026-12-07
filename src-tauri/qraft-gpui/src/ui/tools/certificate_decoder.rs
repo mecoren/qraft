@@ -84,15 +84,23 @@ impl CertificateDecoderView {
 
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(i18n::t(lang, "tools.certificate_decoder.title_input"))
+            let mut state = TextareaState::new(window, cx)
+                .placeholder(i18n::t(lang, "tools.certificate_decoder.title_input"));
+            if let Ok(sample) = std::env::var("QRAFT_GPUI_CERT_SAMPLE") {
+                state.set_value(sample, window, cx);
+            }
+            state
         });
-        Self {
+        let mut view = Self {
             input,
             report: None,
             error: None,
             asn1_expanded: false,
+        };
+        if std::env::var("QRAFT_GPUI_CERT_SAMPLE").is_ok() {
+            view.parse(cx);
         }
+        view
     }
 
     /// 解析输入框中的证书；空输入清空结果。

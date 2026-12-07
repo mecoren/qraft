@@ -46,12 +46,17 @@ pub struct ImageMetadataView {
 }
 
 impl ImageMetadataView {
-    pub const fn new(lang: Lang, _window: &mut Window, _cx: &mut Context<ToolView>) -> Self {
-        Self {
+    pub fn new(lang: Lang, _window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+        let mut view = Self {
             lang,
             file: None,
             error: None,
+        };
+        // 证据/截图钩子：启动即载入指定路径的图片。
+        if let Ok(path) = std::env::var("QRAFT_GPUI_IMAGE_SAMPLE") {
+            view.load_path(std::path::Path::new(&path), cx);
         }
+        view
     }
 
     /// 选择图片并解析；读取失败时清空旧的预览与元数据。

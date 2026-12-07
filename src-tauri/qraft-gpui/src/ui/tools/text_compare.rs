@@ -1220,15 +1220,17 @@ impl TextCompareView {
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let editor_height = (crate::ui::tools::config::viewport_size(window).1 * 0.42).clamp(150., 460.);
-        let editors = if self.view_mode == CompareViewMode::Inline {
-            render_inline(self, lang, cx)
-        } else {
-            render_editors(
+        // 行内视图自带“只看差异”折叠；并排模式没有 view zone，开启隐藏后
+        // 收起编辑区、把整块高度让给下方对齐差异列表（关闭开关恢复编辑）。
+        let editors = match self.view_mode {
+            CompareViewMode::Inline => Some(render_inline(self, lang, cx)),
+            CompareViewMode::SideBySide if self.hide_unchanged => None,
+            CompareViewMode::SideBySide => Some(render_editors(
                 self,
                 lang,
                 crate::ui::tools::config::viewport_size(window).0,
                 cx,
-            )
+            )),
         };
         let result_pane = render_result_pane(self, lang, cx);
 
@@ -1276,14 +1278,14 @@ impl TextCompareView {
                 }
             },
         ))
-        .child(
+        .children(editors.map(|editors| {
             div()
                 .flex_shrink_0()
                 .h(px(editor_height))
                 .min_h_0()
                 .w_full()
-                .child(editors),
-        )
+                .child(editors)
+        }))
         .child(div().flex_1().min_h_0().child(result_pane))
         .bg(theme.background)
         .into_any_element()

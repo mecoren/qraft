@@ -446,7 +446,15 @@ pub fn empty_hint(text: &'static str, cx: &App) -> AnyElement {
         .justify_center()
         .text_size(px(12.))
         .text_color(theme.muted_foreground)
-        .child(text)
+        // 长提示限定宽度并换行，避免溢出面板边界。
+        .child(
+            div()
+                .w_full()
+                .max_w(px(520.))
+                .px(px(24.))
+                .text_center()
+                .child(text),
+        )
         .into_any_element()
 }
 

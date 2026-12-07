@@ -88,7 +88,10 @@ pub fn validate(xsd: &str, xml: &str) -> ValidateOutcome {
     // 先释放 runtime 对 errors 的可变借用，再读取收集结果。
     drop(runtime);
 
-    let issues: Vec<Issue> = errors.iter().map(issue_from_error).collect();
+    let issues: Vec<Issue> = errors
+        .iter()
+        .map(|error| issue_from_error(error, xml))
+        .collect();
     // 模式组件解析错误（未知类型 / 非法组合）属于 XSD 侧失败，与 libxml2 的
     // 分类一致；xsd-schema 把它们和实例校验错误一起收集，这里按前缀区分。
     if let Some(issue) = issues.iter().find(|issue| {
@@ -120,7 +123,7 @@ pub fn validate(xsd: &str, xml: &str) -> ValidateOutcome {
         }),
         Err(DriveError::Validation(error)) => {
             if issues.is_empty() {
-                ValidateOutcome::Invalid(vec![issue_from_error(&error)])
+                ValidateOutcome::Invalid(vec![issue_from_error(&error, xml)])
             } else {
                 ValidateOutcome::Invalid(issues)
             }
@@ -202,14 +205,31 @@ fn check_well_formed(text: &str) -> Result<(), Issue> {
 }
 
 /// 优先使用结构化 `location` 的行号，缺失时从 `Display` 文本提取。
-fn issue_from_error(error: &ValidationError) -> Issue {
+fn issue_from_error(error: &ValidationError, xml: &str) -> Issue {
     let message = error.to_string();
     let line = error
         .location
         .as_ref()
         .map(|location| location.line)
-        .or_else(|| extract_line(&message));
+        .or_else(|| extract_line(&message))
+        .or_else(|| {
+            error
+                .instance_path()
+                .and_then(|path| line_from_instance_path(&path.to_string(), xml))
+        });
     Issue { message, line }
+}
+
+/// 由 PSVI 实例路径（如 `/Q{}qty[1]`）在 XML 原文中定位首个同名元素行。
+fn line_from_instance_path(path: &str, xml: &str) -> Option<usize> {
+    let segment = path.rsplit('/').next()?.split('[').next()?;
+    let name = segment.rsplit('}').next().unwrap_or(segment);
+    if name.is_empty() {
+        return None;
+    }
+    let needle = format!("<{name}");
+    let offset = xml.find(&needle)?;
+    Some(line_at_byte(xml, offset))
 }
 
 /// `drive_quick_xml` 的错误消息通常带 `at byte N`，据此换算行号。

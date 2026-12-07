@@ -52,7 +52,11 @@ impl SqlFormatterView {
         });
         let case = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(vec!["upper", "lower", "preserve"]),
+                SearchableVec::new(vec![
+                    i18n::t(lang, "tools.sql_formatter.case_upper"),
+                    i18n::t(lang, "tools.sql_formatter.case_lower"),
+                    i18n::t(lang, "tools.sql_formatter.case_preserve"),
+                ]),
                 Some(IndexPath::default().row(0)),
                 window,
                 cx,
@@ -60,7 +64,11 @@ impl SqlFormatterView {
         });
         let indent = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(vec!["2", "4", "tab"]),
+                SearchableVec::new(vec![
+                    i18n::t(lang, "tools.sql_formatter.indent_2"),
+                    i18n::t(lang, "tools.sql_formatter.indent_4"),
+                    i18n::t(lang, "tools.sql_formatter.indent_tab"),
+                ]),
                 Some(IndexPath::default().row(0)),
                 window,
                 cx,
@@ -142,17 +150,17 @@ impl SqlFormatterView {
     }
 
     fn case(&self, cx: &gpui::App) -> KeywordCase {
-        match self.case.read(cx).selected_value().copied() {
-            Some("lower") => KeywordCase::Lower,
-            Some("preserve") => KeywordCase::Preserve,
+        match self.case.read(cx).selected_index(cx).map(|index| index.row) {
+            Some(1) => KeywordCase::Lower,
+            Some(2) => KeywordCase::Preserve,
             _ => KeywordCase::Upper,
         }
     }
 
     fn indent(&self, cx: &gpui::App) -> Indent {
-        match self.indent.read(cx).selected_value().copied() {
-            Some("4") => Indent::Four,
-            Some("tab") => Indent::Tab,
+        match self.indent.read(cx).selected_index(cx).map(|index| index.row) {
+            Some(1) => Indent::Four,
+            Some(2) => Indent::Tab,
             _ => Indent::Two,
         }
     }

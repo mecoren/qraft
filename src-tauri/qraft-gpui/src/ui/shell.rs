@@ -855,6 +855,22 @@ impl QraftShell {
         if std::env::var("QRAFT_GPUI_CHECK_UPDATE").is_ok() {
             shell.check_update(window, cx);
         }
+        // 证据/开发：首帧后自动打开当前工具的 popout（验证共享实体与回写）。
+        if std::env::var("QRAFT_GPUI_POPOUT").is_ok() && popout_id.is_none() {
+            let handle = window.window_handle();
+            cx.spawn_in(window, async move |this, async_cx| {
+                async_cx
+                    .background_executor()
+                    .timer(std::time::Duration::from_millis(600))
+                    .await;
+                let _ = handle.update(async_cx, |_, window, cx| {
+                    let _ = this.update(cx, |shell, cx| {
+                        shell.open_popout_current(window, cx);
+                    });
+                });
+            })
+            .detach();
+        }
 
         if !shell.is_popout() {
             if shell.overlay.is_some() {
@@ -1047,6 +1063,12 @@ impl QraftShell {
 
     pub const fn is_popout(&self) -> bool {
         matches!(self.mode, WindowMode::Popout(_))
+    }
+
+    /// 当前工具是否有独立窗口打开（主窗据此显示占位并让出实体渲染权）。
+    pub fn current_tool_popout_open(&self) -> bool {
+        self.current_tool
+            .is_some_and(|entry| self.shared.popouts.borrow().contains_key(entry.id))
     }
 
     pub fn is_favorite(&self, id: &str) -> bool {
@@ -2616,7 +2638,9 @@ impl QraftShell {
                     self.tool_view = None;
                 }
             }
-            Err(error) => tracing::error!(?error, tool_id = entry.id, "failed to open popout"),
+            Err(error) => {
+                tracing::error!(?error, tool_id = entry.id, "failed to open popout");
+            }
         }
     }
 
