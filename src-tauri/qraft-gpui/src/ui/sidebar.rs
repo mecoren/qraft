@@ -588,9 +588,9 @@ fn tool_row(
         .context_menu(move |menu, _window, _cx| {
             let popout = PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.popout")).on_click({
                 let this = menu_this.clone();
-                move |_, _window, cx| {
+                move |_, window, cx| {
                     if let Some(entry) = catalog::find(id) {
-                        this.update(cx, |shell, cx| shell.open_popout(entry, cx));
+                        this.update(cx, |shell, cx| shell.open_popout(entry, window, cx));
                     }
                 }
             });

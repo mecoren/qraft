@@ -70,6 +70,7 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
                 WindowMode::Main,
                 window,
                 cx,
+                None,
             )
         });
         shell.update(cx, |shell, cx| {

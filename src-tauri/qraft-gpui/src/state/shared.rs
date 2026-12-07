@@ -8,15 +8,21 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::AnyWindowHandle;
+use gpui::{AnyWindowHandle, App};
 
 use super::window_state::WindowStateStore;
+
+/// popout 关闭后的主窗回写钩子。
+pub type PopoutClosedHook = Rc<RefCell<Option<Box<dyn Fn(&mut App)>>>>;
 
 /// 主窗口与 popout 共享的运行时句柄。
 #[derive(Clone)]
 pub struct ShellShared {
     pub window_state: Rc<RefCell<WindowStateStore>>,
     pub popouts: Rc<RefCell<HashMap<&'static str, AnyWindowHandle>>>,
+    /// popout 窗口关闭后的回写钩子；主窗在构造时注册，用于恢复工具视图。
+    /// 用闭包避免 `state` 层直接依赖 `ui::shell` 类型。
+    pub popout_closed_hook: PopoutClosedHook,
 }
 
 impl ShellShared {
@@ -26,6 +32,7 @@ impl ShellShared {
         Self {
             window_state: Rc::new(RefCell::new(WindowStateStore::load(path))),
             popouts: Rc::new(RefCell::new(HashMap::new())),
+            popout_closed_hook: Rc::new(RefCell::new(None)),
         }
     }
 

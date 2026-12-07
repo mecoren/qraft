@@ -452,6 +452,7 @@ impl QraftShell {
         mode: WindowMode,
         window: &mut Window,
         cx: &mut Context<Self>,
+        initial_tool: Option<Entity<ToolView>>,
     ) -> Self {
         // 证据/开发覆盖：QRAFT_GPUI_THEME=light|dark 优先于 prefs.json；
         // 正式设置页写回 prefs.palette。
@@ -790,9 +791,19 @@ impl QraftShell {
             shared,
         };
         shell.track_window(window, cx);
+        if let Some((id, view)) = popout_id.zip(initial_tool) {
+            shell.tool_views.insert(id, view);
+        }
         if let Some(id) = popout_id {
             let view = shell.ensure_tool_view(id, window, cx);
             shell.tool_view = Some(view);
+        }
+        if popout_id.is_none() {
+            // popout 关闭后由共享钩子通知主窗恢复工具视图。
+            let weak = cx.entity().downgrade();
+            *shell.shared.popout_closed_hook.borrow_mut() = Some(Box::new(move |app| {
+                let _ = weak.update(app, Self::reconcile_popouts);
+            }));
         }
 
         // 与 Tauri 一致：智能检测是 opt-in，关闭时零剪贴板读取。
@@ -1163,7 +1174,8 @@ impl QraftShell {
         if let Some((text, side)) = self.take_handoff(id) {
             view.update(cx, |view, cx| view.apply_handoff(text, side, window, cx));
         }
-        self.tool_view = Some(view);
+        // 同一 ToolView 实体不能同时由主窗与 popout 渲染；popout 打开时主窗让位。
+        self.tool_view = (!self.shared.popouts.borrow().contains_key(id)).then_some(view);
         self.prefs.data_mut().push_recent(id);
         self.prefs.save();
         self.focus_main_search(window, cx);
@@ -2506,7 +2518,7 @@ impl QraftShell {
             0 => self.show_welcome(window, cx),
             1 => self.show_history(window, cx),
             2 => self.open_overlay(Overlay::Settings, window, cx),
-            3 => self.open_popout_current(cx),
+            3 => self.open_popout_current(window, cx),
             _ => {}
         }
     }
@@ -2523,21 +2535,26 @@ impl QraftShell {
     }
 
     /// 打开当前工具的 popout；已打开则提到前台（单实例）。
-    pub fn open_popout_current(&self, cx: &mut Context<Self>) {
+    pub fn open_popout_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_popout() {
             return;
         }
         if let Some(entry) = self.current_tool {
-            self.open_popout(entry, cx);
+            self.open_popout(entry, window, cx);
         }
     }
 
-    pub fn open_popout(&self, entry: &'static Entry, cx: &mut Context<Self>) {
+    pub fn open_popout(
+        &mut self,
+        entry: &'static Entry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(handle) = self.shared.popouts.borrow().get(entry.id).copied() {
-            if handle
+            let activated = handle
                 .update(cx, |_, window, _| window.activate_window())
-                .is_ok()
-            {
+                .is_ok();
+            if activated {
                 return;
             }
             // 句柄对应的窗口已关闭（异常路径），清掉后重新创建。
@@ -2570,19 +2587,52 @@ impl QraftShell {
             ..Default::default()
         };
 
+        // 主窗与 popout 渲染同一个 ToolView 实体：关闭弹窗后内容天然保留，
+        // 不需要按工具做快照回写（Tauri 侧经 localStorage rehydrate 达到同一效果）。
+        let tool_view = self.ensure_tool_view(entry.id, window, cx);
         let shared = self.shared.clone();
         let prefs_path = prefs_path();
         let mode = WindowMode::Popout(entry.id);
         let result = gpui::open_window(options, cx, move |window, cx| {
-            cx.new(|cx| Self::with_prefs(PrefsStore::load(&prefs_path), shared, mode, window, cx))
+            cx.new(|cx| {
+                Self::with_prefs(
+                    PrefsStore::load(&prefs_path),
+                    shared,
+                    mode,
+                    window,
+                    cx,
+                    Some(tool_view),
+                )
+            })
         });
 
         match result {
             Ok((handle, _view)) => {
                 self.shared.popouts.borrow_mut().insert(entry.id, handle);
+                if self
+                    .current_tool
+                    .is_some_and(|current| current.id == entry.id)
+                {
+                    self.tool_view = None;
+                }
             }
             Err(error) => tracing::error!(?error, tool_id = entry.id, "failed to open popout"),
         }
+    }
+
+    /// popout 关闭后重新对账：清掉失效句柄，并在当前工具不再有弹窗时恢复视图。
+    fn reconcile_popouts(&mut self, cx: &mut Context<Self>) {
+        let current = self.current_tool.map(|entry| entry.id);
+        let current_has_popout =
+            current.is_some_and(|id| self.shared.popouts.borrow().contains_key(id));
+        if current_has_popout {
+            self.tool_view = None;
+        } else if let Some(id) = current
+            && self.tool_view.is_none()
+        {
+            self.tool_view = self.tool_views.get(id).cloned();
+        }
+        cx.notify();
     }
 
     /// 注册窗口几何持久化与关闭清理；每个 shell 只执行一次。
@@ -2606,7 +2656,7 @@ impl QraftShell {
             WindowMode::Main => None,
             WindowMode::Popout(id) => Some(id),
         };
-        window.on_window_should_close(cx, move |window, _cx| {
+        window.on_window_should_close(cx, move |window, cx| {
             let mut state = shared.window_state.borrow_mut();
             state.record_window(&label, window);
             if let Some(id) = popout_id {
@@ -2614,6 +2664,12 @@ impl QraftShell {
                 shared.popouts.borrow_mut().remove(id);
             }
             state.save();
+            drop(state);
+            if popout_id.is_some()
+                && let Some(hook) = shared.popout_closed_hook.borrow().as_ref()
+            {
+                hook(cx);
+            }
             true
         });
     }
@@ -2945,10 +3001,17 @@ fn toast_layer(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement
                         .text_color(color),
                 )
                 .child(div().flex_1().min_w_0().child(toast.text.clone()))
+                // Argus Toast 入场：250ms ease-out，从上方 16px 滑入并淡入
+                // （`reduce_motion` 时 with_animation 直接落在终态）。
                 .with_animation(
                     format!("toast-{}", toast.id),
-                    Animation::new(std::time::Duration::from_millis(150)),
-                    Styled::opacity,
+                    Animation::new(std::time::Duration::from_millis(250))
+                        .with_easing(gpui::ease_out_quint()),
+                    |this, progress| {
+                        this.opacity(progress)
+                            .relative()
+                            .top(px(-16.0 * (1.0 - progress)))
+                    },
                 ),
         );
     }
@@ -3216,6 +3279,7 @@ pub fn test_shared(dir: &std::path::Path) -> ShellShared {
     ShellShared {
         window_state: std::rc::Rc::new(std::cell::RefCell::new(state)),
         popouts: std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashMap::new())),
+        popout_closed_hook: std::rc::Rc::new(std::cell::RefCell::new(None)),
     }
 }
 
@@ -3382,6 +3446,7 @@ mod tests {
                             super::WindowMode::Main,
                             window,
                             cx,
+                            None,
                         )
                     })
                 },
@@ -3792,13 +3857,30 @@ mod tests {
             window.draw(cx).clear(cx);
             shell.update(cx, |this, cx| {
                 this.open_tool("base64_codec", window, cx);
-                this.open_popout_current(cx);
+                this.open_popout_current(window, cx);
             });
             assert_eq!(shell.read(cx).shared.popouts.borrow().len(), 1);
 
             // 再点一次 popout：命中已打开窗口，不创建第二个。
-            shell.update(cx, |this, cx| this.open_popout_current(cx));
+            shell.update(cx, |this, cx| this.open_popout_current(window, cx));
             assert_eq!(shell.read(cx).shared.popouts.borrow().len(), 1);
+        });
+    }
+
+    #[gpui::test]
+    fn reconcile_restores_tool_view_when_no_popout_remains(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+
+        let _ = cx.update_window(handle.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            shell.update(cx, |this, cx| {
+                this.open_tool("base64_codec", window, cx);
+                this.tool_view = None;
+                this.shared.popouts.borrow_mut().clear();
+                this.reconcile_popouts(cx);
+                assert!(this.tool_view().is_some());
+            });
         });
     }
 

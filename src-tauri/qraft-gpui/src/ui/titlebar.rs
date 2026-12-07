@@ -104,7 +104,9 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         .tooltip(move |window, cx| {
                             Tooltip::new(i18n::t(lang, "chrome.titlebar.popout")).build(window, cx)
                         })
-                        .on_click(cx.listener(|this, _, _, cx| this.open_popout_current(cx)))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.open_popout_current(window, cx)),
+                        )
                         .child(
                             Icon::empty()
                                 .path(crate::ui::icon_path("square-arrow-out-up-right"))
@@ -411,6 +413,7 @@ mod tests {
                             WindowMode::Main,
                             window,
                             cx,
+                            None,
                         )
                     })
                 },
