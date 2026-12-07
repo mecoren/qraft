@@ -42,6 +42,10 @@ num-traits = "0.2"
 serde_yaml = "0.9"
 toml = { version = "0.8", features = ["preserve_order"] }
 quick-xml = "0.38"
+# SQL 方言格式化：npm sql-formatter 的 Rust 移植（Generic / PostgreSQL / SQL Server）。
+sqlformat = "0.5"
+# 真实 XSD 1.0 校验（纯 Rust，替代 Tauri 侧 libxml2 WASM）。
+xsd-schema = "0.4"
 aes-gcm = "0.10"
 pbkdf2 = "0.12"
 chrono = "0.4"
@@ -70,6 +74,8 @@ rqrr = "0.7"
 jsonpath-rust = "1.0"
 jmespath = "0.5"
 regex = "1"
+# Regex Lab 解释树 / 错误位置（与 Tauri 侧 regex_lab 同一解析器）。
+regex-syntax = "0.8"
 # 单实例命名 mutex 与「已在运行」提示框；只在 Windows 目标编译。
 windows = { version = "0.61", features = [
     "Win32_Foundation",
