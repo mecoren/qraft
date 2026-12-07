@@ -1,20 +1,19 @@
 //! 证书解码（GPUI 视图）：本地解析 PEM / Base64 DER / HEX 证书。
 //!
 //! Tauri 版经 `@peculiar/x509` 解析；GPUI 版不引入 X.509 依赖，内置最小
-//! DER 读取器解析证书骨架（版本 / 序列号 / 主体 / 颁发者 / 有效期 / SAN /
-//! 指纹 / 公钥算法），只做展示，不做签名校验。
+//! DER 读取器解析证书骨架（版本 / 序列号 / 主体 / 颁发者 / 有效期 / 扩展 /
+//! 指纹 / 公钥算法），并递归输出 ASN.1 结构，只做展示，不做签名校验。
 
 // 视图分支用 `if let/else` 表达「错误 → 正常」两态更直观，
 // `map_or_else` 会把两侧都强制闭包化。
 #![allow(clippy::option_if_let_else)]
 
-
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use chrono::{NaiveDate, NaiveTime, Utc};
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{TextareaState};
-use gpui::component::{ActiveTheme, Sizable};
+use gpui::component::input::TextareaState;
+use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
@@ -26,6 +25,15 @@ use sha2::{Digest as _, Sha256};
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
+
+/// 证书扩展条目：友好名 / critical 标记 / 类型化摘要。
+struct CertificateExtension {
+    /// 扩展名；未知 OID 回退为 OID 本身。
+    name: String,
+    critical: bool,
+    /// `SAN` / `KeyUsage` / `EKU` / `BasicConstraints` 的人类可读摘要；其它扩展不解析值。
+    summary: Option<String>,
+}
 
 /// 解析后的证书摘要字段。
 struct CertificateReport {
@@ -39,7 +47,11 @@ struct CertificateReport {
     not_after_ts: i64,
     signature_algorithm: String,
     public_key: String,
-    sans: Vec<String>,
+    extensions: Vec<CertificateExtension>,
+    /// subject 与 issuer 完全一致时视为自签名。
+    self_signed: bool,
+    /// 递归展开的 ASN.1 美化文本（offset / 长度 / 标签 / 值摘要）。
+    asn1_text: String,
     sha1: String,
     sha256: String,
     pem: String,
@@ -50,6 +62,8 @@ pub struct CertificateDecoderView {
     input: gpui::Entity<TextareaState>,
     report: Option<CertificateReport>,
     error: Option<String>,
+    /// ASN.1 面板是否展开（默认折叠）。
+    asn1_expanded: bool,
 }
 
 impl CertificateDecoderView {
@@ -64,6 +78,7 @@ impl CertificateDecoderView {
             .update(cx, |state, cx| state.set_value(text, window, cx));
         self.report = None;
         self.error = None;
+        self.asn1_expanded = false;
         cx.notify();
     }
 
@@ -76,6 +91,7 @@ impl CertificateDecoderView {
             input,
             report: None,
             error: None,
+            asn1_expanded: false,
         }
     }
 
@@ -85,6 +101,7 @@ impl CertificateDecoderView {
         if text.trim().is_empty() {
             self.report = None;
             self.error = None;
+            self.asn1_expanded = false;
             cx.notify();
             return;
         }
@@ -92,12 +109,16 @@ impl CertificateDecoderView {
             Ok(report) => {
                 self.report = Some(report);
                 self.error = None;
+                self.asn1_expanded = false;
             }
             Err(detail) => {
                 self.report = None;
                 self.error = Some(format!(
                     "{}\n{detail}",
-                    i18n::t(i18n::current(), "tools.certificate_decoder.error_parse_failed")
+                    i18n::t(
+                        i18n::current(),
+                        "tools.certificate_decoder.error_parse_failed"
+                    )
                 ));
             }
         }
@@ -131,9 +152,24 @@ impl CertificateDecoderView {
             cx,
         );
 
+        let copy_report = config::header_action(
+            "cert-copy-report",
+            i18n::t(lang, "tools.certificate_decoder.btn_copy_report"),
+            Some("copy"),
+            cx,
+            cx.listener(move |this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.certificate_mut()
+                    && let Some(report) = view.report.as_ref()
+                {
+                    let text = report_to_text(report, lang);
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                }
+            }),
+        );
+
         let copy_pem = config::header_action(
             "cert-copy-pem",
-            i18n::t(lang, "chrome.copy"),
+            i18n::t(lang, "tools.certificate_decoder.btn_copy_pem"),
             Some("copy"),
             cx,
             cx.listener(|this: &mut ToolView, _, _, cx| {
@@ -152,7 +188,7 @@ impl CertificateDecoderView {
                 .child(config::error_banner(error, cx))
                 .into_any_element()
         } else if let Some(report) = self.report.as_ref() {
-            report_body(report, lang, cx)
+            report_body(report, lang, self.asn1_expanded, cx)
         } else {
             div()
                 .flex_1()
@@ -166,7 +202,7 @@ impl CertificateDecoderView {
 
         let output_pane = config::text_pane(
             i18n::t(lang, "tools.certificate_decoder.title_output").to_string(),
-            vec![copy_pem],
+            vec![copy_report, copy_pem],
             output_body,
             cx,
         );
@@ -189,30 +225,40 @@ impl CertificateDecoderView {
     }
 }
 
-/// 结果区：状态行 + 各字段分节。
+/// 结果区：状态行 + 各字段分节 + 扩展列表 + 可折叠 ASN.1 面板。
 #[allow(clippy::too_many_lines)] // 单一报告布局
-fn report_body(report: &CertificateReport, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+fn report_body(
+    report: &CertificateReport,
+    lang: Lang,
+    asn1_expanded: bool,
+    cx: &Context<ToolView>,
+) -> AnyElement {
     let theme = cx.theme();
     let now = Utc::now().timestamp();
-    let (status_key, status_color, days_left) = if now < report.not_before_ts {
-        (
-            "tools.certificate_decoder.status_not_yet_valid",
-            theme.warning,
-            None,
-        )
-    } else if now > report.not_after_ts {
-        (
-            "tools.certificate_decoder.status_expired",
-            theme.danger,
-            None,
-        )
-    } else {
-        (
-            "tools.certificate_decoder.status_valid",
+    let status = validity_status(report, now);
+    let (status_color, days_left) = match status {
+        ValidityStatus::NotYetValid => (theme.warning, None),
+        ValidityStatus::Expired => (theme.danger, None),
+        ValidityStatus::Valid => (
             theme.success,
-            Some((report.not_after_ts - now + 86_399) / 86_400),
-        )
+            Some((report.not_after_ts.saturating_sub(now) + 86_399) / 86_400),
+        ),
     };
+    let self_signed_text = i18n::t_with(
+        lang,
+        "tools.certificate_decoder.field_self_signed",
+        &[(
+            "value",
+            i18n::t(
+                lang,
+                if report.self_signed {
+                    "tools.certificate_decoder.value_yes"
+                } else {
+                    "tools.certificate_decoder.value_no"
+                },
+            ),
+        )],
+    );
     let status_row = div()
         .flex()
         .flex_wrap()
@@ -223,7 +269,12 @@ fn report_body(report: &CertificateReport, lang: Lang, cx: &Context<ToolView>) -
             div()
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(status_color)
-                .child(i18n::t(lang, status_key)),
+                .child(i18n::t(lang, status.i18n_key())),
+        )
+        .child(
+            div()
+                .text_color(theme.muted_foreground)
+                .child(self_signed_text),
         )
         .children(days_left.map(|days| {
             let days = days.to_string();
@@ -337,26 +388,216 @@ fn report_body(report: &CertificateReport, lang: Lang, cx: &Context<ToolView>) -
         cx,
     ));
 
-    if !report.sans.is_empty() {
+    if !report.extensions.is_empty() {
         scroll = scroll.child(section(
             i18n::t(lang, "tools.certificate_decoder.section_extensions"),
-            report
-                .sans
-                .iter()
-                .map(|san| {
-                    div()
-                        .text_size(px(11.))
-                        .font_family(theme.mono_font_family.clone())
-                        .text_color(theme.foreground)
-                        .child(san.clone())
-                        .into_any_element()
-                })
-                .collect(),
+            extension_rows(report, lang, cx),
             cx,
         ));
     }
 
+    scroll = scroll.child(asn1_panel(report, lang, asn1_expanded, cx));
+
     scroll.into_any_element()
+}
+
+/// 扩展行：`名称 (critical)` + 类型化摘要；未解析值的扩展只显示名称。
+fn extension_rows(report: &CertificateReport, lang: Lang, cx: &gpui::App) -> Vec<AnyElement> {
+    report
+        .extensions
+        .iter()
+        .map(|ext| {
+            let theme = cx.theme();
+            let mut row = div()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .gap_x(px(6.))
+                .gap_y(px(2.))
+                .text_size(px(11.))
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.foreground)
+                        .child(ext.name.clone()),
+                );
+            if ext.critical {
+                row = row.child(div().text_color(theme.danger).child(i18n::t(
+                    lang,
+                    "tools.certificate_decoder.extension_critical",
+                )));
+            }
+            if let Some(summary) = ext.summary.as_ref() {
+                row = row.child(
+                    div()
+                        .min_w_0()
+                        .text_color(theme.muted_foreground)
+                        .child(summary.clone()),
+                );
+            }
+            row.into_any_element()
+        })
+        .collect()
+}
+
+/// 可折叠 ASN.1 面板：默认折叠，展开后限制最大高度并独立滚动。
+fn asn1_panel(
+    report: &CertificateReport,
+    lang: Lang,
+    expanded: bool,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let header = div()
+        .id("cert-asn1-toggle")
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .h(px(28.))
+        .px(px(8.))
+        .cursor_pointer()
+        .text_size(px(11.))
+        .text_color(theme.muted_foreground)
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(if expanded {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                }))
+                .size(px(14.))
+                .text_color(theme.muted_foreground),
+        )
+        .child(i18n::t(lang, "tools.certificate_decoder.asn1_details"))
+        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+            if let Some(view) = this.certificate_mut() {
+                view.asn1_expanded = !view.asn1_expanded;
+                cx.notify();
+            }
+        }));
+
+    let mut panel = div()
+        .flex()
+        .flex_col()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(theme.border)
+        .overflow_hidden()
+        .child(header);
+    if expanded {
+        panel = panel.child(
+            div()
+                .id("cert-asn1-scroll")
+                .flex()
+                .flex_col()
+                .max_h(px(320.))
+                .overflow_y_scroll()
+                .border_t_1()
+                .border_color(theme.border)
+                .p(px(8.))
+                .text_size(px(10.))
+                .font_family(theme.mono_font_family.clone())
+                .text_color(theme.foreground)
+                .children(
+                    report
+                        .asn1_text
+                        .lines()
+                        .map(|line| div().child(line.to_string())),
+                ),
+        );
+    }
+    panel.into_any_element()
+}
+
+/// 证书有效期状态（相对当前时间）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ValidityStatus {
+    Valid,
+    NotYetValid,
+    Expired,
+}
+
+impl ValidityStatus {
+    const fn i18n_key(self) -> &'static str {
+        match self {
+            Self::Valid => "tools.certificate_decoder.status_valid",
+            Self::NotYetValid => "tools.certificate_decoder.status_not_yet_valid",
+            Self::Expired => "tools.certificate_decoder.status_expired",
+        }
+    }
+}
+
+const fn validity_status(report: &CertificateReport, now: i64) -> ValidityStatus {
+    if now < report.not_before_ts {
+        ValidityStatus::NotYetValid
+    } else if now > report.not_after_ts {
+        ValidityStatus::Expired
+    } else {
+        ValidityStatus::Valid
+    }
+}
+
+/// 报告 → 可复制的纯文本（英文字段名 / ISO 日期；段名与状态走 i18n）。
+///
+/// 不含 ASN.1 与 PEM：只复制结构化摘要。
+fn report_to_text(report: &CertificateReport, lang: Lang) -> String {
+    let status = validity_status(report, Utc::now().timestamp());
+    let mut lines = vec![
+        format!(
+            "[{}]",
+            i18n::t(lang, "tools.certificate_decoder.section_basic")
+        ),
+        format!("Subject: {}", report.subject),
+        format!("Issuer: {}", report.issuer),
+        format!("Serial Number: {}", report.serial),
+        format!("Version: {}", report.version),
+        String::new(),
+        format!(
+            "[{}]",
+            i18n::t(lang, "tools.certificate_decoder.section_validity")
+        ),
+        format!("Not Before: {}", iso_time(report.not_before_ts)),
+        format!("Not After: {}", iso_time(report.not_after_ts)),
+        format!("Status: {}", i18n::t(lang, status.i18n_key())),
+        format!("Self-Signed: {}", report.self_signed),
+        String::new(),
+        format!(
+            "[{}]",
+            i18n::t(lang, "tools.certificate_decoder.section_signature")
+        ),
+        format!("Signature Algorithm: {}", report.signature_algorithm),
+        format!("Public Key Algorithm: {}", report.public_key),
+        String::new(),
+        format!(
+            "[{}]",
+            i18n::t(lang, "tools.certificate_decoder.section_fingerprints")
+        ),
+        format!("SHA-1: {}", report.sha1),
+        format!("SHA-256: {}", report.sha256),
+    ];
+    if !report.extensions.is_empty() {
+        lines.push(String::new());
+        lines.push(format!(
+            "[{}]",
+            i18n::t(lang, "tools.certificate_decoder.section_extensions")
+        ));
+        for ext in &report.extensions {
+            let critical = if ext.critical { " (critical)" } else { "" };
+            match ext.summary.as_ref() {
+                Some(summary) => lines.push(format!("{}{critical}: {summary}", ext.name)),
+                None => lines.push(format!("{}{critical}", ext.name)),
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+/// 时间戳 → UTC ISO-8601（秒级，`Z` 后缀）；非法时间戳回退为原始秒值。
+fn iso_time(timestamp: i64) -> String {
+    chrono::DateTime::<Utc>::from_timestamp(timestamp, 0).map_or_else(
+        || timestamp.to_string(),
+        |time| time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    )
 }
 
 /// 分节标题 + 字段行。
@@ -466,16 +707,34 @@ fn fingerprint_row(
 struct Tlv<'a> {
     tag: u8,
     value: &'a [u8],
+    /// 整个 TLV 在完整 DER 缓冲区中的起始偏移（ASN.1 打印用）。
+    offset: usize,
+    /// TLV 头部长度（标签 + 长度域）。
+    header_len: usize,
 }
 
 struct DerReader<'a> {
     bytes: &'a [u8],
     pos: usize,
+    /// `bytes` 首字节在完整 DER 缓冲区中的偏移基准。
+    base: usize,
 }
 
 impl<'a> DerReader<'a> {
     const fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, pos: 0 }
+        Self {
+            bytes,
+            pos: 0,
+            base: 0,
+        }
+    }
+
+    const fn with_base(bytes: &'a [u8], base: usize) -> Self {
+        Self {
+            bytes,
+            pos: 0,
+            base,
+        }
     }
 
     const fn is_empty(&self) -> bool {
@@ -488,6 +747,7 @@ impl<'a> DerReader<'a> {
 
     /// 读取一个 TLV；多字节标签与不定长编码直接拒绝。
     fn read_tlv(&mut self) -> Result<Tlv<'a>, String> {
+        let start = self.pos;
         let tag = *self
             .bytes
             .get(self.pos)
@@ -523,6 +783,7 @@ impl<'a> DerReader<'a> {
             }
             length
         };
+        let header_len = self.pos - start;
         let end = self
             .pos
             .checked_add(length)
@@ -532,7 +793,12 @@ impl<'a> DerReader<'a> {
             .get(self.pos..end)
             .ok_or_else(|| "truncated DER value".to_string())?;
         self.pos = end;
-        Ok(Tlv { tag, value })
+        Ok(Tlv {
+            tag,
+            value,
+            offset: self.base + start,
+            header_len,
+        })
     }
 
     fn read_expected(&mut self, tag: u8) -> Result<&'a [u8], String> {
@@ -576,7 +842,6 @@ impl<'a> DerReader<'a> {
         }
         Ok(rest)
     }
-
 }
 
 /// 解码 OID 各段（base-128 拼接；首段拆分出前两个弧）。
@@ -781,14 +1046,15 @@ fn parse_certificate(der: &[u8]) -> Result<CertificateReport, String> {
     let key_bits = spki.read_bit_string()?;
     let public_key = describe_public_key(&key_oid, key_parameters, key_bits)?;
 
-    let mut sans = Vec::new();
+    let mut extensions = Vec::new();
     while !tbs.is_empty() {
         let tlv = tbs.read_tlv()?;
         if tlv.tag == 0xA3 {
-            sans = parse_sans(tlv.value)?;
+            extensions = parse_extensions(tlv.value)?;
         }
     }
 
+    let self_signed = subject == issuer;
     let sha1 = Sha1::digest(der);
     let sha256 = Sha256::digest(der);
 
@@ -803,7 +1069,9 @@ fn parse_certificate(der: &[u8]) -> Result<CertificateReport, String> {
         not_after_ts: not_after.timestamp,
         signature_algorithm: signature_algorithm_name(&signature_oid),
         public_key,
-        sans,
+        extensions,
+        self_signed,
+        asn1_text: format_asn1(der),
         sha1: hex_colon(sha1.as_slice()),
         sha256: hex_colon(sha256.as_slice()),
         pem: String::new(),
@@ -910,24 +1178,149 @@ fn number(bytes: &[u8]) -> u32 {
         .fold(0u32, |value, &byte| value * 10 + u32::from(byte) - 0x30)
 }
 
-fn parse_sans(explicit: &[u8]) -> Result<Vec<String>, String> {
+/// 解析 `[3] EXPLICIT Extensions`：遍历全部扩展，按 OID 生成类型化摘要。
+fn parse_extensions(explicit: &[u8]) -> Result<Vec<CertificateExtension>, String> {
     let mut extensions = DerReader::new(explicit).read_sequence()?;
+    let mut out = Vec::new();
     while !extensions.is_empty() {
         let mut extension = extensions.read_sequence()?;
         let oid = extension.read_oid()?;
+        let mut critical = false;
         let mut value = None;
         while !extension.is_empty() {
             let tlv = extension.read_tlv()?;
-            if tlv.tag == 0x04 {
-                value = Some(tlv.value);
+            match tlv.tag {
+                0x01 => critical = tlv.value.first().is_some_and(|byte| *byte != 0),
+                0x04 => value = Some(tlv.value),
+                _ => {}
             }
         }
-        if oid == "2.5.29.17" {
-            let value = value.ok_or_else(|| "SAN extension is empty".to_string())?;
-            return parse_general_names(value);
+        let summary = value
+            .and_then(|bytes| extension_summary(&oid, bytes))
+            .filter(|summary| !summary.is_empty());
+        out.push(CertificateExtension {
+            name: extension_name(&oid),
+            critical,
+            summary,
+        });
+    }
+    Ok(out)
+}
+
+/// 扩展 OID → 友好名；未知 OID 原样返回。
+fn extension_name(oid: &str) -> String {
+    let name = match oid {
+        "2.5.29.17" => "Subject Alternative Name",
+        "2.5.29.15" => "Key Usage",
+        "2.5.29.37" => "Extended Key Usage",
+        "2.5.29.19" => "Basic Constraints",
+        "2.5.29.14" => "Subject Key Identifier",
+        "2.5.29.35" => "Authority Key Identifier",
+        "2.5.29.31" => "CRL Distribution Points",
+        "2.5.29.32" => "Certificate Policies",
+        "2.5.29.30" => "Name Constraints",
+        "2.5.29.33" => "Policy Mappings",
+        "2.5.29.36" => "Policy Constraints",
+        "2.5.29.46" => "Freshest CRL",
+        "2.5.29.54" => "Inhibit Any Policy",
+        "2.5.29.9" => "Subject Directory Attributes",
+        "1.3.6.1.5.5.7.1.1" => "Authority Information Access",
+        "1.3.6.1.5.5.7.1.11" => "Subject Information Access",
+        "1.3.6.1.4.1.11129.2.4.2" => "CT Precertificate SCTs",
+        "2.16.840.1.113730.1.1" => "Netscape Certificate Type",
+        "2.16.840.1.113730.1.13" => "Netscape Comment",
+        _ => return oid.to_string(),
+    };
+    name.to_string()
+}
+
+/// 解析已识别的扩展值；其它扩展返回 `None`（只展示名称与 critical）。
+fn extension_summary(oid: &str, value: &[u8]) -> Option<String> {
+    match oid {
+        "2.5.29.17" => parse_general_names(value)
+            .ok()
+            .map(|names| names.join(", ")),
+        "2.5.29.15" => parse_key_usage(value).ok(),
+        "2.5.29.37" => parse_extended_key_usage(value).ok(),
+        "2.5.29.19" => parse_basic_constraints(value).ok(),
+        _ => None,
+    }
+}
+
+/// `KeyUsage` `BIT STRING` → 位名列表（顺序即 RFC 5280 的位序）。
+fn parse_key_usage(value: &[u8]) -> Result<String, String> {
+    const NAMES: [&str; 9] = [
+        "digitalSignature",
+        "nonRepudiation",
+        "keyEncipherment",
+        "dataEncipherment",
+        "keyAgreement",
+        "keyCertSign",
+        "cRLSign",
+        "encipherOnly",
+        "decipherOnly",
+    ];
+    let bits = DerReader::new(value).read_bit_string()?;
+    let mut names = Vec::new();
+    for (index, name) in NAMES.iter().enumerate() {
+        let byte = bits.get(index / 8).copied().unwrap_or(0);
+        if byte & (0x80 >> (index % 8)) != 0 {
+            names.push(*name);
         }
     }
-    Ok(Vec::new())
+    Ok(if names.is_empty() {
+        "-".to_string()
+    } else {
+        names.join(", ")
+    })
+}
+
+/// `ExtendedKeyUsage` `SEQUENCE OF OID` → 常用名称列表，未知 OID 原样保留。
+fn parse_extended_key_usage(value: &[u8]) -> Result<String, String> {
+    let mut usages = DerReader::new(value).read_sequence()?;
+    let mut names = Vec::new();
+    while !usages.is_empty() {
+        names.push(eku_name(&usages.read_oid()?));
+    }
+    Ok(if names.is_empty() {
+        "-".to_string()
+    } else {
+        names.join(", ")
+    })
+}
+
+fn eku_name(oid: &str) -> String {
+    let name = match oid {
+        "1.3.6.1.5.5.7.3.1" => "serverAuth",
+        "1.3.6.1.5.5.7.3.2" => "clientAuth",
+        "1.3.6.1.5.5.7.3.3" => "codeSigning",
+        "1.3.6.1.5.5.7.3.4" => "emailProtection",
+        "1.3.6.1.5.5.7.3.8" => "timeStamping",
+        "1.3.6.1.5.5.7.3.9" => "OCSPSigning",
+        "2.5.29.37.0" => "anyExtendedKeyUsage",
+        _ => return oid.to_string(),
+    };
+    name.to_string()
+}
+
+/// `BasicConstraints` → `CA:TRUE/FALSE`，CA 证书附带 `pathlen:N`。
+fn parse_basic_constraints(value: &[u8]) -> Result<String, String> {
+    let mut constraints = DerReader::new(value).read_sequence()?;
+    let mut ca = false;
+    let mut path_len = None;
+    while !constraints.is_empty() {
+        let tlv = constraints.read_tlv()?;
+        match tlv.tag {
+            0x01 => ca = tlv.value.first().is_some_and(|byte| *byte != 0),
+            0x02 => path_len = integer_u64(tlv.value),
+            _ => {}
+        }
+    }
+    let ca_text = if ca { "CA:TRUE" } else { "CA:FALSE" };
+    Ok(match path_len {
+        Some(path_len) if ca => format!("{ca_text}, pathlen:{path_len}"),
+        _ => ca_text.to_string(),
+    })
 }
 
 fn parse_general_names(value: &[u8]) -> Result<Vec<String>, String> {
@@ -967,6 +1360,191 @@ fn format_ip_address(bytes: &[u8]) -> Result<String, String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// ASN.1 美化输出
+// ---------------------------------------------------------------------------
+
+/// 把 DER 递归展开为带 offset / 长度 / 标签 / 值摘要的可读树。
+///
+/// 截断或非法子节点只记录一行错误并停止该层，不中断整份报告的解析。
+fn format_asn1(der: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::new();
+    let mut reader = DerReader::new(der);
+    while !reader.is_empty() {
+        match reader.read_tlv() {
+            Ok(tlv) => dump_tlv(tlv, 0, &mut out),
+            Err(error) => {
+                let _ = writeln!(out, "{:04X}: <{error}>", reader.base + reader.pos);
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn dump_tlv(tlv: Tlv<'_>, depth: usize, out: &mut String) {
+    use std::fmt::Write as _;
+
+    const MAX_DEPTH: usize = 64;
+
+    let indent = "  ".repeat(depth);
+    let summary = asn1_value_summary(&tlv);
+    let _ = writeln!(
+        out,
+        "{indent}{:04X}  {:02X}  {:<24} len={:<5}{summary}",
+        tlv.offset,
+        tlv.tag,
+        asn1_tag_label(tlv.tag),
+        tlv.value.len()
+    );
+    if tlv.tag & 0x20 == 0 {
+        return;
+    }
+    if depth >= MAX_DEPTH {
+        let _ = writeln!(out, "{indent}  <depth limit reached>");
+        return;
+    }
+    let mut children = DerReader::with_base(tlv.value, tlv.offset + tlv.header_len);
+    while !children.is_empty() {
+        match children.read_tlv() {
+            Ok(child) => dump_tlv(child, depth + 1, out),
+            Err(error) => {
+                let _ = writeln!(out, "{indent}  <{error}>");
+                break;
+            }
+        }
+    }
+}
+
+const fn asn1_tag_label(tag: u8) -> &'static str {
+    match tag {
+        0x01 => "BOOLEAN",
+        0x02 => "INTEGER",
+        0x03 => "BIT STRING",
+        0x04 => "OCTET STRING",
+        0x05 => "NULL",
+        0x06 => "OBJECT IDENTIFIER",
+        0x0A => "ENUMERATED",
+        0x0C => "UTF8String",
+        0x13 => "PrintableString",
+        0x14 => "TeletexString",
+        0x16 => "IA5String",
+        0x17 => "UTCTime",
+        0x18 => "GeneralizedTime",
+        0x1E => "BMPString",
+        0x30 => "SEQUENCE",
+        0x31 => "SET",
+        0x80 => "[0] otherName",
+        0x81 => "[1] email",
+        0x82 => "[2] dNSName",
+        0x86 => "[6] URI",
+        0x87 => "[7] IP",
+        0x88 => "[8] registeredID",
+        0xA0 => "[0] EXPLICIT",
+        0xA1 => "[1] IMPLICIT",
+        0xA2 => "[2] IMPLICIT",
+        0xA3 => "[3] EXTENSIONS",
+        _ => "UNKNOWN",
+    }
+}
+
+fn asn1_value_summary(tlv: &Tlv<'_>) -> String {
+    if tlv.tag & 0x20 != 0 {
+        return String::new();
+    }
+    match tlv.tag {
+        0x01 => format!(
+            " = {}",
+            if tlv.value.first().is_some_and(|byte| *byte != 0) {
+                "TRUE"
+            } else {
+                "FALSE"
+            }
+        ),
+        0x02 => format!(" = {}", integer_decimal(tlv.value)),
+        0x03 => {
+            let unused = tlv.value.first().copied().unwrap_or(0).min(7);
+            let bits = tlv
+                .value
+                .len()
+                .saturating_sub(1)
+                .saturating_mul(8)
+                .saturating_sub(usize::from(unused));
+            format!(" = {bits} bits")
+        }
+        0x04 => {
+            let text = bytes_summary(tlv.value);
+            if text.is_empty() {
+                String::new()
+            } else {
+                format!(" = {text}")
+            }
+        }
+        0x05 => String::new(),
+        0x06 => {
+            decode_oid(tlv.value).map_or_else(|_| " = ?".to_string(), |oid| format!(" = {oid}"))
+        }
+        0x0C | 0x13 | 0x14 | 0x16 | 0x1E => {
+            format!(" = \"{}\"", string_value(tlv.tag, tlv.value))
+        }
+        0x17 | 0x18 => parse_time(tlv.tag, tlv.value).map_or_else(
+            |_| format!(" = {}", hex_preview(tlv.value)),
+            |time| format!(" = {}", time.text),
+        ),
+        0x81 | 0x82 | 0x86 => {
+            format!(" = {}", String::from_utf8_lossy(tlv.value).trim())
+        }
+        0x87 => format_ip_address(tlv.value).map_or_else(
+            |_| format!(" = {}", hex_preview(tlv.value)),
+            |ip| format!(" = {ip}"),
+        ),
+        _ => {
+            let hex = hex_preview(tlv.value);
+            if hex.is_empty() {
+                String::new()
+            } else {
+                format!(" = {hex}")
+            }
+        }
+    }
+}
+
+/// `OCTET STRING` 值摘要：可打印文本加引号，否则十六进制预览。
+fn bytes_summary(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    if bytes
+        .iter()
+        .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
+    {
+        format!("\"{}\"", String::from_utf8_lossy(bytes))
+    } else {
+        hex_preview(bytes)
+    }
+}
+
+/// 最多展示 24 字节的十六进制预览，超出部分以省略号收尾。
+fn hex_preview(bytes: &[u8]) -> String {
+    const LIMIT: usize = 24;
+
+    if bytes.is_empty() {
+        return String::new();
+    }
+    let shown = bytes.len().min(LIMIT);
+    let mut out = bytes[..shown]
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if bytes.len() > shown {
+        out.push_str(" …");
+    }
+    out
+}
+
 fn describe_public_key(
     oid: &str,
     parameters: Option<Tlv<'_>>,
@@ -982,7 +1560,9 @@ fn describe_public_key(
         }
         "1.2.840.10045.2.1" => {
             let curve = match parameters {
-                Some(Tlv { tag: 0x06, value }) => decode_oid(value)?,
+                Some(Tlv {
+                    tag: 0x06, value, ..
+                }) => decode_oid(value)?,
                 _ => String::new(),
             };
             let (label, bits) = curve_info(&curve);
@@ -1150,6 +1730,23 @@ mod tests {
         ])
     }
 
+    /// openssl 生成的自签名 EC P-256 证书（`BasicConstraints` 关键、`pathlen:0`，
+    /// `KeyUsage` 关键，`SKI`/`AKI`/`EKU`/`SAN`），有效期 2026-12-07 ~ 2036-12-04。
+    const SELF_SIGNED_PEM: &str = r"-----BEGIN CERTIFICATE-----
+MIICHzCCAcSgAwIBAgIUZbD2WzcmrrWL4LqLx4Lvx0kAud8wCgYIKoZIzj0EAwIw
+KDEWMBQGA1UEAwwNUXJhZnQgVGVzdCBDQTEOMAwGA1UECgwFUXJhZnQwHhcNMjYx
+MjA3MTUxMTUzWhcNMzYxMjA0MTUxMTUzWjAoMRYwFAYDVQQDDA1RcmFmdCBUZXN0
+IENBMQ4wDAYDVQQKDAVRcmFmdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABN+h
+UHzqpUoDfg4vibjWGXgZqxORiOyjHFD1xRJhSegcu15tS8gTxolfXP0UoOGscrdE
+PKTEbkeF+FO/kaPtcYejgcswgcgwEgYDVR0TAQH/BAgwBgEB/wIBADAOBgNVHQ8B
+Af8EBAMCAYYwHQYDVR0OBBYEFPTXzNvl262EQ4oil9rLTAfMSYyOMB8GA1UdIwQY
+MBaAFPTXzNvl262EQ4oil9rLTAfMSYyOMB0GA1UdJQQWMBQGCCsGAQUFBwMBBggr
+BgEFBQcDAjBDBgNVHREEPDA6ggtleGFtcGxlLmNvbYcEfwAAAYEQdGVzdEBleGFt
+cGxlLmNvbYYTaHR0cHM6Ly9leGFtcGxlLmNvbTAKBggqhkjOPQQDAgNJADBGAiEA
+/tIbrE/v7vAZqnawx0Vg92CNSOp1XqVW35cxAraP8nwCIQD69ZpQ7NcUeZT5octQ
+X1/Tq27eJTt1qasfVk3vzf5HZA==
+-----END CERTIFICATE-----";
+
     #[test]
     fn decodes_oid_arcs() {
         assert_eq!(decode_oid(&[0x55, 0x1D, 0x11]).unwrap(), "2.5.29.17");
@@ -1203,8 +1800,76 @@ mod tests {
             "sha256WithRSAEncryption (1.2.840.113549.1.1.11)"
         );
         assert_eq!(report.public_key, "RSA 8 bits");
-        assert_eq!(report.sans, vec!["DNS: example.com".to_string()]);
+        assert_eq!(report.extensions.len(), 1);
+        assert_eq!(report.extensions[0].name, "Subject Alternative Name");
+        assert!(!report.extensions[0].critical);
+        assert_eq!(
+            report.extensions[0].summary.as_deref(),
+            Some("DNS: example.com")
+        );
+        assert!(!report.self_signed);
+        assert!(report.asn1_text.contains("SEQUENCE"));
         assert_eq!(report.pem, wrap_pem("CERTIFICATE", &der));
+    }
+
+    #[test]
+    fn parses_real_self_signed_certificate_with_extensions() {
+        let report = parse_certificate_input(SELF_SIGNED_PEM).unwrap();
+        assert!(report.self_signed);
+        assert!(report.extensions.len() >= 3);
+        assert!(
+            report.extensions.iter().filter(|ext| ext.critical).count() >= 2,
+            "expected at least two critical extensions"
+        );
+
+        let basic = report
+            .extensions
+            .iter()
+            .find(|ext| ext.name == "Basic Constraints")
+            .expect("Basic Constraints extension");
+        assert!(basic.critical);
+        assert_eq!(basic.summary.as_deref(), Some("CA:TRUE, pathlen:0"));
+
+        let san = report
+            .extensions
+            .iter()
+            .find(|ext| ext.name == "Subject Alternative Name")
+            .expect("SAN extension");
+        let san_summary = san.summary.as_deref().unwrap_or_default();
+        assert!(san_summary.contains("DNS: example.com"));
+        assert!(san_summary.contains("IP: 127.0.0.1"));
+        assert!(san_summary.contains("email: test@example.com"));
+        assert!(san_summary.contains("URI: https://example.com"));
+
+        let key_usage = report
+            .extensions
+            .iter()
+            .find(|ext| ext.name == "Key Usage")
+            .and_then(|ext| ext.summary.as_deref())
+            .unwrap_or_default();
+        assert!(key_usage.contains("digitalSignature"));
+        assert!(key_usage.contains("keyCertSign"));
+        assert!(key_usage.contains("cRLSign"));
+
+        let text = report_to_text(&report, Lang::EnUs);
+        for section in [
+            "[Basic Information]",
+            "[Validity]",
+            "[Signature & Public Key]",
+            "[Fingerprints]",
+            "[Extensions]",
+        ] {
+            assert!(text.contains(section), "missing report section {section}");
+        }
+        assert!(text.contains("Self-Signed: true"));
+        assert!(text.contains("Basic Constraints (critical): CA:TRUE, pathlen:0"));
+        assert!(text.contains("Not Before: 2026-12-07T"));
+        assert!(!text.contains("ASN.1"));
+        assert!(!text.contains("BEGIN CERTIFICATE"));
+
+        assert!(report.asn1_text.contains("SEQUENCE"));
+        assert!(report.asn1_text.contains("OBJECT IDENTIFIER"));
+        assert!(report.asn1_text.lines().count() > 20);
     }
 
     #[test]

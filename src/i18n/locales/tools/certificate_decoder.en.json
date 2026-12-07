@@ -1,5 +1,7 @@
 {
   "tools.certificate_decoder.btn_parse": "Parse",
+  "tools.certificate_decoder.btn_copy_pem": "Copy PEM",
+  "tools.certificate_decoder.btn_copy_report": "Copy full report",
   "tools.certificate_decoder.title_input": "Certificate input (PEM / Base64 DER / HEX)",
   "tools.certificate_decoder.title_output": "Decoded Result",
   "tools.certificate_decoder.error_parse_failed": "Failed to parse: please enter a valid PEM, Base64 DER or HEX certificate",

@@ -1,14 +1,13 @@
 //! 图片元数据（GPUI 视图）：选择图片 → 左预览 / 右元数据。
 //!
-//! 解码与预览全部在本地完成（`image` crate），不经后端 IPC：图片是二进制，
-//! 塞进 JSON 既无必要也会放大体积。元数据取解码结果（格式 / 尺寸 / 通道）
-//! 与 PNG IHDR 头（位深 / 颜色类型 / 交错），EXIF 暂不解析、对应行直接省略。
-//! 预览把 RGBA 像素交换成 BGRA 后交给 GPUI 的 `img` 元素（与图片转换器同口径）。
+//! 元数据走 `logic::image_meta` 的容器级字节直读（PNG chunk / JPEG EXIF /
+//! WebP / GIF / BMP 头部），与 Tauri 版 `image-metadata-utils.ts` 同语义；
+//! 预览用 `image` crate 解码并交换成 BGRA 交给 GPUI 的 `img` 元素。
+//! 两侧互不阻塞：TIFF 等非五种受支持容器仍可预览，右侧展示解析错误。
 
 // 视图分支用 `if let/else` 表达「错误 → 正常」两态更直观，
 // `map_or_else` 会把两侧都强制闭包化。
 #![allow(clippy::option_if_let_else)]
-
 
 use std::io::Cursor;
 use std::path::Path;
@@ -20,25 +19,23 @@ use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ObjectFit,
     ParentElement, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px,
 };
-use image::{ColorType, ImageFormat, RgbaImage};
+use image::RgbaImage;
 
 use crate::i18n::{self, Lang};
+use crate::logic::image_meta::{self, ImageMetaReport, PngChunk};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
 /// 打开文件对话框接受的图片扩展名。
 const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"];
 
-/// 一次解码出的元数据 + 预览缓冲。
+/// 一次加载的元数据 + 预览缓冲。
 struct LoadedImage {
     name: String,
     bytes_len: usize,
-    format: Option<ImageFormat>,
-    width: u32,
-    height: u32,
-    color_info: Option<String>,
-    bit_depth: Option<u32>,
-    preview: Arc<gpui::RenderImage>,
+    report: ImageMetaReport,
+    /// 解码失败时只展示元数据，不影响右侧报告。
+    preview: Option<Arc<gpui::RenderImage>>,
 }
 
 /// 图片元数据工具视图。
@@ -57,7 +54,7 @@ impl ImageMetadataView {
         }
     }
 
-    /// 选择图片并解析；解码失败时清空旧的预览与元数据。
+    /// 选择图片并解析；读取失败时清空旧的预览与元数据。
     fn pick_file(&mut self, cx: &mut Context<ToolView>) {
         let picked = rfd::FileDialog::new()
             .add_filter(
@@ -82,25 +79,14 @@ impl ImageMetadataView {
                 return;
             }
         };
-        match inspect_image(&bytes) {
-            Ok(report) => {
-                self.file = Some(LoadedImage {
-                    name: file_name(path),
-                    bytes_len: bytes.len(),
-                    format: report.format,
-                    width: report.width,
-                    height: report.height,
-                    color_info: report.color_info,
-                    bit_depth: report.bit_depth,
-                    preview: render_preview(&report.rgba),
-                });
-                self.error = None;
-            }
-            Err(message) => {
-                self.file = None;
-                self.error = Some(error_text(self.lang, &message));
-            }
-        }
+        let report = image_meta::parse_image_metadata(&bytes);
+        self.file = Some(LoadedImage {
+            name: file_name(path),
+            bytes_len: bytes.len(),
+            report,
+            preview: decode_preview(&bytes),
+        });
+        self.error = None;
         cx.notify();
     }
 
@@ -129,6 +115,25 @@ impl ImageMetadataView {
         self.file = None;
         self.error = None;
         cx.notify();
+    }
+
+    /// 构造复制报告文本；没有加载文件时返回 `None`。
+    fn report_text(&self, lang: Lang) -> Option<String> {
+        let file = self.file.as_ref()?;
+        Some(image_meta::report_to_text(
+            &file.report,
+            Some(file.name.as_str()),
+            Some(file.bytes_len),
+            &report_labels(lang),
+        ))
+    }
+
+    /// 把当前报告写入系统剪贴板。
+    #[allow(clippy::needless_pass_by_ref_mut)] // 剪贴板写入经 Context 的 &mut 通道
+    fn copy_report(&self, lang: Lang, cx: &mut Context<ToolView>) {
+        if let Some(text) = self.report_text(lang) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
     }
 
     #[allow(clippy::too_many_lines)] // 单一视图树
@@ -191,7 +196,23 @@ impl ImageMetadataView {
                     ))
                     .into_any_element()
             },
-            |file| preview_area(&file.preview),
+            |file| {
+                file.preview.as_ref().map_or_else(
+                    || {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .child(config::empty_hint(
+                                i18n::t(lang, "tools.image_metadata.empty_hint"),
+                                cx,
+                            ))
+                            .into_any_element()
+                    },
+                    preview_area,
+                )
+            },
         );
         let preview_pane = config::text_pane(
             i18n::t(lang, "tools.image_metadata.title_preview").to_string(),
@@ -199,6 +220,21 @@ impl ImageMetadataView {
             preview_body,
             cx,
         );
+
+        let mut output_actions: Vec<AnyElement> = Vec::new();
+        if self.file.is_some() {
+            output_actions.push(config::header_action(
+                "image-metadata-copy-report",
+                i18n::t(lang, "tools.image_metadata.copy_report"),
+                Some("copy"),
+                cx,
+                cx.listener(move |this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.image_metadata_mut() {
+                        view.copy_report(lang, cx);
+                    }
+                }),
+            ));
+        }
 
         let output_body: AnyElement = if let Some(error) = self.error.as_ref() {
             div()
@@ -210,14 +246,25 @@ impl ImageMetadataView {
                 .child(config::error_banner(error, cx))
                 .into_any_element()
         } else if let Some(file) = self.file.as_ref() {
-            div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .id("image-metadata-scroll")
-                .overflow_y_scroll()
-                .child(metadata_body(file, lang, cx))
-                .into_any_element()
+            if let Some(error) = file.report.error.as_ref() {
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(config::error_banner(error, cx))
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .id("image-metadata-scroll")
+                    .overflow_y_scroll()
+                    .child(metadata_body(file, lang, cx))
+                    .into_any_element()
+            }
         } else {
             div()
                 .flex()
@@ -232,7 +279,7 @@ impl ImageMetadataView {
         };
         let output_pane = config::text_pane(
             i18n::t(lang, "tools.image_metadata.title_output").to_string(),
-            Vec::new(),
+            output_actions,
             output_body,
             cx,
         );
@@ -261,162 +308,67 @@ impl ImageMetadataView {
     }
 }
 
-/// 解码结果：RGBA 缓冲 + 尺寸 / 颜色 / 位深。
-struct ImageReport {
-    format: Option<ImageFormat>,
-    width: u32,
-    height: u32,
-    color_info: Option<String>,
-    bit_depth: Option<u32>,
-    rgba: RgbaImage,
-}
-
-/// PNG IHDR 中的头部字段（位深 / 颜色类型在解码结果里已丢失）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PngHeader {
-    width: u32,
-    height: u32,
-    bit_depth: u32,
-    color_type: u8,
-}
-
-/// 按魔数嗅探格式并解码为 RGBA8；元数据尽量从头部读，避免再解码一次。
-fn inspect_image(bytes: &[u8]) -> Result<ImageReport, String> {
+/// 解码预览；容器格式不受支持或解码失败时返回 `None`。
+fn decode_preview(bytes: &[u8]) -> Option<Arc<gpui::RenderImage>> {
     let reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
-        .map_err(|error| error.to_string())?;
-    let format = reader.format();
-    let decoded = reader.decode().map_err(|error| error.to_string())?;
-    let color = decoded.color();
-
-    let png_header = if format == Some(ImageFormat::Png) {
-        parse_png_header(bytes)
-    } else {
-        None
-    };
-    let (color_info, bit_depth) = png_header.map_or_else(
-        || {
-            (
-                Some(color_label(color).to_string()),
-                Some(color_bit_depth(color)),
-            )
-        },
-        |header| {
-            (
-                png_color_label(header.color_type).map(str::to_string),
-                Some(header.bit_depth),
-            )
-        },
-    );
-
-    Ok(ImageReport {
-        format,
-        width: decoded.width(),
-        height: decoded.height(),
-        color_info,
-        bit_depth,
-        rgba: decoded.to_rgba8(),
-    })
+        .ok()?;
+    let decoded = reader.decode().ok()?;
+    Some(render_preview(&decoded.to_rgba8()))
 }
 
-/// 解析 PNG 签名后的首个 IHDR chunk；非 PNG 或数据截断返回 `None`。
-fn parse_png_header(bytes: &[u8]) -> Option<PngHeader> {
-    const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    if bytes.get(..8)? != SIGNATURE.as_slice() || bytes.get(12..16)? != b"IHDR".as_slice() {
-        return None;
-    }
-    let width = u32::from_be_bytes(bytes.get(16..20)?.try_into().ok()?);
-    let height = u32::from_be_bytes(bytes.get(20..24)?.try_into().ok()?);
-    Some(PngHeader {
-        width,
-        height,
-        bit_depth: u32::from(*bytes.get(24)?),
-        color_type: *bytes.get(25)?,
-    })
-}
-
-/// PNG 颜色类型码 → 展示名（与 Tauri 版取同一组英文技术名）。
-const fn png_color_label(color_type: u8) -> Option<&'static str> {
-    match color_type {
-        0 => Some("Grayscale"),
-        2 => Some("RGB"),
-        3 => Some("Indexed"),
-        4 => Some("Grayscale + Alpha"),
-        6 => Some("RGBA"),
-        _ => None,
+/// 复制报告的 i18n 标签集合。
+fn report_labels(lang: Lang) -> image_meta::ReportLabels<'static> {
+    image_meta::ReportLabels {
+        exif: i18n::t(lang, "tools.image_metadata.section_exif"),
+        text: i18n::t(lang, "tools.image_metadata.section_text"),
+        chunks: i18n::t(lang, "tools.image_metadata.section_chunks"),
+        file_name: i18n::t(lang, "tools.image_metadata.label_file_name"),
+        file_size: i18n::t(lang, "tools.image_metadata.label_file_size"),
+        format: i18n::t(lang, "tools.image_metadata.label_format"),
+        dimensions: i18n::t(lang, "tools.image_metadata.label_dimensions"),
+        bit_depth: i18n::t(lang, "tools.image_metadata.label_bit_depth"),
+        color: i18n::t(lang, "tools.image_metadata.label_color"),
+        dpi: i18n::t(lang, "tools.image_metadata.label_dpi"),
+        interlaced: i18n::t(lang, "tools.image_metadata.label_interlaced"),
+        transparency: i18n::t(lang, "tools.image_metadata.label_transparency"),
+        frames: i18n::t(lang, "tools.image_metadata.label_frames"),
+        background: i18n::t(lang, "tools.image_metadata.label_background"),
+        error: i18n::t(lang, "tools.image_metadata.label_error"),
     }
 }
 
-/// 解码器报告的颜色类型 → 展示名。
-const fn color_label(color: ColorType) -> &'static str {
-    match color {
-        ColorType::L8 | ColorType::L16 => "Grayscale",
-        ColorType::La8 | ColorType::La16 => "Grayscale + Alpha",
-        ColorType::Rgb8 | ColorType::Rgb16 | ColorType::Rgb32F => "RGB",
-        ColorType::Rgba8 | ColorType::Rgba16 | ColorType::Rgba32F => "RGBA",
-        _ => "Unknown",
-    }
-}
-
-/// 颜色类型对应的通道位深。
-const fn color_bit_depth(color: ColorType) -> u32 {
-    match color {
-        ColorType::L16 | ColorType::La16 | ColorType::Rgb16 | ColorType::Rgba16 => 16,
-        ColorType::Rgb32F | ColorType::Rgba32F => 32,
-        _ => 8,
-    }
-}
-
-/// 格式展示名；未识别时为 `?`。
-const fn format_label(format: Option<ImageFormat>) -> &'static str {
-    match format {
-        Some(ImageFormat::Png) => "PNG",
-        Some(ImageFormat::Jpeg) => "JPEG",
-        Some(ImageFormat::WebP) => "WebP",
-        Some(ImageFormat::Gif) => "GIF",
-        Some(ImageFormat::Bmp) => "BMP",
-        Some(ImageFormat::Tiff) => "TIFF",
-        Some(ImageFormat::Tga) => "TGA",
-        Some(ImageFormat::Dds) => "DDS",
-        Some(ImageFormat::Ico) => "ICO",
-        Some(ImageFormat::Hdr) => "HDR",
-        Some(ImageFormat::OpenExr) => "OpenEXR",
-        Some(ImageFormat::Farbfeld) => "Farbfeld",
-        Some(ImageFormat::Avif) => "AVIF",
-        Some(ImageFormat::Qoi) => "QOI",
-        Some(ImageFormat::Pnm) => "PNM",
-        _ => "?",
-    }
-}
-
-/// 结果区的分节标题。
-fn section_title(text: &'static str, cx: &App) -> AnyElement {
+/// 分节容器：标题 + 字段行。
+fn section(title: &str, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    div()
-        .mt(px(10.))
-        .mb(px(2.))
-        .text_size(px(11.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(theme.foreground)
-        .child(text)
-        .into_any_element()
+    let mut container = div().flex().flex_col().gap(px(2.)).child(
+        div()
+            .text_size(px(12.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(theme.foreground)
+            .child(title.to_string()),
+    );
+    for row in rows {
+        container = container.child(row);
+    }
+    container.into_any_element()
 }
 
 /// 标签 / 值行：96px 标签列 + 可换行的值列。
-fn field_row(label: &'static str, value: String, cx: &App) -> AnyElement {
+fn field_row(label: &str, value: String, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
         .flex()
         .items_start()
         .gap(px(12.))
-        .py(px(1.))
+        .py(px(2.))
         .child(
             div()
                 .flex_shrink_0()
                 .w(px(96.))
                 .text_size(px(11.))
                 .text_color(theme.muted_foreground)
-                .child(label),
+                .child(label.to_string()),
         )
         .child(
             div()
@@ -429,56 +381,241 @@ fn field_row(label: &'static str, value: String, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// 元数据列表：文件 / 结构两节；空字段整行省略。
+/// 布尔值展示为 i18n 的「是 / 否」。
+fn yes_no(lang: Lang, value: bool) -> String {
+    i18n::t(
+        lang,
+        if value {
+            "tools.image_metadata.value_yes"
+        } else {
+            "tools.image_metadata.value_no"
+        },
+    )
+    .to_string()
+}
+
+/// 元数据列表：文件 / 结构 / EXIF / 文本条目 / Chunk 表。
+#[allow(clippy::too_many_lines)] // 单一报告布局
 fn metadata_body(file: &LoadedImage, lang: Lang, cx: &App) -> AnyElement {
+    let report = &file.report;
     let mut body = div()
         .flex()
         .flex_col()
+        .gap(px(12.))
         .p(px(12.))
-        .child(section_title(
+        .child(section(
             i18n::t(lang, "tools.image_metadata.section_file"),
-            cx,
-        ))
-        .child(field_row(
-            i18n::t(lang, "tools.image_metadata.label_file_name"),
-            file.name.clone(),
-            cx,
-        ))
-        .child(field_row(
-            i18n::t(lang, "tools.image_metadata.label_file_size"),
-            format_bytes(file.bytes_len),
-            cx,
-        ))
-        .child(field_row(
-            i18n::t(lang, "tools.image_metadata.label_format"),
-            format_label(file.format).to_string(),
-            cx,
-        ))
-        .child(section_title(
-            i18n::t(lang, "tools.image_metadata.section_structure"),
-            cx,
-        ))
-        .child(field_row(
-            i18n::t(lang, "tools.image_metadata.label_dimensions"),
-            format!("{} × {}", file.width, file.height),
+            vec![
+                field_row(
+                    i18n::t(lang, "tools.image_metadata.label_file_name"),
+                    file.name.clone(),
+                    cx,
+                ),
+                field_row(
+                    i18n::t(lang, "tools.image_metadata.label_file_size"),
+                    format_bytes(file.bytes_len),
+                    cx,
+                ),
+                field_row(
+                    i18n::t(lang, "tools.image_metadata.label_format"),
+                    report.format_label.clone(),
+                    cx,
+                ),
+            ],
             cx,
         ));
 
-    if let Some(bit_depth) = file.bit_depth {
-        body = body.child(field_row(
+    let mut structure_rows = Vec::new();
+    if let (Some(width), Some(height)) = (report.width, report.height) {
+        structure_rows.push(field_row(
+            i18n::t(lang, "tools.image_metadata.label_dimensions"),
+            format!("{width} × {height}"),
+            cx,
+        ));
+    }
+    if let Some(bit_depth) = report.bit_depth {
+        structure_rows.push(field_row(
             i18n::t(lang, "tools.image_metadata.label_bit_depth"),
             bit_depth.to_string(),
             cx,
         ));
     }
-    if let Some(color_info) = file.color_info.as_ref() {
-        body = body.child(field_row(
+    if let Some(color_info) = report.color_info.as_ref() {
+        structure_rows.push(field_row(
             i18n::t(lang, "tools.image_metadata.label_color"),
             color_info.clone(),
             cx,
         ));
     }
+    if let Some(dpi) = report.dpi {
+        structure_rows.push(field_row(
+            i18n::t(lang, "tools.image_metadata.label_dpi"),
+            dpi.to_string(),
+            cx,
+        ));
+    }
+    if let Some(interlaced) = report.interlaced {
+        structure_rows.push(field_row(
+            i18n::t(lang, "tools.image_metadata.label_interlaced"),
+            yes_no(lang, interlaced),
+            cx,
+        ));
+    }
+    if let Some(transparency) = report.transparency {
+        structure_rows.push(field_row(
+            i18n::t(lang, "tools.image_metadata.label_transparency"),
+            yes_no(lang, transparency),
+            cx,
+        ));
+    }
+    if let Some(frames) = report.frame_count {
+        let value = if report.animate == Some(true) {
+            format!(
+                "{frames} ({})",
+                i18n::t(lang, "tools.image_metadata.value_animated")
+            )
+        } else {
+            frames.to_string()
+        };
+        structure_rows.push(field_row(
+            i18n::t(lang, "tools.image_metadata.label_frames"),
+            value,
+            cx,
+        ));
+    }
+    if let Some(background) = report.background_color.as_ref() {
+        structure_rows.push(field_row(
+            i18n::t(lang, "tools.image_metadata.label_background"),
+            background.clone(),
+            cx,
+        ));
+    }
+    body = body.child(section(
+        i18n::t(lang, "tools.image_metadata.section_structure"),
+        structure_rows,
+        cx,
+    ));
+
+    if !report.exif.is_empty() {
+        let rows: Vec<AnyElement> = report
+            .exif
+            .iter()
+            .map(|entry| field_row(&entry.name, entry.value.clone(), cx))
+            .collect();
+        body = body.child(section(
+            i18n::t(lang, "tools.image_metadata.section_exif"),
+            rows,
+            cx,
+        ));
+    }
+
+    if !report.text_entries.is_empty() {
+        let rows: Vec<AnyElement> = report
+            .text_entries
+            .iter()
+            .map(|entry| {
+                let value = if entry.compressed {
+                    format!("{} (zlib)", entry.text)
+                } else {
+                    entry.text.clone()
+                };
+                field_row(&entry.keyword, value, cx)
+            })
+            .collect();
+        body = body.child(section(
+            i18n::t(lang, "tools.image_metadata.section_text"),
+            rows,
+            cx,
+        ));
+    }
+
+    if !report.png_chunks.is_empty() {
+        let mut rows = vec![chunk_table(&report.png_chunks, lang, cx)];
+        if report.chunks_truncated {
+            let count = report.png_chunks.len().to_string();
+            rows.push(note_line(
+                i18n::t_with(
+                    lang,
+                    "tools.image_metadata.chunk_truncated",
+                    &[("count", count.as_str())],
+                ),
+                cx,
+            ));
+        }
+        body = body.child(section(
+            i18n::t(lang, "tools.image_metadata.section_chunks"),
+            rows,
+            cx,
+        ));
+    }
+
     body.into_any_element()
+}
+
+/// Chunk 表：两列（类型 / 字节数），行间细下边线。
+fn chunk_table(chunks: &[PngChunk], lang: Lang, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let mono = theme.mono_font_family.clone();
+    let mut table = div().flex().flex_col().w_full().max_w(px(420.)).child(
+        div()
+            .flex()
+            .border_b_1()
+            .border_color(theme.border)
+            .py(px(2.))
+            .child(
+                div()
+                    .w(px(96.))
+                    .flex_shrink_0()
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t(lang, "tools.image_metadata.chunk_type")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t(lang, "tools.image_metadata.chunk_size")),
+            ),
+    );
+    for chunk in chunks {
+        table = table.child(
+            div()
+                .flex()
+                .border_b_1()
+                .border_color(theme.border)
+                .py(px(2.))
+                .child(
+                    div()
+                        .w(px(96.))
+                        .flex_shrink_0()
+                        .font_family(mono.clone())
+                        .text_size(px(11.))
+                        .text_color(theme.foreground)
+                        .child(chunk.kind.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.))
+                        .text_color(theme.foreground)
+                        .child(format_bytes(chunk.bytes)),
+                ),
+        );
+    }
+    table.into_any_element()
+}
+
+/// 结果区脚注（chunk 表截断提示）。
+fn note_line(text: String, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .text_size(px(11.))
+        .text_color(theme.muted_foreground)
+        .child(text)
+        .into_any_element()
 }
 
 /// 预览区：撑满面板并按 Contain 缩放。
@@ -509,18 +646,25 @@ fn render_preview(rgba: &RgbaImage) -> Arc<gpui::RenderImage> {
     Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buffer)]))
 }
 
-/// 体积展示（保留一位小数）。
+/// 体积展示（与 Tauri `formatBytes` 同口径：千位以上保留一位小数，三位数取整）。
 #[allow(clippy::cast_precision_loss)] // 展示用途，无需精确到字节
 fn format_bytes(bytes: usize) -> String {
-    let bytes = bytes as f64;
-    if bytes < 1024.0 {
-        format!("{bytes:.0} B")
-    } else if bytes < 1024.0 * 1024.0 {
-        format!("{:.1} KB", bytes / 1024.0)
-    } else if bytes < 1024.0 * 1024.0 * 1024.0 {
-        format!("{:.1} MB", bytes / (1024.0 * 1024.0))
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64;
+    let mut unit = "B";
+    for next in ["KB", "MB", "GB", "TB"] {
+        if value < 1024.0 {
+            break;
+        }
+        value /= 1024.0;
+        unit = next;
+    }
+    if value >= 100.0 {
+        format!("{value:.0} {unit}")
     } else {
-        format!("{:.2} GB", bytes / (1024.0 * 1024.0 * 1024.0))
+        format!("{value:.1} {unit}")
     }
 }
 
@@ -542,6 +686,8 @@ fn error_text(lang: Lang, message: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use image::ImageFormat;
+
     use super::*;
 
     fn sample_png(width: u32, height: u32) -> Vec<u8> {
@@ -554,51 +700,33 @@ mod tests {
     }
 
     #[test]
-    fn png_header_reports_dimensions_depth_and_color() {
-        let png = sample_png(7, 3);
-        let header = parse_png_header(&png).expect("parse png header");
-        assert_eq!(header.width, 7);
-        assert_eq!(header.height, 3);
-        assert_eq!(header.bit_depth, 8);
-        assert_eq!(header.color_type, 6);
-        assert_eq!(png_color_label(header.color_type), Some("RGBA"));
+    fn preview_decodes_supported_image() {
+        assert!(decode_preview(&sample_png(4, 2)).is_some());
+        assert!(decode_preview(b"definitely not an image").is_none());
     }
 
     #[test]
-    fn png_header_rejects_non_png_bytes() {
-        assert!(parse_png_header(b"definitely not a png").is_none());
-        assert!(parse_png_header(&sample_png(2, 2)[..20]).is_none());
-    }
-
-    #[test]
-    fn inspect_extracts_format_dimensions_and_color() {
-        let png = sample_png(9, 5);
-        let report = inspect_image(&png).expect("inspect png");
-        assert_eq!(report.format, Some(ImageFormat::Png));
-        assert_eq!(report.width, 9);
-        assert_eq!(report.height, 5);
-        assert_eq!(report.bit_depth, Some(8));
-        assert_eq!(report.color_info.as_deref(), Some("RGBA"));
-        assert_eq!(report.rgba.dimensions(), (9, 5));
-    }
-
-    #[test]
-    fn inspect_rejects_non_image_bytes() {
-        assert!(inspect_image(b"definitely not an image").is_err());
-    }
-
-    #[test]
-    fn format_labels_cover_common_formats() {
-        assert_eq!(format_label(Some(ImageFormat::Png)), "PNG");
-        assert_eq!(format_label(Some(ImageFormat::Jpeg)), "JPEG");
-        assert_eq!(format_label(Some(ImageFormat::WebP)), "WebP");
-        assert_eq!(format_label(None), "?");
-    }
-
-    #[test]
-    fn bytes_are_formatted_with_binary_units() {
+    fn bytes_are_formatted_with_tauri_display_rules() {
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(2048), "2.0 KB");
+        assert_eq!(format_bytes(300 * 1024), "300 KB");
         assert_eq!(format_bytes(3 * 1024 * 1024), "3.0 MB");
+    }
+
+    #[test]
+    fn report_text_starts_with_file_fields() {
+        let view = ImageMetadataView {
+            lang: Lang::ZhCn,
+            file: Some(LoadedImage {
+                name: "sample.png".to_string(),
+                bytes_len: 123,
+                report: image_meta::parse_image_metadata(&sample_png(3, 2)),
+                preview: None,
+            }),
+            error: None,
+        };
+        let text = view.report_text(Lang::ZhCn).expect("report text");
+        assert!(text.starts_with("名称: sample.png\n大小: 123 B\n格式: PNG\n"));
+        assert!(text.contains("尺寸: 3 × 2"));
     }
 }
