@@ -22,5 +22,6 @@
   "tools.ipv4_subnet_calculator.split_subnet_count": "Subnets",
   "tools.ipv4_subnet_calculator.split_hosts_per_subnet": "Usable hosts per subnet",
   "tools.ipv4_subnet_calculator.split_limit_note": "Showing first {{count}} subnets",
-  "tools.ipv4_subnet_calculator.split_unavailable": "A /32 host cannot be split further"
+  "tools.ipv4_subnet_calculator.split_unavailable": "A /32 host cannot be split further",
+  "tools.ipv4_subnet_calculator.parse": "Calculate"
 }

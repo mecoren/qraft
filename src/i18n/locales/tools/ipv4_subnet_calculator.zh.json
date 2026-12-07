@@ -22,5 +22,6 @@
   "tools.ipv4_subnet_calculator.split_subnet_count": "子网数",
   "tools.ipv4_subnet_calculator.split_hosts_per_subnet": "每子网可用主机",
   "tools.ipv4_subnet_calculator.split_limit_note": "仅展示前 {{count}} 个子网",
-  "tools.ipv4_subnet_calculator.split_unavailable": "当前为 /32 单主机,无法再划分"
+  "tools.ipv4_subnet_calculator.split_unavailable": "当前为 /32 单主机,无法再划分",
+  "tools.ipv4_subnet_calculator.parse": "计算"
 }
