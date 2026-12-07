@@ -41,6 +41,7 @@
   "tools.png_compressor.batch_done": "批量压缩完成({{count}} 项)",
   "tools.png_compressor.batch_partial": "{{done}} 项成功,{{error}} 项失败",
   "tools.png_compressor.batch_item_failed": "失败",
+  "tools.png_compressor.batch_title": "批量队列",
   "tools.png_compressor.batch_summary": "{{count}} 张 · 已完成 {{done}}",
   "tools.png_compressor.batch_saved": "共省 {{size}}"
 }

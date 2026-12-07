@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -22,20 +22,21 @@ use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
 use gpui::component::tab::{Tab, TabBar};
-use gpui::component::{ActiveTheme, IndexPath, Sizable};
+use gpui::component::{ActiveTheme, Disableable, Icon, IndexPath, Sizable};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, Styled, StyledImage, Task, Window, div, img, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, InteractiveElement, IntoElement,
+    ObjectFit, ParentElement, StatefulInteractiveElement, Styled, StyledImage, Task, Window, div,
+    img, px,
 };
 
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
-/// 有损模式的质量档位（百分比，映射到调色板条目上限）。
-const QUALITY_OPTIONS: [&str; 10] = [
-    "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%",
-];
+/// 无损优化等级（OxiPNG preset，与 Tauri 版一致）。
+const LOSSLESS_LEVELS: [u8; 4] = [1, 2, 4, 6];
+/// 有损调色板颜色数档位（与 Tauri 版一致）。
+const COLOR_OPTIONS: [&str; 4] = ["64", "128", "192", "255"];
 const PNG_MAGIC: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
 
@@ -74,64 +75,170 @@ struct PngResult {
     preview: Arc<gpui::RenderImage>,
 }
 
+/// 批量队列项的执行态。
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BatchStatus {
+    Pending,
+    Done,
+    Error(String),
+}
+
+/// 批量队列项：路径 + 执行态 + 产物。
+struct BatchItem {
+    name: String,
+    path: PathBuf,
+    input_bytes: usize,
+    status: BatchStatus,
+    output: Option<Vec<u8>>,
+    colors_used: Option<usize>,
+    /// 该项执行时使用的引擎（决定下载文件后缀）。
+    lossless: bool,
+}
+
 /// PNG 压缩工具视图。
 pub struct PngCompressorView {
     lossless: bool,
-    quality: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
+    level: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
+    colors: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     dither: bool,
     source: Option<PngSource>,
     result: Option<PngResult>,
+    batch: Vec<BatchItem>,
+    batch_running: bool,
     error: Option<String>,
     status: Option<String>,
     task: Option<Task<()>>,
+    batch_task: Option<Task<()>>,
+    window_handle: AnyWindowHandle,
 }
 
 impl PngCompressorView {
-    pub fn new(_lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
-        let quality = cx.new(|cx| {
+    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+        let level = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(QUALITY_OPTIONS.to_vec()),
-                Some(IndexPath::default().row(7)),
+                SearchableVec::new(vec![
+                    i18n::t(lang, "tools.png_compressor.level_1"),
+                    i18n::t(lang, "tools.png_compressor.level_2"),
+                    i18n::t(lang, "tools.png_compressor.level_4"),
+                    i18n::t(lang, "tools.png_compressor.level_6"),
+                ]),
+                Some(IndexPath::default().row(1)),
+                window,
+                cx,
+            )
+        });
+        let colors = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(vec![
+                    "64",
+                    "128",
+                    "192",
+                    i18n::t(lang, "tools.png_compressor.colors_max"),
+                ]),
+                Some(IndexPath::default().row(2)),
                 window,
                 cx,
             )
         });
         Self {
             lossless: true,
-            quality,
+            level,
+            colors,
             dither: false,
             source: None,
             result: None,
+            batch: Vec::new(),
+            batch_running: false,
             error: None,
             status: None,
             task: None,
+            batch_task: None,
+            window_handle: window.window_handle(),
         }
     }
 
-    fn selected_quality(&self, cx: &App) -> u8 {
-        self.quality
+    /// 当前颜色档位（64 / 128 / 192 / 255）。
+    fn selected_colors(&self, cx: &App) -> usize {
+        let index = self
+            .colors
             .read(cx)
-            .selected_value()
-            .copied()
-            .unwrap_or("80%")
-            .trim_end_matches('%')
-            .parse::<u8>()
-            .unwrap_or(80)
-            .clamp(1, 100)
+            .selected_index(cx)
+            .map_or(2, |index| index.row);
+        colors_for_index(index)
     }
 
-    /// 打开 PNG 并按魔数校验（扩展名不可靠，以文件头为准）。
-    fn pick_file(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+    /// 当前无损优化等级（1 / 2 / 4 / 6）。
+    fn selected_level(&self, cx: &App) -> u8 {
+        let index = self
+            .level
+            .read(cx)
+            .selected_index(cx)
+            .map_or(1, |index| index.row);
+        level_for_index(index)
+    }
+
+    /// 打开一个或多个 PNG；≥2 个进入批量队列。
+    fn pick_file(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
         let picked = rfd::FileDialog::new()
             .add_filter(
                 i18n::t(lang, "tools.png_compressor.only_png_files"),
                 &["png"],
             )
-            .pick_file();
-        let Some(path) = picked else {
+            .pick_files();
+        let Some(paths) = picked else {
             return;
         };
-        self.load_path(&path, lang, cx);
+        self.intake(paths, lang, window, cx);
+    }
+
+    /// 入口统一分流：0 个提示、1 个单图预览、≥2 个进批量队列。
+    fn intake(
+        &mut self,
+        paths: Vec<PathBuf>,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let pngs: Vec<PathBuf> = paths.into_iter().filter(|path| is_png_path(path)).collect();
+        match pngs.len() {
+            0 => {
+                self.error =
+                    Some(i18n::t(lang, "tools.png_compressor.only_png_files").to_string());
+                cx.notify();
+            }
+            1 => self.load_path(&pngs[0], lang, cx),
+            _ => self.enter_batch(pngs, window, cx),
+        }
+    }
+
+    /// 批量模式：构建队列并清空单图预览。
+    fn enter_batch(
+        &mut self,
+        paths: Vec<PathBuf>,
+        _window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.batch = paths
+            .into_iter()
+            .map(|path| {
+                let input_bytes = std::fs::metadata(&path)
+                    .map_or(0, |meta| usize::try_from(meta.len()).unwrap_or(0));
+                BatchItem {
+                    name: file_name(&path),
+                    path,
+                    input_bytes,
+                    status: BatchStatus::Pending,
+                    output: None,
+                    colors_used: None,
+                    lossless: true,
+                }
+            })
+            .collect();
+        self.source = None;
+        self.result = None;
+        self.error = None;
+        self.status = None;
+        cx.notify();
     }
 
     /// 从指定路径载入 PNG（拖放与文件对话框共用）。
@@ -169,6 +276,7 @@ impl PngCompressorView {
                 self.result = None;
                 self.error = None;
                 self.status = None;
+                self.batch.clear();
             }
             Err(message) => {
                 self.source = None;
@@ -214,7 +322,8 @@ impl PngCompressorView {
         };
         let bytes = source.bytes.clone();
         let lossless = self.lossless;
-        let colors = quality_to_colors(self.selected_quality(cx));
+        let colors = self.selected_colors(cx);
+        let level = self.selected_level(cx);
         let dither = self.dither;
         self.error = None;
         self.status = None;
@@ -223,7 +332,7 @@ impl PngCompressorView {
         let executor = cx.background_executor().clone();
         self.task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let outcome = executor
-                .spawn(async move { compress_png(&bytes, lossless, colors, dither) })
+                .spawn(async move { compress_png(&bytes, lossless, colors, dither, level) })
                 .await;
             let _ = this.update_in(async_cx, |this, _window, cx| {
                 let Some(view) = this.png_compressor_mut() else {
@@ -319,6 +428,177 @@ impl PngCompressorView {
         cx.notify();
     }
 
+    /// 清空批量队列。
+    fn clear_batch(&mut self, cx: &mut Context<ToolView>) {
+        self.batch.clear();
+        self.batch_running = false;
+        self.error = None;
+        self.status = None;
+        cx.notify();
+    }
+
+    /// 串行压缩批量队列（只跑仍为 pending 的项）。
+    fn run_batch(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+        if self.batch_running || self.batch.is_empty() {
+            return;
+        }
+        let lossless = self.lossless;
+        let colors = self.selected_colors(cx);
+        let dither = self.dither;
+        let level = self.selected_level(cx);
+        let jobs: Vec<(usize, PathBuf)> = self
+            .batch
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.status == BatchStatus::Pending)
+            .map(|(index, item)| (index, item.path.clone()))
+            .collect();
+        if jobs.is_empty() {
+            return;
+        }
+        self.batch_running = true;
+        self.error = None;
+        self.status = None;
+        cx.notify();
+
+        let handle = self.window_handle;
+        self.batch_task = Some(cx.spawn(async move |this, cx| {
+            for (index, path) in jobs {
+                let result = cx
+                    .background_spawn(async move {
+                        match std::fs::read(&path) {
+                            Ok(bytes) => {
+                                compress_png(&bytes, lossless, colors, dither, level)
+                            }
+                            Err(error) => Err(format!("{error}")),
+                        }
+                    })
+                    .await;
+                let _ = handle.update(cx, |_, _, app| {
+                    let _ = this.update(app, |this: &mut ToolView, cx| {
+                        if let Some(view) = this.png_compressor_mut()
+                            && let Some(item) = view.batch.get_mut(index)
+                        {
+                            match result {
+                                Ok(output) => {
+                                    item.status = BatchStatus::Done;
+                                    item.colors_used = output.colors_used;
+                                    item.output = Some(output.bytes);
+                                    item.lossless = lossless;
+                                }
+                                Err(message) => {
+                                    item.status = BatchStatus::Error(message);
+                                }
+                            }
+                            cx.notify();
+                        }
+                    });
+                });
+            }
+            let _ = handle.update(cx, |_, _, app| {
+                let _ = this.update(app, |this: &mut ToolView, cx| {
+                    if let Some(view) = this.png_compressor_mut() {
+                        view.finish_batch(lang, cx);
+                    }
+                });
+            });
+        }));
+    }
+
+    fn finish_batch(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+        self.batch_running = false;
+        let done = self
+            .batch
+            .iter()
+            .filter(|item| item.status == BatchStatus::Done)
+            .count();
+        let error = self
+            .batch
+            .iter()
+            .filter(|item| matches!(item.status, BatchStatus::Error(_)))
+            .count();
+        self.status = Some(if error > 0 {
+            i18n::t_with(
+                lang,
+                "tools.png_compressor.batch_partial",
+                &[
+                    ("done", &done.to_string()),
+                    ("error", &error.to_string()),
+                ],
+            )
+        } else {
+            i18n::t_with(
+                lang,
+                "tools.png_compressor.batch_done",
+                &[("count", &done.to_string())],
+            )
+        });
+        cx.notify();
+    }
+
+    /// 保存批量队列里的单项产物。
+    fn save_batch_item(&mut self, index: usize, lang: Lang, cx: &mut Context<ToolView>) {
+        let Some(item) = self.batch.get(index) else {
+            return;
+        };
+        let Some(bytes) = item.output.clone() else {
+            return;
+        };
+        let suffix = if item.lossless { ".min.png" } else { ".q.png" };
+        let stem = Path::new(&item.name)
+            .file_stem()
+            .map_or_else(|| "image".to_string(), |stem| stem.to_string_lossy().into_owned());
+        let picked = rfd::FileDialog::new()
+            .set_file_name(format!("{stem}{suffix}"))
+            .add_filter("PNG", &["png"])
+            .save_file();
+        let Some(path) = picked else {
+            return;
+        };
+        match std::fs::write(&path, bytes) {
+            Ok(()) => {
+                self.status = Some(i18n::t(lang, "tools.png_compressor.save_result").to_string());
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// 全部下载：选目标目录后按各自命名写盘。
+    fn download_all(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+        let done: Vec<(String, Vec<u8>, bool)> = self
+            .batch
+            .iter()
+            .filter_map(|item| {
+                let bytes = item.output.clone()?;
+                Some((item.name.clone(), bytes, item.lossless))
+            })
+            .collect();
+        if done.is_empty() {
+            return;
+        }
+        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        let mut saved = 0_usize;
+        for (name, bytes, lossless) in done {
+            let suffix = if lossless { ".min.png" } else { ".q.png" };
+            let stem = Path::new(&name)
+                .file_stem()
+                .map_or_else(|| "image".to_string(), |stem| stem.to_string_lossy().into_owned());
+            if std::fs::write(folder.join(format!("{stem}{suffix}")), bytes).is_ok() {
+                saved += 1;
+            }
+        }
+        self.status = Some(i18n::t_with(
+            lang,
+            "tools.png_compressor.batch_done",
+            &[("count", &saved.to_string())],
+        ));
+        cx.notify();
+    }
+
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let busy = self.task.is_some();
@@ -344,13 +624,23 @@ impl PngCompressorView {
             cx,
         )];
 
-        if !self.lossless {
+        if self.lossless {
             rows.push(config::config_row(
-                i18n::t(lang, "tools.image_converter.label_quality"),
-                Some(i18n::t(lang, "tools.png_compressor.hint_colors")),
-                Select::new(&self.quality)
+                i18n::t(lang, "tools.png_compressor.caption_level"),
+                Some(i18n::t(lang, "tools.png_compressor.hint_level")),
+                Select::new(&self.level)
                     .small()
-                    .w(px(96.))
+                    .w(px(160.))
+                    .into_any_element(),
+                cx,
+            ));
+        } else {
+            rows.push(config::config_row(
+                i18n::t(lang, "tools.png_compressor.label_colors"),
+                Some(i18n::t(lang, "tools.png_compressor.hint_colors")),
+                Select::new(&self.colors)
+                    .small()
+                    .w(px(120.))
                     .into_any_element(),
                 cx,
             ));
@@ -372,7 +662,7 @@ impl PngCompressorView {
             ));
         }
 
-        let file_actions = div()
+        let mut file_actions = div()
             .flex()
             .items_center()
             .gap(px(6.))
@@ -381,9 +671,9 @@ impl PngCompressorView {
                     .small()
                     .primary()
                     .label(i18n::t(lang, "tools.png_compressor.choose_png"))
-                    .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                    .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
                         if let Some(view) = this.png_compressor_mut() {
-                            view.pick_file(lang, cx);
+                            view.pick_file(lang, window, cx);
                         }
                     })),
             )
@@ -397,8 +687,10 @@ impl PngCompressorView {
                             view.load_clipboard(lang, cx);
                         }
                     })),
-            )
-            .child(
+            );
+
+        if self.batch.is_empty() {
+            file_actions = file_actions.child(
                 Button::new("png-clear")
                     .small()
                     .ghost()
@@ -409,6 +701,60 @@ impl PngCompressorView {
                         }
                     })),
             );
+        } else {
+            let has_pending = self
+                .batch
+                .iter()
+                .any(|item| item.status == BatchStatus::Pending);
+            let has_done = self
+                .batch
+                .iter()
+                .any(|item| item.status == BatchStatus::Done);
+            let run_label = if self.batch_running {
+                i18n::t(lang, "tools.png_compressor.batch_running")
+            } else {
+                i18n::t(lang, "tools.png_compressor.batch_run")
+            };
+            file_actions = file_actions
+                .child(
+                    Button::new("png-batch-run")
+                        .small()
+                        .primary()
+                        .label(run_label)
+                        .disabled(self.batch_running || !has_pending)
+                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.png_compressor_mut() {
+                                view.run_batch(lang, cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("png-batch-download-all")
+                        .small()
+                        .ghost()
+                        .label(i18n::t(
+                            lang,
+                            "tools.png_compressor.batch_download_all",
+                        ))
+                        .disabled(!has_done)
+                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.png_compressor_mut() {
+                                view.download_all(lang, cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("png-batch-clear")
+                        .small()
+                        .ghost()
+                        .label(i18n::t(lang, "tools.png_compressor.clear"))
+                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.png_compressor_mut() {
+                                view.clear_batch(cx);
+                            }
+                        })),
+                );
+        }
         rows.push(config::config_row(
             i18n::t(lang, "tools.png_compressor.section_image"),
             Some(i18n::t(lang, "tools.png_compressor.only_png_files")),
@@ -457,31 +803,41 @@ impl PngCompressorView {
         );
         let left_pane = config::text_pane(left_title, Vec::new(), left_body, cx);
 
-        let actions = vec![
-            config::header_action_disabled("png-compress", if busy {
-                    i18n::t(lang, "tools.png_compressor.compressing")
-                } else {
-                    i18n::t(lang, "tools.png_compressor.compress")
-                }, None, busy || self.source.is_none(), cx, cx.listener(move |this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.png_compressor_mut() {
-                        view.compress(lang, window, cx);
-                    }
-                })),
-            
-            config::header_action_disabled(
-                "png-save",
-                i18n::t(lang, "tools.png_compressor.save_result"),
-                None,
-                self.result.is_none(),
-                cx,
-                cx.listener(move |this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.png_compressor_mut() {
-                        view.save(lang, cx);
-                    }
-                }),
-            ),
-            
-        ];
+        // 批量模式下压缩由配置区「批量压缩」统一执行，右侧不再重复单图动作。
+        let actions: Vec<AnyElement> = if self.batch.is_empty() {
+            vec![
+                config::header_action_disabled(
+                    "png-compress",
+                    if busy {
+                        i18n::t(lang, "tools.png_compressor.compressing")
+                    } else {
+                        i18n::t(lang, "tools.png_compressor.compress")
+                    },
+                    None,
+                    busy || self.source.is_none(),
+                    cx,
+                    cx.listener(move |this: &mut ToolView, _, window, cx| {
+                        if let Some(view) = this.png_compressor_mut() {
+                            view.compress(lang, window, cx);
+                        }
+                    }),
+                ),
+                config::header_action_disabled(
+                    "png-save",
+                    i18n::t(lang, "tools.png_compressor.save_result"),
+                    None,
+                    self.result.is_none(),
+                    cx,
+                    cx.listener(move |this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.png_compressor_mut() {
+                            view.save(lang, cx);
+                        }
+                    }),
+                ),
+            ]
+        } else {
+            Vec::new()
+        };
 
         let mut right_body = div().flex().flex_col().flex_1().min_h_0().w_full();
         if let Some(error) = self.error.as_ref() {
@@ -514,11 +870,17 @@ impl PngCompressorView {
             right_pane,
         );
 
+        let main: AnyElement = if self.batch.is_empty() {
+            split
+        } else {
+            self.render_batch(lang, cx)
+        };
+
         div()
             .id("png-compressor")
-            .on_drop(config::drop_paths(cx, move |this, path, _window, cx| {
+            .on_drop(config::drop_paths_all(cx, move |this, paths, window, cx| {
                 if let Some(view) = this.png_compressor_mut() {
-                    view.load_path(&path, lang, cx);
+                    view.intake(paths, lang, window, cx);
                 }
             }))
             .flex()
@@ -530,8 +892,179 @@ impl PngCompressorView {
                 rows,
                 cx,
             ))
-            .child(div().flex_1().min_h_0().child(split))
+            .child(div().flex_1().min_h_0().child(main))
             .into_any_element()
+    }
+
+    /// 批量队列面板：汇总 + 逐项状态 / 失败原因 / 单项下载。
+    #[allow(clippy::too_many_lines)] // 单一列表视图树
+    fn render_batch(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let total = self.batch.len();
+        let done = self
+            .batch
+            .iter()
+            .filter(|item| item.status == BatchStatus::Done)
+            .count();
+        let saved: usize = self
+            .batch
+            .iter()
+            .filter_map(|item| {
+                item.output
+                    .as_ref()
+                    .map(|bytes| item.input_bytes.saturating_sub(bytes.len()))
+            })
+            .sum();
+        let mut summary = i18n::t_with(
+            lang,
+            "tools.png_compressor.batch_summary",
+            &[("count", &total.to_string()), ("done", &done.to_string())],
+        );
+        if saved > 0 {
+            summary = format!(
+                "{summary} · {}",
+                i18n::t_with(
+                    lang,
+                    "tools.png_compressor.batch_saved",
+                    &[("size", &format_bytes(saved))],
+                )
+            );
+        }
+
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .items_center()
+            .gap(px(8.))
+            .p(px(12.));
+
+        if let Some(error) = self.error.as_ref() {
+            body = body.child(config::error_banner(error, cx));
+        }
+
+        body = body.child(
+            div()
+                .flex()
+                .w_full()
+                .max_w(px(560.))
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(12.))
+                .text_color(theme.muted_foreground)
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path("layers"))
+                        .size(px(14.)),
+                )
+                .child(summary),
+        );
+
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_w(px(560.))
+            .gap(px(4.));
+        for (index, item) in self.batch.iter().enumerate() {
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(8.))
+                .py(px(4.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(theme.border)
+                .text_size(px(11.))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .child(item.name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(theme.muted_foreground)
+                        .child(format_bytes(item.input_bytes)),
+                );
+            match &item.status {
+                BatchStatus::Done => {
+                    row = row.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(theme.primary)
+                            .child(format_bytes(item.output.as_ref().map_or(0, Vec::len))),
+                    );
+                    if let Some(colors) = item.colors_used {
+                        row = row.child(
+                            div().flex_shrink_0().text_color(theme.muted_foreground).child(
+                                format!(
+                                    "{colors} {}",
+                                    i18n::t(lang, "tools.png_compressor.color_unit")
+                                ),
+                            ),
+                        );
+                    }
+                    row = row.child(
+                        div()
+                            .id(("png-batch-save", index))
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .text_color(theme.muted_foreground)
+                            .hover(move |this| this.text_color(theme.foreground))
+                            .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                                if let Some(view) = this.png_compressor_mut() {
+                                    view.save_batch_item(index, lang, cx);
+                                }
+                            }))
+                            .child(
+                                Icon::empty()
+                                    .path(crate::ui::icon_path("download"))
+                                    .size(px(14.)),
+                            ),
+                    );
+                }
+                BatchStatus::Error(message) => {
+                    row = row.child(
+                        div()
+                            .flex_shrink_0()
+                            .max_w(px(180.))
+                            .truncate()
+                            .text_color(theme.danger)
+                            .child(format!(
+                                "{}: {message}",
+                                i18n::t(lang, "tools.png_compressor.batch_item_failed")
+                            )),
+                    );
+                }
+                BatchStatus::Pending => {
+                    row = row.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(theme.muted_foreground)
+                            .child("—"),
+                    );
+                }
+            }
+            list = list.child(row);
+        }
+        body = body.child(list);
+
+        if let Some(status) = self.status.as_ref() {
+            body = body.child(info_bar(status.clone(), cx));
+        }
+
+        config::text_pane(
+            i18n::t(lang, "tools.png_compressor.batch_title").to_string(),
+            Vec::new(),
+            body.into_any_element(),
+            cx,
+        )
     }
 }
 
@@ -593,9 +1126,9 @@ fn decode_png_rgba(bytes: &[u8]) -> Result<RgbaPixels, String> {
     })
 }
 
-/// `OxiPNG` 无损优化（固定预设 4：高质量 / 耗时更久）。
-fn optimize_lossless(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    oxipng::optimize_from_memory(bytes, &oxipng::Options::from_preset(4))
+/// `OxiPNG` 无损优化（等级 1 / 2 / 4 / 6，与 Tauri 版档位一致）。
+fn optimize_lossless(bytes: &[u8], level: u8) -> Result<Vec<u8>, String> {
+    oxipng::optimize_from_memory(bytes, &oxipng::Options::from_preset(level))
         .map_err(|error| format!("OxiPNG 优化失败: {error}"))
 }
 
@@ -847,9 +1380,28 @@ fn encode_indexed_png(image: &RgbaPixels, quantized: &Quantized) -> Result<Vec<u
     Ok(out)
 }
 
-/// 有损质量百分比 → 调色板条目上限（100% = 255 色）。
-fn quality_to_colors(quality: u8) -> usize {
-    (usize::from(quality) * 255 / 100).clamp(2, 255)
+/// 有损颜色数档位索引 → 调色板条目上限（64 / 128 / 192 / 255）。
+fn colors_for_index(index: usize) -> usize {
+    COLOR_OPTIONS[index.min(COLOR_OPTIONS.len() - 1)]
+        .parse()
+        .unwrap_or(192)
+}
+
+/// 无损等级索引 → OxiPNG preset（1 / 2 / 4 / 6）。
+fn level_for_index(index: usize) -> u8 {
+    LOSSLESS_LEVELS[index.min(LOSSLESS_LEVELS.len() - 1)]
+}
+
+/// PNG 路径判定（批量入口只按扩展名过滤；单图仍以魔数为准）。
+fn is_png_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+}
+
+/// 文件名展示（无效路径回退 image.png）。
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(|| "image.png".to_string(), |name| name.to_string_lossy().into_owned())
 }
 
 /// 压缩核心（同步阻塞实现，UI 负责放进后台执行器）。
@@ -858,6 +1410,7 @@ fn compress_png(
     lossless: bool,
     colors: usize,
     dither: bool,
+    level: u8,
 ) -> Result<CompressedPng, String> {
     let started = Instant::now();
     if bytes.is_empty() {
@@ -870,7 +1423,7 @@ fn compress_png(
         ));
     }
     let (output, colors_used) = if lossless {
-        (optimize_lossless(bytes)?, None)
+        (optimize_lossless(bytes, level)?, None)
     } else {
         let image = decode_png_rgba(bytes)?;
         let quantized = quantize(&image, colors.clamp(2, 255), dither);
@@ -1025,7 +1578,7 @@ mod tests {
     #[test]
     fn lossless_is_not_larger_and_stays_valid_png() {
         let png = gradient_png();
-        let output = compress_png(&png, true, 255, false).expect("compress lossless");
+        let output = compress_png(&png, true, 255, false, 2).expect("compress lossless");
         assert!(output.output_bytes <= png.len());
         assert_eq!(&output.bytes[..8], &PNG_MAGIC);
         assert!(output.colors_used.is_none());
@@ -1037,7 +1590,7 @@ mod tests {
     #[test]
     fn lossy_output_is_indexed_and_within_256_colors() {
         let png = gradient_png();
-        let output = compress_png(&png, false, 16, false).expect("compress lossy");
+        let output = compress_png(&png, false, 16, false, 2).expect("compress lossy");
         assert_eq!(&output.bytes[..8], &PNG_MAGIC);
         assert!(output.colors_used.unwrap_or(0) <= 16);
 
@@ -1054,14 +1607,29 @@ mod tests {
 
     #[test]
     fn invalid_input_is_error() {
-        assert!(compress_png(b"", true, 255, false).is_err());
-        assert!(compress_png(b"not a png", false, 16, false).is_err());
+        assert!(compress_png(b"", true, 255, false, 2).is_err());
+        assert!(compress_png(b"not a png", false, 16, false, 2).is_err());
     }
 
     #[test]
-    fn quality_maps_to_palette_size() {
-        assert_eq!(quality_to_colors(100), 255);
-        assert_eq!(quality_to_colors(50), 127);
-        assert_eq!(quality_to_colors(1), 2);
+    fn option_arrays_map_to_tauri_parity_values() {
+        assert_eq!(level_for_index(0), 1);
+        assert_eq!(level_for_index(1), 2);
+        assert_eq!(level_for_index(2), 4);
+        assert_eq!(level_for_index(3), 6);
+        assert_eq!(level_for_index(9), 6);
+
+        assert_eq!(colors_for_index(0), 64);
+        assert_eq!(colors_for_index(1), 128);
+        assert_eq!(colors_for_index(2), 192);
+        assert_eq!(colors_for_index(3), 255);
+    }
+
+    #[test]
+    fn png_path_filter_is_case_insensitive() {
+        assert!(is_png_path(Path::new("a.png")));
+        assert!(is_png_path(Path::new("A.PNG")));
+        assert!(!is_png_path(Path::new("a.jpg")));
+        assert!(!is_png_path(Path::new("png")));
     }
 }

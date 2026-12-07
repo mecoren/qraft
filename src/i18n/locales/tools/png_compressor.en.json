@@ -41,6 +41,7 @@
   "tools.png_compressor.batch_done": "Batch compression done ({{count}} items)",
   "tools.png_compressor.batch_partial": "{{done}} succeeded, {{error}} failed",
   "tools.png_compressor.batch_item_failed": "Failed",
+  "tools.png_compressor.batch_title": "Batch queue",
   "tools.png_compressor.batch_summary": "{{count}} images · {{done}} done",
   "tools.png_compressor.batch_saved": "saved {{size}} in total"
 }
