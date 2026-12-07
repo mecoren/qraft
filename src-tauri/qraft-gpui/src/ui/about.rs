@@ -22,6 +22,23 @@ pub const MIN_SIZE: (f32, f32) = (560., 420.);
 const MENU_WIDTH: f32 = 200.;
 const RELEASES_URL: &str = "https://github.com/mecoren/qraft/releases";
 
+/// 人类可读字节数（更新包大小）。
+#[allow(clippy::cast_precision_loss)]
+fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024. && unit < UNITS.len() - 1 {
+        value /= 1024.;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} {}", UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
 /// 更新检查结果行：状态文字 + 需要时给出手动下载入口。
 fn update_status_line(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> AnyElement {
     use crate::ui::shell::UpdateStatus;
@@ -42,12 +59,26 @@ fn update_status_line(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) 
                 &[("version", env!("CARGO_PKG_VERSION"))],
             ));
         }
-        Some(UpdateStatus::Available(version)) => {
+        Some(UpdateStatus::Available(info)) => {
             row = row.text_color(theme.primary).child(i18n::t_with(
                 lang,
                 "settings.new_version_found",
-                &[("version", version)],
+                &[("version", &info.version)],
             ));
+            let mut detail = Vec::new();
+            if let Some(published) = info.published.as_ref() {
+                detail.push(published.clone());
+            }
+            if let Some(size) = info.size {
+                detail.push(human_bytes(size));
+            }
+            if !detail.is_empty() {
+                row = row.child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .child(detail.join(" · ")),
+                );
+            }
         }
         Some(UpdateStatus::Failed) => {
             row = row
@@ -471,6 +502,66 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 ),
         )
         .child(table)
+        .child(file_assoc_row(lang, cx))
+        .into_any_element()
+}
+
+/// 文件关联行：状态 + 注册 / 撤销按钮（便携版无安装器，用户级 HKCU）。
+fn file_assoc_row(lang: Lang, cx: &Context<QraftShell>) -> AnyElement {
+    let theme = cx.theme();
+    let registered = crate::boot::file_assoc::is_registered();
+    let status_key = if registered {
+        "chrome.about.file_assoc_registered"
+    } else {
+        "chrome.about.file_assoc_not_registered"
+    };
+    let action_key = if registered {
+        "chrome.about.file_assoc_unregister"
+    } else {
+        "chrome.about.file_assoc_register"
+    };
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .px(px(16.))
+        .py(px(8.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, "chrome.about.item_file_assoc")),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(if registered {
+                            theme.success
+                        } else {
+                            theme.muted_foreground
+                        })
+                        .child(i18n::t(lang, status_key)),
+                ),
+        )
+        .child(
+            Button::new("about-file-assoc-toggle")
+                .small()
+                .secondary()
+                .label(i18n::t(lang, action_key))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.toggle_file_associations(window, cx);
+                })),
+        )
         .into_any_element()
 }
 

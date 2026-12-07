@@ -303,7 +303,14 @@
       "tab_rust": "Rust 依赖(crates.io)",
       "repo_label": "仓库:",
       "homepage_label": "主页:",
-      "license_label": "许可证:"
+      "license_label": "许可证:",
+      "item_file_assoc": "文件关联",
+      "file_assoc_registered": "已注册（可在资源管理器「打开方式」中选择 Qraft）",
+      "file_assoc_not_registered": "未注册",
+      "file_assoc_register": "注册文件关联",
+      "file_assoc_unregister": "撤销文件关联",
+      "file_assoc_done": "文件关联已更新",
+      "file_assoc_failed": "文件关联更新失败: {{message}}"
     },
     "editor_menu": {
       "undo": "撤销",

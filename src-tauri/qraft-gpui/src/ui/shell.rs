@@ -247,12 +247,20 @@ pub struct Toast {
     pub kind: ToastKind,
 }
 
-/// 更新检查结果。
+/// 更新检查结果（可用版本附带发布日期与安装包大小）。
 #[derive(Clone, Debug)]
 pub enum UpdateStatus {
     Latest,
-    Available(String),
+    Available(UpdateAvailability),
     Failed,
+}
+
+/// 远端可用版本信息。
+#[derive(Clone, Debug)]
+pub struct UpdateAvailability {
+    pub version: String,
+    pub published: Option<String>,
+    pub size: Option<u64>,
 }
 
 /// 设置页左侧菜单。
@@ -2318,12 +2326,31 @@ impl QraftShell {
                         .ok()?;
                     let body = response.into_string().ok()?;
                     let json: serde_json::Value = serde_json::from_str(&body).ok()?;
-                    json.get("version")?.as_str().map(ToString::to_string)
+                    let version = json.get("version")?.as_str()?.to_string();
+                    let published = json
+                        .get("pub_date")
+                        .and_then(serde_json::Value::as_str)
+                        .map(ToString::to_string);
+                    let size = json
+                        .get("platforms")
+                        .and_then(serde_json::Value::as_object)
+                        .and_then(|platforms| {
+                            platforms
+                                .get("windows-x86_64")
+                                .or_else(|| platforms.values().next())
+                        })
+                        .and_then(|platform| platform.get("size"))
+                        .and_then(serde_json::Value::as_u64);
+                    Some(UpdateAvailability {
+                        version,
+                        published,
+                        size,
+                    })
                 })
                 .await;
             let status = match remote {
-                Some(version) if is_newer_version(&version, env!("CARGO_PKG_VERSION")) => {
-                    UpdateStatus::Available(version)
+                Some(info) if is_newer_version(&info.version, env!("CARGO_PKG_VERSION")) => {
+                    UpdateStatus::Available(info)
                 }
                 Some(_) => UpdateStatus::Latest,
                 None => UpdateStatus::Failed,
@@ -2334,6 +2361,36 @@ impl QraftShell {
                 cx.notify();
             });
         }));
+        cx.notify();
+    }
+
+    /// 注册 / 撤销便携版文件关联（HKCU，用户级、可逆）。
+    pub fn toggle_file_associations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let result = if crate::boot::file_assoc::is_registered() {
+            crate::boot::file_assoc::unregister()
+        } else {
+            std::env::current_exe()
+                .map_err(|error| error.to_string())
+                .and_then(|exe| crate::boot::file_assoc::register(&exe))
+        };
+        match result {
+            Ok(()) => self.push_toast(
+                i18n::t(self.lang, "chrome.about.file_assoc_done"),
+                ToastKind::Success,
+                window,
+                cx,
+            ),
+            Err(error) => self.push_toast(
+                i18n::t_with(
+                    self.lang,
+                    "chrome.about.file_assoc_failed",
+                    &[("message", &error)],
+                ),
+                ToastKind::Error,
+                window,
+                cx,
+            ),
+        }
         cx.notify();
     }
 

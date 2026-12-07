@@ -303,7 +303,14 @@
       "tab_rust": "Rust dependencies (crates.io)",
       "repo_label": "Repository:",
       "homepage_label": "Homepage:",
-      "license_label": "License:"
+      "license_label": "License:",
+      "item_file_assoc": "File associations",
+      "file_assoc_registered": "Registered (Qraft appears in Explorer “Open with”)",
+      "file_assoc_not_registered": "Not registered",
+      "file_assoc_register": "Register file associations",
+      "file_assoc_unregister": "Remove file associations",
+      "file_assoc_done": "File associations updated",
+      "file_assoc_failed": "Failed to update file associations: {{message}}"
     },
     "editor_menu": {
       "undo": "Undo",
