@@ -10,15 +10,15 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use gpui::component::input::{Editor, EditorState, InputEvent};
+use gpui::component::input::{Editor, EditorState, InputEvent, Position};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Icon, IndexPath, Sizable};
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled,
-    Subscription, Window, div, px,
+    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 use std::time::Duration;
 
@@ -649,6 +649,56 @@ impl Base64View {
         cx.notify();
     }
 
+    /// 错误条：解析后端 `[offset=N]` 标记，给出行列并支持点击定位。
+    fn error_banner(&self, error: &str, cx: &Context<ToolView>) -> gpui::AnyElement {
+        let theme = cx.theme();
+        let Some(offset) = parse_error_offset(error) else {
+            return config::error_banner(error, cx);
+        };
+        let text = self.input.read(cx).value().to_string();
+        let (line, character) = line_col(&text, offset);
+        let message = strip_error_offset(error);
+        div()
+            .id("base64-error-location")
+            .m(px(12.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme.danger)
+            .bg(theme.danger.opacity(0.1))
+            .p(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.base64_mut() {
+                    view.input.update(cx, |state, cx| {
+                        state.set_cursor_position(Position { line, character }, window, cx);
+                    });
+                }
+            }))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.danger)
+                    .child(message),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t_with(
+                        i18n::current(),
+                        "tools.base64_codec.error_location",
+                        &[
+                            ("line", &(line + 1).to_string()),
+                            ("column", &(character + 1).to_string()),
+                        ],
+                    )),
+            )
+            .into_any_element()
+    }
+
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
@@ -919,7 +969,7 @@ impl Base64View {
             ));
         }
         let output_body = if let Some(error) = self.error.as_ref() {
-            config::error_banner(error, cx)
+            self.error_banner(error, cx)
         } else {
             div()
                 .flex()
@@ -1034,4 +1084,59 @@ fn group_divider(cx: &gpui::App) -> gpui::AnyElement {
 /// 按内容推断行尾序列（有 CRLF 即 CRLF）。
 fn eol_of(text: &str) -> &'static str {
     if text.contains("\r\n") { "CRLF" } else { "LF" }
+}
+
+/// 从后端错误文本解析 `[offset=N]`（原始输入字节偏移）。
+fn parse_error_offset(error: &str) -> Option<usize> {
+    let marker = error.rsplit_once("[offset=")?.1;
+    marker.trim_end_matches(']').parse().ok()
+}
+
+/// 去掉错误文本里的 `[offset=N]` 标记（行列 chip 已单独展示）。
+fn strip_error_offset(error: &str) -> String {
+    error
+        .split_once(" [offset=")
+        .map_or_else(|| error.to_string(), |(head, _)| head.to_string())
+}
+
+/// 字节偏移 → 0 基（行，列）；列按字符计数。
+fn line_col(text: &str, offset: usize) -> (u32, u32) {
+    let offset = offset.min(text.len());
+    let mut line = 0_u32;
+    let mut column = 0_u32;
+    for (index, ch) in text.char_indices() {
+        if index >= offset {
+            break;
+        }
+        if ch == '\n' {
+            line += 1;
+            column = 0;
+        } else {
+            column += 1;
+        }
+    }
+    (line, column)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{line_col, parse_error_offset, strip_error_offset};
+
+    #[test]
+    fn parses_and_strips_offset_marker() {
+        let error = "invalid base64 character [offset=12]";
+        assert_eq!(parse_error_offset(error), Some(12));
+        assert_eq!(strip_error_offset(error), "invalid base64 character");
+        assert_eq!(parse_error_offset("no marker"), None);
+    }
+
+    #[test]
+    fn maps_byte_offset_to_line_and_column() {
+        let text = "abc\ndef\nghi";
+        assert_eq!(line_col(text, 0), (0, 0));
+        assert_eq!(line_col(text, 2), (0, 2));
+        assert_eq!(line_col(text, 4), (1, 0));
+        assert_eq!(line_col(text, 6), (1, 2));
+        assert_eq!(line_col(text, 99), (2, 3));
+    }
 }

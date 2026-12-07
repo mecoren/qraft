@@ -15,6 +15,7 @@
 
 
 use std::path::Path;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use gpui::component::button::{Button, ButtonVariants};
@@ -180,6 +181,7 @@ pub struct QrcodeToolView {
     decoded: gpui::Entity<TextareaState>,
     preview: Option<Arc<gpui::RenderImage>>,
     qr_image: Option<image::RgbaImage>,
+    scan_preview: Option<Arc<gpui::RenderImage>>,
     preview_side: f32,
     generate_error: Option<String>,
     scan_error: Option<String>,
@@ -234,6 +236,7 @@ impl QrcodeToolView {
             decoded,
             preview: None,
             qr_image: None,
+            scan_preview: None,
             preview_side: 256.,
             generate_error: None,
             scan_error: None,
@@ -329,6 +332,53 @@ impl QrcodeToolView {
         }
     }
 
+    /// 保存当前二维码为 SVG（矢量导出，与 Tauri 版一致）。
+    fn save_svg(&mut self, cx: &App) {
+        let text = self.input.read(cx).value().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let matrix = match generate_matrix(&text, self.ec_level(cx)) {
+            Ok(matrix) => matrix,
+            Err(error) => {
+                self.generate_error = Some(format!(
+                    "{}: {error}",
+                    i18n::t(self.lang, "tools.qrcode_tool.generate_failed")
+                ));
+                return;
+            }
+        };
+        let quiet = usize::try_from(QUIET_ZONE).unwrap_or(0);
+        let size = matrix.width + quiet * 2;
+        let mut path = String::new();
+        for y in 0..matrix.width {
+            for x in 0..matrix.width {
+                if matrix.modules[y * matrix.width + x] {
+                    let _ = write!(path, "M{} {}h1v1h-1z", x + quiet, y + quiet);
+                }
+            }
+        }
+        let svg = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {size} {size}\" shape-rendering=\"crispEdges\"><rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/><path d=\"{path}\" fill=\"#000000\"/></svg>"
+        );
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name("qrcode.svg")
+            .add_filter("SVG", &["svg"])
+            .save_file()
+        else {
+            return;
+        };
+        match std::fs::write(&path, svg) {
+            Ok(()) => self.generate_error = None,
+            Err(error) => {
+                self.generate_error = Some(format!(
+                    "{}: {error}",
+                    i18n::t(self.lang, "tools.qrcode_tool.generate_failed")
+                ));
+            }
+        }
+    }
+
     /// 选择本地图片并解码，结果显示在读取区。
     fn choose_image(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let Some(path) = rfd::FileDialog::new()
@@ -351,6 +401,7 @@ impl QrcodeToolView {
             cx.notify();
             return;
         };
+        self.scan_preview = Some(to_render_image(rgba.clone()));
         match decode_luma(image::DynamicImage::ImageRgba8(rgba).to_luma8()) {
             Ok(payload) => {
                 self.decoded
@@ -384,6 +435,10 @@ impl QrcodeToolView {
         window: &mut Window,
         cx: &mut Context<ToolView>,
     ) {
+        if let Ok(image) = image::open(path) {
+            let thumb = image.thumbnail(160, 160).to_rgba8();
+            self.scan_preview = Some(to_render_image(thumb));
+        }
         match decode_file(path) {
             Ok(payload) => {
                 self.decoded
@@ -460,6 +515,17 @@ impl QrcodeToolView {
                     cx.notify();
                 }))
                 .into_any_element(),
+            Button::new("qr-save-svg")
+                .small()
+                .ghost()
+                .label(i18n::t(lang, "tools.qrcode_tool.export_svg"))
+                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.qrcode_mut() {
+                        view.save_svg(cx);
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
         ];
         let preview_body: AnyElement = if let Some(error) = self.generate_error.as_ref() {
             config::error_banner(error, cx)
@@ -525,12 +591,27 @@ impl QrcodeToolView {
         let decode_body: AnyElement = if let Some(error) = self.scan_error.as_ref() {
             config::error_banner(error, cx)
         } else {
-            div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(config::text_editor(&self.decoded, true, 2, cx))
-                .into_any_element()
+            let mut body = div().flex().flex_col().flex_1().min_h_0().w_full();
+            if let Some(preview) = self.scan_preview.as_ref() {
+                body = body.child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p(px(8.))
+                        .border_b_1()
+                        .border_color(theme.border)
+                        .child(img(preview.clone()).max_h(px(120.)).max_w(px(160.))),
+                );
+            }
+            body.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(config::text_editor(&self.decoded, true, 2, cx)),
+            )
+            .into_any_element()
         };
         let decode_section = div()
             .flex()

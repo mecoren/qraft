@@ -59,5 +59,6 @@
   "tools.base64_codec.output_title_base64": "Base64 output",
   "tools.base64_codec.output_title": "Output",
   "tools.base64_codec.executing": "Running",
-  "tools.base64_codec.bytes_unit": "{{input}} → {{output}} bytes · {{ms}}ms"
+  "tools.base64_codec.bytes_unit": "{{input}} → {{output}} bytes · {{ms}}ms",
+  "tools.base64_codec.error_location": "Error at line {{line}}, column {{column}} (click to jump)"
 }

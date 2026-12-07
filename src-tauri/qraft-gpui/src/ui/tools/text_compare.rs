@@ -791,7 +791,11 @@ impl TextCompareView {
             BlockSide::Original => doc.original.clone(),
             BlockSide::Modified => doc.modified.clone(),
         };
-        editor.update(cx, |state, cx| state.set_value(text, window, cx));
+        let highlight = config::highlight_for_path(&path);
+        editor.update(cx, |state, cx| {
+            state.set_value(text, window, cx);
+            state.set_highlighter(highlight, cx);
+        });
         match side {
             BlockSide::Original => {
                 doc.original_file_name = Some(file_name.clone());
@@ -1342,12 +1346,20 @@ fn build_doc(
 ) -> CompareDoc {
     let original_placeholder = i18n::t(lang, "tools.text_compare.placeholder_original");
     let modified_placeholder = i18n::t(lang, "tools.text_compare.placeholder_modified");
+    // 装入文件后按扩展名选语法高亮（Tauri 版同口径）；未命名文档用纯文本。
+    let highlight_for = |name: Option<&String>| {
+        name.map_or("text", |name| {
+            config::highlight_for_path(std::path::Path::new(name))
+        })
+    };
+    let original_highlight = highlight_for(seed.original_file_name.as_ref());
+    let modified_highlight = highlight_for(seed.modified_file_name.as_ref());
     let original = cx.new(|cx| {
         let mut state = EditorState::new(window, cx)
             .line_number(true)
             .placeholder(original_placeholder)
             .default_value(seed.original);
-        state.set_highlighter("text", cx);
+        state.set_highlighter(original_highlight, cx);
         state.set_tab_size(
             TabSize {
                 tab_size: 2,
@@ -1363,7 +1375,7 @@ fn build_doc(
             .line_number(true)
             .placeholder(modified_placeholder)
             .default_value(seed.modified);
-        state.set_highlighter("text", cx);
+        state.set_highlighter(modified_highlight, cx);
         state.set_tab_size(
             TabSize {
                 tab_size: 2,

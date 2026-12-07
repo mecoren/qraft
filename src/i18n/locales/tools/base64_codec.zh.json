@@ -59,5 +59,6 @@
   "tools.base64_codec.output_title_base64": "Base64 输出",
   "tools.base64_codec.output_title": "输出",
   "tools.base64_codec.executing": "执行中",
-  "tools.base64_codec.bytes_unit": "{{input}} → {{output}} 字节 · {{ms}}ms"
+  "tools.base64_codec.bytes_unit": "{{input}} → {{output}} 字节 · {{ms}}ms",
+  "tools.base64_codec.error_location": "错误位置：第 {{line}} 行，第 {{column}} 列（点击定位）"
 }

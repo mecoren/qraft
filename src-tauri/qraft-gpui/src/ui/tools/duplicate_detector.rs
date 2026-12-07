@@ -482,6 +482,44 @@ impl DuplicateDetectorView {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(deduped));
     }
 
+    /// 导出「值 / 数量」报告为 UTF-8 BOM TSV（Excel 双击不乱码）。
+    fn export_tsv(&mut self) {
+        let body = report_text(&self.rows);
+        if body.is_empty() {
+            self.status = Some(
+                i18n::t(
+                    self.lang,
+                    "tools.duplicate_detector.toast_nothing_to_copy",
+                )
+                .to_string(),
+            );
+            return;
+        }
+        let header = format!(
+            "{}\t{}",
+            i18n::t(self.lang, "tools.duplicate_detector.col_value"),
+            i18n::t(self.lang, "tools.duplicate_detector.col_count")
+        );
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name("duplicates.tsv")
+            .add_filter("TSV", &["tsv"])
+            .save_file()
+        else {
+            return;
+        };
+        let content = format!("\u{feff}{header}\n{body}");
+        match std::fs::write(path, content) {
+            Ok(()) => {
+                self.status = Some(
+                    i18n::t(self.lang, "tools.duplicate_detector.export_done").to_string(),
+                );
+            }
+            Err(error) => {
+                self.status = Some(error.to_string());
+            }
+        }
+    }
+
     /// 复制「值 / 数量」报告。
     fn copy_report(&mut self, cx: &App) {
         let text = report_text(&self.rows);
@@ -682,6 +720,18 @@ impl DuplicateDetectorView {
                     cx.notify();
                 })),
             
+            config::header_action(
+                "duplicate-export-tsv",
+                i18n::t(lang, "tools.duplicate_detector.export_btn"),
+                Some("file-down"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.duplicate_mut() {
+                        view.export_tsv();
+                    }
+                    cx.notify();
+                }),
+            ),
             config::header_action("duplicate-copy-report", i18n::t(lang, "tools.duplicate_detector.copy_table"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.duplicate_mut() {
                         view.copy_report(cx);

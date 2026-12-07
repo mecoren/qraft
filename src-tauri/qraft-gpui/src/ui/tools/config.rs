@@ -671,3 +671,29 @@ pub fn drop_paths_all(
         });
     }
 }
+
+/// 按文件扩展名选语法高亮语言名（与文本编辑器语言表的 highlight 字段一致）。
+pub fn highlight_for_path(path: &std::path::Path) -> &'static str {
+    let ext = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "json" | "jsonc" | "json5" => "json",
+        "yaml" | "yml" => "yaml",
+        "toml" => "toml",
+        "xml" | "svg" | "xsd" | "xsl" => "xml",
+        "html" | "htm" => "html",
+        "css" | "scss" | "less" => "css",
+        "js" | "jsx" | "mjs" | "cjs" => "js",
+        "ts" | "tsx" | "mts" | "cts" => "ts",
+        "md" | "markdown" => "md",
+        "rs" => "rust",
+        "py" | "pyw" => "py",
+        "sql" => "sql",
+        "sh" | "bash" | "zsh" => "sh",
+        "diff" | "patch" => "diff",
+        "ini" | "conf" | "cfg" | "properties" => "ini",
+        _ => "text",
+    }
+}

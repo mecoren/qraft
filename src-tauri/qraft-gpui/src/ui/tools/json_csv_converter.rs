@@ -93,6 +93,27 @@ impl JsonCsvView {
         cx.notify();
     }
 
+    /// 结果落盘：JSON→CSV 存 `.csv`，CSV→JSON 存 `.json`（与 Tauri 下载按钮一致）。
+    fn download(&self, cx: &gpui::App) {
+        let text = self.output.read(cx).value().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let (name, filter, ext) = if self.json_to_csv {
+            ("data.csv", "CSV", "csv")
+        } else {
+            ("data.json", "JSON", "json")
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(name)
+            .add_filter(filter, &[ext])
+            .save_file()
+        else {
+            return;
+        };
+        let _ = std::fs::write(path, text);
+    }
+
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
@@ -207,6 +228,17 @@ impl JsonCsvView {
                     }
                 })),
             
+            config::header_action(
+                "jcsv-download",
+                i18n::t(lang, "tools.json_csv_converter.download"),
+                Some("file-down"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.json_csv_mut() {
+                        view.download(cx);
+                    }
+                }),
+            ),
             config::header_action("jcsv-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.json_csv_mut() {
                         let value = view.output.read(cx).value().to_string();
