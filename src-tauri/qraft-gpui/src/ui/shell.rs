@@ -377,6 +377,8 @@ pub struct QraftShell {
     palette_selection: usize,
     overlay: Option<Overlay>,
     overlay_focus: gpui::FocusHandle,
+    /// 根视图焦点：无输入控件聚焦时承接全局快捷键，避免搜索框光标常驻闪烁。
+    root_focus: gpui::FocusHandle,
     /// 设置 / 关于浮层在窗口内的位置与尺寸；关闭后保留，窗口缩放时收敛。
     settings_rect: Option<OverlayRect>,
     about_rect: Option<OverlayRect>,
@@ -716,6 +718,7 @@ impl QraftShell {
             WindowMode::Popout(id) => (View::Tool, catalog::find(id)),
         };
         let overlay_focus = cx.focus_handle();
+        let root_focus = cx.focus_handle();
         let popout_id = match mode {
             WindowMode::Popout(id) => Some(id),
             WindowMode::Main => None,
@@ -735,6 +738,7 @@ impl QraftShell {
             palette_selection: 0,
             overlay: None,
             overlay_focus,
+            root_focus,
             settings_rect: None,
             about_rect: None,
             overlay_drag: None,
@@ -893,7 +897,7 @@ impl QraftShell {
                 let handle = shell.overlay_focus.clone();
                 window.focus(&handle, cx);
             } else {
-                shell.focus_main_search(window, cx);
+                shell.focus_root(window, cx);
             }
         }
         shell
@@ -2826,6 +2830,12 @@ impl QraftShell {
         });
     }
 
+    /// 聚焦根视图：全局快捷键可用，同时不产生输入光标闪烁。
+    fn focus_root(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.root_focus.clone();
+        window.focus(&handle, cx);
+    }
+
     /// 快捷键依赖焦点落在窗口内；主窗口把焦点固定在侧栏搜索框。
     fn focus_main_search(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_popout() {
@@ -2887,6 +2897,7 @@ impl Render for QraftShell {
 
         let mut root = div()
             .id("qraft-root")
+            .track_focus(&self.root_focus)
             .key_context(actions::KEY_CONTEXT)
             .relative()
             .size_full()
@@ -4075,6 +4086,24 @@ mod tests {
             window.draw(cx).clear(cx);
             let handle = shell.read(cx).search_handle(cx);
             window.focus(&handle, cx);
+        });
+        cx.simulate_keystrokes(any, "ctrl-b");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(shell.read(cx).sidebar_collapsed());
+        });
+    }
+
+    #[gpui::test]
+    fn root_focus_keeps_global_shortcuts(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        // 启动后焦点落在根视图（搜索框不再自动聚焦），全局动作仍应生效。
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
         });
         cx.simulate_keystrokes(any, "ctrl-b");
 
