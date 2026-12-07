@@ -25,7 +25,7 @@ pub struct BasicAuthView {
 impl BasicAuthView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let username = cx.new(|cx| InputState::new(window, cx));
-        let password = cx.new(|cx| InputState::new(window, cx));
+        let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let encoded = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.basic_auth_generator.encoded_input"))

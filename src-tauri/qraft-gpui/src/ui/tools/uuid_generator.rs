@@ -215,18 +215,21 @@ impl UuidGeneratorView {
             theme.popover,
         );
 
-        let body = self.error.as_ref().map_or_else(
-            || {
+        // 错误条只追加在编辑器上方，保留上一次生成结果可继续复制。
+        let mut body = div().flex().flex_col().flex_1().min_h_0().w_full();
+        if let Some(error) = self.error.as_ref() {
+            body = body.child(config::error_banner(error, cx));
+        }
+        let body = body
+            .child(
                 div()
                     .id("uuid-output-body")
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(config::text_editor(&self.output, true, 2, cx))
-                    .into_any_element()
-            },
-            |error| config::error_banner(error, cx),
-        );
+                    .child(config::text_editor(&self.output, true, 2, cx)),
+            )
+            .into_any_element();
 
         div()
             .id("uuid-generator")

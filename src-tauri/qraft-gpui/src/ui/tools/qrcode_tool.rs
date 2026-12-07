@@ -22,6 +22,7 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
+use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
     AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
@@ -69,6 +70,13 @@ impl EcLevel {
             Self::H => qrcode::EcLevel::H,
         }
     }
+}
+
+/// 工具模式：生成 / 读取（与 Tauri 的两个 Tab 一致）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QrMode {
+    Generate,
+    Scan,
 }
 
 /// 生成后的模块矩阵（不含静区）。
@@ -175,6 +183,7 @@ fn parse_scale(value: &str) -> u32 {
 /// 二维码工具视图。
 pub struct QrcodeToolView {
     lang: Lang,
+    mode: QrMode,
     ec: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     scale: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     input: gpui::Entity<TextareaState>,
@@ -230,6 +239,7 @@ impl QrcodeToolView {
 
         let mut view = Self {
             lang,
+            mode: QrMode::Generate,
             ec,
             scale,
             input,
@@ -439,6 +449,7 @@ impl QrcodeToolView {
             let thumb = image.thumbnail(160, 160).to_rgba8();
             self.scan_preview = Some(to_render_image(thumb));
         }
+        self.mode = QrMode::Scan;
         match decode_file(path) {
             Ok(payload) => {
                 self.decoded
@@ -473,14 +484,35 @@ impl QrcodeToolView {
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
 
-        let config_rows = vec![
-            config::config_row(
+        let mode_control = TabBar::new("qr-mode")
+            .small()
+            .selected_index(usize::from(self.mode == QrMode::Scan))
+            .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
+                if let Some(view) = this.qrcode_mut() {
+                    view.mode = if *index == 0 {
+                        QrMode::Generate
+                    } else {
+                        QrMode::Scan
+                    };
+                }
+                cx.notify();
+            }))
+            .child(Tab::new().label(i18n::t(lang, "tools.qrcode_tool.tab_generate")))
+            .child(Tab::new().label(i18n::t(lang, "tools.qrcode_tool.tab_scan")));
+        let mut config_rows = vec![config::config_row(
+            i18n::t(lang, "tools.qrcode_tool.label_mode"),
+            Some(i18n::t(lang, "tools.qrcode_tool.mode_hint")),
+            mode_control.into_any_element(),
+            cx,
+        )];
+        if self.mode == QrMode::Generate {
+            config_rows.push(config::config_row(
                 i18n::t(lang, "tools.html_codec.caption_escape_level"),
                 None,
                 Select::new(&self.ec).small().w(px(96.)).into_any_element(),
                 cx,
-            ),
-            config::config_row(
+            ));
+            config_rows.push(config::config_row(
                 i18n::t(lang, "tools.image_metadata.label_dimensions"),
                 None,
                 Select::new(&self.scale)
@@ -488,8 +520,8 @@ impl QrcodeToolView {
                     .w(px(96.))
                     .into_any_element(),
                 cx,
-            ),
-        ];
+            ));
+        }
 
         let input_pane = config::text_pane(
             i18n::t(lang, "tools.qrcode_tool.input_title").to_string(),
@@ -613,20 +645,21 @@ impl QrcodeToolView {
             )
             .into_any_element()
         };
-        let decode_section = div()
+        let scan_pane = div()
             .flex()
-            .flex_1()
-            .min_h_0()
             .flex_col()
-            .border_t_1()
-            .border_color(theme.border)
+            .h_full()
+            .w_full()
+            .min_h_0()
+            .overflow_hidden()
             .child(config::pane_header(
-                i18n::t(lang, "tools.qrcode_tool.result_title").to_string(),
+                i18n::t(lang, "tools.qrcode_tool.scan_title").to_string(),
                 decode_actions,
                 theme.border,
                 theme.popover,
             ))
-            .child(decode_body);
+            .child(decode_body)
+            .into_any_element();
 
         let preview_header = config::pane_header(
             i18n::t(lang, "tools.qrcode_tool.preview_title").to_string(),
@@ -634,7 +667,7 @@ impl QrcodeToolView {
             theme.border,
             theme.popover,
         );
-        let right_pane = div()
+        let preview_pane = div()
             .flex()
             .flex_col()
             .h_full()
@@ -651,8 +684,19 @@ impl QrcodeToolView {
                     .w_full()
                     .child(preview_body),
             )
-            .child(decode_section)
             .into_any_element();
+
+        // 生成模式：文本 + 预览左右分栏；读取模式：图片 / 识别结果占满主区。
+        let main = if self.mode == QrMode::Generate {
+            config::split_half(
+                "qrcode-split",
+                crate::ui::tools::config::viewport_size(window).0,
+                input_pane,
+                preview_pane,
+            )
+        } else {
+            scan_pane
+        };
 
         div()
             .id("qrcode-tool")
@@ -670,12 +714,7 @@ impl QrcodeToolView {
                 config_rows,
                 cx,
             ))
-            .child(div().flex_1().min_h_0().child(config::split_half(
-                "qrcode-split",
-                crate::ui::tools::config::viewport_size(window).0,
-                input_pane,
-                right_pane,
-            )))
+            .child(div().flex_1().min_h_0().child(main))
             .into_any_element()
     }
 }

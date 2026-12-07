@@ -1,13 +1,13 @@
 //! 乱数假文生成器（M3）：词/句/段三种粒度。
 
-use gpui::component::input::{Input, InputState, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui::component::searchable_list::SearchableVec;
-use gpui::component::select::{Select, SelectState};
+use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    px,
+    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Subscription,
+    Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -20,6 +20,7 @@ pub struct LoremIpsumView {
     count: gpui::Entity<InputState>,
     output: gpui::Entity<TextareaState>,
     start_with_lorem: bool,
+    _subs: Vec<Subscription>,
 }
 
 impl LoremIpsumView {
@@ -41,12 +42,40 @@ impl LoremIpsumView {
             TextareaState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.lorem_ipsum.output_title"))
         });
-        Self {
+        // Tauri 版用 useMemo 随配置实时生成；这里订阅控件变化并立即重生成。
+        let count_sub = cx.subscribe_in(
+            &count,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.lorem_mut()
+                {
+                    view.generate(window, cx);
+                }
+            },
+        );
+        let granularity_sub = cx.subscribe_in(
+            &granularity,
+            window,
+            |this: &mut ToolView,
+             _,
+             _: &SelectEvent<SearchableVec<&'static str>>,
+             window,
+             cx| {
+                if let Some(view) = this.lorem_mut() {
+                    view.generate(window, cx);
+                }
+            },
+        );
+        let view = Self {
             granularity,
             count,
             output,
             start_with_lorem: true,
-        }
+            _subs: vec![count_sub, granularity_sub],
+        };
+        view.generate(window, cx);
+        view
     }
 
     fn selected(&self, cx: &gpui::App) -> Granularity {
@@ -99,11 +128,12 @@ impl LoremIpsumView {
                 Switch::new("lorem-start")
                     .checked(self.start_with_lorem)
                     .label(i18n::t(lang, "tools.lorem_ipsum.label_start_with_lorem"))
-                    .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
+                    .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
                         if let Some(view) = this.lorem_mut() {
                             view.start_with_lorem = *checked;
-                            cx.notify();
+                            view.generate(window, cx);
                         }
+                        cx.notify();
                     }))
                     .into_any_element(),
                 cx,

@@ -16,6 +16,8 @@
   "tools.text_compare.placeholder_original": "Enter or paste the original text",
   "tools.text_compare.placeholder_modified": "Enter or paste the modified text",
   "tools.text_compare.diff_none": "No differences",
+  "tools.text_compare.result_title": "Differences",
+  "tools.text_compare.result_pending": "Run Compare to see differences here",
   "tools.text_compare.sync_scroll_on": "Enable sync scroll",
   "tools.text_compare.sync_scroll_off": "Disable sync scroll",
   "tools.text_compare.sync_scroll_aria": "Scroll sync",

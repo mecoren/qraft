@@ -198,14 +198,10 @@ impl CertificateDecoderView {
         } else if let Some(report) = self.report.as_ref() {
             report_body(report, lang, self.asn1_expanded, cx)
         } else {
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(config::empty_hint(
-                    i18n::t(lang, "tools.certificate_decoder.empty_hint"),
-                    cx,
-                ))
-                .into_any_element()
+            config::empty_hint(
+                i18n::t(lang, "tools.certificate_decoder.empty_hint"),
+                cx,
+            )
         };
 
         let output_pane = config::text_pane(

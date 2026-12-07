@@ -120,11 +120,13 @@ impl JsonCsvView {
         let direction = TabBar::new("json-csv-direction")
             .small()
             .selected_index(usize::from(!self.json_to_csv))
-            .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
+            .on_click(cx.listener(|this: &mut ToolView, index, window, cx| {
                 if let Some(view) = this.json_csv_mut() {
                     view.json_to_csv = *index == 0;
-                    cx.notify();
+                    // 方向切换立即按新语义重算，避免输出停留在上一方向。
+                    view.run(window, cx);
                 }
+                cx.notify();
             }))
             .child(Tab::new().label("JSON → CSV"))
             .child(Tab::new().label("CSV → JSON"));

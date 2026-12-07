@@ -5,6 +5,8 @@
   "tools.duplicate_detector.uniq_keep_last": "Keep last",
   "tools.duplicate_detector.uniq_remove_all": "Remove all",
   "tools.duplicate_detector.match_mode": "Match mode",
+  "tools.duplicate_detector.section_hint": "Matching and deduplication options",
+  "tools.duplicate_detector.offset_length": "Offset / length",
   "tools.duplicate_detector.offset_label": "Offset",
   "tools.duplicate_detector.length_label": "Length",
   "tools.duplicate_detector.dedupe_mode": "Dedupe mode",

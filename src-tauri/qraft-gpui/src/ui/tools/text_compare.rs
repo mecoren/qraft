@@ -2201,7 +2201,7 @@ fn render_result_pane(
     let can_copy_from_modified = current_block.is_some_and(|block| block.mod_start.is_some());
 
     let title = if !view.compared {
-        String::new()
+        i18n::t(lang, "tools.text_compare.result_title").to_string()
     } else if view.truncated {
         i18n::t(lang, "tools.text_compare.degraded_badge").to_string()
     } else if view.rows.is_empty() {
@@ -2302,7 +2302,7 @@ fn render_result_pane(
             .child(i18n::t(lang, "tools.text_compare.degraded_title"))
             .into_any_element()
     } else if !view.compared {
-        div().flex_1().min_h_0().into_any_element()
+        config::empty_hint(i18n::t(lang, "tools.text_compare.result_pending"), cx)
     } else if view.rows.is_empty() {
         config::empty_hint(i18n::t(lang, "tools.text_compare.diff_none"), cx)
     } else {

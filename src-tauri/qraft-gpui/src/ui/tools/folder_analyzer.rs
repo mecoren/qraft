@@ -1228,14 +1228,10 @@ impl FolderAnalyzerView {
         let border = theme.border;
         let muted = theme.muted_foreground;
         let Some(metrics) = report.text_metrics.as_ref() else {
-            return div()
-                .flex_1()
-                .min_h_0()
-                .child(config::empty_hint(
-                    i18n::t(lang, "tools.folder_analyzer.tab_text_metrics"),
-                    cx,
-                ))
-                .into_any_element();
+            return config::empty_hint(
+                i18n::t(lang, "tools.folder_analyzer.tab_text_metrics"),
+                cx,
+            );
         };
         let header = Self::table_header(
             vec![

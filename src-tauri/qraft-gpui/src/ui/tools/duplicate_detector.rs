@@ -593,7 +593,7 @@ impl DuplicateDetectorView {
                         ),
                 );
             config_rows.push(config::config_row(
-                i18n::t(lang, "tools.duplicate_detector.match_mode"),
+                i18n::t(lang, "tools.duplicate_detector.offset_length"),
                 None,
                 offset_control.into_any_element(),
                 cx,
@@ -789,11 +789,7 @@ impl DuplicateDetectorView {
         );
         let empty_value = i18n::t(lang, "tools.duplicate_detector.empty_line_value");
         let list: AnyElement = if rows.is_empty() {
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(config::empty_hint(empty_label, cx))
-                .into_any_element()
+            config::empty_hint(empty_label, cx)
         } else {
             let count = rows.len();
             uniform_list("duplicate-rows", count, move |range, _, _| {
@@ -914,7 +910,7 @@ impl DuplicateDetectorView {
             .flex_1()
             .min_h_0()
             .child(config::config_section(
-                i18n::t(lang, "tools.duplicate_detector.config_aria"),
+                i18n::t(lang, "tools.duplicate_detector.section_hint"),
                 config_rows,
                 cx,
             ))

@@ -11,8 +11,22 @@
 use serde::Deserialize;
 use serde_yaml::{Mapping, Value};
 
-/// 格式化 YAML；空输入返回空串。
+/// 输出缩进模式（与 Tauri 的 2/4/压缩一致）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Indent {
+    Two,
+    Four,
+    Minify,
+}
+
+/// 格式化 YAML；空输入返回空串（默认 2 空格缩进）。
+#[cfg(test)]
 pub fn format(text: &str, sort_keys: bool) -> Result<String, String> {
+    format_with(text, sort_keys, Indent::Two)
+}
+
+/// 格式化 YAML，并按缩进模式输出。
+pub fn format_with(text: &str, sort_keys: bool, indent: Indent) -> Result<String, String> {
     if text.trim().is_empty() {
         return Ok(String::new());
     }
@@ -33,10 +47,55 @@ pub fn format(text: &str, sort_keys: bool) -> Result<String, String> {
         if sort_keys {
             sort_mapping(&mut value);
         }
-        let formatted = serde_yaml::to_string(&value).map_err(|error| error.to_string())?;
-        output.push_str(&reattach_comments(document, &formatted));
+        match indent {
+            Indent::Minify => {
+                // JSON 是 YAML 的子集，单行输出即最简形式；注释与锚点丢失同 Tauri 压缩档。
+                output.push_str(&serde_json::to_string(&value).map_err(|error| error.to_string())?);
+                output.push('\n');
+            }
+            Indent::Two => {
+                let formatted = serde_yaml::to_string(&value).map_err(|error| error.to_string())?;
+                output.push_str(&reattach_comments(document, &formatted));
+            }
+            Indent::Four => {
+                let formatted = serde_yaml::to_string(&value).map_err(|error| error.to_string())?;
+                let spaced = reindent_two_to_four(&formatted);
+                output.push_str(&reattach_comments(document, &spaced));
+            }
+        }
     }
     Ok(output)
+}
+
+/// 把 `serde_yaml` 的 2 空格缩进扩成 4 空格；块标量（`|` / `>`）内容保持原样。
+fn reindent_two_to_four(text: &str) -> String {
+    let mut output = String::with_capacity(text.len() * 2);
+    let mut block_parent: Option<usize> = None;
+    for line in text.split_inclusive('\n') {
+        let leading = line.len() - line.trim_start_matches(' ').len();
+        let content = line.trim_start_matches(' ');
+        if let Some(parent) = block_parent {
+            if content.trim().is_empty() || leading > parent {
+                output.push_str(line);
+                continue;
+            }
+            block_parent = None;
+        }
+        if content.ends_with(": |")
+            || content.ends_with(": >")
+            || content.ends_with(": |-")
+            || content.ends_with(": >-")
+            || content.ends_with(": |+")
+            || content.ends_with(": >+")
+        {
+            block_parent = Some(leading);
+        }
+        for _ in 0..leading {
+            output.push_str("  ");
+        }
+        output.push_str(content);
+    }
+    output
 }
 
 /// 按顶层 `---` 行切分文档（行首/行尾空白容忍）。

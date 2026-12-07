@@ -40,10 +40,10 @@ impl HmacView {
                 cx,
             )
         });
-        let secret = cx.new(|cx| InputState::new(window, cx));
+        let secret = cx.new(|cx| InputState::new(window, cx).masked(true));
         let message = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder(i18n::t(lang, "tools.hmac_generator.message"))
+                .placeholder(i18n::t(lang, "tools.hmac_generator.message_placeholder"))
         });
         let output = cx.new(|cx| {
             TextareaState::new(window, cx)

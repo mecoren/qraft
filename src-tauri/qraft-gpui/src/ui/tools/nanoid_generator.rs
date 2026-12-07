@@ -40,12 +40,14 @@ impl NanoidGeneratorView {
             TextareaState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.nanoid_generator.section_hint"))
         });
-        Self {
+        let view = Self {
             alphabet,
             size,
             count,
             output,
-        }
+        };
+        view.generate(window, cx);
+        view
     }
 
     fn alphabet_value(&self, cx: &gpui::App) -> String {
@@ -81,7 +83,7 @@ impl NanoidGeneratorView {
     }
 
     #[allow(clippy::too_many_lines)] // 单一视图树
-    pub fn render(&self, lang: Lang, _window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
+    pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
         let alphabet = self.alphabet_value(cx);
         let valid = validate_alphabet(&alphabet);
@@ -94,7 +96,7 @@ impl NanoidGeneratorView {
         let rows = vec![
             config::config_row(
                 i18n::t(lang, "tools.nanoid_generator.count"),
-                None,
+                Some(i18n::t(lang, "tools.nanoid_generator.count_hint")),
                 Input::new(&self.count)
                     .small()
                     .w(px(96.))
@@ -103,55 +105,119 @@ impl NanoidGeneratorView {
             ),
             config::config_row(
                 i18n::t(lang, "tools.nanoid_generator.size"),
-                None,
+                Some(i18n::t(lang, "tools.nanoid_generator.size_hint")),
                 Input::new(&self.size).small().w(px(96.)).into_any_element(),
                 cx,
             ),
             config::config_row(
                 i18n::t(lang, "tools.nanoid_generator.alphabet"),
-                None,
+                Some(alphabet_hint),
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
+                    .w_full()
                     .child(Input::new(&self.alphabet).small().w_full())
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .text_color(if valid {
-                                theme.muted_foreground
-                            } else {
-                                theme.danger
-                            })
-                            .child(alphabet_hint),
-                    )
                     .into_any_element(),
                 cx,
             ),
         ];
 
+        // 左：参数摘要 + 字母表校验；右：生成结果（与 Tauri 的左右分栏一致）。
+        let count = self
+            .count
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<usize>()
+            .unwrap_or(5);
+        let size = self
+            .size
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<usize>()
+            .unwrap_or(DEFAULT_SIZE);
+        let mut params_body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .gap(px(8.))
+            .p(px(12.))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.foreground)
+                    .child(format!(
+                        "{}: {count} · {}: {size}",
+                        i18n::t(lang, "tools.nanoid_generator.count"),
+                        i18n::t(lang, "tools.nanoid_generator.size")
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .font_family(theme.mono_font_family.clone())
+                    .text_color(theme.muted_foreground)
+                    .child(alphabet),
+            );
+        if !valid {
+            params_body = params_body.child(config::error_banner(
+                i18n::t(lang, "tools.nanoid_generator.alphabet_invalid"),
+                cx,
+            ));
+        }
+        let left_pane = config::text_pane(
+            i18n::t(lang, "tools.nanoid_generator.params_title").to_string(),
+            Vec::new(),
+            params_body.into_any_element(),
+            cx,
+        );
+
         let actions = vec![
-            config::header_action_disabled("nanoid-generate", i18n::t(lang, "tools.nanoid_generator.generate"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled(
+                "nanoid-generate",
+                i18n::t(lang, "tools.nanoid_generator.generate"),
+                Some("play"),
+                !valid,
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.nanoid_mut() {
                         view.generate(window, cx);
                     }
-                })),
-            
-            config::header_action("nanoid-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
+                }),
+            ),
+            config::header_action(
+                "nanoid-copy",
+                i18n::t(lang, "chrome.copy"),
+                Some("copy"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.nanoid_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                })),
-            
+                }),
+            ),
         ];
-        let header = config::pane_header(
-            i18n::t(lang, "tools.nanoid_generator.generate").to_string(),
+        let right_body = div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(config::text_editor(&self.output, true, 2, cx));
+        let right_pane = config::text_pane(
+            i18n::t(lang, "tools.nanoid_generator.output_title").to_string(),
             actions,
-            theme.border,
-            theme.popover,
+            right_body.into_any_element(),
+            cx,
+        );
+
+        let split = config::split_half(
+            "nanoid-split",
+            crate::ui::tools::config::viewport_size(window).0,
+            left_pane,
+            right_pane,
         );
 
         div()
@@ -165,21 +231,7 @@ impl NanoidGeneratorView {
                 rows,
                 cx,
             ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(header)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .child(config::text_editor(&self.output, true, 2, cx)),
-                    ),
-            )
+            .child(div().flex_1().min_h_0().child(split))
             .into_any_element()
     }
 }

@@ -12,5 +12,6 @@
   "tools.list_comparer.list_a": "List A",
   "tools.list_comparer.list_b": "List B",
   "tools.list_comparer.result_title": "Result · {{mode}}",
+  "tools.list_comparer.result_pending": "Results update as you type",
   "tools.list_comparer.compare": "Compare"
 }

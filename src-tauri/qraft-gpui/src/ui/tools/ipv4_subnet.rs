@@ -65,6 +65,11 @@ impl Ipv4SubnetView {
     pub fn run(&mut self, cx: &mut Context<ToolView>) {
         let text = self.input.read(cx).value().to_string();
         self.error = None;
+        if text.trim().is_empty() {
+            self.lines.clear();
+            cx.notify();
+            return;
+        }
         let Some(info) = parse_cidr(&text) else {
             self.lines.clear();
             self.error = Some(
@@ -232,6 +237,11 @@ impl Ipv4SubnetView {
         );
         let body: AnyElement = if let Some(error) = self.error.as_ref() {
             config::error_banner(error, cx)
+        } else if self.lines.is_empty() {
+            config::empty_hint(
+                i18n::t(lang, "tools.ipv4_subnet_calculator.cidr_hint"),
+                cx,
+            )
         } else {
             div()
                 .id("ipv4-output")

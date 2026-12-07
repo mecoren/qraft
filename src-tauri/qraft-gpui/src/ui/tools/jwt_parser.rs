@@ -244,7 +244,6 @@ impl JwtParserView {
 
         let section = |title: &'static str,
                        state: &gpui::Entity<EditorState>,
-                       height: f32,
                        copy_id: &'static str| {
             let actions = vec![config::header_action(
                 copy_id,
@@ -264,8 +263,7 @@ impl JwtParserView {
             div()
                 .flex()
                 .flex_col()
-                .flex_shrink_0()
-                .h(px(height))
+                .flex_1()
                 .min_h_0()
                 .child(config::pane_header(
                     i18n::t(lang, title).to_string(),
@@ -297,44 +295,49 @@ impl JwtParserView {
                 }
             }),
         )];
-        let right = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .child(section(
-                "tools.jwt_parser.header",
-                &self.header,
-                170.,
-                "jwt-copy-header",
+        let has_result = !self.header.read(cx).value().trim().is_empty();
+        let right = div().flex().flex_col().flex_1().min_h_0();
+        let right = if let Some(error) = self.error.as_ref() {
+            right.child(config::error_banner(error, cx))
+        } else if !has_result {
+            right.child(config::empty_hint(
+                i18n::t(lang, "tools.jwt_parser.empty_state"),
+                cx,
             ))
-            .child(section(
-                "tools.jwt_parser.payload",
-                &self.payload,
-                210.,
-                "jwt-copy-payload",
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(config::pane_header(
-                        i18n::t(lang, "tools.jwt_parser.signature").to_string(),
-                        signature_actions,
-                        theme.border,
-                        theme.popover,
-                    ))
-                    .child(
-                        div().flex_1().min_h_0().w_full().child(
-                            Editor::new(&self.signature)
-                                .readonly(true)
-                                .h_full()
-                                .w_full(),
+        } else {
+            right
+                .child(section(
+                    "tools.jwt_parser.header",
+                    &self.header,
+                    "jwt-copy-header",
+                ))
+                .child(section(
+                    "tools.jwt_parser.payload",
+                    &self.payload,
+                    "jwt-copy-payload",
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .child(config::pane_header(
+                            i18n::t(lang, "tools.jwt_parser.signature").to_string(),
+                            signature_actions,
+                            theme.border,
+                            theme.popover,
+                        ))
+                        .child(
+                            div().flex_1().min_h_0().w_full().child(
+                                Editor::new(&self.signature)
+                                    .readonly(true)
+                                    .h_full()
+                                    .w_full(),
+                            ),
                         ),
-                    ),
-            );
+                )
+        };
 
         let half = ((crate::ui::tools::config::viewport_size(window).0 - 300.) / 2.).max(180.);
         let split = gpui::component::h_resizable("jwt-split")
@@ -362,18 +365,12 @@ impl JwtParserView {
             .into_any_element()
     }
 
-    /// 底部状态栏：错误 / 状态徽标 + 签发与过期时间 / 空态提示。
+    /// 底部状态栏：状态徽标 + 签发与过期时间 / 空态提示。
+    /// 解析错误在右侧结果区用统一错误条呈现，这里不再重复。
     fn render_status(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
-        if let Some(error) = self.error.as_ref() {
-            return div()
-                .flex_shrink_0()
-                .px(px(12.))
-                .py(px(4.))
-                .text_size(px(11.))
-                .text_color(theme.danger)
-                .child(error.clone())
-                .into_any_element();
+        if self.error.is_some() {
+            return div().into_any_element();
         }
 
         let mut row = div().flex().items_center().flex_wrap().gap(px(10.));

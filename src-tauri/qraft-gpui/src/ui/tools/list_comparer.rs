@@ -1,13 +1,13 @@
 //! 列表比对（M3）：A/B/结果三栏，交集/并集/仅 A/仅 B。
 
-use gpui::component::input::{TextareaState};
+use gpui::component::input::{InputEvent, TextareaState};
 use gpui::component::searchable_list::SearchableVec;
-use gpui::component::select::{Select, SelectState};
+use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    px,
+    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Subscription,
+    Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -24,6 +24,7 @@ pub struct ListComparerView {
     case_sensitive: bool,
     trim: bool,
     with_counts: bool,
+    _subs: Vec<Subscription>,
 }
 
 impl ListComparerView {
@@ -56,8 +57,45 @@ impl ListComparerView {
         });
         let result = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder(i18n::t(lang, "tools.list_comparer.result_title"))
+                .placeholder(i18n::t(lang, "tools.list_comparer.result_pending"))
         });
+        // Tauri 版随输入 / 模式 / 选项实时重算；这里订阅控件变化。
+        let left_input_sub = cx.subscribe_in(
+            &list_a,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.list_compare_mut()
+                {
+                    view.run(window, cx);
+                }
+            },
+        );
+        let right_input_sub = cx.subscribe_in(
+            &list_b,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.list_compare_mut()
+                {
+                    view.run(window, cx);
+                }
+            },
+        );
+        let mode_sub = cx.subscribe_in(
+            &mode,
+            window,
+            |this: &mut ToolView,
+             _,
+             _: &SelectEvent<SearchableVec<&'static str>>,
+             window,
+             cx| {
+                if let Some(view) = this.list_compare_mut() {
+                    view.run(window, cx);
+                }
+            },
+        );
+        let subs = vec![left_input_sub, right_input_sub, mode_sub];
         Self {
             mode,
             list_a,
@@ -66,6 +104,7 @@ impl ListComparerView {
             case_sensitive: false,
             trim: true,
             with_counts: false,
+            _subs: subs,
         }
     }
 
@@ -128,11 +167,12 @@ impl ListComparerView {
                 None,
                 Switch::new("lc-case")
                     .checked(self.case_sensitive)
-                    .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
+                    .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
                         if let Some(view) = this.list_compare_mut() {
                             view.case_sensitive = *checked;
-                            cx.notify();
+                            view.run(window, cx);
                         }
+                        cx.notify();
                     }))
                     .into_any_element(),
                 cx,
@@ -142,11 +182,12 @@ impl ListComparerView {
                 None,
                 Switch::new("lc-trim")
                     .checked(self.trim)
-                    .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
+                    .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
                         if let Some(view) = this.list_compare_mut() {
                             view.trim = *checked;
-                            cx.notify();
+                            view.run(window, cx);
                         }
+                        cx.notify();
                     }))
                     .into_any_element(),
                 cx,
@@ -156,11 +197,12 @@ impl ListComparerView {
                 None,
                 Switch::new("lc-counts")
                     .checked(self.with_counts)
-                    .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
+                    .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
                         if let Some(view) = this.list_compare_mut() {
                             view.with_counts = *checked;
-                            cx.notify();
+                            view.run(window, cx);
                         }
+                        cx.notify();
                     }))
                     .into_any_element(),
                 cx,
@@ -242,9 +284,20 @@ impl ListComparerView {
                                 theme.border,
                                 theme.popover,
                             ))
-                            .child(div().flex_1().min_h_0().w_full().child(
-                                config::text_editor(&self.result, true, 2, cx),
-                            )),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .child(if self.result.read(cx).value().trim().is_empty() {
+                                        config::empty_hint(
+                                            i18n::t(lang, "tools.list_comparer.result_pending"),
+                                            cx,
+                                        )
+                                    } else {
+                                        config::text_editor(&self.result, true, 2, cx)
+                                    }),
+                            ),
                     ),
                 );
 

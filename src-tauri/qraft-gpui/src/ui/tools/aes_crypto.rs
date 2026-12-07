@@ -25,7 +25,9 @@ pub struct AesCryptoView {
 impl AesCryptoView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let key = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(i18n::t(lang, "tools.aes_crypto.raw_key_hint"))
+            InputState::new(window, cx)
+                .placeholder(i18n::t(lang, "tools.aes_crypto.raw_key_hint"))
+                .masked(true)
         });
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -87,9 +89,17 @@ impl AesCryptoView {
         let key_source = TabBar::new("aes-key-source")
             .small()
             .selected_index(usize::from(!self.use_passphrase))
-            .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
+            .on_click(cx.listener(move |this: &mut ToolView, index, window, cx| {
                 if let Some(view) = this.aes_mut() {
                     view.use_passphrase = *index == 0;
+                    let hint = if view.use_passphrase {
+                        "tools.aes_crypto.passphrase_hint"
+                    } else {
+                        "tools.aes_crypto.raw_key_hint"
+                    };
+                    view.key.update(cx, |state, cx| {
+                        state.set_placeholder(i18n::t(lang, hint), window, cx);
+                    });
                     cx.notify();
                 }
             }))
@@ -115,7 +125,11 @@ impl AesCryptoView {
                 } else {
                     i18n::t(lang, "tools.aes_crypto.raw_key")
                 },
-                None,
+                Some(if self.use_passphrase {
+                    i18n::t(lang, "tools.aes_crypto.passphrase_hint")
+                } else {
+                    i18n::t(lang, "tools.aes_crypto.raw_key_hint")
+                }),
                 Input::new(&self.key).small().w(px(320.)).into_any_element(),
                 cx,
             ),

@@ -82,7 +82,7 @@ impl PasswordGeneratorView {
             .trim()
             .parse::<usize>()
             .unwrap_or(5)
-            .clamp(1, 100);
+            .clamp(1, 1000);
         let mut lines = Vec::with_capacity(count);
         for _ in 0..count {
             match generate(options) {

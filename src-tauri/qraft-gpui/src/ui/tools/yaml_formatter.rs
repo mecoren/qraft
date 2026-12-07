@@ -1,23 +1,27 @@
-//! YAML 格式化（M3）：多文档、可选键排序（`serde_yaml` 语义往返）。
+//! YAML 格式化（M3）：多文档、2/4 空格或压缩、可选键排序（`serde_yaml` 语义往返）。
 
-use gpui::component::input::{Editor, EditorState};
+use gpui::component::input::{Editor, EditorState, InputEvent};
+use gpui::component::searchable_list::SearchableVec;
+use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
-use gpui::component::ActiveTheme;
+use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    px,
+    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Subscription,
+    Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
-use crate::logic::yaml_fmt::format;
+use crate::logic::yaml_fmt::{Indent as YamlIndent, format_with};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
 pub struct YamlFormatterView {
     input: gpui::Entity<EditorState>,
     output: gpui::Entity<EditorState>,
+    indent: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     sort_keys: bool,
     error: Option<String>,
+    _subs: Vec<Subscription>,
 }
 
 impl YamlFormatterView {
@@ -30,17 +34,69 @@ impl YamlFormatterView {
             EditorState::new(window, cx).line_number(true).language("yaml")
                 .placeholder(i18n::t(lang, "tools.yaml_formatter.output_title"))
         });
+        let indent = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(vec![
+                    i18n::t(lang, "tools.yaml_formatter.indent_2"),
+                    i18n::t(lang, "tools.yaml_formatter.indent_4"),
+                    i18n::t(lang, "tools.yaml_formatter.indent_minify"),
+                ]),
+                Some(IndexPath::default().row(0)),
+                window,
+                cx,
+            )
+        });
+        let input_sub = cx.subscribe_in(
+            &input,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.yaml_mut()
+                {
+                    view.run(window, cx);
+                }
+            },
+        );
+        let indent_sub = cx.subscribe_in(
+            &indent,
+            window,
+            |this: &mut ToolView,
+             _,
+             _: &SelectEvent<SearchableVec<&'static str>>,
+             window,
+             cx| {
+                if let Some(view) = this.yaml_mut() {
+                    view.run(window, cx);
+                }
+            },
+        );
         Self {
             input,
             output,
+            indent,
             sort_keys: false,
             error: None,
+            _subs: vec![input_sub, indent_sub],
+        }
+    }
+
+    /// 当前缩进模式（下拉按索引映射）。
+    fn mode(&self, cx: &gpui::App) -> YamlIndent {
+        match self
+            .indent
+            .read(cx)
+            .selected_index(cx)
+            .map(|index| index.row)
+        {
+            Some(1) => YamlIndent::Four,
+            Some(2) => YamlIndent::Minify,
+            _ => YamlIndent::Two,
         }
     }
 
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let text = self.input.read(cx).value().to_string();
-        match format(&text, self.sort_keys) {
+        match format_with(&text, self.sort_keys, self.mode(cx)) {
             Ok(value) => {
                 self.error = None;
                 self.output
@@ -60,20 +116,32 @@ impl YamlFormatterView {
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
-        let rows = vec![config::config_row(
-            i18n::t(lang, "tools.yaml_formatter.sort_keys"),
-            None,
-            Switch::new("yaml-sort")
-                .checked(self.sort_keys)
-                .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
-                    if let Some(view) = this.yaml_mut() {
-                        view.sort_keys = *checked;
+        let rows = vec![
+            config::config_row(
+                i18n::t(lang, "tools.yaml_formatter.indent"),
+                None,
+                Select::new(&self.indent)
+                    .small()
+                    .w(px(128.))
+                    .into_any_element(),
+                cx,
+            ),
+            config::config_row(
+                i18n::t(lang, "tools.yaml_formatter.sort_keys"),
+                Some(i18n::t(lang, "tools.yaml_formatter.sort_keys_hint")),
+                Switch::new("yaml-sort")
+                    .checked(self.sort_keys)
+                    .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
+                        if let Some(view) = this.yaml_mut() {
+                            view.sort_keys = *checked;
+                            view.run(window, cx);
+                        }
                         cx.notify();
-                    }
-                }))
-                .into_any_element(),
-            cx,
-        )];
+                    }))
+                    .into_any_element(),
+                cx,
+            ),
+        ];
 
         let pane = |title: String, state: &gpui::Entity<EditorState>, readonly: bool| {
             div()

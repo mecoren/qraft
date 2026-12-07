@@ -77,7 +77,7 @@ impl UlidGeneratorView {
             
         ];
         let header = config::pane_header(
-            i18n::t(lang, "tools.ulid_generator.generate").to_string(),
+            i18n::t(lang, "tools.ulid_generator.output_title").to_string(),
             actions,
             theme.border,
             theme.popover,

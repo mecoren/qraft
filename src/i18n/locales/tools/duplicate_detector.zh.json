@@ -5,6 +5,8 @@
   "tools.duplicate_detector.uniq_keep_last": "保留末次",
   "tools.duplicate_detector.uniq_remove_all": "全部移除",
   "tools.duplicate_detector.match_mode": "匹配模式",
+  "tools.duplicate_detector.section_hint": "匹配与去重选项",
+  "tools.duplicate_detector.offset_length": "偏移 / 长度",
   "tools.duplicate_detector.offset_label": "偏移",
   "tools.duplicate_detector.length_label": "长度",
   "tools.duplicate_detector.dedupe_mode": "去重模式",

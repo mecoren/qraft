@@ -1,19 +1,37 @@
 //! 进制转换器（M3）：2..=36 任意精度、位宽与分组格式。
 
-use gpui::component::input::{Input, InputState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
-use gpui::component::select::{Select, SelectState};
+use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
 use crate::logic::number_base::{BASES, format, overflow, parse};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
+
+/// 结果的四种目标进制（与 Tauri 的四行结果一致）。
+fn base_label(target: u32, lang: Lang) -> &'static str {
+    match target {
+        2 => i18n::t(lang, "tools.number_base_converter.base_binary"),
+        8 => i18n::t(lang, "tools.number_base_converter.base_octal"),
+        10 => i18n::t(lang, "tools.number_base_converter.base_decimal"),
+        _ => i18n::t(lang, "tools.number_base_converter.base_hex"),
+    }
+}
+
+/// 空输入时的四行占位（Tauri 显示 "-" 而非空面板）。
+fn placeholder_results(lang: Lang) -> Vec<(String, String)> {
+    BASES
+        .iter()
+        .map(|target| (base_label(*target, lang).to_string(), "-".to_string()))
+        .collect()
+}
 
 pub struct NumberBaseView {
     input_base: gpui::Entity<SelectState<SearchableVec<String>>>,
@@ -23,6 +41,7 @@ pub struct NumberBaseView {
     grouped: bool,
     error: Option<String>,
     note: Option<String>,
+    _subs: Vec<Subscription>,
 }
 
 impl NumberBaseView {
@@ -55,14 +74,53 @@ impl NumberBaseView {
                 "tools.number_base_converter.placeholder_default",
             ))
         });
+        // Tauri 版随输入 / 进制 / 位宽 / 分组实时重算；这里订阅控件变化。
+        let input_sub = cx.subscribe_in(
+            &input,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.number_base_mut()
+                {
+                    view.run(cx);
+                }
+            },
+        );
+        let base_sub = cx.subscribe_in(
+            &input_base,
+            window,
+            |this: &mut ToolView,
+             _,
+             _: &SelectEvent<SearchableVec<String>>,
+             _window,
+             cx| {
+                if let Some(view) = this.number_base_mut() {
+                    view.run(cx);
+                }
+            },
+        );
+        let width_sub = cx.subscribe_in(
+            &width,
+            window,
+            |this: &mut ToolView,
+             _,
+             _: &SelectEvent<SearchableVec<String>>,
+             _window,
+             cx| {
+                if let Some(view) = this.number_base_mut() {
+                    view.run(cx);
+                }
+            },
+        );
         Self {
             input_base,
             width,
             input,
-            results: Vec::new(),
-            grouped: false,
+            results: placeholder_results(lang),
+            grouped: true,
             error: None,
             note: None,
+            _subs: vec![input_sub, base_sub, width_sub],
         }
     }
 
@@ -88,18 +146,20 @@ impl NumberBaseView {
         let base = self.selected_base(cx);
         let width = self.selected_width(cx);
         let text = self.input.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            self.results = placeholder_results(i18n::current());
+            cx.notify();
+            return;
+        }
         match parse(&text, base) {
             Ok(value) => {
                 let mut results = Vec::new();
                 for target in BASES {
                     let formatted = format(&value, *target, self.grouped, width);
-                    let label = match target {
-                        2 => i18n::t(i18n::current(), "tools.number_base_converter.base_binary"),
-                        8 => i18n::t(i18n::current(), "tools.number_base_converter.base_octal"),
-                        10 => i18n::t(i18n::current(), "tools.number_base_converter.base_decimal"),
-                        _ => i18n::t(i18n::current(), "tools.number_base_converter.base_hex"),
-                    };
-                    results.push((label.to_string(), formatted));
+                    results.push((
+                        base_label(*target, i18n::current()).to_string(),
+                        formatted,
+                    ));
                     if *target != 10 && overflow(&value, width) {
                         self.note = Some(i18n::t_with(
                             i18n::current(),
@@ -153,8 +213,9 @@ impl NumberBaseView {
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.number_base_mut() {
                             view.grouped = *checked;
-                            cx.notify();
+                            view.run(cx);
                         }
+                        cx.notify();
                     }))
                     .into_any_element(),
                 cx,
@@ -179,18 +240,6 @@ impl NumberBaseView {
             );
 
         let actions = vec![
-            config::header_action_disabled(
-                "nb-run",
-                i18n::t(lang, "tools.number_base_converter.convert"),
-                Some("play"),
-                false,
-                cx,
-                cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.number_base_mut() {
-                        view.run(cx);
-                    }
-                }),
-            ),
             config::header_action(
                 "nb-copy",
                 i18n::t(lang, "tools.number_base_converter.copy_all"),

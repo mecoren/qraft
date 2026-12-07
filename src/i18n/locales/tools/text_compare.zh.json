@@ -16,6 +16,8 @@
   "tools.text_compare.placeholder_original": "输入或粘贴原始文本",
   "tools.text_compare.placeholder_modified": "输入或粘贴修改后文本",
   "tools.text_compare.diff_none": "无差异",
+  "tools.text_compare.result_title": "差异",
+  "tools.text_compare.result_pending": "点击「比较」后在此查看差异",
   "tools.text_compare.sync_scroll_on": "开启同步滚动",
   "tools.text_compare.sync_scroll_off": "关闭同步滚动",
   "tools.text_compare.sync_scroll_aria": "滚动同步",

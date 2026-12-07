@@ -911,6 +911,7 @@ impl ImageConverterView {
             .justify_center()
             .gap(px(10.))
             .p(px(16.))
+            .h_full()
             .min_h(px(280.));
 
         if !self.batch.is_empty() {

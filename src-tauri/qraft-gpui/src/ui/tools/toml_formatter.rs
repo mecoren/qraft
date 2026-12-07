@@ -168,62 +168,42 @@ impl TomlFormatterView {
         let theme = cx.theme();
         let indent_select = Select::new(&self.indent).small().w(px(112.)).h(px(28.));
 
-        let rows = vec![config::config_row(
-            i18n::t(lang, "tools.toml_formatter.indent"),
-            None,
-            indent_select.into_any_element(),
-            cx,
-        )];
-
-        let config_section = div()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .px(px(12.))
-            .py(px(8.))
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .h(px(22.))
-                    .text_size(px(11.))
-                    .text_color(theme.muted_foreground)
-                    .child("配置")
-                    .child(i18n::t(lang, "tools.toml_formatter.section_hint")),
-            )
-            .children(rows)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        Switch::new("toml-align-entries")
-                            .checked(self.align_entries)
-                            .label(i18n::t(lang, "tools.toml_formatter.align_entries"))
-                            .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
-                                if let Some(view) = this.toml_mut() {
-                                    view.align_entries = *checked;
-                                    cx.notify();
-                                }
-                            })),
-                    )
-                    .child(
-                        Switch::new("toml-reorder-keys")
-                            .checked(self.reorder_keys)
-                            .label(i18n::t(lang, "tools.toml_formatter.reorder_keys"))
-                            .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
-                                if let Some(view) = this.toml_mut() {
-                                    view.reorder_keys = *checked;
-                                    cx.notify();
-                                }
-                            })),
-                    ),
-            );
+        let rows = vec![
+            config::config_row(
+                i18n::t(lang, "tools.toml_formatter.indent"),
+                None,
+                indent_select.into_any_element(),
+                cx,
+            ),
+            config::config_row(
+                i18n::t(lang, "tools.toml_formatter.align_entries"),
+                None,
+                Switch::new("toml-align-entries")
+                    .checked(self.align_entries)
+                    .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
+                        if let Some(view) = this.toml_mut() {
+                            view.align_entries = *checked;
+                            cx.notify();
+                        }
+                    }))
+                    .into_any_element(),
+                cx,
+            ),
+            config::config_row(
+                i18n::t(lang, "tools.toml_formatter.reorder_keys"),
+                None,
+                Switch::new("toml-reorder-keys")
+                    .checked(self.reorder_keys)
+                    .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
+                        if let Some(view) = this.toml_mut() {
+                            view.reorder_keys = *checked;
+                            cx.notify();
+                        }
+                    }))
+                    .into_any_element(),
+                cx,
+            ),
+        ];
 
         let input_header = config::pane_header(
             i18n::t(lang, "tools.toml_formatter.input_title").to_string(),
@@ -329,7 +309,11 @@ impl TomlFormatterView {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(config_section)
+            .child(config::config_section(
+                i18n::t(lang, "tools.toml_formatter.section_hint"),
+                rows,
+                cx,
+            ))
             .child(div().flex_1().min_h_0().child(split))
             .into_any_element()
     }
