@@ -272,6 +272,107 @@ impl ToolView {
             _ => (false, 0),
         }
     }
+
+    /// 无头测试：打开编辑器的缩进浮层。
+    pub fn editor_test_open_indent_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.test_open_indent_picker(window, cx);
+        }
+    }
+
+    /// 无头测试：当前编辑 Tab 的缩进覆盖。
+    pub fn editor_test_indent(&self) -> Option<(bool, usize)> {
+        match self {
+            Self::TextEditor(view) => view.test_indent(),
+            _ => None,
+        }
+    }
+
+    /// 无头测试：浮层高亮下标。
+    pub fn editor_test_picker_index(&self) -> Option<usize> {
+        match self {
+            Self::TextEditor(view) => view.test_picker_index(),
+            _ => None,
+        }
+    }
+
+    /// 无头测试：打开语言浮层。
+    pub fn editor_test_open_language_picker(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Self::TextEditor(view) = self {
+            view.test_open_language_picker(window, cx);
+        }
+    }
+
+    /// 无头测试：当前 Tab 的语言 id。
+    pub fn editor_test_language(&self) -> Option<String> {
+        match self {
+            Self::TextEditor(view) => view.test_language(),
+            _ => None,
+        }
+    }
+
+    /// 无头测试：写入文本比较两侧内容并立即比较。
+    pub fn compare_test_set_documents(
+        &mut self,
+        original: &str,
+        modified: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Self::TextCompare(view) = self {
+            view.test_set_documents(original, modified, window, cx);
+        }
+    }
+
+    /// 无头测试：设置原始侧滚动偏移。
+    pub fn compare_test_set_original_scroll(&mut self, y: f64, cx: &mut Context<Self>) {
+        if let Self::TextCompare(view) = self {
+            view.test_set_original_scroll(y, cx);
+        }
+    }
+
+    /// 无头测试：执行一次滚动同步。
+    pub fn compare_test_sync_scroll(&mut self, cx: &mut Context<Self>) {
+        if let Self::TextCompare(view) = self {
+            view.test_sync_scroll(cx);
+        }
+    }
+
+    /// 无头测试：文本比较两侧滚动偏移。
+    pub fn compare_test_scroll_offsets(&self, cx: &gpui::App) -> Option<(f64, f64)> {
+        match self {
+            Self::TextCompare(view) => view.test_scroll_offsets(cx),
+            _ => None,
+        }
+    }
+
+    /// 无头测试：文本比较两侧装饰区间。
+    pub fn compare_test_decoration_ranges(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<text_compare::DecorationRanges> {
+        match self {
+            Self::TextCompare(view) => view.test_decoration_ranges(cx),
+            _ => None,
+        }
+    }
+
+    /// 无头测试：写入已知缩进。
+    pub fn editor_test_set_indent(
+        &mut self,
+        insert_spaces: bool,
+        tab_size: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Self::TextEditor(view) = self {
+            view.test_set_indent(insert_spaces, tab_size, window, cx);
+        }
+    }
 }
 
 tool_views! {

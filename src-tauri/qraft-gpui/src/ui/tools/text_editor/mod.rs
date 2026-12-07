@@ -32,8 +32,8 @@ use gpui::component::input::{
 use gpui::component::resizable::ResizableState;
 use gpui::component::ActiveTheme;
 use gpui::{
-    AnyElement, AppContext as _, Context, IntoElement, Styled, Subscription, Task, Window, div,
-    px,
+    AnyElement, AppContext as _, Context, IntoElement, ScrollHandle, Styled, Subscription, Task,
+    Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -84,6 +84,18 @@ pub(super) enum Picker {
     ConfirmReopen { encoding: String },
     History,
     Conflict { tab_id: u64 },
+}
+
+/// 状态栏浮层的键盘可选动作，顺序与 `pickers.rs` 的渲染顺序一致。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum PickerChoice {
+    Language(Option<&'static str>),
+    Encoding(String),
+    Eol(Eol),
+    Indent(Option<IndentStyle>),
+    IndentDetect,
+    IndentConvert(bool),
+    IndentTrim,
 }
 
 /// 批量关闭的确认类型。
@@ -182,6 +194,9 @@ pub struct TextEditorView {
     pub(super) folder_tree: FolderTree,
     pub(super) picker: Option<Picker>,
     pub(super) picker_input: Option<gpui::Entity<InputState>>,
+    pub(super) picker_index: usize,
+    pub(super) picker_scroll: ScrollHandle,
+    pub(super) picker_focus: gpui::FocusHandle,
     picker_sub: Option<Subscription>,
     pub(super) pending_close: Option<PendingClose>,
     /// 已建立的文件对比（会话内）。
@@ -289,6 +304,9 @@ impl TextEditorView {
             folder_tree: FolderTree::default(),
             picker: None,
             picker_input: None,
+            picker_index: 0,
+            picker_scroll: ScrollHandle::new(),
+            picker_focus: cx.focus_handle(),
             picker_sub: None,
             pending_close: None,
             compares: Vec::new(),
@@ -348,8 +366,8 @@ impl TextEditorView {
             view.create_compare_from_selection(cx);
         }
         match std::env::var("QRAFT_GPUI_EDITOR_PICKER").as_deref() {
-            Ok("indent") => view.open_indent_picker(cx),
-            Ok("eol") => view.open_eol_picker(cx),
+            Ok("indent") => view.open_indent_picker(window, cx),
+            Ok("eol") => view.open_eol_picker(window, cx),
             Ok("encoding") => view.open_encoding_picker(EncodingMode::Change, window, cx),
             Ok("language") => view.open_language_picker(window, cx),
             Ok("goto") => view.open_goto_picker(window, cx),
@@ -2473,9 +2491,10 @@ impl TextEditorView {
         )
     }
 
-    fn dismiss_overlay(&mut self, cx: &mut Context<ToolView>) -> bool {
+    fn dismiss_overlay(&mut self, window: &mut Window, cx: &mut Context<ToolView>) -> bool {
         if self.picker.is_some() {
             self.close_picker(cx);
+            self.focus_active_editor(window, cx);
             return true;
         }
         if self.pending_close.is_some() {
@@ -2958,6 +2977,9 @@ impl TextEditorView {
                 self.picker = Some(other);
             }
         }
+        if self.picker.is_none() {
+            self.focus_active_editor(window, cx);
+        }
     }
 
     /// 重命名后把子树内 Tab 的路径迁移到新路径。
@@ -3020,6 +3042,174 @@ impl TextEditorView {
     }
 
 
+    /// 状态栏浮层的键盘可选列表，顺序与 `pickers.rs` 的渲染顺序一致。
+    fn picker_choices(&self, cx: &Context<ToolView>) -> Vec<PickerChoice> {
+        let query = self.picker_input.as_ref().map_or_else(String::new, |input| {
+            input.read(cx).value().trim().to_lowercase()
+        });
+        match self.picker.as_ref() {
+            Some(Picker::Language) => {
+                let mut choices = Vec::new();
+                if query.is_empty() {
+                    choices.push(PickerChoice::Language(None));
+                }
+                choices.extend(
+                    model::LANGUAGES
+                        .iter()
+                        .filter(|spec| model::language_matches(spec, &query))
+                        .map(|spec| PickerChoice::Language(Some(spec.id))),
+                );
+                choices
+            }
+            Some(Picker::Encoding { .. }) => model::ENCODINGS
+                .iter()
+                .map(|(id, _)| PickerChoice::Encoding((*id).to_string()))
+                .collect(),
+            Some(Picker::Eol) => {
+                vec![PickerChoice::Eol(Eol::Lf), PickerChoice::Eol(Eol::Crlf)]
+            }
+            Some(Picker::Indent) => {
+                let mut choices = Vec::new();
+                let style = self
+                    .active_tab()
+                    .and_then(|tab| tab.indent_override)
+                    .unwrap_or(self.global_indent);
+                if self.active_tab().and_then(|tab| tab.indent_override).is_some() {
+                    choices.push(PickerChoice::Indent(None));
+                }
+                for width in [2usize, 4, 8] {
+                    choices.push(PickerChoice::Indent(Some(IndentStyle {
+                        insert_spaces: true,
+                        tab_size: width,
+                    })));
+                }
+                choices.push(PickerChoice::Indent(Some(IndentStyle {
+                    insert_spaces: false,
+                    tab_size: style.tab_size,
+                })));
+                choices.push(PickerChoice::IndentDetect);
+                choices.push(PickerChoice::IndentConvert(true));
+                choices.push(PickerChoice::IndentConvert(false));
+                choices.push(PickerChoice::IndentTrim);
+                choices
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// 打开状态栏浮层时把键盘高亮定位到当前值。
+    fn sync_picker_index(&mut self, cx: &Context<ToolView>) {
+        let choices = self.picker_choices(cx);
+        let target = match self.picker.as_ref() {
+            Some(Picker::Language) => {
+                let tab = self.active_tab();
+                let language = tab.map_or("plaintext", |tab| tab.language.as_str());
+                let auto = tab.is_some_and(|tab| tab.language_auto);
+                Some(PickerChoice::Language(if auto {
+                    None
+                } else {
+                    model::language_spec(language).map(|spec| spec.id)
+                }))
+            }
+            Some(Picker::Encoding { .. }) => {
+                let current = self
+                    .active_tab()
+                    .map_or_else(|| "utf-8".to_string(), |tab| tab.encoding.clone());
+                Some(PickerChoice::Encoding(current))
+            }
+            Some(Picker::Eol) => Some(PickerChoice::Eol(
+                self.active_tab()
+                    .map_or(Eol::Lf, |tab| Eol::of(&tab.content(cx))),
+            )),
+            Some(Picker::Indent) => {
+                let style = self
+                    .active_tab()
+                    .and_then(|tab| tab.indent_override)
+                    .unwrap_or(self.global_indent);
+                Some(PickerChoice::Indent(Some(style)))
+            }
+            _ => None,
+        };
+        self.picker_index = target
+            .and_then(|target| choices.iter().position(|choice| *choice == target))
+            .unwrap_or(0)
+            .min(choices.len().saturating_sub(1));
+        self.picker_scroll.scroll_to_item(self.picker_index);
+    }
+
+    /// 上下移动状态栏浮层的高亮项；不可导航的浮层返回 false。
+    pub(super) fn move_picker_selection(
+        &mut self,
+        step: i8,
+        cx: &mut Context<ToolView>,
+    ) -> bool {
+        let count = self.picker_choices(cx).len();
+        if count == 0 {
+            return false;
+        }
+        let next = if step < 0 {
+            (self.picker_index + count - 1) % count
+        } else {
+            (self.picker_index + 1) % count
+        };
+        self.picker_index = next;
+        self.picker_scroll.scroll_to_item(next);
+        cx.notify();
+        true
+    }
+
+    /// Enter：应用状态栏浮层的高亮项；返回 false 表示不是可选列表。
+    fn apply_picker_selection(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) -> bool {
+        let choices = self.picker_choices(cx);
+        let Some(choice) = choices.get(self.picker_index).cloned() else {
+            return false;
+        };
+        match choice {
+            PickerChoice::Language(language) => self.set_language(language, cx),
+            PickerChoice::Encoding(encoding) => {
+                let Some(Picker::Encoding { mode }) = self.picker.as_ref() else {
+                    return false;
+                };
+                match mode {
+                    EncodingMode::Change => self.set_encoding(encoding, cx),
+                    EncodingMode::Reopen => self.reopen_with_encoding(encoding, window, cx),
+                    EncodingMode::Save => self.save_with_encoding(encoding, window, cx),
+                }
+            }
+            PickerChoice::Eol(eol) => self.set_eol(eol, window, cx),
+            PickerChoice::Indent(style) => self.set_indent(style, window, cx),
+            PickerChoice::IndentDetect => self.detect_indent_action(window, cx),
+            PickerChoice::IndentConvert(to_spaces) => self.convert_indent(to_spaces, window, cx),
+            PickerChoice::IndentTrim => self.trim_trailing(window, cx),
+        }
+        if self.picker.is_none() {
+            self.focus_active_editor(window, cx);
+        }
+        true
+    }
+
+    /// 关闭浮层后把焦点还给当前编辑器。
+    fn focus_active_editor(&self, window: &mut Window, cx: &mut Context<ToolView>) {
+        if let Some(editor) = self.active_editor() {
+            editor.update(cx, |state, cx| state.focus(window, cx));
+        }
+    }
+
+    /// Enter：状态栏浮层应用高亮项，其余浮层沿用原确认逻辑。
+    pub(super) fn confirm_picker_key(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if !self.apply_picker_selection(window, cx) {
+            self.confirm_picker(window, cx);
+        }
+    }
+
     /// 打开语言选择器。
     fn open_language_picker(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         self.open_input_picker(Picker::Language, "", window, cx);
@@ -3043,36 +3233,52 @@ impl TextEditorView {
             });
         }
         input.update(cx, |state, cx| state.focus(window, cx));
-        let sub = cx.subscribe(&input, move |_, _, _event: &InputEvent, cx| cx.notify());
+        let sub = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(view) = this.text_editor_mut()
+                && matches!(&view.picker, Some(Picker::Language))
+            {
+                view.picker_index = 0;
+                view.picker_scroll.scroll_to_item(0);
+            }
+            cx.notify();
+        });
         self.picker = Some(picker);
         self.picker_input = Some(input);
         self.picker_sub = Some(sub);
+        self.sync_picker_index(cx);
         cx.notify();
     }
 
     fn open_encoding_picker(
         &mut self,
         mode: EncodingMode,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<ToolView>,
     ) {
         self.picker = Some(Picker::Encoding { mode });
         self.picker_input = None;
         self.picker_sub = None;
+        self.sync_picker_index(cx);
+        window.focus(&self.picker_focus, cx);
         cx.notify();
     }
 
-    fn open_indent_picker(&mut self, cx: &mut Context<ToolView>) {
+    fn open_indent_picker(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         self.picker = Some(Picker::Indent);
         self.picker_input = None;
         self.picker_sub = None;
+        self.sync_picker_index(cx);
+        window.focus(&self.picker_focus, cx);
         cx.notify();
     }
 
-    fn open_eol_picker(&mut self, cx: &mut Context<ToolView>) {
+    fn open_eol_picker(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         self.picker = Some(Picker::Eol);
         self.picker_input = None;
         self.picker_sub = None;
+        self.sync_picker_index(cx);
+        window.focus(&self.picker_focus, cx);
         cx.notify();
     }
 
@@ -3374,6 +3580,52 @@ impl TextEditorView {
     /// 无头测试：Tab 数。
     pub fn test_tab_count(&self) -> usize {
         self.tabs.len()
+    }
+
+    /// 无头测试：打开缩进浮层。
+    pub fn test_open_indent_picker(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.open_indent_picker(window, cx);
+    }
+
+    /// 无头测试：当前 Tab 的缩进覆盖（`insert_spaces`、`tab_size`）。
+    pub fn test_indent(&self) -> Option<(bool, usize)> {
+        self.active_tab()
+            .and_then(|tab| tab.indent_override)
+            .map(|style| (style.insert_spaces, style.tab_size))
+    }
+
+    /// 无头测试：当前浮层是否打开及其键盘高亮下标。
+    pub fn test_picker_index(&self) -> Option<usize> {
+        self.picker.as_ref().map(|_| self.picker_index)
+    }
+
+    /// 无头测试：打开语言浮层。
+    pub fn test_open_language_picker(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.open_language_picker(window, cx);
+    }
+
+    /// 无头测试：当前 Tab 的语言 id。
+    pub fn test_language(&self) -> Option<String> {
+        self.active_tab().map(|tab| tab.language.clone())
+    }
+
+    /// 无头测试：写入已知缩进，避免依赖用户 `config.json`。
+    pub fn test_set_indent(
+        &mut self,
+        insert_spaces: bool,
+        tab_size: usize,
+        window: &Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.set_indent(Some(IndentStyle { insert_spaces, tab_size }), window, cx);
     }
 }
 

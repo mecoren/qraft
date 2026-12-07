@@ -115,6 +115,14 @@ pub struct LanguageSpec {
     pub highlight: &'static str,
 }
 
+/// 语言选择器过滤：`query` 由调用方转小写并 trim。
+#[must_use]
+pub fn language_matches(spec: &LanguageSpec, query: &str) -> bool {
+    query.is_empty()
+        || spec.id.to_lowercase().contains(query)
+        || spec.label.to_lowercase().contains(query)
+}
+
 pub const LANGUAGES: &[LanguageSpec] = &[
     LanguageSpec { id: "plaintext", label: "纯文本", extensions: &[], filenames: &[], highlight: "text" },
     LanguageSpec { id: "json", label: "JSON", extensions: &["json", "jsonc", "json5"], filenames: &[], highlight: "json" },
@@ -623,6 +631,15 @@ mod tests {
             infer_language_from_path(std::path::Path::new("C:/a/unknown.xyz")),
             "plaintext"
         );
+    }
+
+    #[test]
+    fn language_filter_matches_id_and_label_case_insensitively() {
+        let python = language_spec("python").expect("python exists");
+        assert!(language_matches(python, ""));
+        assert!(language_matches(python, "py"));
+        assert!(language_matches(python, "python"));
+        assert!(!language_matches(python, "rust"));
     }
 
     #[test]

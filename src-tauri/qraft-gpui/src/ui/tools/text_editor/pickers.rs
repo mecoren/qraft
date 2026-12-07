@@ -39,13 +39,15 @@ pub(super) fn render_picker(
         Picker::RenameTab { .. }
         | Picker::CreateEntry { .. }
         | Picker::RenameEntry { .. } => name_picker(view, lang, cx),
-        Picker::DeleteEntry { name, is_dir, .. } => delete_picker(lang, name, *is_dir, cx),
+        Picker::DeleteEntry { name, is_dir, .. } => {
+            delete_picker(view, lang, name, *is_dir, cx)
+        }
         Picker::ConfirmReopen { encoding } => {
             confirm_reopen_picker(view, lang, encoding, window, cx)
         }
         Picker::History => history_picker(view, lang, cx),
         Picker::Conflict { tab_id } => conflict_picker(view, lang, *tab_id, cx),
-        Picker::ForceOpen { name, .. } => force_open_picker(lang, name, cx),
+        Picker::ForceOpen { name, .. } => force_open_picker(view, lang, name, cx),
     })
 }
 
@@ -67,12 +69,14 @@ fn modal(
     id: &'static str,
     width: f32,
     max_height: Option<f32>,
+    focus: &gpui::FocusHandle,
     content: AnyElement,
     cx: &Context<ToolView>,
 ) -> AnyElement {
     let theme = cx.theme();
     let mut panel = div()
         .id(id)
+        .track_focus(focus)
         .w(px(width))
         .flex()
         .flex_col()
@@ -113,6 +117,7 @@ fn caption(text: impl Into<SharedString>, cx: &Context<ToolView>) -> AnyElement 
 fn row(
     id: SharedString,
     selected: bool,
+    focused: bool,
     disabled: bool,
     leading: Option<&'static str>,
     label: String,
@@ -130,7 +135,7 @@ fn row(
         .rounded(px(4.))
         .px(px(8.))
         .text_size(px(12.))
-        .when(selected, |this| this.bg(theme.accent))
+        .when(focused, |this| this.bg(theme.accent))
         .when(disabled, |this| this.opacity(0.4))
         .when(!disabled, |this| {
             this.hover(move |style| style.bg(theme.accent))
@@ -139,6 +144,9 @@ fn row(
         row = row.on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
             if let Some(view) = this.text_editor_mut() {
                 action(view, window, cx);
+                if view.picker.is_none() {
+                    view.focus_active_editor(window, cx);
+                }
             }
         }));
     }
@@ -179,9 +187,10 @@ fn footer(
             .small()
             .ghost()
             .label(i18n::t(i18n::current(), "tools.text_editor.cancel"))
-            .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+            .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.close_picker(cx);
+                    view.focus_active_editor(window, cx);
                 }
             })),
     );
@@ -214,15 +223,17 @@ fn language_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) ->
     let query = view
         .picker_input
         .as_ref()
-        .map(|input| input.read(cx).value().to_string().to_lowercase())
+        .map(|input| input.read(cx).value().trim().to_lowercase())
         .unwrap_or_default();
     let current = view.active_tab().map(|tab| tab.language.clone()).unwrap_or_default();
     let auto = view.active_tab().is_some_and(|tab| tab.language_auto);
     let mut list = div().flex().flex_col().gap(px(1.));
+    let mut item_index = 0usize;
     if query.is_empty() {
         list = list.child(row(
             "editor-lang-auto".into(),
             auto,
+            view.picker_index == item_index,
             false,
             Some("file"),
             i18n::t(lang, "tools.text_editor.picker_auto_detect").to_string(),
@@ -230,15 +241,13 @@ fn language_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) ->
             cx,
             |view, _window, cx| view.set_language(None, cx),
         ));
+        item_index += 1;
     }
     for spec in model::LANGUAGES {
         if spec.id == "plaintext" {
             // 纯文本始终可选，标签走 i18n。
         }
-        if !query.is_empty()
-            && !spec.id.to_lowercase().contains(&query)
-            && !spec.label.to_lowercase().contains(&query)
-        {
+        if !model::language_matches(spec, &query) {
             continue;
         }
         let label = if spec.id == "plaintext" {
@@ -251,6 +260,7 @@ fn language_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) ->
         list = list.child(row(
             SharedString::from(format!("editor-lang-{id}")),
             selected,
+            view.picker_index == item_index,
             false,
             Some("file"),
             label,
@@ -258,6 +268,7 @@ fn language_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) ->
             cx,
             move |view, _window, cx| view.set_language(Some(id), cx),
         ));
+        item_index += 1;
     }
     let content = div()
         .flex()
@@ -277,10 +288,18 @@ fn language_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) ->
                 .max_h(px(360.))
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&view.picker_scroll)
                 .child(list),
         )
         .into_any_element();
-    modal("editor-language-picker", 480., None, content, cx)
+    modal(
+        "editor-language-picker",
+        480.,
+        None,
+        &view.picker_focus,
+        content,
+        cx,
+    )
 }
 
 fn encoding_picker(
@@ -295,12 +314,13 @@ fn encoding_picker(
     let has_path = view.active_tab().is_some_and(|tab| tab.path.is_some());
     let theme = cx.theme();
     let mut list = div().flex().flex_col().gap(px(1.));
-    for (id, label) in model::ENCODINGS {
+    for (index, (id, label)) in model::ENCODINGS.iter().enumerate() {
         let selected = current == *id;
         let id = *id;
         list = list.child(row(
             SharedString::from(format!("editor-encoding-{id}")),
             selected,
+            view.picker_index == index,
             false,
             None,
             (*label).to_string(),
@@ -375,10 +395,18 @@ fn encoding_picker(
                 .border_t_1()
                 .border_color(theme.border)
                 .pt(px(6.))
+                .track_scroll(&view.picker_scroll)
                 .child(list),
         )
         .into_any_element();
-    modal("editor-encoding-picker", 440., None, content, cx)
+    modal(
+        "editor-encoding-picker",
+        440.,
+        None,
+        &view.picker_focus,
+        content,
+        cx,
+    )
 }
 
 fn mode_button(
@@ -416,6 +444,7 @@ fn eol_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
         .child(row(
             "editor-eol-lf".into(),
             current == model::Eol::Lf,
+            view.picker_index == 0,
             false,
             None,
             format!(
@@ -430,6 +459,7 @@ fn eol_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
         .child(row(
             "editor-eol-crlf".into(),
             current == model::Eol::Crlf,
+            view.picker_index == 1,
             false,
             None,
             format!(
@@ -442,17 +472,26 @@ fn eol_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
             |view, window, cx| view.set_eol(model::Eol::Crlf, window, cx),
         ))
         .into_any_element();
-    modal("editor-eol-picker", 380., None, content, cx)
+    modal(
+        "editor-eol-picker",
+        380.,
+        None,
+        &view.picker_focus,
+        content,
+        cx,
+    )
 }
 
 fn indent_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     let override_style = view.active_tab().and_then(|tab| tab.indent_override);
     let current = override_style.unwrap_or(view.global_indent);
     let mut list = div().flex().flex_col().gap(px(1.));
+    let mut item_index = 0usize;
     if override_style.is_some() {
         list = list.child(row(
             "editor-indent-follow".into(),
             false,
+            view.picker_index == item_index,
             false,
             None,
             i18n::t(lang, "chrome.code_editor.indent_pick_follow").to_string(),
@@ -460,12 +499,14 @@ fn indent_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> A
             cx,
             |view, window, cx| view.set_indent(None, window, cx),
         ));
+        item_index += 1;
     }
     for width in [2usize, 4, 8] {
         let selected = current.insert_spaces && current.tab_size == width;
         list = list.child(row(
             SharedString::from(format!("editor-indent-spaces-{width}")),
             selected,
+            view.picker_index == item_index,
             false,
             None,
             format!(
@@ -485,10 +526,12 @@ fn indent_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> A
                 );
             },
         ));
+        item_index += 1;
     }
     list = list.child(row(
         "editor-indent-tabs".into(),
         !current.insert_spaces,
+        view.picker_index == item_index,
         false,
         None,
         format!(
@@ -509,47 +552,54 @@ fn indent_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> A
             );
         },
     ));
-    list = list
-        .child(row(
-            "editor-indent-detect".into(),
-            false,
-            false,
-            None,
-            i18n::t(lang, "chrome.code_editor.indent_pick_detect").to_string(),
-            None,
-            cx,
-            |view, window, cx| view.detect_indent_action(window, cx),
-        ))
-        .child(row(
-            "editor-indent-to-spaces".into(),
-            false,
-            false,
-            None,
-            i18n::t(lang, "chrome.code_editor.indent_pick_convert_spaces").to_string(),
-            None,
-            cx,
-            |view, window, cx| view.convert_indent(true, window, cx),
-        ))
-        .child(row(
-            "editor-indent-to-tabs".into(),
-            false,
-            false,
-            None,
-            i18n::t(lang, "chrome.code_editor.indent_pick_convert_tabs").to_string(),
-            None,
-            cx,
-            |view, window, cx| view.convert_indent(false, window, cx),
-        ))
-        .child(row(
-            "editor-indent-trim".into(),
-            false,
-            false,
-            None,
-            i18n::t(lang, "chrome.code_editor.indent_pick_trim").to_string(),
-            None,
-            cx,
-            |view, window, cx| view.trim_trailing(window, cx),
-        ));
+    item_index += 1;
+    list = list.child(row(
+        "editor-indent-detect".into(),
+        false,
+        view.picker_index == item_index,
+        false,
+        None,
+        i18n::t(lang, "chrome.code_editor.indent_pick_detect").to_string(),
+        None,
+        cx,
+        |view, window, cx| view.detect_indent_action(window, cx),
+    ));
+    item_index += 1;
+    list = list.child(row(
+        "editor-indent-to-spaces".into(),
+        false,
+        view.picker_index == item_index,
+        false,
+        None,
+        i18n::t(lang, "chrome.code_editor.indent_pick_convert_spaces").to_string(),
+        None,
+        cx,
+        |view, window, cx| view.convert_indent(true, window, cx),
+    ));
+    item_index += 1;
+    list = list.child(row(
+        "editor-indent-to-tabs".into(),
+        false,
+        view.picker_index == item_index,
+        false,
+        None,
+        i18n::t(lang, "chrome.code_editor.indent_pick_convert_tabs").to_string(),
+        None,
+        cx,
+        |view, window, cx| view.convert_indent(false, window, cx),
+    ));
+    item_index += 1;
+    list = list.child(row(
+        "editor-indent-trim".into(),
+        false,
+        view.picker_index == item_index,
+        false,
+        None,
+        i18n::t(lang, "chrome.code_editor.indent_pick_trim").to_string(),
+        None,
+        cx,
+        |view, window, cx| view.trim_trailing(window, cx),
+    ));
     let content = div()
         .flex()
         .flex_col()
@@ -564,10 +614,18 @@ fn indent_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> A
                 .max_h(px(340.))
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&view.picker_scroll)
                 .child(list),
         )
         .into_any_element();
-    modal("editor-indent-picker", 440., None, content, cx)
+    modal(
+        "editor-indent-picker",
+        440.,
+        None,
+        &view.picker_focus,
+        content,
+        cx,
+    )
 }
 
 fn goto_picker(
@@ -594,7 +652,14 @@ fn goto_picker(
             cx,
         ))
         .into_any_element();
-    modal("editor-goto-picker", 380., None, content, cx)
+    modal(
+        "editor-goto-picker",
+        380.,
+        None,
+        &view.picker_focus,
+        content,
+        cx,
+    )
 }
 
 fn name_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
@@ -640,9 +705,10 @@ fn name_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> Any
                         .small()
                         .ghost()
                         .label(i18n::t(lang, "tools.text_editor.cancel"))
-                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
                             if let Some(view) = this.text_editor_mut() {
                                 view.close_picker(cx);
+                                view.focus_active_editor(window, cx);
                             }
                         })),
                 )
@@ -659,10 +725,23 @@ fn name_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> Any
                 ),
         )
         .into_any_element();
-    modal("editor-name-picker", 380., None, content, cx)
+    modal(
+        "editor-name-picker",
+        380.,
+        None,
+        &view.picker_focus,
+        content,
+        cx,
+    )
 }
 
-fn delete_picker(lang: Lang, name: &str, is_dir: bool, cx: &Context<ToolView>) -> AnyElement {
+fn delete_picker(
+    view: &TextEditorView,
+    lang: Lang,
+    name: &str,
+    is_dir: bool,
+    cx: &Context<ToolView>,
+) -> AnyElement {
     let key = if is_dir {
         "tools.text_editor.tree_delete_confirm_dir"
     } else {
@@ -687,9 +766,10 @@ fn delete_picker(lang: Lang, name: &str, is_dir: bool, cx: &Context<ToolView>) -
                         .small()
                         .ghost()
                         .label(i18n::t(lang, "tools.text_editor.tree_delete_cancel"))
-                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
                             if let Some(view) = this.text_editor_mut() {
                                 view.close_picker(cx);
+                                view.focus_active_editor(window, cx);
                             }
                         })),
                 )
@@ -706,7 +786,14 @@ fn delete_picker(lang: Lang, name: &str, is_dir: bool, cx: &Context<ToolView>) -
                 ),
         )
         .into_any_element();
-    modal("editor-delete-picker", 420., None, content, cx)
+    modal(
+        "editor-delete-picker",
+        420.,
+        None,
+        &view.picker_focus,
+        content,
+        cx,
+    )
 }
 
 fn confirm_reopen_picker(
@@ -745,9 +832,10 @@ fn confirm_reopen_picker(
                         .small()
                         .ghost()
                         .label(i18n::t(lang, "tools.text_editor.cancel"))
-                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
                             if let Some(view) = this.text_editor_mut() {
                                 view.close_picker(cx);
+                                view.focus_active_editor(window, cx);
                             }
                         })),
                 )
@@ -764,10 +852,18 @@ fn confirm_reopen_picker(
                 ),
         )
         .into_any_element();
-    modal("editor-reopen-confirm", 440., None, content, cx)
+    modal(
+        "editor-reopen-confirm",
+        440.,
+        None,
+        &view.picker_focus,
+        content,
+        cx,
+    )
 }
 
 fn force_open_picker(
+    view: &TextEditorView,
     lang: Lang,
     name: &str,
     cx: &Context<ToolView>,
@@ -794,9 +890,10 @@ fn force_open_picker(
                         .small()
                         .ghost()
                         .label(i18n::t(lang, "tools.text_editor.cancel"))
-                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
                             if let Some(view) = this.text_editor_mut() {
                                 view.close_picker(cx);
+                                view.focus_active_editor(window, cx);
                             }
                         })),
                 )
@@ -813,7 +910,14 @@ fn force_open_picker(
                 ),
         )
         .into_any_element();
-    modal("editor-force-open-picker", 460., None, content, cx)
+    modal(
+        "editor-force-open-picker",
+        460.,
+        None,
+        &view.picker_focus,
+        content,
+        cx,
+    )
 }
 
 fn conflict_picker(
@@ -844,9 +948,10 @@ fn conflict_picker(
                         .small()
                         .ghost()
                         .label(i18n::t(lang, "tools.text_editor.cancel"))
-                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
                             if let Some(view) = this.text_editor_mut() {
                                 view.close_picker(cx);
+                                view.focus_active_editor(window, cx);
                             }
                         })),
                 )
@@ -885,7 +990,14 @@ fn conflict_picker(
                 ),
         )
         .into_any_element();
-    modal("editor-conflict-picker", 480., None, content, cx)
+    modal(
+        "editor-conflict-picker",
+        480.,
+        None,
+        &view.picker_focus,
+        content,
+        cx,
+    )
 }
 
 fn history_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
@@ -1019,15 +1131,23 @@ fn history_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> 
                         .small()
                         .ghost()
                         .label(i18n::t(lang, "tools.text_editor.cancel"))
-                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
                             if let Some(view) = this.text_editor_mut() {
                                 view.close_picker(cx);
+                                view.focus_active_editor(window, cx);
                             }
                         })),
                 ),
         )
         .into_any_element();
-    modal("editor-history-dialog", 560., Some(520.), content, cx)
+    modal(
+        "editor-history-dialog",
+        560.,
+        Some(520.),
+        &view.picker_focus,
+        content,
+        cx,
+    )
 }
 
 /// 未保存关闭确认（单个 / 批量）。
@@ -1131,5 +1251,12 @@ pub(super) fn render_unsaved(
         .child(caption(desc, cx))
         .child(buttons)
         .into_any_element();
-    Some(modal("editor-unsaved-dialog", 440., None, content, cx))
+    Some(modal(
+        "editor-unsaved-dialog",
+        440.,
+        None,
+        &view.picker_focus,
+        content,
+        cx,
+    ))
 }

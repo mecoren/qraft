@@ -4,7 +4,7 @@
 //! 换行；行级说明通过 caption 的原生 title 浮层展示（M2 的全局限定浮层）。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{Editor, EditorState, Textarea, TextareaState};
 use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, Sizable};
@@ -209,6 +209,55 @@ pub fn text_cursor(state: &gpui::Entity<TextareaState>, cx: &App) -> TextCursor 
         line: position.line + 1,
         column: position.character + 1,
     }
+}
+
+/// 读取代码编辑器内容与光标位置（`cursor_position` 为 0 基，这里转 1 基）。
+pub fn code_cursor(state: &gpui::Entity<EditorState>, cx: &App) -> TextCursor {
+    let input = state.read(cx);
+    let text = input.value().to_string();
+    let position = input.cursor_position();
+    TextCursor {
+        text,
+        line: position.line + 1,
+        column: position.character + 1,
+    }
+}
+
+/// 代码编辑器：行号 + 文本区 + 底部状态栏；用于需要 range decoration 的编辑面板。
+pub fn code_editor(
+    state: &gpui::Entity<EditorState>,
+    readonly: bool,
+    tab_size: usize,
+    cx: &App,
+) -> AnyElement {
+    let cursor = code_cursor(state, cx);
+    let eol = if cursor.text.contains("\r\n") {
+        "CRLF"
+    } else {
+        "LF"
+    };
+    let editor = Editor::new(state).h_full().w_full();
+    let editor = if readonly {
+        editor.readonly(true).into_any_element()
+    } else {
+        editor.into_any_element()
+    };
+    div()
+        .flex()
+        .flex_col()
+        .h_full()
+        .w_full()
+        .min_h_0()
+        .child(div().flex_1().min_h_0().w_full().child(editor))
+        .child(editor_status(
+            &cursor.text,
+            cursor.line,
+            cursor.column,
+            tab_size,
+            eol,
+            cx,
+        ))
+        .into_any_element()
 }
 
 /// 文本框编辑器：文本区 + 底部状态栏，替代裸 `Textarea` 让普通文本工具也具备

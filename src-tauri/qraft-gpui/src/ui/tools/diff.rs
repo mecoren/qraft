@@ -2,10 +2,12 @@
 
 #![allow(clippy::option_if_let_else)]
 
+use std::ops::Range;
+
 use gpui::component::ActiveTheme;
 use gpui::{
-    AnyElement, App, Hsla, IntoElement, ParentElement, SharedString, Styled, div, px,
-    transparent_black,
+    AnyElement, App, HighlightStyle, Hsla, IntoElement, ParentElement, SharedString, Styled,
+    StyledText, div, px, transparent_black,
 };
 use similar::{Algorithm, ChangeTag, DiffOp, TextDiff};
 
@@ -45,6 +47,8 @@ pub(super) struct DiffCell {
     pub line_no: usize,
     pub text: String,
     pub tag: ChangeTag,
+    /// 配对修改行内的词级变更区间（UTF-8 字节）；空表示整行变更。
+    pub word_spans: Vec<Range<usize>>,
 }
 
 /// 对齐后的差异行：Equal 两侧都有，Delete 仅左，Insert 仅右，
@@ -172,6 +176,69 @@ fn make_cell(lines: &[String], index: usize, tag: ChangeTag) -> DiffCell {
         line_no: index + 1,
         text: lines.get(index).cloned().unwrap_or_default(),
         tag,
+        word_spans: Vec::new(),
+    }
+}
+
+/// 配对修改行的词级变更区间：左右各自的 UTF-8 字节范围。
+///
+/// 用 `similar` 的词切分（与 Tauri `diffWordsWithSpace` 同为词/空白粒度），
+/// 只标记 delete / insert / replace 段；相等段不计入。
+fn word_spans(old: &str, new: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+    let diff = TextDiff::from_words(old, new);
+    let old_offsets = token_offsets(diff.old_slices());
+    let new_offsets = token_offsets(diff.new_slices());
+    let mut old_spans = Vec::new();
+    let mut new_spans = Vec::new();
+
+    for op in diff.ops() {
+        match *op {
+            DiffOp::Equal { .. } => {}
+            DiffOp::Delete {
+                old_index, old_len, ..
+            } => push_span(&mut old_spans, &old_offsets, old_index, old_len),
+            DiffOp::Insert {
+                new_index, new_len, ..
+            } => push_span(&mut new_spans, &new_offsets, new_index, new_len),
+            DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => {
+                push_span(&mut old_spans, &old_offsets, old_index, old_len);
+                push_span(&mut new_spans, &new_offsets, new_index, new_len);
+            }
+        }
+    }
+
+    (old_spans, new_spans)
+}
+
+/// 词 token 的累计字节偏移（长度比 token 数多 1）。
+fn token_offsets(tokens: &[&str]) -> Vec<usize> {
+    let mut offsets = Vec::with_capacity(tokens.len() + 1);
+    let mut offset = 0usize;
+    offsets.push(0);
+    for token in tokens {
+        offset += token.len();
+        offsets.push(offset);
+    }
+    offsets
+}
+
+fn push_span(spans: &mut Vec<Range<usize>>, offsets: &[usize], index: usize, len: usize) {
+    if len == 0 {
+        return;
+    }
+    let Some(start) = offsets.get(index).copied() else {
+        return;
+    };
+    let Some(end) = offsets.get(index + len).copied() else {
+        return;
+    };
+    if start < end {
+        spans.push(start..end);
     }
 }
 
@@ -278,9 +345,12 @@ pub(super) fn compute_diff_with_names(
                 });
                 let paired = old_len.min(new_len);
                 for offset in 0..paired {
+                    let mut left = make_cell(&old_lines, old_index + offset, ChangeTag::Delete);
+                    let mut right = make_cell(&new_lines, new_index + offset, ChangeTag::Insert);
+                    (left.word_spans, right.word_spans) = word_spans(&left.text, &right.text);
                     rows.push(DiffRow {
-                        left: Some(make_cell(&old_lines, old_index + offset, ChangeTag::Delete)),
-                        right: Some(make_cell(&new_lines, new_index + offset, ChangeTag::Insert)),
+                        left: Some(left),
+                        right: Some(right),
                         kind: RowKind::Replace,
                     });
                 }
@@ -591,6 +661,8 @@ pub(super) const fn step_block_index(
 pub(super) struct RowPalette {
     pub delete_bg: Hsla,
     pub insert_bg: Hsla,
+    pub delete_word_bg: Hsla,
+    pub insert_word_bg: Hsla,
     pub empty_bg: Hsla,
     pub foreground: Hsla,
     pub muted_foreground: Hsla,
@@ -608,6 +680,8 @@ impl RowPalette {
         Self {
             delete_bg: theme.danger.opacity(0.14),
             insert_bg: theme.success.opacity(0.14),
+            delete_word_bg: theme.danger.opacity(0.32),
+            insert_word_bg: theme.success.opacity(0.32),
             empty_bg: theme.muted.opacity(0.3),
             foreground: theme.foreground,
             muted_foreground: theme.muted_foreground,
@@ -703,11 +777,32 @@ fn render_cell(cell: Option<&DiffCell>, background: Hsla, palette: &RowPalette) 
                     .text_size(px(12.))
                     .font_family(palette.mono.clone())
                     .text_color(palette.foreground)
-                    .child(cell.text.clone()),
+                    .child(text_with_word_spans(cell, palette)),
             );
     }
 
     container.into_any_element()
+}
+
+/// 行文本；配对修改行把词级变更区间画成更深一层的底色。
+fn text_with_word_spans(cell: &DiffCell, palette: &RowPalette) -> AnyElement {
+    let word_bg = match cell.tag {
+        ChangeTag::Delete => palette.delete_word_bg,
+        ChangeTag::Insert => palette.insert_word_bg,
+        ChangeTag::Equal => transparent_black(),
+    };
+    let highlights = cell.word_spans.iter().cloned().map(|range| {
+        (
+            range,
+            HighlightStyle {
+                background_color: Some(word_bg),
+                ..HighlightStyle::default()
+            },
+        )
+    });
+    StyledText::new(cell.text.clone())
+        .with_highlights(highlights)
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -738,6 +833,19 @@ mod tests {
         assert_eq!(result.stats.added, 1);
         assert_eq!(result.stats.removed, 1);
         assert_eq!(result.stats.unchanged, 2);
+    }
+
+    #[test]
+    fn replace_rows_carry_word_spans() {
+        let result = compute_diff("let x = 1;", "let y = 1;", DiffOptions::default());
+        let row = &result.rows[0];
+        assert_eq!(row.kind, RowKind::Replace);
+        let left = row.left.as_ref().expect("left cell");
+        let right = row.right.as_ref().expect("right cell");
+        assert_eq!(left.word_spans, vec![4..5]);
+        assert_eq!(right.word_spans, vec![4..5]);
+        assert_eq!(&left.text[left.word_spans[0].clone()], "x");
+        assert_eq!(&right.text[right.word_spans[0].clone()], "y");
     }
 
     #[test]
@@ -966,6 +1074,7 @@ mod tests {
             line_no,
             text: String::new(),
             tag: ChangeTag::Equal,
+            word_spans: Vec::new(),
         };
         DiffRow {
             left: left.map(cell),

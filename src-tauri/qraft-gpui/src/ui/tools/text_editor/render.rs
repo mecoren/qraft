@@ -153,16 +153,29 @@ pub(super) fn render(
                 }
             }),
         )
-        .on_key_down(cx.listener(|this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
+        .capture_key_down(cx.listener(|this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
             let key = event.keystroke.key.as_str();
             if key == "escape"
                 && let Some(view) = this.text_editor_mut()
-                && view.dismiss_overlay(cx)
+                && view.dismiss_overlay(window, cx)
             {
                 cx.stop_propagation();
                 return;
             }
             if let Some(view) = this.text_editor_mut() {
+                if view.picker.is_some() {
+                    if matches!(key, "up" | "down")
+                        && view.move_picker_selection(if key == "up" { -1 } else { 1 }, cx)
+                    {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if key == "enter" {
+                        view.confirm_picker_key(window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
                 let modifiers = &event.keystroke.modifiers;
                 if modifiers.alt
                     && !modifiers.control
@@ -1320,7 +1333,7 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                 i18n::t(lang, "chrome.code_editor.indent_label_tabs").to_string()
             },
             cx,
-            |view, _window, cx| view.open_indent_picker(cx),
+            |view, window, cx| view.open_indent_picker(window, cx),
         ))
         .child(item(
             "editor-status-encoding",
@@ -1332,7 +1345,7 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
             "editor-status-eol",
             eol.label().to_string(),
             cx,
-            |view, _window, cx| view.open_eol_picker(cx),
+            |view, window, cx| view.open_eol_picker(window, cx),
         ))
         .child(
             div()

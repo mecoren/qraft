@@ -1,7 +1,9 @@
-//! 文本比较工作区（GPUI 视图）：多文档 Tab + 双输入 + 对齐差异列表 + 导航 / 块拷贝 / 补丁导出。
+//! 文本比较工作区（GPUI 视图）：多文档 Tab + 双编辑栏 + 对齐差异列表 + 导航 / 块拷贝 / 补丁导出。
 //!
 //! 行为对齐 Tauri 版（`TextCompare.tsx` / `textCompareStore.ts` /
 //! `components/text-diff/{TextDiffView,diff-utils}.ts`）：
+//! - 双栏输入使用 `EditorState`（行号 + 软换行），差异以行级 Fill 装饰画在
+//!   编辑区内，配对修改行再叠加词级深色区间；两侧垂直滚动按主动滚动侧同步；
 //! - 文档工作区持久化到 `config.json` 的 `tool_prefs.text_compare_docs_v1`，
 //!   比较选项独立存 `tool_prefs.text_compare_options_v1`；hydrate 完成前不写盘，
 //!   每侧落盘前截断到 20 万字符；
@@ -34,7 +36,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{InputEvent, Textarea, TextareaState};
+use gpui::component::input::{
+    EditorState, InputEvent, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle,
+    TabSize, Textarea, TextareaState,
+};
 use gpui::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
@@ -53,9 +58,9 @@ use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 use crate::ui::tools::diff::{
-    BlockSide, DiffBlock, DiffOptions, DiffRow, DiffStats, RowPalette, apply_diff_block_copy,
-    compute_diff_with_names, first_row_of_block, render_row_highlighted, row_in_block,
-    step_block_index, visible_row_indices,
+    BlockSide, DiffBlock, DiffOptions, DiffRow, DiffStats, RowKind, RowPalette,
+    apply_diff_block_copy, compute_diff_with_names, first_row_of_block, render_row_highlighted,
+    row_in_block, step_block_index, visible_row_indices,
 };
 
 /// 单侧输入超过该字节数时跳过差异计算（只保留降级提示，避免 UI 冻结）。
@@ -78,6 +83,13 @@ const TITLE_MAX: usize = 32;
 const TITLE_MIN_CHARS: usize = 3;
 /// 「只看差异」在差异行前后保留的上下文行数。
 const HIDE_UNCHANGED_CONTEXT: usize = 3;
+
+/// 文本比较两侧装饰集合的字节区间（左 / 右）；仅无头测试使用。
+#[cfg(test)]
+pub(super) type DecorationRanges = (
+    Vec<std::ops::Range<usize>>,
+    Vec<std::ops::Range<usize>>,
+);
 
 /// 文档编辑器在持久化 / 恢复之间传递的种子（不含运行时 Entity）。
 struct DocSeed {
@@ -106,15 +118,18 @@ impl From<PersistedDoc> for DocSeed {
     }
 }
 
-/// 单个对比文档（Tab）：两侧各自持有独立的 `TextareaState`，切换 Tab 不丢编辑状态。
+/// 单个对比文档（Tab）：两侧各自持有独立的 `EditorState`，切换 Tab 不丢编辑状态。
 struct CompareDoc {
     id: String,
     title: String,
     /// 自动命名的原始标题（`compare-N`）；手动重命名后清除，内容变化不再派生标题。
     auto_title: Option<String>,
     pinned: bool,
-    original: Entity<TextareaState>,
-    modified: Entity<TextareaState>,
+    original: Entity<EditorState>,
+    modified: Entity<EditorState>,
+    /// 行级 / 词级差异装饰；随 diff 重算更新，随文档生命周期释放。
+    original_decorations: Option<RangeDecorationCollection>,
+    modified_decorations: Option<RangeDecorationCollection>,
     original_file_name: Option<String>,
     modified_file_name: Option<String>,
     /// 两侧文本变化订阅（随文档生命周期释放）。
@@ -253,6 +268,9 @@ pub struct TextCompareView {
     _hydrate_task: Option<Task<()>>,
     _persist_task: Option<Task<()>>,
     _options_task: Option<Task<()>>,
+    /// 双编辑器垂直滚动同步：记录上一拍两侧偏移，只跟随主动滚动的一侧。
+    last_scroll: (f64, f64),
+    _scroll_sync_task: Option<Task<()>>,
     /// 防抖到期后回写视图需要窗口句柄。
     window_handle: AnyWindowHandle,
 }
@@ -291,10 +309,30 @@ impl TextCompareView {
             _hydrate_task: None,
             _persist_task: None,
             _options_task: None,
+            last_scroll: (0., 0.),
+            _scroll_sync_task: None,
             window_handle,
         };
         view.add_doc(false, window, cx);
         view.spawn_hydrate(window, cx);
+        view._scroll_sync_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            loop {
+                async_cx
+                    .background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+                let alive = this
+                    .update_in(async_cx, |this, _window, cx| {
+                        if let Some(view) = this.text_compare_mut() {
+                            view.sync_scroll_once(cx);
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        }));
         view
     }
 
@@ -338,7 +376,7 @@ impl TextCompareView {
     }
 
     /// 按实体 id 反查所属文档（输入订阅回调只拿得到实体本身）。
-    fn doc_id_for_editor(&self, entity: &Entity<TextareaState>) -> Option<String> {
+    fn doc_id_for_editor(&self, entity: &Entity<EditorState>) -> Option<String> {
         self.docs
             .iter()
             .find(|doc| doc.original == *entity || doc.modified == *entity)
@@ -463,6 +501,7 @@ impl TextCompareView {
 
         if old.is_empty() && new.is_empty() {
             self.reset_diff();
+            self.apply_decorations(index, cx);
             cx.notify();
             return;
         }
@@ -477,6 +516,7 @@ impl TextCompareView {
             self.similarity = 0.0;
             self.patch.clear();
             self.current_block = None;
+            self.apply_decorations(index, cx);
             cx.notify();
             return;
         }
@@ -503,7 +543,91 @@ impl TextCompareView {
                 Some(0)
             });
         self.rebuild_visible_rows();
+        self.apply_decorations(index, cx);
         cx.notify();
+    }
+
+    /// 同步一次双编辑器垂直滚动：只跟随本拍发生滚动的一侧。
+    fn sync_scroll_once(&mut self, cx: &mut Context<ToolView>) {
+        if !self.compared || self.truncated {
+            self.last_scroll = (0., 0.);
+            return;
+        }
+        let Some((left_editor, right_editor)) = self
+            .active_doc()
+            .map(|doc| (doc.original.clone(), doc.modified.clone()))
+        else {
+            self.last_scroll = (0., 0.);
+            return;
+        };
+        let left = left_editor.read(cx).scroll_y_f64();
+        let right = right_editor.read(cx).scroll_y_f64();
+        match scroll_sync_plan(left, right, self.last_scroll.0, self.last_scroll.1) {
+            ScrollSync::None => self.last_scroll = (left, right),
+            ScrollSync::SyncRight(y) => {
+                right_editor.update(cx, |state, cx| state.set_scroll_y_f64(y, cx));
+                self.last_scroll = (y, y);
+            }
+            ScrollSync::SyncLeft(y) => {
+                left_editor.update(cx, |state, cx| state.set_scroll_y_f64(y, cx));
+                self.last_scroll = (y, y);
+            }
+        }
+    }
+
+    /// 把当前 diff 的行级 / 词级区间写入两侧编辑器装饰集合。
+    fn apply_decorations(&mut self, index: usize, cx: &mut Context<ToolView>) {
+        let rows = self.rows.clone();
+        let Some((
+            original_text,
+            modified_text,
+            original_editor,
+            modified_editor,
+            original_collection,
+            modified_collection,
+        )) = self.docs.get(index).map(|doc| {
+            (
+                doc.original_text(cx),
+                doc.modified_text(cx),
+                doc.original.clone(),
+                doc.modified.clone(),
+                doc.original_decorations.clone(),
+                doc.modified_decorations.clone(),
+            )
+        })
+        else {
+            return;
+        };
+        let (danger, success) = {
+            let theme = cx.theme();
+            (theme.danger, theme.success)
+        };
+        let original_decorations =
+            diff_decorations(&original_text, &rows, BlockSide::Original, danger, success);
+        let modified_decorations =
+            diff_decorations(&modified_text, &rows, BlockSide::Modified, danger, success);
+
+        let original_collection = original_collection.unwrap_or_else(|| {
+            let collection = original_editor.update(cx, |state, cx| {
+                state.create_range_decorations_collection(Vec::new(), cx)
+            });
+            if let Some(doc) = self.docs.get_mut(index) {
+                doc.original_decorations = Some(collection.clone());
+            }
+            collection
+        });
+        original_collection.set(original_decorations, cx);
+
+        let modified_collection = modified_collection.unwrap_or_else(|| {
+            let collection = modified_editor.update(cx, |state, cx| {
+                state.create_range_decorations_collection(Vec::new(), cx)
+            });
+            if let Some(doc) = self.docs.get_mut(index) {
+                doc.modified_decorations = Some(collection.clone());
+            }
+            collection
+        });
+        modified_collection.set(modified_decorations, cx);
     }
 
     fn reset_diff(&mut self) {
@@ -1100,6 +1224,115 @@ impl TextCompareView {
     }
 }
 
+/// 一侧文本的行首字节偏移（`\r\n` / `\n` / 孤立 `\r` 与 diff 切行口径一致）。
+fn line_starts(text: &str) -> Vec<usize> {
+    let bytes = text.as_bytes();
+    let mut starts = vec![0usize];
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\r' => {
+                index += 1;
+                if index < bytes.len() && bytes[index] == b'\n' {
+                    index += 1;
+                }
+                starts.push(index);
+            }
+            b'\n' => {
+                index += 1;
+                starts.push(index);
+            }
+            _ => index += 1,
+        }
+    }
+    // 末尾换行不会在 diff 中产生额外空行，去掉对应起点。
+    if starts.len() > 1 && starts.last() == Some(&bytes.len()) {
+        starts.pop();
+    }
+    starts
+}
+
+/// 双栏滚动同步的决策：只跟随本拍发生滚动的一侧。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ScrollSync {
+    None,
+    SyncRight(f64),
+    SyncLeft(f64),
+}
+
+fn scroll_sync_plan(
+    left: f64,
+    right: f64,
+    last_left: f64,
+    last_right: f64,
+) -> ScrollSync {
+    let left_moved = (left - last_left).abs() > 0.5;
+    let right_moved = (right - last_right).abs() > 0.5;
+    match (left_moved, right_moved) {
+        (true, false) => ScrollSync::SyncRight(left),
+        (false, true) => ScrollSync::SyncLeft(right),
+        _ => ScrollSync::None,
+    }
+}
+
+/// 生成一侧的行级 / 词级 Fill 装饰：整行先画，词级后画覆盖更深的底色。
+fn diff_decorations(
+    text: &str,
+    rows: &[DiffRow],
+    side: BlockSide,
+    danger: Hsla,
+    success: Hsla,
+) -> Vec<RangeDecoration> {
+    let starts = line_starts(text);
+    let (line_color, word_color) = match side {
+        BlockSide::Original => (danger.opacity(0.14), danger.opacity(0.34)),
+        BlockSide::Modified => (success.opacity(0.14), success.opacity(0.34)),
+    };
+    let mut decorations = Vec::new();
+
+    for row in rows {
+        let changed = match side {
+            BlockSide::Original => matches!(row.kind, RowKind::Delete | RowKind::Replace),
+            BlockSide::Modified => matches!(row.kind, RowKind::Insert | RowKind::Replace),
+        };
+        if !changed {
+            continue;
+        }
+        let cell = match side {
+            BlockSide::Original => row.left.as_ref(),
+            BlockSide::Modified => row.right.as_ref(),
+        };
+        let Some(cell) = cell else {
+            continue;
+        };
+        let Some(&start) = starts.get(cell.line_no.saturating_sub(1)) else {
+            continue;
+        };
+        let end = starts.get(cell.line_no).copied().unwrap_or(text.len());
+        if start < end {
+            decorations.push(
+                RangeDecoration::new(start..end)
+                    .with_style(RangeDecorationStyle::Fill)
+                    .with_color(line_color),
+            );
+        }
+        let content_end = (start + cell.text.len()).min(text.len());
+        for span in &cell.word_spans {
+            let word_start = start + span.start;
+            let word_end = (start + span.end).min(content_end);
+            if word_start < word_end {
+                decorations.push(
+                    RangeDecoration::new(word_start..word_end)
+                        .with_style(RangeDecorationStyle::Fill)
+                        .with_color(word_color),
+                );
+            }
+        }
+    }
+
+    decorations
+}
+
 /// 构建文档实体与两侧输入订阅（文档构造 / hydrate 共用）。
 fn build_doc(
     seed: DocSeed,
@@ -1110,20 +1343,42 @@ fn build_doc(
     let original_placeholder = i18n::t(lang, "tools.text_compare.placeholder_original");
     let modified_placeholder = i18n::t(lang, "tools.text_compare.placeholder_modified");
     let original = cx.new(|cx| {
-        TextareaState::new(window, cx)
+        let mut state = EditorState::new(window, cx)
+            .line_number(true)
             .placeholder(original_placeholder)
-            .default_value(seed.original)
+            .default_value(seed.original);
+        state.set_highlighter("text", cx);
+        state.set_tab_size(
+            TabSize {
+                tab_size: 2,
+                hard_tabs: false,
+            },
+            cx,
+        );
+        state.set_soft_wrap(true, window, cx);
+        state
     });
     let modified = cx.new(|cx| {
-        TextareaState::new(window, cx)
+        let mut state = EditorState::new(window, cx)
+            .line_number(true)
             .placeholder(modified_placeholder)
-            .default_value(seed.modified)
+            .default_value(seed.modified);
+        state.set_highlighter("text", cx);
+        state.set_tab_size(
+            TabSize {
+                tab_size: 2,
+                hard_tabs: false,
+            },
+            cx,
+        );
+        state.set_soft_wrap(true, window, cx);
+        state
     });
 
     let subs = vec![
         cx.subscribe(
             &original,
-            |this: &mut ToolView, entity: Entity<TextareaState>, event: &InputEvent, cx| {
+            |this: &mut ToolView, entity: Entity<EditorState>, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change)
                     && let Some(view) = this.text_compare_mut()
                     && let Some(id) = view.doc_id_for_editor(&entity)
@@ -1134,7 +1389,7 @@ fn build_doc(
         ),
         cx.subscribe(
             &modified,
-            |this: &mut ToolView, entity: Entity<TextareaState>, event: &InputEvent, cx| {
+            |this: &mut ToolView, entity: Entity<EditorState>, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change)
                     && let Some(view) = this.text_compare_mut()
                     && let Some(id) = view.doc_id_for_editor(&entity)
@@ -1152,6 +1407,8 @@ fn build_doc(
         pinned: seed.pinned,
         original,
         modified,
+        original_decorations: None,
+        modified_decorations: None,
         original_file_name: seed.original_file_name,
         modified_file_name: seed.modified_file_name,
         _subs: subs,
@@ -1639,7 +1896,7 @@ fn render_editors(
                 view.load_side_file(BlockSide::Original, path, window, cx);
             }
         }))
-        .child(config::text_editor(&doc.original, false, 2, cx))
+        .child(config::code_editor(&doc.original, false, 2, cx))
         .into_any_element();
     let right_body = div()
         .flex_1()
@@ -1650,7 +1907,7 @@ fn render_editors(
                 view.load_side_file(BlockSide::Modified, path, window, cx);
             }
         }))
-        .child(config::text_editor(&doc.modified, false, 2, cx))
+        .child(config::code_editor(&doc.modified, false, 2, cx))
         .into_any_element();
 
     let left_pane = config::text_pane(original_title, left_actions, left_body, cx);
@@ -2098,9 +2355,107 @@ impl ToggleColors {
 }
 
 #[cfg(test)]
+impl TextCompareView {
+    /// 无头测试：写入两侧内容并立即比较。
+    pub fn test_set_documents(
+        &mut self,
+        original: &str,
+        modified: &str,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(index) = self.active.as_deref().and_then(|id| self.doc_index(id)) else {
+            return;
+        };
+        let (original_editor, modified_editor) = {
+            let doc = &self.docs[index];
+            (doc.original.clone(), doc.modified.clone())
+        };
+        original_editor.update(cx, |state, cx| state.set_value(original, window, cx));
+        modified_editor.update(cx, |state, cx| state.set_value(modified, window, cx));
+        self.run_active(cx);
+        // 无头测试不写用户 config.json：取消防抖落盘并阻止后续调度。
+        self._persist_task.take();
+        self.user_touched = false;
+        self.ready = false;
+    }
+
+    /// 无头测试：设置原始侧滚动偏移。
+    pub fn test_set_original_scroll(&mut self, y: f64, cx: &mut Context<ToolView>) {
+        if let Some(original) = self.active_doc().map(|doc| doc.original.clone()) {
+            original.update(cx, |state, cx| state.set_scroll_y_f64(y, cx));
+        }
+    }
+
+    /// 无头测试：执行一次滚动同步。
+    pub fn test_sync_scroll(&mut self, cx: &mut Context<ToolView>) {
+        self.sync_scroll_once(cx);
+    }
+
+    /// 无头测试：两侧滚动偏移。
+    pub fn test_scroll_offsets(&self, cx: &App) -> Option<(f64, f64)> {
+        let doc = self.active_doc()?;
+        Some((
+            doc.original.read(cx).scroll_y_f64(),
+            doc.modified.read(cx).scroll_y_f64(),
+        ))
+    }
+
+    /// 无头测试：读取两侧装饰集合的字节区间。
+    pub fn test_decoration_ranges(&self, cx: &App) -> Option<DecorationRanges> {
+        let doc = self.active_doc()?;
+        let original = doc.original_decorations.as_ref()?.get_ranges(cx);
+        let modified = doc.modified_decorations.as_ref()?.get_ranges(cx);
+        Some((original, modified))
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn line_starts_match_diff_line_terminators() {
+        assert_eq!(line_starts("a\nb\nc\n"), vec![0, 2, 4]);
+        assert_eq!(line_starts("a\r\nb\rc"), vec![0, 3, 5]);
+        assert_eq!(line_starts(""), vec![0]);
+    }
+
+    #[test]
+    fn diff_decorations_cover_changed_lines_and_words() {
+        let result =
+            compute_diff_with_names("a\nb\nc\n", "a\nB\nc\n", DiffOptions::default(), "o", "m");
+        let red = gpui::hsla(0., 0.8, 0.5, 1.);
+        let green = gpui::hsla(120., 0.8, 0.5, 1.);
+        let left = diff_decorations("a\nb\nc\n", &result.rows, BlockSide::Original, red, green);
+        let right = diff_decorations("a\nB\nc\n", &result.rows, BlockSide::Modified, red, green);
+        let left_ranges: Vec<_> = left.iter().map(|item| item.range().clone()).collect();
+        let right_ranges: Vec<_> = right.iter().map(|item| item.range().clone()).collect();
+        assert_eq!(left_ranges, vec![2..4, 2..3]);
+        assert_eq!(right_ranges, vec![2..4, 2..3]);
+    }
+
+    #[test]
+    fn scroll_sync_follows_only_the_side_that_moved() {
+        assert_eq!(
+            scroll_sync_plan(-120., -20., -100., -20.),
+            ScrollSync::SyncRight(-120.)
+        );
+        assert_eq!(
+            scroll_sync_plan(-20., -180., -20., -100.),
+            ScrollSync::SyncLeft(-180.)
+        );
+        assert_eq!(
+            scroll_sync_plan(-100., -100., -100., -100.),
+            ScrollSync::None
+        );
+        assert_eq!(
+            scroll_sync_plan(-90., -80., -100., -100.),
+            ScrollSync::None,
+            "两侧同时滚动时互不覆盖"
+        );
+    }
 
     #[test]
     fn title_derivation_uses_first_non_empty_line() {

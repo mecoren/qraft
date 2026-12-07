@@ -40,6 +40,7 @@ rand = "0.8"
 num-bigint = "0.4"
 num-traits = "0.2"
 serde_yaml = "0.9"
+toml = { version = "0.8", features = ["preserve_order"] }
 quick-xml = "0.38"
 aes-gcm = "0.10"
 pbkdf2 = "0.12"

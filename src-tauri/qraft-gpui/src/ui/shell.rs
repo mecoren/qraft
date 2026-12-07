@@ -3040,6 +3040,196 @@ mod tests {
     }
 
     #[gpui::test]
+    fn editor_indent_picker_supports_arrow_enter_and_escape(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        // SAFETY: 该变量仅编辑器读写；用例串行控制（无其它用例打开编辑器）。
+        unsafe { std::env::set_var("QRAFT_GPUI_EDITOR_WORKSPACE", &workspace) };
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                view.editor_test_set_indent(true, 2, window, cx);
+                view.editor_test_focus(window, cx);
+                view.editor_test_open_indent_picker(window, cx);
+            });
+            window.draw(cx).clear(cx);
+            let index = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .read(cx)
+                .editor_test_picker_index();
+            assert_eq!(index, Some(1), "缩进浮层初始应高亮 2 空格");
+        });
+
+        // 初始高亮 2 空格；Down 到 4 空格，Enter 应用。
+        cx.simulate_keystrokes(any, "down");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let index = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .read(cx)
+                .editor_test_picker_index();
+            assert_eq!(index, Some(2), "Down 应把高亮移到 4 空格");
+        });
+        cx.simulate_keystrokes(any, "enter");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let indent = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .read(cx)
+                .editor_test_indent();
+            assert_eq!(indent, Some((true, 4)), "Down+Enter 应应用 4 空格缩进");
+        });
+
+        // Esc 关闭浮层，不改变当前值。
+        let _ = cx.update_window(any, |_, window, cx| {
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_test_open_indent_picker(window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes(any, "escape");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let indent = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .read(cx)
+                .editor_test_indent();
+            assert_eq!(indent, Some((true, 4)), "Esc 不应修改缩进");
+        });
+
+        unsafe { std::env::remove_var("QRAFT_GPUI_EDITOR_WORKSPACE") };
+    }
+
+    #[gpui::test]
+    fn editor_language_picker_navigates_while_filter_input_is_focused(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        // SAFETY: 该变量仅编辑器读写；用例串行控制（无其它用例打开编辑器）。
+        unsafe { std::env::set_var("QRAFT_GPUI_EDITOR_WORKSPACE", &workspace) };
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                view.editor_test_focus(window, cx);
+                view.editor_test_open_language_picker(window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        // 自动检测 → 纯文本 → JSON；Enter 应用 JSON（输入框保持焦点时也生效）。
+        cx.simulate_keystrokes(any, "down down enter");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let language = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .read(cx)
+                .editor_test_language();
+            assert_eq!(language.as_deref(), Some("json"), "语言浮层应支持键盘选择");
+        });
+
+        unsafe { std::env::remove_var("QRAFT_GPUI_EDITOR_WORKSPACE") };
+    }
+
+    #[gpui::test]
+    fn text_compare_editors_receive_line_and_word_decorations(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_compare", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text compare view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.compare_test_set_documents("a\nb\nc\n", "a\nB\nc\n", window, cx);
+            });
+            window.draw(cx).clear(cx);
+            let ranges = tool
+                .read(cx)
+                .compare_test_decoration_ranges(cx)
+                .expect("decorations");
+            assert_eq!(ranges.0, vec![2..4, 2..3], "左侧应标记整行 + 词级区间");
+            assert_eq!(ranges.1, vec![2..4, 2..3], "右侧应标记整行 + 词级区间");
+        });
+    }
+
+    #[gpui::test]
+    fn text_compare_synchronizes_vertical_scrolling(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let text = (0..300)
+            .map(|index| format!("line {index}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_compare", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text compare view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.compare_test_set_documents(&text, &text, window, cx);
+                view.compare_test_set_original_scroll(-600., cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text compare view")
+                .clone();
+            tool.update(cx, crate::ui::tools::ToolView::compare_test_sync_scroll);
+            window.draw(cx).clear(cx);
+            let (left, right) = tool
+                .read(cx)
+                .compare_test_scroll_offsets(cx)
+                .expect("scroll offsets");
+            assert!(left < 0., "原始侧应已滚动");
+            assert!((left - right).abs() < 1., "修改侧应跟随原始侧滚动");
+        });
+    }
+
+    #[gpui::test]
     fn sidebar_search_filters_tools_and_clear_restores(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (handle, shell) = open_shell(cx, dir.path());
