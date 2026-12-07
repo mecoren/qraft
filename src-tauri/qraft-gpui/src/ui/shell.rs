@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui::component::input::{InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
@@ -238,13 +239,22 @@ pub enum ToastKind {
     Error,
 }
 
-/// 一条 Toast；右下角显示，3 秒后自动消失。
+/// 一条 Toast；右下角显示，停留 2.5s 后消失，悬停时暂停计时。
 #[derive(Clone, Debug)]
 pub struct Toast {
-    #[allow(dead_code)]
     pub id: u64,
     pub text: String,
     pub kind: ToastKind,
+    /// 退场动画进行中（此时不再响应悬停）。
+    pub leaving: bool,
+    /// 指针停在 Toast 上：暂停消失计时。
+    pub hovered: bool,
+    /// 悬停时冻结的剩余停留时间。
+    remaining: Duration,
+    /// 未悬停时的消失时刻。
+    deadline: Instant,
+    /// 计时代次；悬停 / 恢复时自增，用来作废旧的后台计时。
+    epoch: u64,
 }
 
 /// 更新检查结果（可用版本附带发布日期与安装包大小）。
@@ -371,6 +381,10 @@ pub struct QraftShell {
     settings_rect: Option<OverlayRect>,
     about_rect: Option<OverlayRect>,
     overlay_drag: Option<OverlayDrag>,
+    /// 正在播放退场动画的浮层；动画结束才清空。
+    overlay_leaving: Option<Overlay>,
+    /// 浮层退场代次；快速重开时作废旧动画的清理任务。
+    overlay_exit_epoch: u64,
     /// 当前工具视图实体；未接入 M3 的工具为 None（显示占位）。
     tool_view: Option<Entity<ToolView>>,
     /// 按 toolId 常驻的工具视图（与 Tauri keepalive 对齐，切走保留输入）。
@@ -724,6 +738,8 @@ impl QraftShell {
             settings_rect: None,
             about_rect: None,
             overlay_drag: None,
+            overlay_leaving: None,
+            overlay_exit_epoch: 0,
             tool_view: None,
             tool_views: HashMap::new(),
             history: Arc::new(Vec::new()),
@@ -914,6 +930,11 @@ impl QraftShell {
 
     pub const fn overlay(&self) -> Option<Overlay> {
         self.overlay
+    }
+
+    /// 正在播放退场动画的浮层（仅渲染用；逻辑上已关闭）。
+    pub const fn overlay_leaving(&self) -> Option<Overlay> {
+        self.overlay_leaving
     }
 
     pub const fn overlay_focus(&self) -> &gpui::FocusHandle {
@@ -1401,8 +1422,7 @@ impl QraftShell {
         &self.toasts
     }
 
-    /// 右下角 Toast；3 秒后自动消失（同一窗口内）。
-    #[allow(dead_code)] // P4/P5 错误与复制反馈接入后使用
+    /// 右下角 Toast：250ms 滑入，停留 2.5s，167ms 退场；悬停暂停停留计时。
     pub fn push_toast(
         &mut self,
         text: impl Into<String>,
@@ -1416,12 +1436,89 @@ impl QraftShell {
             id,
             text: text.into(),
             kind,
+            leaving: false,
+            hovered: false,
+            remaining: crate::ui::motion::TOAST_DWELL,
+            deadline: Instant::now() + crate::ui::motion::TOAST_DWELL,
+            epoch: 0,
         });
         cx.notify();
+        self.schedule_toast_dismiss(id, crate::ui::motion::TOAST_DWELL, window, cx);
+    }
+
+    /// 悬停 / 离开 Toast：冻结或恢复剩余停留时间，并重建计时任务。
+    fn set_toast_hovered(
+        &mut self,
+        id: u64,
+        hovered: bool,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut resume = None;
+        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
+            if toast.leaving || toast.hovered == hovered {
+                return;
+            }
+            toast.hovered = hovered;
+            toast.epoch += 1;
+            if hovered {
+                toast.remaining = toast.deadline.saturating_duration_since(Instant::now());
+            } else {
+                toast.deadline = Instant::now() + toast.remaining;
+                resume = Some(toast.remaining);
+            }
+        }
+        if let Some(remaining) = resume {
+            self.schedule_toast_dismiss(id, remaining, window, cx);
+        }
+    }
+
+    /// 为一条 Toast 安排停留计时；到时进入退场动画，再真正移除。
+    fn schedule_toast_dismiss(
+        &mut self,
+        id: u64,
+        delay: Duration,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(epoch) = self
+            .toasts
+            .iter_mut()
+            .find(|toast| toast.id == id)
+            .map(|toast| {
+                toast.epoch += 1;
+                toast.epoch
+            })
+        else {
+            return;
+        };
+        cx.spawn_in(window, async move |this, async_cx| {
+            async_cx.background_executor().timer(delay).await;
+            let _ = this.update_in(async_cx, |this, window, cx| {
+                let Some(index) = this
+                    .toasts
+                    .iter()
+                    .position(|toast| toast.id == id && toast.epoch == epoch)
+                else {
+                    return;
+                };
+                if this.toasts[index].hovered {
+                    return;
+                }
+                this.toasts[index].leaving = true;
+                cx.notify();
+                this.finish_toast_removal(id, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// 退场动画结束后从队列移除。
+    fn finish_toast_removal(&mut self, id: u64, window: &mut gpui::Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, async_cx| {
             async_cx
                 .background_executor()
-                .timer(std::time::Duration::from_secs(3))
+                .timer(crate::ui::motion::TOAST_EXIT)
                 .await;
             let _ = this.update_in(async_cx, |this, _, cx| {
                 this.toasts.retain(|toast| toast.id != id);
@@ -1552,6 +1649,8 @@ impl QraftShell {
     }
 
     pub fn open_search_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay_leaving = None;
+        self.overlay_exit_epoch += 1;
         self.overlay = Some(Overlay::Search);
         self.global_query.clear();
         self.global_selection = 0;
@@ -2432,6 +2531,9 @@ impl QraftShell {
         if matches!(overlay, Overlay::Settings) {
             self.ensure_fonts_loaded(window, cx);
         }
+        // 重开时立刻结束上一次退场，避免两层浮层叠加。
+        self.overlay_leaving = None;
+        self.overlay_exit_epoch += 1;
         self.overlay = Some(overlay);
         self.overlay_drag = None;
         let handle = self.overlay_focus.clone();
@@ -2460,12 +2562,35 @@ impl QraftShell {
         });
     }
 
+    /// 关闭当前浮层：先播 100ms 淡出，动画结束才清掉退场槽位。
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay_drag = None;
-        if self.overlay.take().is_some() {
-            self.focus_main_search(window, cx);
+        let Some(overlay) = self.overlay.take() else {
+            return;
+        };
+        self.focus_main_search(window, cx);
+        self.overlay_exit_epoch += 1;
+        if cx.reduce_motion() {
+            self.overlay_leaving = None;
             cx.notify();
+            return;
         }
+        self.overlay_leaving = Some(overlay);
+        let epoch = self.overlay_exit_epoch;
+        cx.notify();
+        cx.spawn_in(window, async move |this, async_cx| {
+            async_cx
+                .background_executor()
+                .timer(crate::ui::motion::PANEL_EXIT_FADE)
+                .await;
+            let _ = this.update_in(async_cx, |this, _, cx| {
+                if this.overlay_exit_epoch == epoch {
+                    this.overlay_leaving = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// 关闭当前浮层；历史/扩展页返回当前工具或欢迎页（`Esc` / `close_panel`）。
@@ -2494,6 +2619,8 @@ impl QraftShell {
             self.close_overlay(window, cx);
             return;
         }
+        self.overlay_leaving = None;
+        self.overlay_exit_epoch += 1;
         self.overlay = Some(Overlay::CommandPalette);
         self.palette_query.clear();
         self.palette_selection = 0;
@@ -2864,6 +2991,7 @@ impl Render for QraftShell {
                 }
                 if key == "escape"
                     && this.overlay.is_none()
+                    && this.overlay_leaving.is_none()
                     && matches!(this.view, View::History | View::Extensions)
                 {
                     this.close_panel(window, cx);
@@ -2871,10 +2999,15 @@ impl Render for QraftShell {
                 }
             }));
 
-        if let Some(overlay) = self.overlay
-            && !self.is_popout()
-        {
-            root = root.child(crate::ui::overlays::render(self, overlay, window, cx));
+        if !self.is_popout() {
+            if let Some(overlay) = self.overlay {
+                root = root.child(crate::ui::overlays::render(
+                    self, overlay, false, window, cx,
+                ));
+            } else if let Some(overlay) = self.overlay_leaving {
+                // 退场中的浮层只负责画面，不再接收键盘 / 拖拽交互。
+                root = root.child(crate::ui::overlays::render(self, overlay, true, window, cx));
+            }
         }
 
         root = root.child(toast_layer(self, cx));
@@ -3004,40 +3137,63 @@ fn toast_layer(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement
             ToastKind::Success => ("circle-check", theme.success),
             ToastKind::Error => ("circle-alert", theme.danger),
         };
-        layer = layer.child(
-            div()
-                .w(px(360.))
-                .max_w(px(360.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .p(px(12.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.popover)
-                .text_size(px(12.))
-                .text_color(theme.foreground)
-                .child(
-                    Icon::empty()
-                        .path(crate::ui::icon_path(icon))
-                        .size(px(16.))
-                        .text_color(color),
-                )
-                .child(div().flex_1().min_w_0().child(toast.text.clone()))
-                // Argus Toast 入场：250ms ease-out，从上方 16px 滑入并淡入
-                // （`reduce_motion` 时 with_animation 直接落在终态）。
+        let toast_id = toast.id;
+        let toast_el = div()
+            .id(format!("toast-{toast_id}"))
+            .w(px(360.))
+            .max_w(px(360.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .p(px(12.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .text_size(px(12.))
+            .text_color(theme.foreground)
+            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                this.set_toast_hovered(toast_id, *hovered, window, cx);
+            }))
+            .child(
+                Icon::empty()
+                    .path(crate::ui::icon_path(icon))
+                    .size(px(16.))
+                    .text_color(color),
+            )
+            .child(div().flex_1().min_w_0().child(toast.text.clone()));
+
+        // 入场 250ms ease-out 滑入淡入；退场 167ms 滑出淡出。
+        // `reduce_motion` 时直接呈现终态，不启用动画。
+        let toast_el: gpui::AnyElement = if cx.reduce_motion() {
+            toast_el.into_any_element()
+        } else if toast.leaving {
+            toast_el
                 .with_animation(
-                    format!("toast-{}", toast.id),
-                    Animation::new(std::time::Duration::from_millis(250))
+                    format!("toast-out-{toast_id}"),
+                    Animation::new(crate::ui::motion::TOAST_EXIT),
+                    |this, progress| {
+                        this.opacity(1.0 - progress)
+                            .relative()
+                            .top(px(-16.0 * progress))
+                    },
+                )
+                .into_any_element()
+        } else {
+            toast_el
+                .with_animation(
+                    format!("toast-in-{toast_id}"),
+                    Animation::new(crate::ui::motion::TOAST_ENTER)
                         .with_easing(gpui::ease_out_quint()),
                     |this, progress| {
                         this.opacity(progress)
                             .relative()
                             .top(px(-16.0 * (1.0 - progress)))
                     },
-                ),
-        );
+                )
+                .into_any_element()
+        };
+        layer = layer.child(toast_el);
     }
 
     layer.into_any_element()
@@ -3943,6 +4099,70 @@ mod tests {
             assert_eq!(
                 this.sidebar_transition(),
                 Some((2, crate::ui::sidebar::SIDEBAR_COLLAPSED))
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn toast_dwells_then_leaves_and_is_removed(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.push_toast("saved", super::ToastKind::Info, window, cx);
+            });
+            assert_eq!(shell.read(cx).toasts().len(), 1);
+            assert!(!shell.read(cx).toasts()[0].leaving);
+        });
+
+        cx.background_executor
+            .advance_clock(crate::ui::motion::TOAST_DWELL);
+        let _ = cx.update_window(any, |_, _, cx| {
+            assert_eq!(shell.read(cx).toasts().len(), 1);
+            assert!(
+                shell.read(cx).toasts()[0].leaving,
+                "停留结束后应进入退场动画"
+            );
+        });
+
+        cx.background_executor
+            .advance_clock(crate::ui::motion::TOAST_EXIT);
+        let _ = cx.update_window(any, |_, _, cx| {
+            assert!(
+                shell.read(cx).toasts().is_empty(),
+                "退场动画结束后应移除 Toast"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn closing_overlay_fades_before_the_slot_is_cleared(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.open_overlay(Overlay::CommandPalette, window, cx);
+            });
+            shell.update(cx, |this, cx| this.close_overlay(window, cx));
+            assert_eq!(shell.read(cx).overlay(), None);
+            assert_eq!(
+                shell.read(cx).overlay_leaving(),
+                Some(Overlay::CommandPalette),
+                "关闭后先保留退场画面"
+            );
+        });
+
+        cx.background_executor
+            .advance_clock(crate::ui::motion::PANEL_EXIT_FADE);
+        let _ = cx.update_window(any, |_, _, cx| {
+            assert_eq!(
+                shell.read(cx).overlay_leaving(),
+                None,
+                "退场动画结束后清掉槽位"
             );
         });
     }

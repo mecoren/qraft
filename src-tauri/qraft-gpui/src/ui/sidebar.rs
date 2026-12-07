@@ -12,7 +12,6 @@ use gpui::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
-use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, Hsla, InteractiveElement, IntoElement,
@@ -22,13 +21,12 @@ use gpui::{
 
 use crate::catalog::{self, Category, Entry};
 use crate::i18n;
+use crate::ui::motion;
 use crate::ui::shell::{self, Overlay, QraftShell, View};
 
 pub const SIDEBAR_WIDTH: f32 = 224.;
 pub const SIDEBAR_COLLAPSED: f32 = 56.;
 const ROW_HEIGHT: f32 = 30.;
-/// 折叠 / 展开宽度过渡（Argus 导航栏同档）。
-const COLLAPSE_ANIMATION: Duration = Duration::from_millis(167);
 
 /// 渲染侧栏。
 #[allow(clippy::too_many_lines)] // 单一视图树，拆分会割裂布局阅读顺序
@@ -314,7 +312,7 @@ where
     element
         .with_animation(
             format!("sidebar-width-{epoch}"),
-            Animation::new(COLLAPSE_ANIMATION),
+            Animation::new(motion::SIDEBAR_COLLAPSE),
             move |el, delta| el.w(px((target - from).mul_add(delta, from))),
         )
         .into_any_element()

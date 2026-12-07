@@ -1,11 +1,10 @@
-//! 全局浮层：命令面板（Ctrl+K）、设置（Ctrl+,）与关于。
+//! 全局浮层：命令面板（Ctrl+K）、设置（Ctrl+,）、关于与全局搜索。
 //!
 //! 三者共用同一套「遮罩 + 居中面板 + Esc 关闭」骨架，同一时刻只开一个
 //! （`QraftShell::overlay` 单槽位）。设置/关于面板自己持有焦点，Esc 走
 //! `capture_key_down`，不依赖 gpui-component 的 Dialog 栈；M2 换成正式
-//! 模态栈时只需替换外壳，内容函数可原样复用。
-
-use std::time::Duration;
+//! 模态栈时只需替换外壳，内容函数可原样复用。动效对齐 Argus：遮罩
+//! 167ms、面板入场 83ms 淡入、退场 100ms 淡出。
 
 use gpui::component::input::Input;
 use gpui::component::{ActiveTheme, Icon, Sizable};
@@ -17,21 +16,23 @@ use gpui::{
 };
 
 use crate::i18n;
+use crate::ui::motion;
 use crate::ui::shell::{Overlay, QraftShell};
 
 const COMMAND_PALETTE_WIDTH: f32 = 768.;
 const COMMAND_PALETTE_HEIGHT: f32 = 560.;
 
-/// 渲染当前浮层（含遮罩）。
+/// 渲染当前浮层（含遮罩）。`leaving` 为真时只播退场画面，不再响应拖动。
 pub fn render(
     shell: &QraftShell,
     overlay: Overlay,
+    leaving: bool,
     window: &mut Window,
     cx: &Context<QraftShell>,
 ) -> AnyElement {
     let viewport = crate::ui::tools::config::viewport_size(window);
     let rect = shell.overlay_rect(overlay, viewport);
-    let panel = match overlay {
+    let content = match overlay {
         Overlay::CommandPalette => command_palette(shell, cx),
         Overlay::Settings => crate::ui::settings::render(shell, window, cx),
         Overlay::About => crate::ui::about::render(shell, cx),
@@ -47,13 +48,59 @@ pub fn render(
             .w(px(rect.width))
             .h(px(rect.height))
             .flex()
-            .child(panel)
+            .child(content)
+    } else {
+        div().flex().child(content)
+    };
+
+    let panel: AnyElement = if cx.reduce_motion() {
+        panel.into_any_element()
+    } else if leaving {
+        panel
+            .with_animation(
+                "qraft-panel-out",
+                Animation::new(motion::PANEL_EXIT_FADE),
+                |this, progress| this.opacity(1.0 - progress),
+            )
             .into_any_element()
     } else {
         panel
+            .with_animation(
+                "qraft-panel-in",
+                Animation::new(motion::PANEL_ENTER_FADE),
+                Styled::opacity,
+            )
+            .into_any_element()
     };
 
-    let layer = div()
+    // 遮罩单独做 167ms 淡入 / 淡出，与面板入场 83ms / 退场 100ms 分离。
+    let scrim = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .bg(hsla(0., 0., 0., 0.35));
+    let scrim: AnyElement = if cx.reduce_motion() {
+        scrim.into_any_element()
+    } else if leaving {
+        scrim
+            .with_animation(
+                "qraft-scrim-out",
+                Animation::new(motion::SCRIM_FADE),
+                |this, progress| this.opacity(1.0 - progress),
+            )
+            .into_any_element()
+    } else {
+        scrim
+            .with_animation(
+                "qraft-scrim-in",
+                Animation::new(motion::SCRIM_FADE),
+                Styled::opacity,
+            )
+            .into_any_element()
+    };
+
+    div()
         .id("qraft-overlay")
         .test_support()
         .absolute()
@@ -63,7 +110,6 @@ pub fn render(
         .flex()
         .items_center()
         .justify_center()
-        .bg(hsla(0., 0., 0., 0.35))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, window, cx| {
@@ -82,20 +128,9 @@ pub fn render(
             MouseButton::Left,
             cx.listener(|this: &mut QraftShell, _, _, cx| this.end_overlay_drag(cx)),
         )
-        .child(panel);
-
-    // 遮罩淡入 167ms（Argus scrim 同档）；减少动效时直接呈现。
-    if cx.reduce_motion() {
-        layer.into_any_element()
-    } else {
-        layer
-            .with_animation(
-                "qraft-overlay-fade",
-                Animation::new(Duration::from_millis(167)),
-                Styled::opacity,
-            )
-            .into_any_element()
-    }
+        .child(scrim)
+        .child(panel)
+        .into_any_element()
 }
 
 /// 面板骨架：固定宽高、圆角边框、焦点与 Esc 处理。
