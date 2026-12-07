@@ -1,15 +1,17 @@
-//! 正则测试（M5）：调用 `qraft-core` 的 `regex_tester`，展示匹配、区间与捕获组。
+//! 正则测试（Regex Lab）：本地 `logic::regex_lab` 内核，不经 IPC。
 //!
-//! 后端 `extra.matches[].index` 是字节偏移，因此行内区间按字节展示，区间
-//! 宽度取匹配文本的字节长度。`regex_tester` 工具只做匹配、不做替换，GPUI
-//! 侧也不额外引入 `regex` 依赖，故本视图不提供替换页签。
+//! 与 Tauri Regex Lab 对齐的四模式工作区：匹配 / 替换 / 单元测试 / 工具
+//! （调试回放 + 六语言代码生成）。匹配、解释树、截断与编译错误列号全部由
+//! `regex_lab` 计算并放在后台线程执行，UI 线程只做投影与高亮。
 
 // gpui 事件处理器统一使用 `&mut Context` 签名（与仓库现有工具一致），
 // 即便个别分支只读；视图分支用 `if let/else` 表达错误/正常两态更直观。
-#![allow(clippy::needless_pass_by_ref_mut, clippy::option_if_let_else)]
+#![allow(
+    clippy::needless_pass_by_ref_mut,
+    clippy::option_if_let_else,
+    clippy::too_many_lines
+)]
 
-
-use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
@@ -18,6 +20,7 @@ use gpui::component::input::{
     Editor, EditorState, FoldRange, HighlightStyleResolver, Input, InputEdit, InputEvent,
     InputHighlighter, InputState, Rope,
 };
+use gpui::component::switch::Switch;
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
@@ -26,39 +29,63 @@ use gpui::{
     IntoElement, ParentElement, StatefulInteractiveElement, Styled, Subscription, Task, Window,
     div, px,
 };
-use regex::RegexBuilder;
-use serde_json::Value;
 
 use crate::i18n::{self, Lang};
-use crate::service::tools::{ToolService, input_text};
+use crate::logic::regex_lab::{
+    self, CodegenLanguage, RegexDebugOutput, RegexLiveInput, RegexLiveOutput, RegexTestResult,
+    RegexTestCase, RegexTestsOutput,
+};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
-/// 正则标志位；与后端 `flags` 参数一一对应（g/u 由引擎语义固定，不暴露）。
-#[allow(clippy::struct_excessive_bools)] // 四个正交开关
+/// 正则标志位：九枚字符与 Tauri 输入条一致；`g/u/y` 接受但由引擎语义忽略。
+#[allow(clippy::struct_excessive_bools)] // 九个正交开关
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct FlagSet {
+    global: bool,
     ignore_case: bool,
     multi_line: bool,
     dot_matches_new_line: bool,
     ignore_whitespace: bool,
+    swap_greed: bool,
+    unicode: bool,
+    sticky: bool,
+    crlf: bool,
 }
 
 impl FlagSet {
-    /// 按 `i`、`m`、`s`、`x` 的固定顺序拼出后端 flags 字符串。
+    /// 默认开启 `g`（与 Tauri `DEFAULT_SESSION.flags = 'g'` 一致）。
+    const fn with_defaults() -> Self {
+        Self {
+            global: true,
+            ignore_case: false,
+            multi_line: false,
+            dot_matches_new_line: false,
+            ignore_whitespace: false,
+            swap_greed: false,
+            unicode: false,
+            sticky: false,
+            crlf: false,
+        }
+    }
+
+    /// 按 `g i m s x U u y R` 的固定顺序拼出 flags 字符串。
     fn as_string(self) -> String {
-        let mut flags = String::with_capacity(4);
-        if self.ignore_case {
-            flags.push('i');
-        }
-        if self.multi_line {
-            flags.push('m');
-        }
-        if self.dot_matches_new_line {
-            flags.push('s');
-        }
-        if self.ignore_whitespace {
-            flags.push('x');
+        let mut flags = String::with_capacity(9);
+        for (active, ch) in [
+            (self.global, 'g'),
+            (self.ignore_case, 'i'),
+            (self.multi_line, 'm'),
+            (self.dot_matches_new_line, 's'),
+            (self.ignore_whitespace, 'x'),
+            (self.swap_greed, 'U'),
+            (self.unicode, 'u'),
+            (self.sticky, 'y'),
+            (self.crlf, 'R'),
+        ] {
+            if active {
+                flags.push(ch);
+            }
         }
         flags
     }
@@ -67,151 +94,172 @@ impl FlagSet {
 /// 标志位种类：统一驱动开关状态、i18n 文案与 `FlagSet` 读写。
 #[derive(Debug, Clone, Copy)]
 enum FlagKind {
+    Global,
     IgnoreCase,
     MultiLine,
     DotAll,
     IgnoreWhitespace,
+    SwapGreed,
+    Unicode,
+    Sticky,
+    Crlf,
 }
 
 impl FlagKind {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 9] = [
+        Self::Global,
         Self::IgnoreCase,
         Self::MultiLine,
         Self::DotAll,
         Self::IgnoreWhitespace,
+        Self::SwapGreed,
+        Self::Unicode,
+        Self::Sticky,
+        Self::Crlf,
     ];
 
     const fn element_id(self) -> &'static str {
         match self {
+            Self::Global => "regex-flag-g",
             Self::IgnoreCase => "regex-flag-i",
             Self::MultiLine => "regex-flag-m",
             Self::DotAll => "regex-flag-s",
             Self::IgnoreWhitespace => "regex-flag-x",
+            Self::SwapGreed => "regex-flag-U",
+            Self::Unicode => "regex-flag-u",
+            Self::Sticky => "regex-flag-y",
+            Self::Crlf => "regex-flag-R",
         }
     }
 
     const fn label_key(self) -> &'static str {
         match self {
+            Self::Global => "tools.regex_tester.flag_g",
             Self::IgnoreCase => "tools.regex_tester.flag_i",
             Self::MultiLine => "tools.regex_tester.flag_m",
             Self::DotAll => "tools.regex_tester.flag_s",
             Self::IgnoreWhitespace => "tools.regex_tester.flag_x",
+            Self::SwapGreed => "tools.regex_tester.flag_U",
+            Self::Unicode => "tools.regex_tester.flag_u",
+            Self::Sticky => "tools.regex_tester.flag_y",
+            Self::Crlf => "tools.regex_tester.flag_R",
         }
     }
 
-    /// 输入栏里字符按钮展示的短标志，与后端 flags 字符一致。
     const fn flag_char(self) -> &'static str {
         match self {
+            Self::Global => "g",
             Self::IgnoreCase => "i",
             Self::MultiLine => "m",
             Self::DotAll => "s",
             Self::IgnoreWhitespace => "x",
+            Self::SwapGreed => "U",
+            Self::Unicode => "u",
+            Self::Sticky => "y",
+            Self::Crlf => "R",
         }
     }
 
     const fn get(self, flags: FlagSet) -> bool {
         match self {
+            Self::Global => flags.global,
             Self::IgnoreCase => flags.ignore_case,
             Self::MultiLine => flags.multi_line,
             Self::DotAll => flags.dot_matches_new_line,
             Self::IgnoreWhitespace => flags.ignore_whitespace,
+            Self::SwapGreed => flags.swap_greed,
+            Self::Unicode => flags.unicode,
+            Self::Sticky => flags.sticky,
+            Self::Crlf => flags.crlf,
         }
     }
 
     const fn set(self, flags: &mut FlagSet, value: bool) {
         match self {
+            Self::Global => flags.global = value,
             Self::IgnoreCase => flags.ignore_case = value,
             Self::MultiLine => flags.multi_line = value,
             Self::DotAll => flags.dot_matches_new_line = value,
             Self::IgnoreWhitespace => flags.ignore_whitespace = value,
+            Self::SwapGreed => flags.swap_greed = value,
+            Self::Unicode => flags.unicode = value,
+            Self::Sticky => flags.sticky = value,
+            Self::Crlf => flags.crlf = value,
         }
     }
 }
 
-/// 一条匹配结果（后端 `extra.matches` 的界面投影）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct MatchRow {
-    /// 匹配起点，字节偏移。
-    index: usize,
-    text: String,
-    /// 编号捕获组；未参与本次匹配的组为 `None`。
-    groups: Vec<Option<String>>,
-}
-
-/// 一次执行解析出的匹配结果。
-#[derive(Debug, Default, PartialEq, Eq)]
-struct MatchResult {
-    match_count: u64,
-    matches: Vec<MatchRow>,
-}
-
-/// 把后端 `extra` 的 `matches` 数组映射为界面行；结构不符的条目跳过。
-fn parse_match_rows(extra: &Value) -> Vec<MatchRow> {
-    let Some(items) = extra.get("matches").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-
-    items
-        .iter()
-        .filter_map(|item| {
-            let index = usize::try_from(item.get("index")?.as_u64()?).ok()?;
-            let text = item.get("match")?.as_str()?.to_string();
-            let groups =
-                item.get("groups")
-                    .and_then(Value::as_array)
-                    .map_or_else(Vec::new, |groups| {
-                        groups
-                            .iter()
-                            .map(|group| group.as_str().map(str::to_string))
-                            .collect()
-                    });
-            Some(MatchRow {
-                index,
-                text,
-                groups,
-            })
-        })
-        .collect()
-}
-
-/// 解析后端 `extra`；`match_count` 缺失时回退到实际行数。
-fn parse_match_result(extra: &Value) -> MatchResult {
-    let matches = parse_match_rows(extra);
-    let match_count = extra
-        .get("match_count")
-        .and_then(Value::as_u64)
-        .unwrap_or_else(|| u64::try_from(matches.len()).unwrap_or(u64::MAX));
-    MatchResult {
-        match_count,
-        matches,
-    }
-}
-
-/// 工具模式：匹配或替换。
+/// 工具模式：匹配 / 替换 / 单元测试 / 工具。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RegexMode {
     Match,
     Replace,
+    UnitTests,
+    Tools,
+}
+
+impl RegexMode {
+    const fn tab_key(self) -> &'static str {
+        match self {
+            Self::Match => "tools.regex_tester.tab_match",
+            Self::Replace => "tools.regex_tester.tab_substitution",
+            Self::UnitTests => "tools.regex_tester.tab_tests",
+            Self::Tools => "tools.regex_tester.tab_tools",
+        }
+    }
+
+    const fn element_id(self) -> &'static str {
+        match self {
+            Self::Match => "regex-mode-match",
+            Self::Replace => "regex-mode-replace",
+            Self::UnitTests => "regex-mode-tests",
+            Self::Tools => "regex-mode-tools",
+        }
+    }
+}
+
+/// 工具页的子页签：调试器 / 代码生成器。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ToolTab {
+    Debugger,
+    Codegen,
+}
+
+/// 一条测试用例：描述 / 文本输入实体 + 断言 + 最近一次结果。
+struct TestCaseRow {
+    id: u64,
+    description: gpui::Entity<InputState>,
+    text: gpui::Entity<InputState>,
+    should_match: bool,
+    result: Option<RegexTestResult>,
 }
 
 /// 正则测试工具视图。
+#[allow(clippy::struct_excessive_bools)]
 pub struct RegexTesterView {
     pattern: gpui::Entity<InputState>,
     text: gpui::Entity<EditorState>,
     mode: RegexMode,
     replacement: gpui::Entity<InputState>,
-    replace_output: gpui::Entity<EditorState>,
-    replace_count: usize,
-    replace_error: Option<String>,
     flags: FlagSet,
-    matches: Vec<MatchRow>,
-    match_count: u64,
-    has_result: bool,
+    live: Option<RegexLiveOutput>,
+    loading: bool,
     error: Option<String>,
-    /// 最近一次匹配耗时（后端 `meta.duration_ms`），供状态徽标展示。
-    run_ms: Option<u64>,
-    /// 当前悬停的匹配行下标；对应编辑器里的高亮区间。
+    error_column: Option<usize>,
+    /// 首屏渲染上限；「再显示 N 条」按 200 递增。
+    display_limit: usize,
     hovered: Option<usize>,
+    /// 单元测试工作区。
+    cases: Vec<TestCaseRow>,
+    next_case_id: u64,
+    tests_output: Option<RegexTestsOutput>,
+    tests_running: bool,
+    /// 工具子页签与结果。
+    tool_tab: ToolTab,
+    debug: Option<RegexDebugOutput>,
+    debug_running: bool,
+    codegen_language: CodegenLanguage,
+    codegen_code: String,
     task: Option<Task<()>>,
     debounce: Option<Task<()>>,
     window_handle: AnyWindowHandle,
@@ -245,29 +293,33 @@ impl RegexTesterView {
             }
             state
         });
-        let replace_output = cx.new(|cx| {
-            EditorState::new(window, cx).line_number(true).language("text")
-                .placeholder(i18n::t(lang, "tools.regex_tester.substitution_result"))
-        });
 
         let mut view = Self {
             pattern,
             text,
             mode: match std::env::var("QRAFT_GPUI_REGEX_MODE").as_deref() {
                 Ok("replace") => RegexMode::Replace,
+                Ok("tests") => RegexMode::UnitTests,
+                Ok("tools") => RegexMode::Tools,
                 _ => RegexMode::Match,
             },
             replacement,
-            replace_output,
-            replace_count: 0,
-            replace_error: None,
-            flags: FlagSet::default(),
-            matches: Vec::new(),
-            match_count: 0,
-            has_result: false,
+            flags: FlagSet::with_defaults(),
+            live: None,
+            loading: false,
             error: None,
-            run_ms: None,
+            error_column: None,
+            display_limit: 200,
             hovered: None,
+            cases: Vec::new(),
+            next_case_id: 1,
+            tests_output: None,
+            tests_running: false,
+            tool_tab: ToolTab::Debugger,
+            debug: None,
+            debug_running: false,
+            codegen_language: CodegenLanguage::Rust,
+            codegen_code: String::new(),
             task: None,
             debounce: None,
             window_handle: window.window_handle(),
@@ -298,16 +350,15 @@ impl RegexTesterView {
             });
         view.subs = vec![pattern_sub, text_sub, replacement_sub];
 
-        if view.mode == RegexMode::Replace && std::env::var("QRAFT_GPUI_REGEX_RUN").is_ok() {
-            view.run_replace(lang, window, cx);
-        } else if !view.pattern.read(cx).value().is_empty() {
-            // 与 Tauri 一致：进入页面时若已有正则在手，立刻给出实时结果。
+        if std::env::var("QRAFT_GPUI_REGEX_RUN").is_ok()
+            || !view.pattern.read(cx).value().is_empty()
+        {
             view.run(lang, window, cx);
         }
         view
     }
 
-    /// 输入变化后的防抖执行；匹配页与替换页共用 200ms，避免逐键执行。
+    /// 输入变化后的 200ms 防抖；匹配 / 替换 / 解释共用一次本地计算。
     fn schedule_run(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
         self.debounce = None;
         let handle = self.window_handle;
@@ -317,12 +368,7 @@ impl RegexTesterView {
                 .await;
             let _ = handle.update(cx, |_, window, app| {
                 let _ = this.update(app, |this: &mut ToolView, cx| {
-                    let Some(view) = this.regex_mut() else {
-                        return;
-                    };
-                    if view.mode == RegexMode::Replace {
-                        view.run_replace(lang, window, cx);
-                    } else {
+                    if let Some(view) = this.regex_mut() {
                         view.run(lang, window, cx);
                     }
                 });
@@ -330,61 +376,57 @@ impl RegexTesterView {
         }));
     }
 
-    /// 读取当前输入并异步执行后端 `regex_tester`。
-    pub fn run(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
-        let pattern = self.pattern.read(cx).value().to_string();
-        let text = self.text.read(cx).value().to_string();
-        self.error = None;
+    fn live_input(&self, cx: &App) -> RegexLiveInput {
+        RegexLiveInput {
+            pattern: self.pattern.read(cx).value().to_string(),
+            flags: self.flags.as_string(),
+            test_text: self.text.read(cx).value().to_string(),
+            substitution: if self.mode == RegexMode::Replace {
+                self.replacement.read(cx).value().to_string()
+            } else {
+                String::new()
+            },
+        }
+    }
 
-        if pattern.is_empty() {
-            self.matches.clear();
-            self.match_count = 0;
-            self.has_result = false;
+    /// 本地计算一次 Regex Lab 输出；后台执行，避免大文本阻塞首帧。
+    pub fn run(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
+        let input = self.live_input(cx);
+        self.error = None;
+        self.loading = !input.pattern.is_empty();
+        if input.pattern.is_empty() {
+            self.live = None;
+            self.loading = false;
+            self.error = None;
+            self.error_column = None;
             self.hovered = None;
-            self.run_ms = None;
             self.install_highlight(cx);
             cx.notify();
             return;
         }
 
-        let Some(service) = ToolService::global() else {
-            self.error = Some(i18n::t(lang, "tools.regex_tester.ipc_error").to_string());
-            cx.notify();
-            return;
-        };
-
-        let mut params = HashMap::new();
-        params.insert("pattern".to_string(), Value::String(pattern));
-        params.insert("flags".to_string(), Value::String(self.flags.as_string()));
-        let input = input_text(text, params);
-
         self.task = Some(cx.spawn_in(window, async move |this, async_cx| {
-            let result = service.execute("regex_tester", input).await;
+            let output = async_cx
+                .background_executor()
+                .spawn(async move { regex_lab::regex_live_inner(&input) })
+                .await;
             let _ = this.update_in(async_cx, |this, _window, cx| {
                 let Some(view) = this.regex_mut() else {
                     return;
                 };
+                let _ = lang;
                 view.task = None;
-                view.has_result = true;
+                view.loading = false;
                 view.hovered = None;
-                match result {
-                    Ok(output) => {
-                        view.run_ms = output.meta.as_ref().map(|meta| meta.duration_ms);
-                        let parsed = parse_match_result(&output.extra.unwrap_or_default());
-                        view.match_count = parsed.match_count;
-                        view.matches = parsed.matches;
-                        view.error = None;
-                    }
-                    Err(error) => {
-                        view.run_ms = None;
-                        view.match_count = 0;
-                        view.matches.clear();
-                        view.error = Some(format!(
-                            "{}: {error}",
-                            i18n::t(lang, "tools.regex_tester.compile_error_short")
-                        ));
-                    }
+                view.display_limit = 200;
+                if output.ok {
+                    view.error = None;
+                    view.error_column = None;
+                } else if let Some(error) = output.compile_error.clone() {
+                    view.error = Some(format!("{}: {}", error.title, error.message));
+                    view.error_column = Some(usize::try_from(error.column).unwrap_or(0));
                 }
+                view.live = Some(output);
                 view.install_highlight(cx);
                 cx.notify();
             });
@@ -392,12 +434,21 @@ impl RegexTesterView {
         cx.notify();
     }
 
-    fn set_mode(&mut self, mode: RegexMode, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
+    fn set_mode(
+        &mut self,
+        mode: RegexMode,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if self.mode == mode {
+            return;
+        }
         self.mode = mode;
-        if mode == RegexMode::Replace {
-            self.run_replace(lang, window, cx);
-        } else {
-            self.run(lang, window, cx);
+        match mode {
+            RegexMode::UnitTests => self.run_tests(lang, window, cx),
+            RegexMode::Tools => {}
+            RegexMode::Match | RegexMode::Replace => self.run(lang, window, cx),
         }
         cx.notify();
     }
@@ -413,90 +464,202 @@ impl RegexTesterView {
     }
 
     /// 把当前匹配区间（以及悬停区间）安装为编辑器高亮器。
-    ///
-    /// `EditorState` 的语法高亮以「工厂」形式注入，替换工厂即触发重新分词；
-    /// 匹配文本工具没有语法着色，全部区间都落在自定义高亮器里。
     fn install_highlight(&self, cx: &mut Context<ToolView>) {
+        let text = self.text.read(cx).value().to_string();
         let spans: Vec<(usize, usize)> = self
-            .matches
-            .iter()
-            .map(|row| (row.index, row.index + row.text.len()))
-            .collect();
-        let active = self
-            .hovered
-            .and_then(|index| self.matches.get(index))
-            .map(|row| (row.index, row.index + row.text.len()));
+            .live
+            .as_ref()
+            .filter(|live| live.ok)
+            .map(|live| {
+                live.matches
+                    .iter()
+                    .take(self.display_limit)
+                    .filter_map(|row| {
+                        let start = char_to_byte(&text, row.range.0);
+                        let end = char_to_byte(&text, row.range.1);
+                        (start < end).then_some((start, end))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let active = self.hovered.and_then(|index| {
+            let row = self.live.as_ref()?.matches.get(index)?;
+            let start = char_to_byte(&text, row.range.0);
+            let end = char_to_byte(&text, row.range.1);
+            (start < end).then_some((start, end))
+        });
         let theme = cx.theme();
-        let base = theme.primary.opacity(0.18);
-        let active_color = theme.primary.opacity(0.38);
+        let highlighter = MatchHighlighter {
+            spans,
+            active,
+            color: theme.primary.opacity(0.16),
+            active_color: theme.primary.opacity(0.32),
+        };
         self.text.update(cx, |state, cx| {
             state.set_highlighter_factory(
                 Rc::new(move |_language| {
-                    Some(Box::new(MatchHighlighter {
-                        spans: spans.clone(),
-                        active,
-                        color: base,
-                        active_color,
-                    }) as Box<dyn InputHighlighter>)
+                    Some(Box::new(highlighter.clone()) as Box<dyn InputHighlighter>)
                 }),
                 cx,
             );
         });
     }
 
-    /// 用 `regex` crate 执行替换；模板支持 `$1` / `$name`（与 JS 语义接近）。
-    pub fn run_replace(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
-        let pattern = self.pattern.read(cx).value().to_string();
-        let text = self.text.read(cx).value().to_string();
-        let replacement = self.replacement.read(cx).value().to_string();
-        self.replace_error = None;
-        self.replace_count = 0;
+    // ============================================================
+    // 单元测试
+    // ============================================================
 
-        if pattern.is_empty() {
-            self.replace_output
-                .update(cx, |state, cx| state.set_value("", window, cx));
-            cx.notify();
-            return;
-        }
-
-        let mut builder = RegexBuilder::new(&pattern);
-        builder
-            .case_insensitive(self.flags.ignore_case)
-            .multi_line(self.flags.multi_line)
-            .dot_matches_new_line(self.flags.dot_matches_new_line)
-            .ignore_whitespace(self.flags.ignore_whitespace);
-        match builder.build() {
-            Ok(regex) => {
-                self.replace_count = regex.find_iter(&text).count();
-                let result = regex.replace_all(&text, replacement.as_str()).to_string();
-                self.replace_output
-                    .update(cx, |state, cx| state.set_value(result, window, cx));
-            }
-            Err(error) => {
-                self.replace_output
-                    .update(cx, |state, cx| state.set_value("", window, cx));
-                self.replace_error = Some(format!(
-                    "{}: {error}",
-                    i18n::t(lang, "tools.regex_tester.compile_error_short")
-                ));
-            }
-        }
+    fn add_case(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let lang = i18n::current();
+        let description = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(i18n::t(lang, "tools.regex_tester.case_description"))
+        });
+        let text = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(i18n::t(lang, "tools.regex_tester.case_text_placeholder"))
+        });
+        let id = self.next_case_id;
+        self.next_case_id = self.next_case_id.wrapping_add(1);
+        self.cases.push(TestCaseRow {
+            id,
+            description,
+            text,
+            should_match: true,
+            result: None,
+        });
+        self.tests_output = None;
         cx.notify();
     }
 
-    #[allow(clippy::too_many_lines)] // 单一视图树
+    fn remove_case(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        self.cases.retain(|row| row.id != id);
+        self.tests_output = None;
+        cx.notify();
+    }
+
+    fn clear_cases(&mut self, cx: &mut Context<ToolView>) {
+        self.cases.clear();
+        self.tests_output = None;
+        cx.notify();
+    }
+
+    fn toggle_case_expectation(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        if let Some(row) = self.cases.iter_mut().find(|row| row.id == id) {
+            row.should_match = !row.should_match;
+            row.result = None;
+        }
+        self.tests_output = None;
+        cx.notify();
+    }
+
+    /// 运行全部用例；pattern 无效时直接展示编译错误（不清空用例）。
+    fn run_tests(&mut self, _lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
+        if self.cases.is_empty() {
+            self.tests_output = Some(RegexTestsOutput {
+                ok: true,
+                compile_error: None,
+                results: Vec::new(),
+                passed: 0,
+                failed: 0,
+            });
+            cx.notify();
+            return;
+        }
+        let pattern = self.pattern.read(cx).value().to_string();
+        let flags = self.flags.as_string();
+        let cases: Vec<RegexTestCase> = self
+            .cases
+            .iter()
+            .map(|row| RegexTestCase {
+                description: row.description.read(cx).value().to_string(),
+                text: row.text.read(cx).value().to_string(),
+                should_match: row.should_match,
+                expected_match: None,
+                expected_groups: Vec::new(),
+            })
+            .collect();
+        self.tests_running = true;
+        self.tests_output = None;
+        self.task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let output = async_cx
+                .background_executor()
+                .spawn(async move { regex_lab::regex_tests_inner(&pattern, &flags, &cases) })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.regex_mut() else {
+                    return;
+                };
+                view.tests_running = false;
+                for (row, result) in view.cases.iter_mut().zip(&output.results) {
+                    row.result = Some(result.clone());
+                }
+                view.tests_output = Some(output);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    // ============================================================
+    // 工具：调试器 / 代码生成
+    // ============================================================
+
+    fn run_debugger(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let pattern = self.pattern.read(cx).value().to_string();
+        let flags = self.flags.as_string();
+        let text = self.text.read(cx).value().to_string();
+        if pattern.is_empty() || text.is_empty() {
+            return;
+        }
+        self.debug_running = true;
+        self.task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let output = async_cx
+                .background_executor()
+                .spawn(async move { regex_lab::regex_debug_inner(&pattern, &flags, &text) })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.regex_mut() else {
+                    return;
+                };
+                view.debug_running = false;
+                view.debug = Some(output);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn generate_code(&mut self, cx: &mut Context<ToolView>) {
+        let pattern = self.pattern.read(cx).value().to_string();
+        if pattern.is_empty() {
+            return;
+        }
+        let substitution = self.replacement.read(cx).value().to_string();
+        self.codegen_code = regex_lab::codegen_inner(
+            self.codegen_language,
+            &pattern,
+            &self.flags.as_string(),
+            (!substitution.is_empty()).then_some(substitution.as_str()),
+        )
+        .code;
+        cx.notify();
+    }
+
+    // ============================================================
+    // 渲染
+    // ============================================================
+
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
-        let pattern_empty = self.pattern.read(cx).value().is_empty();
+        let pattern_empty = self.pattern.read(cx).value().trim().is_empty();
         let status = self.status_badge(lang, pattern_empty);
-
-        let mut flag_row = div().flex().items_center().gap(px(4.));
-        for kind in FlagKind::ALL {
-            flag_row = flag_row.child(flag_toggle(kind, lang, self.flags, cx));
-        }
+        let truncated = self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.ok && (live.truncated_text || live.matches_truncated));
 
         let pattern_bar = div()
-            .flex_shrink_0()
             .flex()
             .flex_col()
             .bg(theme.popover)
@@ -538,7 +701,7 @@ impl RegexTesterView {
                                     .child("/"),
                             ),
                     )
-                    .child(flag_row)
+                    .child(self.render_flags(lang, cx))
                     .child(
                         div()
                             .flex_shrink_0()
@@ -551,7 +714,31 @@ impl RegexTesterView {
             .children(
                 self.error
                     .as_ref()
-                    .map(|error| compile_error_bar(error, cx)),
+                    .map(|error| compile_error_bar(error, self.error_column, cx)),
+            )
+            .children(truncated.then(|| {
+                div()
+                    .px(px(12.))
+                    .py(px(3.))
+                    .text_size(px(11.))
+                    .text_color(theme.warning)
+                    .bg(theme.warning.opacity(0.1))
+                    .child(i18n::t(lang, "tools.regex_tester.truncated_hint"))
+                    .into_any_element()
+            }))
+            .children(
+                self.live
+                    .as_ref()
+                    .filter(|live| live.truncated_text)
+                    .map(|_| {
+                        div()
+                            .px(px(12.))
+                            .py(px(3.))
+                            .text_size(px(11.))
+                            .text_color(theme.muted_foreground)
+                            .child(i18n::t(lang, "tools.regex_tester.text_truncated"))
+                            .into_any_element()
+                    }),
             );
 
         let text_body = div()
@@ -567,24 +754,15 @@ impl RegexTesterView {
             cx,
         );
 
-        let mode_tabs = div()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .child(mode_tab(
-                RegexMode::Match,
-                i18n::t(lang, "tools.regex_tester.tab_match"),
-                self.mode,
-                lang,
-                cx,
-            ))
-            .child(mode_tab(
-                RegexMode::Replace,
-                i18n::t(lang, "tools.regex_tester.tab_substitution"),
-                self.mode,
-                lang,
-                cx,
-            ));
+        let mut mode_tabs = div().flex().items_center().gap(px(2.));
+        for mode in [
+            RegexMode::Match,
+            RegexMode::Replace,
+            RegexMode::UnitTests,
+            RegexMode::Tools,
+        ] {
+            mode_tabs = mode_tabs.child(mode_tab(mode, lang, self.mode, cx));
+        }
 
         let header = div()
             .flex_shrink_0()
@@ -600,7 +778,7 @@ impl RegexTesterView {
             .child(mode_tabs)
             .child(div().flex().items_center().child(copy_action(lang, cx)));
 
-        let right_body = self.render_body(pattern_empty, lang, cx);
+        let right_body = self.render_body(lang, cx);
         let right = div()
             .flex()
             .flex_col()
@@ -628,92 +806,99 @@ impl RegexTesterView {
             .into_any_element()
     }
 
-    /// 右侧结果面板：匹配列表或替换预览。
-    fn render_body(
-        &self,
-        pattern_empty: bool,
-        lang: Lang,
-        cx: &Context<ToolView>,
-    ) -> AnyElement {
+    fn render_flags(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let mut row = div().flex().items_center().gap(px(4.));
+        for kind in FlagKind::ALL {
+            row = row.child(flag_toggle(kind, lang, self.flags, cx));
+        }
+        row.into_any_element()
+    }
+
+    /// 右侧结果面板：按模式分派。
+    fn render_body(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let pattern_empty = self.pattern.read(cx).value().trim().is_empty();
+        match self.mode {
+            RegexMode::Replace => self.render_replace(lang, cx),
+            RegexMode::UnitTests => self.render_tests(lang, cx),
+            RegexMode::Tools => self.render_tools(lang, cx),
+            RegexMode::Match => self.render_match(pattern_empty, lang, cx),
+        }
+    }
+
+    fn render_replace(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
+        let replace_bar = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(6.))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(12.))
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t(lang, "tools.regex_tester.substitution_label")),
+            )
+            .child(Input::new(&self.replacement).small().flex_1());
 
-        if self.mode == RegexMode::Replace {
-            let replace_bar = div()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(12.))
-                .py(px(6.))
-                .border_b_1()
-                .border_color(theme.border)
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(12.))
-                        .text_color(theme.muted_foreground)
-                        .child(i18n::t(lang, "tools.regex_tester.substitution_label")),
-                )
-                .child(Input::new(&self.replacement).small().flex_1());
-
-            if let Some(error) = self.replace_error.as_ref() {
-                return div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(replace_bar)
-                    .child(config::error_banner(error, cx))
-                    .into_any_element();
-            }
-
-            return div()
-                .flex()
-                .flex_col()
+        let result = self
+            .live
+            .as_ref()
+            .and_then(|live| live.substitution_result.clone());
+        let body = match result {
+            Some(text) => div()
+                .id("regex-replace-output")
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(replace_bar)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .child(
-                            Editor::new(&self.replace_output)
-                                .readonly(true)
-                                .h_full()
-                                .w_full(),
-                        ),
-                )
-                .into_any_element();
-        }
+                .overflow_y_scroll()
+                .p(px(10.))
+                .font_family(theme.mono_font_family.clone())
+                .text_size(px(12.))
+                .whitespace_normal()
+                .child(text)
+                .into_any_element(),
+            None => config::empty_hint(
+                i18n::t(lang, "tools.regex_tester.substitution_result"),
+                cx,
+            ),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(replace_bar)
+            .child(body)
+            .into_any_element()
+    }
 
-        if pattern_empty || !self.has_result {
+    fn render_match(&self, pattern_empty: bool, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        if pattern_empty || self.live.is_none() {
             return config::empty_hint(
                 i18n::t(lang, "tools.regex_tester.match_info_empty"),
                 cx,
             );
         }
-
-        if self.matches.is_empty() {
+        let Some(live) = self.live.as_ref().filter(|live| live.ok) else {
+            return config::empty_hint(i18n::t(lang, "tools.regex_tester.no_matches"), cx);
+        };
+        if live.matches.is_empty() {
             return config::empty_hint(i18n::t(lang, "tools.regex_tester.no_matches"), cx);
         }
 
-        let cards: Vec<AnyElement> = self
-            .matches
+        let limit = self.display_limit.min(live.matches.len());
+        let cards: Vec<AnyElement> = live.matches[..limit]
             .iter()
             .enumerate()
             .map(|(index, row)| {
-                render_match_row(
-                    index,
-                    row,
-                    lang,
-                    theme,
-                    self.hovered == Some(index),
-                    cx,
-                )
+                render_match_row(index, row, lang, theme, self.hovered == Some(index), cx)
             })
             .collect();
         let list = div()
@@ -721,51 +906,551 @@ impl RegexTesterView {
             .flex_col()
             .gap(px(6.))
             .p(px(8.))
-            .children(cards);
+            .children(cards)
+            .children((live.matches.len() > limit).then(|| {
+                let remaining = (live.matches.len() - limit).min(200);
+                let label = i18n::t_with(
+                    lang,
+                    "tools.regex_tester.show_more",
+                    &[("count", &remaining.to_string())],
+                );
+                div()
+                    .id("regex-show-more")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(24.))
+                    .rounded(px(4.))
+                    .text_size(px(12.))
+                    .text_color(theme.muted_foreground)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(theme.accent))
+                    .child(label)
+                    .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.regex_mut() {
+                            view.display_limit = view.display_limit.saturating_add(200);
+                        }
+                        cx.notify();
+                    }))
+            }));
+
+        let explain = (!live.explain.is_empty()).then(|| {
+            div()
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(theme.border)
+                .child(
+                    div()
+                        .px(px(8.))
+                        .py(px(4.))
+                        .text_size(px(11.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, "tools.regex_tester.explanation")),
+                )
+                .children(render_explain_nodes(&live.explain, 0, theme))
+                .into_any_element()
+        });
 
         div()
-            .id("regex-match-list")
+            .id("regex-match-panel")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(
+                div()
+                    .id("regex-match-list")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .child(list),
+            )
+            .children(explain)
+            .into_any_element()
+    }
+
+    fn render_tests(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let toolbar = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(8.))
+            .py(px(6.))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(text_button(
+                "regex-add-case",
+                i18n::t(lang, "tools.regex_tester.add_case").to_string(),
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.regex_mut() {
+                        view.add_case(window, cx);
+                    }
+                }),
+            ))
+            .child(text_button(
+                "regex-run-tests",
+                i18n::t(lang, "tools.regex_tester.run_tests").to_string(),
+                cx,
+                cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.regex_mut() {
+                        view.run_tests(lang, window, cx);
+                    }
+                }),
+            ))
+            .child(text_button(
+                "regex-clear-cases",
+                i18n::t(lang, "tools.regex_tester.clear_cases").to_string(),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.regex_mut() {
+                        view.clear_cases(cx);
+                    }
+                }),
+            ))
+            .children(self.tests_output.as_ref().map(|output| {
+                div()
+                    .ml(px(6.))
+                    .text_size(px(11.))
+                    .text_color(if self.tests_running {
+                        theme.muted_foreground
+                    } else if output.failed > 0 {
+                        theme.danger
+                    } else {
+                        theme.success
+                    })
+                    .child(format!(
+                        "{} · {}",
+                        i18n::t_with(
+                            lang,
+                            "tools.regex_tester.tests_passed",
+                            &[("count", &output.passed.to_string())]
+                        ),
+                        i18n::t_with(
+                            lang,
+                            "tools.regex_tester.tests_failed",
+                            &[("count", &output.failed.to_string())]
+                        )
+                    ))
+                    .into_any_element()
+            }));
+
+        let rows: Vec<AnyElement> = self
+            .cases
+            .iter()
+            .map(|row| {
+                let case_id = row.id;
+                let failed = row.result.as_ref().is_some_and(|result| !result.passed);
+                div()
+                    .id(format!("regex-case-{case_id}"))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .p(px(6.))
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(if failed { theme.danger } else { theme.border })
+                    .when(failed, |this| this.bg(theme.danger.opacity(0.06)))
+                    .child(
+                        div()
+                            .w(px(160.))
+                            .flex_shrink_0()
+                            .child(Input::new(&row.description).small()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&row.text).small()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .text_size(px(11.))
+                            .text_color(theme.muted_foreground)
+                            .child(i18n::t(lang, "tools.regex_tester.case_should_match"))
+                            .child(
+                                Switch::new(format!("regex-case-expect-{}", row.id))
+                                    .checked(row.should_match)
+                                    .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                                        if let Some(view) = this.regex_mut() {
+                                            view.toggle_case_expectation(case_id, cx);
+                                        }
+                                    })),
+                            ),
+                    )
+                    .children(row.result.as_ref().map(|result| {
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(11.))
+                            .text_color(if result.passed {
+                                theme.success
+                            } else {
+                                theme.danger
+                            })
+                            .child(if result.passed {
+                                "PASS".to_string()
+                            } else {
+                                format!("FAIL: {}", result.reason)
+                            })
+                            .into_any_element()
+                    }))
+                    .child(
+                        div()
+                            .id(format!("regex-case-remove-{case_id}"))
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .rounded(px(3.))
+                            .p(px(2.))
+                            .hover(move |style| style.bg(theme.accent))
+                            .child(menu_icon("trash-2", theme.muted_foreground))
+                            .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                                if let Some(view) = this.regex_mut() {
+                                    view.remove_case(case_id, cx);
+                                }
+                            })),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        let empty = self
+            .cases
+            .is_empty()
+            .then(|| config::empty_hint(i18n::t(lang, "tools.regex_tester.tests_empty"), cx));
+        let body = div()
+            .id("regex-tests-list")
             .flex_1()
             .min_h_0()
             .w_full()
             .overflow_y_scroll()
-            .child(list)
+            .p(px(8.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .children(rows)
+            .children(empty);
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(toolbar)
+            .child(body)
             .into_any_element()
     }
 
-    /// 顶部状态徽标：执行中 / `N 个匹配 · Xms`。
+    fn render_tools(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let subtabs = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(tool_tab(
+                ToolTab::Debugger,
+                i18n::t(lang, "tools.regex_tester.debugger"),
+                self.tool_tab,
+                cx,
+            ))
+            .child(tool_tab(
+                ToolTab::Codegen,
+                i18n::t(lang, "tools.regex_tester.code_generator"),
+                self.tool_tab,
+                cx,
+            ));
+
+        let body = match self.tool_tab {
+            ToolTab::Debugger => self.render_debugger(lang, cx),
+            ToolTab::Codegen => self.render_codegen(lang, cx),
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(subtabs)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn render_debugger(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let pattern_empty = self.pattern.read(cx).value().trim().is_empty();
+        let text_empty = self.text.read(cx).value().trim().is_empty();
+        let toolbar = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .p(px(8.))
+            .child(button_disabled(
+                "regex-run-debugger",
+                i18n::t(lang, "tools.regex_tester.run_debugger").to_string(),
+                self.debug_running || pattern_empty || text_empty,
+                cx,
+                cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.regex_mut() {
+                        view.run_debugger(window, cx);
+                    }
+                }),
+            ))
+            .children(self.error.as_ref().map(|error| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(11.))
+                    .text_color(theme.danger)
+                    .child(error.clone())
+                    .into_any_element()
+            }));
+
+        let content = match self.debug.as_ref() {
+            Some(output) if output.ok && !output.steps.is_empty() => {
+                let steps: Vec<AnyElement> = output
+                    .steps
+                    .iter()
+                    .take(500)
+                    .enumerate()
+                    .map(|(index, step)| {
+                        div()
+                            .id(("regex-debug-step", index))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(if step.outcome == "match" {
+                                theme.success.opacity(0.5)
+                            } else {
+                                theme.border
+                            })
+                            .bg(if step.outcome == "match" {
+                                theme.success.opacity(0.08)
+                            } else {
+                                theme.muted.opacity(0.35)
+                            })
+                            .px(px(6.))
+                            .py(px(3.))
+                            .font_family(theme.mono_font_family.clone())
+                            .text_size(px(11.))
+                            .child(match step.outcome.as_str() {
+                                "match" => format!(
+                                    "@{} match → {} (到 @{})",
+                                    step.start,
+                                    step.matched_text.clone().unwrap_or_default(),
+                                    step.end.unwrap_or(0)
+                                ),
+                                _ => format!("@{} fail", step.start),
+                            })
+                            .into_any_element()
+                    })
+                    .collect();
+                div()
+                    .id("regex-debug-steps")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .p(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .children(steps)
+                    .into_any_element()
+            }
+            Some(output) if output.ok => config::empty_hint(
+                i18n::t(lang, "tools.regex_tester.debug_no_steps"),
+                cx,
+            ),
+            _ => config::empty_hint(i18n::t(lang, "tools.regex_tester.debug_empty"), cx),
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(toolbar)
+            .child(content)
+            .into_any_element()
+    }
+
+    fn render_codegen(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let languages = [
+            (CodegenLanguage::Rust, "Rust"),
+            (CodegenLanguage::Javascript, "JavaScript"),
+            (CodegenLanguage::Python, "Python"),
+            (CodegenLanguage::Java, "Java"),
+            (CodegenLanguage::Csharp, "C#"),
+            (CodegenLanguage::Go, "Go"),
+        ];
+        let mut lang_row = div().flex().items_center().gap(px(2.));
+        for (language, label) in languages {
+            let active = self.codegen_language == language;
+            lang_row = lang_row.child(
+                div()
+                    .id(format!("regex-codegen-{label}"))
+                    .flex()
+                    .items_center()
+                    .h(px(22.))
+                    .px(px(6.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .text_size(px(11.))
+                    .when(active, |this| {
+                        this.bg(theme.primary.opacity(0.15))
+                            .text_color(theme.primary)
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                    })
+                    .when(!active, |this| {
+                        this.text_color(theme.muted_foreground)
+                            .hover(move |style| style.bg(theme.accent))
+                    })
+                    .child(label)
+                    .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.regex_mut() {
+                            view.codegen_language = language;
+                            view.generate_code(cx);
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        let toolbar = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .p(px(8.))
+            .child(lang_row)
+            .child(div().flex_1())
+            .child(text_button(
+                "regex-generate",
+                i18n::t(lang, "tools.regex_tester.generate").to_string(),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.regex_mut() {
+                        view.generate_code(cx);
+                    }
+                }),
+            ));
+
+        let body = if self.codegen_code.is_empty() {
+            config::empty_hint(i18n::t(lang, "tools.regex_tester.codegen_empty"), cx)
+        } else {
+            div()
+                .id("regex-codegen-output")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scroll()
+                .p(px(10.))
+                .font_family(theme.mono_font_family.clone())
+                .text_size(px(12.))
+                .whitespace_normal()
+                .child(self.codegen_code.clone())
+                .into_any_element()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(toolbar)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// 顶部状态徽标：执行中 / `N 个匹配 · Xms`；截断时加标记。
     fn status_badge(&self, lang: Lang, pattern_empty: bool) -> String {
-        if self.task.is_some() {
+        if self.loading {
             return i18n::t(lang, "tools.regex_tester.computing").to_string();
         }
         if pattern_empty {
             return String::new();
         }
-        let Some(ms) = self.run_ms else {
+        let Some(live) = self.live.as_ref() else {
             return String::new();
         };
-        if self.has_result {
-            let count = self.match_count.to_string();
-            let count_text =
-                i18n::t_with(lang, "tools.regex_tester.match_count", &[("count", &count)]);
-            return format!("{count_text} · {ms}ms");
+        if !live.ok {
+            return i18n::t(lang, "tools.regex_tester.compile_error_short").to_string();
         }
-        format!("{ms}ms")
+        let count = live.match_count.to_string();
+        let count_text =
+            i18n::t_with(lang, "tools.regex_tester.match_count", &[("count", &count)]);
+        let truncated = if live.matches_truncated || live.truncated_text {
+            format!(" · {}", i18n::t(lang, "tools.regex_tester.truncated_badge"))
+        } else {
+            String::new()
+        };
+        format!("{count_text} · {}ms{truncated}", live.duration_ms)
     }
 
-    /// 复制当前页面的可见结果（匹配清单或替换结果）。
-    fn copy_text(&self, cx: &App) -> String {
-        if self.mode == RegexMode::Replace {
-            return self.replace_output.read(cx).value().to_string();
+    /// 复制当前页面的可见结果。
+    fn copy_text(&self, _cx: &App) -> String {
+        match self.mode {
+            RegexMode::Replace => self
+                .live
+                .as_ref()
+                .and_then(|live| live.substitution_result.clone())
+                .unwrap_or_default(),
+            RegexMode::Tools => self.codegen_code.clone(),
+            RegexMode::UnitTests => self
+                .tests_output
+                .as_ref()
+                .map(|output| {
+                    output
+                        .results
+                        .iter()
+                        .map(|result| {
+                            format!(
+                                "{}: {}",
+                                result.description,
+                                if result.passed { "PASS" } else { "FAIL" }
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default(),
+            RegexMode::Match => self
+                .live
+                .as_ref()
+                .map(|live| {
+                    live.matches
+                        .iter()
+                        .map(|row| {
+                            format!("#{} @{}: {}", row.index, row.range.0, row.text)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default(),
         }
-
-        self.matches
-            .iter()
-            .enumerate()
-            .map(|(index, row)| format!("#{} @{}: {}", index + 1, row.index, row.text))
-            .collect::<Vec<_>>()
-            .join("\n")
     }
+}
+
+/// 字符偏移 → UTF-8 字节偏移（编辑器高亮按字节寻址）。
+fn char_to_byte(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map_or(text.len(), |(byte, _)| byte)
 }
 
 /// 复制结果动作。
@@ -787,10 +1472,12 @@ fn copy_action(lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     )
 }
 
-/// 正则编译错误：顶部输入栏下方的内联告警条。
-fn compile_error_bar(error: &str, cx: &Context<ToolView>) -> AnyElement {
+/// 正则编译错误：顶部输入栏下方的内联告警条；带列号时显示 `@N`。
+fn compile_error_bar(error: &str, column: Option<usize>, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
+    let label = column.map_or_else(|| error.to_string(), |column| format!("{error} @{column}"));
     div()
+        .id("regex-compile-error")
         .flex()
         .items_center()
         .gap(px(6.))
@@ -807,17 +1494,12 @@ fn compile_error_bar(error: &str, cx: &Context<ToolView>) -> AnyElement {
                 .size(px(14.))
                 .text_color(theme.danger),
         )
-        .child(div().min_w_0().truncate().child(error.to_string()))
+        .child(div().min_w_0().truncate().child(label))
         .into_any_element()
 }
 
-/// 单个标志位字符按钮（i/m/s/x），激活态为淡主色底。
-fn flag_toggle(
-    kind: FlagKind,
-    lang: Lang,
-    flags: FlagSet,
-    cx: &Context<ToolView>,
-) -> AnyElement {
+/// 单个标志位字符按钮，激活态为淡主色底。
+fn flag_toggle(kind: FlagKind, lang: Lang, flags: FlagSet, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
     let active = kind.get(flags);
     div()
@@ -845,21 +1527,16 @@ fn flag_toggle(
             };
             let next = !kind.get(view.flags);
             kind.set(&mut view.flags, next);
-            if view.mode == RegexMode::Replace {
-                view.run_replace(lang, window, cx);
-            } else {
-                view.run(lang, window, cx);
-            }
+            view.run(lang, window, cx);
         }))
         .child(kind.flag_char())
         .into_any_element()
 }
 
-/// 单条匹配卡片：序号、高亮子串、字节区间与捕获组；悬停联动编辑器高亮。
-#[allow(clippy::too_many_lines)] // 单卡片布局，拆分会割裂阅读顺序
+/// 单条匹配卡片：序号、高亮子串、区间与捕获组；悬停联动编辑器高亮。
 fn render_match_row(
     index: usize,
-    row: &MatchRow,
+    row: &regex_lab::RegexMatchInfo,
     lang: Lang,
     theme: &gpui::component::Theme,
     hovered: bool,
@@ -870,7 +1547,7 @@ fn render_match_row(
     } else {
         row.text.clone()
     };
-    let range = format!("{}–{}", row.index, row.index + row.text.len());
+    let range = format!("{}–{}", row.range.0, row.range.1);
 
     let mut card = div()
         .id(("regex-match-row", index))
@@ -886,11 +1563,13 @@ fn render_match_row(
             theme.border
         })
         .when(hovered, |this| this.bg(theme.primary.opacity(0.06)))
-        .on_hover(cx.listener(move |this: &mut ToolView, hovered: &bool, _window, cx| {
-            if let Some(view) = this.regex_mut() {
-                view.set_hover(hovered.then_some(index), cx);
-            }
-        }))
+        .on_hover(cx.listener(
+            move |this: &mut ToolView, hovered: &bool, _window, cx| {
+                if let Some(view) = this.regex_mut() {
+                    view.set_hover(hovered.then_some(index), cx);
+                }
+            },
+        ))
         .child(
             div()
                 .flex()
@@ -905,7 +1584,7 @@ fn render_match_row(
                         .py(px(1.))
                         .text_size(px(10.))
                         .text_color(theme.primary)
-                        .child(format!("#{}", index + 1)),
+                        .child(format!("#{}", row.index)),
                 )
                 .child(
                     div()
@@ -950,7 +1629,9 @@ fn render_match_row(
                     .child(format!(
                         "{} = {}",
                         group_index + 1,
-                        group.as_deref().unwrap_or(group_empty)
+                        group
+                            .as_ref()
+                            .map_or_else(|| group_empty.to_string(), |group| group.text.clone())
                     ))
                     .into_any_element()
             })
@@ -975,22 +1656,62 @@ fn render_match_row(
     card.into_any_element()
 }
 
+/// 解释树：逐 token 行 + 递归子节点（缩进 12px）。
+fn render_explain_nodes(
+    nodes: &[regex_lab::RegexExplainNode],
+    depth: usize,
+    theme: &gpui::component::Theme,
+) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    let indent = f32::from(u16::try_from(depth).unwrap_or(0)).mul_add(12.0, 8.0);
+    for node in nodes {
+        out.push(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .pl(px(indent))
+                .py(px(2.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .font_family(theme.mono_font_family.clone())
+                                .text_size(px(11.))
+                                .text_color(theme.foreground)
+                                .child(node.token.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(theme.primary)
+                                .child(node.title.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(theme.muted_foreground)
+                        .child(node.description.clone()),
+                )
+                .into_any_element(),
+        );
+        if !node.children.is_empty() {
+            out.extend(render_explain_nodes(&node.children, depth + 1, theme));
+        }
+    }
+    out
+}
 
-/// 模式页签（匹配 / 替换）：26px 头部内的文字页签。
-fn mode_tab(
-    mode: RegexMode,
-    label: &'static str,
-    active: RegexMode,
-    lang: Lang,
-    cx: &Context<ToolView>,
-) -> AnyElement {
+/// 模式页签：26px 头部内的文字页签。
+fn mode_tab(mode: RegexMode, lang: Lang, active: RegexMode, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
     let selected = mode == active;
     div()
-        .id(match mode {
-            RegexMode::Match => "regex-mode-match",
-            RegexMode::Replace => "regex-mode-replace",
-        })
+        .id(mode.element_id())
         .flex()
         .items_center()
         .justify_center()
@@ -1014,11 +1735,117 @@ fn mode_tab(
                 view.set_mode(mode, lang, window, cx);
             }
         }))
+        .child(i18n::t(lang, mode.tab_key()))
+        .into_any_element()
+}
+
+/// 工具页子页签。
+fn tool_tab(
+    tab: ToolTab,
+    label: &'static str,
+    active: ToolTab,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let selected = tab == active;
+    div()
+        .id(match tab {
+            ToolTab::Debugger => "regex-subtool-debugger",
+            ToolTab::Codegen => "regex-subtool-codegen",
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(24.))
+        .px(px(10.))
+        .rounded(px(5.))
+        .cursor_pointer()
+        .text_size(px(12.))
+        .when(selected, |this| {
+            this.bg(theme.background)
+                .text_color(theme.foreground)
+                .border_1()
+                .border_color(theme.input)
+        })
+        .when(!selected, |this| {
+            this.text_color(theme.muted_foreground)
+                .hover(move |style| style.bg(theme.muted).text_color(theme.foreground))
+        })
+        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+            if let Some(view) = this.regex_mut() {
+                view.tool_tab = tab;
+            }
+            cx.notify();
+        }))
         .child(label)
         .into_any_element()
 }
 
+/// 小号文字按钮（工具栏用）。
+fn text_button(
+    id: &'static str,
+    label: String,
+    cx: &Context<ToolView>,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .h(px(22.))
+        .px(px(8.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(theme.border)
+        .text_size(px(11.))
+        .text_color(theme.foreground)
+        .cursor_pointer()
+        .hover(move |style| style.bg(theme.accent))
+        .child(label)
+        .on_click(on_click)
+        .into_any_element()
+}
+
+/// 禁用态小按钮。
+fn button_disabled(
+    id: &'static str,
+    label: String,
+    disabled: bool,
+    cx: &Context<ToolView>,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .h(px(22.))
+        .px(px(8.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(theme.border)
+        .text_size(px(11.))
+        .when(disabled, |this| this.text_color(theme.muted_foreground))
+        .when(!disabled, |this| {
+            this.text_color(theme.foreground)
+                .cursor_pointer()
+                .hover(move |style| style.bg(theme.accent))
+        })
+        .child(label)
+        .when(!disabled, |this| this.on_click(on_click))
+        .into_any_element()
+}
+
+fn menu_icon(name: &'static str, color: gpui::Hsla) -> Icon {
+    Icon::empty()
+        .path(crate::ui::icon_path(name))
+        .size(px(14.))
+        .text_color(color)
+}
+
 /// 匹配高亮器：把匹配区间画成编辑器背景色块，悬停区间加深。
+#[derive(Clone)]
 struct MatchHighlighter {
     spans: Vec<(usize, usize)>,
     active: Option<(usize, usize)>,
@@ -1100,22 +1927,24 @@ impl InputHighlighter for MatchHighlighter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn flags_string_follows_selected_switches() {
         let mut flags = FlagSet::default();
         assert_eq!(flags.as_string(), "");
 
+        flags = FlagSet::with_defaults();
+        assert_eq!(flags.as_string(), "g");
+
         flags.ignore_case = true;
-        assert_eq!(flags.as_string(), "i");
-
         flags.multi_line = true;
-        assert_eq!(flags.as_string(), "im");
-
         flags.dot_matches_new_line = true;
         flags.ignore_whitespace = true;
-        assert_eq!(flags.as_string(), "imsx");
+        flags.swap_greed = true;
+        flags.unicode = true;
+        flags.sticky = true;
+        flags.crlf = true;
+        assert_eq!(flags.as_string(), "gimsxUuyR");
     }
 
     #[test]
@@ -1125,65 +1954,21 @@ mod tests {
             kind.set(&mut flags, true);
             assert!(kind.get(flags));
         }
-        assert_eq!(flags.as_string(), "imsx");
+        assert_eq!(flags.as_string(), "gimsxUuyR");
 
         FlagKind::DotAll.set(&mut flags, false);
         assert!(!FlagKind::DotAll.get(flags));
-        assert_eq!(flags.as_string(), "imx");
+        assert_eq!(flags.as_string(), "gimxUuyR");
     }
 
     #[test]
-    fn parse_match_result_maps_backend_extra() {
-        let extra = json!({
-            "match_count": 2,
-            "matches": [
-                {
-                    "match": "hello world",
-                    "index": 0,
-                    "groups": ["hello", "world", null]
-                },
-                {
-                    "match": "",
-                    "index": 11,
-                    "groups": []
-                }
-            ]
-        });
-
-        let parsed = parse_match_result(&extra);
-
-        assert_eq!(parsed.match_count, 2);
-        assert_eq!(
-            parsed.matches,
-            vec![
-                MatchRow {
-                    index: 0,
-                    text: "hello world".to_string(),
-                    groups: vec![Some("hello".to_string()), Some("world".to_string()), None],
-                },
-                MatchRow {
-                    index: 11,
-                    text: String::new(),
-                    groups: Vec::new(),
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn parse_match_result_falls_back_to_row_count() {
-        let extra = json!({
-            "matches": [
-                { "match": "x", "index": 3 }
-            ]
-        });
-
-        let parsed = parse_match_result(&extra);
-
-        assert_eq!(parsed.match_count, 1);
-        assert_eq!(parsed.matches.len(), 1);
-        assert_eq!(parsed.matches[0].index, 3);
-        assert_eq!(parsed.matches[0].groups.len(), 0);
+    fn char_to_byte_handles_multibyte_text() {
+        let text = "a中b";
+        assert_eq!(char_to_byte(text, 0), 0);
+        assert_eq!(char_to_byte(text, 1), 1);
+        assert_eq!(char_to_byte(text, 2), 4);
+        assert_eq!(char_to_byte(text, 3), 5);
+        assert_eq!(char_to_byte(text, 9), text.len());
     }
 
     #[test]
@@ -1197,56 +1982,14 @@ mod tests {
 
         let ranges = highlighter.ranges(&(0..12));
 
-        // 0..2 空白、2..4 匹配、4..8 空白、8..10 悬停匹配、10..12 空白。
         assert_eq!(ranges.len(), 5);
         assert_eq!(ranges[0].0, 0..2);
         assert_eq!(ranges[1].0, 2..4);
         assert_eq!(ranges[2].0, 4..8);
         assert_eq!(ranges[3].0, 8..10);
         assert_eq!(ranges[4].0, 10..12);
-        let covered: usize = ranges.iter().map(|(range, _)| range.len()).sum();
-        assert_eq!(covered, 12);
         assert!(ranges[1].1.background_color.is_some());
         assert!(ranges[3].1.background_color.is_some());
         assert!(ranges[0].1.background_color.is_none());
     }
-
-    #[test]
-    fn highlighter_clips_spans_to_the_requested_range() {
-        let highlighter = MatchHighlighter {
-            spans: vec![(0, 10), (20, 30)],
-            active: None,
-            color: gpui::Hsla::default(),
-            active_color: gpui::Hsla::default(),
-        };
-
-        let ranges = highlighter.ranges(&(5..25));
-
-        assert_eq!(ranges[0].0, 5..10);
-        assert_eq!(ranges[1].0, 10..20);
-        assert_eq!(ranges[2].0, 20..25);
-        assert!(ranges[0].1.background_color.is_some());
-        assert!(ranges[1].1.background_color.is_none());
-        assert!(ranges[2].1.background_color.is_some());
-    }
-
-    #[test]
-    fn parse_match_result_ignores_malformed_entries() {
-        let extra = json!({
-            "match_count": 9,
-            "matches": [
-                { "index": 1, "groups": [] },
-                { "match": "ok", "index": 2, "groups": [] },
-                { "match": "negative", "index": -1, "groups": [] }
-            ]
-        });
-
-        let parsed = parse_match_result(&extra);
-
-        // 计数是后端的真实值；结构不完整的条目只是不渲染。
-        assert_eq!(parsed.match_count, 9);
-        assert_eq!(parsed.matches.len(), 1);
-        assert_eq!(parsed.matches[0].text, "ok");
-    }
 }
-

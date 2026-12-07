@@ -231,6 +231,24 @@ const fn default_true() -> bool {
 
 /// 文本比较视图。
 #[allow(clippy::struct_excessive_bools)] // 就绪 / 用户操作 / 选项操作 / 已比较 / 降级 / 只看差异彼此独立
+/// 主区视图模式：并排双编辑器 / 单栏行内差异。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CompareViewMode {
+    SideBySide,
+    Inline,
+}
+
+/// 行内模式的一行：两侧行号 + 前缀 + 文本。
+#[derive(Clone, Debug)]
+struct InlineLine {
+    left_no: Option<usize>,
+    right_no: Option<usize>,
+    prefix: char,
+    text: String,
+    kind: RowKind,
+}
+
+#[allow(clippy::struct_excessive_bools)] // 文档 / 选项 / 视图状态各自独立
 pub struct TextCompareView {
     lang: Lang,
     docs: Vec<CompareDoc>,
@@ -251,7 +269,13 @@ pub struct TextCompareView {
     compared: bool,
     truncated: bool,
     hide_unchanged: bool,
+    /// 主区视图模式（并排 / 行内）。
+    view_mode: CompareViewMode,
+    /// 并排模式滚动同步开关（行内模式无意义）。
+    sync_scroll: bool,
     visible_rows: Arc<Vec<usize>>,
+    inline_lines: Arc<Vec<InlineLine>>,
+    inline_scroll: UniformListScrollHandle,
     /// 当前导航差异块（0 基）；None 表示尚未定位。
     current_block: Option<usize>,
     list_scroll: UniformListScrollHandle,
@@ -296,7 +320,11 @@ impl TextCompareView {
             compared: false,
             truncated: false,
             hide_unchanged: false,
+            view_mode: CompareViewMode::SideBySide,
+            sync_scroll: true,
             visible_rows: Arc::new(Vec::new()),
+            inline_lines: Arc::new(Vec::new()),
+            inline_scroll: UniformListScrollHandle::new(),
             current_block: None,
             list_scroll: UniformListScrollHandle::new(),
             tab_scroll: ScrollHandle::new(),
@@ -512,6 +540,7 @@ impl TextCompareView {
             self.rows = Arc::new(Vec::new());
             self.blocks = Arc::new(Vec::new());
             self.visible_rows = Arc::new(Vec::new());
+            self.inline_lines = Arc::new(Vec::new());
             self.stats = DiffStats::default();
             self.similarity = 0.0;
             self.patch.clear();
@@ -549,6 +578,10 @@ impl TextCompareView {
 
     /// 同步一次双编辑器垂直滚动：只跟随本拍发生滚动的一侧。
     fn sync_scroll_once(&mut self, cx: &mut Context<ToolView>) {
+        if !self.sync_scroll || self.view_mode != CompareViewMode::SideBySide {
+            self.last_scroll = (0., 0.);
+            return;
+        }
         if !self.compared || self.truncated {
             self.last_scroll = (0., 0.);
             return;
@@ -640,6 +673,7 @@ impl TextCompareView {
         self.similarity = 1.0;
         self.patch.clear();
         self.current_block = None;
+        self.inline_lines = Arc::new(Vec::new());
     }
 
     fn rebuild_visible_rows(&mut self) {
@@ -648,6 +682,30 @@ impl TextCompareView {
         } else {
             (0..self.rows.len()).collect()
         });
+        self.rebuild_inline_lines();
+    }
+
+    /// 由对齐差异行生成单栏行内视图（隐藏未变更行时跟随可见行窗口）。
+    fn rebuild_inline_lines(&mut self) {
+        self.inline_lines = Arc::new(build_inline_lines(
+            self.rows.as_slice(),
+            self.visible_rows.as_slice(),
+        ));
+    }
+
+    /// 切换并排 / 行内视图。
+    fn toggle_view_mode(&mut self, cx: &mut Context<ToolView>) {
+        self.view_mode = match self.view_mode {
+            CompareViewMode::SideBySide => CompareViewMode::Inline,
+            CompareViewMode::Inline => CompareViewMode::SideBySide,
+        };
+        cx.notify();
+    }
+
+    /// 切换滚动同步开关。
+    fn toggle_sync_scroll(&mut self, cx: &mut Context<ToolView>) {
+        self.sync_scroll = !self.sync_scroll;
+        cx.notify();
     }
 
     /// 只看差异开关：重建可见行并保持当前块定位。
@@ -1162,12 +1220,16 @@ impl TextCompareView {
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let editor_height = (crate::ui::tools::config::viewport_size(window).1 * 0.42).clamp(150., 460.);
-        let editors = render_editors(
-            self,
-            lang,
-            crate::ui::tools::config::viewport_size(window).0,
-            cx,
-        );
+        let editors = if self.view_mode == CompareViewMode::Inline {
+            render_inline(self, lang, cx)
+        } else {
+            render_editors(
+                self,
+                lang,
+                crate::ui::tools::config::viewport_size(window).0,
+                cx,
+            )
+        };
         let result_pane = render_result_pane(self, lang, cx);
 
         let mut root = div()
@@ -1254,6 +1316,73 @@ fn line_starts(text: &str) -> Vec<usize> {
         starts.pop();
     }
     starts
+}
+
+/// 把对齐差异行摊平成单栏行内视图：替换块先输出删除行再输出新增行，
+/// 未变更行保持单行；`visible` 为空时表示无可见行。
+fn build_inline_lines(rows: &[DiffRow], visible: &[usize]) -> Vec<InlineLine> {
+    let mut lines = Vec::new();
+    for row_index in visible {
+        let Some(row) = rows.get(*row_index) else {
+            continue;
+        };
+        match row.kind {
+            RowKind::Equal => {
+                if let Some(cell) = row.right.as_ref() {
+                    lines.push(InlineLine {
+                        left_no: row.left.as_ref().map(|left| left.line_no),
+                        right_no: Some(cell.line_no),
+                        prefix: ' ',
+                        text: cell.text.clone(),
+                        kind: RowKind::Equal,
+                    });
+                }
+            }
+            RowKind::Delete => {
+                if let Some(cell) = row.left.as_ref() {
+                    lines.push(InlineLine {
+                        left_no: Some(cell.line_no),
+                        right_no: None,
+                        prefix: '-',
+                        text: cell.text.clone(),
+                        kind: RowKind::Delete,
+                    });
+                }
+            }
+            RowKind::Insert => {
+                if let Some(cell) = row.right.as_ref() {
+                    lines.push(InlineLine {
+                        left_no: None,
+                        right_no: Some(cell.line_no),
+                        prefix: '+',
+                        text: cell.text.clone(),
+                        kind: RowKind::Insert,
+                    });
+                }
+            }
+            RowKind::Replace => {
+                if let Some(cell) = row.left.as_ref() {
+                    lines.push(InlineLine {
+                        left_no: Some(cell.line_no),
+                        right_no: None,
+                        prefix: '-',
+                        text: cell.text.clone(),
+                        kind: RowKind::Delete,
+                    });
+                }
+                if let Some(cell) = row.right.as_ref() {
+                    lines.push(InlineLine {
+                        left_no: None,
+                        right_no: Some(cell.line_no),
+                        prefix: '+',
+                        text: cell.text.clone(),
+                        kind: RowKind::Insert,
+                    });
+                }
+            }
+        }
+    }
+    lines
 }
 
 /// 双栏滚动同步的决策：只跟随本拍发生滚动的一侧。
@@ -1758,6 +1887,32 @@ fn render_toolbar(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) ->
         .border_color(theme.border)
         .bg(theme.popover);
 
+    bar = bar
+        .child(option_toggle(
+            "tc-view-mode",
+            "⇆",
+            view.view_mode == CompareViewMode::Inline,
+            ToggleColors::new(theme),
+            cx.listener(|this: &mut ToolView, _: &ClickEvent, _: &mut Window, cx| {
+                if let Some(view) = this.text_compare_mut() {
+                    view.toggle_view_mode(cx);
+                }
+            }),
+        ))
+        .when(view.view_mode == CompareViewMode::SideBySide, |this| {
+            this.child(option_toggle(
+                "tc-sync-scroll",
+                "⇅",
+                view.sync_scroll,
+                ToggleColors::new(theme),
+                cx.listener(|this: &mut ToolView, _: &ClickEvent, _: &mut Window, cx| {
+                    if let Some(view) = this.text_compare_mut() {
+                        view.toggle_sync_scroll(cx);
+                    }
+                }),
+            ))
+        });
+
     for (id, glyph, option, active) in [
         (
             "tc-ignore-whitespace",
@@ -1821,6 +1976,106 @@ fn render_toolbar(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) ->
             }),
         ))
         .into_any_element()
+}
+
+/// 行内差异：单栏只读统一 diff（删除行 `-` 红底、新增行 `+` 绿底）。
+fn render_inline(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    let lines = view.inline_lines.clone();
+    let body = uniform_list(
+        "text-compare-inline",
+        lines.len(),
+        move |range, _window, cx| {
+            let theme = cx.theme();
+            range
+                .filter_map(|position| {
+                    let line = lines.get(position)?;
+                    let (background, prefix_color) = match line.kind {
+                        RowKind::Delete => (theme.danger.opacity(0.12), theme.danger),
+                        RowKind::Insert => (theme.success.opacity(0.12), theme.success),
+                        _ => (theme.background, theme.muted_foreground),
+                    };
+                    Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .h(px(18.))
+                            .w_full()
+                            .gap(px(6.))
+                            .bg(background)
+                            .pr(px(8.))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(48.))
+                                    .text_right()
+                                    .pr(px(4.))
+                                    .font_family(theme.mono_font_family.clone())
+                                    .text_size(px(10.))
+                                    .text_color(theme.muted_foreground)
+                                    .child(line.left_no.map_or_else(String::new, |n| n.to_string())),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(48.))
+                                    .text_right()
+                                    .pr(px(4.))
+                                    .font_family(theme.mono_font_family.clone())
+                                    .text_size(px(10.))
+                                    .text_color(theme.muted_foreground)
+                                    .child(line.right_no.map_or_else(String::new, |n| n.to_string())),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(12.))
+                                    .text_center()
+                                    .font_family(theme.mono_font_family.clone())
+                                    .text_size(px(11.))
+                                    .text_color(prefix_color)
+                                    .child(line.prefix.to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_family(theme.mono_font_family.clone())
+                                    .text_size(px(11.))
+                                    .text_color(theme.foreground)
+                                    .child(line.text.clone()),
+                            )
+                            .into_any_element(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        },
+    )
+    .flex_1()
+    .min_h_0()
+    .track_scroll(&view.inline_scroll);
+
+    let status = div()
+        .flex_shrink_0()
+        .border_t_1()
+        .border_color(theme.border)
+        .px(px(8.))
+        .py(px(2.))
+        .text_size(px(11.))
+        .text_color(theme.muted_foreground)
+        .child(format!(
+            "+{} −{} ={}",
+            view.stats.added, view.stats.removed, view.stats.unchanged
+        ));
+
+    config::editor_pane(
+        i18n::t(lang, "tools.text_compare.inline_diff_title").to_string(),
+        Vec::new(),
+        body.into_any_element(),
+        status.into_any_element(),
+        cx,
+    )
 }
 
 /// 双编辑器分栏（沿用仓库 `config::split_half` 主区契约）。
@@ -2425,6 +2680,7 @@ impl TextCompareView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::tools::diff::DiffCell;
     use serde_json::json;
 
     #[test]
@@ -2578,5 +2834,60 @@ mod tests {
     fn patch_file_name_is_sanitized() {
         assert_eq!(sanitize_file_name("a b/c.txt"), "a_b_c.txt");
         assert_eq!(sanitize_file_name(""), "compare");
+    }
+
+    #[test]
+    fn inline_lines_render_replace_as_delete_then_insert() {
+        let cell = |line_no: usize, text: &str, tag| DiffCell {
+            line_no,
+            text: text.to_string(),
+            tag,
+            word_spans: Vec::new(),
+        };
+        let rows = vec![DiffRow {
+            left: Some(cell(1, "old", similar::ChangeTag::Delete)),
+            right: Some(cell(1, "new", similar::ChangeTag::Insert)),
+            kind: RowKind::Replace,
+        }];
+
+        let lines = build_inline_lines(&rows, &[0]);
+
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].prefix, '-');
+        assert_eq!(lines[0].left_no, Some(1));
+        assert_eq!(lines[0].right_no, None);
+        assert_eq!(lines[0].text, "old");
+        assert_eq!(lines[1].prefix, '+');
+        assert_eq!(lines[1].left_no, None);
+        assert_eq!(lines[1].right_no, Some(1));
+        assert_eq!(lines[1].text, "new");
+    }
+
+    #[test]
+    fn inline_lines_honour_the_visible_row_window() {
+        let cell = |line_no: usize, text: &str, tag| DiffCell {
+            line_no,
+            text: text.to_string(),
+            tag,
+            word_spans: Vec::new(),
+        };
+        let rows = vec![
+            DiffRow {
+                left: Some(cell(1, "same", similar::ChangeTag::Equal)),
+                right: Some(cell(1, "same", similar::ChangeTag::Equal)),
+                kind: RowKind::Equal,
+            },
+            DiffRow {
+                left: Some(cell(2, "gone", similar::ChangeTag::Delete)),
+                right: None,
+                kind: RowKind::Delete,
+            },
+        ];
+
+        let lines = build_inline_lines(&rows, &[1]);
+
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].prefix, '-');
+        assert_eq!(lines[0].text, "gone");
     }
 }
