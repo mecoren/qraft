@@ -18,8 +18,9 @@ use gpui::component::select::{SelectEvent, SelectState};
 use gpui::component::{ActiveTheme, Icon, IndexPath, Theme, ThemeMode};
 use gpui::{
     Animation, AnimationExt as _, AppContext as _, Bounds, Context, Entity, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled,
-    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, div, px, size,
+    InteractiveElement, IntoElement, ParentElement, Point, Render, StatefulInteractiveElement,
+    Styled, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, div, px,
+    size,
 };
 
 use crate::catalog::{self, Entry};
@@ -78,6 +79,154 @@ pub enum Overlay {
     Settings,
     About,
     Search,
+}
+
+/// 浮层与窗口边缘的留白（与 Tauri `useDialogWindow` 的 margin 一致）。
+pub const OVERLAY_MARGIN: f32 = 16.;
+/// 两侧留白之和；预计算避免 clippy 对 `margin * 2` 的浮点融合提示。
+const OVERLAY_INSET: f32 = OVERLAY_MARGIN * 2.;
+
+/// 浮层矩形：窗口客户区内的绝对坐标与尺寸（px）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverlayRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl OverlayRect {
+    /// 视口居中，尺寸先按最小 / 视口上限收敛（与 `initialRect` 同口径）。
+    pub fn centered(viewport: (f32, f32), default_size: (f32, f32), min_size: (f32, f32)) -> Self {
+        let width = default_size
+            .0
+            .clamp(min_size.0, (viewport.0 - OVERLAY_INSET).max(min_size.0));
+        let height = default_size
+            .1
+            .clamp(min_size.1, (viewport.1 - OVERLAY_INSET).max(min_size.1));
+        let x = ((viewport.0 - width) / 2.).max(OVERLAY_MARGIN);
+        let y = ((viewport.1 - height) / 2.).max(OVERLAY_MARGIN);
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// 尺寸与新位置共同收敛到视口内（窗口缩放后同样调用）。
+    pub fn clamped(self, viewport: (f32, f32), min_size: (f32, f32)) -> Self {
+        let max_width = (viewport.0 - OVERLAY_INSET).max(min_size.0);
+        let max_height = (viewport.1 - OVERLAY_INSET).max(min_size.1);
+        let width = self.width.clamp(min_size.0, max_width);
+        let height = self.height.clamp(min_size.1, max_height);
+        let x = self.x.clamp(
+            OVERLAY_MARGIN,
+            (viewport.0 - width - OVERLAY_MARGIN).max(OVERLAY_MARGIN),
+        );
+        let y = self.y.clamp(
+            OVERLAY_MARGIN,
+            (viewport.1 - height - OVERLAY_MARGIN).max(OVERLAY_MARGIN),
+        );
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+
+/// 四角缩放方向。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverlayCorner {
+    NorthWest,
+    NorthEast,
+    SouthWest,
+    SouthEast,
+}
+
+impl OverlayCorner {
+    const fn moves_left(self) -> bool {
+        matches!(self, Self::NorthWest | Self::SouthWest)
+    }
+
+    const fn moves_top(self) -> bool {
+        matches!(self, Self::NorthWest | Self::NorthEast)
+    }
+}
+
+/// 浮层拖动：移动或四角缩放；`start` 为按下时的窗口坐标。
+#[derive(Clone, Copy, Debug)]
+struct OverlayDrag {
+    corner: Option<OverlayCorner>,
+    start: Point<gpui::Pixels>,
+    rect: OverlayRect,
+}
+
+/// 浮层的最小尺寸；命令面板 / 搜索为固定尺寸，返回 `None`。
+const fn overlay_min_size(overlay: Overlay) -> Option<(f32, f32)> {
+    match overlay {
+        Overlay::Settings => Some(crate::ui::settings::MIN_SIZE),
+        Overlay::About => Some(crate::ui::about::MIN_SIZE),
+        Overlay::CommandPalette | Overlay::Search => None,
+    }
+}
+
+/// 拖动后的矩形：只移动位置，尺寸保持不变。
+fn moved_rect(
+    rect: OverlayRect,
+    delta: (f32, f32),
+    viewport: (f32, f32),
+    min_size: (f32, f32),
+) -> OverlayRect {
+    OverlayRect {
+        x: rect.x + delta.0,
+        y: rect.y + delta.1,
+        ..rect
+    }
+    .clamped(viewport, min_size)
+}
+
+/// 四角缩放后的矩形：固定对边/对角，移动边受最小尺寸与视口上限约束。
+fn resized_rect(
+    rect: OverlayRect,
+    corner: OverlayCorner,
+    delta: (f32, f32),
+    viewport: (f32, f32),
+    min_size: (f32, f32),
+) -> OverlayRect {
+    let anchor_right = rect.x + rect.width;
+    let anchor_bottom = rect.y + rect.height;
+    let move_left = corner.moves_left();
+    let move_top = corner.moves_top();
+
+    let left = if move_left { rect.x + delta.0 } else { rect.x };
+    let top = if move_top { rect.y + delta.1 } else { rect.y };
+    let right = if move_left {
+        anchor_right
+    } else {
+        anchor_right + delta.0
+    };
+    let bottom = if move_top {
+        anchor_bottom
+    } else {
+        anchor_bottom + delta.1
+    };
+
+    let max_width = (viewport.0 - OVERLAY_INSET).max(min_size.0);
+    let max_height = (viewport.1 - OVERLAY_INSET).max(min_size.1);
+    let width = (right - left).clamp(min_size.0, max_width);
+    let height = (bottom - top).clamp(min_size.1, max_height);
+    let x = if move_left { right - width } else { left };
+    let y = if move_top { bottom - height } else { top };
+    OverlayRect {
+        x,
+        y,
+        width,
+        height,
+    }
+    .clamped(viewport, min_size)
 }
 
 /// Toast 类型；颜色映射见 `toast_layer`。
@@ -208,6 +357,10 @@ pub struct QraftShell {
     palette_selection: usize,
     overlay: Option<Overlay>,
     overlay_focus: gpui::FocusHandle,
+    /// 设置 / 关于浮层在窗口内的位置与尺寸；关闭后保留，窗口缩放时收敛。
+    settings_rect: Option<OverlayRect>,
+    about_rect: Option<OverlayRect>,
+    overlay_drag: Option<OverlayDrag>,
     /// 当前工具视图实体；未接入 M3 的工具为 None（显示占位）。
     tool_view: Option<Entity<ToolView>>,
     /// 按 toolId 常驻的工具视图（与 Tauri keepalive 对齐，切走保留输入）。
@@ -556,6 +709,9 @@ impl QraftShell {
             palette_selection: 0,
             overlay: None,
             overlay_focus,
+            settings_rect: None,
+            about_rect: None,
+            overlay_drag: None,
             tool_view: None,
             tool_views: HashMap::new(),
             history: Arc::new(Vec::new()),
@@ -719,6 +875,110 @@ impl QraftShell {
 
     pub const fn overlay_focus(&self) -> &gpui::FocusHandle {
         &self.overlay_focus
+    }
+
+    /// 设置 / 关于浮层的当前矩形；其它浮层固定居中，返回 `None`。
+    pub fn overlay_rect(&self, overlay: Overlay, viewport: (f32, f32)) -> Option<OverlayRect> {
+        let (default_size, min_size, stored) = match overlay {
+            Overlay::Settings => (
+                crate::ui::settings::DEFAULT_SIZE,
+                crate::ui::settings::MIN_SIZE,
+                self.settings_rect,
+            ),
+            Overlay::About => (
+                crate::ui::about::DEFAULT_SIZE,
+                crate::ui::about::MIN_SIZE,
+                self.about_rect,
+            ),
+            Overlay::CommandPalette | Overlay::Search => return None,
+        };
+        Some(
+            stored
+                .unwrap_or_else(|| OverlayRect::centered(viewport, default_size, min_size))
+                .clamped(viewport, min_size),
+        )
+    }
+
+    /// 标题栏按下：记录拖动起点与当前矩形。
+    pub fn begin_overlay_move(
+        &mut self,
+        overlay: Overlay,
+        position: Point<gpui::Pixels>,
+        viewport: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(rect) = self.overlay_rect(overlay, viewport) {
+            self.overlay_drag = Some(OverlayDrag {
+                corner: None,
+                start: position,
+                rect,
+            });
+            cx.notify();
+        }
+    }
+
+    /// 四角手柄按下：记录缩放方向与当前矩形。
+    pub fn begin_overlay_resize(
+        &mut self,
+        overlay: Overlay,
+        corner: OverlayCorner,
+        position: Point<gpui::Pixels>,
+        viewport: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(rect) = self.overlay_rect(overlay, viewport) {
+            self.overlay_drag = Some(OverlayDrag {
+                corner: Some(corner),
+                start: position,
+                rect,
+            });
+            cx.notify();
+        }
+    }
+
+    /// 指针移动：按拖动 / 缩放模式更新当前浮层矩形并重绘。
+    pub fn update_overlay_drag(
+        &mut self,
+        position: Point<gpui::Pixels>,
+        viewport: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.overlay_drag else {
+            return;
+        };
+        let Some(overlay) = self.overlay else {
+            self.overlay_drag = None;
+            return;
+        };
+        let Some(min_size) = overlay_min_size(overlay) else {
+            return;
+        };
+        let delta = (
+            (position.x - drag.start.x).as_f32(),
+            (position.y - drag.start.y).as_f32(),
+        );
+        let rect = match drag.corner {
+            None => moved_rect(drag.rect, delta, viewport, min_size),
+            Some(corner) => resized_rect(drag.rect, corner, delta, viewport, min_size),
+        };
+        match overlay {
+            Overlay::Settings => self.settings_rect = Some(rect),
+            Overlay::About => self.about_rect = Some(rect),
+            Overlay::CommandPalette | Overlay::Search => {}
+        }
+        cx.notify();
+    }
+
+    /// 当前是否有浮层拖动 / 缩放在进行。
+    pub const fn is_overlay_dragging(&self) -> bool {
+        self.overlay_drag.is_some()
+    }
+
+    /// 指针抬起 / 关闭浮层：结束拖动。
+    pub fn end_overlay_drag(&mut self, cx: &mut Context<Self>) {
+        if self.overlay_drag.take().is_some() {
+            cx.notify();
+        }
     }
 
     pub const fn tool_view(&self) -> Option<&Entity<ToolView>> {
@@ -2062,6 +2322,7 @@ impl QraftShell {
             self.ensure_fonts_loaded(window, cx);
         }
         self.overlay = Some(overlay);
+        self.overlay_drag = None;
         let handle = self.overlay_focus.clone();
         window.focus(&handle, cx);
         cx.notify();
@@ -2089,6 +2350,7 @@ impl QraftShell {
     }
 
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay_drag = None;
         if self.overlay.take().is_some() {
             self.focus_main_search(window, cx);
             cx.notify();
@@ -2888,9 +3150,125 @@ mod tests {
         WindowBounds, WindowHandle, WindowOptions, px, size,
     };
 
-    use super::{Overlay, QraftShell};
+    use super::{
+        OVERLAY_MARGIN, Overlay, OverlayCorner, OverlayRect, QraftShell, moved_rect, resized_rect,
+    };
     use crate::state::actions;
     use crate::state::prefs::PrefsStore;
+
+    #[test]
+    fn overlay_rect_centers_in_viewport_and_respects_margins() {
+        let rect = OverlayRect::centered((1200., 800.), (880., 620.), (520., 400.));
+        assert_eq!(
+            rect,
+            OverlayRect {
+                x: 160.,
+                y: 90.,
+                width: 880.,
+                height: 620.
+            }
+        );
+
+        // 小视口：尺寸收敛到视口 - 两侧留白，位置贴住留白。
+        let rect = OverlayRect::centered((600., 500.), (880., 620.), (520., 400.));
+        assert_eq!(rect.width, 568.);
+        assert_eq!(rect.height, 468.);
+        assert_eq!(rect.x, OVERLAY_MARGIN);
+        assert_eq!(rect.y, OVERLAY_MARGIN);
+    }
+
+    #[test]
+    fn overlay_drag_moves_within_viewport() {
+        let rect = OverlayRect {
+            x: 100.,
+            y: 80.,
+            width: 880.,
+            height: 620.,
+        };
+        let moved = moved_rect(rect, (40., -20.), (1200., 800.), (520., 400.));
+        assert_eq!(moved.x, 140.);
+        assert_eq!(moved.y, 60.);
+
+        // 越界后夹在视口留白内。
+        let moved = moved_rect(rect, (-500., 500.), (1200., 800.), (520., 400.));
+        assert_eq!(moved.x, OVERLAY_MARGIN);
+        assert_eq!(moved.y, 800. - 620. - OVERLAY_MARGIN);
+    }
+
+    #[test]
+    fn overlay_corner_resize_anchors_opposite_edges_and_clamps() {
+        let rect = OverlayRect {
+            x: 100.,
+            y: 80.,
+            width: 880.,
+            height: 620.,
+        };
+
+        // 右下角放大：左上角不动。
+        let resized = resized_rect(
+            rect,
+            OverlayCorner::SouthEast,
+            (20., 30.),
+            (1400., 1000.),
+            (520., 400.),
+        );
+        assert_eq!(
+            resized,
+            OverlayRect {
+                x: 100.,
+                y: 80.,
+                width: 900.,
+                height: 650.
+            }
+        );
+
+        // 左上角缩小越过最小尺寸：固定右下角，宽高停在最小值。
+        let resized = resized_rect(
+            rect,
+            OverlayCorner::NorthWest,
+            (900., 700.),
+            (1200., 800.),
+            (520., 400.),
+        );
+        assert_eq!(resized.width, 520.);
+        assert_eq!(resized.height, 400.);
+        assert_eq!(resized.x + resized.width, 980.);
+        assert_eq!(resized.y + resized.height, 700.);
+    }
+
+    #[gpui::test]
+    fn settings_overlay_drag_updates_and_ends(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.open_overlay(Overlay::Settings, window, cx);
+                let viewport = window.viewport_size();
+                let vp = (viewport.width.as_f32(), viewport.height.as_f32());
+                let before = this.overlay_rect(Overlay::Settings, vp).expect("rect");
+                this.begin_overlay_move(
+                    Overlay::Settings,
+                    gpui::point(px(before.x), px(before.y)),
+                    vp,
+                    cx,
+                );
+                assert!(this.is_overlay_dragging());
+                this.update_overlay_drag(
+                    gpui::point(px(before.x + 40.), px(before.y + 30.)),
+                    vp,
+                    cx,
+                );
+                let moved = this.overlay_rect(Overlay::Settings, vp).expect("rect");
+                assert_eq!(moved.x, before.x + 40.);
+                assert_eq!(moved.y, before.y + 30.);
+                assert_eq!(moved.width, before.width);
+                this.end_overlay_drag(cx);
+                assert!(!this.is_overlay_dragging());
+            });
+        });
+    }
 
     /// 读取编辑器的查找栏/Tab 状态。
     fn editor_test_state(shell: &Entity<QraftShell>, cx: &gpui::App) -> (bool, usize) {

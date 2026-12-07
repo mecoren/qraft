@@ -8,16 +8,17 @@ use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, TestSupportExt, div, px,
+    AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement, StatefulInteractiveElement, Styled, TestSupportExt, div, px,
 };
 
 use crate::about::{self, Component, License, Version};
 use crate::i18n::{self, Lang};
-use crate::ui::shell::{AboutSection, QraftShell};
+use crate::ui::shell::{AboutSection, Overlay, OverlayCorner, QraftShell};
 
-const WIDTH: f32 = 920.;
-const HEIGHT: f32 = 640.;
+/// 默认尺寸与最小尺寸（与 Tauri `AboutDialog.tsx` 一致）。
+pub const DEFAULT_SIZE: (f32, f32) = (920., 640.);
+pub const MIN_SIZE: (f32, f32) = (560., 420.);
 const MENU_WIDTH: f32 = 200.;
 const RELEASES_URL: &str = "https://github.com/mecoren/qraft/releases";
 
@@ -108,8 +109,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .id("about-panel")
         .test_support()
         .track_focus(shell.overlay_focus())
-        .w(px(WIDTH))
-        .h(px(HEIGHT))
+        .relative()
+        .size_full()
         .flex()
         .flex_col()
         .overflow_hidden()
@@ -126,6 +127,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         }))
         .child(
             div()
+                .id("about-header")
                 .flex_shrink_0()
                 .flex()
                 .items_center()
@@ -135,6 +137,22 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .py(px(10.))
                 .border_b_1()
                 .border_color(theme.border)
+                .cursor(CursorStyle::OpenHand)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(
+                        |this: &mut QraftShell, event: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            let viewport = window.viewport_size();
+                            this.begin_overlay_move(
+                                Overlay::About,
+                                event.position,
+                                (viewport.width.as_f32(), viewport.height.as_f32()),
+                                cx,
+                            );
+                        },
+                    ),
+                )
                 .child(
                     div()
                         .flex()
@@ -164,6 +182,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .rounded(px(5.))
                         .text_color(theme.muted_foreground)
                         .hover(move |style| style.bg(theme.secondary_hover))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx)))
                         .child(Icon::empty().path(crate::ui::icon_path("x")).size(px(14.))),
                 ),
@@ -197,7 +216,66 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .child(content),
                 ),
         )
+        .children(resize_handles(cx))
         .into_any_element()
+}
+
+/// 四角透明热区（16×16），与 Tauri `DialogResizeHandle` 一致。
+fn resize_handles(cx: &Context<QraftShell>) -> Vec<AnyElement> {
+    [
+        (
+            "nw",
+            OverlayCorner::NorthWest,
+            CursorStyle::ResizeUpLeftDownRight,
+        ),
+        (
+            "ne",
+            OverlayCorner::NorthEast,
+            CursorStyle::ResizeUpRightDownLeft,
+        ),
+        (
+            "sw",
+            OverlayCorner::SouthWest,
+            CursorStyle::ResizeUpRightDownLeft,
+        ),
+        (
+            "se",
+            OverlayCorner::SouthEast,
+            CursorStyle::ResizeUpLeftDownRight,
+        ),
+    ]
+    .into_iter()
+    .map(|(id, corner, cursor)| {
+        let handle = div()
+            .id(gpui::SharedString::from(format!("about-resize-{id}")))
+            .absolute()
+            .size(px(16.))
+            .cursor(cursor)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(
+                    move |this: &mut QraftShell, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        let viewport = window.viewport_size();
+                        this.begin_overlay_resize(
+                            Overlay::About,
+                            corner,
+                            event.position,
+                            (viewport.width.as_f32(), viewport.height.as_f32()),
+                            cx,
+                        );
+                    },
+                ),
+            );
+        let handle = match corner {
+            OverlayCorner::NorthWest => handle.left_0().top_0(),
+            OverlayCorner::NorthEast => handle.right_0().top_0(),
+            OverlayCorner::SouthWest => handle.left_0().bottom_0(),
+            OverlayCorner::SouthEast => handle.right_0().bottom_0(),
+        };
+        handle.into_any_element()
+    })
+    .collect()
 }
 
 fn menu_item(
