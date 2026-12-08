@@ -3177,7 +3177,7 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
         .flex_wrap()
         .items_center()
         .gap(px(6.));
-    for detection in &shell.clipboard {
+    for detection in shell.clipboard.iter().take(3) {
         let tool_id = detection.tool_id;
         let reason = i18n::t(lang, detection.reason);
         let name = catalog::find(tool_id).map_or(tool_id, |entry| catalog::name(entry, lang));
@@ -3250,6 +3250,7 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
                     .items_center()
                     .justify_center()
                     .rounded(px(6.))
+                    .aria_label(i18n::t(lang, "chrome.detect.bar_dismiss"))
                     .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(|this, _, _, cx| this.dismiss_clipboard(cx)))
                     .child(

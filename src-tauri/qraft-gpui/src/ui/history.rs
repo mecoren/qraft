@@ -46,7 +46,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(13.))
+                .text_size(px(14.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(i18n::t(lang, "chrome.history.title")),
         )
@@ -55,7 +55,13 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 .small()
                 .ghost()
                 .disabled(count == 0)
+                .icon(
+                    gpui::component::Icon::empty()
+                        .path(crate::ui::icon_path("trash-2"))
+                        .size(px(16.)),
+                )
                 .label(i18n::t(lang, "chrome.history.clear"))
+                .accessibility_label(i18n::t(lang, "chrome.history.clear_aria"))
                 .on_click(cx.listener(|this: &mut QraftShell, _, window, cx| {
                     this.clear_history(window, cx);
                 })),
@@ -173,7 +179,7 @@ fn history_row(
                 .child(title)
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .font_weight(gpui::FontWeight::NORMAL)
                         .text_color(muted)
                         .child(relative),

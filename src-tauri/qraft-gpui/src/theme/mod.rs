@@ -130,6 +130,40 @@ pub fn layer_alpha(palette: PaletteId, name: &str) -> Option<f32> {
     Some(table[index].1)
 }
 
+/// 卡片投影：`--shadow-card` 的 GPUI 等价。
+///
+/// 亮色是两层（`0 1px 2px 4%` + `0 1px 3px 5%`），暗色单层 35%。
+pub fn card_shadow(background: Hsla) -> Vec<gpui::BoxShadow> {
+    if background.l < 0.5 {
+        return vec![
+            gpui::BoxShadow::new(gpui::px(0.), gpui::px(1.), gpui::black().opacity(0.35))
+                .blur_radius(gpui::px(2.)),
+        ];
+    }
+    vec![
+        gpui::BoxShadow::new(gpui::px(0.), gpui::px(1.), gpui::black().opacity(0.04))
+            .blur_radius(gpui::px(2.)),
+        gpui::BoxShadow::new(gpui::px(0.), gpui::px(1.), gpui::black().opacity(0.05))
+            .blur_radius(gpui::px(3.)),
+    ]
+}
+
+/// 卡片悬停投影：`--shadow-card-hover`。
+pub fn card_shadow_hover(background: Hsla) -> Vec<gpui::BoxShadow> {
+    if background.l < 0.5 {
+        return vec![
+            gpui::BoxShadow::new(gpui::px(0.), gpui::px(4.), gpui::black().opacity(0.5))
+                .blur_radius(gpui::px(14.)),
+        ];
+    }
+    vec![
+        gpui::BoxShadow::new(gpui::px(0.), gpui::px(4.), gpui::black().opacity(0.09))
+            .blur_radius(gpui::px(12.)),
+        gpui::BoxShadow::new(gpui::px(0.), gpui::px(1.), gpui::black().opacity(0.06))
+            .blur_radius(gpui::px(3.)),
+    ]
+}
+
 /// 把生成物里的颜色规格转成 GPUI 颜色。
 ///
 /// OKLCH 走 gpui-component 的换算（OKLab → linear sRGB → sRGB，逐通道裁剪），

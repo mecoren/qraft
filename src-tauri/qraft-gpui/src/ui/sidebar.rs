@@ -10,7 +10,7 @@
 use gpui::component::input::Input;
 use gpui::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui::component::tooltip::Tooltip;
-use gpui::component::{ActiveTheme, Icon, Sizable};
+use gpui::component::{ActiveTheme, Icon};
 use gpui::prelude::FluentBuilder as _;
 
 use gpui::{
@@ -88,8 +88,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .px(px(8.))
+            .gap(px(8.))
+            .px(px(12.))
             .child(
                 div()
                     .id("sidebar-toggle")
@@ -97,8 +97,9 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(28.))
+                    .size(px(32.))
                     .rounded(px(6.))
+                    .aria_label(i18n::t(lang, "chrome.sidebar.collapse"))
                     .hover_fills_in_place()
                     .hover(move |style| style.bg(hover))
                     .tooltip(move |window, cx| {
@@ -115,8 +116,14 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
             .child(
                 div().flex_1().min_w_0().child(
                     Input::new(shell.search_input())
-                        .small()
                         .cleanable(true)
+                        .aria_label(i18n::t(lang, "chrome.sidebar.search_label"))
+                        .prefix(
+                            Icon::empty()
+                                .path(crate::ui::icon_path("search"))
+                                .size(px(14.))
+                                .text_color(muted),
+                        )
                         .w_full(),
                 ),
             ),
@@ -129,9 +136,9 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
         .overflow_y_scroll()
         .flex()
         .flex_col()
-        .gap(px(1.))
-        .px(px(6.))
-        .pb(px(6.));
+        .gap(px(2.))
+        .px(px(8.))
+        .pb(px(8.));
 
     if filtering {
         let results = shell.search_results();
@@ -141,7 +148,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                     .id("sidebar-search-empty")
                     .test_support()
                     .px(px(8.))
-                    .py(px(10.))
+                    .py(px(24.))
+                    .text_center()
                     .text_size(px(12.))
                     .text_color(muted)
                     .child(i18n::t_with(
@@ -353,6 +361,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                         .justify_center()
                         .size(px(32.))
                         .rounded(px(6.))
+                        .aria_label(i18n::t(lang, "chrome.sidebar.expand"))
                         .hover_fills_in_place()
                         .hover(move |style| style.bg(hover))
                         .tooltip(move |window, cx| {

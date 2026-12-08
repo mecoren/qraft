@@ -207,6 +207,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .size(px(26.))
                         .rounded(px(5.))
                         .text_color(theme.muted_foreground)
+                        .aria_label(i18n::t(lang, "chrome.about.close_aria"))
                         .hover(move |style| style.bg(theme.secondary_hover))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx)))
@@ -240,7 +241,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .min_h_0()
                         .overflow_y_scroll()
                         .p(px(24.))
-                        .child(div().max_w(px(768.)).child(content)),
+                        .child(div().mx_auto().max_w(px(768.)).child(content)),
                 ),
         )
         .children(resize_handles(cx))
@@ -356,8 +357,8 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(6.))
-        .py(px(12.))
+        .gap(px(12.))
+        .py(px(8.))
         .child(
             div()
                 .flex()
@@ -365,28 +366,35 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .justify_center()
                 .size(px(80.))
                 .rounded(px(16.))
-                .bg(theme.primary.opacity(0.1))
-                .border_1()
-                .border_color(theme.primary.opacity(0.16))
+                .p(px(12.))
+                .bg(theme.muted.opacity(0.5))
+                .shadow(crate::theme::card_shadow(theme.background))
                 .child(
                     Icon::empty()
-                        .path(crate::ui::icon_path("code-xml"))
-                        .size(px(40.))
-                        .text_color(theme.primary),
+                        .path("brand/logo.svg")
+                        .size(px(56.))
+                        .text_color(theme.foreground),
                 ),
         )
         .child(
             div()
-                .text_size(px(22.))
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(theme.foreground)
-                .child("Qraft"),
-        )
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(theme.muted_foreground)
-                .child(i18n::t(lang, "chrome.welcome.tagline")),
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.foreground)
+                        .child("Qraft"),
+                )
+                .child(
+                    div()
+                        .mt(px(4.))
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, "chrome.welcome.hero_title")),
+                ),
         )
         .child(
             div()

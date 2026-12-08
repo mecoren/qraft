@@ -39,7 +39,6 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
     let foreground = theme.foreground;
     let muted = theme.muted_foreground;
     let hover = theme.secondary_hover;
-    let primary = theme.primary;
     let lang = shell.lang();
 
     let maximized = window.is_maximized();
@@ -164,9 +163,9 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             .pr(px(8.))
             .child(
                 Icon::empty()
-                    .path(crate::ui::icon_path("code-xml"))
+                    .path("brand/logo.svg")
                     .size(px(16.))
-                    .text_color(primary),
+                    .text_color(foreground),
             )
             .child(
                 div()
@@ -292,12 +291,12 @@ fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
             ))
             .separator()
             .item(make(
-                i18n::t(lang, "tools.text_editor.menu_close"),
+                i18n::t(lang, "tools.text_editor.close"),
                 ToolView::editor_close_active,
                 !enabled,
             ))
             .item(make(
-                i18n::t(lang, "tools.text_editor.menu_close_all"),
+                i18n::t(lang, "tools.text_editor.close_all"),
                 ToolView::editor_close_all,
                 !enabled,
             ))

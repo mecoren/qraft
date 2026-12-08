@@ -60,27 +60,17 @@ pub fn render(
             .gap(px(6.))
             .px(px(20.))
             .pt(px(24.))
-            .pb(px(8.))
+            .pb(px(24.))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(12.))
                     .child(
-                        div()
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
+                        Icon::empty()
+                            .path("brand/logo.svg")
                             .size(px(40.))
-                            .rounded(px(10.))
-                            .bg(primary.opacity(0.12))
-                            .child(
-                                Icon::empty()
-                                    .path(crate::ui::icon_path("code-xml"))
-                                    .size(px(22.))
-                                    .text_color(primary),
-                            ),
+                            .text_color(foreground),
                     )
                     .child(
                         div()
@@ -110,20 +100,26 @@ pub fn render(
             ),
     );
 
-    // KPI 行：与 Hero 重叠 24px。
+    // KPI 行：与 Hero 重叠 24px；窗口 ≥1024 时四列，否则两列（Tauri
+    // `grid-cols-2 lg:grid-cols-4`）。
+    let kpi_columns = if window.bounds().size.width.as_f32() >= 1024. {
+        4.
+    } else {
+        2.
+    };
+    let kpi_width = ((content_width - 12. * (kpi_columns - 1.)) / kpi_columns).max(150.);
     let kpis = div()
         .flex_shrink_0()
         .flex()
         .flex_wrap()
         .gap(px(12.))
-        .px(px(20.))
         .mt(px(-24.))
         .child(kpi_card(
             shell,
             "boxes",
             "chrome.welcome.stat_tools",
             catalog::visible_tools().count().to_string(),
-            foreground,
+            kpi_width,
             muted,
             primary,
             card,
@@ -134,7 +130,7 @@ pub fn render(
             "heart",
             "chrome.welcome.stat_favorites",
             shell.favorites().len().to_string(),
-            foreground,
+            kpi_width,
             muted,
             primary,
             card,
@@ -145,7 +141,7 @@ pub fn render(
             "clock-arrow-down",
             "chrome.welcome.stat_recents",
             shell.recents().len().to_string(),
-            foreground,
+            kpi_width,
             muted,
             primary,
             card,
@@ -156,20 +152,14 @@ pub fn render(
             "layout-grid",
             "chrome.welcome.stat_categories",
             Category::ALL.len().to_string(),
-            foreground,
+            kpi_width,
             muted,
             primary,
             card,
             border,
         ));
 
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .px(px(20.))
-        .pt(px(20.))
-        .pb(px(16.));
+    let mut body = div().flex().flex_col().gap(px(4.)).px(px(20.)).pb(px(16.));
 
     body = body.child(kpis);
 
@@ -203,8 +193,9 @@ pub fn render(
         body = body.child(tool_grid(shell, &favorites, card_width, cx));
     }
 
-    // 所有工具：按分类分组，组标题带图标与数量。
+    // 所有工具：按分类分组，组标题带图标与数量（组间 24px，标题下 10px）。
     body = body.child(section_title(shell, "chrome.sidebar.tools", None, muted));
+    let mut categories = div().flex().flex_col().gap(px(24.));
     for category in Category::ALL {
         let tools: Vec<&'static catalog::Entry> = catalog::visible_tools()
             .filter(|entry| entry.category == *category)
@@ -212,49 +203,52 @@ pub fn render(
         if tools.is_empty() {
             continue;
         }
-        body = body.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .mt(px(6.))
-                .mb(px(6.))
-                .child(
-                    Icon::empty()
-                        .path(crate::ui::icon_path(category.icon()))
-                        .size(px(16.))
-                        .text_color(primary),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(foreground)
-                        .child(catalog::category_label(*category, lang)),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(muted)
-                        .child(tools.len().to_string()),
-                ),
-        );
-        body = body.child(tool_grid(shell, &tools, card_width, cx));
+        categories = categories
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .mb(px(10.))
+                    .child(
+                        Icon::empty()
+                            .path(crate::ui::icon_path(category.icon()))
+                            .size(px(16.))
+                            .text_color(primary),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(foreground)
+                            .child(catalog::category_label(*category, lang)),
+                    )
+                    .child(
+                        div()
+                            .ml(px(4.))
+                            .text_size(px(12.))
+                            .text_color(muted)
+                            .child(tools.len().to_string()),
+                    ),
+            )
+            .child(tool_grid(shell, &tools, card_width, cx));
     }
+    body = body.child(categories);
 
     // 底部反馈栏。
     body = body.child(
         div()
-            .mt(px(24.))
+            .mt(px(28.))
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(12.))
+            .gap(px(16.))
             .p(px(14.))
             .rounded(px(12.))
             .border_1()
             .border_color(border)
-            .bg(card)
+            .bg(card.opacity(0.9))
+            .shadow(crate::theme::card_shadow(card))
             .child(
                 div()
                     .flex()
@@ -301,16 +295,15 @@ fn kpi_card(
     icon: &'static str,
     label_key: &'static str,
     value: String,
-    foreground: gpui::Hsla,
+    width: f32,
     muted: gpui::Hsla,
     primary: gpui::Hsla,
     card: gpui::Hsla,
     border: gpui::Hsla,
 ) -> impl IntoElement {
     div()
-        .flex_basis(px(190.))
-        .flex_1()
-        .min_w(px(150.))
+        .w(px(width))
+        .flex_shrink_0()
         .flex()
         .items_center()
         .gap(px(12.))
@@ -318,7 +311,8 @@ fn kpi_card(
         .rounded(px(12.))
         .border_1()
         .border_color(border)
-        .bg(card)
+        .bg(card.opacity(0.9))
+        .shadow(crate::theme::card_shadow(card))
         .child(
             div()
                 .flex_shrink_0()
@@ -328,6 +322,8 @@ fn kpi_card(
                 .size(px(40.))
                 .rounded(px(8.))
                 .bg(primary.opacity(0.1))
+                .border_1()
+                .border_color(primary.opacity(0.15))
                 .child(
                     Icon::empty()
                         .path(crate::ui::icon_path(icon))
@@ -339,21 +335,31 @@ fn kpi_card(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap(px(4.))
                 .child(
                     div()
                         .text_size(px(24.))
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(foreground)
+                        .text_color(primary)
                         .child(value),
                 )
                 .child(
                     div()
                         .text_size(px(11.))
                         .text_color(muted)
-                        .child(shell::label(shell, label_key)),
+                        .child(upper_label(shell, label_key)),
                 ),
         )
+}
+
+/// CSS `uppercase` 的等价：英文标签转大写，中文保持原样。
+fn upper_label(shell: &QraftShell, key: &'static str) -> String {
+    let label = crate::i18n::t(shell.lang(), key);
+    if matches!(shell.lang(), crate::i18n::Lang::EnUs) {
+        label.to_uppercase()
+    } else {
+        label.to_string()
+    }
 }
 
 /// 区块标题（小号大写标签风）。
@@ -367,15 +373,15 @@ fn section_title(
         .flex()
         .items_center()
         .gap(px(6.))
-        .mt(px(18.))
-        .mb(px(10.))
+        .mt(px(28.))
+        .mb(px(12.))
         .text_size(px(11.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(muted);
     if let Some(icon) = icon {
         row = row.child(Icon::empty().path(crate::ui::icon_path(icon)).size(px(14.)));
     }
-    row.child(shell::label(shell, key))
+    row.child(upper_label(shell, key))
 }
 
 /// 工具卡网格。

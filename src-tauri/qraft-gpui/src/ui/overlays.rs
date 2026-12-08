@@ -184,7 +184,7 @@ fn panel(
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(10.))
+        .rounded(px(12.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)
@@ -307,11 +307,10 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             div()
                 .id("command-palette-empty")
                 .test_support()
-                .h(px(180.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(12.))
+                .px(px(24.))
+                .py(px(48.))
+                .text_center()
+                .text_size(px(14.))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "chrome.palette.no_match")),
         );
@@ -416,6 +415,8 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         list = list.child(
             div()
                 .id(format!("palette-action-{index}"))
+                .role(gpui::Role::Button)
+                .aria_label(i18n::t(lang, key))
                 .flex()
                 .items_center()
                 .gap(px(10.))

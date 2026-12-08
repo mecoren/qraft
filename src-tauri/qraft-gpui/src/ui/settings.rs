@@ -138,6 +138,7 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                         .size(px(26.))
                         .rounded(px(5.))
                         .text_color(theme.muted_foreground)
+                        .aria_label(i18n::t(lang, "chrome.settings_dialog.close_aria"))
                         .hover(move |style| style.bg(theme.secondary_hover))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx)))
@@ -298,17 +299,17 @@ fn section(
     div()
         .flex()
         .flex_col()
-        .gap(px(12.))
-        .p(px(16.))
+        .gap(px(24.))
+        .p(px(24.))
         .rounded(px(8.))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.background)
+        .bg(theme.popover)
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                .gap(px(6.))
                 .child(
                     div()
                         .flex()
@@ -317,12 +318,12 @@ fn section(
                         .child(
                             Icon::empty()
                                 .path(crate::ui::icon_path(icon))
-                                .size(px(18.))
+                                .size(px(20.))
                                 .text_color(theme.muted_foreground),
                         )
                         .child(
                             div()
-                                .text_size(px(15.))
+                                .text_size(px(16.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.foreground)
                                 .child(title),
@@ -330,7 +331,7 @@ fn section(
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(14.))
                         .text_color(theme.muted_foreground)
                         .child(desc),
                 ),
@@ -343,7 +344,7 @@ fn theme_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
     let _ = lang;
-    let mut cards = div().flex().flex_wrap().gap(px(12.));
+    let mut cards = div().grid().grid_cols(3).gap(px(12.));
     for palette in PaletteId::ALL {
         cards = cards.child(theme_card(shell, palette, cx));
     }
@@ -424,26 +425,23 @@ fn theme_card(shell: &QraftShell, palette: PaletteId, cx: &Context<QraftShell>) 
             "theme-card-{}",
             palette.as_str()
         )))
-        .w(px(200.))
-        .flex_shrink_0()
+        .w_full()
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .p(px(10.))
-        .rounded(px(8.))
-        .border_1()
+        .gap(px(8.))
+        .p(px(12.))
+        .rounded(px(6.))
         .border_color(if active { theme.primary } else { theme.border })
-        .bg(theme.background)
+        .when(active, Styled::border_2)
+        .when(!active, Styled::border_1)
         .hover(move |style| style.border_color(theme.primary))
         .on_click(cx.listener(move |this, _, window, cx| this.set_palette(palette, window, cx)))
         .child(
             div()
                 .flex()
-                .h(px(40.))
-                .rounded(px(5.))
+                .h(px(48.))
+                .rounded(px(4.))
                 .overflow_hidden()
-                .border_1()
-                .border_color(theme.border)
                 .child(div().flex_1().h_full().bg(swatch_light))
                 .child(div().flex_1().h_full().bg(swatch_dark)),
         )
@@ -454,7 +452,10 @@ fn theme_card(shell: &QraftShell, palette: PaletteId, cx: &Context<QraftShell>) 
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.foreground)
                         .child(name),
                 )

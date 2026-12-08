@@ -47,12 +47,11 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
     if results.is_empty() {
         list = list.child(
             div()
-                .flex_1()
-                .min_h(px(240.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(12.))
+                .w_full()
+                .px(px(24.))
+                .py(px(48.))
+                .text_center()
+                .text_size(px(14.))
                 .text_color(theme.muted_foreground)
                 .child(if regex_invalid {
                     i18n::t(lang, "chrome.search_dialog.invalid_regex").to_string()
@@ -138,7 +137,7 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(10.))
+        .rounded(px(12.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)
@@ -215,6 +214,7 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                                 .size(px(26.))
                                 .rounded(px(5.))
                                 .text_color(theme.muted_foreground)
+                                .aria_label(i18n::t(lang, "chrome.search_dialog.footer_close"))
                                 .hover(move |style| style.bg(theme.secondary))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.close_overlay(window, cx);

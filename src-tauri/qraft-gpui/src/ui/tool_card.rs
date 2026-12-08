@@ -29,6 +29,9 @@ pub fn render(
     let primary = theme.primary;
     let hover = theme.muted;
     let id = entry.id;
+    let card_shadow = crate::theme::card_shadow(card);
+    let hover_shadow = crate::theme::card_shadow_hover(card);
+    let hover_border = primary.opacity(0.3);
 
     div()
         .id(SharedString::from(format!("tool-card-{id}")))
@@ -45,8 +48,14 @@ pub fn render(
         .rounded(px(12.))
         .border_1()
         .border_color(border)
-        .bg(card)
-        .hover(move |style| style.border_color(primary).bg(hover))
+        .bg(card.opacity(0.9))
+        .shadow(card_shadow)
+        .hover(move |style| {
+            style
+                .border_color(hover_border)
+                .bg(hover)
+                .shadow(hover_shadow)
+        })
         .on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
         .child(
             div()

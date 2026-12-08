@@ -11,6 +11,8 @@
 #[cfg(windows)]
 mod about;
 #[cfg(windows)]
+mod assets;
+#[cfg(windows)]
 mod boot;
 #[cfg(windows)]
 mod catalog;
@@ -60,7 +62,7 @@ fn main() {
 
     boot::startup::mark("single-instance");
     gpui::application()
-        .with_assets(gpui::assets::AllAssets)
+        .with_assets(assets::QraftAssets)
         .run(|cx| {
             gpui::init(cx);
             ui::root_plugin::install(cx);
