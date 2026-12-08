@@ -44,7 +44,10 @@ impl Render for ProductSurface {
 
 impl RootPlugin for ProductSurface {
     fn prepare(&mut self, window: &mut Window, _: &mut Context<Self>) {
-        window.set_rem_size(px(16.));
+        // 已是 16px 时不重复设置，避免首帧多一次布局失效。
+        if window.rem_size() != px(16.) {
+            window.set_rem_size(px(16.));
+        }
     }
 
     fn style(&self, surface: &mut Stateful<Div>, _: &mut Window, _: &mut App) {

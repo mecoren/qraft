@@ -16,6 +16,7 @@
 | `9146bda` | 壳层区域缓存与帧隔离 |
 | `f4bafb9` | P1 parity 收口与壳层细节 |
 | `d3d5735` | 第十轮验收与性能证据、便携打包重试 |
+| `2b43460` | 根表面主题、content zoom、滚动隔离与 a11y 基线 |
 
 ## 2. P1 收口（18/18）
 
@@ -52,9 +53,11 @@ image_converter WebP 质量、png_compressor 并排对比布局、color_converte
 video_to_gif 动画预览、OTP 验证码输入位置等。明细见 `17-round10-parity-rebaseline.md` §3。
 
 P3 完成度：区域缓存 / 浮层帧隔离、表格排序导出、配置缝边框、主题尺寸与 segmented 控件
-已落地；Argus 的 `CellValues`/`ShapePool` 全表引擎、`RootPlugin` 字体行高/tnum、
-`set_content_zoom`、菜单键盘焦点模型、UIAutomation 文本上报仍属后续批次，本轮未宣称
-全部完成。
+已落地；本轮追加根表面插件（rem 16 / CJK 字体回退 / `tnum` / 1.4 行高 / 全局字重）、
+字号档位 `set_content_zoom`、JSON 表格与大文件列表的滚动 glide 隔离，以及侧栏 /
+工具卡 / 设置与关于菜单 / 命令面板 / 搜索结果 / 历史行的 `role` + `aria_*` 基线。
+仍登记后续：Argus `CellValues`/`ShapePool` 全表缓存、菜单键盘焦点模型、与菜单互斥的
+Tooltip、完整 UIAutomation 文本上报；本轮不宣称与 Argus 完全等同。
 
 ## 4. 门禁
 
@@ -78,15 +81,16 @@ P3 完成度：区域缓存 / 浮层帧隔离、表格排序导出、配置缝�
 
 | 轮次 | 外部可见 | first-frame | window-open | RSS | 空闲 CPU |
 | ---- | -------- | ----------- | ----------- | --- | -------- |
-| 1 | 384 ms | 301 ms | 325 ms | 76.2 MB | 0.00% |
-| 2 | 387 ms | 352 ms | 381 ms | 76.2 MB | 0.16% |
-| 3 | 307 ms | 324 ms | 350 ms | 76.3 MB | 0.00% |
+| 1 | 2807 ms* | 415 ms | 456 ms | 76.6 MB | 0.00% |
+| 2 | 329 ms | 359 ms | 391 ms | 76.7 MB | 0.00% |
+| 3 | 310 ms | 339 ms | 369 ms | 76.7 MB | 0.00% |
 
-- 首帧中位数 **324 ms**（目标 ≤550 ms）✓；RSS **76.2 MB**（≤100 MB）✓；
-  空闲 CPU **≤0.16%**（≤1.0%）✓。
-- 与第九轮（首帧 260 ms / RSS 75.9 MB / CPU ≤0.16%）相比：RSS 与 CPU 持平，
-  首帧增加约 64 ms（区域缓存首帧创建 4 个 cached view + 启动波动）。仍在预算内，
-  登记为后续可优化项。
+- *首轮外部可见含 Defender 扫描新 exe，不计入中位数。
+- 首帧中位数 **359 ms**（目标 ≤550 ms）✓；RSS **76.7 MB**（≤100 MB）✓；
+  空闲 CPU **0.00%**（≤1.0%）✓。
+- P3 根表面插件（CJK 回退 / tnum / 1.4 行高 / 全局字重）与区域缓存使首帧较第九轮
+  260 ms 增加约 99 ms；在 rem 已是 16px、字号为 standard 时跳过重复的
+  `set_rem_size` / `set_content_zoom` 后，已从 587 ms 回落到 359 ms。仍低于预算。
 - 首次替换二进制后的 Defender 扫描轮次（外部 2840 ms）不计入中位数。
 - 同机 Argus 对照：本机已有 Argus 实例占用单实例，`--test --identifier` 实例需
   Argus `window-probe` 驱动（隐藏窗口无 `MainWindowHandle`），本轮 `gpui-perf.ps1`

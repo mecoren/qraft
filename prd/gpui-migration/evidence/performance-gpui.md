@@ -151,3 +151,15 @@ thin LTO + codegen-units=1，strip；45.7 MB exe）。测量脚本
   仍低于预算，登记为后续可优化项（延迟 overlay/toast 区域创建）。
 - 首次替换二进制后的 Defender 扫描轮次（外部 2840 ms）不计入中位数。
 - 43 工具 release 冒烟连续两轮 `TOTAL 43 FAIL 0`（`scripts/gpui-smoke.ps1`）。
+
+### P3 复测（根表面插件 + a11y，2026-12-08）
+
+| 轮次 | 外部可见 | first-frame | window-open | RSS | 空闲 CPU |
+| ---- | -------- | ----------- | ----------- | --- | -------- |
+| 1 | 2807 ms* | 415 ms | 456 ms | 76.6 MB | 0.00% |
+| 2 | 329 ms | 359 ms | 391 ms | 76.7 MB | 0.00% |
+| 3 | 310 ms | 339 ms | 369 ms | 76.7 MB | 0.00% |
+
+- 根表面插件与区域缓存使首帧中位 359 ms（第九轮 260 ms）；在 rem 已为 16px、
+  字号 standard 时跳过重复 `set_rem_size` / `set_content_zoom` 后，从 587 ms 回落。
+- RSS 76.7 MB、空闲 CPU 0%，仍在预算内；43 工具冒烟两轮 `TOTAL 43 FAIL 0`。

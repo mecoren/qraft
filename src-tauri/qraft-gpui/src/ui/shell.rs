@@ -498,7 +498,10 @@ impl QraftShell {
         let lang = Lang::from_code(&prefs.data().language);
         apply_theme(cx, palette.resolve(appearance_dark(window.appearance())));
         apply_typography(&prefs, cx);
-        window.set_content_zoom(font_scale_factor(&prefs), cx);
+        let scale = font_scale_factor(&prefs);
+        if (scale - 1.0).abs() > f32::EPSILON {
+            window.set_content_zoom(scale, cx);
+        }
         gpui::component::set_locale(lang.code());
         i18n::set_current(lang);
 

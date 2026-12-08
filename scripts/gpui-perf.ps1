@@ -30,7 +30,11 @@ for ($round = 1; $round -le $Rounds; $round++) {
   $env:QRAFT_GPUI_STARTUP_TRACE = "1"
   $env:QRAFT_GPUI_STARTUP_TRACE_FILE = $trace
   $watch = [System.Diagnostics.Stopwatch]::StartNew()
-  $process = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru
+  $process = if ([string]::IsNullOrWhiteSpace($Arguments)) {
+    Start-Process -FilePath $Exe -PassThru
+  } else {
+    Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru
+  }
   $deadline = (Get-Date).AddSeconds(20)
   while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 20
