@@ -28,7 +28,12 @@ $total = 0
 foreach ($id in $ids) {
   $total += 1
   Get-Process -Name qraft-gpui -ErrorAction SilentlyContinue | Stop-Process -Force
-  Start-Sleep -Milliseconds 250
+  # 等旧进程完全退出再启动下一个：单实例 mutex 释放有延迟，固定 sleep 会让
+  # 下一个工具误判「已在运行」而立即退出（表现为随机 FAIL）。
+  $wait = (Get-Date).AddSeconds(5)
+  while ((Get-Process -Name qraft-gpui -ErrorAction SilentlyContinue) -and (Get-Date) -lt $wait) {
+    Start-Sleep -Milliseconds 50
+  }
   $env:QRAFT_GPUI_TOOL = $id
   $env:QRAFT_GPUI_PREFS = $prefs
   $process = Start-Process -FilePath $Exe -PassThru
