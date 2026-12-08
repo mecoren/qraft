@@ -100,6 +100,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         .items_center()
                         .justify_center()
                         .text_color(muted)
+                        .hover_fills_in_place()
                         .hover(move |style| style.bg(hover))
                         .tooltip(move |window, cx| {
                             Tooltip::new(i18n::t(lang, "chrome.titlebar.popout")).build(window, cx)
@@ -133,6 +134,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .id("qraft-titlebar")
         .test_support()
         .relative()
+        .w_full()
         .h(px(TITLEBAR_HEIGHT))
         .flex_shrink_0()
         .flex()

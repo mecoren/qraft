@@ -7,6 +7,7 @@ pub mod extensions;
 pub mod history;
 pub mod motion;
 pub mod overlays;
+pub mod regions;
 pub mod search_dialog;
 pub mod settings;
 pub mod shell;

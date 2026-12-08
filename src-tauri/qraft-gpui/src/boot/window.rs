@@ -57,6 +57,8 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
         app_owns_titlebar_drag: true,
         window_background: WindowBackgroundAppearance::MicaBackdrop,
         window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
+        // 与 Argus 一致：失焦窗口不按 30Hz 重绘；需要帧时由内容显式请求。
+        inactive_frame_interval: None,
         kind: WindowKind::Normal,
         ..Default::default()
     };

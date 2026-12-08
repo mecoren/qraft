@@ -32,6 +32,7 @@ use crate::state::prefs::PrefsStore;
 use crate::state::shared::ShellShared;
 use crate::state::window_state::POPOUT_LABEL_PREFIX;
 use crate::theme::{self, PaletteId};
+use crate::ui::regions::{RegionKind, Regions};
 use crate::ui::tools::ToolView;
 
 /// 主窗口默认尺寸（与 `tauri.conf.json` 的 main window 对齐）。
@@ -391,6 +392,8 @@ pub struct QraftShell {
     tool_view: Option<Entity<ToolView>>,
     /// 按 toolId 常驻的工具视图（与 Tauri keepalive 对齐，切走保留输入）。
     tool_views: HashMap<&'static str, Entity<ToolView>>,
+    /// 标题栏 / 内容 / 浮层 / Toast 的 cached view 槽位。
+    pub(crate) regions: Regions,
     /// 历史页数据；打开页面时异步载入，清空后重新载入。
     history: Arc<Vec<HistoryRow>>,
     history_loading: bool,
@@ -600,7 +603,7 @@ impl QraftShell {
             if matches!(event, InputEvent::Change) {
                 this.global_query = this.global_input.read(cx).value().to_string();
                 this.global_selection = 0;
-                cx.notify();
+                this.refresh_region(RegionKind::Overlay, cx);
             }
         });
         let global_replace_sub = cx.subscribe(
@@ -709,7 +712,7 @@ impl QraftShell {
             if matches!(event, InputEvent::Change) {
                 this.palette_query = this.palette_input.read(cx).value().to_string();
                 this.palette_selection = 0;
-                cx.notify();
+                this.refresh_region(RegionKind::Overlay, cx);
             }
         });
 
@@ -746,6 +749,7 @@ impl QraftShell {
             overlay_exit_epoch: 0,
             tool_view: None,
             tool_views: HashMap::new(),
+            regions: Regions::default(),
             history: Arc::new(Vec::new()),
             history_loading: false,
             history_task: None,
@@ -1256,7 +1260,7 @@ impl QraftShell {
     pub fn reload_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(service) = ToolService::global() else {
             self.history_loading = false;
-            cx.notify();
+            self.refresh_region(RegionKind::Content, cx);
             return;
         };
         self.history_loading = true;
@@ -1275,10 +1279,10 @@ impl QraftShell {
             let _ = this.update_in(async_cx, |this, _, cx| {
                 this.history = Arc::new(rows);
                 this.history_loading = false;
-                cx.notify();
+                this.refresh_region(RegionKind::Content, cx);
             });
         }));
-        cx.notify();
+        self.refresh_region(RegionKind::Content, cx);
     }
 
     /// 清空历史文件并同步界面（失败时保留原列表）。
@@ -1294,10 +1298,10 @@ impl QraftShell {
                     this.history = Arc::new(Vec::new());
                 }
                 this.history_loading = false;
-                cx.notify();
+                this.refresh_region(RegionKind::Content, cx);
             });
         }));
-        cx.notify();
+        self.refresh_region(RegionKind::Content, cx);
     }
 
     pub const fn history_rows(&self) -> &Arc<Vec<HistoryRow>> {
@@ -1380,7 +1384,7 @@ impl QraftShell {
                     .update_in(async_cx, |this, _, cx| {
                         this.clipboard = detections;
                         this.clipboard_text = text;
-                        cx.notify();
+                        this.refresh_region(RegionKind::Content, cx);
                     })
                     .is_ok();
                 if !alive {
@@ -1392,7 +1396,7 @@ impl QraftShell {
 
     pub fn dismiss_clipboard(&mut self, cx: &mut Context<Self>) {
         self.clipboard.clear();
-        cx.notify();
+        self.refresh_region(RegionKind::Content, cx);
     }
 
     /// 当前检测到的剪贴板原文（未启用/无命中时为空）。
@@ -1447,7 +1451,7 @@ impl QraftShell {
             deadline: Instant::now() + crate::ui::motion::TOAST_DWELL,
             epoch: 0,
         });
-        cx.notify();
+        self.refresh_region(RegionKind::Toast, cx);
         self.schedule_toast_dismiss(id, crate::ui::motion::TOAST_DWELL, window, cx);
     }
 
@@ -1511,7 +1515,7 @@ impl QraftShell {
                     return;
                 }
                 this.toasts[index].leaving = true;
-                cx.notify();
+                this.refresh_region(RegionKind::Toast, cx);
                 Self::finish_toast_removal(id, window, cx);
             });
         })
@@ -1527,7 +1531,7 @@ impl QraftShell {
                 .await;
             let _ = this.update_in(async_cx, |this, _, cx| {
                 this.toasts.retain(|toast| toast.id != id);
-                cx.notify();
+                this.refresh_region(RegionKind::Toast, cx);
             });
         })
         .detach();
@@ -2543,7 +2547,7 @@ impl QraftShell {
         self.overlay_drag = None;
         let handle = self.overlay_focus.clone();
         window.focus(&handle, cx);
-        cx.notify();
+        self.redraw_region(RegionKind::Overlay, window);
     }
 
     /// 首次打开设置页时枚举系统字体并补全两个下拉；之后复用缓存。
@@ -2577,12 +2581,12 @@ impl QraftShell {
         self.overlay_exit_epoch += 1;
         if cx.reduce_motion() {
             self.overlay_leaving = None;
-            cx.notify();
+            self.redraw_region(RegionKind::Overlay, window);
             return;
         }
         self.overlay_leaving = Some(overlay);
         let epoch = self.overlay_exit_epoch;
-        cx.notify();
+        self.redraw_region(RegionKind::Overlay, window);
         cx.spawn_in(window, async move |this, async_cx| {
             async_cx
                 .background_executor()
@@ -2591,7 +2595,7 @@ impl QraftShell {
             let _ = this.update_in(async_cx, |this, _, cx| {
                 if this.overlay_exit_epoch == epoch {
                     this.overlay_leaving = None;
-                    cx.notify();
+                    this.refresh_region(RegionKind::Overlay, cx);
                 }
             });
         })
@@ -2634,7 +2638,7 @@ impl QraftShell {
         });
         let handle = self.palette_input.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
-        cx.notify();
+        self.redraw_region(RegionKind::Overlay, window);
     }
 
     /// 命令面板固定操作数量（欢迎页 / 历史 / 设置 / 弹出当前工具）。
@@ -2654,7 +2658,7 @@ impl QraftShell {
             .min(count - 1);
         if next != self.palette_selection {
             self.palette_selection = next;
-            cx.notify();
+            self.refresh_region(RegionKind::Overlay, cx);
         }
     }
 
@@ -2738,6 +2742,7 @@ impl QraftShell {
             app_owns_titlebar_drag: true,
             window_background: WindowBackgroundAppearance::MicaBackdrop,
             window_min_size: Some(size(px(480.), px(360.))),
+            inactive_frame_interval: None,
             ..Default::default()
         };
 
@@ -2853,46 +2858,113 @@ impl QraftShell {
     }
 }
 
+impl QraftShell {
+    /// 区域视图的实际内容；`ui::regions::Region` 通过 shell 实体转发到这里。
+    pub(crate) fn render_region(
+        &mut self,
+        kind: RegionKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        match kind {
+            RegionKind::Titlebar => {
+                crate::ui::titlebar::render(self, window, cx).into_any_element()
+            }
+            RegionKind::Content => {
+                let content = match self.view {
+                    View::Welcome => {
+                        crate::ui::welcome::render(self, window, cx).into_any_element()
+                    }
+                    View::Tool => crate::ui::tool_panel::render(self, cx),
+                    View::Extensions => crate::ui::extensions::render(self, cx).into_any_element(),
+                    View::History => crate::ui::history::render(self, cx).into_any_element(),
+                };
+                // 剪贴板检测条在内容区顶部（侧栏右侧），与 Tauri 一致。
+                let mut column = div()
+                    .size_full()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden();
+                if let Some(bar) = clipboard_bar(self, cx) {
+                    column = column.child(bar);
+                }
+                column.child(content).into_any_element()
+            }
+            RegionKind::Overlay => {
+                if let Some(overlay) = self.overlay {
+                    crate::ui::overlays::render(self, overlay, false, window, cx)
+                } else if let Some(overlay) = self.overlay_leaving {
+                    // 退场中的浮层只负责画面，不再接收键盘 / 拖拽交互。
+                    crate::ui::overlays::render(self, overlay, true, window, cx)
+                } else {
+                    div().into_any_element()
+                }
+            }
+            RegionKind::Toast => toast_layer(self, cx),
+        }
+    }
+}
+
 impl Render for QraftShell {
     #[allow(clippy::too_many_lines)]
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::boot::startup::first_frame();
         let background = cx.theme().background;
 
-        let content = match self.view {
-            View::Welcome => crate::ui::welcome::render(self, window, cx).into_any_element(),
-            View::Tool => crate::ui::tool_panel::render(self, cx).into_any_element(),
-            View::Extensions => crate::ui::extensions::render(self, cx).into_any_element(),
-            View::History => crate::ui::history::render(self, cx).into_any_element(),
-        };
-
-        // 剪贴板检测条在内容区顶部（侧栏右侧），与 Tauri `ClipboardDetectBar` 一致。
-        let clipboard = clipboard_bar(self, cx);
-
-        let body = if self.is_popout() {
-            let mut column = div().flex().flex_1().min_h_0().min_w_0().flex_col();
-            if let Some(bar) = clipboard {
-                column = column.child(bar);
-            }
-            column.child(content)
-        } else {
-            let mut column = div()
+        let titlebar = self.region(
+            RegionKind::Titlebar,
+            gpui::StyleRefinement::default()
+                .w_full()
+                .h(px(crate::ui::titlebar::TITLEBAR_HEIGHT))
+                .flex_shrink_0(),
+            cx,
+        );
+        let content = self.region(
+            RegionKind::Content,
+            gpui::StyleRefinement::default()
                 .flex_1()
                 .min_w_0()
-                .min_h_0()
+                .min_h_0(),
+            cx,
+        );
+        // 浮层与 Toast 始终占位为独立区域：打开/关闭只刷新该区域，不重建壳层。
+        let overlay = self.region(
+            RegionKind::Overlay,
+            gpui::StyleRefinement::default()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            cx,
+        );
+        let toast = self.region(
+            RegionKind::Toast,
+            gpui::StyleRefinement::default()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            cx,
+        );
+
+        let body = if self.is_popout() {
+            div()
                 .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
                 .flex_col()
-                .overflow_hidden();
-            if let Some(bar) = clipboard {
-                column = column.child(bar);
-            }
+                .child(content)
+        } else {
             div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
                 .child(crate::ui::sidebar::render(self, cx))
-                .child(column.child(content))
+                .child(content)
         };
 
         let mut root = div()
@@ -2905,7 +2977,7 @@ impl Render for QraftShell {
             .flex_col()
             .overflow_hidden()
             .bg(background)
-            .child(crate::ui::titlebar::render(self, window, cx));
+            .child(titlebar);
 
         root = root
             .child(body)
@@ -3012,17 +3084,9 @@ impl Render for QraftShell {
             }));
 
         if !self.is_popout() {
-            if let Some(overlay) = self.overlay {
-                root = root.child(crate::ui::overlays::render(
-                    self, overlay, false, window, cx,
-                ));
-            } else if let Some(overlay) = self.overlay_leaving {
-                // 退场中的浮层只负责画面，不再接收键盘 / 拖拽交互。
-                root = root.child(crate::ui::overlays::render(self, overlay, true, window, cx));
-            }
+            root = root.child(overlay);
         }
-
-        root = root.child(toast_layer(self, cx));
+        root = root.child(toast);
 
         root
     }

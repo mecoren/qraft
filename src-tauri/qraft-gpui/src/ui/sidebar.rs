@@ -99,6 +99,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                     .justify_center()
                     .size(px(28.))
                     .rounded(px(6.))
+                    .hover_fills_in_place()
                     .hover(move |style| style.bg(hover))
                     .tooltip(move |window, cx| {
                         Tooltip::new(i18n::t(lang, "chrome.sidebar.collapse")).build(window, cx)
@@ -352,6 +353,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                         .justify_center()
                         .size(px(32.))
                         .rounded(px(6.))
+                        .hover_fills_in_place()
                         .hover(move |style| style.bg(hover))
                         .tooltip(move |window, cx| {
                             Tooltip::new(i18n::t(lang, "chrome.sidebar.expand")).build(window, cx)
@@ -407,6 +409,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                         .justify_center()
                         .size(px(36.))
                         .rounded(px(6.))
+                        .hover_fills_in_place()
                         .hover(move |style| style.bg(hover))
                         .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -483,6 +486,7 @@ fn nav_row(
         .rounded(px(6.))
         .when(active, |this| this.bg(item_background))
         .text_color(if active { item_foreground } else { foreground })
+        .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
         .when(active, |this| {
@@ -518,6 +522,7 @@ fn category_header(
         .px(px(8.))
         .rounded(px(6.))
         .text_color(foreground)
+        .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_category(category.id(), cx)))
         .child(
@@ -581,6 +586,7 @@ fn tool_row(
             this.child(active_indicator(cx.theme().primary))
         })
         .text_color(if active { item_foreground } else { foreground })
+        .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
         .context_menu(move |menu, _window, _cx| {
@@ -665,6 +671,7 @@ fn rail_icon(
         .size(px(36.))
         .rounded(px(6.))
         .when(active, |this| this.bg(item_background))
+        .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
         .when(active, |this| {
@@ -714,6 +721,7 @@ fn footer_row(
         .rounded(px(6.))
         .when(active, |this| this.bg(item_background))
         .text_color(if active { item_foreground } else { foreground })
+        .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
         .when(active, |this| {
