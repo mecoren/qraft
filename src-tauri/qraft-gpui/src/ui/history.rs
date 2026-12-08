@@ -148,6 +148,8 @@ fn history_row(
 
     div()
         .id(format!("history-row-{index}"))
+        .role(gpui::Role::Button)
+        .aria_label(title.clone())
         .h(px(ROW_HEIGHT))
         .flex_shrink_0()
         .flex()

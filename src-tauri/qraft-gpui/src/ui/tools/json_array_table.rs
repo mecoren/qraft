@@ -88,6 +88,9 @@ impl JsonArrayTableView {
                 }
                 cx.notify();
             });
+        let rows_scroll = UniformListScrollHandle::new();
+        // 滚动 glide 只重绘内容区域，不触发壳层整树重绘。
+        rows_scroll.0.borrow().base_handle.isolate_glides();
         Self {
             input,
             lang,
@@ -97,7 +100,7 @@ impl JsonArrayTableView {
             error: None,
             is_matrix: false,
             sort: None,
-            rows_scroll: UniformListScrollHandle::new(),
+            rows_scroll,
             _input_subscription: input_subscription,
         }
     }

@@ -63,6 +63,7 @@ fn main() {
         .with_assets(gpui::assets::AllAssets)
         .run(|cx| {
             gpui::init(cx);
+            ui::root_plugin::install(cx);
             state::actions::init(cx);
             boot::startup::mark("app-init");
 

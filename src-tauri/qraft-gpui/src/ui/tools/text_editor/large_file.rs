@@ -154,6 +154,9 @@ pub(super) struct LargeFileState {
 
 impl LargeFileState {
     pub fn new() -> Self {
+        let scroll = UniformListScrollHandle::new();
+        // 大文件滚动按行 glide，只重绘内容区域。
+        scroll.0.borrow().base_handle.isolate_glides();
         Self {
             info: None,
             scanning: true,
@@ -172,7 +175,7 @@ impl LargeFileState {
             show_hits: false,
             selected_line: None,
             cache: Rc::new(RefCell::new(None)),
-            scroll: UniformListScrollHandle::new(),
+            scroll,
             search_input: None,
         }
     }

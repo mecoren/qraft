@@ -8,6 +8,7 @@ pub mod history;
 pub mod motion;
 pub mod overlays;
 pub mod regions;
+pub mod root_plugin;
 pub mod search_dialog;
 pub mod settings;
 pub mod shell;

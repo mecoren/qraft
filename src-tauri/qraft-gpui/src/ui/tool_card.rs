@@ -33,6 +33,8 @@ pub fn render(
     div()
         .id(SharedString::from(format!("tool-card-{id}")))
         .test_support()
+        .role(gpui::Role::Button)
+        .aria_label(catalog::name(entry, shell.lang()))
         .w(px(width))
         .h(px(72.))
         .flex_shrink_0()

@@ -92,6 +92,8 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     div()
                         .id("titlebar-popout")
                         .test_support()
+                        .role(gpui::Role::Button)
+                        .aria_label(i18n::t(lang, "chrome.titlebar.popout"))
                         .flex_shrink_0()
                         .ml(px(2.))
                         .size(px(24.))

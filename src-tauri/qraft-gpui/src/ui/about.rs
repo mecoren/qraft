@@ -315,6 +315,9 @@ fn menu_item(
     let theme = cx.theme();
     div()
         .id(gpui::SharedString::from(format!("about-menu-{label}")))
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .aria_selected(active)
         .flex()
         .items_center()
         .gap(px(8.))

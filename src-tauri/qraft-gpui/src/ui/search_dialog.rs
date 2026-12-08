@@ -364,6 +364,9 @@ fn result_row(
     let query = shell.global_query().to_string();
     div()
         .id(gpui::SharedString::from(format!("search-result-{index}")))
+        .role(gpui::Role::Button)
+        .aria_label(result.title.clone())
+        .aria_selected(selected)
         .flex()
         .items_center()
         .gap(px(10.))

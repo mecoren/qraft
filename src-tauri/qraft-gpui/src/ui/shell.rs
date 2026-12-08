@@ -18,10 +18,10 @@ use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{SelectEvent, SelectState};
 use gpui::component::{ActiveTheme, Icon, IndexPath, Theme, ThemeMode};
 use gpui::{
-    Animation, AnimationExt as _, AppContext as _, Bounds, Context, Entity, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Point, Render, StatefulInteractiveElement,
-    Styled, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, div, px,
-    size,
+    Animation, AnimationExt as _, AnyWindowHandle, AppContext as _, Bounds, Context, Entity,
+    Focusable, InteractiveElement, IntoElement, ParentElement, Point, Render,
+    StatefulInteractiveElement, Styled, Subscription, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowOptions, div, px, size,
 };
 
 use crate::catalog::{self, Entry};
@@ -420,6 +420,8 @@ pub struct QraftShell {
     #[allow(dead_code)]
     toast_seq: u64,
     mode: WindowMode,
+    /// 当前窗口句柄；字号档位变化时用于更新 content zoom。
+    window_handle: AnyWindowHandle,
     tracked: bool,
     _search_sub: Subscription,
     _palette_sub: Subscription,
@@ -496,6 +498,7 @@ impl QraftShell {
         let lang = Lang::from_code(&prefs.data().language);
         apply_theme(cx, palette.resolve(appearance_dark(window.appearance())));
         apply_typography(&prefs, cx);
+        window.set_content_zoom(font_scale_factor(&prefs), cx);
         gpui::component::set_locale(lang.code());
         i18n::set_current(lang);
 
@@ -770,6 +773,7 @@ impl QraftShell {
             toasts: Vec::new(),
             toast_seq: 0,
             mode,
+            window_handle: window.window_handle(),
             tracked: false,
             _search_sub: search_sub,
             _palette_sub: palette_sub,
@@ -1592,6 +1596,9 @@ impl QraftShell {
         }
         self.prefs.save();
         apply_typography(&self.prefs, cx);
+        let scale = font_scale_factor(&self.prefs);
+        let handle = self.window_handle;
+        let _ = handle.update(cx, |_, window, cx| window.set_content_zoom(scale, cx));
         cx.notify();
     }
 
@@ -3427,16 +3434,20 @@ fn normalize_user_config(
     config
 }
 
-/// 应用字体族/字号档位/字重（`prefs.json` 的字体设置）。
-pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
-    let data = prefs.data();
-    let scale = match data.font_scale.as_str() {
+/// 字号档位对应的 content zoom 比例（Tauri 侧 rem 14–22px 的同一口径）。
+pub fn font_scale_factor(prefs: &PrefsStore) -> f32 {
+    match prefs.data().font_scale.as_str() {
         "small" => 0.875,
         "large" => 1.125,
         "xlarge" => 1.25,
         "xxlarge" => 1.375,
         _ => 1.0,
-    };
+    }
+}
+
+/// 应用字体族/字号档位/字重（`prefs.json` 的字体设置）。
+pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
+    let data = prefs.data();
     let weight = match data.font_weight.as_str() {
         "light" => gpui::FontWeight::LIGHT,
         "medium" => gpui::FontWeight::MEDIUM,
@@ -3446,14 +3457,14 @@ pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
     };
 
     let theme = Theme::global_mut(cx);
-    theme.font_size = px(16. * scale);
+    theme.font_size = px(16.);
     if !data.font_ui.is_empty() {
         theme.font_family = data.font_ui.clone().into();
     }
     if !data.font_mono.is_empty() {
         theme.mono_font_family = data.font_mono.clone().into();
     }
-    let _ = weight;
+    crate::ui::root_plugin::set_ui_font_weight(weight);
     Theme::sync_base(cx);
 }
 
