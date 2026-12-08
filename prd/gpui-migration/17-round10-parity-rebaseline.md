@@ -37,6 +37,25 @@
 | 17 | command palette | 缺剪贴板检测分组（Tauri 第一组）与“清空历史”动作；footer 计数用过滤结果而非目录总数 | `ui/overlays.rs:220-380` | `src/components/CommandPalette.tsx:81-184` | 加检测分组、清空历史、总数 footer |
 | 18 | global search | footer 中文硬编码（英文界面仍中文）；宽度 760 vs 768；替换为独立行而非输入尾部开关；无正则非法态 | `ui/search_dialog.rs:22-312` | `src/components/SearchDialog.tsx:386-490` | 文案进 i18n；768；尾部替换开关；非法正则态 |
 
+### 2.1 P1 收口结果（2026-12-08）
+
+18 项全部关闭，改动集中在 `src-tauri/qraft-gpui/src/ui/tools/*` 与
+`ui/{shell,overlays,search_dialog,settings,about,sidebar,history}.rs`：
+
+- 实时重算：certificate / gzip / html / basic_auth / aes / toml / hash / nanoid /
+  hmac / ipv4 / json_csv / timestamp / json_array_table 均改为输入或配置变化即重算，
+  空输入回到空态、错误保留上次结果。
+- 布局：text_compare 恢复满高双栏 + 可折叠差异列表；qrcode 读取模式左右分栏且默认读取；
+  duplicate_detector 恢复 Select 控件与 26px 统计栏；json_array_table 增加列排序、
+  Markdown/CSV/TSV 导出与铺满宽度。
+- 壳层：命令面板补剪贴板检测组、清空历史与总数 footer；全局搜索 768px、footer 文案
+  进 i18n、正则非法态；设置/关于 header 48px、nav 208/176、内容 p-24、圆角 12；
+  历史页 raw toolId + 独立时间 + mono 摘要；侧栏行高 32 / 顶栏 52；浮层 scrim 80%。
+- 共享：`split_half` 缝两侧补 `border_r/border_l`；方向/模式 TabBar 统一 `.segmented()`。
+
+验证：`cargo fmt`、`clippy -D warnings`、`cargo test -p qraft-gpui` 449 全绿；
+`gen-gpui-i18n --check`、`check-gpui-tools` 43/43、`check-gpui-ledger --strict` 通过。
+
 ## 3. P2 登记（P4 能修则修）
 
 ### 3.1 壳层与页面

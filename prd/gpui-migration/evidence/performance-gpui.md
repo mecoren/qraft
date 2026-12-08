@@ -133,3 +133,21 @@ thin LTO + codegen-units=1，strip；45.7 MB exe）。测量脚本
 - 保留上次工具状态；清空恢复态复测 RSS 62.5–62.6 MB。
 - 空闲帧时钟只在有 demand 时唤醒，`WM_PAINT` 空帧消失。
 - 43 工具 release 冒烟连续两轮 `TOTAL 43 FAIL 0`。
+
+## 第十轮（2026-12-08，区域缓存 / P1 收口）
+
+> release（thin LTO + strip），1536×1094 逻辑视口 / 175% DPI；脚本
+> `scripts/gpui-perf.ps1`（启动 trace + MainWindowHandle 轮询 + 8s RSS + 10s CPU）。
+
+| 轮次 | 外部可见 | first-frame | window-open | RSS | 空闲 CPU |
+| ---- | -------- | ----------- | ----------- | --- | -------- |
+| 1 | 384 ms | 301 ms | 325 ms | 76.2 MB | 0.00% |
+| 2 | 387 ms | 352 ms | 381 ms | 76.2 MB | 0.16% |
+| 3 | 307 ms | 324 ms | 350 ms | 76.3 MB | 0.00% |
+
+- 首帧中位 324 ms（≤550 ms）、RSS 76.2 MB（≤100 MB）、空闲 CPU ≤0.16%。
+- 相对第九轮（260 ms）首帧 +64 ms：首帧创建 titlebar/content/overlay/toast
+  四个 cached view，并在启动期完成一次全量布局；后续帧与交互重绘按区域隔离。
+  仍低于预算，登记为后续可优化项（延迟 overlay/toast 区域创建）。
+- 首次替换二进制后的 Defender 扫描轮次（外部 2840 ms）不计入中位数。
+- 43 工具 release 冒烟连续两轮 `TOTAL 43 FAIL 0`（`scripts/gpui-smoke.ps1`）。

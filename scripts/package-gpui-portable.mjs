@@ -44,19 +44,38 @@ writeFileSync(
   `Qraft GPUI ${version}\nbuilt ${new Date().toISOString()}\n`,
 );
 
-rmSync(zipPath, { force: true });
-const ps = spawnSync(
-  'powershell',
-  [
-    '-NoProfile',
-    '-Command',
-    `Compress-Archive -Path '${outDir}\\*' -DestinationPath '${zipPath}' -Force`,
-  ],
-  { stdio: 'inherit' },
-);
-if (ps.status !== 0) {
-  console.error('压缩失败');
-  process.exit(ps.status ?? 1);
+const delay = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+const hasExe = () => existsSync(zipPath) && statSync(zipPath).size > 1_000_000;
+
+// 新复制的 exe 会被 Defender 瞬时扫描锁定，Compress-Archive/tar 可能读到空条目；
+// 每次失败后等待并重新压缩，最多 4 轮。
+let zipped = false;
+for (let attempt = 0; attempt < 4 && !zipped; attempt += 1) {
+  if (attempt > 0) {
+    await delay(1500);
+    console.warn(`打包第 ${attempt + 1} 次尝试（文件可能被扫描占用）`);
+  }
+  rmSync(zipPath, { force: true });
+  const ps = spawnSync(
+    'powershell',
+    [
+      '-NoProfile',
+      '-Command',
+      `Compress-Archive -Path '${outDir}\\*' -DestinationPath '${zipPath}' -Force`,
+    ],
+    { stdio: 'ignore' },
+  );
+  zipped = ps.status === 0 && hasExe();
+  if (!zipped) {
+    const tar = spawnSync('tar', ['-a', '-c', '-f', zipPath, '-C', outDir, '.'], {
+      stdio: 'ignore',
+    });
+    zipped = tar.status === 0 && hasExe();
+  }
+}
+if (!zipped) {
+  console.error('压缩失败：多次重试后 zip 仍缺少 exe');
+  process.exit(1);
 }
 
 const mb = (statSync(zipPath).size / (1024 * 1024)).toFixed(1);
