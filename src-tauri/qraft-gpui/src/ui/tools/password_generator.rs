@@ -1,13 +1,13 @@
 //! 密码生成器（M3）：纯本地生成，参数与熵提示对齐 TS 版。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Editor, EditorState, Input, InputState};
+use gpui::component::input::{Editor, EditorState, Input, InputEvent, InputState, MaskPattern};
 use gpui::component::progress::Progress;
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Disableable, Sizable};
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    px,
+    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Subscription,
+    Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -26,6 +26,7 @@ pub struct PasswordGeneratorView {
     symbols: bool,
     exclude_ambiguous: bool,
     error: Option<String>,
+    _subs: Vec<Subscription>,
 }
 
 impl PasswordGeneratorView {
@@ -34,13 +35,56 @@ impl PasswordGeneratorView {
             InputState::new(window, cx)
                 .placeholder("16")
                 .default_value("16")
+                .mask_pattern(MaskPattern::Number {
+                    separator: None,
+                    fraction: None,
+                })
+                .validate(|text, _| text.chars().all(|ch| ch.is_ascii_digit()))
+                .min(4.)
+                .max(256.)
         });
         let count = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("5")
                 .default_value("5")
+                .mask_pattern(MaskPattern::Number {
+                    separator: None,
+                    fraction: None,
+                })
+                .validate(|text, _| text.chars().all(|ch| ch.is_ascii_digit()))
+                .min(1.)
+                .max(1000.)
         });
         let output = cx.new(|cx| EditorState::new(window, cx).line_number(true).language("text"));
+        // 强度条直接由输入值推导：任何编辑都重绘，熵/强度随输入实时变化。
+        let length_sub = cx.subscribe_in(
+            &length,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let Some(view) = this.password_mut() else {
+                    return;
+                };
+                clamp_typed_number(&view.length, 256, window, cx);
+                cx.notify();
+            },
+        );
+        let count_sub = cx.subscribe_in(
+            &count,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let Some(view) = this.password_mut() else {
+                    return;
+                };
+                clamp_typed_number(&view.count, 1000, window, cx);
+                cx.notify();
+            },
+        );
         Self {
             length,
             count,
@@ -51,6 +95,7 @@ impl PasswordGeneratorView {
             symbols: false,
             exclude_ambiguous: false,
             error: None,
+            _subs: vec![length_sub, count_sub],
         }
     }
 
@@ -61,7 +106,7 @@ impl PasswordGeneratorView {
             .value()
             .trim()
             .parse::<usize>()
-            .unwrap_or(16)
+            .unwrap_or(4)
             .clamp(4, 256);
         PasswordOptions {
             length,
@@ -81,7 +126,7 @@ impl PasswordGeneratorView {
             .value()
             .trim()
             .parse::<usize>()
-            .unwrap_or(5)
+            .unwrap_or(1)
             .clamp(1, 1000);
         let mut lines = Vec::with_capacity(count);
         for _ in 0..count {
@@ -160,7 +205,8 @@ impl PasswordGeneratorView {
                 None,
                 Input::new(&self.length)
                     .small()
-                    .w(px(96.))
+                    .w(px(80.))
+                    .text_align(gpui::TextAlign::Right)
                     .into_any_element(),
                 cx,
             ),
@@ -180,7 +226,8 @@ impl PasswordGeneratorView {
                 None,
                 Input::new(&self.count)
                     .small()
-                    .w(px(96.))
+                    .w(px(80.))
+                    .text_align(gpui::TextAlign::Right)
                     .into_any_element(),
                 cx,
             ),
@@ -284,7 +331,31 @@ impl PasswordGeneratorView {
     }
 }
 
-
+/// 输入框内容收敛：去掉非数字字符，并把超上限的值压回 `max`。
+///
+/// 低于下限的中间态（如长度下限 4 时键盘输入的 `2`）先保留，交给失焦钳制
+/// 与生成时兜底——边输入边抬到下限会让 `25` 这类合法值无法逐字符键入。
+fn clamp_typed_number(
+    state: &gpui::Entity<InputState>,
+    max: usize,
+    window: &mut Window,
+    cx: &mut Context<ToolView>,
+) {
+    let raw = state.read(cx).value().to_string();
+    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
+    let next = if digits.is_empty() {
+        String::new()
+    } else {
+        match digits.parse::<usize>() {
+            Ok(value) if value > max => max.to_string(),
+            Ok(_) => digits,
+            Err(_) => max.to_string(),
+        }
+    };
+    if next != raw {
+        state.update(cx, |state, cx| state.set_value(next, window, cx));
+    }
+}
 
 /// 配置行里的「开关 + 文字」组（对齐 Tauri `label` 包裹 Switch 的写法）。
 fn labeled_switch(

@@ -19,16 +19,13 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputState};
-use gpui::component::searchable_list::SearchableVec;
-use gpui::component::select::{Select, SelectState};
+use gpui::component::input::{Input, InputEvent, InputState, MaskPattern};
 use gpui::component::switch::Switch;
 use gpui::component::tab::{Tab, TabBar};
-use gpui::component::{ActiveTheme, IndexPath, Sizable};
-use gpui::prelude::FluentBuilder as _;
+use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
     AnyElement, App, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, StatefulInteractiveElement, Styled, Task, Window, div, px,
+    ParentElement, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
 use hmac::{Hmac, Mac};
 use sha1::Sha1;
@@ -39,16 +36,16 @@ use crate::ui::tools::config;
 
 /// TOTP 时间窗（秒），与 Tauri 版默认 period 一致。
 const PERIOD_SECS: u64 = 30;
-const DIGITS_OPTIONS: [&str; 3] = ["6", "7", "8"];
 
 /// OTP 工具视图。
 pub struct OtpGeneratorView {
     totp: bool,
-    digits: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
+    digits: gpui::Entity<InputState>,
     counter: gpui::Entity<InputState>,
     secret: gpui::Entity<InputState>,
     verify_enabled: bool,
     verify_code: gpui::Entity<InputState>,
+    _subs: Vec<Subscription>,
     /// 1s 重绘定时器；字段存在的唯一目的是持有 Task（视图释放即取消）。
     _tick: Option<Task<()>>,
 }
@@ -56,14 +53,26 @@ pub struct OtpGeneratorView {
 impl OtpGeneratorView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let digits = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::new(DIGITS_OPTIONS.to_vec()),
-                Some(IndexPath::default().row(0)),
-                window,
-                cx,
-            )
+            InputState::new(window, cx)
+                .default_value("6")
+                .mask_pattern(MaskPattern::Number {
+                    separator: None,
+                    fraction: None,
+                })
+                .validate(|text, _| text.chars().all(|ch| ch.is_ascii_digit()))
+                .min(6.)
+                .max(8.)
         });
-        let counter = cx.new(|cx| InputState::new(window, cx).default_value("0"));
+        let counter = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("0")
+                .mask_pattern(MaskPattern::Number {
+                    separator: None,
+                    fraction: None,
+                })
+                .validate(|text, _| text.chars().all(|ch| ch.is_ascii_digit()))
+                .min(0.)
+        });
         let secret = cx.new(|cx| {
             InputState::new(window, cx).placeholder(i18n::t(lang, "tools.otp_generator.secret"))
         });
@@ -71,6 +80,29 @@ impl OtpGeneratorView {
             InputState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.otp_generator.code_input"))
         });
+        // 位数立即收口到 6..8（Tauri 数值输入 onChange 同口径），不等到失焦。
+        let digits_sub = cx.subscribe_in(
+            &digits,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let Some(view) = this.otp_mut() else {
+                    return;
+                };
+                let raw = view.digits.read(cx).value().to_string();
+                if let Ok(value) = raw.parse::<usize>()
+                    && value.clamp(6, 8) != value
+                {
+                    let clamped = value.clamp(6, 8);
+                    view.digits.update(cx, |state, cx| {
+                        state.set_value(clamped.to_string(), window, cx);
+                    });
+                }
+                cx.notify();
+            },
+        );
 
         let mut view = Self {
             totp: true,
@@ -79,6 +111,7 @@ impl OtpGeneratorView {
             secret,
             verify_enabled: false,
             verify_code,
+            _subs: vec![digits_sub],
             _tick: None,
         };
         view.start_tick(window, cx);
@@ -102,11 +135,11 @@ impl OtpGeneratorView {
     fn selected_digits(&self, cx: &App) -> usize {
         self.digits
             .read(cx)
-            .selected_value()
-            .copied()
-            .unwrap_or("6")
+            .value()
+            .trim()
             .parse()
             .unwrap_or(6)
+            .clamp(6, 8)
     }
 
     fn counter_value(&self, cx: &App) -> u64 {
@@ -187,9 +220,9 @@ impl OtpGeneratorView {
             config::config_row(
                 i18n::t(lang, "tools.otp_generator.digits"),
                 None,
-                Select::new(&self.digits)
+                Input::new(&self.digits)
                     .small()
-                    .w(px(96.))
+                    .w(px(80.))
                     .into_any_element(),
                 cx,
             ),
@@ -200,30 +233,21 @@ impl OtpGeneratorView {
                 None,
                 Input::new(&self.counter)
                     .small()
-                    .w(px(140.))
+                    .w(px(128.))
                     .into_any_element(),
                 cx,
             ));
         }
 
-        let verify_control = div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(
-                Switch::new("otp-verify-mode")
-                    .checked(self.verify_enabled)
-                    .label(i18n::t(lang, "tools.otp_generator.verify"))
-                    .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
-                        if let Some(view) = this.otp_mut() {
-                            view.verify_enabled = *checked;
-                        }
-                        cx.notify();
-                    })),
-            )
-            .when(self.verify_enabled, |this| {
-                this.child(Input::new(&self.verify_code).small().w(px(180.)))
-            })
+        let verify_control = Switch::new("otp-verify-mode")
+            .checked(self.verify_enabled)
+            .label(i18n::t(lang, "tools.otp_generator.verify"))
+            .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
+                if let Some(view) = this.otp_mut() {
+                    view.verify_enabled = *checked;
+                }
+                cx.notify();
+            }))
             .into_any_element();
         rows.push(config::config_row(
             i18n::t(lang, "tools.otp_generator.caption_verify"),
@@ -337,26 +361,42 @@ impl OtpGeneratorView {
                     )),
             );
         }
-        if let Some(passed) = verify_result {
-            let color = if passed { theme.success } else { theme.danger };
-            right_body = right_body.child(
-                div()
-                    .border_1()
-                    .border_color(color)
-                    .rounded(px(6.))
-                    .px(px(10.))
-                    .py(px(4.))
-                    .text_size(px(12.))
-                    .text_color(color)
-                    .child(i18n::t(
-                        lang,
-                        if passed {
-                            "tools.otp_generator.verify_pass"
-                        } else {
-                            "tools.otp_generator.verify_fail"
-                        },
-                    )),
-            );
+        // 校验输入与比对结果属于输出区（Tauri 右栏），配置区只留开关。
+        if self.verify_enabled {
+            let mut verify_area = div()
+                .flex()
+                .w_full()
+                .max_w(px(320.))
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    Input::new(&self.verify_code)
+                        .small()
+                        .w_full()
+                        .text_align(gpui::TextAlign::Center),
+                );
+            if let Some(passed) = verify_result {
+                let color = if passed { theme.success } else { theme.danger };
+                verify_area = verify_area.child(
+                    div()
+                        .border_1()
+                        .border_color(color)
+                        .rounded(px(6.))
+                        .px(px(10.))
+                        .py(px(4.))
+                        .text_size(px(12.))
+                        .text_color(color)
+                        .child(i18n::t(
+                            lang,
+                            if passed {
+                                "tools.otp_generator.verify_pass"
+                            } else {
+                                "tools.otp_generator.verify_fail"
+                            },
+                        )),
+                );
+            }
+            right_body = right_body.child(verify_area);
         }
         let right_pane = config::text_pane(
             i18n::t(lang, "tools.otp_generator.output_title").to_string(),

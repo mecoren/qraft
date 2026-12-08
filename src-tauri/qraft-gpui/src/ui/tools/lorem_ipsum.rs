@@ -43,15 +43,25 @@ impl LoremIpsumView {
                 .placeholder(i18n::t(lang, "tools.lorem_ipsum.output_title"))
         });
         // Tauri 版用 useMemo 随配置实时生成；这里订阅控件变化并立即重生成。
+        // 数量框是通用文本框：输入即清洗为纯数字并钳到 1 ~ 999，回写后框内
+        // 显示值即实际生成量（对齐 Tauri `type=number` 的 min/max）。
         let count_sub = cx.subscribe_in(
             &count,
             window,
             |this: &mut ToolView, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::Change)
-                    && let Some(view) = this.lorem_mut()
-                {
-                    view.generate(window, cx);
+                if !matches!(event, InputEvent::Change) {
+                    return;
                 }
+                let Some(view) = this.lorem_mut() else {
+                    return;
+                };
+                let raw = view.count.read(cx).value().to_string();
+                let clamped = clamp_count(&raw);
+                if clamped != raw {
+                    view.count
+                        .update(cx, |state, cx| state.set_value(&clamped, window, cx));
+                }
+                view.generate(window, cx);
             },
         );
         let granularity_sub = cx.subscribe_in(
@@ -106,7 +116,7 @@ impl LoremIpsumView {
         let rows = vec![
             config::config_row(
                 i18n::t(lang, "tools.lorem_ipsum.label_type"),
-                None,
+                Some(i18n::t(lang, "tools.lorem_ipsum.hint_granularity")),
                 Select::new(&self.granularity)
                     .small()
                     .w(px(140.))
@@ -115,7 +125,7 @@ impl LoremIpsumView {
             ),
             config::config_row(
                 i18n::t(lang, "tools.lorem_ipsum.label_count"),
-                None,
+                Some("1 ~ 999"),
                 Input::new(&self.count)
                     .small()
                     .w(px(96.))
@@ -124,7 +134,7 @@ impl LoremIpsumView {
             ),
             config::config_row(
                 i18n::t(lang, "tools.lorem_ipsum.caption_start_with_lorem"),
-                None,
+                Some(i18n::t(lang, "tools.lorem_ipsum.start_with_lorem_aria")),
                 Switch::new("lorem-start")
                     .checked(self.start_with_lorem)
                     .label(i18n::t(lang, "tools.lorem_ipsum.label_start_with_lorem"))
@@ -141,7 +151,7 @@ impl LoremIpsumView {
         ];
 
         let actions = vec![
-            config::header_action_disabled("lorem-generate", i18n::t(lang, "tools.lorem_ipsum.regenerate"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action_disabled("lorem-generate", i18n::t(lang, "tools.lorem_ipsum.regenerate"), Some("refresh-cw"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.lorem_mut() {
                         view.generate(window, cx);
                     }
@@ -192,4 +202,13 @@ impl LoremIpsumView {
             )
             .into_any_element()
     }
+}
+
+/// 数量输入清洗：只保留数字，并钳到 1 ~ 999（对齐 Tauri `type=number` 的 min/max）。
+fn clamp_count(raw: &str) -> String {
+    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
+    digits
+        .parse::<u64>()
+        .map_or(1, |value| value.clamp(1, 999))
+        .to_string()
 }

@@ -139,19 +139,22 @@ impl UuidGeneratorView {
         let count_input = Input::new(&self.count).small().w(px(96.));
 
         let rows = vec![
-            config::config_row(
+            config::config_row_icon(
+                "fingerprint-pattern",
                 i18n::t(lang, "tools.uuid_generator.version"),
                 Some(i18n::t(lang, "tools.uuid_generator.version_hint")),
                 version_select.into_any_element(),
                 cx,
             ),
-            config::config_row(
+            config::config_row_icon(
+                "hash",
                 i18n::t(lang, "tools.uuid_generator.count"),
-                None,
+                Some("1 ~ 1000"),
                 count_input.into_any_element(),
                 cx,
             ),
-            config::config_row(
+            config::config_row_icon(
+                "type",
                 i18n::t(lang, "tools.uuid_generator.format"),
                 Some(i18n::t(lang, "tools.uuid_generator.format_hint")),
                 div()
@@ -190,23 +193,35 @@ impl UuidGeneratorView {
         } else {
             i18n::t(lang, "tools.uuid_generator.generate")
         };
-        let actions = vec![
-            config::header_action_disabled("uuid-generate", generate_label, Some("play"), self.loading, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(uuid) = this.uuid_mut() {
-                        uuid.generate(window, cx);
-                    }
-                })),
-            
-            config::header_action("uuid-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
+        let output_text = self.output.read(cx).value().to_string();
+        let mut actions = vec![config::header_action_disabled(
+            "uuid-generate",
+            generate_label,
+            Some("play"),
+            self.loading,
+            cx,
+            cx.listener(|this: &mut ToolView, _, window, cx| {
+                if let Some(uuid) = this.uuid_mut() {
+                    uuid.generate(window, cx);
+                }
+            }),
+        )];
+        if !output_text.is_empty() {
+            actions.push(config::header_action(
+                "uuid-copy",
+                i18n::t(lang, "chrome.copy"),
+                Some("copy"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(uuid) = this.uuid_mut() {
                         let value = uuid.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                })),
-            
-        ];
+                }),
+            ));
+        }
 
         let header = config::pane_header(
             i18n::t(lang, "tools.uuid_generator.output_title").to_string(),

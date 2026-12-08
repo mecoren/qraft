@@ -4,7 +4,7 @@ use gpui::component::input::{InputEvent, TextareaState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
-use gpui::component::{ActiveTheme, IndexPath, Sizable};
+use gpui::component::{IndexPath, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Subscription,
     Window, div, px,
@@ -145,7 +145,6 @@ impl ListComparerView {
 
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
-        let theme = cx.theme();
         let mode_label = match self.selected_mode(cx) {
             Mode::Intersection => "tools.list_comparer.mode_intersection",
             Mode::Union => "tools.list_comparer.mode_union",
@@ -209,97 +208,55 @@ impl ListComparerView {
             ),
         ];
 
-        let pane = |title: String, state: &gpui::Entity<TextareaState>, readonly: bool| {
-            let header = config::pane_header(title, Vec::new(), theme.border, theme.popover);
-            div()
-                .flex()
-                .flex_col()
-                .h_full()
-                .w_full()
-                .min_h_0()
-                .child(header)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .child(config::text_editor(state, readonly, 2, cx)),
-                )
-        };
-
-        let actions = vec![
-            config::header_action_disabled("lc-run", i18n::t(lang, "tools.list_comparer.compare"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.list_compare_mut() {
-                        view.run(window, cx);
+        // 结果随输入/模式/选项实时重算，标题栏只保留复制动作。
+        let result_title = i18n::t_with(
+            lang,
+            "tools.list_comparer.result_title",
+            &[("mode", i18n::t(lang, mode_label))],
+        );
+        let actions = vec![config::header_action(
+            "lc-copy",
+            i18n::t(lang, "chrome.copy"),
+            Some("copy"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.list_compare_mut() {
+                    let value = view.result.read(cx).value().to_string();
+                    if !value.is_empty() {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                     }
-                })),
-            
-            config::header_action("lc-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.list_compare_mut() {
-                        let value = view.result.read(cx).value().to_string();
-                        if !value.is_empty() {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
-                        }
-                    }
-                })),
-            
-        ];
+                }
+            }),
+        )];
 
-        let half = ((crate::ui::tools::config::viewport_size(window).0 - 300.) / 2.).max(150.);
-        let split =
-            gpui::component::h_resizable("list-compare-split")
-                .child(
-                    gpui::component::resizable_panel()
-                        .size(px(half))
-                        .child(pane(
-                            i18n::t(lang, "tools.list_comparer.list_a").to_string(),
-                            &self.list_a,
-                            false,
-                        )),
-                )
-                .child(
-                    gpui::component::resizable_panel()
-                        .size(px(half))
-                        .child(pane(
-                            i18n::t(lang, "tools.list_comparer.list_b").to_string(),
-                            &self.list_b,
-                            false,
-                        )),
-                )
-                .child(
-                    gpui::component::resizable_panel().size(px(half)).child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .h_full()
-                            .w_full()
-                            .min_h_0()
-                            .child(config::pane_header(
-                                i18n::t_with(
-                                    lang,
-                                    "tools.list_comparer.result_title",
-                                    &[("mode", i18n::t(lang, mode_label))],
-                                ),
-                                actions,
-                                theme.border,
-                                theme.popover,
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .w_full()
-                                    .child(if self.result.read(cx).value().trim().is_empty() {
-                                        config::empty_hint(
-                                            i18n::t(lang, "tools.list_comparer.result_pending"),
-                                            cx,
-                                        )
-                                    } else {
-                                        config::text_editor(&self.result, true, 2, cx)
-                                    }),
-                            ),
-                    ),
-                );
+        // 三栏宽度对齐 Tauri：34 / 33 / 33。
+        let split = config::split_three(
+            "list-compare-split",
+            config::viewport_size(window).0,
+            [34., 33., 33.],
+            [
+                config::text_pane(
+                    i18n::t(lang, "tools.list_comparer.list_a").to_string(),
+                    Vec::new(),
+                    config::text_editor(&self.list_a, false, 2, cx),
+                    cx,
+                ),
+                config::text_pane(
+                    i18n::t(lang, "tools.list_comparer.list_b").to_string(),
+                    Vec::new(),
+                    config::text_editor(&self.list_b, false, 2, cx),
+                    cx,
+                ),
+                // 始终渲染结果编辑器，空态提示交给 Textarea 的 placeholder。
+                config::text_pane(
+                    result_title,
+                    actions,
+                    config::text_editor(&self.result, true, 2, cx),
+                    cx,
+                ),
+            ],
+            cx,
+        );
 
         div()
             .id("list-comparer")
@@ -307,11 +264,8 @@ impl ListComparerView {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(config::config_section(
-                i18n::t(lang, "tools.list_comparer.compare_mode"),
-                rows,
-                cx,
-            ))
+            // Tauri 版 ConfigSection title=""：不重复「比较模式」说明。
+            .child(config::config_section("", rows, cx))
             .child(div().flex_1().min_h_0().child(split))
             .into_any_element()
     }

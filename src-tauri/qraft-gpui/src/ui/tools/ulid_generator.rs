@@ -18,16 +18,14 @@ pub struct UlidGeneratorView {
 }
 
 impl UlidGeneratorView {
-    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+    pub fn new(_lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let count = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("5")
                 .default_value("5")
         });
-        let output = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(i18n::t(lang, "tools.ulid_generator.section_hint"))
-        });
+        // Tauri 版结果编辑器不带占位文案（标题固定为 ULID）。
+        let output = cx.new(|cx| TextareaState::new(window, cx));
         Self { count, output }
     }
 
@@ -49,9 +47,10 @@ impl UlidGeneratorView {
 
     pub fn render(&self, lang: Lang, _window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
-        let rows = vec![config::config_row(
+        let rows = vec![config::config_row_icon(
+            "fingerprint-pattern",
             i18n::t(lang, "tools.ulid_generator.count"),
-            None,
+            Some(i18n::t(lang, "tools.ulid_generator.count_hint")),
             Input::new(&self.count)
                 .small()
                 .w(px(96.))
@@ -59,29 +58,36 @@ impl UlidGeneratorView {
             cx,
         )];
 
-        let actions = vec![
-            config::header_action_disabled("ulid-generate", i18n::t(lang, "tools.ulid_generator.generate"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.ulid_mut() {
-                        view.generate(window, cx);
-                    }
-                })),
-            
-            config::header_action("ulid-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
+        let output_text = self.output.read(cx).value().to_string();
+        let mut actions = vec![config::header_action_disabled(
+            "ulid-generate",
+            i18n::t(lang, "tools.ulid_generator.generate"),
+            Some("play"),
+            false,
+            cx,
+            cx.listener(|this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.ulid_mut() {
+                    view.generate(window, cx);
+                }
+            }),
+        )];
+        if !output_text.is_empty() {
+            actions.push(config::header_action(
+                "ulid-copy",
+                i18n::t(lang, "chrome.copy"),
+                Some("copy"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.ulid_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                })),
-            
-        ];
-        let header = config::pane_header(
-            i18n::t(lang, "tools.ulid_generator.output_title").to_string(),
-            actions,
-            theme.border,
-            theme.popover,
-        );
+                }),
+            ));
+        }
+        let header = config::pane_header("ULID".to_string(), actions, theme.border, theme.popover);
 
         div()
             .id("ulid-generator")

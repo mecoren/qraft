@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use gpui::component::ActiveTheme;
 use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ObjectFit,
+    AnyElement, App, Context, ExternalPaths, InteractiveElement, IntoElement, ObjectFit,
     ParentElement, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px,
 };
 use image::RgbaImage;
@@ -179,37 +179,25 @@ impl ImageMetadataView {
             ),
         ];
 
-        let preview_body = self.file.as_ref().map_or_else(
-            || {
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(config::empty_hint(
-                        i18n::t(lang, "tools.image_metadata.dropzone_hint"),
-                        cx,
-                    ))
-                    .into_any_element()
-            },
-            |file| {
-                file.preview.as_ref().map_or_else(
-                    || {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .child(config::empty_hint(
-                                i18n::t(lang, "tools.image_metadata.dropzone_hint"),
-                                cx,
-                            ))
-                            .into_any_element()
-                    },
-                    preview_area,
-                )
-            },
-        );
+        let preview = self.file.as_ref().and_then(|file| file.preview.as_ref());
+        let preview_inner: AnyElement = match preview {
+            Some(preview) => preview_area(preview),
+            None => config::empty_state(
+                "file-image",
+                i18n::t(lang, "tools.image_metadata.dropzone_hint"),
+                cx,
+            ),
+        };
+        let highlight = cx.theme().primary.opacity(0.05);
+        let preview_body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .drag_over::<ExternalPaths>(move |style, _paths, _window, _cx| style.bg(highlight))
+            .child(preview_inner)
+            .into_any_element();
         let preview_pane = config::text_pane(
             i18n::t(lang, "tools.image_metadata.title_preview").to_string(),
             preview_actions,
@@ -267,7 +255,8 @@ impl ImageMetadataView {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .child(config::empty_hint(
+                .child(config::empty_state(
+                    "circle-alert",
                     i18n::t(lang, "tools.image_metadata.empty_hint"),
                     cx,
                 ))
@@ -280,9 +269,10 @@ impl ImageMetadataView {
             cx,
         );
 
-        let split = config::split_half(
+        let split = config::split_ratio(
             "image-metadata-split",
             crate::ui::tools::config::viewport_size(window).0,
+            45.0,
             preview_pane,
             output_pane,
             cx,
@@ -350,7 +340,7 @@ fn section(title: &str, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
     container.into_any_element()
 }
 
-/// 标签 / 值行：96px 标签列 + 可换行的值列。
+/// 标签 / 值行：160px 标签列（对齐 Tauri `w-40`）+ 可换行的值列。
 fn field_row(label: &str, value: String, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
@@ -361,7 +351,7 @@ fn field_row(label: &str, value: String, cx: &App) -> AnyElement {
         .child(
             div()
                 .flex_shrink_0()
-                .w(px(96.))
+                .w(px(160.))
                 .text_size(px(11.))
                 .text_color(theme.muted_foreground)
                 .child(label.to_string()),
@@ -560,7 +550,7 @@ fn chunk_table(chunks: &[PngChunk], lang: Lang, cx: &App) -> AnyElement {
             .py(px(2.))
             .child(
                 div()
-                    .w(px(96.))
+                    .w(px(160.))
                     .flex_shrink_0()
                     .text_size(px(11.))
                     .text_color(theme.muted_foreground)
@@ -584,7 +574,7 @@ fn chunk_table(chunks: &[PngChunk], lang: Lang, cx: &App) -> AnyElement {
                 .py(px(2.))
                 .child(
                     div()
-                        .w(px(96.))
+                        .w(px(160.))
                         .flex_shrink_0()
                         .font_family(mono.clone())
                         .text_size(px(11.))

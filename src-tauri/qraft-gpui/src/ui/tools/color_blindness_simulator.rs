@@ -8,10 +8,10 @@
 use std::sync::Arc;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::{ActiveTheme, Sizable};
+use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, RenderImage, Styled,
-    StyledImage, Window, div, px,
+    AnyElement, App, Context, ExternalPaths, InteractiveElement, IntoElement, ParentElement,
+    RenderImage, Styled, StyledImage, Window, div, px,
 };
 use image::RgbaImage;
 
@@ -165,6 +165,10 @@ impl ColorBlindnessView {
     }
 
     /// 从剪贴板读取图片并重建模拟结果。
+    ///
+    /// 粘贴入口只保留事件通道（对齐 Tauri 的 onPaste）；壳层暂未转发
+    /// Ctrl+V 图片事件，因此这里先允许未调用，避免配置栏出现额外按钮。
+    #[allow(dead_code)]
     pub fn load_clipboard(&mut self, cx: &mut Context<ToolView>) {
         let Some(rgba) = config::clipboard_rgba() else {
             self.error = Some(ViewError {
@@ -249,6 +253,38 @@ impl ColorBlindnessView {
             .into_any_element()
     }
 
+    /// 空结果格：EyeOff 图标 + 可选提示，与 Tauri 空态四宫格同构。
+    fn empty_cell(text: Option<&'static str>, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let mut cell = div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .child(
+                Icon::empty()
+                    .path(crate::ui::icon_path("eye-off"))
+                    .size(px(32.))
+                    .text_color(theme.muted_foreground),
+            );
+        if let Some(text) = text {
+            cell = cell.child(
+                div()
+                    .max_w(px(420.))
+                    .px(px(24.))
+                    .text_center()
+                    .text_size(px(12.))
+                    .text_color(theme.muted_foreground)
+                    .child(text),
+            );
+        }
+        cell.into_any_element()
+    }
+
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, _window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
@@ -275,17 +311,6 @@ impl ColorBlindnessView {
                             }
                         })),
                 )
-                .child(
-                    Button::new("cb-paste-image")
-                        .small()
-                        .ghost()
-                        .label(i18n::t(lang, "chrome.paste_image"))
-                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                            if let Some(view) = this.color_blindness_mut() {
-                                view.load_clipboard(cx);
-                            }
-                        })),
-                )
                 .into_any_element(),
             cx,
         )];
@@ -302,25 +327,41 @@ impl ColorBlindnessView {
             )
         });
 
-        let body = if let Some(original) = self.original_image.as_ref() {
-            let mut grid = div()
-                .id("color-blindness-grid")
-                .grid()
-                .grid_cols(2)
-                .grid_rows(2)
-                .gap(px(12.))
-                .flex_1()
-                .min_h_0()
-                .p(px(12.));
-            grid = grid.child(config::text_pane(
-                i18n::t(lang, "tools.color_blindness_simulator.original").to_string(),
-                Vec::new(),
-                Self::image_body(original.clone()),
-                cx,
-            ));
-            for (index, simulation) in self.simulations.iter().enumerate() {
-                let kind = simulation.deficiency;
-                let actions = vec![
+        // 四宫格常驻：空态也渲染 2×2，原图格给拖放提示，其余格显示 EyeOff。
+        let mut grid = div()
+            .id("color-blindness-grid")
+            .grid()
+            .grid_cols(2)
+            .grid_rows(2)
+            .gap(px(12.))
+            .flex_1()
+            .min_h_0()
+            .p(px(12.));
+        let original_body = self.original_image.as_ref().map_or_else(
+            || {
+                Self::empty_cell(
+                    Some(i18n::t(
+                        lang,
+                        "tools.color_blindness_simulator.dropzone_hint",
+                    )),
+                    cx,
+                )
+            },
+            |original| Self::image_body(original.clone()),
+        );
+        grid = grid.child(config::text_pane(
+            i18n::t(lang, "tools.color_blindness_simulator.original").to_string(),
+            Vec::new(),
+            original_body,
+            cx,
+        ));
+        for (index, deficiency) in Deficiency::ALL.into_iter().enumerate() {
+            let simulation = self
+                .simulations
+                .get(index)
+                .filter(|simulation| simulation.deficiency == deficiency);
+            let actions = if simulation.is_some() {
+                vec![
                     Button::new(gpui::SharedString::from(format!("cb-save-{index}")))
                         .small()
                         .ghost()
@@ -331,30 +372,30 @@ impl ColorBlindnessView {
                             }
                         }))
                         .into_any_element(),
-                ];
-                grid = grid.child(config::text_pane(
-                    i18n::t(lang, kind.label_key()).to_string(),
-                    actions,
-                    Self::image_body(simulation.image.clone()),
-                    cx,
-                ));
-            }
-            grid.into_any_element()
-        } else {
-            config::empty_hint(
-                i18n::t(lang, "tools.color_blindness_simulator.dropzone_hint"),
+                ]
+            } else {
+                Vec::new()
+            };
+            let body = simulation.map_or_else(
+                || Self::empty_cell(None, cx),
+                |simulation| Self::image_body(simulation.image.clone()),
+            );
+            grid = grid.child(config::text_pane(
+                i18n::t(lang, deficiency.label_key()).to_string(),
+                actions,
+                body,
                 cx,
-            )
-        };
+            ));
+        }
 
+        let highlight = theme.primary.opacity(0.05);
         div()
             .id("color-blindness-simulator")
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .border_1()
-            .border_color(theme.border)
+            .drag_over::<ExternalPaths>(move |style, _paths, _window, _cx| style.bg(highlight))
             .on_drop(config::drop_paths(cx, |this, path, _window, cx| {
                 if let Some(view) = this.color_blindness_mut() {
                     view.load_path(&path, cx);
@@ -362,7 +403,7 @@ impl ColorBlindnessView {
             }))
             .child(config::config_section("", rows, cx))
             .children(error)
-            .child(body)
+            .child(grid)
             .into_any_element()
     }
 }

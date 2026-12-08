@@ -21,7 +21,7 @@ use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
 /// 时区选项：`local` 跟随系统；其余与 Tauri 版同一列表。
-const TIMEZONES: [&str; 18] = [
+const TIMEZONES: [&str; 21] = [
     "local",
     "UTC",
     "Asia/Shanghai",
@@ -40,6 +40,9 @@ const TIMEZONES: [&str; 18] = [
     "America/Chicago",
     "America/Denver",
     "America/Los_Angeles",
+    "America/Sao_Paulo",
+    "Australia/Sydney",
+    "Pacific/Auckland",
 ];
 
 /// 常用表达式预设（5 段；含秒模式自动补 `0 ` 秒位）。
@@ -88,13 +91,13 @@ impl CronParserView {
         let window_handle = window.window_handle();
         let expression = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("* * * * *")
-                .default_value("*/5 * * * *")
+                .placeholder("0 0 * * *")
+                .default_value("0 0 * * *")
         });
         let count = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("10")
-                .default_value("10")
+                .placeholder("5")
+                .default_value("5")
         });
         let local_label = i18n::t(lang, "tools.cron_parser.timezone_local").to_string();
         let timezone_items = std::iter::once(local_label.clone())
@@ -116,21 +119,28 @@ impl CronParserView {
             TextareaState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.cron_parser.empty_hint"))
         });
-        let expression_sub =
-            cx.subscribe(&expression, |this: &mut ToolView, _, event: &InputEvent, cx| {
+        let expression_sub = cx.subscribe(
+            &expression,
+            |this: &mut ToolView, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change)
                     && let Some(view) = this.cron_mut()
                 {
                     view.schedule_run(cx);
                 }
-            });
-        let count_sub = cx.subscribe(&count, |this: &mut ToolView, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change)
-                && let Some(view) = this.cron_mut()
-            {
-                view.schedule_run(cx);
-            }
-        });
+            },
+        );
+        let count_sub = cx.subscribe_in(
+            &count,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.cron_mut()
+                {
+                    view.sanitize_count(window, cx);
+                    view.schedule_run(cx);
+                }
+            },
+        );
         let timezone_sub = cx.subscribe(
             &timezone,
             |this: &mut ToolView, _, _: &SelectEvent<SearchableVec<String>>, cx| {
@@ -195,6 +205,18 @@ impl CronParserView {
         }
     }
 
+    /// 数量输入只保留数字并夹在 1..=100（对齐 Tauri 的 number input）。
+    fn sanitize_count(&self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let raw = self.count.read(cx).value().to_string();
+        let digits = raw.chars().filter(char::is_ascii_digit).collect::<String>();
+        let value = digits.parse::<usize>().unwrap_or(1).clamp(1, 100);
+        let text = value.to_string();
+        if text != raw {
+            self.count
+                .update(cx, |state, cx| state.set_value(&text, window, cx));
+        }
+    }
+
     /// 解析表达式并刷新描述 / 接下来 / 之前三块结果。
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let expression = self.expression.read(cx).value().to_string();
@@ -204,7 +226,7 @@ impl CronParserView {
             .value()
             .trim()
             .parse::<usize>()
-            .unwrap_or(10)
+            .unwrap_or(5)
             .clamp(1, 100);
         let timezone = self.timezone_id(cx);
         self.error = None;
@@ -248,12 +270,13 @@ impl CronParserView {
     pub fn render(&self, lang: Lang, _window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let rows = vec![
-            config::config_row(
+            config::config_row_icon(
+                "clock",
                 i18n::t(lang, "tools.cron_parser.caption_seconds"),
                 Some(i18n::t(lang, "tools.cron_parser.include_seconds_hint")),
                 Switch::new("cron-seconds")
                     .checked(self.include_seconds)
-                    .label(i18n::t(lang, "tools.cron_parser.include_seconds"))
+                    .accessibility_label(i18n::t(lang, "tools.cron_parser.include_seconds"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
                         if let Some(view) = this.cron_mut() {
                             view.include_seconds = *checked;
@@ -263,16 +286,19 @@ impl CronParserView {
                     .into_any_element(),
                 cx,
             ),
-            config::config_row(
+            config::config_row_icon(
+                "list-ordered",
                 i18n::t(lang, "tools.cron_parser.caption_count"),
                 None,
                 Input::new(&self.count)
                     .small()
-                    .w(px(96.))
+                    .aria_label(i18n::t(lang, "tools.cron_parser.task_count"))
+                    .w(px(80.))
                     .into_any_element(),
                 cx,
             ),
-            config::config_row(
+            config::config_row_icon(
+                "globe",
                 i18n::t(lang, "tools.cron_parser.timezone_label"),
                 Some(i18n::t(lang, "tools.cron_parser.timezone_hint")),
                 Select::new(&self.timezone)
@@ -475,11 +501,15 @@ impl CronParserView {
             ))
             .child(content)
             .child(
+                // 与 Tauri 一致：接下来 / 之前两段结果上下堆叠成卡片。
                 div()
                     .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .gap(px(1.))
+                    .gap(px(12.))
+                    .px(px(12.))
+                    .pb(px(12.))
                     .child(upcoming_pane)
                     .child(previous_pane),
             )
@@ -554,8 +584,39 @@ fn field_parts(expression: &str, include_seconds: bool) -> Vec<String> {
     parts
 }
 
-/// 自然语言描述：常见模式给固定句式，其余回退为表达式原文。
+/// 时间部分描述：`single` 是唯一时刻（便于拼出「每天 …」句式），`phrase` 是完整分句。
+struct TimePart {
+    single: Option<String>,
+    phrase: String,
+}
+
+const fn time_phrase(text: String) -> TimePart {
+    TimePart {
+        single: None,
+        phrase: text,
+    }
+}
+
+/// 日期约束（日 / 月 / 星期字段的组合形态）。
+enum DatePart {
+    Dom(String),
+    Dow { days: String, workdays: bool },
+    DomDow { days: String, dow: String },
+    Month(String),
+    MonthDom { months: String, days: String },
+    MonthDow { months: String, days: String },
+}
+
+/// 自然语言描述：覆盖常见分 / 时 / 日 / 月 / 周模式，无法解析的形态回退表达式原文。
+#[allow(clippy::too_many_lines)] // 预设 / 秒 / 时间 / 日期四段分支集中在一处
 fn describe(expression: &str, include_seconds: bool, lang: Lang) -> String {
+    let custom = || {
+        i18n::t_with(
+            lang,
+            "tools.cron_parser.desc_custom",
+            &[("expr", expression)],
+        )
+    };
     let fields = expression.split_whitespace().collect::<Vec<_>>();
     let rest = if include_seconds && fields.len() == 6 {
         &fields[1..]
@@ -563,23 +624,15 @@ fn describe(expression: &str, include_seconds: bool, lang: Lang) -> String {
         fields.as_slice()
     };
     if rest.len() != 5 {
-        return i18n::t_with(lang, "tools.cron_parser.desc_custom", &[("expr", expression)]);
+        return custom();
     }
     let [minute, hour, dom, month, dow] = [rest[0], rest[1], rest[2], rest[3], rest[4]];
-    if let Some((_, key)) = PRESETS
-        .iter()
-        .find(|(preset, _)| preset.split_whitespace().eq(rest.iter().copied()))
-    {
-        return i18n::t(lang, key).to_string();
-    }
-    let time = hour
-        .parse::<u32>()
-        .ok()
-        .zip(minute.parse::<u32>().ok())
-        .map(|(hour, minute)| format!("{hour:02}:{minute:02}"));
-    if let Some(count) = minute
-        .strip_prefix("*/")
-        .and_then(|n| n.parse::<u32>().ok())
+    // 秒字段只在「每 N 秒」且其余字段全为 * 时单独描述；其余情况按分钟级近似。
+    // 必须先于预设匹配：6 段表达式的后 5 段可能恰好等于 5 段预设。
+    if include_seconds
+        && fields.len() == 6
+        && let Some(n) = step_value(fields[0])
+        && minute == "*"
         && hour == "*"
         && dom == "*"
         && month == "*"
@@ -587,49 +640,365 @@ fn describe(expression: &str, include_seconds: bool, lang: Lang) -> String {
     {
         return i18n::t_with(
             lang,
-            "tools.cron_parser.desc_every_n_minutes",
-            &[("n", &count.to_string())],
+            "tools.cron_parser.desc_every_n_seconds",
+            &[("n", &n.to_string())],
         );
     }
-    if minute == "0" && hour == "*" && dom == "*" && month == "*" && dow == "*" {
-        return i18n::t(lang, "tools.cron_parser.desc_every_hour").to_string();
-    }
-    if minute == "0"
-        && dom == "*"
-        && month == "*"
-        && dow == "*"
-        && let Some(time) = time.as_ref()
+    if let Some((_, key)) = PRESETS
+        .iter()
+        .find(|(preset, _)| preset.split_whitespace().eq(rest.iter().copied()))
     {
-        return i18n::t_with(lang, "tools.cron_parser.desc_daily_at", &[("time", time)]);
+        return i18n::t(lang, key).to_string();
     }
-    if minute == "0" && dom == "*" && month == "*" && dow == "1-5"
-        && let Some(time) = time.as_ref()
-    {
-        return i18n::t_with(
+    let Some(part) = describe_time(minute, hour, lang) else {
+        return custom();
+    };
+    let Ok(date) = describe_date(dom, month, dow, lang) else {
+        return custom();
+    };
+    let Some(date) = date else {
+        return part.single.map_or(part.phrase, |time| {
+            at_time(lang, "tools.cron_parser.desc_daily_at", &time)
+        });
+    };
+    if let Some(time) = part.single.as_ref() {
+        return match &date {
+            DatePart::Dom(days) => i18n::t_with(
+                lang,
+                "tools.cron_parser.desc_monthly_at",
+                &[("day", days.as_str()), ("time", time.as_str())],
+            ),
+            DatePart::Dow { workdays: true, .. } => {
+                at_time(lang, "tools.cron_parser.desc_weekdays_at", time)
+            }
+            DatePart::Dow { days, .. } => i18n::t_with(
+                lang,
+                "tools.cron_parser.desc_dow_at",
+                &[("days", days.as_str()), ("time", time.as_str())],
+            ),
+            DatePart::DomDow { .. } => with_constraint(
+                at_time(lang, "tools.cron_parser.desc_at_time", time),
+                date_text(&date, lang),
+                lang,
+            ),
+            DatePart::Month(months) => i18n::t_with(
+                lang,
+                "tools.cron_parser.desc_yearly_at",
+                &[("months", months.as_str()), ("time", time.as_str())],
+            ),
+            DatePart::MonthDom { months, days } => i18n::t_with(
+                lang,
+                "tools.cron_parser.desc_yearly_dom_at",
+                &[
+                    ("months", months.as_str()),
+                    ("days", days.as_str()),
+                    ("time", time.as_str()),
+                ],
+            ),
+            DatePart::MonthDow { months, days } => i18n::t_with(
+                lang,
+                "tools.cron_parser.desc_yearly_dow_at",
+                &[
+                    ("months", months.as_str()),
+                    ("days", days.as_str()),
+                    ("time", time.as_str()),
+                ],
+            ),
+        };
+    }
+    with_constraint(part.phrase, date_text(&date, lang), lang)
+}
+
+/// 填充 `{{time}}` 的单参数句式。
+fn at_time(lang: Lang, key: &'static str, time: &str) -> String {
+    i18n::t_with(lang, key, &[("time", time)])
+}
+
+/// 把基础分句与日期约束拼成一句。
+#[allow(clippy::needless_pass_by_value)] // 调用侧多为临时 String，按值传入避免额外借用绑定
+fn with_constraint(base: String, constraint: String, lang: Lang) -> String {
+    i18n::t_with(
+        lang,
+        "tools.cron_parser.desc_with_constraint",
+        &[("base", base.as_str()), ("constraint", constraint.as_str())],
+    )
+}
+
+/// `*/n` 形式返回步长。
+fn step_value(field: &str) -> Option<u32> {
+    field.strip_prefix("*/").and_then(|n| n.parse::<u32>().ok())
+}
+
+/// 逗号分隔的数字列表；含范围或步长时返回 `None`。
+fn number_list(field: &str) -> Option<Vec<u32>> {
+    field
+        .split(',')
+        .map(|part| part.trim().parse::<u32>().ok())
+        .collect()
+}
+
+/// `a-b` 形式的数字范围。
+fn number_range(field: &str) -> Option<(u32, u32)> {
+    let (from, to) = field.split_once('-')?;
+    Some((from.trim().parse().ok()?, to.trim().parse().ok()?))
+}
+
+/// 列表连接符（中文顿号 / 英文逗号）。
+#[allow(clippy::needless_pass_by_value)] // 调用侧直接传构造出的 Vec
+fn join_list(items: Vec<String>, lang: Lang) -> String {
+    items.join(i18n::t(lang, "tools.cron_parser.desc_list_sep"))
+}
+
+/// 星期字段值 → 本地化星期名（7 与 0 都表示周日）。
+fn weekday_label(value: u32, lang: Lang) -> String {
+    let index = usize::try_from(value % 7).unwrap_or(0);
+    i18n::t(lang, WEEKDAY_KEYS[index]).to_string()
+}
+
+/// 时间部分：分 / 时字段 → 分句；无法描述的形态返回 `None`。
+#[allow(clippy::too_many_lines)] // 分 / 时组合的穷举分支
+fn describe_time(minute: &str, hour: &str, lang: Lang) -> Option<TimePart> {
+    if minute == "*" && hour == "*" {
+        return Some(time_phrase(
+            i18n::t(lang, "tools.cron_parser.preset_every_minute").to_string(),
+        ));
+    }
+
+    // 每小时内的分钟约束（时字段为 *）。
+    if hour == "*" {
+        if minute == "0" {
+            return Some(time_phrase(
+                i18n::t(lang, "tools.cron_parser.desc_every_hour").to_string(),
+            ));
+        }
+        if let Some(n) = step_value(minute) {
+            return Some(time_phrase(i18n::t_with(
+                lang,
+                "tools.cron_parser.desc_every_n_minutes",
+                &[("n", &n.to_string())],
+            )));
+        }
+        if let Some((from, to)) = number_range(minute) {
+            return Some(time_phrase(i18n::t_with(
+                lang,
+                "tools.cron_parser.desc_minute_range",
+                &[("from", &format!("{from:02}")), ("to", &format!("{to:02}"))],
+            )));
+        }
+        let minutes = number_list(minute)?;
+        let joined = join_list(minutes.iter().map(ToString::to_string).collect(), lang);
+        let key = if minutes.len() == 1 {
+            "tools.cron_parser.desc_minute_of_hour"
+        } else {
+            "tools.cron_parser.desc_minutes_of_hour"
+        };
+        return Some(time_phrase(i18n::t_with(
             lang,
-            "tools.cron_parser.desc_weekdays_at",
-            &[("time", time)],
-        );
+            key,
+            &[("minute", &joined), ("minutes", &joined)],
+        )));
     }
-    if minute == "0" && month == "*" && dow == "*"
-        && let (Some(day), Some(time)) = (dom.parse::<u32>().ok(), time.as_ref())
-    {
-        return i18n::t_with(
+
+    // 每 N 小时（时字段 */n）。
+    if let Some(n) = step_value(hour) {
+        if minute == "*" || minute == "0" {
+            return Some(time_phrase(i18n::t_with(
+                lang,
+                "tools.cron_parser.desc_every_n_hours",
+                &[("n", &n.to_string())],
+            )));
+        }
+        if let Ok(minute) = minute.parse::<u32>() {
+            return Some(time_phrase(i18n::t_with(
+                lang,
+                "tools.cron_parser.desc_hours_step_minute",
+                &[("n", &n.to_string()), ("minute", &minute.to_string())],
+            )));
+        }
+        return None;
+    }
+
+    // 小时范围。
+    if let Some((from, to)) = number_range(hour) {
+        let from = format!("{from:02}");
+        let to = format!("{to:02}");
+        if minute == "*" {
+            return Some(time_phrase(i18n::t_with(
+                lang,
+                "tools.cron_parser.desc_hour_range_every_minute",
+                &[("from", &from), ("to", &to)],
+            )));
+        }
+        if let Some(n) = step_value(minute) {
+            return Some(time_phrase(i18n::t_with(
+                lang,
+                "tools.cron_parser.desc_hour_range_every_n_minutes",
+                &[("from", &from), ("to", &to), ("n", &n.to_string())],
+            )));
+        }
+        let minutes = number_list(minute)?;
+        if minutes == [0] {
+            return Some(time_phrase(i18n::t_with(
+                lang,
+                "tools.cron_parser.desc_hour_range_hourly",
+                &[("from", &from), ("to", &to)],
+            )));
+        }
+        let joined = join_list(minutes.iter().map(ToString::to_string).collect(), lang);
+        return Some(time_phrase(i18n::t_with(
             lang,
-            "tools.cron_parser.desc_monthly_at",
-            &[("day", &day.to_string()), ("time", time)],
-        );
+            "tools.cron_parser.desc_hour_range_minutes",
+            &[("from", &from), ("to", &to), ("minutes", &joined)],
+        )));
     }
-    if minute == "0" && dom == "*" && month == "*"
-        && let (Ok(day), Some(time)) = (dow.parse::<usize>(), time.as_ref())
-    {
-        return i18n::t_with(
+
+    // 小时列表（含单值）。
+    let hours = number_list(hour)?;
+    if minute == "*" {
+        let joined = join_list(hours.iter().map(ToString::to_string).collect(), lang);
+        return Some(time_phrase(i18n::t_with(
             lang,
-            "tools.cron_parser.desc_weekly_at",
-            &[("day", i18n::t(lang, WEEKDAY_KEYS[day % 7])), ("time", time)],
-        );
+            "tools.cron_parser.desc_every_minute_during_hours",
+            &[("hours", &joined)],
+        )));
     }
-    i18n::t_with(lang, "tools.cron_parser.desc_custom", &[("expr", expression)])
+    let minutes = number_list(minute)?;
+    let mut times = Vec::new();
+    for hour in &hours {
+        for minute in &minutes {
+            times.push(format!("{hour:02}:{minute:02}"));
+        }
+    }
+    if hours.len() == 1 && minutes.len() == 1 {
+        let time = times[0].clone();
+        return Some(TimePart {
+            single: Some(time.clone()),
+            phrase: at_time(lang, "tools.cron_parser.desc_at_time", &time),
+        });
+    }
+    Some(time_phrase(i18n::t_with(
+        lang,
+        "tools.cron_parser.desc_at_times",
+        &[("times", &join_list(times, lang))],
+    )))
+}
+
+/// 日期部分：日 / 月 / 周字段 → 约束形态；`Err` 表示该字段含不支持的写法。
+fn describe_date(dom: &str, month: &str, dow: &str, lang: Lang) -> Result<Option<DatePart>, ()> {
+    let dom = if dom == "*" {
+        None
+    } else {
+        Some(describe_day_numbers(dom, lang).ok_or(())?)
+    };
+    let month = if month == "*" {
+        None
+    } else {
+        Some(describe_month_numbers(month, lang).ok_or(())?)
+    };
+    let dow = if dow == "*" {
+        None
+    } else {
+        Some(describe_weekdays(dow, lang).ok_or(())?)
+    };
+    Ok(match (month, dom, dow) {
+        (None, None, None) => None,
+        (None, Some(days), None) => Some(DatePart::Dom(days)),
+        (None, None, Some((days, workdays))) => Some(DatePart::Dow { days, workdays }),
+        (None, Some(days), Some((dow, _))) => Some(DatePart::DomDow { days, dow }),
+        (Some(months), None, None) => Some(DatePart::Month(months)),
+        (Some(months), Some(days), None) => Some(DatePart::MonthDom { months, days }),
+        (Some(months), None, Some((days, _))) => Some(DatePart::MonthDow { months, days }),
+        // 日 + 周 + 月三重约束语义绕口，回退表达式原文。
+        (Some(_), Some(_), Some(_)) => return Err(()),
+    })
+}
+
+/// 日字段：单值 / 列表 / 范围。
+fn describe_day_numbers(field: &str, lang: Lang) -> Option<String> {
+    if let Some((from, to)) = number_range(field) {
+        return Some(format!("{from}–{to}"));
+    }
+    let values = number_list(field)?;
+    Some(join_list(
+        values.iter().map(ToString::to_string).collect(),
+        lang,
+    ))
+}
+
+/// 月字段：单值 / 列表 / 范围（用数字，避免再引入 12 个月份名）。
+fn describe_month_numbers(field: &str, lang: Lang) -> Option<String> {
+    if let Some((from, to)) = number_range(field) {
+        return Some(format!("{from}–{to}"));
+    }
+    let values = number_list(field)?;
+    Some(join_list(
+        values.iter().map(ToString::to_string).collect(),
+        lang,
+    ))
+}
+
+/// 周字段：单值 / 列表 / 范围；`1-5` 识别为工作日。
+fn describe_weekdays(field: &str, lang: Lang) -> Option<(String, bool)> {
+    if field == "1-5" {
+        return Some((
+            i18n::t(lang, "tools.cron_parser.desc_weekday_workdays").to_string(),
+            true,
+        ));
+    }
+    if let Some((from, to)) = number_range(field) {
+        return Some((
+            format!("{}–{}", weekday_label(from, lang), weekday_label(to, lang)),
+            false,
+        ));
+    }
+    let values = number_list(field)?;
+    let names = values
+        .into_iter()
+        .map(|value| weekday_label(value, lang))
+        .collect::<Vec<_>>();
+    Some((join_list(names, lang), false))
+}
+
+/// 约束形态 → 可拼进句子的短语。
+fn date_text(date: &DatePart, lang: Lang) -> String {
+    match date {
+        DatePart::Dom(days) => i18n::t_with(
+            lang,
+            "tools.cron_parser.desc_constraint_dom",
+            &[("days", days.as_str())],
+        ),
+        DatePart::Dow { days, workdays } => {
+            if *workdays {
+                i18n::t(lang, "tools.cron_parser.desc_constraint_workdays").to_string()
+            } else {
+                i18n::t_with(
+                    lang,
+                    "tools.cron_parser.desc_constraint_dow",
+                    &[("days", days.as_str())],
+                )
+            }
+        }
+        DatePart::DomDow { days, dow } => i18n::t_with(
+            lang,
+            "tools.cron_parser.desc_constraint_dom_dow",
+            &[("days", days.as_str()), ("dow", dow.as_str())],
+        ),
+        DatePart::Month(months) => i18n::t_with(
+            lang,
+            "tools.cron_parser.desc_constraint_month",
+            &[("months", months.as_str())],
+        ),
+        DatePart::MonthDom { months, days } => i18n::t_with(
+            lang,
+            "tools.cron_parser.desc_constraint_month_dom",
+            &[("months", months.as_str()), ("days", days.as_str())],
+        ),
+        DatePart::MonthDow { months, days } => i18n::t_with(
+            lang,
+            "tools.cron_parser.desc_constraint_month_dow",
+            &[("months", months.as_str()), ("days", days.as_str())],
+        ),
+    }
 }
 
 /// 接下来 N 次（按所选时区格式化）。
@@ -715,6 +1084,47 @@ mod tests {
         );
         assert!(describe("0 3 * * *", false, Lang::ZhCn).contains("03:00"));
         assert!(describe("bad", false, Lang::ZhCn).contains("bad"));
+    }
+
+    #[test]
+    fn describe_covers_common_field_combinations() {
+        assert_eq!(
+            describe("30 * * * *", false, Lang::ZhCn),
+            i18n::t_with(
+                Lang::ZhCn,
+                "tools.cron_parser.desc_minute_of_hour",
+                &[("minute", "30")]
+            )
+        );
+        assert!(describe("*/15 * * * *", false, Lang::ZhCn).contains("15"));
+        assert!(describe("0 */2 * * *", false, Lang::ZhCn).contains('2'));
+
+        let range = describe("*/15 9-17 * * 1-5", false, Lang::ZhCn);
+        assert!(range.contains("09") && range.contains("17") && range.contains("15"));
+        let workdays = i18n::t(Lang::ZhCn, "tools.cron_parser.desc_weekday_workdays");
+        assert!(range.contains(workdays), "{range}");
+
+        let list = describe("0 9,17 * * *", false, Lang::ZhCn);
+        assert!(list.contains("09:00") && list.contains("17:00"), "{list}");
+
+        let weekday_list = describe("0 0 * * 1,3,5", false, Lang::ZhCn);
+        let monday = i18n::t(Lang::ZhCn, WEEKDAY_KEYS[1]);
+        let wednesday = i18n::t(Lang::ZhCn, WEEKDAY_KEYS[3]);
+        let friday = i18n::t(Lang::ZhCn, WEEKDAY_KEYS[5]);
+        assert!(
+            weekday_list.contains(monday)
+                && weekday_list.contains(wednesday)
+                && weekday_list.contains(friday),
+            "{weekday_list}"
+        );
+        assert!(describe("0 0 * * 1-5", false, Lang::ZhCn).contains(workdays));
+
+        let separator = i18n::t(Lang::ZhCn, "tools.cron_parser.desc_list_sep");
+        let day_list = format!("1{separator}15");
+        let month_list = format!("1{separator}7");
+        assert!(describe("0 0 1,15 * *", false, Lang::ZhCn).contains(&day_list));
+        assert!(describe("0 0 * 1,7 *", false, Lang::ZhCn).contains(&month_list));
+        assert!(describe("*/10 * * * * *", true, Lang::ZhCn).contains("10"));
     }
 
     #[test]

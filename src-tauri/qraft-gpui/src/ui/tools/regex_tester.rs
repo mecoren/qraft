@@ -786,21 +786,22 @@ impl RegexTesterView {
             .child(mode_tabs)
             .child(div().flex().items_center().child(copy_action(lang, cx)));
 
-        let right_body = self.render_body(lang, cx);
-        let right = div()
+        let body = self.render_body(lang, cx);
+        let middle = div()
             .flex()
             .flex_col()
             .h_full()
             .w_full()
             .min_h_0()
             .child(header)
-            .child(right_body);
+            .child(body);
 
-        let split = config::split_half(
+        let explanation = self.render_explain(lang, cx);
+        let split = config::split_three(
             "regex-split",
             crate::ui::tools::config::viewport_size(window).0,
-            left,
-            right.into_any_element(),
+            [40.0, 36.0, 24.0],
+            [left, middle.into_any_element(), explanation],
             cx,
         );
 
@@ -832,6 +833,36 @@ impl RegexTesterView {
             RegexMode::Tools => self.render_tools(lang, cx),
             RegexMode::Match => self.render_match(pattern_empty, lang, cx),
         }
+    }
+
+    /// 右侧第三栏：常驻解释树；无解释时展示空态（对齐 Tauri Explain 面板）。
+    fn render_explain(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let nodes: &[crate::logic::regex_lab::RegexExplainNode] = self
+            .live
+            .as_ref()
+            .filter(|live| live.ok)
+            .map_or(&[], |live| live.explain.as_slice());
+        let body = if nodes.is_empty() {
+            config::empty_hint(i18n::t(lang, "tools.regex_tester.explain_empty"), cx)
+        } else {
+            div()
+                .id("regex-explain-scroll")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scroll()
+                .py(px(4.))
+                .children(render_explain_nodes(nodes, 0, cx.theme()))
+                .into_any_element()
+        };
+        config::text_pane(
+            i18n::t(lang, "tools.regex_tester.explanation").to_string(),
+            Vec::new(),
+            body,
+            cx,
+        )
     }
 
     fn render_replace(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
@@ -943,27 +974,6 @@ impl RegexTesterView {
                     }))
             }));
 
-        let explain = (!live.explain.is_empty()).then(|| {
-            div()
-                .id("regex-explain-scroll")
-                .flex_shrink_0()
-                .max_h(px(220.))
-                .overflow_y_scroll()
-                .border_t_1()
-                .border_color(theme.border)
-                .child(
-                    div()
-                        .px(px(8.))
-                        .py(px(4.))
-                        .text_size(px(11.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.muted_foreground)
-                        .child(i18n::t(lang, "tools.regex_tester.explanation")),
-                )
-                .children(render_explain_nodes(&live.explain, 0, theme))
-                .into_any_element()
-        });
-
         div()
             .id("regex-match-panel")
             .flex()
@@ -980,7 +990,6 @@ impl RegexTesterView {
                     .overflow_y_scroll()
                     .child(list),
             )
-            .children(explain)
             .into_any_element()
     }
 

@@ -6,7 +6,6 @@
     clippy::redundant_closure_for_method_calls
 )] // 视图树按区域拆函数，回调保持闭包形态便于注入上下文
 
-
 use std::path::Path;
 
 use gpui::component::button::{Button, ButtonVariants};
@@ -39,156 +38,161 @@ pub(super) fn render(
                 .size(px(view.sidebar_width))
                 .size_range(px(180.)..px(1200.))
                 .visible(view.sidebar_visible)
-                .child(sidebar_card(view, lang, cx)),
+                // 侧栏卡片右侧留 2px 缝隙，对齐 Tauri `gap-0.5`；分栏本身没有 gap。
+                .child(div().h_full().w_full().pr(px(2.)).child(sidebar_card(
+                    view,
+                    lang,
+                    cx,
+                ))),
         )
         .child(resizable_panel().child(main_card(view, lang, cx)));
 
     div()
         .id("text-editor")
         .key_context(crate::state::actions::EDITOR_KEY_CONTEXT)
-        .on_action(
-            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorNewTab, window, cx| {
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorNewTab, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.new_tab(window, cx);
                 }
-            }),
-        )
-        .on_action(
-            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorOpenFile, window, cx| {
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorOpenFile, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.open_file(window, cx);
                 }
-            }),
-        )
-        .on_action(
-            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorSaveFile, window, cx| {
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorSaveFile, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.save(window, cx);
                 }
-            }),
-        )
-        .on_action(
-            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorSaveAll, window, cx| {
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorSaveAll, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.save_all(window, cx);
                 }
-            }),
-        )
-        .on_action(
-            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorCloseTab, window, cx| {
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorCloseTab, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.close_active(window, cx);
                 }
-            }),
-        )
-        .on_action(
-            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorCloseAll, window, cx| {
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorCloseAll, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.close_all(window, cx);
                 }
-            }),
-        )
-        .on_action(
-            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorToggleSidebar, _window, cx| {
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorToggleSidebar, _window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.toggle_sidebar(cx);
                 }
-            }),
-        )
-        .on_action(
-            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorFind, window, cx| {
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorFind, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.toggle_find(window, cx);
                 }
-            }),
-        )
-        .on_action(
-            cx.listener(
-                |this: &mut ToolView, _: &crate::state::actions::EditorReplace, window, cx| {
-                    if let Some(view) = this.text_editor_mut() {
-                        view.open_replace(window, cx);
-                    }
-                },
-            ),
-        )
-        .on_action(
-            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorGoto, window, cx| {
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorReplace, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.open_replace(window, cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorGoto, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.open_goto_picker(window, cx);
                 }
-            }),
-        )
-        .on_action(
-            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorNextTab, window, cx| {
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorNextTab, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.cycle_tab(true, window, cx);
                 }
-            }),
-        )
-        .on_action(
-            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorPrevTab, window, cx| {
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorPrevTab, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.cycle_tab(false, window, cx);
                 }
-            }),
-        )
-        .on_action(
-            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorReopenClosed, window, cx| {
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorReopenClosed, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.reopen_closed(window, cx);
                 }
-            }),
-        )
-        .on_action(
-            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorNavBack, window, cx| {
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorNavBack, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.navigate_location(false, window, cx);
                 }
-            }),
-        )
-        .on_action(
-            cx.listener(|this: &mut ToolView, _: &crate::state::actions::EditorNavForward, window, cx| {
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorNavForward, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.navigate_location(true, window, cx);
                 }
-            }),
-        )
-        .capture_key_down(cx.listener(|this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
-            let key = event.keystroke.key.as_str();
-            if key == "escape"
-                && let Some(view) = this.text_editor_mut()
-                && view.dismiss_overlay(window, cx)
-            {
-                cx.stop_propagation();
-                return;
-            }
-            if let Some(view) = this.text_editor_mut() {
-                if view.picker.is_some() {
-                    if matches!(key, "up" | "down")
-                        && view.move_picker_selection(if key == "up" { -1 } else { 1 }, cx)
-                    {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    if key == "enter" {
-                        view.confirm_picker_key(window, cx);
-                        cx.stop_propagation();
-                        return;
-                    }
-                }
-                let modifiers = &event.keystroke.modifiers;
-                if modifiers.alt
-                    && !modifiers.control
-                    && !modifiers.shift
-                    && !modifiers.platform
-                    && let Ok(number) = key.parse::<usize>()
-                    && (1..=9).contains(&number)
+            },
+        ))
+        .capture_key_down(cx.listener(
+            |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
+                let key = event.keystroke.key.as_str();
+                if key == "escape"
+                    && let Some(view) = this.text_editor_mut()
+                    && view.dismiss_overlay(window, cx)
                 {
-                    view.jump_to_tab_number(number, window, cx);
                     cx.stop_propagation();
+                    return;
                 }
-            }
-        }))
+                if let Some(view) = this.text_editor_mut() {
+                    if view.picker.is_some() {
+                        if matches!(key, "up" | "down")
+                            && view.move_picker_selection(if key == "up" { -1 } else { 1 }, cx)
+                        {
+                            cx.stop_propagation();
+                            return;
+                        }
+                        if key == "enter" {
+                            view.confirm_picker_key(window, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                    }
+                    let modifiers = &event.keystroke.modifiers;
+                    if modifiers.alt
+                        && !modifiers.control
+                        && !modifiers.shift
+                        && !modifiers.platform
+                        && let Ok(number) = key.parse::<usize>()
+                        && (1..=9).contains(&number)
+                    {
+                        view.jump_to_tab_number(number, window, cx);
+                        cx.stop_propagation();
+                    }
+                }
+            },
+        ))
         .relative()
         .flex()
         .h_full()
@@ -200,7 +204,6 @@ pub(super) fn render(
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
-                .gap(px(2.))
                 .p(px(1.))
                 .child(split),
         )
@@ -208,7 +211,10 @@ pub(super) fn render(
             pickers::render_picker(view, lang, window, cx),
             ParentElement::child,
         )
-        .when_some(pickers::render_unsaved(view, lang, cx), ParentElement::child)
+        .when_some(
+            pickers::render_unsaved(view, lang, cx),
+            ParentElement::child,
+        )
         .into_any_element()
 }
 
@@ -313,7 +319,9 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
                 .rounded(px(4.))
                 .text_size(px(11.))
                 .when(active, |this| this.bg(theme.sidebar_accent))
-                .when(selected, |this| this.bg(theme.sidebar_primary.opacity(0.12)))
+                .when(selected, |this| {
+                    this.bg(theme.sidebar_primary.opacity(0.12))
+                })
                 .text_color(theme.sidebar_foreground)
                 .hover(move |style| style.bg(theme.sidebar_accent))
                 .on_click(cx.listener(
@@ -335,33 +343,22 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
                 .context_menu(move |menu, _window, _cx| {
                     sidebar_tab_menu(menu, entity.clone(), tab_id, selected_count)
                 })
-                .child(
+                .child(div().flex_shrink_0().w(px(7.)).child(if tab.dirty {
                     div()
-                        .flex_shrink_0()
-                        .w(px(7.))
-                        .child(if tab.dirty {
-                            div()
-                                .size(px(6.))
-                                .rounded_full()
-                                .bg(theme.sidebar_primary)
-                                .into_any_element()
-                        } else {
-                            div().into_any_element()
-                        }),
-                )
+                        .size(px(6.))
+                        .rounded_full()
+                        .bg(theme.sidebar_primary)
+                        .into_any_element()
+                } else {
+                    div().into_any_element()
+                }))
                 .child(
                     Icon::empty()
                         .path(crate::ui::icon_path("file"))
                         .size(px(13.))
                         .text_color(theme.muted_foreground),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(tab.title.clone()),
-                )
+                .child(div().flex_1().min_w_0().truncate().child(tab.title.clone()))
                 .when(!description.is_empty(), |this| {
                     this.child(
                         div()
@@ -391,9 +388,7 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
                         .rounded(px(3.))
                         .text_color(theme.muted_foreground)
                         .hover(move |style| {
-                            style
-                                .bg(theme.danger)
-                                .text_color(theme.danger_foreground)
+                            style.bg(theme.danger).text_color(theme.danger_foreground)
                         })
                         .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
                             cx.stop_propagation();
@@ -454,9 +449,7 @@ fn sidebar_action(
             this.hover(move |style| style.bg(theme.sidebar_accent))
         })
         .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
-            if !disabled
-                && let Some(view) = this.text_editor_mut()
-            {
+            if !disabled && let Some(view) = this.text_editor_mut() {
                 action(view, window, cx);
             }
         }))
@@ -470,11 +463,7 @@ fn sidebar_action(
 }
 
 /// 文件夹树分组（多根、懒加载）。
-fn folder_section(
-    view: &TextEditorView,
-    lang: Lang,
-    cx: &Context<ToolView>,
-) -> Option<AnyElement> {
+fn folder_section(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> Option<AnyElement> {
     if view.folder_tree.roots().is_empty() {
         return None;
     }
@@ -504,7 +493,10 @@ fn folder_section(
                 .items_center()
                 .gap(px(4.))
                 .h(px(22.))
-                .pl(px(10.0_f32.mul_add(f32::from(u16::try_from(row.depth).unwrap_or(0)), 6.0)))
+                .pl(px(10.0_f32.mul_add(
+                    f32::from(u16::try_from(row.depth).unwrap_or(0)),
+                    6.0,
+                )))
                 .pr(px(6.))
                 .rounded(px(4.))
                 .text_size(px(11.))
@@ -543,7 +535,11 @@ fn folder_section(
                 .child(
                     Icon::empty()
                         .path(crate::ui::icon_path(if is_dir {
-                            if row.expanded { "folder-open" } else { "folder" }
+                            if row.expanded {
+                                "folder-open"
+                            } else {
+                                "folder"
+                            }
                         } else {
                             "file"
                         }))
@@ -565,9 +561,7 @@ fn folder_section(
                             .rounded(px(3.))
                             .text_color(theme.muted_foreground)
                             .hover(move |style| {
-                                style
-                                    .bg(theme.danger)
-                                    .text_color(theme.danger_foreground)
+                                style.bg(theme.danger).text_color(theme.danger_foreground)
                             })
                             .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                                 cx.stop_propagation();
@@ -649,11 +643,12 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
         .bg(theme.background)
         .child(tabs_bar(view, lang, cx))
         .when(
-            view.active_compare.is_none()
-                && !view.active_tab().is_some_and(|tab| tab.is_large()),
+            view.active_compare.is_none() && !view.active_tab().is_some_and(|tab| tab.is_large()),
             |this| {
                 this.child(breadcrumb(view, cx))
-                    .when(view.find_visible, |this| this.child(find_bar(view, lang, cx)))
+                    .when(view.find_visible, |this| {
+                        this.child(find_bar(view, lang, cx))
+                    })
             },
         )
         .when_some(external_banner(view, lang, cx), ParentElement::child)
@@ -674,14 +669,7 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
                     .child(error.clone()),
             )
         })
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .min_w_0()
-                .child(body),
-        );
+        .child(div().flex().flex_1().min_h_0().min_w_0().child(body));
     if view.active_compare.is_none() && !view.active_tab().is_some_and(|tab| tab.is_large()) {
         card = card.child(status_bar(view, lang, cx));
     }
@@ -775,7 +763,9 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                 theme.muted_foreground
             })
             .when(active, |this| this.bg(theme.popover))
-            .when(!active, |this| this.hover(move |style| style.bg(theme.accent)))
+            .when(!active, |this| {
+                this.hover(move |style| style.bg(theme.accent))
+            })
             .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     view.select_tab(index, window, cx);
@@ -804,7 +794,11 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
             })
             .child(
                 Icon::empty()
-                    .path(crate::ui::icon_path(if tab.pinned { "pin" } else { "file" }))
+                    .path(crate::ui::icon_path(if tab.pinned {
+                        "pin"
+                    } else {
+                        "file"
+                    }))
                     .size(px(12.))
                     .text_color(if tab.pinned {
                         theme.primary
@@ -889,7 +883,9 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                     theme.muted_foreground
                 })
                 .when(active, |this| this.bg(theme.popover))
-                .when(!active, |this| this.hover(move |style| style.bg(theme.accent)))
+                .when(!active, |this| {
+                    this.hover(move |style| style.bg(theme.accent))
+                })
                 .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.text_editor_mut() {
                         view.activate_compare(id, cx);
@@ -919,9 +915,7 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                         .rounded(px(3.))
                         .text_color(theme.muted_foreground)
                         .hover(move |style| {
-                            style
-                                .bg(theme.danger)
-                                .text_color(theme.danger_foreground)
+                            style.bg(theme.danger).text_color(theme.danger_foreground)
                         })
                         .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                             cx.stop_propagation();
@@ -1074,13 +1068,13 @@ fn find_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
         } else {
             button.ghost()
         };
-        button.label(label).on_click(cx.listener(
-            move |this: &mut ToolView, _, _, cx| {
+        button
+            .label(label)
+            .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                 if let Some(view) = this.text_editor_mut() {
                     action(view, cx);
                 }
-            },
-        ))
+            }))
     };
     let mut bar = div()
         .flex()
@@ -1097,15 +1091,33 @@ fn find_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                 .small()
                 .w(px(200.)),
         )
-        .child(toggle("editor-find-case", "Aa", view.find_case, cx, |view, cx| {
-            view.toggle_find_case(cx);
-        }))
-        .child(toggle("editor-find-word", "W", view.find_word, cx, |view, cx| {
-            view.toggle_find_word(cx);
-        }))
-        .child(toggle("editor-find-regex", ".*", view.find_regex, cx, |view, cx| {
-            view.toggle_find_regex(cx);
-        }));
+        .child(toggle(
+            "editor-find-case",
+            "Aa",
+            view.find_case,
+            cx,
+            |view, cx| {
+                view.toggle_find_case(cx);
+            },
+        ))
+        .child(toggle(
+            "editor-find-word",
+            "W",
+            view.find_word,
+            cx,
+            |view, cx| {
+                view.toggle_find_word(cx);
+            },
+        ))
+        .child(toggle(
+            "editor-find-regex",
+            ".*",
+            view.find_regex,
+            cx,
+            |view, cx| {
+                view.toggle_find_regex(cx);
+            },
+        ));
     if let Some(label) = view.find_label() {
         bar = bar.child(
             div()
@@ -1241,7 +1253,7 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
     let theme = cx.theme();
     let Some(tab) = view.active_tab() else {
         return div()
-            .h(px(24.))
+            .h(px(22.))
             .flex_shrink_0()
             .border_t_1()
             .border_color(theme.input)
@@ -1253,42 +1265,38 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
         let range = editor.read(cx).selected_range();
         content.get(range).map_or(0, |slice| slice.chars().count())
     });
-    let (line, column) = tab
-        .editor
-        .as_ref()
-        .map_or((1, 1), |editor| {
-            let position = editor.read(cx).cursor_position();
-            (position.line + 1, position.character + 1)
-        });
+    let (line, column) = tab.editor.as_ref().map_or((1, 1), |editor| {
+        let position = editor.read(cx).cursor_position();
+        (position.line + 1, position.character + 1)
+    });
     let eol = model::Eol::of(&content);
     let indent = tab.indent_override.unwrap_or(view.global_indent);
     let size = content.len();
 
-    let item = |id: &'static str,
-                text: String,
-                cx: &Context<ToolView>,
-                action: fn(&mut TextEditorView, &mut Window, &mut Context<ToolView>)| {
-        div()
-            .id(id)
-            .flex_shrink_0()
-            .whitespace_nowrap()
-            .rounded(px(3.))
-            .px(px(4.))
-            .py(px(1.))
-            .hover(move |style| style.bg(theme.accent))
-            .on_click(
-                cx.listener(move |this: &mut ToolView, _, window, cx| {
+    let item =
+        |id: &'static str,
+         text: String,
+         cx: &Context<ToolView>,
+         action: fn(&mut TextEditorView, &mut Window, &mut Context<ToolView>)| {
+            div()
+                .id(id)
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .rounded(px(3.))
+                .px(px(4.))
+                .py(px(1.))
+                .hover(move |style| style.bg(theme.accent))
+                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.text_editor_mut() {
                         action(view, window, cx);
                     }
-                }),
-            )
-            .child(text)
-    };
+                }))
+                .child(text)
+        };
 
     div()
         .flex()
-        .h(px(24.))
+        .h(px(22.))
         .flex_shrink_0()
         .items_center()
         .justify_end()
@@ -1353,13 +1361,42 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                 .whitespace_nowrap()
                 .child(model::format_bytes(u64::try_from(size).unwrap_or(0))),
         )
-        .child(item(
-            "editor-language-badge",
-            model::language_label(&tab.language).to_string(),
-            cx,
-            |view, window, cx| view.open_language_picker(window, cx),
-        ))
+        .child(
+            div()
+                .id("editor-language-badge")
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(3.))
+                .px(px(4.))
+                .py(px(1.))
+                .hover(move |style| style.bg(theme.accent))
+                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.open_language_picker(window, cx);
+                    }
+                }))
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path(language_badge_icon(&tab.language)))
+                        .size(px(12.))
+                        .text_color(theme.muted_foreground),
+                )
+                .child(model::language_label(&tab.language).to_string()),
+        )
         .into_any_element()
+}
+
+/// 状态栏语言徽标图标（Lucide 无各语言品牌图标，按语系取通用文件图标）。
+fn language_badge_icon(language: &str) -> &'static str {
+    match language {
+        "plaintext" | "markdown" => "file-text",
+        "json" | "yaml" | "toml" | "ini" => "file-braces",
+        "shell" | "bat" => "file-terminal",
+        _ => "file-code",
+    }
 }
 
 fn empty_state(lang: Lang, cx: &Context<ToolView>) -> AnyElement {
@@ -1478,9 +1515,7 @@ fn compare_section(
                         .rounded(px(3.))
                         .text_color(theme.muted_foreground)
                         .hover(move |style| {
-                            style
-                                .bg(theme.danger)
-                                .text_color(theme.danger_foreground)
+                            style.bg(theme.danger).text_color(theme.danger_foreground)
                         })
                         .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                             cx.stop_propagation();

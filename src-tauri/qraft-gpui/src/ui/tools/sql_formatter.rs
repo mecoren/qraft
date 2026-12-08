@@ -10,7 +10,7 @@ use gpui::component::input::{Editor, EditorState, InputEvent};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
-use gpui::component::{ActiveTheme, IndexPath, Sizable};
+use gpui::component::{IndexPath, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyWindowHandle, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
@@ -246,27 +246,29 @@ impl SqlFormatterView {
 
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
-        let theme = cx.theme();
-        let rows = vec![
-            config::config_row(
-                i18n::t(lang, "tools.sql_formatter.language"),
-                None,
-                Select::new(&self.language)
-                    .small()
-                    .w(px(160.))
-                    .into_any_element(),
-                cx,
-            ),
-            config::config_row(
-                i18n::t(lang, "tools.sql_formatter.keyword_case"),
-                None,
-                Select::new(&self.case)
-                    .small()
-                    .w(px(120.))
-                    .into_any_element(),
-                cx,
-            ),
-            config::config_row(
+        let status = |state: &gpui::Entity<EditorState>| {
+            let cursor = config::code_cursor(state, cx);
+            let eol = if cursor.text.contains("\r\n") {
+                "CRLF"
+            } else {
+                "LF"
+            };
+            config::editor_status(&cursor.text, cursor.line, cursor.column, 2, eol, cx)
+        };
+
+        let mut rows = vec![config::config_row_icon(
+            "database",
+            i18n::t(lang, "tools.sql_formatter.language"),
+            Some(i18n::t(lang, "tools.sql_formatter.language_hint")),
+            Select::new(&self.language)
+                .small()
+                .w(px(160.))
+                .into_any_element(),
+            cx,
+        )];
+        if !self.minify {
+            rows.push(config::config_row_icon(
+                "list-indent-increase",
                 i18n::t(lang, "tools.sql_formatter.indent"),
                 None,
                 Select::new(&self.indent)
@@ -274,46 +276,48 @@ impl SqlFormatterView {
                     .w(px(120.))
                     .into_any_element(),
                 cx,
-            ),
-            config::config_row(
-                i18n::t(lang, "tools.sql_formatter.caption_minify"),
-                None,
-                Switch::new("sql-minify")
-                    .checked(self.minify)
-                    .label(i18n::t(lang, "tools.sql_formatter.label_minify"))
-                    .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
-                        if let Some(view) = this.sql_mut() {
-                            view.minify = *checked;
-                            view.schedule_run(cx);
-                        }
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                cx,
-            ),
-        ];
+            ));
+        }
+        rows.push(config::config_row_icon(
+            "case-upper",
+            i18n::t(lang, "tools.sql_formatter.caption_keyword_case"),
+            None,
+            Select::new(&self.case)
+                .small()
+                .w(px(120.))
+                .into_any_element(),
+            cx,
+        ));
+        rows.push(config::config_row_icon(
+            "braces",
+            i18n::t(lang, "tools.sql_formatter.caption_minify"),
+            Some(i18n::t(lang, "tools.sql_formatter.hint_minify")),
+            Switch::new("sql-minify")
+                .checked(self.minify)
+                .accessibility_label(i18n::t(lang, "tools.sql_formatter.label_minify"))
+                .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
+                    if let Some(view) = this.sql_mut() {
+                        view.minify = *checked;
+                        view.schedule_run(cx);
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
+            cx,
+        ));
 
-        let pane = |title: String, state: &gpui::Entity<EditorState>, readonly: bool| {
+        let input_pane = config::editor_pane(
+            i18n::t(lang, "tools.sql_formatter.input_title").to_string(),
+            Vec::new(),
             div()
-                .flex()
-                .flex_col()
-                .h_full()
-                .w_full()
+                .flex_1()
                 .min_h_0()
-                .child(config::pane_header(
-                    title,
-                    Vec::new(),
-                    theme.border,
-                    theme.popover,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .child(Editor::new(state).readonly(readonly).h_full().w_full()),
-                )
-        };
+                .w_full()
+                .child(Editor::new(&self.input).h_full().w_full())
+                .into_any_element(),
+            status(&self.input),
+            cx,
+        );
 
         let mut actions = vec![config::header_action(
             "sql-copy",
@@ -334,59 +338,44 @@ impl SqlFormatterView {
             actions.push(send);
         }
 
-        let half = ((crate::ui::tools::config::viewport_size(window).0 - 300.) / 2.).max(180.);
-        let split =
-            gpui::component::h_resizable("sql-split")
-                .child(
-                    gpui::component::resizable_panel()
-                        .size(px(half))
-                        .child(pane(
-                            i18n::t(lang, "tools.sql_formatter.input_title").to_string(),
-                            &self.input,
-                            false,
-                        )),
+        let output_body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .when_some(self.error.as_deref(), |this, error| {
+                this.child(
+                    div()
+                        .id("sql-error-scroll")
+                        .flex_shrink_0()
+                        .overflow_y_scroll()
+                        .child(config::error_banner(error, cx)),
                 )
-                .child(
-                    gpui::component::resizable_panel().size(px(half)).child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .h_full()
-                            .w_full()
-                            .min_h_0()
-                            .child(config::pane_header(
-                                i18n::t(lang, "tools.sql_formatter.output_title").to_string(),
-                                actions,
-                                theme.border,
-                                theme.popover,
-                            ))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .w_full()
-                                    .when_some(self.error.as_deref(), |this, error| {
-                                        this.child(
-                                            div()
-                                                .id("sql-error-scroll")
-                                                .flex_shrink_0()
-                                                .overflow_y_scroll()
-                                                .child(config::error_banner(error, cx)),
-                                        )
-                                    })
-                                    .child(
-                                        div().flex_1().min_h_0().w_full().child(
-                                            Editor::new(&self.output)
-                                                .readonly(true)
-                                                .h_full()
-                                                .w_full(),
-                                        ),
-                                    ),
-                            ),
-                    ),
-                );
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
+            )
+            .into_any_element();
+        let output_pane = config::editor_pane(
+            i18n::t(lang, "tools.sql_formatter.output_title").to_string(),
+            actions,
+            output_body,
+            status(&self.output),
+            cx,
+        );
+
+        let split = config::split_half(
+            "sql-split",
+            config::viewport_size(window).0,
+            input_pane,
+            output_pane,
+            cx,
+        );
 
         div()
             .id("sql-formatter")

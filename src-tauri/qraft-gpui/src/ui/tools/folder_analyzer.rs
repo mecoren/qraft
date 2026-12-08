@@ -168,12 +168,11 @@ impl AnalyzerError {
 }
 
 /// 文件夹分析工具视图。
-#[allow(clippy::struct_excessive_bools)] // 六个独立开关：隐藏 / 文本统计 / 正则 / 大小写 / 运行 / 取消中
+#[allow(clippy::struct_excessive_bools)] // 五个独立开关：隐藏 / 正则 / 大小写 / 运行 / 取消中
 pub struct FolderAnalyzerView {
     lang: Lang,
     mode: AnalyzerMode,
     include_hidden: bool,
-    analyze_text_metrics: bool,
     is_regex: bool,
     case_insensitive: bool,
     pattern: gpui::Entity<InputState>,
@@ -213,7 +212,6 @@ impl FolderAnalyzerView {
             lang,
             mode: AnalyzerMode::Scan,
             include_hidden: false,
-            analyze_text_metrics: true,
             is_regex: false,
             case_insensitive: false,
             pattern,
@@ -332,12 +330,7 @@ impl FolderAnalyzerView {
             serde_json::json!(self.include_hidden),
         );
         match mode {
-            AnalyzerMode::Scan => {
-                params.insert(
-                    "analyze_text_metrics".to_string(),
-                    serde_json::json!(self.analyze_text_metrics),
-                );
-            }
+            AnalyzerMode::Scan => {}
             AnalyzerMode::Search => {
                 params.insert("pattern".to_string(), serde_json::json!(pattern));
                 params.insert("is_regex".to_string(), serde_json::json!(self.is_regex));
@@ -615,13 +608,15 @@ impl FolderAnalyzerView {
             .child(Tab::new().label(i18n::t(lang, "tools.folder_analyzer.tab_scan")))
             .child(Tab::new().label(i18n::t(lang, "tools.folder_analyzer.tab_search")))
             .child(Tab::new().label(i18n::t(lang, "tools.folder_analyzer.tab_file")));
+        let mode_bar = div()
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(theme.border)
+            .px(px(16.))
+            .py(px(10.))
+            .child(mode_tabs);
 
-        let mut rows = vec![config::config_row(
-            i18n::t(lang, "tools.folder_analyzer.label_mode"),
-            None,
-            mode_tabs.into_any_element(),
-            cx,
-        )];
+        let mut rows = Vec::new();
 
         let pattern_empty = self.pattern.read(cx).value().trim().is_empty();
         let target_path = self
@@ -780,25 +775,6 @@ impl FolderAnalyzerView {
             ));
         }
 
-        if self.mode == AnalyzerMode::Scan {
-            rows.push(config::config_row(
-                i18n::t(lang, "tools.folder_analyzer.tab_text_metrics"),
-                None,
-                Switch::new("folder-text-metrics")
-                    .small()
-                    .checked(self.analyze_text_metrics)
-                    .accessibility_label(i18n::t(lang, "tools.folder_analyzer.tab_text_metrics"))
-                    .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
-                        if let Some(view) = this.folder_analyzer_mut() {
-                            view.analyze_text_metrics = *checked;
-                        }
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                cx,
-            ));
-        }
-
         let progress_row = if self.running {
             self.render_progress(lang, cx)
         } else {
@@ -841,11 +817,19 @@ impl FolderAnalyzerView {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(config::config_section(
-                i18n::t(lang, "tools.folder_analyzer.readonly_notice"),
-                rows,
-                cx,
-            ))
+            .child(mode_bar)
+            .child(config::config_section("", rows, cx))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .px(px(16.))
+                    .py(px(10.))
+                    .text_size(px(12.))
+                    .text_color(muted)
+                    .child(i18n::t(lang, "tools.folder_analyzer.readonly_notice")),
+            )
             .child(
                 div()
                     .flex()
@@ -1229,10 +1213,7 @@ impl FolderAnalyzerView {
         let border = theme.border;
         let muted = theme.muted_foreground;
         let Some(metrics) = report.text_metrics.as_ref() else {
-            return config::empty_hint(
-                i18n::t(lang, "tools.folder_analyzer.tab_text_metrics"),
-                cx,
-            );
+            return config::empty_hint(i18n::t(lang, "tools.folder_analyzer.tab_text_metrics"), cx);
         };
         let header = Self::table_header(
             vec![

@@ -1,7 +1,7 @@
 //! GIF 纯逻辑(视频转 GIF 工具的编码侧,GPUI 壳本地实现)。
 //!
 //! - 编码:全部帧联合直方图中位切分(≤256 色)+ GIF LZW + NETSCAPE2.0 无限循环
-//! - 解码:动画 GIF 逐帧解为 RGBA(处理帧偏移 / 透明 / 处置方式),供重编码与缩放
+//! - 解码:动画 GIF 逐帧解为 RGBA(处理帧偏移 / 透明 / 处置方式),供动画预览
 //! - 采样:按源帧间隔与目标帧率把片段起止时间映射为源帧索引
 //!
 //! 本模块不依赖 GPUI,可在测试中直接调用。像素域收窄(`u64→u8`、`usize→u16`)
@@ -10,7 +10,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::path::Path;
 
 /// 单次编码允许的最大帧数。
 pub const MAX_FRAMES: usize = 600;
@@ -34,8 +33,6 @@ pub enum GifError {
     FrameSizeMismatch { index: usize, expected: usize, actual: usize },
     /// GIF 解码失败。
     Decode(String),
-    /// 图片文件解码失败。
-    Image(String),
 }
 
 impl fmt::Display for GifError {
@@ -58,7 +55,7 @@ impl fmt::Display for GifError {
                 expected,
                 actual,
             } => write!(f, "frame {index} size mismatch: {actual} != {expected}"),
-            Self::Decode(message) | Self::Image(message) => f.write_str(message),
+            Self::Decode(message) => f.write_str(message),
         }
     }
 }
@@ -595,21 +592,6 @@ pub fn decode_gif(bytes: &[u8]) -> Result<DecodedImage, GifError> {
         height,
         frames,
     })
-}
-
-/// 读取普通图片文件为 RGBA8(仅取静态内容,动图只读首帧)。
-///
-/// # Errors
-///
-/// 文件不存在、格式不支持或解码失败时返回 [`GifError::Image`]。
-pub fn load_image(path: &Path) -> Result<(u32, u32, Vec<u8>), GifError> {
-    let image = image::open(path).map_err(|error| GifError::Image(error.to_string()))?;
-    let width = image.width();
-    let height = image.height();
-    if width == 0 || height == 0 {
-        return Err(GifError::InvalidDimensions(width, height));
-    }
-    Ok((width, height, image.into_rgba8().into_raw()))
 }
 
 /// 等比缩放到目标尺寸(同尺寸直接复制)。

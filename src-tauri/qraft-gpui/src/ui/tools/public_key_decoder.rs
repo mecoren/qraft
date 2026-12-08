@@ -68,6 +68,35 @@ struct KeyReport {
     pem: String,
 }
 
+/// 公钥报告导出语料（对齐 Tauri `reportToText`）：键值文本，供标题栏复制。
+fn report_to_text(report: &KeyReport) -> String {
+    let kind = match report.kind {
+        KeyKind::Public => "public",
+        KeyKind::Private => "private",
+    };
+    let mut lines = vec![
+        format!("Kind: {kind}"),
+        format!("Algorithm: {}", report.algorithm),
+        format!("Key Size: {} bits", report.key_size),
+    ];
+    if let Some(rsa) = report.rsa.as_ref() {
+        lines.push(format!("Modulus (hex): {}", rsa.modulus_hex));
+        lines.push(format!("Exponent: {}", rsa.exponent));
+    }
+    if let Some(ec) = report.ec.as_ref() {
+        lines.push(format!("Curve: {}", ec.curve));
+        if !ec.point_hex.is_empty() {
+            lines.push(format!("Public Point (hex): {}", ec.point_hex));
+        }
+    }
+    if let Some(raw) = report.raw_hex.as_ref() {
+        lines.push(format!("Key (hex): {raw}"));
+    }
+    lines.push(format!("SHA-256 Fingerprint: {}", report.fingerprint));
+    lines.push(format!("SPKI/PKCS#8 Size: {} bytes", report.data_size));
+    lines.join("\n")
+}
+
 /// 公钥解析视图。
 pub struct PublicKeyDecoderView {
     input: gpui::Entity<TextareaState>,
@@ -152,7 +181,7 @@ impl PublicKeyDecoderView {
             cx,
         );
 
-        let copy_pem = config::header_action(
+        let copy_report = config::header_action(
             "pk-copy-pem",
             i18n::t(lang, "chrome.copy"),
             Some("copy"),
@@ -161,7 +190,7 @@ impl PublicKeyDecoderView {
                 if let Some(view) = this.public_key_mut()
                     && let Some(report) = view.report.as_ref()
                 {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(report.pem.clone()));
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(report_to_text(report)));
                 }
             }),
         );
@@ -175,7 +204,8 @@ impl PublicKeyDecoderView {
         } else if let Some(report) = self.report.as_ref() {
             report_body(report, lang, cx)
         } else {
-            config::empty_hint(
+            config::empty_state(
+                "key-round",
                 i18n::t(lang, "tools.public_key_decoder.empty_hint"),
                 cx,
             )
@@ -183,7 +213,7 @@ impl PublicKeyDecoderView {
 
         let output_pane = config::text_pane(
             i18n::t(lang, "tools.public_key_decoder.title_output").to_string(),
-            vec![copy_pem],
+            vec![copy_report],
             output_body,
             cx,
         );
@@ -1083,6 +1113,19 @@ mod tests {
         assert_eq!(report.pem, wrap_pem("PUBLIC KEY", &der));
         assert_eq!(report.fingerprint.len(), 64);
         assert!(report.fingerprint.chars().all(|ch| ch.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn exports_report_text() {
+        let der = rsa_spki(&[0x00, 0xC0, 0xFF, 0xEE], &[0x01, 0x00, 0x01]);
+        let report = parse_key_input(&wrap_pem("PUBLIC KEY", &der)).unwrap();
+        let text = report_to_text(&report);
+
+        assert!(text.starts_with("Kind: public\nAlgorithm: RSA\nKey Size: 24 bits"));
+        assert!(text.contains("Modulus (hex): C0FFEE"));
+        assert!(text.contains("Exponent: 65537"));
+        assert!(text.contains("SHA-256 Fingerprint: "));
+        assert!(text.ends_with(&format!("SPKI/PKCS#8 Size: {} bytes", der.len())));
     }
 
     #[test]

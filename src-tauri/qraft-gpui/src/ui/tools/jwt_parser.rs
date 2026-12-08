@@ -207,40 +207,28 @@ impl JwtParserView {
 
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
-        let theme = cx.theme();
-        let token_actions = vec![config::header_action_disabled(
-            "jwt-parse",
-            i18n::t(lang, "tools.jwt_parser.parse"),
-            Some("play"),
-            false,
-            cx,
-            cx.listener(|this: &mut ToolView, _, window, cx| {
-                if let Some(view) = this.jwt_mut() {
-                    view.parse(window, cx);
-                }
-            }),
-        )];
+        let status = |state: &gpui::Entity<EditorState>| {
+            let cursor = config::code_cursor(state, cx);
+            let eol = if cursor.text.contains("\r\n") {
+                "CRLF"
+            } else {
+                "LF"
+            };
+            config::editor_status(&cursor.text, cursor.line, cursor.column, 2, eol, cx)
+        };
 
-        let token_header = config::pane_header(
+        let token_pane = config::editor_pane(
             i18n::t(lang, "tools.jwt_parser.token_label").to_string(),
-            token_actions,
-            theme.border,
-            theme.popover,
+            Vec::new(),
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(Editor::new(&self.token).h_full().w_full())
+                .into_any_element(),
+            status(&self.token),
+            cx,
         );
-        let token_pane = div()
-            .flex()
-            .flex_col()
-            .h_full()
-            .w_full()
-            .min_h_0()
-            .child(token_header)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(Editor::new(&self.token).h_full().w_full()),
-            );
 
         let section = |title: &'static str,
                        state: &gpui::Entity<EditorState>,
@@ -265,22 +253,21 @@ impl JwtParserView {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .child(config::pane_header(
+                .child(config::editor_pane(
                     i18n::t(lang, title).to_string(),
                     actions,
-                    theme.border,
-                    theme.popover,
-                ))
-                .child(
                     div()
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(Editor::new(state).readonly(true).h_full().w_full()),
-                )
+                        .child(Editor::new(state).readonly(true).h_full().w_full())
+                        .into_any_element(),
+                    status(state),
+                    cx,
+                ))
+                .into_any_element()
         };
 
-        let left = div().flex().flex_col().flex_1().min_h_0().child(token_pane);
         let signature_actions = vec![config::header_action(
             "jwt-copy-signature",
             i18n::t(lang, "chrome.copy"),
@@ -295,8 +282,36 @@ impl JwtParserView {
                 }
             }),
         )];
+        let signature_pane = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(config::editor_pane(
+                format!(
+                    "{} · {}",
+                    i18n::t(lang, "tools.jwt_parser.signature"),
+                    i18n::t(lang, "tools.jwt_parser.signature_hint"),
+                ),
+                signature_actions,
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        Editor::new(&self.signature)
+                            .readonly(true)
+                            .h_full()
+                            .w_full(),
+                    )
+                    .into_any_element(),
+                status(&self.signature),
+                cx,
+            ))
+            .into_any_element();
+
         let has_result = !self.header.read(cx).value().trim().is_empty();
-        let right = div().flex().flex_col().flex_1().min_h_0();
+        let right = div().flex().flex_col().h_full().flex_1().min_h_0();
         let right = if let Some(error) = self.error.as_ref() {
             right.child(config::error_banner(error, cx))
         } else if !has_result {
@@ -306,6 +321,7 @@ impl JwtParserView {
             ))
         } else {
             right
+                .children(self.render_status(lang, cx))
                 .child(section(
                     "tools.jwt_parser.header",
                     &self.header,
@@ -316,43 +332,16 @@ impl JwtParserView {
                     &self.payload,
                     "jwt-copy-payload",
                 ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .child(config::pane_header(
-                            i18n::t(lang, "tools.jwt_parser.signature").to_string(),
-                            signature_actions,
-                            theme.border,
-                            theme.popover,
-                        ))
-                        .child(
-                            div().flex_1().min_h_0().w_full().child(
-                                Editor::new(&self.signature)
-                                    .readonly(true)
-                                    .h_full()
-                                    .w_full(),
-                            ),
-                        ),
-                )
+                .child(signature_pane)
         };
 
-        let half = ((crate::ui::tools::config::viewport_size(window).0 - 300.) / 2.).max(180.);
-        let split = gpui::component::h_resizable("jwt-split")
-            .child(
-                gpui::component::resizable_panel()
-                    .size(px(half))
-                    .child(left),
-            )
-            .child(
-                gpui::component::resizable_panel()
-                    .size(px(half))
-                    .child(right),
-            );
-
-        let status_bar = self.render_status(lang, cx);
+        let split = config::split_half(
+            "jwt-split",
+            config::viewport_size(window).0,
+            token_pane,
+            right.into_any_element(),
+            cx,
+        );
 
         div()
             .id("jwt-parser")
@@ -361,18 +350,12 @@ impl JwtParserView {
             .flex_1()
             .min_h_0()
             .child(div().flex_1().min_h_0().child(split))
-            .child(status_bar)
             .into_any_element()
     }
 
-    /// 底部状态栏：状态徽标 + 签发与过期时间 / 空态提示。
-    /// 解析错误在右侧结果区用统一错误条呈现，这里不再重复。
-    fn render_status(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    /// 结果区顶部的状态行：状态徽标 + 签发与过期时间；无内容时不渲染。
+    fn render_status(&self, lang: Lang, cx: &Context<ToolView>) -> Option<AnyElement> {
         let theme = cx.theme();
-        if self.error.is_some() {
-            return div().into_any_element();
-        }
-
         let mut row = div().flex().items_center().flex_wrap().gap(px(10.));
         let status = match self.status {
             JwtStatus::Valid => Some(("tools.jwt_parser.status_valid", theme.success)),
@@ -421,19 +404,16 @@ impl JwtParserView {
             );
         }
         if !has_content {
-            row = row.child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(theme.muted_foreground)
-                    .child(i18n::t(lang, "tools.jwt_parser.empty_state")),
-            );
+            return None;
         }
-        div()
-            .flex_shrink_0()
-            .px(px(12.))
-            .py(px(4.))
-            .child(row)
-            .into_any_element()
+        Some(
+            div()
+                .flex_shrink_0()
+                .px(px(12.))
+                .py(px(8.))
+                .child(row)
+                .into_any_element(),
+        )
     }
 }
 

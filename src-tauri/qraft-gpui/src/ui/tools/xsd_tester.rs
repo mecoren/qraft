@@ -11,7 +11,7 @@ use gpui::component::ActiveTheme;
 use gpui::component::input::{Editor, EditorState, InputEvent};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, InteractiveElement, IntoElement,
-    ParentElement, StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div, px,
+    ParentElement, Styled, Subscription, Task, Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -48,22 +48,19 @@ pub struct XsdTesterView {
 }
 
 impl XsdTesterView {
-    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+    pub fn new(_lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let xsd = cx.new(|cx| {
             let state = EditorState::new(window, cx)
                 .line_number(true)
                 .language("xml")
-                .placeholder(i18n::t(lang, "tools.xml_xsd_tester.idle_hint"));
+                .placeholder("<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">…");
             match std::env::var("QRAFT_GPUI_XSD_SAMPLE") {
                 Ok(sample) => state.default_value(sample),
                 Err(_) => state,
             }
         });
         let xml = cx.new(|cx| {
-            let state = EditorState::new(window, cx)
-                .line_number(true)
-                .language("xml")
-                .placeholder(i18n::t(lang, "tools.xml_xsd_tester.structure_ok"));
+            let state = EditorState::new(window, cx).line_number(true).language("xml");
             match std::env::var("QRAFT_GPUI_XML_SAMPLE") {
                 Ok(sample) => state.default_value(sample),
                 Err(_) => state,
@@ -297,11 +294,8 @@ impl XsdTesterView {
         };
 
         div()
-            .id("xsd-verdict-scroll")
             .flex_shrink_0()
             .w_full()
-            .max_h(px(160.))
-            .overflow_y_scroll()
             .border_b_1()
             .border_color(theme.border)
             .px(px(12.))
@@ -311,41 +305,34 @@ impl XsdTesterView {
     }
 
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
-        let theme = cx.theme();
-        let pane = |title: String, state: &gpui::Entity<EditorState>| {
-            div()
-                .flex()
-                .flex_col()
-                .h_full()
-                .w_full()
-                .min_h_0()
-                .child(config::pane_header(
-                    title,
-                    Vec::new(),
-                    theme.border,
-                    theme.popover,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .child(Editor::new(state).h_full().w_full()),
-                )
+        let pane = |title: &'static str, state: &gpui::Entity<EditorState>| {
+            let cursor = config::code_cursor(state, cx);
+            let eol = if cursor.text.contains("\r\n") {
+                "CRLF"
+            } else {
+                "LF"
+            };
+            config::editor_pane(
+                title.to_string(),
+                Vec::new(),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(Editor::new(state).h_full().w_full())
+                    .into_any_element(),
+                config::editor_status(&cursor.text, cursor.line, cursor.column, 2, eol, cx),
+                cx,
+            )
         };
 
-        let half = ((crate::ui::tools::config::viewport_size(window).0 - 300.) / 2.).max(180.);
-        let split = gpui::component::h_resizable("xsd-split")
-            .child(
-                gpui::component::resizable_panel()
-                    .size(px(half))
-                    .child(pane("XSD".to_string(), &self.xsd)),
-            )
-            .child(
-                gpui::component::resizable_panel()
-                    .size(px(half))
-                    .child(pane("XML".to_string(), &self.xml)),
-            );
+        let split = config::split_half(
+            "xsd-split",
+            config::viewport_size(window).0,
+            pane("XSD", &self.xsd),
+            pane("XML", &self.xml),
+            cx,
+        );
 
         div()
             .id("xml-xsd-tester")

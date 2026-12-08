@@ -342,7 +342,7 @@ pub fn editor_status(
         .items_center()
         .justify_end()
         .gap(px(8.))
-        .h(px(24.))
+        .h(px(22.))
         .px(px(8.))
         .border_t_1()
         .border_color(theme.input)
@@ -405,7 +405,110 @@ pub fn split_half(
         .into_any_element()
 }
 
-/// 把 OS 拖放的文件路径转成工具事件。
+/// 左右非等比分栏（对应 Tauri `defaultSize` 百分比）。
+///
+/// 与 `split_half` 同一分栏契约：缝两侧各画 1px 边框。
+pub fn split_ratio(
+    id: &'static str,
+    viewport_width: f32,
+    left_percent: f32,
+    left: AnyElement,
+    right: AnyElement,
+    cx: &App,
+) -> AnyElement {
+    let available = (viewport_width - 300.).max(360.);
+    let left_width = available * left_percent / 100.;
+    let right_width = (available - left_width).max(120.);
+    let border = cx.theme().border;
+    gpui::component::h_resizable(id)
+        .child(
+            gpui::component::resizable_panel()
+                .size(px(left_width))
+                .child(
+                    div()
+                        .h_full()
+                        .w_full()
+                        .min_w_0()
+                        .border_r_1()
+                        .border_color(border)
+                        .child(left),
+                ),
+        )
+        .child(
+            gpui::component::resizable_panel()
+                .size(px(right_width))
+                .child(
+                    div()
+                        .h_full()
+                        .w_full()
+                        .min_w_0()
+                        .border_l_1()
+                        .border_color(border)
+                        .child(right),
+                ),
+        )
+        .into_any_element()
+}
+
+/// 三栏分栏（正则 40/36/24、列表比较 34/33/33 等）。
+pub fn split_three(
+    id: &'static str,
+    viewport_width: f32,
+    percents: [f32; 3],
+    panes: [AnyElement; 3],
+    cx: &App,
+) -> AnyElement {
+    let available = (viewport_width - 300.).max(480.);
+    let total = percents[0] + percents[1] + percents[2];
+    let border = cx.theme().border;
+    let mut widths = [0.; 3];
+    for (index, percent) in percents.iter().enumerate() {
+        widths[index] = (available * percent / total).max(120.);
+    }
+    let [first, second, third] = panes;
+    gpui::component::h_resizable(id)
+        .child(
+            gpui::component::resizable_panel()
+                .size(px(widths[0]))
+                .child(
+                    div()
+                        .h_full()
+                        .w_full()
+                        .min_w_0()
+                        .border_r_1()
+                        .border_color(border)
+                        .child(first),
+                ),
+        )
+        .child(
+            gpui::component::resizable_panel()
+                .size(px(widths[1]))
+                .child(
+                    div()
+                        .h_full()
+                        .w_full()
+                        .min_w_0()
+                        .border_l_1()
+                        .border_r_1()
+                        .border_color(border)
+                        .child(second),
+                ),
+        )
+        .child(
+            gpui::component::resizable_panel()
+                .size(px(widths[2]))
+                .child(
+                    div()
+                        .h_full()
+                        .w_full()
+                        .min_w_0()
+                        .border_l_1()
+                        .border_color(border)
+                        .child(third),
+                ),
+        )
+        .into_any_element()
+}
 ///
 /// GPUI 的 `on_drop` 回调只拿得到 `&mut App`，所以这里捕获当前工具实体，
 /// 再用 `Entity::update` 回投到 `ToolView`；取第一个路径（多选由工具自行处理）。
@@ -472,6 +575,35 @@ pub fn empty_hint(text: &'static str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// 带图标的双向居中空态（对齐 Tauri 空态：32px 图标 + 12px 提示）。
+pub fn empty_state(icon: &'static str, text: &'static str, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .child(
+            gpui::component::Icon::empty()
+                .path(crate::ui::icon_path(icon))
+                .size(px(32.))
+                .text_color(theme.muted_foreground),
+        )
+        .child(
+            div()
+                .max_w(px(520.))
+                .px(px(24.))
+                .text_center()
+                .text_size(px(12.))
+                .text_color(theme.muted_foreground)
+                .child(text),
+        )
+        .into_any_element()
+}
+
 /// 面板标题栏内的文字 / 图标动作按钮（对齐 Tauri 的 HeaderAction：26px 高、
 /// 12px 文字、明文按钮，非实心主按钮）。
 pub fn header_action(
@@ -485,9 +617,12 @@ pub fn header_action(
     let muted = theme.muted_foreground;
     let foreground = theme.foreground;
     let hover_bg = theme.accent;
+    let label = label.into();
 
     div()
         .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
         .flex()
         .items_center()
         .gap(px(4.))
@@ -504,7 +639,7 @@ pub fn header_action(
                 .size(px(14.))
                 .text_color(muted)
         }))
-        .child(label.into())
+        .child(label)
         .on_click(on_click)
         .into_any_element()
 }
@@ -522,9 +657,12 @@ pub fn header_action_disabled(
     let muted = theme.muted_foreground;
     let foreground = theme.foreground;
     let hover_bg = theme.accent;
+    let label = label.into();
 
     let mut action = div()
         .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
         .flex()
         .items_center()
         .gap(px(4.))
@@ -539,7 +677,7 @@ pub fn header_action_disabled(
                 .size(px(14.))
                 .text_color(muted)
         }))
-        .child(label.into());
+        .child(label);
 
     if disabled {
         action = action.opacity(0.5);

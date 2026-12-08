@@ -1,9 +1,9 @@
 //! 文本处理工具（GPUI 视图，legacy toolId `json_minifier`）。
 //!
-//! 与 Tauri 版 `TextProcessor.tsx` 同语义：上方配置区选择转换 / 查找替换 /
-//! 提取，下方左右分栏为输入与只读输出；点击按钮才把结果写入输出框，
-//! 输入保持不变，输出可回填为下一次输入。输出框底部展示与 Tauri
-//! `computeStats` 一致的统计口径。
+//! 与 Tauri 版 `TextProcessor.tsx` 同语义：上方配置区按行分组展示转换按钮
+//! （进阶区默认折叠），下方左右分栏为输入与只读输出；点击按钮才把结果
+//! 写入输出框，输入保持不变，输出可回填为下一次输入。两侧编辑器底部
+//! 状态栏展示与 Tauri `computeStats` 一致的统计口径。
 //!
 //! 全部转换逻辑是本文件上半部分的纯函数（不依赖 GPUI），可直接单测。
 //! 查找替换与提取复用 `qraft-core` 已公开的 `build_matcher` 获得 Rust
@@ -17,18 +17,21 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use gpui::component::input::{Input, InputState, Editor, EditorState};
+use gpui::component::input::{Input, InputEvent, InputState, Editor, EditorState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
-use gpui::component::{ActiveTheme, IndexPath, Sizable};
+use gpui::component::tooltip::Tooltip;
+use gpui::component::{ActiveTheme, Icon, IndexPath, Sizable};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window,
-    div, px,
+    AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 use rand::seq::SliceRandom as _;
 
 use qraft_core::tools::folder_analyzer::search::{SearchOptions, build_matcher};
+use qraft_runtime::media::text_encoding::{decode_text, detect_encoding};
 
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
@@ -41,7 +44,7 @@ const MAX_INPUT_BYTES: usize = 5 * 1024 * 1024;
 // 文本转换（纯函数；与 Tauri 版导出函数一一对应）
 // ============================================================
 
-/// 全部转换项；顺序即 Select 中的展示顺序。
+/// 全部转换项；按钮分组与顺序对齐 Tauri `TRANSFORMS`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Transform {
     Escape,
@@ -80,42 +83,6 @@ enum Transform {
 }
 
 impl Transform {
-    const ALL: [Self; 33] = [
-        Self::Escape,
-        Self::Unescape,
-        Self::StripWhitespace,
-        Self::UrlEncode,
-        Self::UrlEncodeUri,
-        Self::UrlDecode,
-        Self::UnicodeToChinese,
-        Self::ChineseToUnicode,
-        Self::ChineseSymbolToAscii,
-        Self::FullWidthToAscii,
-        Self::Uppercase,
-        Self::Lowercase,
-        Self::SwapCase,
-        Self::CapitalizeWords,
-        Self::CapitalizeSentences,
-        Self::SnakeCase,
-        Self::KebabCase,
-        Self::CamelCase,
-        Self::PascalCase,
-        Self::ConstantCase,
-        Self::SortLines,
-        Self::SortLinesDesc,
-        Self::NaturalSort,
-        Self::ReverseLines,
-        Self::ShuffleLines,
-        Self::UniqueLines,
-        Self::RemoveConsecutiveDuplicates,
-        Self::RemoveEmptyLines,
-        Self::TrimLines,
-        Self::RemoveLineBreaks,
-        Self::ToCrlf,
-        Self::ToLf,
-        Self::ReverseText,
-    ];
-
     const fn label_key(self) -> &'static str {
         match self {
             Self::Escape => "tools.json_minifier.label_escape",
@@ -192,6 +159,51 @@ impl Transform {
         }
     }
 }
+
+/// 第一排按钮组（转换 / 符号类），与 Tauri `FIRST_ROW_GROUPS` 一致。
+const FIRST_ROW_GROUPS: [&[Transform]; 4] = [
+    &[Transform::Escape, Transform::Unescape, Transform::StripWhitespace],
+    &[Transform::UrlEncode, Transform::UrlEncodeUri, Transform::UrlDecode],
+    &[Transform::UnicodeToChinese, Transform::ChineseToUnicode],
+    &[Transform::ChineseSymbolToAscii, Transform::FullWidthToAscii],
+];
+
+/// 第二排按钮组（大小写 / 行重组），与 Tauri `SECOND_ROW_GROUPS` 一致。
+const SECOND_ROW_GROUPS: [&[Transform]; 3] = [
+    &[
+        Transform::Uppercase,
+        Transform::Lowercase,
+        Transform::CapitalizeSentences,
+        Transform::CapitalizeWords,
+    ],
+    &[Transform::ReverseText, Transform::UniqueLines, Transform::SortLines],
+    &[Transform::RemoveConsecutiveDuplicates],
+];
+
+/// 第三排按钮组（命名风格 / 行清理 / 排序与行序），与 Tauri `THIRD_ROW_GROUPS` 一致。
+const THIRD_ROW_GROUPS: [&[Transform]; 3] = [
+    &[
+        Transform::CamelCase,
+        Transform::PascalCase,
+        Transform::SnakeCase,
+        Transform::KebabCase,
+        Transform::ConstantCase,
+    ],
+    &[
+        Transform::TrimLines,
+        Transform::RemoveEmptyLines,
+        Transform::RemoveLineBreaks,
+        Transform::ToCrlf,
+        Transform::ToLf,
+    ],
+    &[
+        Transform::SortLinesDesc,
+        Transform::NaturalSort,
+        Transform::ReverseLines,
+        Transform::ShuffleLines,
+        Transform::SwapCase,
+    ],
+];
 
 /// 转义控制字符（反斜杠、引号、换行、回车、制表符等）为可见序列。
 fn escape_text(input: &str) -> String {
@@ -1238,11 +1250,248 @@ fn stats_line(lang: Lang, stats: &TextStats) -> String {
 }
 
 // ============================================================
+// 配置区与编辑器状态栏（组合件）
+// ============================================================
+
+/// 一行转换按钮组：组内按钮紧密拼接，组间留 12px（对应 Tauri 内层 `ButtonGroup`）。
+fn transform_group(
+    group: &'static [Transform],
+    lang: Lang,
+    disabled: bool,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let mut row = div()
+        .flex()
+        .items_center()
+        .h(px(22.))
+        .overflow_hidden()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(theme.border);
+    for (index, transform) in group.iter().enumerate() {
+        let transform = *transform;
+        let mut item = div()
+            .id(transform.label_key())
+            .flex()
+            .items_center()
+            .h_full()
+            .px(px(8.))
+            .text_size(px(11.))
+            .when(index > 0, |this| {
+                this.border_l_1().border_color(theme.border)
+            })
+            .child(i18n::t(lang, transform.label_key()));
+        if disabled {
+            item = item.text_color(theme.muted_foreground).opacity(0.5);
+        } else {
+            item = item
+                .text_color(theme.foreground)
+                .cursor_pointer()
+                .hover(move |style| style.bg(theme.accent))
+                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_processor_mut() {
+                        view.run_transform(transform, lang, window, cx);
+                    }
+                }));
+        }
+        row = row.child(item);
+    }
+    row.into_any_element()
+}
+
+/// 一排转换按钮（多组流动换行）。
+fn transform_row(
+    groups: &[&'static [Transform]],
+    lang: Lang,
+    disabled: bool,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let mut row = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(12.))
+        .gap_y(px(6.));
+    for group in groups {
+        row = row.child(transform_group(group, lang, disabled, cx));
+    }
+    row.into_any_element()
+}
+
+/// 编辑器状态栏：右对齐「行列 + 缩进 + EOL + 文本统计」，对齐 Tauri `statusBarRight`。
+#[allow(clippy::too_many_arguments)] // 状态字段逐一传入，避免为一个只读组合件建结构体
+fn editor_stats_status(
+    id: &'static str,
+    lang: Lang,
+    text: &str,
+    line: u32,
+    column: u32,
+    tab_size: usize,
+    eol: &str,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let stats = compute_stats(text);
+    let stats_text = stats_display(lang, &stats);
+    let stats_hint = stats_line(lang, &stats);
+    let line_text = line.to_string();
+    let column_text = column.to_string();
+    let indent_text = tab_size.to_string();
+
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(8.))
+        .h(px(22.))
+        .px(px(8.))
+        .border_t_1()
+        .border_color(theme.input)
+        .text_size(px(12.))
+        .text_color(theme.muted_foreground)
+        .child(i18n::t_with(
+            lang,
+            "chrome.code_editor.status_pos",
+            &[("line", &line_text), ("column", &column_text)],
+        ))
+        .child(i18n::t_with(
+            lang,
+            "chrome.code_editor.indent_label",
+            &[("size", &indent_text)],
+        ))
+        .child(eol.to_string())
+        .child(
+            div()
+                .id(id)
+                .min_w_0()
+                .truncate()
+                .tooltip(move |window, cx| {
+                    Tooltip::new(stats_hint.clone())
+                        .max_w(px(420.))
+                        .build(window, cx)
+                })
+                .child(stats_text),
+        )
+        .into_any_element()
+}
+
+/// 编辑器状态栏的紧凑统计串（顺序与 Tauri `EditorStats` 一致）。
+fn stats_display(lang: Lang, stats: &TextStats) -> String {
+    [
+        (stats.chars, "tools.json_minifier.stat_chars"),
+        (
+            stats.chars_no_spaces,
+            "tools.json_minifier.stat_chars_no_spaces",
+        ),
+        (stats.words, "tools.json_minifier.stat_words"),
+        (stats.lines, "tools.json_minifier.stat_lines"),
+        (stats.bytes, "tools.json_minifier.stat_bytes"),
+        (stats.sentences, "tools.json_minifier.stat_sentences"),
+        (stats.paragraphs, "tools.json_minifier.stat_paragraphs"),
+    ]
+    .into_iter()
+    .map(|(value, key)| format!("{value} {}", i18n::t(lang, key)))
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
+/// 配置区标题行 + 右侧进阶区折叠按钮（`config_section` 没有 headerAction 槽位）。
+fn config_section_with_more(
+    lang: Lang,
+    more_open: bool,
+    rows: Vec<AnyElement>,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .id("textproc-config-section")
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .h(px(28.))
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .border_b_1()
+                .border_color(theme.border)
+                .px(px(12.))
+                .child(
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(12.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme.foreground)
+                                .child(i18n::t(lang, "chrome.config_card.title")),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(theme.muted_foreground)
+                                .child(i18n::t(lang, "tools.json_minifier.section_hint")),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("textproc-more-toggle")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(20.))
+                        .h(px(20.))
+                        .rounded(px(4.))
+                        .cursor_pointer()
+                        .text_color(theme.muted_foreground)
+                        .hover(move |style| style.bg(theme.accent).text_color(theme.foreground))
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(i18n::t(lang, "tools.json_minifier.more_toggle"))
+                                .max_w(px(420.))
+                                .build(window, cx)
+                        })
+                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.text_processor_mut() {
+                                view.more_open = !view.more_open;
+                            }
+                            cx.notify();
+                        }))
+                        .child(
+                            Icon::empty()
+                                .path(crate::ui::icon_path(if more_open {
+                                    "chevron-up"
+                                } else {
+                                    "chevron-down"
+                                }))
+                                .size(px(14.)),
+                        ),
+                ),
+        )
+        .children(rows)
+        .into_any_element()
+}
+
+/// 读取系统剪贴板文本；不可用时返回 `None`。
+fn read_clipboard_text() -> Option<String> {
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    clipboard.get_text().ok()
+}
+
+// ============================================================
 // 视图
 // ============================================================
 
 pub struct TextProcessorView {
-    transform: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     extract: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     find: gpui::Entity<InputState>,
     replace: gpui::Entity<InputState>,
@@ -1252,6 +1501,10 @@ pub struct TextProcessorView {
     output: gpui::Entity<EditorState>,
     regex_mode: bool,
     case_sensitive: bool,
+    /// 进阶转换区是否展开；默认折叠，与 Tauri `moreOpen=false` 一致。
+    more_open: bool,
+    /// 输入变更时刷新状态栏统计；订阅句柄必须持有，否则立即退订。
+    _input_sub: Subscription,
     error: Option<String>,
     status: Option<String>,
 }
@@ -1285,20 +1538,51 @@ impl TextProcessorView {
         cx.notify();
     }
 
-    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
-        let transform_labels: Vec<&'static str> = Transform::ALL
-            .iter()
-            .map(|transform| i18n::t(lang, transform.label_key()))
-            .collect();
-        let transform = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::new(transform_labels),
-                Some(IndexPath::default().row(0)),
-                window,
-                cx,
-            )
-        });
+    /// 替换输入框内容并清掉上一轮错误 / 提示（粘贴、打开文件与清除共用）。
+    fn set_input_text(&mut self, text: String, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.input
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        self.error = None;
+        self.status = None;
+        cx.notify();
+    }
 
+    /// 粘贴剪贴板文本到输入框（对齐 Tauri `CodeEditor` 的粘贴动作）。
+    pub fn paste_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        if let Some(text) = read_clipboard_text() {
+            self.set_input_text(text, window, cx);
+        }
+    }
+
+    /// 打开文本文件填入输入框（对齐 Tauri `CodeEditor` 的打开文件动作）。
+    pub fn open_input_file(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
+        let title = i18n::t(lang, "chrome.code_editor.open_file");
+        let Some(path) = rfd::FileDialog::new().set_title(title).pick_file() else {
+            return;
+        };
+        match std::fs::read(&path) {
+            Ok(bytes) if bytes.len() > MAX_INPUT_BYTES => {
+                self.error = Some(input_too_large_message(lang, title, bytes.len()));
+                cx.notify();
+            }
+            Ok(bytes) => {
+                let encoding = detect_encoding(&bytes);
+                let text = decode_text(&bytes, encoding);
+                self.set_input_text(text, window, cx);
+            }
+            Err(error) => {
+                self.error = Some(error.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    /// 清空输入框（对齐 Tauri `CodeEditor` 的清除动作）。
+    pub fn clear_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.set_input_text(String::new(), window, cx);
+    }
+
+    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let extract_labels: Vec<&'static str> = ExtractPreset::ALL
             .iter()
             .map(|preset| i18n::t(lang, preset.label_key()))
@@ -1336,9 +1620,17 @@ impl TextProcessorView {
             EditorState::new(window, cx).line_number(true).language("json")
                 .placeholder(i18n::t(lang, "tools.json_minifier.output_title"))
         });
+        // 状态栏统计依赖父视图重渲染：输入框内容变化时主动 notify。
+        let input_sub = cx.subscribe(
+            &input,
+            |_this: &mut ToolView, _window, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
 
         Self {
-            transform,
             extract,
             find,
             replace,
@@ -1348,21 +1640,11 @@ impl TextProcessorView {
             output,
             regex_mode: true,
             case_sensitive: false,
+            more_open: false,
+            _input_sub: input_sub,
             error: None,
             status: None,
         }
-    }
-
-    fn selected_transform(&self, cx: &App) -> Transform {
-        let row = self
-            .transform
-            .read(cx)
-            .selected_index(cx)
-            .map_or(0, |index| index.row);
-        Transform::ALL
-            .get(row)
-            .copied()
-            .unwrap_or(Transform::Escape)
     }
 
     fn selected_extract(&self, cx: &App) -> ExtractPreset {
@@ -1390,7 +1672,13 @@ impl TextProcessorView {
             .update(cx, |state, cx| state.set_value(value, window, cx));
     }
 
-    pub fn run_transform(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
+    fn run_transform(
+        &mut self,
+        transform: Transform,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
         self.error = None;
         self.status = None;
         let text = self.input_text(cx);
@@ -1399,7 +1687,6 @@ impl TextProcessorView {
             return;
         }
 
-        let transform = self.selected_transform(cx);
         let label = i18n::t(lang, transform.label_key());
         if text.len() > MAX_INPUT_BYTES {
             self.error = Some(input_too_large_message(lang, label, text.len()));
@@ -1609,27 +1896,10 @@ impl TextProcessorView {
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
-
-        let transform_control = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x(px(8.))
-            .gap_y(px(6.))
-            .child(
-                Select::new(&self.transform)
-                    .small()
-                    .w(px(220.))
-                    .into_any_element(),
-            )
-            .child(
-                config::header_action_disabled("textproc-run", i18n::t(lang, "tools.json_minifier.row_transform"), Some("play"), false, cx, cx.listener(move |this: &mut ToolView, _, window, cx| {
-                        if let Some(view) = this.text_processor_mut() {
-                            view.run_transform(lang, window, cx);
-                        }
-                    })),
-                
-            );
+        let input_empty = self.input_text(cx).is_empty();
+        let find_empty = self.find.read(cx).value().is_empty();
+        let keyword_empty = self.keyword.read(cx).value().is_empty();
+        let prefix_empty = self.prefix.read(cx).value().is_empty();
 
         let find_control = div()
             .flex()
@@ -1649,14 +1919,18 @@ impl TextProcessorView {
                     .w(px(150.))
                     .into_any_element(),
             )
-            .child(
-                config::header_action("textproc-replace", i18n::t(lang, "tools.json_minifier.btn_replace"), None, cx, cx.listener(move |this: &mut ToolView, _, window, cx| {
-                        if let Some(view) = this.text_processor_mut() {
-                            view.run_find_replace(lang, window, cx);
-                        }
-                    })),
-                
-            )
+            .child(config::header_action_disabled(
+                "textproc-replace",
+                i18n::t(lang, "tools.json_minifier.btn_replace"),
+                Some("replace"),
+                input_empty || find_empty,
+                cx,
+                cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_processor_mut() {
+                        view.run_find_replace(lang, window, cx);
+                    }
+                }),
+            ))
             .child(
                 Switch::new("textproc-regex")
                     .checked(self.regex_mode)
@@ -1694,24 +1968,18 @@ impl TextProcessorView {
                     .w(px(150.))
                     .into_any_element(),
             )
-            .child(
-                config::header_action("textproc-extract", i18n::t(lang, "tools.json_minifier.btn_extract"), None, cx, cx.listener(move |this: &mut ToolView, _, window, cx| {
-                        if let Some(view) = this.text_processor_mut() {
-                            view.run_extract(lang, window, cx);
-                        }
-                    })),
-                
-            );
-
-        let input_empty = self.input_text(cx).is_empty();
-        let keyword_empty = self.keyword.read(cx).value().is_empty();
-        let prefix_empty = self.prefix.read(cx).value().is_empty();
-        let advanced_control = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x(px(8.))
-            .gap_y(px(6.))
+            .child(config::header_action_disabled(
+                "textproc-extract",
+                i18n::t(lang, "tools.json_minifier.btn_extract"),
+                None,
+                input_empty,
+                cx,
+                cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_processor_mut() {
+                        view.run_extract(lang, window, cx);
+                    }
+                }),
+            ))
             .child(config::header_action_disabled(
                 "textproc-wordfreq",
                 i18n::t(lang, "tools.json_minifier.btn_wordfreq"),
@@ -1763,82 +2031,140 @@ impl TextProcessorView {
                 }),
             ));
 
-        let rows = vec![
+        let mut rows = vec![
             config::config_row(
                 i18n::t(lang, "tools.json_minifier.row_transform"),
                 Some(i18n::t(lang, "tools.json_minifier.row_transform_hint")),
-                transform_control.into_any_element(),
+                transform_row(&FIRST_ROW_GROUPS, lang, input_empty, cx),
                 cx,
             ),
             config::config_row(
+                i18n::t(lang, "tools.json_minifier.row_adjust"),
+                Some(i18n::t(lang, "tools.json_minifier.row_adjust_hint")),
+                transform_row(&SECOND_ROW_GROUPS, lang, input_empty, cx),
+                cx,
+            ),
+        ];
+        if self.more_open {
+            rows.push(config::config_row(
+                i18n::t(lang, "tools.json_minifier.row_advanced"),
+                Some(i18n::t(lang, "tools.json_minifier.row_advanced_hint")),
+                transform_row(&THIRD_ROW_GROUPS, lang, input_empty, cx),
+                cx,
+            ));
+            rows.push(config::config_row(
                 i18n::t(lang, "tools.json_minifier.row_find_replace"),
                 Some(i18n::t(lang, "tools.json_minifier.row_find_replace_hint")),
                 find_control.into_any_element(),
                 cx,
-            ),
-            config::config_row(
+            ));
+            rows.push(config::config_row(
                 i18n::t(lang, "tools.json_minifier.row_extract"),
                 Some(i18n::t(lang, "tools.json_minifier.row_extract_hint")),
                 extract_control.into_any_element(),
                 cx,
-            ),
-            config::config_row(
-                i18n::t(lang, "tools.json_minifier.row_advanced"),
-                Some(i18n::t(lang, "tools.json_minifier.row_advanced_hint")),
-                advanced_control.into_any_element(),
+            ));
+        }
+
+        let input_actions = vec![
+            config::header_action(
+                "textproc-paste",
+                i18n::t(lang, "chrome.code_editor.paste"),
+                Some("clipboard"),
                 cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_processor_mut() {
+                        view.paste_input(window, cx);
+                    }
+                }),
+            ),
+            config::header_action(
+                "textproc-open",
+                i18n::t(lang, "chrome.code_editor.open_file"),
+                Some("folder-open"),
+                cx,
+                cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_processor_mut() {
+                        view.open_input_file(lang, window, cx);
+                    }
+                }),
+            ),
+            config::header_action(
+                "textproc-clear-input",
+                i18n::t(lang, "chrome.code_editor.clear"),
+                Some("x"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_processor_mut() {
+                        view.clear_input(window, cx);
+                    }
+                }),
             ),
         ];
 
-        let input_pane = config::text_pane(
+        let input_cursor = config::code_cursor(&self.input, cx);
+        let input_eol = if input_cursor.text.contains("\r\n") {
+            "CRLF"
+        } else {
+            "LF"
+        };
+        let input_status = editor_stats_status(
+            "textproc-stats-input",
+            lang,
+            &input_cursor.text,
+            input_cursor.line,
+            input_cursor.column,
+            2,
+            input_eol,
+            cx,
+        );
+        let input_pane = config::editor_pane(
             i18n::t(lang, "tools.json_minifier.input_title").to_string(),
-            Vec::new(),
+            input_actions,
             div()
                 .flex_1()
                 .min_h_0()
                 .w_full()
                 .child(Editor::new(&self.input).h_full().w_full())
                 .into_any_element(),
+            input_status,
             cx,
         );
 
         let mut actions = vec![
-            config::header_action("textproc-use-output", i18n::t(
-                    lang,
-                    "tools.json_minifier.use_output_as_input_short",
-                ), None, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
+            config::header_action(
+                "textproc-use-output",
+                i18n::t(lang, "tools.json_minifier.use_output_as_input_short"),
+                None,
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.text_processor_mut() {
                         view.use_output_as_input(window, cx);
                     }
-                })),
-            
-            config::header_action("textproc-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
+                }),
+            ),
+            config::header_action(
+                "textproc-copy",
+                i18n::t(lang, "chrome.copy"),
+                Some("copy"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.text_processor_mut() {
                         let value = view.output_text(cx);
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                })),
-            
+                }),
+            ),
         ];
 
-        let output_text = self.output_text(cx);
+        let output_cursor = config::code_cursor(&self.output, cx);
         if let Some(send) =
-            config::send_to_menu("textproc-send", &output_text, "json_minifier", cx)
+            config::send_to_menu("textproc-send", &output_cursor.text, "json_minifier", cx)
         {
             actions.push(send);
         }
-        let stats = compute_stats(&output_text);
-        let stats_footer = div()
-            .flex_shrink_0()
-            .border_t_1()
-            .border_color(theme.border)
-            .px(px(8.))
-            .py(px(2.))
-            .text_size(px(11.))
-            .text_color(theme.muted_foreground)
-            .child(stats_line(lang, &stats));
 
         let mut output_body = div().flex().flex_col().flex_1().min_h_0().w_full().child(
             div()
@@ -1863,12 +2189,27 @@ impl TextProcessorView {
                     .child(status.clone()),
             );
         }
-        let output_body = output_body.child(stats_footer);
 
-        let output_pane = config::text_pane(
+        let output_eol = if output_cursor.text.contains("\r\n") {
+            "CRLF"
+        } else {
+            "LF"
+        };
+        let output_status = editor_stats_status(
+            "textproc-stats-output",
+            lang,
+            &output_cursor.text,
+            output_cursor.line,
+            output_cursor.column,
+            2,
+            output_eol,
+            cx,
+        );
+        let output_pane = config::editor_pane(
             i18n::t(lang, "tools.json_minifier.output_title").to_string(),
             actions,
             output_body.into_any_element(),
+            output_status,
             cx,
         );
 
@@ -1886,11 +2227,7 @@ impl TextProcessorView {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(config::config_section(
-                i18n::t(lang, "tools.json_minifier.section_hint"),
-                rows,
-                cx,
-            ))
+            .child(config_section_with_more(lang, self.more_open, rows, cx))
             .child(div().flex_1().min_h_0().child(split))
             .into_any_element()
     }

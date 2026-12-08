@@ -910,6 +910,42 @@ impl JsonFormatterView {
         cx.notify();
     }
 
+    /// 打开本地文本文件并整体替换当前文档内容（对齐 Tauri `showOpenFile`）。
+    fn open_file(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("JSON", &["json", "jsonc", "json5"])
+            .pick_file()
+        else {
+            return;
+        };
+        self.load_document_file(&path, window, cx);
+    }
+
+    /// 把文件文本读入当前文档；读取失败经 notice 条如实提示（不打断现有内容）。
+    fn load_document_file(
+        &mut self,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                self.clipboard_candidate = None;
+                let input = self.input().clone();
+                input.update(cx, |state, cx| state.set_value(text, window, cx));
+                self.docs_touched = true;
+                self.schedule_docs_persist(cx);
+                self.schedule_auto_format(cx);
+                self.notice = None;
+            }
+            Err(error) => {
+                let prefix = i18n::t(i18n::current(), "chrome.code_editor.read_file_failed");
+                self.notice = Some(format!("{prefix}: {error}"));
+            }
+        }
+        cx.notify();
+    }
+
     /// 当前缩进参数（空格数 + 是否使用 Tab）。
     fn indent_choice(&self, cx: &App) -> json_ops::IndentChoice {
         json_ops::parse_indent_option(self.indent.read(cx).selected_value().copied())
@@ -2517,6 +2553,17 @@ impl JsonFormatterView {
         let eol = |text: &str| if text.contains("\r\n") { "CRLF" } else { "LF" };
 
         let mut input_actions = vec![
+            config::header_action(
+                "json-open-file",
+                i18n::t(lang, "chrome.code_editor.open_file"),
+                Some("folder-open"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.json_formatter_mut() {
+                        view.open_file(window, cx);
+                    }
+                }),
+            ),
             config::header_action_disabled(
                 "json-format",
                 format_label,
@@ -2941,6 +2988,11 @@ impl JsonFormatterView {
 
         div()
             .id("json-formatter")
+            .on_drop(config::drop_paths(cx, |this, path, window, cx| {
+                if let Some(view) = this.json_formatter_mut() {
+                    view.load_document_file(&path, window, cx);
+                }
+            }))
             .relative()
             .flex()
             .flex_col()
@@ -3312,16 +3364,17 @@ where
     })
 }
 
-/// 文档 Tab 栏：固定项恒排最前；点击切换，× 一律走关闭确认，右键重命名/固定/关闭。
+/// 文档 `Tab` 栏：固定项恒排最前；点击切换，× 一律走关闭确认，右键重命名/固定/关闭。
+///
+/// 视觉对齐 Tauri 的 `VSCode` 风格全高 `Tab`：28px 热区、右分隔线、激活态底部
+/// 3px 主色条，不再使用胶囊圆角背景。
 fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
     let mut bar = div()
         .flex_shrink_0()
         .flex()
-        .items_center()
-        .gap(px(2.))
-        .h(px(32.))
-        .px(px(8.))
+        .items_stretch()
+        .h(px(28.))
         .border_b_1()
         .border_color(theme.border)
         .bg(theme.title_bar);
@@ -3338,33 +3391,35 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
         let pin_label = i18n::t(lang, "tools.json_formatter.pin").to_string();
         let close_label = i18n::t(lang, "tools.json_formatter.close").to_string();
         let pinned = tab.pinned;
+        let hover_bg = theme.accent;
+        let text_color = if active {
+            theme.foreground
+        } else {
+            theme.muted_foreground
+        };
+        let bar_bg = if active {
+            theme.primary
+        } else {
+            gpui::transparent_black()
+        };
         bar = bar.child(
             div()
                 .id(gpui::SharedString::from(format!("json-tab-{index}")))
+                .flex_shrink_0()
                 .flex()
-                .items_center()
-                .gap(px(4.))
-                .h(px(26.))
-                .px(px(8.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(if active {
-                    theme.border
-                } else {
-                    theme.title_bar
-                })
+                .flex_col()
+                .h_full()
+                .min_w(px(120.))
+                .max_w(px(208.))
+                .border_r_1()
+                .border_color(theme.border)
+                .cursor_pointer()
                 .bg(if active {
                     theme.background
                 } else {
                     theme.title_bar
                 })
-                .text_size(px(12.))
-                .text_color(if active {
-                    theme.foreground
-                } else {
-                    theme.muted_foreground
-                })
-                .hover(move |style| style.bg(theme.secondary))
+                .when(!active, |this| this.hover(move |style| style.bg(hover_bg)))
                 .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.json_formatter_mut() {
                         view.select_tab(index, window, cx);
@@ -3406,44 +3461,67 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                         }));
                     menu
                 })
-                .children(pinned.then(|| menu_icon("pin", theme.primary)))
-                .child(tab.title.clone())
                 .child(
                     div()
-                        .id(gpui::SharedString::from(format!("json-tab-close-{index}")))
                         .flex()
+                        .flex_1()
                         .items_center()
-                        .justify_center()
-                        .size(px(16.))
-                        .rounded(px(3.))
-                        .hover(move |style| style.bg(theme.secondary))
-                        .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
-                            cx.stop_propagation();
-                            if let Some(view) = this.json_formatter_mut() {
-                                view.close_tab(index, lang, window, cx);
-                            }
-                        }))
-                        .child("×"),
-                ),
+                        .gap(px(6.))
+                        .px(px(12.))
+                        .children(pinned.then(|| menu_icon("pin", theme.primary)))
+                        .child(
+                            div()
+                                .min_w(px(0.))
+                                .flex_1()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(text_color)
+                                .child(tab.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .id(gpui::SharedString::from(format!("json-tab-close-{index}")))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(px(16.))
+                                .rounded(px(3.))
+                                .text_size(px(12.))
+                                .hover(move |style| style.bg(theme.secondary))
+                                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(view) = this.json_formatter_mut() {
+                                        view.close_tab(index, lang, window, cx);
+                                    }
+                                }))
+                                .child("×"),
+                        ),
+                )
+                .child(div().h(px(3.)).w_full().flex_shrink_0().bg(bar_bg)),
         );
     }
     bar.child(
         div()
             .id("json-tab-add")
+            .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
-            .size(px(24.))
-            .rounded(px(4.))
-            .text_size(px(14.))
-            .text_color(theme.muted_foreground)
-            .hover(move |style| style.bg(theme.secondary))
+            .w(px(28.))
+            .h_full()
+            .cursor_pointer()
+            .hover(move |style| style.bg(theme.accent))
             .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
                 if let Some(view) = this.json_formatter_mut() {
                     view.add_tab(lang, window, cx);
                 }
             }))
-            .child("+"),
+            .child(
+                Icon::empty()
+                    .path(crate::ui::icon_path("plus"))
+                    .size(px(14.))
+                    .text_color(theme.muted_foreground),
+            ),
     )
     .into_any_element()
 }

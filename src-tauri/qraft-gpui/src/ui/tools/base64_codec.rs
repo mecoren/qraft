@@ -9,7 +9,7 @@
 #![allow(clippy::option_if_let_else)]
 
 use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::engine::general_purpose::{STANDARD as BASE64_STANDARD, URL_SAFE as BASE64_URL_SAFE};
 use gpui::component::input::{Editor, EditorState, InputEvent, Position};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
@@ -17,10 +17,11 @@ use gpui::component::switch::Switch;
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Icon, IndexPath, Sizable};
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Subscription, Window, div, px,
+    AppContext as _, Context, InteractiveElement, IntoElement, ObjectFit, ParentElement,
+    StatefulInteractiveElement, Styled, StyledImage, Subscription, Window, div, img, px,
 };
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::i18n::{self, Lang};
 use crate::service::tools::ToolService;
@@ -257,6 +258,77 @@ fn format_bytes(bytes: usize) -> String {
     format!("{mb}.{mb_tenths} MB")
 }
 
+/// 解码结果状态：`输入字节 → 输出字节 · 耗时`（Tauri `bytes_unit` 同款）。
+fn bytes_status(input_bytes: usize, output_bytes: usize, duration_ms: u64) -> String {
+    i18n::t_with(
+        i18n::current(),
+        "tools.base64_codec.bytes_unit",
+        &[
+            ("input", &input_bytes.to_string()),
+            ("output", &output_bytes.to_string()),
+            ("ms", &duration_ms.to_string()),
+        ],
+    )
+}
+
+/// MIME → 默认文件扩展名（另存为时使用，与 Tauri `MIME_EXT` 对齐）。
+fn mime_ext(mime: &str) -> &'static str {
+    match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        "image/svg+xml" => "svg",
+        "image/x-icon" => "ico",
+        "application/pdf" => "pdf",
+        "audio/mpeg" => "mp3",
+        "audio/wav" => "wav",
+        "audio/ogg" => "ogg",
+        "video/mp4" => "mp4",
+        "video/webm" => "webm",
+        _ => "bin",
+    }
+}
+
+/// 二进制解码结果（对应 Tauri `BinaryResult`）：嗅探 MIME + 解码字节 + 图片预览。
+struct BinaryResult {
+    mime: String,
+    data: Vec<u8>,
+    preview: Option<Arc<gpui::RenderImage>>,
+}
+
+/// 解析后端 binary 解码返回的 `extra`：`{ base64, mime, bytes }`。
+fn binary_from_extra(extra: Option<&serde_json::Value>) -> Option<BinaryResult> {
+    let extra = extra?;
+    let base64 = extra.get("base64")?.as_str()?;
+    let mime = extra.get("mime")?.as_str()?.to_string();
+    // 宽松模式可能按 URL-safe 字母表归一化输出（`-` / `_`），两种字母表都试。
+    let data = BASE64_STANDARD
+        .decode(base64)
+        .or_else(|_| BASE64_URL_SAFE.decode(base64))
+        .ok()?;
+    let preview = render_preview(&mime, &data);
+    Some(BinaryResult {
+        mime,
+        data,
+        preview,
+    })
+}
+
+/// 图片预览：GPUI 的 `RenderImage` 采样 BGRA，交换 R/B 后交给渲染器；
+/// 非图片或解码失败时返回 `None`，预览区退化为下载卡片。
+fn render_preview(mime: &str, data: &[u8]) -> Option<Arc<gpui::RenderImage>> {
+    if !mime.starts_with("image/") || mime == "image/svg+xml" {
+        return None;
+    }
+    let mut buffer = image::load_from_memory(data).ok()?.to_rgba8();
+    for pixel in buffer.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Some(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buffer)])))
+}
+
 /// Base64 工具视图。
 #[allow(clippy::struct_excessive_bools)] // 方向/URL-safe/严格/十六进制/Data URL 五个正交开关
 pub struct Base64View {
@@ -271,6 +343,8 @@ pub struct Base64View {
     output: gpui::Entity<EditorState>,
     file_name: Option<String>,
     file_bytes: Option<Vec<u8>>,
+    /// 文件类解码的二进制结果（预览 + 另存为数据源）。
+    binary: Option<BinaryResult>,
     error: Option<String>,
     status: Option<String>,
     task: Option<gpui::Task<()>>,
@@ -293,6 +367,7 @@ impl Base64View {
             .update(cx, |state, cx| state.set_value(text, window, cx));
         self.output
             .update(cx, |state, cx| state.set_value("", window, cx));
+        self.binary = None;
         self.error = None;
         self.status = None;
         cx.notify();
@@ -374,11 +449,12 @@ impl Base64View {
             url_safe: false,
             strict: false,
             hex_case_upper: false,
-            data_url_prefix: false,
+            data_url_prefix: true,
             input,
             output,
             file_name: None,
             file_bytes: None,
+            binary: None,
             error: None,
             status: None,
             task: None,
@@ -391,8 +467,11 @@ impl Base64View {
     }
 
     /// 文本输入停顿 400ms 后自动执行；重复调用会取消上一轮计时（防抖）。
+    ///
+    /// 文件类编码需要用户先选文件，不自动执行；文件类解码（粘贴 Base64）
+    /// 与 Tauri 一致走同一防抖，自动解析出预览。
     fn schedule_auto_run(&mut self, cx: &Context<ToolView>) {
-        if self.is_file_mode(cx) {
+        if self.encode && self.is_file_mode(cx) {
             return;
         }
         self.auto_task.take();
@@ -403,21 +482,26 @@ impl Base64View {
             let _ = handle.update(cx, |_, window, app| {
                 let _ = this.update(app, |this: &mut ToolView, cx| {
                     if let Some(view) = this.base64_mut()
-                        && !view.is_file_mode(cx)
+                        && !(view.encode && view.is_file_mode(cx))
                     {
-                        view.run_text(window, cx);
+                        if view.is_file_mode(cx) {
+                            view.run_binary(window, cx);
+                        } else {
+                            view.run_text(window, cx);
+                        }
                     }
                 });
             });
         }));
     }
 
-    /// 清空执行产物（输出 / 状态 / 文件信息），输入文本保留。
+    /// 清空执行产物（输出 / 状态 / 文件信息 / 二进制预览），输入文本保留。
     fn reset_workspace(&mut self) {
         self.error = None;
         self.status = None;
         self.file_name = None;
         self.file_bytes = None;
+        self.binary = None;
     }
 
     fn mode_index(&self, cx: &gpui::App) -> usize {
@@ -445,21 +529,22 @@ impl Base64View {
         self.mode(cx).file
     }
 
-    /// 执行文本模式（经后端）或文件模式（本地读写）。
+    /// 执行文本模式（经后端）或文件模式（本地编码 / 后端二进制解码）。
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         self.error = None;
         self.status = None;
-        if !self.encode && self.is_file_mode(cx) {
-            self.save_decoded(cx);
-            return;
-        }
         if !self.is_file_mode(cx) {
             self.run_text(window, cx);
+            return;
+        }
+        if !self.encode {
+            self.run_binary(window, cx);
             return;
         }
         let Some(bytes) = self.file_bytes.clone() else {
             return;
         };
+        let started = Instant::now();
         let encoded = BASE64_STANDARD.encode(&bytes);
         let text = if self.data_url_prefix {
             let name = self.file_name.as_deref().unwrap_or_default();
@@ -467,7 +552,8 @@ impl Base64View {
         } else {
             encoded
         };
-        self.status = Some(format_bytes(bytes.len()));
+        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.status = Some(bytes_status(bytes.len(), text.len(), elapsed_ms));
         self.output
             .update(cx, |state, cx| state.set_value(text, window, cx));
         cx.notify();
@@ -521,11 +607,9 @@ impl Base64View {
                         output_state.update(cx, |state, cx| {
                             state.set_value(&out.text, window, cx);
                         });
-                        let bytes = out
-                            .meta
-                            .as_ref()
-                            .map_or(out.text.len() as u64, |meta| meta.output_bytes as u64);
-                        view.status = Some(format!("{bytes} bytes"));
+                        view.status = out.meta.as_ref().map(|meta| {
+                            bytes_status(meta.input_bytes, meta.output_bytes, meta.duration_ms)
+                        });
                         view.error = None;
                     }
                     Err(error) => {
@@ -535,6 +619,72 @@ impl Base64View {
                         view.error = Some(i18n::t_with(
                             i18n::current(),
                             "tools.base64_codec.error_execute_prefix",
+                            &[("message", &error.to_string())],
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// 文件类解码：经后端校验 base64 并嗅探 MIME，结果转成预览 + 另存为数据源。
+    fn run_binary(&mut self, window: &Window, cx: &mut Context<ToolView>) {
+        let text = self.input.read(cx).value().to_string();
+        self.status = None;
+        if text.trim().is_empty() {
+            self.binary = None;
+            self.error = None;
+            cx.notify();
+            return;
+        }
+        let Some(service) = ToolService::global() else {
+            self.error = Some("工具执行服务初始化失败".into());
+            cx.notify();
+            return;
+        };
+        let mut params = std::collections::HashMap::new();
+        params.insert(
+            "action".to_string(),
+            serde_json::Value::String("decode".into()),
+        );
+        params.insert(
+            "mode".to_string(),
+            serde_json::Value::String("binary".into()),
+        );
+        params.insert(
+            "url_safe".to_string(),
+            serde_json::Value::Bool(self.url_safe),
+        );
+        params.insert("strict".to_string(), serde_json::Value::Bool(self.strict));
+        let input = crate::service::tools::input_text(text, params);
+        self.task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = service.execute("base64_codec", input).await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.base64_mut() else {
+                    return;
+                };
+                view.task = None;
+                match result {
+                    Ok(out) => {
+                        if let Some(binary) = binary_from_extra(out.extra.as_ref()) {
+                            view.binary = Some(binary);
+                            view.error = None;
+                        } else {
+                            view.binary = None;
+                            view.error = Some(i18n::t(
+                                i18n::current(),
+                                "tools.base64_codec.binary_invalid_response",
+                            )
+                            .to_string());
+                        }
+                    }
+                    Err(error) => {
+                        view.binary = None;
+                        view.error = Some(i18n::t_with(
+                            i18n::current(),
+                            "tools.base64_codec.error_decode_prefix",
                             &[("message", &error.to_string())],
                         ));
                     }
@@ -606,30 +756,19 @@ impl Base64View {
         cx.notify();
     }
 
-    /// 文件类解码：保存到用户选择的路径。
-    fn save_decoded(&mut self, cx: &mut Context<ToolView>) {
-        let text = self.input.read(cx).value().to_string();
-        let cleaned = text
-            .trim()
-            .rsplit_once(',')
-            .map_or_else(|| text.trim(), |(_, tail)| tail.trim());
-        let bytes = match BASE64_STANDARD.decode(cleaned.replace(char::is_whitespace, "").as_bytes())
-        {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.error = Some(i18n::t_with(
-                    i18n::current(),
-                    "tools.base64_codec.error_decode_prefix",
-                    &[("message", &error.to_string())],
-                ));
-                cx.notify();
-                return;
-            }
-        };
-        let Some(path) = rfd::FileDialog::new().save_file() else {
+    /// 文件类解码：把预览中的二进制写入用户选择的路径。
+    fn save_binary(&mut self, cx: &mut Context<ToolView>) {
+        let Some(binary) = self.binary.as_ref() else {
             return;
         };
-        match std::fs::write(&path, &bytes) {
+        let ext = mime_ext(&binary.mime);
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(format!("decoded.{ext}"))
+            .save_file()
+        else {
+            return;
+        };
+        match std::fs::write(&path, &binary.data) {
             Ok(()) => {
                 self.status = Some(i18n::t_with(
                     i18n::current(),
@@ -873,7 +1012,11 @@ impl Base64View {
                 (
                     "file-check",
                     String::new(),
-                    format!("{name} · {}", format_bytes(bytes.len())),
+                    format!(
+                        "{name} · {} · {}",
+                        format_bytes(bytes.len()),
+                        mime_of(&name)
+                    ),
                 )
             } else {
                 (
@@ -941,70 +1084,105 @@ impl Base64View {
 
         let output_text = self.output.read(cx).value().to_string();
         let output_status = config::editor_status(&output_text, 1, 1, 2, eol_of(&output_text), cx);
-        let mut output_actions: Vec<gpui::AnyElement> = Vec::new();
-        if let Some(status) = self.status.as_ref() {
-            output_actions.push(
-                div()
-                    .text_size(px(12.))
-                    .text_color(theme.muted_foreground)
-                    .child(status.clone())
-                    .into_any_element(),
-            );
-        }
-        if let Some(send) = config::send_to_menu("base64-send", &output_text, "base64_codec", cx) {
-            output_actions.push(send);
-        }
-        output_actions.push(copy_action);
-        if !self.encode && file_kind {
-            output_actions.push(config::header_action(
+        let output_pane = if !self.encode && file_kind {
+            let mut preview_actions: Vec<gpui::AnyElement> = Vec::new();
+            if let Some(status) = self.status.as_ref() {
+                preview_actions.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(status.clone())
+                        .into_any_element(),
+                );
+            }
+            preview_actions.push(config::header_action_disabled(
                 "base64-save",
                 i18n::t(lang, "tools.base64_codec.save_as"),
                 Some("save"),
+                self.binary.is_none(),
                 cx,
                 cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.base64_mut() {
-                        view.save_decoded(cx);
+                        view.save_binary(cx);
                     }
                 }),
             ));
-        }
-        let output_body = if let Some(error) = self.error.as_ref() {
-            div()
-                .id("base64-error-scroll")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(self.error_banner(error, cx))
-                .into_any_element()
+            let preview_body = if let Some(error) = self.error.as_ref() {
+                div()
+                    .id("base64-error-scroll")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.error_banner(error, cx))
+                    .into_any_element()
+            } else if let Some(binary) = self.binary.as_ref() {
+                binary_preview(binary, cx)
+            } else {
+                config::empty_hint(i18n::t(lang, mode.hint_key), cx)
+            };
+            config::text_pane(
+                i18n::t(lang, "tools.base64_codec.preview_title").to_string(),
+                preview_actions,
+                preview_body,
+                cx,
+            )
         } else {
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(
+            let mut output_actions: Vec<gpui::AnyElement> = Vec::new();
+            if let Some(status) = self.status.as_ref() {
+                output_actions.push(
                     div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
-                )
-                .into_any_element()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(status.clone())
+                        .into_any_element(),
+                );
+            }
+            if let Some(send) =
+                config::send_to_menu("base64-send", &output_text, "base64_codec", cx)
+            {
+                output_actions.push(send);
+            }
+            output_actions.push(copy_action);
+            let output_body = if let Some(error) = self.error.as_ref() {
+                div()
+                    .id("base64-error-scroll")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.error_banner(error, cx))
+                    .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
+                    )
+                    .into_any_element()
+            };
+            let output_title = if self.encode && file_kind {
+                i18n::t(lang, "tools.base64_codec.output_title_base64")
+            } else {
+                i18n::t(lang, "tools.base64_codec.output_title")
+            };
+            config::editor_pane(
+                output_title.to_string(),
+                output_actions,
+                output_body,
+                output_status,
+                cx,
+            )
         };
-        let output_title = if self.encode && file_kind {
-            i18n::t(lang, "tools.base64_codec.output_title_base64")
-        } else {
-            i18n::t(lang, "tools.base64_codec.output_title")
-        };
-        let output_pane = config::editor_pane(
-            output_title.to_string(),
-            output_actions,
-            output_body,
-            output_status,
-            cx,
-        );
 
         let split = config::split_half(
             "base64-split",
@@ -1033,6 +1211,76 @@ impl Base64View {
             .child(div().flex_1().min_h_0().child(split))
             .into_any_element()
     }
+}
+
+/// 二进制预览：图片直接渲染，音视频 / PDF / 未知类型显示下载卡片
+/// （GPUI 无内嵌媒体播放器，卡片承载 MIME 与体积，另存为仍在标题栏）。
+fn binary_preview(binary: &BinaryResult, cx: &Context<ToolView>) -> gpui::AnyElement {
+    let theme = cx.theme();
+    let container = div()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(12.));
+    if let Some(preview) = binary.preview.as_ref() {
+        return container
+            .child(
+                img(preview.clone())
+                    .max_w_full()
+                    .max_h_full()
+                    .object_fit(ObjectFit::Contain),
+            )
+            .into_any_element();
+    }
+    let ext = mime_ext(&binary.mime);
+    container
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(12.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.background)
+                .p(px(24.))
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path("file-down"))
+                        .size(px(40.))
+                        .text_color(theme.primary),
+                )
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(format!("decoded.{ext}")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(
+                            div()
+                                .rounded(px(4.))
+                                .bg(theme.primary.opacity(0.1))
+                                .px(px(6.))
+                                .py(px(2.))
+                                .font_family(theme.mono_font_family.clone())
+                                .text_color(theme.primary)
+                                .child(binary.mime.clone()),
+                        )
+                        .child(format_bytes(binary.data.len())),
+                ),
+        )
+        .into_any_element()
 }
 
 impl ModeSpec {
@@ -1129,7 +1377,11 @@ fn line_col(text: &str, offset: usize) -> (u32, u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{line_col, parse_error_offset, strip_error_offset};
+    use super::{
+        BASE64_STANDARD, binary_from_extra, line_col, mime_ext, parse_error_offset,
+        strip_error_offset,
+    };
+    use base64::Engine as _;
 
     #[test]
     fn parses_and_strips_offset_marker() {
@@ -1147,5 +1399,39 @@ mod tests {
         assert_eq!(line_col(text, 4), (1, 0));
         assert_eq!(line_col(text, 6), (1, 2));
         assert_eq!(line_col(text, 99), (2, 3));
+    }
+
+    #[test]
+    fn parses_binary_extra_and_falls_back_to_card_preview() {
+        let data = [0x89_u8, 0x50, 0x4E, 0x47];
+        let extra = serde_json::json!({
+            "base64": BASE64_STANDARD.encode(data),
+            "mime": "image/png",
+            "bytes": data.len(),
+        });
+        let binary = binary_from_extra(Some(&extra)).expect("valid binary extra");
+        assert_eq!(binary.mime, "image/png");
+        assert_eq!(binary.data, data.to_vec());
+        // 不完整的 PNG 无法解码为预览图，退化为下载卡片（preview 为空）。
+        assert!(binary.preview.is_none());
+        assert!(binary_from_extra(None).is_none());
+        assert!(binary_from_extra(Some(&serde_json::json!({}))).is_none());
+
+        // 宽松模式可能归一化为 URL-safe 字母表，STANDARD 解不了也要能回退。
+        let url_safe = serde_json::json!({
+            "base64": "-_-_",
+            "mime": "application/octet-stream",
+            "bytes": 3,
+        });
+        let binary = binary_from_extra(Some(&url_safe)).expect("url-safe extra");
+        assert_eq!(binary.data.len(), 3);
+    }
+
+    #[test]
+    fn maps_mime_to_default_extension() {
+        assert_eq!(mime_ext("image/jpeg"), "jpg");
+        assert_eq!(mime_ext("audio/mpeg"), "mp3");
+        assert_eq!(mime_ext("application/pdf"), "pdf");
+        assert_eq!(mime_ext("application/octet-stream"), "bin");
     }
 }

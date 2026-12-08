@@ -1,17 +1,15 @@
-//! 颜色转换（GPUI 视图）：自动 / HEX / RGB / HSL / HSV / CMYK / CSS 名称 /
-//! OKLCH 互转 + 最近 CSS 色名 + 取色器。
+//! 颜色转换（GPUI 视图）：自动 / HEX / RGB / HSL / HSV / CMYK / CSS 名称互转
+//! + 明暗梯度 + 最近 CSS 色名 + 取色器。
 //!
-//! 转换逻辑全部是本地纯函数（无 IPC、无异步），输入变化即时预览；OKLCH
-//! 走 `OKLab` 线性矩阵而非近似色卡，保证 oklch→srgb 与浏览器结果一致。
+//! 转换逻辑全部是本地纯函数（无 IPC、无异步），输入变化即时预览；结果区
+//! 与 Tauri 版一致：左侧色样 / 梯度 / 逐项取值，右侧完整输出编辑框。
 
 // gpui 事件处理器统一使用 `&mut Context` 签名（与仓库现有工具一致），
 // 即便个别分支只读；视图分支用 `if let/else` 表达错误/正常两态更直观。
 #![allow(clippy::needless_pass_by_ref_mut, clippy::option_if_let_else)]
 
-
-use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
-use gpui::component::input::{Input, InputEvent, InputState};
+use gpui::component::input::{EditorState, Input, InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::{ActiveTheme, IndexPath, Sizable};
@@ -24,17 +22,7 @@ use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
-const FORMAT_LABELS: [&str; 8] = [
-    "Auto",
-    "HEX",
-    "RGB",
-    "HSL",
-    "HSV / HSB",
-    "CMYK",
-    "CSS",
-    "OKLCH",
-];
-
+/// 输入格式（顺序即下拉项顺序，与 Tauri `FORMAT_OPTIONS` 一致）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ColorFormat {
     Auto,
@@ -44,20 +32,33 @@ enum ColorFormat {
     Hsv,
     Cmyk,
     Css,
-    Oklch,
 }
 
 impl ColorFormat {
-    fn from_label(label: &str) -> Self {
-        match label {
-            "HEX" => Self::Hex,
-            "RGB" => Self::Rgb,
-            "HSL" => Self::Hsl,
-            "HSV / HSB" => Self::Hsv,
-            "CMYK" => Self::Cmyk,
-            "CSS" => Self::Css,
-            "OKLCH" => Self::Oklch,
-            _ => Self::Auto,
+    const ALL: [Self; 7] = [
+        Self::Auto,
+        Self::Hex,
+        Self::Rgb,
+        Self::Hsl,
+        Self::Hsv,
+        Self::Cmyk,
+        Self::Css,
+    ];
+
+    const fn from_index(index: usize) -> Self {
+        let last = Self::ALL.len() - 1;
+        Self::ALL[if index > last { last } else { index }]
+    }
+
+    const fn label_key(self) -> &'static str {
+        match self {
+            Self::Auto => "tools.color_converter.format_auto",
+            Self::Hex => "tools.color_converter.format_hex",
+            Self::Rgb => "tools.color_converter.format_rgb",
+            Self::Hsl => "tools.color_converter.format_hsl",
+            Self::Hsv => "tools.color_converter.format_hsv",
+            Self::Cmyk => "tools.color_converter.format_cmyk",
+            Self::Css => "tools.color_converter.format_name",
         }
     }
 }
@@ -66,6 +67,8 @@ impl ColorFormat {
 pub struct ColorConverterView {
     format: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     input: gpui::Entity<InputState>,
+    /// 右侧完整输出（只读编辑框），随输入 / 取色即时重算。
+    output: gpui::Entity<EditorState>,
     picker: gpui::Entity<ColorPickerState>,
     _format_sub: Subscription,
     _input_sub: Subscription,
@@ -75,8 +78,12 @@ pub struct ColorConverterView {
 impl ColorConverterView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let format = cx.new(|cx| {
+            let labels = ColorFormat::ALL
+                .iter()
+                .map(|format| i18n::t(lang, format.label_key()))
+                .collect::<Vec<_>>();
             SelectState::new(
-                SearchableVec::new(FORMAT_LABELS.to_vec()),
+                SearchableVec::new(labels),
                 Some(IndexPath::default().row(0)),
                 window,
                 cx,
@@ -86,12 +93,22 @@ impl ColorConverterView {
             InputState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.color_converter.input_placeholder"))
         });
+        let output = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .line_number(true)
+                .language("text")
+                .placeholder(i18n::t(lang, "tools.color_converter.output_placeholder"))
+        });
         let picker = cx.new(|cx| ColorPickerState::new(window, cx));
         // Select / Input 只在自己的实体里维护状态；订阅后重绘 ToolView，
         // 渲染侧才能读到新的格式与输入值。
-        let format_sub = cx.subscribe(
+        let format_sub = cx.subscribe_in(
             &format,
-            |_: &mut ToolView, _, _: &SelectEvent<SearchableVec<&'static str>>, cx| {
+            window,
+            |this: &mut ToolView, _, _: &SelectEvent<SearchableVec<&'static str>>, window, cx| {
+                if let Some(view) = this.color_converter_mut() {
+                    view.sync_output(window, cx);
+                }
                 cx.notify();
             },
         );
@@ -101,15 +118,15 @@ impl ColorConverterView {
             |this: &mut ToolView, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change)
                     && let Some(view) = this.color_converter_mut()
-                    && let Some(parsed) = parse_color(
-                        &view.input.read(cx).value(),
-                        view.format(cx),
-                    )
                 {
-                    let picker = view.picker.clone();
-                    picker.update(cx, |picker, cx| {
-                        picker.set_value(rgba_to_hsla(parsed), window, cx);
-                    });
+                    if let Some(parsed) = parse_color(&view.input.read(cx).value(), view.format(cx))
+                    {
+                        let picker = view.picker.clone();
+                        picker.update(cx, |picker, cx| {
+                            picker.set_value(rgba_to_hsla(parsed), window, cx);
+                        });
+                    }
+                    view.sync_output(window, cx);
                 }
                 cx.notify();
             },
@@ -130,6 +147,7 @@ impl ColorConverterView {
                     view.input.update(cx, |input, cx| {
                         input.set_value(rgba.to_hex(), window, cx);
                     });
+                    view.sync_output(window, cx);
                 }
                 cx.notify();
             },
@@ -137,6 +155,7 @@ impl ColorConverterView {
         Self {
             format,
             input,
+            output,
             picker,
             _format_sub: format_sub,
             _input_sub: input_sub,
@@ -147,9 +166,10 @@ impl ColorConverterView {
     fn format(&self, cx: &App) -> ColorFormat {
         self.format
             .read(cx)
-            .selected_value()
-            .copied()
-            .map_or(ColorFormat::Hex, ColorFormat::from_label)
+            .selected_index(cx)
+            .map_or(ColorFormat::Auto, |index| {
+                ColorFormat::from_index(index.row)
+            })
     }
 
     fn input_text(&self, cx: &App) -> String {
@@ -169,14 +189,11 @@ impl ColorConverterView {
             ("HSL", parsed.to_hsl_string()),
             ("HSV", parsed.to_hsv_string()),
             ("CMYK", parsed.to_cmyk_string()),
-            ("OKLCH", parsed.to_oklch_string()),
         ]
     }
 
-    fn copy_all(&self, lang: Lang, cx: &mut Context<ToolView>) {
-        let Some(parsed) = self.parsed(cx) else {
-            return;
-        };
+    /// 完整输出文本（右侧只读编辑框展示，也是「复制全部」的内容）。
+    fn compose_output(parsed: Rgba, lang: Lang) -> String {
         let mut text = String::new();
         for (label, value) in Self::result_lines(parsed) {
             text.push_str(label);
@@ -184,9 +201,31 @@ impl ColorConverterView {
             text.push_str(&value);
             text.push('\n');
         }
+        if !parsed.is_opaque() {
+            text.push_str("Alpha: ");
+            text.push_str(&format_alpha(parsed.a));
+            text.push('\n');
+        }
         text.push_str(i18n::t(lang, "tools.color_converter.nearest_name"));
         text.push_str(": ");
         text.push_str(parsed.nearest_name());
+        text
+    }
+
+    /// 输入 / 取色变化后同步右侧输出编辑框。
+    fn sync_output(&self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let text = self.parsed(cx).map_or_else(String::new, |parsed| {
+            Self::compose_output(parsed, i18n::current())
+        });
+        self.output
+            .update(cx, |state, cx| state.set_value(&text, window, cx));
+    }
+
+    fn copy_all(&self, lang: Lang, cx: &mut Context<ToolView>) {
+        let Some(parsed) = self.parsed(cx) else {
+            return;
+        };
+        let text = Self::compose_output(parsed, lang);
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
     }
 
@@ -203,7 +242,7 @@ impl ColorConverterView {
                 Some(i18n::t(lang, "tools.color_converter.input_format_hint")),
                 Select::new(&self.format)
                     .small()
-                    .w(px(120.))
+                    .w(px(160.))
                     .into_any_element(),
                 cx,
             ),
@@ -215,112 +254,176 @@ impl ColorConverterView {
                     .items_center()
                     .gap(px(6.))
                     .child(Input::new(&self.input).small().w(px(320.)))
-                    .child(ColorPicker::new(&self.picker).small())
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(24.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(theme.border)
+                            .overflow_hidden()
+                            .child(ColorPicker::new(&self.picker).small()),
+                    )
                     .into_any_element(),
                 cx,
             ),
         ];
 
-        let preview_body = parsed.map_or_else(
-            || config::empty_hint(i18n::t(lang, "tools.color_converter.no_color_sample"), cx),
-            |color| {
-                let hex = color.to_hex();
-                let swatch = div()
-                    .size(px(160.))
-                    .rounded(px(8.))
+        // 左半区：预览卡（64px 色样 + 明暗梯度）+ 取值卡（逐项复制）。
+        let swatch = div()
+            .h(px(64.))
+            .w_full()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(parsed.map_or_else(gpui::transparent_black, |color| {
+                gpui::rgba(color.packed()).into()
+            }));
+        let mut preview_card = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .p(px(12.))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t(lang, "tools.color_converter.preview")),
+            )
+            .child(swatch);
+        if let Some(color) = parsed {
+            let shades = shade_scale(color)
+                .into_iter()
+                .map(|shade| {
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .bg(gpui::rgba(shade.packed()))
+                        .into_any_element()
+                })
+                .collect::<Vec<_>>();
+            preview_card = preview_card.child(
+                div()
+                    .id("color-converter-shades")
+                    .flex()
+                    .h(px(24.))
+                    .w_full()
+                    .overflow_hidden()
+                    .rounded(px(6.))
                     .border_1()
                     .border_color(theme.border)
-                    .bg(gpui::rgba(color.packed()));
-                let sample = i18n::t_with(
-                    lang,
-                    "tools.color_converter.color_sample",
-                    &[("value", hex.as_str())],
-                );
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(swatch)
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(theme.muted_foreground)
-                                    .child(sample),
-                            ),
-                    )
-                    .into_any_element()
-            },
-        );
-        let preview_pane = config::text_pane(
-            i18n::t(lang, "tools.color_converter.preview").to_string(),
-            Vec::new(),
-            preview_body,
-            cx,
-        );
+                    .children(shades),
+            );
+        }
 
-        let actions = vec![
-            Button::new("color-copy-all")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.color_converter.copy"))
-                .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+        let name_label = i18n::t(lang, "tools.color_converter.nearest_name");
+        let name_value = parsed.map(|color| {
+            let note = if color.is_opaque() {
+                String::new()
+            } else {
+                // 与 Tauri 一致：取整百分比标注透明度
+                format!(" ({}%)", (color.a * 100.0).round())
+            };
+            format!("{}{note}", color.nearest_name())
+        });
+        let value_rows = vec![
+            value_row("HEX", parsed.map(Rgba::to_hex), "color-copy-hex", lang, cx),
+            value_row(
+                "RGB",
+                parsed.map(Rgba::to_rgb_string),
+                "color-copy-rgb",
+                lang,
+                cx,
+            ),
+            value_row(
+                "HSL",
+                parsed.map(Rgba::to_hsl_string),
+                "color-copy-hsl",
+                lang,
+                cx,
+            ),
+            value_row(
+                "HSV",
+                parsed.map(Rgba::to_hsv_string),
+                "color-copy-hsv",
+                lang,
+                cx,
+            ),
+            value_row(
+                "CMYK",
+                parsed.map(Rgba::to_cmyk_string),
+                "color-copy-cmyk",
+                lang,
+                cx,
+            ),
+            value_row(name_label, name_value, "color-copy-name", lang, cx),
+        ];
+        let values_card = div()
+            .id("color-converter-values")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap(px(8.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .p(px(12.))
+            .children(value_rows);
+        let left_pane = div()
+            .flex()
+            .flex_col()
+            .h_full()
+            .w_full()
+            .min_w_0()
+            .min_h_0()
+            .gap(px(12.))
+            .p(px(12.))
+            .child(preview_card)
+            .child(values_card);
+
+        // 右半区：完整输出（只读编辑框），复制动作只在有结果时启用。
+        let actions = if parsed.is_some() {
+            vec![config::header_action(
+                "color-copy-all",
+                i18n::t(lang, "tools.color_converter.copy"),
+                Some("copy"),
+                cx,
+                cx.listener(move |this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.color_converter_mut() {
                         view.copy_all(lang, cx);
                     }
-                }))
-                .into_any_element(),
-        ];
-        let result_body = if text.trim().is_empty() {
-            config::empty_hint(
-                i18n::t(lang, "tools.color_converter.output_placeholder"),
-                cx,
-            )
-        } else if let Some(parsed) = parsed {
-            let mut rows = Self::result_lines(parsed)
-                .into_iter()
-                .map(|(label, value)| result_row(label, &value, cx))
-                .collect::<Vec<_>>();
-            rows.push(result_row(
-                i18n::t(lang, "tools.color_converter.nearest_name"),
-                parsed.nearest_name(),
-                cx,
-            ));
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .id("color-converter-result")
-                .overflow_y_scroll()
-                .gap(px(6.))
-                .p(px(12.))
-                .children(rows)
-                .into_any_element()
+                }),
+            )]
         } else {
-            config::error_banner(i18n::t(lang, "tools.color_converter.color_value_hint"), cx)
+            Vec::new()
         };
         let result_pane = config::text_pane(
             i18n::t(lang, "tools.color_converter.result_title").to_string(),
             actions,
-            result_body,
+            config::code_editor(&self.output, true, 2, cx),
             cx,
         );
 
         let split = config::split_half(
             "color-converter-split",
             crate::ui::tools::config::viewport_size(window).0,
-            preview_pane,
+            left_pane.into_any_element(),
             result_pane,
             cx,
         );
+
+        let error = (!text.trim().is_empty() && parsed.is_none()).then(|| {
+            config::error_banner(i18n::t(lang, "tools.color_converter.color_value_hint"), cx)
+        });
 
         div()
             .id("color-converter")
@@ -333,35 +436,70 @@ impl ColorConverterView {
                 rows,
                 cx,
             ))
+            .children(error)
             .child(div().flex_1().min_h_0().child(split))
             .into_any_element()
     }
 }
 
-/// 结果行：96px caption + 等宽值（与 IP 解析结果网格同构）。
-fn result_row(label: &str, value: &str, cx: &App) -> AnyElement {
+/// 取值行：60px 标签 + 等宽值 + 逐项复制（与 Tauri 的 60px/1fr/auto 栅格一致）。
+fn value_row(
+    label: &str,
+    value: Option<String>,
+    copy_id: &'static str,
+    lang: Lang,
+    cx: &Context<ToolView>,
+) -> AnyElement {
     let theme = cx.theme();
-    div()
+    let mut row = div()
         .flex()
-        .items_start()
+        .items_center()
         .gap(px(12.))
         .child(
             div()
-                .w(px(96.))
+                .w(px(60.))
                 .flex_shrink_0()
-                .text_size(px(11.))
-                .text_color(theme.muted_foreground)
+                .text_size(px(12.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.foreground)
                 .child(label.to_string()),
         )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(12.))
                 .font_family(theme.mono_font_family.clone())
-                .child(value.to_string()),
-        )
-        .into_any_element()
+                .text_size(px(12.))
+                .text_color(theme.foreground)
+                .child(value.clone().unwrap_or_else(|| "—".to_string())),
+        );
+    if let Some(value) = value {
+        row = row.child(config::header_action(
+            copy_id,
+            i18n::t(lang, "tools.color_converter.copy"),
+            Some("copy"),
+            cx,
+            move |_, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()));
+            },
+        ));
+    }
+    row.into_any_element()
+}
+
+/// 明暗梯度：5 阶变暗 + 原色 + 5 阶变亮（顺序与 Tauri `shadeScale` 一致）。
+fn shade_scale(color: Rgba) -> Vec<Rgba> {
+    let mix = |target: u8, ratio: f64| color.mixed_with(target, ratio);
+    let mut shades = (1..=5)
+        .rev()
+        .map(|step| mix(0, f64::from(step) / 6.0))
+        .collect::<Vec<_>>();
+    shades.push(Rgba {
+        a: Rgba::OPAQUE,
+        ..color
+    });
+    shades.extend((1..=5).map(|step| mix(255, f64::from(step) / 6.0)));
+    shades
 }
 
 // ============================================================
@@ -507,34 +645,21 @@ impl Rgba {
         format!("cmyk({c:.0}%, {m:.0}%, {y:.0}%, {k:.0}%)")
     }
 
-    #[allow(clippy::many_single_char_names)] // OKLab 公式的标准变量名
-    fn to_oklch(self) -> (f64, f64, f64) {
-        let r = srgb_to_linear(f64::from(self.r) / 255.0);
-        let g = srgb_to_linear(f64::from(self.g) / 255.0);
-        let b = srgb_to_linear(f64::from(self.b) / 255.0);
-        let l = 0.412_221_470_8_f64.mul_add(r, 0.536_332_536_3_f64.mul_add(g, 0.051_445_992_9 * b));
-        let m = 0.211_903_498_2_f64.mul_add(r, 0.680_699_545_1_f64.mul_add(g, 0.107_396_956_6 * b));
-        let s = 0.088_302_461_9_f64.mul_add(r, 0.281_718_837_6_f64.mul_add(g, 0.629_978_700_5 * b));
-        let l_ = l.cbrt();
-        let m_ = m.cbrt();
-        let s_ = s.cbrt();
-        let ok_l =
-            0.210_454_255_3_f64.mul_add(l_, 0.793_617_785_0_f64.mul_add(m_, -0.004_072_046_8 * s_));
-        let ok_a = 1.977_998_495_1_f64
-            .mul_add(l_, (-2.428_592_205_0_f64).mul_add(m_, 0.450_593_709_9 * s_));
-        let ok_b =
-            0.025_904_037_1_f64.mul_add(l_, 0.782_771_766_2_f64.mul_add(m_, -0.808_675_766_0 * s_));
-        let chroma = ok_a.hypot(ok_b);
-        let hue = ok_b.atan2(ok_a).to_degrees().rem_euclid(360.0);
-        (ok_l, chroma, if chroma < 1e-6 { 0.0 } else { hue })
-    }
-
-    fn to_oklch_string(self) -> String {
-        let (l, c, h) = self.to_oklch();
-        if self.is_opaque() {
-            format!("oklch({l:.3} {c:.3} {h:.1})")
-        } else {
-            format!("oklch({l:.3} {c:.3} {h:.1} / {})", format_alpha(self.a))
+    /// 与黑 / 白按比例混合（明暗梯度用），结果不透明。
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn mixed_with(self, target: u8, ratio: f64) -> Self {
+        let mix = |channel: u8| -> u8 {
+            let mixed = f64::from(channel)
+                .mul_add(1.0 - ratio, f64::from(target) * ratio)
+                .round();
+            // 0..=255 内的浮点结果，截断不会越界
+            mixed as u8
+        };
+        Self {
+            r: mix(self.r),
+            g: mix(self.g),
+            b: mix(self.b),
+            a: Self::OPAQUE,
         }
     }
 
@@ -581,43 +706,19 @@ fn format_alpha(a: f64) -> String {
     }
 }
 
-fn srgb_to_linear(value: f64) -> f64 {
-    if value <= 0.040_45 {
-        value / 12.92
-    } else {
-        ((value + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn linear_to_srgb_byte(value: f64) -> u8 {
-    let c = if value <= 0.003_130_8 {
-        value * 12.92
-    } else {
-        value.powf(1.0 / 2.4).mul_add(1.055, -0.055)
-    };
-    // c 已 clamp 到 0..=1，乘 255 后 round 不会越界
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let byte = (c.clamp(0.0, 1.0) * 255.0).round() as u8;
-    byte
-}
-
 fn parse_color(text: &str, format: ColorFormat) -> Option<Rgba> {
     let text = text.trim();
     if text.is_empty() {
         return None;
     }
     match format {
-        ColorFormat::Auto => detect_format(text).and_then(|detected| {
-            parse_color(text, detected)
-        }),
+        ColorFormat::Auto => detect_format(text).and_then(|detected| parse_color(text, detected)),
         ColorFormat::Hex => parse_hex(text),
         ColorFormat::Rgb => parse_rgb(text),
         ColorFormat::Hsl => parse_hsl(text),
         ColorFormat::Hsv => parse_hsv(text),
         ColorFormat::Cmyk => parse_cmyk(text),
         ColorFormat::Css => parse_named_color(text),
-        ColorFormat::Oklch => parse_oklch(text),
     }
 }
 
@@ -825,46 +926,6 @@ fn parse_named_color(text: &str) -> Option<Rgba> {
         })
 }
 
-fn parse_oklch(text: &str) -> Option<Rgba> {
-    let body = function_body(text, "oklch")?;
-    let (main, alpha) = body.split_once('/').map_or((body, None), |(main, alpha)| {
-        (main.trim(), Some(alpha.trim()))
-    });
-    let parts = main
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>();
-    if parts.len() != 3 {
-        return None;
-    }
-    let lightness = if let Some(percent) = parts[0].strip_suffix('%') {
-        percent.trim().parse::<f64>().ok()? / 100.0
-    } else {
-        parts[0].parse::<f64>().ok()?
-    };
-    if !(0.0..=1.0).contains(&lightness) {
-        return None;
-    }
-    let chroma = if let Some(percent) = parts[1].strip_suffix('%') {
-        percent.trim().parse::<f64>().ok()? / 100.0 * 0.4
-    } else {
-        parts[1].parse::<f64>().ok()?
-    };
-    if !(0.0..=0.5).contains(&chroma) {
-        return None;
-    }
-    let hue = parts[2]
-        .trim_end_matches("deg")
-        .trim()
-        .parse::<f64>()
-        .ok()?;
-    if !(0.0..=360.0).contains(&hue) {
-        return None;
-    }
-    let a = alpha.map_or(Some(Rgba::OPAQUE), parse_alpha)?;
-    Some(oklch_to_rgba(lightness, chroma, hue, a))
-}
-
 /// HSV → RGB（h ∈ [0,360]，s/v ∈ [0,100]），标准算法。
 #[allow(
     clippy::many_single_char_names,
@@ -947,86 +1008,159 @@ fn hsl_to_rgba(h: f64, s: f64, l: f64, a: f64) -> Rgba {
     }
 }
 
-/// OKLCH → sRGB，走 `OKLab` 标准矩阵（<https://bottosson.github.io/posts/oklab/>）。
-#[allow(clippy::many_single_char_names)] // OKLab 公式的标准变量名
-fn oklch_to_rgba(l: f64, c: f64, h: f64, a: f64) -> Rgba {
-    let hue = h.to_radians();
-    let ok_a = c * hue.cos();
-    let ok_b = c * hue.sin();
-    let l_ = 0.396_337_777_4_f64.mul_add(ok_a, 0.215_803_757_3_f64.mul_add(ok_b, l));
-    let m_ = (-0.105_561_345_8_f64).mul_add(ok_a, (-0.063_854_172_8_f64).mul_add(ok_b, l));
-    let s_ = (-0.089_484_177_5_f64).mul_add(ok_a, (-1.291_485_548_0_f64).mul_add(ok_b, l));
-    let l3 = l_ * l_ * l_;
-    let m3 = m_ * m_ * m_;
-    let s3 = s_ * s_ * s_;
-    let r =
-        4.076_741_662_1_f64.mul_add(l3, (-3.307_711_591_3_f64).mul_add(m3, 0.230_969_929_2 * s3));
-    let g =
-        (-1.268_438_004_6_f64).mul_add(l3, 2.609_757_401_1_f64.mul_add(m3, -0.341_319_396_5 * s3));
-    let b = (-0.004_196_086_3_f64)
-        .mul_add(l3, (-0.703_418_614_7_f64).mul_add(m3, 1.707_614_701_0 * s3));
-    Rgba {
-        r: linear_to_srgb_byte(r),
-        g: linear_to_srgb_byte(g),
-        b: linear_to_srgb_byte(b),
-        a,
-    }
-}
-
 /// CSS 命名颜色表（CSS Color Module Level 4 全部关键字，小写）。
 /// 六个十六进制位按 RGB 语义读，分隔符反而破坏可读性。
 #[allow(clippy::unreadable_literal)]
 const CSS_NAMES: &[(&str, u32)] = &[
-("aliceblue", 0xf0f8ff), ("antiquewhite", 0xfaebd7), ("aqua", 0x00ffff),
-    ("aquamarine", 0x7fffd4), ("azure", 0xf0ffff), ("beige", 0xf5f5dc),
-    ("bisque", 0xffe4c4), ("black", 0x000000), ("blanchedalmond", 0xffebcd),
-    ("blue", 0x0000ff), ("blueviolet", 0x8a2be2), ("brown", 0xa52a2a),
-    ("burlywood", 0xdeb887), ("cadetblue", 0x5f9ea0), ("chartreuse", 0x7fff00),
-    ("chocolate", 0xd2691e), ("coral", 0xff7f50), ("cornflowerblue", 0x6495ed),
-    ("cornsilk", 0xfff8dc), ("crimson", 0xdc143c), ("cyan", 0x00ffff),
-    ("darkblue", 0x00008b), ("darkcyan", 0x008b8b), ("darkgoldenrod", 0xb8860b),
-    ("darkgray", 0xa9a9a9), ("darkgreen", 0x006400), ("darkgrey", 0xa9a9a9),
-    ("darkkhaki", 0xbdb76b), ("darkmagenta", 0x8b008b), ("darkolivegreen", 0x556b2f),
-    ("darkorange", 0xff8c00), ("darkorchid", 0x9932cc), ("darkred", 0x8b0000),
-    ("darksalmon", 0xe9967a), ("darkseagreen", 0x8fbc8f), ("darkslateblue", 0x483d8b),
-    ("darkslategray", 0x2f4f4f), ("darkslategrey", 0x2f4f4f), ("darkturquoise", 0x00ced1),
-    ("darkviolet", 0x9400d3), ("deeppink", 0xff1493), ("deepskyblue", 0x00bfff),
-    ("dimgray", 0x696969), ("dimgrey", 0x696969), ("dodgerblue", 0x1e90ff),
-    ("firebrick", 0xb22222), ("floralwhite", 0xfffaf0), ("forestgreen", 0x228b22),
-    ("fuchsia", 0xff00ff), ("gainsboro", 0xdcdcdc), ("ghostwhite", 0xf8f8ff),
-    ("gold", 0xffd700), ("goldenrod", 0xdaa520), ("gray", 0x808080),
-    ("green", 0x008000), ("greenyellow", 0xadff2f), ("grey", 0x808080),
-    ("honeydew", 0xf0fff0), ("hotpink", 0xff69b4), ("indianred", 0xcd5c5c),
-    ("indigo", 0x4b0082), ("ivory", 0xfffff0), ("khaki", 0xf0e68c),
-    ("lavender", 0xe6e6fa), ("lavenderblush", 0xfff0f5), ("lawngreen", 0x7cfc00),
-    ("lemonchiffon", 0xfffacd), ("lightblue", 0xadd8e6), ("lightcoral", 0xf08080),
-    ("lightcyan", 0xe0ffff), ("lightgoldenrodyellow", 0xfafad2), ("lightgray", 0xd3d3d3),
-    ("lightgreen", 0x90ee90), ("lightgrey", 0xd3d3d3), ("lightpink", 0xffb6c1),
-    ("lightsalmon", 0xffa07a), ("lightseagreen", 0x20b2aa), ("lightskyblue", 0x87cefa),
-    ("lightslategray", 0x778899), ("lightslategrey", 0x778899), ("lightsteelblue", 0xb0c4de),
-    ("lightyellow", 0xffffe0), ("lime", 0x00ff00), ("limegreen", 0x32cd32),
-    ("linen", 0xfaf0e6), ("magenta", 0xff00ff), ("maroon", 0x800000),
-    ("mediumaquamarine", 0x66cdaa), ("mediumblue", 0x0000cd), ("mediumorchid", 0xba55d3),
-    ("mediumpurple", 0x9370db), ("mediumseagreen", 0x3cb371), ("mediumslateblue", 0x7b68ee),
-    ("mediumspringgreen", 0x00fa9a), ("mediumturquoise", 0x48d1cc), ("mediumvioletred", 0xc71585),
-    ("midnightblue", 0x191970), ("mintcream", 0xf5fffa), ("mistyrose", 0xffe4e1),
-    ("moccasin", 0xffe4b5), ("navajowhite", 0xffdead), ("navy", 0x000080),
-    ("oldlace", 0xfdf5e6), ("olive", 0x808000), ("olivedrab", 0x6b8e23),
-    ("orange", 0xffa500), ("orangered", 0xff4500), ("orchid", 0xda70d6),
-    ("palegoldenrod", 0xeee8aa), ("palegreen", 0x98fb98), ("paleturquoise", 0xafeeee),
-    ("palevioletred", 0xdb7093), ("papayawhip", 0xffefd5), ("peachpuff", 0xffdab9),
-    ("peru", 0xcd853f), ("pink", 0xffc0cb), ("plum", 0xdda0dd),
-    ("powderblue", 0xb0e0e6), ("purple", 0x800080), ("rebeccapurple", 0x663399),
-    ("red", 0xff0000), ("rosybrown", 0xbc8f8f), ("royalblue", 0x4169e1),
-    ("saddlebrown", 0x8b4513), ("salmon", 0xfa8072), ("sandybrown", 0xf4a460),
-    ("seagreen", 0x2e8b57), ("seashell", 0xfff5ee), ("sienna", 0xa0522d),
-    ("silver", 0xc0c0c0), ("skyblue", 0x87ceeb), ("slateblue", 0x6a5acd),
-    ("slategray", 0x708090), ("slategrey", 0x708090), ("snow", 0xfffafa),
-    ("springgreen", 0x00ff7f), ("steelblue", 0x4682b4), ("tan", 0xd2b48c),
-    ("teal", 0x008080), ("thistle", 0xd8bfd8), ("tomato", 0xff6347),
-    ("transparent", 0x000000), ("turquoise", 0x40e0d0), ("violet", 0xee82ee),
-    ("wheat", 0xf5deb3), ("white", 0xffffff), ("whitesmoke", 0xf5f5f5),
-    ("yellow", 0xffff00), ("yellowgreen", 0x9acd32),
+    ("aliceblue", 0xf0f8ff),
+    ("antiquewhite", 0xfaebd7),
+    ("aqua", 0x00ffff),
+    ("aquamarine", 0x7fffd4),
+    ("azure", 0xf0ffff),
+    ("beige", 0xf5f5dc),
+    ("bisque", 0xffe4c4),
+    ("black", 0x000000),
+    ("blanchedalmond", 0xffebcd),
+    ("blue", 0x0000ff),
+    ("blueviolet", 0x8a2be2),
+    ("brown", 0xa52a2a),
+    ("burlywood", 0xdeb887),
+    ("cadetblue", 0x5f9ea0),
+    ("chartreuse", 0x7fff00),
+    ("chocolate", 0xd2691e),
+    ("coral", 0xff7f50),
+    ("cornflowerblue", 0x6495ed),
+    ("cornsilk", 0xfff8dc),
+    ("crimson", 0xdc143c),
+    ("cyan", 0x00ffff),
+    ("darkblue", 0x00008b),
+    ("darkcyan", 0x008b8b),
+    ("darkgoldenrod", 0xb8860b),
+    ("darkgray", 0xa9a9a9),
+    ("darkgreen", 0x006400),
+    ("darkgrey", 0xa9a9a9),
+    ("darkkhaki", 0xbdb76b),
+    ("darkmagenta", 0x8b008b),
+    ("darkolivegreen", 0x556b2f),
+    ("darkorange", 0xff8c00),
+    ("darkorchid", 0x9932cc),
+    ("darkred", 0x8b0000),
+    ("darksalmon", 0xe9967a),
+    ("darkseagreen", 0x8fbc8f),
+    ("darkslateblue", 0x483d8b),
+    ("darkslategray", 0x2f4f4f),
+    ("darkslategrey", 0x2f4f4f),
+    ("darkturquoise", 0x00ced1),
+    ("darkviolet", 0x9400d3),
+    ("deeppink", 0xff1493),
+    ("deepskyblue", 0x00bfff),
+    ("dimgray", 0x696969),
+    ("dimgrey", 0x696969),
+    ("dodgerblue", 0x1e90ff),
+    ("firebrick", 0xb22222),
+    ("floralwhite", 0xfffaf0),
+    ("forestgreen", 0x228b22),
+    ("fuchsia", 0xff00ff),
+    ("gainsboro", 0xdcdcdc),
+    ("ghostwhite", 0xf8f8ff),
+    ("gold", 0xffd700),
+    ("goldenrod", 0xdaa520),
+    ("gray", 0x808080),
+    ("green", 0x008000),
+    ("greenyellow", 0xadff2f),
+    ("grey", 0x808080),
+    ("honeydew", 0xf0fff0),
+    ("hotpink", 0xff69b4),
+    ("indianred", 0xcd5c5c),
+    ("indigo", 0x4b0082),
+    ("ivory", 0xfffff0),
+    ("khaki", 0xf0e68c),
+    ("lavender", 0xe6e6fa),
+    ("lavenderblush", 0xfff0f5),
+    ("lawngreen", 0x7cfc00),
+    ("lemonchiffon", 0xfffacd),
+    ("lightblue", 0xadd8e6),
+    ("lightcoral", 0xf08080),
+    ("lightcyan", 0xe0ffff),
+    ("lightgoldenrodyellow", 0xfafad2),
+    ("lightgray", 0xd3d3d3),
+    ("lightgreen", 0x90ee90),
+    ("lightgrey", 0xd3d3d3),
+    ("lightpink", 0xffb6c1),
+    ("lightsalmon", 0xffa07a),
+    ("lightseagreen", 0x20b2aa),
+    ("lightskyblue", 0x87cefa),
+    ("lightslategray", 0x778899),
+    ("lightslategrey", 0x778899),
+    ("lightsteelblue", 0xb0c4de),
+    ("lightyellow", 0xffffe0),
+    ("lime", 0x00ff00),
+    ("limegreen", 0x32cd32),
+    ("linen", 0xfaf0e6),
+    ("magenta", 0xff00ff),
+    ("maroon", 0x800000),
+    ("mediumaquamarine", 0x66cdaa),
+    ("mediumblue", 0x0000cd),
+    ("mediumorchid", 0xba55d3),
+    ("mediumpurple", 0x9370db),
+    ("mediumseagreen", 0x3cb371),
+    ("mediumslateblue", 0x7b68ee),
+    ("mediumspringgreen", 0x00fa9a),
+    ("mediumturquoise", 0x48d1cc),
+    ("mediumvioletred", 0xc71585),
+    ("midnightblue", 0x191970),
+    ("mintcream", 0xf5fffa),
+    ("mistyrose", 0xffe4e1),
+    ("moccasin", 0xffe4b5),
+    ("navajowhite", 0xffdead),
+    ("navy", 0x000080),
+    ("oldlace", 0xfdf5e6),
+    ("olive", 0x808000),
+    ("olivedrab", 0x6b8e23),
+    ("orange", 0xffa500),
+    ("orangered", 0xff4500),
+    ("orchid", 0xda70d6),
+    ("palegoldenrod", 0xeee8aa),
+    ("palegreen", 0x98fb98),
+    ("paleturquoise", 0xafeeee),
+    ("palevioletred", 0xdb7093),
+    ("papayawhip", 0xffefd5),
+    ("peachpuff", 0xffdab9),
+    ("peru", 0xcd853f),
+    ("pink", 0xffc0cb),
+    ("plum", 0xdda0dd),
+    ("powderblue", 0xb0e0e6),
+    ("purple", 0x800080),
+    ("rebeccapurple", 0x663399),
+    ("red", 0xff0000),
+    ("rosybrown", 0xbc8f8f),
+    ("royalblue", 0x4169e1),
+    ("saddlebrown", 0x8b4513),
+    ("salmon", 0xfa8072),
+    ("sandybrown", 0xf4a460),
+    ("seagreen", 0x2e8b57),
+    ("seashell", 0xfff5ee),
+    ("sienna", 0xa0522d),
+    ("silver", 0xc0c0c0),
+    ("skyblue", 0x87ceeb),
+    ("slateblue", 0x6a5acd),
+    ("slategray", 0x708090),
+    ("slategrey", 0x708090),
+    ("snow", 0xfffafa),
+    ("springgreen", 0x00ff7f),
+    ("steelblue", 0x4682b4),
+    ("tan", 0xd2b48c),
+    ("teal", 0x008080),
+    ("thistle", 0xd8bfd8),
+    ("tomato", 0xff6347),
+    ("transparent", 0x000000),
+    ("turquoise", 0x40e0d0),
+    ("violet", 0xee82ee),
+    ("wheat", 0xf5deb3),
+    ("white", 0xffffff),
+    ("whitesmoke", 0xf5f5f5),
+    ("yellow", 0xffff00),
+    ("yellowgreen", 0x9acd32),
 ];
 
 #[cfg(test)]
@@ -1070,23 +1204,6 @@ mod tests {
 
         let gray = parse_color("hsl(0, 0%, 50%)", ColorFormat::Hsl).unwrap();
         assert_eq!(rgb_hex(gray), (128, 128, 128));
-    }
-
-    #[test]
-    fn oklch_converts_white_black_red() {
-        let white = parse_color("oklch(1 0 0)", ColorFormat::Oklch).unwrap();
-        assert_eq!(rgb_hex(white), (255, 255, 255));
-
-        let black = parse_color("oklch(0 0 0)", ColorFormat::Oklch).unwrap();
-        assert_eq!(rgb_hex(black), (0, 0, 0));
-
-        let red = parse_color("oklch(0.628 0.2577 29.23)", ColorFormat::Oklch).unwrap();
-        assert!(red.r > 245, "{red:?}");
-        assert!(red.g < 15, "{red:?}");
-        assert!(red.b < 15, "{red:?}");
-
-        let roundtrip = red.to_oklch_string();
-        assert!(roundtrip.starts_with("oklch(0."), "{roundtrip}");
     }
 
     #[test]
@@ -1136,12 +1253,20 @@ mod tests {
             ("rgb(300, 0, 0)", ColorFormat::Rgb),
             ("hsl(400, 50%, 50%)", ColorFormat::Hsl),
             ("hsl(120, 120%, 50%)", ColorFormat::Hsl),
-            ("oklch(nope 0 0)", ColorFormat::Oklch),
-            ("oklch(2 0 0)", ColorFormat::Oklch),
             ("tomato", ColorFormat::Hex),
         ] {
             assert!(parse_color(input, format).is_none(), "{input}");
         }
+    }
+
+    #[test]
+    fn shade_scale_runs_dark_to_light_with_original_in_middle() {
+        let color = parse_color("#ff0000", ColorFormat::Hex).unwrap();
+        let shades = shade_scale(color);
+        assert_eq!(shades.len(), 11);
+        assert_eq!((shades[5].r, shades[5].g, shades[5].b), (255, 0, 0));
+        assert_eq!((shades[0].r, shades[0].g, shades[0].b), (42, 0, 0));
+        assert_eq!((shades[10].r, shades[10].g, shades[10].b), (255, 213, 213));
     }
 
     #[test]

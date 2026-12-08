@@ -601,18 +601,15 @@ impl PngCompressorView {
 
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
-        let busy = self.task.is_some();
-
         let mode = TabBar::new("png-mode")
             .small()
             .segmented()
             .selected_index(usize::from(!self.lossless))
             .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
                 if let Some(view) = this.png_compressor_mut() {
+                    // 与 Tauri 一致：切换模式保留已有结果，便于对比两种引擎。
                     view.lossless = *index == 0;
-                    view.result = None;
                     view.error = None;
-                    view.status = None;
                 }
                 cx.notify();
             }))
@@ -663,106 +660,6 @@ impl PngCompressorView {
             ));
         }
 
-        let mut file_actions = div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(
-                Button::new("png-pick")
-                    .small()
-                    .primary()
-                    .label(i18n::t(lang, "tools.png_compressor.choose_png"))
-                    .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
-                        if let Some(view) = this.png_compressor_mut() {
-                            view.pick_file(lang, window, cx);
-                        }
-                    })),
-            )
-            .child(
-                Button::new("png-paste")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "chrome.paste_image"))
-                    .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.png_compressor_mut() {
-                            view.load_clipboard(lang, cx);
-                        }
-                    })),
-            );
-
-        if self.batch.is_empty() {
-            file_actions = file_actions.child(
-                Button::new("png-clear")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "tools.png_compressor.clear"))
-                    .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.png_compressor_mut() {
-                            view.clear(cx);
-                        }
-                    })),
-            );
-        } else {
-            let has_pending = self
-                .batch
-                .iter()
-                .any(|item| item.status == BatchStatus::Pending);
-            let has_done = self
-                .batch
-                .iter()
-                .any(|item| item.status == BatchStatus::Done);
-            let run_label = if self.batch_running {
-                i18n::t(lang, "tools.png_compressor.batch_running")
-            } else {
-                i18n::t(lang, "tools.png_compressor.batch_run")
-            };
-            file_actions = file_actions
-                .child(
-                    Button::new("png-batch-run")
-                        .small()
-                        .primary()
-                        .label(run_label)
-                        .disabled(self.batch_running || !has_pending)
-                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
-                            if let Some(view) = this.png_compressor_mut() {
-                                view.run_batch(lang, cx);
-                            }
-                        })),
-                )
-                .child(
-                    Button::new("png-batch-download-all")
-                        .small()
-                        .ghost()
-                        .label(i18n::t(
-                            lang,
-                            "tools.png_compressor.batch_download_all",
-                        ))
-                        .disabled(!has_done)
-                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
-                            if let Some(view) = this.png_compressor_mut() {
-                                view.download_all(lang, cx);
-                            }
-                        })),
-                )
-                .child(
-                    Button::new("png-batch-clear")
-                        .small()
-                        .ghost()
-                        .label(i18n::t(lang, "tools.png_compressor.clear"))
-                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                            if let Some(view) = this.png_compressor_mut() {
-                                view.clear_batch(cx);
-                            }
-                        })),
-                );
-        }
-        rows.push(config::config_row(
-            i18n::t(lang, "tools.png_compressor.section_image"),
-            Some(i18n::t(lang, "tools.png_compressor.only_png_files")),
-            file_actions.into_any_element(),
-            cx,
-        ));
-
         let left_body = self.source.as_ref().map_or_else(
             || config::empty_hint(i18n::t(lang, "tools.png_compressor.dropzone_hint"), cx),
             |source| {
@@ -804,38 +701,20 @@ impl PngCompressorView {
         );
         let left_pane = config::text_pane(left_title, Vec::new(), left_body, cx);
 
-        // 批量模式下压缩由配置区「批量压缩」统一执行，右侧不再重复单图动作。
+        // 批量模式的「批量压缩」在顶部工具栏；单图压缩同样上移，右侧只保留保存动作。
         let actions: Vec<AnyElement> = if self.batch.is_empty() {
-            vec![
-                config::header_action_disabled(
-                    "png-compress",
-                    if busy {
-                        i18n::t(lang, "tools.png_compressor.compressing")
-                    } else {
-                        i18n::t(lang, "tools.png_compressor.compress")
-                    },
-                    None,
-                    busy || self.source.is_none(),
-                    cx,
-                    cx.listener(move |this: &mut ToolView, _, window, cx| {
-                        if let Some(view) = this.png_compressor_mut() {
-                            view.compress(lang, window, cx);
-                        }
-                    }),
-                ),
-                config::header_action_disabled(
-                    "png-save",
-                    i18n::t(lang, "tools.png_compressor.save_result"),
-                    None,
-                    self.result.is_none(),
-                    cx,
-                    cx.listener(move |this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.png_compressor_mut() {
-                            view.save(lang, cx);
-                        }
-                    }),
-                ),
-            ]
+            vec![config::header_action_disabled(
+                "png-save",
+                i18n::t(lang, "tools.png_compressor.save_result"),
+                None,
+                self.result.is_none(),
+                cx,
+                cx.listener(move |this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.png_compressor_mut() {
+                        view.save(lang, cx);
+                    }
+                }),
+            )]
         } else {
             Vec::new()
         };
@@ -857,12 +736,17 @@ impl PngCompressorView {
         if let Some(status) = self.status.as_ref() {
             right_body = right_body.child(info_bar(status.clone(), cx));
         }
-        let right_pane = config::text_pane(
-            i18n::t(lang, "tools.png_compressor.compress").to_string(),
-            actions,
-            right_body.into_any_element(),
-            cx,
+        let right_title = self.result.as_ref().map_or_else(
+            || i18n::t(lang, "tools.png_compressor.pane_result").to_string(),
+            |result| {
+                format!(
+                    "{} · {}",
+                    i18n::t(lang, "tools.png_compressor.pane_result"),
+                    format_bytes(result.output_bytes)
+                )
+            },
         );
+        let right_pane = config::text_pane(right_title, actions, right_body.into_any_element(), cx);
 
         let split = config::split_half(
             "png-compressor-split",
@@ -894,7 +778,141 @@ impl PngCompressorView {
                 rows,
                 cx,
             ))
+            .child(self.render_toolbar(lang, cx))
             .child(div().flex_1().min_h_0().child(main))
+            .into_any_element()
+    }
+
+    /// 内容区工具栏：标题 + 选择 / 粘贴 / 压缩（批量）等动作，对齐 Tauri 的图片区标题行。
+    #[allow(clippy::too_many_lines)] // 单一动作组
+    fn render_toolbar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let busy = self.task.is_some();
+        let mut actions = div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(
+                Button::new("png-pick")
+                    .small()
+                    .ghost()
+                    .label(i18n::t(lang, "tools.png_compressor.choose_png"))
+                    .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                        if let Some(view) = this.png_compressor_mut() {
+                            view.pick_file(lang, window, cx);
+                        }
+                    })),
+            )
+            .child(
+                Button::new("png-paste")
+                    .small()
+                    .ghost()
+                    .label(i18n::t(lang, "chrome.paste_image"))
+                    .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.png_compressor_mut() {
+                            view.load_clipboard(lang, cx);
+                        }
+                    })),
+            );
+
+        if self.batch.is_empty() {
+            actions = actions
+                .child(
+                    Button::new("png-clear")
+                        .small()
+                        .ghost()
+                        .label(i18n::t(lang, "tools.png_compressor.clear"))
+                        .disabled(self.source.is_none())
+                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.png_compressor_mut() {
+                                view.clear(cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("png-compress")
+                        .small()
+                        .primary()
+                        .label(if busy {
+                            i18n::t(lang, "tools.png_compressor.compressing")
+                        } else {
+                            i18n::t(lang, "tools.png_compressor.compress")
+                        })
+                        .disabled(busy || self.source.is_none())
+                        .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                            if let Some(view) = this.png_compressor_mut() {
+                                view.compress(lang, window, cx);
+                            }
+                        })),
+                );
+        } else {
+            let has_pending = self
+                .batch
+                .iter()
+                .any(|item| item.status == BatchStatus::Pending);
+            let has_done = self
+                .batch
+                .iter()
+                .any(|item| item.status == BatchStatus::Done);
+            let run_label = if self.batch_running {
+                i18n::t(lang, "tools.png_compressor.batch_running")
+            } else {
+                i18n::t(lang, "tools.png_compressor.batch_run")
+            };
+            actions = actions
+                .child(
+                    Button::new("png-batch-run")
+                        .small()
+                        .primary()
+                        .label(run_label)
+                        .disabled(self.batch_running || !has_pending)
+                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.png_compressor_mut() {
+                                view.run_batch(lang, cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("png-batch-download-all")
+                        .small()
+                        .ghost()
+                        .label(i18n::t(lang, "tools.png_compressor.batch_download_all"))
+                        .disabled(!has_done)
+                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.png_compressor_mut() {
+                                view.download_all(lang, cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("png-batch-clear")
+                        .small()
+                        .ghost()
+                        .label(i18n::t(lang, "tools.png_compressor.clear"))
+                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.png_compressor_mut() {
+                                view.clear_batch(cx);
+                            }
+                        })),
+                );
+        }
+
+        div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(8.))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.foreground)
+                    .child(i18n::t(lang, "tools.png_compressor.section_image")),
+            )
+            .child(actions)
             .into_any_element()
     }
 

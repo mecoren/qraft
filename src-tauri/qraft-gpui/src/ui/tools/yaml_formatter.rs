@@ -4,7 +4,7 @@ use gpui::component::input::{Editor, EditorState, InputEvent};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
-use gpui::component::{ActiveTheme, IndexPath, Sizable};
+use gpui::component::{IndexPath, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Subscription,
     Window, div, px,
@@ -115,9 +115,19 @@ impl YamlFormatterView {
 
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
-        let theme = cx.theme();
+        let status = |state: &gpui::Entity<EditorState>| {
+            let cursor = config::code_cursor(state, cx);
+            let eol = if cursor.text.contains("\r\n") {
+                "CRLF"
+            } else {
+                "LF"
+            };
+            config::editor_status(&cursor.text, cursor.line, cursor.column, 2, eol, cx)
+        };
+
         let rows = vec![
-            config::config_row(
+            config::config_row_icon(
+                "list-indent-increase",
                 i18n::t(lang, "tools.yaml_formatter.indent"),
                 None,
                 Select::new(&self.indent)
@@ -126,7 +136,8 @@ impl YamlFormatterView {
                     .into_any_element(),
                 cx,
             ),
-            config::config_row(
+            config::config_row_icon(
+                "arrow-down-a-z",
                 i18n::t(lang, "tools.yaml_formatter.sort_keys"),
                 Some(i18n::t(lang, "tools.yaml_formatter.sort_keys_hint")),
                 Switch::new("yaml-sort")
@@ -143,95 +154,72 @@ impl YamlFormatterView {
             ),
         ];
 
-        let pane = |title: String, state: &gpui::Entity<EditorState>, readonly: bool| {
+        let input_pane = config::editor_pane(
+            i18n::t(lang, "tools.yaml_formatter.input_title").to_string(),
+            Vec::new(),
             div()
-                .flex()
-                .flex_col()
-                .h_full()
-                .w_full()
+                .flex_1()
                 .min_h_0()
-                .child(config::pane_header(
-                    title,
-                    Vec::new(),
-                    theme.border,
-                    theme.popover,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .child(Editor::new(state).readonly(readonly).h_full().w_full()),
-                )
-        };
+                .w_full()
+                .child(Editor::new(&self.input).h_full().w_full())
+                .into_any_element(),
+            status(&self.input),
+            cx,
+        );
 
-        let mut actions = vec![
-            config::header_action_disabled("yaml-run", i18n::t(lang, "tools.yaml_formatter.format"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.yaml_mut() {
-                        view.run(window, cx);
+        let mut actions = vec![config::header_action(
+            "yaml-copy",
+            i18n::t(lang, "chrome.copy"),
+            Some("copy"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.yaml_mut() {
+                    let value = view.output.read(cx).value().to_string();
+                    if !value.is_empty() {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                     }
-                })),
-            
-            config::header_action("yaml-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.yaml_mut() {
-                        let value = view.output.read(cx).value().to_string();
-                        if !value.is_empty() {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
-                        }
-                    }
-                })),
-            
-        ];
+                }
+            }),
+        )];
         let output_text = self.output.read(cx).value().to_string();
-        if let Some(send) =
-            config::send_to_menu("yaml-send", &output_text, "yaml_formatter", cx)
-        {
+        if let Some(send) = config::send_to_menu("yaml-send", &output_text, "yaml_formatter", cx) {
             actions.push(send);
         }
 
-        let half = ((crate::ui::tools::config::viewport_size(window).0 - 300.) / 2.).max(180.);
-        let split = gpui::component::h_resizable("yaml-split")
-            .child(
-                gpui::component::resizable_panel()
-                    .size(px(half))
-                    .child(pane(
-                        i18n::t(lang, "tools.yaml_formatter.input_title").to_string(),
-                        &self.input,
-                        false,
-                    )),
+        let output_body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .children(
+                self.error
+                    .as_ref()
+                    .map(|error| config::error_banner(error, cx)),
             )
             .child(
-                gpui::component::resizable_panel().size(px(half)).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .h_full()
-                        .w_full()
-                        .min_h_0()
-                        .child(config::pane_header(
-                            i18n::t(lang, "tools.yaml_formatter.output_title").to_string(),
-                            actions,
-                            theme.border,
-                            theme.popover,
-                        ))
-                        .child(self.error.as_ref().map_or_else(
-                            || {
-                                div()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .w_full()
-                                    .child(
-                                        Editor::new(&self.output)
-                                            .readonly(true)
-                                            .h_full()
-                                            .w_full(),
-                                    )
-                                    .into_any_element()
-                            },
-                            |error| config::error_banner(error, cx),
-                        )),
-                ),
-            );
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
+            )
+            .into_any_element();
+        let output_pane = config::editor_pane(
+            i18n::t(lang, "tools.yaml_formatter.output_title").to_string(),
+            actions,
+            output_body,
+            status(&self.output),
+            cx,
+        );
+
+        let split = config::split_half(
+            "yaml-split",
+            config::viewport_size(window).0,
+            input_pane,
+            output_pane,
+            cx,
+        );
 
         div()
             .id("yaml-formatter")

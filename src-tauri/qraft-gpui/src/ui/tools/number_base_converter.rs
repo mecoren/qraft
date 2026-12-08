@@ -177,6 +177,8 @@ impl NumberBaseView {
                     i18n::t(i18n::current(), error.key).to_string()
                 };
                 self.error = Some(message);
+                // 错误时四行结果保持可见并以「-」占位（错误文案挂在输入框下方）。
+                self.results = placeholder_results(i18n::current());
             }
         }
         cx.notify();
@@ -222,127 +224,123 @@ impl NumberBaseView {
             ),
         ];
 
-        let input_header = config::pane_header(
-            i18n::t(lang, "tools.number_base_converter.input_title").to_string(),
-            Vec::new(),
-            theme.border,
-            theme.popover,
-        );
-        let input_pane = div()
-            .flex_shrink_0()
+        // 区块标题对齐 Tauri 的 h2（text-body-sm semibold），不再用 26px 面板标题栏。
+        let mut input_section = div()
             .flex()
             .flex_col()
-            .child(input_header)
-            .child(
-                div()
-                    .p(px(8.))
-                    .child(Input::new(&self.input).small().w_full()),
-            );
-
-        let actions = vec![
-            config::header_action(
-                "nb-copy",
-                i18n::t(lang, "tools.number_base_converter.copy_all"),
-                Some("copy"),
+            .gap(px(6.))
+            .child(section_heading(
+                i18n::t(lang, "tools.number_base_converter.input_title"),
                 cx,
-                cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.number_base_mut() {
-                        let value = view
-                            .results
-                            .iter()
-                            .map(|(label, value)| format!("{label}: {value}"))
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        if !value.is_empty() {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
-                        }
-                    }
-                }),
-            ),
-        ];
-        let output_header = config::pane_header(
-            i18n::t(lang, "tools.number_base_converter.result_title").to_string(),
-            actions,
-            theme.border,
-            theme.popover,
-        );
-        let body = self.error.as_ref().map_or_else(
-            || {
+            ))
+            .child(Input::new(&self.input).w_full().min_h(px(36.)));
+        // 错误只显示在输入下方：结果四行继续可见并显示「-」。
+        if let Some(error) = self.error.as_ref() {
+            input_section = input_section.child(
                 div()
-                    .id("nb-results")
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_y_scroll()
-                    .p(px(8.))
-                    .children(self.results.iter().enumerate().map(|(index, (label, value))| {
-                        let copy_text = value.clone();
+                    .text_size(px(12.))
+                    .text_color(theme.danger)
+                    .child(error.clone()),
+            );
+        }
+
+        let all_text = if self.error.is_none()
+            && self.results.iter().any(|(_, value)| value.as_str() != "-")
+        {
+            Some(
+                self.results
+                    .iter()
+                    .map(|(label, value)| format!("{label}: {value}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        } else {
+            None
+        };
+        let mut result_section = div().flex().flex_col().gap(px(8.)).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(section_heading(
+                    i18n::t(lang, "tools.number_base_converter.result_title"),
+                    cx,
+                ))
+                .children(all_text.map(|text| {
+                    config::header_action(
+                        "nb-copy",
+                        i18n::t(lang, "chrome.copy"),
+                        Some("copy"),
+                        cx,
+                        cx.listener(move |_, _, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                        }),
+                    )
+                })),
+        );
+        for (index, (label, value)) in self.results.iter().enumerate() {
+            let copy_text = value.clone();
+            result_section = result_section.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.popover)
+                    .px(px(16.))
+                    .py(px(10.))
+                    .child(
                         div()
-                            .id(gpui::SharedString::from(format!("nb-result-{index}")))
+                            .w(px(64.))
+                            .flex_shrink_0()
+                            .text_size(px(12.))
+                            .text_color(theme.muted_foreground)
+                            .child(label.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(theme.mono_font_family.clone())
+                            .text_size(px(13.))
+                            .text_color(theme.foreground)
+                            .child(value.clone()),
+                    )
+                    .child(
+                        div()
+                            .id(gpui::SharedString::from(format!("nb-copy-{index}")))
                             .flex()
                             .items_center()
-                            .gap(px(10.))
-                            .rounded(px(5.))
-                            .px(px(10.))
-                            .py(px(8.))
+                            .justify_center()
+                            .size(px(22.))
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(theme.secondary))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    copy_text.clone(),
+                                ));
+                            }))
                             .child(
-                                div()
-                                    .w(px(72.))
-                                    .flex_shrink_0()
-                                    .text_size(px(11.))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(theme.muted_foreground)
-                                    .child(label.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .font_family(theme.mono_font_family.clone())
-                                    .text_size(px(13.))
-                                    .text_color(theme.foreground)
-                                    .child(value.clone()),
-                            )
-                            .child(
-                                div()
-                                    .id(gpui::SharedString::from(format!("nb-copy-{index}")))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .size(px(22.))
-                                    .rounded(px(4.))
-                                    .cursor_pointer()
-                                    .hover(move |style| style.bg(theme.secondary))
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                            copy_text.clone(),
-                                        ));
-                                    }))
-                                    .child(
-                                        gpui::component::Icon::empty()
-                                            .path(crate::ui::icon_path("copy"))
-                                            .size(px(13.))
-                                            .text_color(theme.muted_foreground),
-                                    ),
-                            )
-                    }))
-                    .into_any_element()
-            },
-            |error| config::error_banner(error, cx),
-        );
-        let note = self.note.as_ref().map_or_else(
-            || div().into_any_element(),
-            |note| {
+                                gpui::component::Icon::empty()
+                                    .path(crate::ui::icon_path("copy"))
+                                    .size(px(13.))
+                                    .text_color(theme.muted_foreground),
+                            ),
+                    ),
+            );
+        }
+        // 位宽溢出提示跟在结果行之后，与结果同处一个滚动区。
+        if let Some(note) = self.note.as_ref() {
+            result_section = result_section.child(
                 div()
-                    .flex_shrink_0()
-                    .px(px(12.))
-                    .py(px(4.))
-                    .text_size(px(10.))
-                    .text_color(theme.muted_foreground)
-                    .child(note.clone())
-                    .into_any_element()
-            },
-        );
+                    .text_size(px(12.))
+                    .text_color(theme.warning)
+                    .child(note.clone()),
+            );
+        }
 
         div()
             .id("number-base-converter")
@@ -355,17 +353,29 @@ impl NumberBaseView {
                 rows,
                 cx,
             ))
-            .child(input_pane)
             .child(
                 div()
+                    .id("nb-content")
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(output_header)
-                    .child(body)
-                    .child(note),
+                    .gap(px(12.))
+                    .p(px(12.))
+                    .overflow_y_scroll()
+                    .child(input_section)
+                    .child(result_section),
             )
             .into_any_element()
     }
+}
+
+/// 区块标题：13px semibold（对应 Tauri `text-body-sm font-semibold` 的 h2）。
+fn section_heading(text: &'static str, cx: &gpui::App) -> gpui::AnyElement {
+    div()
+        .text_size(px(13.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(cx.theme().foreground)
+        .child(text)
+        .into_any_element()
 }

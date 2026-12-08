@@ -87,7 +87,13 @@ impl TargetFormat {
         }
     }
 
+    /// 质量参数只对 JPEG 生效：`image` 的 WebP 编码器仅支持无损输出。
     const fn supports_quality(self) -> bool {
+        matches!(self, Self::Jpeg)
+    }
+
+    /// 背景合成行只对会落盘的 JPEG / WebP 显示（PNG 保留透明通道）。
+    const fn has_background_option(self) -> bool {
         matches!(self, Self::Jpeg | Self::Webp)
     }
 
@@ -123,8 +129,8 @@ enum BatchStatus {
     Error(String),
 }
 
-/// 批量下载的单项数据：(源文件名, 产物字节, 输出尺寸, 源尺寸)。
-type BatchTransfer = (String, Vec<u8>, (u32, u32), (u32, u32));
+/// 批量下载的单项数据：(源文件名, 产物字节, 输出尺寸, 源尺寸, 目标格式)。
+type BatchTransfer = (String, Vec<u8>, (u32, u32), (u32, u32), TargetFormat);
 
 /// 批量队列项：文件缓存 + 产物。
 struct BatchItem {
@@ -135,6 +141,8 @@ struct BatchItem {
     status: BatchStatus,
     output: Option<Vec<u8>>,
     output_dims: Option<(u32, u32)>,
+    /// 该项执行时冻结的目标格式（决定下载扩展名，之后改格式不回写旧产物）。
+    format: TargetFormat,
 }
 
 /// 一次转换的参数快照（批量任务在后台线程里使用）。
@@ -428,6 +436,7 @@ impl ImageConverterView {
 
     /// 批量模式：构建队列并清空单图预览。
     fn enter_batch(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<ToolView>) {
+        let format = self.selected_format(cx);
         self.batch = paths
             .into_iter()
             .map(|path| {
@@ -441,6 +450,7 @@ impl ImageConverterView {
                     status: BatchStatus::Pending,
                     output: None,
                     output_dims: None,
+                    format,
                 }
             })
             .collect();
@@ -657,6 +667,7 @@ impl ImageConverterView {
         }
         self.batch_running = true;
         let handle = self.window_handle;
+        let format = params.format;
         self.batch_task = Some(cx.spawn(async move |this, cx| {
             for (index, path) in jobs {
                 let result = cx
@@ -672,6 +683,7 @@ impl ImageConverterView {
                                     item.status = BatchStatus::Done;
                                     item.output = Some(bytes);
                                     item.output_dims = Some(dims);
+                                    item.format = format;
                                 }
                                 Err(message) => {
                                     item.status = BatchStatus::Error(message);
@@ -732,10 +744,11 @@ impl ImageConverterView {
             return;
         };
         let dims = item.output_dims.unwrap_or(item.source_dims);
-        let name = output_file_name(&item.name, self.selected_format(cx), dims, item.source_dims);
+        let format = item.format;
+        let name = output_file_name(&item.name, format, dims, item.source_dims);
         let picked = rfd::FileDialog::new()
             .set_file_name(&name)
-            .add_filter(self.selected_format(cx).label(), &[self.selected_format(cx).extension()])
+            .add_filter(format.label(), &[format.extension()])
             .save_file();
         let Some(path) = picked else {
             return;
@@ -765,6 +778,7 @@ impl ImageConverterView {
                     bytes,
                     item.output_dims.unwrap_or(item.source_dims),
                     item.source_dims,
+                    item.format,
                 ))
             })
             .collect();
@@ -774,9 +788,8 @@ impl ImageConverterView {
         let Some(folder) = rfd::FileDialog::new().pick_folder() else {
             return;
         };
-        let format = self.selected_format(cx);
         let mut saved = 0_usize;
-        for (name, bytes, dims, source_dims) in done {
+        for (name, bytes, dims, source_dims, format) in done {
             let file = output_file_name(&name, format, dims, source_dims);
             if std::fs::write(folder.join(file), bytes).is_ok() {
                 saved += 1;
@@ -902,6 +915,7 @@ impl ImageConverterView {
     }
 
     /// 拖放区内容：批量列表 / 单图预览 / 空态三态。
+    #[allow(clippy::too_many_lines)]
     fn render_dropzone(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let mut inner = div()
@@ -917,16 +931,30 @@ impl ImageConverterView {
         if !self.batch.is_empty() {
             inner = inner.child(self.render_batch(lang, cx));
         } else if let Some(source) = self.source.as_ref() {
+            // 源图占满拖放区剩余高度（对应 Tauri 的 max-h-[55%]，不设固定像素上限），
+            // 输出预览与信息行保持固定高度贴在下方。
             let mut content = div()
                 .flex()
                 .flex_col()
                 .items_center()
                 .gap(px(8.))
+                .w_full()
+                .flex_1()
+                .min_h_0()
                 .child(
-                    img(source.preview.clone())
-                        .max_w_full()
-                        .max_h(px(300.))
-                        .object_fit(ObjectFit::Contain),
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            img(source.preview.clone())
+                                .max_w_full()
+                                .max_h_full()
+                                .object_fit(ObjectFit::Contain),
+                        ),
                 );
             if let Some(output) = self.output.as_ref() {
                 content = content
@@ -1235,7 +1263,10 @@ impl ImageConverterView {
             cx,
         ));
 
-        if format.supports_quality() {
+        if format.has_background_option() {
+            // 与 Tauri 基准一致：JPEG 强制合成背景，颜色控件禁用；
+            // WebP 关闭背景开关时同样不再接受颜色编辑。
+            let bg_locked = matches!(format, TargetFormat::Jpeg) || !self.use_bg;
             rows.push(config::config_row_icon(
                 "file-image",
                 i18n::t(lang, "tools.image_converter.label_bg"),
@@ -1264,11 +1295,17 @@ impl ImageConverterView {
                             .border_color(theme.border)
                             .bg(gpui::rgb(rgb_value(self.bg_rgb(cx)))),
                     )
-                    .child(Input::new(&self.bg_color).small().w(px(84.)))
+                    .child(
+                        Input::new(&self.bg_color)
+                            .small()
+                            .w(px(84.))
+                            .disabled(bg_locked),
+                    )
                     .child(
                         Select::new(&self.bg_preset)
                             .small()
                             .w(px(96.))
+                            .disabled(bg_locked)
                             .into_any_element(),
                     )
                     .into_any_element(),
@@ -1570,6 +1607,17 @@ mod tests {
         let encoded = encode_image(&source.rgba, TargetFormat::Png, 92).expect("encode png");
         let decoded = decode_source(&encoded).expect("decode re-encoded png");
         assert_eq!(decoded.rgba.dimensions(), (16, 8));
+    }
+
+    #[test]
+    fn quality_only_applies_to_jpeg_and_background_row_covers_webp() {
+        assert!(TargetFormat::Jpeg.supports_quality());
+        assert!(!TargetFormat::Webp.supports_quality());
+        assert!(!TargetFormat::Png.supports_quality());
+
+        assert!(TargetFormat::Jpeg.has_background_option());
+        assert!(TargetFormat::Webp.has_background_option());
+        assert!(!TargetFormat::Png.has_background_option());
     }
 
     #[test]

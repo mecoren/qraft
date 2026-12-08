@@ -15,5 +15,11 @@
   "tools.color_converter.copy": "Copy",
   "tools.color_converter.pick_color": "Color picker",
   "tools.color_converter.nearest_name": "Name",
-  "tools.color_converter.format_name": "CSS names"
+  "tools.color_converter.format_name": "CSS names",
+  "tools.color_converter.format_auto": "Auto",
+  "tools.color_converter.format_hex": "HEX",
+  "tools.color_converter.format_rgb": "RGB / RGBA",
+  "tools.color_converter.format_hsl": "HSL / HSLA",
+  "tools.color_converter.format_hsv": "HSV / HSB",
+  "tools.color_converter.format_cmyk": "CMYK"
 }
