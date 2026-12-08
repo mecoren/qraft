@@ -64,6 +64,8 @@ temp-*
 temp-*/
 vitest-result.json
 vitest-check.json
+# AI 编码工具会话产物（计划、快照），不入库
+.zcode/
 
 # Testing
 coverage/

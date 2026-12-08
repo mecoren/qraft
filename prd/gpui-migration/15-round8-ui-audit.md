@@ -63,9 +63,34 @@
 | sql_formatter | 格式化错误写入输出编辑器而非统一错误条 |
 | video_to_gif | 未载入视频时起止输入仍可编辑 |
 
+## 3.1 第九轮关闭（2026-12-08）
+
+§3 的 15 项登记全部关闭，无遗留：
+
+| 工具 | 处理 |
+| ---- | ---- |
+| base64_codec | 错误条包进 `flex_1` + `overflow_y_scroll` 容器（`base64-error-scroll`） |
+| color_blindness_simulator | 原图 + 三种缺陷 2×2 同屏；每格独立保存 |
+| color_converter | 输入格式补 Auto / HSV / CMYK / CSS 名称；结果补 HSV / CMYK；加 `ColorPicker` 取色器 |
+| cron_parser | 表达式区改为自然高度，结果面板占满剩余空间 |
+| gzip_codec / html_codec | 手写外壳改 `config::code_editor`，两侧补底部状态栏 |
+| image_metadata | 打开 / 粘贴 / 清除移到预览标题栏；空态改用 `dropzone_hint` |
+| ip_parser | 移除显式 Parse，补「复制输入」动作 |
+| json_array_table | 列宽按内容 120–320px 自适应（采样前 200 行）；截断单元格悬浮全文 |
+| json_csv_converter | 方向切换同步编辑器语言与占位符 |
+| json_formatter | 文本输出视图补居中空态 |
+| json_minifier | 补词频统计 / 删除含关键字行 / 加前缀 / 行编号 |
+| otp_generator | Verify 关闭时隐藏验证码输入 |
+| public_key_decoder | 占位符改 PEM 样例；输入变化自动解析（移除手动按钮） |
+| regex_tester | 解释树独立滚动容器（上限 220px） |
+| sql_formatter | 格式化错误改统一错误条，保留上次结果 |
+| video_to_gif | 未载入视频时起止输入禁用 |
+
+> 复查截图见本地 `evidence/r9-*.png`（按仓库规则不入库）。
+
 ## 4. 结论
 
 - P0：0 项。
 - P1：14 项全部关闭（表中 #1–#14）。
-- P2：已修 8 项（#15–#22 合并计数），登记 15 项，均有明确后续入口。
+- P2：已修 8 项（#15–#22 合并计数）；登记的 15 项已在第九轮全部关闭（§3.1），无遗留。
 - 新增 8 个 i18n 键（zh/en 同步），生成物 `gen-gpui-i18n --check` 一致。

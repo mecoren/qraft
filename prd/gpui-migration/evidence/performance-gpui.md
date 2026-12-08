@@ -118,3 +118,18 @@ thin LTO + codegen-units=1，strip；45.7 MB exe）。测量脚本
   `QRAFT_GPUI_TOOL` 启动并等待主窗口句柄）。
 - 本轮修复：`.window-state.json` 物理像素与 GPUI 逻辑像素换算（`system_scale`）、
   浮层/分栏统一 `config::viewport_size`（逻辑）、截图脚本 `SetProcessDPIAware`。
+
+## 第九轮（2026-12-08，vendored 按需帧时钟）
+
+> release（thin LTO + strip），1536×1094 逻辑视口 / 175% DPI；Protocol 同 §4
+> （可见后 8s RSS、再 10s CPU）。
+
+| 轮次 | 外部可见 | app-init | first-frame | window-open | RSS | 空闲 CPU |
+| ---- | -------- | -------- | ----------- | ----------- | --- | -------- |
+| 1 | 203 ms | 128 ms | 260 ms | 286 ms | 75.9 MB | 0.16% |
+| 2 | 201 ms | 130 ms | 250 ms | 272 ms | 75.9 MB | 0.00% |
+| 3 | 234 ms | 146 ms | 293 ms | 323 ms | 75.9 MB | 0.00% |
+
+- 保留上次工具状态；清空恢复态复测 RSS 62.5–62.6 MB。
+- 空闲帧时钟只在有 demand 时唤醒，`WM_PAINT` 空帧消失。
+- 43 工具 release 冒烟连续两轮 `TOTAL 43 FAIL 0`。

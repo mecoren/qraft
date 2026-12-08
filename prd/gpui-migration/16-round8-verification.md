@@ -109,3 +109,75 @@ AES 按「口令派生 / 原始密钥」切换 placeholder 与 captionHint。
 2. 空闲 CPU 1.4–1.9%，高于 1.0% 目标（见 §4）。
 3. 15 项 P2 UI 差异登记在 `15-round8-ui-audit.md` §3。
 4. CAP-02/03/04（PDF / Office / Markdown）与 CAP-01（Monaco 多光标等）决策不变。
+
+## 8. 第九轮补齐（2026-12-08）
+
+§4 与 §7 的未达成项已全部处理；本节为补齐后的最终读数与差异口径。
+
+### 8.1 依赖与补丁
+
+- `gpui-kit` 0.11 → **0.12.0**（`gpui-pre` 0.3.15），代码零适配改动。
+- `vendor/gpui-pre` + `vendor/gpui-pre-windows`：采用 **0.3.15 + Argus 同源补丁**
+  （按需帧时钟、`LiveTransformValue` / `paint_transform`、场景重放等）。
+  `src-tauri/Cargo.toml` 以 `[patch.crates-io]` 接入。
+- `vendor/sqlformat`：0.5.1 + 12 方言词法数据（从 npm `sql-formatter` 15.x 的
+  `tokenizerOptions` 生成，许可证 `SQL-FORMATTER-LICENSE`）。
+
+### 8.2 关闭项
+
+| 原未达成 | 处理 | 证据 |
+| -------- | ---- | ---- |
+| 空闲 CPU 1.4–1.9% | 按需帧时钟：空闲不再每 vblank 重绘 | 3 轮 10s 采样 **0.00 / 0.00 / 0.16%** |
+| 面板 96%→100% 缩放 | `paint_transform` 绘制期缩放 + 83ms 淡入 / 167ms 缩放出场 | `overlays.rs`、`motion.rs` |
+| 15 项 P2 UI 差异 | 全部关闭，明细见 `15-round8-ui-audit.md` §3.1 | 19 工具 release 截图 |
+| XSD 1.1 assertion | `xsd-schema` 启用 `xsd11` + `PROCESS_ASSERTIONS` | `logic/xsd.rs` 用例 |
+| ASN.1 嵌套 OCTET STRING | 整段为已知构造 DER 时递归展开 | `certificate_decoder.rs` 两条用例 |
+| SQL 9 方言回退 Generic | 12 方言各自词法（顶层子句 / JOIN / 关键字短语） | `logic/sql_fmt.rs` 方言用例 |
+| 文本比较内联只读 | 维持 CAP-01：GPUI 编辑器无 view zone，单栏统一 diff 只读；并排模式可编辑 | 决策不变 |
+
+### 8.3 性能（release，2026-12-08，同 §4 口径）
+
+环境：Windows 11 x64，1536×1094 逻辑视口（scale 1.75），release（thin LTO + strip）。
+
+| 轮次 | 外部可见 | app-init | first-frame | window-open | RSS | 空闲 CPU |
+| ---- | -------- | -------- | ----------- | ----------- | --- | -------- |
+| 1 | 203 ms | 128 ms | 260 ms | 286 ms | 75.9 MB | 0.16% |
+| 2 | 201 ms | 130 ms | 250 ms | 272 ms | 75.9 MB | 0.00% |
+| 3 | 234 ms | 146 ms | 293 ms | 323 ms | 75.9 MB | 0.00% |
+
+- 首帧中位数 **260 ms**（目标 ≤550 ms）✓；RSS **75.9 MB**（≤100 MB）✓；
+  空闲 CPU **≤0.16%**（≤1.0%）✓。
+- 该轮保留上次工具状态（本地 `tool_prefs` 已含大段文本）；清空恢复态时复测
+  RSS 62.5–62.6 MB，两种状态均低于 100 MB。
+- 第 1 轮外部可见 2648 ms 仅出现在首次替换二进制、Defender 扫描新 exe 时；
+  进程内 first-frame 224–260 ms。
+- 43 工具 release 冒烟：`TOTAL 43 FAIL 0`（连续两轮）。
+
+### 8.4 门禁
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo clippy -p qraft-gpui --all-targets -- -D warnings` | 通过 |
+| workspace `cargo clippy --all-targets -- -D warnings` | 通过（仅既有 manifest 未用依赖提示） |
+| `cargo test -p qraft-gpui` | **449 passed / 0 failed** |
+| `cargo test`（根包 + core + runtime） | 85 / 261 / 82 全绿，集成 0 失败 |
+| `pnpm lint` | 0 error（159 既有 warning） |
+| `pnpm typecheck` | 通过 |
+| `pnpm prettier --check "src/**/*.{ts,tsx,css}"` | 通过 |
+| `pnpm test`（全量） | 190 文件 / 2217 用例通过（230s） |
+| `gen-gpui-{theme,i18n,about,catalog} --check` | 一致 |
+| `check-gpui-tools.mjs` / `check-gpui-ledger.mjs --strict` | 43/43；台账通过 |
+
+### 8.5 差异口径（最终）
+
+- CAP-01/02/03/04 不变：Monaco 多光标 / 折叠 / Minimap / LSP、PDF / Office /
+  Markdown 入口照旧砍掉。
+- 文本比较内联仍为只读统一 diff（无 view zone）；修改请切并排。
+- SQL 12 方言已有独立词法分类，但排版仍由 `sqlformat` 的通用格式化器完成，
+  与 Tauri `sql-formatter` 的逐方言排版细节不保证逐字符一致。
+- XSD 支持 1.0 与 1.1（含 `xs:assert` / type alternatives），但 `xs:include/import`
+  仍只走本地 catalog + 文件系统，无网络。
+- ASN.1 仅递归展开 OCTET STRING 中整段合法的已知构造 DER；普通二进制不展开。
+
+> 验收基线：`main` @ 本轮工作区（未提交）。
