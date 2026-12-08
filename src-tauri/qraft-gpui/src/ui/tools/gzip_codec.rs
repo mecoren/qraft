@@ -12,12 +12,13 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use gpui::component::input::{Editor, EditorState};
+use gpui::component::input::EditorState;
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled,
-    Window, div, px,
+    AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -174,12 +175,7 @@ impl GzipCodecView {
         let input_pane = config::text_pane(
             i18n::t(lang, "tools.gzip_codec.title_input").to_string(),
             Vec::new(),
-            div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(Editor::new(&self.input).h_full().w_full())
-                .into_any_element(),
+            config::code_editor(&self.input, false, 2, cx),
             cx,
         );
 
@@ -206,17 +202,23 @@ impl GzipCodecView {
             theme.border,
             theme.popover,
         );
-        let output_body = self.error.as_ref().map_or_else(
-            || {
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(Editor::new(&self.output).readonly(true).h_full().w_full())
-                    .into_any_element()
-            },
-            |error| config::error_banner(error, cx),
-        );
+        let output_body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .when_some(self.error.as_deref(), |this, error| {
+                this.child(
+                    div()
+                        .id("gzip-error-scroll")
+                        .flex_shrink_0()
+                        .overflow_y_scroll()
+                        .child(config::error_banner(error, cx)),
+                )
+            })
+            .child(config::code_editor(&self.output, true, 2, cx))
+            .into_any_element();
         let output_pane = div()
             .flex()
             .flex_col()

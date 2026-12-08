@@ -2728,6 +2728,8 @@ impl JsonFormatterView {
             query_body(self, lang, cx)
         } else if self.tree_mode && self.error.is_none() {
             tree_body(&output_text, self, lang, cx)
+        } else if output_text.trim().is_empty() && self.error.is_none() {
+            config::empty_hint(i18n::t(lang, "tools.json_formatter.empty_output"), cx)
         } else {
             div()
                 .flex()

@@ -969,7 +969,15 @@ impl Base64View {
             ));
         }
         let output_body = if let Some(error) = self.error.as_ref() {
-            self.error_banner(error, cx)
+            div()
+                .id("base64-error-scroll")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(self.error_banner(error, cx))
+                .into_any_element()
         } else {
             div()
                 .flex()

@@ -123,6 +123,28 @@ impl JsonCsvView {
             .on_click(cx.listener(|this: &mut ToolView, index, window, cx| {
                 if let Some(view) = this.json_csv_mut() {
                     view.json_to_csv = *index == 0;
+                    // 编辑器语言与占位符跟随方向，避免 JSON 高亮停留在 CSV 文本上。
+                    let (input_language, input_placeholder, output_language) =
+                        if view.json_to_csv {
+                            (
+                                "json",
+                                i18n::t(i18n::current(), "tools.json_csv_converter.json_input"),
+                                "text",
+                            )
+                        } else {
+                            (
+                                "text",
+                                i18n::t(i18n::current(), "tools.json_csv_converter.csv_input"),
+                                "json",
+                            )
+                        };
+                    view.input.update(cx, |state, cx| {
+                        state.set_highlighter(input_language, cx);
+                        state.set_placeholder(input_placeholder, window, cx);
+                    });
+                    view.output.update(cx, |state, cx| {
+                        state.set_highlighter(output_language, cx);
+                    });
                     // 方向切换立即按新语义重算，避免输出停留在上一方向。
                     view.run(window, cx);
                 }

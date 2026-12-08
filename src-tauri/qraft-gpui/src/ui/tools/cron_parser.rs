@@ -389,7 +389,7 @@ impl CronParserView {
             .id("cron-content")
             .flex()
             .flex_col()
-            .flex_1()
+            .flex_shrink_0()
             .min_h_0()
             .overflow_y_scroll()
             .gap(px(10.))

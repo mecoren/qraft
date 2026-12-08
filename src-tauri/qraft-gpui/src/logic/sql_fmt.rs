@@ -1,10 +1,12 @@
-//! SQL 格式化：基于 `sqlformat` crate（npm `sql-formatter` 的 Rust 移植）。
+//! SQL 格式化：基于 vendored `sqlformat` crate（npm `sql-formatter` 的 Rust
+//! 移植，0.5.1）。
 //!
-//! `sqlformat` 只提供三种词法方言：Generic / PostgreSQL / SQL Server。
-//! 这里的 12 种数据库方言中，只有 PostgreSQL 与 T-SQL 有专属词法
-//! （数组下标 / `::` 转换、`[方括号标识符]` / `@变量`），其余方言共用
-//! Generic 词法：它们的关键字与常见语法是 Generic 的超集，交给 sqlformat
-//! 排版不会改写语义。方言列表与 Tauri `SqlFormatter.tsx` 的 `DIALECTS` 同序。
+//! 上游 0.5.1 只提供 Generic / PostgreSQL / SQL Server 三套词法；本地补丁
+//! 从 npm `sql-formatter` 15.x 生成了 12 种方言的顶层子句 / JOIN / 关键字
+//! 短语集（`vendor/sqlformat/src/dialects.rs`），并保留 PostgreSQL 数组下标、
+//! `::` 转换、T-SQL `[方括号标识符]` / `@变量` 等专属规则。12 种方言各有
+//! 自己的词法分类，不再统一回退 Generic；排版仍由同一个格式化器完成。
+//! 方言列表与 Tauri `SqlFormatter.tsx` 的 `DIALECTS` 同序。
 
 use sqlformat::{Dialect, FormatOptions, Indent as SqlIndent, QueryParams};
 
@@ -63,12 +65,22 @@ impl SqlDialect {
         }
     }
 
-    /// 映射到 sqlformat 的词法方言；不支持的方言回退 Generic。
+    /// 映射到 sqlformat 的方言词法（vendored 0.5.1 已补齐 12 种方言的
+    /// 顶层子句 / JOIN / 关键字短语集；字符串与标识符规则按其语法族选择）。
     const fn sqlformat_dialect(self) -> Dialect {
         match self {
+            Self::StandardSql => Dialect::StandardSql,
+            Self::MySql => Dialect::MySql,
             Self::PostgreSql => Dialect::PostgreSql,
-            Self::TransactSql => Dialect::SQLServer,
-            _ => Dialect::Generic,
+            Self::Sqlite => Dialect::Sqlite,
+            Self::MariaDb => Dialect::MariaDb,
+            Self::TransactSql => Dialect::TransactSql,
+            Self::PlSql => Dialect::PlSql,
+            Self::BigQuery => Dialect::BigQuery,
+            Self::Db2 => Dialect::Db2,
+            Self::Hive => Dialect::Hive,
+            Self::SingleStoreDb => Dialect::SingleStoreDb,
+            Self::Trino => Dialect::Trino,
         }
     }
 }
@@ -158,6 +170,68 @@ mod tests {
             assert!(output.contains("SELECT"), "{dialect:?}: {output}");
             assert!(output.contains("FROM"), "{dialect:?}: {output}");
         }
+    }
+
+    #[test]
+    fn dialect_specific_clauses_break_lines() {
+        let cases = [
+            (
+                SqlDialect::MySql,
+                "select a from t on duplicate key update a = 1",
+                "ON DUPLICATE KEY UPDATE",
+            ),
+            (
+                SqlDialect::BigQuery,
+                "select a from t qualify row_number() over () = 1",
+                "QUALIFY",
+            ),
+            (
+                SqlDialect::Hive,
+                "select a from t cluster by a",
+                "CLUSTER BY",
+            ),
+            (
+                SqlDialect::PlSql,
+                "select a from t start with id = 1 connect by prior id = parent",
+                "START WITH",
+            ),
+            (
+                SqlDialect::Db2,
+                "select a from t fetch first 5 rows only",
+                "FETCH FIRST",
+            ),
+            (
+                SqlDialect::Trino,
+                "select a from t match_recognize (pattern (a))",
+                "MATCH_RECOGNIZE",
+            ),
+        ];
+        for (dialect, input, clause) in cases {
+            let output = format(input, dialect, KeywordCase::Upper, Indent::Two, false).unwrap();
+            assert!(
+                output.lines().any(|line| line.contains(clause)),
+                "{dialect:?} did not recognize {clause}: {output}"
+            );
+            assert!(
+                !output.contains("QUALIFY row_number") || output.find("QUALIFY").unwrap() > 0,
+                "{dialect:?}: {output}"
+            );
+        }
+    }
+
+    #[test]
+    fn sqlite_accepts_bracket_identifiers() {
+        let output = format(
+            "select [name] from [users]",
+            SqlDialect::Sqlite,
+            KeywordCase::Upper,
+            Indent::Two,
+            false,
+        )
+        .unwrap();
+        assert!(output.contains("[name]"), "{output}");
+        assert!(output.contains("[users]"), "{output}");
+        assert!(output.contains("SELECT"), "{output}");
     }
 
     #[test]

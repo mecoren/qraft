@@ -2567,7 +2567,7 @@ impl QraftShell {
         });
     }
 
-    /// 关闭当前浮层：先播 100ms 淡出，动画结束才清掉退场槽位。
+    /// 关闭当前浮层：先播 167ms 缩放 + 100ms 淡出，动画结束才清掉退场槽位。
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay_drag = None;
         let Some(overlay) = self.overlay.take() else {
@@ -2586,7 +2586,7 @@ impl QraftShell {
         cx.spawn_in(window, async move |this, async_cx| {
             async_cx
                 .background_executor()
-                .timer(crate::ui::motion::PANEL_EXIT_FADE)
+                .timer(crate::ui::motion::PANEL_EXIT_SCALE)
                 .await;
             let _ = this.update_in(async_cx, |this, _, cx| {
                 if this.overlay_exit_epoch == epoch {
@@ -4187,7 +4187,7 @@ mod tests {
         });
 
         cx.background_executor
-            .advance_clock(crate::ui::motion::PANEL_EXIT_FADE);
+            .advance_clock(crate::ui::motion::PANEL_EXIT_SCALE);
         let _ = cx.update_window(any, |_, _, cx| {
             assert_eq!(
                 shell.read(cx).overlay_leaving(),

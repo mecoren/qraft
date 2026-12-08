@@ -3,10 +3,11 @@
 //! 图片经 `image` 解码后限制在 1200px 内（与原 Tauri 实现同口径），
 //! 原图与模拟图都以 `RenderImage` 交给 gpui 绘制；保存走 rfd + image 编码。
 
+#![allow(clippy::option_if_let_else)]
+
 use std::sync::Arc;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, RenderImage, Styled,
@@ -30,22 +31,6 @@ enum Deficiency {
 
 impl Deficiency {
     const ALL: [Self; 3] = [Self::Protanopia, Self::Deuteranopia, Self::Tritanopia];
-
-    const fn index(self) -> usize {
-        match self {
-            Self::Protanopia => 0,
-            Self::Deuteranopia => 1,
-            Self::Tritanopia => 2,
-        }
-    }
-
-    const fn from_index(index: usize) -> Self {
-        match index {
-            1 => Self::Deuteranopia,
-            2 => Self::Tritanopia,
-            _ => Self::Protanopia,
-        }
-    }
 
     const fn label_key(self) -> &'static str {
         match self {
@@ -83,23 +68,26 @@ struct ViewError {
     message: Option<String>,
 }
 
-pub struct ColorBlindnessView {
+struct Simulation {
     deficiency: Deficiency,
+    pixels: RgbaImage,
+    image: Arc<RenderImage>,
+}
+
+pub struct ColorBlindnessView {
     original_pixels: Option<RgbaImage>,
     original_image: Option<Arc<RenderImage>>,
-    simulated_pixels: Option<RgbaImage>,
-    simulated_image: Option<Arc<RenderImage>>,
+    /// 三种色觉缺陷同屏展示；重建时一次算完。
+    simulations: Vec<Simulation>,
     error: Option<ViewError>,
 }
 
 impl ColorBlindnessView {
-    pub fn new(_lang: Lang, _window: &mut Window, _cx: &mut Context<ToolView>) -> Self {
+    pub const fn new(_lang: Lang, _window: &mut Window, _cx: &mut Context<ToolView>) -> Self {
         Self {
-            deficiency: Deficiency::default(),
             original_pixels: None,
             original_image: None,
-            simulated_pixels: None,
-            simulated_image: None,
+            simulations: Vec::new(),
             error: None,
         }
     }
@@ -198,27 +186,40 @@ impl ColorBlindnessView {
 
     fn rebuild_simulation(&mut self) {
         let Some(source) = self.original_pixels.as_ref() else {
-            self.simulated_pixels = None;
-            self.simulated_image = None;
+            self.simulations.clear();
             return;
         };
-        let simulated = simulate_pixels(source, self.deficiency);
-        self.simulated_image = Some(render_image(&simulated));
-        self.simulated_pixels = Some(simulated);
+        self.simulations = Deficiency::ALL
+            .into_iter()
+            .map(|deficiency| {
+                let pixels = simulate_pixels(source, deficiency);
+                let image = render_image(&pixels);
+                Simulation {
+                    deficiency,
+                    pixels,
+                    image,
+                }
+            })
+            .collect();
     }
 
-    fn save_simulated(&mut self, cx: &mut Context<ToolView>) {
-        let Some(simulated) = self.simulated_pixels.as_ref() else {
+    fn save_simulated(&mut self, index: usize, cx: &mut Context<ToolView>) {
+        let Some(simulation) = self.simulations.get(index) else {
             return;
+        };
+        let name = match simulation.deficiency {
+            Deficiency::Protanopia => "protanopia.png",
+            Deficiency::Deuteranopia => "deuteranopia.png",
+            Deficiency::Tritanopia => "tritanopia.png",
         };
         let picked = rfd::FileDialog::new()
             .add_filter("PNG", &["png"])
-            .set_file_name("color-blindness.png")
+            .set_file_name(name)
             .save_file();
         let Some(path) = picked else {
             return;
         };
-        match image::DynamicImage::ImageRgba8(simulated.clone()).save(&path) {
+        match image::DynamicImage::ImageRgba8(simulation.pixels.clone()).save(&path) {
             Ok(()) => self.error = None,
             Err(error) => {
                 self.error = Some(ViewError {
@@ -249,73 +250,45 @@ impl ColorBlindnessView {
     }
 
     #[allow(clippy::too_many_lines)] // 单一视图树
-    pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
+    pub fn render(&self, lang: Lang, _window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
-        let deficiency_tabs = TabBar::new("color-blindness-deficiency")
-            .small()
-            .selected_index(self.deficiency.index())
-            .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
-                if let Some(view) = this.color_blindness_mut() {
-                    view.deficiency = Deficiency::from_index(*index);
-                    view.rebuild_simulation();
-                }
-                cx.notify();
-            }))
-            .children(
-                Deficiency::ALL
-                    .iter()
-                    .map(|kind| Tab::new().label(i18n::t(lang, kind.label_key()))),
-            );
-
-        let rows = vec![
-            config::config_row(
-                i18n::t(lang, "tools.color_blindness_simulator.source_title"),
-                Some(i18n::t(
-                    lang,
-                    "tools.color_blindness_simulator.only_image_files",
-                )),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        Button::new("cb-choose-image")
-                            .small()
-                            .label(i18n::t(
-                                lang,
-                                "tools.color_blindness_simulator.choose_image",
-                            ))
-                            .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                                if let Some(view) = this.color_blindness_mut() {
-                                    view.pick_image(cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        Button::new("cb-paste-image")
-                            .small()
-                            .ghost()
-                            .label(i18n::t(lang, "chrome.paste_image"))
-                            .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                                if let Some(view) = this.color_blindness_mut() {
-                                    view.load_clipboard(cx);
-                                }
-                            })),
-                    )
-                    .into_any_element()
-                    .into_any_element(),
-                cx,
-            ),
-            config::config_row(
-                i18n::t(lang, "tools.base64_codec.label_mode"),
-                Some(i18n::t(
-                    lang,
-                    "tools.color_blindness_simulator.dropzone_hint",
-                )),
-                deficiency_tabs.into_any_element(),
-                cx,
-            ),
-        ];
+        let rows = vec![config::config_row(
+            i18n::t(lang, "tools.color_blindness_simulator.source_title"),
+            Some(i18n::t(
+                lang,
+                "tools.color_blindness_simulator.only_image_files",
+            )),
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    Button::new("cb-choose-image")
+                        .small()
+                        .label(i18n::t(
+                            lang,
+                            "tools.color_blindness_simulator.choose_image",
+                        ))
+                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.color_blindness_mut() {
+                                view.pick_image(cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("cb-paste-image")
+                        .small()
+                        .ghost()
+                        .label(i18n::t(lang, "chrome.paste_image"))
+                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.color_blindness_mut() {
+                                view.load_clipboard(cx);
+                            }
+                        })),
+                )
+                .into_any_element(),
+            cx,
+        )];
 
         let error = self.error.as_ref().map(|error| {
             error.message.as_ref().map_or_else(
@@ -329,44 +302,44 @@ impl ColorBlindnessView {
             )
         });
 
-        let body = if let (Some(original), Some(simulated)) =
-            (&self.original_image, &self.simulated_image)
-        {
-            let left_pane = config::text_pane(
+        let body = if let Some(original) = self.original_image.as_ref() {
+            let mut grid = div()
+                .id("color-blindness-grid")
+                .grid()
+                .grid_cols(2)
+                .grid_rows(2)
+                .gap(px(12.))
+                .flex_1()
+                .min_h_0()
+                .p(px(12.));
+            grid = grid.child(config::text_pane(
                 i18n::t(lang, "tools.color_blindness_simulator.original").to_string(),
                 Vec::new(),
                 Self::image_body(original.clone()),
                 cx,
-            );
-            let actions = vec![
-                Button::new("cb-save")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "tools.color_blindness_simulator.save"))
-                    .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.color_blindness_mut() {
-                            view.save_simulated(cx);
-                        }
-                    }))
-                    .into_any_element(),
-            ];
-            let right_pane = config::text_pane(
-                i18n::t(lang, self.deficiency.label_key()).to_string(),
-                actions,
-                Self::image_body(simulated.clone()),
-                cx,
-            );
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(config::split_half(
-                    "color-blindness-split",
-                    crate::ui::tools::config::viewport_size(window).0,
-                    left_pane,
-                    right_pane,
-                ))
-                .into_any_element()
+            ));
+            for (index, simulation) in self.simulations.iter().enumerate() {
+                let kind = simulation.deficiency;
+                let actions = vec![
+                    Button::new(gpui::SharedString::from(format!("cb-save-{index}")))
+                        .small()
+                        .ghost()
+                        .label(i18n::t(lang, "tools.color_blindness_simulator.save"))
+                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.color_blindness_mut() {
+                                view.save_simulated(index, cx);
+                            }
+                        }))
+                        .into_any_element(),
+                ];
+                grid = grid.child(config::text_pane(
+                    i18n::t(lang, kind.label_key()).to_string(),
+                    actions,
+                    Self::image_body(simulation.image.clone()),
+                    cx,
+                ));
+            }
+            grid.into_any_element()
         } else {
             config::empty_hint(
                 i18n::t(lang, "tools.color_blindness_simulator.dropzone_hint"),

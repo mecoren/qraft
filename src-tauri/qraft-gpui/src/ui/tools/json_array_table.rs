@@ -2,8 +2,9 @@
 //!
 //! 列取所有对象键的并集（按首次出现顺序）；`deep_flatten` 把嵌套对象映射
 //! 为 `a.b.c` 点路径，数组与非展平时的嵌套对象都序列化为 JSON 字符串。
-//! 输入是二维数组时可选「首行作表头」；行虚拟化走 `uniform_list`，列宽固定
-//! 160px、外层横向滚动，表头与数据行共享同一条横向滚动视口。
+//! 输入是二维数组时可选「首行作表头」；行虚拟化走 `uniform_list`，列宽按
+//! 内容在 120–320px 间取档、外层横向滚动，表头与数据行共享同一条横向滚动
+//! 视口；截断单元格悬浮显示全文。
 
 // gpui 事件处理器统一使用 `&mut Context` 签名（与仓库现有工具一致），
 // 即便个别分支只读；视图分支用 `if let/else` 表达错误/正常两态更直观。
@@ -15,7 +16,9 @@ use std::ops::Range;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, TextareaState};
 use gpui::component::switch::Switch;
+use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Sizable};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Hsla, InteractiveElement, IntoElement,
     ParentElement, StatefulInteractiveElement, Styled, Subscription, UniformListScrollHandle,
@@ -27,8 +30,10 @@ use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
-/// 固定列宽（像素）；超宽时整表横向滚动。
-const COLUMN_WIDTH: f32 = 160.;
+/// 列宽按内容估算，限制在 120–320px；超宽时整表横向滚动。
+const MIN_COLUMN_WIDTH: f32 = 120.;
+const MAX_COLUMN_WIDTH: f32 = 320.;
+const DEFAULT_COLUMN_WIDTH: f32 = 160.;
 /// 数据行高（`uniform_list` 要求逐行等高）。
 const ROW_HEIGHT: f32 = 24.;
 /// 表头行高，与结果面板标题栏同档。
@@ -169,11 +174,11 @@ impl JsonArrayTableView {
         ))
     }
 
-    /// 表格主体：固定总宽的表头 + 虚拟化数据行，共用一个横向滚动容器。
+    /// 表格主体：按内容定宽的表头 + 虚拟化数据行，共用一个横向滚动容器。
     fn table_body(&self, table: &TableData, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
-        let columns = u16::try_from(table.columns.len()).unwrap_or(u16::MAX);
-        let total_width = px((COLUMN_WIDTH * f32::from(columns)).max(1.));
+        let widths = column_widths(table);
+        let total_width = px(widths.iter().sum::<f32>().max(1.));
         let header = div()
             .flex()
             .flex_shrink_0()
@@ -182,12 +187,14 @@ impl JsonArrayTableView {
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.popover)
-            .children(
-                table
-                    .columns
-                    .iter()
-                    .map(|column| header_cell(column, theme.border, theme.muted_foreground)),
-            );
+            .children(table.columns.iter().enumerate().map(|(index, column)| {
+                header_cell(
+                    column,
+                    widths.get(index).copied().unwrap_or(DEFAULT_COLUMN_WIDTH),
+                    theme.border,
+                    theme.muted_foreground,
+                )
+            }));
 
         let list = uniform_list(
             "json-array-rows",
@@ -199,6 +206,7 @@ impl JsonArrayTableView {
                 let Some(table) = view.table.as_ref() else {
                     return Vec::new();
                 };
+                let widths = column_widths(table);
                 let theme = cx.theme();
                 range
                     .filter(|index| *index < table.rows.len())
@@ -212,11 +220,18 @@ impl JsonArrayTableView {
                         if index % 2 == 1 {
                             row = row.bg(theme.muted);
                         }
-                        row.children(
-                            table.rows[index]
-                                .iter()
-                                .map(|cell| row_cell(cell, theme.border, theme.foreground)),
-                        )
+                        row.children(table.rows[index].iter().enumerate().map(
+                            |(column, cell)| {
+                                row_cell(
+                                    cell,
+                                    widths.get(column).copied().unwrap_or(DEFAULT_COLUMN_WIDTH),
+                                    index,
+                                    column,
+                                    theme.border,
+                                    theme.foreground,
+                                )
+                            },
+                        ))
                         .into_any_element()
                     })
                     .collect::<Vec<_>>()
@@ -390,13 +405,43 @@ impl JsonArrayTableView {
     }
 }
 
-/// 表头单元格：固定列宽、截断、右侧分隔线。
-fn header_cell(text: &str, border: Hsla, color: Hsla) -> AnyElement {
+/// 按字符数估算列宽；`u16` 截断后再转 `f32`，宽度上限 320px 远小于其值域。
+fn estimated_width(chars: usize) -> f32 {
+    let chars = u16::try_from(chars).unwrap_or(u16::MAX);
+    f32::from(chars)
+        .mul_add(8.5, 16.)
+        .clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
+}
+
+/// 按表头与各列最长内容估算列宽，限制在 120–320px。
+fn column_widths(table: &TableData) -> Vec<f32> {
+    table
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(column, header)| {
+            // 只采样前 200 行估算宽度：全量扫描会让大表每帧 O(rows × cols)。
+            let chars = table
+                .rows
+                .iter()
+                .take(200)
+                .filter_map(|row| row.get(column))
+                .map(|cell| cell.chars().count())
+                .chain(std::iter::once(header.chars().count()))
+                .max()
+                .unwrap_or(0);
+            estimated_width(chars)
+        })
+        .collect()
+}
+
+/// 表头单元格：内容列宽、截断、右侧分隔线。
+fn header_cell(text: &str, width: f32, border: Hsla, color: Hsla) -> AnyElement {
     div()
         .flex()
         .items_center()
         .flex_shrink_0()
-        .w(px(COLUMN_WIDTH))
+        .w(px(width))
         .h_full()
         .px(px(8.))
         .border_r_1()
@@ -409,13 +454,23 @@ fn header_cell(text: &str, border: Hsla, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-/// 数据单元格：固定列宽、单行截断。
-fn row_cell(text: &str, border: Hsla, color: Hsla) -> AnyElement {
+/// 数据单元格：内容列宽、单行截断；截断时悬浮显示全文。
+fn row_cell(
+    text: &str,
+    width: f32,
+    row: usize,
+    column: usize,
+    border: Hsla,
+    color: Hsla,
+) -> AnyElement {
+    let truncated = estimated_width(text.chars().count()) > width;
+    let tooltip_text = text.to_string();
     div()
+        .id(("json-array-cell", row * 1000 + column))
         .flex()
         .items_center()
         .flex_shrink_0()
-        .w(px(COLUMN_WIDTH))
+        .w(px(width))
         .h_full()
         .px(px(8.))
         .border_r_1()
@@ -423,6 +478,13 @@ fn row_cell(text: &str, border: Hsla, color: Hsla) -> AnyElement {
         .truncate()
         .text_size(px(12.))
         .text_color(color)
+        .when(truncated, |this| {
+            this.tooltip(move |window, cx| {
+                Tooltip::new(tooltip_text.clone())
+                    .max_w(px(480.))
+                    .build(window, cx)
+            })
+        })
         .child(text.to_string())
         .into_any_element()
 }

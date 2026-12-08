@@ -11,9 +11,10 @@ use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, IndexPath, Sizable};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyWindowHandle, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    Styled, Subscription, Task, Window, div, px,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -32,6 +33,7 @@ pub struct SqlFormatterView {
     indent: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     input: gpui::Entity<EditorState>,
     output: gpui::Entity<EditorState>,
+    error: Option<String>,
     minify: bool,
     debounce: Option<Task<()>>,
     run_seq: u64,
@@ -130,6 +132,7 @@ impl SqlFormatterView {
             indent,
             input,
             output,
+            error: None,
             minify: false,
             debounce: None,
             run_seq: 0,
@@ -207,32 +210,37 @@ impl SqlFormatterView {
         .detach();
     }
 
-    /// 按当前输入与配置格式化；空输入清空输出，失败信息写入输出框。
-    pub fn run(&self, window: &mut Window, cx: &mut Context<ToolView>) {
+    /// 按当前输入与配置格式化；空输入清空输出，失败走统一错误条并保留上次结果。
+    pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let text = self.input.read(cx).value().to_string();
         if text.trim().is_empty() {
             self.output
                 .update(cx, |state, cx| state.set_value("", window, cx));
+            self.error = None;
             cx.notify();
             return;
         }
 
-        let value = match sql_fmt::format(
+        match sql_fmt::format(
             &text,
             self.dialect(cx),
             self.case(cx),
             self.indent(cx),
             self.minify,
         ) {
-            Ok(value) => value,
-            Err(message) => i18n::t_with(
-                i18n::current(),
-                "tools.sql_formatter.format_failed",
-                &[("message", &message)],
-            ),
-        };
-        self.output
-            .update(cx, |state, cx| state.set_value(value, window, cx));
+            Ok(value) => {
+                self.output
+                    .update(cx, |state, cx| state.set_value(value, window, cx));
+                self.error = None;
+            }
+            Err(message) => {
+                self.error = Some(i18n::t_with(
+                    i18n::current(),
+                    "tools.sql_formatter.format_failed",
+                    &[("message", &message)],
+                ));
+            }
+        }
         cx.notify();
     }
 
@@ -353,9 +361,29 @@ impl SqlFormatterView {
                                 theme.popover,
                             ))
                             .child(
-                                div().flex_1().min_h_0().w_full().child(
-                                    Editor::new(&self.output).readonly(true).h_full().w_full(),
-                                ),
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .when_some(self.error.as_deref(), |this, error| {
+                                        this.child(
+                                            div()
+                                                .id("sql-error-scroll")
+                                                .flex_shrink_0()
+                                                .overflow_y_scroll()
+                                                .child(config::error_banner(error, cx)),
+                                        )
+                                    })
+                                    .child(
+                                        div().flex_1().min_h_0().w_full().child(
+                                            Editor::new(&self.output)
+                                                .readonly(true)
+                                                .h_full()
+                                                .w_full(),
+                                        ),
+                                    ),
                             ),
                     ),
                 );

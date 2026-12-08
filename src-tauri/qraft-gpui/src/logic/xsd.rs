@@ -67,7 +67,8 @@ pub fn validate(xsd: &str, xml: &str) -> ValidateOutcome {
         return ValidateOutcome::XsdInvalid(issue);
     }
 
-    let schema_set = match SchemaSetBuilder::new()
+    // XSD 1.1 语义：xs:assert / type alternatives 参与校验（XSD 1.0 模式是其子集）。
+    let schema_set = match SchemaSetBuilder::xsd11()
         .add_source(xsd, "schema.xsd")
         .and_then(xsd_schema::SchemaSetBuilder::compile)
     {
@@ -77,7 +78,10 @@ pub fn validate(xsd: &str, xml: &str) -> ValidateOutcome {
         }
     };
 
-    let validator = SchemaValidator::new(&schema_set, ValidationFlags::default());
+    let validator = SchemaValidator::new(
+        &schema_set,
+        ValidationFlags::default() | ValidationFlags::PROCESS_ASSERTIONS,
+    );
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let mut runtime = validator.start_run(CollectingValidationSink {
@@ -383,6 +387,26 @@ mod tests {
         assert!(matches!(
             validate(bad_type, "<qty>5</qty>"),
             ValidateOutcome::XsdInvalid(_)
+        ));
+    }
+
+    #[test]
+    fn xsd11_assertions_are_enforced() {
+        let schema = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" version="1.1">
+          <xs:element name="person">
+            <xs:complexType>
+              <xs:attribute name="age" type="xs:int"/>
+              <xs:assert test="@age >= 18"/>
+            </xs:complexType>
+          </xs:element>
+        </xs:schema>"#;
+        assert_eq!(
+            validate(schema, r#"<person age="21"/>"#),
+            ValidateOutcome::Valid
+        );
+        assert!(matches!(
+            validate(schema, r#"<person age="7"/>"#),
+            ValidateOutcome::Invalid(issues) if !issues.is_empty()
         ));
     }
 

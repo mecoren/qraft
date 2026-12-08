@@ -12,11 +12,11 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{TextareaState};
+use gpui::component::input::{InputEvent, TextareaState};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -73,6 +73,7 @@ pub struct PublicKeyDecoderView {
     input: gpui::Entity<TextareaState>,
     report: Option<KeyReport>,
     error: Option<String>,
+    _input_sub: Subscription,
 }
 
 impl PublicKeyDecoderView {
@@ -85,20 +86,28 @@ impl PublicKeyDecoderView {
     ) {
         self.input
             .update(cx, |state, cx| state.set_value(text, window, cx));
-        self.report = None;
-        self.error = None;
-        cx.notify();
+        self.parse(cx);
     }
 
-    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+    pub fn new(_lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(i18n::t(lang, "tools.public_key_decoder.title_input"))
+            TextareaState::new(window, cx).placeholder(
+                "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----",
+            )
         });
+        let input_sub =
+            cx.subscribe(&input, |this: &mut ToolView, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.public_key_mut()
+                {
+                    view.parse(cx);
+                }
+            });
         Self {
             input,
             report: None,
             error: None,
+            _input_sub: input_sub,
         }
     }
 
@@ -128,18 +137,7 @@ impl PublicKeyDecoderView {
     }
 
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
-        let actions = vec![config::header_action_disabled(
-            "pk-parse",
-            i18n::t(lang, "tools.public_key_decoder.btn_parse"),
-            Some("play"),
-            false,
-            cx,
-            cx.listener(|this: &mut ToolView, _, _, cx| {
-                if let Some(view) = this.public_key_mut() {
-                    view.parse(cx);
-                }
-            }),
-        )];
+        let actions = Vec::new();
 
         let input_body = div()
             .flex_1()
@@ -177,14 +175,10 @@ impl PublicKeyDecoderView {
         } else if let Some(report) = self.report.as_ref() {
             report_body(report, lang, cx)
         } else {
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(config::empty_hint(
-                    i18n::t(lang, "tools.public_key_decoder.empty_hint"),
-                    cx,
-                ))
-                .into_any_element()
+            config::empty_hint(
+                i18n::t(lang, "tools.public_key_decoder.empty_hint"),
+                cx,
+            )
         };
 
         let output_pane = config::text_pane(

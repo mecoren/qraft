@@ -429,14 +429,24 @@ impl VideoToGifView {
             .flex()
             .items_center()
             .gap(px(6.))
-            .child(Input::new(&self.start).small().w(px(72.)))
+            .child(
+                Input::new(&self.start)
+                    .small()
+                    .w(px(72.))
+                    .disabled(self.source.is_none()),
+            )
             .child(
                 div()
                     .text_size(px(11.))
                     .text_color(theme.muted_foreground)
                     .child("→"),
             )
-            .child(Input::new(&self.end).small().w(px(72.)))
+            .child(
+                Input::new(&self.end)
+                    .small()
+                    .w(px(72.))
+                    .disabled(self.source.is_none()),
+            )
             .children(duration_suffix.map(|suffix| {
                 div()
                     .text_size(px(11.))

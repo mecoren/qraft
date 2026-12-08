@@ -944,7 +944,10 @@ impl RegexTesterView {
 
         let explain = (!live.explain.is_empty()).then(|| {
             div()
+                .id("regex-explain-scroll")
                 .flex_shrink_0()
+                .max_h(px(220.))
+                .overflow_y_scroll()
                 .border_t_1()
                 .border_color(theme.border)
                 .child(

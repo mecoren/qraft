@@ -15,7 +15,7 @@
 
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui::component::input::{Input, InputState, Editor, EditorState};
 use gpui::component::searchable_list::SearchableVec;
@@ -1019,6 +1019,86 @@ fn apply_find_replace(
     Ok(out)
 }
 
+/// 词频：按空白分词，保留首次出现顺序；按次数降序、同频按首次出现排序。
+fn word_frequency(input: &str) -> Vec<(String, usize)> {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for word in input.split_whitespace() {
+        if word.is_empty() {
+            continue;
+        }
+        if let Some(count) = counts.get_mut(word) {
+            *count += 1;
+        } else {
+            counts.insert(word.to_string(), 1);
+            order.push(word.to_string());
+        }
+    }
+    let positions: HashMap<&str, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(index, word)| (word.as_str(), index))
+        .collect();
+    let mut rows: Vec<(String, usize)> = order
+        .iter()
+        .map(|word| {
+            let count = counts.get(word).copied().unwrap_or(0);
+            (word.clone(), count)
+        })
+        .collect();
+    rows.sort_by(|left, right| {
+        right
+            .1
+            .cmp(&left.1)
+            .then_with(|| {
+                positions
+                    .get(left.0.as_str())
+                    .copied()
+                    .unwrap_or(0)
+                    .cmp(&positions.get(right.0.as_str()).copied().unwrap_or(0))
+            })
+    });
+    rows
+}
+
+/// 删除包含关键字的行（大小写不敏感），保留结尾换行形态。
+fn remove_lines_containing(input: &str, keyword: &str) -> String {
+    if keyword.is_empty() {
+        return input.to_string();
+    }
+    let keyword = keyword.to_lowercase();
+    let (lines, ends_with_newline) = split_lines_keep_shape(input);
+    let kept: Vec<String> = lines
+        .into_iter()
+        .filter(|line| !line.to_lowercase().contains(&keyword))
+        .collect();
+    join_lines(&kept, ends_with_newline)
+}
+
+/// 给每行加前缀，保留结尾换行形态。
+fn add_prefix(input: &str, prefix: &str) -> String {
+    if prefix.is_empty() {
+        return input.to_string();
+    }
+    let (lines, ends_with_newline) = split_lines_keep_shape(input);
+    let out: Vec<String> = lines
+        .into_iter()
+        .map(|line| format!("{prefix}{line}"))
+        .collect();
+    join_lines(&out, ends_with_newline)
+}
+
+/// 每行加 `1. ` 形式行号，保留结尾换行形态。
+fn number_lines(input: &str) -> String {
+    let (lines, ends_with_newline) = split_lines_keep_shape(input);
+    let out: Vec<String> = lines
+        .into_iter()
+        .enumerate()
+        .map(|(index, line)| format!("{}. {line}", index + 1))
+        .collect();
+    join_lines(&out, ends_with_newline)
+}
+
 /// 提取预设；`source` 与 Tauri `EXTRACT_PRESETS` 相同（Rust regex 语法兼容）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExtractPreset {
@@ -1166,6 +1246,8 @@ pub struct TextProcessorView {
     extract: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     find: gpui::Entity<InputState>,
     replace: gpui::Entity<InputState>,
+    keyword: gpui::Entity<InputState>,
+    prefix: gpui::Entity<InputState>,
     input: gpui::Entity<EditorState>,
     output: gpui::Entity<EditorState>,
     regex_mode: bool,
@@ -1238,6 +1320,14 @@ impl TextProcessorView {
             InputState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.json_minifier.replace_placeholder"))
         });
+        let keyword = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(i18n::t(lang, "tools.json_minifier.keyword_placeholder"))
+        });
+        let prefix = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(i18n::t(lang, "tools.json_minifier.prefix_placeholder"))
+        });
         let input = cx.new(|cx| {
             EditorState::new(window, cx).line_number(true).language("json")
                 .placeholder(i18n::t(lang, "tools.json_minifier.input_title"))
@@ -1252,6 +1342,8 @@ impl TextProcessorView {
             extract,
             find,
             replace,
+            keyword,
+            prefix,
             input,
             output,
             regex_mode: true,
@@ -1414,6 +1506,92 @@ impl TextProcessorView {
         cx.notify();
     }
 
+    /// 词频统计：`值\t次数` 逐行写入输出。
+    pub fn run_word_frequency(
+        &mut self,
+        _lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.error = None;
+        self.status = None;
+        let text = self.input_text(cx);
+        if text.is_empty() {
+            cx.notify();
+            return;
+        }
+        let output = word_frequency(&text)
+            .into_iter()
+            .map(|(word, count)| format!("{word}\t{count}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.set_output(output, window, cx);
+        cx.notify();
+    }
+
+    /// 删除包含关键字的行（大小写不敏感）。
+    pub fn run_remove_lines_containing(
+        &mut self,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.error = None;
+        self.status = None;
+        let text = self.input_text(cx);
+        if text.is_empty() {
+            cx.notify();
+            return;
+        }
+        let keyword = self.keyword.read(cx).value().to_string();
+        if keyword.is_empty() {
+            self.status = Some(
+                i18n::t(lang, "tools.json_minifier.toast_keyword_empty").to_string(),
+            );
+            cx.notify();
+            return;
+        }
+        self.set_output(remove_lines_containing(&text, &keyword), window, cx);
+        cx.notify();
+    }
+
+    /// 给每行加前缀（空前缀不执行）。
+    pub fn run_add_prefix(
+        &mut self,
+        _lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.error = None;
+        self.status = None;
+        let text = self.input_text(cx);
+        let prefix = self.prefix.read(cx).value().to_string();
+        if text.is_empty() || prefix.is_empty() {
+            cx.notify();
+            return;
+        }
+        self.set_output(add_prefix(&text, &prefix), window, cx);
+        cx.notify();
+    }
+
+    /// 每行加 `1. ` 形式行号。
+    pub fn run_number_lines(
+        &mut self,
+        _lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.error = None;
+        self.status = None;
+        let text = self.input_text(cx);
+        if text.is_empty() {
+            cx.notify();
+            return;
+        }
+        self.set_output(number_lines(&text), window, cx);
+        cx.notify();
+    }
+
     pub fn use_output_as_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let output = self.output_text(cx);
         if output.is_empty() {
@@ -1525,6 +1703,66 @@ impl TextProcessorView {
                 
             );
 
+        let input_empty = self.input_text(cx).is_empty();
+        let keyword_empty = self.keyword.read(cx).value().is_empty();
+        let prefix_empty = self.prefix.read(cx).value().is_empty();
+        let advanced_control = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(8.))
+            .gap_y(px(6.))
+            .child(config::header_action_disabled(
+                "textproc-wordfreq",
+                i18n::t(lang, "tools.json_minifier.btn_wordfreq"),
+                Some("chart-bar"),
+                input_empty,
+                cx,
+                cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_processor_mut() {
+                        view.run_word_frequency(lang, window, cx);
+                    }
+                }),
+            ))
+            .child(Input::new(&self.keyword).small().w(px(120.)))
+            .child(config::header_action_disabled(
+                "textproc-remove-containing",
+                i18n::t(lang, "tools.json_minifier.btn_remove_containing"),
+                Some("eraser"),
+                input_empty || keyword_empty,
+                cx,
+                cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_processor_mut() {
+                        view.run_remove_lines_containing(lang, window, cx);
+                    }
+                }),
+            ))
+            .child(Input::new(&self.prefix).small().w(px(100.)))
+            .child(config::header_action_disabled(
+                "textproc-add-prefix",
+                i18n::t(lang, "tools.json_minifier.btn_add_prefix"),
+                Some("replace"),
+                input_empty || prefix_empty,
+                cx,
+                cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_processor_mut() {
+                        view.run_add_prefix(lang, window, cx);
+                    }
+                }),
+            ))
+            .child(config::header_action_disabled(
+                "textproc-number-lines",
+                i18n::t(lang, "tools.json_minifier.btn_number_lines"),
+                Some("list-ordered"),
+                input_empty,
+                cx,
+                cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.text_processor_mut() {
+                        view.run_number_lines(lang, window, cx);
+                    }
+                }),
+            ));
+
         let rows = vec![
             config::config_row(
                 i18n::t(lang, "tools.json_minifier.row_transform"),
@@ -1542,6 +1780,12 @@ impl TextProcessorView {
                 i18n::t(lang, "tools.json_minifier.row_extract"),
                 Some(i18n::t(lang, "tools.json_minifier.row_extract_hint")),
                 extract_control.into_any_element(),
+                cx,
+            ),
+            config::config_row(
+                i18n::t(lang, "tools.json_minifier.row_advanced"),
+                Some(i18n::t(lang, "tools.json_minifier.row_advanced_hint")),
+                advanced_control.into_any_element(),
                 cx,
             ),
         ];
@@ -1828,6 +2072,25 @@ mod tests {
             extract_pattern("\"hello\" and \"world\"", ExtractPreset::Quoted).unwrap(),
             "hello\nworld"
         );
+    }
+
+    #[test]
+    fn advanced_line_operations_match_tauri() {
+        assert_eq!(number_lines("a\nb\n"), "1. a\n2. b\n");
+        assert_eq!(add_prefix("a\nb", "> "), "> a\n> b");
+        assert_eq!(
+            remove_lines_containing("keep\nDrop me\ndrop too\nkeep2\n", "DROP"),
+            "keep\nkeep2\n"
+        );
+        assert_eq!(
+            word_frequency("b a b c a b"),
+            vec![
+                ("b".to_string(), 3),
+                ("a".to_string(), 2),
+                ("c".to_string(), 1),
+            ]
+        );
+        assert_eq!(word_frequency("  "), Vec::new());
     }
 
     #[test]

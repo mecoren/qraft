@@ -13,8 +13,7 @@ use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::{ActiveTheme, Disableable, Sizable};
+use gpui::component::ActiveTheme;
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ObjectFit,
     ParentElement, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px,
@@ -143,50 +142,42 @@ impl ImageMetadataView {
 
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
-        let file_actions = div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(
-                Button::new("image-metadata-pick")
-                    .small()
-                    .primary()
-                    .label(i18n::t(lang, "tools.image_metadata.open_file"))
-                    .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.image_metadata_mut() {
-                            view.pick_file(cx);
-                        }
-                    })),
-            )
-            .child(
-                Button::new("image-metadata-paste")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "chrome.paste_image"))
-                    .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.image_metadata_mut() {
-                            view.load_clipboard(cx);
-                        }
-                    })),
-            )
-            .child(
-                Button::new("image-metadata-clear")
-                    .small()
-                    .ghost()
-                    .label(i18n::t(lang, "tools.image_metadata.clear"))
-                    .disabled(self.file.is_none())
-                    .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                        if let Some(view) = this.image_metadata_mut() {
-                            view.clear(cx);
-                        }
-                    })),
-            );
-        let rows = vec![config::config_row(
-            i18n::t(lang, "tools.image_metadata.title_preview"),
-            None,
-            file_actions.into_any_element(),
-            cx,
-        )];
+        let preview_actions = vec![
+            config::header_action(
+                "image-metadata-open",
+                i18n::t(lang, "tools.image_metadata.open_file"),
+                Some("folder-open"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.image_metadata_mut() {
+                        view.pick_file(cx);
+                    }
+                }),
+            ),
+            config::header_action(
+                "image-metadata-paste",
+                i18n::t(lang, "chrome.paste_image"),
+                Some("clipboard"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.image_metadata_mut() {
+                        view.load_clipboard(cx);
+                    }
+                }),
+            ),
+            config::header_action_disabled(
+                "image-metadata-clear",
+                i18n::t(lang, "tools.image_metadata.clear"),
+                Some("x"),
+                self.file.is_none(),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.image_metadata_mut() {
+                        view.clear(cx);
+                    }
+                }),
+            ),
+        ];
 
         let preview_body = self.file.as_ref().map_or_else(
             || {
@@ -196,7 +187,7 @@ impl ImageMetadataView {
                     .flex_1()
                     .min_h_0()
                     .child(config::empty_hint(
-                        i18n::t(lang, "tools.image_metadata.empty_hint"),
+                        i18n::t(lang, "tools.image_metadata.dropzone_hint"),
                         cx,
                     ))
                     .into_any_element()
@@ -210,7 +201,7 @@ impl ImageMetadataView {
                             .flex_1()
                             .min_h_0()
                             .child(config::empty_hint(
-                                i18n::t(lang, "tools.image_metadata.empty_hint"),
+                                i18n::t(lang, "tools.image_metadata.dropzone_hint"),
                                 cx,
                             ))
                             .into_any_element()
@@ -221,7 +212,7 @@ impl ImageMetadataView {
         );
         let preview_pane = config::text_pane(
             i18n::t(lang, "tools.image_metadata.title_preview").to_string(),
-            Vec::new(),
+            preview_actions,
             preview_body,
             cx,
         );
@@ -307,7 +298,6 @@ impl ImageMetadataView {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(config::config_section("", rows, cx))
             .child(div().flex_1().min_h_0().child(split))
             .into_any_element()
     }

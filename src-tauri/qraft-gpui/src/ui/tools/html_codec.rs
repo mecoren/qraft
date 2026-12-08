@@ -1,6 +1,6 @@
 //! HTML 编码/解码（M3）：方向 + 转义级别，左右分栏。
 
-use gpui::component::input::{Editor, EditorState};
+use gpui::component::input::EditorState;
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::tab::{Tab, TabBar};
@@ -114,13 +114,7 @@ impl HtmlCodecView {
             .w_full()
             .min_h_0()
             .child(input_header)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(Editor::new(&self.input).h_full().w_full()),
-            );
+            .child(config::code_editor(&self.input, false, 2, cx));
 
         let actions = vec![
             config::header_action_disabled("html-run", i18n::t(lang, "tools.html_codec.label_convert"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
@@ -152,13 +146,7 @@ impl HtmlCodecView {
             .w_full()
             .min_h_0()
             .child(output_header)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
-            );
+            .child(config::code_editor(&self.output, true, 2, cx));
 
         let half = ((crate::ui::tools::config::viewport_size(window).0 - 300.) / 2.).max(180.);
         let split = gpui::component::h_resizable("html-split")

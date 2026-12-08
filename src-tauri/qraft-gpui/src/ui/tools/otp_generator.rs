@@ -25,6 +25,7 @@ use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, IndexPath, Sizable};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement,
     ParentElement, StatefulInteractiveElement, Styled, Task, Window, div, px,
@@ -219,7 +220,9 @@ impl OtpGeneratorView {
                         cx.notify();
                     })),
             )
-            .child(Input::new(&self.verify_code).small().w(px(180.)))
+            .when(self.verify_enabled, |this| {
+                this.child(Input::new(&self.verify_code).small().w(px(180.)))
+            })
             .into_any_element();
         rows.push(config::config_row(
             i18n::t(lang, "tools.otp_generator.caption_verify"),

@@ -205,18 +205,21 @@ impl IpParserView {
                 .items_center()
                 .gap(px(6.))
                 .child(Input::new(&self.input).small().w(px(320.)))
-                .child(
-                    Button::new("ip-parse")
-                        .small()
-                        .primary()
-                        .label(i18n::t(lang, "tools.jwt_parser.parse"))
-                        .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                            if let Some(view) = this.ip_parser_mut() {
-                                view.parse(cx);
+                .child(config::header_action_disabled(
+                    "ip-copy-input",
+                    i18n::t(lang, "chrome.copy"),
+                    Some("copy"),
+                    input_text.trim().is_empty(),
+                    cx,
+                    cx.listener(|this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.ip_parser_mut() {
+                            let value = view.input.read(cx).value().trim().to_string();
+                            if !value.is_empty() {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                             }
-                            cx.notify();
-                        })),
-                )
+                        }
+                    }),
+                ))
                 .into_any_element(),
             cx,
         )];

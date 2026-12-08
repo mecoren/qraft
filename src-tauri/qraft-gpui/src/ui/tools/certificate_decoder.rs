@@ -1403,7 +1403,10 @@ fn dump_tlv(tlv: Tlv<'_>, depth: usize, out: &mut String) {
         asn1_tag_label(tlv.tag),
         tlv.value.len()
     );
-    if tlv.tag & 0x20 == 0 {
+    // OCTET STRING 内嵌的 DER（如扩展值、PKCS#8 私钥）二次展开，对齐 Tauri
+    // 的 `toString('asn')`；普通二进制不会被误判（要求整段是已知构造类型）。
+    let nested_octets = tlv.tag == 0x04 && looks_like_nested_der(tlv.value);
+    if tlv.tag & 0x20 == 0 && !nested_octets {
         return;
     }
     if depth >= MAX_DEPTH {
@@ -1420,6 +1423,29 @@ fn dump_tlv(tlv: Tlv<'_>, depth: usize, out: &mut String) {
             }
         }
     }
+}
+
+/// 判断 OCTET STRING 内容是否整段为已知构造类型的 DER；用于避免把任意
+/// 二进制（哈希、密钥材料）误当 ASN.1 展开。
+fn looks_like_nested_der(bytes: &[u8]) -> bool {
+    let Some(first) = bytes.first().copied() else {
+        return false;
+    };
+    let constructed = first == 0x30
+        || first == 0x31
+        || (0xA0..=0xBF).contains(&first);
+    if !constructed {
+        return false;
+    }
+    let mut reader = DerReader::new(bytes);
+    let mut count = 0usize;
+    while !reader.is_empty() {
+        if reader.read_tlv().is_err() {
+            return false;
+        }
+        count += 1;
+    }
+    count > 0
 }
 
 const fn asn1_tag_label(tag: u8) -> &'static str {
@@ -1874,6 +1900,22 @@ X1/Tq27eJTt1qasfVk3vzf5HZA==
         assert!(report.asn1_text.contains("SEQUENCE"));
         assert!(report.asn1_text.contains("OBJECT IDENTIFIER"));
         assert!(report.asn1_text.lines().count() > 20);
+    }
+
+    #[test]
+    fn asn1_expands_nested_der_in_octet_string() {
+        let nested = sequence(&[integer(&[5])]);
+        let text = format_asn1(&octet_string(&nested));
+        assert!(text.contains("OCTET STRING"));
+        assert!(text.contains("SEQUENCE"));
+        assert!(text.contains("INTEGER"));
+    }
+
+    #[test]
+    fn asn1_leaves_plain_octet_string_unexpanded() {
+        let text = format_asn1(&octet_string(&[0x01, 0x02, 0x03, 0x04]));
+        assert!(text.contains("OCTET STRING"));
+        assert!(!text.contains("BOOLEAN"));
     }
 
     #[test]
