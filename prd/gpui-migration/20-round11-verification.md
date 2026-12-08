@@ -83,14 +83,14 @@
 | `cargo clippy -p qraft-gpui --all-targets -- -D warnings` | 通过 |
 | workspace `cargo clippy --all-targets -- -D warnings` | 通过（仅既有 manifest 未用依赖提示） |
 | `cargo test -p qraft-gpui` | 456 passed / 0 failed |
-| `cargo test -p qraft -p qraft-core -p qraft-runtime --locked` | root 集成 13、core 261、runtime 82 全绿 |
+| `cargo test -p qraft -p qraft-core -p qraft-runtime --locked` | root 85 单测 + 31 集成（1 ignored）、core 261、runtime 82 全绿；doc-tests 0 |
 | `pnpm prettier --check "src/**/*.{ts,tsx,css}"` | 通过（CI 同口径）；本轮新增/修改的 8 个 tool locale JSON 也经 `prettier --write` 格式化 |
 | `pnpm lint` | 0 error / 159 既有 warning |
 | `pnpm typecheck` | 通过 |
 | `pnpm test`（全量） | 190 文件 / 2217 用例通过 |
 | `gen-gpui-i18n.mjs --check` | 2243 keys 一致 |
 | `check-gpui-tools` / `check-gpui-ledger --strict` | 43/43；1267 行通过 |
-| 43 工具 release 冒烟 | `TOTAL 43 FAIL 0` ×2（2026-12-09，`C:\wt\release\qraft-gpui.exe`） |
+| 43 工具 release 冒烟 | `TOTAL 43 FAIL 0` ×2（2026-12-09，最终二进制，`C:\wt\release\qraft-gpui.exe`） |
 
 ## 5. 性能
 
@@ -100,16 +100,16 @@
 
 | 轮次 | 外部可见 | first-frame | window-open | RSS | 空闲 CPU |
 | ---- | -------- | ----------- | ----------- | --- | -------- |
-| 1 | 591 ms* | 380 ms | 413 ms | 68.0 MB | 0.00% |
-| 2 | 463 ms | 377 ms | 408 ms | 67.9 MB | 0.00% |
-| 3 | 460 ms | 428 ms | 468 ms | 68.0 MB | 0.16% |
+| 1 | 507 ms* | 313 ms | 346 ms | 68.0 MB | 0.16% |
+| 2 | 358 ms | 283 ms | 310 ms | 68.0 MB | 0.00% |
+| 3 | 337 ms | 311 ms | 333 ms | 68.1 MB | 0.00% |
 
 - *首轮外部可见含 Defender 扫描新 exe，不计入中位数。
-- 首帧中位数 **380 ms**（目标 ≤550 ms）✓；RSS **68.0 MB**（≤100 MB）✓；
-  空闲 CPU **0.00%**（≤1.0%）✓。
-- 条件备注：测量时机器上另有项目并行构建（总 CPU 约 38–100%），比第十轮环境更吵；
-  同一二进制在较安静窗口的单次读数曾到 318–336 ms。
-- 相对第十轮（335–359 ms / 76.7 MB）同负载下首帧仍在预算内、内存下降约 9 MB；
+- 首帧中位数 **311 ms**（目标 ≤550 ms）✓；window-open 中位 333 ms；RSS **68.0 MB**（≤100 MB）✓；
+  空闲 CPU **≤0.16%**（≤1.0%）✓。
+- 条件备注：上方为安静窗口的最终读数；此前与另一项目并行构建（总 CPU 38–100%）时的
+  三轮读数为 380/377/428 ms（中位 380 ms），同样在预算内。
+- 相对第十轮（first-frame 324–359 ms / RSS 76.2–76.7 MB）首帧与内存均下降约 13–48 ms / 8.7 MB；
   工具卡阴影、Logo 资产与统一状态栏未造成可测回退。
 - 同机 Argus 相对对照仍无法取得（Argus 使用单实例与 window-probe 驱动），
   以绝对门槛 + 第十轮基线验收，与第十轮口径一致。
