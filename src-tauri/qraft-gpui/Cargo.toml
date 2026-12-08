@@ -16,7 +16,7 @@ path = "src/main.rs"
 [target.'cfg(windows)'.dependencies]
 # 唯一直接依赖：gpui-kit 把 gpui-pre / gpui-base / gpui-component 钉在同一组版本上。
 # 不要直接依赖 gpui-pre：升级时三者必须一起动。
-gpui = { package = "gpui-kit", version = "=0.11.0", features = ["syntect"] }
+gpui = { package = "gpui-kit", version = "=0.12.0", features = ["syntect"] }
 qraft-core = { path = "../qraft-core" }
 qraft-runtime = { path = "../qraft-runtime" }
 anyhow = "1"
@@ -42,10 +42,11 @@ num-traits = "0.2"
 serde_yaml = "0.9"
 toml = { version = "0.8", features = ["preserve_order"] }
 quick-xml = "0.38"
-# SQL 方言格式化：npm sql-formatter 的 Rust 移植（Generic / PostgreSQL / SQL Server）。
+# SQL 方言格式化：npm sql-formatter 的 Rust 移植；本地 vendor 补丁补齐 12 方言词法。
 sqlformat = "0.5"
-# 真实 XSD 1.0 校验（纯 Rust，替代 Tauri 侧 libxml2 WASM）。
-xsd-schema = "0.4"
+# 真实 XSD 1.0 / 1.1 校验（纯 Rust，替代 Tauri 侧 libxml2 WASM）；
+# xsd11 启用 xs:assert / type alternatives 与内置 XPath 2.0 引擎。
+xsd-schema = { version = "0.4", features = ["xsd11"] }
 aes-gcm = "0.10"
 pbkdf2 = "0.12"
 chrono = "0.4"
@@ -98,7 +99,7 @@ windows-sys = { version = "0.59", features = [
 
 [target.'cfg(windows)'.dev-dependencies]
 # 同一包在测试构建里启用 test-support；正常二进制不受影响。
-gpui = { package = "gpui-kit", version = "=0.11.0", features = ["test-support", "syntect"] }
+gpui = { package = "gpui-kit", version = "=0.12.0", features = ["test-support", "syntect"] }
 tempfile = "3.10"
 
 [lints.clippy]

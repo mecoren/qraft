@@ -146,3 +146,13 @@ strip = "symbols"
 members = ["qraft-core", "qraft-runtime", "qraft-gpui"]
 default-members = [".", "qraft-core", "qraft-runtime"]
 resolver = "3"
+exclude = ["vendor/gpui-pre", "vendor/gpui-pre-windows", "vendor/sqlformat"]
+
+# GPUI 0.3.15 的本地补丁快照（来源见 vendor/gpui-pre/ARGUS-PATCHES.md）：
+# Windows 按需帧时钟（空闲不再每 vblank 重绘）与绘制期 paint_transform
+# （浮层 96%→100% 缩放不回流）。qraft-gpui 经 gpui-kit 0.12 锁定 0.3.15。
+[patch.crates-io]
+gpui-pre = { path = "vendor/gpui-pre" }
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+# SQL 方言词法数据（npm sql-formatter 15.x 的 clause 集），排版仍由 0.5.1 完成。
+sqlformat = { path = "vendor/sqlformat" }
