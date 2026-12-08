@@ -83,6 +83,8 @@ const TITLE_MAX: usize = 32;
 const TITLE_MIN_CHARS: usize = 3;
 /// 「只看差异」在差异行前后保留的上下文行数。
 const HIDE_UNCHANGED_CONTEXT: usize = 3;
+/// 展开差异列表时占用的固定高度（编辑器保持剩余满高）。
+const DIFF_LIST_HEIGHT: f32 = 240.;
 
 /// 文本比较两侧装饰集合的字节区间（左 / 右）；仅无头测试使用。
 #[cfg(test)]
@@ -269,6 +271,8 @@ pub struct TextCompareView {
     compared: bool,
     truncated: bool,
     hide_unchanged: bool,
+    /// 底部对齐差异列表是否展开；默认收起，主区保持 Tauri 同款满高双编辑器。
+    diff_list_open: bool,
     /// 主区视图模式（并排 / 行内）。
     view_mode: CompareViewMode,
     /// 并排模式滚动同步开关（行内模式无意义）。
@@ -320,6 +324,7 @@ impl TextCompareView {
             compared: false,
             truncated: false,
             hide_unchanged: false,
+            diff_list_open: false,
             view_mode: CompareViewMode::SideBySide,
             sync_scroll: true,
             visible_rows: Arc::new(Vec::new()),
@@ -716,6 +721,49 @@ impl TextCompareView {
             self.scroll_to_block(index);
         }
         cx.notify();
+    }
+
+    /// 展开 / 收起底部对齐差异列表（收起后编辑器回到满高）。
+    fn toggle_diff_list(&mut self, cx: &mut Context<ToolView>) {
+        self.diff_list_open = !self.diff_list_open;
+        cx.notify();
+    }
+
+    /// 把剪贴板文本填入指定侧（对齐 Tauri 编辑器的粘贴动作）。
+    fn paste_side(&mut self, side: BlockSide, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(text) = read_clipboard_text() else {
+            return;
+        };
+        self.set_side_text(side, text, window, cx);
+    }
+
+    /// 清空指定侧输入（对齐 Tauri 编辑器的清除动作）。
+    fn clear_side(&mut self, side: BlockSide, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.set_side_text(side, String::new(), window, cx);
+    }
+
+    fn set_side_text(
+        &mut self,
+        side: BlockSide,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(id) = self.active.clone() else {
+            return;
+        };
+        let Some(index) = self.doc_index(&id) else {
+            return;
+        };
+        let editor = match side {
+            BlockSide::Original => self.docs[index].original.clone(),
+            BlockSide::Modified => self.docs[index].modified.clone(),
+        };
+        editor.update(cx, |state, cx| state.set_value(text, window, cx));
+        self.user_touched = true;
+        self.notice = None;
+        self.run_active(cx);
+        self.schedule_persist(cx);
     }
 
     /// 差异导航：F7 / Shift+F7 与工具栏上一处 / 下一处共用。
@@ -1219,20 +1267,19 @@ impl TextCompareView {
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
-        let editor_height = (crate::ui::tools::config::viewport_size(window).1 * 0.42).clamp(150., 460.);
-        // 行内视图自带“只看差异”折叠；并排模式没有 view zone，开启隐藏后
-        // 收起编辑区、把整块高度让给下方对齐差异列表（关闭开关恢复编辑）。
+        // 主区始终是满高双编辑器（对齐 Tauri TextDiffView）：差异行经装饰画在
+        // 编辑器内，底部对齐列表默认收起、按需展开。
         let editors = match self.view_mode {
-            CompareViewMode::Inline => Some(render_inline(self, lang, cx)),
-            CompareViewMode::SideBySide if self.hide_unchanged => None,
-            CompareViewMode::SideBySide => Some(render_editors(
+            CompareViewMode::Inline => render_inline(self, lang, cx),
+            CompareViewMode::SideBySide => render_editors(
                 self,
                 lang,
                 crate::ui::tools::config::viewport_size(window).0,
                 cx,
-            )),
+            ),
         };
-        let result_pane = render_result_pane(self, lang, cx);
+        let result_pane = (self.view_mode == CompareViewMode::SideBySide && self.diff_list_open)
+            .then(|| render_result_pane(self, lang, cx));
 
         let mut root = div()
             .id("text-compare")
@@ -1278,15 +1325,15 @@ impl TextCompareView {
                 }
             },
         ))
-        .children(editors.map(|editors| {
+        .child(div().flex_1().min_h_0().w_full().child(editors))
+        .children(result_pane.map(|pane| {
             div()
                 .flex_shrink_0()
-                .h(px(editor_height))
+                .h(px(DIFF_LIST_HEIGHT))
                 .min_h_0()
                 .w_full()
-                .child(editors)
+                .child(pane)
         }))
-        .child(div().flex_1().min_h_0().child(result_pane))
         .bg(theme.background)
         .into_any_element()
     }
@@ -1662,6 +1709,12 @@ fn sanitize_file_name(name: &str) -> String {
     }
 }
 
+/// 读取系统剪贴板文本；不可用时返回 `None`。
+fn read_clipboard_text() -> Option<String> {
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    clipboard.get_text().ok()
+}
+
 /// Tab 栏：`h-7` 全高 Tab、激活 3px 主色底条、横向滚动 + 固定「+」。
 fn render_tab_bar(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
@@ -1875,7 +1928,7 @@ fn render_tab(
         .into_any_element()
 }
 
-/// 工具栏：三个忽略开关 + 交换两侧 + 导出补丁。
+/// 工具栏：三个忽略开关 + 交换两侧 + 导出补丁（26px，与结果面板标题栏同高）。
 fn render_toolbar(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
     let mut bar = div()
@@ -1883,7 +1936,7 @@ fn render_toolbar(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) ->
         .flex()
         .items_center()
         .gap(px(6.))
-        .h(px(28.))
+        .h(px(26.))
         .px(px(8.))
         .border_b_1()
         .border_color(theme.border)
@@ -2110,6 +2163,28 @@ fn render_editors(
             }),
         ),
         config::header_action(
+            "tc-paste-left",
+            i18n::t(lang, "chrome.code_editor.paste"),
+            Some("clipboard"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.text_compare_mut() {
+                    view.paste_side(BlockSide::Original, window, cx);
+                }
+            }),
+        ),
+        config::header_action(
+            "tc-clear-left",
+            i18n::t(lang, "chrome.code_editor.clear"),
+            Some("x"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.text_compare_mut() {
+                    view.clear_side(BlockSide::Original, window, cx);
+                }
+            }),
+        ),
+        config::header_action(
             "tc-copy-left",
             i18n::t(lang, "chrome.copy"),
             Some("copy"),
@@ -2126,7 +2201,56 @@ fn render_editors(
             }),
         ),
     ];
-    let right_actions = vec![
+
+    // 修改侧标题栏承载差异统计与列表折叠开关（对齐 Tauri 把统计放在修改侧标题）。
+    let stats_text = if !view.compared {
+        String::new()
+    } else if view.truncated {
+        i18n::t(lang, "tools.text_compare.degraded_badge").to_string()
+    } else if view.rows.is_empty() {
+        i18n::t(lang, "tools.text_compare.diff_none").to_string()
+    } else {
+        // 相似度已 clamp 到 0..=1，百分比取整不会越界；展示用允许截断与符号丢失。
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let percent = (view.similarity.clamp(0.0, 1.0) * 100.).round() as u32;
+        let similarity = i18n::t_with(
+            lang,
+            "tools.text_compare.similarity_value",
+            &[("percent", &percent.to_string())],
+        );
+        format!(
+            "+{} −{} ={} · {similarity}",
+            view.stats.added, view.stats.removed, view.stats.unchanged
+        )
+    };
+    let theme = cx.theme();
+    let mut right_actions = Vec::new();
+    if !stats_text.is_empty() {
+        right_actions.push(
+            div()
+                .flex_shrink_0()
+                .text_size(px(11.))
+                .text_color(theme.muted_foreground)
+                .child(stats_text)
+                .into_any_element(),
+        );
+    }
+    right_actions.push(config::header_action(
+        "tc-toggle-list",
+        i18n::t(lang, "tools.text_compare.result_title"),
+        Some(if view.diff_list_open {
+            "chevron-down"
+        } else {
+            "chevron-up"
+        }),
+        cx,
+        cx.listener(|this: &mut ToolView, _, _, cx| {
+            if let Some(view) = this.text_compare_mut() {
+                view.toggle_diff_list(cx);
+            }
+        }),
+    ));
+    right_actions.extend([
         config::header_action(
             "tc-open-modified",
             i18n::t(lang, "chrome.code_editor.open_file"),
@@ -2135,6 +2259,28 @@ fn render_editors(
             cx.listener(|this: &mut ToolView, _, window, cx| {
                 if let Some(view) = this.text_compare_mut() {
                     view.pick_file(BlockSide::Modified, window, cx);
+                }
+            }),
+        ),
+        config::header_action(
+            "tc-paste-right",
+            i18n::t(lang, "chrome.code_editor.paste"),
+            Some("clipboard"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.text_compare_mut() {
+                    view.paste_side(BlockSide::Modified, window, cx);
+                }
+            }),
+        ),
+        config::header_action(
+            "tc-clear-right",
+            i18n::t(lang, "chrome.code_editor.clear"),
+            Some("x"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.text_compare_mut() {
+                    view.clear_side(BlockSide::Modified, window, cx);
                 }
             }),
         ),
@@ -2154,7 +2300,7 @@ fn render_editors(
                 }
             }),
         ),
-    ];
+    ]);
 
     let left_body = div()
         .flex_1()
@@ -2186,45 +2332,18 @@ fn render_editors(
         viewport_width,
         left_pane,
         right_pane,
+        cx,
     )
 }
 
-/// 差异结果面板：26px 标题栏（统计 / 导航 / 只看差异 / 块拷贝）+ 行列表 + 状态栏。
-fn render_result_pane(
-    view: &TextCompareView,
-    lang: Lang,
-    cx: &Context<ToolView>,
-) -> AnyElement {
+/// 差异结果面板（可折叠）：26px 标题栏（块拷贝 / 导航 / 只看差异 / 收起）+ 行列表。
+fn render_result_pane(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
     let current_block = view.current_block.and_then(|index| view.blocks.get(index));
     let can_copy_from_original = current_block.is_some_and(|block| block.orig_start.is_some());
     let can_copy_from_modified = current_block.is_some_and(|block| block.mod_start.is_some());
 
-    let title = if !view.compared {
-        i18n::t(lang, "tools.text_compare.result_title").to_string()
-    } else if view.truncated {
-        i18n::t(lang, "tools.text_compare.degraded_badge").to_string()
-    } else if view.rows.is_empty() {
-        i18n::t(lang, "tools.text_compare.diff_none").to_string()
-    } else {
-        let lines = i18n::t_with(
-            lang,
-            "chrome.search_dialog.lines_count",
-            &[("count", &view.rows.len().to_string())],
-        );
-        // 相似度已 clamp 到 0..=1，百分比取整不会越界；展示用允许截断与符号丢失。
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let percent = (view.similarity.clamp(0.0, 1.0) * 100.).round() as u32;
-        let similarity = i18n::t_with(
-            lang,
-            "tools.text_compare.similarity_value",
-            &[("percent", &percent.to_string())],
-        );
-        format!(
-            "{lines} · +{} −{} ={} · {similarity}",
-            view.stats.added, view.stats.removed, view.stats.unchanged
-        )
-    };
+    let title = i18n::t(lang, "tools.text_compare.result_title").to_string();
 
     let actions = vec![
         config::header_action_disabled(
@@ -2283,6 +2402,17 @@ fn render_result_pane(
             cx.listener(|this: &mut ToolView, _, _, cx| {
                 if let Some(view) = this.text_compare_mut() {
                     view.toggle_hide_unchanged(cx);
+                }
+            }),
+        ),
+        config::header_action(
+            "tc-collapse-list",
+            "",
+            Some("chevron-down"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.text_compare_mut() {
+                    view.toggle_diff_list(cx);
                 }
             }),
         ),

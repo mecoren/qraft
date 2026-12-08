@@ -1,13 +1,13 @@
 //! HTML 编码/解码（M3）：方向 + 转义级别，左右分栏。
 
-use gpui::component::input::EditorState;
+use gpui::component::input::{EditorState, InputEvent};
 use gpui::component::searchable_list::SearchableVec;
-use gpui::component::select::{Select, SelectState};
+use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    px,
+    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Subscription,
+    Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -20,6 +20,7 @@ pub struct HtmlCodecView {
     level: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     input: gpui::Entity<EditorState>,
     output: gpui::Entity<EditorState>,
+    _subs: Vec<Subscription>,
 }
 
 impl HtmlCodecView {
@@ -40,11 +41,37 @@ impl HtmlCodecView {
             EditorState::new(window, cx).line_number(true).language("html")
                 .placeholder(i18n::t(lang, "tools.html_codec.title_output"))
         });
+        // Tauri 版输出随输入 / 方向 / 转义级别实时派生；这里订阅三处变化。
+        let input_sub = cx.subscribe_in(
+            &input,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.html_codec_mut()
+                {
+                    view.run(window, cx);
+                }
+            },
+        );
+        let level_sub = cx.subscribe_in(
+            &level,
+            window,
+            |this: &mut ToolView,
+             _,
+             _: &SelectEvent<SearchableVec<&'static str>>,
+             window,
+             cx| {
+                if let Some(view) = this.html_codec_mut() {
+                    view.run(window, cx);
+                }
+            },
+        );
         Self {
             encode_mode: true,
             level,
             input,
             output,
+            _subs: vec![input_sub, level_sub],
         }
     }
 
@@ -58,7 +85,9 @@ impl HtmlCodecView {
 
     pub fn run(&self, window: &mut Window, cx: &mut Context<ToolView>) {
         let input = self.input.read(cx).value().to_string();
-        let value = if self.encode_mode {
+        let value = if input.is_empty() {
+            String::new()
+        } else if self.encode_mode {
             encode(&input, self.mode(cx))
         } else {
             decode(&input)
@@ -73,11 +102,12 @@ impl HtmlCodecView {
         let theme = cx.theme();
         let direction = TabBar::new("html-direction")
             .small()
+            .segmented()
             .selected_index(usize::from(!self.encode_mode))
-            .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
+            .on_click(cx.listener(|this: &mut ToolView, index, window, cx| {
                 if let Some(view) = this.html_codec_mut() {
                     view.encode_mode = *index == 0;
-                    cx.notify();
+                    view.run(window, cx);
                 }
             }))
             .child(Tab::new().label(i18n::t(lang, "tools.html_codec.mode_encode")))
@@ -116,23 +146,15 @@ impl HtmlCodecView {
             .child(input_header)
             .child(config::code_editor(&self.input, false, 2, cx));
 
-        let actions = vec![
-            config::header_action_disabled("html-run", i18n::t(lang, "tools.html_codec.label_convert"), Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.html_codec_mut() {
-                        view.run(window, cx);
-                    }
-                })),
-            
-            config::header_action("html-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
+        // 输出随输入实时派生，标题栏只保留复制动作（对齐 Tauri）。
+        let actions = vec![config::header_action("html-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.html_codec_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                         }
                     }
-                })),
-            
-        ];
+                }))];
         let output_header = config::pane_header(
             i18n::t(lang, "tools.html_codec.title_output").to_string(),
             actions,

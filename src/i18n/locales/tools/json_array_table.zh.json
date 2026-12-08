@@ -13,5 +13,8 @@
   "tools.json_array_table.first_row_header_hint": "输入为二维数组时,把第一行作为列名",
   "tools.json_array_table.column_n": "列 {{n}}",
   "tools.json_array_table.copy_tsv": "复制 TSV",
+  "tools.json_array_table.copy_markdown": "复制 Markdown",
+  "tools.json_array_table.download_csv": "下载 CSV",
+  "tools.json_array_table.download_tsv": "下载 TSV",
   "tools.json_array_table.render_limit": "仅渲染前 {{limit}} 行"
 }

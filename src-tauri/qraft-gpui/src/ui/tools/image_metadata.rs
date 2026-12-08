@@ -285,6 +285,7 @@ impl ImageMetadataView {
             crate::ui::tools::config::viewport_size(window).0,
             preview_pane,
             output_pane,
+            cx,
         );
 
         div()

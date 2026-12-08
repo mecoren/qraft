@@ -265,7 +265,11 @@
       "replace_all_done": "已在 {{files}} 个文件中替换 {{count}} 处(未保存,可 Ctrl+Z 撤销)",
       "replace_all_none": "没有可替换的匹配内容",
       "replace_file_done": "已在「{{title}}」中替换 {{count}} 处(未保存,可 Ctrl+Z 撤销)",
-      "replace_file_none": "「{{title}}」中没有可替换的匹配内容"
+      "replace_file_none": "「{{title}}」中没有可替换的匹配内容",
+      "footer_navigate": "导航",
+      "footer_confirm": "确认",
+      "footer_close": "关闭",
+      "results_count": "{{count}} 条结果"
     },
     "command_footer": {
       "navigate": "导航",

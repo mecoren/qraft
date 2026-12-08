@@ -1,10 +1,10 @@
 //! `NanoID` 生成器（M3）：拒绝采样算法与 TS 版同语义。
 
-use gpui::component::input::{Input, InputState, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    px,
+    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Subscription,
+    Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -17,6 +17,7 @@ pub struct NanoidGeneratorView {
     size: gpui::Entity<InputState>,
     count: gpui::Entity<InputState>,
     output: gpui::Entity<TextareaState>,
+    subscriptions: Vec<Subscription>,
 }
 
 impl NanoidGeneratorView {
@@ -40,12 +41,30 @@ impl NanoidGeneratorView {
             TextareaState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.nanoid_generator.section_hint"))
         });
-        let view = Self {
+        let mut view = Self {
             alphabet,
             size,
             count,
             output,
+            subscriptions: Vec::new(),
         };
+        // 三个输入任一变化都重渲染：参数摘要、合法性提示与生成按钮禁用态随动。
+        let alphabet_sub = cx.subscribe(&view.alphabet, |this: &mut ToolView, _, event, cx| {
+            if matches!(event, InputEvent::Change) && this.nanoid_mut().is_some() {
+                cx.notify();
+            }
+        });
+        let size_sub = cx.subscribe(&view.size, |this: &mut ToolView, _, event, cx| {
+            if matches!(event, InputEvent::Change) && this.nanoid_mut().is_some() {
+                cx.notify();
+            }
+        });
+        let count_sub = cx.subscribe(&view.count, |this: &mut ToolView, _, event, cx| {
+            if matches!(event, InputEvent::Change) && this.nanoid_mut().is_some() {
+                cx.notify();
+            }
+        });
+        view.subscriptions = vec![alphabet_sub, size_sub, count_sub];
         view.generate(window, cx);
         view
     }
@@ -54,27 +73,40 @@ impl NanoidGeneratorView {
         self.alphabet.read(cx).value().to_string()
     }
 
-    pub fn generate(&self, window: &mut Window, cx: &mut Context<ToolView>) {
-        let alphabet = self.alphabet_value(cx);
-        if !validate_alphabet(&alphabet) {
-            return;
-        }
-        let size = self
-            .size
+    /// 解析后的生成长度（与生成时的钳制口径一致）。
+    fn parsed_size(&self, cx: &gpui::App) -> usize {
+        self.size
             .read(cx)
             .value()
             .trim()
             .parse::<usize>()
             .unwrap_or(DEFAULT_SIZE)
-            .clamp(1, 256);
-        let count = self
-            .count
+            .clamp(1, 256)
+    }
+
+    /// 解析后的生成数量（与生成时的钳制口径一致）。
+    fn parsed_count(&self, cx: &gpui::App) -> usize {
+        self.count
             .read(cx)
             .value()
             .trim()
             .parse::<usize>()
             .unwrap_or(5)
-            .clamp(1, 500);
+            .clamp(1, 500)
+    }
+
+    pub fn generate(&self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let alphabet = self.alphabet_value(cx);
+        if !validate_alphabet(&alphabet) {
+            // 生成按钮已禁用；这里兜底清空旧结果，让错误条成为唯一可见反馈。
+            self.output.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+            });
+            cx.notify();
+            return;
+        }
+        let size = self.parsed_size(cx);
+        let count = self.parsed_count(cx);
         let lines: Vec<String> = (0..count).map(|_| generate(size, &alphabet)).collect();
         self.output.update(cx, |state, cx| {
             state.set_value(lines.join("\n"), window, cx);
@@ -120,87 +152,101 @@ impl NanoidGeneratorView {
             ),
         ];
 
-        // 左：参数摘要 + 字母表校验；右：生成结果（与 Tauri 的左右分栏一致）。
-        let count = self
-            .count
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<usize>()
-            .unwrap_or(5);
-        let size = self
-            .size
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<usize>()
-            .unwrap_or(DEFAULT_SIZE);
+        // 左：参数摘要（长度 / 字母表 / 数量三行）+ 字母表校验；右：生成结果。
+        let summary = |label: &'static str, value: String, mono: bool| {
+            let mut value_el = div()
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.foreground)
+                .child(value);
+            if mono {
+                value_el = value_el.font_family(theme.mono_font_family.clone());
+            }
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(label),
+                )
+                .child(value_el)
+                .into_any_element()
+        };
+        let size_text = {
+            let raw = self.size.read(cx).value().trim().to_string();
+            if raw.is_empty() { "-".to_string() } else { raw }
+        };
+        let alphabet_text = if alphabet.is_empty() {
+            "-".to_string()
+        } else {
+            alphabet
+        };
+        let count_text = self.parsed_count(cx).to_string();
         let mut params_body = div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .w_full()
-            .gap(px(8.))
-            .p(px(12.))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(theme.foreground)
-                    .child(format!(
-                        "{}: {count} · {}: {size}",
-                        i18n::t(lang, "tools.nanoid_generator.count"),
-                        i18n::t(lang, "tools.nanoid_generator.size")
-                    )),
-            )
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .font_family(theme.mono_font_family.clone())
-                    .text_color(theme.muted_foreground)
-                    .child(alphabet),
-            );
+            .gap(px(12.))
+            .p(px(16.))
+            .child(summary(
+                i18n::t(lang, "tools.nanoid_generator.size"),
+                size_text,
+                false,
+            ))
+            .child(summary(
+                i18n::t(lang, "tools.nanoid_generator.alphabet"),
+                alphabet_text,
+                true,
+            ))
+            .child(summary(
+                i18n::t(lang, "tools.nanoid_generator.count"),
+                count_text,
+                false,
+            ));
         if !valid {
             params_body = params_body.child(config::error_banner(
                 i18n::t(lang, "tools.nanoid_generator.alphabet_invalid"),
                 cx,
             ));
         }
+        let generate = config::header_action_disabled(
+            "nanoid-generate",
+            i18n::t(lang, "tools.nanoid_generator.generate"),
+            Some("play"),
+            !valid,
+            cx,
+            cx.listener(|this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.nanoid_mut() {
+                    view.generate(window, cx);
+                }
+            }),
+        );
         let left_pane = config::text_pane(
             i18n::t(lang, "tools.nanoid_generator.params_title").to_string(),
-            Vec::new(),
+            vec![generate],
             params_body.into_any_element(),
             cx,
         );
 
-        let actions = vec![
-            config::header_action_disabled(
-                "nanoid-generate",
-                i18n::t(lang, "tools.nanoid_generator.generate"),
-                Some("play"),
-                !valid,
-                cx,
-                cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.nanoid_mut() {
-                        view.generate(window, cx);
+        let actions = vec![config::header_action(
+            "nanoid-copy",
+            i18n::t(lang, "chrome.copy"),
+            Some("copy"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.nanoid_mut() {
+                    let value = view.output.read(cx).value().to_string();
+                    if !value.is_empty() {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
                     }
-                }),
-            ),
-            config::header_action(
-                "nanoid-copy",
-                i18n::t(lang, "chrome.copy"),
-                Some("copy"),
-                cx,
-                cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.nanoid_mut() {
-                        let value = view.output.read(cx).value().to_string();
-                        if !value.is_empty() {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
-                        }
-                    }
-                }),
-            ),
-        ];
+                }
+            }),
+        )];
         let right_body = div()
             .flex_1()
             .min_h_0()
@@ -218,6 +264,7 @@ impl NanoidGeneratorView {
             crate::ui::tools::config::viewport_size(window).0,
             left_pane,
             right_pane,
+            cx,
         );
 
         div()

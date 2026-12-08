@@ -19,7 +19,7 @@ use crate::ui::shell::{AboutSection, Overlay, OverlayCorner, QraftShell};
 /// 默认尺寸与最小尺寸（与 Tauri `AboutDialog.tsx` 一致）。
 pub const DEFAULT_SIZE: (f32, f32) = (920., 640.);
 pub const MIN_SIZE: (f32, f32) = (560., 420.);
-const MENU_WIDTH: f32 = 200.;
+const MENU_WIDTH: f32 = 176.;
 const RELEASES_URL: &str = "https://github.com/mecoren/qraft/releases";
 
 /// 人类可读字节数（更新包大小）。
@@ -145,7 +145,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(10.))
+        .rounded(px(12.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)
@@ -164,8 +164,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .items_center()
                 .justify_between()
                 .gap(px(8.))
+                .h(px(48.))
                 .px(px(16.))
-                .py(px(10.))
                 .border_b_1()
                 .border_color(theme.border)
                 .cursor(CursorStyle::OpenHand)
@@ -227,6 +227,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .flex_col()
                         .gap(px(2.))
                         .p(px(8.))
+                        .bg(theme.muted.opacity(0.3))
                         .border_r_1()
                         .border_color(theme.border)
                         .children(menu),
@@ -238,8 +239,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .min_w_0()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .p(px(20.))
-                        .child(content),
+                        .p(px(24.))
+                        .child(div().max_w(px(768.)).child(content)),
                 ),
         )
         .children(resize_handles(cx))
@@ -317,10 +318,10 @@ fn menu_item(
         .flex()
         .items_center()
         .gap(px(8.))
-        .h(px(32.))
-        .px(px(8.))
+        .h(px(36.))
+        .px(px(12.))
         .rounded(px(6.))
-        .text_size(px(13.))
+        .text_size(px(14.))
         .when(active, |this| this.bg(theme.primary.opacity(0.12)))
         .text_color(if active {
             theme.primary
@@ -359,15 +360,15 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(64.))
-                .rounded(px(14.))
+                .size(px(80.))
+                .rounded(px(16.))
                 .bg(theme.primary.opacity(0.1))
                 .border_1()
                 .border_color(theme.primary.opacity(0.16))
                 .child(
                     Icon::empty()
                         .path(crate::ui::icon_path("code-xml"))
-                        .size(px(32.))
+                        .size(px(40.))
                         .text_color(theme.primary),
                 ),
         )

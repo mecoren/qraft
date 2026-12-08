@@ -1,7 +1,8 @@
 //! IPv4 子网计算器：CIDR / 点分掩码解析、结果表与子网划分预览。
-//! 行为对齐 Tauri `Ipv4SubnetCalculator.tsx`：前缀选择即时重算，最多展示 8 个子网。
+//! 行为对齐 Tauri `Ipv4SubnetCalculator.tsx`：CIDR 输入即时重算，子网前缀
+//! 选项按基础前缀动态生成（排除自身，/32 不可划分），最多展示 8 个子网。
 
-use gpui::component::input::{Input, InputState};
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::{ActiveTheme, Icon, IndexPath, Sizable};
@@ -15,13 +16,17 @@ use crate::logic::ipv4::{class_key, parse_cidr, scope_key, to_binary, to_ip};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
+/// 子网划分预览最多展示的子网数（与 Tauri `splitSubnet` 的 limit 一致）。
+const SPLIT_PREVIEW_LIMIT: u32 = 8;
+
 pub struct Ipv4SubnetView {
     input: gpui::Entity<InputState>,
     split_prefix: gpui::Entity<SelectState<SearchableVec<String>>>,
+    /// 当前 CIDR 的基础前缀；`None` 表示输入为空或不可解析。
+    info_prefix: Option<u8>,
     lines: Vec<String>,
     error: Option<String>,
-    #[allow(dead_code)] // 持有订阅，Drop 时取消
-    split_sub: Option<Subscription>,
+    subs: Vec<Subscription>,
 }
 
 impl Ipv4SubnetView {
@@ -33,45 +38,88 @@ impl Ipv4SubnetView {
         let split_prefix = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(
-                    (8..=32)
+                    (1..=32)
                         .map(|value| value.to_string())
                         .collect::<Vec<String>>(),
                 ),
-                Some(IndexPath::default().row(8)),
+                Some(IndexPath::default().row(0)),
                 window,
                 cx,
             )
         });
+
         let mut view = Self {
             input,
             split_prefix,
+            info_prefix: None,
             lines: Vec::new(),
             error: None,
-            split_sub: None,
+            subs: Vec::new(),
         };
-        view.split_sub = Some(cx.subscribe(
-            &view.split_prefix,
-            |this: &mut ToolView, _, _: &SelectEvent<SearchableVec<String>>, cx| {
-                if let Some(view) = this.ipv4_mut() {
-                    view.run(cx);
+        let input_sub = cx.subscribe_in(
+            &view.input,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.ipv4_mut()
+                {
+                    view.run(window, cx);
                 }
-                cx.notify();
             },
-        ));
+        );
+        let split_sub = cx.subscribe_in(
+            &view.split_prefix,
+            window,
+            |this: &mut ToolView, _, _: &SelectEvent<SearchableVec<String>>, window, cx| {
+                if let Some(view) = this.ipv4_mut() {
+                    view.run(window, cx);
+                }
+            },
+        );
+        view.subs = vec![input_sub, split_sub];
         view
     }
 
+    /// 按基础前缀重建子网划分下拉项：仅保留更大的前缀；用户已选值仍可用时保留。
+    fn sync_split_options(
+        &mut self,
+        base_prefix: u8,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if self.info_prefix == Some(base_prefix) {
+            return;
+        }
+        self.info_prefix = Some(base_prefix);
+        if base_prefix >= 32 {
+            return;
+        }
+        let items: Vec<String> = ((u32::from(base_prefix) + 1)..=32)
+            .map(|value| value.to_string())
+            .collect();
+        let previous = self.split_prefix.read(cx).selected_value().cloned();
+        let selected = previous
+            .filter(|value| items.contains(value))
+            .unwrap_or_else(|| items[0].clone());
+        self.split_prefix.update(cx, |state, cx| {
+            state.set_items(SearchableVec::new(items), window, cx);
+            state.set_selected_value(&selected, window, cx);
+        });
+    }
+
     #[allow(clippy::too_many_lines)] // 结果表 + 子网划分单一流程
-    pub fn run(&mut self, cx: &mut Context<ToolView>) {
+    pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let text = self.input.read(cx).value().to_string();
         self.error = None;
         if text.trim().is_empty() {
             self.lines.clear();
+            self.info_prefix = None;
             cx.notify();
             return;
         }
         let Some(info) = parse_cidr(&text) else {
             self.lines.clear();
+            self.info_prefix = None;
             self.error = Some(
                 i18n::t(i18n::current(), "tools.ipv4_subnet_calculator.parse_error").to_string(),
             );
@@ -79,6 +127,7 @@ impl Ipv4SubnetView {
             return;
         };
 
+        self.sync_split_options(info.prefix, window, cx);
         let lang = i18n::current();
         let mut lines = Vec::new();
         let mut push = |key: &str, value: String| {
@@ -107,11 +156,11 @@ impl Ipv4SubnetView {
         );
         push(
             "tools.ipv4_subnet_calculator.total_addresses",
-            info.total_addrs.to_string(),
+            format_thousands(info.total_addrs),
         );
         push(
             "tools.ipv4_subnet_calculator.usable_hosts",
-            info.usable_hosts.to_string(),
+            format_thousands(info.usable_hosts),
         );
         push(
             "tools.ipv4_subnet_calculator.prefix_length",
@@ -135,7 +184,7 @@ impl Ipv4SubnetView {
             to_binary(info.netmask),
         );
 
-        // 子网划分：前缀必须大于基础前缀；最多展示 8 个子网（与 Tauri 一致）。
+        // 子网划分：新前缀必须大于基础前缀；最多展示 8 个子网（与 Tauri 一致）。
         let selected = self
             .split_prefix
             .read(cx)
@@ -144,8 +193,12 @@ impl Ipv4SubnetView {
             .unwrap_or_else(|| u32::from(info.prefix) + 1);
         if selected > u32::from(info.prefix) && selected <= 32 {
             let step = 1_u32 << (32 - selected);
-            let total = 1_u32 << (selected - u32::from(info.prefix));
-            let usable = if selected >= 31 { step } else { step - 2 };
+            let total = 1_u64 << (selected - u32::from(info.prefix));
+            let usable = if selected >= 31 {
+                u64::from(step)
+            } else {
+                u64::from(step.saturating_sub(2))
+            };
             lines.push(String::new());
             lines.push(format!(
                 "{} /{}",
@@ -153,17 +206,30 @@ impl Ipv4SubnetView {
                 selected
             ));
             lines.push(format!(
-                "{}: {total}    {}: {usable}",
+                "{}: {}    {}: {}",
                 i18n::t(lang, "tools.ipv4_subnet_calculator.split_subnet_count"),
-                i18n::t(lang, "tools.ipv4_subnet_calculator.split_hosts_per_subnet")
+                format_thousands(total),
+                i18n::t(lang, "tools.ipv4_subnet_calculator.split_hosts_per_subnet"),
+                format_thousands(usable)
             ));
-            for index in 0..total.min(8) {
-                let network = info.network + index * step;
-                let broadcast = network + step - 1;
+            let shown = total.min(u64::from(SPLIT_PREVIEW_LIMIT));
+            if total > shown {
+                lines.push(
+                    i18n::t_with(
+                        lang,
+                        "tools.ipv4_subnet_calculator.split_limit_note",
+                        &[("count", &shown.to_string())],
+                    ),
+                );
+            }
+            for index in 0..shown {
+                let index = u32::try_from(index).unwrap_or(0);
+                let network = info.network.wrapping_add(index.wrapping_mul(step));
+                let broadcast = network.wrapping_add(step - 1);
                 let (first, last) = if selected >= 31 {
                     (network, broadcast)
                 } else {
-                    (network + 1, broadcast - 1)
+                    (network.wrapping_add(1), broadcast.wrapping_sub(1))
                 };
                 lines.push(format!(
                     "{}/{selected}    {} - {}",
@@ -181,38 +247,36 @@ impl Ipv4SubnetView {
     #[allow(clippy::too_many_lines, clippy::option_if_let_else)] // 单一视图树
     pub fn render(&self, lang: Lang, _window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
+        let split_hint = if self.info_prefix == Some(32) {
+            Some(i18n::t(
+                lang,
+                "tools.ipv4_subnet_calculator.split_unavailable",
+            ))
+        } else {
+            None
+        };
+        let split_control: AnyElement = if self.info_prefix.is_some_and(|prefix| prefix < 32) {
+            Select::new(&self.split_prefix)
+                .small()
+                .w(px(120.))
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
         let rows = vec![
             config::config_row(
                 "CIDR",
                 Some(i18n::t(lang, "tools.ipv4_subnet_calculator.cidr_hint")),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(Input::new(&self.input).small().w(px(240.)))
-                    .child(config::header_action_disabled(
-                        "ipv4-run",
-                        i18n::t(lang, "tools.ipv4_subnet_calculator.parse"),
-                        Some("play"),
-                        false,
-                        cx,
-                        cx.listener(|this: &mut ToolView, _, _, cx| {
-                            if let Some(view) = this.ipv4_mut() {
-                                view.run(cx);
-                            }
-                            cx.notify();
-                        }),
-                    ))
+                Input::new(&self.input)
+                    .small()
+                    .w(px(240.))
                     .into_any_element(),
                 cx,
             ),
             config::config_row(
                 i18n::t(lang, "tools.ipv4_subnet_calculator.caption_split"),
-                Some(i18n::t(lang, "tools.ipv4_subnet_calculator.split_new_prefix")),
-                Select::new(&self.split_prefix)
-                    .small()
-                    .w(px(120.))
-                    .into_any_element(),
+                split_hint,
+                split_control,
                 cx,
             ),
         ];
@@ -238,10 +302,7 @@ impl Ipv4SubnetView {
         let body: AnyElement = if let Some(error) = self.error.as_ref() {
             config::error_banner(error, cx)
         } else if self.lines.is_empty() {
-            config::empty_hint(
-                i18n::t(lang, "tools.ipv4_subnet_calculator.cidr_hint"),
-                cx,
-            )
+            config::empty_hint(i18n::t(lang, "tools.ipv4_subnet_calculator.cidr_hint"), cx)
         } else {
             div()
                 .id("ipv4-output")
@@ -316,4 +377,17 @@ impl Ipv4SubnetView {
             )
             .into_any_element()
     }
+}
+
+/// 千分位格式化（Tauri 侧经 `Intl.NumberFormat('en-US')` 展示）。
+fn format_thousands(value: u64) -> String {
+    let digits = value.to_string();
+    let mut output = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            output.push(',');
+        }
+        output.push(ch);
+    }
+    output
 }

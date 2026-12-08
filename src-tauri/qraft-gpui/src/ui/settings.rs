@@ -26,7 +26,7 @@ use crate::ui::shell::{Overlay, OverlayCorner, QraftShell, SettingsMenu, ToolsTa
 /// 默认尺寸与最小尺寸（与 Tauri `SettingsDialog.tsx` 一致）。
 pub const DEFAULT_SIZE: (f32, f32) = (880., 620.);
 pub const MIN_SIZE: (f32, f32) = (520., 400.);
-const MENU_WIDTH: f32 = 176.;
+const MENU_WIDTH: f32 = 208.;
 
 /// 渲染设置面板（含遮罩由 `overlays` 负责）。
 #[allow(clippy::too_many_lines)]
@@ -71,7 +71,7 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(10.))
+        .rounded(px(12.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)
@@ -90,8 +90,8 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                 .items_center()
                 .justify_between()
                 .gap(px(8.))
+                .h(px(48.))
                 .px(px(16.))
-                .py(px(10.))
                 .border_b_1()
                 .border_color(theme.border)
                 .cursor(CursorStyle::OpenHand)
@@ -158,6 +158,7 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                         .flex_col()
                         .gap(px(2.))
                         .p(px(8.))
+                        .bg(theme.muted.opacity(0.3))
                         .border_r_1()
                         .border_color(theme.border)
                         .children(menu),
@@ -169,7 +170,7 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                         .min_w_0()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .p(px(16.))
+                        .p(px(24.))
                         .child(content),
                 ),
         )
@@ -248,10 +249,10 @@ fn menu_item(
         .flex()
         .items_center()
         .gap(px(8.))
-        .h(px(32.))
-        .px(px(8.))
+        .h(px(36.))
+        .px(px(12.))
         .rounded(px(6.))
-        .text_size(px(13.))
+        .text_size(px(14.))
         .when(active, |this| this.bg(theme.primary.opacity(0.12)))
         .text_color(if active {
             theme.primary

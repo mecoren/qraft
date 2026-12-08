@@ -319,6 +319,7 @@ impl ColorConverterView {
             crate::ui::tools::config::viewport_size(window).0,
             preview_pane,
             result_pane,
+            cx,
         );
 
         div()

@@ -83,6 +83,16 @@ pub enum Overlay {
     Search,
 }
 
+/// 命令面板固定操作；与 Tauri `CommandPalette` 的动作顺序保持一致。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaletteAction {
+    Home,
+    History,
+    Settings,
+    Popout,
+    ClearHistory,
+}
+
 /// 浮层与窗口边缘的留白（与 Tauri `useDialogWindow` 的 margin 一致）。
 pub const OVERLAY_MARGIN: f32 = 16.;
 /// 两侧留白之和；预计算避免 clippy 对 `margin * 2` 的浮点融合提示。
@@ -1431,6 +1441,11 @@ impl QraftShell {
         &self.toasts
     }
 
+    /// 剪贴板检测建议（命令面板首组；最多 3 条）。
+    pub fn clipboard_detections(&self) -> &[crate::logic::clipboard_detect::Detection] {
+        &self.clipboard
+    }
+
     /// 右下角 Toast：250ms 滑入，停留 2.5s，167ms 退场；悬停暂停停留计时。
     pub fn push_toast(
         &mut self,
@@ -1646,6 +1661,15 @@ impl QraftShell {
 
     pub const fn global_regex(&self) -> bool {
         self.global_regex
+    }
+
+    /// 文本模式启用正则且当前表达式无法编译；用于禁用态与错误提示。
+    pub fn global_regex_invalid(&self) -> bool {
+        if self.global_mode != SearchMode::Text || !self.global_regex {
+            return false;
+        }
+        let query = self.global_query.trim();
+        !query.is_empty() && regex::Regex::new(query).is_err()
     }
 
     /// 顶部输入框（功能/文本模式共用）。
@@ -2641,14 +2665,28 @@ impl QraftShell {
         self.redraw_region(RegionKind::Overlay, window);
     }
 
-    /// 命令面板固定操作数量（欢迎页 / 历史 / 设置 / 弹出当前工具）。
+    /// 命令面板固定操作；欢迎页 / 历史 / 设置 / 弹出当前工具 / 清空历史。
+    pub fn palette_actions(&self) -> Vec<PaletteAction> {
+        let mut actions = vec![
+            PaletteAction::Home,
+            PaletteAction::History,
+            PaletteAction::Settings,
+        ];
+        if !self.is_popout() && self.current_tool.is_some() {
+            actions.push(PaletteAction::Popout);
+        }
+        actions.push(PaletteAction::ClearHistory);
+        actions
+    }
+
+    /// 命令面板固定操作数量。
     pub fn palette_action_count(&self) -> usize {
-        let can_popout = !self.is_popout() && self.current_tool.is_some();
-        3 + usize::from(can_popout)
+        self.palette_actions().len()
     }
 
     pub fn move_palette_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let count = self.palette_results().len() + self.palette_action_count();
+        let count =
+            self.clipboard.len() + self.palette_results().len() + self.palette_action_count();
         if count == 0 {
             return;
         }
@@ -2663,21 +2701,41 @@ impl QraftShell {
     }
 
     pub fn confirm_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let clipboard_len = self.clipboard.len();
+        if self.palette_selection < clipboard_len {
+            let detection = self.clipboard[self.palette_selection];
+            let text = self.clipboard_text.clone();
+            if !text.is_empty() {
+                self.request_handoff(detection.tool_id, text);
+            }
+            self.overlay = None;
+            self.open_tool(detection.tool_id, window, cx);
+            return;
+        }
+
+        let after_clipboard = self.palette_selection - clipboard_len;
         let results = self.palette_results();
-        if let Some(entry) = results.get(self.palette_selection) {
+        if let Some(entry) = results.get(after_clipboard) {
             let id = entry.id;
             self.overlay = None;
             self.open_tool(id, window, cx);
             return;
         }
-        let action = self.palette_selection.saturating_sub(results.len());
+
+        let action_index = after_clipboard.saturating_sub(results.len());
+        let Some(action) = self.palette_actions().get(action_index).copied() else {
+            return;
+        };
         self.overlay = None;
         match action {
-            0 => self.show_welcome(window, cx),
-            1 => self.show_history(window, cx),
-            2 => self.open_overlay(Overlay::Settings, window, cx),
-            3 => self.open_popout_current(window, cx),
-            _ => {}
+            PaletteAction::Home => self.show_welcome(window, cx),
+            PaletteAction::History => self.show_history(window, cx),
+            PaletteAction::Settings => self.open_overlay(Overlay::Settings, window, cx),
+            PaletteAction::Popout => self.open_popout_current(window, cx),
+            PaletteAction::ClearHistory => {
+                self.redraw_region(RegionKind::Overlay, window);
+                self.clear_history(window, cx);
+            }
         }
     }
 
@@ -2688,7 +2746,7 @@ impl QraftShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.palette_selection = self.palette_results().len() + index;
+        self.palette_selection = self.clipboard.len() + self.palette_results().len() + index;
         self.confirm_palette(window, cx);
     }
 

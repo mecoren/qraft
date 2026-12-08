@@ -8,15 +8,17 @@
 // `map_or_else` 会把两侧都强制闭包化。
 #![allow(clippy::option_if_let_else)]
 
+use std::time::Duration;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use chrono::{NaiveDate, NaiveTime, Utc};
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::TextareaState;
+use gpui::component::input::{InputEvent, TextareaState};
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, AnyWindowHandle, AppContext as _, Context, InteractiveElement, IntoElement,
+    ParentElement, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
 use num_bigint::BigUint;
 use sha1::Sha1;
@@ -57,6 +59,9 @@ struct CertificateReport {
     pem: String,
 }
 
+/// 输入防抖：证书解析开销较大（ASN.1 全量解码 + 双哈希指纹），逐键解析无意义。
+const PARSE_DEBOUNCE_MS: u64 = 300;
+
 /// 证书解码视图。
 pub struct CertificateDecoderView {
     input: gpui::Entity<TextareaState>,
@@ -64,10 +69,14 @@ pub struct CertificateDecoderView {
     error: Option<String>,
     /// ASN.1 面板是否展开（默认折叠）。
     asn1_expanded: bool,
+    debounce: Option<Task<()>>,
+    run_seq: u64,
+    window_handle: AnyWindowHandle,
+    _input_sub: Subscription,
 }
 
 impl CertificateDecoderView {
-    /// 跨工具 handoff：写入待解析的 PEM 文本。
+    /// 跨工具 handoff：写入待解析的 PEM 文本并触发防抖解析。
     pub fn set_handoff_text(
         &mut self,
         text: String,
@@ -79,6 +88,7 @@ impl CertificateDecoderView {
         self.report = None;
         self.error = None;
         self.asn1_expanded = false;
+        self.schedule_parse(cx);
         cx.notify();
     }
 
@@ -91,16 +101,53 @@ impl CertificateDecoderView {
             }
             state
         });
+        // Tauri 版随输入变化 300ms 防抖解析；这里订阅输入框变更。
+        let input_sub = cx.subscribe(
+            &input,
+            |this: &mut ToolView, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.certificate_mut()
+                {
+                    view.schedule_parse(cx);
+                }
+            },
+        );
         let mut view = Self {
             input,
             report: None,
             error: None,
             asn1_expanded: false,
+            debounce: None,
+            run_seq: 0,
+            window_handle: window.window_handle(),
+            _input_sub: input_sub,
         };
         if std::env::var("QRAFT_GPUI_CERT_SAMPLE").is_ok() {
             view.parse(cx);
         }
         view
+    }
+
+    /// 输入变化后的 300ms 防抖解析；连续输入只保留最后一拍。
+    fn schedule_parse(&mut self, cx: &Context<ToolView>) {
+        self.run_seq = self.run_seq.wrapping_add(1);
+        let seq = self.run_seq;
+        let handle = self.window_handle;
+        self.debounce = None;
+        self.debounce = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(PARSE_DEBOUNCE_MS))
+                .await;
+            let _ = handle.update(cx, |_, _window, cx| {
+                let _ = this.update(cx, |this: &mut ToolView, cx| {
+                    if let Some(view) = this.certificate_mut()
+                        && view.run_seq == seq
+                    {
+                        view.parse(cx);
+                    }
+                });
+            });
+        }));
     }
 
     /// 解析输入框中的证书；空输入清空结果。
@@ -216,6 +263,7 @@ impl CertificateDecoderView {
             crate::ui::tools::config::viewport_size(window).0,
             input_pane,
             output_pane,
+            cx,
         );
 
         div()

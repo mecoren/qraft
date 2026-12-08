@@ -375,18 +375,32 @@ pub fn split_half(
     viewport_width: f32,
     left: AnyElement,
     right: AnyElement,
+    cx: &App,
 ) -> AnyElement {
     let half = ((viewport_width - 300.) / 2.).max(180.);
+    let border = cx.theme().border;
     gpui::component::h_resizable(id)
         .child(
-            gpui::component::resizable_panel()
-                .size(px(half))
-                .child(left),
+            gpui::component::resizable_panel().size(px(half)).child(
+                div()
+                    .h_full()
+                    .w_full()
+                    .min_w_0()
+                    .border_r_1()
+                    .border_color(border)
+                    .child(left),
+            ),
         )
         .child(
-            gpui::component::resizable_panel()
-                .size(px(half))
-                .child(right),
+            gpui::component::resizable_panel().size(px(half)).child(
+                div()
+                    .h_full()
+                    .w_full()
+                    .min_w_0()
+                    .border_l_1()
+                    .border_color(border)
+                    .child(right),
+            ),
         )
         .into_any_element()
 }

@@ -3,14 +3,17 @@
 //! 左右分栏：左输入、右输出，配置在顶部；格式化按钮位于输出面板标题栏。
 //! 后端错误消息自带 `L{line}:C{col}`，当前直接展示（可点击跳转留到 M4）。
 
-use gpui::component::input::{Editor, EditorState};
+use std::time::Duration;
+
+use gpui::component::input::{Editor, EditorState, InputEvent};
 use gpui::component::searchable_list::SearchableVec;
-use gpui::component::select::{Select, SelectState};
+use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, IndexPath, Sizable};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Task, Window,
-    div, px,
+    AnyWindowHandle, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
 use qraft_core::ToolInput;
 use serde_json::json;
@@ -18,6 +21,9 @@ use serde_json::json;
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
+
+/// 输入 / 缩进 / 对齐 / 键排序变化后的自动格式化延迟（与 Tauri 的 400ms 防抖一致）。
+const FORMAT_DEBOUNCE_MS: u64 = 400;
 
 pub struct TomlFormatterView {
     indent: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
@@ -29,10 +35,15 @@ pub struct TomlFormatterView {
     error: Option<String>,
     stats: Option<String>,
     task: Option<Task<()>>,
+    debounce: Option<Task<()>>,
+    /// 代次：输入 / 配置变化后，尚未返回的旧请求结果不得覆盖新结果。
+    run_seq: u64,
+    window_handle: AnyWindowHandle,
+    _subs: Vec<Subscription>,
 }
 
 impl TomlFormatterView {
-    /// 跨工具 handoff：写入待格式化 TOML。
+    /// 跨工具 handoff：写入待格式化 TOML，并触发防抖自动格式化。
     pub fn set_handoff_text(
         &mut self,
         text: String,
@@ -45,6 +56,7 @@ impl TomlFormatterView {
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.error = None;
         self.stats = None;
+        self.schedule_format(window, cx);
         cx.notify();
     }
 
@@ -70,6 +82,32 @@ impl TomlFormatterView {
             input.update(cx, |state, cx| state.set_value(sample, window, cx));
         }
 
+        // Tauri 版对输入 / 缩进 / 对齐 / 键排序四项变化统一 400ms 防抖格式化。
+        let input_sub = cx.subscribe_in(
+            &input,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.toml_mut()
+                {
+                    view.schedule_format(window, cx);
+                }
+            },
+        );
+        let indent_sub = cx.subscribe_in(
+            &indent,
+            window,
+            |this: &mut ToolView,
+             _,
+             _: &SelectEvent<SearchableVec<&'static str>>,
+             window,
+             cx| {
+                if let Some(view) = this.toml_mut() {
+                    view.schedule_format(window, cx);
+                }
+            },
+        );
+
         Self {
             indent,
             align_entries: false,
@@ -80,6 +118,10 @@ impl TomlFormatterView {
             error: None,
             stats: None,
             task: None,
+            debounce: None,
+            run_seq: 0,
+            window_handle: window.window_handle(),
+            _subs: vec![input_sub, indent_sub],
         }
     }
 
@@ -91,12 +133,54 @@ impl TomlFormatterView {
             .unwrap_or(2)
     }
 
-    pub fn format(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
-        if self.loading {
+    /// 输入 / 配置变化后的 400ms 防抖；空输入立即清空结果。
+    fn schedule_format(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.run_seq = self.run_seq.wrapping_add(1);
+        let seq = self.run_seq;
+        self.debounce = None;
+
+        if self.input.read(cx).value().trim().is_empty() {
+            self.loading = false;
+            self.task = None;
+            self.error = None;
+            self.stats = None;
+            self.output
+                .update(cx, |state, cx| state.set_value("", window, cx));
+            cx.notify();
             return;
         }
+
+        let handle = self.window_handle;
+        self.debounce = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(FORMAT_DEBOUNCE_MS))
+                .await;
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this: &mut ToolView, cx| {
+                    if let Some(view) = this.toml_mut()
+                        && view.run_seq == seq
+                    {
+                        view.format(window, cx, seq);
+                    }
+                });
+            });
+        }));
+    }
+
+    /// 立即格式化（标题栏按钮）：取消挂起的防抖并作废旧请求。
+    fn format_now(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.run_seq = self.run_seq.wrapping_add(1);
+        let seq = self.run_seq;
+        self.debounce = None;
+        self.format(window, cx, seq);
+    }
+
+    /// 调 Rust 后端格式化；`seq` 作废被后续输入 / 配置变化淘汰的旧结果。
+    pub fn format(&mut self, window: &mut Window, cx: &mut Context<ToolView>, seq: u64) {
         let text = self.input.read(cx).value().to_string();
         if text.trim().is_empty() {
+            self.loading = false;
+            self.task = None;
             self.error = None;
             self.stats = None;
             self.output
@@ -106,6 +190,8 @@ impl TomlFormatterView {
         }
 
         let Some(service) = crate::service::tools::ToolService::global() else {
+            self.loading = false;
+            self.task = None;
             self.error = Some("工具执行服务初始化失败".into());
             cx.notify();
             return;
@@ -134,6 +220,9 @@ impl TomlFormatterView {
                 let Some(view) = this.toml_mut() else {
                     return;
                 };
+                if view.run_seq != seq {
+                    return;
+                }
                 view.loading = false;
                 view.task = None;
                 match result {
@@ -153,6 +242,7 @@ impl TomlFormatterView {
                             state.set_value(result.text, window, cx);
                         });
                     }
+                    // 错误条叠在结果上方，保留上一次成功结果。
                     Err(error) => {
                         view.stats = None;
                         view.error = Some(error.to_string());
@@ -180,10 +270,10 @@ impl TomlFormatterView {
                 None,
                 Switch::new("toml-align-entries")
                     .checked(self.align_entries)
-                    .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
+                    .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
                         if let Some(view) = this.toml_mut() {
                             view.align_entries = *checked;
-                            cx.notify();
+                            view.schedule_format(window, cx);
                         }
                     }))
                     .into_any_element(),
@@ -194,10 +284,10 @@ impl TomlFormatterView {
                 None,
                 Switch::new("toml-reorder-keys")
                     .checked(self.reorder_keys)
-                    .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
+                    .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
                         if let Some(view) = this.toml_mut() {
                             view.reorder_keys = *checked;
-                            cx.notify();
+                            view.schedule_format(window, cx);
                         }
                     }))
                     .into_any_element(),
@@ -240,7 +330,7 @@ impl TomlFormatterView {
         actions.push(
             config::header_action_disabled("toml-format", format_label, Some("play"), self.loading, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.toml_mut() {
-                        view.format(window, cx);
+                        view.format_now(window, cx);
                     }
                 })),
             
@@ -270,17 +360,30 @@ impl TomlFormatterView {
             theme.border,
             theme.popover,
         );
-        let output_body = self.error.as_ref().map_or_else(
-            || {
+        // 错误条叠在结果上方，保留上一次成功格式化的结果。
+        let output_body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .when_some(self.error.as_deref(), |this, error| {
+                this.child(
+                    div()
+                        .id("toml-error-scroll")
+                        .flex_shrink_0()
+                        .overflow_y_scroll()
+                        .child(config::error_banner(error, cx)),
+                )
+            })
+            .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Editor::new(&self.output).readonly(true).h_full().w_full())
-                    .into_any_element()
-            },
-            |error| config::error_banner(error, cx),
-        );
+                    .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
+            )
+            .into_any_element();
         let output_pane = div()
             .flex()
             .flex_col()

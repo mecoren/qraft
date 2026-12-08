@@ -12,13 +12,13 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use gpui::component::input::EditorState;
+use gpui::component::input::{EditorState, InputEvent};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -37,6 +37,7 @@ pub struct GzipCodecView {
     /// 最近一次压缩的 (输入字节, gzip 字节)，解压方向为 `None`。
     ratio: Option<(usize, usize)>,
     error: Option<String>,
+    _input_sub: Subscription,
 }
 
 impl GzipCodecView {
@@ -46,6 +47,18 @@ impl GzipCodecView {
                 .placeholder(i18n::t(lang, "tools.gzip_codec.placeholder_compress_input"))
         });
         let output = cx.new(|cx| EditorState::new(window, cx).line_number(true).language("text"));
+        // Tauri 版随输入即时重算；这里订阅输入框变更。
+        let input_sub = cx.subscribe_in(
+            &input,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.gzip_mut()
+                {
+                    view.run(window, cx);
+                }
+            },
+        );
         Self {
             lang,
             compress: true,
@@ -53,6 +66,7 @@ impl GzipCodecView {
             output,
             ratio: None,
             error: None,
+            _input_sub: input_sub,
         }
     }
 
@@ -62,7 +76,7 @@ impl GzipCodecView {
         self.error = None;
         self.ratio = None;
 
-        if text.trim().is_empty() {
+        if text.is_empty() {
             self.clear_output(window, cx);
             return;
         }
@@ -120,11 +134,9 @@ impl GzipCodecView {
         cx.notify();
     }
 
-    /// 切换方向：清空旧结果，输入框占位符跟随方向。
+    /// 切换方向：占位符跟随方向，并按当前输入重算。
     fn set_direction(&mut self, compress: bool, window: &mut Window, cx: &mut Context<ToolView>) {
         self.compress = compress;
-        self.error = None;
-        self.ratio = None;
         let placeholder = if compress {
             i18n::t(self.lang, "tools.gzip_codec.placeholder_compress_input")
         } else {
@@ -132,9 +144,7 @@ impl GzipCodecView {
         };
         self.input
             .update(cx, |state, cx| state.set_placeholder(placeholder, window, cx));
-        self.output
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        cx.notify();
+        self.run(window, cx);
     }
 
     #[allow(clippy::too_many_lines)] // 单一视图树
@@ -142,6 +152,7 @@ impl GzipCodecView {
         let theme = cx.theme();
         let direction = TabBar::new("gzip-direction")
             .small()
+            .segmented()
             .selected_index(usize::from(!self.compress))
             .on_click(cx.listener(|this: &mut ToolView, index, window, cx| {
                 if let Some(view) = this.gzip_mut() {
@@ -233,6 +244,7 @@ impl GzipCodecView {
             crate::ui::tools::config::viewport_size(window).0,
             input_pane,
             output_pane.into_any_element(),
+            cx,
         );
 
         div()

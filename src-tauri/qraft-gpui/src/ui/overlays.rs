@@ -17,7 +17,7 @@ use gpui::{
 
 use crate::i18n;
 use crate::ui::motion;
-use crate::ui::shell::{Overlay, QraftShell};
+use crate::ui::shell::{Overlay, PaletteAction, QraftShell};
 
 const COMMAND_PALETTE_WIDTH: f32 = 768.;
 const COMMAND_PALETTE_HEIGHT: f32 = 560.;
@@ -111,7 +111,7 @@ pub fn render(
         .top_0()
         .left_0()
         .size_full()
-        .bg(hsla(0., 0., 0., 0.35));
+        .bg(hsla(0., 0., 0., 0.8));
     let scrim: AnyElement = if cx.reduce_motion() {
         scrim.into_any_element()
     } else if leaving {
@@ -220,6 +220,8 @@ fn panel(
 fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let results = shell.palette_results();
+    let clipboard = shell.clipboard_detections();
+    let clipboard_len = clipboard.len();
     let selected = shell.palette_selection();
     let lang = shell.lang();
 
@@ -230,7 +232,75 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .overflow_y_scroll()
         .py(px(4.));
 
-    if results.is_empty() {
+    // 剪贴板检测组（Tauri 命令面板第一组）；点击先把原文交给目标工具。
+    if clipboard_len > 0 {
+        list = list.child(
+            div()
+                .px(px(12.))
+                .pt(px(4.))
+                .pb(px(4.))
+                .text_size(px(11.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, "chrome.palette.detect_clipboard")),
+        );
+        for (index, detection) in clipboard.iter().enumerate() {
+            let is_selected = index == selected;
+            let background = if is_selected {
+                theme.accent
+            } else {
+                theme.popover
+            };
+            let tool_id = detection.tool_id;
+            let name = crate::catalog::find(tool_id)
+                .map_or(tool_id, |entry| crate::catalog::name(entry, lang));
+            let reason = i18n::t(lang, detection.reason);
+            list = list.child(
+                div()
+                    .id(format!("palette-detect-{tool_id}"))
+                    .test_support()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(40.))
+                    .mx(px(6.))
+                    .px(px(10.))
+                    .rounded(px(5.))
+                    .bg(background)
+                    .hover(move |style| style.bg(theme.accent))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let text = this.detected_text().to_string();
+                        if !text.is_empty() {
+                            this.request_handoff(tool_id, text);
+                        }
+                        this.open_tool(tool_id, window, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(theme.foreground)
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme.muted_foreground)
+                                    .child(reason),
+                            ),
+                    ),
+            );
+        }
+    }
+
+    if results.is_empty() && clipboard_len == 0 {
         list = list.child(
             div()
                 .id("command-palette-empty")
@@ -243,9 +313,19 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "chrome.palette.no_match")),
         );
-    } else {
+    } else if !results.is_empty() {
+        list = list.child(
+            div()
+                .px(px(12.))
+                .pt(px(4.))
+                .pb(px(4.))
+                .text_size(px(11.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, "chrome.palette.group_tools")),
+        );
         for (index, entry) in results.iter().enumerate() {
-            let is_selected = index == selected;
+            let is_selected = clipboard_len + index == selected;
             let background = if is_selected {
                 theme.accent
             } else {
@@ -307,8 +387,8 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         }
     }
 
-    // 操作区（固定项）：欢迎页 / 历史 / 设置 / 弹出当前工具。
-    let tools_len = results.len();
+    // 操作区（固定项）：欢迎页 / 历史 / 设置 / 弹出当前工具 / 清空历史。
+    let tools_len = clipboard_len + results.len();
     list = list.child(
         div()
             .px(px(12.))
@@ -319,15 +399,15 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             .text_color(theme.muted_foreground)
             .child(i18n::t(lang, "chrome.palette.group_actions")),
     );
-    let mut actions: Vec<(&'static str, &'static str)> = vec![
-        ("home", "chrome.palette.back_home"),
-        ("clock-arrow-down", "chrome.palette.open_history"),
-        ("settings", "chrome.palette.open_settings"),
-    ];
-    if !shell.is_popout() && shell.current_tool().is_some() {
-        actions.push(("square-arrow-out-up-right", "chrome.palette.popout_current"));
-    }
-    for (index, (icon, key)) in actions.iter().enumerate() {
+    let actions = shell.palette_actions();
+    for (index, action) in actions.iter().enumerate() {
+        let (icon, key) = match action {
+            PaletteAction::Home => ("home", "chrome.palette.back_home"),
+            PaletteAction::History => ("clock-arrow-down", "chrome.palette.open_history"),
+            PaletteAction::Settings => ("settings", "chrome.palette.open_settings"),
+            PaletteAction::Popout => ("square-arrow-out-up-right", "chrome.palette.popout_current"),
+            PaletteAction::ClearHistory => ("trash-2", "chrome.palette.clear_history"),
+        };
         let selected = shell.palette_selection() == tools_len + index;
         list = list.child(
             div()
@@ -360,7 +440,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         );
     }
 
-    let count = results.len() + actions.len();
+    let count = crate::catalog::visible_tools().count();
     let footer = div()
         .flex_shrink_0()
         .flex()

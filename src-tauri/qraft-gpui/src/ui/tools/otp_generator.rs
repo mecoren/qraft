@@ -157,6 +157,7 @@ impl OtpGeneratorView {
 
         let mode = TabBar::new("otp-mode")
             .small()
+            .segmented()
             .selected_index(usize::from(!self.totp))
             .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
                 if let Some(view) = this.otp_mut() {
@@ -369,6 +370,7 @@ impl OtpGeneratorView {
             crate::ui::tools::config::viewport_size(window).0,
             left_pane,
             right_pane,
+            cx,
         );
 
         div()

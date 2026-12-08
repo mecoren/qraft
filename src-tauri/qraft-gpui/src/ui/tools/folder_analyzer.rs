@@ -603,6 +603,7 @@ impl FolderAnalyzerView {
 
         let mode_tabs = TabBar::new("folder-mode")
             .small()
+            .segmented()
             .selected_index(self.mode.index())
             .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
                 if let Some(view) = this.folder_analyzer_mut() {

@@ -26,7 +26,7 @@ use crate::ui::shell::{self, Overlay, QraftShell, View};
 
 pub const SIDEBAR_WIDTH: f32 = 224.;
 pub const SIDEBAR_COLLAPSED: f32 = 56.;
-const ROW_HEIGHT: f32 = 30.;
+const ROW_HEIGHT: f32 = 32.;
 
 /// 渲染侧栏。
 #[allow(clippy::too_many_lines)] // 单一视图树，拆分会割裂布局阅读顺序
@@ -84,7 +84,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
     // 顶栏：折叠按钮 + 搜索框（Tauri 的汉堡与搜索同一行）。
     let column = column.child(
         div()
-            .h(px(48.))
+            .h(px(52.))
             .flex_shrink_0()
             .flex()
             .items_center()

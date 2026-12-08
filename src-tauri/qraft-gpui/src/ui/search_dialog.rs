@@ -19,7 +19,7 @@ use gpui::{
 use crate::i18n;
 use crate::ui::shell::{QraftShell, SearchMode, SearchResult};
 
-const WIDTH: f32 = 760.;
+const WIDTH: f32 = 768.;
 const HEIGHT: f32 = 560.;
 
 /// 渲染全局搜索面板（遮罩由 `overlays` 负责）。
@@ -33,6 +33,7 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
         .global_selection()
         .min(results.len().saturating_sub(1));
     let count = results.len();
+    let regex_invalid = shell.global_regex_invalid();
 
     let mut list = div()
         .id("global-results")
@@ -53,7 +54,9 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                 .justify_center()
                 .text_size(px(12.))
                 .text_color(theme.muted_foreground)
-                .child(if mode == SearchMode::Text {
+                .child(if regex_invalid {
+                    i18n::t(lang, "chrome.search_dialog.invalid_regex").to_string()
+                } else if mode == SearchMode::Text {
                     i18n::t(lang, "chrome.search_dialog.need_editor_file").to_string()
                 } else {
                     i18n::t_with(
@@ -78,6 +81,7 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                 "search-case",
                 "case-sensitive",
                 shell.global_case_sensitive(),
+                false,
                 cx,
                 QraftShell::toggle_search_case,
             ))
@@ -85,6 +89,7 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                 "search-regex",
                 "regex",
                 shell.global_regex(),
+                regex_invalid,
                 cx,
                 QraftShell::toggle_search_regex,
             ))
@@ -92,6 +97,7 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                 "search-replace",
                 "replace",
                 shell.global_show_replace(),
+                false,
                 cx,
                 QraftShell::toggle_search_replace,
             ))
@@ -244,7 +250,7 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                                 .gap(px(2.))
                                 .child(kbd("↑", theme))
                                 .child(kbd("↓", theme))
-                                .child("导航"),
+                                .child(i18n::t(lang, "chrome.search_dialog.footer_navigate")),
                         )
                         .child(
                             div()
@@ -252,7 +258,7 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                                 .items_center()
                                 .gap(px(2.))
                                 .child(kbd("Enter", theme))
-                                .child("确认"),
+                                .child(i18n::t(lang, "chrome.search_dialog.footer_confirm")),
                         )
                         .child(
                             div()
@@ -260,7 +266,7 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                                 .items_center()
                                 .gap(px(2.))
                                 .child(kbd("Esc", theme))
-                                .child("关闭"),
+                                .child(i18n::t(lang, "chrome.search_dialog.footer_close")),
                         ),
                 )
                 .child(if mode == SearchMode::Text {
@@ -270,7 +276,11 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                         &[("count", &count.to_string())],
                     )
                 } else {
-                    format!("{count} 条结果")
+                    i18n::t_with(
+                        lang,
+                        "chrome.search_dialog.results_count",
+                        &[("count", &count.to_string())],
+                    )
                 }),
         )
         .into_any_element()
@@ -315,6 +325,7 @@ fn toggle_button(
     id: &'static str,
     icon: &'static str,
     active: bool,
+    invalid: bool,
     cx: &Context<QraftShell>,
     toggle: impl Fn(&mut QraftShell, &mut Context<QraftShell>) + 'static,
 ) -> AnyElement {
@@ -327,7 +338,10 @@ fn toggle_button(
         .size(px(24.))
         .rounded(px(5.))
         .when(active, |this| this.bg(theme.primary.opacity(0.12)))
-        .text_color(if active {
+        .when(invalid, |this| this.border_1().border_color(theme.danger))
+        .text_color(if invalid {
+            theme.danger
+        } else if active {
             theme.primary
         } else {
             theme.muted_foreground

@@ -265,7 +265,11 @@
       "replace_all_done": "Replaced {{count}} occurrence(s) in {{files}} file(s) (unsaved; Ctrl+Z to undo)",
       "replace_all_none": "Nothing to replace",
       "replace_file_done": "Replaced {{count}} occurrence(s) in \"{{title}}\" (unsaved; Ctrl+Z to undo)",
-      "replace_file_none": "No replaceable matches in \"{{title}}\""
+      "replace_file_none": "No replaceable matches in \"{{title}}\"",
+      "footer_navigate": "Navigate",
+      "footer_confirm": "Confirm",
+      "footer_close": "Close",
+      "results_count": "{{count}} results"
     },
     "command_footer": {
       "navigate": "Navigate",

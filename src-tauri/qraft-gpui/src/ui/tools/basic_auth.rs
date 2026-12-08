@@ -1,11 +1,11 @@
 //! Basic Auth 生成/解码（M3，RFC 7617）。
 
-use gpui::component::input::{Input, InputState, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    px,
+    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Subscription,
+    Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -20,6 +20,7 @@ pub struct BasicAuthView {
     encoded: gpui::Entity<InputState>,
     output: gpui::Entity<TextareaState>,
     error: Option<String>,
+    _subs: Vec<Subscription>,
 }
 
 impl BasicAuthView {
@@ -34,6 +35,40 @@ impl BasicAuthView {
             TextareaState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.basic_auth_generator.section_hint"))
         });
+        // Tauri 版随用户名 / 密码 / 编码输入实时重算；这里订阅三处输入。
+        let user_sub = cx.subscribe_in(
+            &username,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.basic_auth_mut()
+                {
+                    view.run(window, cx);
+                }
+            },
+        );
+        let password_sub = cx.subscribe_in(
+            &password,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.basic_auth_mut()
+                {
+                    view.run(window, cx);
+                }
+            },
+        );
+        let encoded_sub = cx.subscribe_in(
+            &encoded,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.basic_auth_mut()
+                {
+                    view.run(window, cx);
+                }
+            },
+        );
         Self {
             encode_mode: true,
             username,
@@ -41,9 +76,11 @@ impl BasicAuthView {
             encoded,
             output,
             error: None,
+            _subs: vec![user_sub, password_sub, encoded_sub],
         }
     }
 
+    /// 按当前方向重算：编码要求两项凭据齐全，解码空输入保持空态。
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         self.error = None;
         if self.encode_mode {
@@ -58,24 +95,32 @@ impl BasicAuthView {
                 .update(cx, |state, cx| state.set_value(value, window, cx));
         } else {
             let input = self.encoded.read(cx).value().to_string();
-            match decode(&input) {
-                Ok(decoded) => {
-                    let text = format!(
-                        "{}: {}\n{}: {}",
-                        i18n::t(i18n::current(), "tools.basic_auth_generator.username"),
-                        decoded.user,
-                        i18n::t(i18n::current(), "tools.basic_auth_generator.password"),
-                        decoded.password
-                    );
-                    self.output
-                        .update(cx, |state, cx| state.set_value(text, window, cx));
-                }
-                Err(message) => {
-                    self.error = Some(i18n::t_with(
-                        i18n::current(),
-                        "tools.basic_auth_generator.error_decode",
-                        &[("message", message)],
-                    ));
+            if input.trim().is_empty() {
+                self.output
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+            } else {
+                match decode(&input) {
+                    Ok(decoded) => {
+                        let text = format!(
+                            "{}: {}\n{}: {}",
+                            i18n::t(i18n::current(), "tools.basic_auth_generator.username"),
+                            decoded.user,
+                            i18n::t(i18n::current(), "tools.basic_auth_generator.password"),
+                            decoded.password
+                        );
+                        self.output
+                            .update(cx, |state, cx| state.set_value(text, window, cx));
+                    }
+                    Err(message) => {
+                        self.error = Some(i18n::t_with(
+                            i18n::current(),
+                            "tools.basic_auth_generator.error_decode",
+                            &[("message", message)],
+                        ));
+                        // 解码失败时不保留上一个方向 / 上一次的旧结果。
+                        self.output
+                            .update(cx, |state, cx| state.set_value("", window, cx));
+                    }
                 }
             }
         }
@@ -87,12 +132,12 @@ impl BasicAuthView {
         let theme = cx.theme();
         let direction = TabBar::new("auth-direction")
             .small()
+            .segmented()
             .selected_index(usize::from(!self.encode_mode))
-            .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
+            .on_click(cx.listener(|this: &mut ToolView, index, window, cx| {
                 if let Some(view) = this.basic_auth_mut() {
                     view.encode_mode = *index == 0;
-                    view.error = None;
-                    cx.notify();
+                    view.run(window, cx);
                 }
             }))
             .child(Tab::new().label(i18n::t(lang, "tools.basic_auth_generator.mode_encode")))

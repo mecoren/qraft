@@ -11,13 +11,14 @@
 #![allow(clippy::needless_pass_by_ref_mut, clippy::option_if_let_else)]
 
 
+use std::cmp::Ordering;
 use std::ops::Range;
 
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, TextareaState};
 use gpui::component::switch::Switch;
 use gpui::component::tooltip::Tooltip;
-use gpui::component::{ActiveTheme, Sizable};
+use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Hsla, InteractiveElement, IntoElement,
@@ -64,6 +65,8 @@ pub struct JsonArrayTableView {
     table: Option<TableData>,
     error: Option<TableError>,
     is_matrix: bool,
+    /// 当前排序列与方向：`None` 为原始顺序；切换列重置为升序。
+    sort: Option<(usize, bool)>,
     rows_scroll: UniformListScrollHandle,
     /// 输入变更订阅；持有到视图销毁，避免 `Entity::subscribe` 提前解绑。
     _input_subscription: Subscription,
@@ -93,6 +96,7 @@ impl JsonArrayTableView {
             table: None,
             error: None,
             is_matrix: false,
+            sort: None,
             rows_scroll: UniformListScrollHandle::new(),
             _input_subscription: input_subscription,
         }
@@ -112,6 +116,7 @@ impl JsonArrayTableView {
                 self.table = Some(table);
                 self.error = None;
                 self.is_matrix = is_matrix;
+                self.apply_sort();
             }
             Err(error) => {
                 self.table = None;
@@ -129,6 +134,33 @@ impl JsonArrayTableView {
     fn set_first_row_header(&mut self, checked: bool, cx: &App) {
         self.first_row_header = checked;
         self.refresh(cx);
+    }
+
+    /// 表头点击：同列在升序 / 降序 / 原序之间循环，换列从升序开始。
+    fn toggle_sort(&mut self, column: usize) {
+        self.sort = match self.sort {
+            Some((current, true)) if current == column => Some((column, false)),
+            Some((current, false)) if current == column => None,
+            _ => Some((column, true)),
+        };
+        self.apply_sort();
+    }
+
+    /// 按当前排序列重排行；解析新输入后也会调用，保持排序状态。
+    fn apply_sort(&mut self) {
+        let Some((column, ascending)) = self.sort else {
+            return;
+        };
+        let Some(table) = self.table.as_mut() else {
+            return;
+        };
+        table.rows.sort_by(|left, right| {
+            let order = compare_cells(
+                left.get(column).map_or("", String::as_str),
+                right.get(column).map_or("", String::as_str),
+            );
+            if ascending { order } else { order.reverse() }
+        });
     }
 
     /// TSV 导出文本（含表头，字段按 Excel 口径转义）；无数据时为 `None`。
@@ -158,9 +190,86 @@ impl JsonArrayTableView {
     }
 
     fn copy_tsv(&self, cx: &mut Context<ToolView>) {
-        if let Some(tsv) = self.tsv() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(tsv));
+        Self::copy_text(self.tsv(), cx);
+    }
+
+    fn copy_text(text: Option<String>, cx: &mut Context<ToolView>) {
+        if let Some(text) = text {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
+    }
+
+    /// CSV 导出文本（RFC 4180 口径）；无数据时为 `None`。
+    fn csv(&self) -> Option<String> {
+        let table = self.table.as_ref()?;
+        if table.columns.is_empty() {
+            return None;
+        }
+        let mut lines = Vec::with_capacity(table.rows.len() + 1);
+        lines.push(
+            table
+                .columns
+                .iter()
+                .map(|cell| escape_csv(cell))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        for row in &table.rows {
+            lines.push(
+                row.iter()
+                    .map(|cell| escape_csv(cell))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+        }
+        Some(lines.join("\r\n"))
+    }
+
+    /// Markdown 表格文本；无数据时为 `None`。
+    fn markdown(&self) -> Option<String> {
+        let table = self.table.as_ref()?;
+        if table.columns.is_empty() {
+            return None;
+        }
+        let mut lines = Vec::with_capacity(table.rows.len() + 2);
+        lines.push(format!(
+            "| {} |",
+            table
+                .columns
+                .iter()
+                .map(|cell| escape_markdown(cell))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        ));
+        lines.push(format!(
+            "| {} |",
+            vec!["---"; table.columns.len()].join(" | ")
+        ));
+        for row in &table.rows {
+            lines.push(format!(
+                "| {} |",
+                row.iter()
+                    .map(|cell| escape_markdown(cell))
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            ));
+        }
+        Some(lines.join("\n"))
+    }
+
+    /// 通过保存对话框导出当前表格；无数据时静默返回。
+    fn save_table(&self, text: Option<String>, extension: &str) {
+        let Some(text) = text else {
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(i18n::t(self.lang, "tools.json_array_table.table_title"))
+            .set_file_name(format!("table.{extension}"))
+            .save_file()
+        else {
+            return;
+        };
+        let _ = std::fs::write(path, text);
     }
 
     fn summary(&self, lang: Lang) -> Option<String> {
@@ -175,10 +284,13 @@ impl JsonArrayTableView {
     }
 
     /// 表格主体：按内容定宽的表头 + 虚拟化数据行，共用一个横向滚动容器。
-    fn table_body(&self, table: &TableData, cx: &Context<ToolView>) -> AnyElement {
+    fn table_body(&self, table: &TableData, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
-        let widths = column_widths(table);
+        let viewport = config::viewport_size(window).0;
+        let available = ((viewport - 300.) / 2.).max(180.);
+        let widths = column_widths(table, available);
         let total_width = px(widths.iter().sum::<f32>().max(1.));
+        let sort = self.sort;
         let header = div()
             .flex()
             .flex_shrink_0()
@@ -193,20 +305,23 @@ impl JsonArrayTableView {
                     widths.get(index).copied().unwrap_or(DEFAULT_COLUMN_WIDTH),
                     theme.border,
                     theme.muted_foreground,
+                    index,
+                    sort.and_then(|(sorted, ascending)| (sorted == index).then_some(ascending)),
+                    cx,
                 )
             }));
 
+        let row_widths = widths;
         let list = uniform_list(
             "json-array-rows",
             table.rows.len(),
-            cx.processor(|this: &mut ToolView, range: Range<usize>, _window, cx| {
+            cx.processor(move |this: &mut ToolView, range: Range<usize>, _window, cx| {
                 let Some(view) = this.json_array_table_mut() else {
                     return Vec::new();
                 };
                 let Some(table) = view.table.as_ref() else {
                     return Vec::new();
                 };
-                let widths = column_widths(table);
                 let theme = cx.theme();
                 range
                     .filter(|index| *index < table.rows.len())
@@ -224,7 +339,10 @@ impl JsonArrayTableView {
                             |(column, cell)| {
                                 row_cell(
                                     cell,
-                                    widths.get(column).copied().unwrap_or(DEFAULT_COLUMN_WIDTH),
+                                    row_widths
+                                        .get(column)
+                                        .copied()
+                                        .unwrap_or(DEFAULT_COLUMN_WIDTH),
                                     index,
                                     column,
                                     theme.border,
@@ -254,6 +372,7 @@ impl JsonArrayTableView {
     }
 
     #[allow(clippy::too_many_lines)] // 单一视图树
+    #[allow(clippy::similar_names)] // csv / tsv 导出按钮命名只差一个字母
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
 
@@ -306,7 +425,7 @@ impl JsonArrayTableView {
             cx,
         );
 
-        let copy_action = Button::new("jat-copy-tsv")
+        let copy_tsv = Button::new("jat-copy-tsv")
             .small()
             .ghost()
             .label(i18n::t(lang, "tools.json_array_table.copy_tsv"))
@@ -316,9 +435,39 @@ impl JsonArrayTableView {
                 }
             }))
             .into_any_element();
+        let copy_markdown = Button::new("jat-copy-markdown")
+            .small()
+            .ghost()
+            .label(i18n::t(lang, "tools.json_array_table.copy_markdown"))
+            .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.json_array_table_mut() {
+                    Self::copy_text(view.markdown(), cx);
+                }
+            }))
+            .into_any_element();
+        let export_csv = Button::new("jat-download-csv")
+            .small()
+            .ghost()
+            .label(i18n::t(lang, "tools.json_array_table.download_csv"))
+            .on_click(cx.listener(|this: &mut ToolView, _, _, _| {
+                if let Some(view) = this.json_array_table_mut() {
+                    view.save_table(view.csv(), "csv");
+                }
+            }))
+            .into_any_element();
+        let export_tsv = Button::new("jat-download-tsv")
+            .small()
+            .ghost()
+            .label(i18n::t(lang, "tools.json_array_table.download_tsv"))
+            .on_click(cx.listener(|this: &mut ToolView, _, _, _| {
+                if let Some(view) = this.json_array_table_mut() {
+                    view.save_table(view.tsv(), "tsv");
+                }
+            }))
+            .into_any_element();
         let table_header = config::pane_header(
             i18n::t(lang, "tools.json_array_table.table_title").to_string(),
-            vec![copy_action],
+            vec![copy_tsv, copy_markdown, export_csv, export_tsv],
             theme.border,
             theme.popover,
         );
@@ -343,7 +492,7 @@ impl JsonArrayTableView {
             .as_ref()
             .filter(|table| !table.columns.is_empty())
         {
-            self.table_body(table, cx)
+            self.table_body(table, window, cx)
         } else {
             div()
                 .flex()
@@ -363,6 +512,9 @@ impl JsonArrayTableView {
         let status_bar = div()
             .flex_shrink_0()
             .w_full()
+            .flex()
+            .items_center()
+            .justify_end()
             .border_t_1()
             .border_color(theme.border)
             .px(px(8.))
@@ -387,6 +539,7 @@ impl JsonArrayTableView {
             crate::ui::tools::config::viewport_size(window).0,
             input_pane,
             table_pane.into_any_element(),
+            cx,
         );
 
         div()
@@ -413,9 +566,9 @@ fn estimated_width(chars: usize) -> f32 {
         .clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
 }
 
-/// 按表头与各列最长内容估算列宽，限制在 120–320px。
-fn column_widths(table: &TableData) -> Vec<f32> {
-    table
+/// 按表头与各列最长内容估算列宽，限制在 120–320px；内容不足时按比例铺满可用宽度。
+fn column_widths(table: &TableData, available: f32) -> Vec<f32> {
+    let mut widths: Vec<f32> = table
         .columns
         .iter()
         .enumerate()
@@ -432,25 +585,66 @@ fn column_widths(table: &TableData) -> Vec<f32> {
                 .unwrap_or(0);
             estimated_width(chars)
         })
-        .collect()
+        .collect();
+    let total: f32 = widths.iter().sum();
+    if total > 0. && total < available {
+        let scale = available / total;
+        for width in &mut widths {
+            *width *= scale;
+        }
+    }
+    widths
 }
 
-/// 表头单元格：内容列宽、截断、右侧分隔线。
-fn header_cell(text: &str, width: f32, border: Hsla, color: Hsla) -> AnyElement {
+/// 表头单元格：内容列宽、排序箭头、点击切换排序。
+fn header_cell(
+    text: &str,
+    width: f32,
+    border: Hsla,
+    color: Hsla,
+    column: usize,
+    sort: Option<bool>,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let icon = match sort {
+        Some(true) => "arrow-up",
+        Some(false) => "arrow-down",
+        None => "arrow-up-down",
+    };
     div()
+        .id(("json-array-header", column))
         .flex()
         .items_center()
+        .gap(px(4.))
         .flex_shrink_0()
         .w(px(width))
         .h_full()
         .px(px(8.))
         .border_r_1()
         .border_color(border)
-        .truncate()
-        .text_size(px(11.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(color)
-        .child(text.to_string())
+        .cursor_pointer()
+        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+            if let Some(view) = this.json_array_table_mut() {
+                view.toggle_sort(column);
+            }
+            cx.notify();
+        }))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(11.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(color)
+                .child(text.to_string()),
+        )
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(icon))
+                .size(px(11.))
+                .text_color(color),
+        )
         .into_any_element()
 }
 
@@ -670,6 +864,35 @@ fn escape_tsv(cell: &str) -> String {
     }
 }
 
+/// 排序比较：两边都能解析为数字时按数值，否则忽略大小写按文本；空值靠后。
+fn compare_cells(left: &str, right: &str) -> Ordering {
+    if left.is_empty() != right.is_empty() {
+        return if left.is_empty() {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+    }
+    match (left.trim().parse::<f64>(), right.trim().parse::<f64>()) {
+        (Ok(left), Ok(right)) => left.partial_cmp(&right).unwrap_or(Ordering::Equal),
+        _ => left.to_lowercase().cmp(&right.to_lowercase()),
+    }
+}
+
+/// CSV 字段转义：含逗号 / 引号 / 换行时双引号包裹并内部双写引号。
+fn escape_csv(cell: &str) -> String {
+    if cell.contains(',') || cell.contains('"') || cell.contains('\n') || cell.contains('\r') {
+        format!("\"{}\"", cell.replace('"', "\"\""))
+    } else {
+        cell.to_string()
+    }
+}
+
+/// Markdown 表格单元格：竖线转义、换行压成空格。
+fn escape_markdown(cell: &str) -> String {
+    cell.replace('|', "\\|").replace(['\r', '\n'], " ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -785,5 +1008,22 @@ mod tests {
         assert_eq!(escape_tsv("a\tb"), "\"a\tb\"");
         assert_eq!(escape_tsv("a\"b"), "\"a\"\"b\"");
         assert_eq!(escape_tsv("a\nb"), "\"a\nb\"");
+    }
+
+    #[test]
+    fn compare_cells_sorts_numbers_case_insensitively_and_empty_last() {
+        assert_eq!(compare_cells("2", "10"), Ordering::Less);
+        assert_eq!(compare_cells("Beta", "alpha"), Ordering::Greater);
+        assert_eq!(compare_cells("", "alpha"), Ordering::Greater);
+        assert_eq!(compare_cells("alpha", ""), Ordering::Less);
+    }
+
+    #[test]
+    fn csv_and_markdown_escape_specials() {
+        assert_eq!(escape_csv("a,b"), "\"a,b\"");
+        assert_eq!(escape_csv("a\"b"), "\"a\"\"b\"");
+        assert_eq!(escape_csv("plain"), "plain");
+        assert_eq!(escape_markdown("a|b"), "a\\|b");
+        assert_eq!(escape_markdown("a\nb"), "a b");
     }
 }

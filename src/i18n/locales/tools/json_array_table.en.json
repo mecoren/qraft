@@ -13,5 +13,8 @@
   "tools.json_array_table.first_row_header_hint": "Use the first row as column names for array-of-arrays input",
   "tools.json_array_table.column_n": "Column {{n}}",
   "tools.json_array_table.copy_tsv": "Copy TSV",
+  "tools.json_array_table.copy_markdown": "Copy Markdown",
+  "tools.json_array_table.download_csv": "Download CSV",
+  "tools.json_array_table.download_tsv": "Download TSV",
   "tools.json_array_table.render_limit": "Showing first {{limit}} rows"
 }

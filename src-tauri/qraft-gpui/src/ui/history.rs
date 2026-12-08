@@ -10,8 +10,8 @@
 
 use std::ops::Range;
 
+use gpui::component::ActiveTheme;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::{ActiveTheme, Icon};
 use gpui::component::{Disableable, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -39,7 +39,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
         .items_center()
         .gap(px(8.))
         .px(px(16.))
-        .py(px(6.))
+        .py(px(8.))
         .border_b_1()
         .border_color(theme.border)
         .child(
@@ -140,11 +140,11 @@ fn history_row(
     _window: &mut gpui::Window,
     cx: &mut Context<QraftShell>,
 ) -> gpui::AnyElement {
-    let entry = catalog::find(&row.tool_id);
-    let id = entry.map(|entry| entry.id);
+    let id = catalog::find(&row.tool_id).map(|entry| entry.id);
     let title = row.tool_id.clone();
     let relative = relative_time(row.timestamp, lang);
     let summary = row.input_summary.clone();
+    let mono = cx.theme().mono_font_family.clone();
 
     div()
         .id(format!("history-row-{index}"))
@@ -159,49 +159,33 @@ fn history_row(
         .when_some(id, |this, id| {
             this.on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
         })
-        .when_some(entry, |this, entry| {
-            this.child(
-                div()
-                    .text_size(px(13.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(foreground)
-                    .whitespace_nowrap()
-                    .child(format!("{}  ·  {}", catalog::name(entry, lang), relative)),
-            )
-        })
-        .when(entry.is_none(), |this| {
-            this.child(
-                div()
-                    .text_size(px(13.))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(foreground)
-                    .whitespace_nowrap()
-                    .child(format!("{title}  ·  {relative}")),
-            )
-        })
         .child(
             div()
                 .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(
-                    Icon::empty()
-                        .path(crate::ui::icon_path(
-                            entry.map_or("file", |entry| entry.icon),
-                        ))
-                        .size(px(12.))
-                        .text_color(muted),
-                )
+                .items_baseline()
+                .gap(px(8.))
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(foreground)
+                .whitespace_nowrap()
+                .child(title)
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(12.))
+                        .text_size(px(11.))
+                        .font_weight(gpui::FontWeight::NORMAL)
                         .text_color(muted)
-                        .whitespace_nowrap()
-                        .truncate()
-                        .child(summary),
+                        .child(relative),
                 ),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .text_size(px(12.))
+                .font_family(mono)
+                .text_color(muted)
+                .whitespace_nowrap()
+                .truncate()
+                .child(summary),
         )
         .into_any_element()
 }

@@ -193,6 +193,7 @@ impl PublicKeyDecoderView {
             crate::ui::tools::config::viewport_size(window).0,
             input_pane,
             output_pane,
+            cx,
         );
 
         div()

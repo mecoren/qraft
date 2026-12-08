@@ -26,7 +26,7 @@ use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
     AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    Styled, Subscription, Window, div, img, px,
+    StatefulInteractiveElement, Styled, StyledImage, Subscription, Window, div, img, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -38,8 +38,10 @@ const QUIET_ZONE: u32 = 4;
 /// 模块尺寸下限 / 上限。
 const MIN_SCALE: u32 = 4;
 const MAX_SCALE: u32 = 16;
-/// 预览最长边；实际图片仍按原始像素导出。
+/// 预览最长边（预览按模块尺寸缩放，PNG 导出固定 [`EXPORT_PNG_PX`]）。
 const MAX_PREVIEW_PX: f32 = 320.;
+/// PNG 导出边长（与 Tauri 的 1024px 导出一致）。
+const EXPORT_PNG_PX: u32 = 1024;
 const EC_OPTIONS: [&str; 4] = ["L", "M", "Q", "H"];
 const SCALE_OPTIONS: [&str; 6] = ["4", "6", "8", "10", "12", "16"];
 
@@ -239,7 +241,8 @@ impl QrcodeToolView {
 
         let mut view = Self {
             lang,
-            mode: QrMode::Generate,
+            // 默认停留在「读取二维码」：截图粘贴 / 拖放图片直接落到读取页。
+            mode: QrMode::Scan,
             ec,
             scale,
             input,
@@ -319,11 +322,17 @@ impl QrcodeToolView {
         }
     }
 
-    /// 保存当前预览为 PNG。
+    /// 保存当前预览为 PNG（统一放大到 1024px 导出）。
     fn save_png(&mut self) {
         let Some(image) = self.qr_image.clone() else {
             return;
         };
+        let export = image::imageops::resize(
+            &image,
+            EXPORT_PNG_PX,
+            EXPORT_PNG_PX,
+            image::imageops::FilterType::Nearest,
+        );
         let Some(path) = rfd::FileDialog::new()
             .set_file_name("qrcode.png")
             .add_filter("PNG", &["png"])
@@ -331,7 +340,7 @@ impl QrcodeToolView {
         else {
             return;
         };
-        match image::DynamicImage::ImageRgba8(image).save(&path) {
+        match image::DynamicImage::ImageRgba8(export).save(&path) {
             Ok(()) => self.generate_error = None,
             Err(error) => {
                 self.generate_error = Some(format!(
@@ -486,6 +495,7 @@ impl QrcodeToolView {
 
         let mode_control = TabBar::new("qr-mode")
             .small()
+            .segmented()
             .selected_index(usize::from(self.mode == QrMode::Scan))
             .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
                 if let Some(view) = this.qrcode_mut() {
@@ -507,14 +517,14 @@ impl QrcodeToolView {
         )];
         if self.mode == QrMode::Generate {
             config_rows.push(config::config_row(
-                i18n::t(lang, "tools.html_codec.caption_escape_level"),
-                None,
+                i18n::t(lang, "tools.qrcode_tool.caption_error_correction"),
+                Some(i18n::t(lang, "tools.qrcode_tool.error_correction_hint")),
                 Select::new(&self.ec).small().w(px(96.)).into_any_element(),
                 cx,
             ));
             config_rows.push(config::config_row(
-                i18n::t(lang, "tools.image_metadata.label_dimensions"),
-                None,
+                i18n::t(lang, "tools.qrcode_tool.caption_scale"),
+                Some(i18n::t(lang, "tools.qrcode_tool.scale_hint")),
                 Select::new(&self.scale)
                     .small()
                     .w(px(96.))
@@ -535,29 +545,34 @@ impl QrcodeToolView {
             cx,
         );
 
+        let has_qr = self.qr_image.is_some();
         let preview_actions = vec![
-            Button::new("qr-save-png")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.qrcode_tool.export_png"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+            config::header_action_disabled(
+                "qr-save-png",
+                i18n::t(lang, "tools.qrcode_tool.export_png"),
+                Some("download"),
+                !has_qr,
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.qrcode_mut() {
                         view.save_png();
                     }
                     cx.notify();
-                }))
-                .into_any_element(),
-            Button::new("qr-save-svg")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "tools.qrcode_tool.export_svg"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                }),
+            ),
+            config::header_action_disabled(
+                "qr-save-svg",
+                i18n::t(lang, "tools.qrcode_tool.export_svg"),
+                Some("download"),
+                !has_qr,
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.qrcode_mut() {
                         view.save_svg(cx);
                     }
                     cx.notify();
-                }))
-                .into_any_element(),
+                }),
+            ),
         ];
         let preview_body: AnyElement = if let Some(error) = self.generate_error.as_ref() {
             config::error_banner(error, cx)
@@ -579,7 +594,7 @@ impl QrcodeToolView {
             config::empty_hint(i18n::t(lang, "tools.qrcode_tool.preview_empty"), cx)
         };
 
-        let mut decode_actions = vec![
+        let scan_actions = vec![
             Button::new("qr-paste-image")
                 .small()
                 .ghost()
@@ -600,66 +615,81 @@ impl QrcodeToolView {
                     }
                 }))
                 .into_any_element(),
-            Button::new("qr-copy-decoded")
-                .small()
-                .ghost()
-                .label(i18n::t(lang, "chrome.copy"))
-                .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.qrcode_mut() {
-                        let value = view.decoded.read(cx).value().to_string();
-                        if !value.is_empty() {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
-                        }
-                    }
-                }))
-                .into_any_element(),
         ];
+        let scan_body: AnyElement = div()
+            .id("qrcode-scan-body")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .h_full()
+                    .min_h_full()
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .p(px(16.))
+                    .child(self.scan_preview.as_ref().map_or_else(
+                        || {
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme.muted_foreground)
+                                .child(i18n::t(lang, "tools.qrcode_tool.dropzone_hint"))
+                                .into_any_element()
+                        },
+                        |preview| {
+                            img(preview.clone())
+                                .max_h_full()
+                                .max_w_full()
+                                .object_fit(gpui::ObjectFit::Contain)
+                                .into_any_element()
+                        },
+                    )),
+            )
+            .into_any_element();
+        let scan_pane = config::text_pane(
+            i18n::t(lang, "tools.qrcode_tool.scan_title").to_string(),
+            scan_actions,
+            scan_body,
+            cx,
+        );
+
+        let mut decode_actions = vec![config::header_action(
+            "qr-copy-decoded",
+            i18n::t(lang, "chrome.copy"),
+            Some("copy"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.qrcode_mut() {
+                    let value = view.decoded.read(cx).value().to_string();
+                    if !value.is_empty() {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+                    }
+                }
+            }),
+        )];
         let decoded_text = self.decoded.read(cx).value().to_string();
-        if let Some(send) =
-            config::send_to_menu("qr-send", &decoded_text, "qrcode_tool", cx)
-        {
+        if let Some(send) = config::send_to_menu("qr-send", &decoded_text, "qrcode_tool", cx) {
             decode_actions.push(send);
         }
         let decode_body: AnyElement = if let Some(error) = self.scan_error.as_ref() {
             config::error_banner(error, cx)
         } else {
-            let mut body = div().flex().flex_col().flex_1().min_h_0().w_full();
-            if let Some(preview) = self.scan_preview.as_ref() {
-                body = body.child(
-                    div()
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .p(px(8.))
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .child(img(preview.clone()).max_h(px(120.)).max_w(px(160.))),
-                );
-            }
-            body.child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(config::text_editor(&self.decoded, true, 2, cx)),
-            )
-            .into_any_element()
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(config::text_editor(&self.decoded, true, 2, cx))
+                .into_any_element()
         };
-        let scan_pane = div()
-            .flex()
-            .flex_col()
-            .h_full()
-            .w_full()
-            .min_h_0()
-            .overflow_hidden()
-            .child(config::pane_header(
-                i18n::t(lang, "tools.qrcode_tool.scan_title").to_string(),
-                decode_actions,
-                theme.border,
-                theme.popover,
-            ))
-            .child(decode_body)
-            .into_any_element();
+        let result_pane = config::text_pane(
+            i18n::t(lang, "tools.qrcode_tool.result_title").to_string(),
+            decode_actions,
+            decode_body,
+            cx,
+        );
 
         let preview_header = config::pane_header(
             i18n::t(lang, "tools.qrcode_tool.preview_title").to_string(),
@@ -686,16 +716,23 @@ impl QrcodeToolView {
             )
             .into_any_element();
 
-        // 生成模式：文本 + 预览左右分栏；读取模式：图片 / 识别结果占满主区。
+        // 生成模式：文本 + 预览左右分栏；读取模式：左侧图片、右侧识别结果。
         let main = if self.mode == QrMode::Generate {
             config::split_half(
                 "qrcode-split",
                 crate::ui::tools::config::viewport_size(window).0,
                 input_pane,
                 preview_pane,
+                cx,
             )
         } else {
-            scan_pane
+            config::split_half(
+                "qrcode-scan-split",
+                crate::ui::tools::config::viewport_size(window).0,
+                scan_pane,
+                result_pane,
+                cx,
+            )
         };
 
         div()

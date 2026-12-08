@@ -605,6 +605,7 @@ impl PngCompressorView {
 
         let mode = TabBar::new("png-mode")
             .small()
+            .segmented()
             .selected_index(usize::from(!self.lossless))
             .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
                 if let Some(view) = this.png_compressor_mut() {
@@ -868,6 +869,7 @@ impl PngCompressorView {
             crate::ui::tools::config::viewport_size(window).0,
             left_pane,
             right_pane,
+            cx,
         );
 
         let main: AnyElement = if self.batch.is_empty() {

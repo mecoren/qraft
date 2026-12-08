@@ -2806,6 +2806,7 @@ impl JsonFormatterView {
             crate::ui::tools::config::viewport_size(window).0,
             input_pane,
             output_pane,
+            cx,
         );
 
         let has_override = self.active_tab().indent_override.is_some();

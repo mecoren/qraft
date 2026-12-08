@@ -1,17 +1,19 @@
 //! 时间戳转换器（M4）：Unix 秒/毫秒/微秒/纳秒、ISO 8601、时区。
 //!
-//! 输入与时区在配置区；主区只保留结果面板。输入 / 时区变化立即重算
-//! （Tauri `useMemo` 同语义），结果按 `ToolOutput.extra` 的九个字段分行展示。
+//! 输入与时区在配置区，另带每秒刷新的「当前时间」横幅（秒 / 毫秒 + 复制）；
+//! 主要结果行顺序、时区清单与默认值（local）对齐 Tauri `TimestampConverter.tsx`。
 
 // 结果区「错误 / 空态 / 列表」三态用 if let 链比 map_or_else 更直观。
 #![allow(clippy::option_if_let_else)]
+
+use std::time::Duration;
 
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::{ActiveTheme, Icon, IndexPath, Sizable};
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
 use qraft_core::ToolInput;
@@ -20,40 +22,64 @@ use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
-/// 结果行顺序与字段键（与后端 `extra` 一致）。
+/// 常用时区（与 Tauri `COMMON_TIMEZONES` 一致；不含首项 `local`）。
+const TIMEZONES: [&str; 20] = [
+    "UTC",
+    "Asia/Shanghai",
+    "Asia/Hong_Kong",
+    "Asia/Taipei",
+    "Asia/Singapore",
+    "Asia/Tokyo",
+    "Asia/Seoul",
+    "Asia/Kolkata",
+    "Asia/Dubai",
+    "Europe/London",
+    "Europe/Paris",
+    "Europe/Berlin",
+    "Europe/Moscow",
+    "America/New_York",
+    "America/Chicago",
+    "America/Denver",
+    "America/Los_Angeles",
+    "America/Sao_Paulo",
+    "Australia/Sydney",
+    "Pacific/Auckland",
+];
+
+/// 结果行顺序与字段键（与后端 `extra` 一致；顺序对齐 Tauri 结果表）。
 const RESULT_FIELDS: [(&str, &str); 9] = [
     ("unix_seconds", "tools.timestamp_converter.unix_seconds"),
     ("unix_millis", "tools.timestamp_converter.unix_millis"),
     ("iso8601", "tools.timestamp_converter.iso8601"),
     ("local", "tools.timestamp_converter.local_time"),
-    ("relative", "tools.timestamp_converter.relative_time"),
     ("utc_offset", "tools.timestamp_converter.utc_offset"),
     ("weekday_index", "tools.timestamp_converter.weekday"),
     ("day_of_year", "tools.timestamp_converter.day_of_year"),
     ("iso_week", "tools.timestamp_converter.iso_week"),
+    ("relative", "tools.timestamp_converter.relative_time"),
 ];
 
 pub struct TimestampConverterView {
     input: gpui::Entity<InputState>,
-    timezone: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
+    timezone: gpui::Entity<SelectState<SearchableVec<String>>>,
+    /// 时区下拉首项「本地时区」的展示文案（选择后映射回 `local`）。
+    local_label: String,
     results: Vec<(String, String)>,
     /// 复制全部时使用后端的整段文本。
     raw: String,
     loading: bool,
     error: Option<String>,
+    /// 当前时间横幅（毫秒），每秒刷新。
+    now_millis: i64,
     task: Option<Task<()>>,
+    clock_task: Option<Task<()>>,
     run_seq: u64,
     _subs: Vec<Subscription>,
 }
 
 impl TimestampConverterView {
     /// 跨工具 handoff：写入待转换的时间戳。
-    pub fn set_handoff_text(
-        &self,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<ToolView>,
-    ) {
+    pub fn set_handoff_text(&self, text: String, window: &mut Window, cx: &mut Context<ToolView>) {
         self.input
             .update(cx, |state, cx| state.set_value(text, window, cx));
         cx.notify();
@@ -64,17 +90,14 @@ impl TimestampConverterView {
             InputState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.timestamp_converter.input_placeholder"))
         });
+        let local_label = i18n::t(lang, "tools.timestamp_converter.tz_local").to_string();
+        let timezone_items = std::iter::once(local_label.clone())
+            .chain(TIMEZONES.iter().map(ToString::to_string))
+            .collect::<Vec<String>>();
         let timezone = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(vec![
-                    "local",
-                    "UTC",
-                    "Asia/Shanghai",
-                    "Asia/Tokyo",
-                    "Europe/London",
-                    "America/New_York",
-                ]),
-                Some(IndexPath::default().row(1)),
+                SearchableVec::new(timezone_items),
+                Some(IndexPath::default().row(0)),
                 window,
                 cx,
             )
@@ -93,26 +116,60 @@ impl TimestampConverterView {
         let timezone_sub = cx.subscribe_in(
             &timezone,
             window,
-            |this: &mut ToolView,
-             _,
-             _: &SelectEvent<SearchableVec<&'static str>>,
-             window,
-             cx| {
+            |this: &mut ToolView, _, _: &SelectEvent<SearchableVec<String>>, window, cx| {
                 if let Some(view) = this.timestamp_mut() {
                     view.convert(window, cx);
                 }
             },
         );
-        Self {
+        let mut view = Self {
             input,
             timezone,
+            local_label,
             results: Vec::new(),
             raw: String::new(),
             loading: false,
             error: None,
+            now_millis: now_millis(),
             task: None,
+            clock_task: None,
             run_seq: 0,
             _subs: vec![input_sub, timezone_sub],
+        };
+        // 当前时间横幅每秒刷新；实体销毁时任务因 update 失败自行退出。
+        view.clock_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            loop {
+                async_cx
+                    .background_executor()
+                    .timer(Duration::from_secs(1))
+                    .await;
+                let alive = this
+                    .update_in(async_cx, |this, _window, cx| {
+                        if let Some(view) = this.timestamp_mut() {
+                            view.now_millis = now_millis();
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        }));
+        view
+    }
+
+    /// 时区下拉当前值；首项展示文案映射回 `local`。
+    fn timezone_id(&self, cx: &Context<ToolView>) -> String {
+        let selected = self
+            .timezone
+            .read(cx)
+            .selected_value()
+            .map_or("local", String::as_str);
+        if selected == self.local_label || selected == "local" {
+            "local".to_string()
+        } else {
+            selected.to_string()
         }
     }
 
@@ -126,13 +183,12 @@ impl TimestampConverterView {
             cx.notify();
             return;
         }
-        let timezone = self
-            .timezone
-            .read(cx)
-            .selected_value()
-            .copied()
-            .unwrap_or("UTC")
-            .to_string();
+        let timezone = self.timezone_id(cx);
+        let timezone_label = if timezone == "local" {
+            self.local_label.clone()
+        } else {
+            timezone.clone()
+        };
         let Some(service) = crate::service::tools::ToolService::global() else {
             self.error = Some("工具执行服务初始化失败".into());
             cx.notify();
@@ -143,7 +199,6 @@ impl TimestampConverterView {
         self.loading = true;
         self.error = None;
         cx.notify();
-        let timezone_label = timezone.clone();
         let input = ToolInput {
             text: Some(text),
             file_path: None,
@@ -174,11 +229,7 @@ impl TimestampConverterView {
                                         .as_str()
                                         .map_or_else(|| value.to_string(), str::to_string);
                                     let label = if key == "local" {
-                                        i18n::t_with(
-                                            lang,
-                                            label_key,
-                                            &[("tz", &timezone_label)],
-                                        )
+                                        i18n::t_with(lang, label_key, &[("tz", &timezone_label)])
                                     } else {
                                         i18n::t(lang, label_key).to_string()
                                     };
@@ -202,18 +253,93 @@ impl TimestampConverterView {
     }
 
     pub fn now(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_secs());
-        self.input
-            .update(cx, |state, cx| state.set_value(now.to_string(), window, cx));
+        self.input.update(cx, |state, cx| {
+            state.set_value(now_millis().to_string(), window, cx);
+        });
         self.convert(window, cx);
+    }
+
+    /// 当前时间横幅：秒 / 毫秒与本地时间文本，复制毫秒（与 Tauri `NowBanner` 一致）。
+    fn render_now_banner(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let seconds = (self.now_millis / 1000).to_string();
+        let millis = self.now_millis.to_string();
+        let local_text = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(self.now_millis)
+            .map_or_else(String::new, |utc| {
+                utc.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string()
+            });
+        let copy_text = millis.clone();
+        let control = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(4.))
+                    .font_family(theme.mono_font_family.clone())
+                    .text_size(px(12.))
+                    .text_color(theme.foreground)
+                    .child(seconds)
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme.muted_foreground)
+                            .child(i18n::t(
+                                lang,
+                                "tools.timestamp_converter.unix_seconds_short",
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(4.))
+                    .font_family(theme.mono_font_family.clone())
+                    .text_size(px(12.))
+                    .text_color(theme.muted_foreground)
+                    .child(millis)
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme.muted_foreground)
+                            .child(i18n::t(lang, "tools.timestamp_converter.unix_millis_short")),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(local_text),
+            )
+            .child(config::header_action(
+                "ts-now-copy",
+                i18n::t(lang, "tools.timestamp_converter.copy"),
+                Some("copy"),
+                cx,
+                cx.listener(move |_: &mut ToolView, _, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
+                }),
+            ))
+            .into_any_element();
+        config::config_row(
+            i18n::t(lang, "tools.timestamp_converter.caption_now"),
+            None,
+            control,
+            cx,
+        )
     }
 
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, _window: &Window, cx: &Context<ToolView>) -> gpui::AnyElement {
         let theme = cx.theme();
         let rows = vec![
+            self.render_now_banner(lang, cx),
             config::config_row(
                 i18n::t(lang, "tools.timestamp_converter.input"),
                 Some(i18n::t(lang, "tools.timestamp_converter.input_hint")),
@@ -226,9 +352,23 @@ impl TimestampConverterView {
             config::config_row(
                 i18n::t(lang, "tools.timestamp_converter.timezone"),
                 Some(i18n::t(lang, "tools.timestamp_converter.timezone_hint")),
-                Select::new(&self.timezone)
-                    .small()
-                    .w(px(160.))
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        Select::new(&self.timezone)
+                            .small()
+                            .w(px(200.))
+                            .into_any_element(),
+                    )
+                    .children(self.loading.then(|| {
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme.muted_foreground)
+                            .child(i18n::t(lang, "tools.timestamp_converter.converting"))
+                            .into_any_element()
+                    }))
                     .into_any_element(),
                 cx,
             ),
@@ -318,9 +458,9 @@ impl TimestampConverterView {
                                         .cursor_pointer()
                                         .hover(move |style| style.bg(theme.secondary))
                                         .on_click(cx.listener(move |_, _, _, cx| {
-                                            cx.write_to_clipboard(
-                                                gpui::ClipboardItem::new_string(copy_text.clone()),
-                                            );
+                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                                copy_text.clone(),
+                                            ));
                                         }))
                                         .child(
                                             Icon::empty()
@@ -355,4 +495,14 @@ impl TimestampConverterView {
             .child(div().flex_1().min_h_0().child(output_pane))
             .into_any_element()
     }
+}
+
+/// 当前 Unix 毫秒数。
+fn now_millis() -> i64 {
+    i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis()),
+    )
+    .unwrap_or(0)
 }

@@ -2,7 +2,7 @@
 //!
 //! 与 Tauri 版 `DuplicateDetector.tsx` 同语义：整行 / 子串（偏移 + 长度）
 //! 两种匹配方式，保留首次 / 保留末次 / 全部移除三种去重策略，右侧按首次
-//! 出现顺序列出「值 / 数量」，底部汇总总计 / 不重复 / 重复。
+//! 出现顺序列出「值 / 数量」，统计汇总放 26px 标题栏。
 //!
 //! 纯逻辑放在本文件顶部，用 `HashMap` + `Vec` 一趟 O(n) 归并，10 万行不会
 //! 退化成两两比较；视图只收集参数并渲染，不复制规则。
@@ -16,15 +16,15 @@
 #![allow(clippy::option_if_let_else)]
 
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui::component::searchable_list::SearchableVec;
+use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
-use gpui::component::tab::{Tab, TabBar};
-use gpui::component::{ActiveTheme, Sizable};
+use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
     AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
     Styled, Subscription, Window, div, px, uniform_list,
@@ -44,15 +44,6 @@ enum MatchMode {
     Substring,
 }
 
-impl MatchMode {
-    const fn index(self) -> usize {
-        match self {
-            Self::Line => 0,
-            Self::Substring => 1,
-        }
-    }
-}
-
 /// 去重策略（对重复出现的整组行生效）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DedupeMode {
@@ -62,37 +53,11 @@ enum DedupeMode {
 }
 
 impl DedupeMode {
-    const fn index(self) -> usize {
-        match self {
-            Self::KeepFirst => 0,
-            Self::KeepLast => 1,
-            Self::RemoveAll => 2,
-        }
-    }
-
     const fn from_index(index: usize) -> Self {
         match index {
             1 => Self::KeepLast,
             2 => Self::RemoveAll,
             _ => Self::KeepFirst,
-        }
-    }
-}
-
-/// 行归一化选项（默认值与 Tauri 版一致：区分大小写、不修剪、不忽略空行）。
-#[derive(Clone, Copy, Debug)]
-struct Options {
-    case_sensitive: bool,
-    trim: bool,
-    ignore_empty: bool,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            case_sensitive: true,
-            trim: false,
-            ignore_empty: false,
         }
     }
 }
@@ -131,14 +96,12 @@ fn split_lines(text: &str) -> Vec<&str> {
 /// 把每行归并到同键分组；`Vec<Group>` 的插入顺序即首次出现顺序。
 ///
 /// 返回 `(groups, orphans, counted)`：`orphans` 是子串模式下取不到有效子串
-/// 的原始行号（不算重复、去重时始终保留）；`counted` 是参与统计的行数，
-/// 忽略空行时不含被跳过的空行。
+/// 的原始行号（不算重复、去重时始终保留）；`counted` 是参与统计的行数。
 fn collect_groups(
     lines: &[&str],
     mode: MatchMode,
     offset: usize,
     length: usize,
-    options: Options,
 ) -> (Vec<Group>, Vec<usize>, usize) {
     let mut groups: Vec<Group> = Vec::new();
     let mut lookup: HashMap<String, usize> = HashMap::new();
@@ -146,32 +109,20 @@ fn collect_groups(
     let mut counted = 0;
 
     for (position, raw) in lines.iter().enumerate() {
-        let line = if options.trim { raw.trim() } else { raw };
-        if options.ignore_empty && line.is_empty() {
-            continue;
-        }
         counted += 1;
 
-        let segment: Cow<'_, str> = match mode {
-            MatchMode::Line => Cow::Borrowed(line),
+        let key = match mode {
+            MatchMode::Line => (*raw).to_string(),
             MatchMode::Substring => {
-                let segment = line.chars().skip(offset).take(length).collect::<String>();
+                let segment = raw.chars().skip(offset).take(length).collect::<String>();
                 if segment.is_empty() {
                     orphans.push(position);
                     continue;
                 }
-                Cow::Owned(segment)
+                segment
             }
         };
-        let key = if options.case_sensitive {
-            segment.into_owned()
-        } else {
-            segment.to_lowercase()
-        };
-        let display = match mode {
-            MatchMode::Line => line.to_string(),
-            MatchMode::Substring => (*raw).to_string(),
-        };
+        let display = (*raw).to_string();
 
         match lookup.entry(key) {
             Entry::Occupied(entry) => groups[*entry.get()].indices.push(position),
@@ -224,10 +175,9 @@ fn dedupe_lines(
     mode: MatchMode,
     offset: usize,
     length: usize,
-    options: Options,
     dedupe: DedupeMode,
 ) -> Vec<String> {
-    let (groups, orphans, _) = collect_groups(lines, mode, offset, length, options);
+    let (groups, orphans, _) = collect_groups(lines, mode, offset, length);
     let mut keep = vec![false; lines.len()];
     for position in orphans {
         keep[position] = true;
@@ -273,15 +223,13 @@ fn parse_non_negative(value: &str) -> Option<usize> {
 }
 
 /// 重复行检测视图。
-#[allow(clippy::struct_excessive_bools)] // 大小写/修剪/空行/统计四个独立开关
 pub struct DuplicateDetectorView {
     lang: Lang,
     match_mode: MatchMode,
     dedupe_mode: DedupeMode,
-    case_sensitive: bool,
-    trim: bool,
-    ignore_empty: bool,
     stat_unique: bool,
+    match_select: gpui::Entity<SelectState<SearchableVec<String>>>,
+    dedupe_select: gpui::Entity<SelectState<SearchableVec<String>>>,
     offset: gpui::Entity<InputState>,
     length: gpui::Entity<InputState>,
     input: gpui::Entity<TextareaState>,
@@ -312,15 +260,37 @@ impl DuplicateDetectorView {
             TextareaState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.duplicate_detector.input_title"))
         });
+        let match_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(vec![
+                    i18n::t(lang, "tools.duplicate_detector.mode_line").to_string(),
+                    i18n::t(lang, "tools.duplicate_detector.mode_substring").to_string(),
+                ]),
+                Some(IndexPath::default().row(0)),
+                window,
+                cx,
+            )
+        });
+        let dedupe_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(vec![
+                    i18n::t(lang, "tools.duplicate_detector.uniq_keep_first").to_string(),
+                    i18n::t(lang, "tools.duplicate_detector.uniq_keep_last").to_string(),
+                    i18n::t(lang, "tools.duplicate_detector.uniq_remove_all").to_string(),
+                ]),
+                Some(IndexPath::default().row(0)),
+                window,
+                cx,
+            )
+        });
 
         let mut view = Self {
             lang,
             match_mode: MatchMode::Line,
             dedupe_mode: DedupeMode::KeepFirst,
-            case_sensitive: true,
-            trim: false,
-            ignore_empty: false,
             stat_unique: true,
+            match_select,
+            dedupe_select,
             offset,
             length,
             input,
@@ -356,16 +326,45 @@ impl DuplicateDetectorView {
                 cx.notify();
             }
         });
-        view._subscriptions = vec![input_sub, offset_sub, length_sub];
+        let match_sub = cx.subscribe(
+            &view.match_select,
+            |this: &mut ToolView, _, _: &SelectEvent<SearchableVec<String>>, cx| {
+                if let Some(view) = this.duplicate_mut() {
+                    view.match_mode = view.selected_match_mode(cx);
+                    view.refresh(cx);
+                }
+                cx.notify();
+            },
+        );
+        let dedupe_sub = cx.subscribe(
+            &view.dedupe_select,
+            |this: &mut ToolView, _, _: &SelectEvent<SearchableVec<String>>, cx| {
+                if let Some(view) = this.duplicate_mut() {
+                    view.dedupe_mode = view.selected_dedupe_mode(cx);
+                }
+                cx.notify();
+            },
+        );
+        view._subscriptions = vec![input_sub, offset_sub, length_sub, match_sub, dedupe_sub];
         view
     }
 
-    const fn options(&self) -> Options {
-        Options {
-            case_sensitive: self.case_sensitive,
-            trim: self.trim,
-            ignore_empty: self.ignore_empty,
+    /// 匹配模式下拉当前选中项（下标与 `MatchMode` 一一对应）。
+    fn selected_match_mode(&self, cx: &App) -> MatchMode {
+        match self.match_select.read(cx).selected_index(cx) {
+            Some(index) if index.row == 1 => MatchMode::Substring,
+            _ => MatchMode::Line,
         }
+    }
+
+    /// 去重策略下拉当前选中项（下标与 `DedupeMode::from_index` 一一对应）。
+    fn selected_dedupe_mode(&self, cx: &App) -> DedupeMode {
+        self.dedupe_select
+            .read(cx)
+            .selected_index(cx)
+            .map_or(DedupeMode::KeepFirst, |index| {
+                DedupeMode::from_index(index.row)
+            })
     }
 
     /// 解析偏移 / 长度；整行模式不需要这两个值。
@@ -409,8 +408,7 @@ impl DuplicateDetectorView {
             }
         };
         let lines = split_lines(&text);
-        let (groups, _orphans, counted) =
-            collect_groups(&lines, self.match_mode, offset, length, self.options());
+        let (groups, _orphans, counted) = collect_groups(&lines, self.match_mode, offset, length);
         self.stats = summarize(&groups, counted);
         self.rows = Rc::new(table_rows(&groups, self.stat_unique));
         self.error = None;
@@ -434,15 +432,8 @@ impl DuplicateDetectorView {
             }
         };
         let lines = split_lines(&text);
-        let deduped = dedupe_lines(
-            &lines,
-            self.match_mode,
-            offset,
-            length,
-            self.options(),
-            self.dedupe_mode,
-        )
-        .join("\n");
+        let deduped =
+            dedupe_lines(&lines, self.match_mode, offset, length, self.dedupe_mode).join("\n");
         if deduped == text {
             self.status = Some(
                 i18n::t(self.lang, "tools.duplicate_detector.toast_already_unique").to_string(),
@@ -470,15 +461,8 @@ impl DuplicateDetectorView {
             return;
         };
         let lines = split_lines(&text);
-        let deduped = dedupe_lines(
-            &lines,
-            self.match_mode,
-            offset,
-            length,
-            self.options(),
-            self.dedupe_mode,
-        )
-        .join("\n");
+        let deduped =
+            dedupe_lines(&lines, self.match_mode, offset, length, self.dedupe_mode).join("\n");
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(deduped));
     }
 
@@ -537,27 +521,14 @@ impl DuplicateDetectorView {
         let theme = cx.theme();
         let is_substring = self.match_mode == MatchMode::Substring;
 
-        let match_tabs = TabBar::new("duplicate-match-mode")
+        let match_control = Select::new(&self.match_select)
             .small()
-            .selected_index(self.match_mode.index())
-            .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
-                if let Some(view) = this.duplicate_mut() {
-                    view.match_mode = if *index == 0 {
-                        MatchMode::Line
-                    } else {
-                        MatchMode::Substring
-                    };
-                    view.refresh(cx);
-                }
-                cx.notify();
-            }))
-            .child(Tab::new().label(i18n::t(lang, "tools.duplicate_detector.mode_line")))
-            .child(Tab::new().label(i18n::t(lang, "tools.duplicate_detector.mode_substring")));
-
+            .w(px(140.))
+            .into_any_element();
         let mut config_rows = vec![config::config_row(
             i18n::t(lang, "tools.duplicate_detector.match_mode"),
             None,
-            match_tabs.into_any_element(),
+            match_control,
             cx,
         )];
 
@@ -600,80 +571,17 @@ impl DuplicateDetectorView {
             ));
         }
 
-        let dedupe_tabs = TabBar::new("duplicate-dedupe-mode")
+        let dedupe_control = Select::new(&self.dedupe_select)
             .small()
-            .selected_index(self.dedupe_mode.index())
-            .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
-                if let Some(view) = this.duplicate_mut() {
-                    view.dedupe_mode = DedupeMode::from_index(*index);
-                    view.refresh(cx);
-                }
-                cx.notify();
-            }))
-            .child(Tab::new().label(i18n::t(lang, "tools.duplicate_detector.uniq_keep_first")))
-            .child(Tab::new().label(i18n::t(lang, "tools.duplicate_detector.uniq_keep_last")))
-            .child(Tab::new().label(i18n::t(lang, "tools.duplicate_detector.uniq_remove_all")));
+            .w(px(140.))
+            .into_any_element();
         config_rows.push(config::config_row(
             i18n::t(lang, "tools.duplicate_detector.dedupe_mode"),
             None,
-            dedupe_tabs.into_any_element(),
+            dedupe_control,
             cx,
         ));
 
-        config_rows.push(config::config_row(
-            i18n::t(lang, "tools.list_comparer.case_sensitive"),
-            None,
-            Switch::new("duplicate-case")
-                .small()
-                .checked(self.case_sensitive)
-                .accessibility_label(i18n::t(lang, "tools.list_comparer.case_sensitive"))
-                .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
-                    if let Some(view) = this.duplicate_mut() {
-                        view.case_sensitive = *checked;
-                        view.refresh(cx);
-                    }
-                    cx.notify();
-                }))
-                .into_any_element(),
-            cx,
-        ));
-        config_rows.push(config::config_row(
-            i18n::t(lang, "tools.list_comparer.trim_whitespace"),
-            None,
-            Switch::new("duplicate-trim")
-                .small()
-                .checked(self.trim)
-                .accessibility_label(i18n::t(lang, "tools.list_comparer.trim_whitespace"))
-                .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
-                    if let Some(view) = this.duplicate_mut() {
-                        view.trim = *checked;
-                        view.refresh(cx);
-                    }
-                    cx.notify();
-                }))
-                .into_any_element(),
-            cx,
-        ));
-        config_rows.push(config::config_row(
-            i18n::t(lang, "tools.json_minifier.label_remove_empty_lines"),
-            None,
-            Switch::new("duplicate-ignore-empty")
-                .small()
-                .checked(self.ignore_empty)
-                .accessibility_label(i18n::t(
-                    lang,
-                    "tools.json_minifier.label_remove_empty_lines",
-                ))
-                .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
-                    if let Some(view) = this.duplicate_mut() {
-                        view.ignore_empty = *checked;
-                        view.refresh(cx);
-                    }
-                    cx.notify();
-                }))
-                .into_any_element(),
-            cx,
-        ));
         config_rows.push(config::config_row(
             i18n::t(lang, "tools.duplicate_detector.stat_unique"),
             Some(i18n::t(lang, "tools.duplicate_detector.stat_unique_title")),
@@ -712,14 +620,46 @@ impl DuplicateDetectorView {
             cx,
         );
 
+        // 统计汇总回 26px 标题栏右侧（对齐 Tauri 的 result header）。
+        let mut summary = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .text_size(px(11.))
+            .text_color(theme.muted_foreground)
+            .child(i18n::t_with(
+                lang,
+                "tools.duplicate_detector.summary_total",
+                &[("n", &self.stats.total.to_string())],
+            ));
+        if self.stat_unique {
+            summary = summary.child(i18n::t_with(
+                lang,
+                "tools.duplicate_detector.summary_unique",
+                &[("n", &self.stats.unique.to_string())],
+            ));
+        }
+        let summary = summary.child(i18n::t_with(
+            lang,
+            "tools.duplicate_detector.summary_duplicates",
+            &[("n", &self.stats.duplicates.to_string())],
+        ));
+
         let report_actions = vec![
-            config::header_action("duplicate-copy-deduped", i18n::t(lang, "tools.duplicate_detector.copy_btn"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
+            summary.into_any_element(),
+            config::header_action(
+                "duplicate-copy-deduped",
+                i18n::t(lang, "tools.duplicate_detector.copy_btn"),
+                Some("copy"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.duplicate_mut() {
                         view.copy_deduped(cx);
                     }
                     cx.notify();
-                })),
-            
+                }),
+            ),
             config::header_action(
                 "duplicate-export-tsv",
                 i18n::t(lang, "tools.duplicate_detector.export_btn"),
@@ -732,13 +672,18 @@ impl DuplicateDetectorView {
                     cx.notify();
                 }),
             ),
-            config::header_action("duplicate-copy-report", i18n::t(lang, "tools.duplicate_detector.copy_table"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
+            config::header_action(
+                "duplicate-copy-report",
+                i18n::t(lang, "tools.duplicate_detector.copy_table"),
+                Some("copy"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.duplicate_mut() {
                         view.copy_report(cx);
                     }
                     cx.notify();
-                })),
-            
+                }),
+            ),
         ];
 
         let result_header = config::pane_header(
@@ -779,6 +724,7 @@ impl DuplicateDetectorView {
         let rows = self.rows.clone();
         let border = theme.border;
         let muted = theme.muted_foreground;
+        let hover_bg = theme.accent;
         let empty_label = i18n::t(
             lang,
             if self.stat_unique {
@@ -794,8 +740,8 @@ impl DuplicateDetectorView {
             let count = rows.len();
             uniform_list("duplicate-rows", count, move |range, _, _| {
                 range
-                    .filter_map(|index| rows.get(index).cloned())
-                    .map(|row| {
+                    .filter_map(|index| rows.get(index).cloned().map(|row| (index, row)))
+                    .map(|(index, row)| {
                         let value: AnyElement = if row.value.is_empty() {
                             div()
                                 .text_color(muted)
@@ -809,6 +755,7 @@ impl DuplicateDetectorView {
                                 .into_any_element()
                         };
                         div()
+                            .id(("duplicate-row", index))
                             .flex()
                             .items_center()
                             .h(px(30.))
@@ -816,6 +763,7 @@ impl DuplicateDetectorView {
                             .border_b_1()
                             .border_color(border)
                             .text_size(px(12.))
+                            .hover(move |style| style.bg(hover_bg))
                             .child(div().flex_1().min_w_0().px(px(8.)).child(value))
                             .child(
                                 div()
@@ -836,47 +784,18 @@ impl DuplicateDetectorView {
             .into_any_element()
         };
 
-        let mut summary = div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .text_size(px(11.))
-            .text_color(theme.muted_foreground)
-            .child(i18n::t_with(
-                lang,
-                "tools.duplicate_detector.summary_total",
-                &[("n", &self.stats.total.to_string())],
-            ));
-        if self.stat_unique {
-            summary = summary.child(i18n::t_with(
-                lang,
-                "tools.duplicate_detector.summary_unique",
-                &[("n", &self.stats.unique.to_string())],
-            ));
-        }
-        let summary = summary.child(i18n::t_with(
-            lang,
-            "tools.duplicate_detector.summary_duplicates",
-            &[("n", &self.stats.duplicates.to_string())],
-        ));
-        let footer = div()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.))
-            .border_t_1()
-            .border_color(theme.border)
-            .px(px(8.))
-            .py(px(2.))
-            .text_size(px(11.))
-            .text_color(theme.muted_foreground)
-            .child(summary)
-            .children(
-                self.status
-                    .clone()
-                    .map(|status| div().min_w_0().truncate().child(status)),
-            );
+        let status_line = self.status.as_ref().map(|status| {
+            div()
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(theme.border)
+                .px(px(8.))
+                .py(px(2.))
+                .text_size(px(11.))
+                .text_color(theme.muted_foreground)
+                .child(status.clone())
+                .into_any_element()
+        });
 
         let result_body: AnyElement = if let Some(error) = self.error.as_ref() {
             config::error_banner(error, cx)
@@ -900,7 +819,7 @@ impl DuplicateDetectorView {
             .overflow_hidden()
             .child(result_header)
             .child(result_body)
-            .child(footer)
+            .children(status_line)
             .into_any_element();
 
         div()
@@ -919,6 +838,7 @@ impl DuplicateDetectorView {
                 crate::ui::tools::config::viewport_size(window).0,
                 input_pane,
                 result_pane,
+                cx,
             )))
             .into_any_element()
     }
@@ -928,9 +848,9 @@ impl DuplicateDetectorView {
 mod tests {
     use super::*;
 
-    fn table_for(text: &str, options: Options) -> Vec<DupRow> {
+    fn table_for(text: &str) -> Vec<DupRow> {
         let lines = split_lines(text);
-        let (groups, _, _) = collect_groups(&lines, MatchMode::Line, 0, 0, options);
+        let (groups, _, _) = collect_groups(&lines, MatchMode::Line, 0, 0);
         table_rows(&groups, true)
     }
 
@@ -944,8 +864,7 @@ mod tests {
     #[test]
     fn groups_duplicates_in_first_seen_order() {
         let lines = split_lines("b\na\nb\nc\na");
-        let (groups, _, counted) =
-            collect_groups(&lines, MatchMode::Line, 0, 0, Options::default());
+        let (groups, _, counted) = collect_groups(&lines, MatchMode::Line, 0, 0);
 
         assert_eq!(
             table_rows(&groups, true),
@@ -988,56 +907,8 @@ mod tests {
     }
 
     #[test]
-    fn case_insensitive_groups_merge_lines() {
-        let options = Options {
-            case_sensitive: false,
-            ..Options::default()
-        };
-        assert_eq!(
-            table_for("Apple\napple\nAPPLE\nbanana", options),
-            vec![
-                DupRow {
-                    value: "Apple".into(),
-                    count: 3
-                },
-                DupRow {
-                    value: "banana".into(),
-                    count: 1
-                },
-            ]
-        );
-        // 默认区分大小写时三条各自独立。
-        assert_eq!(
-            table_for("Apple\napple\nAPPLE", Options::default()).len(),
-            3
-        );
-    }
-
-    #[test]
-    fn trim_merges_padded_lines() {
-        let options = Options {
-            trim: true,
-            ..Options::default()
-        };
-        assert_eq!(
-            table_for("  a\na  \n\ta", options),
-            vec![DupRow {
-                value: "a".into(),
-                count: 3
-            }]
-        );
-        assert_eq!(
-            table_for("  a\na  \n\ta", Options::default())
-                .iter()
-                .map(|row| row.count)
-                .collect::<Vec<_>>(),
-            vec![1, 1, 1]
-        );
-    }
-
-    #[test]
-    fn empty_line_policy_can_ignore_blank_rows() {
-        let kept = table_for("a\n\na\n\n", Options::default());
+    fn blank_lines_group_normally() {
+        let kept = table_for("a\n\na\n\n");
         assert_eq!(
             kept,
             vec![
@@ -1051,35 +922,12 @@ mod tests {
                 },
             ]
         );
-        let ignored = Options {
-            ignore_empty: true,
-            ..Options::default()
-        };
-        let lines = split_lines("a\n\na\n\n");
-        let (groups, _, counted) = collect_groups(&lines, MatchMode::Line, 0, 0, ignored);
-        assert_eq!(
-            table_rows(&groups, true),
-            vec![DupRow {
-                value: "a".into(),
-                count: 2
-            }]
-        );
-        assert_eq!(counted, 2);
-        assert_eq!(
-            summarize(&groups, counted),
-            DupStats {
-                total: 2,
-                unique: 0,
-                duplicates: 2
-            }
-        );
     }
 
     #[test]
     fn substring_mode_keeps_orphans_out_of_stats() {
         let lines = split_lines("abc\nabd\nabc\nx");
-        let (groups, orphans, counted) =
-            collect_groups(&lines, MatchMode::Substring, 1, 2, Options::default());
+        let (groups, orphans, counted) = collect_groups(&lines, MatchMode::Substring, 1, 2);
         assert_eq!(
             table_rows(&groups, true),
             vec![
@@ -1104,14 +952,7 @@ mod tests {
         );
         // 无有效子串的行不参与去重，但始终保留。
         assert_eq!(
-            dedupe_lines(
-                &lines,
-                MatchMode::Substring,
-                1,
-                2,
-                Options::default(),
-                DedupeMode::RemoveAll
-            ),
+            dedupe_lines(&lines, MatchMode::Substring, 1, 2, DedupeMode::RemoveAll),
             vec!["abd".to_string(), "x".to_string()]
         );
     }
@@ -1119,48 +960,20 @@ mod tests {
     #[test]
     fn dedupe_preserves_original_order_per_policy() {
         let lines = split_lines("a\nb\na\nc\nb");
-        let keep_first = dedupe_lines(
-            &lines,
-            MatchMode::Line,
-            0,
-            0,
-            Options::default(),
-            DedupeMode::KeepFirst,
-        );
+        let keep_first = dedupe_lines(&lines, MatchMode::Line, 0, 0, DedupeMode::KeepFirst);
         assert_eq!(keep_first, vec!["a", "b", "c"]);
 
-        let keep_last = dedupe_lines(
-            &lines,
-            MatchMode::Line,
-            0,
-            0,
-            Options::default(),
-            DedupeMode::KeepLast,
-        );
+        let keep_last = dedupe_lines(&lines, MatchMode::Line, 0, 0, DedupeMode::KeepLast);
         assert_eq!(keep_last, vec!["a", "c", "b"]);
 
-        let remove_all = dedupe_lines(
-            &lines,
-            MatchMode::Line,
-            0,
-            0,
-            Options::default(),
-            DedupeMode::RemoveAll,
-        );
+        let remove_all = dedupe_lines(&lines, MatchMode::Line, 0, 0, DedupeMode::RemoveAll);
         assert_eq!(remove_all, vec!["c"]);
     }
 
     #[test]
     fn dedupe_keeps_first_seen_order_for_unique_output() {
         let lines = split_lines("z\ny\nz\nx\ny\nw");
-        let deduped = dedupe_lines(
-            &lines,
-            MatchMode::Line,
-            0,
-            0,
-            Options::default(),
-            DedupeMode::KeepFirst,
-        );
+        let deduped = dedupe_lines(&lines, MatchMode::Line, 0, 0, DedupeMode::KeepFirst);
         assert_eq!(deduped, vec!["z", "y", "x", "w"]);
     }
 
@@ -1171,8 +984,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let lines = split_lines(&text);
-        let (groups, _, counted) =
-            collect_groups(&lines, MatchMode::Line, 0, 0, Options::default());
+        let (groups, _, counted) = collect_groups(&lines, MatchMode::Line, 0, 0);
         assert_eq!(groups.len(), 1_000);
         assert_eq!(counted, 100_000);
         assert_eq!(

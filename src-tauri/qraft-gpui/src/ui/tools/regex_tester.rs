@@ -801,6 +801,7 @@ impl RegexTesterView {
             crate::ui::tools::config::viewport_size(window).0,
             left,
             right.into_any_element(),
+            cx,
         );
 
         div()

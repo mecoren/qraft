@@ -1,11 +1,11 @@
 //! AES-256-GCM 加解密（M3）：口令派生 / 原始密钥，自包含 Base64 信封。
 
-use gpui::component::input::{Input, InputState, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
 use gpui::{
-    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    px,
+    AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Subscription,
+    Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -20,6 +20,7 @@ pub struct AesCryptoView {
     input: gpui::Entity<TextareaState>,
     output: gpui::Entity<TextareaState>,
     error: Option<String>,
+    _subs: Vec<Subscription>,
 }
 
 impl AesCryptoView {
@@ -37,6 +38,29 @@ impl AesCryptoView {
             TextareaState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.aes_crypto.ciphertext_output"))
         });
+        // Tauri 版仅在输入与本机密钥齐全时计算；这里订阅文本与密钥变化。
+        let input_sub = cx.subscribe_in(
+            &input,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.aes_mut()
+                {
+                    view.run(window, cx);
+                }
+            },
+        );
+        let key_sub = cx.subscribe_in(
+            &key,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(view) = this.aes_mut()
+                {
+                    view.run(window, cx);
+                }
+            },
+        );
         Self {
             encrypt_mode: true,
             use_passphrase: true,
@@ -44,12 +68,21 @@ impl AesCryptoView {
             input,
             output,
             error: None,
+            _subs: vec![input_sub, key_sub],
         }
     }
 
+    /// 按当前方向与密钥来源计算；输入或密钥不齐时清空且不报错。
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let text = self.input.read(cx).value().to_string();
         let key = self.key.read(cx).value().to_string();
+        if text.trim().is_empty() || key.is_empty() {
+            self.error = None;
+            self.output
+                .update(cx, |state, cx| state.set_value("", window, cx));
+            cx.notify();
+            return;
+        }
         let result = if self.encrypt_mode {
             encrypt(&text, &key, self.use_passphrase)
         } else {
@@ -67,6 +100,8 @@ impl AesCryptoView {
                     "tools.aes_crypto.error_generic",
                     &[("message", &message)],
                 ));
+                self.output
+                    .update(cx, |state, cx| state.set_value("", window, cx));
             }
         }
         cx.notify();
@@ -77,17 +112,36 @@ impl AesCryptoView {
         let theme = cx.theme();
         let direction = TabBar::new("aes-direction")
             .small()
+            .segmented()
             .selected_index(usize::from(!self.encrypt_mode))
-            .on_click(cx.listener(|this: &mut ToolView, index, _, cx| {
+            .on_click(cx.listener(move |this: &mut ToolView, index, window, cx| {
                 if let Some(view) = this.aes_mut() {
                     view.encrypt_mode = *index == 0;
-                    cx.notify();
+                    let (input_hint, output_hint) = if view.encrypt_mode {
+                        (
+                            "tools.aes_crypto.plaintext_placeholder",
+                            "tools.aes_crypto.ciphertext_output",
+                        )
+                    } else {
+                        (
+                            "tools.aes_crypto.ciphertext_placeholder",
+                            "tools.aes_crypto.plaintext_output",
+                        )
+                    };
+                    view.input.update(cx, |state, cx| {
+                        state.set_placeholder(i18n::t(lang, input_hint), window, cx);
+                    });
+                    view.output.update(cx, |state, cx| {
+                        state.set_placeholder(i18n::t(lang, output_hint), window, cx);
+                    });
+                    view.run(window, cx);
                 }
             }))
             .child(Tab::new().label(i18n::t(lang, "tools.aes_crypto.mode_encrypt")))
             .child(Tab::new().label(i18n::t(lang, "tools.aes_crypto.mode_decrypt")));
         let key_source = TabBar::new("aes-key-source")
             .small()
+            .segmented()
             .selected_index(usize::from(!self.use_passphrase))
             .on_click(cx.listener(move |this: &mut ToolView, index, window, cx| {
                 if let Some(view) = this.aes_mut() {
@@ -100,7 +154,7 @@ impl AesCryptoView {
                     view.key.update(cx, |state, cx| {
                         state.set_placeholder(i18n::t(lang, hint), window, cx);
                     });
-                    cx.notify();
+                    view.run(window, cx);
                 }
             }))
             .child(Tab::new().label(i18n::t(lang, "tools.aes_crypto.key_source_passphrase")))
