@@ -1,5 +1,7 @@
 param(
   [string]$Exe = "src-tauri/target/release/qraft-gpui.exe",
+  [string]$ProcessName = "qraft-gpui",
+  [string]$Arguments = "",
   [int]$Rounds = 3,
   [int]$IdleSeconds = 10
 )
@@ -20,7 +22,7 @@ $prefs = Join-Path $env:TEMP "qraft-gpui-perf-prefs.json"
 $trace = Join-Path $env:TEMP "qraft-gpui-perf-trace.txt"
 
 for ($round = 1; $round -le $Rounds; $round++) {
-  Get-Process -Name qraft-gpui -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process -Name $ProcessName -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep -Milliseconds 400
   Remove-Item -LiteralPath $trace -ErrorAction SilentlyContinue
 
@@ -28,7 +30,7 @@ for ($round = 1; $round -le $Rounds; $round++) {
   $env:QRAFT_GPUI_STARTUP_TRACE = "1"
   $env:QRAFT_GPUI_STARTUP_TRACE_FILE = $trace
   $watch = [System.Diagnostics.Stopwatch]::StartNew()
-  $process = Start-Process -FilePath $Exe -PassThru
+  $process = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru
   $deadline = (Get-Date).AddSeconds(20)
   while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 20

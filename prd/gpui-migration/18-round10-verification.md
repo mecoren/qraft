@@ -15,6 +15,7 @@
 | `6eb5f46` | 第十轮 parity 重基线与差距登记 |
 | `9146bda` | 壳层区域缓存与帧隔离 |
 | `f4bafb9` | P1 parity 收口与壳层细节 |
+| `d3d5735` | 第十轮验收与性能证据、便携打包重试 |
 
 ## 2. P1 收口（18/18）
 
@@ -68,7 +69,7 @@ P3 完成度：区域缓存 / 浮层帧隔离、表格排序导出、配置缝�
 | `pnpm test`（全量） | 190 文件 / 2217 用例通过 |
 | `gen-gpui-i18n --check` | 2209 keys 一致 |
 | `check-gpui-tools` / `check-gpui-ledger --strict` | 43/43；1267 行通过 |
-| 43 工具 release 冒烟 | `TOTAL 43 FAIL 0`（第 1 轮） |
+| 43 工具 release 冒烟 | `TOTAL 43 FAIL 0` ×2（`scripts/gpui-smoke.ps1`） |
 
 ## 5. 性能（release，2026-12-08）
 
@@ -87,10 +88,15 @@ P3 完成度：区域缓存 / 浮层帧隔离、表格排序导出、配置缝�
   首帧增加约 64 ms（区域缓存首帧创建 4 个 cached view + 启动波动）。仍在预算内，
   登记为后续可优化项。
 - 首次替换二进制后的 Defender 扫描轮次（外部 2840 ms）不计入中位数。
+- 同机 Argus 对照：本机已有 Argus 实例占用单实例，`--test --identifier` 实例需
+  Argus `window-probe` 驱动（隐藏窗口无 `MainWindowHandle`），本轮 `gpui-perf.ps1`
+  未取得可比的 Argus 读数；因此以绝对门槛 + 第九轮基线验收，Argus 相对对照登记为
+  后续测量项。
 
 ## 6. 交付物
 
-- 便携包：`dist/gpui-portable-v0.3.8.zip`（待最终打包；exe + README + VERSION）。
+- 便携包：`dist/gpui-portable-v0.3.8.zip`（19.3 MB；exe + README + VERSION；
+  `scripts/package-gpui-portable.mjs` 在 Defender 占用 exe 时自动重试）。
 - 差距表：`17-round10-parity-rebaseline.md`；本验收文档；`evidence/performance-gpui.md`
   追加第十轮读数。
 - 证据截图保留本地 `evidence/r10-*.png`（按仓库规则不入库）。
