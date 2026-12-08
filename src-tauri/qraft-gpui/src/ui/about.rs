@@ -442,7 +442,7 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         ),
         (
             "chrome.about.item_ui_framework",
-            "GPUI (gpui-kit 0.11)".to_string(),
+            "GPUI (gpui-kit 0.12)".to_string(),
         ),
         (
             "chrome.about.item_update_source",
