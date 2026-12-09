@@ -301,6 +301,18 @@ pub enum SettingsMenu {
 }
 
 impl SettingsMenu {
+    /// 由生成索引的 `menuId` 映射回设置菜单。
+    fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "theme" => Some(Self::Theme),
+            "font" => Some(Self::Font),
+            "general" => Some(Self::General),
+            "tools" => Some(Self::Tools),
+            "shortcuts" => Some(Self::Shortcuts),
+            _ => None,
+        }
+    }
+
     pub const ALL: [Self; 5] = [
         Self::Theme,
         Self::Font,
@@ -2037,7 +2049,111 @@ impl QraftShell {
         cx.notify();
     }
 
-    /// 功能模式的索引结果：当前命中工具 + 页面 + 设置分区 + 关于分区。
+    /// 生成索引部分：页面 / 工具内部区块 / 设置字段。
+    fn feature_index_results(lang: Lang, query: &str, results: &mut Vec<SearchResult>) {
+        // 生成索引：页面（含关键词；与 Tauri `PAGE_ENTRIES` 同源）。
+        for page in catalog::PAGE_ENTRIES {
+            let title = pick_lang(lang, page.title_zh, page.title_en);
+            let desc = pick_lang(lang, page.desc_zh, page.desc_en);
+            let action = match page.view {
+                "welcome" => SearchAction::Welcome,
+                "history" => SearchAction::History,
+                "extensions" => SearchAction::Extensions,
+                "settings" => SearchAction::Settings(SettingsMenu::Theme),
+                "about" => SearchAction::About(AboutSection::Info),
+                _ => continue,
+            };
+            let icon = match page.view {
+                "welcome" => "layout-grid",
+                "history" => "clock-arrow-down",
+                "extensions" => "puzzle",
+                "settings" => "settings",
+                _ => "info",
+            };
+            if !query.is_empty() && !search_haystack(&[title, desc], page.keywords, query) {
+                continue;
+            }
+            results.push(SearchResult {
+                title: title.to_string(),
+                subtitle: desc.to_string(),
+                icon,
+                action,
+            });
+        }
+
+        // 工具内部区块（配置 / 输入 / 输出 / 结果等）。
+        for anchor in catalog::TOOL_ANCHORS {
+            let Some(tool) = catalog::find(anchor.tool_id) else {
+                continue;
+            };
+            let title = pick_lang(lang, anchor.title_zh, anchor.title_en);
+            let desc = pick_lang(lang, anchor.desc_zh, anchor.desc_en);
+            if !query.is_empty()
+                && !search_haystack(
+                    &[title, desc, catalog::name(tool, lang)],
+                    anchor.keywords,
+                    query,
+                )
+            {
+                continue;
+            }
+            results.push(SearchResult {
+                title: format!("{} · {}", catalog::name(tool, lang), title),
+                subtitle: if desc.is_empty() {
+                    catalog::description(tool, lang).to_string()
+                } else {
+                    desc.to_string()
+                },
+                icon: tool.icon,
+                action: SearchAction::OpenTool(tool.id),
+            });
+        }
+
+        for menu in SettingsMenu::ALL {
+            let (icon, key) = match menu {
+                SettingsMenu::Theme => ("palette", "settings.theme_title"),
+                SettingsMenu::Font => ("type", "settings.font_title"),
+                SettingsMenu::General => ("sliders-horizontal", "settings.general_title"),
+                SettingsMenu::Tools => ("wrench", "settings.tools_title"),
+                SettingsMenu::Shortcuts => ("keyboard", "settings.shortcut_title"),
+            };
+            let title = i18n::t(lang, key);
+            if matches_query(title, query) {
+                results.push(SearchResult {
+                    title: format!("{} · {}", i18n::t(lang, "settings.title"), title),
+                    subtitle: i18n::t(lang, "settings.theme_desc").to_string(),
+                    icon,
+                    action: SearchAction::Settings(menu),
+                });
+            }
+        }
+
+        // 设置字段（可跳到对应分区）：来自生成索引。
+        for field in catalog::SETTING_FIELDS {
+            let Some(menu) = SettingsMenu::from_id(field.menu_id) else {
+                continue;
+            };
+            let title = pick_lang(lang, field.title_zh, field.title_en);
+            let desc = pick_lang(lang, field.desc_zh, field.desc_en);
+            if !query.is_empty() && !search_haystack(&[title, desc], field.keywords, query) {
+                continue;
+            }
+            let menu_key = match menu {
+                SettingsMenu::Theme => "settings.theme_title",
+                SettingsMenu::Font => "settings.font_title",
+                SettingsMenu::General => "settings.general_title",
+                SettingsMenu::Tools => "settings.tools_title",
+                SettingsMenu::Shortcuts => "settings.shortcut_title",
+            };
+            results.push(SearchResult {
+                title: format!("{} · {}", i18n::t(lang, menu_key), title),
+                subtitle: desc.to_string(),
+                icon: "settings",
+                action: SearchAction::Settings(menu),
+            });
+        }
+    }
+
     pub fn global_results(&self, cx: &gpui::App) -> Vec<SearchResult> {
         if self.global_mode == SearchMode::Text {
             return self.text_search_results(cx);
@@ -2058,56 +2174,7 @@ impl QraftShell {
             });
         }
 
-        let pages = [
-            (
-                "chrome.welcome.greeting",
-                "chrome.welcome.tagline",
-                "layout-grid",
-                SearchAction::Welcome,
-            ),
-            (
-                "chrome.sidebar.manage_extensions",
-                "extensions.subtitle",
-                "puzzle",
-                SearchAction::Extensions,
-            ),
-            (
-                "chrome.history.title",
-                "chrome.history.empty",
-                "clock-arrow-down",
-                SearchAction::History,
-            ),
-        ];
-        for (title_key, subtitle_key, icon, action) in pages {
-            let title = i18n::t(lang, title_key);
-            if matches_query(title, &query) {
-                results.push(SearchResult {
-                    title: title.to_string(),
-                    subtitle: i18n::t(lang, subtitle_key).to_string(),
-                    icon,
-                    action,
-                });
-            }
-        }
-
-        for menu in SettingsMenu::ALL {
-            let (icon, key) = match menu {
-                SettingsMenu::Theme => ("palette", "settings.theme_title"),
-                SettingsMenu::Font => ("type", "settings.font_title"),
-                SettingsMenu::General => ("sliders-horizontal", "settings.general_title"),
-                SettingsMenu::Tools => ("wrench", "settings.tools_title"),
-                SettingsMenu::Shortcuts => ("keyboard", "settings.shortcut_title"),
-            };
-            let title = i18n::t(lang, key);
-            if matches_query(title, &query) {
-                results.push(SearchResult {
-                    title: format!("{} · {}", i18n::t(lang, "settings.title"), title),
-                    subtitle: i18n::t(lang, "settings.theme_desc").to_string(),
-                    icon,
-                    action: SearchAction::Settings(menu),
-                });
-            }
-        }
+        Self::feature_index_results(lang, &query, &mut results);
 
         for section in AboutSection::ALL {
             let (icon, key) = match section {
@@ -3921,6 +3988,23 @@ pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
 /// 结果标题是否命中查询词（空查询恒真）。
 fn matches_query(text: &str, query: &str) -> bool {
     query.is_empty() || text.to_lowercase().contains(query)
+}
+
+/// 生成索引的双语字段按当前语言取值。
+fn pick_lang<'a>(lang: Lang, zh: &'a str, en: &'a str) -> &'a str {
+    if lang == Lang::EnUs { en } else { zh }
+}
+
+/// 标题 / 说明 / 关键词是否命中查询（关键词为补充匹配域）。
+fn search_haystack(texts: &[&str], keywords: &[&str], query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    texts
+        .iter()
+        .copied()
+        .chain(keywords.iter().copied())
+        .any(|text| text.to_lowercase().contains(query))
 }
 
 /// 把 GPUI keystroke 转成设置页的 `Ctrl+Shift+F` 形式；纯修饰键返回 `None`。

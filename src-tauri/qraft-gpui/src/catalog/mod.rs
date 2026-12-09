@@ -8,10 +8,12 @@
 #![allow(dead_code)]
 
 mod generated;
+mod search_generated;
 
 use crate::i18n::Lang;
 
 pub use generated::{CUT_TOOL_IDS, Category, DEFAULT_TOOL_ID, ENTRIES, Entry};
+pub use search_generated::{PAGE_ENTRIES, SETTING_FIELDS, TOOL_ANCHORS};
 
 /// 按 id 查条目；目录只有 48 项，线性查找比维护排序表更不易错。
 pub fn find(id: &str) -> Option<&'static Entry> {
