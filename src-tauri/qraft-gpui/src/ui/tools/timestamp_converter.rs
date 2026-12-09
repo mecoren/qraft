@@ -214,7 +214,16 @@ impl TimestampConverterView {
             _subs: vec![input_sub, timezone_sub],
         };
         // 当前时间横幅每秒刷新；实体销毁时任务因 update 失败自行退出。
-        view.clock_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+        view.start_clock(window, cx);
+        view
+    }
+
+    /// 启动每秒时钟（幂等）。
+    fn start_clock(&mut self, window: &Window, cx: &Context<ToolView>) {
+        if self.clock_task.is_some() {
+            return;
+        }
+        self.clock_task = Some(cx.spawn_in(window, async move |this, async_cx| {
             loop {
                 async_cx
                     .background_executor()
@@ -233,7 +242,15 @@ impl TimestampConverterView {
                 }
             }
         }));
-        view
+    }
+
+    /// 当前工具是否可见；切走后停止时钟，切回时恢复。
+    pub fn set_active(&mut self, active: bool, window: &Window, cx: &Context<ToolView>) {
+        if active {
+            self.start_clock(window, cx);
+        } else {
+            self.clock_task = None;
+        }
     }
 
     /// 时区下拉当前值；首项展示文案映射回 `local`。
@@ -407,7 +424,7 @@ impl TimestampConverterView {
                 Some("copy"),
                 cx,
                 cx.listener(move |_: &mut ToolView, _, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
+                    crate::ui::toast_bus::copy(copy_text.clone(), cx);
                 }),
             ))
             .into_any_element();
@@ -479,7 +496,7 @@ impl TimestampConverterView {
                     if let Some(view) = this.timestamp_mut()
                         && !view.raw.is_empty()
                     {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(view.raw.clone()));
+                        crate::ui::toast_bus::copy(view.raw.clone(), cx);
                     }
                 }),
             ),
@@ -542,9 +559,7 @@ impl TimestampConverterView {
                                         .cursor_pointer()
                                         .hover(move |style| style.bg(theme.secondary))
                                         .on_click(cx.listener(move |_, _, _, cx| {
-                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                                copy_text.clone(),
-                                            ));
+                                            crate::ui::toast_bus::copy(copy_text.clone(), cx);
                                         }))
                                         .child(
                                             Icon::empty()

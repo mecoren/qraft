@@ -118,8 +118,11 @@ impl OtpGeneratorView {
         view
     }
 
-    /// 每秒通知一次重绘：TOTP 倒计时与输入联动都靠它驱动。
-    fn start_tick(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+    /// 每秒通知一次重绘：TOTP 倒计时与输入联动都靠它驱动（幂等）。
+    fn start_tick(&mut self, window: &Window, cx: &Context<ToolView>) {
+        if self._tick.is_some() {
+            return;
+        }
         let executor = cx.background_executor().clone();
         self._tick = Some(cx.spawn_in(window, async move |this, async_cx| {
             loop {
@@ -130,6 +133,15 @@ impl OtpGeneratorView {
                 }
             }
         }));
+    }
+
+    /// 当前工具是否可见；切走后停止倒计时，切回时恢复。
+    pub fn set_active(&mut self, active: bool, window: &Window, cx: &Context<ToolView>) {
+        if active {
+            self.start_tick(window, cx);
+        } else {
+            self._tick = None;
+        }
     }
 
     fn selected_digits(&self, cx: &App) -> usize {
@@ -177,9 +189,9 @@ impl OtpGeneratorView {
     }
 
     /// 全局 Ctrl+Shift+C：复制当前口令（密钥非法/为空时不覆盖剪贴板）。
-    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+    pub fn shortcut_copy_output(&self, cx: &mut Context<ToolView>) {
         if let Ok(code) = self.current_code(cx) {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code));
+            crate::ui::toast_bus::copy(code, cx);
         }
     }
 
@@ -337,7 +349,7 @@ impl OtpGeneratorView {
                         if let Some(view) = this.otp_mut()
                             && let Ok(code) = view.current_code(cx)
                                 && !code.is_empty() {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(code));
+                                    crate::ui::toast_bus::copy(code, cx);
                                 }
                     }))
                     .into_any_element(),

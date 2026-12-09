@@ -77,7 +77,8 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
         .rounded(px(12.))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.popover)
+        .bg(theme.background)
+        .shadow(crate::theme::overlay_shadow())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
@@ -97,6 +98,7 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                 .px(px(16.))
                 .border_b_1()
                 .border_color(theme.border)
+                .bg(theme.muted.opacity(0.3))
                 .cursor(CursorStyle::OpenHand)
                 .on_mouse_down(
                     MouseButton::Left,
@@ -264,9 +266,9 @@ fn menu_item(
         .text_color(if active {
             theme.primary
         } else {
-            theme.foreground
+            theme.muted_foreground
         })
-        .hover(move |style| style.bg(theme.secondary))
+        .hover(move |style| style.bg(theme.secondary).text_color(theme.foreground))
         .on_click(cx.listener(move |this, _, _, cx| this.set_settings_menu(menu, cx)))
         .child(
             Icon::empty()
@@ -292,7 +294,7 @@ fn menu_item(
 
 /// 分区卡片：图标 + 标题 + 说明 + 内容。
 fn section(
-    icon: &'static str,
+    icon: Option<&'static str>,
     title: &'static str,
     desc: &'static str,
     content: AnyElement,
@@ -300,6 +302,15 @@ fn section(
     cx: &Context<QraftShell>,
 ) -> AnyElement {
     let theme = cx.theme();
+    let mut heading = div().flex().items_center().gap(px(8.));
+    if let Some(icon) = icon {
+        heading = heading.child(
+            Icon::empty()
+                .path(crate::ui::icon_path(icon))
+                .size(px(20.))
+                .text_color(theme.muted_foreground),
+        );
+    }
     div()
         .flex()
         .flex_col()
@@ -325,23 +336,13 @@ fn section(
                 .flex_col()
                 .gap(px(6.))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            Icon::empty()
-                                .path(crate::ui::icon_path(icon))
-                                .size(px(20.))
-                                .text_color(theme.muted_foreground),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(16.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(theme.foreground)
-                                .child(title),
-                        ),
+                    heading.child(
+                        div()
+                            .text_size(px(16.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.foreground)
+                            .child(title),
+                    ),
                 )
                 .child(
                     div()
@@ -402,7 +403,7 @@ fn theme_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     }
 
     section(
-        "palette",
+        Some("palette"),
         i18n::t(lang, "settings.theme_title"),
         i18n::t(lang, "settings.theme_desc"),
         theme_body.into_any_element(),
@@ -618,16 +619,17 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             },
             cx,
         ))
-        // 预览
+        // 预览：UI 字体与代码字体各自独立卡片（Tauri SettingsPanel 同构）。
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
-                .p(px(12.))
-                .rounded(px(6.))
+                .gap(px(4.))
+                .p(px(16.))
+                .rounded(px(8.))
                 .border_1()
                 .border_color(theme.border)
+                .bg(theme.muted.opacity(0.3))
                 .child(
                     div()
                         .text_size(px(11.))
@@ -636,16 +638,33 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 )
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(px(18.))
                         .text_color(theme.foreground)
                         .child("The quick brown fox jumps over the lazy dog"),
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(18.))
                         .text_color(theme.foreground)
                         .child("敏捷的棕色狐狸跳过了懒狗的背"),
                 )
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .text_color(theme.muted_foreground)
+                        .child("0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .p(px(16.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.muted.opacity(0.3))
                 .child(
                     div()
                         .text_size(px(11.))
@@ -654,16 +673,30 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(14.))
                         .font_family(theme.mono_font_family.clone())
                         .text_color(theme.foreground)
-                        .child("const answer = 42; // 0x2A"),
+                        .child("SELECT * FROM users WHERE id = 42;"),
+                )
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_family(theme.mono_font_family.clone())
+                        .text_color(theme.foreground)
+                        .child("const greet = (name: string) => `Hello, ${name}!`;"),
+                )
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_family(theme.mono_font_family.clone())
+                        .text_color(theme.muted_foreground)
+                        .child("0123456789 abcdefghijklmnopqrstuvwxyz"),
                 ),
         )
         .into_any_element();
 
     section(
-        "type",
+        Some("type"),
         i18n::t(lang, "settings.font_title"),
         i18n::t(lang, "settings.font_desc"),
         content,
@@ -681,7 +714,7 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .flex_col()
         .gap(px(12.))
         .child(field_label(i18n::t(lang, "settings.max_history"), theme))
-        .child(Input::new(shell.max_history_input()).small().w_full())
+        .child(Input::new(shell.max_history_input()).w_full())
         .child(
             div().flex().items_center().gap(px(8.)).child(
                 Checkbox::new("settings-confirm-clear")
@@ -695,7 +728,7 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             ),
         )
         .child(field_label(i18n::t(lang, "settings.language_label"), theme))
-        .child(Select::new(shell.language_select()).small().w_full())
+        .child(Select::new(shell.language_select()).w_full())
         .child(
             div()
                 .flex()
@@ -756,7 +789,7 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .into_any_element();
 
     section_with_footer(
-        "sliders-horizontal",
+        None,
         i18n::t(lang, "settings.general_title"),
         i18n::t(lang, "settings.general_desc"),
         content,
@@ -934,7 +967,7 @@ fn editor_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .flex_col()
         .gap(px(24.))
         .child(section(
-            "file-code",
+            Some("file-code"),
             i18n::t(lang, "settings.editor_title"),
             i18n::t(lang, "settings.editor_desc"),
             content,
@@ -946,26 +979,34 @@ fn editor_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
 }
 
 /// 「命名风格」卡：启用项 + 循环顺序（对齐 Tauri 设置卡）。
+#[allow(clippy::too_many_lines)]
 fn naming_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
     let enabled = shell.naming_enabled();
     let order = shell.naming_order();
 
-    let mut styles = div().grid().grid_cols(2).gap(px(8.));
+    let mut styles = div().grid().grid_cols(2).gap(px(12.));
     for id in naming::CONVENTIONS {
         let checked = enabled.iter().any(|value| value == id);
-        styles = styles.child(switch_row(
-            id,
-            id,
-            "",
-            checked,
-            move |this, window, cx| this.toggle_naming_enabled(id, window, cx),
-            cx,
-        ));
+        styles = styles.child(
+            Checkbox::new(id)
+                .label(id)
+                .checked(checked)
+                .on_click(cx.listener(move |this, _checked: &bool, window, cx| {
+                    this.toggle_naming_enabled(id, window, cx);
+                })),
+        );
     }
 
-    let mut order_rows = div().flex().flex_col().gap(px(4.));
+    // 循环顺序：单一描边容器 + 行间分隔线（Tauri `divide-y`），不是每行一张卡。
+    let mut order_rows = div()
+        .flex()
+        .flex_col()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background);
     let total = order.len();
     for (index, id) in order.iter().enumerate() {
         let label = id.clone();
@@ -978,13 +1019,13 @@ fn naming_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .justify_between()
                 .gap(px(8.))
                 .px(px(12.))
-                .py(px(6.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(theme.border)
+                .py(px(8.))
+                .when(index > 0, |this| {
+                    this.border_t_1().border_color(theme.border)
+                })
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(14.))
                         .text_color(theme.foreground)
                         .child(label),
                 )
@@ -1041,7 +1082,7 @@ fn naming_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .into_any_element();
 
     section(
-        "case-sensitive",
+        Some("case-sensitive"),
         i18n::t(lang, "settings.editor_naming_title"),
         i18n::t(lang, "settings.editor_naming_desc"),
         content,
@@ -1097,7 +1138,7 @@ fn json_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .into_any_element();
 
     section_with_footer(
-        "braces",
+        Some("braces"),
         i18n::t(lang, "settings.tools_tab_json_formatter"),
         i18n::t(lang, "settings.json_formatter_desc"),
         content,
@@ -1229,7 +1270,7 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
         .into_any_element();
 
     section_with_footer(
-        "keyboard",
+        None,
         i18n::t(lang, "settings.shortcut_title"),
         i18n::t(lang, "settings.shortcut_desc"),
         grid.into_any_element(),
@@ -1332,13 +1373,18 @@ fn select_row(
                         .child(hint),
                 ),
         )
-        .child(Select::new(select).small().w(px(96.)).flex_shrink_0())
+        .child(
+            div()
+                .w(px(96.))
+                .flex_shrink_0()
+                .child(Select::new(select).small().w_full()),
+        )
         .into_any_element()
 }
 
 /// 分区卡片 + 卡片外动作行（Tauri 表单的 Save/Reset 位于 Card 之外）。
 fn section_with_footer(
-    icon: &'static str,
+    icon: Option<&'static str>,
     title: &'static str,
     desc: &'static str,
     content: AnyElement,

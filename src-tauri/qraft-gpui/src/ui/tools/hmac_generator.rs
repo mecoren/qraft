@@ -140,10 +140,10 @@ impl HmacView {
     }
 
     /// 全局 Ctrl+Shift+C：复制结果。
-    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+    pub fn shortcut_copy_output(&self, cx: &mut Context<ToolView>) {
         let text = self.output.read(cx).value().to_string();
         if !text.is_empty() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            crate::ui::toast_bus::copy(text, cx);
         }
     }
 
@@ -231,7 +231,7 @@ impl HmacView {
                 if let Some(view) = this.hmac_mut() {
                     let value = view.output.read(cx).value().to_string();
                     if !value.is_empty() {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+                        crate::ui::toast_bus::copy(value, cx);
                     }
                 }
             }),

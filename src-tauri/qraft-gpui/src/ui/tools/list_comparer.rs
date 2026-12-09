@@ -228,7 +228,7 @@ impl ListComparerView {
                 if let Some(view) = this.list_compare_mut() {
                     let value = view.result.read(cx).value().to_string();
                     if !value.is_empty() {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+                        crate::ui::toast_bus::copy(value, cx);
                     }
                 }
             }),

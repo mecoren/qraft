@@ -79,6 +79,23 @@ impl ToolView {
         matches!(self, Self::TextEditor(view) if !view.tabs_empty())
     }
 
+    /// 文本编辑器是否有未保存标签（Save All 可用状态）。
+    pub fn editor_any_dirty(&self) -> bool {
+        matches!(self, Self::TextEditor(view) if view.any_dirty())
+    }
+
+    /// 当前工具切走 / 切回：暂停或恢复每秒计时（时间戳横幅、TOTP 倒计时）。
+    ///
+    /// 工具实体在会话内保留以保存输入与滚动位置；若计时器不停，切走后仍会
+    /// 每秒唤醒前台循环，空闲 CPU 与窗口最小化时的耗电都会偏高。
+    pub fn set_active(&mut self, active: bool, window: &Window, cx: &Context<Self>) {
+        match self {
+            Self::Timestamp(view) => view.set_active(active, window, cx),
+            Self::Otp(view) => view.set_active(active, window, cx),
+            _ => {}
+        }
+    }
+
     /// 文本编辑器左栏当前是否可见。
     pub const fn editor_sidebar_visible(&self) -> bool {
         matches!(self, Self::TextEditor(view) if view.sidebar_visible())

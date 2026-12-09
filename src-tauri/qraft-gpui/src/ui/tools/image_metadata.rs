@@ -136,7 +136,7 @@ impl ImageMetadataView {
     #[allow(clippy::needless_pass_by_ref_mut)] // 剪贴板写入经 Context 的 &mut 通道
     fn copy_report(&self, lang: Lang, cx: &mut Context<ToolView>) {
         if let Some(text) = self.report_text(lang) {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            crate::ui::toast_bus::copy(text, cx);
         }
     }
 

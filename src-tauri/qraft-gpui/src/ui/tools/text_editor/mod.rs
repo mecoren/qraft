@@ -465,6 +465,11 @@ impl TextEditorView {
         self.tabs.is_empty()
     }
 
+    /// 是否有未保存的标签（Save All 的可用状态）。
+    pub fn any_dirty(&self) -> bool {
+        self.tabs.iter().any(|tab| tab.dirty)
+    }
+
     /// 左栏是否可见。
     pub const fn sidebar_visible(&self) -> bool {
         self.sidebar_visible

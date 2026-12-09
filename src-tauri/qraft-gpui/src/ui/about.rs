@@ -239,7 +239,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .rounded(px(12.))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.popover)
+        .bg(theme.background)
+        .shadow(crate::theme::overlay_shadow())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
@@ -259,6 +260,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .px(px(16.))
                 .border_b_1()
                 .border_color(theme.border)
+                .bg(theme.muted.opacity(0.3))
                 .cursor(CursorStyle::OpenHand)
                 .on_mouse_down(
                     MouseButton::Left,
@@ -421,9 +423,9 @@ fn menu_item(
         .text_color(if active {
             theme.primary
         } else {
-            theme.foreground
+            theme.muted_foreground
         })
-        .hover(move |style| style.bg(theme.secondary))
+        .hover(move |style| style.bg(theme.secondary).text_color(theme.foreground))
         .on_click(cx.listener(move |this, _, _, cx| this.set_about_section(section, cx)))
         .child(
             Icon::empty()
@@ -756,12 +758,19 @@ fn version_card(
                 )
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(11.))
+                        .flex_shrink_0()
+                        .h(px(18.))
+                        .flex()
+                        .items_center()
+                        .px(px(6.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .text_size(px(10.))
                         .text_color(theme.muted_foreground)
                         .child(version.date),
                 )
+                .child(div().flex_1())
                 .child(
                     Icon::empty()
                         .path(crate::ui::icon_path(if expanded {
@@ -783,11 +792,28 @@ fn version_card(
     if expanded {
         let mut changes = div().flex().flex_col().gap(px(6.)).mt(px(4.));
         for change in version.changes {
-            let (key, color) = match change.category {
-                "feature" => ("chrome.about.cat_feature", theme.success),
-                "fix" => ("chrome.about.cat_fix", theme.danger),
-                "refactor" => ("chrome.about.cat_refactor", theme.primary),
-                _ => ("chrome.about.cat_chore", theme.muted_foreground),
+            // 与 Tauri Badge 变体一致：feature=primary 实底、fix=destructive 实底、
+            // refactor=secondary、chore=outline。
+            let (key, bg, fg, outline) = match change.category {
+                "feature" => (
+                    "chrome.about.cat_feature",
+                    theme.primary,
+                    gpui::white(),
+                    false,
+                ),
+                "fix" => ("chrome.about.cat_fix", theme.danger, gpui::white(), false),
+                "refactor" => (
+                    "chrome.about.cat_refactor",
+                    theme.secondary,
+                    theme.foreground,
+                    false,
+                ),
+                _ => (
+                    "chrome.about.cat_chore",
+                    theme.background,
+                    theme.muted_foreground,
+                    true,
+                ),
             };
             let description = match lang {
                 Lang::ZhCn => change.description_zh,
@@ -806,9 +832,10 @@ fn version_card(
                             .items_center()
                             .px(px(6.))
                             .rounded(px(4.))
-                            .bg(color.opacity(0.15))
+                            .bg(bg)
+                            .when(outline, |this| this.border_1().border_color(theme.border))
                             .text_size(px(10.))
-                            .text_color(color)
+                            .text_color(fg)
                             .child(i18n::t(lang, key)),
                     )
                     .child(
@@ -938,48 +965,27 @@ fn components_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElemen
         ],
     );
 
-    let mut list = div().flex().flex_col().gap(px(16.));
-    for (source, label_key) in [
-        ("frontend", "chrome.about.tab_frontend"),
-        ("rust", "chrome.about.tab_rust"),
-    ] {
-        let items: Vec<&Component> = about::generated::COMPONENTS
-            .iter()
-            .filter(|component| component.source == source)
-            .collect();
-        if items.is_empty() {
-            continue;
-        }
-        let mut rows = div()
-            .flex()
-            .flex_col()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.background);
-        for (index, component) in items.iter().enumerate() {
-            rows = rows.child(component_row(component, index, theme, lang));
-        }
-        list = list.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.foreground)
-                        .child(i18n::t(lang, label_key)),
-                )
-                .child(rows),
-        );
+    let show_rust = shell.about_components_rust();
+    let source = if show_rust { "rust" } else { "frontend" };
+    let mut rows = div()
+        .flex()
+        .flex_col()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background);
+    for (index, component) in about::generated::COMPONENTS
+        .iter()
+        .filter(|component| component.source == source)
+        .enumerate()
+    {
+        rows = rows.child(component_row(shell, component, index, theme, lang, cx));
     }
 
     div()
         .flex()
         .flex_col()
-        .gap(px(12.))
+        .gap(px(16.))
         .child(
             div()
                 .flex()
@@ -999,60 +1005,139 @@ fn components_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElemen
                         .child(desc),
                 ),
         )
-        .child(list)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .h(px(36.))
+                .p(px(3.))
+                .rounded(px(10.))
+                .bg(theme.muted)
+                .child(components_tab(
+                    shell,
+                    false,
+                    "layers",
+                    "chrome.about.tab_frontend",
+                    !show_rust,
+                    cx,
+                ))
+                .child(components_tab(
+                    shell,
+                    true,
+                    "cog",
+                    "chrome.about.tab_rust",
+                    show_rust,
+                    cx,
+                )),
+        )
+        .child(rows)
         .into_any_element()
 }
 
+/// 开源组件页签：muted 容器 + 选中白底阴影（Tauri `TabsList` 同形）。
+fn components_tab(
+    shell: &QraftShell,
+    is_rust: bool,
+    icon: &'static str,
+    label_key: &'static str,
+    active: bool,
+    cx: &Context<QraftShell>,
+) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .id(if is_rust {
+            "about-components-rust"
+        } else {
+            "about-components-frontend"
+        })
+        .role(gpui::Role::Tab)
+        .aria_selected(active)
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(30.))
+        .px(px(12.))
+        .rounded(px(7.))
+        .text_size(px(14.))
+        .text_color(if active {
+            theme.foreground
+        } else {
+            theme.muted_foreground
+        })
+        .when(active, |this| {
+            this.bg(theme.background).shadow(vec![
+                gpui::BoxShadow::new(gpui::px(0.), gpui::px(1.), gpui::black().opacity(0.08))
+                    .blur_radius(gpui::px(2.)),
+            ])
+        })
+        .when(!active, |this| {
+            this.hover(move |style| style.text_color(theme.foreground))
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.set_about_components_rust(is_rust, cx);
+        }))
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(icon))
+                .size(px(16.))
+                .text_color(if active {
+                    theme.primary
+                } else {
+                    theme.muted_foreground
+                }),
+        )
+        .child(i18n::t(shell.lang(), label_key))
+        .into_any_element()
+}
+
+/// 开源组件行：名称/描述 + 版本/许可证徽标，点击展开仓库与主页。
+#[allow(clippy::too_many_lines)]
 fn component_row(
+    shell: &QraftShell,
     component: &Component,
     index: usize,
     theme: &gpui::component::Theme,
     lang: Lang,
+    cx: &Context<QraftShell>,
 ) -> AnyElement {
     let description = match lang {
         Lang::ZhCn => component.description_zh,
         Lang::EnUs => component.description_en,
     };
-    let link = component.repository.or(component.homepage);
-    div()
+    let expanded = shell.about_component_expanded() == Some(index);
+    let version = format!("v{}", component.version);
+    let head = div()
         .id(gpui::SharedString::from(format!("component-{index}")))
+        .role(gpui::Role::Button)
+        .aria_expanded(expanded)
         .flex()
         .items_center()
-        .gap(px(10.))
+        .justify_between()
+        .gap(px(12.))
         .px(px(14.))
-        .py(px(8.))
+        .py(px(10.))
         .when(index > 0, |this| {
             this.border_t_1().border_color(theme.border)
         })
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_about_component(index, cx)))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(1.))
+                .gap(px(2.))
                 .flex_1()
                 .min_w_0()
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .font_family("monospace")
-                                .text_color(theme.foreground)
-                                .child(component.name),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.))
-                                .text_color(theme.muted_foreground)
-                                .child(component.version),
-                        ),
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.foreground)
+                        .child(component.name),
                 )
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(px(10.))
                         .text_color(theme.muted_foreground)
                         .child(description),
                 ),
@@ -1060,22 +1145,129 @@ fn component_row(
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(px(10.))
-                .text_color(theme.muted_foreground)
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(18.))
+                        .px(px(6.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .text_size(px(10.))
+                        .text_color(theme.muted_foreground)
+                        .child(version),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(18.))
+                        .px(px(6.))
+                        .rounded(px(4.))
+                        .bg(theme.muted)
+                        .text_size(px(10.))
+                        .text_color(theme.muted_foreground)
+                        .child(component.license),
+                )
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path(if expanded {
+                            "chevron-up"
+                        } else {
+                            "chevron-down"
+                        }))
+                        .size(px(14.))
+                        .text_color(theme.muted_foreground),
+                ),
+        );
+
+    let details = expanded.then(|| {
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .px(px(14.))
+            .pb(px(10.))
+            .text_size(px(12.))
+            .text_color(theme.muted_foreground);
+        if let Some(repository) = component.repository {
+            body = body.child(detail_link(
+                "chrome.about.repo_label",
+                repository,
+                theme,
+                lang,
+                index,
+                "repo",
+            ));
+        }
+        if let Some(homepage) = component.homepage {
+            body = body.child(detail_link(
+                "chrome.about.homepage_label",
+                homepage,
+                theme,
+                lang,
+                index,
+                "home",
+            ));
+        }
+        body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_color(theme.foreground)
+                        .child(i18n::t(lang, "chrome.about.license_label")),
+                )
                 .child(component.license),
         )
-        .when_some(link, |this, link| {
-            this.child(
-                div()
-                    .id(gpui::SharedString::from(format!("component-link-{index}")))
-                    .flex_shrink_0()
-                    .text_size(px(11.))
-                    .text_color(theme.primary)
-                    .on_click(move |_, _, _| {
-                        crate::boot::link::open_external(link);
-                    })
-                    .child(i18n::t(lang, "chrome.about.repo_label")),
-            )
-        })
+    });
+
+    div()
+        .flex()
+        .flex_col()
+        .child(head)
+        .children(details)
+        .into_any_element()
+}
+
+/// 组件详情里的一行「标签: 链接」。
+fn detail_link(
+    label_key: &'static str,
+    url: &'static str,
+    theme: &gpui::component::Theme,
+    lang: Lang,
+    index: usize,
+    suffix: &'static str,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(theme.foreground)
+                .child(i18n::t(lang, label_key)),
+        )
+        .child(
+            div()
+                .id(gpui::SharedString::from(format!(
+                    "component-{suffix}-{index}"
+                )))
+                .min_w_0()
+                .overflow_hidden()
+                .text_color(theme.primary)
+                .hover(move |style| style.text_color(theme.primary.opacity(0.8)))
+                .on_click(move |_, _, _| {
+                    crate::boot::link::open_external(url);
+                })
+                .child(url),
+        )
         .into_any_element()
 }

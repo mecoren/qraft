@@ -90,7 +90,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
             .child(i18n::t(lang, "chrome.history.empty"))
             .into_any_element()
     } else {
-        let background = theme.background;
+        let base_alpha = crate::theme::layer_alpha(shell.palette(), "layer-base").unwrap_or(1.);
+        let background = theme.background.opacity(base_alpha);
         let list = uniform_list(
             "history-list",
             count,

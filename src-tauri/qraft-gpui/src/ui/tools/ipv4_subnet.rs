@@ -115,10 +115,10 @@ impl Ipv4SubnetView {
     }
 
     /// 全局 Ctrl+Shift+C：复制结果行（`Key: Value` 每行一条）。
-    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+    pub fn shortcut_copy_output(&self, cx: &mut Context<ToolView>) {
         let text = self.lines.join("\n");
         if !text.is_empty() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            crate::ui::toast_bus::copy(text, cx);
         }
     }
 
@@ -304,7 +304,7 @@ impl Ipv4SubnetView {
             cx,
             cx.listener(move |_: &mut ToolView, _, _, cx| {
                 if !output_text.is_empty() {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(output_text.clone()));
+                    crate::ui::toast_bus::copy(output_text.clone(), cx);
                 }
             }),
         )];
@@ -355,9 +355,7 @@ impl Ipv4SubnetView {
                                 .cursor_pointer()
                                 .hover(move |style| style.bg(theme.secondary))
                                 .on_click(cx.listener(move |_: &mut ToolView, _, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                        copy_line.clone(),
-                                    ));
+                                    crate::ui::toast_bus::copy(copy_line.clone(), cx);
                                 }))
                                 .child(
                                     Icon::empty()

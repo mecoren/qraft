@@ -29,8 +29,8 @@ pub const PANEL_EXIT_SCALE: Duration = Duration::from_millis(167);
 /// Toast 入场滑入 + 淡入。
 pub const TOAST_ENTER: Duration = Duration::from_millis(250);
 
-/// Toast 自动消失前的停留时间。
-pub const TOAST_DWELL: Duration = Duration::from_millis(2500);
+/// Toast 自动消失前的停留时间（Tauri `showAlert` / sonner 默认 4s）。
+pub const TOAST_DWELL: Duration = Duration::from_millis(4000);
 
 /// Toast 退场滑出 + 淡出。
 pub const TOAST_EXIT: Duration = Duration::from_millis(167);

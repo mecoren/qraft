@@ -1540,7 +1540,7 @@ impl FolderAnalyzerView {
                 if let Some(view) = this.folder_analyzer_mut()
                     && let Some(AnalyzerReport::File(report)) = view.report.as_ref()
                 {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(report.sha256.clone()));
+                    crate::ui::toast_bus::copy(report.sha256.clone(), cx);
                     window.push_notification(
                         Notification::success(i18n::t(
                             view.lang,

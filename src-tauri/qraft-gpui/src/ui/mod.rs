@@ -14,6 +14,7 @@ pub mod settings;
 pub mod shell;
 pub mod sidebar;
 pub mod titlebar;
+pub mod toast_bus;
 pub mod tool_card;
 pub mod tool_panel;
 pub mod tools;

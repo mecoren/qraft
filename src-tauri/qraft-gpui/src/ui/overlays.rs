@@ -188,6 +188,7 @@ fn panel(
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)
+        .shadow(crate::theme::palette_shadow())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
             match event.keystroke.key.as_str() {
@@ -222,7 +223,11 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let results = shell.palette_results();
     let clipboard = shell.clipboard_detections();
     let clipboard_len = clipboard.len();
-    let selected = shell.palette_selection();
+    let selected = if shell.palette_selection_active() {
+        shell.palette_selection()
+    } else {
+        usize::MAX
+    };
     let lang = shell.lang();
 
     let mut list = div()
@@ -356,7 +361,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                     .bg(background)
                     .hover(move |style| style.bg(theme.accent))
                     .on_click(
-                        cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)),
+                        cx.listener(move |this, _, window, cx| this.open_entry(id, window, cx)),
                     )
                     .child(
                         Icon::empty()
@@ -392,6 +397,12 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                     .child(
                         div()
                             .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .h(px(18.))
+                            .px(px(6.))
+                            .rounded(px(4.))
+                            .bg(theme.muted)
                             .text_size(px(10.))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t(lang, &category_key)),
@@ -421,7 +432,8 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             PaletteAction::Popout => ("square-arrow-out-up-right", "chrome.palette.popout_current"),
             PaletteAction::ClearHistory => ("trash-2", "chrome.palette.clear_history"),
         };
-        let selected = shell.palette_selection() == tools_len + index;
+        let selected =
+            shell.palette_selection_active() && shell.palette_selection() == tools_len + index;
         list = list.child(
             div()
                 .id(format!("palette-action-{index}"))

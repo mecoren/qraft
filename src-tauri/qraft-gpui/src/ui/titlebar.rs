@@ -34,7 +34,9 @@ pub const CONTROL_HEIGHT: f32 = 32.;
 #[allow(clippy::too_many_lines)]
 pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> impl IntoElement {
     let theme = cx.theme();
-    let background = theme.title_bar;
+    // 标题栏与侧栏同源同透明度（`--bg-titlebar: var(--bg-sidebar-layer)`）。
+    let base_alpha = crate::theme::layer_alpha(shell.palette(), "layer-base").unwrap_or(1.);
+    let background = theme.title_bar.opacity(base_alpha);
     let border = theme.title_bar_border;
     let foreground = theme.foreground;
     let muted = theme.muted_foreground;
@@ -69,6 +71,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             )
             .child(
                 div()
+                    .id("titlebar-tool")
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -83,8 +86,13 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         div()
                             .text_size(px(12.))
                             .text_color(muted)
+                            .hover(move |style| style.text_color(foreground))
                             .child(crate::catalog::name(entry, lang)),
-                    ),
+                    )
+                    .tooltip({
+                        let description = crate::catalog::description(entry, lang).to_string();
+                        move |window, cx| Tooltip::new(description.clone()).build(window, cx)
+                    }),
             )
             .when(!is_popout, |this| {
                 this.child(
@@ -226,12 +234,17 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
 }
 
 /// 文本编辑器「文件」菜单（与 Tauri `useEditorWorkbenchMenus` 的可用项一致）。
+#[allow(clippy::too_many_lines)]
 fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement {
     let lang = shell.lang();
+    let muted = cx.theme().muted_foreground;
     let editor = shell.tool_view().cloned();
     let enabled = editor
         .as_ref()
         .is_some_and(|handle| handle.read(cx).editor_has_tabs());
+    let dirty = editor
+        .as_ref()
+        .is_some_and(|handle| handle.read(cx).editor_any_dirty());
     let shortcut = |key: &str| shell.shortcut_value(key).to_string();
     let with_combo = |label: String, key: &str| {
         let combo = shortcut(key);
@@ -267,16 +280,27 @@ fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
         "close_all_editors",
     );
     let make = move |label: String,
+                     icon: Option<&'static str>,
                      action: fn(&mut ToolView, &mut Window, &mut Context<ToolView>),
                      disabled: bool| {
         let handle = editor.clone();
-        PopupMenuItem::new(label).disabled(disabled).on_click(
+        let item = PopupMenuItem::new(label).disabled(disabled).on_click(
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                 if let Some(handle) = &handle {
                     handle.update(cx, |view, cx| action(view, window, cx));
                 }
             },
-        )
+        );
+        if let Some(icon) = icon {
+            item.icon(
+                Icon::empty()
+                    .path(crate::ui::icon_path(icon))
+                    .size(px(14.))
+                    .text_color(muted),
+            )
+        } else {
+            item
+        }
     };
 
     Button::new("titlebar-menu-file")
@@ -286,31 +310,50 @@ fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
         .text_size(px(12.))
         .label(i18n::t(lang, "tools.text_editor.menu_file"))
         .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
-            menu.item(make(new_label.clone(), ToolView::editor_new_tab, false))
-                .item(make(open_label.clone(), ToolView::editor_open_file, false))
-                .item(make(
-                    open_folder_label.clone(),
-                    ToolView::editor_open_folder,
-                    false,
-                ))
-                .separator()
-                .item(make(save_label.clone(), ToolView::editor_save, !enabled))
-                .item(make(
-                    save_all_label.clone(),
-                    ToolView::editor_save_all,
-                    !enabled,
-                ))
-                .separator()
-                .item(make(
-                    close_label.clone(),
-                    ToolView::editor_close_active,
-                    !enabled,
-                ))
-                .item(make(
-                    close_all_label.clone(),
-                    ToolView::editor_close_all,
-                    !enabled,
-                ))
+            menu.item(make(
+                new_label.clone(),
+                Some("file-plus"),
+                ToolView::editor_new_tab,
+                false,
+            ))
+            .item(make(
+                open_label.clone(),
+                Some("folder-open"),
+                ToolView::editor_open_file,
+                false,
+            ))
+            .item(make(
+                open_folder_label.clone(),
+                Some("folder"),
+                ToolView::editor_open_folder,
+                false,
+            ))
+            .separator()
+            .item(make(
+                save_label.clone(),
+                None,
+                ToolView::editor_save,
+                !enabled,
+            ))
+            .item(make(
+                save_all_label.clone(),
+                None,
+                ToolView::editor_save_all,
+                !dirty,
+            ))
+            .separator()
+            .item(make(
+                close_label.clone(),
+                None,
+                ToolView::editor_close_active,
+                !enabled,
+            ))
+            .item(make(
+                close_all_label.clone(),
+                None,
+                ToolView::editor_close_all,
+                !enabled,
+            ))
         })
 }
 

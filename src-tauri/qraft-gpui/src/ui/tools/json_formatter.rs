@@ -655,10 +655,10 @@ impl JsonFormatterView {
     }
 
     /// 全局 Ctrl+Shift+C：复制当前文档的格式化输出。
-    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+    pub fn shortcut_copy_output(&self, cx: &mut Context<ToolView>) {
         let text = self.output().read(cx).value().to_string();
         if !text.is_empty() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            crate::ui::toast_bus::copy(text, cx);
         }
     }
 
@@ -2831,9 +2831,7 @@ impl JsonFormatterView {
                     if let Some(view) = this.json_formatter_mut()
                         && !view.query_result_text.is_empty()
                     {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                            view.query_result_text.clone(),
-                        ));
+                        crate::ui::toast_bus::copy(view.query_result_text.clone(), cx);
                     }
                 }),
             ));
@@ -2859,7 +2857,7 @@ impl JsonFormatterView {
                     if let Some(view) = this.json_formatter_mut() {
                         let value = view.output().read(cx).value().to_string();
                         if !value.is_empty() {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+                            crate::ui::toast_bus::copy(value, cx);
                         }
                     }
                 }),

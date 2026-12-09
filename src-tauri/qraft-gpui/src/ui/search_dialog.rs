@@ -209,7 +209,8 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
         .rounded(px(12.))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.popover)
+        .bg(theme.background)
+        .shadow(crate::theme::palette_shadow())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             match event.keystroke.key.as_str() {
@@ -526,6 +527,7 @@ fn text_match_row(
         line: hit.line,
     };
     let query = shell.global_query().to_string();
+    let click_query = query.clone();
     let aria = format!("{}:{}: {}", group.title, hit.line, hit.content);
 
     div()
@@ -541,7 +543,7 @@ fn text_match_row(
         .when(selected, |this| this.bg(theme.primary.opacity(0.1)))
         .hover(move |style| style.bg(theme.secondary))
         .on_click(cx.listener(move |this, _, window, cx| {
-            this.activate_search_result(action, query.clone(), window, cx);
+            this.activate_search_result(action, click_query.clone(), window, cx);
         }))
         .child(
             div()
@@ -557,11 +559,71 @@ fn text_match_row(
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_size(px(12.))
-                .text_color(theme.foreground)
-                .child(hit.content.clone()),
+                .overflow_hidden()
+                .child(highlighted_content(
+                    hit.content.as_str(),
+                    query.as_str(),
+                    theme,
+                )),
         )
+        .into_any_element()
+}
+
+/// 文本命中行内高亮：Tauri `.search-text-match-inline`（半透明橙黄）。
+///
+/// 逐段拼接为 nowrap flex 行；超长内容按行裁剪（不换行），与搜索面板单行结果一致。
+fn highlighted_content(content: &str, query: &str, theme: &gpui::component::Theme) -> AnyElement {
+    let plain = |text: String| {
+        div()
+            .flex_shrink_0()
+            .text_size(px(12.))
+            .font_family(theme.mono_font_family.clone())
+            .text_color(theme.foreground)
+            .child(text)
+    };
+    let query = query.trim();
+    let lower_content = content.to_lowercase();
+    let lower_query = query.to_lowercase();
+    if lower_query.is_empty() || lower_content.len() != content.len() {
+        return div()
+            .flex()
+            .items_center()
+            .child(plain(content.to_string()))
+            .into_any_element();
+    }
+
+    let mut segments: Vec<AnyElement> = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(offset) = lower_content[cursor..].find(&lower_query) {
+        let start = cursor + offset;
+        let end = start + lower_query.len();
+        if start > cursor {
+            segments.push(plain(content[cursor..start].to_string()).into_any_element());
+        }
+        segments.push(
+            div()
+                .flex_shrink_0()
+                .rounded(px(2.))
+                .bg(gpui::hsla(24., 1., 0.5, 0.38))
+                .text_size(px(12.))
+                .font_family(theme.mono_font_family.clone())
+                .text_color(theme.foreground)
+                .child(content[start..end].to_string())
+                .into_any_element(),
+        );
+        cursor = end;
+    }
+    if cursor < content.len() {
+        segments.push(plain(content[cursor..].to_string()).into_any_element());
+    }
+    if segments.is_empty() {
+        segments.push(plain(content.to_string()).into_any_element());
+    }
+    div()
+        .flex()
+        .items_center()
+        .whitespace_nowrap()
+        .children(segments)
         .into_any_element()
 }
 

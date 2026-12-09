@@ -68,15 +68,20 @@ pub fn render(
         })
         .on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
         .child(
-            // radial-gradient(120px 80px at 10% 0%) 的线性近似：左上角淡入后散开。
+            // radial-gradient(120px 80px at 10% 0%) 的近似：只在左上角铺一块
+            // 160×100 的光斑（超出卡片的部分由 overflow_hidden 裁掉），
+            // 135° 线性渐变在无径向渐变的 GPUI 中保留同样「从角落散开」的观感。
             div()
                 .absolute()
-                .inset_0()
-                .rounded(px(12.))
+                .left(px(-20.))
+                .top(px(-20.))
+                .w(px(160.))
+                .h(px(100.))
+                .rounded(px(80.))
                 .bg(gpui::linear_gradient(
                     135.,
                     gpui::linear_color_stop(glow, 0.),
-                    gpui::linear_color_stop(glow.opacity(0.), 1.),
+                    gpui::linear_color_stop(glow.opacity(0.), 0.85),
                 ))
                 .opacity(0.)
                 .group_hover("tool-card", |style| style.opacity(1.)),

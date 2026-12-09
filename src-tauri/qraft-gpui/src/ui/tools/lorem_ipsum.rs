@@ -161,7 +161,7 @@ impl LoremIpsumView {
                     if let Some(view) = this.lorem_mut() {
                         let value = view.output.read(cx).value().to_string();
                         if !value.is_empty() {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+                            crate::ui::toast_bus::copy(value, cx);
                         }
                     }
                 })),

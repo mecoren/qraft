@@ -164,6 +164,27 @@ pub fn card_shadow_hover(background: Hsla) -> Vec<gpui::BoxShadow> {
     ]
 }
 
+/// 浮层投影：`shadow-2xl` 的 GPUI 近似（设置 / 关于对话框）。
+pub fn overlay_shadow() -> Vec<gpui::BoxShadow> {
+    vec![
+        gpui::BoxShadow::new(gpui::px(0.), gpui::px(24.), gpui::black().opacity(0.28))
+            .blur_radius(gpui::px(48.))
+            .spread_radius(gpui::px(-12.)),
+    ]
+}
+
+/// 浮层投影：`shadow-lg` 的 GPUI 近似（命令面板 / 全局搜索）。
+pub fn palette_shadow() -> Vec<gpui::BoxShadow> {
+    vec![
+        gpui::BoxShadow::new(gpui::px(0.), gpui::px(10.), gpui::black().opacity(0.12))
+            .blur_radius(gpui::px(15.))
+            .spread_radius(gpui::px(-3.)),
+        gpui::BoxShadow::new(gpui::px(0.), gpui::px(4.), gpui::black().opacity(0.10))
+            .blur_radius(gpui::px(6.))
+            .spread_radius(gpui::px(-4.)),
+    ]
+}
+
 /// 把生成物里的颜色规格转成 GPUI 颜色。
 ///
 /// OKLCH 走 gpui-component 的换算（OKLab → linear sRGB → sRGB，逐通道裁剪），

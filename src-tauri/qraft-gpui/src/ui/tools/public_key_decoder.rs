@@ -190,7 +190,7 @@ impl PublicKeyDecoderView {
                 if let Some(view) = this.public_key_mut()
                     && let Some(report) = view.report.as_ref()
                 {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(report_to_text(report)));
+                    crate::ui::toast_bus::copy(report_to_text(report), cx);
                 }
             }),
         );
@@ -482,9 +482,7 @@ fn fingerprint_row(
                     if let Some(view) = this.public_key_mut()
                         && let Some(report) = view.report.as_ref()
                     {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                            report.fingerprint.clone(),
-                        ));
+                        crate::ui::toast_bus::copy(report.fingerprint.clone(), cx);
                     }
                 }))
                 .into_any_element(),

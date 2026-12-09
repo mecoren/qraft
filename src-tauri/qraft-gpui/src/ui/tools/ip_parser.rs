@@ -216,7 +216,7 @@ impl IpParserView {
                         if let Some(view) = this.ip_parser_mut() {
                             let value = view.input.read(cx).value().trim().to_string();
                             if !value.is_empty() {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+                                crate::ui::toast_bus::copy(value, cx);
                             }
                         }
                     }),
@@ -477,9 +477,7 @@ fn geo_card(
                         .cursor_pointer()
                         .hover(move |style| style.bg(theme.secondary))
                         .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                copy_text.clone(),
-                            ));
+                            crate::ui::toast_bus::copy(copy_text.clone(), cx);
                         }))
                         .child(
                             Icon::empty()
@@ -598,7 +596,7 @@ fn field_row(label: &str, value: &str, cx: &App) -> AnyElement {
                     .text_color(theme.muted_foreground)
                     .hover(move |style| style.text_color(theme.foreground))
                     .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
+                        crate::ui::toast_bus::copy(copy_text.clone(), cx);
                     })
                     .child(
                         Icon::empty()

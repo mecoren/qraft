@@ -1861,7 +1861,7 @@ fn copy_action(lang: Lang, cx: &Context<ToolView>) -> AnyElement {
             };
             let text = view.copy_text(cx);
             if !text.is_empty() {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                crate::ui::toast_bus::copy(text, cx);
             }
         }),
     )

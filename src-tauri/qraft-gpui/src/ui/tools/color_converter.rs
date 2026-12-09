@@ -232,7 +232,7 @@ impl ColorConverterView {
             return;
         };
         let text = Self::compose_output(parsed, lang);
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        crate::ui::toast_bus::copy(text, cx);
     }
 
     #[allow(clippy::too_many_lines)] // 单一视图树
@@ -496,7 +496,7 @@ fn value_row(
             Some("copy"),
             cx,
             move |_, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()));
+                crate::ui::toast_bus::copy(value.clone(), cx);
             },
         ));
     }

@@ -676,7 +676,7 @@ impl QrcodeToolView {
                 if let Some(view) = this.qrcode_mut() {
                     let value = view.decoded.read(cx).value().to_string();
                     if !value.is_empty() {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+                        crate::ui::toast_bus::copy(value, cx);
                     }
                 }
             }),

@@ -209,7 +209,7 @@ impl JsonArrayTableView {
 
     fn copy_text(text: Option<String>, cx: &mut Context<ToolView>) {
         if let Some(text) = text {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            crate::ui::toast_bus::copy(text, cx);
         }
     }
 

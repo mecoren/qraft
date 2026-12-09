@@ -101,17 +101,17 @@ pub fn render(
     );
 
     // KPI 行：与 Hero 重叠 24px；窗口 ≥1024 时四列，否则两列（Tauri
-    // `grid-cols-2 lg:grid-cols-4`）。
+    // `grid-cols-2 lg:grid-cols-4`）。用 grid 而非 flex-wrap：固定宽 + 换行在
+    // 亚像素差值下会把第 4 张卡挤到第二行（3+1）。
     let kpi_columns = if window.bounds().size.width.as_f32() >= 1024. {
-        4.
+        4
     } else {
-        2.
+        2
     };
-    let kpi_width = ((content_width - 12. * (kpi_columns - 1.)) / kpi_columns).max(150.);
     let kpis = div()
         .flex_shrink_0()
-        .flex()
-        .flex_wrap()
+        .grid()
+        .grid_cols(kpi_columns)
         .gap(px(12.))
         .mt(px(-24.))
         .child(kpi_card(
@@ -119,7 +119,6 @@ pub fn render(
             "boxes",
             "chrome.welcome.stat_tools",
             catalog::visible_tools().count().to_string(),
-            kpi_width,
             muted,
             primary,
             card,
@@ -130,7 +129,6 @@ pub fn render(
             "heart",
             "chrome.welcome.stat_favorites",
             shell.favorites().len().to_string(),
-            kpi_width,
             muted,
             primary,
             card,
@@ -141,7 +139,6 @@ pub fn render(
             "clock-arrow-down",
             "chrome.welcome.stat_recents",
             shell.recents().len().to_string(),
-            kpi_width,
             muted,
             primary,
             card,
@@ -152,7 +149,6 @@ pub fn render(
             "layout-grid",
             "chrome.welcome.stat_categories",
             Category::ALL.len().to_string(),
-            kpi_width,
             muted,
             primary,
             card,
@@ -295,15 +291,13 @@ fn kpi_card(
     icon: &'static str,
     label_key: &'static str,
     value: String,
-    width: f32,
     muted: gpui::Hsla,
     primary: gpui::Hsla,
     card: gpui::Hsla,
     border: gpui::Hsla,
 ) -> impl IntoElement {
     div()
-        .w(px(width))
-        .flex_shrink_0()
+        .min_w_0()
         .flex()
         .items_center()
         .gap(px(12.))

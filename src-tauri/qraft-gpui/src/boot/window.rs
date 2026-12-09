@@ -77,6 +77,8 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
         shell.update(cx, |shell, cx| {
             shell.install_appearance_observer(window, cx);
         });
+        // 工具实体经 App 级总线回投 Toast；仅主窗接收（popout 不覆盖）。
+        crate::ui::toast_bus::install(shell.downgrade(), cx);
         shell
     })?;
     Ok(())

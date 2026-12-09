@@ -1379,7 +1379,7 @@ fn editor_stats_status(
                         .build(window, cx)
                 })
                 .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
+                    crate::ui::toast_bus::copy(copy_text.clone(), cx);
                 })
                 .child(stats_text),
         )
@@ -2161,7 +2161,7 @@ impl TextProcessorView {
                     if let Some(view) = this.text_processor_mut() {
                         let value = view.output_text(cx);
                         if !value.is_empty() {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+                            crate::ui::toast_bus::copy(value, cx);
                         }
                     }
                 }),

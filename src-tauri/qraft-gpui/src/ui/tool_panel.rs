@@ -70,6 +70,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                     )
                     .into_any_element()
             } else {
+                // 与 Tauri ToolPanel 一致：只有 `px-3 pt-2 pb-3` 留白，工具自身
+                // 负责卡片/边框；不要再包一层带边框的「工具外壳」。
                 div()
                     .id("tool-panel")
                     .test_support()
@@ -88,10 +90,6 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                             .flex_1()
                             .min_h_0()
                             .overflow_hidden()
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(theme.popover)
                             .child(view.clone()),
                     )
                     .into_any_element()

@@ -86,6 +86,96 @@ pub fn search_visible(query: &str) -> impl Iterator<Item = &'static Entry> {
     visible_tools().filter(move |entry| matches(entry, &query))
 }
 
+/// 词首判定：当前字符是 ASCII 词字符，且目标串中前一个字符不是。
+fn is_word_boundary(prev: Option<char>, cur: char) -> bool {
+    cur.is_ascii_alphanumeric() && prev.is_none_or(|prev| !prev.is_ascii_alphanumeric())
+}
+
+/// fzf 风格模糊得分：子串命中最高档，否则按序贪心子序列（连续/词首/起始奖励）。
+///
+/// 与 `src/lib/fuzzy-match.ts` 的 `fuzzyScore` 同口径，保证前后端排序一致。
+fn fuzzy_score(query: &str, target: &str) -> Option<i32> {
+    if query.is_empty() {
+        return Some(0);
+    }
+    let query: Vec<char> = query.chars().collect();
+    let target_chars: Vec<char> = target.chars().collect();
+    if query.len() > target_chars.len() {
+        return None;
+    }
+    let t_len = i32::try_from(target_chars.len()).ok()?;
+
+    if let Some(byte_index) = target.find(&*query.iter().collect::<String>()) {
+        let index = i32::try_from(target[..byte_index].chars().count()).ok()?;
+        return Some(100 + (40 - index * 4).max(0) + (20 - t_len / 5).max(0));
+    }
+
+    let mut score = 0;
+    let mut cursor = 0usize;
+    let mut last_matched: Option<usize> = None;
+    let mut run = 0i32;
+    for (query_index, query_char) in query.iter().enumerate() {
+        let found = target_chars[cursor..]
+            .iter()
+            .position(|candidate| candidate == query_char)
+            .map(|offset| cursor + offset)?;
+
+        if query_index > 0 && Some(found) == last_matched.map(|last| last + 1) {
+            run += 1;
+            score += 4 * run;
+        } else {
+            run = 0;
+            score += 1;
+        }
+        if is_word_boundary(
+            found.checked_sub(1).map(|index| target_chars[index]),
+            *query_char,
+        ) {
+            score += 6;
+        }
+        if found == 0 {
+            score += 4;
+        }
+        if let Some(last) = last_matched
+            && found > last + 9
+        {
+            score -= 2;
+        }
+        last_matched = Some(found);
+        cursor = found + 1;
+    }
+    score += (12 - t_len / 12).max(0);
+    Some(score)
+}
+
+/// 全目录模糊搜索（含设置/扩展等 special 页），按相关度降序。
+///
+/// 与 Tauri `searchCatalog` 对齐：匹配字段为名称/描述/keywords；同分保持
+/// 目录原顺序；本版砍掉的工具不返回。
+pub fn search_catalog(query: &str) -> Vec<&'static Entry> {
+    let query = query.trim().to_lowercase();
+    let candidates = ENTRIES.iter().filter(|entry| !is_cut(entry.id));
+    if query.is_empty() {
+        return candidates.collect();
+    }
+    let mut scored: Vec<(&'static Entry, i32)> = candidates
+        .filter_map(|entry| {
+            let target = format!(
+                "{} {} {} {} {}",
+                entry.name_zh,
+                entry.name_en,
+                entry.description_zh,
+                entry.description_en,
+                entry.keywords.join(" ")
+            )
+            .to_lowercase();
+            fuzzy_score(&query, &target).map(|score| (entry, score))
+        })
+        .collect();
+    scored.sort_by_key(|(_, score)| std::cmp::Reverse(*score));
+    scored.into_iter().map(|(entry, _)| entry).collect()
+}
+
 /// popout 窗口尺寸；缺省 900×640（与 `src/lib/popout-window.ts` 一致）。
 #[allow(clippy::cast_precision_loss)] // 窗口尺寸恒在数百像素内
 pub fn popout_size(entry: &Entry) -> (f32, f32) {
@@ -152,6 +242,39 @@ mod tests {
     #[test]
     fn search_without_match_is_empty() {
         assert_eq!(search_visible("definitely-not-a-tool").count(), 0);
+    }
+
+    #[test]
+    fn fuzzy_search_ranks_abbreviations_and_covers_special_pages() {
+        // 缩写「jsf」应命中 JSON 格式化器（与 Tauri fuzzyScore 同口径）。
+        let results = search_catalog("jsf");
+        assert!(
+            results
+                .iter()
+                .take(3)
+                .any(|entry| entry.id == "json_formatter"),
+            "jsf => {:?}",
+            results
+                .iter()
+                .take(5)
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>()
+        );
+        // 设置 / 扩展是 special 页，但搜索必须能命中并路由。
+        assert!(
+            search_catalog("设置")
+                .iter()
+                .any(|entry| entry.id == "settings")
+        );
+        assert!(
+            search_catalog("extension")
+                .iter()
+                .any(|entry| entry.id == "extensions")
+        );
+        // 空查询返回全目录（含 special），仍排除砍掉的工具。
+        let all = search_catalog("");
+        assert!(all.iter().any(|entry| entry.id == "settings"));
+        assert!(!all.iter().any(|entry| entry.id == "pdf_editor"));
     }
 
     #[test]

@@ -252,11 +252,13 @@ pub enum ToastKind {
     Error,
 }
 
-/// 一条 Toast；右下角显示，停留 2.5s 后消失，悬停时暂停计时。
+/// 一条 Toast；右下角显示，停留 4s 后消失，悬停时暂停计时。
 #[derive(Clone, Debug)]
 pub struct Toast {
     pub id: u64,
     pub text: String,
+    /// 可选第二行描述（复制内容预览、错误详情等）。
+    pub detail: Option<String>,
     pub kind: ToastKind,
     /// 退场动画进行中（此时不再响应悬停）。
     pub leaving: bool,
@@ -453,6 +455,8 @@ pub struct QraftShell {
     search_query: String,
     palette_query: String,
     palette_selection: usize,
+    /// 首次方向键前不高亮任何行（Tauri 命令面板语义）。
+    palette_selection_active: bool,
     overlay: Option<Overlay>,
     overlay_focus: gpui::FocusHandle,
     /// 根视图焦点：无输入控件聚焦时承接全局快捷键，避免搜索框光标常驻闪烁。
@@ -516,6 +520,9 @@ pub struct QraftShell {
     /// 关于页当前分区与展开的版本（默认展开最新一条）。
     about_section: AboutSection,
     about_expanded: Option<usize>,
+    /// 关于 → 开源组件：前端 / Rust 页签与展开行。
+    about_components_rust: bool,
+    about_component_expanded: Option<usize>,
     /// 全局搜索：输入、替换输入、模式与选中项。
     global_input: Entity<InputState>,
     global_replace_input: Entity<InputState>,
@@ -869,6 +876,7 @@ impl QraftShell {
             if matches!(event, InputEvent::Change) {
                 this.palette_query = this.palette_input.read(cx).value().to_string();
                 this.palette_selection = 0;
+                this.palette_selection_active = false;
                 this.refresh_region(RegionKind::Overlay, cx);
             }
         });
@@ -896,6 +904,7 @@ impl QraftShell {
             search_query: String::new(),
             palette_query: String::new(),
             palette_selection: 0,
+            palette_selection_active: false,
             overlay: None,
             overlay_focus,
             root_focus,
@@ -945,6 +954,8 @@ impl QraftShell {
                 _ => AboutSection::Info,
             },
             about_expanded: Some(0),
+            about_components_rust: false,
+            about_component_expanded: None,
             global_input,
             global_replace_input,
             global_query: String::new(),
@@ -1097,6 +1108,10 @@ impl QraftShell {
 
     pub const fn palette_selection(&self) -> usize {
         self.palette_selection
+    }
+
+    pub const fn palette_selection_active(&self) -> bool {
+        self.palette_selection_active
     }
 
     pub const fn overlay(&self) -> Option<Overlay> {
@@ -1500,11 +1515,11 @@ impl QraftShell {
     }
 
     pub fn search_results(&self) -> Vec<&'static Entry> {
-        catalog::search_visible(&self.search_query).collect()
+        catalog::search_catalog(&self.search_query)
     }
 
     pub fn palette_results(&self) -> Vec<&'static Entry> {
-        catalog::search_visible(&self.palette_query).collect()
+        catalog::search_catalog(&self.palette_query)
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -1530,10 +1545,14 @@ impl QraftShell {
         if catalog::is_cut(id) {
             return;
         }
+        if let Some(previous) = self.tool_view.clone() {
+            previous.update(cx, |view, cx| view.set_active(false, window, cx));
+        }
         self.current_tool = catalog::find(id);
         self.view = View::Tool;
         self.overlay = None;
         let view = self.ensure_tool_view(id, window, cx);
+        view.update(cx, |view, cx| view.set_active(true, window, cx));
         if let Some((text, side)) = self.take_handoff(id) {
             view.update(cx, |view, cx| view.apply_handoff(text, side, window, cx));
         }
@@ -1545,7 +1564,18 @@ impl QraftShell {
         cx.notify();
     }
 
+    /// 打开目录条目：special 页（设置 / 扩展）走页面路由，其余走工具。
+    pub fn open_entry(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        match catalog::find(id).and_then(|entry| entry.special) {
+            Some("settings") => self.open_overlay(Overlay::Settings, window, cx),
+            Some("extensions") => self.show_extensions(window, cx),
+            Some(_) => {}
+            None => self.open_tool(id, window, cx),
+        }
+    }
+
     pub fn show_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pause_current_tool(window, cx);
         self.view = View::Welcome;
         self.overlay = None;
         self.focus_main_search(window, cx);
@@ -1553,6 +1583,7 @@ impl QraftShell {
     }
 
     pub fn show_extensions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pause_current_tool(window, cx);
         self.view = View::Extensions;
         self.overlay = None;
         self.focus_main_search(window, cx);
@@ -1561,11 +1592,19 @@ impl QraftShell {
 
     /// 打开历史页；数据从 `history.jsonl` 异步读取（不阻塞首帧）。
     pub fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pause_current_tool(window, cx);
         self.view = View::History;
         self.overlay = None;
         self.focus_main_search(window, cx);
         self.reload_history(window, cx);
         cx.notify();
+    }
+
+    /// 离开工具页时暂停当前工具的后台计时；工具实体仍保留输入状态。
+    fn pause_current_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.tool_view.clone() {
+            view.update(cx, |view, cx| view.set_active(false, window, cx));
+        }
     }
 
     pub fn reload_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1755,11 +1794,24 @@ impl QraftShell {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
+        self.push_toast_with_detail(text, None, kind, window, cx);
+    }
+
+    /// 带第二行描述的 Toast（与 Tauri `showAlert(title, { description })` 同构）。
+    pub fn push_toast_with_detail(
+        &mut self,
+        text: impl Into<String>,
+        detail: Option<String>,
+        kind: ToastKind,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
         self.toast_seq += 1;
         let id = self.toast_seq;
         self.toasts.push(Toast {
             id,
             text: text.into(),
+            detail,
             kind,
             leaving: false,
             hovered: false,
@@ -2076,17 +2128,14 @@ impl QraftShell {
     pub fn activate_search_result(
         &mut self,
         action: SearchAction,
-        query: String,
+        _query: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.overlay = None;
         match action {
             SearchAction::OpenTool(id) => {
-                if !query.is_empty() {
-                    self.request_handoff(id, query);
-                }
-                self.open_tool(id, window, cx);
+                self.open_entry(id, window, cx);
             }
             SearchAction::EditorLocation { tab_id, line } => {
                 self.open_tool("text_editor", window, cx);
@@ -2464,6 +2513,29 @@ impl QraftShell {
         self.about_expanded
     }
 
+    pub const fn about_components_rust(&self) -> bool {
+        self.about_components_rust
+    }
+
+    pub const fn about_component_expanded(&self) -> Option<usize> {
+        self.about_component_expanded
+    }
+
+    pub fn set_about_components_rust(&mut self, rust: bool, cx: &mut Context<Self>) {
+        self.about_components_rust = rust;
+        self.about_component_expanded = None;
+        cx.notify();
+    }
+
+    pub fn toggle_about_component(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.about_component_expanded = if self.about_component_expanded == Some(index) {
+            None
+        } else {
+            Some(index)
+        };
+        cx.notify();
+    }
+
     pub fn toggle_about_version(&mut self, index: usize, cx: &mut Context<Self>) {
         self.about_expanded = if self.about_expanded == Some(index) {
             None
@@ -2718,6 +2790,13 @@ impl QraftShell {
                 cx,
             );
         }
+        self.config.general.confirm_on_clear = self.confirm_on_clear;
+        self.set_config_value(
+            "general.confirm_on_clear",
+            serde_json::Value::Bool(self.confirm_on_clear),
+            window,
+            cx,
+        );
         self.push_toast(
             i18n::t(self.lang, "settings.saved_toast"),
             ToastKind::Success,
@@ -2773,15 +2852,9 @@ impl QraftShell {
         self.confirm_on_clear
     }
 
-    pub fn toggle_confirm_on_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn toggle_confirm_on_clear(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        // 与 Tauri 表单一致：开关只改草稿，保存时才写 config.json。
         self.confirm_on_clear = !self.confirm_on_clear;
-        self.config.general.confirm_on_clear = self.confirm_on_clear;
-        self.set_config_value(
-            "general.confirm_on_clear",
-            serde_json::Value::Bool(self.confirm_on_clear),
-            window,
-            cx,
-        );
         cx.notify();
     }
 
@@ -2822,24 +2895,12 @@ impl QraftShell {
 
     /// 重置通用设置为默认值（最大历史数 / 清空确认）。
     pub fn reset_general(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 与 Tauri 一致：Reset 只还原表单，不写回 config.json；Save 才持久化。
         let defaults = qraft_runtime::store::config::GeneralConfig::default();
-        self.config.general = defaults.clone();
         self.confirm_on_clear = defaults.confirm_on_clear;
         self.max_history_input.update(cx, |state, cx| {
             state.set_value(defaults.max_history.to_string(), window, cx);
         });
-        self.set_config_value(
-            "general.max_history",
-            serde_json::Value::from(defaults.max_history),
-            window,
-            cx,
-        );
-        self.set_config_value(
-            "general.confirm_on_clear",
-            serde_json::Value::Bool(defaults.confirm_on_clear),
-            window,
-            cx,
-        );
         cx.notify();
     }
 
@@ -3269,6 +3330,7 @@ impl QraftShell {
         self.overlay = Some(Overlay::CommandPalette);
         self.palette_query.clear();
         self.palette_selection = 0;
+        self.palette_selection_active = false;
         self.palette_input.update(cx, |state, cx| {
             state.set_value("", window, cx);
         });
@@ -3317,6 +3379,12 @@ impl QraftShell {
         if count == 0 {
             return;
         }
+        if !self.palette_selection_active {
+            self.palette_selection_active = true;
+            self.palette_selection = if delta > 0 { 0 } else { count - 1 };
+            self.refresh_region(RegionKind::Overlay, cx);
+            return;
+        }
         let next = self
             .palette_selection
             .saturating_add_signed(delta)
@@ -3328,6 +3396,9 @@ impl QraftShell {
     }
 
     pub fn confirm_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.palette_selection_active {
+            return;
+        }
         let clipboard_len = self.clipboard.len();
         if self.palette_selection < clipboard_len {
             let detection = self.clipboard[self.palette_selection];
@@ -3374,6 +3445,7 @@ impl QraftShell {
         cx: &mut Context<Self>,
     ) {
         self.palette_selection = self.clipboard.len() + self.palette_results().len() + index;
+        self.palette_selection_active = true;
         self.confirm_palette(window, cx);
     }
 
@@ -3596,7 +3668,9 @@ impl Render for QraftShell {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::boot::startup::first_frame();
-        let background = cx.theme().background;
+        // 与 Tauri `bg-background-layer` 一致：结构层按主题透明度叠加在 Mica 上。
+        let base_alpha = crate::theme::layer_alpha(self.palette(), "layer-base").unwrap_or(1.);
+        let background = cx.theme().background.opacity(base_alpha);
 
         let titlebar = self.region(
             RegionKind::Titlebar,
@@ -3924,6 +3998,7 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
 }
 
 /// 右下角 Toast 层；与 Tauri sonner 的定位/宽度/自动消失对齐。
+#[allow(clippy::too_many_lines)]
 fn toast_layer(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement {
     let theme = cx.theme();
     let mut layer = div()
@@ -3942,30 +4017,64 @@ fn toast_layer(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement
             ToastKind::Error => ("circle-alert", theme.danger),
         };
         let toast_id = toast.id;
+        // 与 Tauri sonner 对齐：356px 双行卡片、左 4px 类型色条、20px 图标、
+        // shadow-lg、圆角 12、内边距 16。
         let toast_el = div()
             .id(format!("toast-{toast_id}"))
-            .w(px(360.))
-            .max_w(px(360.))
+            .relative()
+            .w(px(356.))
+            .max_w(px(356.))
             .flex()
-            .items_center()
-            .gap(px(8.))
-            .p(px(12.))
-            .rounded(px(8.))
+            .items_start()
+            .gap(px(14.))
+            .p(px(16.))
+            .overflow_hidden()
+            .rounded(px(12.))
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover)
-            .text_size(px(12.))
+            .shadow(crate::theme::palette_shadow())
             .text_color(theme.foreground)
             .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                 this.set_toast_hovered(toast_id, *hovered, window, cx);
             }))
             .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(4.))
+                    .bg(color),
+            )
+            .child(
                 Icon::empty()
                     .path(crate::ui::icon_path(icon))
-                    .size(px(16.))
+                    .size(px(20.))
                     .text_color(color),
             )
-            .child(div().flex_1().min_w_0().child(toast.text.clone()));
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .line_height(px(14.))
+                            .child(toast.text.clone()),
+                    )
+                    .children(toast.detail.clone().map(|detail| {
+                        div()
+                            .text_size(px(14.))
+                            .line_height(px(18.))
+                            .text_color(theme.muted_foreground)
+                            .child(detail)
+                    })),
+            );
 
         // 入场 250ms ease-out 滑入淡入；退场 167ms 滑出淡出。
         // `reduce_motion` 时直接呈现终态，不启用动画。
@@ -4333,7 +4442,7 @@ mod tests {
 
     use super::{
         OVERLAY_MARGIN, Overlay, OverlayCorner, OverlayRect, QraftShell, SearchAction,
-        SettingsMenu, moved_rect, resized_rect,
+        SettingsMenu, ToastKind, View, moved_rect, resized_rect,
     };
     use crate::state::actions;
     use crate::state::prefs::PrefsStore;
@@ -4800,12 +4909,12 @@ mod tests {
             let handle = shell.read(cx).search_handle(cx);
             window.focus(&handle, cx);
         });
-        cx.simulate_input(any, "wrench");
+        cx.simulate_input(any, "qqqqqqqq");
 
         let _ = cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
-            assert_eq!(shell.read(cx).search_query(), "wrench");
-            // 没有工具叫 wrench；空态提示出现，且不是所有工具行都在。
+            assert_eq!(shell.read(cx).search_query(), "qqqqqqqq");
+            // 没有任何名称/描述/keywords 能子序列命中（最多出现一个 q）。
             assert!(window.try_find("sidebar-search-empty").is_some());
             assert!(window.try_find("tool-base64_codec").is_none());
         });
@@ -4857,6 +4966,76 @@ mod tests {
         let _ = cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
             assert_eq!(shell.read(cx).overlay(), None);
+        });
+    }
+
+    #[gpui::test]
+    fn palette_requires_arrow_key_before_selection(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.toggle_command_palette(window, cx);
+                assert!(!this.palette_selection_active());
+                this.move_palette_selection(1, cx);
+                assert!(this.palette_selection_active());
+                assert_eq!(this.palette_selection(), 0);
+            });
+
+            // 重开面板：仍是「无选中」，第一次向上应落到末项。
+            shell.update(cx, |this, cx| {
+                this.toggle_command_palette(window, cx);
+                this.toggle_command_palette(window, cx);
+            });
+            shell.update(cx, |this, cx| {
+                assert!(!this.palette_selection_active());
+                this.move_palette_selection(-1, cx);
+                let count = this.clipboard.len()
+                    + this.palette_results().len()
+                    + this.palette_action_count();
+                assert!(this.palette_selection_active());
+                assert_eq!(this.palette_selection(), count - 1);
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn catalog_specials_route_to_pages(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_entry("settings", window, cx));
+            assert_eq!(shell.read(cx).overlay(), Some(Overlay::Settings));
+
+            shell.update(cx, |this, cx| this.open_entry("extensions", window, cx));
+            assert_eq!(shell.read(cx).view(), View::Extensions);
+            assert_eq!(shell.read(cx).overlay(), None);
+        });
+    }
+
+    #[gpui::test]
+    fn toast_with_detail_records_description(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.push_toast_with_detail(
+                    "copied",
+                    Some("preview".to_string()),
+                    ToastKind::Success,
+                    window,
+                    cx,
+                );
+            });
+            let toast = shell.read(cx).toasts().first().expect("toast");
+            assert_eq!(toast.text, "copied");
+            assert_eq!(toast.detail.as_deref(), Some("preview"));
         });
     }
 

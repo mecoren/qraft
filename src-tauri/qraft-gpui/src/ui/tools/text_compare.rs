@@ -2200,7 +2200,7 @@ fn render_editors(
                 {
                     let text = doc.original_text(cx);
                     if !text.is_empty() {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                        crate::ui::toast_bus::copy(text, cx);
                     }
                 }
             }),
@@ -2300,7 +2300,7 @@ fn render_editors(
                 {
                     let text = doc.modified_text(cx);
                     if !text.is_empty() {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                        crate::ui::toast_bus::copy(text, cx);
                     }
                 }
             }),

@@ -217,7 +217,7 @@ impl CertificateDecoderView {
                     && let Some(report) = view.report.as_ref()
                 {
                     let text = report_to_text(report, lang);
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    crate::ui::toast_bus::copy(text, cx);
                 }
             }),
         );
@@ -231,7 +231,7 @@ impl CertificateDecoderView {
                 if let Some(view) = this.certificate_mut()
                     && let Some(report) = view.report.as_ref()
                 {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(report.pem.clone()));
+                    crate::ui::toast_bus::copy(report.pem.clone(), cx);
                 }
             }),
         );
@@ -741,9 +741,7 @@ fn fingerprint_row(
                     if let Some(view) = this.certificate_mut()
                         && let Some(report) = view.report.as_ref()
                     {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                            field(report).to_string(),
-                        ));
+                        crate::ui::toast_bus::copy(field(report).to_string(), cx);
                     }
                 }))
                 .into_any_element(),

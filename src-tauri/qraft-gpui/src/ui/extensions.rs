@@ -65,7 +65,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
                         Icon::empty()
                             .path(crate::ui::icon_path("puzzle"))
                             .size(px(20.))
-                            .text_color(muted),
+                            .text_color(foreground),
                     ),
             )
             .child(
@@ -99,6 +99,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         .border_1()
         .border_color(border)
         .bg(card)
+        .shadow(crate::theme::card_shadow(card))
         .child(
             div()
                 .text_size(px(13.))

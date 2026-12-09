@@ -288,7 +288,7 @@ impl NumberBaseView {
                         Some("copy"),
                         cx,
                         cx.listener(move |_, _, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                            crate::ui::toast_bus::copy(text.clone(), cx);
                         }),
                     )
                 })),
@@ -334,9 +334,7 @@ impl NumberBaseView {
                             .cursor_pointer()
                             .hover(move |style| style.bg(theme.secondary))
                             .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                    copy_text.clone(),
-                                ));
+                                crate::ui::toast_bus::copy(copy_text.clone(), cx);
                             }))
                             .child(
                                 gpui::component::Icon::empty()

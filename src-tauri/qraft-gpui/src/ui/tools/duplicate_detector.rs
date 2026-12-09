@@ -488,7 +488,7 @@ impl DuplicateDetectorView {
     }
 
     /// 复制「值 / 数量」报告。
-    fn copy_report(&mut self, cx: &App) {
+    fn copy_report(&mut self, cx: &mut Context<ToolView>) {
         let text = report_text(&self.rows);
         if text.is_empty() {
             self.status = Some(
@@ -496,7 +496,7 @@ impl DuplicateDetectorView {
             );
             return;
         }
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        crate::ui::toast_bus::copy(text, cx);
     }
 
     #[allow(clippy::too_many_lines)] // 单一视图树

@@ -32,7 +32,8 @@ const ROW_HEIGHT: f32 = 32.;
 #[allow(clippy::too_many_lines)] // 单一视图树，拆分会割裂布局阅读顺序
 pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement {
     let theme = cx.theme();
-    let background = theme.sidebar;
+    let base_alpha = crate::theme::layer_alpha(shell.palette(), "layer-base").unwrap_or(1.);
+    let background = theme.sidebar.opacity(base_alpha);
     let border = theme.sidebar_border;
     let foreground = theme.sidebar_foreground;
     let muted = theme.muted_foreground;
@@ -74,6 +75,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 muted,
                 hover,
                 item_background,
+                item_foreground,
                 cx,
             ),
             shell,
@@ -166,10 +168,10 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                     entry,
                     active,
                     foreground,
-                    muted,
                     hover,
                     item_background,
                     item_foreground,
+                    false,
                     cx,
                 ));
             }
@@ -179,11 +181,10 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
         list = list
             .child(nav_row(
                 "sidebar-all-tools",
-                "layout-grid",
+                "home",
                 shell::label(shell, "chrome.sidebar.tools"),
                 view == View::Welcome,
                 foreground,
-                muted,
                 hover,
                 item_background,
                 item_foreground,
@@ -200,7 +201,6 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                         catalog::name(entry, shell.lang()),
                         view == View::Tool && current_id == Some(catalog::DEFAULT_TOOL_ID),
                         foreground,
-                        muted,
                         hover,
                         item_background,
                         item_foreground,
@@ -220,10 +220,10 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 entry,
                 active,
                 foreground,
-                muted,
                 hover,
                 item_background,
                 item_foreground,
+                false,
                 cx,
             ));
         }
@@ -251,10 +251,10 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                         entry,
                         active,
                         foreground,
-                        muted,
                         hover,
                         item_background,
                         item_foreground,
+                        true,
                         cx,
                     ));
                 }
@@ -280,7 +280,6 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 shell::label(shell, "chrome.sidebar.manage_extensions"),
                 view == View::Extensions,
                 foreground,
-                muted,
                 hover,
                 item_background,
                 item_foreground,
@@ -293,7 +292,6 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 shell::label(shell, "settings.title"),
                 active_overlay == Some(Overlay::Settings),
                 foreground,
-                muted,
                 hover,
                 item_background,
                 item_foreground,
@@ -306,7 +304,6 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 shell::label(shell, "chrome.about.title"),
                 active_overlay == Some(Overlay::About),
                 foreground,
-                muted,
                 hover,
                 item_background,
                 item_foreground,
@@ -345,6 +342,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
     muted: Hsla,
     hover: Hsla,
     item_background: Hsla,
+    item_foreground: Hsla,
     cx: &Context<QraftShell>,
 ) -> E {
     let lang = shell.lang();
@@ -378,7 +376,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
                         .child(
                             Icon::empty()
-                                .path(crate::ui::icon_path("panel-left"))
+                                .path(crate::ui::icon_path("menu"))
                                 .size(px(16.))
                                 .text_color(muted),
                         ),
@@ -397,11 +395,12 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                 .py(px(4.))
                 .child(rail_icon(
                     "rail-home",
-                    "layout-grid",
+                    "home",
                     view == View::Welcome,
-                    muted,
+                    foreground,
                     hover,
                     item_background,
+                    item_foreground,
                     cx,
                     QraftShell::show_welcome,
                 ))
@@ -409,12 +408,14 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     "rail-editor",
                     "file-code",
                     view == View::Tool && current_id == Some(catalog::DEFAULT_TOOL_ID),
-                    muted,
+                    foreground,
                     hover,
                     item_background,
+                    item_foreground,
                     cx,
                     |this, window, cx| this.open_tool(catalog::DEFAULT_TOOL_ID, window, cx),
                 ))
+                .child(div().my(px(4.)).h(px(1.)).w(px(24.)).bg(border))
                 .children(Category::ALL.iter().map(|category| {
                     let id = category.id();
                     let icon = category.icon();
@@ -437,7 +438,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                             Icon::empty()
                                 .path(crate::ui::icon_path(icon))
                                 .size(px(16.))
-                                .text_color(muted),
+                                .text_color(foreground),
                         )
                 })),
         )
@@ -455,9 +456,10 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     "rail-settings",
                     "settings",
                     settings_active,
-                    muted,
+                    foreground,
                     hover,
                     item_background,
+                    item_foreground,
                     cx,
                     |this, window, cx| this.open_overlay(Overlay::Settings, window, cx),
                 ))
@@ -465,9 +467,10 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     "rail-about",
                     "info",
                     about_active,
-                    muted,
+                    foreground,
                     hover,
                     item_background,
+                    item_foreground,
                     cx,
                     |this, window, cx| this.open_overlay(Overlay::About, window, cx),
                 )),
@@ -484,7 +487,6 @@ fn nav_row(
     label: &'static str,
     active: bool,
     foreground: Hsla,
-    muted: Hsla,
     hover: Hsla,
     item_background: Hsla,
     item_foreground: Hsla,
@@ -519,7 +521,7 @@ fn nav_row(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))
                 .size(px(16.))
-                .text_color(if active { item_foreground } else { muted }),
+                .text_color(if active { item_foreground } else { foreground }),
         )
         .child(div().flex_1().min_w_0().text_size(px(13.)).child(label));
 
@@ -571,7 +573,7 @@ fn category_header(
             Icon::empty()
                 .path(crate::ui::icon_path(category.icon()))
                 .size(px(16.))
-                .text_color(muted),
+                .text_color(foreground),
         )
         .child(
             div()
@@ -599,16 +601,18 @@ fn tool_row(
     entry: &'static Entry,
     active: bool,
     foreground: Hsla,
-    muted: Hsla,
     hover: Hsla,
     item_background: Hsla,
     item_foreground: Hsla,
+    nested: bool,
     cx: &Context<QraftShell>,
 ) -> impl IntoElement {
     let id = entry.id;
     let lang = shell.lang();
     let is_favorite = shell.is_favorite(id);
     let in_favorites = shell.favorites().iter().any(|item| item == id);
+    let favorite_index = shell.favorites().iter().position(|item| item == id);
+    let favorite_count = shell.favorites().len();
     let menu_this = cx.entity();
     let name = catalog::name(entry, lang);
 
@@ -623,7 +627,7 @@ fn tool_row(
         .gap(px(8.))
         .h(px(ROW_HEIGHT))
         .relative()
-        .pl(px(28.))
+        .pl(px(if nested { 28. } else { 10. }))
         .pr(px(8.))
         .rounded(px(6.))
         .when(active, |this| this.bg(item_background))
@@ -633,7 +637,7 @@ fn tool_row(
         .text_color(if active { item_foreground } else { foreground })
         .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
-        .on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
+        .on_click(cx.listener(move |this, _, window, cx| this.open_entry(id, window, cx)))
         .context_menu(move |menu, _window, _cx| {
             let popout = PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.popout")).on_click({
                 let this = menu_this.clone();
@@ -661,20 +665,26 @@ fn tool_row(
             if in_favorites {
                 menu = menu
                     .item(
-                        PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.move_up")).on_click({
-                            let this = menu_this.clone();
-                            move |_, _, cx| {
-                                this.update(cx, |shell, cx| shell.move_favorite(id, -1, cx));
-                            }
-                        }),
+                        PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.move_up"))
+                            .disabled(favorite_index.is_none_or(|index| index == 0))
+                            .on_click({
+                                let this = menu_this.clone();
+                                move |_, _, cx| {
+                                    this.update(cx, |shell, cx| shell.move_favorite(id, -1, cx));
+                                }
+                            }),
                     )
                     .item(
-                        PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.move_down")).on_click({
-                            let this = menu_this.clone();
-                            move |_, _, cx| {
-                                this.update(cx, |shell, cx| shell.move_favorite(id, 1, cx));
-                            }
-                        }),
+                        PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.move_down"))
+                            .disabled(
+                                favorite_index.is_none_or(|index| index + 1 >= favorite_count),
+                            )
+                            .on_click({
+                                let this = menu_this.clone();
+                                move |_, _, cx| {
+                                    this.update(cx, |shell, cx| shell.move_favorite(id, 1, cx));
+                                }
+                            }),
                     );
             }
             menu
@@ -683,7 +693,7 @@ fn tool_row(
             Icon::empty()
                 .path(crate::ui::icon_path(entry.icon))
                 .size(px(16.))
-                .text_color(if active { item_foreground } else { muted }),
+                .text_color(if active { item_foreground } else { foreground }),
         )
         .child(
             div()
@@ -704,6 +714,7 @@ fn rail_icon(
     muted: Hsla,
     hover: Hsla,
     item_background: Hsla,
+    item_foreground: Hsla,
     cx: &Context<QraftShell>,
     on_click: impl Fn(&mut QraftShell, &mut Window, &mut Context<QraftShell>) + 'static,
 ) -> impl IntoElement {
@@ -735,7 +746,7 @@ fn rail_icon(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))
                 .size(px(16.))
-                .text_color(muted),
+                .text_color(if active { item_foreground } else { muted }),
         )
 }
 
@@ -747,7 +758,6 @@ fn footer_row(
     label: &'static str,
     active: bool,
     foreground: Hsla,
-    muted: Hsla,
     hover: Hsla,
     item_background: Hsla,
     item_foreground: Hsla,
@@ -779,7 +789,7 @@ fn footer_row(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))
                 .size(px(16.))
-                .text_color(if active { item_foreground } else { muted }),
+                .text_color(if active { item_foreground } else { foreground }),
         )
         .child(div().flex_1().min_w_0().text_size(px(13.)).child(label))
 }
