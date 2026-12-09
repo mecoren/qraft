@@ -12,6 +12,7 @@
     clippy::too_many_lines
 )]
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
@@ -31,6 +32,8 @@ use gpui::{
 };
 
 use crate::i18n::{self, Lang};
+use crate::logic::regex_data_generated as regex_data;
+use crate::logic::regex_data_generated::TemplateItem;
 use crate::logic::regex_lab::{
     self, CodegenLanguage, RegexDebugOutput, RegexLiveInput, RegexLiveOutput, RegexTestResult,
     RegexTestCase, RegexTestsOutput,
@@ -189,6 +192,26 @@ impl FlagKind {
     }
 }
 
+/// 模板 flags 字符串（如 `gi`）→ `FlagSet`。
+fn flags_from_str(flags: &str) -> FlagSet {
+    let mut set = FlagSet::default();
+    for ch in flags.chars() {
+        match ch {
+            'g' => set.global = true,
+            'i' => set.ignore_case = true,
+            'm' => set.multi_line = true,
+            's' => set.dot_matches_new_line = true,
+            'x' => set.ignore_whitespace = true,
+            'U' => set.swap_greed = true,
+            'u' => set.unicode = true,
+            'y' => set.sticky = true,
+            'R' => set.crlf = true,
+            _ => {}
+        }
+    }
+    set
+}
+
 /// 工具模式：匹配 / 替换 / 单元测试 / 工具。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RegexMode {
@@ -265,7 +288,19 @@ pub struct RegexTesterView {
     run_seq: u64,
     debounce: Option<Task<()>>,
     window_handle: AnyWindowHandle,
+    /// 右栏下部「快速参考 / 常用模板」页签与过滤/折叠状态。
+    right_tab: RightTab,
+    aux_query: gpui::Entity<InputState>,
+    collapsed_ref: HashSet<String>,
+    collapsed_tpl: HashSet<String>,
     subs: Vec<Subscription>,
+}
+
+/// 右栏下部页签。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RightTab {
+    Reference,
+    Templates,
 }
 
 impl RegexTesterView {
@@ -296,6 +331,10 @@ impl RegexTesterView {
             state
         });
 
+        let aux_query = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(i18n::t(lang, "tools.regex_tester.quick_reference_search"))
+        });
         let mut view = Self {
             pattern,
             text,
@@ -326,6 +365,10 @@ impl RegexTesterView {
             run_seq: 0,
             debounce: None,
             window_handle: window.window_handle(),
+            right_tab: RightTab::Reference,
+            aux_query,
+            collapsed_ref: HashSet::new(),
+            collapsed_tpl: HashSet::new(),
             subs: Vec::new(),
         };
 
@@ -351,7 +394,12 @@ impl RegexTesterView {
                     view.schedule_run(lang, cx);
                 }
             });
-        view.subs = vec![pattern_sub, text_sub, replacement_sub];
+        let aux_sub = cx.subscribe(&view.aux_query, |_this: &mut ToolView, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        view.subs = vec![pattern_sub, text_sub, replacement_sub, aux_sub];
 
         if std::env::var("QRAFT_GPUI_REGEX_RUN").is_ok()
             || !view.pattern.read(cx).value().is_empty()
@@ -835,7 +883,324 @@ impl RegexTesterView {
         }
     }
 
-    /// 右侧第三栏：常驻解释树；无解释时展示空态（对齐 Tauri Explain 面板）。
+    /// 右栏下部：快速参考 / 常用模板双页签（Tauri Regex Lab 同款）。
+    fn render_aux(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let active = self.right_tab;
+        let tab = |id: &'static str,
+                   label_key: &'static str,
+                   value: RightTab,
+                   cx: &Context<ToolView>| {
+            let selected = active == value;
+            div()
+                .id(id)
+                .role(gpui::Role::Button)
+                .aria_selected(selected)
+                .flex()
+                .items_center()
+                .h_full()
+                .px(px(10.))
+                .text_size(px(12.))
+                .when(selected, |this| {
+                    this.border_b_2()
+                        .border_color(theme.primary)
+                        .text_color(theme.foreground)
+                })
+                .when(!selected, |this| this.text_color(theme.muted_foreground))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.regex_mut() {
+                        view.right_tab = value;
+                        cx.notify();
+                    }
+                }))
+                .child(i18n::t(lang, label_key))
+                .into_any_element()
+        };
+
+        let query = self.aux_query.read(cx).value().to_lowercase();
+        let query = query.trim().to_string();
+        let mut list = div()
+            .id("regex-aux-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .p(px(6.));
+
+        match active {
+            RightTab::Reference => {
+                for category in regex_data::QUICK_REFERENCE {
+                    let category_label =
+                        i18n::t(lang, &format!("tools.regex_tester.ref_{}", category.id));
+                    let collapsed = self.collapsed_ref.contains(category.id) && query.is_empty();
+                    let mut tokens = Vec::new();
+                    for token in category.tokens {
+                        let desc =
+                            i18n::t(lang, &format!("tools.regex_tester.qr_{}", token.qr_key));
+                        if !query.is_empty()
+                            && !token.syntax.to_lowercase().contains(&query)
+                            && !desc.to_lowercase().contains(&query)
+                        {
+                            continue;
+                        }
+                        let syntax = token.syntax.to_string();
+                        let syntax_for_click = syntax.clone();
+                        tokens.push(
+                            div()
+                                .id(gpui::SharedString::from(format!(
+                                    "regex-ref-{}-{}",
+                                    category.id, token.qr_key
+                                )))
+                                .role(gpui::Role::Button)
+                                .aria_label(format!("{syntax} {desc}"))
+                                .flex()
+                                .items_start()
+                                .gap(px(8.))
+                                .px(px(6.))
+                                .py(px(2.))
+                                .rounded(px(4.))
+                                .cursor_pointer()
+                                .hover(move |style| style.bg(theme.secondary))
+                                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                                    if let Some(view) = this.regex_mut() {
+                                        view.insert_reference(&syntax_for_click, token.cursor_offset, lang, window, cx);
+                                    }
+                                }))
+                                .child(
+                                    div()
+                                        .w(px(84.))
+                                        .flex_shrink_0()
+                                        .font_family(theme.mono_font_family.clone())
+                                        .text_size(px(11.))
+                                        .text_color(theme.primary)
+                                        .child(syntax),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(10.))
+                                        .text_color(theme.muted_foreground)
+                                        .child(desc),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                    if tokens.is_empty() {
+                        continue;
+                    }
+                    let category_id = category.id.to_string();
+                    list = list.child(
+                        div()
+                            .id(gpui::SharedString::from(format!(
+                                "regex-ref-category-{}",
+                                category.id
+                            )))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .cursor_pointer()
+                            .px(px(4.))
+                            .py(px(2.))
+                            .text_size(px(11.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.muted_foreground)
+                            .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                                if let Some(view) = this.regex_mut() {
+                                    if view.collapsed_ref.contains(&category_id) {
+                                        view.collapsed_ref.remove(&category_id);
+                                    } else {
+                                        view.collapsed_ref.insert(category_id.clone());
+                                    }
+                                    cx.notify();
+                                }
+                            }))
+                            .child(if collapsed { "▸" } else { "▾" })
+                            .child(category_label),
+                    );
+                    if !collapsed {
+                        list = list.children(tokens);
+                    }
+                }
+            }
+            RightTab::Templates => {
+                for category in regex_data::REGEX_TEMPLATES {
+                    let category_label =
+                        i18n::t(lang, &format!("tools.regex_tester.tplcat_{}", category.id));
+                    let collapsed = self.collapsed_tpl.contains(category.id) && query.is_empty();
+                    let mut rows = Vec::new();
+                    for template in category.templates {
+                        let desc =
+                            i18n::t(lang, &format!("tools.regex_tester.tpl_{}", template.tpl_key));
+                        if !query.is_empty()
+                            && !template.pattern.to_lowercase().contains(&query)
+                            && !desc.to_lowercase().contains(&query)
+                        {
+                            continue;
+                        }
+                        let item = template;
+                        let pattern = template.pattern.to_string();
+                        rows.push(
+                            div()
+                                .id(gpui::SharedString::from(format!(
+                                    "regex-tpl-{}-{}",
+                                    category.id, template.tpl_key
+                                )))
+                                .role(gpui::Role::Button)
+                                .aria_label(format!("{desc}: {pattern}"))
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.))
+                                .px(px(6.))
+                                .py(px(3.))
+                                .rounded(px(4.))
+                                .cursor_pointer()
+                                .hover(move |style| style.bg(theme.secondary))
+                                .on_click(cx.listener(
+                                    move |this: &mut ToolView, _, window, cx| {
+                                        if let Some(view) = this.regex_mut() {
+                                            view.apply_template(item, lang, window, cx);
+                                        }
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(theme.primary)
+                                        .child(desc),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .font_family(theme.mono_font_family.clone())
+                                        .text_size(px(10.))
+                                        .text_color(theme.muted_foreground)
+                                        .child(pattern),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                    if rows.is_empty() {
+                        continue;
+                    }
+                    let category_id = category.id.to_string();
+                    list = list.child(
+                        div()
+                            .id(gpui::SharedString::from(format!(
+                                "regex-tpl-category-{}",
+                                category.id
+                            )))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .cursor_pointer()
+                            .px(px(4.))
+                            .py(px(2.))
+                            .text_size(px(11.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.muted_foreground)
+                            .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                                if let Some(view) = this.regex_mut() {
+                                    if view.collapsed_tpl.contains(&category_id) {
+                                        view.collapsed_tpl.remove(&category_id);
+                                    } else {
+                                        view.collapsed_tpl.insert(category_id.clone());
+                                    }
+                                    cx.notify();
+                                }
+                            }))
+                            .child(if collapsed { "▸" } else { "▾" })
+                            .child(category_label),
+                    );
+                    if !collapsed {
+                        list = list.children(rows);
+                    }
+                }
+            }
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .h_full()
+            .min_h_0()
+            .w_full()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(26.))
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(theme.input)
+                    .child(tab(
+                        "regex-tab-reference",
+                        "tools.regex_tester.quick_reference",
+                        RightTab::Reference,
+                        cx,
+                    ))
+                    .child(tab(
+                        "regex-tab-templates",
+                        "tools.regex_tester.templates_title",
+                        RightTab::Templates,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .p(px(6.))
+                    .child(Input::new(&self.aux_query).small().w_full()),
+            )
+            .child(list)
+            .into_any_element()
+    }
+
+    fn insert_reference(
+        &mut self,
+        token: &str,
+        cursor_offset: usize,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let current = self.pattern.read(cx).value().to_string();
+        let next = format!("{current}{token}");
+        let cursor = current.len() + cursor_offset.min(token.len());
+        self.pattern.update(cx, |state, cx| {
+            state.set_value(next, window, cx);
+            state.set_selected_range(cursor..cursor, cx);
+        });
+        self.schedule_run(lang, cx);
+        cx.notify();
+    }
+
+    fn apply_template(
+        &mut self,
+        template: &TemplateItem,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.flags = flags_from_str(template.flags);
+        self.pattern.update(cx, |state, cx| {
+            state.set_value(template.pattern.to_string(), window, cx);
+        });
+        self.text.update(cx, |state, cx| {
+            state.set_value(template.sample.to_string(), window, cx);
+        });
+        self.schedule_run(lang, cx);
+        cx.notify();
+    }
+
+    /// 右侧第三栏：上半解释树、下半快速参考 / 模板（Tauri 同构）。
     fn render_explain(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let nodes: &[crate::logic::regex_lab::RegexExplainNode] = self
             .live
@@ -857,12 +1222,21 @@ impl RegexTesterView {
                 .children(render_explain_nodes(nodes, 0, cx.theme()))
                 .into_any_element()
         };
-        config::text_pane(
+        let explain = config::text_pane(
             i18n::t(lang, "tools.regex_tester.explanation").to_string(),
             Vec::new(),
             body,
             cx,
-        )
+        );
+        div()
+            .flex()
+            .flex_col()
+            .h_full()
+            .min_h_0()
+            .w_full()
+            .child(div().flex_1().min_h_0().child(explain))
+            .child(div().flex_1().min_h_0().child(self.render_aux(lang, cx)))
+            .into_any_element()
     }
 
     fn render_replace(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
