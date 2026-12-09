@@ -17,7 +17,10 @@ use gpui::{
 };
 
 use crate::i18n;
-use crate::ui::shell::{QraftShell, SearchMode, SearchResult};
+use crate::ui::shell::{
+    MATCH_BATCH_SIZE, QraftShell, SearchAction, SearchMode, SearchResult, TextSearchGroup,
+    TextSearchMatch,
+};
 
 const WIDTH: f32 = 768.;
 const HEIGHT: f32 = 560.;
@@ -29,10 +32,21 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
     let lang = shell.lang();
     let mode = shell.global_mode();
     let results = shell.global_results(cx);
+    let text_groups = if mode == SearchMode::Text && !shell.global_query().trim().is_empty() {
+        shell.text_groups(cx)
+    } else {
+        Vec::new()
+    };
+    let has_more = mode == SearchMode::Text && shell.text_search_has_more(cx);
     let selection = shell
         .global_selection()
         .min(results.len().saturating_sub(1));
-    let count = results.len();
+    // 文本模式显示文件内命中总数，功能模式即结果数。
+    let count = if mode == SearchMode::Text {
+        text_groups.iter().map(|group| group.count).sum()
+    } else {
+        results.len()
+    };
     let regex_invalid = shell.global_regex_invalid();
 
     let mut list = div()
@@ -56,7 +70,17 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                 .child(if regex_invalid {
                     i18n::t(lang, "chrome.search_dialog.invalid_regex").to_string()
                 } else if mode == SearchMode::Text {
-                    i18n::t(lang, "chrome.search_dialog.need_editor_file").to_string()
+                    if shell.editor_tab_count(cx) == 0 {
+                        i18n::t(lang, "chrome.search_dialog.need_editor_file").to_string()
+                    } else if shell.global_query().trim().is_empty() {
+                        i18n::t(lang, "chrome.search_dialog.text_search_hint").to_string()
+                    } else {
+                        i18n::t_with(
+                            lang,
+                            "chrome.search_dialog.no_matches",
+                            &[("query", shell.global_query())],
+                        )
+                    }
                 } else {
                     i18n::t_with(
                         lang,
@@ -65,6 +89,28 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                     )
                 }),
         );
+    } else if mode == SearchMode::Text {
+        let mut row_index = 0usize;
+        for group in &text_groups {
+            if group.matches.is_empty() {
+                continue;
+            }
+            list = list.child(text_group_header(shell, group, cx));
+            for hit in &group.matches {
+                list = list.child(text_match_row(
+                    shell,
+                    group,
+                    hit,
+                    row_index,
+                    row_index == selection,
+                    cx,
+                ));
+                row_index += 1;
+            }
+        }
+        if has_more {
+            list = list.child(load_more_row(shell, cx));
+        }
     } else {
         for (index, result) in results.iter().enumerate() {
             list = list.child(result_row(shell, result, index, index == selection, cx));
@@ -359,6 +405,172 @@ fn toggle_button(
         .hover(move |style| style.bg(theme.secondary))
         .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))
         .child(Icon::empty().path(crate::ui::icon_path(icon)).size(px(14.)))
+        .into_any_element()
+}
+
+/// 文本结果的文件分组标题：文件名 + 可选「替换该文件」 + 命中计数。
+fn text_group_header(
+    shell: &QraftShell,
+    group: &TextSearchGroup,
+    cx: &Context<QraftShell>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let lang = shell.lang();
+    let title = group.title.clone();
+    let tab_id = group.tab_id;
+    let replace_open = shell.global_show_replace();
+    let count_label = if group.truncated {
+        i18n::t_with(
+            lang,
+            "chrome.search_dialog.lines_progress",
+            &[
+                ("current", &group.matches.len().to_string()),
+                ("total", &group.count.to_string()),
+            ],
+        )
+    } else {
+        i18n::t_with(
+            lang,
+            "chrome.search_dialog.lines_count",
+            &[("count", &group.count.to_string())],
+        )
+    };
+    let replace_title = i18n::t_with(
+        lang,
+        "chrome.search_dialog.replace_file_title",
+        &[("title", &title)],
+    );
+
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(26.))
+        .px(px(12.))
+        .bg(theme.muted.opacity(0.35))
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(11.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.foreground)
+                .child(title),
+        )
+        .when(replace_open, |this| {
+            this.child(
+                div()
+                    .id(gpui::SharedString::from(format!(
+                        "search-replace-file-{tab_id}"
+                    )))
+                    .role(gpui::Role::Button)
+                    .aria_label(replace_title)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(20.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .text_color(theme.muted_foreground)
+                    .hover(move |style| style.bg(theme.secondary))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.replace_global_in_file(tab_id, window, cx);
+                    }))
+                    .child(
+                        Icon::empty()
+                            .path(crate::ui::icon_path("replace"))
+                            .size(px(12.)),
+                    ),
+            )
+        })
+        .child(
+            div()
+                .text_size(px(10.))
+                .text_color(theme.muted_foreground)
+                .child(count_label),
+        )
+        .into_any_element()
+}
+
+/// 文本命中行：行号 + 行内容，点击跳到对应 Tab 行。
+fn text_match_row(
+    shell: &QraftShell,
+    group: &TextSearchGroup,
+    hit: &TextSearchMatch,
+    index: usize,
+    selected: bool,
+    cx: &Context<QraftShell>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let action = SearchAction::EditorLocation {
+        tab_id: group.tab_id,
+        line: hit.line,
+    };
+    let query = shell.global_query().to_string();
+    let aria = format!("{}:{}: {}", group.title, hit.line, hit.content);
+
+    div()
+        .id(gpui::SharedString::from(format!("search-match-{index}")))
+        .role(gpui::Role::Button)
+        .aria_label(aria)
+        .aria_selected(selected)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(32.))
+        .px(px(12.))
+        .when(selected, |this| this.bg(theme.primary.opacity(0.1)))
+        .hover(move |style| style.bg(theme.secondary))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.activate_search_result(action, query.clone(), window, cx);
+        }))
+        .child(
+            div()
+                .w(px(32.))
+                .flex_shrink_0()
+                .text_right()
+                .font_family(theme.mono_font_family.clone())
+                .text_size(px(10.))
+                .text_color(theme.muted_foreground)
+                .child(hit.line.to_string()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.))
+                .text_color(theme.foreground)
+                .child(hit.content.clone()),
+        )
+        .into_any_element()
+}
+
+/// 底部「加载更多命中」行。
+fn load_more_row(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
+    let theme = cx.theme();
+    let label = i18n::t_with(
+        shell.lang(),
+        "chrome.search_dialog.load_more_count",
+        &[("count", &MATCH_BATCH_SIZE.to_string())],
+    );
+    div()
+        .id("search-load-more")
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(30.))
+        .cursor_pointer()
+        .text_size(px(11.))
+        .text_color(theme.primary)
+        .hover(move |style| style.bg(theme.secondary))
+        .on_click(cx.listener(|this, _, _, cx| this.load_more_text(cx)))
+        .child(label)
         .into_any_element()
 }
 

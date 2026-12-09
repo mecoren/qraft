@@ -346,6 +346,28 @@ pub struct SearchResult {
     pub action: SearchAction,
 }
 
+/// 文本搜索的单行命中。
+#[derive(Clone, Debug)]
+pub struct TextSearchMatch {
+    pub line: u64,
+    pub content: String,
+}
+
+/// 文本搜索的按文件分组（分组标题 + 该文件已加载的命中行）。
+#[derive(Clone, Debug)]
+pub struct TextSearchGroup {
+    pub tab_id: u64,
+    pub title: String,
+    /// 文件内全部命中数。
+    pub count: usize,
+    /// 已加载命中数小于总数时为真（显示「前 N / 共 M 行」）。
+    pub truncated: bool,
+    pub matches: Vec<TextSearchMatch>,
+}
+
+/// 文本搜索每批加载的命中数（与 Tauri `MATCH_BATCH_SIZE` 一致）。
+pub const MATCH_BATCH_SIZE: usize = 50;
+
 /// 搜索结果的激活动作。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchAction {
@@ -452,6 +474,8 @@ pub struct QraftShell {
     global_query: String,
     global_mode: SearchMode,
     global_selection: usize,
+    /// 文本搜索已加载的命中数（「加载更多」每次 `+MATCH_BATCH_SIZE`）。
+    global_loaded: usize,
     global_show_replace: bool,
     global_case_sensitive: bool,
     global_regex: bool,
@@ -664,6 +688,7 @@ impl QraftShell {
             if matches!(event, InputEvent::Change) {
                 this.global_query = this.global_input.read(cx).value().to_string();
                 this.global_selection = 0;
+                this.global_loaded = MATCH_BATCH_SIZE;
                 this.refresh_region(RegionKind::Overlay, cx);
             }
         });
@@ -852,6 +877,7 @@ impl QraftShell {
             global_query: String::new(),
             global_mode: default_search_mode(),
             global_selection: 0,
+            global_loaded: MATCH_BATCH_SIZE,
             global_show_replace: false,
             global_case_sensitive: false,
             global_regex: false,
@@ -1782,6 +1808,7 @@ impl QraftShell {
         self.global_mode = default_search_mode();
         self.global_query.clear();
         self.global_selection = 0;
+        self.global_loaded = MATCH_BATCH_SIZE;
         self.global_show_replace = false;
         self.global_case_sensitive = false;
         self.global_regex = false;
@@ -1803,6 +1830,7 @@ impl QraftShell {
     ) {
         self.global_mode = mode;
         self.global_selection = 0;
+        self.global_loaded = MATCH_BATCH_SIZE;
         // 模式切换保留查询与大小写/正则设置（Tauri 组件内状态切换同语义）。
         self.global_input.update(cx, |state, cx| {
             state.set_placeholder(search_placeholder(mode), window, cx);
@@ -1982,9 +2010,10 @@ impl QraftShell {
         results
     }
 
-    /// 文本模式：搜索全部打开的编辑器 Tab，返回逐行命中（最多 200 条）。
-    fn text_search_results(&self, cx: &gpui::App) -> Vec<SearchResult> {
-        // 编辑器可能是后台工具（keepalive），仍应参与全局搜索。
+    /// 文本模式：按文件分组搜索全部打开的编辑器 Tab（后台 keepalive 也参与）。
+    ///
+    /// 每批加载 `global_loaded` 行；`truncated` 标记该文件还有未加载命中。
+    pub fn text_groups(&self, cx: &gpui::App) -> Vec<TextSearchGroup> {
         let Some(view) = self.tool_views.get("text_editor") else {
             return Vec::new();
         };
@@ -2006,27 +2035,110 @@ impl QraftShell {
         else {
             return Vec::new();
         };
-        let buffers = view.read(cx).editor_buffers(cx);
-        let mut results = Vec::new();
-        for (tab_id, title, buffer) in buffers {
+
+        let mut loaded = 0usize;
+        let mut groups = Vec::new();
+        for (tab_id, title, buffer) in view.read(cx).editor_buffers(cx) {
+            let mut count = 0usize;
+            let mut matches = Vec::new();
             for (index, line) in buffer.lines().enumerate() {
-                if pattern.is_match(line) {
-                    results.push(SearchResult {
-                        title: line.trim().to_string(),
-                        subtitle: format!("{title} · {}", index + 1),
-                        icon: "file-text",
-                        action: SearchAction::EditorLocation {
-                            tab_id,
-                            line: u64::try_from(index + 1).unwrap_or(1),
-                        },
-                    });
-                    if results.len() >= 200 {
-                        return results;
-                    }
+                if !pattern.is_match(line) {
+                    continue;
                 }
+                count += 1;
+                if loaded < self.global_loaded {
+                    matches.push(TextSearchMatch {
+                        line: u64::try_from(index + 1).unwrap_or(1),
+                        content: line.trim().to_string(),
+                    });
+                    loaded += 1;
+                }
+            }
+            if count > 0 {
+                let truncated = matches.len() < count;
+                groups.push(TextSearchGroup {
+                    tab_id,
+                    title,
+                    count,
+                    truncated,
+                    matches,
+                });
+            }
+        }
+        groups
+    }
+
+    /// 当前文本编辑器打开的 Tab 数（区分「未打开文件」与「无匹配」）。
+    pub fn editor_tab_count(&self, cx: &gpui::App) -> usize {
+        self.tool_views
+            .get("text_editor")
+            .map_or(0, |view| view.read(cx).editor_buffers(cx).len())
+    }
+
+    /// 文本搜索是否还有未加载命中（驱动「加载更多」按钮）。
+    pub fn text_search_has_more(&self, cx: &gpui::App) -> bool {
+        self.text_groups(cx).iter().any(|group| group.truncated)
+    }
+
+    /// 「加载更多」：再展开一批命中（与 Tauri `MATCH_BATCH_SIZE` 同口径）。
+    pub fn load_more_text(&mut self, cx: &mut Context<Self>) {
+        self.global_loaded = self.global_loaded.saturating_add(MATCH_BATCH_SIZE);
+        cx.notify();
+    }
+
+    /// 文本模式：把分组结果展平为可选中列表（顺序与面板渲染一致）。
+    fn text_search_results(&self, cx: &gpui::App) -> Vec<SearchResult> {
+        let mut results = Vec::new();
+        for group in self.text_groups(cx) {
+            for hit in group.matches {
+                results.push(SearchResult {
+                    title: hit.content,
+                    subtitle: format!("{} · {}", group.title, hit.line),
+                    icon: "file-text",
+                    action: SearchAction::EditorLocation {
+                        tab_id: group.tab_id,
+                        line: hit.line,
+                    },
+                });
             }
         }
         results
+    }
+
+    /// 文本模式「替换该文件」：只替换指定 Tab，返回替换次数。
+    pub fn replace_global_in_file(
+        &mut self,
+        tab_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let needle = self.global_input.read(cx).value().to_string();
+        let replacement = self.global_replace_input.read(cx).value().to_string();
+        if needle.is_empty() {
+            return 0;
+        }
+        let Some(view) = self.tool_views.get("text_editor").cloned() else {
+            return 0;
+        };
+        let (case_sensitive, regex_mode, whole_word) = (
+            self.global_case_sensitive,
+            self.global_regex,
+            self.global_whole_word,
+        );
+        let replaced = view.update(cx, |view, cx| {
+            view.replace_editor_tab(
+                tab_id,
+                &needle,
+                &replacement,
+                case_sensitive,
+                regex_mode,
+                whole_word,
+                window,
+                cx,
+            )
+        });
+        cx.notify();
+        replaced
     }
 
     /// 文本模式「全部替换」：替换当前文本编辑器缓冲区。

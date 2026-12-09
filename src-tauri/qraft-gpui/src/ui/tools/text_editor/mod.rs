@@ -1877,6 +1877,65 @@ impl TextEditorView {
         self.goto_line_col(usize::try_from(line).unwrap_or(1), 1, cx);
     }
 
+    /// 替换单个 Tab（全局搜索的「替换该文件」）；返回替换次数。
+    #[allow(clippy::too_many_arguments, clippy::needless_pass_by_ref_mut)]
+    pub fn replace_tab_text(
+        &mut self,
+        tab_id: u64,
+        needle: &str,
+        replacement: &str,
+        case_sensitive: bool,
+        regex_mode: bool,
+        whole_word: bool,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) -> usize {
+        if needle.is_empty() {
+            return 0;
+        }
+        let mut pattern_text = if regex_mode {
+            needle.to_string()
+        } else {
+            regex::escape(needle)
+        };
+        if whole_word {
+            pattern_text = format!(r"\b(?:{pattern_text})\b");
+        }
+        let Ok(pattern) = regex::RegexBuilder::new(&pattern_text)
+            .case_insensitive(!case_sensitive)
+            .build()
+        else {
+            return 0;
+        };
+        let Some(tab) = self.tab(tab_id) else {
+            return 0;
+        };
+        let Some(editor) = tab.editor.clone() else {
+            return 0;
+        };
+        let content = tab.content(cx);
+        let hits = pattern.find_iter(&content).count();
+        if hits == 0 {
+            return 0;
+        }
+        let next = if regex_mode {
+            pattern.replace_all(&content, replacement).into_owned()
+        } else {
+            pattern
+                .replace_all(&content, regex::NoExpand(replacement))
+                .into_owned()
+        };
+        editor.update(cx, |state, cx| state.replace_all(next, window, cx));
+        if let Some(tab) = self.tab_mut(tab_id) {
+            tab.dirty = true;
+        }
+        self.workspace_dirty = true;
+        self.status = Some(format!("{hits}"));
+        self.refresh_find(cx);
+        cx.notify();
+        hits
+    }
+
     /// 跨标签替换（文本模式，支持大小写、正则与整词）；返回替换次数。
     #[allow(clippy::too_many_arguments)] // 查找/替换选项较多，保持扁平签名
     pub fn replace_buffer_text(
