@@ -34,7 +34,8 @@ use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
 /// 二维码四周的静区宽度（模块数）。
-const QUIET_ZONE: u32 = 4;
+/// 静区宽度（模块数）：与 Tauri `QRCode.toDataURL(..., { margin: 2 })` 一致。
+const QUIET_ZONE: u32 = 2;
 /// 模块尺寸下限 / 上限。
 const MIN_SCALE: u32 = 4;
 const MAX_SCALE: u32 = 16;
@@ -843,7 +844,8 @@ mod tests {
 
     #[test]
     fn preview_side_is_capped() {
-        assert_eq!(preview_side(21, 8), 232.);
+        // 21 模块 + 2 侧静区 × 2 模块 = 25，乘 scale 8。
+        assert_eq!(preview_side(21, 8), 200.);
         assert_eq!(preview_side(177, 16), MAX_PREVIEW_PX);
     }
 }
