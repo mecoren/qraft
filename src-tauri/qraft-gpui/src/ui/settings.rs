@@ -9,6 +9,7 @@
 //! 主题调色板与字体族写入 `prefs.json`（Tauri 侧对应 localStorage）。
 
 use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::color_picker::ColorPicker;
 use gpui::component::input::Input;
 use gpui::component::select::Select;
 use gpui::component::switch::Switch;
@@ -353,53 +354,45 @@ fn theme_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(8.))
-        .child(
+        .child(ColorPicker::new(shell.accent_picker()).large())
+        .child(Input::new(shell.accent_input()).small().w(px(128.)))
+        .child(if shell.accent_invalid() {
             div()
-                .flex_shrink_0()
-                .size(px(22.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.primary),
-        )
-        .child(Input::new(shell.accent_input()).small().w_full())
-        .child(
-            Button::new("settings-accent-apply")
-                .primary()
-                .small()
-                .label(i18n::t(shell.lang(), "settings.save"))
-                .on_click(cx.listener(|this, _, window, cx| this.apply_accent(window, cx))),
+                .text_size(px(11.))
+                .text_color(theme.danger)
+                .child(i18n::t(lang, "settings.accent_invalid"))
+                .into_any_element()
+        } else {
+            div()
+                .text_size(px(11.))
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, "settings.accent_hint"))
+                .into_any_element()
+        });
+
+    let mut theme_body = div().flex().flex_col().gap(px(12.)).child(cards);
+    // 与 Tauri 一致：自定义 accent 仅在选择 Custom 调色板时显示，输入即生效。
+    if shell.palette() == PaletteId::Custom {
+        theme_body = theme_body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.foreground)
+                        .child(i18n::t(lang, "settings.theme_custom")),
+                )
+                .child(accent_input),
         );
+    }
 
     section(
         "palette",
         i18n::t(lang, "settings.theme_title"),
         i18n::t(lang, "settings.theme_desc"),
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(cards)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme.foreground)
-                            .child(i18n::t(lang, "settings.theme_custom")),
-                    )
-                    .child(accent_input)
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(theme.muted_foreground)
-                            .child(i18n::t(lang, "settings.accent_hint")),
-                    ),
-            )
-            .into_any_element(),
+        theme_body.into_any_element(),
         cx,
     )
 }

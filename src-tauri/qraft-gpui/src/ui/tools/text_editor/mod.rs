@@ -214,6 +214,8 @@ pub struct TextEditorView {
     closed_tabs: Vec<ClosedTab>,
     pub(super) history_items: Vec<(String, u64, u64)>,
     pub(super) history_tab_id: Option<u64>,
+    /// 历史抽屉的「清空」二次确认态（首次点击变红字确认）。
+    pub(super) history_clear_confirm: bool,
     pub(super) status: Option<String>,
     pub(super) error: Option<String>,
     workspace_dirty: bool,
@@ -319,6 +321,7 @@ impl TextEditorView {
             next_compare_id: 1,
             closed_tabs: Vec::new(),
             history_items: Vec::new(),
+            history_clear_confirm: false,
             history_tab_id: None,
             status: None,
             error: None,
@@ -1631,20 +1634,6 @@ impl TextEditorView {
         cx.notify();
     }
 
-    /// 切换当前 Tab 自动换行（标题栏「视图」菜单）。
-    pub fn toggle_word_wrap(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
-        let Some(tab) = self.active_tab_mut() else {
-            return;
-        };
-        tab.word_wrap = !tab.word_wrap;
-        let wrap = tab.word_wrap;
-        if let Some(editor) = tab.editor.as_ref() {
-            editor.update(cx, |state, cx| state.set_soft_wrap(wrap, window, cx));
-        }
-        self.workspace_dirty = true;
-        cx.notify();
-    }
-
     const fn find_options(&self) -> FindOptions {
         FindOptions {
             case_sensitive: self.find_case,
@@ -2092,6 +2081,7 @@ impl TextEditorView {
             .map(|item| (item.id, item.saved_at_ms, item.original_bytes))
             .collect();
         self.picker = Some(Picker::History);
+        self.history_clear_confirm = false;
         cx.notify();
     }
 
@@ -2099,6 +2089,7 @@ impl TextEditorView {
         self.picker = None;
         self.picker_input = None;
         self.picker_sub = None;
+        self.history_clear_confirm = false;
         cx.notify();
     }
 
@@ -2166,6 +2157,7 @@ impl TextEditorView {
             .is_ok()
         {
             self.history_items.clear();
+            self.history_clear_confirm = false;
             self.status =
                 Some(i18n::t(i18n::current(), "tools.text_editor.history_cleared").to_string());
         }

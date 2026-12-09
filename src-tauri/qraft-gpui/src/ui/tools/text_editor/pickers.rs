@@ -1119,10 +1119,19 @@ fn history_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> 
                     Button::new("editor-history-clear")
                         .small()
                         .ghost()
-                        .label(i18n::t(lang, "tools.text_editor.history_clear"))
+                        .label(if view.history_clear_confirm {
+                            i18n::t(lang, "tools.text_editor.history_clear_confirm")
+                        } else {
+                            i18n::t(lang, "tools.text_editor.history_clear")
+                        })
                         .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
                             if let Some(view) = this.text_editor_mut() {
-                                view.clear_history(cx);
+                                if view.history_clear_confirm {
+                                    view.clear_history(cx);
+                                } else {
+                                    view.history_clear_confirm = true;
+                                    cx.notify();
+                                }
                             }
                         })),
                 )

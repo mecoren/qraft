@@ -235,13 +235,6 @@ impl ToolView {
         }
     }
 
-    /// 文本编辑器菜单动作转发：另存为。
-    pub fn editor_save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Self::TextEditor(view) = self {
-            view.save_as(window, cx);
-        }
-    }
-
     /// 文本编辑器菜单动作转发：保存全部。
     pub fn editor_save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Self::TextEditor(view) = self {
@@ -263,31 +256,10 @@ impl ToolView {
         }
     }
 
-    /// 文本编辑器菜单动作转发：切换自动换行。
-    pub fn editor_toggle_word_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Self::TextEditor(view) = self {
-            view.toggle_word_wrap(window, cx);
-        }
-    }
-
-    /// 文本编辑器菜单动作转发：切换查找栏。
-    pub fn editor_toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Self::TextEditor(view) = self {
-            view.toggle_find(window, cx);
-        }
-    }
-
     /// 文本编辑器菜单动作转发：切换左栏。
     pub fn editor_toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         if let Self::TextEditor(view) = self {
             view.toggle_sidebar(cx);
-        }
-    }
-
-    /// 文本编辑器菜单动作转发：打开历史版本。
-    pub fn editor_open_history(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Self::TextEditor(view) = self {
-            view.open_history(cx);
         }
     }
 

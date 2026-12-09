@@ -19,6 +19,9 @@ pub struct BasicAuthView {
     password: gpui::Entity<InputState>,
     encoded: gpui::Entity<InputState>,
     output: gpui::Entity<TextareaState>,
+    /// 解码态结果（Tauri 用两行 Username/Password 呈现，空为 "-"）。
+    decoded_user: Option<String>,
+    decoded_password: Option<String>,
     error: Option<String>,
     _subs: Vec<Subscription>,
 }
@@ -75,6 +78,8 @@ impl BasicAuthView {
             password,
             encoded,
             output,
+            decoded_user: None,
+            decoded_password: None,
             error: None,
             _subs: vec![user_sub, password_sub, encoded_sub],
         }
@@ -100,6 +105,8 @@ impl BasicAuthView {
     /// 按当前方向重算：编码要求两项凭据齐全，解码空输入保持空态。
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         self.error = None;
+        self.decoded_user = None;
+        self.decoded_password = None;
         if self.encode_mode {
             let user = self.username.read(cx).value().to_string();
             let password = self.password.read(cx).value().to_string();
@@ -118,15 +125,10 @@ impl BasicAuthView {
             } else {
                 match decode(&input) {
                     Ok(decoded) => {
-                        let text = format!(
-                            "{}: {}\n{}: {}",
-                            i18n::t(i18n::current(), "tools.basic_auth_generator.username"),
-                            decoded.user,
-                            i18n::t(i18n::current(), "tools.basic_auth_generator.password"),
-                            decoded.password
-                        );
+                        self.decoded_user = Some(decoded.user);
+                        self.decoded_password = Some(decoded.password);
                         self.output
-                            .update(cx, |state, cx| state.set_value(text, window, cx));
+                            .update(cx, |state, cx| state.set_value("", window, cx));
                     }
                     Err(message) => {
                         self.error = Some(i18n::t_with(
@@ -197,52 +199,7 @@ impl BasicAuthView {
             ));
         }
 
-        let mut actions = vec![
-            config::header_action_disabled("auth-run", if self.encode_mode {
-                    i18n::t(lang, "tools.basic_auth_generator.mode_encode")
-                } else {
-                    i18n::t(lang, "tools.basic_auth_generator.mode_decode")
-                }, Some("play"), false, cx, cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.basic_auth_mut() {
-                        view.run(window, cx);
-                    }
-                })),
-            
-            config::header_action("auth-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.basic_auth_mut() {
-                        let value = view.output.read(cx).value().to_string();
-                        if !value.is_empty() {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
-                        }
-                    }
-                })),
-            
-        ];
-        let output_text = self.output.read(cx).value().to_string();
-        if let Some(send) =
-            config::send_to_menu("auth-send", &output_text, "basic_auth_generator", cx)
-        {
-            actions.push(send);
-        }
-        let header = config::pane_header(
-            i18n::t(lang, "tools.basic_auth_generator.output_title").to_string(),
-            actions,
-            theme.border,
-            theme.popover,
-        );
-        let body = self.error.as_ref().map_or_else(
-            || {
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(config::text_editor(&self.output, true, 2, cx))
-                    .into_any_element()
-            },
-            |error| config::error_banner(error, cx),
-        );
-
-        div()
+        let root = div()
             .id("basic-auth-generator")
             .flex()
             .flex_col()
@@ -252,16 +209,90 @@ impl BasicAuthView {
                 i18n::t(lang, "tools.basic_auth_generator.section_hint"),
                 rows,
                 cx,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(header)
-                    .child(body),
-            )
-            .into_any_element()
+            ));
+
+        if self.encode_mode {
+            let actions = vec![
+                config::header_action("auth-copy", i18n::t(lang, "chrome.copy"), Some("copy"), cx, cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.basic_auth_mut() {
+                        let value = view.output.read(cx).value().to_string();
+                        if !value.is_empty() {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+                        }
+                    }
+                })),
+            ];
+            let output_text = self.output.read(cx).value().to_string();
+            let mut actions = actions;
+            if let Some(send) =
+                config::send_to_menu("auth-send", &output_text, "basic_auth_generator", cx)
+            {
+                actions.push(send);
+            }
+            let header = config::pane_header(
+                i18n::t(lang, "tools.basic_auth_generator.output_title").to_string(),
+                actions,
+                theme.border,
+                theme.popover,
+            );
+            let body = self.error.as_ref().map_or_else(
+                || {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(config::text_editor(&self.output, true, 2, cx))
+                        .into_any_element()
+                },
+                |error| config::error_banner(error, cx),
+            );
+            return root
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .child(header)
+                        .child(body),
+                )
+                .into_any_element();
+        }
+
+        // 解码态：错误条或两行 Username / Password（空值显示 "-"），与 Tauri 一致。
+        let result_rows = self.error.as_ref().map_or_else(
+            || {
+                let value_text = |value: Option<&String>| {
+                    div()
+                        .min_w_0()
+                        .max_w(px(288.))
+                        .truncate()
+                        .font_family(theme.mono_font_family.clone())
+                        .text_size(px(12.))
+                        .child(value.cloned().unwrap_or_else(|| "-".to_string()))
+                        .into_any_element()
+                };
+                vec![
+                    config::config_row(
+                        i18n::t(lang, "tools.basic_auth_generator.username"),
+                        None,
+                        value_text(self.decoded_user.as_ref()),
+                        cx,
+                    ),
+                    config::config_row(
+                        i18n::t(lang, "tools.basic_auth_generator.password"),
+                        None,
+                        value_text(self.decoded_password.as_ref()),
+                        cx,
+                    ),
+                ]
+            },
+            |error| vec![config::error_banner(error, cx)],
+        );
+
+        root.child(div().flex().flex_col().flex_1().min_h_0().child(
+            config::config_section("", result_rows, cx),
+        ))
+        .into_any_element()
     }
 }

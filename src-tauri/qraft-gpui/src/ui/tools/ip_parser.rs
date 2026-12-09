@@ -11,8 +11,9 @@ use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui::{
     AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
+use gpui::prelude::FluentBuilder as _;
 use qraft_runtime::net::ip_lookup::{self, IpGeoData};
 
 use crate::i18n::{self, Lang};
@@ -260,6 +261,13 @@ impl IpParserView {
                     fields
                         .into_iter()
                         .map(|(label, value)| field_row(&label, &value, cx)),
+                )
+                .child(
+                    div()
+                        .pt(px(4.))
+                        .text_size(px(11.))
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, "tools.ip_parser.offline_note")),
                 );
         }
 
@@ -551,9 +559,11 @@ fn badge(
         .into_any_element()
 }
 
-/// 结果网格行：96px caption + 等宽值。
+/// 结果网格行：96px caption + 等宽值 + 行尾复制。
 fn field_row(label: &str, value: &str, cx: &App) -> AnyElement {
     let theme = cx.theme();
+    let copy_text = value.to_string();
+    let copyable = !value.is_empty() && value != "-";
     div()
         .flex()
         .items_start()
@@ -574,6 +584,29 @@ fn field_row(label: &str, value: &str, cx: &App) -> AnyElement {
                 .font_family(theme.mono_font_family.clone())
                 .child(value.to_string()),
         )
+        .when(copyable, |this| {
+            this.child(
+                div()
+                    .id(SharedString::from(format!("ip-copy-{label}")))
+                    .role(gpui::Role::Button)
+                    .aria_label(format!(
+                        "{} {label}",
+                        i18n::t(i18n::current(), "chrome.copy")
+                    ))
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .text_color(theme.muted_foreground)
+                    .hover(move |style| style.text_color(theme.foreground))
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
+                    })
+                    .child(
+                        Icon::empty()
+                            .path(crate::ui::icon_path("copy"))
+                            .size(px(12.)),
+                    ),
+            )
+        })
         .into_any_element()
 }
 

@@ -206,6 +206,12 @@ impl ColorConverterView {
             text.push_str(&format_alpha(parsed.a));
             text.push('\n');
         }
+        if let Some(exact) = parsed.exact_name() {
+            text.push_str(i18n::t(lang, "tools.color_converter.exact_name"));
+            text.push_str(": ");
+            text.push_str(exact);
+            text.push('\n');
+        }
         text.push_str(i18n::t(lang, "tools.color_converter.nearest_name"));
         text.push_str(": ");
         text.push_str(parsed.nearest_name());
@@ -271,14 +277,24 @@ impl ColorConverterView {
 
         // 左半区：预览卡（64px 色样 + 明暗梯度）+ 取值卡（逐项复制）。
         let swatch = div()
+            .relative()
             .h(px(64.))
             .w_full()
             .rounded(px(6.))
             .border_1()
             .border_color(theme.border)
-            .bg(parsed.map_or_else(gpui::transparent_black, |color| {
-                gpui::rgba(color.packed()).into()
-            }));
+            .overflow_hidden()
+            .child(checkerboard(cx))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .size_full()
+                    .bg(parsed.map_or_else(gpui::transparent_black, |color| {
+                        gpui::rgba(color.packed()).into()
+                    })),
+            );
         let mut preview_card = div()
             .flex_shrink_0()
             .flex()
@@ -663,6 +679,15 @@ impl Rgba {
         }
     }
 
+    /// 与 CSS 命名颜色完全一致时返回名称（与 `qraft-core` 同口径）。
+    fn exact_name(self) -> Option<&'static str> {
+        let target = (u32::from(self.r) << 16) | (u32::from(self.g) << 8) | u32::from(self.b);
+        CSS_NAMES
+            .iter()
+            .find(|(_, hex)| *hex == target)
+            .map(|(name, _)| *name)
+    }
+
     /// 最近 CSS 命名颜色（欧氏距离最小，并列取表中靠前者）。
     #[allow(clippy::cast_possible_truncation)] // & 0xff 后必在 u8 值域
     fn nearest_name(self) -> &'static str {
@@ -683,6 +708,31 @@ impl Rgba {
         }
         best
     }
+}
+
+/// 8×8 透明棋盘格（半透明色样背景，替代 Tauri 的 CSS 棋盘格）。
+fn checkerboard(cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let mut grid = div()
+        .absolute()
+        .top(px(0.))
+        .left(px(0.))
+        .size_full()
+        .flex()
+        .flex_col();
+    for row in 0..8 {
+        let mut line = div().flex().flex_1();
+        for col in 0..8 {
+            let dark = (row + col) % 2 == 0;
+            line = line.child(div().flex_1().bg(if dark {
+                theme.muted
+            } else {
+                theme.background
+            }));
+        }
+        grid = grid.child(line);
+    }
+    grid.into_any_element()
 }
 
 /// `Rgba` → gpui `Hsla`（取色器状态需要 0..1 的 f32 分量）。

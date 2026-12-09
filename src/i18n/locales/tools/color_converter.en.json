@@ -15,6 +15,7 @@
   "tools.color_converter.copy": "Copy",
   "tools.color_converter.pick_color": "Color picker",
   "tools.color_converter.nearest_name": "Name",
+  "tools.color_converter.exact_name": "Exact name",
   "tools.color_converter.format_name": "CSS names",
   "tools.color_converter.format_auto": "Auto",
   "tools.color_converter.format_hex": "HEX",

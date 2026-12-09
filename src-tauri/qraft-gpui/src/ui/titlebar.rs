@@ -232,7 +232,41 @@ fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
     let enabled = editor
         .as_ref()
         .is_some_and(|handle| handle.read(cx).editor_has_tabs());
-    let make = move |label: &'static str,
+    let shortcut = |key: &str| shell.shortcut_value(key).to_string();
+    let with_combo = |label: String, key: &str| {
+        let combo = shortcut(key);
+        if combo.is_empty() {
+            label
+        } else {
+            format!("{label}    {combo}")
+        }
+    };
+    let new_label = with_combo(
+        i18n::t(lang, "tools.text_editor.menu_new").to_string(),
+        "new_file",
+    );
+    let open_label = with_combo(
+        i18n::t(lang, "tools.text_editor.menu_open").to_string(),
+        "open_file",
+    );
+    let open_folder_label = i18n::t(lang, "tools.text_editor.menu_open_folder").to_string();
+    let save_label = with_combo(
+        i18n::t(lang, "tools.text_editor.save").to_string(),
+        "save_file",
+    );
+    let save_all_label = with_combo(
+        i18n::t(lang, "tools.text_editor.save_all").to_string(),
+        "save_all",
+    );
+    let close_label = with_combo(
+        i18n::t(lang, "tools.text_editor.close").to_string(),
+        "close_editor",
+    );
+    let close_all_label = with_combo(
+        i18n::t(lang, "tools.text_editor.close_all").to_string(),
+        "close_all_editors",
+    );
+    let make = move |label: String,
                      action: fn(&mut ToolView, &mut Window, &mut Context<ToolView>),
                      disabled: bool| {
         let handle = editor.clone();
@@ -252,58 +286,35 @@ fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
         .text_size(px(12.))
         .label(i18n::t(lang, "tools.text_editor.menu_file"))
         .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
-            let make = &make;
-            menu.item(make(
-                i18n::t(lang, "tools.text_editor.menu_new"),
-                ToolView::editor_new_tab,
-                false,
-            ))
-            .item(make(
-                i18n::t(lang, "tools.text_editor.menu_open"),
-                ToolView::editor_open_file,
-                false,
-            ))
-            .item(make(
-                i18n::t(lang, "tools.text_editor.menu_open_folder"),
-                ToolView::editor_open_folder,
-                false,
-            ))
-            .separator()
-            .item(make(
-                i18n::t(lang, "tools.text_editor.save"),
-                ToolView::editor_save,
-                !enabled,
-            ))
-            .item(make(
-                i18n::t(lang, "tools.text_editor.save_as"),
-                ToolView::editor_save_as,
-                !enabled,
-            ))
-            .item(make(
-                i18n::t(lang, "tools.text_editor.save_all"),
-                ToolView::editor_save_all,
-                !enabled,
-            ))
-            .item(make(
-                i18n::t(lang, "tools.text_editor.history_menu"),
-                ToolView::editor_open_history,
-                !enabled,
-            ))
-            .separator()
-            .item(make(
-                i18n::t(lang, "tools.text_editor.close"),
-                ToolView::editor_close_active,
-                !enabled,
-            ))
-            .item(make(
-                i18n::t(lang, "tools.text_editor.close_all"),
-                ToolView::editor_close_all,
-                !enabled,
-            ))
+            menu.item(make(new_label.clone(), ToolView::editor_new_tab, false))
+                .item(make(open_label.clone(), ToolView::editor_open_file, false))
+                .item(make(
+                    open_folder_label.clone(),
+                    ToolView::editor_open_folder,
+                    false,
+                ))
+                .separator()
+                .item(make(save_label.clone(), ToolView::editor_save, !enabled))
+                .item(make(
+                    save_all_label.clone(),
+                    ToolView::editor_save_all,
+                    !enabled,
+                ))
+                .separator()
+                .item(make(
+                    close_label.clone(),
+                    ToolView::editor_close_active,
+                    !enabled,
+                ))
+                .item(make(
+                    close_all_label.clone(),
+                    ToolView::editor_close_all,
+                    !enabled,
+                ))
         })
 }
 
-/// 文本编辑器「视图」菜单。
+/// 文本编辑器「视图」菜单（Tauri 仅包含侧栏开关）。
 fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement {
     let lang = shell.lang();
     let editor = shell.tool_view().cloned();
@@ -315,8 +326,13 @@ fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
     } else {
         i18n::t(lang, "tools.text_editor.menu_show_sidebar")
     };
-    let make = move |label: &'static str,
-                     run: fn(&mut ToolView, &mut Window, &mut Context<ToolView>)| {
+    let combo = shell.shortcut_value("toggle_editor_sidebar").to_string();
+    let sidebar_label = if combo.is_empty() {
+        sidebar_label.to_string()
+    } else {
+        format!("{sidebar_label}    {combo}")
+    };
+    let make = move |label: String, run: fn(&mut ToolView, &mut Window, &mut Context<ToolView>)| {
         let handle = editor.clone();
         PopupMenuItem::new(label).on_click(
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -334,19 +350,12 @@ fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
         .text_size(px(12.))
         .label(i18n::t(lang, "tools.text_editor.menu_view"))
         .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
-            let make = &make;
             menu.item(make(
-                i18n::t(lang, "tools.text_editor.find_title"),
-                |view: &mut ToolView, window, cx| view.editor_toggle_find(window, cx),
+                sidebar_label.clone(),
+                |view: &mut ToolView, _window, cx| {
+                    view.editor_toggle_sidebar(cx);
+                },
             ))
-            .item(make(
-                i18n::t(lang, "tools.text_editor.word_wrap"),
-                |view: &mut ToolView, window, cx| view.editor_toggle_word_wrap(window, cx),
-            ))
-            .separator()
-            .item(make(sidebar_label, |view: &mut ToolView, _window, cx| {
-                view.editor_toggle_sidebar(cx);
-            }))
         })
 }
 

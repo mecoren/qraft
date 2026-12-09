@@ -7,8 +7,8 @@
 use gpui::TestSupportExt;
 use gpui::component::{ActiveTheme, Icon};
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    Context, InteractiveElement, IntoElement, LiveTransformValue, PaintTransform, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, point, px,
 };
 
 use crate::catalog::{self, Entry};
@@ -50,7 +50,13 @@ pub fn render(
         .border_color(border)
         .bg(card.opacity(0.9))
         .shadow(card_shadow)
-        .hover(move |style| {
+        .hover(move |mut style| {
+            // Tauri 卡片 hover 上浮 2px；GPUI 用 paint transform 表达同一终态
+            //（无 CSS transition，悬停瞬间到位）。
+            style.paint_transform = Some(PaintTransform(LiveTransformValue {
+                offset: point(px(0.), px(-2.)),
+                ..Default::default()
+            }));
             style
                 .border_color(hover_border)
                 .bg(hover)

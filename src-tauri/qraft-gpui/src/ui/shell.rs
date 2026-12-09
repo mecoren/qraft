@@ -13,13 +13,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gpui::component::color_picker::{ColorPickerEvent, ColorPickerState};
 use gpui::component::input::{InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{SelectEvent, SelectState};
 use gpui::component::{ActiveTheme, Icon, IndexPath, Theme, ThemeMode};
 use gpui::{
     Animation, AnimationExt as _, AnyWindowHandle, AppContext as _, Bounds, Context, Entity,
-    Focusable, InteractiveElement, IntoElement, ParentElement, Point, Render,
+    Focusable, Hsla, InteractiveElement, IntoElement, ParentElement, Point, Render, Rgba,
     StatefulInteractiveElement, Styled, Subscription, Window, WindowBounds, WindowOptions, div, px,
     size,
 };
@@ -461,6 +462,10 @@ pub struct QraftShell {
     max_history_input: Entity<InputState>,
     json_indent_input: Entity<InputState>,
     accent_input: Entity<InputState>,
+    /// 自定义强调色的取色器（仅 Custom 调色板下渲染）。
+    accent_picker: Entity<ColorPickerState>,
+    /// 强调色 HEX 输入是否非法（设置页内联提示）。
+    accent_invalid: bool,
     language_select: Entity<SelectState<SearchableVec<String>>>,
     font_ui_select: Entity<SelectState<SearchableVec<String>>>,
     font_mono_select: Entity<SelectState<SearchableVec<String>>>,
@@ -469,6 +474,8 @@ pub struct QraftShell {
     /// 系统字体列表是否已枚举（首次打开设置页时补全，避免阻塞启动首帧）。
     fonts_loaded: bool,
     _settings_subs: Vec<Subscription>,
+    /// 强调色输入 / 取色器订阅（随 shell 生命周期）。
+    _accent_subs: Vec<Subscription>,
     /// 更新检查：进行中标志、结果与后台任务。
     update_checking: bool,
     update_status: Option<UpdateStatus>,
@@ -608,6 +615,40 @@ impl QraftShell {
             state.set_value(config.theme.accent_color.clone(), window, cx);
             state
         });
+        let accent_picker = cx.new(|cx| ColorPickerState::new(window, cx));
+        if let Some(accent) = parse_accent_hex(&config.theme.accent_color) {
+            accent_picker.update(cx, |picker, cx| {
+                picker.set_value(Hsla::from(gpui::rgb(accent)), window, cx);
+            });
+        }
+        let accent_input_sub = cx.subscribe_in(
+            &accent_input,
+            window,
+            |this: &mut Self, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.on_accent_input(window, cx);
+                }
+            },
+        );
+        let accent_picker_sub = cx.subscribe_in(
+            &accent_picker,
+            window,
+            |this: &mut Self, _, event: &ColorPickerEvent, window, cx| {
+                if let ColorPickerEvent::Change(Some(color)) = event {
+                    let rgba = Rgba::from(*color);
+                    let hex = format!(
+                        "#{:02X}{:02X}{:02X}",
+                        channel_byte(rgba.r),
+                        channel_byte(rgba.g),
+                        channel_byte(rgba.b)
+                    );
+                    this.accent_input.update(cx, |input, cx| {
+                        input.set_value(hex, window, cx);
+                    });
+                    this.on_accent_input(window, cx);
+                }
+            },
+        );
         let global_input = cx.new(|cx| {
             let placeholder = match default_search_mode() {
                 SearchMode::Text => "chrome.search_dialog.placeholder_text",
@@ -820,6 +861,8 @@ impl QraftShell {
             max_history_input,
             json_indent_input,
             accent_input,
+            accent_picker,
+            accent_invalid: false,
             language_select,
             font_ui_select,
             font_mono_select,
@@ -827,6 +870,7 @@ impl QraftShell {
             editor_tab_size_select,
             fonts_loaded: false,
             _settings_subs: settings_subs,
+            _accent_subs: vec![accent_input_sub, accent_picker_sub],
             update_checking: false,
             update_status: None,
             update_task: None,
@@ -2446,6 +2490,31 @@ impl QraftShell {
         cx.notify();
     }
 
+    /// 自定义强调色取色器（仅 Custom 调色板渲染）。
+    pub const fn accent_picker(&self) -> &Entity<ColorPickerState> {
+        &self.accent_picker
+    }
+
+    pub const fn accent_invalid(&self) -> bool {
+        self.accent_invalid
+    }
+
+    /// HEX 输入变化：校验 → 同步取色器 → Custom 模式下实时应用。
+    fn on_accent_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.accent_input.read(cx).value().trim().to_string();
+        let parsed = parse_accent_hex(&raw);
+        self.accent_invalid = parsed.is_none();
+        if let Some(accent) = parsed {
+            self.accent_picker.update(cx, |picker, cx| {
+                picker.set_value(Hsla::from(gpui::rgb(accent)), window, cx);
+            });
+            if self.palette() == PaletteId::Custom {
+                self.apply_accent(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
     /// 应用自定义 accent 色（#RRGGBB）；写入 `config.theme.accent_color` 并覆盖主题。
     pub fn apply_accent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.accent_input.read(cx).value().trim().to_string();
@@ -3603,6 +3672,21 @@ fn combo_from_keystroke(keystroke: &gpui::Keystroke) -> Option<String> {
     };
     combo.push_str(&name);
     Some(combo)
+}
+
+/// `#RRGGBB` / `RRGGBB` → 0xRRGGBB；长度或十六进制非法返回 `None`。
+fn parse_accent_hex(raw: &str) -> Option<u32> {
+    let hex = raw.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok()
+}
+
+/// f32 通道（0..1）→ u8（取整并钳制）。
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn channel_byte(value: f32) -> u8 {
+    (value.clamp(0., 1.) * 255.).round() as u8
 }
 
 pub fn prefs_path() -> PathBuf {
