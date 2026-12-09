@@ -32,7 +32,11 @@ const ROW_HEIGHT: f32 = 32.;
 #[allow(clippy::too_many_lines)] // 单一视图树，拆分会割裂布局阅读顺序
 pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement {
     let theme = cx.theme();
-    let base_alpha = crate::theme::layer_alpha(shell.palette(), "layer-base").unwrap_or(1.);
+    let base_alpha = if shell.surface_translucent() {
+        crate::theme::layer_alpha(shell.palette(), "layer-base").unwrap_or(1.)
+    } else {
+        1.
+    };
     let background = theme.sidebar.opacity(base_alpha);
     let border = theme.sidebar_border;
     let foreground = theme.sidebar_foreground;

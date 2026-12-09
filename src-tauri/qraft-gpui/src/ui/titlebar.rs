@@ -35,7 +35,11 @@ pub const CONTROL_HEIGHT: f32 = 32.;
 pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> impl IntoElement {
     let theme = cx.theme();
     // 标题栏与侧栏同源同透明度（`--bg-titlebar: var(--bg-sidebar-layer)`）。
-    let base_alpha = crate::theme::layer_alpha(shell.palette(), "layer-base").unwrap_or(1.);
+    let base_alpha = if shell.surface_translucent() {
+        crate::theme::layer_alpha(shell.palette(), "layer-base").unwrap_or(1.)
+    } else {
+        1.
+    };
     let background = theme.title_bar.opacity(base_alpha);
     let border = theme.title_bar_border;
     let foreground = theme.foreground;

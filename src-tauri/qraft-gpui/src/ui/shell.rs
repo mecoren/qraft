@@ -491,6 +491,8 @@ pub struct QraftShell {
     #[allow(dead_code)]
     toast_seq: u64,
     mode: WindowMode,
+    /// 窗口是否使用 Mica；Opaque 回退时结构层保持不透明（与改动前观感一致）。
+    surface_translucent: bool,
     /// 当前窗口句柄；字号档位变化时用于更新 content zoom。
     window_handle: AnyWindowHandle,
     tracked: bool,
@@ -926,6 +928,10 @@ impl QraftShell {
             toasts: Vec::new(),
             toast_seq: 0,
             mode,
+            surface_translucent: matches!(
+                crate::platform::window_background(),
+                gpui::WindowBackgroundAppearance::MicaBackdrop
+            ),
             window_handle: window.window_handle(),
             tracked: false,
             _search_sub: search_sub,
@@ -1419,6 +1425,11 @@ impl QraftShell {
 
     pub const fn is_popout(&self) -> bool {
         matches!(self.mode, WindowMode::Popout(_))
+    }
+
+    /// 窗口是否使用 Mica 半透明表面。
+    pub const fn surface_translucent(&self) -> bool {
+        self.surface_translucent
     }
 
     /// 当前工具是否有独立窗口打开（主窗据此显示占位并让出实体渲染权）。
@@ -3668,8 +3679,13 @@ impl Render for QraftShell {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::boot::startup::first_frame();
-        // 与 Tauri `bg-background-layer` 一致：结构层按主题透明度叠加在 Mica 上。
-        let base_alpha = crate::theme::layer_alpha(self.palette(), "layer-base").unwrap_or(1.);
+        // 与 Tauri `bg-background-layer` 一致：结构层按主题透明度叠加在 Mica 上；
+        // Opaque 回退（Win10 / --opaque-window）保持实色，避免透出窗口底色。
+        let base_alpha = if self.surface_translucent() {
+            crate::theme::layer_alpha(self.palette(), "layer-base").unwrap_or(1.)
+        } else {
+            1.
+        };
         let background = cx.theme().background.opacity(base_alpha);
 
         let titlebar = self.region(
