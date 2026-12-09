@@ -349,7 +349,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .h(px(44.))
+                    .h(px(48.))
                     .mx(px(6.))
                     .px(px(10.))
                     .rounded(px(5.))
@@ -377,14 +377,14 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                             .gap(px(1.))
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(px(14.))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(name_color)
                                     .child(crate::catalog::name(entry, lang)),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(px(12.))
                                     .text_color(theme.muted_foreground)
                                     .child(crate::catalog::description(entry, lang)),
                             ),
@@ -461,13 +461,44 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .flex()
         .items_center()
         .justify_between()
+        .gap(px(8.))
         .px(px(16.))
         .py(px(8.))
         .border_t_1()
         .border_color(theme.border)
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(theme.muted_foreground)
-        .child(i18n::t(lang, "chrome.palette.footer_hint"))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(crate::ui::kbd_chip("↑", theme))
+                        .child(crate::ui::kbd_chip("↓", theme))
+                        .child(i18n::t(lang, "chrome.command_footer.navigate")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(crate::ui::kbd_chip("Enter", theme))
+                        .child(i18n::t(lang, "chrome.command_footer.confirm")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(crate::ui::kbd_chip("Esc", theme))
+                        .child(i18n::t(lang, "chrome.command_footer.close")),
+                ),
+        )
         .child(i18n::t_with(
             lang,
             "chrome.command_footer.count",
@@ -485,10 +516,25 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     .child(
         div()
             .flex_shrink_0()
-            .p(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(8.))
             .border_b_1()
             .border_color(theme.border)
-            .child(Input::new(shell.palette_input()).small().w_full()),
+            .child(
+                Icon::empty()
+                    .path(crate::ui::icon_path("search"))
+                    .size(px(16.))
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(shell.palette_input()).small().w_full()),
+            ),
     )
     .child(list)
     .child(footer)

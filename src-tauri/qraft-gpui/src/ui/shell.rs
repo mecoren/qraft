@@ -361,6 +361,33 @@ pub struct SearchResult {
     pub subtitle: String,
     pub icon: &'static str,
     pub action: SearchAction,
+    /// 结果类型：决定分组标题（与 Tauri `SearchEntryKind` 同序）。
+    pub kind: SearchResultKind,
+    /// 行尾徽标：工具类别 / 设置分区 / 页面。
+    pub group: String,
+}
+
+/// 功能搜索的结果类型（顺序即分组顺序）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SearchResultKind {
+    Tool,
+    ToolSection,
+    Setting,
+    SettingField,
+    Page,
+}
+
+impl SearchResultKind {
+    /// 分组标题的 i18n 键。
+    pub const fn group_key(self) -> &'static str {
+        match self {
+            Self::Tool => "chrome.search_dialog.group_tool",
+            Self::ToolSection => "chrome.search_dialog.group_tool_section",
+            Self::Setting => "chrome.search_dialog.group_setting",
+            Self::SettingField => "chrome.search_dialog.group_setting_field",
+            Self::Page => "chrome.search_dialog.group_page",
+        }
+    }
 }
 
 /// 文本搜索的单行命中。
@@ -2105,6 +2132,8 @@ impl QraftShell {
                 subtitle: desc.to_string(),
                 icon,
                 action,
+                kind: SearchResultKind::Page,
+                group: i18n::t(lang, "chrome.search_dialog.group_page").to_string(),
             });
         }
 
@@ -2133,6 +2162,8 @@ impl QraftShell {
                 },
                 icon: tool.icon,
                 action: SearchAction::OpenTool(tool.id),
+                kind: SearchResultKind::ToolSection,
+                group: catalog::name(tool, lang).to_string(),
             });
         }
 
@@ -2151,6 +2182,8 @@ impl QraftShell {
                     subtitle: i18n::t(lang, "settings.theme_desc").to_string(),
                     icon,
                     action: SearchAction::Settings(menu),
+                    kind: SearchResultKind::Setting,
+                    group: i18n::t(lang, "chrome.search_dialog.group_setting").to_string(),
                 });
             }
         }
@@ -2177,6 +2210,8 @@ impl QraftShell {
                 subtitle: desc.to_string(),
                 icon: "settings",
                 action: SearchAction::Settings(menu),
+                kind: SearchResultKind::SettingField,
+                group: i18n::t(lang, menu_key).to_string(),
             });
         }
     }
@@ -2193,11 +2228,14 @@ impl QraftShell {
             if !query.is_empty() && !catalog::matches(entry, query.as_str()) {
                 continue;
             }
+            let category_key = format!("catalog.categories.{}", entry.category.id());
             results.push(SearchResult {
                 title: catalog::name(entry, lang).to_string(),
                 subtitle: catalog::description(entry, lang).to_string(),
                 icon: entry.icon,
                 action: SearchAction::OpenTool(entry.id),
+                kind: SearchResultKind::Tool,
+                group: i18n::t(lang, &category_key).to_string(),
             });
         }
 
@@ -2217,10 +2255,14 @@ impl QraftShell {
                     subtitle: i18n::t(lang, "chrome.about.info_desc").to_string(),
                     icon,
                     action: SearchAction::About(section),
+                    kind: SearchResultKind::Page,
+                    group: i18n::t(lang, "chrome.search_dialog.group_page").to_string(),
                 });
             }
         }
 
+        // 与 Tauri `SEARCH_ENTRY_KINDS` 同序：工具 → 工具区块 → 设置 → 设置项 → 页面。
+        results.sort_by_key(|result| result.kind);
         results
     }
 
@@ -2313,6 +2355,10 @@ impl QraftShell {
                         tab_id: group.tab_id,
                         line: hit.line,
                     },
+                    // 文本模式列表由 `text_groups` 直接渲染，这两个字段只满足
+                    // 选中序号映射的构造要求。
+                    kind: SearchResultKind::Tool,
+                    group: String::new(),
                 });
             }
         }

@@ -112,7 +112,22 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
             list = list.child(load_more_row(shell, cx));
         }
     } else {
+        let lang = shell.lang();
+        let mut last_kind = None;
         for (index, result) in results.iter().enumerate() {
+            if last_kind != Some(result.kind) {
+                last_kind = Some(result.kind);
+                list = list.child(
+                    div()
+                        .px(px(12.))
+                        .pt(px(8.))
+                        .pb(px(4.))
+                        .text_size(px(11.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, result.kind.group_key())),
+                );
+            }
             list = list.child(result_row(shell, result, index, index == selection, cx));
         }
     }
@@ -122,6 +137,14 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
             .flex()
             .items_center()
             .gap(px(4.))
+            .child(toggle_button(
+                "search-replace",
+                "replace",
+                shell.global_show_replace(),
+                false,
+                cx,
+                QraftShell::toggle_search_replace,
+            ))
             .child(toggle_button(
                 "search-case",
                 "case-sensitive",
@@ -145,14 +168,6 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                 regex_invalid,
                 cx,
                 QraftShell::toggle_search_regex,
-            ))
-            .child(toggle_button(
-                "search-replace",
-                "replace",
-                shell.global_show_replace(),
-                false,
-                cx,
-                QraftShell::toggle_search_replace,
             ))
     } else {
         div()
@@ -221,16 +236,21 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
             div()
                 .flex_shrink_0()
                 .flex()
-                .flex_col()
-                .gap(px(6.))
-                .p(px(12.))
+                .items_center()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(8.))
                 .border_b_1()
                 .border_color(theme.border)
                 .child(
+                    // 与 Tauri QuickPick `leading` 同形:muted 分段容器 + 选中白底阴影。
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(px(2.))
+                        .p(px(2.))
+                        .rounded(px(8.))
+                        .bg(theme.muted)
                         .child(mode_button(
                             SearchMode::Feature,
                             i18n::t(lang, "chrome.search_dialog.mode_feature"),
@@ -244,37 +264,30 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                             "file-text",
                             mode,
                             cx,
-                        ))
-                        .child(div().flex_1())
-                        .child(toggles),
+                        )),
                 )
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(shell.global_input()).small().w_full()),
+                )
+                .child(toggles)
+                .child(
+                    div()
+                        .id("search-close")
                         .flex()
                         .items_center()
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(shell.global_input()).small().w_full()),
-                        )
-                        .child(
-                            div()
-                                .id("search-close")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(26.))
-                                .rounded(px(5.))
-                                .text_color(theme.muted_foreground)
-                                .aria_label(i18n::t(lang, "chrome.search_dialog.footer_close"))
-                                .hover(move |style| style.bg(theme.secondary))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.close_overlay(window, cx);
-                                }))
-                                .child(Icon::empty().path(crate::ui::icon_path("x")).size(px(14.))),
-                        ),
+                        .justify_center()
+                        .size(px(26.))
+                        .rounded(px(5.))
+                        .text_color(theme.muted_foreground)
+                        .aria_label(i18n::t(lang, "chrome.search_dialog.footer_close"))
+                        .hover(move |style| style.bg(theme.secondary))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.close_overlay(window, cx);
+                        }))
+                        .child(Icon::empty().path(crate::ui::icon_path("x")).size(px(14.))),
                 ),
         )
         .child(replace_row)
@@ -286,40 +299,40 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                 .items_center()
                 .justify_between()
                 .gap(px(8.))
-                .px(px(12.))
-                .py(px(6.))
+                .px(px(16.))
+                .py(px(8.))
                 .border_t_1()
                 .border_color(theme.border)
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.))
+                        .gap(px(16.))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(2.))
-                                .child(kbd("↑", theme))
-                                .child(kbd("↓", theme))
+                                .gap(px(6.))
+                                .child(crate::ui::kbd_chip("↑", theme))
+                                .child(crate::ui::kbd_chip("↓", theme))
                                 .child(i18n::t(lang, "chrome.search_dialog.footer_navigate")),
                         )
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(2.))
-                                .child(kbd("Enter", theme))
+                                .gap(px(6.))
+                                .child(crate::ui::kbd_chip("Enter", theme))
                                 .child(i18n::t(lang, "chrome.search_dialog.footer_confirm")),
                         )
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(2.))
-                                .child(kbd("Esc", theme))
+                                .gap(px(6.))
+                                .child(crate::ui::kbd_chip("Esc", theme))
                                 .child(i18n::t(lang, "chrome.search_dialog.footer_close")),
                         ),
                 )
@@ -353,22 +366,25 @@ fn mode_button(
         .id(gpui::SharedString::from(format!("search-mode-{label}")))
         .flex()
         .items_center()
-        .gap(px(5.))
-        .h(px(26.))
+        .gap(px(4.))
+        .h(px(28.))
         .px(px(8.))
-        .rounded(px(6.))
+        .rounded(px(5.))
         .text_size(px(12.))
         .text_color(if selected {
-            theme.primary
-        } else {
             theme.foreground
+        } else {
+            theme.muted_foreground
         })
         .when(selected, |this| {
-            this.bg(theme.primary.opacity(0.1))
-                .border_1()
-                .border_color(theme.primary.opacity(0.3))
+            this.bg(theme.background).shadow(vec![
+                gpui::BoxShadow::new(gpui::px(0.), gpui::px(1.), gpui::black().opacity(0.08))
+                    .blur_radius(gpui::px(2.)),
+            ])
         })
-        .hover(move |style| style.bg(theme.secondary))
+        .when(!selected, |this| {
+            this.hover(move |style| style.text_color(theme.foreground))
+        })
         .on_click(cx.listener(move |this, _, window, cx| {
             this.set_search_mode(mode, window, cx);
         }))
@@ -391,8 +407,8 @@ fn toggle_button(
         .flex()
         .items_center()
         .justify_center()
-        .size(px(24.))
-        .rounded(px(5.))
+        .size(px(28.))
+        .rounded(px(6.))
         .when(active, |this| this.bg(theme.primary.opacity(0.12)))
         .when(invalid, |this| this.border_1().border_color(theme.danger))
         .text_color(if invalid {
@@ -592,7 +608,7 @@ fn result_row(
         .flex()
         .items_center()
         .gap(px(10.))
-        .h(px(46.))
+        .h(px(48.))
         .px(px(12.))
         .when(selected, |this| this.bg(theme.primary.opacity(0.1)))
         .hover(move |style| style.bg(theme.secondary))
@@ -618,7 +634,7 @@ fn result_row(
                 .gap(px(1.))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(14.))
                         .text_color(theme.foreground)
                         .whitespace_nowrap()
                         .truncate()
@@ -626,24 +642,25 @@ fn result_row(
                 )
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .text_color(theme.muted_foreground)
                         .whitespace_nowrap()
                         .truncate()
                         .child(result.subtitle.clone()),
                 ),
         )
-        .into_any_element()
-}
-
-fn kbd(label: &'static str, theme: &gpui::component::Theme) -> AnyElement {
-    div()
-        .px(px(4.))
-        .rounded(px(3.))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.muted)
-        .text_size(px(10.))
-        .child(label)
+        .when(!result.group.is_empty(), |this| {
+            this.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(6.))
+                    .py(px(2.))
+                    .rounded(px(4.))
+                    .bg(theme.muted)
+                    .text_size(px(10.))
+                    .text_color(theme.muted_foreground)
+                    .child(result.group.clone()),
+            )
+        })
         .into_any_element()
 }
