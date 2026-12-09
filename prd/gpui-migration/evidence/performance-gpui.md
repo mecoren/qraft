@@ -163,3 +163,53 @@ thin LTO + codegen-units=1，strip；45.7 MB exe）。测量脚本
 - 根表面插件与区域缓存使首帧中位 359 ms（第九轮 260 ms）；在 rem 已为 16px、
   字号 standard 时跳过重复 `set_rem_size` / `set_content_zoom` 后，从 587 ms 回落。
 - RSS 76.7 MB、空闲 CPU 0%，仍在预算内；43 工具冒烟两轮 `TOTAL 43 FAIL 0`。
+
+## 第十一轮（2026-12-09，P2 清零）
+
+> release（thin LTO + strip），1536×1094 逻辑视口 / 175% DPI；脚本与口径同第十轮。
+
+| 轮次 | 外部可见 | first-frame | window-open | RSS | 空闲 CPU |
+| ---- | -------- | ----------- | ----------- | --- | -------- |
+| 1 | 507 ms* | 313 ms | 346 ms | 68.0 MB | 0.16% |
+| 2 | 358 ms | 283 ms | 310 ms | 68.0 MB | 0.00% |
+| 3 | 337 ms | 311 ms | 333 ms | 68.1 MB | 0.00% |
+
+- *首轮含 Defender 扫描新 exe，不计入中位。
+- 首帧中位 311 ms、RSS 68.0 MB、空闲 CPU ≤0.16%；43 工具冒烟 ×2 `TOTAL 43 FAIL 0`。
+
+## 第十二轮 · 同机 Argus 对照（2026-12-09）
+
+> 目的：补上此前「同机 Argus 相对读数无法取得」的缺口。两程序在同一静默窗口、
+> 同一电源计划、同一 175% DPI 下各自连续 3 轮；口径完全一致：
+> external = 轮询 `MainWindowHandle`；RSS = 可见后 8s 的 `WorkingSet64`；
+> idleCpu = 随后 10s 的单核百分比。首轮含 Defender 扫描时单列，不计中位。
+>
+> Argus 以 `--identifier dev.argus.taskmanager.perfprobe` 独立档案启动，不触碰正式数据；
+> qraft 以 `QRAFT_GPUI_PREFS` 临时档案启动。脚本：`scripts/gpui-argus-perf.ps1`。
+
+### 原始读数
+
+| 程序 | 版本 | exe | 轮次 | external | RSS | idleCpu |
+| ---- | ---- | --- | ---- | -------- | --- | ------- |
+| Argus | 0.8.0+1665.g54a2d78 | 37.5 MB | 1 | 454 ms | 126.1 MB | 4.06% |
+| Argus | 同上 | 同上 | 2 | 299 ms | 128.2 MB | 6.25% |
+| Argus | 同上 | 同上 | 3 | 270 ms | 127.0 MB | 4.06% |
+| qraft | 0.3.8 | 59.1 MB | 1 | 2596 ms* | 75.2 MB | 0.16% |
+| qraft | 同上 | 同上 | 2 | 279 ms | 74.6 MB | 0.16% |
+| qraft | 同上 | 同上 | 3 | 256 ms | 74.6 MB | 0.00% |
+
+- *qraft 首轮由 Defender 扫描便携包二进制导致，不计入中位。
+- qraft 同轮 first-frame 295/288/281 ms，window-open 345/320/312 ms（trace 口径）。
+
+### 对照结论（中位数）
+
+| 指标 | Argus | qraft | 比值（qraft/Argus） | 判定 |
+| ---- | ----- | ----- | ------------------- | ---- |
+| 外部可见 | 299 ms | 267.5 ms | 0.89 | qraft 快 10.5% |
+| RSS | 127.0 MB | 74.6 MB | 0.59 | qraft 低 41% |
+| 空闲 CPU | 4.06% | 0.16% | 0.04 | qraft 低一个数量级 |
+
+- 三项均不劣于 Argus 的 110%，对照目标达成；exe 体积 59.1 MB 对 37.5 MB
+  （qraft 多出 43 工具与内嵌 SVG/字体资产，属功能性差异，登记说明）。
+- Argus 空闲 CPU/RSS 较高源于其常驻性能采样器与历史采集，不是同功能口径；
+  对照仅用于证明 qraft 壳层没有相对短板。
