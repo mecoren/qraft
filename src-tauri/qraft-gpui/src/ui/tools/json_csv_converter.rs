@@ -22,7 +22,7 @@ use crate::ui::tools::config;
 #[allow(clippy::struct_excessive_bools)]
 pub struct JsonCsvView {
     json_to_csv: bool,
-    delimiter: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
+    delimiter: gpui::Entity<SelectState<SearchableVec<String>>>,
     input: gpui::Entity<EditorState>,
     output: gpui::Entity<EditorState>,
     header: bool,
@@ -35,7 +35,12 @@ impl JsonCsvView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let delimiter = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(vec!["comma", "semicolon", "tab", "pipe"]),
+                SearchableVec::new(vec![
+                    i18n::t(lang, "tools.json_csv_converter.delimiter_comma").to_string(),
+                    i18n::t(lang, "tools.json_csv_converter.delimiter_semicolon").to_string(),
+                    i18n::t(lang, "tools.json_csv_converter.delimiter_tab").to_string(),
+                    i18n::t(lang, "tools.json_csv_converter.delimiter_pipe").to_string(),
+                ]),
                 Some(IndexPath::default().row(0)),
                 window,
                 cx,
@@ -79,7 +84,7 @@ impl JsonCsvView {
         let delimiter_sub = cx.subscribe_in(
             &view.delimiter,
             window,
-            |this: &mut ToolView, _, _: &SelectEvent<SearchableVec<&'static str>>, window, cx| {
+            |this: &mut ToolView, _, _: &SelectEvent<SearchableVec<String>>, window, cx| {
                 if let Some(view) = this.json_csv_mut() {
                     view.run(window, cx);
                 }
@@ -90,13 +95,13 @@ impl JsonCsvView {
     }
 
     fn delimiter(&self, cx: &gpui::App) -> Delimiter {
-        let value = self
-            .delimiter
-            .read(cx)
-            .selected_value()
-            .copied()
-            .unwrap_or("comma");
-        Delimiter::parse(value)
+        let id = match self.delimiter.read(cx).selected_index(cx).map(|index| index.row) {
+            Some(1) => "semicolon",
+            Some(2) => "tab",
+            Some(3) => "pipe",
+            _ => "comma",
+        };
+        Delimiter::parse(id)
     }
 
     /// 全局 Ctrl+L：清空输入并重算（输出随输入清空）。

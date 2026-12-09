@@ -449,23 +449,6 @@ impl DuplicateDetectorView {
         cx.notify();
     }
 
-    /// 复制去重结果（当前策略下）。
-    fn copy_deduped(&mut self, cx: &App) {
-        let text = self.input.read(cx).value().to_string();
-        if text.is_empty() {
-            self.status =
-                Some(i18n::t(self.lang, "tools.duplicate_detector.toast_empty_input").to_string());
-            return;
-        }
-        let Ok((offset, length)) = self.offset_length(cx) else {
-            return;
-        };
-        let lines = split_lines(&text);
-        let deduped =
-            dedupe_lines(&lines, self.match_mode, offset, length, self.dedupe_mode).join("\n");
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(deduped));
-    }
-
     /// 导出「值 / 数量」报告为 UTF-8 BOM TSV（Excel 双击不乱码）。
     fn export_tsv(&mut self) {
         let body = report_text(&self.rows);
@@ -649,13 +632,13 @@ impl DuplicateDetectorView {
         let report_actions = vec![
             summary.into_any_element(),
             config::header_action(
-                "duplicate-copy-deduped",
+                "duplicate-copy-report",
                 i18n::t(lang, "tools.duplicate_detector.copy_btn"),
                 Some("copy"),
                 cx,
                 cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.duplicate_mut() {
-                        view.copy_deduped(cx);
+                        view.copy_report(cx);
                     }
                     cx.notify();
                 }),
@@ -668,18 +651,6 @@ impl DuplicateDetectorView {
                 cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.duplicate_mut() {
                         view.export_tsv();
-                    }
-                    cx.notify();
-                }),
-            ),
-            config::header_action(
-                "duplicate-copy-report",
-                i18n::t(lang, "tools.duplicate_detector.copy_table"),
-                Some("copy"),
-                cx,
-                cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.duplicate_mut() {
-                        view.copy_report(cx);
                     }
                     cx.notify();
                 }),

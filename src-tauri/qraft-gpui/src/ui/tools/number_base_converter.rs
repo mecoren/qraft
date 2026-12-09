@@ -25,6 +25,18 @@ fn base_label(target: u32, lang: Lang) -> &'static str {
     }
 }
 
+/// 输入进制下拉项：常见进制用名称，其余用「N 进制」。
+fn base_option_label(lang: Lang, base: u32) -> String {
+    match base {
+        2 | 8 | 10 | 16 => base_label(base, lang).to_string(),
+        other => i18n::t_with(
+            lang,
+            "tools.number_base_converter.base_n",
+            &[("base", &other.to_string())],
+        ),
+    }
+}
+
 /// 空输入时的四行占位（Tauri 显示 "-" 而非空面板）。
 fn placeholder_results(lang: Lang) -> Vec<(String, String)> {
     BASES
@@ -46,7 +58,9 @@ pub struct NumberBaseView {
 
 impl NumberBaseView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
-        let bases: Vec<String> = (2..=36).map(|base| base.to_string()).collect();
+        let bases: Vec<String> = (2..=36u32)
+            .map(|base| base_option_label(lang, base))
+            .collect();
         let input_base = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(bases),
@@ -127,9 +141,10 @@ impl NumberBaseView {
     fn selected_base(&self, cx: &gpui::App) -> u32 {
         self.input_base
             .read(cx)
-            .selected_value()
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(10)
+            .selected_index(cx)
+            .map_or(10, |index| {
+                u32::try_from(index.row).map_or(10, |row| row.saturating_add(2))
+            })
     }
 
     fn selected_width(&self, cx: &gpui::App) -> u32 {
@@ -250,7 +265,7 @@ impl NumberBaseView {
             Some(
                 self.results
                     .iter()
-                    .map(|(label, value)| format!("{label}: {value}"))
+                    .map(|(_, value)| value.clone())
                     .collect::<Vec<_>>()
                     .join("\n"),
             )

@@ -187,21 +187,29 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 hover,
                 item_background,
                 item_foreground,
+                None,
                 cx,
                 QraftShell::show_welcome,
             ))
-            .child(nav_row(
-                "sidebar-text-editor",
-                "file-code",
-                "文本编辑器",
-                view == View::Tool && current_id == Some(catalog::DEFAULT_TOOL_ID),
-                foreground,
-                muted,
-                hover,
-                item_background,
-                item_foreground,
-                cx,
-                |this, window, cx| this.open_tool(catalog::DEFAULT_TOOL_ID, window, cx),
+            .child(catalog::find(catalog::DEFAULT_TOOL_ID).map_or_else(
+                || div().into_any_element(),
+                |entry| {
+                    nav_row(
+                        "sidebar-text-editor",
+                        entry.icon,
+                        catalog::name(entry, shell.lang()),
+                        view == View::Tool && current_id == Some(catalog::DEFAULT_TOOL_ID),
+                        foreground,
+                        muted,
+                        hover,
+                        item_background,
+                        item_foreground,
+                        Some(entry),
+                        cx,
+                        |this, window, cx| this.open_tool(catalog::DEFAULT_TOOL_ID, window, cx),
+                    )
+                    .into_any_element()
+                },
             ));
 
         // 收藏区（平铺，无分组标题；与 Tauri 一致）。
@@ -480,10 +488,13 @@ fn nav_row(
     hover: Hsla,
     item_background: Hsla,
     item_foreground: Hsla,
+    menu_entry: Option<&'static Entry>,
     cx: &Context<QraftShell>,
     on_click: impl Fn(&mut QraftShell, &mut Window, &mut Context<QraftShell>) + 'static,
-) -> impl IntoElement {
-    div()
+) -> AnyElement {
+    let menu_this = cx.entity();
+
+    let row = div()
         .id(id)
         .test_support()
         .role(gpui::Role::Button)
@@ -510,7 +521,23 @@ fn nav_row(
                 .size(px(16.))
                 .text_color(if active { item_foreground } else { muted }),
         )
-        .child(div().flex_1().min_w_0().text_size(px(13.)).child(label))
+        .child(div().flex_1().min_w_0().text_size(px(13.)).child(label));
+
+    if let Some(entry) = menu_entry {
+        row.context_menu(move |menu, _window, _cx| {
+            let this = menu_this.clone();
+            menu.item(
+                PopupMenuItem::new(i18n::t(i18n::current(), "chrome.sidebar.popout")).on_click(
+                    move |_, window, cx| {
+                        this.update(cx, |shell, cx| shell.open_popout(entry, window, cx));
+                    },
+                ),
+            )
+        })
+        .into_any_element()
+    } else {
+        row.into_any_element()
+    }
 }
 
 /// 分类标题行：图标 + 名称 + 右侧展开箭头。

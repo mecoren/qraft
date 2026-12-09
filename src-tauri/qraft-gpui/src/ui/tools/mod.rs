@@ -194,11 +194,29 @@ impl ToolView {
         }
     }
 
-    /// 测试用：读取已接入快捷键的工具输出（目前覆盖 `NanoID` 清空断言）。
+    /// 全局 Ctrl+V：图片类工具从剪贴板粘贴图片；文本工具不接管。
+    pub fn shortcut_paste_image(
+        &mut self,
+        lang: crate::i18n::Lang,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self {
+            Self::ImageConverter(view) => view.load_clipboard(lang, window, cx),
+            Self::ColorBlindness(view) => view.load_clipboard(cx),
+            Self::ImageMetadata(view) => view.load_clipboard(cx),
+            Self::PngCompressor(view) => view.load_clipboard(lang, cx),
+            Self::Qrcode(view) => view.load_clipboard(window, cx),
+            _ => {}
+        }
+    }
+
+    /// 测试用：读取已接入快捷键的工具输出（目前覆盖 `NanoID` 清空与 JSON 智能解析断言）。
     #[cfg(test)]
     pub fn test_shortcut_output(&self, cx: &gpui::App) -> Option<String> {
         match self {
             Self::Nanoid(view) => Some(view.test_output(cx)),
+            Self::JsonFormatter(view) => Some(view.test_output(cx)),
             _ => None,
         }
     }
@@ -307,12 +325,14 @@ impl ToolView {
     }
 
     /// 替换文本编辑器缓冲区内容；返回替换次数。
+    #[allow(clippy::too_many_arguments)] // 选项逐项传入，调用方只有 shell 一处
     pub fn replace_editor_buffer(
         &mut self,
         needle: &str,
         replacement: &str,
         case_sensitive: bool,
         regex_mode: bool,
+        whole_word: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
@@ -322,6 +342,7 @@ impl ToolView {
                 replacement,
                 case_sensitive,
                 regex_mode,
+                whole_word,
                 window,
                 cx,
             ),

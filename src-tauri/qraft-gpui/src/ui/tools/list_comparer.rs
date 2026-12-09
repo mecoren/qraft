@@ -17,7 +17,7 @@ use crate::ui::tools::config;
 
 #[allow(clippy::struct_excessive_bools)] // 大小写/修剪/计数三个独立开关
 pub struct ListComparerView {
-    mode: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
+    mode: gpui::Entity<SelectState<SearchableVec<String>>>,
     list_a: gpui::Entity<TextareaState>,
     list_b: gpui::Entity<TextareaState>,
     result: gpui::Entity<TextareaState>,
@@ -43,7 +43,12 @@ impl ListComparerView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let mode = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(vec!["intersection", "union", "onlyA", "onlyB"]),
+                SearchableVec::new(vec![
+                    i18n::t(lang, "tools.list_comparer.mode_intersection").to_string(),
+                    i18n::t(lang, "tools.list_comparer.mode_union").to_string(),
+                    i18n::t(lang, "tools.list_comparer.mode_only_a").to_string(),
+                    i18n::t(lang, "tools.list_comparer.mode_only_b").to_string(),
+                ]),
                 Some(IndexPath::default().row(0)),
                 window,
                 cx,
@@ -87,7 +92,7 @@ impl ListComparerView {
             window,
             |this: &mut ToolView,
              _,
-             _: &SelectEvent<SearchableVec<&'static str>>,
+             _: &SelectEvent<SearchableVec<String>>,
              window,
              cx| {
                 if let Some(view) = this.list_compare_mut() {
@@ -109,10 +114,10 @@ impl ListComparerView {
     }
 
     fn selected_mode(&self, cx: &gpui::App) -> Mode {
-        match self.mode.read(cx).selected_value().copied() {
-            Some("union") => Mode::Union,
-            Some("onlyA") => Mode::OnlyA,
-            Some("onlyB") => Mode::OnlyB,
+        match self.mode.read(cx).selected_index(cx).map(|index| index.row) {
+            Some(1) => Mode::Union,
+            Some(2) => Mode::OnlyA,
+            Some(3) => Mode::OnlyB,
             _ => Mode::Intersection,
         }
     }
@@ -178,7 +183,7 @@ impl ListComparerView {
             ),
             config::config_row(
                 i18n::t(lang, "tools.list_comparer.trim_whitespace"),
-                None,
+                Some(i18n::t(lang, "tools.list_comparer.trim_whitespace_hint")),
                 Switch::new("lc-trim")
                     .checked(self.trim)
                     .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
@@ -193,7 +198,7 @@ impl ListComparerView {
             ),
             config::config_row(
                 i18n::t(lang, "tools.list_comparer.with_counts"),
-                None,
+                Some(i18n::t(lang, "tools.list_comparer.with_counts_hint")),
                 Switch::new("lc-counts")
                     .checked(self.with_counts)
                     .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {

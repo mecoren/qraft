@@ -258,6 +258,21 @@ fn format_bytes(bytes: usize) -> String {
     format!("{mb}.{mb_tenths} MB")
 }
 
+/// 后端告警 chip（宽松解码等）；Tauri 以琥珀色小字排在状态前。
+fn alert_chips(alerts: &[String], cx: &gpui::App) -> Vec<gpui::AnyElement> {
+    let warning = cx.theme().warning;
+    alerts
+        .iter()
+        .map(|message| {
+            div()
+                .text_size(px(10.))
+                .text_color(warning)
+                .child(message.clone())
+                .into_any_element()
+        })
+        .collect()
+}
+
 /// 解码结果状态：`输入字节 → 输出字节 · 耗时`（Tauri `bytes_unit` 同款）。
 fn bytes_status(input_bytes: usize, output_bytes: usize, duration_ms: u64) -> String {
     i18n::t_with(
@@ -347,6 +362,8 @@ pub struct Base64View {
     binary: Option<BinaryResult>,
     error: Option<String>,
     status: Option<String>,
+    /// 后端告警（如宽松解码）；Tauri 以琥珀色 chip 展示。
+    alerts: Vec<String>,
     task: Option<gpui::Task<()>>,
     _encode_sub: Subscription,
     _decode_sub: Subscription,
@@ -370,6 +387,7 @@ impl Base64View {
         self.binary = None;
         self.error = None;
         self.status = None;
+        self.alerts.clear();
         cx.notify();
     }
 
@@ -457,6 +475,7 @@ impl Base64View {
             binary: None,
             error: None,
             status: None,
+            alerts: Vec::new(),
             task: None,
             _encode_sub: encode_sub,
             _decode_sub: decode_sub,
@@ -553,6 +572,7 @@ impl Base64View {
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         self.error = None;
         self.status = None;
+        self.alerts.clear();
         if !self.is_file_mode(cx) {
             self.run_text(window, cx);
             return;
@@ -630,12 +650,18 @@ impl Base64View {
                         view.status = out.meta.as_ref().map(|meta| {
                             bytes_status(meta.input_bytes, meta.output_bytes, meta.duration_ms)
                         });
+                        view.alerts = out
+                            .alerts
+                            .iter()
+                            .map(|alert| alert.message.clone())
+                            .collect();
                         view.error = None;
                     }
                     Err(error) => {
                         output_state.update(cx, |state, cx| {
                             state.set_value("", window, cx);
                         });
+                        view.alerts.clear();
                         view.error = Some(i18n::t_with(
                             i18n::current(),
                             "tools.base64_codec.error_execute_prefix",
@@ -653,6 +679,7 @@ impl Base64View {
     fn run_binary(&mut self, window: &Window, cx: &mut Context<ToolView>) {
         let text = self.input.read(cx).value().to_string();
         self.status = None;
+        self.alerts.clear();
         if text.trim().is_empty() {
             self.binary = None;
             self.error = None;
@@ -1115,6 +1142,7 @@ impl Base64View {
                         .into_any_element(),
                 );
             }
+            preview_actions.extend(alert_chips(&self.alerts, cx));
             preview_actions.push(config::header_action_disabled(
                 "base64-save",
                 i18n::t(lang, "tools.base64_codec.save_as"),
@@ -1159,6 +1187,7 @@ impl Base64View {
                         .into_any_element(),
                 );
             }
+            output_actions.extend(alert_chips(&self.alerts, cx));
             if let Some(send) =
                 config::send_to_menu("base64-send", &output_text, "base64_codec", cx)
             {

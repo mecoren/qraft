@@ -26,8 +26,9 @@ pub struct AesCryptoView {
 impl AesCryptoView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let key = cx.new(|cx| {
+            // 默认密钥来源是口令（PBKDF2），占位文案随来源切换（见 key_source tab）。
             InputState::new(window, cx)
-                .placeholder(i18n::t(lang, "tools.aes_crypto.raw_key_hint"))
+                .placeholder(i18n::t(lang, "tools.aes_crypto.passphrase_hint"))
                 .masked(true)
         });
         let input = cx.new(|cx| {

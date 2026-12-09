@@ -1334,10 +1334,15 @@ fn editor_stats_status(
     let theme = cx.theme();
     let stats = compute_stats(text);
     let stats_text = stats_display(lang, &stats);
-    let stats_hint = stats_line(lang, &stats);
+    let stats_hint = format!(
+        "{}\n{}",
+        stats_line(lang, &stats),
+        i18n::t(lang, "chrome.copy")
+    );
     let line_text = line.to_string();
     let column_text = column.to_string();
     let indent_text = tab_size.to_string();
+    let copy_text = stats_text.clone();
 
     div()
         .flex_shrink_0()
@@ -1367,10 +1372,14 @@ fn editor_stats_status(
                 .id(id)
                 .min_w_0()
                 .truncate()
+                .cursor_pointer()
                 .tooltip(move |window, cx| {
                     Tooltip::new(stats_hint.clone())
                         .max_w(px(420.))
                         .build(window, cx)
+                })
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
                 })
                 .child(stats_text),
         )

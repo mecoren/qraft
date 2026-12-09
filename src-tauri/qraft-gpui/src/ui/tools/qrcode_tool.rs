@@ -504,6 +504,7 @@ impl QrcodeToolView {
                     } else {
                         QrMode::Scan
                     };
+                    view.status = None;
                 }
                 cx.notify();
             }))
@@ -594,7 +595,7 @@ impl QrcodeToolView {
             config::empty_hint(i18n::t(lang, "tools.qrcode_tool.preview_empty"), cx)
         };
 
-        let scan_actions = vec![
+        let mut scan_actions = vec![
             Button::new("qr-paste-image")
                 .small()
                 .ghost()
@@ -616,6 +617,15 @@ impl QrcodeToolView {
                 }))
                 .into_any_element(),
         ];
+        if let Some(status) = &self.status {
+            scan_actions.push(
+                div()
+                    .text_size(px(10.))
+                    .text_color(theme.success)
+                    .child(status.clone())
+                    .into_any_element(),
+            );
+        }
         let scan_body: AnyElement = div()
             .id("qrcode-scan-body")
             .flex_1()

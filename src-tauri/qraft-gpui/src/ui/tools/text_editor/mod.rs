@@ -1888,24 +1888,29 @@ impl TextEditorView {
         self.goto_line_col(usize::try_from(line).unwrap_or(1), 1, cx);
     }
 
-    /// 跨标签替换（文本模式，支持大小写与正则）；返回替换次数。
+    /// 跨标签替换（文本模式，支持大小写、正则与整词）；返回替换次数。
+    #[allow(clippy::too_many_arguments)] // 查找/替换选项较多，保持扁平签名
     pub fn replace_buffer_text(
         &mut self,
         needle: &str,
         replacement: &str,
         case_sensitive: bool,
         regex_mode: bool,
+        whole_word: bool,
         window: &mut Window,
         cx: &mut Context<ToolView>,
     ) -> usize {
         if needle.is_empty() {
             return 0;
         }
-        let pattern_text = if regex_mode {
+        let mut pattern_text = if regex_mode {
             needle.to_string()
         } else {
             regex::escape(needle)
         };
+        if whole_word {
+            pattern_text = format!(r"\b(?:{pattern_text})\b");
+        }
         let Ok(pattern) = regex::RegexBuilder::new(&pattern_text)
             .case_insensitive(!case_sensitive)
             .build()

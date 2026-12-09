@@ -24,6 +24,9 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+/// 前端本地智能解析上限（与 Tauri `FRONTEND_FORMAT_LIMIT` 一致）：2 MiB。
+const FRONTEND_FORMAT_LIMIT: usize = 2 * 1024 * 1024;
+
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{Editor, EditorState, Input, InputEvent, InputState};
 use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
@@ -635,6 +638,12 @@ impl JsonFormatterView {
         &self.active_tab().output
     }
 
+    /// 测试用：读取当前文档的格式化输出。
+    #[cfg(test)]
+    pub fn test_output(&self, cx: &gpui::App) -> String {
+        self.output().read(cx).value().to_string()
+    }
+
     /// 全局 Ctrl+Enter：立即格式化当前文档。
     pub fn shortcut_execute(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         self.format(window, cx);
@@ -1005,6 +1014,13 @@ impl JsonFormatterView {
             return;
         }
 
+        // 2MB 以内走本地智能解析：XML / YAML / TOML / JSON5 / Properties / URL
+        // 参数都能转成 JSON（与 Tauri `parseSmart` 前端分支一致），大文件仍走后端。
+        if text.len() <= FRONTEND_FORMAT_LIMIT {
+            self.format_locally(&text, minify, sort_keys, window, cx);
+            return;
+        }
+
         let Some(service) = ToolService::global() else {
             let prefix = i18n::t(i18n::current(), "tools.json_formatter.format_failed");
             let message = format!("{prefix}工具执行服务初始化失败");
@@ -1072,6 +1088,72 @@ impl JsonFormatterView {
                 cx.notify();
             });
         }));
+    }
+
+    /// 2 MiB 内本地格式化：先智能解析（XML/YAML/TOML/JSON5/Properties/URL），
+    /// 再按当前缩进序列化；失败把错误写进输出框并保留错误位置。
+    fn format_locally(
+        &mut self,
+        text: &str,
+        minify: bool,
+        sort_keys: bool,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let started = std::time::Instant::now();
+        let mut value = match json_ops::parse_smart(text) {
+            Ok(value) => value,
+            Err(error) => {
+                let prefix = i18n::t(i18n::current(), "tools.json_formatter.format_failed");
+                let message = format!("{prefix}{error}");
+                self.write_output(&message, OutputKind::Plain, window, cx);
+                self.error_location = format_error_location(&error);
+                self.error = Some(error);
+                cx.notify();
+                return;
+            }
+        };
+        if sort_keys {
+            value = json_ops::sort_json_keys_by(&value, json_ops::SortMode::Alpha, false);
+        }
+
+        let choice = self.resolved_indent();
+        let rendered = if minify {
+            serde_json::to_string(&value)
+        } else {
+            let pad = if choice.use_tabs {
+                "\t".to_string()
+            } else {
+                " ".repeat(usize::try_from(choice.size).unwrap_or(2))
+            };
+            serde_json::to_string_pretty(&value).map(|pretty| pad_json(&pretty, &pad))
+        };
+        let rendered = match rendered {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                let prefix = i18n::t(i18n::current(), "tools.json_formatter.format_failed");
+                self.write_output(
+                    &format!("{prefix}{error}"),
+                    OutputKind::Plain,
+                    window,
+                    cx,
+                );
+                self.error = Some(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
+
+        self.write_output(&rendered, OutputKind::Json, window, cx);
+        self.stats = Some(collect_stats(&value));
+        self.meta = Some(OutputMeta {
+            duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            input_bytes: text.len(),
+            output_bytes: rendered.len(),
+        });
+        self.precision_issues = Some(json_ops::find_json_precision_issues(text));
+        self.record_history(text, cx);
+        cx.notify();
     }
 
     /// 显式「修复 JSON」：只做语法确定的变换，修不动时如实报告。
@@ -3336,8 +3418,7 @@ fn format_error_location(message: &str) -> Option<(usize, usize)> {
     Some((line, column))
 }
 
-/// 本地结构统计（仅测试）：节点 / 容器 / 叶子类型 / 键 / 最大深度。
-#[cfg(test)]
+/// 本地结构统计：节点 / 容器 / 叶子类型 / 键 / 最大深度（本地格式化路径与测试共用）。
 fn collect_stats(value: &serde_json::Value) -> Stats {
     use serde_json::Value;
 

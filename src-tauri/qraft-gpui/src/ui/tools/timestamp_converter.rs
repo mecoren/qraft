@@ -59,6 +59,83 @@ const RESULT_FIELDS: [(&str, &str); 9] = [
     ("relative", "tools.timestamp_converter.relative_time"),
 ];
 
+/// ISO 星期序号（1=周一 … 7=周日）→ 本地化星期名。
+fn weekday_label(lang: Lang, value: Option<i64>) -> Option<String> {
+    let key = match value? {
+        1 => "tools.timestamp_converter.weekday_long_mon",
+        2 => "tools.timestamp_converter.weekday_long_tue",
+        3 => "tools.timestamp_converter.weekday_long_wed",
+        4 => "tools.timestamp_converter.weekday_long_thu",
+        5 => "tools.timestamp_converter.weekday_long_fri",
+        6 => "tools.timestamp_converter.weekday_long_sat",
+        7 => "tools.timestamp_converter.weekday_long_sun",
+        _ => return None,
+    };
+    Some(i18n::t(lang, key).to_string())
+}
+
+/// 「相对时间」：后端 `relative_seconds` 是 `now - target`（过去为正），
+/// 取反成 `Intl.RelativeTimeFormat` 语义（过去为负）后本地化。
+fn relative_label(lang: Lang, extra: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    let delta = extra.get("relative_seconds")?.as_i64()?;
+    Some(format_relative(lang, -delta))
+}
+
+/// 按最大合适单位四舍五入并本地化；覆盖 `Intl` `numeric: "auto"` 的
+/// now / yesterday / last week 等特例。
+#[allow(clippy::cast_precision_loss)] // 相对时间只用于展示，秒级精度足够
+fn format_relative(lang: Lang, seconds: i64) -> String {
+    if seconds == 0 {
+        return i18n::t(lang, "tools.timestamp_converter.relative_now").to_string();
+    }
+    let abs = seconds.abs();
+    let (unit, divisor) = if abs >= 31_557_600 {
+        ("year", 31_557_600_i64)
+    } else if abs >= 2_592_000 {
+        ("month", 2_592_000)
+    } else if abs >= 604_800 {
+        ("week", 604_800)
+    } else if abs >= 86_400 {
+        ("day", 86_400)
+    } else if abs >= 3_600 {
+        ("hour", 3_600)
+    } else if abs >= 60 {
+        ("minute", 60)
+    } else {
+        ("second", 1)
+    };
+    let value = (seconds as f64 / divisor as f64).round();
+    let past = seconds < 0;
+
+    if matches!(value, -1.0 | 1.0) {
+        let special = match (unit, past) {
+            ("day", true) => Some("relative_yesterday"),
+            ("day", false) => Some("relative_tomorrow"),
+            ("week", true) => Some("relative_last_week"),
+            ("week", false) => Some("relative_next_week"),
+            ("month", true) => Some("relative_last_month"),
+            ("month", false) => Some("relative_next_month"),
+            ("year", true) => Some("relative_last_year"),
+            ("year", false) => Some("relative_next_year"),
+            _ => None,
+        };
+        if let Some(suffix) = special {
+            return i18n::t(
+                lang,
+                &format!("tools.timestamp_converter.{suffix}"),
+            )
+            .to_string();
+        }
+    }
+
+    let direction = if past { "past" } else { "future" };
+    i18n::t_with(
+        lang,
+        &format!("tools.timestamp_converter.relative_{unit}_{direction}"),
+        &[("value", &format!("{:.0}", value.abs()))],
+    )
+}
+
 pub struct TimestampConverterView {
     input: gpui::Entity<InputState>,
     timezone: gpui::Entity<SelectState<SearchableVec<String>>>,
@@ -225,9 +302,16 @@ impl TimestampConverterView {
                         if let Some(extra) = output.extra.as_ref().and_then(|v| v.as_object()) {
                             for (key, label_key) in RESULT_FIELDS {
                                 if let Some(value) = extra.get(key) {
-                                    let text = value
-                                        .as_str()
-                                        .map_or_else(|| value.to_string(), str::to_string);
+                                    let text = match key {
+                                        "weekday_index" => weekday_label(lang, value.as_i64())
+                                            .unwrap_or_else(|| value.to_string()),
+                                        "relative" => relative_label(lang, extra)
+                                            .unwrap_or_else(|| value.to_string()),
+                                        _ => value.as_str().map_or_else(
+                                            || value.to_string(),
+                                            str::to_string,
+                                        ),
+                                    };
                                     let label = if key == "local" {
                                         i18n::t_with(lang, label_key, &[("tz", &timezone_label)])
                                     } else {
@@ -505,4 +589,29 @@ fn now_millis() -> i64 {
             .map_or(0, |duration| duration.as_millis()),
     )
     .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::Lang;
+
+    #[test]
+    fn relative_units_and_direction_are_localized() {
+        assert_eq!(format_relative(Lang::ZhCn, 0), "现在");
+        assert_eq!(format_relative(Lang::ZhCn, -7200), "2 小时前");
+        assert_eq!(format_relative(Lang::ZhCn, 7200), "2 小时后");
+        assert_eq!(format_relative(Lang::EnUs, -172_800), "2 days ago");
+        assert_eq!(format_relative(Lang::EnUs, -86_400), "yesterday");
+        assert_eq!(format_relative(Lang::EnUs, 86_400), "tomorrow");
+        assert_eq!(format_relative(Lang::EnUs, -604_800), "last week");
+        assert_eq!(format_relative(Lang::EnUs, -31_557_600), "last year");
+    }
+
+    #[test]
+    fn weekday_names_follow_language() {
+        assert_eq!(weekday_label(Lang::ZhCn, Some(2)).as_deref(), Some("星期二"));
+        assert_eq!(weekday_label(Lang::EnUs, Some(7)).as_deref(), Some("Sunday"));
+        assert_eq!(weekday_label(Lang::EnUs, Some(9)), None);
+    }
 }

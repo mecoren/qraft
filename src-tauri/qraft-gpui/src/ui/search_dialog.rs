@@ -85,6 +85,14 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                 QraftShell::toggle_search_case,
             ))
             .child(toggle_button(
+                "search-word",
+                "whole-word",
+                shell.global_whole_word(),
+                false,
+                cx,
+                QraftShell::toggle_search_whole_word,
+            ))
+            .child(toggle_button(
                 "search-regex",
                 "regex",
                 shell.global_regex(),
@@ -315,7 +323,9 @@ fn mode_button(
                 .border_color(theme.primary.opacity(0.3))
         })
         .hover(move |style| style.bg(theme.secondary))
-        .on_click(cx.listener(move |this, _, _, cx| this.set_search_mode(mode, cx)))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.set_search_mode(mode, window, cx);
+        }))
         .child(Icon::empty().path(crate::ui::icon_path(icon)).size(px(14.)))
         .child(label)
         .into_any_element()

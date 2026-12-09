@@ -164,11 +164,7 @@ impl ColorBlindnessView {
         cx.notify();
     }
 
-    /// 从剪贴板读取图片并重建模拟结果。
-    ///
-    /// 粘贴入口只保留事件通道（对齐 Tauri 的 onPaste）；壳层暂未转发
-    /// Ctrl+V 图片事件，因此这里先允许未调用，避免配置栏出现额外按钮。
-    #[allow(dead_code)]
+    /// 从剪贴板读取图片并重建模拟结果（壳层 Ctrl+V 与空态入口共用）。
     pub fn load_clipboard(&mut self, cx: &mut Context<ToolView>) {
         let Some(rgba) = config::clipboard_rgba() else {
             self.error = Some(ViewError {

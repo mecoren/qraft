@@ -454,6 +454,7 @@ pub struct QraftShell {
     global_show_replace: bool,
     global_case_sensitive: bool,
     global_regex: bool,
+    global_whole_word: bool,
     _global_sub: Subscription,
     _global_replace_sub: Subscription,
     /// 设置页输入控件与下拉（持久 Entity，打开时不重建）。
@@ -608,8 +609,11 @@ impl QraftShell {
             state
         });
         let global_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(i18n::t(lang, "chrome.search_dialog.placeholder_global"))
+            let placeholder = match default_search_mode() {
+                SearchMode::Text => "chrome.search_dialog.placeholder_text",
+                SearchMode::Feature => "chrome.search_dialog.placeholder_global",
+            };
+            InputState::new(window, cx).placeholder(i18n::t(lang, placeholder))
         });
         let global_replace_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -805,14 +809,12 @@ impl QraftShell {
             global_input,
             global_replace_input,
             global_query: String::new(),
-            global_mode: match std::env::var("QRAFT_GPUI_SEARCH_MODE").as_deref() {
-                Ok("text") => SearchMode::Text,
-                _ => SearchMode::Feature,
-            },
+            global_mode: default_search_mode(),
             global_selection: 0,
             global_show_replace: false,
             global_case_sensitive: false,
             global_regex: false,
+            global_whole_word: false,
             _global_sub: global_sub,
             _global_replace_sub: global_replace_sub,
             max_history_input,
@@ -1097,6 +1099,15 @@ impl QraftShell {
             return;
         };
         view.update(cx, ToolView::shortcut_copy_output);
+    }
+
+    /// 全局 Ctrl+V：只转发给图片类工具（剪贴板无图片时工具内部提示）。
+    pub fn tool_shortcut_paste_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.tool_view.clone() else {
+            return;
+        };
+        let lang = self.lang;
+        view.update(cx, |view, cx| view.shortcut_paste_image(lang, window, cx));
     }
 
     /// 取常驻的工具视图；首次打开时创建并缓存。
@@ -1697,6 +1708,10 @@ impl QraftShell {
         self.global_regex
     }
 
+    pub const fn global_whole_word(&self) -> bool {
+        self.global_whole_word
+    }
+
     /// 文本模式启用正则且当前表达式无法编译；用于禁用态与错误提示。
     pub fn global_regex_invalid(&self) -> bool {
         if self.global_mode != SearchMode::Text || !self.global_regex {
@@ -1719,19 +1734,35 @@ impl QraftShell {
         self.overlay_leaving = None;
         self.overlay_exit_epoch += 1;
         self.overlay = Some(Overlay::Search);
+        // 与 Tauri 一致：每次打开都以文本模式、空查询、无过滤器挂载。
+        self.global_mode = default_search_mode();
         self.global_query.clear();
         self.global_selection = 0;
+        self.global_show_replace = false;
+        self.global_case_sensitive = false;
+        self.global_regex = false;
+        self.global_whole_word = false;
         self.global_input.update(cx, |state, cx| {
             state.set_value("", window, cx);
+            state.set_placeholder(search_placeholder(self.global_mode), window, cx);
         });
         let handle = self.global_input.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
         cx.notify();
     }
 
-    pub fn set_search_mode(&mut self, mode: SearchMode, cx: &mut Context<Self>) {
+    pub fn set_search_mode(
+        &mut self,
+        mode: SearchMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.global_mode = mode;
         self.global_selection = 0;
+        // 模式切换保留查询与大小写/正则设置（Tauri 组件内状态切换同语义）。
+        self.global_input.update(cx, |state, cx| {
+            state.set_placeholder(search_placeholder(mode), window, cx);
+        });
         cx.notify();
     }
 
@@ -1747,6 +1778,11 @@ impl QraftShell {
 
     pub fn toggle_search_regex(&mut self, cx: &mut Context<Self>) {
         self.global_regex = !self.global_regex;
+        cx.notify();
+    }
+
+    pub fn toggle_search_whole_word(&mut self, cx: &mut Context<Self>) {
+        self.global_whole_word = !self.global_whole_word;
         cx.notify();
     }
 
@@ -1904,18 +1940,22 @@ impl QraftShell {
 
     /// 文本模式：搜索全部打开的编辑器 Tab，返回逐行命中（最多 200 条）。
     fn text_search_results(&self, cx: &gpui::App) -> Vec<SearchResult> {
-        let Some(view) = self.tool_view.as_ref() else {
+        // 编辑器可能是后台工具（keepalive），仍应参与全局搜索。
+        let Some(view) = self.tool_views.get("text_editor") else {
             return Vec::new();
         };
         let needle = self.global_query.trim().to_string();
         if needle.is_empty() {
             return Vec::new();
         }
-        let pattern_text = if self.global_regex {
+        let mut pattern_text = if self.global_regex {
             needle
         } else {
             regex::escape(&needle)
         };
+        if self.global_whole_word {
+            pattern_text = format!(r"\b(?:{pattern_text})\b");
+        }
         let Ok(pattern) = regex::RegexBuilder::new(&pattern_text)
             .case_insensitive(!self.global_case_sensitive)
             .build()
@@ -1952,13 +1992,14 @@ impl QraftShell {
         if needle.is_empty() {
             return;
         }
-        if let Some(view) = &self.tool_view {
+        if let Some(view) = self.tool_views.get("text_editor") {
             view.update(cx, |view, cx| {
                 view.replace_editor_buffer(
                     &needle,
                     &replacement,
                     self.global_case_sensitive,
                     self.global_regex,
+                    self.global_whole_word,
                     window,
                     cx,
                 );
@@ -3125,6 +3166,11 @@ impl Render for QraftShell {
                     this.tool_shortcut_copy_output(cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &actions::PasteImage, window, cx| {
+                if !this.is_popout() {
+                    this.tool_shortcut_paste_image(window, cx);
+                }
+            }))
             .on_action(
                 cx.listener(|this, action: &actions::SendToTool, window, cx| {
                     if this.is_popout() {
@@ -3565,6 +3611,24 @@ pub fn prefs_path() -> PathBuf {
         return PathBuf::from(path);
     }
     qraft_runtime::paths::config_dir().join("prefs.json")
+}
+
+/// 全局搜索默认模式：Tauri `Ctrl+Shift+F` 每次以文本模式打开；
+/// `QRAFT_GPUI_SEARCH_MODE=feature` 仅供截图/调试改用功能模式。
+fn default_search_mode() -> SearchMode {
+    if std::env::var("QRAFT_GPUI_SEARCH_MODE").as_deref() == Ok("feature") {
+        SearchMode::Feature
+    } else {
+        SearchMode::Text
+    }
+}
+
+/// 两种模式的输入框占位文案（Tauri 按模式切换 placeholder）。
+fn search_placeholder(mode: SearchMode) -> &'static str {
+    match mode {
+        SearchMode::Text => i18n::t(i18n::current(), "chrome.search_dialog.placeholder_text"),
+        SearchMode::Feature => i18n::t(i18n::current(), "chrome.search_dialog.placeholder_global"),
+    }
 }
 
 /// 把 Qraft token 应用到 gpui-component 的全局 Theme。
@@ -4220,6 +4284,35 @@ mod tests {
             view.read(cx).test_shortcut_output(cx).unwrap_or_default()
         });
         assert!(output.is_empty(), "Ctrl+L 后输出应为空");
+    }
+
+    #[gpui::test]
+    fn json_formatter_locally_parses_yaml(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.open_tool("json_formatter", window, cx);
+            });
+            let view = shell.read(cx).tool_view().expect("json view").clone();
+            view.update(cx, |view, cx| {
+                let formatter = view.json_formatter_mut().expect("json formatter");
+                formatter.set_handoff_text("a: 1\nb: [2, 3]\n".to_string(), window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        cx.simulate_keystrokes(any, "ctrl-enter");
+        let output = cx.update(|cx| {
+            let view = shell.read(cx).tool_view().expect("json view").clone();
+            view.read(cx).test_shortcut_output(cx).unwrap_or_default()
+        });
+        assert!(
+            output.contains("\"a\": 1") && output.contains("\"b\": ["),
+            "YAML 输入应本地智能解析为 JSON，实际: {output}"
+        );
     }
 
     #[gpui::test]

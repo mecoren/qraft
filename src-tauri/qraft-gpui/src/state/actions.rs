@@ -44,7 +44,8 @@ actions!(
         EditorNavForward,
         ExecuteTool,
         ClearInput,
-        CopyOutput
+        CopyOutput,
+        PasteImage
     ]
 );
 
@@ -73,6 +74,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-enter", ExecuteTool, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-l", ClearInput, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-shift-c", CopyOutput, Some(KEY_CONTEXT)),
+        // 图片工具 Ctrl+V：仅在根上下文生效，输入框内的文本粘贴仍由组件处理。
+        KeyBinding::new("ctrl-v", PasteImage, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-n", EditorNewTab, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-o", EditorOpenFile, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-s", EditorSaveFile, Some(EDITOR_KEY_CONTEXT)),
@@ -254,7 +257,7 @@ pub fn apply_config(cx: &App, shortcuts: &qraft_runtime::store::config::Shortcut
 
 /// 是否为本应用注册的动作（重绑定时整体替换）。
 fn is_qraft_action(action: &dyn gpui::Action) -> bool {
-    const NAMES: [&str; 26] = [
+    const NAMES: [&str; 27] = [
         "ToggleSidebar",
         "ToggleCommandPalette",
         "OpenSettings",
@@ -280,6 +283,7 @@ fn is_qraft_action(action: &dyn gpui::Action) -> bool {
         "ExecuteTool",
         "ClearInput",
         "CopyOutput",
+        "PasteImage",
         "SendToTool",
     ];
     let name = action.name();
