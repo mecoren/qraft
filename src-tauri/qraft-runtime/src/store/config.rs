@@ -540,7 +540,10 @@ mod tests {
             config.editor.naming_convention.enabled,
             ["SNAKE_CASE", "CamelCase", "camelCase", "snake_case"]
         );
-        assert_eq!(config.editor.naming_convention.order.first().unwrap(), "snake_case");
+        assert_eq!(
+            config.editor.naming_convention.order.first().unwrap(),
+            "snake_case"
+        );
 
         let partial: UserConfig =
             serde_json::from_str(r#"{"editor":{"display":{"fontSize":20}}}"#).unwrap();

@@ -482,6 +482,8 @@ pub struct QraftShell {
     settings_tools_tab: ToolsTab,
     /// 正在录制的快捷键字段（settings.shortcuts 的键名）。
     capturing_shortcut: Option<&'static str>,
+    /// 设置页快捷键草稿:Tauri 表单提交后才写入 config;关闭设置即丢弃未保存改动
+    shortcut_draft: Option<qraft_runtime::store::config::ShortcutBinding>,
     /// 关于页当前分区与展开的版本（默认展开最新一条）。
     about_section: AboutSection,
     about_expanded: Option<usize>,
@@ -512,6 +514,7 @@ pub struct QraftShell {
     font_mono_select: Entity<SelectState<SearchableVec<String>>>,
     editor_font_size_select: Entity<SelectState<SearchableVec<String>>>,
     editor_tab_size_select: Entity<SelectState<SearchableVec<String>>>,
+    editor_insert_spaces_select: Entity<SelectState<SearchableVec<String>>>,
     /// 系统字体列表是否已枚举（首次打开设置页时补全，避免阻塞启动首帧）。
     fonts_loaded: bool,
     _settings_subs: Vec<Subscription>,
@@ -640,6 +643,14 @@ impl QraftShell {
         let font_mono_select = select(mono_font_items, mono_font_index.unwrap_or(0));
         let editor_font_size_select = select(font_sizes, font_size_index);
         let editor_tab_size_select = select(tab_sizes, tab_size_index);
+        let spaces_label = i18n::t(lang, "settings.editor_indent_spaces");
+        let editor_insert_spaces_select = select(
+            vec![
+                spaces_label.to_string(),
+                i18n::t(lang, "settings.editor_indent_tabs").to_string(),
+            ],
+            usize::from(!config.editor.display.insert_spaces),
+        );
 
         let max_history_input = cx.new(|cx| {
             let mut state = InputState::new(window, cx);
@@ -795,6 +806,20 @@ impl QraftShell {
                     }
                 },
             ),
+            cx.subscribe_in(
+                &editor_insert_spaces_select,
+                window,
+                move |this, _, event: &SelectEvent<SearchableVec<String>>, window, cx| {
+                    if let SelectEvent::Confirm(Some(value)) = event {
+                        this.set_editor_display(
+                            "insertSpaces",
+                            serde_json::Value::from(value == spaces_label),
+                            window,
+                            cx,
+                        );
+                    }
+                },
+            ),
         ];
 
         let search = cx.new(|cx| {
@@ -882,6 +907,7 @@ impl QraftShell {
             json_use_tabs: json_use_tabs_initial,
             settings_tools_tab: ToolsTab::Editor,
             capturing_shortcut: None,
+            shortcut_draft: None,
             about_section: match std::env::var("QRAFT_GPUI_ABOUT_SECTION").as_deref() {
                 Ok("changelog") => AboutSection::Changelog,
                 Ok("licenses") => AboutSection::Licenses,
@@ -911,6 +937,7 @@ impl QraftShell {
             font_mono_select,
             editor_font_size_select,
             editor_tab_size_select,
+            editor_insert_spaces_select,
             fonts_loaded: false,
             _settings_subs: settings_subs,
             _accent_subs: vec![accent_input_sub, accent_picker_sub],
@@ -2424,6 +2451,10 @@ impl QraftShell {
         &self.editor_tab_size_select
     }
 
+    pub const fn editor_insert_spaces_select(&self) -> &Entity<SelectState<SearchableVec<String>>> {
+        &self.editor_insert_spaces_select
+    }
+
     /// 快捷键默认表（与 `src/types/config.ts` 的 `DEFAULT_SHORTCUTS` 一致）。
     pub const SHORTCUT_FIELDS: [(&'static str, &'static str); 27] = [
         ("open_command_palette", "settings.sc_open_command_palette"),
@@ -2489,78 +2520,116 @@ impl QraftShell {
         }
     }
 
-    /// 写入一个快捷键（`Ctrl+Shift+F` 形式）；空串表示解绑。
+    /// 写入设置页的快捷键草稿（`Ctrl+Shift+F` 形式）；空串表示解绑。
+    ///
+    /// 与 Tauri 表单一致:编辑先落草稿,「保存快捷键」才写入 config 并重建键位;
+    /// 关闭设置面板会丢弃草稿,不会留下未确认的全局热键。
     pub fn set_shortcut(
         &mut self,
         key: &'static str,
         combo: String,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.capturing_shortcut = None;
+        if self.shortcut_draft.is_none() {
+            self.shortcut_draft = Some(self.config.shortcuts.clone());
+        }
+        let Some(draft) = self.shortcut_draft.as_mut() else {
+            return;
+        };
         let target = match key {
-            "open_command_palette" => &mut self.config.shortcuts.open_command_palette,
-            "toggle_sidebar" => &mut self.config.shortcuts.toggle_sidebar,
-            "execute_tool" => &mut self.config.shortcuts.execute_tool,
-            "clear_input" => &mut self.config.shortcuts.clear_input,
-            "copy_output" => &mut self.config.shortcuts.copy_output,
-            "toggle_settings" => &mut self.config.shortcuts.toggle_settings,
-            "switch_tool" => &mut self.config.shortcuts.switch_tool,
-            "open_history" => &mut self.config.shortcuts.open_history,
-            "search" => &mut self.config.shortcuts.search,
-            "close_panel" => &mut self.config.shortcuts.close_panel,
-            "save_file" => &mut self.config.shortcuts.save_file,
-            "global_search" => &mut self.config.shortcuts.global_search,
-            "cycle_naming_case" => &mut self.config.shortcuts.cycle_naming_case,
-            "toggle_case" => &mut self.config.shortcuts.toggle_case,
-            "new_file" => &mut self.config.shortcuts.new_file,
-            "open_file" => &mut self.config.shortcuts.open_file,
-            "save_all" => &mut self.config.shortcuts.save_all,
-            "close_editor" => &mut self.config.shortcuts.close_editor,
-            "close_all_editors" => &mut self.config.shortcuts.close_all_editors,
-            "toggle_editor_sidebar" => &mut self.config.shortcuts.toggle_editor_sidebar,
-            "next_tab" => &mut self.config.shortcuts.next_tab,
-            "previous_tab" => &mut self.config.shortcuts.previous_tab,
-            "reopen_closed_tab" => &mut self.config.shortcuts.reopen_closed_tab,
-            "navigate_edit_back" => &mut self.config.shortcuts.navigate_edit_back,
-            "navigate_edit_forward" => &mut self.config.shortcuts.navigate_edit_forward,
-            "diff_prev_change" => &mut self.config.shortcuts.diff_prev_change,
-            "diff_next_change" => &mut self.config.shortcuts.diff_next_change,
+            "open_command_palette" => &mut draft.open_command_palette,
+            "toggle_sidebar" => &mut draft.toggle_sidebar,
+            "execute_tool" => &mut draft.execute_tool,
+            "clear_input" => &mut draft.clear_input,
+            "copy_output" => &mut draft.copy_output,
+            "toggle_settings" => &mut draft.toggle_settings,
+            "switch_tool" => &mut draft.switch_tool,
+            "open_history" => &mut draft.open_history,
+            "search" => &mut draft.search,
+            "close_panel" => &mut draft.close_panel,
+            "save_file" => &mut draft.save_file,
+            "global_search" => &mut draft.global_search,
+            "cycle_naming_case" => &mut draft.cycle_naming_case,
+            "toggle_case" => &mut draft.toggle_case,
+            "new_file" => &mut draft.new_file,
+            "open_file" => &mut draft.open_file,
+            "save_all" => &mut draft.save_all,
+            "close_editor" => &mut draft.close_editor,
+            "close_all_editors" => &mut draft.close_all_editors,
+            "toggle_editor_sidebar" => &mut draft.toggle_editor_sidebar,
+            "next_tab" => &mut draft.next_tab,
+            "previous_tab" => &mut draft.previous_tab,
+            "reopen_closed_tab" => &mut draft.reopen_closed_tab,
+            "navigate_edit_back" => &mut draft.navigate_edit_back,
+            "navigate_edit_forward" => &mut draft.navigate_edit_forward,
+            "diff_prev_change" => &mut draft.diff_prev_change,
+            "diff_next_change" => &mut draft.diff_next_change,
             _ => return,
         };
         target.clone_from(&combo);
-        let path = match key {
-            "open_command_palette" => "shortcuts.open_command_palette",
-            "toggle_sidebar" => "shortcuts.toggle_sidebar",
-            "execute_tool" => "shortcuts.execute_tool",
-            "clear_input" => "shortcuts.clear_input",
-            "copy_output" => "shortcuts.copy_output",
-            "toggle_settings" => "shortcuts.toggle_settings",
-            "switch_tool" => "shortcuts.switch_tool",
-            "open_history" => "shortcuts.open_history",
-            "search" => "shortcuts.search",
-            "close_panel" => "shortcuts.close_panel",
-            "save_file" => "shortcuts.save_file",
-            "global_search" => "shortcuts.global_search",
-            "cycle_naming_case" => "shortcuts.cycle_naming_case",
-            "toggle_case" => "shortcuts.toggle_case",
-            "new_file" => "shortcuts.new_file",
-            "open_file" => "shortcuts.open_file",
-            "save_all" => "shortcuts.save_all",
-            "close_editor" => "shortcuts.close_editor",
-            "close_all_editors" => "shortcuts.close_all_editors",
-            "toggle_editor_sidebar" => "shortcuts.toggle_editor_sidebar",
-            "next_tab" => "shortcuts.next_tab",
-            "previous_tab" => "shortcuts.previous_tab",
-            "reopen_closed_tab" => "shortcuts.reopen_closed_tab",
-            "navigate_edit_back" => "shortcuts.navigate_edit_back",
-            "navigate_edit_forward" => "shortcuts.navigate_edit_forward",
-            "diff_prev_change" => "shortcuts.diff_prev_change",
-            "diff_next_change" => "shortcuts.diff_next_change",
-            _ => return,
+        cx.notify();
+    }
+
+    /// 设置页显示的快捷键值:优先草稿,没有草稿时读已保存配置。
+    pub fn shortcut_edit_value(&self, key: &'static str) -> &str {
+        if let Some(draft) = self.shortcut_draft.as_ref() {
+            return match key {
+                "open_command_palette" => &draft.open_command_palette,
+                "toggle_sidebar" => &draft.toggle_sidebar,
+                "execute_tool" => &draft.execute_tool,
+                "clear_input" => &draft.clear_input,
+                "copy_output" => &draft.copy_output,
+                "toggle_settings" => &draft.toggle_settings,
+                "switch_tool" => &draft.switch_tool,
+                "open_history" => &draft.open_history,
+                "search" => &draft.search,
+                "close_panel" => &draft.close_panel,
+                "save_file" => &draft.save_file,
+                "global_search" => &draft.global_search,
+                "cycle_naming_case" => &draft.cycle_naming_case,
+                "toggle_case" => &draft.toggle_case,
+                "new_file" => &draft.new_file,
+                "open_file" => &draft.open_file,
+                "save_all" => &draft.save_all,
+                "close_editor" => &draft.close_editor,
+                "close_all_editors" => &draft.close_all_editors,
+                "toggle_editor_sidebar" => &draft.toggle_editor_sidebar,
+                "next_tab" => &draft.next_tab,
+                "previous_tab" => &draft.previous_tab,
+                "reopen_closed_tab" => &draft.reopen_closed_tab,
+                "navigate_edit_back" => &draft.navigate_edit_back,
+                "navigate_edit_forward" => &draft.navigate_edit_forward,
+                "diff_prev_change" => &draft.diff_prev_change,
+                "diff_next_change" => &draft.diff_next_change,
+                _ => "",
+            };
+        }
+        self.shortcut_value(key)
+    }
+
+    /// 「保存快捷键」:把草稿写入 config(整体覆盖 `shortcuts`),并重建全局键位。
+    pub fn save_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = self.shortcut_draft.take() else {
+            self.push_toast(
+                i18n::t(self.lang, "settings.no_changes_toast"),
+                ToastKind::Info,
+                window,
+                cx,
+            );
+            return;
         };
-        self.set_config_value(path, serde_json::Value::String(combo), window, cx);
+        self.config.shortcuts = draft;
+        let payload = serde_json::to_value(&self.config.shortcuts).unwrap_or_default();
+        self.set_config_value("shortcuts", payload, window, cx);
         crate::state::actions::apply_config(cx, &self.config.shortcuts);
+        self.push_toast(
+            i18n::t(self.lang, "settings.shortcuts_saved_toast"),
+            ToastKind::Success,
+            window,
+            cx,
+        );
         cx.notify();
     }
 
@@ -2743,6 +2812,7 @@ impl QraftShell {
             ("diff_next_change", defaults.diff_next_change.clone()),
         ];
         self.config.shortcuts = defaults;
+        self.shortcut_draft = None;
         for (key, value) in pairs {
             self.set_config_value(
                 match key {
@@ -3064,6 +3134,8 @@ impl QraftShell {
     /// 关闭当前浮层：先播 167ms 缩放 + 100ms 淡出，动画结束才清掉退场槽位。
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay_drag = None;
+        // 设置面板关闭即丢弃未保存的快捷键草稿(Tauri 表单同语义)。
+        self.shortcut_draft = None;
         let Some(overlay) = self.overlay.take() else {
             return;
         };
@@ -4051,7 +4123,7 @@ fn combo_from_keystroke(keystroke: &gpui::Keystroke) -> Option<String> {
 }
 
 /// `#RRGGBB` / `RRGGBB` → 0xRRGGBB；长度或十六进制非法返回 `None`。
-fn parse_accent_hex(raw: &str) -> Option<u32> {
+pub(crate) fn parse_accent_hex(raw: &str) -> Option<u32> {
     let hex = raw.trim().trim_start_matches('#');
     if hex.len() != 6 {
         return None;

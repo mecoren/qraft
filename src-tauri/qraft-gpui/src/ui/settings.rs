@@ -9,6 +9,7 @@
 //! 主题调色板与字体族写入 `prefs.json`（Tauri 侧对应 localStorage）。
 
 use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::checkbox::Checkbox;
 use gpui::component::color_picker::ColorPicker;
 use gpui::component::input::Input;
 use gpui::component::select::Select;
@@ -401,16 +402,22 @@ fn theme_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
 fn theme_card(shell: &QraftShell, palette: PaletteId, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let active = shell.palette() == palette;
-    let (swatch_light, swatch_dark) = if palette == PaletteId::System {
-        (
+    // 与 Tauri `ThemeCard` 同口径:左半强调色、右半背景色;System 用日夜背景,
+    // Custom 用当前自定义 accent + 暗色背景。
+    let (swatch_light, swatch_dark) = match palette {
+        PaletteId::System => (
             theme::token(PaletteId::Daylight, "background").unwrap_or(theme.background),
             theme::token(PaletteId::Obsidian, "background").unwrap_or(theme.background),
-        )
-    } else {
-        (
-            theme::token(palette, "card").unwrap_or(theme.popover),
+        ),
+        PaletteId::Custom => (
+            crate::ui::shell::parse_accent_hex(&shell.user_config().theme.accent_color)
+                .map_or(theme.primary, |value| gpui::Hsla::from(gpui::rgb(value))),
+            theme::token(PaletteId::Obsidian, "background").unwrap_or(theme.background),
+        ),
+        _ => (
+            theme::token(palette, "primary").unwrap_or(theme.primary),
             theme::token(palette, "background").unwrap_or(theme.background),
-        )
+        ),
     };
     let name = palette_name(shell.lang(), palette);
 
@@ -425,8 +432,15 @@ fn theme_card(shell: &QraftShell, palette: PaletteId, cx: &Context<QraftShell>) 
         .gap(px(8.))
         .p(px(12.))
         .rounded(px(6.))
+        .bg(theme.popover)
         .border_color(if active { theme.primary } else { theme.border })
-        .when(active, Styled::border_2)
+        .when(active, |this| {
+            // Tauri 选中态:border-primary + ring-2 ring-primary/20
+            this.border_1().shadow(vec![
+                gpui::BoxShadow::new(gpui::px(0.), gpui::px(0.), theme.primary.opacity(0.2))
+                    .spread_radius(gpui::px(2.)),
+            ])
+        })
         .when(!active, Styled::border_1)
         .hover(move |style| style.border_color(theme.primary))
         .on_click(cx.listener(move |this, _, window, cx| this.set_palette(palette, window, cx)))
@@ -655,14 +669,18 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .gap(px(12.))
         .child(field_label(i18n::t(lang, "settings.max_history"), theme))
         .child(Input::new(shell.max_history_input()).small().w_full())
-        .child(switch_row(
-            "settings-confirm-clear",
-            i18n::t(lang, "settings.confirm_clear"),
-            "",
-            shell.confirm_on_clear(),
-            QraftShell::toggle_confirm_on_clear,
-            cx,
-        ))
+        .child(
+            div().flex().items_center().gap(px(8.)).child(
+                Checkbox::new("settings-confirm-clear")
+                    .label(i18n::t(lang, "settings.confirm_clear"))
+                    .checked(shell.confirm_on_clear())
+                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                        if *checked != this.confirm_on_clear() {
+                            QraftShell::toggle_confirm_on_clear(this, window, cx);
+                        }
+                    })),
+            ),
+        )
         .child(field_label(i18n::t(lang, "settings.language_label"), theme))
         .child(Select::new(shell.language_select()).small().w_full())
         .child(
@@ -701,45 +719,53 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         })),
                 ),
         )
+        .into_any_element();
+
+    let footer = div()
+        .flex()
+        .gap(px(8.))
         .child(
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(
-                    Button::new("settings-general-save")
-                        .primary()
-                        .label(i18n::t(lang, "settings.save"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.save_general(window, cx);
-                        })),
-                )
-                .child(
-                    Button::new("settings-general-reset")
-                        .outline()
-                        .label(i18n::t(lang, "settings.reset"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.reset_general(window, cx);
-                        })),
-                ),
+            Button::new("settings-general-save")
+                .primary()
+                .label(i18n::t(lang, "settings.save"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.save_general(window, cx);
+                })),
+        )
+        .child(
+            Button::new("settings-general-reset")
+                .outline()
+                .label(i18n::t(lang, "settings.reset"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.reset_general(window, cx);
+                })),
         )
         .into_any_element();
 
-    section(
+    section_with_footer(
         "sliders-horizontal",
         i18n::t(lang, "settings.general_title"),
         i18n::t(lang, "settings.general_desc"),
         content,
+        footer,
         cx,
     )
 }
 
 fn tools_section(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>) -> AnyElement {
+    let theme = cx.theme();
     let lang = shell.lang();
     let tab = shell.settings_tools_tab();
 
+    // 与 Tauri `TabsList` 同形:muted 容器 + 选中项白底阴影,不是两个独立描边按钮。
     let tabs = div()
         .flex()
-        .gap(px(6.))
+        .items_center()
+        .gap(px(2.))
+        .h(px(36.))
+        .p(px(3.))
+        .rounded(px(10.))
+        .bg(theme.muted)
         .child(tools_tab_button(
             ToolsTab::Editor,
             i18n::t(lang, "settings.editor_title"),
@@ -763,8 +789,8 @@ fn tools_section(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShe
     div()
         .flex()
         .flex_col()
-        .gap(px(12.))
-        .child(tabs)
+        .gap(px(16.))
+        .child(div().flex().child(tabs))
         .child(body)
         .into_any_element()
 }
@@ -783,24 +809,35 @@ fn tools_tab_button(
         .flex()
         .items_center()
         .gap(px(6.))
-        .h(px(28.))
-        .px(px(10.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(if selected {
-            theme.primary
-        } else {
-            theme.border
-        })
-        .text_size(px(12.))
+        .h(px(30.))
+        .px(px(12.))
+        .rounded(px(7.))
+        .text_size(px(14.))
         .text_color(if selected {
-            theme.primary
-        } else {
             theme.foreground
+        } else {
+            theme.muted_foreground
         })
-        .when(selected, |this| this.bg(theme.primary.opacity(0.08)))
+        .when(selected, |this| {
+            this.bg(theme.background).shadow(vec![
+                gpui::BoxShadow::new(gpui::px(0.), gpui::px(1.), gpui::black().opacity(0.08))
+                    .blur_radius(gpui::px(2.)),
+            ])
+        })
+        .when(!selected, |this| {
+            this.hover(move |style| style.text_color(theme.foreground))
+        })
         .on_click(cx.listener(move |this, _, _, cx| this.set_settings_tools_tab(tab, cx)))
-        .child(Icon::empty().path(crate::ui::icon_path(icon)).size(px(14.)))
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(icon))
+                .size(px(16.))
+                .text_color(if selected {
+                    theme.primary
+                } else {
+                    theme.muted_foreground
+                }),
+        )
         .child(label)
         .into_any_element()
 }
@@ -810,7 +847,6 @@ fn editor_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
     let display = &shell.user_config().editor.display;
-    let insert_spaces = display.insert_spaces;
 
     let mut rows = div().flex().flex_col().gap(px(8.));
     let toggles: [(&'static str, &'static str, bool); 5] = [
@@ -847,6 +883,26 @@ fn editor_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             cx,
         ));
     }
+    // 字号 / 缩进宽度 / 缩进字符与开关行同构:说明在左、控件右对齐。
+    rows = rows
+        .child(select_row(
+            i18n::t(lang, "settings.editor_fontSize"),
+            i18n::t(lang, "settings.editor_fontSize_hint"),
+            shell.editor_font_size_select(),
+            cx,
+        ))
+        .child(select_row(
+            i18n::t(lang, "settings.editor_tabSize"),
+            i18n::t(lang, "settings.editor_tabSize_hint"),
+            shell.editor_tab_size_select(),
+            cx,
+        ))
+        .child(select_row(
+            i18n::t(lang, "settings.editor_insertSpaces"),
+            i18n::t(lang, "settings.editor_insertSpaces_hint"),
+            shell.editor_insert_spaces_select(),
+            cx,
+        ));
 
     let content = div()
         .flex()
@@ -857,36 +913,21 @@ fn editor_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             theme,
         ))
         .child(rows)
-        .child(field_label(
-            i18n::t(lang, "settings.editor_fontSize"),
-            theme,
-        ))
-        .child(
-            Select::new(shell.editor_font_size_select())
-                .small()
-                .w(px(120.)),
-        )
-        .child(field_label(i18n::t(lang, "settings.editor_tabSize"), theme))
-        .child(
-            Select::new(shell.editor_tab_size_select())
-                .small()
-                .w(px(120.)),
-        )
-        .child(switch_row(
-            "editor-insert-spaces",
-            i18n::t(lang, "settings.editor_insertSpaces"),
-            "",
-            display.insert_spaces,
-            move |this, window, cx| {
-                let value = !insert_spaces;
-                this.set_editor_display("insertSpaces", serde_json::Value::Bool(value), window, cx);
-            },
+        .into_any_element();
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(24.))
+        .child(section(
+            "file-code",
+            i18n::t(lang, "settings.editor_title"),
+            i18n::t(lang, "settings.editor_desc"),
+            content,
             cx,
         ))
         .child(naming_section(shell, cx))
-        .into_any_element();
-
-    content
+        .into_any_element()
 }
 
 /// 「命名风格」卡：启用项 + 循环顺序（对齐 Tauri 设置卡）。
@@ -962,20 +1003,10 @@ fn naming_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         );
     }
 
-    div()
+    let content = div()
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(field_label(
-            i18n::t(lang, "settings.editor_naming_title"),
-            theme,
-        ))
-        .child(
-            div()
-                .text_size(px(11.))
-                .text_color(theme.muted_foreground)
-                .child(i18n::t(lang, "settings.editor_naming_desc")),
-        )
         .child(field_label(
             i18n::t(lang, "settings.editor_enabled_label"),
             theme,
@@ -992,13 +1023,22 @@ fn naming_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "settings.editor_cycle_hint")),
         )
-        .into_any_element()
+        .into_any_element();
+
+    section(
+        "case-sensitive",
+        i18n::t(lang, "settings.editor_naming_title"),
+        i18n::t(lang, "settings.editor_naming_desc"),
+        content,
+        cx,
+    )
 }
 
 fn json_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
-    div()
+
+    let content = div()
         .flex()
         .flex_col()
         .gap(px(12.))
@@ -1012,54 +1052,78 @@ fn json_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             |this, _window, cx| this.toggle_json_use_tabs(cx),
             cx,
         ))
+        .into_any_element();
+
+    let footer = div()
+        .flex()
+        .gap(px(8.))
         .child(
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(
-                    Button::new("settings-json-save")
-                        .primary()
-                        .label(i18n::t(lang, "settings.save"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.save_json_prefs(window, cx);
-                        })),
-                )
-                .child(
-                    Button::new("settings-json-reset")
-                        .outline()
-                        .label(i18n::t(lang, "settings.reset"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.json_indent_input().update(cx, |state, cx| {
-                                state.set_value("2", window, cx);
-                            });
-                            if this.json_use_tabs() {
-                                this.toggle_json_use_tabs(cx);
-                            }
-                        })),
-                ),
+            Button::new("settings-json-save")
+                .primary()
+                .label(i18n::t(lang, "settings.save"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.save_json_prefs(window, cx);
+                })),
         )
-        .into_any_element()
+        .child(
+            Button::new("settings-json-reset")
+                .outline()
+                .label(i18n::t(lang, "settings.reset"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.json_indent_input().update(cx, |state, cx| {
+                        state.set_value("2", window, cx);
+                    });
+                    if this.json_use_tabs() {
+                        this.toggle_json_use_tabs(cx);
+                    }
+                })),
+        )
+        .into_any_element();
+
+    section_with_footer(
+        "braces",
+        i18n::t(lang, "settings.tools_tab_json_formatter"),
+        i18n::t(lang, "settings.json_formatter_desc"),
+        content,
+        footer,
+        cx,
+    )
 }
 
 fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
-    let mut grid = div().flex().flex_wrap().gap(px(12.));
+
+    let mut grid = div().grid().grid_cols(2).gap(px(16.));
     for (key, label_key) in QraftShell::SHORTCUT_FIELDS {
-        let value = shell.shortcut_value(key).to_string();
+        let value = shell.shortcut_edit_value(key).to_string();
         let capturing = shell.capturing_shortcut() == Some(key);
+        let mut label_row = div().flex().items_center().gap(px(4.)).child(
+            div()
+                .text_size(px(12.))
+                .text_color(theme.foreground)
+                .child(i18n::t(lang, label_key)),
+        );
+        // 与 Tauri 一致:搜索快捷键暂未接线,标签旁给出「暂未生效」徽标。
+        if key == "search" {
+            label_row = label_row.child(
+                div()
+                    .px(px(4.))
+                    .py(px(1.))
+                    .rounded(px(4.))
+                    .bg(theme.muted)
+                    .text_size(px(10.))
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t(lang, "settings.pending_badge")),
+            );
+        }
+
         let item = div()
-            .w(px(310.))
-            .flex_shrink_0()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(theme.foreground)
-                    .child(i18n::t(lang, label_key)),
-            )
+            .child(label_row)
             .child(
                 div()
                     .flex()
@@ -1125,11 +1189,17 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
         grid = grid.child(item);
     }
 
-    div()
+    let footer = div()
         .flex()
-        .flex_col()
-        .gap(px(12.))
-        .child(grid)
+        .gap(px(8.))
+        .child(
+            Button::new("settings-shortcuts-save")
+                .primary()
+                .label(i18n::t(lang, "settings.save_shortcuts"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.save_shortcuts(window, cx);
+                })),
+        )
         .child(
             Button::new("settings-shortcuts-reset")
                 .outline()
@@ -1138,7 +1208,16 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
                     this.reset_shortcuts(window, cx);
                 })),
         )
-        .into_any_element()
+        .into_any_element();
+
+    section_with_footer(
+        "keyboard",
+        i18n::t(lang, "settings.shortcut_title"),
+        i18n::t(lang, "settings.shortcut_desc"),
+        grid.into_any_element(),
+        footer,
+        cx,
+    )
 }
 
 fn field_label(label: &'static str, theme: &gpui::component::Theme) -> AnyElement {
@@ -1189,6 +1268,70 @@ fn switch_row(
                 .checked(checked)
                 .on_click(cx.listener(move |this, _, window, cx| toggle(this, window, cx))),
         )
+        .into_any_element()
+}
+
+/// 与开关行同构的下拉行：说明在左、控件右对齐（Tauri 设置页字号/缩进行）。
+fn select_row(
+    label: &'static str,
+    hint: &'static str,
+    select: &gpui::Entity<
+        gpui::component::select::SelectState<
+            gpui::component::searchable_list::SearchableVec<String>,
+        >,
+    >,
+    cx: &Context<QraftShell>,
+) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(16.))
+        .px(px(12.))
+        .py(px(8.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .flex_col()
+                .gap(px(2.))
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.foreground)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme.muted_foreground)
+                        .child(hint),
+                ),
+        )
+        .child(Select::new(select).small().w(px(96.)).flex_shrink_0())
+        .into_any_element()
+}
+
+/// 分区卡片 + 卡片外动作行（Tauri 表单的 Save/Reset 位于 Card 之外）。
+fn section_with_footer(
+    icon: &'static str,
+    title: &'static str,
+    desc: &'static str,
+    content: AnyElement,
+    footer: AnyElement,
+    cx: &Context<QraftShell>,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(24.))
+        .child(section(icon, title, desc, content, cx))
+        .child(footer)
         .into_any_element()
 }
 
