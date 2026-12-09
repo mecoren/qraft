@@ -10,7 +10,8 @@
  *   node scripts/gen-gpui-regex-data.mjs          # 写入
  *   node scripts/gen-gpui-regex-data.mjs --check  # 校验生成物新鲜度
  */
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,6 +24,14 @@ const OUT = join(
   "logic",
   "regex_data_generated.rs",
 );
+
+/** 用仓库 rustfmt 规则格式化生成物，保证 `cargo fmt --check` 稳定。 */
+function rustfmt(path) {
+  spawnSync("rustfmt", ["--edition", "2024", path], {
+    cwd: resolve(ROOT, "src-tauri"),
+    stdio: "ignore",
+  });
+}
 
 const source = readFileSync(join(ROOT, "src", "tools", "regex-lab", "quick-reference.ts"), "utf8");
 const templates = JSON.parse(readFileSync(join(ROOT, "src", "lib", "regex-templates.json"), "utf8"));
@@ -123,7 +132,12 @@ const output = lines.join("\n");
 const check = process.argv.includes("--check");
 if (check) {
   const current = existsSync(OUT) ? readFileSync(OUT, "utf8") : "";
-  if (current !== output) {
+  const temp = `${OUT}.check`;
+  writeFileSync(temp, output);
+  rustfmt(temp);
+  const formatted = readFileSync(temp, "utf8");
+  rmSync(temp, { force: true });
+  if (current !== formatted) {
     console.error(`生成物过期：${OUT}`);
     process.exit(1);
   }
@@ -132,5 +146,6 @@ if (check) {
   );
 } else {
   writeFileSync(OUT, output);
+  rustfmt(OUT);
   console.log(`regex data written: ${OUT}`);
 }

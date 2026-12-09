@@ -245,3 +245,29 @@ thin LTO + codegen-units=1，strip；45.7 MB exe）。测量脚本
 - RSS 75.2 MB ≤100 MB；空闲 CPU 0.16% ≤1.0%；43 工具冒烟 `TOTAL 43 FAIL 0` ×2。
 - 与上一小节（改动前二进制 267.5ms/74.6MB）相比，新增功能未造成可测回退；
   外部可见的波动来自系统负载，双方同条件对照为同一档位。
+
+## 第十三轮 · 最终复测（2026-12-09）
+
+> §6 差异清零后的 release（60.1 MB）复测；口径同上（首帧 trace + 8s RSS + 10s CPU），
+> 同机 Argus 0.8.0 同条件对照（`--identifier dev.argus.taskmanager.perfprobe`）。
+
+| 程序 | 轮次 | external | first-frame | RSS | idleCpu |
+| ---- | ---- | -------- | ----------- | --- | ------- |
+| qraft | 1 | 371 ms | 283 ms | 75.4 MB | 0.00% |
+| qraft | 2 | 249 ms | 274 ms | 75.3 MB | 0.00% |
+| qraft | 3 | 263 ms | 289 ms | 75.3 MB | 0.16% |
+| Argus | 1 | 569 ms | — | 129.0 MB | 2.97% |
+| Argus | 2 | 317 ms | — | 128.3 MB | 4.06% |
+| Argus | 3 | 271 ms | — | 127.5 MB | 3.59% |
+
+### 中位对照
+
+| 指标 | Argus | qraft | 比值 | 判定 |
+| ---- | ----- | ----- | ---- | ---- |
+| 外部可见 | 317 ms | 263 ms | 0.83 | qraft 快 17% |
+| first-frame | — | 283 ms | — | ≤550 ms ✓ |
+| RSS | 128.3 MB | 75.3 MB | 0.59 | ≤100 MB ✓ |
+| 空闲 CPU | 3.59% | 0.00% | — | ≤1.0% ✓ |
+
+- 43 工具冒烟 `TOTAL 43 FAIL 0` ×2；新增搜索索引/正则数据为静态表，未造成可测回退。
+- 相对第十二轮（304 ms / 75.2 MB），external 与 RSS 持平、首帧更低。

@@ -9,7 +9,8 @@
  *   node scripts/gen-gpui-search.mjs
  *   node scripts/gen-gpui-search.mjs --check
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -17,6 +18,14 @@ import ts from "typescript";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE = resolve(ROOT, "src/lib/search-anchors.ts");
 const OUT = resolve(ROOT, "src-tauri/qraft-gpui/src/catalog/search_generated.rs");
+
+/** 用仓库 rustfmt 规则格式化生成物，保证 `cargo fmt --check` 稳定。 */
+function rustfmt(path) {
+  spawnSync("rustfmt", ["--edition", "2024", path], {
+    cwd: resolve(ROOT, "src-tauri"),
+    stdio: "ignore",
+  });
+}
 
 const text = readFileSync(SOURCE, "utf8");
 const file = ts.createSourceFile("search-anchors.ts", text, ts.ScriptTarget.Latest, true);
@@ -220,7 +229,12 @@ lines.push("");
 const output = lines.join("\n");
 if (process.argv.includes("--check")) {
   const current = existsSync(OUT) ? readFileSync(OUT, "utf8") : "";
-  if (current !== output) {
+  const temp = `${OUT}.check`;
+  writeFileSync(temp, output);
+  rustfmt(temp);
+  const formatted = readFileSync(temp, "utf8");
+  rmSync(temp, { force: true });
+  if (current !== formatted) {
     console.error(`生成物过期：${OUT}`);
     process.exit(1);
   }
@@ -229,6 +243,7 @@ if (process.argv.includes("--check")) {
   );
 } else {
   writeFileSync(OUT, output);
+  rustfmt(OUT);
   console.log(
     `search index written: ${anchorRows.length} anchors / ${fieldRows.length} fields / ${pageRows.length} pages`,
   );
