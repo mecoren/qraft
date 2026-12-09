@@ -20,8 +20,8 @@ use gpui::component::{ActiveTheme, Icon, IndexPath, Theme, ThemeMode};
 use gpui::{
     Animation, AnimationExt as _, AnyWindowHandle, AppContext as _, Bounds, Context, Entity,
     Focusable, InteractiveElement, IntoElement, ParentElement, Point, Render,
-    StatefulInteractiveElement, Styled, Subscription, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions, div, px, size,
+    StatefulInteractiveElement, Styled, Subscription, Window, WindowBounds, WindowOptions, div, px,
+    size,
 };
 
 use crate::catalog::{self, Entry};
@@ -1073,6 +1073,30 @@ impl QraftShell {
 
     pub const fn tool_view(&self) -> Option<&Entity<ToolView>> {
         self.tool_view.as_ref()
+    }
+
+    /// 全局 Ctrl+Enter：转发给当前工具视图。
+    pub fn tool_shortcut_execute(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.tool_view.clone() else {
+            return;
+        };
+        view.update(cx, |view, cx| view.shortcut_execute(window, cx));
+    }
+
+    /// 全局 Ctrl+L：转发给当前工具视图。
+    pub fn tool_shortcut_clear_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.tool_view.clone() else {
+            return;
+        };
+        view.update(cx, |view, cx| view.shortcut_clear_input(window, cx));
+    }
+
+    /// 全局 Ctrl+Shift+C：转发给当前工具视图。
+    pub fn tool_shortcut_copy_output(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.tool_view.clone() else {
+            return;
+        };
+        view.update(cx, ToolView::shortcut_copy_output);
     }
 
     /// 取常驻的工具视图；首次打开时创建并缓存。
@@ -2808,7 +2832,7 @@ impl QraftShell {
                 traffic_light_position: None,
             }),
             app_owns_titlebar_drag: true,
-            window_background: WindowBackgroundAppearance::MicaBackdrop,
+            window_background: crate::platform::window_background(),
             window_min_size: Some(size(px(480.), px(360.))),
             inactive_frame_interval: None,
             ..Default::default()
@@ -3084,6 +3108,21 @@ impl Render for QraftShell {
             .on_action(cx.listener(|this, _: &actions::ClosePanel, window, cx| {
                 if !this.is_popout() {
                     this.close_panel(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &actions::ExecuteTool, window, cx| {
+                if !this.is_popout() {
+                    this.tool_shortcut_execute(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &actions::ClearInput, window, cx| {
+                if !this.is_popout() {
+                    this.tool_shortcut_clear_input(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &actions::CopyOutput, _, cx| {
+                if !this.is_popout() {
+                    this.tool_shortcut_copy_output(cx);
                 }
             }))
             .on_action(
@@ -4148,6 +4187,39 @@ mod tests {
             window.draw(cx).clear(cx);
             assert_eq!(shell.read(cx).overlay(), None);
         });
+    }
+
+    #[gpui::test]
+    fn tool_shortcuts_execute_clear_and_copy(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.open_tool("nanoid_generator", window, cx);
+            });
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+            window.draw(cx).clear(cx);
+        });
+
+        // Ctrl+Enter 生成，Ctrl+Shift+C 复制当前工具输出。
+        cx.simulate_keystrokes(any, "ctrl-enter");
+        cx.simulate_keystrokes(any, "ctrl-shift-c");
+        let copied = cx.update(|cx| {
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .is_some_and(|text| !text.is_empty())
+        });
+        assert!(copied, "Ctrl+Enter 后 Ctrl+Shift+C 应复制生成结果");
+
+        // Ctrl+L 清空输出。
+        cx.simulate_keystrokes(any, "ctrl-l");
+        let output = cx.update(|cx| {
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.read(cx).test_shortcut_output(cx).unwrap_or_default()
+        });
+        assert!(output.is_empty(), "Ctrl+L 后输出应为空");
     }
 
     #[gpui::test]

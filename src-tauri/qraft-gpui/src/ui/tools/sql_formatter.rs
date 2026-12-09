@@ -210,6 +210,21 @@ impl SqlFormatterView {
         .detach();
     }
 
+    /// 全局 Ctrl+L：清空输入并立即重算（空输入清空输出）。
+    pub fn shortcut_clear_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.run_now(cx);
+    }
+
+    /// 全局 Ctrl+Shift+C：复制当前输出。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        let text = self.output.read(cx).value().to_string();
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     /// 按当前输入与配置格式化；空输入清空输出，失败走统一错误条并保留上次结果。
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let text = self.input.read(cx).value().to_string();

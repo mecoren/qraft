@@ -95,6 +95,30 @@ impl NanoidGeneratorView {
             .clamp(1, 500)
     }
 
+    /// 全局 Ctrl+Enter：重新生成。
+    pub fn shortcut_execute(&self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.generate(window, cx);
+    }
+
+    /// 全局 Ctrl+L：清空结果。
+    pub fn shortcut_clear_input(&self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.output            .update(cx, |state, cx| state.set_value("", window, cx));
+    }
+
+    /// 全局 Ctrl+Shift+C：复制结果。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        let text = self.output.read(cx).value().to_string();
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
+    /// 测试用：当前结果文本（快捷键清空断言）。
+    #[cfg(test)]
+    pub fn test_output(&self, cx: &gpui::App) -> String {
+        self.output.read(cx).value().to_string()
+    }
+
     pub fn generate(&self, window: &mut Window, cx: &mut Context<ToolView>) {
         let alphabet = self.alphabet_value(cx);
         if !validate_alphabet(&alphabet) {

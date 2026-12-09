@@ -127,6 +127,82 @@ impl ToolView {
         }
     }
 
+    /// 全局 Ctrl+Enter：触发当前工具的主执行动作；未注册的工具忽略。
+    pub fn shortcut_execute(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self {
+            Self::Base64(view) => view.shortcut_execute(window, cx),
+            Self::Hash(view) => view.shortcut_execute(window, cx),
+            Self::JsonFormatter(view) => view.shortcut_execute(window, cx),
+            Self::Nanoid(view) => view.shortcut_execute(window, cx),
+            Self::Ulid(view) => view.shortcut_execute(window, cx),
+            Self::Uuid(view) => view.shortcut_execute(window, cx),
+            _ => {}
+        }
+    }
+
+    /// 全局 Ctrl+L：清空当前工具的输入区；未注册的工具忽略。
+    pub fn shortcut_clear_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self {
+            Self::Base64(view) => view.shortcut_clear_input(window, cx),
+            Self::Gzip(view) => view.shortcut_clear_input(window, cx),
+            Self::Html(view) => view.shortcut_clear_input(window, cx),
+            Self::Sql(view) => view.shortcut_clear_input(window, cx),
+            Self::Xml(view) => view.shortcut_clear_input(window, cx),
+            Self::Yaml(view) => view.shortcut_clear_input(window, cx),
+            Self::Toml(view) => view.shortcut_clear_input(window, cx),
+            Self::JsonCsv(view) => view.shortcut_clear_input(window, cx),
+            Self::Jwt(view) => view.shortcut_clear_input(window, cx),
+            Self::Aes(view) => view.shortcut_clear_input(window, cx),
+            Self::BasicAuth(view) => view.shortcut_clear_input(window, cx),
+            Self::Hmac(view) => view.shortcut_clear_input(window, cx),
+            Self::Otp(view) => view.shortcut_clear_input(window, cx),
+            Self::Ipv4(view) => view.shortcut_clear_input(window, cx),
+            Self::Hash(view) => view.shortcut_clear_input(window, cx),
+            Self::Nanoid(view) => view.shortcut_clear_input(window, cx),
+            Self::Ulid(view) => view.shortcut_clear_input(window, cx),
+            Self::Uuid(view) => view.shortcut_clear_input(window, cx),
+            Self::JsonArrayTable(view) => view.shortcut_clear_input(window, cx),
+            Self::JsonFormatter(view) => view.shortcut_clear_input(window, cx),
+            _ => {}
+        }
+    }
+
+    /// 全局 Ctrl+Shift+C：复制当前工具的输出；未注册的工具忽略。
+    pub fn shortcut_copy_output(&mut self, cx: &mut Context<Self>) {
+        match self {
+            Self::Base64(view) => view.shortcut_copy_output(cx),
+            Self::Gzip(view) => view.shortcut_copy_output(cx),
+            Self::Html(view) => view.shortcut_copy_output(cx),
+            Self::Sql(view) => view.shortcut_copy_output(cx),
+            Self::Xml(view) => view.shortcut_copy_output(cx),
+            Self::Yaml(view) => view.shortcut_copy_output(cx),
+            Self::Toml(view) => view.shortcut_copy_output(cx),
+            Self::JsonCsv(view) => view.shortcut_copy_output(cx),
+            Self::Jwt(view) => view.shortcut_copy_output(cx),
+            Self::Aes(view) => view.shortcut_copy_output(cx),
+            Self::BasicAuth(view) => view.shortcut_copy_output(cx),
+            Self::Hmac(view) => view.shortcut_copy_output(cx),
+            Self::Otp(view) => view.shortcut_copy_output(cx),
+            Self::Ipv4(view) => view.shortcut_copy_output(cx),
+            Self::Hash(view) => view.shortcut_copy_output(cx),
+            Self::Nanoid(view) => view.shortcut_copy_output(cx),
+            Self::Ulid(view) => view.shortcut_copy_output(cx),
+            Self::Uuid(view) => view.shortcut_copy_output(cx),
+            Self::JsonArrayTable(view) => view.shortcut_copy_output(cx),
+            Self::JsonFormatter(view) => view.shortcut_copy_output(cx),
+            _ => {}
+        }
+    }
+
+    /// 测试用：读取已接入快捷键的工具输出（目前覆盖 `NanoID` 清空断言）。
+    #[cfg(test)]
+    pub fn test_shortcut_output(&self, cx: &gpui::App) -> Option<String> {
+        match self {
+            Self::Nanoid(view) => Some(view.test_output(cx)),
+            _ => None,
+        }
+    }
+
     /// 文本编辑器菜单动作转发：打开文件夹。
     pub fn editor_open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Self::TextEditor(view) = self {

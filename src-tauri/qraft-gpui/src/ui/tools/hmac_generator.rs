@@ -129,6 +129,24 @@ impl HmacView {
         }
     }
 
+    /// 全局 Ctrl+L：清空消息、密钥与结果。
+    pub fn shortcut_clear_input(&self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.message
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.secret
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.output
+            .update(cx, |state, cx| state.set_value("", window, cx));
+    }
+
+    /// 全局 Ctrl+Shift+C：复制结果。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        let text = self.output.read(cx).value().to_string();
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     pub fn run(&self, window: &mut Window, cx: &mut Context<ToolView>) {
         let message = self.message.read(cx).value().to_string();
         let secret = self.secret.read(cx).value().to_string();

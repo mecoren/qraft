@@ -166,6 +166,17 @@ impl JsonArrayTableView {
         });
     }
 
+    /// 全局 Ctrl+L：清空输入（表格与错误随输入清空）。
+    pub fn shortcut_clear_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+    }
+
+    /// 全局 Ctrl+Shift+C：复制 TSV 表格。
+    pub fn shortcut_copy_output(&mut self, cx: &mut Context<ToolView>) {
+        self.copy_tsv(cx);
+    }
+
     /// TSV 导出文本（含表头，字段按 Excel 口径转义）；无数据时为 `None`。
     fn tsv(&self) -> Option<String> {
         let table = self.table.as_ref()?;

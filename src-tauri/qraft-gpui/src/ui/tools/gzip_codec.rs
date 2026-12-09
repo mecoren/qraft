@@ -70,6 +70,23 @@ impl GzipCodecView {
         }
     }
 
+    /// 全局 Ctrl+L：清空输入与结果。
+    pub fn shortcut_clear_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.clear_output(window, cx);
+        self.error = None;
+        cx.notify();
+    }
+
+    /// 全局 Ctrl+Shift+C：复制文本输出。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        let text = self.output.read(cx).value().to_string();
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     /// 按当前方向转换：空输入清空输出，超限与失败走错误条。
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let text = self.input.read(cx).value().to_string();

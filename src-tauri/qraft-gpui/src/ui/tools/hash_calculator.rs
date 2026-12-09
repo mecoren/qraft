@@ -165,6 +165,42 @@ impl HashCalculatorView {
         .to_string()
     }
 
+    /// 全局 Ctrl+Enter：按当前模式计算（文本或已选文件）。
+    pub fn shortcut_execute(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        match self.mode {
+            HashMode::Text => self.compute_text(window, cx),
+            HashMode::File => {
+                if let Some(path) = self.file_path.clone() {
+                    self.start_file_hash(path, window, cx);
+                }
+            }
+        }
+    }
+
+    /// 全局 Ctrl+L：清空输入、文件选择与结果。
+    pub fn shortcut_clear_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.cancel_file_hash(cx);
+        self.input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.output
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.file_path = None;
+        self.file_size = 0;
+        self.file_processed = 0;
+        self.file_total = 0;
+        self.file_percent = 0;
+        self.error = None;
+        cx.notify();
+    }
+
+    /// 全局 Ctrl+Shift+C：复制十六进制结果。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        let text = self.output.read(cx).value().to_string();
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     /// 文本模式：把输入文本交给后端计算哈希。
     pub fn compute_text(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         if self.loading {

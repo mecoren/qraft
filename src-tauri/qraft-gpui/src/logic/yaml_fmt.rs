@@ -19,14 +19,98 @@ pub enum Indent {
     Minify,
 }
 
+/// 解析统计（仅成功格式化后展示）：文档数、键总数、最大嵌套深度。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stats {
+    pub documents: usize,
+    pub keys: usize,
+    pub depth: usize,
+}
+
+/// 格式化错误：保留 `serde_yaml` 的行列定位（序列化错误通常没有）。
+#[derive(Clone, Debug)]
+pub struct FormatError {
+    pub message: String,
+    pub line: Option<usize>,
+    pub column: Option<usize>,
+}
+
+impl From<serde_yaml::Error> for FormatError {
+    fn from(error: serde_yaml::Error) -> Self {
+        let location = error.location();
+        let line = location.as_ref().map(serde_yaml::Location::line);
+        let column = location.as_ref().map(serde_yaml::Location::column);
+        Self {
+            message: error.to_string(),
+            line,
+            column,
+        }
+    }
+}
+
+impl From<serde_json::Error> for FormatError {
+    fn from(error: serde_json::Error) -> Self {
+        Self {
+            message: error.to_string(),
+            line: None,
+            column: None,
+        }
+    }
+}
+
 /// 格式化 YAML；空输入返回空串（默认 2 空格缩进）。
 #[cfg(test)]
-pub fn format(text: &str, sort_keys: bool) -> Result<String, String> {
+pub fn format(text: &str, sort_keys: bool) -> Result<String, FormatError> {
     format_with(text, sort_keys, Indent::Two)
 }
 
+/// 解析统计；空输入返回全零，任一文档解析失败返回 `None`。
+pub fn inspect(text: &str) -> Option<Stats> {
+    if text.trim().is_empty() {
+        return Some(Stats {
+            documents: 0,
+            keys: 0,
+            depth: 0,
+        });
+    }
+
+    let mut stats = Stats {
+        documents: 0,
+        keys: 0,
+        depth: 0,
+    };
+    for document in split_documents(text) {
+        stats.documents += 1;
+        if document.trim().is_empty() {
+            continue;
+        }
+        let deserializer = serde_yaml::Deserializer::from_str(document).next()?;
+        let value = Value::deserialize(deserializer).ok()?;
+        walk(&value, 0, &mut stats);
+    }
+    Some(stats)
+}
+
+fn walk(value: &Value, level: usize, stats: &mut Stats) {
+    stats.depth = stats.depth.max(level);
+    match value {
+        Value::Mapping(mapping) => {
+            stats.keys += mapping.len();
+            for value in mapping.values() {
+                walk(value, level + 1, stats);
+            }
+        }
+        Value::Sequence(sequence) => {
+            for value in sequence {
+                walk(value, level + 1, stats);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// 格式化 YAML，并按缩进模式输出。
-pub fn format_with(text: &str, sort_keys: bool, indent: Indent) -> Result<String, String> {
+pub fn format_with(text: &str, sort_keys: bool, indent: Indent) -> Result<String, FormatError> {
     if text.trim().is_empty() {
         return Ok(String::new());
     }
@@ -41,24 +125,27 @@ pub fn format_with(text: &str, sort_keys: bool, indent: Indent) -> Result<String
         let mut value = Value::deserialize(
             serde_yaml::Deserializer::from_str(document)
                 .next()
-                .ok_or_else(|| "empty document".to_string())?,
-        )
-        .map_err(|error| error.to_string())?;
+                .ok_or_else(|| FormatError {
+                    message: "empty document".to_string(),
+                    line: None,
+                    column: None,
+                })?,
+        )?;
         if sort_keys {
             sort_mapping(&mut value);
         }
         match indent {
             Indent::Minify => {
                 // JSON 是 YAML 的子集，单行输出即最简形式；注释与锚点丢失同 Tauri 压缩档。
-                output.push_str(&serde_json::to_string(&value).map_err(|error| error.to_string())?);
+                output.push_str(&serde_json::to_string(&value)?);
                 output.push('\n');
             }
             Indent::Two => {
-                let formatted = serde_yaml::to_string(&value).map_err(|error| error.to_string())?;
+                let formatted = serde_yaml::to_string(&value)?;
                 output.push_str(&reattach_comments(document, &formatted));
             }
             Indent::Four => {
-                let formatted = serde_yaml::to_string(&value).map_err(|error| error.to_string())?;
+                let formatted = serde_yaml::to_string(&value)?;
                 let spaced = reindent_two_to_four(&formatted);
                 output.push_str(&reattach_comments(document, &spaced));
             }
@@ -330,6 +417,39 @@ mod tests {
     fn rejects_invalid_yaml() {
         assert!(format("a: [1,", false).is_err());
         assert_eq!(format("   ", false).unwrap(), "");
+    }
+
+    #[test]
+    fn error_reports_line_and_column() {
+        let error = format("a: 1\nb: [1,\n", false).unwrap_err();
+        assert!(error.line.is_some(), "expected a line number");
+        assert!(error.column.is_some(), "expected a column number");
+    }
+
+    #[test]
+    fn stats_count_documents_keys_and_depth() {
+        let stats = inspect("a:\n  b:\n    - c: 1\n      d: 2\nz: 3\n").unwrap();
+        assert_eq!(stats.documents, 1);
+        assert_eq!(stats.keys, 5);
+        assert_eq!(stats.depth, 4);
+
+        let docs = inspect("a: 1\n---\nb: 2\n").unwrap();
+        assert_eq!(docs.documents, 2);
+        assert_eq!(docs.keys, 2);
+        assert_eq!(docs.depth, 1);
+    }
+
+    #[test]
+    fn stats_reject_invalid_and_accept_empty() {
+        assert!(inspect("a: [unclosed\n").is_none());
+        assert_eq!(
+            inspect(""),
+            Some(Stats {
+                documents: 0,
+                keys: 0,
+                depth: 0,
+            })
+        );
     }
 
     #[test]

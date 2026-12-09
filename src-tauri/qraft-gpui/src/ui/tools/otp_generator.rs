@@ -168,6 +168,21 @@ impl OtpGeneratorView {
         })
     }
 
+    /// 全局 Ctrl+L：清空密钥与验证码输入。
+    pub fn shortcut_clear_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        for field in [&self.secret, &self.verify_code] {
+            field.update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        cx.notify();
+    }
+
+    /// 全局 Ctrl+Shift+C：复制当前口令（密钥非法/为空时不覆盖剪贴板）。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        if let Ok(code) = self.current_code(cx) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code));
+        }
+    }
+
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();

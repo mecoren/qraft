@@ -41,7 +41,10 @@ actions!(
         EditorPrevTab,
         EditorReopenClosed,
         EditorNavBack,
-        EditorNavForward
+        EditorNavForward,
+        ExecuteTool,
+        ClearInput,
+        CopyOutput
     ]
 );
 
@@ -66,6 +69,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-,", OpenSettings, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-h", OpenHistory, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-shift-f", FocusSearch, Some(KEY_CONTEXT)),
+        // 工具级操作：作用于当前激活工具（与 Tauri `useShortcut` 三项一致）。
+        KeyBinding::new("ctrl-enter", ExecuteTool, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-l", ClearInput, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-c", CopyOutput, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-n", EditorNewTab, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-o", EditorOpenFile, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-s", EditorSaveFile, Some(EDITOR_KEY_CONTEXT)),
@@ -131,6 +138,7 @@ pub fn init(cx: &mut App) {
 /// 保留 gpui-component 的输入框/编辑器默认键位。
 ///
 /// 设置页保存或恢复默认后调用，避免「录制了新键位但仍是旧绑定」。
+#[allow(clippy::too_many_lines)] // 一张扁平的动作 → 键位映射表，拆开反而难核对
 pub fn apply_config(cx: &App, shortcuts: &qraft_runtime::store::config::ShortcutBinding) {
     let keep: Vec<KeyBinding> = {
         let keymap = cx.key_bindings();
@@ -187,6 +195,9 @@ pub fn apply_config(cx: &App, shortcuts: &qraft_runtime::store::config::Shortcut
     );
     add(&shortcuts.open_history, Box::new(OpenHistory), KEY_CONTEXT);
     add(&shortcuts.global_search, Box::new(FocusSearch), KEY_CONTEXT);
+    add(&shortcuts.execute_tool, Box::new(ExecuteTool), KEY_CONTEXT);
+    add(&shortcuts.clear_input, Box::new(ClearInput), KEY_CONTEXT);
+    add(&shortcuts.copy_output, Box::new(CopyOutput), KEY_CONTEXT);
     // Esc 由根节点 key_down 处理（避免抢占输入框/浮层的 Esc 语义）；
     // 用户改成其它组合时才注册成 action。
     if shortcuts.close_panel != "Esc" && !shortcuts.close_panel.is_empty() {
@@ -243,7 +254,7 @@ pub fn apply_config(cx: &App, shortcuts: &qraft_runtime::store::config::Shortcut
 
 /// 是否为本应用注册的动作（重绑定时整体替换）。
 fn is_qraft_action(action: &dyn gpui::Action) -> bool {
-    const NAMES: [&str; 23] = [
+    const NAMES: [&str; 26] = [
         "ToggleSidebar",
         "ToggleCommandPalette",
         "OpenSettings",
@@ -266,6 +277,9 @@ fn is_qraft_action(action: &dyn gpui::Action) -> bool {
         "EditorReopenClosed",
         "EditorNavBack",
         "EditorNavForward",
+        "ExecuteTool",
+        "ClearInput",
+        "CopyOutput",
         "SendToTool",
     ];
     let name = action.name();

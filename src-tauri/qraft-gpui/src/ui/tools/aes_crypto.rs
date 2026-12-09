@@ -72,6 +72,26 @@ impl AesCryptoView {
         }
     }
 
+    /// 全局 Ctrl+L：清空文本、密钥与结果（Tauri 同样重置三者）。
+    pub fn shortcut_clear_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.key
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.output
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.error = None;
+        cx.notify();
+    }
+
+    /// 全局 Ctrl+Shift+C：复制结果文本。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        let text = self.output.read(cx).value().to_string();
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     /// 按当前方向与密钥来源计算；输入或密钥不齐时清空且不报错。
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let text = self.input.read(cx).value().to_string();

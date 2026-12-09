@@ -635,6 +635,24 @@ impl JsonFormatterView {
         &self.active_tab().output
     }
 
+    /// 全局 Ctrl+Enter：立即格式化当前文档。
+    pub fn shortcut_execute(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.format(window, cx);
+    }
+
+    /// 全局 Ctrl+L：清空当前文档（仅当前标签，与 Tauri 一致）。
+    pub fn shortcut_clear_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.clear(window, cx);
+    }
+
+    /// 全局 Ctrl+Shift+C：复制当前文档的格式化输出。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        let text = self.output().read(cx).value().to_string();
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     /// 新建标签页（空文档，标题按创建序号递增）。
     pub fn add_tab(&mut self, _lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
         self.add_tab_inner(window, cx);

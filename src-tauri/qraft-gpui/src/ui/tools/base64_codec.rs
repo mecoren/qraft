@@ -529,6 +529,26 @@ impl Base64View {
         self.mode(cx).file
     }
 
+    /// 全局 Ctrl+Enter：按当前模式执行编解码（文本或文件）。
+    pub fn shortcut_execute(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.run(window, cx);
+    }
+
+    /// 全局 Ctrl+L：清空输入与上一次结果（文件模式下并清空已选文件）。
+    pub fn shortcut_clear_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.set_handoff_text(String::new(), window, cx);
+        self.file_name = None;
+        self.file_bytes = None;
+    }
+
+    /// 全局 Ctrl+Shift+C：复制文本输出；空输出不覆盖剪贴板。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        let text = self.output.read(cx).value().to_string();
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     /// 执行文本模式（经后端）或文件模式（本地编码 / 后端二进制解码）。
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         self.error = None;

@@ -96,6 +96,21 @@ impl XmlFormatterView {
         }
     }
 
+    /// 全局 Ctrl+L：清空输入并重新格式化（输出随输入清空）。
+    pub fn shortcut_clear_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.run(window, cx);
+    }
+
+    /// 全局 Ctrl+Shift+C：复制当前输出。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        let text = self.output.read(cx).value().to_string();
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let text = self.input.read(cx).value().to_string();
         match format_with(&text, self.mode(cx), self.attr_newline) {

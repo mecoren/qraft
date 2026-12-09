@@ -6,8 +6,7 @@
 
 use anyhow::Result;
 use gpui::{
-    App, AppContext, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, px, size,
+    App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowKind, WindowOptions, px, size,
 };
 
 use crate::state::prefs::PrefsStore;
@@ -55,7 +54,7 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
         // 自定义标题栏拖拽由 `WindowControlArea::Drag` 承担；macOS 需要 AppKit
         // 知道标题栏归应用所有，否则双击最大化会执行两次。
         app_owns_titlebar_drag: true,
-        window_background: WindowBackgroundAppearance::MicaBackdrop,
+        window_background: crate::platform::window_background(),
         window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
         // 与 Argus 一致：失焦窗口不按 30Hz 重绘；需要帧时由内容显式请求。
         inactive_frame_interval: None,

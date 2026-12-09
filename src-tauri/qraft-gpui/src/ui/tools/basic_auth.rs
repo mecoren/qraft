@@ -80,6 +80,23 @@ impl BasicAuthView {
         }
     }
 
+    /// 全局 Ctrl+L：清空两项凭据与编码输入。
+    pub fn shortcut_clear_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        for field in [&self.username, &self.password, &self.encoded] {
+            field.update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        self.error = None;
+        cx.notify();
+    }
+
+    /// 全局 Ctrl+Shift+C：复制编码后的 Authorization 头。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        let text = self.output.read(cx).value().to_string();
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     /// 按当前方向重算：编码要求两项凭据齐全，解码空输入保持空态。
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         self.error = None;

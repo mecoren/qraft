@@ -107,6 +107,21 @@ impl Ipv4SubnetView {
         });
     }
 
+    /// 全局 Ctrl+L：清空 CIDR 输入并重算（结果随输入清空）。
+    pub fn shortcut_clear_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.run(window, cx);
+    }
+
+    /// 全局 Ctrl+Shift+C：复制结果行（`Key: Value` 每行一条）。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        let text = self.lines.join("\n");
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     #[allow(clippy::too_many_lines)] // 结果表 + 子网划分单一流程
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let text = self.input.read(cx).value().to_string();

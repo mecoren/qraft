@@ -115,6 +115,22 @@ impl JwtParserView {
         }));
     }
 
+    /// 全局 Ctrl+L：清空 token 与解析结果。
+    #[allow(clippy::needless_pass_by_ref_mut)] // set_value 在订阅闭包内需要 &mut Window
+    pub fn shortcut_clear_input(&self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.token
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// 全局 Ctrl+Shift+C：复制 payload（与 Tauri 的 copyOutput 一致）。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        let text = self.payload.read(cx).value().to_string();
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     pub fn parse(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let text = self.token.read(cx).value().to_string();
         self.error = None;

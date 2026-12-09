@@ -83,6 +83,21 @@ impl HtmlCodecView {
         }
     }
 
+    /// 全局 Ctrl+L：清空输入并重新计算（输出随输入清空）。
+    pub fn shortcut_clear_input(&self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.run(window, cx);
+    }
+
+    /// 全局 Ctrl+Shift+C：复制当前输出。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        let text = self.output.read(cx).value().to_string();
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     pub fn run(&self, window: &mut Window, cx: &mut Context<ToolView>) {
         let input = self.input.read(cx).value().to_string();
         let value = if input.is_empty() {

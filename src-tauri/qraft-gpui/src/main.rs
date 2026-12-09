@@ -21,6 +21,8 @@ mod i18n;
 #[cfg(windows)]
 mod logic;
 #[cfg(windows)]
+mod platform;
+#[cfg(windows)]
 mod service;
 #[cfg(windows)]
 mod state;

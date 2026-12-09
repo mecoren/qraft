@@ -4,14 +4,14 @@ use gpui::component::input::{Editor, EditorState, InputEvent};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
-use gpui::component::{IndexPath, Sizable};
+use gpui::component::{ActiveTheme, IndexPath, Sizable};
 use gpui::{
     AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled, Subscription,
     Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
-use crate::logic::yaml_fmt::{Indent as YamlIndent, format_with};
+use crate::logic::yaml_fmt::{Indent as YamlIndent, format_with, inspect};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
@@ -21,6 +21,8 @@ pub struct YamlFormatterView {
     indent: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     sort_keys: bool,
     error: Option<String>,
+    error_loc: Option<String>,
+    stats: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -76,6 +78,8 @@ impl YamlFormatterView {
             indent,
             sort_keys: false,
             error: None,
+            error_loc: None,
+            stats: None,
             _subs: vec![input_sub, indent_sub],
         }
     }
@@ -94,15 +98,51 @@ impl YamlFormatterView {
         }
     }
 
+    /// 全局 Ctrl+L：清空输入并重新格式化（输出/统计随输入清空）。
+    pub fn shortcut_clear_input(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.run(window, cx);
+    }
+
+    /// 全局 Ctrl+Shift+C：复制当前输出。
+    pub fn shortcut_copy_output(&self, cx: &Context<ToolView>) {
+        let text = self.output.read(cx).value().to_string();
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
     pub fn run(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let text = self.input.read(cx).value().to_string();
         match format_with(&text, self.sort_keys, self.mode(cx)) {
             Ok(value) => {
                 self.error = None;
+                self.error_loc = None;
+                self.stats = inspect(&text).map(|stats| {
+                    i18n::t_with(
+                        i18n::current(),
+                        "tools.yaml_formatter.stats",
+                        &[
+                            ("docs", &stats.documents.to_string()),
+                            ("keys", &stats.keys.to_string()),
+                            ("depth", &stats.depth.to_string()),
+                        ],
+                    )
+                });
                 self.output
                     .update(cx, |state, cx| state.set_value(value, window, cx));
             }
-            Err(message) => {
+            Err(error) => {
+                self.stats = None;
+                self.error_loc = match (error.line, error.column) {
+                    (Some(line), Some(column)) => Some(format!("L{line}:C{column}")),
+                    _ => None,
+                };
+                let message = self
+                    .error_loc
+                    .as_ref()
+                    .map_or_else(|| error.message.clone(), |loc| format!("{loc} {}", error.message));
                 self.error = Some(i18n::t_with(
                     i18n::current(),
                     "tools.yaml_formatter.format_failed",
@@ -167,21 +207,42 @@ impl YamlFormatterView {
             cx,
         );
 
-        let mut actions = vec![config::header_action(
-            "yaml-copy",
-            i18n::t(lang, "chrome.copy"),
-            Some("copy"),
-            cx,
-            cx.listener(|this: &mut ToolView, _, _, cx| {
-                if let Some(view) = this.yaml_mut() {
-                    let value = view.output.read(cx).value().to_string();
-                    if !value.is_empty() {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
-                    }
-                }
-            }),
-        )];
         let output_text = self.output.read(cx).value().to_string();
+        let mut actions = Vec::new();
+        if let Some(loc) = &self.error_loc {
+            actions.push(
+                div()
+                    .text_size(px(10.))
+                    .text_color(cx.theme().danger)
+                    .child(loc.clone())
+                    .into_any_element(),
+            );
+        }
+        if let Some(stats) = &self.stats {
+            actions.push(
+                div()
+                    .text_size(px(10.))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(stats.clone())
+                    .into_any_element(),
+            );
+        }
+        if !output_text.is_empty() {
+            actions.push(config::header_action(
+                "yaml-copy",
+                i18n::t(lang, "chrome.copy"),
+                Some("copy"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.yaml_mut() {
+                        let value = view.output.read(cx).value().to_string();
+                        if !value.is_empty() {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value));
+                        }
+                    }
+                }),
+            ));
+        }
         if let Some(send) = config::send_to_menu("yaml-send", &output_text, "yaml_formatter", cx) {
             actions.push(send);
         }
