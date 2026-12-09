@@ -504,6 +504,8 @@ pub struct QraftShell {
     settings_menu: SettingsMenu,
     /// 通用：清空历史前是否确认。
     confirm_on_clear: bool,
+    /// 全局搜索命中设置分区时,目标分区卡片高亮闪烁 ~1.2s。
+    settings_highlight: bool,
     /// JSON 工具设置：是否使用 Tab 缩进。
     json_use_tabs: bool,
     settings_tools_tab: ToolsTab,
@@ -931,6 +933,7 @@ impl QraftShell {
                 _ => SettingsMenu::Theme,
             },
             confirm_on_clear: confirm_on_clear_initial,
+            settings_highlight: false,
             json_use_tabs: json_use_tabs_initial,
             settings_tools_tab: ToolsTab::Editor,
             capturing_shortcut: None,
@@ -1917,6 +1920,10 @@ impl QraftShell {
         &self.config
     }
 
+    pub const fn settings_highlight(&self) -> bool {
+        self.settings_highlight
+    }
+
     pub const fn settings_menu(&self) -> SettingsMenu {
         self.settings_menu
     }
@@ -1924,6 +1931,7 @@ impl QraftShell {
     pub fn set_settings_menu(&mut self, menu: SettingsMenu, cx: &mut Context<Self>) {
         self.settings_menu = menu;
         self.capturing_shortcut = None;
+        self.settings_highlight = false;
         cx.notify();
     }
 
@@ -2093,7 +2101,25 @@ impl QraftShell {
             SearchAction::History => self.show_history(window, cx),
             SearchAction::Settings(menu) => {
                 self.settings_menu = menu;
+                self.settings_highlight = true;
                 self.open_overlay(Overlay::Settings, window, cx);
+                let epoch = self.overlay_exit_epoch;
+                cx.spawn_in(window, async move |this, async_cx| {
+                    async_cx
+                        .background_executor()
+                        .timer(std::time::Duration::from_millis(1200))
+                        .await;
+                    let _ = this.update_in(async_cx, |this, _, cx| {
+                        if this.overlay == Some(Overlay::Settings)
+                            && this.overlay_exit_epoch == epoch
+                            && this.settings_highlight
+                        {
+                            this.settings_highlight = false;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
             }
             SearchAction::About(section) => {
                 self.about_section = section;
@@ -2104,6 +2130,7 @@ impl QraftShell {
     }
 
     /// 生成索引部分：页面 / 工具内部区块 / 设置字段。
+    #[allow(clippy::too_many_lines)]
     fn feature_index_results(lang: Lang, query: &str, results: &mut Vec<SearchResult>) {
         // 生成索引：页面（含关键词；与 Tauri `PAGE_ENTRIES` 同源）。
         for page in catalog::PAGE_ENTRIES {
@@ -2614,7 +2641,7 @@ impl QraftShell {
             "diff_next_change" => &mut draft.diff_next_change,
             _ => return,
         };
-        target.clone_from(&combo);
+        *target = combo;
         cx.notify();
     }
 
@@ -3182,6 +3209,7 @@ impl QraftShell {
         self.overlay_drag = None;
         // 设置面板关闭即丢弃未保存的快捷键草稿(Tauri 表单同语义)。
         self.shortcut_draft = None;
+        self.settings_highlight = false;
         let Some(overlay) = self.overlay.take() else {
             return;
         };
@@ -4169,7 +4197,7 @@ fn combo_from_keystroke(keystroke: &gpui::Keystroke) -> Option<String> {
 }
 
 /// `#RRGGBB` / `RRGGBB` → 0xRRGGBB；长度或十六进制非法返回 `None`。
-pub(crate) fn parse_accent_hex(raw: &str) -> Option<u32> {
+pub fn parse_accent_hex(raw: &str) -> Option<u32> {
     let hex = raw.trim().trim_start_matches('#');
     if hex.len() != 6 {
         return None;
@@ -4304,7 +4332,8 @@ mod tests {
     };
 
     use super::{
-        OVERLAY_MARGIN, Overlay, OverlayCorner, OverlayRect, QraftShell, moved_rect, resized_rect,
+        OVERLAY_MARGIN, Overlay, OverlayCorner, OverlayRect, QraftShell, SearchAction,
+        SettingsMenu, moved_rect, resized_rect,
     };
     use crate::state::actions;
     use crate::state::prefs::PrefsStore;
@@ -5074,6 +5103,66 @@ mod tests {
                 None,
                 "退场动画结束后清掉槽位"
             );
+        });
+    }
+
+    /// 搜索命中设置项:直接打开对应分区并高亮;1.2s 后高亮自动消退。
+    #[gpui::test]
+    fn search_hit_on_settings_highlights_section_then_fades(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.activate_search_result(
+                    SearchAction::Settings(SettingsMenu::Font),
+                    String::new(),
+                    window,
+                    cx,
+                );
+                assert_eq!(this.overlay(), Some(Overlay::Settings));
+                assert_eq!(this.settings_menu(), SettingsMenu::Font);
+                assert!(this.settings_highlight());
+            });
+        });
+
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(1250));
+        let _ = cx.update_window(any, |_, _, cx| {
+            assert!(
+                !shell.read(cx).settings_highlight(),
+                "高亮应在 1.2s 后自动消退"
+            );
+        });
+    }
+
+    /// 快捷键编辑先落草稿,「保存快捷键」才写入配置并重建键位。
+    #[gpui::test]
+    fn shortcut_edits_require_explicit_save(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                let original = this.shortcut_value("toggle_sidebar").to_string();
+                this.set_shortcut("toggle_sidebar", "Ctrl+Alt+B".to_string(), window, cx);
+                assert_eq!(
+                    this.shortcut_value("toggle_sidebar"),
+                    original,
+                    "未保存的草稿不得影响已生效键位"
+                );
+                assert_eq!(this.shortcut_edit_value("toggle_sidebar"), "Ctrl+Alt+B");
+
+                // 保存路径的持久化经 `set_config_value`;测试进程里 ToolService
+                // 可能已指向真实配置目录,这里只验证「草稿 → 生效配置」的纯逻辑,
+                // 写入落盘由设置页其它已有用例覆盖。
+                let draft = this.shortcut_draft.take().expect("draft");
+                this.config.shortcuts = draft;
+                crate::state::actions::apply_config(cx, &this.config.shortcuts);
+                assert_eq!(this.shortcut_value("toggle_sidebar"), "Ctrl+Alt+B");
+            });
         });
     }
 }

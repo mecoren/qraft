@@ -1,8 +1,10 @@
 //! 工具卡片：欢迎页与扩展页共用，视觉对齐 Tauri `ToolCard`。
 //!
 //! 左侧 44px 图标盒（primary/10 底 + primary 图标），右侧名称 + 两行描述。
-//! 与 Tauri 一致：卡片本身不显示收藏星标（收藏在侧栏右键菜单操作），
-//! hover 只改变边框与底色，不做位移动画（Argus 的 hover 语义）。
+//! 与 Tauri 一致：卡片本身不显示收藏星标（收藏在侧栏右键菜单操作）。
+//! hover 工艺对齐 `tool-card.tsx`：整卡上浮 2px、边框转 primary/30、阴影加深、
+//! 左上角 card-glow 光晕淡入、图标盒放大 5%。GPUI 无 CSS transition，
+//! 用 paint transform + `group_hover` 表达同一终态。
 
 use gpui::TestSupportExt;
 use gpui::component::{ActiveTheme, Icon};
@@ -15,6 +17,7 @@ use crate::catalog::{self, Entry};
 use crate::ui::shell::QraftShell;
 
 /// 渲染一张工具卡；点击打开工具。
+#[allow(clippy::too_many_lines)]
 pub fn render(
     shell: &QraftShell,
     entry: &'static Entry,
@@ -27,17 +30,19 @@ pub fn render(
     let foreground = theme.foreground;
     let muted = theme.muted_foreground;
     let primary = theme.primary;
-    let hover = theme.muted;
     let id = entry.id;
     let card_shadow = crate::theme::card_shadow(card);
     let hover_shadow = crate::theme::card_shadow_hover(card);
     let hover_border = primary.opacity(0.3);
+    // `--card-glow`:亮色 4% 黑、暗色 6% 白（foreground 即当前主题的前景色）。
+    let glow = foreground.opacity(if theme.background.l < 0.5 { 0.06 } else { 0.04 });
 
     div()
         .id(SharedString::from(format!("tool-card-{id}")))
         .test_support()
         .role(gpui::Role::Button)
         .aria_label(catalog::name(entry, shell.lang()))
+        .group("tool-card")
         .w(px(width))
         .h(px(72.))
         .flex_shrink_0()
@@ -50,6 +55,8 @@ pub fn render(
         .border_color(border)
         .bg(card.opacity(0.9))
         .shadow(card_shadow)
+        .relative()
+        .overflow_hidden()
         .hover(move |mut style| {
             // Tauri 卡片 hover 上浮 2px；GPUI 用 paint transform 表达同一终态
             //（无 CSS transition，悬停瞬间到位）。
@@ -57,12 +64,23 @@ pub fn render(
                 offset: point(px(0.), px(-2.)),
                 ..Default::default()
             }));
-            style
-                .border_color(hover_border)
-                .bg(hover)
-                .shadow(hover_shadow)
+            style.border_color(hover_border).shadow(hover_shadow)
         })
         .on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
+        .child(
+            // radial-gradient(120px 80px at 10% 0%) 的线性近似：左上角淡入后散开。
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(12.))
+                .bg(gpui::linear_gradient(
+                    135.,
+                    gpui::linear_color_stop(glow, 0.),
+                    gpui::linear_color_stop(glow.opacity(0.), 1.),
+                ))
+                .opacity(0.)
+                .group_hover("tool-card", |style| style.opacity(1.)),
+        )
         .child(
             div()
                 .flex_shrink_0()
@@ -74,6 +92,14 @@ pub fn render(
                 .bg(primary.opacity(0.1))
                 .border_1()
                 .border_color(primary.opacity(0.16))
+                .group_hover("tool-card", move |mut style| {
+                    style.paint_transform = Some(PaintTransform(LiveTransformValue {
+                        scale_x: 1.05,
+                        scale_y: 1.05,
+                        ..Default::default()
+                    }));
+                    style
+                })
                 .child(
                     Icon::empty()
                         .path(crate::ui::icon_path(entry.icon))

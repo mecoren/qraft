@@ -296,6 +296,7 @@ fn section(
     title: &'static str,
     desc: &'static str,
     content: AnyElement,
+    highlight: bool,
     cx: &Context<QraftShell>,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -306,7 +307,17 @@ fn section(
         .p(px(24.))
         .rounded(px(8.))
         .border_1()
-        .border_color(theme.border)
+        .border_color(if highlight {
+            theme.primary
+        } else {
+            theme.border
+        })
+        .when(highlight, |this| {
+            this.shadow(vec![
+                gpui::BoxShadow::new(gpui::px(0.), gpui::px(0.), theme.primary.opacity(0.18))
+                    .spread_radius(gpui::px(2.)),
+            ])
+        })
         .bg(theme.popover)
         .child(
             div()
@@ -395,6 +406,7 @@ fn theme_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         i18n::t(lang, "settings.theme_title"),
         i18n::t(lang, "settings.theme_desc"),
         theme_body.into_any_element(),
+        shell.settings_highlight(),
         cx,
     )
 }
@@ -655,6 +667,7 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         i18n::t(lang, "settings.font_title"),
         i18n::t(lang, "settings.font_desc"),
         content,
+        shell.settings_highlight(),
         cx,
     )
 }
@@ -748,6 +761,7 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         i18n::t(lang, "settings.general_desc"),
         content,
         footer,
+        shell.settings_highlight(),
         cx,
     )
 }
@@ -924,6 +938,7 @@ fn editor_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             i18n::t(lang, "settings.editor_title"),
             i18n::t(lang, "settings.editor_desc"),
             content,
+            shell.settings_highlight(),
             cx,
         ))
         .child(naming_section(shell, cx))
@@ -1030,6 +1045,7 @@ fn naming_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         i18n::t(lang, "settings.editor_naming_title"),
         i18n::t(lang, "settings.editor_naming_desc"),
         content,
+        false,
         cx,
     )
 }
@@ -1086,10 +1102,12 @@ fn json_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         i18n::t(lang, "settings.json_formatter_desc"),
         content,
         footer,
+        shell.settings_highlight(),
         cx,
     )
 }
 
+#[allow(clippy::too_many_lines)]
 fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
@@ -1216,6 +1234,7 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
         i18n::t(lang, "settings.shortcut_desc"),
         grid.into_any_element(),
         footer,
+        shell.settings_highlight(),
         cx,
     )
 }
@@ -1324,13 +1343,14 @@ fn section_with_footer(
     desc: &'static str,
     content: AnyElement,
     footer: AnyElement,
+    highlight: bool,
     cx: &Context<QraftShell>,
 ) -> AnyElement {
     div()
         .flex()
         .flex_col()
         .gap(px(24.))
-        .child(section(icon, title, desc, content, cx))
+        .child(section(icon, title, desc, content, highlight, cx))
         .child(footer)
         .into_any_element()
 }
