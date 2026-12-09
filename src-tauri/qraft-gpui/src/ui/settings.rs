@@ -13,7 +13,7 @@ use gpui::component::color_picker::ColorPicker;
 use gpui::component::input::Input;
 use gpui::component::select::Select;
 use gpui::component::switch::Switch;
-use gpui::component::{ActiveTheme, Icon, Sizable};
+use gpui::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
@@ -21,6 +21,7 @@ use gpui::{
 };
 
 use crate::i18n::{self, Lang};
+use crate::logic::naming;
 use crate::theme::{self, PaletteId};
 use crate::ui::shell::{Overlay, OverlayCorner, QraftShell, SettingsMenu, ToolsTab};
 
@@ -882,9 +883,116 @@ fn editor_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             },
             cx,
         ))
+        .child(naming_section(shell, cx))
         .into_any_element();
 
     content
+}
+
+/// 「命名风格」卡：启用项 + 循环顺序（对齐 Tauri 设置卡）。
+fn naming_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
+    let theme = cx.theme();
+    let lang = shell.lang();
+    let enabled = shell.naming_enabled();
+    let order = shell.naming_order();
+
+    let mut styles = div().grid().grid_cols(2).gap(px(8.));
+    for id in naming::CONVENTIONS {
+        let checked = enabled.iter().any(|value| value == id);
+        styles = styles.child(switch_row(
+            id,
+            id,
+            "",
+            checked,
+            move |this, window, cx| this.toggle_naming_enabled(id, window, cx),
+            cx,
+        ));
+    }
+
+    let mut order_rows = div().flex().flex_col().gap(px(4.));
+    let total = order.len();
+    for (index, id) in order.iter().enumerate() {
+        let label = id.clone();
+        let up_label = i18n::t_with(lang, "settings.move_up_aria", &[("label", &label)]);
+        let down_label = i18n::t_with(lang, "settings.move_down_aria", &[("label", &label)]);
+        order_rows = order_rows.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(6.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(theme.border)
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.foreground)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(4.))
+                        .child(
+                            Button::new(gpui::SharedString::from(format!("naming-up-{id}")))
+                                .ghost()
+                                .small()
+                                .label("↑")
+                                .tooltip(up_label)
+                                .disabled(index == 0)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.move_naming_order(index, -1, window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(gpui::SharedString::from(format!("naming-down-{id}")))
+                                .ghost()
+                                .small()
+                                .label("↓")
+                                .tooltip(down_label)
+                                .disabled(index + 1 >= total)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.move_naming_order(index, 1, window, cx);
+                                })),
+                        ),
+                ),
+        );
+    }
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(field_label(
+            i18n::t(lang, "settings.editor_naming_title"),
+            theme,
+        ))
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, "settings.editor_naming_desc")),
+        )
+        .child(field_label(
+            i18n::t(lang, "settings.editor_enabled_label"),
+            theme,
+        ))
+        .child(styles)
+        .child(field_label(
+            i18n::t(lang, "settings.editor_order_label"),
+            theme,
+        ))
+        .child(order_rows)
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, "settings.editor_cycle_hint")),
+        )
+        .into_any_element()
 }
 
 fn json_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {

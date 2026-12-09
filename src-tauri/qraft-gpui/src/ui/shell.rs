@@ -27,6 +27,7 @@ use gpui::{
 
 use crate::catalog::{self, Entry};
 use crate::i18n::{self, Lang};
+use crate::logic::naming;
 use crate::service::tools::ToolService;
 use crate::state::actions;
 use crate::state::prefs::PrefsStore;
@@ -1178,6 +1179,121 @@ impl QraftShell {
         };
         let lang = self.lang;
         view.update(cx, |view, cx| view.shortcut_paste_image(lang, window, cx));
+    }
+
+    /// 命名风格启用列表与循环顺序；空配置回退 Tauri 默认。
+    fn naming_lists(&self) -> (Vec<String>, Vec<String>) {
+        let config = &self.config.editor.naming_convention;
+        let enabled = if config.enabled.is_empty() {
+            naming::DEFAULT_ENABLED
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect()
+        } else {
+            config.enabled.clone()
+        };
+        let order = if config.order.is_empty() {
+            naming::DEFAULT_ORDER
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect()
+        } else {
+            config.order.clone()
+        };
+        (enabled, order)
+    }
+
+    /// 设置页读取：命名风格启用列表。
+    pub fn naming_enabled(&self) -> Vec<String> {
+        self.naming_lists().0
+    }
+
+    /// 设置页读取：命名风格循环顺序。
+    pub fn naming_order(&self) -> Vec<String> {
+        self.naming_lists().1
+    }
+
+    /// 设置页：启用 / 停用一种命名风格并持久化。
+    pub fn toggle_naming_enabled(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (mut enabled, order) = self.naming_lists();
+        if let Some(index) = enabled.iter().position(|value| value == id) {
+            enabled.remove(index);
+        } else {
+            enabled.push(id.to_string());
+        }
+        self.save_naming(&enabled, &order, window, cx);
+    }
+
+    /// 设置页：调整循环顺序（up/down）并持久化。
+    pub fn move_naming_order(
+        &mut self,
+        index: usize,
+        delta: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (enabled, mut order) = self.naming_lists();
+        let Some(target) = index.checked_add_signed(delta) else {
+            return;
+        };
+        if target >= order.len() || target == index {
+            return;
+        }
+        order.swap(index, target);
+        self.save_naming(&enabled, &order, window, cx);
+    }
+
+    fn save_naming(
+        &mut self,
+        enabled: &[String],
+        order: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.config
+            .editor
+            .naming_convention
+            .enabled
+            .clone_from(&enabled.to_vec());
+        self.config
+            .editor
+            .naming_convention
+            .order
+            .clone_from(&order.to_vec());
+        self.set_config_value(
+            "editor.namingConvention",
+            serde_json::json!({ "enabled": enabled, "order": order }),
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// 全局「切换字符命名风格」：转发给当前文本编辑器。
+    pub fn tool_cycle_naming_case(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.tool_view.clone() else {
+            return;
+        };
+        let (enabled, order) = self.naming_lists();
+        view.update(cx, |view, cx| {
+            view.editor_cycle_naming_case(&enabled, &order, window, cx);
+        });
+    }
+
+    /// 全局「切换大小写」：转发给当前文本编辑器。
+    pub fn tool_toggle_case(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.tool_view.clone() else {
+            return;
+        };
+        view.update(cx, |view, cx| view.editor_toggle_case(window, cx));
+    }
+
+    /// F7 / Shift+F7：文本比较差异导航。
+    pub fn tool_diff_navigate(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(view) = self.tool_view.clone() else {
+            return;
+        };
+        view.update(cx, |view, cx| view.compare_navigate(forward, cx));
     }
 
     /// 取常驻的工具视图；首次打开时创建并缓存。
@@ -3350,6 +3466,28 @@ impl Render for QraftShell {
             .on_action(cx.listener(|this, _: &actions::PasteImage, window, cx| {
                 if !this.is_popout() {
                     this.tool_shortcut_paste_image(window, cx);
+                }
+            }))
+            .on_action(
+                cx.listener(|this, _: &actions::CycleNamingCase, window, cx| {
+                    if !this.is_popout() {
+                        this.tool_cycle_naming_case(window, cx);
+                    }
+                }),
+            )
+            .on_action(cx.listener(|this, _: &actions::ToggleCase, window, cx| {
+                if !this.is_popout() {
+                    this.tool_toggle_case(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &actions::DiffPrevChange, _, cx| {
+                if !this.is_popout() {
+                    this.tool_diff_navigate(false, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &actions::DiffNextChange, _, cx| {
+                if !this.is_popout() {
+                    this.tool_diff_navigate(true, cx);
                 }
             }))
             .on_action(

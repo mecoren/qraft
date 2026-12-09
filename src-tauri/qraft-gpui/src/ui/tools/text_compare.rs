@@ -766,6 +766,11 @@ impl TextCompareView {
         self.schedule_persist(cx);
     }
 
+    /// 差异导航（壳层快捷键 F7 / Shift+F7 入口）。
+    pub fn navigate_compare(&mut self, forward: bool, cx: &mut Context<ToolView>) {
+        self.navigate_block(forward, cx);
+    }
+
     /// 差异导航：F7 / Shift+F7 与工具栏上一处 / 下一处共用。
     fn navigate_block(&mut self, forward: bool, cx: &mut Context<ToolView>) {
         let count = self.blocks.len();

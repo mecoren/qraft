@@ -45,7 +45,11 @@ actions!(
         ExecuteTool,
         ClearInput,
         CopyOutput,
-        PasteImage
+        PasteImage,
+        CycleNamingCase,
+        ToggleCase,
+        DiffPrevChange,
+        DiffNextChange
     ]
 );
 
@@ -76,6 +80,11 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-shift-c", CopyOutput, Some(KEY_CONTEXT)),
         // 图片工具 Ctrl+V：仅在根上下文生效，输入框内的文本粘贴仍由组件处理。
         KeyBinding::new("ctrl-v", PasteImage, Some(KEY_CONTEXT)),
+        // 命名风格 / 大小写与差异导航（默认键位与 Tauri 一致）。
+        KeyBinding::new("ctrl-shift-u", CycleNamingCase, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-l", ToggleCase, Some(KEY_CONTEXT)),
+        KeyBinding::new("f7", DiffPrevChange, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-f7", DiffNextChange, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-n", EditorNewTab, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-o", EditorOpenFile, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("ctrl-s", EditorSaveFile, Some(EDITOR_KEY_CONTEXT)),
@@ -201,6 +210,22 @@ pub fn apply_config(cx: &App, shortcuts: &qraft_runtime::store::config::Shortcut
     add(&shortcuts.execute_tool, Box::new(ExecuteTool), KEY_CONTEXT);
     add(&shortcuts.clear_input, Box::new(ClearInput), KEY_CONTEXT);
     add(&shortcuts.copy_output, Box::new(CopyOutput), KEY_CONTEXT);
+    add(
+        &shortcuts.cycle_naming_case,
+        Box::new(CycleNamingCase),
+        KEY_CONTEXT,
+    );
+    add(&shortcuts.toggle_case, Box::new(ToggleCase), KEY_CONTEXT);
+    add(
+        &shortcuts.diff_prev_change,
+        Box::new(DiffPrevChange),
+        KEY_CONTEXT,
+    );
+    add(
+        &shortcuts.diff_next_change,
+        Box::new(DiffNextChange),
+        KEY_CONTEXT,
+    );
     // Esc 由根节点 key_down 处理（避免抢占输入框/浮层的 Esc 语义）；
     // 用户改成其它组合时才注册成 action。
     if shortcuts.close_panel != "Esc" && !shortcuts.close_panel.is_empty() {
@@ -257,7 +282,7 @@ pub fn apply_config(cx: &App, shortcuts: &qraft_runtime::store::config::Shortcut
 
 /// 是否为本应用注册的动作（重绑定时整体替换）。
 fn is_qraft_action(action: &dyn gpui::Action) -> bool {
-    const NAMES: [&str; 27] = [
+    const NAMES: [&str; 31] = [
         "ToggleSidebar",
         "ToggleCommandPalette",
         "OpenSettings",
@@ -284,6 +309,10 @@ fn is_qraft_action(action: &dyn gpui::Action) -> bool {
         "ClearInput",
         "CopyOutput",
         "PasteImage",
+        "CycleNamingCase",
+        "ToggleCase",
+        "DiffPrevChange",
+        "DiffNextChange",
         "SendToTool",
     ];
     let name = action.name();

@@ -39,6 +39,7 @@ use gpui::{
 };
 
 use crate::i18n::{self, Lang};
+use crate::logic::naming;
 use crate::ui::tools::ToolView;
 use crate::ui::tools::diff::{DiffOptions, DiffResult, compute_diff};
 use qraft_runtime::media::text_encoding::{
@@ -1631,6 +1632,87 @@ impl TextEditorView {
     pub fn toggle_sidebar(&mut self, cx: &mut Context<ToolView>) {
         self.sidebar_visible = !self.sidebar_visible;
         self.workspace_dirty = true;
+        cx.notify();
+    }
+
+    /// 全局「切换字符命名风格」：作用于选区，无选区时取光标所在单词。
+    pub fn naming_cycle(
+        &mut self,
+        enabled: &[String],
+        order: &[String],
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.transform_naming_selection(enabled, order, false, window, cx);
+    }
+
+    /// 全局「切换大小写」：作用于选区，无选区时取光标所在单词。
+    pub fn naming_toggle(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.transform_naming_selection(&[], &[], true, window, cx);
+    }
+
+    fn transform_naming_selection(
+        &mut self,
+        enabled: &[String],
+        order: &[String],
+        toggle: bool,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(editor) = self.active_editor().cloned() else {
+            self.status = Some(
+                i18n::t(i18n::current(), "tools.text_editor.shortcut_needs_selection").to_string(),
+            );
+            cx.notify();
+            return;
+        };
+        let mut changed = false;
+        editor.update(cx, |state, cx| {
+            if state.selected_range().is_empty() {
+                let full = state.value().to_string();
+                let cursor = state.selected_range().start.min(full.len());
+                let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+                let mut start = cursor;
+                while start > 0 {
+                    let Some(ch) = full[..start].chars().next_back() else {
+                        break;
+                    };
+                    if !is_word(ch) {
+                        break;
+                    }
+                    start -= ch.len_utf8();
+                }
+                let mut end = cursor;
+                for ch in full[end..].chars() {
+                    if !is_word(ch) {
+                        break;
+                    }
+                    end += ch.len_utf8();
+                }
+                if start == end {
+                    return;
+                }
+                state.set_selected_range(start..end, cx);
+            }
+            let selected = state.selected_text().to_string();
+            if selected.is_empty() {
+                return;
+            }
+            let next = if toggle {
+                naming::toggle_case(&selected)
+            } else {
+                naming::cycle_naming_case(&selected, enabled, order)
+            };
+            if next != selected {
+                state.replace(next, window, cx);
+                changed = true;
+            }
+        });
+        if !changed {
+            self.status = Some(
+                i18n::t(i18n::current(), "tools.text_editor.shortcut_needs_selection").to_string(),
+            );
+        }
         cx.notify();
     }
 

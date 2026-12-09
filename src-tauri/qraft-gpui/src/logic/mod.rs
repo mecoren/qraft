@@ -16,6 +16,7 @@ pub mod json_entity;
 pub mod json_formats;
 pub mod list_compare;
 pub mod lorem;
+pub mod naming;
 pub mod nanoid;
 pub mod number_base;
 pub mod password;

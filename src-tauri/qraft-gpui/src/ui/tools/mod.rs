@@ -263,6 +263,33 @@ impl ToolView {
         }
     }
 
+    /// 全局「切换字符命名风格」：只对文本编辑器生效。
+    pub fn editor_cycle_naming_case(
+        &mut self,
+        enabled: &[String],
+        order: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Self::TextEditor(view) = self {
+            view.naming_cycle(enabled, order, window, cx);
+        }
+    }
+
+    /// 全局「切换大小写」：只对文本编辑器生效。
+    pub fn editor_toggle_case(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.naming_toggle(window, cx);
+        }
+    }
+
+    /// 文本比较差异导航（F7 / Shift+F7）。
+    pub fn compare_navigate(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Self::TextCompare(view) = self {
+            view.navigate_compare(forward, cx);
+        }
+    }
+
     /// 在文本编辑器中打开指定路径（文件关联/命令行）。
     pub fn open_editor_path(
         &mut self,
