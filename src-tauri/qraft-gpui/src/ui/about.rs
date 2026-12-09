@@ -87,10 +87,7 @@ fn update_status_line(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) 
         }
     }
 
-    if matches!(
-        shell.update_status(),
-        Some(UpdateStatus::Available(_) | UpdateStatus::Failed)
-    ) {
+    if matches!(shell.update_status(), Some(UpdateStatus::Failed)) {
         row = row.child(
             Button::new("about-open-releases")
                 .small()
@@ -102,6 +99,100 @@ fn update_status_line(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) 
         );
     }
     row.into_any_element()
+}
+
+/// 发现新版本时的更新卡片（Tauri 更新弹窗的手动下载模式）。
+///
+/// GPUI 壳不内嵌签名校验后的自动安装，因此按钮为「前往 GitHub 下载整包」；
+/// 其余交互（版本、当前版本、更新说明、稍后再说、打开 Releases）与 Tauri 一致。
+fn update_card(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> Option<AnyElement> {
+    use crate::ui::shell::UpdateStatus;
+
+    let UpdateStatus::Available(info) = shell.update_status()? else {
+        return None;
+    };
+    let theme = cx.theme();
+    let notes = info.notes.clone().unwrap_or_default();
+    let url = info.url.clone();
+
+    let mut card = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.primary.opacity(0.35))
+        .bg(theme.popover)
+        .p(px(12.))
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.foreground)
+                .child(i18n::t_with(
+                    lang,
+                    "settings.new_version_found",
+                    &[("version", &info.version)],
+                )),
+        )
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(theme.muted_foreground)
+                .child(i18n::t_with(
+                    lang,
+                    "settings.current_version",
+                    &[("version", env!("CARGO_PKG_VERSION"))],
+                )),
+        );
+    if !notes.is_empty() {
+        card = card.child(
+            div()
+                .id("about-update-notes")
+                .max_h(px(120.))
+                .overflow_y_scroll()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(theme.border)
+                .p(px(8.))
+                .text_size(px(11.))
+                .text_color(theme.muted_foreground)
+                .child(notes),
+        );
+    }
+    card = card.child(
+        div()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .gap(px(6.))
+            .child(
+                Button::new("about-update-later")
+                    .small()
+                    .ghost()
+                    .label(i18n::t(lang, "settings.later"))
+                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_update(cx))),
+            )
+            .child(
+                Button::new("about-update-open-releases")
+                    .small()
+                    .outline()
+                    .label(i18n::t(lang, "settings.open_releases"))
+                    .on_click(|_, _, _| {
+                        crate::boot::link::open_external(RELEASES_URL);
+                    }),
+            )
+            .child(
+                Button::new("about-update-download")
+                    .small()
+                    .primary()
+                    .label(i18n::t(lang, "settings.go_download"))
+                    .on_click(move |_, _, _| {
+                        crate::boot::link::open_external(url.as_deref().unwrap_or(RELEASES_URL));
+                    }),
+            ),
+    );
+    Some(card.into_any_element())
 }
 
 /// 渲染关于面板（遮罩由 `overlays` 负责）。
@@ -428,7 +519,8 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         })),
                 ),
         )
-        .child(update_status_line(shell, lang, cx));
+        .child(update_status_line(shell, lang, cx))
+        .children(update_card(shell, lang, cx));
 
     let rows = [
         ("chrome.about.item_name", "Qraft".to_string()),

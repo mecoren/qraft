@@ -359,6 +359,16 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)),
                     )
                     .child(
+                        Icon::empty()
+                            .path(crate::ui::icon_path(entry.icon))
+                            .size(px(16.))
+                            .text_color(if is_selected {
+                                theme.accent_foreground
+                            } else {
+                                theme.muted_foreground
+                            }),
+                    )
+                    .child(
                         div()
                             .flex_1()
                             .min_w_0()
@@ -445,7 +455,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         );
     }
 
-    let count = crate::catalog::visible_tools().count();
+    let count = crate::catalog::ENTRIES.len();
     let footer = div()
         .flex_shrink_0()
         .flex()

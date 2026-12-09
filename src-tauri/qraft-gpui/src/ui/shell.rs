@@ -284,6 +284,10 @@ pub struct UpdateAvailability {
     pub version: String,
     pub published: Option<String>,
     pub size: Option<u64>,
+    /// 更新说明（latest.json `notes`）。
+    pub notes: Option<String>,
+    /// 当前平台安装包地址（手动下载模式使用）。
+    pub url: Option<String>,
 }
 
 /// 设置页左侧菜单。
@@ -2847,6 +2851,12 @@ impl QraftShell {
         self.update_status.as_ref()
     }
 
+    /// 关闭「发现新版本」提示（「稍后再说」）。
+    pub fn dismiss_update(&mut self, cx: &mut Context<Self>) {
+        self.update_status = None;
+        cx.notify();
+    }
+
     /// 检查 GitHub Releases 的 `latest.json`；只读版本号，不自动下载。
     pub fn check_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.update_checking {
@@ -2879,10 +2889,27 @@ impl QraftShell {
                         })
                         .and_then(|platform| platform.get("size"))
                         .and_then(serde_json::Value::as_u64);
+                    let url = json
+                        .get("platforms")
+                        .and_then(serde_json::Value::as_object)
+                        .and_then(|platforms| {
+                            platforms
+                                .get("windows-x86_64")
+                                .or_else(|| platforms.values().next())
+                        })
+                        .and_then(|platform| platform.get("url"))
+                        .and_then(serde_json::Value::as_str)
+                        .map(ToString::to_string);
+                    let notes = json
+                        .get("notes")
+                        .and_then(serde_json::Value::as_str)
+                        .map(ToString::to_string);
                     Some(UpdateAvailability {
                         version,
                         published,
                         size,
+                        notes,
+                        url,
                     })
                 })
                 .await;
@@ -3037,17 +3064,32 @@ impl QraftShell {
         self.redraw_region(RegionKind::Overlay, window);
     }
 
-    /// 命令面板固定操作；欢迎页 / 历史 / 设置 / 弹出当前工具 / 清空历史。
+    /// 命令面板固定操作；与 Tauri 一致排序：弹出当前工具 → 主页 → 设置 → 历史 → 清空历史。
+    /// 有查询词时按本地化标签过滤（与 Tauri `fuzzyRank` 的可见效果对齐）。
     pub fn palette_actions(&self) -> Vec<PaletteAction> {
-        let mut actions = vec![
-            PaletteAction::Home,
-            PaletteAction::History,
-            PaletteAction::Settings,
-        ];
+        let mut actions = Vec::new();
         if !self.is_popout() && self.current_tool.is_some() {
             actions.push(PaletteAction::Popout);
         }
+        actions.push(PaletteAction::Home);
+        actions.push(PaletteAction::Settings);
+        actions.push(PaletteAction::History);
         actions.push(PaletteAction::ClearHistory);
+
+        let query = self.palette_query.trim().to_lowercase();
+        if query.is_empty() {
+            return actions;
+        }
+        actions.retain(|action| {
+            let key = match action {
+                PaletteAction::Home => "chrome.palette.back_home",
+                PaletteAction::History => "chrome.palette.open_history",
+                PaletteAction::Settings => "chrome.palette.open_settings",
+                PaletteAction::Popout => "chrome.palette.popout_current",
+                PaletteAction::ClearHistory => "chrome.palette.clear_history",
+            };
+            i18n::t(self.lang, key).to_lowercase().contains(&query)
+        });
         actions
     }
 
