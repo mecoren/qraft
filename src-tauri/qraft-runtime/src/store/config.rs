@@ -20,7 +20,7 @@ pub trait ConfigStore: Send + Sync {
 }
 
 /// 用户配置根结构
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserConfig {
     #[serde(default)]
     pub version: u32,
@@ -40,6 +40,20 @@ pub struct UserConfig {
     pub extra: HashMap<String, Value>,
 }
 
+impl Default for UserConfig {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            general: GeneralConfig::default(),
+            theme: ThemeConfig::default(),
+            shortcuts: ShortcutBinding::default(),
+            tool_prefs: HashMap::new(),
+            editor: EditorConfig::default(),
+            extra: HashMap::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorConfig {
@@ -51,50 +65,85 @@ pub struct EditorConfig {
 
 /// 编辑器展示配置(键名与前端 `types/config.ts` 的 `EditorDisplayConfig` 严格一致)
 ///
-/// 布尔项是 Monaco 展示开关的自然映射,字段与前端一一对应,不接受合并或位压缩
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// 布尔项是 Monaco 展示开关的自然映射,字段与前端一一对应,不接受合并或位压缩。
+/// 默认值与前端 `DEFAULT_EDITOR_DISPLAY` 一致(全开、13px、2 空格):旧 config.json
+/// 缺键时回填同一观感,不能落在 `bool::default() = false` 上。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct EditorDisplayConfig {
-    #[serde(default)]
     pub bracket_pair_colorization: bool,
-    #[serde(default)]
     pub sticky_scroll: bool,
-    #[serde(default)]
     pub indentation_guides: bool,
-    #[serde(default)]
     pub word_wrap: bool,
-    #[serde(default)]
     pub minimap: bool,
-    #[serde(default)]
     pub font_size: u32,
-    #[serde(default)]
     pub tab_size: u32,
-    /// 缩进字符 true=空格 / false=Tab:缺省 true,旧 config.json 无此键时
-    /// 不能用 `#[serde(default)]`(缺省 false 会把老用户误翻成 Tab 缩进)
-    #[serde(default = "default_true")]
+    /// 缩进字符 true=空格 / false=Tab
     pub insert_spaces: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+impl Default for EditorDisplayConfig {
+    fn default() -> Self {
+        Self {
+            bracket_pair_colorization: true,
+            sticky_scroll: true,
+            indentation_guides: true,
+            word_wrap: true,
+            minimap: true,
+            font_size: 13,
+            tab_size: 2,
+            insert_spaces: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct NamingConventionConfig {
-    #[serde(default)]
     pub enabled: Vec<String>,
-    #[serde(default)]
     pub order: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+impl Default for NamingConventionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: ["SNAKE_CASE", "CamelCase", "camelCase", "snake_case"]
+                .map(ToString::to_string)
+                .to_vec(),
+            order: [
+                "snake_case",
+                "camelCase",
+                "SNAKE_CASE",
+                "CamelCase",
+                "kebab-case",
+                "space case",
+                "Camel Case",
+            ]
+            .map(ToString::to_string)
+            .to_vec(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GeneralConfig {
-    #[serde(default = "default_language")]
     pub language: String,
-    #[serde(default)]
     pub font_size: u32,
-    #[serde(default)]
     pub max_history: usize,
-    #[serde(default)]
     pub confirm_on_clear: bool,
+}
+
+impl Default for GeneralConfig {
+    fn default() -> Self {
+        Self {
+            language: default_language(),
+            font_size: 14,
+            max_history: 100,
+            confirm_on_clear: true,
+        }
+    }
 }
 
 /// 界面语言默认值:与前端 `DEFAULT_USER_CONFIG` 对齐(zh-CN 优先现状)
@@ -102,18 +151,20 @@ fn default_language() -> String {
     "zh-CN".to_string()
 }
 
-/// 布尔开关缺省开:旧 config.json 缺键时 serde 回填 true(保持历史观感),
-/// 与 `#[serde(default)]`(缺省 false)区分使用
-const fn default_true() -> bool {
-    true
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeConfig {
+    pub mode: ThemeMode,
+    pub accent_color: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ThemeConfig {
-    #[serde(default)]
-    pub mode: ThemeMode,
-    #[serde(default)]
-    pub accent_color: String,
+impl Default for ThemeConfig {
+    fn default() -> Self {
+        Self {
+            mode: ThemeMode::Dark,
+            accent_color: "#3B82F6".to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -463,8 +514,39 @@ mod tests {
         let (_tmp, path) = temp_config_path();
         let store = JsonConfigStore::new(path);
         let config = store.get_all().await.unwrap();
-        assert_eq!(config.version, 0);
-        assert_eq!(config.general.font_size, 0);
+        assert_eq!(config.version, 1);
+        assert_eq!(config.general.font_size, 14);
+        assert_eq!(config.general.max_history, 100);
+        assert_eq!(config.general.language, "zh-CN");
+        assert!(config.general.confirm_on_clear);
+        assert_eq!(config.theme.accent_color, "#3B82F6");
+    }
+
+    /// 缺字段的 config.json(旧版/前端只写部分键)必须回填与 Tauri
+    /// `DEFAULT_EDITOR_DISPLAY` 完全一致的观感,而不是 serde 的 false/0。
+    #[test]
+    fn test_missing_fields_fall_back_to_tauri_defaults() {
+        let config: UserConfig = serde_json::from_str("{}").unwrap();
+        let display = &config.editor.display;
+        assert!(display.bracket_pair_colorization);
+        assert!(display.sticky_scroll);
+        assert!(display.indentation_guides);
+        assert!(display.word_wrap);
+        assert!(display.minimap);
+        assert_eq!(display.font_size, 13);
+        assert_eq!(display.tab_size, 2);
+        assert!(display.insert_spaces);
+        assert_eq!(
+            config.editor.naming_convention.enabled,
+            ["SNAKE_CASE", "CamelCase", "camelCase", "snake_case"]
+        );
+        assert_eq!(config.editor.naming_convention.order.first().unwrap(), "snake_case");
+
+        let partial: UserConfig =
+            serde_json::from_str(r#"{"editor":{"display":{"fontSize":20}}}"#).unwrap();
+        assert_eq!(partial.editor.display.font_size, 20);
+        assert!(partial.editor.display.bracket_pair_colorization);
+        assert_eq!(partial.editor.display.tab_size, 2);
     }
 
     #[tokio::test]
