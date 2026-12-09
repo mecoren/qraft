@@ -6,12 +6,14 @@
 //! 同语义，纯函数放在本文件底部便于单测。
 
 use std::io::{Read as _, Write as _};
+use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
+use gpui::component::button::Button;
 use gpui::component::input::{EditorState, InputEvent};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{ActiveTheme, Sizable};
@@ -28,6 +30,12 @@ use crate::ui::tools::config;
 /// 文本通道的输入上限；超过直接拒绝，避免一次压缩占满内存。
 const MAX_INPUT_BYTES: usize = 10 * 1024 * 1024;
 
+/// 文件通道结果：下载文件名 + 产物字节（压缩为 .gz，解压为 UTF-8 文本）。
+struct GzipFileResult {
+    name: String,
+    bytes: Vec<u8>,
+}
+
 /// `GZip` 工具视图。
 pub struct GzipCodecView {
     lang: Lang,
@@ -36,6 +44,8 @@ pub struct GzipCodecView {
     output: gpui::Entity<EditorState>,
     /// 最近一次压缩的 (输入字节, gzip 字节)，解压方向为 `None`。
     ratio: Option<(usize, usize)>,
+    file_result: Option<GzipFileResult>,
+    file_status: Option<String>,
     error: Option<String>,
     _input_sub: Subscription,
 }
@@ -65,9 +75,120 @@ impl GzipCodecView {
             input,
             output,
             ratio: None,
+            file_result: None,
+            file_status: None,
             error: None,
             _input_sub: input_sub,
         }
+    }
+
+    /// 选择文件后立即处理（压缩 → .gz，解压 → 文本）。
+    fn pick_file(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(path) = rfd::FileDialog::new().pick_file() else {
+            return;
+        };
+        self.process_file(&path, window, cx);
+    }
+
+    /// 文件通道：读入整个文件并产出下载结果；失败统一走错误条。
+    fn process_file(&mut self, path: &Path, _window: &mut Window, cx: &mut Context<ToolView>) {
+        self.file_result = None;
+        self.file_status = None;
+        self.error = None;
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    self.lang,
+                    "tools.gzip_codec.error_file_process",
+                    &[("message", &error.to_string())],
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        if bytes.is_empty() {
+            self.error = Some(
+                i18n::t(self.lang, "tools.gzip_codec.error_empty_file").to_string(),
+            );
+            cx.notify();
+            return;
+        }
+
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("file");
+        let processed = if self.compress {
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+            encoder
+                .write_all(&bytes)
+                .and_then(|()| encoder.finish())
+                .map(|compressed| (format!("{file_name}.gz"), compressed))
+        } else {
+            let mut decoder = GzDecoder::new(bytes.as_slice());
+            let mut raw = Vec::new();
+            decoder.read_to_end(&mut raw).map(|_| {
+                let text = String::from_utf8_lossy(&raw).into_owned();
+                let name = file_name
+                    .strip_suffix(".gz")
+                    .or_else(|| file_name.strip_suffix(".GZ"))
+                    .unwrap_or(file_name);
+                (name.to_string(), text.into_bytes())
+            })
+        };
+
+        match processed {
+            Ok((name, bytes)) => {
+                let before = format_bytes(std::fs::metadata(path).map_or(0, |m| usize::try_from(m.len()).unwrap_or(0)));
+                let after = format_bytes(bytes.len());
+                self.file_status = Some(i18n::t_with(
+                    self.lang,
+                    "tools.gzip_codec.file_done",
+                    &[("name", &name), ("before", &before), ("after", &after)],
+                ));
+                self.file_result = Some(GzipFileResult { name, bytes });
+            }
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    self.lang,
+                    "tools.gzip_codec.error_file_process",
+                    &[("message", &error.to_string())],
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 另存为当前文件通道产物。
+    fn download_file(&mut self, cx: &mut Context<ToolView>) {
+        let Some(result) = self.file_result.as_ref() else {
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(&result.name)
+            .save_file()
+        else {
+            return;
+        };
+        match std::fs::write(&path, &result.bytes) {
+            Ok(()) => {
+                self.file_status = Some(i18n::t_with(
+                    self.lang,
+                    "tools.gzip_codec.download_result",
+                    &[("name", &result.name)],
+                ));
+                self.error = None;
+            }
+            Err(error) => {
+                self.error = Some(i18n::t_with(
+                    self.lang,
+                    "tools.gzip_codec.error_file_process",
+                    &[("message", &error.to_string())],
+                ));
+            }
+        }
+        cx.notify();
     }
 
     /// 全局 Ctrl+L：清空输入与结果。
@@ -200,6 +321,49 @@ impl GzipCodecView {
                 ));
             }
 
+        // 文件通道：选择文件（拖入同样可用）+ 结果另存为。
+        let mut file_controls = div().flex().flex_wrap().items_center().gap(px(8.)).child(
+            Button::new("gzip-pick")
+                .small()
+                .label(i18n::t(lang, "tools.gzip_codec.choose_file"))
+                .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.gzip_mut() {
+                        view.pick_file(window, cx);
+                    }
+                })),
+        );
+        if let Some(result) = self.file_result.as_ref() {
+            let name = result.name.clone();
+            file_controls = file_controls.child(
+                Button::new("gzip-download")
+                    .small()
+                    .label(i18n::t_with(
+                        lang,
+                        "tools.gzip_codec.download_result",
+                        &[("name", &name)],
+                    ))
+                    .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.gzip_mut() {
+                            view.download_file(cx);
+                        }
+                    })),
+            );
+        }
+        if let Some(status) = self.file_status.as_ref() {
+            file_controls = file_controls.child(
+                div()
+                    .text_size(px(10.))
+                    .text_color(theme.muted_foreground)
+                    .child(status.clone()),
+            );
+        }
+        rows.push(config::config_row(
+            i18n::t(lang, "tools.gzip_codec.label_file_mode"),
+            Some(i18n::t(lang, "tools.gzip_codec.hint_file_mode")),
+            file_controls.into_any_element(),
+            cx,
+        ));
+
         let input_pane = config::text_pane(
             i18n::t(lang, "tools.gzip_codec.title_input").to_string(),
             Vec::new(),
@@ -266,6 +430,13 @@ impl GzipCodecView {
 
         div()
             .id("gzip-codec")
+            .on_drop(config::drop_paths_all(cx, move |this, paths, window, cx| {
+                if let Some(view) = this.gzip_mut()
+                    && let Some(path) = paths.first()
+                {
+                    view.process_file(path, window, cx);
+                }
+            }))
             .flex()
             .flex_col()
             .flex_1()
