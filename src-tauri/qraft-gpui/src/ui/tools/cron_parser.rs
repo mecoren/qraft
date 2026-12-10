@@ -600,11 +600,19 @@ const fn time_phrase(text: String) -> TimePart {
 /// 日期约束（日 / 月 / 星期字段的组合形态）。
 enum DatePart {
     Dom(String),
+    DomEvery(u32),
     Dow { days: String, workdays: bool },
     DomDow { days: String, dow: String },
     Month(String),
+    MonthEvery(u32),
     MonthDom { months: String, days: String },
     MonthDow { months: String, days: String },
+}
+
+/// 日 / 月字段：普通文本或 `*/n` 步长。
+enum CountField {
+    Text(String),
+    Every(u32),
 }
 
 /// 自然语言描述：覆盖常见分 / 时 / 日 / 月 / 周模式，无法解析的形态回退表达式原文。
@@ -667,6 +675,16 @@ fn describe(expression: &str, include_seconds: bool, lang: Lang) -> String {
                 lang,
                 "tools.cron_parser.desc_monthly_at",
                 &[("day", days.as_str()), ("time", time.as_str())],
+            ),
+            DatePart::DomEvery(n) => i18n::t_with(
+                lang,
+                "tools.cron_parser.desc_every_n_days_at",
+                &[("n", &n.to_string()), ("time", time.as_str())],
+            ),
+            DatePart::MonthEvery(n) => i18n::t_with(
+                lang,
+                "tools.cron_parser.desc_every_n_months_at",
+                &[("n", &n.to_string()), ("time", time.as_str())],
             ),
             DatePart::Dow { workdays: true, .. } => {
                 at_time(lang, "tools.cron_parser.desc_weekdays_at", time)
@@ -887,13 +905,19 @@ fn describe_time(minute: &str, hour: &str, lang: Lang) -> Option<TimePart> {
 fn describe_date(dom: &str, month: &str, dow: &str, lang: Lang) -> Result<Option<DatePart>, ()> {
     let dom = if dom == "*" {
         None
+    } else if let Some(n) = step_value(dom) {
+        Some(CountField::Every(n))
     } else {
-        Some(describe_day_numbers(dom, lang).ok_or(())?)
+        Some(CountField::Text(describe_day_numbers(dom, lang).ok_or(())?))
     };
     let month = if month == "*" {
         None
+    } else if let Some(n) = step_value(month) {
+        Some(CountField::Every(n))
     } else {
-        Some(describe_month_numbers(month, lang).ok_or(())?)
+        Some(CountField::Text(
+            describe_month_numbers(month, lang).ok_or(())?,
+        ))
     };
     let dow = if dow == "*" {
         None
@@ -902,14 +926,22 @@ fn describe_date(dom: &str, month: &str, dow: &str, lang: Lang) -> Result<Option
     };
     Ok(match (month, dom, dow) {
         (None, None, None) => None,
-        (None, Some(days), None) => Some(DatePart::Dom(days)),
+        (None, Some(CountField::Text(days)), None) => Some(DatePart::Dom(days)),
+        (None, Some(CountField::Every(n)), None) => Some(DatePart::DomEvery(n)),
         (None, None, Some((days, workdays))) => Some(DatePart::Dow { days, workdays }),
-        (None, Some(days), Some((dow, _))) => Some(DatePart::DomDow { days, dow }),
-        (Some(months), None, None) => Some(DatePart::Month(months)),
-        (Some(months), Some(days), None) => Some(DatePart::MonthDom { months, days }),
-        (Some(months), None, Some((days, _))) => Some(DatePart::MonthDow { months, days }),
-        // 日 + 周 + 月三重约束语义绕口，回退表达式原文。
-        (Some(_), Some(_), Some(_)) => return Err(()),
+        (None, Some(CountField::Text(days)), Some((dow, _))) => {
+            Some(DatePart::DomDow { days, dow })
+        }
+        (Some(CountField::Text(months)), None, None) => Some(DatePart::Month(months)),
+        (Some(CountField::Every(n)), None, None) => Some(DatePart::MonthEvery(n)),
+        (Some(CountField::Text(months)), Some(CountField::Text(days)), None) => {
+            Some(DatePart::MonthDom { months, days })
+        }
+        (Some(CountField::Text(months)), None, Some((days, _))) => {
+            Some(DatePart::MonthDow { months, days })
+        }
+        // 步长与其它约束组合、日 + 周 + 月三重约束语义绕口，回退表达式原文。
+        _ => return Err(()),
     })
 }
 
@@ -966,6 +998,16 @@ fn date_text(date: &DatePart, lang: Lang) -> String {
             lang,
             "tools.cron_parser.desc_constraint_dom",
             &[("days", days.as_str())],
+        ),
+        DatePart::DomEvery(n) => i18n::t_with(
+            lang,
+            "tools.cron_parser.desc_every_n_days",
+            &[("n", &n.to_string())],
+        ),
+        DatePart::MonthEvery(n) => i18n::t_with(
+            lang,
+            "tools.cron_parser.desc_every_n_months",
+            &[("n", &n.to_string())],
         ),
         DatePart::Dow { days, workdays } => {
             if *workdays {
@@ -1125,6 +1167,21 @@ mod tests {
         assert!(describe("0 0 1,15 * *", false, Lang::ZhCn).contains(&day_list));
         assert!(describe("0 0 * 1,7 *", false, Lang::ZhCn).contains(&month_list));
         assert!(describe("*/10 * * * * *", true, Lang::ZhCn).contains("10"));
+
+        let every_days = describe("0 0 */2 * *", false, Lang::EnUs);
+        assert!(
+            every_days.contains("2 days") && every_days.contains("00:00"),
+            "{every_days}"
+        );
+        assert!(!every_days.contains("*/2"), "{every_days}");
+        let every_months = describe("0 0 * */2 *", false, Lang::EnUs);
+        assert!(
+            every_months.contains("2 months")
+                && every_months.contains("every day")
+                && every_months.contains("00:00"),
+            "{every_months}"
+        );
+        assert!(!every_months.contains("*/2"), "{every_months}");
     }
 
     #[test]
