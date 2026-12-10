@@ -1435,6 +1435,19 @@ impl RegexTesterView {
                 }),
             ))
             .children(self.tests_output.as_ref().map(|output| {
+                if let Some(error) = output.compile_error.as_ref() {
+                    return div()
+                        .ml(px(6.))
+                        .text_size(px(11.))
+                        .text_color(theme.danger)
+                        .child(format!(
+                            "{}: {}: {}",
+                            i18n::t(lang, "tools.regex_tester.fix_pattern_first"),
+                            error.title,
+                            error.message
+                        ))
+                        .into_any_element();
+                }
                 div()
                     .ml(px(6.))
                     .text_size(px(11.))

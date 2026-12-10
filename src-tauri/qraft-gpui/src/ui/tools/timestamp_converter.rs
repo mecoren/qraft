@@ -81,6 +81,26 @@ fn relative_label(lang: Lang, extra: &serde_json::Map<String, serde_json::Value>
     Some(format_relative(lang, -delta))
 }
 
+/// 在所选时区计算星期（Tauri 在前端按 IANA 时区计算；后端 `weekday_index`
+/// 是 UTC 语义，跨日时区会差一天）。
+fn weekday_in_timezone(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    timezone: &str,
+    lang: Lang,
+) -> Option<String> {
+    use chrono::Datelike as _;
+
+    let millis = extra.get("unix_millis")?.as_i64()?;
+    let utc = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(millis)?;
+    let weekday = if timezone == "local" {
+        utc.with_timezone(&chrono::Local).weekday().number_from_monday()
+    } else {
+        let zone = timezone.parse::<chrono_tz::Tz>().ok()?;
+        utc.with_timezone(&zone).weekday().number_from_monday()
+    };
+    weekday_label(lang, Some(i64::from(weekday)))
+}
+
 /// 按最大合适单位四舍五入并本地化；覆盖 `Intl` `numeric: "auto"` 的
 /// now / yesterday / last week 等特例。
 #[allow(clippy::cast_precision_loss)] // 相对时间只用于展示，秒级精度足够
@@ -305,6 +325,7 @@ impl TimestampConverterView {
         self.loading = true;
         self.error = None;
         cx.notify();
+        let weekday_timezone = timezone.clone();
         let input = ToolInput {
             text: Some(text),
             file_path: None,
@@ -332,8 +353,13 @@ impl TimestampConverterView {
                             for (key, label_key) in RESULT_FIELDS {
                                 if let Some(value) = extra.get(key) {
                                     let text = match key {
-                                        "weekday_index" => weekday_label(lang, value.as_i64())
-                                            .unwrap_or_else(|| value.to_string()),
+                                        "weekday_index" => weekday_in_timezone(
+                                            extra,
+                                            &weekday_timezone,
+                                            lang,
+                                        )
+                                        .or_else(|| weekday_label(lang, value.as_i64()))
+                                        .unwrap_or_else(|| value.to_string()),
                                         "relative" => relative_label(lang, extra)
                                             .unwrap_or_else(|| value.to_string()),
                                         _ => value.as_str().map_or_else(
@@ -660,5 +686,22 @@ mod tests {
         assert_eq!(weekday_label(Lang::ZhCn, Some(2)).as_deref(), Some("星期二"));
         assert_eq!(weekday_label(Lang::EnUs, Some(7)).as_deref(), Some("Sunday"));
         assert_eq!(weekday_label(Lang::EnUs, Some(9)), None);
+    }
+
+    #[test]
+    fn weekday_is_computed_in_selected_timezone() {
+        // 2023-07-24T20:00:00Z：UTC 周一，Asia/Shanghai 已跨到周二。
+        let extra = serde_json::json!({ "unix_millis": 1_690_228_800_000_i64 })
+            .as_object()
+            .cloned()
+            .expect("object");
+        assert_eq!(
+            weekday_in_timezone(&extra, "UTC", Lang::EnUs).as_deref(),
+            Some("Monday")
+        );
+        assert_eq!(
+            weekday_in_timezone(&extra, "Asia/Shanghai", Lang::EnUs).as_deref(),
+            Some("Tuesday")
+        );
     }
 }
