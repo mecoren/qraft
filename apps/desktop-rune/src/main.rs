@@ -27,6 +27,7 @@ mod ui;
 mod update;
 
 fn main() {
+    app::PROCESS_START.get_or_init(std::time::Instant::now);
     rune::set_app_id("cn.wait.qraft.rune");
     if !rune::single_instance("cn.wait.qraft.rune") {
         return;

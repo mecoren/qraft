@@ -755,6 +755,9 @@ fn output_card(
                     return;
                 };
                 let input = state.input.text.clone();
+                if input.trim().is_empty() {
+                    return;
+                }
                 let values = state.snapshot_values();
                 match crate::tools::run::qr_svg(&input, &values) {
                     Ok(svg) => {

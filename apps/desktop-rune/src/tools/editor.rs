@@ -120,7 +120,10 @@ pub fn ensure_restored(app: &mut QraftApp) {
     }
     app.editor.active = app.prefs.editor_active.min(app.editor.tabs.len() - 1);
     let text = app.editor.tabs[app.editor.active].text.clone();
-    app.tool_state("text_editor").input = TextEdit::new(text);
+    let path = app.editor.tabs[app.editor.active].path.clone();
+    let state = app.tool_state("text_editor");
+    state.input = TextEdit::new(text);
+    state.file = path;
 }
 
 fn tab_for_path(path: PathBuf, text: String, _lang: crate::i18n::Lang) -> EditorTab {
@@ -147,7 +150,10 @@ pub fn open_path(app: &mut QraftApp, path: PathBuf, text: String) {
     {
         app.editor.active = index;
         let text = app.editor.tabs[index].text.clone();
-        app.tool_state("text_editor").input = TextEdit::new(text);
+        let path = app.editor.tabs[index].path.clone();
+        let state = app.tool_state("text_editor");
+        state.input = TextEdit::new(text);
+        state.file = path;
         sync_prefs(app);
         return;
     }
@@ -155,7 +161,10 @@ pub fn open_path(app: &mut QraftApp, path: PathBuf, text: String) {
         .tabs
         .push(tab_for_path(path, text.clone(), app.lang));
     app.editor.active = app.editor.tabs.len() - 1;
-    app.tool_state("text_editor").input = TextEdit::new(text);
+    let path = app.editor.tabs[app.editor.active].path.clone();
+    let state = app.tool_state("text_editor");
+    state.input = TextEdit::new(text);
+    state.file = path;
     sync_prefs(app);
 }
 
@@ -165,7 +174,9 @@ pub fn new_tab(app: &mut QraftApp) {
     let index = app.editor.tabs.len() + 1;
     app.editor.tabs.push(EditorTab::untitled(index, app.lang));
     app.editor.active = app.editor.tabs.len() - 1;
-    app.tool_state("text_editor").input = TextEdit::new("");
+    let state = app.tool_state("text_editor");
+    state.input = TextEdit::new("");
+    state.file = None;
     sync_prefs(app);
 }
 
@@ -177,7 +188,10 @@ pub fn switch(app: &mut QraftApp, index: usize) {
     stash_active(app);
     app.editor.active = index;
     let text = app.editor.tabs[index].text.clone();
-    app.tool_state("text_editor").input = TextEdit::new(text);
+    let path = app.editor.tabs[index].path.clone();
+    let state = app.tool_state("text_editor");
+    state.input = TextEdit::new(text);
+    state.file = path;
     sync_prefs(app);
 }
 
@@ -196,7 +210,10 @@ pub fn close_tab(app: &mut QraftApp, index: usize) -> bool {
     }
     app.editor.active = app.editor.active.min(app.editor.tabs.len() - 1);
     let text = app.editor.tabs[app.editor.active].text.clone();
-    app.tool_state("text_editor").input = TextEdit::new(text);
+    let path = app.editor.tabs[app.editor.active].path.clone();
+    let state = app.tool_state("text_editor");
+    state.input = TextEdit::new(text);
+    state.file = path;
     sync_prefs(app);
     true
 }

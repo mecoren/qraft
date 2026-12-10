@@ -76,3 +76,6 @@ gui-test-screenshots/
 prd/gpui-migration/evidence/*.png
 prd/gpui-migration/evidence/**/*.png
 prd/gpui-migration/baseline/*.png
+
+# desktop-rune 本地验证数据
+.rune-test-data/

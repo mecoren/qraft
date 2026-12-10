@@ -19,6 +19,19 @@ use crate::tools::editor::EditorWorkspace;
 use crate::tools::{ToolState, ToolStore};
 use crate::ui::{self, glyph};
 
+/// 进程启动时刻；`QRAFT_RUNE_TIMING=1` 时打印各阶段耗时。
+pub static PROCESS_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+fn timing() -> bool {
+    std::env::var_os("QRAFT_RUNE_TIMING").is_some()
+}
+
+fn elapsed_ms() -> f64 {
+    PROCESS_START
+        .get()
+        .map_or(0.0, |start| start.elapsed().as_secs_f64() * 1000.0)
+}
+
 /// 页面路由（设置/关于是浮层，不占页面）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
@@ -204,6 +217,9 @@ impl QraftApp {
 
     /// 切主题并持久化。
     pub fn set_palette(&mut self, palette: PaletteId) {
+        if let Some(handle) = &self.handle {
+            handle.set_color_scheme(color_scheme(palette));
+        }
         self.palette = palette;
         self.prefs.palette = palette.as_str().to_string();
         self.prefs.save();
@@ -553,6 +569,13 @@ fn clipboard_bar(app: &QraftApp, theme: &Theme, tool_id: &'static str) -> El {
 
 /// 根视图。
 pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
+    if timing() {
+        static FIRST_VIEW: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if !FIRST_VIEW.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!("rune-start: first view at {:.1} ms", elapsed_ms());
+        }
+    }
     let system_dark = cx.system_dark();
     let scale = app.font_scale();
     if (app.applied_scale.get() - scale).abs() > f32::EPSILON {
@@ -777,10 +800,15 @@ pub fn run(mut initial: QraftApp) {
         initial.open_tool("text_editor");
         initial.set_file("text_editor", path);
     }
+    if timing() {
+        eprintln!("rune-start: enter run at {:.1} ms", elapsed_ms());
+    }
     let saved_window = initial.prefs.window;
+    // 无合成/Low-end 环境可用 QRAFT_RUNE_OPAQUE=1 回退不透明窗口（CPU-first 启动）。
+    let opaque = std::env::var_os("QRAFT_RUNE_OPAQUE").is_some();
     let window_options = rune::WindowOptions {
         // Mica 需要透明表面；不支持系统材质时根视图仍按不透明结构层绘制。
-        transparent: true,
+        transparent: !opaque,
         position: saved_window.map(|state| (state.x, state.y)),
         physical_size: saved_window
             .filter(|state| state.width >= 400 && state.height >= 300)
@@ -790,9 +818,16 @@ pub fn run(mut initial: QraftApp) {
     let app = rune::App::new(spec())
         .titlebar(Titlebar::new(32.0))
         .window_options(window_options)
-        .window_backdrop(WindowBackdrop::Mica)
         .maximized(saved_window.is_some_and(|state| state.maximized))
-        .color_scheme(ColorScheme::System);
+        .color_scheme(color_scheme(initial.palette));
+    let app = if opaque {
+        app
+    } else {
+        app.window_backdrop(WindowBackdrop::Mica)
+    };
+    if timing() {
+        eprintln!("rune-start: app created at {:.1} ms", elapsed_ms());
+    }
     let handle = app.handle();
     app.init(move || {
         let mut state = initial;
@@ -810,6 +845,15 @@ pub fn run(mut initial: QraftApp) {
         app.prefs.save();
     })
     .run();
+}
+
+/// 调色板对应的原生外观；显式暗色调色板同步 DWM 暗色，Mica 才不会透出亮底。
+const fn color_scheme(palette: PaletteId) -> ColorScheme {
+    match palette {
+        PaletteId::System => ColorScheme::System,
+        PaletteId::Daylight => ColorScheme::Light,
+        _ => ColorScheme::Dark,
+    }
 }
 
 /// 把一次 placement 事件转成持久化结构；最大化时保存系统记录的还原框。
