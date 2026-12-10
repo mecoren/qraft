@@ -25,20 +25,22 @@
 | S15 | 欢迎 KPI | 改 `grid` 2/4 列，消除 flex-wrap 的 3+1 换行（截图 `r15-new-welcome.png`） |
 | S16 | 标题栏 | File 菜单新建/打开/打开文件夹补图标；Save All 仅在存在未保存标签时可用；工具名 hover 变前景色 + 描述 tooltip |
 | S17 | 扩展页 | 内置扩展卡补 `shadow-card`，页头图标继承前景色 |
+| S18 | 键盘可达性 | 侧栏（汉堡、折叠栏、分类、工具、底部入口）与设置/关于导航成为 Tab 停靠点，焦点环为 2px primary 描边（不填充透明行）；Enter/Space 激活，设置/关于内 ↑/↓ 在导航项间移动；历史列表 ↑/↓ 选择 + Enter 打开、选中行高亮 |
 | I1 | 搜索打开 | 搜索结果只打开工具/页面，不再把查询词灌进工具 |
 | I2 | 文本命中 | 结果行按查询做橙色内联高亮（半透明 24° 橙黄，nowrap 裁剪） |
 | I3 | 模糊搜索 | 移植 Tauri `fuzzyScore`（子串最高档 + 子序列连续/词首/起始奖励 + 长度惩罚），同分稳定；`jsf` 命中 JSON 格式化器 |
 | I4 | 复制反馈 | 新增 App 级 Toast 总线，70 处工具剪贴板写入统一走 `copy`：写剪贴板 + 「已复制到剪贴板」Toast（>80 字符截断预览） |
-| I6 | 卡片光晕 | 从整卡线性渐变改为左上角 160×100 光斑（近似 `radial-gradient(120px 80px at 10% 0%)`） |
+| I6 | 卡片光晕 | 左上角 120×80 模糊椭圆（外扩一圈、随 hover 淡入），近似 `radial-gradient(120px 80px at 10% 0%)` 的角落衰减 |
+| I7 | 激活重检剪贴板 | 接通 `Context::observe_window_activation`：窗口重新激活时重跑智能检测并重显关闭过的建议条（Tauri 同语义） |
 
 ## 2. 性能与资源
 
 | 项 | 结果 |
 | --- | ---- |
-| release 最终 3 轮 first-frame | 321 / 358 / 314 ms，中位 **321 ms**（≤550 ms 目标） |
-| external（进程→窗口可见） | 405 / 296 / 270 ms |
-| RSS | 77.3–77.4 MB（≤100 MB） |
-| 可见窗口空闲 CPU | 0.00% / 0.16% / 0.00%（≤1% 目标） |
+| release 最终 3 轮 first-frame | 319 / 339 / 365 ms，中位 **339 ms**（≤550 ms 目标） |
+| external（进程→窗口可见） | 414 / 300 / 342 ms |
+| RSS | 77.4 MB（≤100 MB） |
+| 可见窗口空闲 CPU | 0.00% / 0.00% / 0.00%（≤1% 目标） |
 | 帧追踪 | 空闲时无后台 notify；最小化 10s 内 0 行 `qraft-region`、0% CPU |
 | 计时器收口 | 时间戳横幅 / TOTP 倒计时随工具切走暂停（`ToolView::set_active`），切回恢复；避免隐藏工具每秒唤醒前台循环 |
 
@@ -49,10 +51,8 @@
 
 | 项 | 说明 | 原因 |
 | -- | ---- | ---- |
-| 剪贴板重新聚焦检测 | 当前仅在内容变化时重新探测；Tauri 在窗口每次 focus 时重置 dismiss | 本版 GPUI 无公开的窗口激活观察器（只有 focus-handle 的 on_focus_in） |
-| 卡片光晕 | 线性渐变近似，无 transition（悬停瞬间终态） | GPUI 无径向渐变与 CSS transition |
-| 自动下载安装 / WebP 有损 / UIAutomation 全树 | 维持既有 DIFF-SYS-09 / DIFF-11-02 / DIFF-11-04 | 无签名链路与库能力边界 |
-| 侧栏/设置/历史自绘行的键盘焦点环 | 命令面板与搜索已支持方向键；其余自绘行仍为鼠标优先 | Argus 级 focus 体系属后续工艺项，不影响 Tauri 基准主路径 |
+| 卡片光晕 | 模糊椭圆近似，非真正径向渐变着色器；无 transition（悬停瞬间终态） | GPUI 无径向渐变与 CSS transition |
+| 自动下载安装 / WebP 有损 / UIAutomation 全树 | 维持既有 DIFF-SYS-09 / DIFF-11-02 / DIFF-11-04 | GPUI 壳无签名校验链路（未验签即执行安装器不可接受）；`image 0.25` 仅 VP8L 无损；AccessKit 全树需框架层补全 |
 | CAP-01..04 | PDF / Office / Markdown / Monaco 高级能力 | 既定范围 |
 
 ## 4. 门禁（本地 = CI 等价）
@@ -62,7 +62,7 @@
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo clippy -p qraft-gpui --all-targets -- -D warnings` | 通过 |
 | workspace `cargo clippy --all-targets -- -D warnings` | 通过（仅既有 manifest 未用依赖提示） |
-| `cargo test -p qraft-gpui` | **474 passed / 0 failed**（第十四轮 470，新增 4） |
+| `cargo test -p qraft-gpui` | **477 passed / 0 failed**（第十四轮 470，新增 7：模糊搜索/面板初始选中/special 路由/复制 Toast/Tab 焦点/设置键盘/历史选择） |
 | `cargo test -p qraft -p qraft-core -p qraft-runtime --locked` | 根包 114、core 261、runtime 83，全绿 |
 | `pnpm exec prettier --check "src/**/*.{ts,tsx,css}"` | 通过 |
 | `pnpm lint` | 0 error / 159 既有 warning |
@@ -79,4 +79,4 @@
 | `32e18e9` | 第十五轮计划与审计基线 |
 | `187c40f` | 壳层/页面/搜索 1:1 收口（Mica/KPI/弹层/关于/模糊搜索/复制 Toast/计时器暂停） |
 | `fc9e71c` | Mica 不可用时结构层回退不透明 |
-| 本轮收尾提交 | 验收记录、账本与便携包 |
+| 本轮收尾提交 | 键盘焦点/方向键、激活重检剪贴板、椭圆光晕、验收记录与便携包 |
