@@ -67,6 +67,7 @@ image-webp = "0.2.5"
 walkdir = "2"
 x509-parser = "0.16"
 uuid = { version = "1", features = ["v4", "v7"] }
+ureq = "2.12"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [

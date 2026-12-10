@@ -24,6 +24,7 @@ mod prefs;
 mod theme;
 mod tools;
 mod ui;
+mod update;
 
 fn main() {
     rune::set_app_id("cn.wait.qraft.rune");

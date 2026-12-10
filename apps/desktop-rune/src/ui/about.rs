@@ -208,6 +208,7 @@ fn info(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                     lang,
                 )),
         )
+        .child(update_block(app, theme, lang))
         .child(
             rune::text(bi(
                 lang,
@@ -460,4 +461,125 @@ fn components(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
             .color(theme.muted_foreground),
         )
         .child(list)
+}
+
+/// 关于页「更新」卡片：手动检查 GitHub Releases（只读版本号，不自动安装）。
+fn update_block(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
+    use crate::update::UpdateStatus;
+
+    let (label, detail, tone) = match &app.update {
+        UpdateStatus::Idle => (
+            bi(lang, "尚未检查更新", "Not checked yet").to_string(),
+            bi(
+                lang,
+                "只读取 GitHub Releases 的版本号",
+                "Only reads the version from GitHub Releases",
+            )
+            .to_string(),
+            theme.muted_foreground,
+        ),
+        UpdateStatus::Checking => (
+            bi(lang, "正在检查…", "Checking…").to_string(),
+            String::new(),
+            theme.muted_foreground,
+        ),
+        UpdateStatus::Latest => (
+            format!(
+                "{} v{}",
+                bi(lang, "已是最新版本", "Up to date"),
+                env!("CARGO_PKG_VERSION")
+            ),
+            String::new(),
+            theme.success,
+        ),
+        UpdateStatus::Available(info) => (
+            format!(
+                "{} v{}",
+                bi(lang, "发现新版本", "New version"),
+                info.version
+            ),
+            info.notes.clone().unwrap_or_default(),
+            theme.warning,
+        ),
+        UpdateStatus::Failed(error) => (
+            bi(lang, "检查失败", "Check failed").to_string(),
+            error.clone(),
+            theme.destructive,
+        ),
+    };
+    let checking = app.update.checking();
+    let mut check_button = row()
+        .h(26.0)
+        .px(10.0)
+        .center()
+        .radius(6.0)
+        .fill(if checking { theme.muted } else { theme.primary })
+        .cursor(rune::Cursor::Pointer)
+        .child(
+            rune::text(if checking {
+                bi(lang, "检查中…", "Checking…")
+            } else {
+                bi(lang, "检查更新", "Check for updates")
+            })
+            .font(ui::SMALL_MEDIUM)
+            .color(if checking {
+                theme.muted_foreground
+            } else {
+                theme.primary_foreground
+            }),
+        );
+    if !checking {
+        check_button = check_button.on_press(|app: &mut QraftApp| {
+            app.update = UpdateStatus::Checking;
+            crate::update::check(app.handle.clone());
+        });
+    }
+
+    let mut card = ui::card(theme, 10.0)
+        .w_full()
+        .padding(12.0)
+        .gap(6.0)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(
+                    rune::text(bi(lang, "应用更新", "App updates"))
+                        .font(ui::BODY_MEDIUM)
+                        .color(theme.foreground),
+                )
+                .child(check_button),
+        )
+        .child(rune::text(label).font(ui::SMALL).color(tone).wrap());
+    if !detail.is_empty() {
+        card = card.child(
+            rune::text(detail)
+                .font(ui::SMALL)
+                .color(theme.muted_foreground)
+                .wrap(),
+        );
+    }
+    if let UpdateStatus::Available(info) = &app.update
+        && let Some(url) = info.url.clone()
+    {
+        card = card.child(
+            row()
+                .h(26.0)
+                .px(10.0)
+                .center()
+                .radius(6.0)
+                .fill(theme.muted)
+                .cursor(rune::Cursor::Pointer)
+                .child(
+                    rune::text(bi(lang, "前往下载", "Open download"))
+                        .font(ui::SMALL_MEDIUM)
+                        .color(theme.foreground),
+                )
+                .on_press_tx(move |_app: &mut QraftApp, tx: &mut rune::Tx| {
+                    let _ = tx.open_url(&url);
+                }),
+        );
+    }
+    card
 }

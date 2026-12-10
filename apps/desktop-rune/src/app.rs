@@ -106,6 +106,8 @@ pub struct QraftApp {
     pub search_options: SearchOptions,
     /// 文本编辑器多标签工作区。
     pub editor: EditorWorkspace,
+    /// 手动更新检查状态。
+    pub update: crate::update::UpdateStatus,
 }
 
 /// 全局搜索文本模式的选项与替换输入。
@@ -164,6 +166,7 @@ impl Default for QraftApp {
             window_state: None,
             search_options: SearchOptions::default(),
             editor: EditorWorkspace::default(),
+            update: crate::update::UpdateStatus::default(),
         }
     }
 }
