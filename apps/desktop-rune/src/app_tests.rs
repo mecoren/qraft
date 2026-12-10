@@ -151,3 +151,60 @@ fn palette_is_grouped_tools_then_actions() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn editor_tabs_switch_stash_and_close() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-editor-tabs-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut app = app::QraftApp::default();
+    app.open_tool("text_editor");
+    assert_eq!(app.editor.tabs.len(), 1);
+    app.tool_state("text_editor").input = rune::TextEdit::new("first");
+    app.editor.tabs[0].path = Some(dir.join("first.txt"));
+    app.editor.tabs[0].name = "first.txt".to_string();
+
+    crate::tools::editor::new_tab(&mut app);
+    assert_eq!(app.editor.tabs.len(), 2);
+    app.tool_state("text_editor").input = rune::TextEdit::new("second");
+
+    crate::tools::editor::switch(&mut app, 0);
+    assert_eq!(app.editor.active, 0);
+    assert_eq!(app.tool_state("text_editor").input.text, "first");
+    crate::tools::editor::switch(&mut app, 1);
+    assert_eq!(app.tool_state("text_editor").input.text, "second");
+
+    crate::tools::editor::close_tab(&mut app, 1);
+    assert_eq!(app.editor.tabs.len(), 1);
+    assert_eq!(app.tool_state("text_editor").input.text, "first");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn editor_find_and_replace_all() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-editor-find-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut app = app::QraftApp::default();
+    app.open_tool("text_editor");
+    app.tool_state("text_editor").input = rune::TextEdit::new("alpha\nbeta alpha\n");
+    app.editor.find.query = rune::TextEdit::new("alpha");
+    assert_eq!(crate::tools::editor::matches(&app).unwrap().len(), 2);
+
+    crate::tools::editor::find_step(&mut app, true);
+    assert_eq!(app.tool_state("text_editor").input.focus, 5);
+
+    app.editor.find.replace = rune::TextEdit::new("gamma");
+    assert_eq!(crate::tools::editor::replace_all(&mut app), 2);
+    assert_eq!(
+        app.tool_state("text_editor").input.text,
+        "gamma\nbeta gamma\n"
+    );
+
+    app.editor.find.regex = true;
+    app.editor.find.query = rune::TextEdit::new("(");
+    assert!(crate::tools::editor::matches(&app).is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}

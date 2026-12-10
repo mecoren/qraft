@@ -46,6 +46,9 @@ pub struct Prefs {
     /// light / regular / medium / semibold / bold
     pub font_weight: String,
     pub window: Option<WindowState>,
+    /// 文本编辑器上次打开的标签（路径）与活动下标。
+    pub editor_tabs: Vec<String>,
+    pub editor_active: usize,
 }
 
 impl Default for Prefs {
@@ -63,6 +66,8 @@ impl Default for Prefs {
             font_scale: "standard".to_string(),
             font_weight: "regular".to_string(),
             window: None,
+            editor_tabs: Vec::new(),
+            editor_active: 0,
         }
     }
 }

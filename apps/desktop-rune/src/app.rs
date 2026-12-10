@@ -15,6 +15,7 @@ use crate::catalog;
 use crate::i18n::{Lang, bi};
 use crate::prefs::{Prefs, WindowState};
 use crate::theme::{PaletteId, Theme, parse_accent};
+use crate::tools::editor::EditorWorkspace;
 use crate::tools::{ToolState, ToolStore};
 use crate::ui::{self, glyph};
 
@@ -103,6 +104,8 @@ pub struct QraftApp {
     pub window_state: Option<WindowState>,
     /// 文本搜索选项（大小写 / 整词 / 正则 / 替换）。
     pub search_options: SearchOptions,
+    /// 文本编辑器多标签工作区。
+    pub editor: EditorWorkspace,
 }
 
 /// 全局搜索文本模式的选项与替换输入。
@@ -160,6 +163,7 @@ impl Default for QraftApp {
             image_cache: None,
             window_state: None,
             search_options: SearchOptions::default(),
+            editor: EditorWorkspace::default(),
         }
     }
 }
@@ -226,6 +230,9 @@ impl QraftApp {
         self.prefs.push_recent(tool_id);
         self.prefs.save();
         self.tools.ensure(tool_id);
+        if tool_id == "text_editor" {
+            crate::tools::editor::ensure_restored(self);
+        }
     }
 
     pub fn open_page(&mut self, page: Page) {
@@ -281,7 +288,7 @@ impl QraftApp {
         if tool_id == "text_editor"
             && let Ok(text) = std::fs::read_to_string(&path)
         {
-            self.tool_state(tool_id).input = TextEdit::new(text);
+            crate::tools::editor::open_path(self, path.clone(), text);
         }
         self.tool_state(tool_id).file = Some(path);
     }
@@ -307,6 +314,48 @@ impl QraftApp {
         match event.key {
             Key::Escape if self.overlay.is_some() => {
                 self.close_overlay();
+                true
+            }
+            Key::Escape
+                if self.overlay.is_none()
+                    && self.current_tool == Some("text_editor")
+                    && self.editor.find.open =>
+            {
+                self.editor.find.open = false;
+                true
+            }
+            Key::Command('f')
+                if primary
+                    && !shift
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                self.editor.find.open = true;
+                true
+            }
+            Key::Command('s')
+                if primary
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                crate::tools::editor::save_active(self, tx);
+                true
+            }
+            Key::Command('w')
+                if primary
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                let index = self.editor.active;
+                crate::tools::editor::close_tab(self, index);
+                true
+            }
+            Key::Command('n')
+                if primary
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                crate::tools::editor::new_tab(self);
                 true
             }
             Key::Command('p') if primary && !shift => {
@@ -588,6 +637,33 @@ pub const SCENES: &[Scene] = &[
         app.page = Page::Welcome;
         app.overlay = Some(Overlay::Search);
         app.search_query = TextEdit::new("json");
+    }),
+    ("editor", |app| {
+        app.open_tool("text_editor");
+        app.editor.tabs[0].path = Some(std::path::PathBuf::from("main.rs"));
+        app.editor.tabs[0].name = "main.rs".to_string();
+        app.tool_state("text_editor").input = TextEdit::new(
+            "fn main() {
+    let greeting = \"hello\";
+    println!(\"{greeting}\");
+}
+",
+        );
+        crate::tools::editor::new_tab(app);
+        app.tool_state("text_editor").input = TextEdit::new("alpha beta\nalpha gamma\n");
+        crate::tools::editor::switch(app, 0);
+    }),
+    ("editor-find", |app| {
+        app.open_tool("text_editor");
+        app.tool_state("text_editor").input = TextEdit::new(
+            "alpha beta
+alpha gamma
+",
+        );
+        app.editor.find.open = true;
+        app.editor.find.show_replace = true;
+        app.editor.find.query = TextEdit::new("alpha");
+        app.editor.find.replace = TextEdit::new("gamma");
     }),
     ("search-text", |app| {
         app.open_tool("text_editor");

@@ -8,6 +8,7 @@
 mod tests;
 
 pub mod backend;
+pub mod editor;
 pub mod fields;
 pub mod media;
 pub mod run;

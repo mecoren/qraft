@@ -3,10 +3,11 @@
 //! 布局契约与 Tauri/GPUI 版一致：配置区在顶部卡片，主区左右分栏可拖拽；
 //! 编辑器卡片 = 26px 标题栏 + 文本区 + 状态栏。
 
-use rune::{El, FileDialogOptions, TextStyle, Tx, col, row};
+use rune::{El, FileDialogOptions, ScrollSpec, TextStyle, Tx, col, row};
 use rune_kit::shell::SplitPane;
 use rune_kit::{
-    Kit, NumberField, ScrollBarStyle, SegmentedControl, Select, Switch, TextArea, TextInput,
+    Kit, NumberField, ScrollBar as _, ScrollBarStyle, SegmentedControl, Select, Switch, TextArea,
+    TextInput,
 };
 
 use crate::app::QraftApp;
@@ -89,7 +90,7 @@ pub fn render(
     }
 
     if tool_id == "text_editor" {
-        return page.child(text_editor_card(app, state, theme, kit, lang, body_height));
+        return page.child(text_editor_panel(app, state, theme, kit, lang, body_height));
     }
 
     let run = ActionButton {
@@ -895,8 +896,8 @@ fn output_card(
         .child(status_bar(stats(&state.output), theme))
 }
 
-/// 文本编辑器：单文件编辑、打开与保存（工作区多标签在后续批次扩展）。
-fn text_editor_card(
+/// 文本编辑器：多标签工作区（左侧打开列表 + 标签条 + 语法高亮 + 查找替换）。
+fn text_editor_panel(
     app: &QraftApp,
     state: &ToolState,
     theme: &Theme,
@@ -904,71 +905,346 @@ fn text_editor_card(
     lang: Lang,
     body_height: f32,
 ) -> El {
-    let title = state.file.as_ref().map_or_else(
+    let open_list = open_editors_card(app, theme, kit);
+    let card = editor_card(app, state, theme, kit, lang, body_height);
+    row()
+        .h_full()
+        .min_h(0.0)
+        .w_full()
+        .child(open_list)
+        .child(card.grow(1.0))
+}
+
+fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
+    let lang = app.lang;
+    let active_text = app
+        .tools
+        .get("text_editor")
+        .map(|state| state.input.text.as_str());
+    let mut list = col().w_full().gap(1.0).px(4.0);
+    for (index, tab) in app.editor.tabs.iter().enumerate() {
+        let active = index == app.editor.active;
+        let dirty = tab.dirty(if active { active_text } else { None });
+        let mut list_row = row()
+            .key(format!("editor-tab-list-{index}"))
+            .role("button")
+            .label(tab.name.clone())
+            .focusable(true)
+            .w_full()
+            .h(28.0)
+            .min_w(0.0)
+            .items_center()
+            .gap(6.0)
+            .px(6.0)
+            .radius(4.0)
+            .cursor(rune::Cursor::Pointer)
+            .child(glyph(&icons::FileCode, 13.0, theme.muted_foreground))
+            .child(
+                rune::text(tab.name.clone())
+                    .font(ui::SMALL)
+                    .color(if active {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .grow(1.0)
+                    .truncate(),
+            );
+        if dirty {
+            list_row = list_row.child(rune::el().size(6.0, 6.0).radius(3.0).fill(theme.primary));
+        }
+        if active {
+            list_row = list_row.fill(ui::active_fill(theme));
+        } else {
+            list_row = ui::interactive_row(list_row, theme, 4.0);
+        }
+        list = list.child(list_row.on_press(move |app: &mut QraftApp| {
+            crate::tools::editor::switch(app, index);
+        }));
+    }
+    col()
+        .w(180.0)
+        .h_full()
+        .min_h(0.0)
+        .fill(theme.card)
+        .border_sides([0.0, 1.0, 0.0, 0.0], theme.border)
+        .child(
+            row()
+                .w_full()
+                .h(30.0)
+                .items_center()
+                .px(10.0)
+                .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+                .child(
+                    rune::text(bi(lang, "打开的编辑器", "Open editors"))
+                        .font(ui::SMALL_MEDIUM)
+                        .color(theme.muted_foreground),
+                ),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .py(4.0)
+                .scroll(ScrollSpec::default())
+                .child(list)
+                .scroll_bar(kit),
+        )
+}
+
+fn editor_card(
+    app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    body_height: f32,
+) -> El {
+    let active_text = current_editor_text(app);
+    let mut tab_strip = row().items_center().gap(2.0).px(4.0);
+    for (index, tab) in app.editor.tabs.iter().enumerate() {
+        let active = index == app.editor.active;
+        let dirty = tab.dirty(if active { Some(&active_text) } else { None });
+        let mut tab_row = row()
+            .key(format!("editor-tab-{index}"))
+            .role("button")
+            .label(tab.name.clone())
+            .focusable(true)
+            .h(24.0)
+            .max_w(180.0)
+            .min_w(64.0)
+            .items_center()
+            .gap(6.0)
+            .px(8.0)
+            .radius(5.0)
+            .cursor(rune::Cursor::Pointer)
+            .child(
+                rune::text(tab.name.clone())
+                    .font(ui::SMALL)
+                    .color(if active {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .truncate(),
+            );
+        if dirty {
+            tab_row = tab_row.child(rune::el().size(6.0, 6.0).radius(3.0).fill(theme.primary));
+        }
+        tab_row = tab_row.child(
+            rune::el()
+                .key(format!("editor-tab-close-{index}"))
+                .role("button")
+                .label("close")
+                .size(16.0, 16.0)
+                .center()
+                .radius(3.0)
+                .hover(theme.foreground.alpha(0.08))
+                .on_press(move |app: &mut QraftApp| {
+                    crate::tools::editor::close_tab(app, index);
+                })
+                .child(glyph(&icons::X, 10.0, theme.muted_foreground)),
+        );
+        if active {
+            tab_row = tab_row.fill(theme.muted);
+        } else {
+            tab_row = ui::interactive_row(tab_row, theme, 5.0);
+        }
+        tab_strip = tab_strip.child(tab_row.on_press(move |app: &mut QraftApp| {
+            crate::tools::editor::switch(app, index);
+        }));
+    }
+
+    let actions = row()
+        .items_center()
+        .gap(1.0)
+        .child(icon_action(
+            &icons::Plus,
+            bi(lang, "新建", "New"),
+            theme,
+            |app: &mut QraftApp| crate::tools::editor::new_tab(app),
+        ))
+        .child(icon_action(
+            &icons::Search,
+            bi(lang, "查找", "Find"),
+            theme,
+            |app: &mut QraftApp| app.editor.find.open = true,
+        ))
+        .child(icon_action_tx(
+            &icons::Save,
+            bi(lang, "保存", "Save"),
+            theme,
+            |app: &mut QraftApp, tx: &mut Tx| crate::tools::editor::save_active(app, tx),
+        ))
+        .child(icon_action_tx(
+            &icons::Download,
+            bi(lang, "另存为", "Save as"),
+            theme,
+            |app: &mut QraftApp, tx: &mut Tx| crate::tools::editor::save_as(app, tx),
+        ));
+
+    let tabs = row()
+        .w_full()
+        .h(32.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+        .child(row().grow(1.0).min_w(0.0).scroll_x().child(tab_strip))
+        .child(actions);
+
+    let breadcrumb = active_tab_path(app).map_or_else(
         || bi(lang, "未命名", "Untitled").to_string(),
-        |path| {
-            path.file_name().map_or_else(
-                || path.display().to_string(),
-                |name| name.to_string_lossy().into_owned(),
+        |path| path.display().to_string(),
+    );
+    let mut content_height = (body_height - 32.0 - 22.0 - 20.0).max(120.0);
+    let mut find_area = None;
+    if app.editor.find.open {
+        let found = crate::tools::editor::matches(app);
+        let (count, invalid) = (found.as_ref().map_or(0, Vec::len), found.is_err());
+        let options = row()
+            .items_center()
+            .gap(4.0)
+            .child(find_toggle(
+                "Aa",
+                app.editor.find.case_sensitive,
+                theme,
+                |app: &mut QraftApp| {
+                    app.editor.find.case_sensitive = !app.editor.find.case_sensitive;
+                },
+            ))
+            .child(find_toggle(
+                bi(lang, "整词", "Word"),
+                app.editor.find.whole_word,
+                theme,
+                |app: &mut QraftApp| {
+                    app.editor.find.whole_word = !app.editor.find.whole_word;
+                },
+            ))
+            .child(find_toggle(
+                ".*",
+                app.editor.find.regex,
+                theme,
+                |app: &mut QraftApp| app.editor.find.regex = !app.editor.find.regex,
+            ))
+            .child(find_toggle(
+                bi(lang, "替换", "Replace"),
+                app.editor.find.show_replace,
+                theme,
+                |app: &mut QraftApp| {
+                    app.editor.find.show_replace = !app.editor.find.show_replace;
+                },
+            ));
+        let status = if invalid {
+            bi(lang, "正则无效", "Invalid regex").to_string()
+        } else {
+            format!("{count}")
+        };
+        let mut find_row = row()
+            .w_full()
+            .items_center()
+            .gap(6.0)
+            .px(8.0)
+            .py(5.0)
+            .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+            .child(
+                TextInput::new(&app.editor.find.query)
+                    .width(None)
+                    .placeholder(bi(lang, "查找", "Find").to_string())
+                    .on_edit(|app: &mut QraftApp| &mut app.editor.find.query)
+                    .build(kit)
+                    .grow(1.0),
             )
-        },
-    );
-    let save = icon_action_tx(
-        &icons::Save,
-        bi(lang, "保存", "Save"),
-        theme,
-        move |app: &mut QraftApp, tx: &mut rune::Tx| {
-            let text = app.tool_state("text_editor").input.text.clone();
-            if let Some(path) = app.tool_state("text_editor").file.clone() {
-                if let Err(error) = std::fs::write(&path, &text) {
-                    app.notify(
-                        bi(app.lang, "保存失败", "Save failed").to_string(),
-                        error.to_string(),
-                    );
-                } else {
-                    app.notify(
-                        bi(app.lang, "已保存", "Saved").to_string(),
-                        path.display().to_string(),
-                    );
-                }
-            } else {
-                let options = rune::FileDialogOptions {
-                    title: bi(app.lang, "保存文本文件", "Save text file").to_string(),
-                    file_name: Some("untitled.txt".to_string()),
-                    ..rune::FileDialogOptions::default()
-                }
-                .filter("Text", &["txt", "md", "json", "yaml", "toml", "xml", "rs"]);
-                tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
-                    if let Ok(Some(path)) = result {
-                        let text = app.tool_state("text_editor").input.text.clone();
-                        if let Err(error) = std::fs::write(&path, text) {
+            .child(options)
+            .child(
+                rune::text(status)
+                    .font(ui::SMALL)
+                    .color(theme.muted_foreground),
+            )
+            .child(icon_action(
+                &icons::ChevronUp,
+                bi(lang, "上一个", "Previous"),
+                theme,
+                |app: &mut QraftApp| crate::tools::editor::find_step(app, false),
+            ))
+            .child(icon_action(
+                &icons::ChevronDown,
+                bi(lang, "下一个", "Next"),
+                theme,
+                |app: &mut QraftApp| crate::tools::editor::find_step(app, true),
+            ));
+        if app.editor.find.show_replace {
+            find_row = find_row.child(
+                TextInput::new(&app.editor.find.replace)
+                    .width(None)
+                    .placeholder(bi(lang, "替换为", "Replace with").to_string())
+                    .on_edit(|app: &mut QraftApp| &mut app.editor.find.replace)
+                    .build(kit)
+                    .grow(1.0),
+            );
+            find_row = find_row
+                .child(
+                    row()
+                        .h(24.0)
+                        .px(8.0)
+                        .center()
+                        .radius(4.0)
+                        .fill(theme.muted)
+                        .cursor(rune::Cursor::Pointer)
+                        .child(
+                            rune::text(bi(lang, "替换", "Replace"))
+                                .font(ui::SMALL)
+                                .color(theme.foreground),
+                        )
+                        .on_press(|app: &mut QraftApp| {
+                            crate::tools::editor::replace_current(app);
+                        }),
+                )
+                .child(
+                    row()
+                        .h(24.0)
+                        .px(8.0)
+                        .center()
+                        .radius(4.0)
+                        .fill(theme.primary)
+                        .cursor(rune::Cursor::Pointer)
+                        .child(
+                            rune::text(bi(lang, "全部替换", "Replace all"))
+                                .font(ui::SMALL)
+                                .color(theme.primary_foreground),
+                        )
+                        .on_press(|app: &mut QraftApp| {
+                            let count = crate::tools::editor::replace_all(app);
                             app.notify(
-                                bi(app.lang, "保存失败", "Save failed").to_string(),
-                                error.to_string(),
+                                bi(app.lang, "已替换", "Replaced").to_string(),
+                                format!("{count} {}", bi(app.lang, "处匹配", "occurrences")),
                             );
-                        } else {
-                            app.tool_state("text_editor").file = Some(path.clone());
-                            app.notify(
-                                bi(app.lang, "已保存", "Saved").to_string(),
-                                path.display().to_string(),
-                            );
-                        }
-                    }
-                });
-            }
-        },
-    );
+                        }),
+                );
+        }
+        find_area = Some(find_row);
+        content_height = (content_height - 38.0).max(100.0);
+    }
+
+    let text = &state.input.text;
+    let language = crate::tools::editor::language_for(active_tab_path(app));
+    let spans = if text.len() <= 1_500_000 {
+        rune_kit::syntax::SyntaxTheme::from_kit(kit)
+            .spans(&app.editor.highlighter.highlight(language, text), 0)
+    } else {
+        Vec::new()
+    };
     let area = TextArea::new(&state.input)
         .plain()
         .label("Text")
         .width(None)
         .rows(400)
-        .max_height((body_height - 46.0).max(160.0))
+        .max_height(content_height.max(160.0))
         .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
-        .on_edit(|app: &mut QraftApp| app.tool_input_mut("text_editor"))
+        .spans(spans)
+        .on_edit(|app: &mut QraftApp| &mut app.tool_state("text_editor").input)
         .build(kit);
-    let _ = app;
-    col()
+
+    let mut card = col()
         .key("text-editor-card")
         .h_full()
         .min_h(0.0)
@@ -976,11 +1252,62 @@ fn text_editor_card(
         .radius(8.0)
         .fill(theme.card)
         .border(1.0, theme.border)
-        .child(card_header(title, theme, save))
-        .child(area.w_full().h((body_height - 46.0).max(160.0)))
+        .child(tabs)
+        .child(
+            row()
+                .w_full()
+                .h(22.0)
+                .items_center()
+                .px(10.0)
+                .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+                .child(
+                    rune::text(breadcrumb)
+                        .font(ui::SMALL.mono())
+                        .color(theme.muted_foreground)
+                        .truncate(),
+                ),
+        );
+    if let Some(finder) = find_area {
+        card = card.child(finder);
+    }
+    card.child(area.w_full().h(content_height.max(160.0)))
         .child(status_bar(stats(&state.input), theme))
 }
 
+fn current_editor_text(app: &QraftApp) -> String {
+    app.tools
+        .get("text_editor")
+        .map_or_else(String::new, |state| state.input.text.clone())
+}
+
+fn active_tab_path(app: &QraftApp) -> Option<&std::path::Path> {
+    app.editor.active_tab().and_then(|tab| tab.path.as_deref())
+}
+
+fn find_toggle(
+    label: &str,
+    active: bool,
+    theme: &Theme,
+    action: impl Fn(&mut QraftApp) + 'static,
+) -> El {
+    row()
+        .h(22.0)
+        .px(6.0)
+        .center()
+        .radius(4.0)
+        .fill(if active { theme.accent } else { theme.muted })
+        .cursor(rune::Cursor::Pointer)
+        .child(
+            rune::text(label.to_string())
+                .font(TextStyle::new(10.5, 500.0))
+                .color(if active {
+                    theme.accent_foreground
+                } else {
+                    theme.muted_foreground
+                }),
+        )
+        .on_press(action)
+}
 fn is_image_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     ["png", "jpg", "jpeg", "webp", "gif", "bmp"]
