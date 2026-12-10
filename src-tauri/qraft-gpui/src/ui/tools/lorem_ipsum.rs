@@ -16,7 +16,7 @@ use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
 pub struct LoremIpsumView {
-    granularity: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
+    granularity: gpui::Entity<SelectState<SearchableVec<String>>>,
     count: gpui::Entity<InputState>,
     output: gpui::Entity<TextareaState>,
     start_with_lorem: bool,
@@ -27,7 +27,11 @@ impl LoremIpsumView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let granularity = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(vec!["paragraphs", "sentences", "words"]),
+                SearchableVec::new(vec![
+                    i18n::t(lang, "tools.lorem_ipsum.granularity_paragraphs").to_string(),
+                    i18n::t(lang, "tools.lorem_ipsum.granularity_sentences").to_string(),
+                    i18n::t(lang, "tools.lorem_ipsum.granularity_words").to_string(),
+                ]),
                 Some(IndexPath::default().row(0)),
                 window,
                 cx,
@@ -69,7 +73,7 @@ impl LoremIpsumView {
             window,
             |this: &mut ToolView,
              _,
-             _: &SelectEvent<SearchableVec<&'static str>>,
+             _: &SelectEvent<SearchableVec<String>>,
              window,
              cx| {
                 if let Some(view) = this.lorem_mut() {
@@ -89,9 +93,14 @@ impl LoremIpsumView {
     }
 
     fn selected(&self, cx: &gpui::App) -> Granularity {
-        match self.granularity.read(cx).selected_value().copied() {
-            Some("words") => Granularity::Words,
-            Some("sentences") => Granularity::Sentences,
+        match self
+            .granularity
+            .read(cx)
+            .selected_index(cx)
+            .map_or(0, |index| index.row)
+        {
+            1 => Granularity::Sentences,
+            2 => Granularity::Words,
             _ => Granularity::Paragraphs,
         }
     }

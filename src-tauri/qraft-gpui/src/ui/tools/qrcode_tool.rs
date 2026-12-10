@@ -455,6 +455,28 @@ impl QrcodeToolView {
         window: &mut Window,
         cx: &mut Context<ToolView>,
     ) {
+        // 与 Tauri `only_image_files` 一致：非图片拖入先给文件类型提示，
+        // 不要落到图片解码错误。
+        let is_image = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase)
+            .is_some_and(|ext| {
+                matches!(
+                    ext.as_str(),
+                    "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff"
+                )
+            });
+        if !is_image {
+            self.scan_preview = None;
+            self.status = None;
+            self.scan_error =
+                Some(i18n::t(self.lang, "tools.qrcode_tool.only_image_files").to_string());
+            self.decoded
+                .update(cx, |state, cx| state.set_value("", window, cx));
+            cx.notify();
+            return;
+        }
         if let Ok(image) = image::open(path) {
             let thumb = image.thumbnail(160, 160).to_rgba8();
             self.scan_preview = Some(to_render_image(thumb));

@@ -26,7 +26,7 @@ use crate::ui::tools::config;
 const FORMAT_DEBOUNCE_MS: u64 = 400;
 
 pub struct TomlFormatterView {
-    indent: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
+    indent: gpui::Entity<SelectState<SearchableVec<String>>>,
     align_entries: bool,
     reorder_keys: bool,
     input: gpui::Entity<EditorState>,
@@ -63,7 +63,10 @@ impl TomlFormatterView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let indent = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(vec!["2", "4"]),
+                SearchableVec::new(vec![
+                    i18n::t(lang, "tools.toml_formatter.indent_2").to_string(),
+                    i18n::t(lang, "tools.toml_formatter.indent_4").to_string(),
+                ]),
                 Some(IndexPath::default().row(0)),
                 window,
                 cx,
@@ -99,7 +102,7 @@ impl TomlFormatterView {
             window,
             |this: &mut ToolView,
              _,
-             _: &SelectEvent<SearchableVec<&'static str>>,
+             _: &SelectEvent<SearchableVec<String>>,
              window,
              cx| {
                 if let Some(view) = this.toml_mut() {
@@ -126,11 +129,10 @@ impl TomlFormatterView {
     }
 
     fn indent_value(&self, cx: &gpui::App) -> u32 {
-        self.indent
-            .read(cx)
-            .selected_value()
-            .and_then(|value| value.parse::<u32>().ok())
-            .unwrap_or(2)
+        match self.indent.read(cx).selected_index(cx).map_or(0, |index| index.row) {
+            1 => 4,
+            _ => 2,
+        }
     }
 
     /// 输入 / 配置变化后的 400ms 防抖；空输入立即清空结果。

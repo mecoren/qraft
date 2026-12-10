@@ -17,7 +17,7 @@ use crate::ui::tools::config;
 
 pub struct HtmlCodecView {
     encode_mode: bool,
-    level: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
+    level: gpui::Entity<SelectState<SearchableVec<String>>>,
     input: gpui::Entity<EditorState>,
     output: gpui::Entity<EditorState>,
     _subs: Vec<Subscription>,
@@ -27,7 +27,11 @@ impl HtmlCodecView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let level = cx.new(|cx| {
             SelectState::new(
-                SearchableVec::new(vec!["minimal", "nonAscii", "all"]),
+                SearchableVec::new(vec![
+                    i18n::t(lang, "tools.html_codec.escape_minimal").to_string(),
+                    i18n::t(lang, "tools.html_codec.escape_non_ascii").to_string(),
+                    i18n::t(lang, "tools.html_codec.escape_all").to_string(),
+                ]),
                 Some(IndexPath::default().row(0)),
                 window,
                 cx,
@@ -58,7 +62,7 @@ impl HtmlCodecView {
             window,
             |this: &mut ToolView,
              _,
-             _: &SelectEvent<SearchableVec<&'static str>>,
+             _: &SelectEvent<SearchableVec<String>>,
              window,
              cx| {
                 if let Some(view) = this.html_codec_mut() {
@@ -76,9 +80,9 @@ impl HtmlCodecView {
     }
 
     fn mode(&self, cx: &gpui::App) -> Mode {
-        match self.level.read(cx).selected_value().copied() {
-            Some("nonAscii") => Mode::NonAscii,
-            Some("all") => Mode::All,
+        match self.level.read(cx).selected_index(cx).map_or(0, |index| index.row) {
+            1 => Mode::NonAscii,
+            2 => Mode::All,
             _ => Mode::Minimal,
         }
     }

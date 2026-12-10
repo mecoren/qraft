@@ -39,7 +39,7 @@ impl Ipv4SubnetView {
             SelectState::new(
                 SearchableVec::new(
                     (1..=32)
-                        .map(|value| value.to_string())
+                        .map(|value| format!("/{value}"))
                         .collect::<Vec<String>>(),
                 ),
                 Some(IndexPath::default().row(0)),
@@ -95,7 +95,7 @@ impl Ipv4SubnetView {
             return;
         }
         let items: Vec<String> = ((u32::from(base_prefix) + 1)..=32)
-            .map(|value| value.to_string())
+            .map(|value| format!("/{value}"))
             .collect();
         let previous = self.split_prefix.read(cx).selected_value().cloned();
         let selected = previous
@@ -204,7 +204,7 @@ impl Ipv4SubnetView {
             .split_prefix
             .read(cx)
             .selected_value()
-            .and_then(|value| value.parse::<u32>().ok())
+            .and_then(|value| value.trim_start_matches('/').parse::<u32>().ok())
             .unwrap_or_else(|| u32::from(info.prefix) + 1);
         if selected > u32::from(info.prefix) && selected <= 32 {
             let step = 1_u32 << (32 - selected);
@@ -330,7 +330,10 @@ impl Ipv4SubnetView {
                 .gap(px(2.))
                 .children(self.lines.iter().enumerate().map(|(index, line)| {
                     let highlight = line.contains(':') && !line.starts_with(char::is_whitespace);
-                    let copy_line = line.clone();
+                    // Tauri 的每行 CopyAction 只复制值，不复制标签。
+                    let copy_line = line
+                        .split_once(": ")
+                        .map_or_else(|| line.clone(), |(_, value)| value.to_string());
                     div()
                         .id(gpui::SharedString::from(format!("ipv4-line-{index}")))
                         .flex()

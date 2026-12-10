@@ -395,6 +395,8 @@ pub struct JsonFormatterView {
     active: usize,
     tree_mode: bool,
     collapsed: HashSet<String>,
+    /// 用户是否手动调整过树的展开状态；false 时按「前两层展开」默认。
+    tree_touched: bool,
     show_jsonpath: bool,
     query_engine: QueryEngine,
     jsonpath_input: gpui::Entity<InputState>,
@@ -491,6 +493,7 @@ impl JsonFormatterView {
             active: 0,
             tree_mode: std::env::var("QRAFT_GPUI_JSON_TREE").is_ok(),
             collapsed: HashSet::new(),
+            tree_touched: false,
             show_jsonpath: std::env::var("QRAFT_GPUI_JSON_PATH").is_ok(),
             query_engine: QueryEngine::JsonPath,
             jsonpath_input,
@@ -3732,6 +3735,8 @@ struct TreeRow {
     depth: usize,
     key: String,
     value: Option<String>,
+    /// 完整 JSON 文本（复制值用；容器是完整子树）。
+    raw: String,
     expandable: bool,
     expanded: bool,
 }
@@ -3763,6 +3768,7 @@ fn collect_tree(
         depth,
         key: key.to_string(),
         value: preview,
+        raw: serde_json::to_string(value).unwrap_or_default(),
         expandable,
         expanded,
     });
@@ -3798,7 +3804,36 @@ fn collect_tree(
     }
 }
 
-/// 树形视图：解析输出 JSON 并渲染可折叠行。
+const MAX_EXPAND_PATHS: usize = 5000;
+
+/// 收集容器（对象/数组）路径与深度：默认展开前两层、展开/收起全部都用它。
+fn collect_container_paths(
+    value: &serde_json::Value,
+    path: &str,
+    depth: usize,
+    out: &mut Vec<(String, usize)>,
+) {
+    if out.len() >= MAX_EXPAND_PATHS {
+        return;
+    }
+    match value {
+        serde_json::Value::Array(items) => {
+            out.push((path.to_string(), depth));
+            for (index, item) in items.iter().enumerate() {
+                collect_container_paths(item, &format!("{path}[{index}]"), depth + 1, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            out.push((path.to_string(), depth));
+            for (key, item) in map {
+                collect_container_paths(item, &format!("{path}.{key}"), depth + 1, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 树形视图：工具栏（展开/收起全部 + 容器计数）+ 可折叠行。
 fn tree_body(
     output_text: &str,
     view: &JsonFormatterView,
@@ -3808,6 +3843,11 @@ fn tree_body(
     let theme = cx.theme();
     let parsed = serde_json::from_str::<serde_json::Value>(output_text);
     let Ok(value) = parsed else {
+        let key = if output_text.trim().is_empty() {
+            "tools.json_formatter.empty_output"
+        } else {
+            "tools.json_formatter.invalid_tree_output"
+        };
         return div()
             .flex_1()
             .min_h_0()
@@ -3817,11 +3857,41 @@ fn tree_body(
             .justify_center()
             .text_size(px(12.))
             .text_color(theme.muted_foreground)
-            .child(i18n::t(lang, "tools.json_formatter.empty_output"))
+            .child(i18n::t(lang, key))
             .into_any_element();
     };
+
+    let mut containers = Vec::new();
+    collect_container_paths(&value, "$", 0, &mut containers);
+    let all_paths: Vec<String> = containers.iter().map(|(path, _)| path.clone()).collect();
+    // 用户还没手动操作过时按「前两层展开」：深度 >= 2 的容器收起。
+    let collapsed: HashSet<String> = if view.tree_touched {
+        view.collapsed.clone()
+    } else {
+        containers
+            .iter()
+            .filter(|(_, depth)| *depth >= 2)
+            .map(|(path, _)| path.clone())
+            .collect()
+    };
     let mut rows = Vec::new();
-    collect_tree(&value, "$", "$", 0, &view.collapsed, &mut rows);
+    collect_tree(&value, "$", "$", 0, &collapsed, &mut rows);
+
+    let primitive = !matches!(
+        value,
+        serde_json::Value::Array(_) | serde_json::Value::Object(_)
+    );
+    let count_label = if primitive {
+        i18n::t(lang, "chrome.json_tree.primitive").to_string()
+    } else {
+        i18n::t_with(
+            lang,
+            "chrome.json_tree.container_nodes",
+            &[("count", &all_paths.len().to_string())],
+        )
+    };
+    let has_containers = !all_paths.is_empty();
+    let collapse_paths = all_paths;
 
     let mut list = div()
         .id("json-tree")
@@ -3848,6 +3918,7 @@ fn tree_body(
             .hover(move |style| style.bg(theme.secondary))
             .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                 if let Some(view) = this.json_formatter_mut() {
+                    view.tree_touched = true;
                     if view.collapsed.contains(&path) {
                         view.collapsed.remove(&path);
                     } else {
@@ -3873,9 +3944,132 @@ fn tree_body(
                     .child(value.clone()),
             );
         }
+        line = line.child(div().flex_1());
+
+        let copy_path = row.path.clone();
+        let copy_path_label = i18n::t_with(
+            lang,
+            "chrome.json_tree.copy_path_aria",
+            &[("path", &copy_path)],
+        );
+        line = line.child(
+            div()
+                .id(gpui::SharedString::from(format!("json-tree-copy-path-{index}")))
+                .role(gpui::Role::Button)
+                .aria_label(copy_path_label)
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(18.))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .hover(move |style| style.bg(theme.accent))
+                .on_click(cx.listener(move |_: &mut ToolView, _, _, cx| {
+                    cx.stop_propagation();
+                    crate::ui::toast_bus::copy(copy_path.clone(), cx);
+                }))
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path("route"))
+                        .size(px(11.))
+                        .text_color(theme.muted_foreground),
+                ),
+        );
+        let copy_value = row.raw.clone();
+        line = line.child(
+            div()
+                .id(gpui::SharedString::from(format!("json-tree-copy-value-{index}")))
+                .role(gpui::Role::Button)
+                .aria_label(i18n::t(lang, "chrome.copy"))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(18.))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .hover(move |style| style.bg(theme.accent))
+                .on_click(cx.listener(move |_: &mut ToolView, _, _, cx| {
+                    cx.stop_propagation();
+                    crate::ui::toast_bus::copy(copy_value.clone(), cx);
+                }))
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path("copy"))
+                        .size(px(11.))
+                        .text_color(theme.muted_foreground),
+                ),
+        );
         list = list.child(line);
     }
-    list.into_any_element()
+
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .px(px(8.))
+                .py(px(4.))
+                .border_b_1()
+                .border_color(theme.border)
+                .child(
+                    Button::new("tree-expand-all")
+                        .ghost()
+                        .small()
+                        .text_size(px(12.))
+                        .icon(
+                            Icon::empty()
+                                .path(crate::ui::icon_path("chevrons-up-down"))
+                                .size(px(14.)),
+                        )
+                        .label(i18n::t(lang, "chrome.json_tree.expand_all"))
+                        .disabled(!has_containers)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(view) = this.json_formatter_mut() {
+                                view.tree_touched = true;
+                                view.collapsed.clear();
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("tree-collapse-all")
+                        .ghost()
+                        .small()
+                        .text_size(px(12.))
+                        .icon(
+                            Icon::empty()
+                                .path(crate::ui::icon_path("chevrons-down-up"))
+                                .size(px(14.)),
+                        )
+                        .label(i18n::t(lang, "chrome.json_tree.collapse_all"))
+                        .disabled(!has_containers)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(view) = this.json_formatter_mut() {
+                                view.tree_touched = true;
+                                view.collapsed = collapse_paths.iter().cloned().collect();
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(count_label),
+                ),
+        )
+        .child(list)
+        .into_any_element()
 }
 
 /// 查询视图内容：表达式输入条 + 只读结果编辑器。

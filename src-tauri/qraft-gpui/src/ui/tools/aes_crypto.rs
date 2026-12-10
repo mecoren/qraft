@@ -116,11 +116,19 @@ impl AesCryptoView {
                     .update(cx, |state, cx| state.set_value(value, window, cx));
             }
             Err(message) => {
-                self.error = Some(i18n::t_with(
-                    i18n::current(),
-                    "tools.aes_crypto.error_generic",
-                    &[("message", &message)],
-                ));
+                // 口令/密钥不匹配与一般失败分开提示（Tauri `error_key_mismatch`）。
+                let key_mismatch = message.contains("key mismatch")
+                    || message.contains("decryption failed")
+                    || message.contains("invalid key");
+                self.error = Some(if key_mismatch {
+                    i18n::t(i18n::current(), "tools.aes_crypto.error_key_mismatch").to_string()
+                } else {
+                    i18n::t_with(
+                        i18n::current(),
+                        "tools.aes_crypto.error_generic",
+                        &[("message", &message)],
+                    )
+                });
                 self.output
                     .update(cx, |state, cx| state.set_value("", window, cx));
             }

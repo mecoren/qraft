@@ -87,9 +87,9 @@ impl TargetFormat {
         }
     }
 
-    /// 质量参数只对 JPEG 生效：`image` 的 WebP 编码器仅支持无损输出。
+    /// 质量参数对 JPEG 与有损 WebP 生效（Tauri 侧 `format !== 'image/png'`）。
     const fn supports_quality(self) -> bool {
-        matches!(self, Self::Jpeg)
+        matches!(self, Self::Jpeg | Self::Webp)
     }
 
     /// 背景合成行只对会落盘的 JPEG / WebP 显示（PNG 保留透明通道）。
@@ -1636,7 +1636,7 @@ mod tests {
     #[test]
     fn quality_only_applies_to_jpeg_and_background_row_covers_webp() {
         assert!(TargetFormat::Jpeg.supports_quality());
-        assert!(!TargetFormat::Webp.supports_quality());
+        assert!(TargetFormat::Webp.supports_quality());
         assert!(!TargetFormat::Png.supports_quality());
 
         assert!(TargetFormat::Jpeg.has_background_option());

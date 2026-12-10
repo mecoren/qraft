@@ -365,6 +365,8 @@ pub struct Base64View {
     /// 后端告警（如宽松解码）；Tauri 以琥珀色 chip 展示。
     alerts: Vec<String>,
     task: Option<gpui::Task<()>>,
+    /// 异步执行中：动作按钮显示「执行中」并禁用，避免重复提交。
+    loading: bool,
     _encode_sub: Subscription,
     _decode_sub: Subscription,
     _input_sub: Subscription,
@@ -477,6 +479,7 @@ impl Base64View {
             status: None,
             alerts: Vec::new(),
             task: None,
+            loading: false,
             _encode_sub: encode_sub,
             _decode_sub: decode_sub,
             _input_sub: input_sub,
@@ -635,6 +638,8 @@ impl Base64View {
         }
         let input = crate::service::tools::input_text(text, params);
         let output_state = self.output.clone();
+        self.loading = true;
+        cx.notify();
         self.task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let result = service.execute("base64_codec", input).await;
             let _ = this.update_in(async_cx, |this, window, cx| {
@@ -642,6 +647,7 @@ impl Base64View {
                     return;
                 };
                 view.task = None;
+                view.loading = false;
                 match result {
                     Ok(out) => {
                         output_state.update(cx, |state, cx| {
@@ -706,6 +712,8 @@ impl Base64View {
         );
         params.insert("strict".to_string(), serde_json::Value::Bool(self.strict));
         let input = crate::service::tools::input_text(text, params);
+        self.loading = true;
+        cx.notify();
         self.task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let result = service.execute("base64_codec", input).await;
             let _ = this.update_in(async_cx, |this, _window, cx| {
@@ -713,6 +721,7 @@ impl Base64View {
                     return;
                 };
                 view.task = None;
+                view.loading = false;
                 match result {
                     Ok(out) => {
                         if let Some(binary) = binary_from_extra(out.extra.as_ref()) {
@@ -1010,10 +1019,18 @@ impl Base64View {
             cx,
         );
 
-        let run_action = config::header_action(
+        let run_action = config::header_action_disabled(
             "base64-run",
-            i18n::t(lang, "tools.base64_codec.execute"),
+            i18n::t(
+                lang,
+                if self.loading {
+                    "tools.base64_codec.executing"
+                } else {
+                    "tools.base64_codec.execute"
+                },
+            ),
             Some("play"),
+            self.loading,
             cx,
             cx.listener(|this: &mut ToolView, _, window, cx| {
                 if let Some(view) = this.base64_mut() {

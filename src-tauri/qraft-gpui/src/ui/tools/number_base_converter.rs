@@ -72,10 +72,13 @@ impl NumberBaseView {
         let width = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(
-                    vec!["0", "8", "16", "32", "64"]
-                        .into_iter()
-                        .map(str::to_string)
-                        .collect::<Vec<_>>(),
+                    vec![
+                        i18n::t(lang, "tools.number_base_converter.bit_width_none").to_string(),
+                        "8 bit".to_string(),
+                        "16 bit".to_string(),
+                        "32 bit".to_string(),
+                        "64 bit".to_string(),
+                    ],
                 ),
                 Some(IndexPath::default().row(0)),
                 window,
@@ -151,6 +154,7 @@ impl NumberBaseView {
         self.width
             .read(cx)
             .selected_value()
+            .map(|value| value.trim_end_matches(" bit"))
             .and_then(|value| value.parse().ok())
             .unwrap_or(0)
     }
