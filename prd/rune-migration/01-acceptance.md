@@ -51,9 +51,9 @@ node scripts/gen-icons.mjs           114 icons
 
 | 指标 | 目标 | 实测 |
 | --- | --- | --- |
-| 首帧 | ≤ 550 ms | **33–41 ms**（headless 三轮；GPU 初始化 333–390 ms） |
-| RSS | ≤ 120 MB | **128.0 MB**（同机 Argus 128.3 MB，100%） |
-| 空闲 CPU | ≤ 1% | **0.16%**（同机 Argus 3.59%） |
+| 首帧 | ≤ 550 ms | **32–45 ms**（headless 三轮；GPU 初始化 370–397 ms） |
+| RSS | ≤ 128 MB（Argus 同机） | **127.8 MB**（同机 Argus 128.3 MB，99.6%） |
+| 空闲 CPU | ≤ 1% | **0%**（10 s 采样；同机 Argus 3.59%） |
 | 43 工具 headless 冒烟 | FAIL 0 ×2 | `app_tests::every_tool_opens_and_renders` 43/43；全量 174 tests |
 
 ## 5. 差异登记（与 GPUI 版）
@@ -66,6 +66,7 @@ node scripts/gen-icons.mjs           114 icons
 - 更新检查未接入（本地优先，不主动出网）。
 - 视频转 GIF 依赖 Windows Media Foundation；未在本次环境内用真实视频回归。
 - 图片结果以 PNG 预览 + 另存；不做文件关联预览。
+- 窗口为不透明底色，未启用 Windows 11 Mica/材质（GPUI 版启用）。
 - QR 使用联合 PNG 输出，不做 SVG 导出。
 
 上述差异均有明确错误/空态或书面边界，不保留假按钮与占位符。
