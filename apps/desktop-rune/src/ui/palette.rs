@@ -1,4 +1,4 @@
-//! 命令面板（Ctrl+P）：工具、页面、设置与操作的统一入口。
+//! 命令面板（Ctrl+P）：剪贴板建议、工具与操作分组入口。
 
 use rune::{Cx, El, ScrollSpec, TextStyle, col, row};
 use rune_kit::{Kit, ScrollBar as _, TextInput};
@@ -6,8 +6,8 @@ use rune_kit::{Kit, ScrollBar as _, TextInput};
 use crate::app::QraftApp;
 use crate::i18n::bi;
 use crate::theme::Theme;
-use crate::ui::search::{self, collect_hits, handle_list_key, run_hit};
-use crate::ui::{self, glyph};
+use crate::ui;
+use crate::ui::search::{HitKind, group_heading, handle_list_key, hit_row, palette_hits};
 
 pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El {
     let lang = app.lang;
@@ -24,7 +24,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .on_press(|app: &mut QraftApp| app.close_overlay());
 
     let query = app.palette_query.text.clone();
-    let hits = collect_hits(app, &query, true);
+    let hits = palette_hits(app, &query);
 
     let input = TextInput::new(&app.palette_query)
         .width(None)
@@ -35,7 +35,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .on_key(|app: &mut QraftApp, event, _tx| handle_list_key(app, event, false))
         .build(kit);
 
-    let mut list = col().w_full().gap(1.0);
+    let mut list = col().w_full().gap(1.0).py(4.0);
     if hits.is_empty() {
         list = list.child(
             col().w_full().h(140.0).center().child(
@@ -44,43 +44,25 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                     .color(theme.muted_foreground),
             ),
         );
-    }
-    for (index, hit) in hits.iter().take(12).enumerate() {
-        let selected = app.palette_selected == Some(index);
-        let mut row = row()
-            .key(format!("palette-{index}"))
-            .role("button")
-            .label(hit.label.clone())
-            .focusable(true)
-            .w_full()
-            .min_h(34.0)
-            .items_center()
-            .gap(10.0)
-            .px(10.0)
-            .radius(6.0)
-            .cursor(rune::Cursor::Pointer)
-            .child(glyph(hit.icon, 15.0, theme.muted_foreground))
-            .child(
-                rune::text(hit.label.clone())
-                    .font(ui::BODY)
-                    .color(theme.foreground)
-                    .grow(1.0)
-                    .truncate(),
-            )
-            .child(
-                rune::text(hit.hint.clone())
-                    .font(ui::SMALL)
-                    .color(theme.muted_foreground),
-            );
-        if selected {
-            row = row.fill(ui::active_fill(theme));
+    } else {
+        let mut current: Option<HitKind> = None;
+        for (index, hit) in hits.iter().take(60).enumerate() {
+            if current != Some(hit.kind) {
+                current = Some(hit.kind);
+                list = list.child(
+                    row()
+                        .w_full()
+                        .px(8.0)
+                        .child(group_heading(hit.kind.label(lang), theme)),
+                );
+            }
+            list = list.child(hit_row(
+                hit,
+                index,
+                app.palette_selected == Some(index),
+                theme,
+            ));
         }
-        let action = hit.action;
-        list = list.child(ui::interactive_row(row, theme, 6.0).on_press(
-            move |app: &mut QraftApp| {
-                run_hit(app, action);
-            },
-        ));
     }
 
     let mut surface = col()
@@ -125,7 +107,6 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .scroll_bar(kit),
         );
 
-    let _ = search::default_hits(app);
     col()
         .key("palette-overlay")
         .absolute(0.0, 0.0)

@@ -101,6 +101,31 @@ pub struct QraftApp {
     pub image_cache: Option<ImageCache>,
     /// 最近一次窗口位置/尺寸事件，关闭时写入 prefs。
     pub window_state: Option<WindowState>,
+    /// 文本搜索选项（大小写 / 整词 / 正则 / 替换）。
+    pub search_options: SearchOptions,
+}
+
+/// 全局搜索文本模式的选项与替换输入。
+// bool 选项各自独立，组合使用；拆成枚举只会让调用点更啰嗦。
+#[allow(clippy::struct_excessive_bools)]
+pub struct SearchOptions {
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    pub regex: bool,
+    pub show_replace: bool,
+    pub replace: TextEdit,
+}
+
+impl Default for SearchOptions {
+    fn default() -> Self {
+        Self {
+            case_sensitive: false,
+            whole_word: false,
+            regex: false,
+            show_replace: false,
+            replace: TextEdit::new(""),
+        }
+    }
 }
 
 impl Default for QraftApp {
@@ -134,6 +159,7 @@ impl Default for QraftApp {
             applied_scale: std::cell::Cell::new(1.0),
             image_cache: None,
             window_state: None,
+            search_options: SearchOptions::default(),
         }
     }
 }
@@ -562,6 +588,14 @@ pub const SCENES: &[Scene] = &[
         app.page = Page::Welcome;
         app.overlay = Some(Overlay::Search);
         app.search_query = TextEdit::new("json");
+    }),
+    ("search-text", |app| {
+        app.open_tool("text_editor");
+        let state = app.tool_state("text_editor");
+        state.input = TextEdit::new("alpha beta\nsecond alpha line\ngamma delta\n");
+        app.search_query = TextEdit::new("alpha");
+        app.search_feature_mode = false;
+        app.overlay = Some(Overlay::Search);
     }),
     ("history", |app| {
         app.page = Page::History;

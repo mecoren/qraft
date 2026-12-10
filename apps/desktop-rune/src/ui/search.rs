@@ -1,23 +1,69 @@
 //! 全局搜索与命中模型（命令面板复用）。
 //!
-//! 支持工具名/描述/关键词的模糊匹配；功能模式额外包含页面与设置字段。
+//! 功能模式索引工具 / 页面 / 设置分区 / 关于分区 / 操作，按类别分组；
+//! 文本模式逐行搜索文本编辑器缓冲区，行内命中用半透明橙黄底色标出，
+//! 支持大小写 / 整词 / 正则与「替换全部」。
 
-use rune::{Cx, El, ScrollSpec, TextStyle, col, row};
+use rune::{Cx, El, ScrollSpec, Span, TextStyle, col, row};
 use rune_kit::{Kit, ScrollBar as _, SegmentedControl, TextInput};
 
 use crate::app::{AboutTab, Page, QraftApp, SettingsSection};
 use crate::catalog::{self, icons};
-use crate::i18n::bi;
+use crate::i18n::{Lang, bi};
 use crate::theme::Theme;
 use crate::ui::{self, glyph};
+
+/// 命中分组（决定标题行与排序）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitKind {
+    Clipboard,
+    Tool,
+    Page,
+    Settings,
+    About,
+    Action,
+    Text,
+}
+
+impl HitKind {
+    const fn rank(self) -> u8 {
+        match self {
+            Self::Clipboard => 0,
+            Self::Tool => 1,
+            Self::Page => 2,
+            Self::Settings => 3,
+            Self::About => 4,
+            Self::Action => 5,
+            Self::Text => 6,
+        }
+    }
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        match self {
+            Self::Clipboard => bi(lang, "检测到剪贴板", "Detected in clipboard"),
+            Self::Tool => bi(lang, "工具", "Tools"),
+            Self::Page => bi(lang, "页面", "Pages"),
+            Self::Settings => bi(lang, "设置", "Settings"),
+            Self::About => bi(lang, "关于", "About"),
+            Self::Action => bi(lang, "操作", "Actions"),
+            Self::Text => bi(lang, "文本", "Text"),
+        }
+    }
+}
 
 /// 一条可执行命中。
 #[derive(Clone, Debug)]
 pub struct Hit {
     pub icon: &'static rune::Icon,
     pub label: String,
+    /// 次级说明（工具描述 / 剪贴板原因 / 文件名）。
+    pub description: Option<String>,
+    /// 行尾短标签（分类 / 页面 / 行号）。
     pub hint: String,
+    pub kind: HitKind,
     pub action: HitAction,
+    /// 文本模式命中的行内高亮范围（字节）。
+    pub highlight: Vec<(usize, usize)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +74,9 @@ pub enum HitAction {
     About(AboutTab),
     ToggleSidebar,
     ClearHistory,
+    Clipboard,
+    /// 打开文本编辑器并定位到字节偏移。
+    TextLine(usize),
 }
 
 pub fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
@@ -51,11 +100,9 @@ pub fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
     Some(score)
 }
 
-/// 收集命中（按分数降序）。
-pub fn collect_hits(app: &QraftApp, query: &str, feature_mode: bool) -> Vec<Hit> {
+fn tool_hits(app: &QraftApp, query: &str) -> Vec<(i32, Hit)> {
     let lang = app.lang;
-    let mut hits: Vec<(i32, Hit)> = Vec::new();
-
+    let mut hits = Vec::new();
     for entry in catalog::tools() {
         let name = catalog::name(entry, lang);
         let description = catalog::description(entry, lang);
@@ -74,13 +121,81 @@ pub fn collect_hits(app: &QraftApp, query: &str, feature_mode: bool) -> Vec<Hit>
                 Hit {
                     icon: catalog::icon(entry),
                     label: name.to_string(),
+                    description: Some(description.to_string()),
                     hint: catalog::category_label(entry.category, lang).to_string(),
+                    kind: HitKind::Tool,
                     action: HitAction::Tool(entry.id),
+                    highlight: Vec::new(),
                 },
             ));
         }
     }
+    hits
+}
 
+fn action_hits(app: &QraftApp, query: &str) -> Vec<(i32, Hit)> {
+    let lang = app.lang;
+    let entries = [
+        (
+            bi(lang, "欢迎页", "Home"),
+            bi(lang, "所有工具与分类", "All tools and categories"),
+            &icons::LayoutGrid,
+            HitAction::Page(Page::Welcome),
+        ),
+        (
+            bi(lang, "历史记录", "History"),
+            bi(lang, "最近执行记录", "Recent runs"),
+            &icons::Clock,
+            HitAction::Page(Page::History),
+        ),
+        (
+            bi(lang, "设置", "Settings"),
+            bi(
+                lang,
+                "主题、字体、通用、工具与快捷键",
+                "Theme, fonts, general, tools, shortcuts",
+            ),
+            &icons::Settings,
+            HitAction::Settings(SettingsSection::Theme),
+        ),
+        (
+            bi(lang, "折叠 / 展开侧栏", "Toggle sidebar"),
+            bi(lang, "切换侧栏宽度", "Switch sidebar width"),
+            &icons::PanelLeft,
+            HitAction::ToggleSidebar,
+        ),
+        (
+            bi(lang, "清空历史", "Clear history"),
+            bi(lang, "删除 history.jsonl", "Delete history.jsonl"),
+            &icons::Trash2,
+            HitAction::ClearHistory,
+        ),
+    ];
+    entries
+        .into_iter()
+        .filter_map(|(label, description, icon, action)| {
+            fuzzy_score(query, label).map(|score| {
+                (
+                    score - 40,
+                    Hit {
+                        icon,
+                        label: label.to_string(),
+                        description: Some(description.to_string()),
+                        hint: bi(lang, "操作", "Action").to_string(),
+                        kind: HitKind::Action,
+                        action,
+                        highlight: Vec::new(),
+                    },
+                )
+            })
+        })
+        .collect()
+}
+
+/// 功能模式：工具 + 页面 + 设置 + 关于 + 操作。
+pub fn collect_hits(app: &QraftApp, query: &str, feature_mode: bool) -> Vec<Hit> {
+    let lang = app.lang;
+    let mut hits = tool_hits(app, query);
     if feature_mode {
         for (label, page, icon) in [
             (
@@ -105,8 +220,11 @@ pub fn collect_hits(app: &QraftApp, query: &str, feature_mode: bool) -> Vec<Hit>
                     Hit {
                         icon,
                         label: label.to_string(),
+                        description: None,
                         hint: bi(lang, "页面", "Page").to_string(),
+                        kind: HitKind::Page,
                         action: HitAction::Page(page),
+                        highlight: Vec::new(),
                     },
                 ));
             }
@@ -124,8 +242,11 @@ pub fn collect_hits(app: &QraftApp, query: &str, feature_mode: bool) -> Vec<Hit>
                     Hit {
                         icon: &icons::Settings,
                         label: format!("{} · {}", bi(lang, "设置", "Settings"), label),
+                        description: None,
                         hint: bi(lang, "设置", "Settings").to_string(),
+                        kind: HitKind::Settings,
                         action: HitAction::Settings(section),
+                        highlight: Vec::new(),
                     },
                 ));
             }
@@ -142,38 +263,135 @@ pub fn collect_hits(app: &QraftApp, query: &str, feature_mode: bool) -> Vec<Hit>
                     Hit {
                         icon: &icons::Info,
                         label: format!("{} · {}", bi(lang, "关于", "About"), label),
+                        description: None,
                         hint: bi(lang, "关于", "About").to_string(),
+                        kind: HitKind::About,
                         action: HitAction::About(tab),
-                    },
-                ));
-            }
-        }
-        for (label, action) in [
-            (
-                bi(lang, "折叠 / 展开侧栏", "Toggle sidebar"),
-                HitAction::ToggleSidebar,
-            ),
-            (
-                bi(lang, "清空历史", "Clear history"),
-                HitAction::ClearHistory,
-            ),
-        ] {
-            if let Some(score) = fuzzy_score(query, label) {
-                hits.push((
-                    score - 40,
-                    Hit {
-                        icon: &icons::Settings,
-                        label: label.to_string(),
-                        hint: bi(lang, "操作", "Action").to_string(),
-                        action,
+                        highlight: Vec::new(),
                     },
                 ));
             }
         }
     }
+    hits.extend(action_hits(app, query));
+    sort_hits(hits, query)
+}
 
-    hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.label.cmp(&b.1.label)));
+/// 命令面板：剪贴板建议 + 工具 + 操作。
+pub fn palette_hits(app: &QraftApp, query: &str) -> Vec<Hit> {
+    let lang = app.lang;
+    let mut hits = Vec::new();
+    if let Some(tool_id) = app.clipboard_tool
+        && let Some(entry) = catalog::by_id(tool_id)
+    {
+        let name = catalog::name(entry, lang);
+        if let Some(score) = fuzzy_score(query, name) {
+            hits.push((
+                score + 10,
+                Hit {
+                    icon: catalog::icon(entry),
+                    label: name.to_string(),
+                    description: app.clipboard_reason.clone(),
+                    hint: catalog::category_label(entry.category, lang).to_string(),
+                    kind: HitKind::Clipboard,
+                    action: HitAction::Clipboard,
+                    highlight: Vec::new(),
+                },
+            ));
+        }
+    }
+    hits.extend(tool_hits(app, query));
+    hits.extend(action_hits(app, query));
+    sort_hits(hits, query)
+}
+
+fn sort_hits(mut hits: Vec<(i32, Hit)>, query: &str) -> Vec<Hit> {
+    if !query.trim().is_empty() {
+        hits.sort_by(|a, b| {
+            a.1.kind
+                .rank()
+                .cmp(&b.1.kind.rank())
+                .then_with(|| b.0.cmp(&a.0))
+                .then_with(|| a.1.label.cmp(&b.1.label))
+        });
+    }
     hits.into_iter().map(|(_, hit)| hit).collect()
+}
+
+/// 文本搜索匹配器；非法正则返回错误文案。
+pub fn text_matcher(app: &QraftApp) -> Result<Option<regex::Regex>, String> {
+    let query = app.search_query.text.trim();
+    if query.is_empty() {
+        return Ok(None);
+    }
+    let mut pattern = if app.search_options.regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    if app.search_options.whole_word {
+        pattern = format!(r"\b(?:{pattern})\b");
+    }
+    regex::RegexBuilder::new(&pattern)
+        .case_insensitive(!app.search_options.case_sensitive)
+        .build()
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
+/// 文本模式：逐行匹配当前编辑器缓冲区。
+pub fn text_hits(app: &QraftApp, matcher: &regex::Regex) -> Vec<Hit> {
+    let Some(state) = app.tools.get("text_editor") else {
+        return Vec::new();
+    };
+    let file_name = state.file.as_ref().map_or_else(
+        || bi(app.lang, "未命名", "Untitled").to_string(),
+        |path| {
+            path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        },
+    );
+    let text = &state.input.text;
+    let mut hits = Vec::new();
+    let mut offset = 0usize;
+    for (index, line) in text.split('\n').enumerate() {
+        let label = line.trim_end();
+        let ranges: Vec<(usize, usize)> = matcher
+            .find_iter(label)
+            .filter(|found| found.start() < found.end())
+            .map(|found| (found.start(), found.end()))
+            .collect();
+        if !ranges.is_empty() {
+            hits.push(Hit {
+                icon: &icons::FileCode,
+                label: label.to_string(),
+                description: Some(file_name.clone()),
+                hint: format!("L{}", index + 1),
+                kind: HitKind::Text,
+                action: HitAction::TextLine(offset + ranges[0].0),
+                highlight: ranges,
+            });
+            if hits.len() >= 200 {
+                break;
+            }
+        }
+        offset += line.len() + 1;
+    }
+    hits
+}
+
+/// 当前搜索模式的命中列表（键盘导航与渲染共用）。
+pub fn search_hits(app: &QraftApp) -> Vec<Hit> {
+    if app.search_feature_mode {
+        collect_hits(app, &app.search_query.text, true)
+    } else {
+        match text_matcher(app) {
+            Ok(Some(matcher)) => text_hits(app, &matcher),
+            _ => Vec::new(),
+        }
+    }
 }
 
 pub fn run_hit(app: &mut QraftApp, action: HitAction) {
@@ -196,7 +414,152 @@ pub fn run_hit(app: &mut QraftApp, action: HitAction) {
                 bi(app.lang, "history.jsonl 已删除", "history.jsonl removed").to_string(),
             );
         }
+        HitAction::Clipboard => app.open_clipboard_suggestion(),
+        HitAction::TextLine(offset) => {
+            app.open_tool("text_editor");
+            let state = app.tool_state("text_editor");
+            let offset = offset.min(state.input.text.len());
+            state.input.anchor = offset;
+            state.input.focus = offset;
+            state.input.focused = true;
+        }
     }
+}
+
+/// 命中分组标题。
+pub fn group_heading(label: &str, theme: &Theme) -> El {
+    row().w_full().px(4.0).pt(8.0).pb(4.0).child(
+        rune::text(label.to_string())
+            .font(TextStyle::new(11.0, 500.0))
+            .color(theme.muted_foreground),
+    )
+}
+
+/// 单条命中行（命令面板与全局搜索共用）。
+pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
+    let foreground = if selected {
+        theme.accent_foreground
+    } else {
+        theme.foreground
+    };
+    let muted = if selected {
+        theme.accent_foreground.alpha(0.72)
+    } else {
+        theme.muted_foreground
+    };
+    let mut label = rune::text(hit.label.clone()).font(TextStyle::new(14.0, 500.0));
+    if hit.highlight.is_empty() {
+        label = label.color(foreground);
+    } else {
+        label = label.spans(
+            hit.highlight
+                .iter()
+                .map(|&(start, end)| {
+                    Span::new(start, end)
+                        .bg(theme.warning.alpha(0.45), 1.0)
+                        .color(theme.foreground)
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
+
+    let mut info = col().grow(1.0).min_w(0.0).gap(1.0).child(label.truncate());
+    if let Some(description) = &hit.description {
+        info = info.child(
+            rune::text(description.clone())
+                .font(TextStyle::new(12.0, 400.0))
+                .color(muted)
+                .truncate(),
+        );
+    }
+
+    let mut row = row()
+        .key(format!("hit-{}-{index}", hit.kind.rank()))
+        .role("button")
+        .label(hit.label.clone())
+        .focusable(true)
+        .w_full()
+        .min_h(48.0)
+        .items_center()
+        .gap(8.0)
+        .px(10.0)
+        .radius(6.0)
+        .cursor(rune::Cursor::Pointer)
+        .child(glyph(hit.icon, 16.0, muted))
+        .child(info)
+        .child(
+            row()
+                .h(18.0)
+                .px(6.0)
+                .center()
+                .radius(4.0)
+                .fill(theme.muted)
+                .child(
+                    rune::text(hit.hint.clone())
+                        .font(TextStyle::new(10.0, 500.0))
+                        .color(theme.muted_foreground),
+                ),
+        );
+    if selected {
+        row = row.fill(theme.accent);
+    } else {
+        row = ui::interactive_row(row, theme, 6.0);
+    }
+    let action = hit.action;
+    row.on_press(move |app: &mut QraftApp| run_hit(app, action))
+}
+
+/// 文本模式命中行：行号 + 行内容。
+fn text_hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
+    let foreground = if selected {
+        theme.accent_foreground
+    } else {
+        theme.foreground
+    };
+    let content = rune::text(hit.label.clone())
+        .font(TextStyle::new(12.0, 400.0).mono())
+        .color(foreground)
+        .grow(1.0)
+        .truncate()
+        .spans(
+            hit.highlight
+                .iter()
+                .map(|&(start, end)| {
+                    Span::new(start, end)
+                        .bg(theme.warning.alpha(0.45), 1.0)
+                        .color(foreground)
+                })
+                .collect::<Vec<_>>(),
+        );
+    let mut row = row()
+        .key(format!("text-hit-{index}"))
+        .role("button")
+        .label(hit.label.clone())
+        .focusable(true)
+        .w_full()
+        .min_h(28.0)
+        .items_center()
+        .gap(10.0)
+        .px(10.0)
+        .radius(4.0)
+        .child(
+            rune::text(hit.hint.clone())
+                .font(TextStyle::new(11.0, 400.0))
+                .color(if selected {
+                    theme.accent_foreground.alpha(0.72)
+                } else {
+                    theme.muted_foreground
+                })
+                .w(44.0),
+        )
+        .child(content);
+    if selected {
+        row = row.fill(theme.accent);
+    } else {
+        row = ui::interactive_row(row, theme, 4.0);
+    }
+    let action = hit.action;
+    row.on_press(move |app: &mut QraftApp| run_hit(app, action))
 }
 
 pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El {
@@ -213,84 +576,208 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .fill(ui::scrim(theme))
         .on_press(|app: &mut QraftApp| app.close_overlay());
 
-    let query = app.search_query.text.clone();
-    let feature_mode = app.search_feature_mode;
-    let hits = collect_hits(app, &query, feature_mode);
-    let labels = [bi(lang, "工具", "Tools"), bi(lang, "功能", "Features")];
-    let mode = SegmentedControl::new(&labels, Some(usize::from(feature_mode)))
+    let hits = search_hits(app);
+    let labels = [bi(lang, "功能", "Features"), bi(lang, "文本", "Text")];
+    let mode = SegmentedControl::new(&labels, Some(usize::from(!app.search_feature_mode)))
         .fit()
         .on_pick(|app: &mut QraftApp, index, _tx| {
-            app.search_feature_mode = index == 1;
+            app.search_feature_mode = index == 0;
+            app.palette_selected = None;
         })
         .build(kit);
 
+    let placeholder = if app.search_feature_mode {
+        bi(
+            lang,
+            "搜索工具、设置与页面",
+            "Search tools, settings and pages",
+        )
+    } else {
+        bi(lang, "在当前文本中搜索", "Search the open text buffer")
+    };
     let input = TextInput::new(&app.search_query)
         .width(None)
-        .placeholder(
-            bi(
-                lang,
-                "搜索工具、设置与页面",
-                "Search tools, settings and pages",
-            )
-            .to_string(),
-        )
+        .placeholder(placeholder.to_string())
         .leading_icon(&icons::Search)
         .on_edit(|app: &mut QraftApp| &mut app.search_query)
         .on_change(|app: &mut QraftApp, _tx| app.palette_selected = None)
-        .on_key(|app: &mut QraftApp, event, _tx| {
-            if handle_list_key(app, event, true) {
-                return true;
-            }
-            false
-        })
+        .on_key(|app: &mut QraftApp, event, _tx| handle_list_key(app, event, true))
         .build(kit);
 
-    let mut list = col().w_full().gap(1.0);
+    let mut header_col = col()
+        .w_full()
+        .gap(8.0)
+        .px(12.0)
+        .pt(12.0)
+        .pb(8.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
+        .child(
+            row()
+                .items_center()
+                .gap(8.0)
+                .child(input.grow(1.0))
+                .child(mode),
+        );
+
+    if app.search_feature_mode {
+        header_col = header_col.child(
+            rune::text(bi(
+                lang,
+                "↑↓ 选择 · Enter 打开 · Esc 关闭",
+                "↑↓ select · Enter open · Esc close",
+            ))
+            .font(TextStyle::new(10.5, 400.0))
+            .color(theme.muted_foreground),
+        );
+    } else {
+        let mut toggles = row().items_center().gap(4.0).child(toggle_chip(
+            "Aa",
+            app.search_options.case_sensitive,
+            theme,
+            |app: &mut QraftApp| {
+                app.search_options.case_sensitive = !app.search_options.case_sensitive;
+            },
+        ));
+        toggles = toggles
+            .child(toggle_chip(
+                bi(lang, "整词", "Word"),
+                app.search_options.whole_word,
+                theme,
+                |app: &mut QraftApp| app.search_options.whole_word = !app.search_options.whole_word,
+            ))
+            .child(toggle_chip(
+                ".*",
+                app.search_options.regex,
+                theme,
+                |app: &mut QraftApp| app.search_options.regex = !app.search_options.regex,
+            ))
+            .child(toggle_chip(
+                bi(lang, "替换", "Replace"),
+                app.search_options.show_replace,
+                theme,
+                |app: &mut QraftApp| {
+                    app.search_options.show_replace = !app.search_options.show_replace;
+                },
+            ))
+            .child(
+                rune::text(match text_matcher(app) {
+                    Ok(Some(_)) => format!("{} {}", hits.len(), bi(lang, "处命中", "matches")),
+                    Err(_) => bi(lang, "正则无效", "Invalid regex").to_string(),
+                    Ok(None) => String::new(),
+                })
+                .font(TextStyle::new(11.0, 400.0))
+                .color(theme.muted_foreground),
+            );
+        header_col = header_col.child(toggles);
+        if app.search_options.show_replace {
+            header_col = header_col.child(
+                row()
+                    .items_center()
+                    .gap(8.0)
+                    .child(
+                        TextInput::new(&app.search_options.replace)
+                            .width(None)
+                            .placeholder(bi(lang, "替换为", "Replace with").to_string())
+                            .on_edit(|app: &mut QraftApp| &mut app.search_options.replace)
+                            .build(kit)
+                            .grow(1.0),
+                    )
+                    .child(
+                        row()
+                            .h(28.0)
+                            .px(10.0)
+                            .center()
+                            .radius(6.0)
+                            .fill(theme.primary)
+                            .cursor(rune::Cursor::Pointer)
+                            .child(
+                                rune::text(bi(lang, "全部替换", "Replace all"))
+                                    .font(TextStyle::new(11.5, 500.0))
+                                    .color(theme.primary_foreground),
+                            )
+                            .on_press(|app: &mut QraftApp| {
+                                let count = replace_all(app);
+                                app.notify(
+                                    bi(app.lang, "已替换", "Replaced").to_string(),
+                                    format!("{count} {}", bi(app.lang, "处匹配", "occurrences")),
+                                );
+                            }),
+                    ),
+            );
+        }
+    }
+
+    let mut list = col().w_full().gap(1.0).py(4.0);
     if hits.is_empty() {
+        let empty = if app.search_feature_mode {
+            bi(lang, "没有匹配项", "No matches")
+        } else if app.search_query.text.trim().is_empty() {
+            bi(
+                lang,
+                "输入关键词搜索编辑器文本",
+                "Type to search the editor buffer",
+            )
+        } else if text_matcher(app).is_err() {
+            bi(lang, "正则表达式无效", "Invalid regular expression")
+        } else {
+            bi(lang, "没有匹配行", "No matching lines")
+        };
         list = list.child(
             col().w_full().h(160.0).center().child(
-                rune::text(bi(lang, "没有匹配项", "No matches"))
+                rune::text(empty.to_string())
                     .font(ui::BODY)
                     .color(theme.muted_foreground),
             ),
         );
-    }
-    for (index, hit) in hits.iter().take(30).enumerate() {
-        let selected = app.palette_selected == Some(index);
-        let mut row = row()
-            .key(format!("search-hit-{index}"))
-            .role("button")
-            .label(hit.label.clone())
-            .focusable(true)
-            .w_full()
-            .min_h(36.0)
-            .items_center()
-            .gap(10.0)
-            .px(10.0)
-            .radius(6.0)
-            .cursor(rune::Cursor::Pointer)
-            .child(glyph(hit.icon, 15.0, theme.muted_foreground))
-            .child(
-                rune::text(hit.label.clone())
-                    .font(ui::BODY)
-                    .color(theme.foreground)
-                    .grow(1.0)
-                    .truncate(),
-            )
-            .child(
-                rune::text(hit.hint.clone())
-                    .font(ui::SMALL)
-                    .color(theme.muted_foreground),
-            );
-        if selected {
-            row = row.fill(ui::active_fill(theme));
+    } else if app.search_feature_mode {
+        let mut current: Option<HitKind> = None;
+        for (index, hit) in hits.iter().enumerate() {
+            if current != Some(hit.kind) {
+                current = Some(hit.kind);
+                list = list.child(
+                    row()
+                        .w_full()
+                        .px(8.0)
+                        .child(group_heading(hit.kind.label(lang), theme)),
+                );
+            }
+            list = list.child(hit_row(
+                hit,
+                index,
+                app.palette_selected == Some(index),
+                theme,
+            ));
         }
-        let action = hit.action;
-        list = list.child(ui::interactive_row(row, theme, 6.0).on_press(
-            move |app: &mut QraftApp| {
-                run_hit(app, action);
-            },
-        ));
+    } else {
+        let file_name = app
+            .tools
+            .get("text_editor")
+            .and_then(|state| state.file.as_ref())
+            .map_or_else(
+                || bi(lang, "未命名", "Untitled").to_string(),
+                |path| {
+                    path.file_name().map_or_else(
+                        || path.display().to_string(),
+                        |name| name.to_string_lossy().into_owned(),
+                    )
+                },
+            );
+        list = list.child(row().w_full().px(8.0).child(group_heading(
+            &format!(
+                "{file_name} — {} {}",
+                hits.len(),
+                bi(lang, "处命中", "matches")
+            ),
+            theme,
+        )));
+        for (index, hit) in hits.iter().enumerate() {
+            list = list.child(text_hit_row(
+                hit,
+                index,
+                app.palette_selected == Some(index),
+                theme,
+            ));
+        }
     }
 
     let mut surface = col()
@@ -305,31 +792,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
     }
     let surface = surface
         .on_press(|_: &mut QraftApp| {})
-        .child(
-            col()
-                .w_full()
-                .gap(10.0)
-                .px(12.0)
-                .pt(12.0)
-                .pb(8.0)
-                .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
-                .child(
-                    row()
-                        .items_center()
-                        .gap(8.0)
-                        .child(input.grow(1.0))
-                        .child(mode),
-                )
-                .child(
-                    rune::text(bi(
-                        lang,
-                        "↑↓ 选择 · Enter 打开 · Esc 关闭",
-                        "↑↓ select · Enter open · Esc close",
-                    ))
-                    .font(TextStyle::new(10.5, 400.0))
-                    .color(theme.muted_foreground),
-                ),
-        )
+        .child(header_col)
         .child(
             col()
                 .grow(1.0)
@@ -351,14 +814,60 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .child(surface)
 }
 
+fn toggle_chip(
+    label: &str,
+    active: bool,
+    theme: &Theme,
+    action: impl Fn(&mut QraftApp) + 'static,
+) -> El {
+    row()
+        .h(22.0)
+        .px(7.0)
+        .center()
+        .radius(4.0)
+        .fill(if active { theme.accent } else { theme.muted })
+        .cursor(rune::Cursor::Pointer)
+        .child(
+            rune::text(label.to_string())
+                .font(TextStyle::new(10.5, 500.0))
+                .color(if active {
+                    theme.accent_foreground
+                } else {
+                    theme.muted_foreground
+                }),
+        )
+        .on_press(action)
+}
+
+/// 按当前文本搜索选项替换全部匹配，返回替换次数。
+pub fn replace_all(app: &mut QraftApp) -> usize {
+    let Ok(Some(matcher)) = text_matcher(app) else {
+        return 0;
+    };
+    let replacement = app.search_options.replace.text.clone();
+    let current = app
+        .tools
+        .get("text_editor")
+        .map_or_else(String::new, |state| state.input.text.clone());
+    let count = matcher.find_iter(&current).count();
+    if count == 0 {
+        return 0;
+    }
+    let next = matcher
+        .replace_all(&current, regex::NoExpand(&replacement))
+        .into_owned();
+    app.tool_state("text_editor").input = rune::TextEdit::new(next);
+    count
+}
+
 /// 列表键盘处理（命令面板与全局搜索共用）。
 pub fn handle_list_key(app: &mut QraftApp, event: &rune::KeyEvent, search: bool) -> bool {
-    let query = if search {
-        app.search_query.text.clone()
+    let hits = if search {
+        search_hits(app)
     } else {
-        app.palette_query.text.clone()
+        palette_hits(app, &app.palette_query.text)
     };
-    let len = collect_hits(app, &query, true).len();
+    let len = hits.len();
     match event.key {
         rune::Key::Down => {
             app.palette_selected = Some(
@@ -375,7 +884,6 @@ pub fn handle_list_key(app: &mut QraftApp, event: &rune::KeyEvent, search: bool)
             true
         }
         rune::Key::Enter => {
-            let hits = collect_hits(app, &query, true);
             if let Some(index) = app.palette_selected
                 && let Some(hit) = hits.get(index)
             {
@@ -385,20 +893,4 @@ pub fn handle_list_key(app: &mut QraftApp, event: &rune::KeyEvent, search: bool)
         }
         _ => false,
     }
-}
-
-/// 搜索输入框的空查询默认展示最近使用。
-pub fn default_hits(app: &QraftApp) -> Vec<Hit> {
-    app.prefs
-        .recents
-        .iter()
-        .filter_map(|id| catalog::by_id(id))
-        .take(8)
-        .map(|entry| Hit {
-            icon: catalog::icon(entry),
-            label: catalog::name(entry, app.lang).to_string(),
-            hint: catalog::category_label(entry.category, app.lang).to_string(),
-            action: HitAction::Tool(entry.id),
-        })
-        .collect()
 }

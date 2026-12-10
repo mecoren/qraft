@@ -101,3 +101,53 @@ fn window_state_uses_restore_frame_when_maximized() {
         }
     );
 }
+
+#[test]
+fn text_search_groups_highlights_and_replaces() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-search-tests-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut app = app::QraftApp::default();
+    app.open_tool("text_editor");
+    app.tool_state("text_editor").input = rune::TextEdit::new("alpha\nbeta alpha\n");
+    app.search_query = rune::TextEdit::new("alpha");
+    app.search_feature_mode = false;
+
+    let hits = crate::ui::search::search_hits(&app);
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].hint, "L1");
+    assert_eq!(hits[1].hint, "L2");
+    assert_eq!(hits[0].highlight, vec![(0, 5)]);
+    assert_eq!(hits[1].highlight, vec![(5, 10)]);
+
+    app.search_options.replace = rune::TextEdit::new("gamma");
+    assert_eq!(crate::ui::search::replace_all(&mut app), 2);
+    assert_eq!(
+        app.tool_state("text_editor").input.text,
+        "gamma\nbeta gamma\n"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn palette_is_grouped_tools_then_actions() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-palette-tests-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let app = app::QraftApp::default();
+    let hits = crate::ui::search::palette_hits(&app, "");
+    assert_eq!(hits.len(), catalog::TOOL_COUNT + 5);
+    assert_eq!(hits[0].kind, crate::ui::search::HitKind::Tool);
+    let last_tool = hits
+        .iter()
+        .rposition(|hit| hit.kind == crate::ui::search::HitKind::Tool)
+        .unwrap();
+    assert!(
+        hits[last_tool + 1..]
+            .iter()
+            .all(|hit| hit.kind == crate::ui::search::HitKind::Action)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
