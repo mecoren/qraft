@@ -512,9 +512,13 @@ fn menu_item(
         .px(px(12.))
         .rounded(px(6.))
         .text_size(px(14.))
-        .when(active, |this| this.bg(theme.primary.opacity(0.12)))
+        .when(active, |this| {
+            this.bg(theme.accent)
+                .text_color(theme.accent_foreground)
+                .font_weight(gpui::FontWeight::MEDIUM)
+        })
         .text_color(if active {
-            theme.primary
+            theme.accent_foreground
         } else {
             theme.muted_foreground
         })
@@ -525,7 +529,7 @@ fn menu_item(
                 .path(crate::ui::icon_path(icon))
                 .size(px(16.))
                 .text_color(if active {
-                    theme.primary
+                    theme.accent_foreground
                 } else {
                     theme.muted_foreground
                 }),
@@ -643,7 +647,8 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .rounded(px(8.))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.background);
+        .bg(theme.background)
+        .shadow(crate::theme::card_shadow(theme.background));
     for (index, (key, value)) in rows.into_iter().enumerate() {
         table = table.child(
             div()
@@ -658,13 +663,14 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 })
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(14.))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, key)),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.foreground)
                         .child(value),
                 ),

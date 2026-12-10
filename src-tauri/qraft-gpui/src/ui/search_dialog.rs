@@ -9,7 +9,8 @@
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::Input;
-use gpui::component::{ActiveTheme, Icon, Sizable};
+use gpui::component::scroll::ScrollableElement as _;
+use gpui::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
@@ -38,6 +39,17 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
         Vec::new()
     };
     let has_more = mode == SearchMode::Text && shell.text_search_has_more(cx);
+    // 命中高亮与搜索使用同一组选项（大小写 / 整词 / 正则）；非法正则不高亮。
+    let matcher = (mode == SearchMode::Text)
+        .then(|| {
+            search_matcher(
+                shell.global_query(),
+                shell.global_case_sensitive(),
+                shell.global_whole_word(),
+                shell.global_regex(),
+            )
+        })
+        .flatten();
     let selection = shell
         .global_selection()
         .min(results.len().saturating_sub(1));
@@ -47,6 +59,7 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
     } else {
         results.len()
     };
+    let loaded_count: usize = text_groups.iter().map(|group| group.matches.len()).sum();
     let regex_invalid = shell.global_regex_invalid();
 
     let mut list = div()
@@ -54,6 +67,8 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .track_scroll(shell.search_scroll())
+        .vertical_scrollbar(shell.search_scroll())
         .flex()
         .flex_col()
         .py(px(4.));
@@ -103,6 +118,7 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                     hit,
                     row_index,
                     row_index == selection,
+                    matcher.as_ref(),
                     cx,
                 ));
                 row_index += 1;
@@ -174,23 +190,39 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
     };
 
     let replace_row = if mode == SearchMode::Text && shell.global_show_replace() {
+        let can_replace = !text_groups.is_empty();
         div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(8.))
             .px(px(12.))
-            .pb(px(6.))
+            .py(px(8.))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                Icon::empty()
+                    .path(crate::ui::icon_path("replace"))
+                    .size(px(14.))
+                    .text_color(theme.muted_foreground),
+            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(Input::new(shell.global_replace_input()).small().w_full()),
+                    .child(Input::new(shell.global_replace_input()).h(px(32.)).w_full()),
             )
             .child(
                 Button::new("replace-all")
                     .small()
-                    .secondary()
+                    .primary()
+                    .h(px(32.))
+                    .icon(
+                        Icon::empty()
+                            .path(crate::ui::icon_path("replace-all"))
+                            .size(px(14.)),
+                    )
                     .label(i18n::t(lang, "chrome.search_dialog.replace_all"))
+                    .disabled(!can_replace)
                     .on_click(cx.listener(|this, _, window, cx| this.replace_global(window, cx))),
             )
     } else {
@@ -206,10 +238,10 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(12.))
+        .rounded(px(8.))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.background)
+        .bg(theme.popover)
         .shadow(crate::theme::palette_shadow())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -239,8 +271,8 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                 .flex()
                 .items_center()
                 .gap(px(8.))
+                .h(px(48.))
                 .px(px(12.))
-                .py(px(8.))
                 .border_b_1()
                 .border_color(theme.border)
                 .child(
@@ -268,10 +300,13 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                         )),
                 )
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Input::new(shell.global_input()).small().w_full()),
+                    div().flex_1().min_w_0().child(
+                        Input::new(shell.global_input())
+                            .appearance(false)
+                            .small()
+                            .h(px(44.))
+                            .w_full(),
+                    ),
                 )
                 .child(toggles)
                 .child(
@@ -340,13 +375,16 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                 .child(if mode == SearchMode::Text {
                     i18n::t_with(
                         lang,
-                        "chrome.search_dialog.lines_count",
-                        &[("count", &count.to_string())],
+                        "chrome.command_footer.loaded_count",
+                        &[
+                            ("loaded", &loaded_count.to_string()),
+                            ("total", &count.to_string()),
+                        ],
                     )
                 } else {
                     i18n::t_with(
                         lang,
-                        "chrome.search_dialog.results_count",
+                        "chrome.command_footer.count",
                         &[("count", &count.to_string())],
                     )
                 }),
@@ -457,24 +495,22 @@ fn text_group_header(
         "chrome.search_dialog.replace_file_title",
         &[("title", &title)],
     );
+    let toast_title = title.clone();
 
     div()
         .flex()
         .items_center()
         .gap(px(8.))
-        .h(px(26.))
-        .px(px(12.))
-        .bg(theme.muted.opacity(0.35))
-        .border_b_1()
-        .border_color(theme.border)
+        .px(px(8.))
+        .py(px(6.))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(11.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.foreground)
+                .text_size(px(12.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.muted_foreground)
                 .child(title),
         )
         .when(replace_open, |this| {
@@ -494,7 +530,7 @@ fn text_group_header(
                     .text_color(theme.muted_foreground)
                     .hover(move |style| style.bg(theme.secondary))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.replace_global_in_file(tab_id, window, cx);
+                        this.replace_global_in_file(tab_id, &toast_title, window, cx);
                     }))
                     .child(
                         Icon::empty()
@@ -505,6 +541,11 @@ fn text_group_header(
         })
         .child(
             div()
+                .flex_shrink_0()
+                .px(px(6.))
+                .py(px(2.))
+                .rounded(px(4.))
+                .bg(theme.muted)
                 .text_size(px(10.))
                 .text_color(theme.muted_foreground)
                 .child(count_label),
@@ -519,6 +560,7 @@ fn text_match_row(
     hit: &TextSearchMatch,
     index: usize,
     selected: bool,
+    matcher: Option<&regex::Regex>,
     cx: &Context<QraftShell>,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -527,7 +569,7 @@ fn text_match_row(
         line: hit.line,
     };
     let query = shell.global_query().to_string();
-    let click_query = query.clone();
+    let click_query = query;
     let aria = format!("{}:{}: {}", group.title, hit.line, hit.content);
 
     div()
@@ -560,19 +602,44 @@ fn text_match_row(
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .child(highlighted_content(
-                    hit.content.as_str(),
-                    query.as_str(),
-                    theme,
-                )),
+                .child(highlighted_content(hit.content.as_str(), matcher, theme)),
         )
         .into_any_element()
+}
+
+/// 按当前匹配选项（大小写 / 整词 / 正则）构造命中高亮用的正则。
+fn search_matcher(
+    query: &str,
+    case_sensitive: bool,
+    whole_word: bool,
+    regex_mode: bool,
+) -> Option<regex::Regex> {
+    let needle = query.trim();
+    if needle.is_empty() {
+        return None;
+    }
+    let mut pattern = if regex_mode {
+        needle.to_string()
+    } else {
+        regex::escape(needle)
+    };
+    if whole_word {
+        pattern = format!(r"\b(?:{pattern})\b");
+    }
+    regex::RegexBuilder::new(&pattern)
+        .case_insensitive(!case_sensitive)
+        .build()
+        .ok()
 }
 
 /// 文本命中行内高亮：Tauri `.search-text-match-inline`（半透明橙黄）。
 ///
 /// 逐段拼接为 nowrap flex 行；超长内容按行裁剪（不换行），与搜索面板单行结果一致。
-fn highlighted_content(content: &str, query: &str, theme: &gpui::component::Theme) -> AnyElement {
+fn highlighted_content(
+    content: &str,
+    matcher: Option<&regex::Regex>,
+    theme: &gpui::component::Theme,
+) -> AnyElement {
     let plain = |text: String| {
         div()
             .flex_shrink_0()
@@ -581,22 +648,21 @@ fn highlighted_content(content: &str, query: &str, theme: &gpui::component::Them
             .text_color(theme.foreground)
             .child(text)
     };
-    let query = query.trim();
-    let lower_content = content.to_lowercase();
-    let lower_query = query.to_lowercase();
-    if lower_query.is_empty() || lower_content.len() != content.len() {
+    let Some(matcher) = matcher else {
         return div()
             .flex()
             .items_center()
             .child(plain(content.to_string()))
             .into_any_element();
-    }
+    };
 
     let mut segments: Vec<AnyElement> = Vec::new();
     let mut cursor = 0usize;
-    while let Some(offset) = lower_content[cursor..].find(&lower_query) {
-        let start = cursor + offset;
-        let end = start + lower_query.len();
+    for found in matcher.find_iter(content) {
+        let (start, end) = (found.start(), found.end());
+        if start < cursor || start == end {
+            continue;
+        }
         if start > cursor {
             segments.push(plain(content[cursor..start].to_string()).into_any_element());
         }
@@ -630,10 +696,15 @@ fn highlighted_content(content: &str, query: &str, theme: &gpui::component::Them
 /// 底部「加载更多命中」行。
 fn load_more_row(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
-    let label = i18n::t_with(
-        shell.lang(),
-        "chrome.search_dialog.load_more_count",
-        &[("count", &MATCH_BATCH_SIZE.to_string())],
+    let lang = shell.lang();
+    let label = format!(
+        "{} · {}",
+        i18n::t(lang, "chrome.search_dialog.too_many_hits"),
+        i18n::t_with(
+            lang,
+            "chrome.search_dialog.load_more_count",
+            &[("count", &MATCH_BATCH_SIZE.to_string())],
+        )
     );
     div()
         .id("search-load-more")
@@ -642,11 +713,13 @@ fn load_more_row(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .h(px(30.))
+        .w_full()
+        .px(px(24.))
+        .py(px(8.))
         .cursor_pointer()
-        .text_size(px(11.))
-        .text_color(theme.primary)
-        .hover(move |style| style.bg(theme.secondary))
+        .text_size(px(12.))
+        .text_color(theme.muted_foreground)
+        .hover(move |style| style.text_color(theme.foreground))
         .on_click(cx.listener(|this, _, _, cx| this.load_more_text(cx)))
         .child(label)
         .into_any_element()

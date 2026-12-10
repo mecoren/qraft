@@ -44,7 +44,6 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
     let border = theme.title_bar_border;
     let foreground = theme.foreground;
     let muted = theme.muted_foreground;
-    let hover = theme.secondary_hover;
     let lang = shell.lang();
 
     let maximized = window.is_maximized();
@@ -56,7 +55,8 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         && view == crate::ui::shell::View::Tool
         && tool.is_some_and(|entry| entry.id == "text_editor");
 
-    // 中段绝对居中：两侧是可拖拽填充区，中间是工具图标 + 名称 + popout。
+    // 中段：主窗绝对居中（两侧拖拽填充），popout 左对齐（与 Tauri
+    // `PopoutApp` 的 `.titlebar-left` 一致）。
     let mut center = div()
         .absolute()
         .left(px(0.))
@@ -64,57 +64,70 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .top(px(0.))
         .h(px(TITLEBAR_HEIGHT))
         .flex()
-        .items_center();
+        .items_center()
+        .when(is_popout, |this| this.pl(px(12.)));
     if show_tool && let Some(entry) = tool {
-        center = center
+        let tool_chip = div()
+            .id("titlebar-tool")
+            .flex_shrink_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(4.))
             .child(
+                Icon::empty()
+                    .path(crate::ui::icon_path(entry.icon))
+                    .size(px(16.))
+                    .text_color(muted),
+            )
+            .child(
+                div()
+                    .max_w(px(320.))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .truncate()
+                    .text_size(px(13.))
+                    .text_color(muted)
+                    .hover(move |style| style.text_color(foreground))
+                    .child(crate::catalog::name(entry, lang)),
+            )
+            .tooltip({
+                let description = crate::catalog::description(entry, lang).to_string();
+                move |window, cx| Tooltip::new(description.clone()).build(window, cx)
+            });
+        if is_popout {
+            center = center.child(tool_chip).child(
                 div()
                     .h_full()
                     .flex_1()
                     .window_control_area(WindowControlArea::Drag),
-            )
-            .child(
-                div()
-                    .id("titlebar-tool")
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        Icon::empty()
-                            .path(crate::ui::icon_path(entry.icon))
-                            .size(px(16.))
-                            .text_color(muted),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(muted)
-                            .hover(move |style| style.text_color(foreground))
-                            .child(crate::catalog::name(entry, lang)),
-                    )
-                    .tooltip({
-                        let description = crate::catalog::description(entry, lang).to_string();
-                        move |window, cx| Tooltip::new(description.clone()).build(window, cx)
-                    }),
-            )
-            .when(!is_popout, |this| {
-                this.child(
+            );
+        } else {
+            center = center
+                .child(
+                    div()
+                        .h_full()
+                        .flex_1()
+                        .window_control_area(WindowControlArea::Drag),
+                )
+                .child(tool_chip)
+                .child(
                     div()
                         .id("titlebar-popout")
                         .test_support()
                         .role(gpui::Role::Button)
                         .aria_label(i18n::t(lang, "chrome.titlebar.popout"))
                         .flex_shrink_0()
-                        .ml(px(2.))
-                        .size(px(24.))
-                        .rounded(px(4.))
+                        .h_full()
+                        .w(px(24.))
                         .flex()
                         .items_center()
                         .justify_center()
                         .text_color(muted)
                         .hover_fills_in_place()
-                        .hover(move |style| style.bg(hover))
+                        .hover(move |style| style.text_color(foreground))
                         .tooltip(move |window, cx| {
                             Tooltip::new(i18n::t(lang, "chrome.titlebar.popout")).build(window, cx)
                         })
@@ -124,16 +137,16 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         .child(
                             Icon::empty()
                                 .path(crate::ui::icon_path("square-arrow-out-up-right"))
-                                .size(px(14.)),
+                                .size(px(16.)),
                         ),
                 )
-            })
-            .child(
-                div()
-                    .h_full()
-                    .flex_1()
-                    .window_control_area(WindowControlArea::Drag),
-            );
+                .child(
+                    div()
+                        .h_full()
+                        .flex_1()
+                        .window_control_area(WindowControlArea::Drag),
+                );
+        }
     } else {
         center = center.child(
             div()
@@ -250,51 +263,42 @@ fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
         .as_ref()
         .is_some_and(|handle| handle.read(cx).editor_any_dirty());
     let shortcut = |key: &str| shell.shortcut_value(key).to_string();
-    let with_combo = |label: String, key: &str| {
-        let combo = shortcut(key);
-        if combo.is_empty() {
-            label
-        } else {
-            format!("{label}    {combo}")
-        }
-    };
-    let new_label = with_combo(
-        i18n::t(lang, "tools.text_editor.menu_new").to_string(),
-        "new_file",
-    );
-    let open_label = with_combo(
-        i18n::t(lang, "tools.text_editor.menu_open").to_string(),
-        "open_file",
-    );
-    let open_folder_label = i18n::t(lang, "tools.text_editor.menu_open_folder").to_string();
-    let save_label = with_combo(
-        i18n::t(lang, "tools.text_editor.save").to_string(),
-        "save_file",
-    );
-    let save_all_label = with_combo(
-        i18n::t(lang, "tools.text_editor.save_all").to_string(),
-        "save_all",
-    );
-    let close_label = with_combo(
-        i18n::t(lang, "tools.text_editor.close").to_string(),
-        "close_editor",
-    );
-    let close_all_label = with_combo(
-        i18n::t(lang, "tools.text_editor.close_all").to_string(),
-        "close_all_editors",
-    );
     let make = move |label: String,
+                     combo: Option<String>,
                      icon: Option<&'static str>,
                      action: fn(&mut ToolView, &mut Window, &mut Context<ToolView>),
                      disabled: bool| {
         let handle = editor.clone();
-        let item = PopupMenuItem::new(label).disabled(disabled).on_click(
-            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                if let Some(handle) = &handle {
-                    handle.update(cx, |view, cx| action(view, window, cx));
-                }
-            },
-        );
+        let on_click = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            if let Some(handle) = &handle {
+                handle.update(cx, |view, cx| action(view, window, cx));
+            }
+        };
+        // Tauri `MenubarShortcut`:快捷键右对齐、muted 小字;没有快捷键时退回普通项。
+        let item = if let Some(combo) = combo {
+            PopupMenuItem::element(move |_, cx| {
+                let muted = cx.theme().muted_foreground;
+                div()
+                    .flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(div().child(label.clone()))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(muted)
+                            .child(combo.clone()),
+                    )
+            })
+            .disabled(disabled)
+            .on_click(on_click)
+        } else {
+            PopupMenuItem::new(label)
+                .disabled(disabled)
+                .on_click(on_click)
+        };
         if let Some(icon) = icon {
             item.icon(
                 Icon::empty()
@@ -307,6 +311,14 @@ fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
         }
     };
 
+    let new_combo = shortcut("new_file");
+    let open_combo = shortcut("open_file");
+    let save_combo = shortcut("save_file");
+    let save_all_combo = shortcut("save_all");
+    let close_combo = shortcut("close_editor");
+    let close_all_combo = shortcut("close_all_editors");
+    let combo_or_none = |value: String| (!value.is_empty()).then_some(value);
+
     Button::new("titlebar-menu-file")
         .ghost()
         .compact()
@@ -315,45 +327,52 @@ fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
         .label(i18n::t(lang, "tools.text_editor.menu_file"))
         .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
             menu.item(make(
-                new_label.clone(),
+                i18n::t(lang, "tools.text_editor.menu_new").to_string(),
+                combo_or_none(new_combo.clone()),
                 Some("file-plus"),
                 ToolView::editor_new_tab,
                 false,
             ))
             .item(make(
-                open_label.clone(),
+                i18n::t(lang, "tools.text_editor.menu_open").to_string(),
+                combo_or_none(open_combo.clone()),
                 Some("folder-open"),
                 ToolView::editor_open_file,
                 false,
             ))
             .item(make(
-                open_folder_label.clone(),
+                i18n::t(lang, "tools.text_editor.menu_open_folder").to_string(),
+                None,
                 Some("folder"),
                 ToolView::editor_open_folder,
                 false,
             ))
             .separator()
             .item(make(
-                save_label.clone(),
+                i18n::t(lang, "tools.text_editor.save").to_string(),
+                combo_or_none(save_combo.clone()),
                 None,
                 ToolView::editor_save,
                 !enabled,
             ))
             .item(make(
-                save_all_label.clone(),
+                i18n::t(lang, "tools.text_editor.save_all").to_string(),
+                combo_or_none(save_all_combo.clone()),
                 None,
                 ToolView::editor_save_all,
                 !dirty,
             ))
             .separator()
             .item(make(
-                close_label.clone(),
+                i18n::t(lang, "tools.text_editor.close").to_string(),
+                combo_or_none(close_combo.clone()),
                 None,
                 ToolView::editor_close_active,
                 !enabled,
             ))
             .item(make(
-                close_all_label.clone(),
+                i18n::t(lang, "tools.text_editor.close_all").to_string(),
+                combo_or_none(close_all_combo.clone()),
                 None,
                 ToolView::editor_close_all,
                 !enabled,
@@ -374,20 +393,36 @@ fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
         i18n::t(lang, "tools.text_editor.menu_show_sidebar")
     };
     let combo = shell.shortcut_value("toggle_editor_sidebar").to_string();
-    let sidebar_label = if combo.is_empty() {
-        sidebar_label.to_string()
-    } else {
-        format!("{sidebar_label}    {combo}")
-    };
-    let make = move |label: String, run: fn(&mut ToolView, &mut Window, &mut Context<ToolView>)| {
+    let make = move |label: &'static str,
+                     combo: String,
+                     run: fn(&mut ToolView, &mut Window, &mut Context<ToolView>)| {
         let handle = editor.clone();
-        PopupMenuItem::new(label).on_click(
-            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                if let Some(handle) = &handle {
-                    handle.update(cx, |view, cx| run(view, window, cx));
-                }
-            },
-        )
+        let on_click = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            if let Some(handle) = &handle {
+                handle.update(cx, |view, cx| run(view, window, cx));
+            }
+        };
+        if combo.is_empty() {
+            PopupMenuItem::new(label).on_click(on_click)
+        } else {
+            PopupMenuItem::element(move |_, cx| {
+                let muted = cx.theme().muted_foreground;
+                div()
+                    .flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(div().child(label))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(muted)
+                            .child(combo.clone()),
+                    )
+            })
+            .on_click(on_click)
+        }
     };
 
     Button::new("titlebar-menu-view")
@@ -398,7 +433,8 @@ fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
         .label(i18n::t(lang, "tools.text_editor.menu_view"))
         .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
             menu.item(make(
-                sidebar_label.clone(),
+                sidebar_label,
+                combo.clone(),
                 |view: &mut ToolView, _window, cx| {
                     view.editor_toggle_sidebar(cx);
                 },

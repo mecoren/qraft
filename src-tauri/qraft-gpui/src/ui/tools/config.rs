@@ -47,12 +47,15 @@ pub fn config_section(
         );
     }
 
-    div()
+    let mut section = div()
         .id("tool-config-section")
         .flex_shrink_0()
         .flex()
-        .flex_col()
-        .child(
+        .flex_col();
+    // Tauri `ConfigSection`：没有 headerHint / headerAction 时不渲染标题行，
+    // 只有行内容（例如 ListComparer 的参数区）。
+    if !header_hint.is_empty() {
+        section = section.child(
             div()
                 .flex()
                 .h(px(28.))
@@ -63,8 +66,9 @@ pub fn config_section(
                 .border_color(theme.border)
                 .px(px(12.))
                 .child(title),
-        )
-        .children(rows)
+        );
+    }
+    section.children(rows)
 }
 
 /// 单行配置：caption（96px 微标签列）+ 控件列（占满并换行）。

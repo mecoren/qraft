@@ -9,6 +9,7 @@
 
 use gpui::component::input::Input;
 use gpui::component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon};
 use gpui::prelude::FluentBuilder as _;
@@ -170,6 +171,8 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .track_scroll(shell.sidebar_scroll())
+        .vertical_scrollbar(shell.sidebar_scroll())
         .flex()
         .flex_col()
         .gap(px(2.))
@@ -370,6 +373,10 @@ where
     let Some((epoch, from)) = shell.sidebar_transition() else {
         return element.w(px(target)).into_any_element();
     };
+    // 无头测试不等待逐帧动画：直接落终态；生产路径由壳层逐帧重绘区域。
+    if cfg!(test) {
+        return element.w(px(target)).into_any_element();
+    }
     element
         .with_animation(
             format!("sidebar-width-{epoch}"),
@@ -394,6 +401,8 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
     cx: &Context<QraftShell>,
 ) -> E {
     let lang = shell.lang();
+    let editor_label = catalog::find(catalog::DEFAULT_TOOL_ID)
+        .map_or("Text Editor", |entry| catalog::name(entry, lang));
     let view = shell.view();
     let current_id = shell.current_tool().map(|entry| entry.id);
     let settings_active = shell.overlay() == Some(Overlay::Settings);
@@ -447,6 +456,8 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(shell.rail_scroll())
+                .vertical_scrollbar(shell.rail_scroll())
                 .flex()
                 .flex_col()
                 .items_center()
@@ -456,6 +467,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     shell,
                     "rail-home",
                     "house",
+                    i18n::t(lang, "chrome.sidebar.tools"),
                     view == View::Welcome,
                     foreground,
                     hover,
@@ -469,6 +481,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     shell,
                     "rail-editor",
                     "file-code",
+                    editor_label,
                     view == View::Tool && current_id == Some(catalog::DEFAULT_TOOL_ID),
                     foreground,
                     hover,
@@ -535,6 +548,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     shell,
                     "rail-settings",
                     "settings",
+                    i18n::t(lang, "chrome.sidebar.settings"),
                     settings_active,
                     foreground,
                     hover,
@@ -548,6 +562,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     shell,
                     "rail-about",
                     "info",
+                    i18n::t(lang, "chrome.sidebar.about"),
                     about_active,
                     foreground,
                     hover,
@@ -611,15 +626,21 @@ fn nav_row(
         .relative()
         .px(px(8.))
         .rounded(px(6.))
-        .when(active, |this| this.bg(item_background))
+        .when(active, |this| {
+            this.bg(item_background.opacity(0.8)).shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(0.), cx.theme().sidebar_border)
+                    .spread_radius(px(1.))
+                    .inset(),
+            ])
+        })
         .text_color(if active { item_foreground } else { foreground })
         .hover_fills_in_place()
-        .hover(move |style| style.bg(hover))
+        .hover(move |style| style.bg(hover.opacity(0.5)).text_color(item_foreground))
         .on_click(cx.listener(move |this, _, window, cx| {
             click_activate(this, window, cx);
         }))
         .when(active, |this| {
-            this.child(active_indicator(cx.theme().primary))
+            this.child(active_indicator(cx.theme().sidebar_primary))
         })
         .child(
             Icon::empty()
@@ -627,7 +648,18 @@ fn nav_row(
                 .size(px(16.))
                 .text_color(if active { item_foreground } else { foreground }),
         )
-        .child(div().flex_1().min_w_0().text_size(px(13.)).child(label));
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(13.))
+                .font_weight(if active {
+                    gpui::FontWeight::MEDIUM
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
+                .child(label),
+        );
 
     if let Some(entry) = menu_entry {
         row.context_menu(move |menu, _window, _cx| {
@@ -741,7 +773,7 @@ fn tool_row(
     let name = catalog::name(entry, lang);
     let focus = shell.row_focus(format!("sidebar-tool-{id}"), cx);
 
-    div()
+    let row = div()
         .id(SharedString::from(format!("tool-{id}")))
         .test_support()
         .role(gpui::Role::Button)
@@ -771,63 +803,12 @@ fn tool_row(
         .rounded(px(6.))
         .when(active, |this| this.bg(item_background))
         .when(active, |this| {
-            this.child(active_indicator(cx.theme().primary))
+            this.child(active_indicator(cx.theme().sidebar_primary))
         })
         .text_color(if active { item_foreground } else { foreground })
         .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| this.open_entry(id, window, cx)))
-        .context_menu(move |menu, _window, _cx| {
-            let popout = PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.popout")).on_click({
-                let this = menu_this.clone();
-                move |_, window, cx| {
-                    if let Some(entry) = catalog::find(id) {
-                        this.update(cx, |shell, cx| shell.open_popout(entry, window, cx));
-                    }
-                }
-            });
-            let favorite_label = if is_favorite {
-                i18n::t(lang, "chrome.sidebar.unfavorite")
-            } else {
-                i18n::t(lang, "chrome.sidebar.favorite")
-            };
-            let mut menu =
-                menu.item(popout)
-                    .separator()
-                    .item(PopupMenuItem::new(favorite_label).on_click({
-                        let this = menu_this.clone();
-                        move |_, _, cx| {
-                            this.update(cx, |shell, cx| shell.toggle_favorite(id, cx));
-                        }
-                    }));
-
-            if in_favorites {
-                menu = menu
-                    .item(
-                        PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.move_up"))
-                            .disabled(favorite_index.is_none_or(|index| index == 0))
-                            .on_click({
-                                let this = menu_this.clone();
-                                move |_, _, cx| {
-                                    this.update(cx, |shell, cx| shell.move_favorite(id, -1, cx));
-                                }
-                            }),
-                    )
-                    .item(
-                        PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.move_down"))
-                            .disabled(
-                                favorite_index.is_none_or(|index| index + 1 >= favorite_count),
-                            )
-                            .on_click({
-                                let this = menu_this.clone();
-                                move |_, _, cx| {
-                                    this.update(cx, |shell, cx| shell.move_favorite(id, 1, cx));
-                                }
-                            }),
-                    );
-            }
-            menu
-        })
         .child(
             Icon::empty()
                 .path(crate::ui::icon_path(entry.icon))
@@ -838,10 +819,65 @@ fn tool_row(
             div()
                 .flex_1()
                 .min_w_0()
-                .overflow_hidden()
+                .truncate()
                 .text_size(px(13.))
                 .child(name),
-        )
+        );
+
+    // 设置 / 扩展是页面而不是工具：与 Tauri 一致不提供弹窗/收藏菜单。
+    if entry.special.is_some() {
+        return row.into_any_element();
+    }
+    row.context_menu(move |menu, _window, _cx| {
+        let popout = PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.popout")).on_click({
+            let this = menu_this.clone();
+            move |_, window, cx| {
+                if let Some(entry) = catalog::find(id) {
+                    this.update(cx, |shell, cx| shell.open_popout(entry, window, cx));
+                }
+            }
+        });
+        let favorite_label = if is_favorite {
+            i18n::t(lang, "chrome.sidebar.unfavorite")
+        } else {
+            i18n::t(lang, "chrome.sidebar.favorite")
+        };
+        let mut menu =
+            menu.item(popout)
+                .separator()
+                .item(PopupMenuItem::new(favorite_label).on_click({
+                    let this = menu_this.clone();
+                    move |_, _, cx| {
+                        this.update(cx, |shell, cx| shell.toggle_favorite(id, cx));
+                    }
+                }));
+
+        if in_favorites {
+            menu = menu
+                .item(
+                    PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.move_up"))
+                        .disabled(favorite_index.is_none_or(|index| index == 0))
+                        .on_click({
+                            let this = menu_this.clone();
+                            move |_, _, cx| {
+                                this.update(cx, |shell, cx| shell.move_favorite(id, -1, cx));
+                            }
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.move_down"))
+                        .disabled(favorite_index.is_none_or(|index| index + 1 >= favorite_count))
+                        .on_click({
+                            let this = menu_this.clone();
+                            move |_, _, cx| {
+                                this.update(cx, |shell, cx| shell.move_favorite(id, 1, cx));
+                            }
+                        }),
+                );
+        }
+        menu
+    })
+    .into_any_element()
 }
 
 /// 折叠栏图标按钮。
@@ -850,6 +886,7 @@ fn rail_icon(
     shell: &QraftShell,
     id: &'static str,
     icon: &'static str,
+    label: &'static str,
     active: bool,
     muted: Hsla,
     hover: Hsla,
@@ -862,9 +899,15 @@ fn rail_icon(
     let focus = shell.row_focus(format!("sidebar-{id}"), cx);
     let activate = std::rc::Rc::new(on_click);
     let click_activate = activate.clone();
+    let primary = cx.theme().sidebar_primary;
+    let ring = cx.theme().sidebar_border;
     div()
         .id(id)
         .track_focus(&focus)
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .aria_selected(active)
+        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
         .when(focus.is_focused(window), |this| {
             this.child(focus_outline(cx))
         })
@@ -884,9 +927,15 @@ fn rail_icon(
         .justify_center()
         .size(px(36.))
         .rounded(px(6.))
-        .when(active, |this| this.bg(item_background))
+        .when(active, |this| {
+            this.bg(item_background.opacity(0.8)).shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(0.), ring)
+                    .spread_radius(px(1.))
+                    .inset(),
+            ])
+        })
         .hover_fills_in_place()
-        .hover(move |style| style.bg(hover))
+        .hover(move |style| style.bg(hover.opacity(0.5)))
         .on_click(cx.listener(move |this, _, window, cx| {
             click_activate(this, window, cx);
         }))
@@ -894,12 +943,16 @@ fn rail_icon(
             this.child(
                 div()
                     .absolute()
-                    .top(px(1.))
+                    .top(px(0.))
                     .left(px(6.))
                     .right(px(6.))
                     .h(px(2.))
                     .rounded(px(1.))
-                    .bg(hover),
+                    .bg(gpui::linear_gradient(
+                        90.,
+                        gpui::linear_color_stop(primary, 0.),
+                        gpui::linear_color_stop(primary.opacity(0.3), 1.),
+                    )),
             )
         })
         .child(
@@ -1010,14 +1063,19 @@ fn focus_outline(cx: &Context<QraftShell>) -> impl IntoElement {
         .border_color(cx.theme().primary.opacity(0.6))
 }
 
-/// 激活项左侧 3×16 指示条（Tauri 侧栏的 primary 渐变条简化版）。
+/// 激活项左侧 3×20 指示条，颜色由 `sidebar-primary` 向下渐隐到 30%
+/// （Tauri `h-5 w-[3px]` + `linear-gradient(180deg, primary, 30% transparent)`）。
 fn active_indicator(color: Hsla) -> impl IntoElement {
     div()
         .absolute()
         .left(px(0.))
-        .top(px(7.))
-        .h(px(16.))
+        .top(px(6.))
+        .h(px(20.))
         .w(px(3.))
         .rounded(px(2.))
-        .bg(color)
+        .bg(gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(color, 0.),
+            gpui::linear_color_stop(color.opacity(0.3), 1.),
+        ))
 }

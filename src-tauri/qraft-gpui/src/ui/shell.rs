@@ -416,6 +416,17 @@ pub struct TextSearchGroup {
 /// 文本搜索每批加载的命中数（与 Tauri `MATCH_BATCH_SIZE` 一致）。
 pub const MATCH_BATCH_SIZE: usize = 50;
 
+/// 文本搜索缓存键与结果（同一渲染内 `text_groups` / `has_more` / 展平列表共用）。
+#[derive(Clone, Debug)]
+struct TextSearchCache {
+    query: String,
+    case_sensitive: bool,
+    regex: bool,
+    whole_word: bool,
+    loaded: usize,
+    groups: Vec<TextSearchGroup>,
+}
+
 /// 搜索结果的激活动作。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchAction {
@@ -463,6 +474,8 @@ pub struct QraftShell {
     palette_selection_active: bool,
     overlay: Option<Overlay>,
     overlay_focus: gpui::FocusHandle,
+    /// 打开浮层前的焦点，关闭时归还（Tauri Dialog 的焦点恢复语义）。
+    overlay_return_focus: Option<gpui::FocusHandle>,
     /// 根视图焦点：无输入控件聚焦时承接全局快捷键，避免搜索框光标常驻闪烁。
     root_focus: gpui::FocusHandle,
     /// 设置 / 关于浮层在窗口内的位置与尺寸；关闭后保留，窗口缩放时收敛。
@@ -546,6 +559,17 @@ pub struct QraftShell {
     global_case_sensitive: bool,
     global_regex: bool,
     global_whole_word: bool,
+    /// 文本搜索缓存：一次渲染只扫描一遍全部编辑器缓冲。
+    text_cache: std::cell::RefCell<Option<TextSearchCache>>,
+    /// 各列表的滚动句柄：主题滚动条 + 键盘选中项滚动到可见。
+    settings_scroll: gpui::ScrollHandle,
+    sidebar_scroll: gpui::ScrollHandle,
+    rail_scroll: gpui::ScrollHandle,
+    welcome_scroll: gpui::ScrollHandle,
+    extensions_scroll: gpui::ScrollHandle,
+    palette_scroll: gpui::ScrollHandle,
+    search_scroll: gpui::ScrollHandle,
+    history_scroll: gpui::UniformListScrollHandle,
     _global_sub: Subscription,
     _global_replace_sub: Subscription,
     /// 设置页输入控件与下拉（持久 Entity，打开时不重建）。
@@ -598,7 +622,10 @@ impl QraftShell {
             |id| PaletteId::from_str(&id),
         );
         let lang = Lang::from_code(&prefs.data().language);
-        apply_theme(cx, palette.resolve(appearance_dark(window.appearance())));
+        let resolved_palette = palette.resolve(appearance_dark(window.appearance()));
+        apply_theme(cx, resolved_palette);
+        // 显式暗色调色板时同步 DWM 暗色，Mica 才不会透出亮底。
+        crate::platform::apply_window_dark_mode(window, resolved_palette.is_dark());
         apply_typography(&prefs, cx);
         let scale = font_scale_factor(&prefs);
         if (scale - 1.0).abs() > f32::EPSILON {
@@ -883,7 +910,7 @@ impl QraftShell {
         let search_sub = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.search_query = this.search.read(cx).value().to_string();
-                cx.notify();
+                this.refresh_region(RegionKind::Navigation, cx);
             }
         });
         let palette_sub = cx.subscribe(&palette_input, |this, _, event: &InputEvent, cx| {
@@ -923,6 +950,7 @@ impl QraftShell {
             palette_selection_active: false,
             overlay: None,
             overlay_focus,
+            overlay_return_focus: None,
             root_focus,
             settings_rect: None,
             about_rect: None,
@@ -989,6 +1017,15 @@ impl QraftShell {
             global_case_sensitive: false,
             global_regex: false,
             global_whole_word: false,
+            text_cache: std::cell::RefCell::new(None),
+            settings_scroll: gpui::ScrollHandle::default(),
+            sidebar_scroll: gpui::ScrollHandle::default(),
+            rail_scroll: gpui::ScrollHandle::default(),
+            welcome_scroll: gpui::ScrollHandle::default(),
+            extensions_scroll: gpui::ScrollHandle::default(),
+            palette_scroll: gpui::ScrollHandle::default(),
+            search_scroll: gpui::ScrollHandle::default(),
+            history_scroll: gpui::UniformListScrollHandle::default(),
             _global_sub: global_sub,
             _global_replace_sub: global_replace_sub,
             max_history_input,
@@ -1017,6 +1054,9 @@ impl QraftShell {
         // 与 Tauri 一致：窗口重新激活时重跑剪贴板智能检测并重显建议条。
         shell.activation_sub = Some(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
+                // 系统「减少动画」可能在使用期间被切换：激活时重读一次。
+                let app: &mut gpui::App = cx;
+                gpui::base::apply_system_reduce_motion(app);
                 this.refresh_clipboard_on_activation(window, cx);
             }
         }));
@@ -1452,6 +1492,44 @@ impl QraftShell {
         matches!(self.mode, WindowMode::Popout(_))
     }
 
+    /// 全局快捷键 / 工具动作是否可执行：popout 不挂这些动作，浮层打开时
+    /// 也不得穿透（导航、执行、清空输入等会改到被遮住的页面）。
+    const fn can_run_global_actions(&self) -> bool {
+        !self.is_popout() && self.overlay.is_none()
+    }
+
+    pub(crate) const fn settings_scroll(&self) -> &gpui::ScrollHandle {
+        &self.settings_scroll
+    }
+
+    pub(crate) const fn sidebar_scroll(&self) -> &gpui::ScrollHandle {
+        &self.sidebar_scroll
+    }
+
+    pub(crate) const fn rail_scroll(&self) -> &gpui::ScrollHandle {
+        &self.rail_scroll
+    }
+
+    pub(crate) const fn welcome_scroll(&self) -> &gpui::ScrollHandle {
+        &self.welcome_scroll
+    }
+
+    pub(crate) const fn extensions_scroll(&self) -> &gpui::ScrollHandle {
+        &self.extensions_scroll
+    }
+
+    pub(crate) const fn palette_scroll(&self) -> &gpui::ScrollHandle {
+        &self.palette_scroll
+    }
+
+    pub(crate) const fn search_scroll(&self) -> &gpui::ScrollHandle {
+        &self.search_scroll
+    }
+
+    pub(crate) const fn history_scroll(&self) -> &gpui::UniformListScrollHandle {
+        &self.history_scroll
+    }
+
     /// 窗口是否使用 Mica 半透明表面。
     pub const fn surface_translucent(&self) -> bool {
         self.surface_translucent
@@ -1510,7 +1588,7 @@ impl QraftShell {
             expanded.push(category.to_string());
         }
         self.prefs.save();
-        cx.notify();
+        self.refresh_region(RegionKind::Navigation, cx);
     }
 
     pub fn expand_category(&mut self, category: &'static str, cx: &mut Context<Self>) {
@@ -1584,7 +1662,36 @@ impl QraftShell {
         };
         self.prefs.data_mut().sidebar_collapsed = self.sidebar_collapsed;
         self.prefs.save();
+        // 侧栏是独立缓存区域；折叠动画期间逐帧刷新该区域，结束后再落终态。
+        self.refresh_region(RegionKind::Navigation, cx);
+        self.refresh_region(RegionKind::Content, cx);
         cx.notify();
+        if self.sidebar_transition.is_some() && !cfg!(test) {
+            // 缓存区域不会自动跟随元素动画：过渡期间逐帧重绘 Navigation。
+            let handle = self.window_handle;
+            cx.spawn(async move |this, cx| {
+                for _ in 0..12 {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(14))
+                        .await;
+                    let ok = handle.update(cx, |_, window, cx| {
+                        this.update(cx, |this, _| {
+                            this.redraw_region(RegionKind::Navigation, window);
+                        })
+                        .is_ok()
+                    });
+                    if ok.is_err() {
+                        return;
+                    }
+                }
+                let _ = this.update(cx, |this, cx| {
+                    this.sidebar_transition = None;
+                    this.refresh_region(RegionKind::Navigation, cx);
+                    this.refresh_region(RegionKind::Content, cx);
+                });
+            })
+            .detach();
+        }
     }
 
     pub fn open_tool(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1606,7 +1713,12 @@ impl QraftShell {
         self.tool_view = (!self.shared.popouts.borrow().contains_key(id)).then_some(view);
         self.prefs.data_mut().push_recent(id);
         self.prefs.save();
-        self.focus_main_search(window, cx);
+        // 打开工具不把焦点留在侧栏搜索：键盘输入属于工具主区。
+        self.focus_root(window, cx);
+        // 缓存区域需要显式刷新；侧栏高亮与标题栏工具名也随工具切换。
+        self.refresh_region(RegionKind::Titlebar, cx);
+        self.refresh_region(RegionKind::Navigation, cx);
+        self.refresh_region(RegionKind::Content, cx);
         cx.notify();
     }
 
@@ -1624,7 +1736,10 @@ impl QraftShell {
         self.pause_current_tool(window, cx);
         self.view = View::Welcome;
         self.overlay = None;
-        self.focus_main_search(window, cx);
+        self.focus_root(window, cx);
+        self.refresh_region(RegionKind::Titlebar, cx);
+        self.refresh_region(RegionKind::Navigation, cx);
+        self.refresh_region(RegionKind::Content, cx);
         cx.notify();
     }
 
@@ -1632,7 +1747,10 @@ impl QraftShell {
         self.pause_current_tool(window, cx);
         self.view = View::Extensions;
         self.overlay = None;
-        self.focus_main_search(window, cx);
+        self.focus_root(window, cx);
+        self.refresh_region(RegionKind::Titlebar, cx);
+        self.refresh_region(RegionKind::Navigation, cx);
+        self.refresh_region(RegionKind::Content, cx);
         cx.notify();
     }
 
@@ -1642,7 +1760,12 @@ impl QraftShell {
         self.view = View::History;
         self.overlay = None;
         self.history_selection = 0;
-        self.focus_main_search(window, cx);
+        // 历史页的方向键/Enter 绑定在列表上：直接聚焦列表。
+        let history = self.history_focus.clone();
+        window.focus(&history, cx);
+        self.refresh_region(RegionKind::Titlebar, cx);
+        self.refresh_region(RegionKind::Navigation, cx);
+        self.refresh_region(RegionKind::Content, cx);
         self.reload_history(window, cx);
         cx.notify();
     }
@@ -1729,6 +1852,8 @@ impl QraftShell {
             .min(count - 1);
         if next != self.history_selection {
             self.history_selection = next;
+            self.history_scroll
+                .scroll_to_item(next, gpui::ScrollStrategy::Nearest);
             self.refresh_region(RegionKind::Content, cx);
         }
     }
@@ -2032,6 +2157,7 @@ impl QraftShell {
         self.prefs.data_mut().theme_mode = if resolved.is_dark() { "dark" } else { "light" }.into();
         self.prefs.save();
         apply_theme(cx, resolved);
+        crate::platform::apply_window_dark_mode(window, resolved.is_dark());
         cx.notify();
     }
 
@@ -2071,10 +2197,9 @@ impl QraftShell {
         self.appearance_sub = Some(window.observe_window_appearance(move |window, cx| {
             let _ = this.update(cx, |shell, cx| {
                 if shell.palette == PaletteId::System {
-                    apply_theme(
-                        cx,
-                        shell.palette.resolve(appearance_dark(window.appearance())),
-                    );
+                    let resolved = shell.palette.resolve(appearance_dark(window.appearance()));
+                    apply_theme(cx, resolved);
+                    crate::platform::apply_window_dark_mode(window, resolved.is_dark());
                     cx.notify();
                 }
             });
@@ -2098,6 +2223,7 @@ impl QraftShell {
         self.settings_menu = menu;
         self.capturing_shortcut = None;
         self.settings_highlight = false;
+        self.refresh_region(RegionKind::Overlay, cx);
         cx.notify();
     }
 
@@ -2263,9 +2389,11 @@ impl QraftShell {
             SearchAction::Extensions => self.show_extensions(window, cx),
             SearchAction::History => self.show_history(window, cx),
             SearchAction::Settings(menu) => {
+                // open_overlay 会把分区重置为默认值，命中分区要在其后写入。
+                self.open_overlay(Overlay::Settings, window, cx);
                 self.settings_menu = menu;
                 self.settings_highlight = true;
-                self.open_overlay(Overlay::Settings, window, cx);
+                self.refresh_region(RegionKind::Overlay, cx);
                 let epoch = self.overlay_exit_epoch;
                 cx.spawn_in(window, async move |this, async_cx| {
                     async_cx
@@ -2285,8 +2413,9 @@ impl QraftShell {
                 .detach();
             }
             SearchAction::About(section) => {
-                self.about_section = section;
                 self.open_overlay(Overlay::About, window, cx);
+                self.about_section = section;
+                self.refresh_region(RegionKind::Overlay, cx);
             }
         }
         cx.notify();
@@ -2456,10 +2585,46 @@ impl QraftShell {
         results
     }
 
-    /// 文本模式：按文件分组搜索全部打开的编辑器 Tab（后台 keepalive 也参与）。
+    /// 文本模式：按文件分组搜索全部打开的编辑器 Tab（带一次渲染内缓存）。
     ///
-    /// 每批加载 `global_loaded` 行；`truncated` 标记该文件还有未加载命中。
+    /// 缓存键覆盖查询词与匹配选项；编辑器内容在搜索面板关闭期间变化时，
+    /// 由 `open_overlay` / `close_overlay` 主动失效。
     pub fn text_groups(&self, cx: &gpui::App) -> Vec<TextSearchGroup> {
+        let key = (
+            self.global_query.trim().to_string(),
+            self.global_case_sensitive,
+            self.global_regex,
+            self.global_whole_word,
+            self.global_loaded,
+        );
+        if let Some(cache) = self.text_cache.borrow().as_ref()
+            && cache.query == key.0
+            && cache.case_sensitive == key.1
+            && cache.regex == key.2
+            && cache.whole_word == key.3
+            && cache.loaded == key.4
+        {
+            return cache.groups.clone();
+        }
+        let groups = self.compute_text_groups(cx);
+        *self.text_cache.borrow_mut() = Some(TextSearchCache {
+            query: key.0,
+            case_sensitive: key.1,
+            regex: key.2,
+            whole_word: key.3,
+            loaded: key.4,
+            groups: groups.clone(),
+        });
+        groups
+    }
+
+    /// 丢弃文本搜索缓存（编辑器内容或匹配口径可能已变化）。
+    fn invalidate_text_cache(&self) {
+        *self.text_cache.borrow_mut() = None;
+    }
+
+    /// 计算文本搜索分组（无缓存）；每批加载 `global_loaded` 行。
+    fn compute_text_groups(&self, cx: &gpui::App) -> Vec<TextSearchGroup> {
         let Some(view) = self.tool_views.get("text_editor") else {
             return Vec::new();
         };
@@ -2559,6 +2724,7 @@ impl QraftShell {
     pub fn replace_global_in_file(
         &mut self,
         tab_id: u64,
+        title: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
@@ -2587,29 +2753,79 @@ impl QraftShell {
                 cx,
             )
         });
+        self.invalidate_text_cache();
+        let lang = self.lang;
+        if replaced > 0 {
+            let message = i18n::t_with(
+                lang,
+                "chrome.search_dialog.replace_file_done",
+                &[("title", title), ("count", &replaced.to_string())],
+            );
+            self.push_toast(message, ToastKind::Success, window, cx);
+        } else {
+            let message = i18n::t_with(
+                lang,
+                "chrome.search_dialog.replace_file_none",
+                &[("title", title)],
+            );
+            self.push_toast(message, ToastKind::Info, window, cx);
+        }
         cx.notify();
         replaced
     }
 
-    /// 文本模式「全部替换」：替换当前文本编辑器缓冲区。
+    /// 文本模式「全部替换」：替换当前文本编辑器缓冲区，并汇总文件/次数。
     pub fn replace_global(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let needle = self.global_input.read(cx).value().to_string();
         let replacement = self.global_replace_input.read(cx).value().to_string();
         if needle.is_empty() {
             return;
         }
-        if let Some(view) = self.tool_views.get("text_editor") {
-            view.update(cx, |view, cx| {
-                view.replace_editor_buffer(
+        let groups = self.text_groups(cx);
+        let Some(view) = self.tool_views.get("text_editor").cloned() else {
+            return;
+        };
+        let (case_sensitive, regex_mode, whole_word) = (
+            self.global_case_sensitive,
+            self.global_regex,
+            self.global_whole_word,
+        );
+        let mut files = 0usize;
+        let mut count = 0usize;
+        for group in &groups {
+            let replaced = view.update(cx, |view, cx| {
+                view.replace_editor_tab(
+                    group.tab_id,
                     &needle,
                     &replacement,
-                    self.global_case_sensitive,
-                    self.global_regex,
-                    self.global_whole_word,
+                    case_sensitive,
+                    regex_mode,
+                    whole_word,
                     window,
                     cx,
-                );
+                )
             });
+            if replaced > 0 {
+                files += 1;
+                count += replaced;
+            }
+        }
+        self.invalidate_text_cache();
+        let lang = self.lang;
+        if count > 0 {
+            let message = i18n::t_with(
+                lang,
+                "chrome.search_dialog.replace_all_done",
+                &[("files", &files.to_string()), ("count", &count.to_string())],
+            );
+            self.push_toast(message, ToastKind::Success, window, cx);
+        } else {
+            self.push_toast(
+                i18n::t(lang, "chrome.search_dialog.replace_all_none"),
+                ToastKind::Info,
+                window,
+                cx,
+            );
         }
         cx.notify();
     }
@@ -3158,6 +3374,7 @@ impl QraftShell {
         );
         let resolved = self.palette.resolve(appearance_dark(window.appearance()));
         apply_theme(cx, resolved);
+        crate::platform::apply_window_dark_mode(window, resolved.is_dark());
         let accent = gpui::Hsla::from(gpui::rgb(value));
         let theme = Theme::global_mut(cx);
         theme.primary = accent;
@@ -3418,9 +3635,30 @@ impl QraftShell {
     }
 
     pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(overlay, Overlay::Settings) {
-            self.ensure_fonts_loaded(window, cx);
+        // 与 Tauri 的 keyed 重挂载一致：每次打开都回到默认分区。
+        match overlay {
+            Overlay::Settings => {
+                self.ensure_fonts_loaded(window, cx);
+                self.settings_menu = SettingsMenu::Theme;
+                self.settings_tools_tab = ToolsTab::Editor;
+                self.settings_highlight = false;
+                self.capturing_shortcut = None;
+                self.shortcut_draft = None;
+            }
+            Overlay::About => {
+                self.about_section = AboutSection::Info;
+                self.about_expanded = Some(0);
+                self.about_components_rust = false;
+                self.about_component_expanded = None;
+            }
+            Overlay::CommandPalette | Overlay::Search => {
+                self.invalidate_text_cache();
+            }
         }
+        // 记录打开前的焦点，关闭时归还；浮层自身焦点不作为归还目标。
+        self.overlay_return_focus = window
+            .focused(cx)
+            .filter(|handle| handle != &self.overlay_focus);
         // 重开时立刻结束上一次退场，避免两层浮层叠加。
         self.overlay_leaving = None;
         self.overlay_exit_epoch += 1;
@@ -3461,7 +3699,13 @@ impl QraftShell {
         let Some(overlay) = self.overlay.take() else {
             return;
         };
-        self.focus_main_search(window, cx);
+        // 关闭后编辑器内容可能继续变化，下次打开重新扫描。
+        self.invalidate_text_cache();
+        let return_focus = self
+            .overlay_return_focus
+            .take()
+            .unwrap_or_else(|| self.root_focus.clone());
+        window.focus(&return_focus, cx);
         self.overlay_exit_epoch += 1;
         if cx.reduce_motion() {
             self.overlay_leaving = None;
@@ -3502,7 +3746,10 @@ impl QraftShell {
         } else {
             self.view = View::Welcome;
         }
-        self.focus_main_search(window, cx);
+        self.focus_root(window, cx);
+        self.refresh_region(RegionKind::Titlebar, cx);
+        self.refresh_region(RegionKind::Navigation, cx);
+        self.refresh_region(RegionKind::Content, cx);
         cx.notify();
     }
 
@@ -3785,15 +4032,6 @@ impl QraftShell {
         window.focus(&handle, cx);
     }
 
-    /// 快捷键依赖焦点落在窗口内；主窗口把焦点固定在侧栏搜索框。
-    fn focus_main_search(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_popout() {
-            return;
-        }
-        let handle = self.search.read(cx).focus_handle(cx);
-        window.focus(&handle, cx);
-    }
-
     fn window_label(&self) -> String {
         match self.mode {
             WindowMode::Main => "main".to_string(),
@@ -3814,6 +4052,7 @@ impl QraftShell {
             RegionKind::Titlebar => {
                 crate::ui::titlebar::render(self, window, cx).into_any_element()
             }
+            RegionKind::Navigation => crate::ui::sidebar::render(self, window, cx),
             RegionKind::Content => {
                 let content = match self.view {
                     View::Welcome => {
@@ -3855,7 +4094,7 @@ impl QraftShell {
 
 impl Render for QraftShell {
     #[allow(clippy::too_many_lines)]
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::boot::startup::first_frame();
         // 与 Tauri `bg-background-layer` 一致：结构层按主题透明度叠加在 Mica 上；
         // Opaque 回退（Win10 / --opaque-window）保持实色，避免透出窗口底色。
@@ -3901,6 +4140,12 @@ impl Render for QraftShell {
                 .size_full(),
             cx,
         );
+        // 侧栏是独立区域：搜索/展开分类只刷新它，不重建内容与工具视图。
+        let navigation = self.region(
+            RegionKind::Navigation,
+            gpui::StyleRefinement::default().h_full().flex_shrink_0(),
+            cx,
+        );
 
         let body = if self.is_popout() {
             div()
@@ -3916,7 +4161,7 @@ impl Render for QraftShell {
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
-                .child(crate::ui::sidebar::render(self, window, cx))
+                .child(navigation)
                 .child(content)
         };
 
@@ -3935,81 +4180,81 @@ impl Render for QraftShell {
         root = root
             .child(body)
             .on_action(cx.listener(|this, _: &actions::ToggleSidebar, _, cx| {
-                if !this.is_popout() {
+                if this.can_run_global_actions() {
                     this.toggle_sidebar(cx);
                 }
             }))
             .on_action(
                 cx.listener(|this, _: &actions::ToggleCommandPalette, window, cx| {
-                    if !this.is_popout() {
+                    if this.can_run_global_actions() {
                         this.toggle_command_palette(window, cx);
                     }
                 }),
             )
             .on_action(cx.listener(|this, _: &actions::OpenSettings, window, cx| {
-                if !this.is_popout() {
+                if this.can_run_global_actions() {
                     this.open_overlay(Overlay::Settings, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &actions::OpenAbout, window, cx| {
-                if !this.is_popout() {
+                if this.can_run_global_actions() {
                     this.open_overlay(Overlay::About, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &actions::FocusSearch, window, cx| {
-                if !this.is_popout() {
+                if this.can_run_global_actions() {
                     this.open_search_dialog(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &actions::OpenHistory, window, cx| {
-                if !this.is_popout() {
+                if this.can_run_global_actions() {
                     this.show_history(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &actions::ClosePanel, window, cx| {
-                if !this.is_popout() {
+                if this.can_run_global_actions() {
                     this.close_panel(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &actions::ExecuteTool, window, cx| {
-                if !this.is_popout() {
+                if this.can_run_global_actions() {
                     this.tool_shortcut_execute(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &actions::ClearInput, window, cx| {
-                if !this.is_popout() {
+                if this.can_run_global_actions() {
                     this.tool_shortcut_clear_input(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &actions::CopyOutput, _, cx| {
-                if !this.is_popout() {
+                if this.can_run_global_actions() {
                     this.tool_shortcut_copy_output(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &actions::PasteImage, window, cx| {
-                if !this.is_popout() {
+                if this.can_run_global_actions() {
                     this.tool_shortcut_paste_image(window, cx);
                 }
             }))
             .on_action(
                 cx.listener(|this, _: &actions::CycleNamingCase, window, cx| {
-                    if !this.is_popout() {
+                    if this.can_run_global_actions() {
                         this.tool_cycle_naming_case(window, cx);
                     }
                 }),
             )
             .on_action(cx.listener(|this, _: &actions::ToggleCase, window, cx| {
-                if !this.is_popout() {
+                if this.can_run_global_actions() {
                     this.tool_toggle_case(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &actions::DiffPrevChange, _, cx| {
-                if !this.is_popout() {
+                if this.can_run_global_actions() {
                     this.tool_diff_navigate(false, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &actions::DiffNextChange, _, cx| {
-                if !this.is_popout() {
+                if this.can_run_global_actions() {
                     this.tool_diff_navigate(true, cx);
                 }
             }))
@@ -4764,6 +5009,86 @@ mod tests {
                 this.end_overlay_drag(cx);
                 assert!(!this.is_overlay_dragging());
             });
+        });
+    }
+
+    /// 设置页「工具设置」里的下拉行必须保持一行：说明列吃满剩余宽度、
+    /// 控件贴右缘。曾因文本列 flex 基准为 0 导致标签压成竖排、行高暴涨。
+    #[gpui::test]
+    fn settings_select_rows_keep_label_inline_and_control_right_aligned(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+
+        let _ = cx.update_window(handle.into(), |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.open_overlay(Overlay::Settings, window, cx);
+                this.set_settings_menu(SettingsMenu::Tools, cx);
+            });
+            window.draw(cx).clear(cx);
+
+            let row = window
+                .try_find("settings-select-row-editor-font-size")
+                .expect("font size row")
+                .bounds();
+            let label = window
+                .try_find("settings-select-row-label-editor-font-size")
+                .expect("label")
+                .bounds();
+            let control = window
+                .try_find("settings-select-row-control-editor-font-size")
+                .expect("control")
+                .bounds();
+
+            assert!(
+                label.size.height.as_f32() <= 48.,
+                "label must stay one or two lines, got {label:?}"
+            );
+            assert!(
+                label.size.width.as_f32() > row.size.width.as_f32() * 0.6,
+                "label column must take the remaining width, row {row:?} label {label:?}"
+            );
+            let right_gap = row.right() - control.right();
+            assert!(
+                right_gap.as_f32() <= 13.0,
+                "control must sit at the right edge, gap {right_gap:?}"
+            );
+        });
+    }
+
+    /// 欢迎页工具卡按 auto-fill 列数整行铺满：固定宽 + flex-wrap 在逐个
+    /// 等分后亚像素取整差一点点，会把最后一列挤到下一行（4→3 掉列）。
+    #[gpui::test]
+    fn welcome_tool_grid_fills_computed_columns(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, _shell) = open_shell(cx, dir.path());
+
+        let _ = cx.update_window(handle.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let origin_y = |id: &str| {
+                window
+                    .try_find(format!("tool-card-{id}"))
+                    .unwrap_or_else(|| panic!("tool card {id}"))
+                    .bounds()
+                    .origin
+                    .y
+                    .as_f32()
+            };
+            // 1600 × 1200 测试窗：内容宽 1336，按 232 步长取 5 列。
+            let first_row = [
+                "base64_codec",
+                "certificate_decoder",
+                "public_key_decoder",
+                "gzip_codec",
+                "html_codec",
+            ];
+            let first = origin_y(first_row[0]);
+            for id in &first_row[1..] {
+                assert!(
+                    (origin_y(id) - first).abs() < 0.5,
+                    "{id} must stay on the first row"
+                );
+            }
+            assert!(origin_y("jwt_parser") > first + 10.);
         });
     }
 

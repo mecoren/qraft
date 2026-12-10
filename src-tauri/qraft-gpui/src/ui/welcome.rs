@@ -4,6 +4,7 @@
 //! KPI 卡片带图标盒；「最近使用 / 收藏」为空时整段隐藏；所有工具按分类分组，
 //! 组标题带分类图标与数量；底部为 GitHub 反馈入口。
 
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::{ActiveTheme, Icon};
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
@@ -48,6 +49,8 @@ pub fn render(
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .track_scroll(shell.welcome_scroll())
+        .vertical_scrollbar(shell.welcome_scroll())
         .flex()
         .flex_col();
 
@@ -174,7 +177,7 @@ pub fn render(
             None,
             muted,
         ));
-        body = body.child(tool_grid(shell, &recents, card_width, cx));
+        body = body.child(tool_grid(shell, &recents, columns, card_width, cx));
     }
 
     // 收藏（为空隐藏）。
@@ -186,7 +189,7 @@ pub fn render(
             None,
             muted,
         ));
-        body = body.child(tool_grid(shell, &favorites, card_width, cx));
+        body = body.child(tool_grid(shell, &favorites, columns, card_width, cx));
     }
 
     // 所有工具：按分类分组，组标题带图标与数量（组间 24px，标题下 10px）。
@@ -227,7 +230,7 @@ pub fn render(
                             .child(tools.len().to_string()),
                     ),
             )
-            .child(tool_grid(shell, &tools, card_width, cx));
+            .child(tool_grid(shell, &tools, columns, card_width, cx));
     }
     body = body.child(categories);
 
@@ -379,13 +382,18 @@ fn section_title(
 }
 
 /// 工具卡网格。
+///
+/// 用 grid 而不是固定宽 + `flex_wrap`：列宽按内容宽等分后正好铺满，
+/// 亚像素取整会让最后一张卡差一点点而换行（Tauri 的 `auto-fill` 网格
+/// 不会出现这种 4→3 的掉列）。
 fn tool_grid(
     shell: &QraftShell,
     entries: &[&'static catalog::Entry],
+    columns: u16,
     card_width: f32,
     cx: &Context<QraftShell>,
 ) -> impl IntoElement {
-    let mut grid = div().flex().flex_wrap().gap(px(12.));
+    let mut grid = div().grid().grid_cols(columns).gap(px(12.));
     for entry in entries {
         grid = grid.child(crate::ui::tool_card::render(shell, entry, card_width, cx));
     }

@@ -7,6 +7,7 @@
 //! 167ms、面板入场 83ms 淡入、退场 100ms 淡出。
 
 use gpui::component::input::Input;
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -235,16 +236,17 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .track_scroll(shell.palette_scroll())
+        .vertical_scrollbar(shell.palette_scroll())
         .py(px(4.));
 
     // 剪贴板检测组（Tauri 命令面板第一组）；点击先把原文交给目标工具。
     if clipboard_len > 0 {
         list = list.child(
             div()
-                .px(px(12.))
-                .pt(px(4.))
-                .pb(px(4.))
-                .text_size(px(11.))
+                .px(px(8.))
+                .py(px(6.))
+                .text_size(px(12.))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "chrome.palette.detect_clipboard")),
@@ -257,53 +259,85 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 theme.popover
             };
             let tool_id = detection.tool_id;
-            let name = crate::catalog::find(tool_id)
-                .map_or(tool_id, |entry| crate::catalog::name(entry, lang));
+            let entry = crate::catalog::find(tool_id);
+            let name = entry.map_or(tool_id, |entry| crate::catalog::name(entry, lang));
             let reason = i18n::t(lang, detection.reason);
-            list = list.child(
+            let name_color = if is_selected {
+                theme.accent_foreground
+            } else {
+                theme.foreground
+            };
+            let mut row = div()
+                .id(format!("palette-detect-{tool_id}"))
+                .test_support()
+                .role(gpui::Role::Button)
+                .aria_label(name)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(48.))
+                .px(px(12.))
+                .bg(background)
+                .hover(move |style| style.bg(theme.accent))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let text = this.detected_text().to_string();
+                    if !text.is_empty() {
+                        this.request_handoff(tool_id, text);
+                    }
+                    this.open_tool(tool_id, window, cx);
+                }));
+            if let Some(entry) = entry {
+                row = row.child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path(entry.icon))
+                        .size(px(16.))
+                        .text_color(if is_selected {
+                            theme.accent_foreground
+                        } else {
+                            theme.muted_foreground
+                        }),
+                );
+            }
+            row = row.child(
                 div()
-                    .id(format!("palette-detect-{tool_id}"))
-                    .test_support()
-                    .role(gpui::Role::Button)
-                    .aria_label(name)
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .h(px(40.))
-                    .mx(px(6.))
-                    .px(px(10.))
-                    .rounded(px(5.))
-                    .bg(background)
-                    .hover(move |style| style.bg(theme.accent))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let text = this.detected_text().to_string();
-                        if !text.is_empty() {
-                            this.request_handoff(tool_id, text);
-                        }
-                        this.open_tool(tool_id, window, cx);
-                    }))
+                    .flex_col()
+                    .gap(px(1.))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.))
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(theme.foreground)
-                                    .child(name),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(theme.muted_foreground)
-                                    .child(reason),
-                            ),
+                            .truncate()
+                            .text_size(px(14.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(name_color)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(theme.muted_foreground)
+                            .child(reason),
                     ),
             );
+            if let Some(entry) = entry {
+                let category_key = format!("catalog.categories.{}", entry.category.id());
+                row = row.child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .h(px(18.))
+                        .px(px(6.))
+                        .rounded(px(4.))
+                        .bg(theme.muted)
+                        .text_size(px(10.))
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, &category_key)),
+                );
+            }
+            list = list.child(row);
         }
     }
 
@@ -322,10 +356,9 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     } else if !results.is_empty() {
         list = list.child(
             div()
-                .px(px(12.))
-                .pt(px(4.))
-                .pb(px(4.))
-                .text_size(px(11.))
+                .px(px(8.))
+                .py(px(6.))
+                .text_size(px(12.))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "chrome.palette.group_tools")),
@@ -353,11 +386,9 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                     .aria_label(crate::catalog::name(entry, lang))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(8.))
                     .h(px(48.))
-                    .mx(px(6.))
-                    .px(px(10.))
-                    .rounded(px(5.))
+                    .px(px(12.))
                     .bg(background)
                     .hover(move |style| style.bg(theme.accent))
                     .on_click(
@@ -415,10 +446,9 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let tools_len = clipboard_len + results.len();
     list = list.child(
         div()
-            .px(px(12.))
-            .pt(px(8.))
-            .pb(px(4.))
-            .text_size(px(11.))
+            .px(px(8.))
+            .py(px(6.))
+            .text_size(px(12.))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme.muted_foreground)
             .child(i18n::t(lang, "chrome.palette.group_actions")),
@@ -441,11 +471,9 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .aria_label(i18n::t(lang, key))
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .h(px(38.))
-                .mx(px(6.))
-                .px(px(10.))
-                .rounded(px(5.))
+                .gap(px(8.))
+                .h(px(32.))
+                .px(px(12.))
                 .when(selected, |this| this.bg(theme.accent))
                 .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -454,13 +482,15 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .child(
                     Icon::empty()
                         .path(crate::ui::icon_path(icon))
-                        .size(px(15.))
-                        .text_color(theme.muted_foreground),
+                        .size(px(16.))
+                        .text_color(theme.muted_foreground.opacity(0.7)),
                 )
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(12.))
+                        .truncate()
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.foreground)
                         .child(i18n::t(lang, key)),
                 ),
@@ -531,8 +561,8 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             .flex()
             .items_center()
             .gap(px(8.))
+            .h(px(48.))
             .px(px(12.))
-            .py(px(8.))
             .border_b_1()
             .border_color(theme.border)
             .child(
@@ -542,10 +572,13 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                     .text_color(theme.muted_foreground),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(shell.palette_input()).small().w_full()),
+                div().flex_1().min_w_0().child(
+                    Input::new(shell.palette_input())
+                        .appearance(false)
+                        .small()
+                        .h(px(44.))
+                        .w_full(),
+                ),
             ),
     )
     .child(list)

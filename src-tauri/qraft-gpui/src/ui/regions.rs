@@ -18,6 +18,7 @@ use crate::ui::shell::QraftShell;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RegionKind {
     Titlebar,
+    Navigation,
     Content,
     Overlay,
     Toast,
@@ -26,6 +27,7 @@ pub enum RegionKind {
 /// 每种区域一个视图类型：帧追踪按类型列出实际重绘的视图。
 mod named {
     pub struct Titlebar;
+    pub struct Navigation;
     pub struct Content;
     pub struct Overlay;
     pub struct Toast;
@@ -83,6 +85,7 @@ impl QraftShell {
             .entry(kind)
             .or_insert_with(|| match kind {
                 RegionKind::Titlebar => view::<named::Titlebar>(shell, kind, cx),
+                RegionKind::Navigation => view::<named::Navigation>(shell, kind, cx),
                 RegionKind::Content => view::<named::Content>(shell, kind, cx),
                 RegionKind::Overlay => view::<named::Overlay>(shell, kind, cx),
                 RegionKind::Toast => view::<named::Toast>(shell, kind, cx),

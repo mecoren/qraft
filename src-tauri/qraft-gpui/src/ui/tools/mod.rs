@@ -367,32 +367,6 @@ impl ToolView {
             _ => 0,
         }
     }
-
-    /// 替换文本编辑器缓冲区内容；返回替换次数。
-    #[allow(clippy::too_many_arguments)] // 选项逐项传入，调用方只有 shell 一处
-    pub fn replace_editor_buffer(
-        &mut self,
-        needle: &str,
-        replacement: &str,
-        case_sensitive: bool,
-        regex_mode: bool,
-        whole_word: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> usize {
-        match self {
-            Self::TextEditor(view) => view.replace_buffer_text(
-                needle,
-                replacement,
-                case_sensitive,
-                regex_mode,
-                whole_word,
-                window,
-                cx,
-            ),
-            _ => 0,
-        }
-    }
 }
 
 #[cfg(test)]

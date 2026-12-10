@@ -12,6 +12,7 @@ use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::color_picker::ColorPicker;
 use gpui::component::input::Input;
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::select::Select;
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Disableable, Icon, Sizable};
@@ -185,6 +186,8 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                         .min_w_0()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .track_scroll(shell.settings_scroll())
+                        .vertical_scrollbar(shell.settings_scroll())
                         .p(px(24.))
                         .child(content),
                 ),
@@ -636,6 +639,7 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .iter()
                 .map(|(value, key)| (*value, i18n::t(lang, key)))
                 .collect(),
+            None,
             scale,
             move |this: &mut QraftShell, value, cx| {
                 this.set_fonts(None, None, Some(value.to_string()), None, cx);
@@ -655,6 +659,13 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .iter()
                 .map(|(value, key)| (*value, i18n::t(lang, key)))
                 .collect(),
+            Some(&[
+                gpui::FontWeight::LIGHT,
+                gpui::FontWeight::NORMAL,
+                gpui::FontWeight::MEDIUM,
+                gpui::FontWeight::SEMIBOLD,
+                gpui::FontWeight::BOLD,
+            ]),
             weight,
             move |this: &mut QraftShell, value, cx| {
                 this.set_fonts(None, None, None, Some(value.to_string()), cx);
@@ -975,18 +986,21 @@ fn editor_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     // 字号 / 缩进宽度 / 缩进字符与开关行同构:说明在左、控件右对齐。
     rows = rows
         .child(select_row(
+            "editor-font-size",
             i18n::t(lang, "settings.editor_fontSize"),
             i18n::t(lang, "settings.editor_fontSize_hint"),
             shell.editor_font_size_select(),
             cx,
         ))
         .child(select_row(
+            "editor-tab-size",
             i18n::t(lang, "settings.editor_tabSize"),
             i18n::t(lang, "settings.editor_tabSize_hint"),
             shell.editor_tab_size_select(),
             cx,
         ))
         .child(select_row(
+            "editor-insert-spaces",
             i18n::t(lang, "settings.editor_insertSpaces"),
             i18n::t(lang, "settings.editor_insertSpaces_hint"),
             shell.editor_insert_spaces_select(),
@@ -1198,6 +1212,7 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
     let mut grid = div().grid().grid_cols(2).gap(px(16.));
     for (key, label_key) in QraftShell::SHORTCUT_FIELDS {
         let value = shell.shortcut_edit_value(key).to_string();
+        let has_value = !value.is_empty();
         let capturing = shell.capturing_shortcut() == Some(key);
         let mut label_row = div().flex().items_center().gap(px(4.)).child(
             div()
@@ -1227,18 +1242,16 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
             .child(label_row)
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
+                    .relative()
+                    .w_full()
                     .child(
                         div()
                             .id(gpui::SharedString::from(format!("shortcut-{key}")))
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(28.))
+                            .w_full()
+                            .h(px(36.))
                             .flex()
                             .items_center()
-                            .px(px(8.))
+                            .px(px(12.))
                             .rounded(px(6.))
                             .border_1()
                             .border_color(if capturing {
@@ -1246,46 +1259,59 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
                             } else {
                                 theme.border
                             })
+                            .when(capturing, |this| {
+                                this.shadow(vec![
+                                    gpui::BoxShadow::new(px(0.), px(0.), theme.ring.opacity(0.5))
+                                        .spread_radius(px(2.)),
+                                ])
+                            })
                             .bg(theme.background)
-                            .text_size(px(12.))
+                            .text_size(px(14.))
                             .text_color(if capturing {
-                                theme.primary
-                            } else if value.is_empty() {
                                 theme.muted_foreground
-                            } else {
+                            } else if has_value {
                                 theme.foreground
+                            } else {
+                                theme.muted_foreground
+                            })
+                            .when(!capturing && has_value, |this| {
+                                this.font_family(theme.mono_font_family.clone())
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.begin_shortcut_capture(key, cx);
                             }))
                             .child(if capturing {
                                 i18n::t(lang, "settings.shortcut_capture").to_string()
-                            } else if value.is_empty() {
-                                i18n::t(lang, "settings.shortcut_none").to_string()
-                            } else {
+                            } else if has_value {
                                 value
+                            } else {
+                                i18n::t(lang, "settings.shortcut_none").to_string()
                             }),
                     )
-                    .child(
-                        div()
-                            .id(gpui::SharedString::from(format!("shortcut-clear-{key}")))
-                            .flex_shrink_0()
-                            .size(px(22.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(5.))
-                            .hover(move |style| style.bg(theme.secondary))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.set_shortcut(key, String::new(), window, cx);
-                            }))
-                            .child(
-                                Icon::empty()
-                                    .path(crate::ui::icon_path("x"))
-                                    .size(px(12.))
-                                    .text_color(theme.muted_foreground),
-                            ),
-                    ),
+                    .when(!capturing && has_value, |this| {
+                        this.child(
+                            div()
+                                .id(gpui::SharedString::from(format!("shortcut-clear-{key}")))
+                                .absolute()
+                                .right(px(4.))
+                                .top(px(4.))
+                                .size(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .hover(move |style| style.bg(theme.secondary))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.set_shortcut(key, String::new(), window, cx);
+                                }))
+                                .child(
+                                    Icon::empty()
+                                        .path(crate::ui::icon_path("x"))
+                                        .size(px(16.))
+                                        .text_color(theme.muted_foreground),
+                                ),
+                        )
+                    }),
             );
         grid = grid.child(item);
     }
@@ -1341,14 +1367,14 @@ fn switch_row(
     let theme = cx.theme();
     let mut text = div().flex().flex_col().gap(px(2.)).child(
         div()
-            .text_size(px(12.))
+            .text_size(px(14.))
             .text_color(theme.foreground)
             .child(label),
     );
     if !hint.is_empty() {
         text = text.child(
             div()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(hint),
         );
@@ -1356,7 +1382,7 @@ fn switch_row(
 
     div()
         .flex()
-        .items_center()
+        .items_start()
         .justify_between()
         .gap(px(12.))
         .px(px(12.))
@@ -1375,6 +1401,7 @@ fn switch_row(
 
 /// 与开关行同构的下拉行：说明在左、控件右对齐（Tauri 设置页字号/缩进行）。
 fn select_row(
+    id: &'static str,
     label: &'static str,
     hint: &'static str,
     select: &gpui::Entity<
@@ -1386,6 +1413,10 @@ fn select_row(
 ) -> AnyElement {
     let theme = cx.theme();
     div()
+        .id(gpui::SharedString::from(format!(
+            "settings-select-row-{id}"
+        )))
+        .test_support()
         .flex()
         .items_center()
         .justify_between()
@@ -1397,6 +1428,10 @@ fn select_row(
         .border_color(theme.border)
         .child(
             div()
+                .id(gpui::SharedString::from(format!(
+                    "settings-select-row-label-{id}"
+                )))
+                .test_support()
                 .flex()
                 .flex_1()
                 .flex_col()
@@ -1404,22 +1439,26 @@ fn select_row(
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(14.))
                         .text_color(theme.foreground)
                         .child(label),
                 )
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .text_color(theme.muted_foreground)
                         .child(hint),
                 ),
         )
         .child(
             div()
+                .id(gpui::SharedString::from(format!(
+                    "settings-select-row-control-{id}"
+                )))
+                .test_support()
                 .w(px(96.))
                 .flex_shrink_0()
-                .child(Select::new(select).small().w_full()),
+                .child(Select::new(select).w_full()),
         )
         .into_any_element()
 }
@@ -1443,9 +1482,13 @@ fn section_with_footer(
         .into_any_element()
 }
 
+/// 字号 / 字重档位按钮组（Tauri `SettingsPanel` 的五个等宽描边按钮）。
+///
+/// `weights` 给字重组按档位预览各自字重；字号组传 `None`，选中项用 medium。
 fn segmented(
     id: &'static str,
     options: Vec<(&'static str, &'static str)>,
+    weights: Option<&[gpui::FontWeight]>,
     active: &str,
     on_select: impl Fn(&mut QraftShell, &'static str, &mut Context<QraftShell>) + 'static,
     cx: &Context<QraftShell>,
@@ -1455,13 +1498,18 @@ fn segmented(
     let mut row = div()
         .id(gpui::SharedString::from(format!("segmented-{id}")))
         .flex()
-        .gap(px(4.))
-        .p(px(2.))
-        .rounded(px(7.))
-        .bg(theme.muted);
-    for (value, label) in options {
+        .gap(px(8.));
+    for (index, (value, label)) in options.into_iter().enumerate() {
         let selected = value == active;
         let on_select = on_select.clone();
+        let weight = match weights {
+            Some(weights) => weights
+                .get(index)
+                .copied()
+                .unwrap_or(gpui::FontWeight::NORMAL),
+            None if selected => gpui::FontWeight::MEDIUM,
+            None => gpui::FontWeight::NORMAL,
+        };
         row = row.child(
             div()
                 .id(gpui::SharedString::from(format!("segmented-{id}-{value}")))
@@ -1469,20 +1517,20 @@ fn segmented(
                 .flex()
                 .items_center()
                 .justify_center()
-                .h(px(26.))
-                .rounded(px(5.))
-                .text_size(px(12.))
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(if selected { theme.primary } else { theme.input })
+                .when(selected, |this| this.bg(theme.primary.opacity(0.05)))
+                .text_size(px(14.))
+                .font_weight(weight)
                 .text_color(if selected {
                     theme.primary
                 } else {
                     theme.muted_foreground
                 })
-                .when(selected, |this| {
-                    this.bg(theme.background)
-                        .border_1()
-                        .border_color(theme.primary)
-                })
-                .hover(move |style| style.bg(theme.secondary))
+                .hover(move |style| style.bg(theme.secondary.opacity(0.5)))
                 .on_click(cx.listener(move |this, _, _, cx| on_select(this, value, cx)))
                 .child(label),
         );

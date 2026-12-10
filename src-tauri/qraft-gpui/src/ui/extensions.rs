@@ -3,7 +3,9 @@
 //! 结构对齐 Tauri `ExtensionsPage.tsx`：页头图标 + 标题/副标题；
 //! 「内置扩展」卡片内按分类列出名称与数量；「第三方扩展」虚线卡片说明路线图。
 
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::{ActiveTheme, Icon};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     TestSupportExt, div, px,
@@ -31,6 +33,8 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .track_scroll(shell.extensions_scroll())
+        .vertical_scrollbar(shell.extensions_scroll())
         .flex()
         .flex_col()
         .items_center();
@@ -94,6 +98,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         .flex()
         .flex_col()
         .gap(px(4.))
+        .mt(px(8.))
         .p(px(16.))
         .rounded(px(8.))
         .border_1()
@@ -102,14 +107,21 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
         .shadow(crate::theme::card_shadow(card))
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(px(14.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(foreground)
                 .child(i18n::t(lang, "extensions.builtin_title")),
         )
-        .child(div().text_size(px(11.)).text_color(muted).child(summary));
+        .child(
+            div()
+                .mt(px(4.))
+                .text_size(px(12.))
+                .text_color(muted)
+                .child(summary),
+        );
 
-    let mut rows = div().mt(px(8.)).flex().flex_col();
+    let mut rows = div().mt(px(12.)).flex().flex_col();
+    let mut first_row = true;
     for category in Category::ALL {
         let tools: Vec<&'static catalog::Entry> = catalog::visible_tools()
             .filter(|entry| entry.category == *category)
@@ -122,14 +134,15 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
             "extensions.group_count",
             &[("count", &tools.len().to_string())],
         );
+        let show_divider = !first_row;
+        first_row = false;
         rows = rows.child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(12.))
                 .py(px(10.))
-                .border_b_1()
-                .border_color(border)
+                .when(show_divider, |this| this.border_t_1().border_color(border))
                 .child(
                     Icon::empty()
                         .path(crate::ui::icon_path(category.icon()))
@@ -140,11 +153,12 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
                     div()
                         .flex_1()
                         .min_w_0()
+                        .truncate()
                         .text_size(px(13.))
                         .text_color(foreground)
                         .child(catalog::category_label(*category, lang)),
                 )
-                .child(div().text_size(px(11.)).text_color(muted).child(group)),
+                .child(div().text_size(px(12.)).text_color(muted).child(group)),
         );
     }
     inner = inner.child(builtin.child(rows));
@@ -162,15 +176,16 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement 
             .border_dashed()
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(px(14.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(foreground)
                     .child(i18n::t(lang, "extensions.thirdparty_title")),
             )
             .child(
                 div()
-                    .text_size(px(11.))
-                    .line_height(px(17.))
+                    .mt(px(4.))
+                    .text_size(px(12.))
+                    .line_height(px(18.))
                     .text_color(muted)
                     .child(i18n::t(lang, "extensions.thirdparty_desc")),
             ),

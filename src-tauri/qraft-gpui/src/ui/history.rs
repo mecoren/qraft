@@ -122,6 +122,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .min_h_0()
         .bg(background)
         .track_focus(shell.history_focus())
+        .track_scroll(shell.history_scroll())
         .when(shell.history_focus().is_focused(window), |this| {
             this.shadow(vec![
                 gpui::BoxShadow::new(px(0.), px(0.), theme.primary.opacity(0.55))
@@ -137,11 +138,22 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             }
         }));
         div()
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .child(list)
+            // uniform_list 没有 Div 的 scrollbar 扩展：用绝对定位的
+            // gpui-base Scrollbar 覆盖在列表右侧，主题与其余列表一致。
+            .child(
+                div().absolute().inset_0().child(
+                    gpui::base::Scrollbar::new(shell.history_scroll())
+                        .id("history-scrollbar")
+                        .axis(gpui::base::ScrollbarAxis::Vertical)
+                        .viewport_from_layout(),
+                ),
+            )
             .into_any_element()
     };
 
