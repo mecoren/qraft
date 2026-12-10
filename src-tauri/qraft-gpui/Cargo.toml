@@ -78,8 +78,12 @@ regex = "1"
 # Regex Lab 解释树 / 错误位置（与 Tauri 侧 regex_lab 同一解析器）。
 regex-syntax = "0.8"
 # 单实例命名 mutex 与「已在运行」提示框；只在 Windows 目标编译。
+# raw-window-handle 用于取 HWND 设置 DWM 暗色（Mica 跟随显式暗色调色板）。
+raw-window-handle = "0.6"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
     "Win32_System_Registry",

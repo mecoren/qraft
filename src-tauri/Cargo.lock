@@ -7716,6 +7716,7 @@ dependencies = [
  "qrcode",
  "quick-xml 0.38.4",
  "rand 0.8.7",
+ "raw-window-handle",
  "regex",
  "regex-syntax 0.8.11",
  "rfd",

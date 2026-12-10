@@ -6,6 +6,40 @@
 
 use gpui::WindowBackgroundAppearance;
 
+/// 让 Mica 背景跟随应用调色板（而不是系统明暗）。
+///
+/// GPUI 的 Windows 层只按系统外观设置 DWM 暗色；显式选 Obsidian/DeepSea 等
+/// 暗色调色板时，半透明结构层下面仍是亮的 Mica。这里按解析后的调色板同步
+/// `DWMWA_USE_IMMERSIVE_DARK_MODE`（与 Argus 同口径）。
+#[cfg(windows)]
+pub fn apply_window_dark_mode(window: &gpui::Window, dark: bool) {
+    use raw_window_handle::RawWindowHandle;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+    use windows::core::BOOL;
+
+    let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = HWND(win32.hwnd.get() as *mut core::ffi::c_void);
+    let value = BOOL::from(dark);
+    // SAFETY: hwnd 属于当前 GPUI 窗口；DWM 只读取一个 BOOL。
+    let _ = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&raw const value).cast(),
+            u32::try_from(std::mem::size_of::<BOOL>()).unwrap_or(4),
+        )
+    };
+}
+
+#[cfg(not(windows))]
+pub fn apply_window_dark_mode(_window: &gpui::Window, _dark: bool) {}
+
 /// 主窗与 popout 统一的窗口背景。
 ///
 /// `--opaque-window`（`windows_opaque_window_requested`）下强制不透明，供无合成

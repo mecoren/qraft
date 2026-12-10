@@ -26,6 +26,88 @@ const MIN_WIDTH: f32 = 800.;
 const MIN_HEIGHT: f32 = 600.;
 const SAVE_INTERVAL: Duration = Duration::from_millis(250);
 
+/// 还原窗口时至少保留在屏幕内的可见宽度 / 高度（逻辑像素）。
+const KEEP_VISIBLE: f32 = 120.;
+
+/// 保存位置所在显示器的当前缩放与工作区（物理像素）。
+///
+/// 混合 DPI 下不能拿系统 DPI 换算：窗口可能保存自 200% 的显示器，而系统
+/// 主屏是 100%。按保存的物理坐标找最近的显示器取它的有效 DPI；显示器被
+/// 拔掉时同样回退到最近的一块，并把窗口夹回各自工作区。
+#[cfg(windows)]
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn monitor_metrics(x: f32, y: f32) -> Option<(f32, (f32, f32, f32, f32))> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    };
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+
+    let anchor = POINT {
+        x: x.round() as i32,
+        y: y.round() as i32,
+    };
+    // SAFETY: 纯查询，锚点与输出结构均有效。
+    let monitor = unsafe { MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST) };
+    if monitor.is_invalid() {
+        return None;
+    }
+    let mut info = MONITORINFO {
+        cbSize: u32::try_from(std::mem::size_of::<MONITORINFO>()).ok()?,
+        ..Default::default()
+    };
+    // SAFETY: info 由本函数初始化且 cbSize 正确。
+    if !unsafe { GetMonitorInfoW(monitor, &raw mut info) }.as_bool() {
+        return None;
+    }
+    let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
+    // SAFETY: 显示器句柄来自 MonitorFromPoint，两个指针指向本地变量。
+    let scale =
+        if unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &raw mut dpi_x, &raw mut dpi_y) }
+            .is_ok()
+        {
+            dpi_x as f32 / 96.0
+        } else {
+            1.0
+        };
+    let work = info.rcWork;
+    Some((
+        scale.max(1.0),
+        (
+            work.left as f32,
+            work.top as f32,
+            work.right as f32,
+            work.bottom as f32,
+        ),
+    ))
+}
+
+#[cfg(not(windows))]
+fn monitor_metrics(_x: f32, _y: f32) -> Option<(f32, (f32, f32, f32, f32))> {
+    None
+}
+
+/// 把窗口左上角夹回工作区：至少保留 `KEEP_VISIBLE` 逻辑像素可见。
+fn clamp_origin(
+    origin: (f32, f32),
+    size: (f32, f32),
+    work: (f32, f32, f32, f32),
+    keep: f32,
+) -> (f32, f32) {
+    let clamp_axis = |value: f32, extent: f32, start: f32, end: f32| {
+        let (low, high) = (start - extent + keep, end - keep);
+        if low > high {
+            start
+        } else {
+            value.clamp(low, high)
+        }
+    };
+    (
+        clamp_axis(origin.0, size.0, work.0, work.2),
+        clamp_axis(origin.1, size.1, work.1, work.3),
+    )
+}
+
 /// 单个窗口的持久化状态。字段与 Tauri 插件一致，整数/浮点都能反序列化。
 // 字段与 Tauri 插件 JSON 一一对应，bool 数量由外部契约决定，不合并成位标记。
 #[allow(clippy::struct_excessive_bools)]
@@ -92,12 +174,42 @@ impl WindowStateEntry {
     }
 
     /// 生成用于 `WindowOptions::window_bounds` 的值。
-    pub fn window_bounds(&self, fallback: Bounds<Pixels>, scale: f32) -> WindowBounds {
-        let scale = scale.max(1.0);
-        let windowed = self.restore_origin().map_or(fallback, |(x, y)| Bounds {
+    ///
+    /// 缩放优先取保存位置所在显示器的有效 DPI（混合 DPI 与显示器移除都安全），
+    /// 取不到时退回系统 DPI；最后把窗口夹回该显示器工作区。
+    pub fn window_bounds(&self, fallback: Bounds<Pixels>, system_scale: f32) -> WindowBounds {
+        let origin_phys = self.restore_origin();
+        // 无头测试没有真实显示器；生产路径按保存坐标解析显示器 DPI。
+        let metrics = if cfg!(test) {
+            None
+        } else {
+            origin_phys.and_then(|(x, y)| monitor_metrics(x, y))
+        };
+        let scale =
+            metrics.map_or_else(|| system_scale.max(1.0), |(monitor_scale, _)| monitor_scale);
+        let work_logical = metrics.map(|(_, work)| {
+            (
+                work.0 / scale,
+                work.1 / scale,
+                work.2 / scale,
+                work.3 / scale,
+            )
+        });
+
+        let mut windowed = origin_phys.map_or(fallback, |(x, y)| Bounds {
             origin: point(px(x / scale), px(y / scale)),
             size: self.restore_size(scale),
         });
+        if let Some(work) = work_logical {
+            let size = (windowed.size.width.as_f32(), windowed.size.height.as_f32());
+            let origin = (windowed.origin.x.as_f32(), windowed.origin.y.as_f32());
+            let (x, y) = clamp_origin(origin, size, work, KEEP_VISIBLE);
+            windowed = Bounds {
+                origin: point(px(x), px(y)),
+                size: windowed.size,
+            };
+        }
+
         if self.fullscreen {
             WindowBounds::Fullscreen(windowed)
         } else if self.maximized {
@@ -386,5 +498,30 @@ mod tests {
         let store = WindowStateStore::load(&path);
         assert!(store.get(MAIN_WINDOW_LABEL).is_none());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+    }
+
+    #[test]
+    fn clamp_origin_keeps_window_visible_on_nearest_monitor() {
+        let work = (0., 0., 1920., 1040.);
+        // 完整在屏内：不动。
+        assert_eq!(
+            clamp_origin((100., 80.), (1200., 800.), work, 120.),
+            (100., 80.)
+        );
+        // 完全跑到右侧/下方：保留 120px 可见。
+        assert_eq!(
+            clamp_origin((3000., 2000.), (1200., 800.), work, 120.),
+            (1800., 920.)
+        );
+        // 负方向越界但在窗口仍有可见部分时保持原位。
+        assert_eq!(
+            clamp_origin((-900., -700.), (1200., 800.), work, 120.),
+            (-900., -680.)
+        );
+        // 工作区比窗口还小：不 panic。
+        assert_eq!(
+            clamp_origin((50., 50.), (2400., 1600.), (0., 0., 800., 600.), 120.),
+            (50., 50.)
+        );
     }
 }

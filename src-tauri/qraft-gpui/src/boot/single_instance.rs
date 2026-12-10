@@ -10,7 +10,8 @@
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    ASFW_ANY, AllowSetForegroundWindow, FindWindowW, IsIconic, SW_RESTORE, SW_SHOW,
+    SetForegroundWindow, ShowWindow,
 };
 
 /// GPUI 壳专用 mutex 名。不要与 Tauri 的 `{identifier}-sim` 相同。
@@ -53,9 +54,14 @@ impl SingleInstance {
         // SAFETY: 标题以 NUL 结尾；句柄为空表示按标题查找。
         let window = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
         if !window.is_null() {
-            // SAFETY: 句柄来自 FindWindowW；还原并置前是幂等操作。
+            // SAFETY: 句柄来自 FindWindowW；只还原最小化窗口，最大化窗口保持原状。
             unsafe {
-                ShowWindow(window, SW_RESTORE);
+                if IsIconic(window) != 0 {
+                    ShowWindow(window, SW_RESTORE);
+                } else {
+                    ShowWindow(window, SW_SHOW);
+                }
+                AllowSetForegroundWindow(ASFW_ANY);
                 SetForegroundWindow(window);
             }
         }
