@@ -5,7 +5,7 @@
 //! 生成物（与前端 `changelog.ts` / `AboutDialog.tsx` 同源）。
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::{ActiveTheme, Icon, Sizable};
+use gpui::component::{ActiveTheme, Disableable as _, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
@@ -101,10 +101,11 @@ fn update_status_line(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) 
     row.into_any_element()
 }
 
-/// 发现新版本时的更新卡片（Tauri 更新弹窗的手动下载模式）。
+/// 发现新版本时的更新卡片（Tauri 更新弹窗同构）。
 ///
-/// GPUI 壳不内嵌签名校验后的自动安装，因此按钮为「前往 GitHub 下载整包」；
-/// 其余交互（版本、当前版本、更新说明、稍后再说、打开 Releases）与 Tauri 一致。
+/// latest.json 同时提供安装包 URL 与 minisign 签名：签名存在时显示「立即更新」，
+/// 下载后用 Tauri 公钥验签再静默安装；缺少签名时退回「前往 GitHub 下载整包」。
+#[allow(clippy::too_many_lines)]
 fn update_card(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> Option<AnyElement> {
     use crate::ui::shell::UpdateStatus;
 
@@ -114,6 +115,9 @@ fn update_card(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> Opti
     let theme = cx.theme();
     let notes = info.notes.clone().unwrap_or_default();
     let url = info.url.clone();
+    let installing = shell.update_installing();
+    let can_auto_install = info.signature.is_some();
+    let install_error = shell.update_install_error().map(str::to_string);
 
     let mut card = div()
         .flex()
@@ -145,6 +149,30 @@ fn update_card(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> Opti
                     &[("version", env!("CARGO_PKG_VERSION"))],
                 )),
         );
+    if let Some(error) = install_error {
+        card = card.child(
+            div()
+                .text_size(px(11.))
+                .text_color(theme.danger)
+                .child(i18n::t_with(
+                    lang,
+                    "settings.install_failed_toast",
+                    &[("message", &error)],
+                )),
+        );
+    }
+    if installing {
+        card = card.child(
+            div()
+                .text_size(px(11.))
+                .text_color(theme.primary)
+                .child(i18n::t_with(
+                    lang,
+                    "settings.downloading",
+                    &[("progress", "")],
+                )),
+        );
+    }
     if !notes.is_empty() {
         card = card.child(
             div()
@@ -170,6 +198,7 @@ fn update_card(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> Opti
                 Button::new("about-update-later")
                     .small()
                     .ghost()
+                    .disabled(installing)
                     .label(i18n::t(lang, "settings.later"))
                     .on_click(cx.listener(|this, _, _, cx| this.dismiss_update(cx))),
             )
@@ -177,20 +206,42 @@ fn update_card(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> Opti
                 Button::new("about-update-open-releases")
                     .small()
                     .outline()
+                    .disabled(installing)
                     .label(i18n::t(lang, "settings.open_releases"))
                     .on_click(|_, _, _| {
                         crate::boot::link::open_external(RELEASES_URL);
                     }),
             )
-            .child(
-                Button::new("about-update-download")
-                    .small()
-                    .primary()
-                    .label(i18n::t(lang, "settings.go_download"))
-                    .on_click(move |_, _, _| {
-                        crate::boot::link::open_external(url.as_deref().unwrap_or(RELEASES_URL));
-                    }),
-            ),
+            .when(can_auto_install, |this| {
+                this.child(
+                    Button::new("about-update-install")
+                        .small()
+                        .primary()
+                        .disabled(installing)
+                        .label(if installing {
+                            i18n::t_with(lang, "settings.downloading", &[("progress", "…")])
+                        } else {
+                            i18n::t(lang, "settings.install_now").to_string()
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.install_update(window, cx);
+                        })),
+                )
+            })
+            .when(!can_auto_install, |this| {
+                this.child(
+                    Button::new("about-update-download")
+                        .small()
+                        .primary()
+                        .disabled(installing)
+                        .label(i18n::t(lang, "settings.go_download"))
+                        .on_click(move |_, _, _| {
+                            crate::boot::link::open_external(
+                                url.as_deref().unwrap_or(RELEASES_URL),
+                            );
+                        }),
+                )
+            }),
     );
     Some(card.into_any_element())
 }

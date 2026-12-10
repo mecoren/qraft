@@ -290,6 +290,8 @@ pub struct UpdateAvailability {
     pub notes: Option<String>,
     /// 当前平台安装包地址（手动下载模式使用）。
     pub url: Option<String>,
+    /// latest.json 的 minisign 签名（base64 包裹的签名文件）；缺失时只能手动下载。
+    pub signature: Option<String>,
 }
 
 /// 设置页左侧菜单。
@@ -569,6 +571,9 @@ pub struct QraftShell {
     update_checking: bool,
     update_status: Option<UpdateStatus>,
     update_task: Option<gpui::Task<()>>,
+    /// 自动安装：下载/验签/启动安装器期间置位；失败信息展示在更新卡。
+    update_installing: bool,
+    update_install_error: Option<String>,
 }
 
 impl QraftShell {
@@ -1003,6 +1008,8 @@ impl QraftShell {
             update_checking: false,
             update_status: None,
             update_task: None,
+            update_installing: false,
+            update_install_error: None,
             prefs,
             shared,
         };
@@ -3229,6 +3236,67 @@ impl QraftShell {
         self.update_status.as_ref()
     }
 
+    pub const fn update_installing(&self) -> bool {
+        self.update_installing
+    }
+
+    pub fn update_install_error(&self) -> Option<&str> {
+        self.update_install_error.as_deref()
+    }
+
+    /// 下载并安装更新：latest.json 提供 url + minisign 签名，验签通过后静默运行
+    /// 安装器并退出应用。没有签名时不做任何执行，界面会退回手动下载。
+    pub fn install_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.update_installing {
+            return;
+        }
+        let Some(UpdateStatus::Available(info)) = self.update_status.clone() else {
+            return;
+        };
+        let (Some(url), Some(signature)) = (info.url.clone(), info.signature.clone()) else {
+            self.update_install_error =
+                Some(i18n::t(self.lang, "settings.install_failed_no_signature").to_string());
+            cx.notify();
+            return;
+        };
+        self.update_installing = true;
+        self.update_install_error = None;
+        cx.notify();
+        self.update_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let version = info.version.clone();
+            let result = async_cx
+                .background_executor()
+                .spawn(async move {
+                    crate::boot::updater::download_and_install(&version, &url, &signature)
+                })
+                .await;
+            match result {
+                Ok(()) => {
+                    // 安装器已启动；退出当前进程让安装器替换 exe。
+                    std::process::exit(0);
+                }
+                Err(error) => {
+                    let _ = this.update_in(async_cx, |this, window, cx| {
+                        this.update_installing = false;
+                        this.update_install_error = Some(error.clone());
+                        this.push_toast(
+                            i18n::t_with(
+                                this.lang,
+                                "settings.install_failed_toast",
+                                &[("message", &error)],
+                            ),
+                            ToastKind::Error,
+                            window,
+                            cx,
+                        );
+                        cx.notify();
+                    });
+                }
+            }
+        }));
+        cx.notify();
+    }
+
     /// 关闭「发现新版本」提示（「稍后再说」）。
     pub fn dismiss_update(&mut self, cx: &mut Context<Self>) {
         self.update_status = None;
@@ -3278,6 +3346,17 @@ impl QraftShell {
                         .and_then(|platform| platform.get("url"))
                         .and_then(serde_json::Value::as_str)
                         .map(ToString::to_string);
+                    let signature = json
+                        .get("platforms")
+                        .and_then(serde_json::Value::as_object)
+                        .and_then(|platforms| {
+                            platforms
+                                .get("windows-x86_64")
+                                .or_else(|| platforms.values().next())
+                        })
+                        .and_then(|platform| platform.get("signature"))
+                        .and_then(serde_json::Value::as_str)
+                        .map(ToString::to_string);
                     let notes = json
                         .get("notes")
                         .and_then(serde_json::Value::as_str)
@@ -3288,6 +3367,7 @@ impl QraftShell {
                         size,
                         notes,
                         url,
+                        signature,
                     })
                 })
                 .await;
@@ -4523,6 +4603,23 @@ pub fn apply_theme(cx: &mut gpui::App, palette: PaletteId) {
     // CSS 的 --bg-titlebar 是 color-mix；M1 先用 sidebar 基色，M2 再加图层混合。
     set!(title_bar, "sidebar");
     set!(title_bar_border, "border");
+
+    // 滚动条：Tauri `--scrollbar-slider-*`（12% / 20% / 27% 黑或白）。
+    let mut styles = gpui::base::ScrollbarStyles::default();
+    if let Some(color) = theme::token(palette, "scrollbar-slider-bg") {
+        styles = styles.thumb(move |thumb| thumb.bg(color));
+    }
+    if let Some(color) = theme::token(palette, "scrollbar-slider-hover-bg") {
+        styles = styles.thumb_hover(move |thumb| thumb.bg(color));
+    }
+    if let Some(color) = theme::token(palette, "scrollbar-slider-active-bg") {
+        styles = styles.thumb_active(move |thumb| thumb.bg(color));
+    }
+    if let Some(color) = theme::token(palette, "scrollbar-slider-bg") {
+        t.scrollbar = color;
+    }
+    gpui::base::Theme::global_mut(cx).scrollbar =
+        gpui::base::ScrollbarTheme::new().with_styles(styles);
     Theme::sync_base(cx);
 }
 
@@ -4556,7 +4653,7 @@ mod tests {
 
     use super::{
         HistoryRow, OVERLAY_MARGIN, Overlay, OverlayCorner, OverlayRect, QraftShell, SearchAction,
-        SettingsMenu, ToastKind, View, moved_rect, resized_rect,
+        SettingsMenu, ToastKind, UpdateAvailability, UpdateStatus, View, moved_rect, resized_rect,
     };
     use crate::state::actions;
     use crate::state::prefs::PrefsStore;
@@ -5120,6 +5217,33 @@ mod tests {
                 this.move_history_selection(-1, cx);
                 assert_eq!(this.history_selection(), 0);
             });
+        });
+    }
+
+    #[gpui::test]
+    fn update_card_prefers_verified_install_over_manual_download(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.update_status = Some(UpdateStatus::Available(UpdateAvailability {
+                    version: "9.9.9".to_string(),
+                    published: None,
+                    size: None,
+                    notes: None,
+                    url: Some("https://example.com/qraft-setup.exe".to_string()),
+                    signature: Some("c2lnbmF0dXJl".to_string()),
+                }));
+                this.open_overlay(Overlay::About, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("about-update-install").is_some(),
+                "signed update should offer 立即更新"
+            );
+            assert!(window.try_find("about-update-download").is_none());
         });
     }
 

@@ -10,4 +10,5 @@ pub mod logging;
 pub mod pending;
 pub mod single_instance;
 pub mod startup;
+pub mod updater;
 pub mod window;

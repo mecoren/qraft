@@ -1437,7 +1437,7 @@ fn composite_background(rgba: &RgbaImage, bg: [u8; 3]) -> RgbaImage {
     })
 }
 
-/// 按目标格式编码；JPEG 走质量参数，WebP 回落为无损。
+/// 按目标格式编码；JPEG 与 WebP 都使用质量参数（WebP 走 image-webp 的 VP8 有损）。
 fn encode_image(rgba: &RgbaImage, format: TargetFormat, quality: u8) -> Result<Vec<u8>, String> {
     let mut cursor = Cursor::new(Vec::new());
     let dynamic = DynamicImage::ImageRgba8(rgba.clone());
@@ -1449,9 +1449,18 @@ fn encode_image(rgba: &RgbaImage, format: TargetFormat, quality: u8) -> Result<V
                 .map_err(|error| error.to_string())?;
         }
         TargetFormat::Webp => {
-            // image 的 WebP 编码器仅支持无损输出，quality 在此不生效。
-            dynamic
-                .write_to(&mut cursor, ImageFormat::WebP)
+            let mut encoder = image_webp::WebPEncoder::new(&mut cursor);
+            let mut params = image_webp::EncoderParams::default();
+            params.use_lossy = true;
+            params.lossy_quality = quality.clamp(1, 100);
+            encoder.set_params(params);
+            encoder
+                .encode(
+                    rgba.as_raw(),
+                    rgba.width(),
+                    rgba.height(),
+                    image_webp::ColorType::Rgba8,
+                )
                 .map_err(|error| error.to_string())?;
         }
         TargetFormat::Png => dynamic
@@ -1560,6 +1569,21 @@ fn output_file_name(
 #[allow(clippy::cast_possible_truncation)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webp_encoding_uses_lossy_vp8_and_decodes() {
+        let rgba = RgbaImage::from_pixel(32, 32, image::Rgba([200, 40, 40, 255]));
+        let bytes = encode_image(&rgba, TargetFormat::Webp, 40).expect("encode webp");
+        assert_eq!(&bytes[0..4], b"RIFF");
+        assert_eq!(&bytes[8..12], b"WEBP");
+        assert!(
+            bytes.windows(4).any(|window| window == b"VP8 "),
+            "expected a lossy VP8 chunk"
+        );
+        let decoded =
+            image::load_from_memory_with_format(&bytes, ImageFormat::WebP).expect("decode webp");
+        assert_eq!((decoded.width(), decoded.height()), (32, 32));
+    }
 
     fn sample_png(width: u32, height: u32) -> Vec<u8> {
         let image = RgbaImage::from_fn(width, height, |x, y| {

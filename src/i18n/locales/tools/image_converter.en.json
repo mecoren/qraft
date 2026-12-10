@@ -9,7 +9,7 @@
   "tools.image_converter.exported_with_size": "Exported {{format}} ({{size}})",
   "tools.image_converter.label_target_format": "Target format",
   "tools.image_converter.label_quality": "Quality",
-  "tools.image_converter.hint_quality": "Compression quality for JPEG (WebP is encoded losslessly)",
+  "tools.image_converter.hint_quality": "Compression quality for JPEG / WebP",
   "tools.image_converter.label_scale": "Scale",
   "tools.image_converter.hint_scale": "Scale the output size by percentage",
   "tools.image_converter.label_exact_width": "Exact width",

@@ -495,6 +495,7 @@
     "install_now": "Update now",
     "open_releases": "Open GitHub Releases",
     "later": "Later",
+    "install_failed_no_signature": "Update package has no signature; automatic install was cancelled. Please download manually.",
     "install_failed_toast": "Install failed: {{message}}"
   },
   "extensions": {

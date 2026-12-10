@@ -89,6 +89,8 @@ windows = { version = "0.61", features = [
     "Win32_UI_HiDpi",
 ] }
 # 更新检查（GitHub Releases latest.json）；仅出网到更新源，符合本地优先白名单。
+image-webp = "0.2.5"
+minisign-verify = "0.3"
 ureq = "2"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",

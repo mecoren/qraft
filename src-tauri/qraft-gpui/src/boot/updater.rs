@@ -1,0 +1,144 @@
+//! 更新安装：下载安装包 → minisign 验签 → 静默运行安装器。
+//!
+//! 与 Tauri updater 同一把公钥（`tauri.conf.json` 的 `plugins.updater.pubkey`）：
+//! GPUI 壳不能直接复用 tauri-plugin-updater，但可以按其 latest.json 协议取
+//! `platforms.<target>.{url, signature}`，下载后用 minisign 验签再执行，
+//! 保持与 Tauri 相同的信任链。验签失败或下载失败一律不执行安装器。
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use base64::Engine as _;
+
+/// `tauri.conf.json` → `plugins.updater.pubkey`（整份 minisign 公钥文件的 base64）。
+pub const UPDATE_PUBKEY_B64: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZFOUZFMTdDMEQ0RDQ2NEUKUldST1JrME5mT0dmL2tObWhyMkY2TmVpemt5b3dSSVJlanpibHZ0VWtyMEd1bndCcUdleWpLVm4K";
+
+const DOWNLOAD_TIMEOUT_SECS: u64 = 180;
+
+/// 解码 base64 文本（公钥/签名都是 base64 包裹的文本文件）。
+fn decode_text(encoded: &str, label: &str) -> Result<String, String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .map_err(|error| format!("{label} base64 解码失败: {error}"))?;
+    String::from_utf8(bytes).map_err(|error| format!("{label} 不是 UTF-8 文本: {error}"))
+}
+
+/// 用 Tauri 公钥校验安装包字节。签名文件与公钥文件均为 base64 包裹的多行文本。
+///
+/// # Errors
+///
+/// 公钥/签名格式错误、key id 不匹配或签名不通过时返回可读错误。
+pub fn verify_bytes(pubkey_b64: &str, signature_b64: &str, data: &[u8]) -> Result<(), String> {
+    let pubkey_text = decode_text(pubkey_b64, "更新公钥")?;
+    let public_key = minisign_verify::PublicKey::decode(&pubkey_text)
+        .or_else(|_| minisign_verify::PublicKey::from_base64(pubkey_text.trim()))
+        .map_err(|error| format!("更新公钥无效: {error}"))?;
+    let signature_text = decode_text(signature_b64, "更新签名")?;
+    let signature = minisign_verify::Signature::decode(&signature_text)
+        .map_err(|error| format!("更新签名无效: {error}"))?;
+    public_key
+        .verify(data, &signature, false)
+        .map_err(|error| format!("更新包验签失败: {error}"))
+}
+
+fn temp_installer_path(version: &str) -> PathBuf {
+    let safe_version: String = version
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    std::env::temp_dir().join(format!("qraft-update-{safe_version}.exe"))
+}
+
+/// 下载并校验更新包；成功返回临时安装器路径。
+fn download_verified(version: &str, url: &str, signature_b64: &str) -> Result<PathBuf, String> {
+    let response = ureq::get(url)
+        .timeout(Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
+        .call()
+        .map_err(|error| format!("下载更新失败: {error}"))?;
+    let path = temp_installer_path(version);
+    let mut file =
+        std::fs::File::create(&path).map_err(|error| format!("创建临时文件失败: {error}"))?;
+    let mut reader = response.into_reader();
+    if let Err(error) = std::io::copy(&mut reader, &mut file) {
+        let _ = std::fs::remove_file(&path);
+        return Err(format!("写入更新包失败: {error}"));
+    }
+    drop(file);
+
+    let data = match std::fs::read(&path) {
+        Ok(data) => data,
+        Err(error) => {
+            let _ = std::fs::remove_file(&path);
+            return Err(format!("读取更新包失败: {error}"));
+        }
+    };
+    if let Err(error) = verify_bytes(UPDATE_PUBKEY_B64, signature_b64, &data) {
+        let _ = std::fs::remove_file(&path);
+        return Err(error);
+    }
+    Ok(path)
+}
+
+/// 下载、验签并静默运行 NSIS 安装器；成功返回后调用方应立即退出应用，
+/// 以便安装器替换正在运行的程序。
+///
+/// # Errors
+///
+/// 非 Windows 平台、网络/磁盘失败或验签失败时返回可读错误；
+/// 安装器启动失败同样返回错误（不会静默吞掉）。
+pub fn download_and_install(version: &str, url: &str, signature_b64: &str) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Err("自动安装目前仅支持 Windows".to_string());
+    }
+    let installer = download_verified(version, url, signature_b64)?;
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new(&installer)
+            .arg("/S")
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|error| format!("启动安装器失败: {error}"))?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = installer;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // minisign-verify 文档中的公开测试向量（prehashed 模式，内容 b"test"）。
+    const PUBKEY_LINE: &str = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+    const SIG_FILE: &str = "untrusted comment: signature from minisign secret key\nRUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\ntrusted comment: timestamp:1633700835\tfile:test\tprehashed\nwLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJAgAooBQ==";
+
+    fn b64(text: &str) -> String {
+        base64::engine::general_purpose::STANDARD.encode(text)
+    }
+
+    #[test]
+    fn verify_accepts_tauri_wrapped_minisign_signature() {
+        let pubkey_file =
+            format!("untrusted comment: minisign public key: 1FE8B4420F62E799\n{PUBKEY_LINE}\n");
+        verify_bytes(&b64(&pubkey_file), &b64(SIG_FILE), b"test")
+            .expect("known-good signature should verify");
+    }
+
+    #[test]
+    fn verify_rejects_tampered_payload() {
+        let pubkey_file =
+            format!("untrusted comment: minisign public key: 1FE8B4420F62E799\n{PUBKEY_LINE}\n");
+        assert!(verify_bytes(&b64(&pubkey_file), &b64(SIG_FILE), b"tampered").is_err());
+    }
+}
