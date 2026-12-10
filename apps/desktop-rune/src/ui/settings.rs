@@ -600,7 +600,7 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
             rune::text(bi(
                 lang,
                 "还没有收藏。在工具页点击标题栏的星标即可收藏。",
-                "No favorites yet. Use the star in a tool's title bar to add one.",
+                "No favorites yet. Use the star beside each tool below to add one.",
             ))
             .font(ui::SMALL)
             .color(theme.muted_foreground),
@@ -749,8 +749,8 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                         .w_full()
                         .h(260.0)
                         .scroll(ScrollSpec::default())
-                        .scroll_bar(kit)
-                        .child(all_tools),
+                        .child(all_tools)
+                        .scroll_bar(kit),
                 ),
         )
         .child(
@@ -774,7 +774,6 @@ fn shortcuts_section(_app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         ("Ctrl+Enter", "执行当前工具", "Run current tool"),
         ("Ctrl+,", "打开设置", "Open settings"),
         ("Esc", "关闭浮层", "Close overlay"),
-        ("F7", "差异导航", "Diff navigation"),
     ];
     let mut list = col().w_full().gap(2.0);
     for (combo, zh, en) in shortcuts {

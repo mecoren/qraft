@@ -293,6 +293,10 @@ impl QraftApp {
                 self.toggle_sidebar();
                 true
             }
+            Key::Enter if event.mods.ctrl || primary => {
+                crate::tools::execute_current(self);
+                true
+            }
             Key::Command(',') if primary => {
                 self.open_overlay(Overlay::Settings);
                 true
@@ -523,6 +527,7 @@ pub const SCENES: &[Scene] = &[
     }),
     ("base64", |app| app.open_tool("base64_codec")),
     ("json", |app| app.open_tool("json_formatter")),
+    ("image", |app| app.open_tool("image_metadata")),
     ("qr", |app| {
         app.open_tool("qrcode_tool");
         let state = app.tool_state("qrcode_tool");
@@ -573,13 +578,25 @@ pub fn spec() -> rune::AppSpec<QraftApp> {
     }
 }
 
+/// 命令行/文件关联传入的文本文件（第一个存在的路径）。
+fn launch_file() -> Option<std::path::PathBuf> {
+    rune::extra_args()
+        .iter()
+        .map(std::path::PathBuf::from)
+        .find(|path| path.is_file())
+}
+
 /// 注入图片缓存需要的 waker（窗口首帧前调用一次）。
 fn setup_images(app: &mut QraftApp, waker: Waker) {
     app.image_cache = Some(ImageCache::new(waker));
 }
 
 /// 运行入口参数（`main.rs` 只做装配）。
-pub fn run(initial: QraftApp) {
+pub fn run(mut initial: QraftApp) {
+    if let Some(path) = launch_file() {
+        initial.open_tool("text_editor");
+        initial.set_file("text_editor", path);
+    }
     let app = rune::App::new(spec())
         .titlebar(Titlebar::new(32.0))
         .color_scheme(ColorScheme::System);

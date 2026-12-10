@@ -1,0 +1,64 @@
+//! 壳层/工具视图的 headless 冒烟：43 个工具全部可渲染。
+
+use rune::{Env, Runtime};
+
+use crate::{app, catalog};
+
+#[test]
+fn every_tool_opens_and_renders() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-app-tests-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    let mut count = 0;
+    for entry in catalog::tools() {
+        runtime.update(move |state, _| state.open_tool(entry.id));
+        runtime.frame(0.0);
+        assert!(
+            runtime.find("tool-page").is_some(),
+            "{} did not render a tool page",
+            entry.id
+        );
+        count += 1;
+    }
+    assert_eq!(count, catalog::TOOL_COUNT);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn overlays_render() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-overlay-tests-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    for overlay in [
+        app::Overlay::Settings,
+        app::Overlay::About,
+        app::Overlay::Palette,
+        app::Overlay::Search,
+    ] {
+        runtime.update(move |state, _| state.open_overlay(overlay));
+        runtime.frame(0.0);
+        assert!(
+            runtime.find("settings-scrim").is_some()
+                || runtime.find("about-scrim").is_some()
+                || runtime.find("palette-scrim").is_some()
+                || runtime.find("search-scrim").is_some()
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

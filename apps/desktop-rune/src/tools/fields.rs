@@ -267,6 +267,12 @@ pub struct FilePicker {
 /// 返回该工具需要的文件/文件夹选择器。
 pub fn file_picker(id: &str) -> Option<FilePicker> {
     match id {
+        "base64_codec" | "hash_calculator" => Some(FilePicker {
+            zh: "选择任意文件",
+            en: "Choose any file",
+            extensions: &[],
+            folder: false,
+        }),
         "certificate_decoder" => Some(FilePicker {
             zh: "选择证书文件",
             en: "Choose a certificate",
@@ -893,17 +899,6 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "Ignore whitespace",
                 FieldKind::Toggle,
                 FieldDefault::Bool(false),
-            ),
-            field(
-                "context",
-                "上下文行",
-                "Context lines",
-                FieldKind::Number {
-                    min: 0.0,
-                    max: 20.0,
-                    step: 1.0,
-                },
-                FieldDefault::Number(3.0),
             ),
         ],
         "list_comparer" => vec![

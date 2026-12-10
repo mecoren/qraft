@@ -1,0 +1,533 @@
+//! 工具执行层回归测试：每个工具至少一条真实输入 → 输出断言。
+
+use serde_json::{Value, json};
+
+use super::Preview;
+use super::run;
+
+type Values = std::collections::BTreeMap<&'static str, Value>;
+
+fn values(pairs: &[(&'static str, Value)]) -> Values {
+    pairs
+        .iter()
+        .map(|(key, value)| (*key, value.clone()))
+        .collect()
+}
+
+fn run_tool(id: &str, input: &str, pairs: &[(&'static str, Value)]) -> super::Outcome {
+    run::execute(id, input, &values(pairs), None).unwrap_or_else(|error| panic!("{id}: {error}"))
+}
+
+fn temp_dir(name: &str) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "qraft-rune-test-{name}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    ));
+    std::fs::create_dir_all(&path).expect("temp dir");
+    path
+}
+
+#[test]
+fn base64_encode_and_decode() {
+    let encoded = run_tool("base64_codec", "hello", &[("direction", json!("encode"))]);
+    assert_eq!(encoded.text, "aGVsbG8=");
+    let decoded = run_tool(
+        "base64_codec",
+        &encoded.text,
+        &[("direction", json!("decode"))],
+    );
+    assert_eq!(decoded.text, "hello");
+}
+
+#[test]
+fn gzip_roundtrip() {
+    let compressed = run_tool(
+        "gzip_codec",
+        "hello gzip",
+        &[("direction", json!("compress"))],
+    );
+    assert_ne!(compressed.text, "");
+    let plain = run_tool(
+        "gzip_codec",
+        &compressed.text,
+        &[("direction", json!("decompress"))],
+    );
+    assert_eq!(plain.text, "hello gzip");
+}
+
+#[test]
+fn html_codec_roundtrip() {
+    let encoded = run_tool(
+        "html_codec",
+        "<a>\"x\"</a>",
+        &[("direction", json!("encode")), ("mode", json!("minimal"))],
+    );
+    assert_eq!(encoded.text, "&lt;a&gt;&quot;x&quot;&lt;/a&gt;");
+    let decoded = run_tool(
+        "html_codec",
+        &encoded.text,
+        &[("direction", json!("decode"))],
+    );
+    assert_eq!(decoded.text, "<a>\"x\"</a>");
+}
+
+#[test]
+fn basic_auth_roundtrip() {
+    let encoded = run_tool(
+        "basic_auth_generator",
+        "user:pass",
+        &[("direction", json!("encode"))],
+    );
+    assert_eq!(encoded.text, "Basic dXNlcjpwYXNz");
+    let decoded = run_tool(
+        "basic_auth_generator",
+        &encoded.text,
+        &[("direction", json!("decode"))],
+    );
+    assert_eq!(decoded.text, "user\npass");
+}
+
+#[test]
+fn jwt_decodes_header_and_payload() {
+    use base64::Engine as _;
+    let header = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"{\"alg\":\"HS256\"}");
+    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"{\"sub\":\"42\"}");
+    let token = format!("{header}.{payload}.sig");
+    let out = run_tool("jwt_parser", &token, &[]);
+    assert!(out.text.contains("\"sub\""));
+}
+
+#[test]
+fn regex_match_and_replace() {
+    let matched = run_tool(
+        "regex_tester",
+        "a1 b22 c333",
+        &[("mode", json!("match")), ("pattern", json!("[a-z]\\d+"))],
+    );
+    assert!(matched.text.contains('3'));
+    let replaced = run_tool(
+        "regex_tester",
+        "a1 b22",
+        &[
+            ("mode", json!("replace")),
+            ("pattern", json!("[a-z]")),
+            ("replacement", json!("X")),
+        ],
+    );
+    assert_eq!(replaced.text, "X1 X22");
+}
+
+#[test]
+fn json_formatter_and_minifier() {
+    let formatted = run_tool(
+        "json_formatter",
+        "{\"b\":2,\"a\":1}",
+        &[("indent", json!("2")), ("sort_keys", json!(true))],
+    );
+    assert!(formatted.text.contains("\n  \"a\": 1"));
+    let minified = run_tool("json_minifier", &formatted.text, &[]);
+    assert_eq!(minified.text, "{\"a\":1,\"b\":2}");
+}
+
+#[test]
+fn json_to_csv_and_back() {
+    let csv = run_tool(
+        "json_csv_converter",
+        "[{\"a\":1,\"b\":\"x\"}]",
+        &[
+            ("direction", json!("json_to_csv")),
+            ("delimiter", json!(",")),
+        ],
+    );
+    assert!(csv.text.contains("a,b"));
+    let json = run_tool(
+        "json_csv_converter",
+        &csv.text,
+        &[
+            ("direction", json!("csv_to_json")),
+            ("delimiter", json!(",")),
+        ],
+    );
+    assert!(json.text.contains("\"a\""));
+}
+
+#[test]
+fn sql_formatter_uppercases_keywords() {
+    let out = run_tool(
+        "sql_formatter",
+        "select a from t where x = 1",
+        &[("dialect", json!("sql")), ("uppercase", json!(true))],
+    );
+    assert!(out.text.contains("SELECT"));
+}
+
+#[test]
+fn xml_and_yaml_formatters() {
+    let xml = run_tool(
+        "xml_formatter",
+        "<a><b>1</b></a>",
+        &[("indent", json!("2"))],
+    );
+    assert!(xml.text.contains('\n'));
+    let yaml = run_tool(
+        "yaml_formatter",
+        "a: 1\nb:\n  c: 2",
+        &[("indent", json!("2"))],
+    );
+    assert!(yaml.text.contains("a: 1"));
+}
+
+#[test]
+fn toml_formatter_runs_backend() {
+    let out = run_tool("toml_formatter", "a=1\n", &[]);
+    assert!(out.text.contains("a = 1"));
+}
+
+#[test]
+fn hash_lists_all_algorithms() {
+    let out = run_tool("hash_calculator", "abc", &[("encoding", json!("hex"))]);
+    let lines: Vec<&str> = out.text.lines().collect();
+    assert_eq!(lines.len(), 5);
+    assert!(lines[2].starts_with("SHA256  "));
+    assert_eq!(lines[2].split_whitespace().nth(1).unwrap().len(), 64);
+}
+
+#[test]
+fn generators_produce_expected_shapes() {
+    let password = run_tool(
+        "password_generator",
+        "",
+        &[
+            ("length", json!(16)),
+            ("count", json!(1)),
+            ("uppercase", json!(true)),
+            ("digits", json!(true)),
+            ("symbols", json!(false)),
+        ],
+    );
+    assert_eq!(password.text.chars().count(), 16);
+
+    let uuid = run_tool(
+        "uuid_generator",
+        "",
+        &[("version", json!("v4")), ("count", json!(2))],
+    );
+    assert_eq!(uuid.text.lines().count(), 2);
+    assert_eq!(uuid.text.lines().next().unwrap().len(), 36);
+
+    let ulid_value = run_tool("ulid_generator", "", &[("count", json!(1))]);
+    assert_eq!(ulid_value.text.chars().count(), 26);
+
+    let nanoid_value = run_tool(
+        "nanoid_generator",
+        "",
+        &[("size", json!(21)), ("count", json!(1))],
+    );
+    assert_eq!(nanoid_value.text.chars().count(), 21);
+
+    let lorem = run_tool(
+        "lorem_ipsum",
+        "",
+        &[("kind", json!("words")), ("count", json!(5))],
+    );
+    assert!(lorem.text.split_whitespace().count() >= 5);
+}
+
+#[test]
+fn hmac_matches_known_vector() {
+    let out = run_tool(
+        "hmac_generator",
+        "",
+        &[
+            ("algorithm", json!("sha256")),
+            ("encoding", json!("hex")),
+            ("secret", json!("key")),
+        ],
+    );
+    assert_eq!(
+        out.text,
+        "5d5d139563c95b5967b9bd9a8c9b233a9dedb45072794cd232dc1b74832607d0"
+    );
+}
+
+#[test]
+fn otp_returns_six_digits() {
+    let out = run_tool(
+        "otp_generator",
+        "JBSWY3DPEHPK3PXP",
+        &[
+            ("mode", json!("hotp")),
+            ("counter", json!(0)),
+            ("digits", json!(6)),
+        ],
+    );
+    assert_eq!(out.text.len(), 6);
+    assert!(out.text.chars().all(|character| character.is_ascii_digit()));
+}
+
+#[test]
+fn aes_roundtrip() {
+    let encrypted = run_tool(
+        "aes_crypto",
+        "secret text",
+        &[
+            ("direction", json!("encrypt")),
+            ("key_mode", json!("password")),
+            ("key", json!("correct horse")),
+        ],
+    );
+    let decrypted = run_tool(
+        "aes_crypto",
+        &encrypted.text,
+        &[
+            ("direction", json!("decrypt")),
+            ("key_mode", json!("password")),
+            ("key", json!("correct horse")),
+        ],
+    );
+    assert_eq!(decrypted.text, "secret text");
+}
+
+#[test]
+fn cron_previews_runs() {
+    let out = run_tool("cron_parser", "*/5 * * * *", &[("count", json!(3))]);
+    assert!(out.text.lines().count() >= 4);
+}
+
+#[test]
+fn ipv4_subnet_and_ip_parser() {
+    let subnet = run_tool(
+        "ipv4_subnet_calculator",
+        "192.168.1.10",
+        &[("prefix", json!(24)), ("show_hosts", json!(false))],
+    );
+    assert!(subnet.text.contains("192.168.1.0"));
+    assert!(subnet.text.contains("254"));
+    let ip = run_tool("ip_parser", "192.168.1.1", &[]);
+    assert!(ip.text.contains("Private: true"));
+}
+
+#[test]
+fn timestamps_convert_both_ways() {
+    let date = run_tool(
+        "timestamp_converter",
+        "0",
+        &[("direction", json!("to_date")), ("unit", json!("s"))],
+    );
+    assert!(date.text.contains("1970"));
+    let stamp = run_tool(
+        "timestamp_converter",
+        "1970-01-01 00:00:00",
+        &[("direction", json!("to_ts")), ("timezone", json!("UTC"))],
+    );
+    assert!(stamp.text.contains("Unix (seconds): 0"));
+}
+
+#[test]
+fn number_base_converts() {
+    let out = run_tool(
+        "number_base_converter",
+        "255",
+        &[
+            ("from", json!("10")),
+            ("to", json!("16")),
+            ("uppercase", json!(true)),
+        ],
+    );
+    assert_eq!(out.text, "FF");
+}
+
+#[test]
+fn json_array_table_renders_markdown() {
+    let out = run_tool("json_array_table", "[{\"a\":1,\"b\":2}]", &[]);
+    assert!(out.text.contains("| a | b |"));
+    assert!(out.text.contains("| 1 | 2 |"));
+}
+
+#[test]
+fn list_compare_and_duplicates() {
+    let compared = run_tool(
+        "list_comparer",
+        "a\nb\n---\nb\nc",
+        &[("mode", json!("intersection")), ("trim", json!(true))],
+    );
+    assert!(compared.text.contains('b'));
+    let duplicates = run_tool("duplicate_detector", "x\ny\nx\n", &[("trim", json!(true))]);
+    assert!(duplicates.text.contains('x'));
+}
+
+#[test]
+fn text_compare_reports_changes() {
+    let out = run_tool("text_compare", "a\nb\n---\na\nc", &[]);
+    assert!(out.text.contains("+c"));
+    assert!(out.text.contains("-b"));
+}
+
+#[test]
+fn xsd_validates() {
+    let schema = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a" type="xs:string"/></xs:schema>"#;
+    let xml = "<a>hello</a>";
+    let input = format!("{xml}\n---\n{schema}");
+    let out = run_tool("xml_xsd_tester", &input, &[]);
+    assert!(out.text.contains("Valid"));
+}
+
+#[test]
+fn qr_returns_png() {
+    let out = run_tool("qrcode_tool", "https://qraft.dev", &[("ec", json!("M"))]);
+    match out.preview {
+        Preview::File { bytes, name, .. } => {
+            assert_eq!(&bytes[..4], b"\x89PNG");
+            assert_eq!(name, "qrcode.png");
+        }
+        other => panic!("expected PNG preview, got {other:?}"),
+    }
+}
+
+fn sample_png() -> Vec<u8> {
+    let mut image = image::RgbaImage::new(4, 4);
+    for pixel in image.pixels_mut() {
+        *pixel = image::Rgba([255, 0, 0, 255]);
+    }
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut cursor, image::ImageFormat::Png)
+        .expect("encode png");
+    cursor.into_inner()
+}
+
+#[test]
+fn image_tools_use_file_channel() {
+    let dir = temp_dir("image");
+    let path = dir.join("sample.png");
+    let png = sample_png();
+    std::fs::write(&path, &png).expect("write png");
+
+    let metadata = run::execute("image_metadata", "", &values(&[]), Some(&path)).expect("metadata");
+    assert!(metadata.text.contains("4 × 4") || metadata.text.contains("4 x 4"));
+
+    let converted = run::execute(
+        "image_converter",
+        "",
+        &values(&[("format", json!("jpeg")), ("quality", json!(85))]),
+        Some(&path),
+    )
+    .expect("convert");
+    match converted.preview {
+        Preview::File { bytes, .. } => assert_eq!(&bytes[..2], b"\xff\xd8"),
+        other => panic!("expected jpeg, got {other:?}"),
+    }
+
+    let compressed = run::execute(
+        "png_compressor",
+        "",
+        &values(&[("level", json!(2))]),
+        Some(&path),
+    )
+    .expect("compress");
+    match compressed.preview {
+        Preview::File { bytes, .. } => assert_eq!(&bytes[..4], b"\x89PNG"),
+        other => panic!("expected png, got {other:?}"),
+    }
+
+    let simulated = run::execute(
+        "color_blindness_simulator",
+        "",
+        &values(&[("type", json!("deuteranopia"))]),
+        Some(&path),
+    )
+    .expect("simulate");
+    match simulated.preview {
+        Preview::File { bytes, .. } => assert_eq!(&bytes[..4], b"\x89PNG"),
+        other => panic!("expected png, got {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn folder_analyzer_scans() {
+    let dir = temp_dir("folder");
+    std::fs::write(dir.join("a.txt"), "hello").expect("write");
+    std::fs::write(dir.join("b.rs"), "fn main() {}").expect("write");
+    std::fs::create_dir_all(dir.join("nested")).expect("mkdir");
+    let out = run::execute(
+        "folder_analyzer",
+        "",
+        &values(&[("mode", json!("all")), ("depth", json!(4))]),
+        Some(&dir),
+    )
+    .expect("analyze");
+    assert!(out.text.contains("Files: 2"));
+    assert!(out.text.contains("Directories: 1"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn text_editor_passes_text_through() {
+    let out = run_tool("text_editor", "hello editor", &[]);
+    assert_eq!(out.text, "hello editor");
+}
+
+#[test]
+fn certificate_decoder_reads_pem() {
+    let pem = include_str!("../../tests/fixtures/cert.pem");
+    let out = run_tool("certificate_decoder", pem, &[]);
+    assert!(out.text.contains("example.com"));
+    assert!(out.text.contains("SHA-256:"));
+    assert!(out.text.contains("Public key:"));
+}
+
+#[test]
+fn public_key_decoder_reads_pem() {
+    let pem = include_str!("../../tests/fixtures/pub.pem");
+    let out = run_tool("public_key_decoder", pem, &[]);
+    assert!(out.text.contains("RSA: true"));
+    assert!(out.text.contains("2048 bits"));
+}
+
+#[test]
+fn base64_file_encodes_bytes() {
+    let dir = temp_dir("base64-file");
+    let path = dir.join("hello.txt");
+    std::fs::write(&path, b"hello").expect("write");
+    let out = run::execute(
+        "base64_codec",
+        "",
+        &values(&[("direction", json!("encode")), ("url_safe", json!(false))]),
+        Some(&path),
+    )
+    .expect("encode file");
+    assert_eq!(out.text, "aGVsbG8=");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn hash_file_hashes_bytes() {
+    let dir = temp_dir("hash-file");
+    let path = dir.join("abc.txt");
+    std::fs::write(&path, b"abc").expect("write");
+    let out = run::execute(
+        "hash_calculator",
+        "",
+        &values(&[("encoding", json!("hex"))]),
+        Some(&path),
+    )
+    .expect("hash file");
+    assert_eq!(out.text.lines().count(), 5);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn invalid_certificate_reports_an_error() {
+    let error = run::execute(
+        "certificate_decoder",
+        "not a certificate",
+        &values(&[]),
+        None,
+    )
+    .expect_err("invalid cert");
+    assert!(error.contains("parse") || error.contains("PEM"));
+}

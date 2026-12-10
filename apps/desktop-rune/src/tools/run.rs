@@ -52,7 +52,7 @@ pub fn execute(
     file: Option<&std::path::Path>,
 ) -> Result<Outcome, String> {
     match id {
-        "base64_codec" => base64(input, values),
+        "base64_codec" => base64(input, values, file),
         "gzip_codec" => gzip(input, values),
         "html_codec" => html(input, values),
         "jwt_parser" => jwt(input),
@@ -64,7 +64,7 @@ pub fn execute(
         "xml_formatter" => xml(input, values),
         "yaml_formatter" => yaml(input, values),
         "toml_formatter" => toml(input),
-        "hash_calculator" => hash(input, values),
+        "hash_calculator" => hash(input, values, file),
         "lorem_ipsum" => lorem(values),
         "password_generator" => password(values),
         "qrcode_tool" => qrcode(input, values),
@@ -100,12 +100,18 @@ pub fn execute(
     }
 }
 
-fn base64(input: &str, values: &Values) -> Result<Outcome, String> {
+fn base64(input: &str, values: &Values, file: Option<&std::path::Path>) -> Result<Outcome, String> {
+    if let Some(path) = file {
+        return base64_file(path, values);
+    }
     let direction = match param_str(values, "direction") {
         "decode" => "decode",
         _ => "encode",
     };
-    let mode = param_str(values, "mode");
+    let mode = match param_str(values, "mode") {
+        "" => "text",
+        mode => mode,
+    };
     let output = backend::run_text(
         "base64_codec",
         input,
@@ -125,6 +131,26 @@ fn base64(input: &str, values: &Values) -> Result<Outcome, String> {
     Ok(Outcome {
         text: output.text,
         status,
+        preview: Preview::None,
+    })
+}
+
+/// 文件通道：任意文件 → Base64，或 Base64 → 文件字节。
+fn base64_file(path: &std::path::Path, values: &Values) -> Result<Outcome, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let direction = param_str(values, "direction");
+    if direction == "decode" {
+        return Err("decode reads Base64 from the text input, not a file".to_string());
+    }
+    let engine = if param_bool(values, "url_safe") {
+        &URL_SAFE
+    } else {
+        &STANDARD
+    };
+    let encoded = engine.encode(&bytes);
+    Ok(Outcome {
+        status: Some(format!("{} B → {} chars", bytes.len(), encoded.len())),
+        text: encoded,
         preview: Preview::None,
     })
 }
@@ -361,16 +387,28 @@ fn toml(input: &str) -> Result<Outcome, String> {
     ok(output.text)
 }
 
-fn hash(input: &str, values: &Values) -> Result<Outcome, String> {
+fn hash(input: &str, values: &Values, file: Option<&std::path::Path>) -> Result<Outcome, String> {
     let encoding = param_str(values, "encoding");
     let uppercase = param_bool(values, "uppercase");
     let mut lines = Vec::new();
     for algorithm in ["md5", "sha1", "sha256", "sha512", "blake3"] {
-        let output = backend::run_text(
-            "hash_calculator",
-            input,
-            &[("algorithm", Value::String(algorithm.to_string()))],
-        )?;
+        let output = if let Some(path) = file {
+            backend::run(
+                "hash_calculator",
+                None,
+                Some(&path.display().to_string()),
+                std::collections::HashMap::from([(
+                    "algorithm".to_string(),
+                    Value::String(algorithm.to_string()),
+                )]),
+            )?
+        } else {
+            backend::run_text(
+                "hash_calculator",
+                input,
+                &[("algorithm", Value::String(algorithm.to_string()))],
+            )?
+        };
         let mut value = output.text;
         if encoding == "base64" {
             let bytes = hex::decode(&value).map_err(|error| error.to_string())?;
@@ -532,10 +570,8 @@ fn hmac(input: &str, values: &Values) -> Result<Outcome, String> {
         "base64url" => Encoding::Base64Url,
         _ => Encoding::Hex,
     };
-    let (message, secret) = input
-        .split_once('\n')
-        .ok_or_else(|| "input must be two lines: message, then secret".to_string())?;
-    ok(compute(message, secret, algorithm, encoding))
+    let secret = param_str(values, "secret");
+    ok(compute(input, secret, algorithm, encoding))
 }
 
 fn otp(input: &str, values: &Values) -> Result<Outcome, String> {

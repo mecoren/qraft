@@ -4,6 +4,9 @@
 //! 的声明与 `run::execute` 的纯函数承担。耗时工具在线程池执行，结果经
 //! `AppHandle::update` 回写，UI 线程不阻塞。
 
+#[cfg(test)]
+mod tests;
+
 pub mod backend;
 pub mod fields;
 pub mod media;

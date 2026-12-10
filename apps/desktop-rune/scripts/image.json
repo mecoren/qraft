@@ -1,0 +1,6 @@
+[
+  {"t": 0.2, "type": "click", "key": "choose-file"},
+  {"t": 0.5, "type": "file-dialog", "paths": ["D:/DevTools/project/qraft/apps/desktop-rune/tests/fixtures/sample.png"]},
+  {"t": 0.9, "type": "click", "key": "run-action"},
+  {"t": 1.8, "type": "mark", "name": "done"}
+]

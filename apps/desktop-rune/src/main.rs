@@ -15,6 +15,8 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod app;
+#[cfg(test)]
+mod app_tests;
 mod catalog;
 mod i18n;
 mod logic;
@@ -25,5 +27,9 @@ mod ui;
 
 fn main() {
     rune::set_app_id("cn.wait.qraft.rune");
+    if !rune::single_instance("cn.wait.qraft.rune") {
+        return;
+    }
     app::run(app::QraftApp::default());
+    rune::release_instance();
 }

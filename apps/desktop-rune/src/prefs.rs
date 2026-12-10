@@ -131,8 +131,30 @@ impl Prefs {
     }
 }
 
+/// 测试进程的数据目录覆盖（避免写入真实 `%APPDATA%`）。
+#[cfg(test)]
+static TEST_DATA_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// 测试专用：把数据目录指向临时路径。
+#[cfg(test)]
+pub fn set_test_data_dir(path: PathBuf) {
+    *TEST_DATA_DIR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(path);
+}
+
 /// 数据目录；`QRAFT_RUNE_DATA_DIR` 供测试/无头验证注入。
 pub fn data_dir() -> PathBuf {
+    #[cfg(test)]
+    {
+        let test_dir = TEST_DATA_DIR
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(path) = test_dir {
+            return path;
+        }
+    }
     if let Some(dir) = std::env::var_os("QRAFT_RUNE_DATA_DIR") {
         return PathBuf::from(dir);
     }

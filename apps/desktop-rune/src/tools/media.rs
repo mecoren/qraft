@@ -362,10 +362,16 @@ pub fn public_key(file: Option<&Path>, input: &str) -> Result<Outcome, String> {
     let algorithm = spki.algorithm.algorithm.to_id_string();
     let rsa = algorithm == "1.2.840.113549.1.1.1";
     let ec = algorithm == "1.2.840.10045.2.1";
+    let bits = if rsa {
+        rsa_modulus_bits(spki.subject_public_key.data.as_ref())
+            .unwrap_or(spki.subject_public_key.data.len() * 8)
+    } else {
+        spki.subject_public_key.data.len() * 8
+    };
     let lines = vec![
         format!("PEM label: {label}"),
         format!("Algorithm: {algorithm}"),
-        format!("Key size: {} bits", spki.subject_public_key.data.len() * 8),
+        format!("Key size: {bits} bits"),
         format!("RSA: {rsa}"),
         format!("EC: {ec}"),
         format!("SHA-256: {fingerprint}"),
@@ -378,6 +384,33 @@ pub fn public_key(file: Option<&Path>, input: &str) -> Result<Outcome, String> {
         status: Some(format!("{} B DER", der.len())),
         preview: Preview::None,
     })
+}
+
+/// RSA 公钥 DER 中模数的位数（SPKI 的 BIT STRING 内容）。
+fn rsa_modulus_bits(der: &[u8]) -> Option<usize> {
+    fn read_tlv(data: &[u8], pos: usize, tag: u8) -> Option<(usize, usize)> {
+        if *data.get(pos)? != tag {
+            return None;
+        }
+        let first = *data.get(pos + 1)?;
+        if first & 0x80 == 0 {
+            return Some((pos + 2, first as usize));
+        }
+        let count = (first & 0x7f) as usize;
+        let mut length = 0_usize;
+        for offset in 0..count {
+            length = (length << 8) | usize::from(*data.get(pos + 2 + offset)?);
+        }
+        Some((pos + 2 + count, length))
+    }
+
+    let (sequence_start, _) = read_tlv(der, 0, 0x30)?;
+    let (modulus_start, modulus_len) = read_tlv(der, sequence_start, 0x02)?;
+    let modulus = der.get(modulus_start..modulus_start + modulus_len)?;
+    let first_non_zero = modulus.iter().position(|byte| *byte != 0)?;
+    let significant = &modulus[first_non_zero..];
+    let top = *significant.first()?;
+    Some((significant.len() - 1) * 8 + (8 - top.leading_zeros() as usize))
 }
 
 /// PEM → DER；无 PEM 头时按原始 DER 处理。

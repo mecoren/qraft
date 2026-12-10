@@ -61,7 +61,7 @@ pub fn render(
         .pb(12.0)
         .gap(8.0);
 
-    if !specs.is_empty() {
+    if !specs.is_empty() || picker.is_some() {
         page = page.child(config_card(
             app, state, theme, kit, lang, tool_id, &specs, picker, layers,
         ));
@@ -758,6 +758,41 @@ fn output_card(
         )
     });
     let header = card_header(bi(lang, "输出", "Output").to_string(), theme, actions);
+
+    if let Preview::Color(color) = &state.preview {
+        let color = *color;
+        let area = TextArea::new(&state.output)
+            .plain()
+            .label("Output")
+            .width(None)
+            .rows(40)
+            .max_height((body_height - 120.0).max(80.0))
+            .read_only(true)
+            .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
+            .on_edit(move |app: &mut QraftApp| app.tool_output_mut(tool_id))
+            .build(kit);
+        return col()
+            .key("output-card")
+            .h_full()
+            .min_h(0.0)
+            .w_full()
+            .radius(8.0)
+            .fill(theme.card)
+            .border(1.0, theme.border)
+            .child(header)
+            .child(
+                col().w_full().padding(12.0).child(
+                    rune::el()
+                        .w_full()
+                        .h(96.0)
+                        .radius(8.0)
+                        .fill(color)
+                        .border(1.0, theme.border),
+                ),
+            )
+            .child(area.w_full())
+            .child(status_bar(stats(&state.output), theme));
+    }
 
     let image = if let Preview::File { bytes, name, .. } = &state.preview {
         if is_image_name(name) {
