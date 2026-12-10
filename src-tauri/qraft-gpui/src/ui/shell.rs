@@ -1789,6 +1789,9 @@ impl QraftShell {
 
     /// 启动剪贴板轮询（1.5s 一次；内容变化才重新探测）。
     fn start_clipboard_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::env::var_os("QRAFT_GPUI_CLIP_TRACE").is_some() {
+            eprintln!("clipboard-watch: started");
+        }
         self.clipboard_task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let mut last = String::new();
             loop {
@@ -1800,6 +1803,9 @@ impl QraftShell {
                 let text = executor
                     .spawn(async { read_clipboard_text().unwrap_or_default() })
                     .await;
+                if std::env::var_os("QRAFT_GPUI_CLIP_TRACE").is_some() {
+                    eprintln!("clipboard-watch: read {} chars", text.chars().count());
+                }
                 if text.is_empty() || text == last {
                     continue;
                 }
@@ -1828,6 +1834,9 @@ impl QraftShell {
     fn refresh_clipboard_on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_popout() || !self.is_smart_detection_enabled() {
             return;
+        }
+        if std::env::var_os("QRAFT_GPUI_CLIP_TRACE").is_some() {
+            eprintln!("clipboard: activation refresh");
         }
         cx.spawn_in(window, async move |this, async_cx| {
             let executor = async_cx.background_executor().clone();

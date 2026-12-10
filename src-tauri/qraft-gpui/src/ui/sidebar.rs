@@ -217,7 +217,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             .child(nav_row(
                 shell,
                 "sidebar-all-tools",
-                "home",
+                "house",
                 shell::label(shell, "chrome.sidebar.tools"),
                 view == View::Welcome,
                 foreground,
@@ -455,7 +455,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                 .child(rail_icon(
                     shell,
                     "rail-home",
-                    "home",
+                    "house",
                     view == View::Welcome,
                     foreground,
                     hover,

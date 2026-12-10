@@ -426,7 +426,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let actions = shell.palette_actions();
     for (index, action) in actions.iter().enumerate() {
         let (icon, key) = match action {
-            PaletteAction::Home => ("home", "chrome.palette.back_home"),
+            PaletteAction::Home => ("house", "chrome.palette.back_home"),
             PaletteAction::History => ("clock-arrow-down", "chrome.palette.open_history"),
             PaletteAction::Settings => ("settings", "chrome.palette.open_settings"),
             PaletteAction::Popout => ("square-arrow-out-up-right", "chrome.palette.popout_current"),
