@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
@@ -107,9 +108,27 @@ impl TargetFormat {
 struct SourceImage {
     name: String,
     bytes_len: usize,
-    rgba: RgbaImage,
+    /// 源像素用 `Arc` 持有：后台载入/转换共享同一份，不按帧整图复制。
+    rgba: Arc<RgbaImage>,
     format: Option<ImageFormat>,
     preview: Arc<gpui::RenderImage>,
+}
+
+/// 后台载入结果（全部字段 `Send`；预览已换成 BGRA 字节）。
+struct LoadedImage {
+    name: String,
+    bytes_len: usize,
+    rgba: Arc<RgbaImage>,
+    format: Option<ImageFormat>,
+    preview_bgra: Vec<u8>,
+}
+
+/// 后台转换结果。
+struct ConvertedData {
+    bytes: Vec<u8>,
+    width: u32,
+    height: u32,
+    preview_bgra: Vec<u8>,
 }
 
 /// 一次转换产物（字节 + 预览）。
@@ -163,6 +182,7 @@ pub struct ImageConverterView {
     scale: gpui::Entity<SliderState>,
     exact_width: gpui::Entity<InputState>,
     bg_color: gpui::Entity<InputState>,
+    bg_picker: gpui::Entity<ColorPickerState>,
     bg_preset: gpui::Entity<SelectState<SearchableVec<&'static str>>>,
     use_bg: bool,
     source: Option<SourceImage>,
@@ -171,8 +191,14 @@ pub struct ImageConverterView {
     batch_running: bool,
     error: Option<String>,
     status: Option<String>,
+    /// 单图载入代次：连续拖入多张图时只应用最后一次结果。
+    load_seq: u64,
+    load_task: Option<gpui::Task<()>>,
+    /// 转换代次：参数连续变化时只应用最后一次编码结果。
+    convert_seq: u64,
     convert_task: Option<gpui::Task<()>>,
     batch_task: Option<gpui::Task<()>>,
+    save_task: Option<gpui::Task<()>>,
     window_handle: AnyWindowHandle,
     subs: Vec<Subscription>,
 }
@@ -204,6 +230,11 @@ impl ImageConverterView {
         });
         let exact_width = cx.new(|cx| InputState::new(window, cx).placeholder("auto"));
         let bg_color = cx.new(|cx| InputState::new(window, cx).default_value("ffffff"));
+        let bg_picker = cx.new(|cx| {
+            let mut picker = ColorPickerState::new(window, cx);
+            picker.set_value(gpui::Hsla::from(gpui::rgb(0x00FF_FFFF)), window, cx);
+            picker
+        });
         let bg_preset = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(BG_PRESETS.to_vec()),
@@ -219,6 +250,7 @@ impl ImageConverterView {
             scale: scale.clone(),
             exact_width: exact_width.clone(),
             bg_color: bg_color.clone(),
+            bg_picker: bg_picker.clone(),
             bg_preset: bg_preset.clone(),
             use_bg: true,
             source: None,
@@ -227,8 +259,12 @@ impl ImageConverterView {
             batch_running: false,
             error: None,
             status: None,
+            load_seq: 0,
+            load_task: None,
+            convert_seq: 0,
             convert_task: None,
             batch_task: None,
+            save_task: None,
             window_handle: window.window_handle(),
             subs: Vec::new(),
         };
@@ -289,8 +325,45 @@ impl ImageConverterView {
                 if matches!(event, InputEvent::Change)
                     && let Some(view) = this.image_converter_mut()
                 {
+                    // hex 输入与取色器双向同步；取色器写入同样会触发这里。
+                    if let Some(rgb) = parse_hex_color(&view.bg_color.read(cx).value()) {
+                        let value = (u32::from(rgb[0]) << 16)
+                            | (u32::from(rgb[1]) << 8)
+                            | u32::from(rgb[2]);
+                        let picker = view.bg_picker.clone();
+                        let handle = view.window_handle;
+                        let _ = handle.update(cx, move |_, window, cx| {
+                            picker.update(cx, |picker, cx| {
+                                picker.set_value(gpui::Hsla::from(gpui::rgb(value)), window, cx);
+                            });
+                        });
+                    }
                     view.schedule_convert(lang, cx);
                 }
+            },
+        ));
+        view.subs.push(cx.subscribe(
+            &bg_picker,
+            move |this: &mut ToolView, _, event: &ColorPickerEvent, cx| {
+                let ColorPickerEvent::Change(Some(color)) = event else {
+                    return;
+                };
+                let rgba = gpui::Rgba::from(*color);
+                let hex = format!(
+                    "#{:02x}{:02x}{:02x}",
+                    channel_byte(rgba.r),
+                    channel_byte(rgba.g),
+                    channel_byte(rgba.b)
+                );
+                let Some(view) = this.image_converter_mut() else {
+                    return;
+                };
+                let bg_color = view.bg_color.clone();
+                let handle = view.window_handle;
+                let _ = handle.update(cx, move |_, window, cx| {
+                    bg_color.update(cx, |input, cx| input.set_value(hex, window, cx));
+                });
+                view.schedule_convert(lang, cx);
             },
         ));
         view.subs.push(cx.subscribe(
@@ -378,6 +451,8 @@ impl ImageConverterView {
 
     /// 参数变更后 250ms 防抖重转（与 Tauri 基准一致）。
     fn schedule_convert(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+        // 防抖窗口内完成的旧编码不得覆盖新参数。
+        self.convert_seq = self.convert_seq.wrapping_add(1);
         let handle = self.window_handle;
         self.convert_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(CONVERT_DEBOUNCE).await;
@@ -458,7 +533,7 @@ impl ImageConverterView {
         cx.notify();
     }
 
-    /// 从指定路径载入图片（拖放与文件对话框共用）。
+    /// 从指定路径载入图片（拖放与文件对话框共用）；读盘/解码/预览在后台线程。
     pub fn load_path(
         &mut self,
         path: &Path,
@@ -466,45 +541,70 @@ impl ImageConverterView {
         window: &mut Window,
         cx: &mut Context<ToolView>,
     ) {
-        let name = file_name(path);
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.error = Some(format!(
-                    "{}: {error}",
-                    i18n::t(lang, "tools.image_converter.error_image_load")
-                ));
-                cx.notify();
-                return;
-            }
+        self.load_seq = self.load_seq.wrapping_add(1);
+        let seq = self.load_seq;
+        // 新图尚未解码时，旧参数的转换结果必须全部作废。
+        self.convert_seq = self.convert_seq.wrapping_add(1);
+        let path = path.to_path_buf();
+        self.error = None;
+        self.status = Some(i18n::t(lang, "tools.image_converter.converting").to_string());
+        self.load_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async move { load_image_file(&path) })
+                .await;
+            let _ = this.update_in(async_cx, |this, window, cx| {
+                let Some(view) = this.image_converter_mut() else {
+                    return;
+                };
+                if view.load_seq != seq {
+                    return;
+                }
+                match result {
+                    Ok(loaded) => view.apply_loaded_image(loaded, lang, window, cx),
+                    Err(message) => {
+                        view.source = None;
+                        view.output = None;
+                        view.status = None;
+                        view.error = Some(format!(
+                            "{}: {message}",
+                            i18n::t(lang, "tools.image_converter.error_decode")
+                        ));
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+    }
+
+    /// 应用后台载入结果：预览纹理必须在 UI 线程创建（GPUI `RenderImage` 约束）。
+    fn apply_loaded_image(
+        &mut self,
+        loaded: LoadedImage,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let dims = loaded.rgba.dimensions();
+        let Some(preview) = preview_from_bgra(dims.0, dims.1, loaded.preview_bgra) else {
+            self.error = Some(i18n::t(lang, "tools.image_converter.error_decode").to_string());
+            self.status = None;
+            cx.notify();
+            return;
         };
-        match decode_source(&bytes) {
-            Ok(decoded) => {
-                let dims = decoded.rgba.dimensions();
-                self.source = Some(SourceImage {
-                    name,
-                    bytes_len: bytes.len(),
-                    preview: render_preview(&decoded.rgba),
-                    rgba: decoded.rgba,
-                    format: decoded.format,
-                });
-                self.output = None;
-                self.batch.clear();
-                self.error = None;
-                self.status = None;
-                self.reset_geometry(dims.0, window, cx);
-                self.convert(lang, cx);
-            }
-            Err(message) => {
-                self.source = None;
-                self.output = None;
-                self.error = Some(format!(
-                    "{}: {message}",
-                    i18n::t(lang, "tools.image_converter.error_decode")
-                ));
-                cx.notify();
-            }
-        }
+        self.source = Some(SourceImage {
+            name: loaded.name,
+            bytes_len: loaded.bytes_len,
+            rgba: loaded.rgba,
+            format: loaded.format,
+            preview,
+        });
+        self.output = None;
+        self.batch.clear();
+        self.error = None;
+        self.status = None;
+        self.reset_geometry(dims.0, window, cx);
+        self.convert(lang, cx);
     }
 
     /// 换图时把缩放 / 精确宽度恢复默认，并把占位符更新为源宽。
@@ -518,118 +618,179 @@ impl ImageConverterView {
             .update(cx, |state, cx| state.set_placeholder(placeholder, window, cx));
     }
 
-    /// 从剪贴板载入图片（图片转换器支持任意常见位图）。
+    /// 从剪贴板载入图片（读剪贴板/解码/预览在后台线程）。
     pub fn load_clipboard(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
-        let Some(rgba) = config::clipboard_rgba() else {
-            self.error = Some(i18n::t(lang, "tools.image_converter.error_image_load").to_string());
-            cx.notify();
-            return;
-        };
-        let dims = rgba.dimensions();
-        self.source = Some(SourceImage {
-            name: "clipboard.png".to_string(),
-            bytes_len: rgba.as_raw().len(),
-            preview: render_preview(&rgba),
-            rgba,
-            format: Some(image::ImageFormat::Png),
-        });
-        self.output = None;
-        self.batch.clear();
+        self.load_seq = self.load_seq.wrapping_add(1);
+        let seq = self.load_seq;
+        self.convert_seq = self.convert_seq.wrapping_add(1);
         self.error = None;
-        self.status = None;
-        self.reset_geometry(dims.0, window, cx);
-        self.convert(lang, cx);
+        self.status = Some(i18n::t(lang, "tools.image_converter.converting").to_string());
+        self.load_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async {
+                    config::clipboard_rgba().map(|rgba| {
+                        let preview_bgra = preview_bytes(&rgba);
+                        let bytes_len = rgba.as_raw().len();
+                        LoadedImage {
+                            name: "clipboard.png".to_string(),
+                            bytes_len,
+                            rgba: Arc::new(rgba),
+                            format: Some(image::ImageFormat::Png),
+                            preview_bgra,
+                        }
+                    })
+                })
+                .await;
+            let _ = this.update_in(async_cx, |this, window, cx| {
+                let Some(view) = this.image_converter_mut() else {
+                    return;
+                };
+                if view.load_seq != seq {
+                    return;
+                }
+                if let Some(loaded) = result {
+                    view.apply_loaded_image(loaded, lang, window, cx);
+                } else {
+                    view.status = None;
+                    view.error = Some(
+                        i18n::t(lang, "tools.image_converter.error_image_load").to_string(),
+                    );
+                    cx.notify();
+                }
+            });
+        }));
     }
 
-    /// 按当前格式 / 质量 / 缩放 / 背景重新编码并刷新预览。
+    /// 按当前格式 / 质量 / 缩放 / 背景重新编码；缩放/合成/编码均在后台线程。
     fn convert(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
         let Some(source) = self.source.as_ref() else {
             return;
         };
         let params = self.params(cx);
-        let (w, h) = target_size(
+        let rgba = Arc::clone(&source.rgba);
+        self.convert_seq = self.convert_seq.wrapping_add(1);
+        let seq = self.convert_seq;
+        self.status = None;
+        let handle = self.window_handle;
+        self.convert_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { convert_rgba(&rgba, params) })
+                .await;
+            let _ = handle.update(cx, |_, _, app| {
+                let _ = this.update(app, |this: &mut ToolView, cx| {
+                    let Some(view) = this.image_converter_mut() else {
+                        return;
+                    };
+                    if view.convert_seq != seq {
+                        return;
+                    }
+                    match result {
+                        Ok(converted) => {
+                            let Some(preview) = preview_from_bgra(
+                                converted.width,
+                                converted.height,
+                                converted.preview_bgra,
+                            ) else {
+                                view.output = None;
+                                view.error = Some(
+                                    i18n::t(lang, "tools.image_converter.error_decode")
+                                        .to_string(),
+                                );
+                                cx.notify();
+                                return;
+                            };
+                            view.output = Some(ConvertedImage {
+                                bytes: converted.bytes,
+                                width: converted.width,
+                                height: converted.height,
+                                format: params.format,
+                                preview,
+                            });
+                            view.error = None;
+                        }
+                        Err(message) => {
+                            view.output = None;
+                            view.error = Some(format!(
+                                "{}: {message}",
+                                i18n::t(
+                                    lang,
+                                    "tools.image_converter.error_convert_unsupported"
+                                )
+                            ));
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        }));
+    }
+
+    /// 按当前参数在后台重转并写盘；文件对话框仍在 UI 线程（系统 API 约束）。
+    fn save(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
+        let Some(source) = self.source.as_ref() else {
+            return;
+        };
+        let params = self.params(cx);
+        let (width, height) = target_size(
             source.rgba.width(),
             source.rgba.height(),
             params.scale_percent,
             params.exact_width,
         );
-        let resized = resize_to(&source.rgba, w, h);
-        let rendered = apply_background(&resized, params.format, params.use_bg, params.bg);
-        let format = params.format;
-        self.status = None;
-        match encode_image(&rendered, format, params.quality) {
-            Ok(bytes) => {
-                self.output = Some(ConvertedImage {
-                    bytes,
-                    width: w,
-                    height: h,
-                    format,
-                    preview: render_preview(&rendered),
-                });
-                self.error = None;
-            }
-            Err(message) => {
-                self.output = None;
-                self.error = Some(format!(
-                    "{}: {message}",
-                    i18n::t(lang, "tools.image_converter.error_convert_unsupported")
-                ));
-            }
-        }
-        cx.notify();
-    }
-
-    /// 先按当前参数重转，再把产物保存到用户选择的路径。
-    fn save(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
-        self.convert(lang, cx);
-        let Some(output) = self.output.take() else {
-            return;
-        };
-        let source_name = self
-            .source
-            .as_ref()
-            .map_or_else(|| "image".to_string(), |source| source.name.clone());
-        let source_dims = self
-            .source
-            .as_ref()
-            .map_or((output.width, output.height), |source| {
-                (source.rgba.width(), source.rgba.height())
-            });
-        let default_name = output_file_name(
-            &source_name,
-            output.format,
-            (output.width, output.height),
-            source_dims,
-        );
+        let source_name = source.name.clone();
+        let source_dims = (source.rgba.width(), source.rgba.height());
+        let rgba = Arc::clone(&source.rgba);
+        let default_name =
+            output_file_name(&source_name, params.format, (width, height), source_dims);
         let picked = rfd::FileDialog::new()
             .set_file_name(&default_name)
-            .add_filter(output.format.label(), &[output.format.extension()])
+            .add_filter(params.format.label(), &[params.format.extension()])
             .save_file();
         let Some(path) = picked else {
-            self.output = Some(output);
             return;
         };
-        match std::fs::write(&path, &output.bytes) {
-            Ok(()) => {
-                self.status = Some(i18n::t_with(
-                    lang,
-                    "tools.image_converter.exported_with_size",
-                    &[
-                        ("format", output.format.label()),
-                        ("size", &format_bytes(output.bytes.len())),
-                    ],
-                ));
-                self.error = None;
-            }
-            Err(error) => {
-                self.error = Some(format!(
-                    "{}: {error}",
-                    i18n::t(lang, "tools.image_converter.error_convert_unsupported")
-                ));
-            }
-        }
-        self.output = Some(output);
-        cx.notify();
+        let handle = self.window_handle;
+        self.save_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let converted = convert_rgba(&rgba, params)?;
+                    std::fs::write(&path, &converted.bytes)
+                        .map_err(|error| error.to_string())?;
+                    Ok::<ConvertedData, String>(converted)
+                })
+                .await;
+            let _ = handle.update(cx, |_, _, app| {
+                let _ = this.update(app, |this: &mut ToolView, cx| {
+                    let Some(view) = this.image_converter_mut() else {
+                        return;
+                    };
+                    match result {
+                        Ok(converted) => {
+                            view.status = Some(i18n::t_with(
+                                lang,
+                                "tools.image_converter.exported_with_size",
+                                &[
+                                    ("format", params.format.label()),
+                                    ("size", &format_bytes(converted.bytes.len())),
+                                ],
+                            ));
+                            view.error = None;
+                        }
+                        Err(error) => {
+                            view.error = Some(format!(
+                                "{}: {error}",
+                                i18n::t(
+                                    lang,
+                                    "tools.image_converter.error_convert_unsupported"
+                                )
+                            ));
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        }));
     }
 
     fn clear(&mut self, _window: &mut Window, cx: &mut Context<ToolView>) {
@@ -1287,13 +1448,9 @@ impl ImageConverterView {
                             })),
                     )
                     .child(
-                        div()
-                            .w(px(22.))
-                            .h(px(22.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(gpui::rgb(rgb_value(self.bg_rgb(cx)))),
+                        ColorPicker::new(&self.bg_picker)
+                            .small()
+                            .anchor(gpui::Anchor::TopLeft),
                     )
                     .child(
                         Input::new(&self.bg_color)
@@ -1342,6 +1499,9 @@ impl ImageConverterView {
 
         div()
             .id("image-converter")
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
+                style.bg(cx.theme().primary.opacity(0.05))
+            })
             .on_drop(config::drop_paths_all(cx, move |this, paths, window, cx| {
                 if let Some(view) = this.image_converter_mut() {
                     view.intake(paths, lang, window, cx);
@@ -1477,25 +1637,64 @@ fn convert_file(
 ) -> Result<(Vec<u8>, (u32, u32)), String> {
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
     let source = decode_source(&bytes)?;
+    let converted = convert_rgba(&source.rgba, params)?;
+    Ok((converted.bytes, (converted.width, converted.height)))
+}
+
+/// 缩放 → 背景合成 → 编码 → BGRA 预览；全部可在后台线程执行。
+fn convert_rgba(rgba: &RgbaImage, params: ConvertParams) -> Result<ConvertedData, String> {
     let (width, height) = target_size(
-        source.rgba.width(),
-        source.rgba.height(),
+        rgba.width(),
+        rgba.height(),
         params.scale_percent,
         params.exact_width,
     );
-    let resized = resize_to(&source.rgba, width, height);
+    let resized = resize_to(rgba, width, height);
     let rendered = apply_background(&resized, params.format, params.use_bg, params.bg);
-    let encoded = encode_image(&rendered, params.format, params.quality)?;
-    Ok((encoded, (width, height)))
+    let bytes = encode_image(&rendered, params.format, params.quality)?;
+    let preview_bgra = preview_bytes(&rendered);
+    Ok(ConvertedData {
+        bytes,
+        width,
+        height,
+        preview_bgra,
+    })
 }
 
-/// GPUI 的 `RenderImage` 采样 BGRA；把 `image` 的 RGBA 交换 R/B 后交给渲染器。
-fn render_preview(rgba: &RgbaImage) -> Arc<gpui::RenderImage> {
+/// 读取图片并生成 BGRA 预览字节（后台线程）。
+fn load_image_file(path: &Path) -> Result<LoadedImage, String> {
+    let name = file_name(path);
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    let decoded = decode_source(&bytes)?;
+    let preview_bgra = preview_bytes(&decoded.rgba);
+    Ok(LoadedImage {
+        name,
+        bytes_len: bytes.len(),
+        rgba: Arc::new(decoded.rgba),
+        format: decoded.format,
+        preview_bgra,
+    })
+}
+
+/// GPUI 的 `RenderImage` 采样 BGRA；RGBA 缓冲交换 R/B 后使用（后台线程）。
+fn preview_bytes(rgba: &RgbaImage) -> Vec<u8> {
     let mut buffer = rgba.clone();
     for pixel in buffer.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buffer)]))
+    buffer.into_raw()
+}
+
+/// UI 线程用 BGRA 字节创建纹理；尺寸与字节数不匹配时返回 `None`。
+fn preview_from_bgra(
+    width: u32,
+    height: u32,
+    preview: Vec<u8>,
+) -> Option<Arc<gpui::RenderImage>> {
+    let frame = RgbaImage::from_raw(width, height, preview)?;
+    Some(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
+        frame,
+    )])))
 }
 
 /// 解析 `rrggbb` / `#rrggbb` 背景色。
@@ -1508,24 +1707,15 @@ fn parse_hex_color(value: &str) -> Option<[u8; 3]> {
     Some([parse(0..2)?, parse(2..4)?, parse(4..6)?])
 }
 
-/// `[r, g, b]` → `0xRRGGBB`（gpui 颜色入口）。
-const fn rgb_value(bg: [u8; 3]) -> u32 {
-    (bg[0] as u32) << 16 | (bg[1] as u32) << 8 | bg[2] as u32
+/// f32 通道（0..1）→ u8（取整并钳制），取色器同步 hex 输入用。
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn channel_byte(value: f32) -> u8 {
+    (value.clamp(0., 1.) * 255.).round() as u8
 }
 
-/// 体积展示（保留一位小数）。
-#[allow(clippy::cast_precision_loss)] // 展示用途，无需精确到字节
+/// 体积展示（与 Tauri `formatBytes` 同口径）。
 fn format_bytes(bytes: usize) -> String {
-    let bytes = bytes as f64;
-    if bytes < 1024.0 {
-        format!("{bytes:.0} B")
-    } else if bytes < 1024.0 * 1024.0 {
-        format!("{:.1} KB", bytes / 1024.0)
-    } else if bytes < 1024.0 * 1024.0 * 1024.0 {
-        format!("{:.1} MB", bytes / (1024.0 * 1024.0))
-    } else {
-        format!("{:.2} GB", bytes / (1024.0 * 1024.0 * 1024.0))
-    }
+    crate::logic::units::human_bytes(bytes as u64)
 }
 
 /// 取文件名；异常路径回落到占位名。

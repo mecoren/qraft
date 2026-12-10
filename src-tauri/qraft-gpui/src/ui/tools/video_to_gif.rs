@@ -581,6 +581,9 @@ impl VideoToGifView {
 
         div()
             .id("video-to-gif")
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
+                style.bg(cx.theme().primary.opacity(0.05))
+            })
             .on_drop(config::drop_paths(cx, move |this, path, window, cx| {
                 if let Some(view) = this.video_to_gif_mut() {
                     view.load_paths(vec![path], lang, window, cx);
@@ -727,17 +730,9 @@ fn result_info(outcome: &EncodeOutcome, lang: Lang) -> String {
     )
 }
 
-/// 体积格式化(1024 进制,一位小数)。
+/// 体积格式化（与 Tauri `formatBytes` 同口径，1024 进制）。
 fn format_bytes(bytes: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = KB * 1024;
-    if bytes < KB {
-        format!("{bytes} B")
-    } else if bytes < MB {
-        format!("{}.{} KB", bytes / KB, (bytes % KB) * 10 / KB)
-    } else {
-        format!("{}.{} MB", bytes / MB, (bytes % MB) * 10 / MB)
-    }
+    crate::logic::units::human_bytes(bytes)
 }
 
 /// 源文件名(无文件名时用完整路径兜底)。

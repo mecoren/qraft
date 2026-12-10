@@ -2311,6 +2311,9 @@ fn render_editors(
         .flex_1()
         .min_h_0()
         .w_full()
+        .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
+            style.bg(cx.theme().primary.opacity(0.05))
+        })
         .on_drop(config::drop_paths(cx, |this, path, window, cx| {
             if let Some(view) = this.text_compare_mut() {
                 view.load_side_file(BlockSide::Original, path, window, cx);
@@ -2322,6 +2325,9 @@ fn render_editors(
         .flex_1()
         .min_h_0()
         .w_full()
+        .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
+            style.bg(cx.theme().primary.opacity(0.05))
+        })
         .on_drop(config::drop_paths(cx, |this, path, window, cx| {
             if let Some(view) = this.text_compare_mut() {
                 view.load_side_file(BlockSide::Modified, path, window, cx);

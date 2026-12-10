@@ -146,6 +146,8 @@ pub struct TimestampConverterView {
     raw: String,
     loading: bool,
     error: Option<String>,
+    /// 后端 `OutputMeta`：输入字节数与耗时（结果标题栏 meta）。
+    meta: Option<(usize, u64)>,
     /// 当前时间横幅（毫秒），每秒刷新。
     now_millis: i64,
     task: Option<Task<()>>,
@@ -167,7 +169,15 @@ impl TimestampConverterView {
             InputState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.timestamp_converter.input_placeholder"))
         });
-        let local_label = i18n::t(lang, "tools.timestamp_converter.tz_local").to_string();
+        let local_label = iana_time_zone::get_timezone().map_or_else(
+            |_| i18n::t(lang, "tools.timestamp_converter.tz_local").to_string(),
+            |timezone| {
+                format!(
+                    "{} ({timezone})",
+                    i18n::t(lang, "tools.timestamp_converter.tz_local")
+                )
+            },
+        );
         let timezone_items = std::iter::once(local_label.clone())
             .chain(TIMEZONES.iter().map(ToString::to_string))
             .collect::<Vec<String>>();
@@ -207,6 +217,7 @@ impl TimestampConverterView {
             raw: String::new(),
             loading: false,
             error: None,
+            meta: None,
             now_millis: now_millis(),
             task: None,
             clock_task: None,
@@ -273,6 +284,7 @@ impl TimestampConverterView {
             self.results.clear();
             self.raw.clear();
             self.error = None;
+            self.meta = None;
             self.loading = false;
             cx.notify();
             return;
@@ -340,11 +352,16 @@ impl TimestampConverterView {
                         }
                         view.results = rows;
                         view.raw = output.text;
+                        view.meta = output
+                            .meta
+                            .as_ref()
+                            .map(|meta| (meta.input_bytes, meta.duration_ms));
                         view.error = None;
                     }
                     Err(error) => {
                         view.results.clear();
                         view.raw.clear();
+                        view.meta = None;
                         view.error = Some(error.to_string());
                     }
                 }
@@ -475,32 +492,47 @@ impl TimestampConverterView {
             ),
         ];
 
-        let actions = vec![
-            config::header_action(
-                "ts-now",
-                i18n::t(lang, "tools.timestamp_converter.now_btn"),
-                Some("play"),
-                cx,
-                cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.timestamp_mut() {
-                        view.now(window, cx);
-                    }
-                }),
-            ),
-            config::header_action(
-                "ts-copy",
-                i18n::t(lang, "tools.timestamp_converter.copy"),
-                Some("copy"),
-                cx,
-                cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.timestamp_mut()
-                        && !view.raw.is_empty()
-                    {
-                        crate::ui::toast_bus::copy(view.raw.clone(), cx);
-                    }
-                }),
-            ),
-        ];
+        let mut actions: Vec<gpui::AnyElement> = Vec::new();
+        if let Some((input_bytes, duration_ms)) = self.meta {
+            actions.push(
+                div()
+                    .text_size(px(10.))
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t_with(
+                        lang,
+                        "tools.timestamp_converter.bytes_unit",
+                        &[
+                            ("count", &input_bytes.to_string()),
+                            ("ms", &duration_ms.to_string()),
+                        ],
+                    ))
+                    .into_any_element(),
+            );
+        }
+        actions.push(config::header_action(
+            "ts-now",
+            i18n::t(lang, "tools.timestamp_converter.now_btn"),
+            Some("play"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.timestamp_mut() {
+                    view.now(window, cx);
+                }
+            }),
+        ));
+        actions.push(config::header_action(
+            "ts-copy",
+            i18n::t(lang, "tools.timestamp_converter.copy"),
+            Some("copy"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.timestamp_mut()
+                    && !view.raw.is_empty()
+                {
+                    crate::ui::toast_bus::copy(view.raw.clone(), cx);
+                }
+            }),
+        ));
 
         let body: gpui::AnyElement = if let Some(error) = self.error.as_ref() {
             config::error_banner(error, cx)

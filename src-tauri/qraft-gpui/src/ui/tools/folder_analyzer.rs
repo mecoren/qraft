@@ -39,7 +39,6 @@ use crate::ui::tools::config;
 const TARGET_PATH_CHARS: usize = 40;
 /// 结果表 / 详情里文件路径的显示上限（对齐 Tauri 的 `max-w-[60ch]`）。
 const RESULT_PATH_CHARS: usize = 60;
-const SIZE_UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
 
 /// 分析模式；index 与顶部分段控件一一对应。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -808,6 +807,9 @@ impl FolderAnalyzerView {
 
         div()
             .id("folder-analyzer")
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
+                style.bg(cx.theme().primary.opacity(0.05))
+            })
             .on_drop(config::drop_paths(cx, move |this, path, window, cx| {
                 if let Some(view) = this.folder_analyzer_mut() {
                     view.accept_dropped_path(path, window, cx);
@@ -1945,18 +1947,9 @@ fn compose_search_text(report: &SearchReport, lang: Lang) -> String {
     parts.join("\n").trim_end().to_string()
 }
 
-/// 字节数格式化为 B/KB/MB/GB/TB：< 100 保留一位小数，>= 100 或字节档取整。
-#[allow(clippy::cast_precision_loss)] // 展示用精度足够，u64 转 f64 不丢有效显示位
+/// 字节数格式化（与 Tauri `formatBytes` 同口径）。
 fn human_bytes(bytes: u64) -> String {
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < SIZE_UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    let one_decimal = unit != 0 && value < 100.0;
-    let precision = usize::from(one_decimal);
-    format!("{value:.precision$} {}", SIZE_UNITS[unit])
+    crate::logic::units::human_bytes(bytes)
 }
 
 /// 文件数占总数百分比（一位小数）。

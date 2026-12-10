@@ -16,7 +16,7 @@ use std::sync::Arc;
 use gpui::component::ActiveTheme;
 use gpui::{
     AnyElement, App, Context, ExternalPaths, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px,
+    ParentElement, StatefulInteractiveElement, Styled, StyledImage, Task, Window, div, img, px,
 };
 use image::RgbaImage;
 
@@ -37,29 +37,61 @@ struct LoadedImage {
     preview: Option<Arc<gpui::RenderImage>>,
 }
 
+/// 后台载入结果；预览已换成 BGRA 字节。
+struct LoadedMetadata {
+    name: String,
+    bytes_len: usize,
+    report: ImageMetaReport,
+    preview: Option<(u32, u32, Vec<u8>)>,
+}
+
+/// 读取文件、解析元数据并解码预览（后台线程）。
+fn load_metadata_file(path: &Path) -> Result<LoadedMetadata, String> {
+    let name = file_name(path);
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    Ok(load_metadata_bytes(name, &bytes))
+}
+
+/// 解析元数据并生成 BGRA 预览（后台线程；预览失败不影响元数据）。
+fn load_metadata_bytes(name: String, bytes: &[u8]) -> LoadedMetadata {
+    let report = image_meta::parse_image_metadata(bytes);
+    let preview = decode_preview_bgra(bytes);
+    LoadedMetadata {
+        name,
+        bytes_len: bytes.len(),
+        report,
+        preview,
+    }
+}
+
 /// 图片元数据工具视图。
 pub struct ImageMetadataView {
     lang: Lang,
     file: Option<LoadedImage>,
     error: Option<String>,
+    /// 载入代次与任务：连续拖入多张图只应用最后一次结果。
+    load_seq: u64,
+    load_task: Option<Task<()>>,
 }
 
 impl ImageMetadataView {
-    pub fn new(lang: Lang, _window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let mut view = Self {
             lang,
             file: None,
             error: None,
+            load_seq: 0,
+            load_task: None,
         };
         // 证据/截图钩子：启动即载入指定路径的图片。
         if let Ok(path) = std::env::var("QRAFT_GPUI_IMAGE_SAMPLE") {
-            view.load_path(std::path::Path::new(&path), cx);
+            view.load_path(std::path::Path::new(&path), window, cx);
         }
         view
     }
 
     /// 选择图片并解析；读取失败时清空旧的预览与元数据。
-    fn pick_file(&mut self, cx: &mut Context<ToolView>) {
+    fn pick_file(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let picked = rfd::FileDialog::new()
             .add_filter(
                 i18n::t(self.lang, "tools.image_metadata.open_file"),
@@ -69,50 +101,91 @@ impl ImageMetadataView {
         let Some(path) = picked else {
             return;
         };
-        self.load_path(&path, cx);
+        self.load_path(&path, window, cx);
     }
 
-    /// 从指定路径读取图片（拖放与文件对话框共用）。
-    pub fn load_path(&mut self, path: &std::path::Path, cx: &mut Context<ToolView>) {
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.file = None;
-                self.error = Some(error_text(self.lang, &error.to_string()));
-                cx.notify();
-                return;
-            }
-        };
-        let report = image_meta::parse_image_metadata(&bytes);
+    /// 从指定路径读取图片（拖放与文件对话框共用）；读盘/解析/预览在后台线程。
+    #[allow(clippy::needless_pass_by_ref_mut)] // `spawn_in` 语义需要窗口句柄引用
+    pub fn load_path(
+        &mut self,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.load_seq = self.load_seq.wrapping_add(1);
+        let seq = self.load_seq;
+        let path = path.to_path_buf();
+        self.load_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async move { load_metadata_file(&path) })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.image_metadata_mut() else {
+                    return;
+                };
+                if view.load_seq != seq {
+                    return;
+                }
+                match result {
+                    Ok(loaded) => view.apply_loaded_metadata(loaded, cx),
+                    Err(message) => {
+                        view.file = None;
+                        view.error = Some(error_text(view.lang, &message));
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+    }
+
+    /// 应用后台载入结果：预览纹理在 UI 线程创建，解码失败仍保留元数据。
+    fn apply_loaded_metadata(&mut self, loaded: LoadedMetadata, cx: &mut Context<ToolView>) {
+        let preview = loaded.preview.and_then(|(width, height, bytes)| {
+            let frame = RgbaImage::from_raw(width, height, bytes)?;
+            Some(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
+                frame,
+            )])))
+        });
         self.file = Some(LoadedImage {
-            name: file_name(path),
-            bytes_len: bytes.len(),
-            report,
-            preview: decode_preview(&bytes),
+            name: loaded.name,
+            bytes_len: loaded.bytes_len,
+            report: loaded.report,
+            preview,
         });
         self.error = None;
         cx.notify();
     }
 
-    /// 从剪贴板载入图片（编码为 PNG 后复用解析路径）。
-    pub fn load_clipboard(&mut self, cx: &mut Context<ToolView>) {
-        let Some(rgba) = config::clipboard_rgba() else {
-            self.error = Some(error_text(self.lang, "clipboard has no image"));
-            cx.notify();
-            return;
-        };
-        let Some(bytes) = config::rgba_to_png(&rgba) else {
-            self.error = Some(error_text(self.lang, "failed to encode clipboard image"));
-            cx.notify();
-            return;
-        };
-        let path = std::env::temp_dir().join("qraft-clipboard.png");
-        if std::fs::write(&path, &bytes).is_err() {
-            cx.notify();
-            return;
-        }
-        self.load_path(&path, cx);
-        let _ = std::fs::remove_file(path);
+    /// 从剪贴板载入图片（编码/解析/预览全部在后台线程）。
+    #[allow(clippy::needless_pass_by_ref_mut)]
+    pub fn load_clipboard(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.load_seq = self.load_seq.wrapping_add(1);
+        let seq = self.load_seq;
+        self.load_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async {
+                    let rgba = config::clipboard_rgba()?;
+                    let bytes = config::rgba_to_png(&rgba)?;
+                    Some(load_metadata_bytes("clipboard.png".to_string(), &bytes))
+                })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.image_metadata_mut() else {
+                    return;
+                };
+                if view.load_seq != seq {
+                    return;
+                }
+                if let Some(loaded) = result {
+                    view.apply_loaded_metadata(loaded, cx);
+                } else {
+                    view.error = Some(error_text(view.lang, "clipboard has no image"));
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     fn clear(&mut self, cx: &mut Context<ToolView>) {
@@ -148,9 +221,9 @@ impl ImageMetadataView {
                 i18n::t(lang, "tools.image_metadata.open_file"),
                 Some("folder-open"),
                 cx,
-                cx.listener(|this: &mut ToolView, _, _, cx| {
+                cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.image_metadata_mut() {
-                        view.pick_file(cx);
+                        view.pick_file(window, cx);
                     }
                 }),
             ),
@@ -159,9 +232,9 @@ impl ImageMetadataView {
                 i18n::t(lang, "chrome.paste_image"),
                 Some("clipboard"),
                 cx,
-                cx.listener(|this: &mut ToolView, _, _, cx| {
+                cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.image_metadata_mut() {
-                        view.load_clipboard(cx);
+                        view.load_clipboard(window, cx);
                     }
                 }),
             ),
@@ -280,9 +353,9 @@ impl ImageMetadataView {
 
         div()
             .id("image-metadata")
-            .on_drop(config::drop_paths(cx, move |this, path, _window, cx| {
+            .on_drop(config::drop_paths(cx, move |this, path, window, cx| {
                 if let Some(view) = this.image_metadata_mut() {
-                    view.load_path(&path, cx);
+                    view.load_path(&path, window, cx);
                 }
             }))
             .flex()
@@ -295,12 +368,19 @@ impl ImageMetadataView {
 }
 
 /// 解码预览；容器格式不受支持或解码失败时返回 `None`。
-fn decode_preview(bytes: &[u8]) -> Option<Arc<gpui::RenderImage>> {
+/// 解码预览并交换 R/B（后台线程）；返回 `(宽, 高, BGRA 字节)`。
+fn decode_preview_bgra(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
     let decoded = reader.decode().ok()?;
-    Some(render_preview(&decoded.to_rgba8()))
+    let rgba = decoded.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    let mut buffer = rgba.into_raw();
+    for pixel in buffer.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Some((width, height, buffer))
 }
 
 /// 复制报告的 i18n 标签集合。
@@ -624,34 +704,9 @@ fn preview_area(preview: &Arc<gpui::RenderImage>) -> AnyElement {
 }
 
 /// GPUI 的 `RenderImage` 采样 BGRA；把 `image` 的 RGBA 交换 R/B 后交给渲染器。
-fn render_preview(rgba: &RgbaImage) -> Arc<gpui::RenderImage> {
-    let mut buffer = rgba.clone();
-    for pixel in buffer.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buffer)]))
-}
-
-/// 体积展示（与 Tauri `formatBytes` 同口径：千位以上保留一位小数，三位数取整）。
-#[allow(clippy::cast_precision_loss)] // 展示用途，无需精确到字节
+/// 体积展示（与 Tauri `formatBytes` 同口径）。
 fn format_bytes(bytes: usize) -> String {
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64;
-    let mut unit = "B";
-    for next in ["KB", "MB", "GB", "TB"] {
-        if value < 1024.0 {
-            break;
-        }
-        value /= 1024.0;
-        unit = next;
-    }
-    if value >= 100.0 {
-        format!("{value:.0} {unit}")
-    } else {
-        format!("{value:.1} {unit}")
-    }
+    crate::logic::units::human_bytes(bytes as u64)
 }
 
 /// 取文件名；异常路径回落到占位名。
@@ -687,8 +742,8 @@ mod tests {
 
     #[test]
     fn preview_decodes_supported_image() {
-        assert!(decode_preview(&sample_png(4, 2)).is_some());
-        assert!(decode_preview(b"definitely not an image").is_none());
+        assert!(decode_preview_bgra(&sample_png(4, 2)).is_some());
+        assert!(decode_preview_bgra(b"definitely not an image").is_none());
     }
 
     #[test]
@@ -710,6 +765,8 @@ mod tests {
                 preview: None,
             }),
             error: None,
+            load_seq: 0,
+            load_task: None,
         };
         let text = view.report_text(Lang::ZhCn).expect("report text");
         assert!(text.starts_with("名称: sample.png\n大小: 123 B\n格式: PNG\n"));

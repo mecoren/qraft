@@ -221,8 +221,8 @@ impl ToolView {
         match self {
             Self::ImageConverter(view) => view.load_clipboard(lang, window, cx),
             Self::ColorBlindness(view) => view.load_clipboard(cx),
-            Self::ImageMetadata(view) => view.load_clipboard(cx),
-            Self::PngCompressor(view) => view.load_clipboard(lang, cx),
+            Self::ImageMetadata(view) => view.load_clipboard(window, cx),
+            Self::PngCompressor(view) => view.load_clipboard(lang, window, cx),
             Self::Qrcode(view) => view.load_clipboard(window, cx),
             _ => {}
         }

@@ -275,6 +275,9 @@ pub struct RegexTesterView {
     /// 单元测试工作区。
     cases: Vec<TestCaseRow>,
     next_case_id: u64,
+    /// 两段式删除确认：第一次点击只武装，第二次才真正移除（Tauri Popover 同语义）。
+    pending_remove: Option<u64>,
+    pending_clear: bool,
     tests_output: Option<RegexTestsOutput>,
     tests_running: bool,
     /// 工具子页签与结果。
@@ -354,6 +357,8 @@ impl RegexTesterView {
             hovered: None,
             cases: Vec::new(),
             next_case_id: 1,
+            pending_remove: None,
+            pending_clear: false,
             tests_output: None,
             tests_running: false,
             tool_tab: ToolTab::Debugger,
@@ -589,14 +594,35 @@ impl RegexTesterView {
     }
 
     fn remove_case(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        if self.pending_remove != Some(id) {
+            self.pending_remove = Some(id);
+            self.pending_clear = false;
+            cx.notify();
+            return;
+        }
+        self.pending_remove = None;
         self.cases.retain(|row| row.id != id);
         self.tests_output = None;
         cx.notify();
     }
 
     fn clear_cases(&mut self, cx: &mut Context<ToolView>) {
+        if !self.pending_clear {
+            self.pending_clear = true;
+            self.pending_remove = None;
+            cx.notify();
+            return;
+        }
+        self.pending_clear = false;
         self.cases.clear();
         self.tests_output = None;
+        cx.notify();
+    }
+
+    /// 取消两段式删除确认。
+    fn cancel_pending_confirm(&mut self, cx: &mut Context<ToolView>) {
+        self.pending_remove = None;
+        self.pending_clear = false;
         cx.notify();
     }
 
@@ -1521,6 +1547,84 @@ impl RegexTesterView {
             .cases
             .is_empty()
             .then(|| config::empty_hint(i18n::t(lang, "tools.regex_tester.tests_empty"), cx));
+        let confirm_bar = if self.pending_clear {
+            let count = self.cases.len().to_string();
+            Some((
+                i18n::t(lang, "tools.regex_tester.clear_cases_confirm_title").to_string(),
+                i18n::t_with(
+                    lang,
+                    "tools.regex_tester.clear_cases_confirm_desc",
+                    &[("count", &count)],
+                ),
+                None,
+            ))
+        } else {
+            self.pending_remove.map(|id| {
+                (
+                    i18n::t(lang, "tools.regex_tester.remove_case_confirm_title").to_string(),
+                    i18n::t(lang, "tools.regex_tester.remove_case_confirm_desc").to_string(),
+                    Some(id),
+                )
+            })
+        };
+        let confirm_bar = confirm_bar.map(|(title, desc, remove_id)| {
+            div()
+                .id("regex-confirm-bar")
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .border_b_1()
+                .border_color(theme.border)
+                .px(px(8.))
+                .py(px(6.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(theme.foreground)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(11.))
+                                .text_color(theme.muted_foreground)
+                                .child(desc),
+                        ),
+                )
+                .child(text_button(
+                    "regex-confirm-cancel",
+                    i18n::t(lang, "tools.regex_tester.cancel").to_string(),
+                    cx,
+                    cx.listener(|this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.regex_mut() {
+                            view.cancel_pending_confirm(cx);
+                        }
+                    }),
+                ))
+                .child(text_button(
+                    "regex-confirm-ok",
+                    i18n::t(lang, "tools.regex_tester.confirm").to_string(),
+                    cx,
+                    cx.listener(move |this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.regex_mut() {
+                            if let Some(id) = remove_id {
+                                view.remove_case(id, cx);
+                            } else {
+                                view.clear_cases(cx);
+                            }
+                        }
+                    }),
+                ))
+                .into_any_element()
+        });
         let body = div()
             .id("regex-tests-list")
             .flex_1()
@@ -1541,6 +1645,7 @@ impl RegexTesterView {
             .min_h_0()
             .w_full()
             .child(toolbar)
+            .children(confirm_bar)
             .child(body)
             .into_any_element()
     }
