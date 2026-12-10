@@ -9,7 +9,7 @@ use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, StatefulInteractiveElement, Styled, TestSupportExt, div, px,
+    ParentElement, StatefulInteractiveElement, Styled, TestSupportExt, Window, div, px,
 };
 
 use crate::about::{self, Component, License, Version};
@@ -197,7 +197,7 @@ fn update_card(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> Opti
 
 /// 渲染关于面板（遮罩由 `overlays` 负责）。
 #[allow(clippy::too_many_lines)]
-pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
+pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
 
@@ -211,10 +211,12 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 AboutSection::Components => ("chrome.about.nav_components", "code"),
             };
             menu_item(
+                shell,
                 *section,
                 i18n::t(lang, key),
                 icon,
                 shell.about_section() == *section,
+                window,
                 cx,
             )
         })
@@ -243,7 +245,14 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .shadow(crate::theme::overlay_shadow())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-            if event.keystroke.key == "escape" {
+            if event.keystroke.key == "tab" {
+                cx.stop_propagation();
+                if event.keystroke.modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+            } else if event.keystroke.key == "escape" {
                 cx.stop_propagation();
                 this.close_overlay(window, cx);
             }
@@ -400,18 +409,51 @@ fn resize_handles(cx: &Context<QraftShell>) -> Vec<AnyElement> {
 }
 
 fn menu_item(
+    shell: &QraftShell,
     section: AboutSection,
     label: &'static str,
     icon: &'static str,
     active: bool,
+    window: &Window,
     cx: &Context<QraftShell>,
 ) -> AnyElement {
     let theme = cx.theme();
+    let focus = shell.row_focus(format!("about-menu-{label}"), cx);
     div()
         .id(gpui::SharedString::from(format!("about-menu-{label}")))
         .role(gpui::Role::Button)
         .aria_label(label)
         .aria_selected(active)
+        .relative()
+        .track_focus(&focus)
+        .when(focus.is_focused(window), |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .top(gpui::px(-2.))
+                    .left(gpui::px(-2.))
+                    .right(gpui::px(-2.))
+                    .bottom(gpui::px(-2.))
+                    .rounded(gpui::px(8.))
+                    .border_2()
+                    .border_color(theme.primary.opacity(0.6)),
+            )
+        })
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            match event.keystroke.key.as_str() {
+                "tab" => {
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                }
+                "enter" | "space" => this.set_about_section(section, cx),
+                "down" => window.focus_next(cx),
+                "up" => window.focus_prev(cx),
+                _ => {}
+            }
+        }))
         .flex()
         .items_center()
         .gap(px(8.))

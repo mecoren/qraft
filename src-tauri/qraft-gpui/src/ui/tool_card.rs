@@ -68,21 +68,20 @@ pub fn render(
         })
         .on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
         .child(
-            // radial-gradient(120px 80px at 10% 0%) 的近似：只在左上角铺一块
-            // 160×100 的光斑（超出卡片的部分由 overflow_hidden 裁掉），
-            // 135° 线性渐变在无径向渐变的 GPUI 中保留同样「从角落散开」的观感。
+            // `radial-gradient(120px 80px at 10% 0%)` 的椭圆近似：一块 120×80 的
+            // 椭圆只露出左上四分之一，用大模糊半径替代径向渐变，并随 hover 淡入。
             div()
                 .absolute()
-                .left(px(-20.))
-                .top(px(-20.))
-                .w(px(160.))
-                .h(px(100.))
-                .rounded(px(80.))
-                .bg(gpui::linear_gradient(
-                    135.,
-                    gpui::linear_color_stop(glow, 0.),
-                    gpui::linear_color_stop(glow.opacity(0.), 0.85),
-                ))
+                .left(px(-38.))
+                .top(px(-40.))
+                .w(px(120.))
+                .h(px(80.))
+                .rounded(px(60.))
+                .shadow(vec![
+                    gpui::BoxShadow::new(px(0.), px(0.), glow)
+                        .blur_radius(px(18.))
+                        .spread_radius(px(6.)),
+                ])
                 .opacity(0.)
                 .group_hover("tool-card", |style| style.opacity(1.)),
         )

@@ -30,7 +30,7 @@ const ROW_HEIGHT: f32 = 32.;
 
 /// 渲染侧栏。
 #[allow(clippy::too_many_lines)] // 单一视图树，拆分会割裂布局阅读顺序
-pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement {
+pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> gpui::AnyElement {
     let theme = cx.theme();
     let base_alpha = if shell.surface_translucent() {
         crate::theme::layer_alpha(shell.palette(), "layer-base").unwrap_or(1.)
@@ -80,6 +80,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 hover,
                 item_background,
                 item_foreground,
+                window,
                 cx,
             ),
             shell,
@@ -88,6 +89,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
     }
 
     // 顶栏：折叠按钮 + 搜索框（Tauri 的汉堡与搜索同一行）。
+    let toggle_focus = shell.row_focus("sidebar-toggle", cx);
     let column = column.child(
         div()
             .h(px(52.))
@@ -99,6 +101,19 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
             .child(
                 div()
                     .id("sidebar-toggle")
+                    .relative()
+                    .track_focus(&toggle_focus)
+                    .when(toggle_focus.is_focused(window), |this| {
+                        this.child(focus_outline(cx))
+                    })
+                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                        if handle_tab(event, window, cx) {
+                            return;
+                        }
+                        if is_activate_key(event) {
+                            this.toggle_sidebar(cx);
+                        }
+                    }))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -120,18 +135,33 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                     ),
             )
             .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(shell.search_input())
-                        .cleanable(true)
-                        .aria_label(i18n::t(lang, "chrome.sidebar.search_label"))
-                        .prefix(
-                            Icon::empty()
-                                .path(crate::ui::icon_path("search"))
-                                .size(px(14.))
-                                .text_color(muted),
-                        )
-                        .w_full(),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .capture_key_down(cx.listener(
+                        |_this, event: &gpui::KeyDownEvent, window, cx| {
+                            if event.keystroke.key == "tab" {
+                                cx.stop_propagation();
+                                if event.keystroke.modifiers.shift {
+                                    window.focus_prev(cx);
+                                } else {
+                                    window.focus_next(cx);
+                                }
+                            }
+                        },
+                    ))
+                    .child(
+                        Input::new(shell.search_input())
+                            .cleanable(true)
+                            .aria_label(i18n::t(lang, "chrome.sidebar.search_label"))
+                            .prefix(
+                                Icon::empty()
+                                    .path(crate::ui::icon_path("search"))
+                                    .size(px(14.))
+                                    .text_color(muted),
+                            )
+                            .w_full(),
+                    ),
             ),
     );
 
@@ -176,6 +206,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                     item_background,
                     item_foreground,
                     false,
+                    window,
                     cx,
                 ));
             }
@@ -184,6 +215,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
         // 所有工具 / 固定文本编辑器。
         list = list
             .child(nav_row(
+                shell,
                 "sidebar-all-tools",
                 "home",
                 shell::label(shell, "chrome.sidebar.tools"),
@@ -193,6 +225,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 item_background,
                 item_foreground,
                 None,
+                window,
                 cx,
                 QraftShell::show_welcome,
             ))
@@ -200,6 +233,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 || div().into_any_element(),
                 |entry| {
                     nav_row(
+                        shell,
                         "sidebar-text-editor",
                         entry.icon,
                         catalog::name(entry, shell.lang()),
@@ -209,6 +243,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                         item_background,
                         item_foreground,
                         Some(entry),
+                        window,
                         cx,
                         |this, window, cx| this.open_tool(catalog::DEFAULT_TOOL_ID, window, cx),
                     )
@@ -228,6 +263,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 item_background,
                 item_foreground,
                 false,
+                window,
                 cx,
             ));
         }
@@ -244,7 +280,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
 
             let expanded = shell.is_category_expanded(category.id());
             list = list.child(category_header(
-                shell, *category, expanded, foreground, muted, hover, cx,
+                shell, *category, expanded, foreground, muted, hover, window, cx,
             ));
 
             if expanded {
@@ -259,6 +295,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                         item_background,
                         item_foreground,
                         true,
+                        window,
                         cx,
                     ));
                 }
@@ -279,6 +316,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
             .px(px(6.))
             .py(px(6.))
             .child(footer_row(
+                shell,
                 "sidebar-extensions",
                 "puzzle",
                 shell::label(shell, "chrome.sidebar.manage_extensions"),
@@ -287,10 +325,12 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 hover,
                 item_background,
                 item_foreground,
+                window,
                 cx,
                 QraftShell::show_extensions,
             ))
             .child(footer_row(
+                shell,
                 "sidebar-settings",
                 "settings",
                 shell::label(shell, "settings.title"),
@@ -299,10 +339,12 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 hover,
                 item_background,
                 item_foreground,
+                window,
                 cx,
                 |this, window, cx| this.open_overlay(Overlay::Settings, window, cx),
             ))
             .child(footer_row(
+                shell,
                 "sidebar-about",
                 "info",
                 shell::label(shell, "chrome.about.title"),
@@ -311,6 +353,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                 hover,
                 item_background,
                 item_foreground,
+                window,
                 cx,
                 |this, window, cx| this.open_overlay(Overlay::About, window, cx),
             )),
@@ -347,6 +390,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
     hover: Hsla,
     item_background: Hsla,
     item_foreground: Hsla,
+    window: &Window,
     cx: &Context<QraftShell>,
 ) -> E {
     let lang = shell.lang();
@@ -354,6 +398,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
     let current_id = shell.current_tool().map(|entry| entry.id);
     let settings_active = shell.overlay() == Some(Overlay::Settings);
     let about_active = shell.overlay() == Some(Overlay::About);
+    let expand_focus = shell.row_focus("sidebar-rail-expand", cx);
 
     column = column
         .child(
@@ -366,6 +411,16 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                 .child(
                     div()
                         .id("sidebar-expand")
+                        .relative()
+                        .track_focus(&expand_focus)
+                        .when(expand_focus.is_focused(window), |this| {
+                            this.child(focus_outline(cx))
+                        })
+                        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                            if is_activate_key(event) {
+                                this.toggle_sidebar(cx);
+                            }
+                        }))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -398,6 +453,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                 .gap(px(2.))
                 .py(px(4.))
                 .child(rail_icon(
+                    shell,
                     "rail-home",
                     "home",
                     view == View::Welcome,
@@ -405,10 +461,12 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     hover,
                     item_background,
                     item_foreground,
+                    window,
                     cx,
                     QraftShell::show_welcome,
                 ))
                 .child(rail_icon(
+                    shell,
                     "rail-editor",
                     "file-code",
                     view == View::Tool && current_id == Some(catalog::DEFAULT_TOOL_ID),
@@ -416,6 +474,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     hover,
                     item_background,
                     item_foreground,
+                    window,
                     cx,
                     |this, window, cx| this.open_tool(catalog::DEFAULT_TOOL_ID, window, cx),
                 ))
@@ -424,8 +483,24 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     let id = category.id();
                     let icon = category.icon();
                     let label = catalog::category_label(*category, lang);
+                    let focus = shell.row_focus(format!("sidebar-rail-{id}"), cx);
                     div()
                         .id(SharedString::from(format!("rail-{id}")))
+                        .track_focus(&focus)
+                        .when(focus.is_focused(window), |this| {
+                            this.child(focus_outline(cx))
+                        })
+                        .on_key_down(cx.listener(
+                            move |this, event: &gpui::KeyDownEvent, window, cx| {
+                                if handle_tab(event, window, cx) {
+                                    return;
+                                }
+                                if is_activate_key(event) {
+                                    this.expand_category(id, cx);
+                                    this.toggle_sidebar(cx);
+                                }
+                            },
+                        ))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -457,6 +532,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                 .gap(px(2.))
                 .py(px(6.))
                 .child(rail_icon(
+                    shell,
                     "rail-settings",
                     "settings",
                     settings_active,
@@ -464,10 +540,12 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     hover,
                     item_background,
                     item_foreground,
+                    window,
                     cx,
                     |this, window, cx| this.open_overlay(Overlay::Settings, window, cx),
                 ))
                 .child(rail_icon(
+                    shell,
                     "rail-about",
                     "info",
                     about_active,
@@ -475,6 +553,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                     hover,
                     item_background,
                     item_foreground,
+                    window,
                     cx,
                     |this, window, cx| this.open_overlay(Overlay::About, window, cx),
                 )),
@@ -486,6 +565,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
 /// 通用导航行（所有工具 / 固定编辑器 / 底部入口）。
 #[allow(clippy::too_many_arguments)]
 fn nav_row(
+    shell: &QraftShell,
     id: &'static str,
     icon: &'static str,
     label: &'static str,
@@ -495,10 +575,14 @@ fn nav_row(
     item_background: Hsla,
     item_foreground: Hsla,
     menu_entry: Option<&'static Entry>,
+    window: &Window,
     cx: &Context<QraftShell>,
     on_click: impl Fn(&mut QraftShell, &mut Window, &mut Context<QraftShell>) + 'static,
 ) -> AnyElement {
     let menu_this = cx.entity();
+    let focus = shell.row_focus(format!("sidebar-nav-{id}"), cx);
+    let activate = std::rc::Rc::new(on_click);
+    let click_activate = activate.clone();
 
     let row = div()
         .id(id)
@@ -506,6 +590,20 @@ fn nav_row(
         .role(gpui::Role::Button)
         .aria_label(label)
         .aria_selected(active)
+        .track_focus(&focus)
+        .when(focus.is_focused(window), |this| {
+            this.child(focus_outline(cx))
+        })
+        .on_key_down(
+            cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                if handle_tab(event, window, cx) {
+                    return;
+                }
+                if is_activate_key(event) {
+                    activate(this, window, cx);
+                }
+            }),
+        )
         .flex()
         .items_center()
         .gap(px(8.))
@@ -517,7 +615,9 @@ fn nav_row(
         .text_color(if active { item_foreground } else { foreground })
         .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
-        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            click_activate(this, window, cx);
+        }))
         .when(active, |this| {
             this.child(active_indicator(cx.theme().primary))
         })
@@ -547,6 +647,7 @@ fn nav_row(
 }
 
 /// 分类标题行：图标 + 名称 + 右侧展开箭头。
+#[allow(clippy::too_many_arguments)]
 fn category_header(
     shell: &QraftShell,
     category: Category,
@@ -554,15 +655,33 @@ fn category_header(
     foreground: Hsla,
     muted: Hsla,
     hover: Hsla,
+    window: &Window,
     cx: &Context<QraftShell>,
 ) -> impl IntoElement {
     let lang = shell.lang();
+    let id = category.id();
+    let focus = shell.row_focus(format!("sidebar-cat-{id}"), cx);
     div()
-        .id(SharedString::from(format!("category-{}", category.id())))
+        .id(SharedString::from(format!("category-{id}")))
         .test_support()
         .role(gpui::Role::Button)
         .aria_label(catalog::category_label(category, lang))
         .aria_expanded(expanded)
+        .relative()
+        .track_focus(&focus)
+        .when(focus.is_focused(window), |this| {
+            this.child(focus_outline(cx))
+        })
+        .on_key_down(
+            cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                if handle_tab(event, window, cx) {
+                    return;
+                }
+                if is_activate_key(event) {
+                    this.toggle_category(id, cx);
+                }
+            }),
+        )
         .flex()
         .items_center()
         .gap(px(8.))
@@ -572,7 +691,7 @@ fn category_header(
         .text_color(foreground)
         .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
-        .on_click(cx.listener(move |this, _, _, cx| this.toggle_category(category.id(), cx)))
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_category(id, cx)))
         .child(
             Icon::empty()
                 .path(crate::ui::icon_path(category.icon()))
@@ -599,7 +718,7 @@ fn category_header(
 }
 
 /// 工具行：图标 + 名称；右键菜单含弹出/收藏/排序。
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn tool_row(
     shell: &QraftShell,
     entry: &'static Entry,
@@ -609,6 +728,7 @@ fn tool_row(
     item_background: Hsla,
     item_foreground: Hsla,
     nested: bool,
+    window: &Window,
     cx: &Context<QraftShell>,
 ) -> impl IntoElement {
     let id = entry.id;
@@ -619,6 +739,7 @@ fn tool_row(
     let favorite_count = shell.favorites().len();
     let menu_this = cx.entity();
     let name = catalog::name(entry, lang);
+    let focus = shell.row_focus(format!("sidebar-tool-{id}"), cx);
 
     div()
         .id(SharedString::from(format!("tool-{id}")))
@@ -626,6 +747,20 @@ fn tool_row(
         .role(gpui::Role::Button)
         .aria_label(name)
         .aria_selected(active)
+        .track_focus(&focus)
+        .when(focus.is_focused(window), |this| {
+            this.child(focus_outline(cx))
+        })
+        .on_key_down(
+            cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                if handle_tab(event, window, cx) {
+                    return;
+                }
+                if is_activate_key(event) {
+                    this.open_entry(id, window, cx);
+                }
+            }),
+        )
         .flex()
         .items_center()
         .gap(px(8.))
@@ -712,6 +847,7 @@ fn tool_row(
 /// 折叠栏图标按钮。
 #[allow(clippy::too_many_arguments)]
 fn rail_icon(
+    shell: &QraftShell,
     id: &'static str,
     icon: &'static str,
     active: bool,
@@ -719,11 +855,29 @@ fn rail_icon(
     hover: Hsla,
     item_background: Hsla,
     item_foreground: Hsla,
+    window: &Window,
     cx: &Context<QraftShell>,
     on_click: impl Fn(&mut QraftShell, &mut Window, &mut Context<QraftShell>) + 'static,
 ) -> impl IntoElement {
+    let focus = shell.row_focus(format!("sidebar-{id}"), cx);
+    let activate = std::rc::Rc::new(on_click);
+    let click_activate = activate.clone();
     div()
         .id(id)
+        .track_focus(&focus)
+        .when(focus.is_focused(window), |this| {
+            this.child(focus_outline(cx))
+        })
+        .on_key_down(
+            cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                if handle_tab(event, window, cx) {
+                    return;
+                }
+                if is_activate_key(event) {
+                    activate(this, window, cx);
+                }
+            }),
+        )
         .relative()
         .flex()
         .items_center()
@@ -733,7 +887,9 @@ fn rail_icon(
         .when(active, |this| this.bg(item_background))
         .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
-        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            click_activate(this, window, cx);
+        }))
         .when(active, |this| {
             this.child(
                 div()
@@ -757,6 +913,7 @@ fn rail_icon(
 /// 底部入口行。
 #[allow(clippy::too_many_arguments)]
 fn footer_row(
+    shell: &QraftShell,
     id: &'static str,
     icon: &'static str,
     label: &'static str,
@@ -765,15 +922,33 @@ fn footer_row(
     hover: Hsla,
     item_background: Hsla,
     item_foreground: Hsla,
+    window: &Window,
     cx: &Context<QraftShell>,
     on_click: impl Fn(&mut QraftShell, &mut Window, &mut Context<QraftShell>) + 'static,
 ) -> impl IntoElement {
+    let focus = shell.row_focus(format!("sidebar-footer-{id}"), cx);
+    let activate = std::rc::Rc::new(on_click);
+    let click_activate = activate.clone();
     div()
         .id(id)
         .test_support()
         .role(gpui::Role::Button)
         .aria_label(label)
         .aria_selected(active)
+        .track_focus(&focus)
+        .when(focus.is_focused(window), |this| {
+            this.child(focus_outline(cx))
+        })
+        .on_key_down(
+            cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                if handle_tab(event, window, cx) {
+                    return;
+                }
+                if is_activate_key(event) {
+                    activate(this, window, cx);
+                }
+            }),
+        )
         .flex()
         .items_center()
         .gap(px(8.))
@@ -785,7 +960,9 @@ fn footer_row(
         .text_color(if active { item_foreground } else { foreground })
         .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
-        .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            click_activate(this, window, cx);
+        }))
         .when(active, |this| {
             this.child(active_indicator(cx.theme().primary))
         })
@@ -796,6 +973,41 @@ fn footer_row(
                 .text_color(if active { item_foreground } else { foreground }),
         )
         .child(div().flex_1().min_w_0().text_size(px(13.)).child(label))
+}
+
+/// 行键盘激活：Enter / Space（Tauri button 语义）。
+fn is_activate_key(event: &gpui::KeyDownEvent) -> bool {
+    matches!(event.keystroke.key.as_str(), "enter" | "space")
+}
+
+/// 行内 Tab / Shift+Tab：在可聚焦行之间移动（Tauri button 的浏览器语义）。
+fn handle_tab(
+    event: &gpui::KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<QraftShell>,
+) -> bool {
+    if event.keystroke.key != "tab" {
+        return false;
+    }
+    if event.keystroke.modifiers.shift {
+        window.focus_prev(cx);
+    } else {
+        window.focus_next(cx);
+    }
+    true
+}
+
+/// 行焦点环：相对行外扩 2px 的描边子元素，不改变布局、不会填充透明行。
+fn focus_outline(cx: &Context<QraftShell>) -> impl IntoElement {
+    div()
+        .absolute()
+        .top(px(-2.))
+        .left(px(-2.))
+        .right(px(-2.))
+        .bottom(px(-2.))
+        .rounded(px(8.))
+        .border_2()
+        .border_color(cx.theme().primary.opacity(0.6))
 }
 
 /// 激活项左侧 3×16 指示条（Tauri 侧栏的 primary 渐变条简化版）。

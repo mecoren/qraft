@@ -48,10 +48,12 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                 SettingsMenu::Shortcuts => ("settings.shortcut_title", "keyboard"),
             };
             menu_item(
+                shell,
                 *item,
                 i18n::t(lang, key),
                 icon,
                 shell.settings_menu() == *item,
+                window,
                 cx,
             )
         })
@@ -81,7 +83,14 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
         .shadow(crate::theme::overlay_shadow())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-            if event.keystroke.key == "escape" {
+            if event.keystroke.key == "tab" {
+                cx.stop_propagation();
+                if event.keystroke.modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+            } else if event.keystroke.key == "escape" {
                 cx.stop_propagation();
                 this.close_overlay(window, cx);
             }
@@ -243,18 +252,51 @@ fn resize_handles(cx: &Context<QraftShell>) -> Vec<AnyElement> {
 }
 
 fn menu_item(
+    shell: &QraftShell,
     menu: SettingsMenu,
     label: &'static str,
     icon: &'static str,
     active: bool,
+    window: &Window,
     cx: &Context<QraftShell>,
 ) -> AnyElement {
     let theme = cx.theme();
+    let focus = shell.row_focus(format!("settings-menu-{label}"), cx);
     div()
         .id(gpui::SharedString::from(format!("settings-menu-{label}")))
         .role(gpui::Role::Button)
         .aria_label(label)
         .aria_selected(active)
+        .relative()
+        .track_focus(&focus)
+        .when(focus.is_focused(window), |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .top(gpui::px(-2.))
+                    .left(gpui::px(-2.))
+                    .right(gpui::px(-2.))
+                    .bottom(gpui::px(-2.))
+                    .rounded(gpui::px(8.))
+                    .border_2()
+                    .border_color(theme.primary.opacity(0.6)),
+            )
+        })
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            match event.keystroke.key.as_str() {
+                "tab" => {
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                }
+                "enter" | "space" => this.set_settings_menu(menu, cx),
+                "down" => window.focus_next(cx),
+                "up" => window.focus_prev(cx),
+                _ => {}
+            }
+        }))
         .flex()
         .items_center()
         .gap(px(8.))

@@ -15,8 +15,8 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{Disableable, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Context, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, div, px, uniform_list,
+    Context, Hsla, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, px, uniform_list,
 };
 
 use crate::catalog;
@@ -27,7 +27,7 @@ const ROW_HEIGHT: f32 = 56.;
 
 /// 渲染历史页。
 #[allow(clippy::too_many_lines)] // 单一视图树（头 + 列表 + 空态）
-pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement {
+pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> gpui::AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
     let rows = shell.history_rows().clone();
@@ -109,8 +109,9 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
                     range
                         .filter_map(|index| {
                             let row = rows.get(index)?;
+                            let selected = index == shell.history_selection();
                             Some(history_row(
-                                row, index, lang, muted, foreground, hover, window, cx,
+                                row, index, selected, lang, muted, foreground, hover, window, cx,
                             ))
                         })
                         .collect::<Vec<_>>()
@@ -119,7 +120,22 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
         )
         .flex_1()
         .min_h_0()
-        .bg(background);
+        .bg(background)
+        .track_focus(shell.history_focus())
+        .when(shell.history_focus().is_focused(window), |this| {
+            this.shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(0.), theme.primary.opacity(0.55))
+                    .spread_radius(px(2.)),
+            ])
+        })
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            match event.keystroke.key.as_str() {
+                "down" => this.move_history_selection(1, cx),
+                "up" => this.move_history_selection(-1, cx),
+                "enter" | "space" => this.confirm_history_selection(window, cx),
+                _ => {}
+            }
+        }));
         div()
             .flex_1()
             .min_h_0()
@@ -144,6 +160,7 @@ pub fn render(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement 
 fn history_row(
     row: &HistoryRow,
     index: usize,
+    selected: bool,
     lang: Lang,
     muted: Hsla,
     foreground: Hsla,
@@ -168,6 +185,7 @@ fn history_row(
         .justify_center()
         .gap(px(2.))
         .px(px(16.))
+        .when(selected, |this| this.bg(cx.theme().primary.opacity(0.1)))
         .hover(move |style| style.bg(hover))
         .when_some(id, |this, id| {
             this.on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))

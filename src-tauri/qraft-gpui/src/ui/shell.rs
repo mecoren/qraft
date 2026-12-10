@@ -448,6 +448,8 @@ pub struct QraftShell {
     sidebar_collapsed: bool,
     /// 侧栏宽度过渡：`(epoch, from_width)`；首次启动为 `None`，不播放入场动画。
     sidebar_transition: Option<(u64, f32)>,
+    /// 侧栏/设置导航行的 Tab 焦点句柄（按稳定 key 缓存，避免每帧重建）。
+    row_focus: std::cell::RefCell<HashMap<String, gpui::FocusHandle>>,
     /// 侧栏搜索框；输入即过滤，Esc 清空（浮层关闭由 overlay 捕获）。
     search: Entity<InputState>,
     /// 命令面板搜索框；每次打开重置。
@@ -479,6 +481,9 @@ pub struct QraftShell {
     history: Arc<Vec<HistoryRow>>,
     history_loading: bool,
     history_task: Option<gpui::Task<()>>,
+    /// 历史页键盘导航：当前选中行与列表焦点。
+    history_selection: usize,
+    history_focus: gpui::FocusHandle,
     /// 剪贴板检测条的命中建议；空表示不显示。
     clipboard: Vec<crate::logic::clipboard_detect::Detection>,
     /// 检测到的剪贴板原文；点击 chip 时交给目标工具预填。
@@ -500,6 +505,8 @@ pub struct QraftShell {
     _palette_sub: Subscription,
     #[allow(dead_code)] // 持有订阅，Drop 时取消窗口 bounds 监听
     bounds_sub: Option<Subscription>,
+    /// 窗口激活/失活：重新聚焦时重跑剪贴板检测（Tauri 同语义）。
+    activation_sub: Option<Subscription>,
     /// 系统亮暗变化时重新应用「跟随系统」主题。
     appearance_sub: Option<Subscription>,
     /// `config.json` 快照；设置页读写，启动时加载。
@@ -889,6 +896,7 @@ impl QraftShell {
         };
         let overlay_focus = cx.focus_handle();
         let root_focus = cx.focus_handle();
+        let history_focus = cx.focus_handle().tab_stop(true);
         let popout_id = match mode {
             WindowMode::Popout(id) => Some(id),
             WindowMode::Main => None,
@@ -901,6 +909,7 @@ impl QraftShell {
             palette,
             sidebar_collapsed: prefs.data().sidebar_collapsed,
             sidebar_transition: None,
+            row_focus: std::cell::RefCell::new(HashMap::new()),
             search,
             palette_input,
             search_query: String::new(),
@@ -921,6 +930,8 @@ impl QraftShell {
             history: Arc::new(Vec::new()),
             history_loading: false,
             history_task: None,
+            history_selection: 0,
+            history_focus,
             clipboard: Vec::new(),
             clipboard_text: String::new(),
             clipboard_task: None,
@@ -937,6 +948,7 @@ impl QraftShell {
             _search_sub: search_sub,
             _palette_sub: palette_sub,
             bounds_sub: None,
+            activation_sub: None,
             appearance_sub: None,
             config,
             fonts: Vec::new(),
@@ -995,6 +1007,12 @@ impl QraftShell {
             shared,
         };
         shell.track_window(window, cx);
+        // 与 Tauri 一致：窗口重新激活时重跑剪贴板智能检测并重显建议条。
+        shell.activation_sub = Some(cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.refresh_clipboard_on_activation(window, cx);
+            }
+        }));
         if let Some((id, view)) = popout_id.zip(initial_tool) {
             shell.tool_views.insert(id, view);
         }
@@ -1432,6 +1450,16 @@ impl QraftShell {
         self.surface_translucent
     }
 
+    /// 取（或创建）一个可 Tab 聚焦的行焦点句柄；侧栏/设置/关于共用。
+    pub fn row_focus(&self, key: impl Into<String>, cx: &gpui::App) -> gpui::FocusHandle {
+        let key = key.into();
+        let mut handles = self.row_focus.borrow_mut();
+        handles
+            .entry(key)
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
     /// 当前工具是否有独立窗口打开（主窗据此显示占位并让出实体渲染权）。
     pub fn current_tool_popout_open(&self) -> bool {
         self.current_tool
@@ -1606,6 +1634,7 @@ impl QraftShell {
         self.pause_current_tool(window, cx);
         self.view = View::History;
         self.overlay = None;
+        self.history_selection = 0;
         self.focus_main_search(window, cx);
         self.reload_history(window, cx);
         cx.notify();
@@ -1671,6 +1700,41 @@ impl QraftShell {
 
     pub const fn history_loading(&self) -> bool {
         self.history_loading
+    }
+
+    pub const fn history_selection(&self) -> usize {
+        self.history_selection
+    }
+
+    pub const fn history_focus(&self) -> &gpui::FocusHandle {
+        &self.history_focus
+    }
+
+    /// 历史页方向键：在行间移动选中；空列表不动。
+    pub fn move_history_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let count = self.history.len();
+        if count == 0 {
+            return;
+        }
+        let next = self
+            .history_selection
+            .saturating_add_signed(delta)
+            .min(count - 1);
+        if next != self.history_selection {
+            self.history_selection = next;
+            self.refresh_region(RegionKind::Content, cx);
+        }
+    }
+
+    /// 历史页 Enter：打开选中行对应的工具。
+    pub fn confirm_history_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.history.get(self.history_selection) else {
+            return;
+        };
+        let Some(entry) = catalog::find(&row.tool_id) else {
+            return;
+        };
+        self.open_tool(entry.id, window, cx);
     }
 
     /// 轮询第二实例转发的文件参数（1s 一次），在文本编辑器中打开。
@@ -1758,6 +1822,29 @@ impl QraftShell {
     pub fn dismiss_clipboard(&mut self, cx: &mut Context<Self>) {
         self.clipboard.clear();
         self.refresh_region(RegionKind::Content, cx);
+    }
+
+    /// 窗口重新激活：智能检测开启时立即重读剪贴板，重显关闭过的建议条。
+    fn refresh_clipboard_on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_popout() || !self.is_smart_detection_enabled() {
+            return;
+        }
+        cx.spawn_in(window, async move |this, async_cx| {
+            let executor = async_cx.background_executor().clone();
+            let text = executor
+                .spawn(async { read_clipboard_text().unwrap_or_default() })
+                .await;
+            if text.is_empty() {
+                return;
+            }
+            let detections = crate::logic::clipboard_detect::detect(&text);
+            let _ = this.update_in(async_cx, |this, _, cx| {
+                this.clipboard = detections;
+                this.clipboard_text = text;
+                this.refresh_region(RegionKind::Content, cx);
+            });
+        })
+        .detach();
     }
 
     /// 当前检测到的剪贴板原文（未启用/无命中时为空）。
@@ -3645,7 +3732,9 @@ impl QraftShell {
                     }
                     View::Tool => crate::ui::tool_panel::render(self, cx),
                     View::Extensions => crate::ui::extensions::render(self, cx).into_any_element(),
-                    View::History => crate::ui::history::render(self, cx).into_any_element(),
+                    View::History => {
+                        crate::ui::history::render(self, window, cx).into_any_element()
+                    }
                 };
                 // 剪贴板检测条在内容区顶部（侧栏右侧），与 Tauri 一致。
                 let mut column = div()
@@ -3677,7 +3766,7 @@ impl QraftShell {
 
 impl Render for QraftShell {
     #[allow(clippy::too_many_lines)]
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::boot::startup::first_frame();
         // 与 Tauri `bg-background-layer` 一致：结构层按主题透明度叠加在 Mica 上；
         // Opaque 回退（Win10 / --opaque-window）保持实色，避免透出窗口底色。
@@ -3738,7 +3827,7 @@ impl Render for QraftShell {
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
-                .child(crate::ui::sidebar::render(self, cx))
+                .child(crate::ui::sidebar::render(self, window, cx))
                 .child(content)
         };
 
@@ -4457,7 +4546,7 @@ mod tests {
     };
 
     use super::{
-        OVERLAY_MARGIN, Overlay, OverlayCorner, OverlayRect, QraftShell, SearchAction,
+        HistoryRow, OVERLAY_MARGIN, Overlay, OverlayCorner, OverlayRect, QraftShell, SearchAction,
         SettingsMenu, ToastKind, View, moved_rect, resized_rect,
     };
     use crate::state::actions;
@@ -4943,6 +5032,85 @@ mod tests {
             assert_eq!(shell.read(cx).search_query(), "base64");
             assert!(window.try_find("tool-base64_codec").is_some());
             assert!(window.try_find("tool-json_formatter").is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn sidebar_rows_are_tab_focusable(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let search = shell.read(cx).search_handle(cx);
+            window.focus(&search, cx);
+        });
+        cx.simulate_keystrokes(any, "tab");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("Tab should move focus");
+            let first_row = shell
+                .read(cx)
+                .row_focus("sidebar-nav-sidebar-all-tools", cx);
+            assert_eq!(focused, first_row, "first Tab stop should be 所有工具");
+        });
+    }
+
+    #[gpui::test]
+    fn settings_menu_enter_activates_focused_item(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.open_overlay(Overlay::Settings, window, cx);
+                this.settings_menu = SettingsMenu::Theme;
+            });
+            let focus = shell.read(cx).row_focus("settings-menu-字体", cx);
+            window.focus(&focus, cx);
+        });
+        cx.simulate_keystrokes(any, "enter");
+
+        let _ = cx.update_window(any, |_, _, cx| {
+            assert_eq!(shell.read(cx).settings_menu(), SettingsMenu::Font);
+        });
+    }
+
+    #[gpui::test]
+    fn history_selection_moves_and_clamps(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, _, cx| {
+            shell.update(cx, |this, cx| {
+                this.history = std::sync::Arc::new(vec![
+                    HistoryRow {
+                        tool_id: "base64_codec".to_string(),
+                        input_summary: "a".to_string(),
+                        output_summary: "b".to_string(),
+                        timestamp: 0,
+                        duration_ms: 0,
+                    },
+                    HistoryRow {
+                        tool_id: "json_formatter".to_string(),
+                        input_summary: "c".to_string(),
+                        output_summary: "d".to_string(),
+                        timestamp: 0,
+                        duration_ms: 0,
+                    },
+                ]);
+                assert_eq!(this.history_selection(), 0);
+                this.move_history_selection(1, cx);
+                assert_eq!(this.history_selection(), 1);
+                this.move_history_selection(1, cx);
+                assert_eq!(this.history_selection(), 1, "clamped at last row");
+                this.move_history_selection(-1, cx);
+                assert_eq!(this.history_selection(), 0);
+            });
         });
     }
 
