@@ -22,21 +22,9 @@ pub const MIN_SIZE: (f32, f32) = (560., 420.);
 const MENU_WIDTH: f32 = 176.;
 const RELEASES_URL: &str = "https://github.com/mecoren/qraft/releases";
 
-/// 人类可读字节数（更新包大小）。
-#[allow(clippy::cast_precision_loss)]
+/// 人类可读字节数（更新包大小；与 Tauri `formatBytes` 同口径）。
 fn human_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024. && unit < UNITS.len() - 1 {
-        value /= 1024.;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} {}", UNITS[unit])
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
+    crate::logic::units::human_bytes(bytes)
 }
 
 /// 更新检查结果行：状态文字 + 需要时给出手动下载入口。
@@ -101,12 +89,17 @@ fn update_status_line(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) 
     row.into_any_element()
 }
 
-/// 发现新版本时的更新卡片（Tauri 更新弹窗同构）。
+/// 发现新版本时的更新弹窗（Tauri `UpdateSection.tsx` 同构）。
 ///
 /// latest.json 同时提供安装包 URL 与 minisign 签名：签名存在时显示「立即更新」，
 /// 下载后用 Tauri 公钥验签再静默安装；缺少签名时退回「前往 GitHub 下载整包」。
+/// 弹窗由 `overlays` 铺在关于面板之上，下载期间禁用全部关闭途径。
 #[allow(clippy::too_many_lines)]
-fn update_card(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> Option<AnyElement> {
+pub fn update_dialog(
+    shell: &QraftShell,
+    lang: Lang,
+    cx: &Context<QraftShell>,
+) -> Option<AnyElement> {
     use crate::ui::shell::UpdateStatus;
 
     let UpdateStatus::Available(info) = shell.update_status()? else {
@@ -116,21 +109,27 @@ fn update_card(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> Opti
     let notes = info.notes.clone().unwrap_or_default();
     let url = info.url.clone();
     let installing = shell.update_installing();
+    let progress = shell.update_progress();
     let can_auto_install = info.signature.is_some();
     let install_error = shell.update_install_error().map(str::to_string);
 
     let mut card = div()
+        .id("about-update-dialog")
+        .test_support()
+        .w(px(448.))
         .flex()
         .flex_col()
-        .gap(px(8.))
-        .rounded(px(8.))
+        .gap(px(12.))
+        .rounded(px(12.))
         .border_1()
-        .border_color(theme.primary.opacity(0.35))
+        .border_color(theme.border)
         .bg(theme.popover)
-        .p(px(12.))
+        .p(px(20.))
+        .shadow(crate::theme::palette_shadow())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(px(16.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.foreground)
                 .child(i18n::t_with(
@@ -141,7 +140,7 @@ fn update_card(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> Opti
         )
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t_with(
                     lang,
@@ -149,10 +148,59 @@ fn update_card(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> Opti
                     &[("version", env!("CARGO_PKG_VERSION"))],
                 )),
         );
+    if !notes.is_empty() {
+        card = card.child(
+            div()
+                .id("about-update-notes")
+                .max_h(px(160.))
+                .overflow_y_scroll()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(theme.border)
+                .p(px(8.))
+                .text_size(px(12.))
+                .text_color(theme.muted_foreground)
+                .child(notes),
+        );
+    }
+    if installing {
+        let percent = progress.unwrap_or(0);
+        card = card.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .h(px(6.))
+                        .w_full()
+                        .overflow_hidden()
+                        .rounded_full()
+                        .bg(theme.muted)
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded_full()
+                                .bg(theme.primary)
+                                .w(gpui::relative(f32::from(percent) / 100.0)),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.primary)
+                        .child(i18n::t_with(
+                            lang,
+                            "settings.downloading",
+                            &[("progress", &format!(" {percent}%"))],
+                        )),
+                ),
+        );
+    }
     if let Some(error) = install_error {
         card = card.child(
             div()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.danger)
                 .child(i18n::t_with(
                     lang,
@@ -161,39 +209,12 @@ fn update_card(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> Opti
                 )),
         );
     }
-    if installing {
-        card = card.child(
-            div()
-                .text_size(px(11.))
-                .text_color(theme.primary)
-                .child(i18n::t_with(
-                    lang,
-                    "settings.downloading",
-                    &[("progress", "")],
-                )),
-        );
-    }
-    if !notes.is_empty() {
-        card = card.child(
-            div()
-                .id("about-update-notes")
-                .max_h(px(120.))
-                .overflow_y_scroll()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(theme.border)
-                .p(px(8.))
-                .text_size(px(11.))
-                .text_color(theme.muted_foreground)
-                .child(notes),
-        );
-    }
     card = card.child(
         div()
             .flex()
             .flex_wrap()
             .justify_end()
-            .gap(px(6.))
+            .gap(px(8.))
             .child(
                 Button::new("about-update-later")
                     .small()
@@ -219,7 +240,7 @@ fn update_card(shell: &QraftShell, lang: Lang, cx: &Context<QraftShell>) -> Opti
                         .primary()
                         .disabled(installing)
                         .label(if installing {
-                            i18n::t_with(lang, "settings.downloading", &[("progress", "…")])
+                            i18n::t_with(lang, "settings.downloading", &[("progress", "")])
                         } else {
                             i18n::t(lang, "settings.install_now").to_string()
                         })
@@ -618,8 +639,7 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         })),
                 ),
         )
-        .child(update_status_line(shell, lang, cx))
-        .children(update_card(shell, lang, cx));
+        .child(update_status_line(shell, lang, cx));
 
     let rows = [
         ("chrome.about.item_name", "Qraft".to_string()),

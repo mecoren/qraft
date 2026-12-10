@@ -5,6 +5,7 @@
 //! `platforms.<target>.{url, signature}`，下载后用 minisign 验签再执行，
 //! 保持与 Tauri 相同的信任链。验签失败或下载失败一律不执行安装器。
 
+use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -55,19 +56,55 @@ fn temp_installer_path(version: &str) -> PathBuf {
     std::env::temp_dir().join(format!("qraft-update-{safe_version}.exe"))
 }
 
+/// 下载进度百分比；总长度未知时返回 `None`（界面显示不确定态）。
+///
+/// 下载完成后固定为 100，避免 `Content-Length` 与实际字节数不一致时停在 99。
+#[allow(clippy::cast_precision_loss)] // 百分比只用于展示，u64 转 f64 精度足够
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamp 后必在 0..=100
+pub fn progress_percent(downloaded: u64, total: Option<u64>) -> Option<u8> {
+    let total = total.filter(|total| *total > 0)?;
+    let ratio = downloaded.min(total) as f64 / total as f64;
+    Some((ratio * 100.0).round().clamp(0.0, 100.0) as u8)
+}
+
 /// 下载并校验更新包；成功返回临时安装器路径。
-fn download_verified(version: &str, url: &str, signature_b64: &str) -> Result<PathBuf, String> {
+///
+/// `on_progress(downloaded, total)` 在每个数据块写入后调用；`total` 取自
+/// `Content-Length`，服务器未提供时为 `None`。
+fn download_verified_with_progress(
+    version: &str,
+    url: &str,
+    signature_b64: &str,
+    mut on_progress: impl FnMut(u64, Option<u64>),
+) -> Result<PathBuf, String> {
     let response = ureq::get(url)
         .timeout(Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
         .call()
         .map_err(|error| format!("下载更新失败: {error}"))?;
+    let total = response
+        .header("Content-Length")
+        .and_then(|value| value.parse::<u64>().ok());
     let path = temp_installer_path(version);
     let mut file =
         std::fs::File::create(&path).map_err(|error| format!("创建临时文件失败: {error}"))?;
     let mut reader = response.into_reader();
-    if let Err(error) = std::io::copy(&mut reader, &mut file) {
-        let _ = std::fs::remove_file(&path);
-        return Err(format!("写入更新包失败: {error}"));
+    let mut downloaded = 0_u64;
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let read = match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) => {
+                let _ = std::fs::remove_file(&path);
+                return Err(format!("读取更新包失败: {error}"));
+            }
+        };
+        if let Err(error) = file.write_all(&buffer[..read]) {
+            let _ = std::fs::remove_file(&path);
+            return Err(format!("写入更新包失败: {error}"));
+        }
+        downloaded = downloaded.saturating_add(read as u64);
+        on_progress(downloaded, total);
     }
     drop(file);
 
@@ -86,17 +123,22 @@ fn download_verified(version: &str, url: &str, signature_b64: &str) -> Result<Pa
 }
 
 /// 下载、验签并静默运行 NSIS 安装器；成功返回后调用方应立即退出应用，
-/// 以便安装器替换正在运行的程序。
+/// 以便安装器替换正在运行的程序。`on_progress(downloaded, total)` 在下载线程执行。
 ///
 /// # Errors
 ///
 /// 非 Windows 平台、网络/磁盘失败或验签失败时返回可读错误；
 /// 安装器启动失败同样返回错误（不会静默吞掉）。
-pub fn download_and_install(version: &str, url: &str, signature_b64: &str) -> Result<(), String> {
+pub fn download_and_install_with_progress(
+    version: &str,
+    url: &str,
+    signature_b64: &str,
+    on_progress: impl FnMut(u64, Option<u64>),
+) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("自动安装目前仅支持 Windows".to_string());
     }
-    let installer = download_verified(version, url, signature_b64)?;
+    let installer = download_verified_with_progress(version, url, signature_b64, on_progress)?;
 
     #[cfg(windows)]
     {
@@ -140,5 +182,16 @@ mod tests {
         let pubkey_file =
             format!("untrusted comment: minisign public key: 1FE8B4420F62E799\n{PUBKEY_LINE}\n");
         assert!(verify_bytes(&b64(&pubkey_file), &b64(SIG_FILE), b"tampered").is_err());
+    }
+
+    #[test]
+    fn progress_percent_handles_known_and_unknown_lengths() {
+        assert_eq!(progress_percent(0, Some(100)), Some(0));
+        assert_eq!(progress_percent(50, Some(100)), Some(50));
+        assert_eq!(progress_percent(99, Some(100)), Some(99));
+        assert_eq!(progress_percent(100, Some(100)), Some(100));
+        assert_eq!(progress_percent(200, Some(100)), Some(100));
+        assert_eq!(progress_percent(10, None), None);
+        assert_eq!(progress_percent(10, Some(0)), None);
     }
 }

@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::component::color_picker::{ColorPickerEvent, ColorPickerState};
@@ -43,6 +44,12 @@ pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (1200., 800.);
 /// 更新清单地址（与 `tauri.conf.json` 的 updater endpoint 一致）。
 const UPDATE_LATEST_URL: &str =
     "https://github.com/mecoren/qraft/releases/latest/download/latest.json";
+
+/// 原子进度里表示「总长度未知」的哨兵值（百分比有效范围 0..=100）。
+const UNKNOWN_PROGRESS: u8 = 255;
+
+/// 工具视图常驻上限；超过后按 LRU 淘汰（编辑器与 popout 中的视图不淘汰）。
+const TOOL_VIEW_CACHE_CAP: usize = 8;
 
 /// 语义化版本比较：远程版本是否比本地新。
 fn is_newer_version(remote: &str, local: &str) -> bool {
@@ -490,8 +497,12 @@ pub struct QraftShell {
     overlay_exit_epoch: u64,
     /// 当前工具视图实体；未接入 M3 的工具为 None（显示占位）。
     tool_view: Option<Entity<ToolView>>,
+    /// 页面切换动效代次；每次切换 +1，驱动 Content 区的 250ms 淡入/位移。
+    page_epoch: u64,
     /// 按 toolId 常驻的工具视图（与 Tauri keepalive 对齐，切走保留输入）。
     tool_views: HashMap<&'static str, Entity<ToolView>>,
+    /// 工具视图 LRU 顺序（队尾最新）；超过容量时从队头淘汰。
+    tool_view_order: Vec<&'static str>,
     /// 标题栏 / 内容 / 浮层 / Toast 的 cached view 槽位。
     pub(crate) regions: Regions,
     /// 历史页数据；打开页面时异步载入，清空后重新载入。
@@ -588,8 +599,12 @@ pub struct QraftShell {
     editor_font_size_select: Entity<SelectState<SearchableVec<String>>>,
     editor_tab_size_select: Entity<SelectState<SearchableVec<String>>>,
     editor_insert_spaces_select: Entity<SelectState<SearchableVec<String>>>,
-    /// 系统字体列表是否已枚举（首次打开设置页时补全，避免阻塞启动首帧）。
+    /// 系统字体列表是否已枚举（后台 DirectWrite；加载期间设置页仍可用）。
     fonts_loaded: bool,
+    fonts_loading: bool,
+    /// 持有后台字体枚举任务；字段本身只用于保活（丢弃即取消）。
+    #[allow(dead_code)]
+    fonts_task: Option<gpui::Task<()>>,
     _settings_subs: Vec<Subscription>,
     /// 强调色输入 / 取色器订阅（随 shell 生命周期）。
     _accent_subs: Vec<Subscription>,
@@ -597,8 +612,12 @@ pub struct QraftShell {
     update_checking: bool,
     update_status: Option<UpdateStatus>,
     update_task: Option<gpui::Task<()>>,
-    /// 自动安装：下载/验签/启动安装器期间置位；失败信息展示在更新卡。
+    /// 自动安装：下载/验签/启动安装器期间置位；失败信息展示在更新弹窗。
     update_installing: bool,
+    /// 下载百分比；`None` 表示服务器未给长度（不确定进度条）。
+    update_progress: Option<u8>,
+    /// 后台下载期间轮询进度并刷新界面的任务。
+    update_progress_task: Option<gpui::Task<()>>,
     update_install_error: Option<String>,
 }
 
@@ -638,6 +657,13 @@ impl QraftShell {
 
         let config = load_user_config(&qraft_runtime::paths::config_path());
         crate::state::actions::apply_config(cx, &config.shortcuts);
+        // 自定义调色板启动时应用已保存的 accent；否则主题停留在生成物的默认蓝。
+        if palette == PaletteId::Custom
+            && let Some(value) = parse_accent_hex(&config.theme.accent_color)
+        {
+            apply_accent_tokens(Theme::global_mut(cx), value);
+            Theme::sync_base(cx);
+        }
         // 首帧不枚举系统字体：设置页第一次打开时才展开下拉候选。
         let saved_ui_font = prefs.data().font_ui.clone();
         let saved_mono_font = prefs.data().font_mono.clone();
@@ -961,7 +987,9 @@ impl QraftShell {
             overlay_leaving: None,
             overlay_exit_epoch: 0,
             tool_view: None,
+            page_epoch: 0,
             tool_views: HashMap::new(),
+            tool_view_order: Vec::new(),
             regions: Regions::default(),
             history: Arc::new(Vec::new()),
             history_loading: false,
@@ -1043,12 +1071,16 @@ impl QraftShell {
             editor_tab_size_select,
             editor_insert_spaces_select,
             fonts_loaded: false,
+            fonts_loading: false,
+            fonts_task: None,
             _settings_subs: settings_subs,
             _accent_subs: vec![accent_input_sub, accent_picker_sub],
             update_checking: false,
             update_status: None,
             update_task: None,
             update_installing: false,
+            update_progress: None,
+            update_progress_task: None,
             update_install_error: None,
             prefs,
             shared,
@@ -1460,19 +1492,58 @@ impl QraftShell {
     }
 
     /// 取常驻的工具视图；首次打开时创建并缓存。
+    ///
+    /// 缓存上限 `TOOL_VIEW_CACHE_CAP`：优先淘汰最久未用且可安全丢弃的视图。
+    /// 当前工具、popout 中的工具与文本编辑器（全局搜索直接读取其实体）不淘汰。
     fn ensure_tool_view(
         &mut self,
         id: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<ToolView> {
-        if let Some(view) = self.tool_views.get(id) {
-            return view.clone();
+        if let Some(view) = self.tool_views.get(id).cloned() {
+            self.touch_tool_view(id);
+            return view;
         }
+        self.evict_tool_views();
         let lang = self.lang;
         let view = cx.new(|cx| ToolView::create(id, lang, window, cx));
         self.tool_views.insert(id, view.clone());
+        self.touch_tool_view(id);
         view
+    }
+
+    /// 把工具视图移到 LRU 队尾。
+    fn touch_tool_view(&mut self, id: &'static str) {
+        self.tool_view_order.retain(|entry| *entry != id);
+        self.tool_view_order.push(id);
+    }
+
+    /// 淘汰最久未用的可丢弃视图；没有可淘汰项时提前停止。
+    fn evict_tool_views(&mut self) {
+        while self.tool_views.len() >= TOOL_VIEW_CACHE_CAP {
+            let Some(index) = self
+                .tool_view_order
+                .iter()
+                .position(|id| self.can_evict_tool_view(id))
+            else {
+                break;
+            };
+            let id = self.tool_view_order.remove(index);
+            self.tool_views.remove(id);
+        }
+    }
+
+    /// 当前工具、popout 工具与文本编辑器不能丢：前者正在显示，后者持有
+    /// 编辑器 Tab/未保存缓冲，且全局搜索直接读取其实体。
+    fn can_evict_tool_view(&self, id: &'static str) -> bool {
+        if id == "text_editor" {
+            return false;
+        }
+        if self.current_tool.is_some_and(|entry| entry.id == id) {
+            return false;
+        }
+        !self.shared.popouts.borrow().contains_key(id)
     }
 
     pub const fn palette(&self) -> PaletteId {
@@ -1490,6 +1561,18 @@ impl QraftShell {
     #[cfg(test)]
     pub fn search_handle(&self, cx: &gpui::App) -> gpui::FocusHandle {
         self.search.read(cx).focus_handle(cx)
+    }
+
+    #[cfg(test)]
+    pub fn cached_tool_ids(&self) -> Vec<&'static str> {
+        let mut ids = self.tool_views.keys().copied().collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids
+    }
+
+    #[cfg(test)]
+    pub const fn page_epoch_value(&self) -> u64 {
+        self.page_epoch
     }
 
     pub const fn is_popout(&self) -> bool {
@@ -1591,7 +1674,7 @@ impl QraftShell {
         } else {
             expanded.push(category.to_string());
         }
-        self.prefs.save();
+        self.prefs.save_async();
         self.refresh_region(RegionKind::Navigation, cx);
     }
 
@@ -1601,7 +1684,7 @@ impl QraftShell {
                 .data_mut()
                 .expanded_categories
                 .push(category.to_string());
-            self.prefs.save();
+            self.prefs.save_async();
             cx.notify();
         }
     }
@@ -1615,7 +1698,7 @@ impl QraftShell {
         let next = index.saturating_add_signed(delta);
         if next < favorites.len() && next != index {
             favorites.swap(index, next);
-            self.prefs.save();
+            self.prefs.save_async();
             cx.notify();
         }
     }
@@ -1632,7 +1715,7 @@ impl QraftShell {
         cx: &mut Context<Self>,
     ) {
         self.prefs.data_mut().smart_detection = enabled;
-        self.prefs.save();
+        self.prefs.save_async();
         if enabled {
             self.start_clipboard_watch(window, cx);
         } else {
@@ -1665,7 +1748,7 @@ impl QraftShell {
             Some((epoch, from))
         };
         self.prefs.data_mut().sidebar_collapsed = self.sidebar_collapsed;
-        self.prefs.save();
+        self.prefs.save_async();
         // 侧栏是独立缓存区域；折叠动画期间逐帧刷新该区域，结束后再落终态。
         self.refresh_region(RegionKind::Navigation, cx);
         self.refresh_region(RegionKind::Content, cx);
@@ -1716,10 +1799,11 @@ impl QraftShell {
         // 同一 ToolView 实体不能同时由主窗与 popout 渲染；popout 打开时主窗让位。
         self.tool_view = (!self.shared.popouts.borrow().contains_key(id)).then_some(view);
         self.prefs.data_mut().push_recent(id);
-        self.prefs.save();
+        self.prefs.save_async();
         // 打开工具不把焦点留在侧栏搜索：键盘输入属于工具主区。
         self.focus_root(window, cx);
         // 缓存区域需要显式刷新；侧栏高亮与标题栏工具名也随工具切换。
+        self.begin_page_transition(cx);
         self.refresh_region(RegionKind::Titlebar, cx);
         self.refresh_region(RegionKind::Navigation, cx);
         self.refresh_region(RegionKind::Content, cx);
@@ -1741,6 +1825,7 @@ impl QraftShell {
         self.view = View::Welcome;
         self.overlay = None;
         self.focus_root(window, cx);
+        self.begin_page_transition(cx);
         self.refresh_region(RegionKind::Titlebar, cx);
         self.refresh_region(RegionKind::Navigation, cx);
         self.refresh_region(RegionKind::Content, cx);
@@ -1752,6 +1837,7 @@ impl QraftShell {
         self.view = View::Extensions;
         self.overlay = None;
         self.focus_root(window, cx);
+        self.begin_page_transition(cx);
         self.refresh_region(RegionKind::Titlebar, cx);
         self.refresh_region(RegionKind::Navigation, cx);
         self.refresh_region(RegionKind::Content, cx);
@@ -1767,6 +1853,7 @@ impl QraftShell {
         // 历史页的方向键/Enter 绑定在列表上：直接聚焦列表。
         let history = self.history_focus.clone();
         window.focus(&history, cx);
+        self.begin_page_transition(cx);
         self.refresh_region(RegionKind::Titlebar, cx);
         self.refresh_region(RegionKind::Navigation, cx);
         self.refresh_region(RegionKind::Content, cx);
@@ -1778,6 +1865,13 @@ impl QraftShell {
     fn pause_current_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.tool_view.clone() {
             view.update(cx, |view, cx| view.set_active(false, window, cx));
+        }
+    }
+
+    /// 推进页面切换动效代次；减少动效时直接落终态（不动 Content 包装）。
+    fn begin_page_transition(&mut self, cx: &Context<Self>) {
+        if !cx.reduce_motion() {
+            self.page_epoch = self.page_epoch.wrapping_add(1);
         }
     }
 
@@ -2171,7 +2265,7 @@ impl QraftShell {
 
     pub fn toggle_favorite(&mut self, id: &'static str, cx: &mut Context<Self>) {
         self.prefs.data_mut().toggle_favorite(id);
-        self.prefs.save();
+        self.prefs.save_async();
         cx.notify();
     }
 
@@ -2180,8 +2274,14 @@ impl QraftShell {
         self.prefs.data_mut().palette = palette.as_str().to_string();
         let resolved = palette.resolve(appearance_dark(window.appearance()));
         self.prefs.data_mut().theme_mode = if resolved.is_dark() { "dark" } else { "light" }.into();
-        self.prefs.save();
+        self.prefs.save_async();
         apply_theme(cx, resolved);
+        if palette == PaletteId::Custom
+            && let Some(value) = parse_accent_hex(&self.config.theme.accent_color)
+        {
+            apply_accent_tokens(Theme::global_mut(cx), value);
+            Theme::sync_base(cx);
+        }
         crate::platform::apply_window_dark_mode(window, resolved.is_dark());
         cx.notify();
     }
@@ -2208,7 +2308,7 @@ impl QraftShell {
         if let Some(value) = font_weight {
             data.font_weight = value;
         }
-        self.prefs.save();
+        self.prefs.save_async();
         apply_typography(&self.prefs, cx);
         let scale = font_scale_factor(&self.prefs);
         let handle = self.window_handle;
@@ -2380,6 +2480,9 @@ impl QraftShell {
             .min(count - 1);
         if next != self.global_selection {
             self.global_selection = next;
+            if let Some(index) = self.search_child_index(next, cx) {
+                self.search_scroll.scroll_to_item(index);
+            }
             cx.notify();
         }
     }
@@ -3373,11 +3476,11 @@ impl QraftShell {
         cx.notify();
     }
 
-    /// 应用自定义 accent 色（#RRGGBB）；写入 `config.theme.accent_color` 并覆盖主题。
+    /// 应用自定义 accent 色（#RGB / #RRGGBB）；写入 `config.theme.accent_color`
+    /// 并按 Tauri 规则派生前景与 hover 底色。
     pub fn apply_accent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.accent_input.read(cx).value().trim().to_string();
-        let hex = raw.trim_start_matches('#');
-        if hex.len() != 6 || u32::from_str_radix(hex, 16).is_err() {
+        let Some(value) = parse_accent_hex(&raw) else {
             self.push_toast(
                 i18n::t(self.lang, "settings.accent_invalid"),
                 ToastKind::Error,
@@ -3385,11 +3488,8 @@ impl QraftShell {
                 cx,
             );
             return;
-        }
-        let Ok(value) = u32::from_str_radix(hex, 16) else {
-            return;
         };
-        let normalized = format!("#{}", hex.to_uppercase());
+        let normalized = format!("#{value:06X}");
         self.config.theme.accent_color.clone_from(&normalized);
         self.set_config_value(
             "theme.accent_color",
@@ -3400,11 +3500,7 @@ impl QraftShell {
         let resolved = self.palette.resolve(appearance_dark(window.appearance()));
         apply_theme(cx, resolved);
         crate::platform::apply_window_dark_mode(window, resolved.is_dark());
-        let accent = gpui::Hsla::from(gpui::rgb(value));
-        let theme = Theme::global_mut(cx);
-        theme.primary = accent;
-        theme.ring = accent;
-        theme.sidebar_primary = accent;
+        apply_accent_tokens(Theme::global_mut(cx), value);
         Theme::sync_base(cx);
         cx.notify();
     }
@@ -3448,7 +3544,7 @@ impl QraftShell {
     pub fn set_language(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<Self>) {
         self.lang = lang;
         self.prefs.data_mut().language = lang.code().to_string();
-        self.prefs.save();
+        self.prefs.save_async();
         self.search.update(cx, |state, cx| {
             state.set_placeholder(
                 i18n::t(lang, "chrome.sidebar.search_placeholder"),
@@ -3463,6 +3559,7 @@ impl QraftShell {
         i18n::set_current(lang);
         // 视图在构造时缓存了占位文案；换语言后重建当前工具，避免旧语言残留。
         self.tool_views.clear();
+        self.tool_view_order.clear();
         if let Some(entry) = self.current_tool {
             let view = self.ensure_tool_view(entry.id, window, cx);
             self.tool_view = Some(view);
@@ -3472,6 +3569,19 @@ impl QraftShell {
 
     pub const fn update_checking(&self) -> bool {
         self.update_checking
+    }
+
+    /// 更新弹窗是否应显示：检查到新版本（「稍后再说」清空状态即关闭）。
+    pub const fn update_dialog_open(&self) -> bool {
+        matches!(
+            self.update_status.as_ref(),
+            Some(UpdateStatus::Available(_))
+        )
+    }
+
+    /// 下载进度百分比；`None` 表示服务器未提供长度（不确定态）。
+    pub const fn update_progress(&self) -> Option<u8> {
+        self.update_progress
     }
 
     pub const fn update_status(&self) -> Option<&UpdateStatus> {
@@ -3503,13 +3613,50 @@ impl QraftShell {
         };
         self.update_installing = true;
         self.update_install_error = None;
+        self.update_progress = Some(0);
         cx.notify();
+
+        // 后台下载把百分比写进原子量；UI 任务每 80ms 取一次并重绘，
+        // 避免为每个数据块跨线程唤醒主线程（GitHub 下载可达数千块）。
+        let progress = Arc::new(AtomicU8::new(0));
+        let finished = Arc::new(AtomicBool::new(false));
+        let progress_writer = Arc::clone(&progress);
+        let finished_writer = Arc::clone(&finished);
+
+        self.update_progress_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            loop {
+                async_cx
+                    .background_executor()
+                    .timer(Duration::from_millis(80))
+                    .await;
+                if finished.load(Ordering::Relaxed) {
+                    break;
+                }
+                let raw = progress.load(Ordering::Relaxed);
+                let _ = this.update_in(async_cx, |this, _, cx| {
+                    this.update_progress = (raw != UNKNOWN_PROGRESS).then_some(raw);
+                    cx.notify();
+                });
+            }
+        }));
+
         self.update_task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let version = info.version.clone();
             let result = async_cx
                 .background_executor()
                 .spawn(async move {
-                    crate::boot::updater::download_and_install(&version, &url, &signature)
+                    let result = crate::boot::updater::download_and_install_with_progress(
+                        &version,
+                        &url,
+                        &signature,
+                        |downloaded, total| {
+                            let percent = crate::boot::updater::progress_percent(downloaded, total)
+                                .unwrap_or(UNKNOWN_PROGRESS);
+                            progress_writer.store(percent, Ordering::Relaxed);
+                        },
+                    );
+                    finished_writer.store(true, Ordering::Relaxed);
+                    result
                 })
                 .await;
             match result {
@@ -3520,6 +3667,7 @@ impl QraftShell {
                 Err(error) => {
                     let _ = this.update_in(async_cx, |this, window, cx| {
                         this.update_installing = false;
+                        this.update_progress = None;
                         this.update_install_error = Some(error.clone());
                         this.push_toast(
                             i18n::t_with(
@@ -3539,19 +3687,26 @@ impl QraftShell {
         cx.notify();
     }
 
-    /// 关闭「发现新版本」提示（「稍后再说」）。
+    /// 关闭「发现新版本」提示（「稍后再说」）；安装期间禁止关闭。
     pub fn dismiss_update(&mut self, cx: &mut Context<Self>) {
+        if self.update_installing {
+            return;
+        }
         self.update_status = None;
+        self.update_install_error = None;
+        self.update_progress = None;
         cx.notify();
     }
 
     /// 检查 GitHub Releases 的 `latest.json`；只读版本号，不自动下载。
     pub fn check_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.update_checking {
+        if self.update_checking || self.update_installing {
             return;
         }
         self.update_checking = true;
         self.update_status = None;
+        self.update_progress = None;
+        self.update_install_error = None;
         self.update_task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let remote = async_cx
                 .background_executor()
@@ -3696,17 +3851,48 @@ impl QraftShell {
 
     /// 首次打开设置页时枚举系统字体并补全两个下拉；之后复用缓存。
     fn ensure_fonts_loaded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.fonts_loaded {
+        if self.fonts_loaded || self.fonts_loading {
             return;
         }
-        self.fonts_loaded = true;
-        let fonts = cx.text_system().all_font_names();
-        self.fonts.clone_from(&fonts);
+        // 测试环境没有 DirectWrite 后台线程的必要：同步取 gpui 字体表，
+        // 保证设置页断言稳定（生产路径必须走后台枚举）。
+        #[cfg(test)]
+        {
+            let fonts = cx.text_system().all_font_names();
+            self.apply_font_list(&fonts, window, cx);
+            self.fonts_loaded = true;
+        }
+        #[cfg(not(test))]
+        {
+            self.fonts_loading = true;
+            self.fonts_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+                let fonts = async_cx
+                    .background_executor()
+                    .spawn(async { crate::platform::installed_font_families() })
+                    .await;
+                let _ = this.update_in(async_cx, |this, window, cx| {
+                    this.fonts_loading = false;
+                    this.fonts_loaded = true;
+                    this.apply_font_list(&fonts, window, cx);
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
+    /// 写入字体候选：UI 字体按字母序；等宽字体按 Tauri 关键词评分优先。
+    fn apply_font_list(&mut self, fonts: &[String], window: &mut Window, cx: &mut Context<Self>) {
         let lang = self.lang;
-        let mut ui_items = vec![i18n::t(lang, "settings.font_ui_default").to_string()];
-        ui_items.extend(fonts.iter().cloned());
-        let mut mono_items = vec![i18n::t(lang, "settings.font_mono_default").to_string()];
-        mono_items.extend(fonts);
+        let saved_mono = self.prefs.data().font_mono.clone();
+        let ui_items =
+            font_select_items(fonts, i18n::t(lang, "settings.font_ui_default"), false, "");
+        let mono_items = font_select_items(
+            fonts,
+            i18n::t(lang, "settings.font_mono_default"),
+            true,
+            &saved_mono,
+        );
+        self.fonts = fonts.to_vec();
         self.font_ui_select.update(cx, |state, cx| {
             state.set_items(SearchableVec::new(ui_items), window, cx);
         });
@@ -3717,6 +3903,10 @@ impl QraftShell {
 
     /// 关闭当前浮层：先播 167ms 缩放 + 100ms 淡出，动画结束才清掉退场槽位。
     pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 更新下载/安装期间禁止关掉关于页（Tauri 模态同语义）。
+        if self.update_installing && self.overlay == Some(Overlay::About) {
+            return;
+        }
         self.overlay_drag = None;
         // 设置面板关闭即丢弃未保存的快捷键草稿(Tauri 表单同语义)。
         self.shortcut_draft = None;
@@ -3772,6 +3962,7 @@ impl QraftShell {
             self.view = View::Welcome;
         }
         self.focus_root(window, cx);
+        self.begin_page_transition(cx);
         self.refresh_region(RegionKind::Titlebar, cx);
         self.refresh_region(RegionKind::Navigation, cx);
         self.refresh_region(RegionKind::Content, cx);
@@ -3832,6 +4023,41 @@ impl QraftShell {
         self.palette_actions().len()
     }
 
+    /// 命令面板「逻辑选中行」→ 滚动容器直接子元素索引。
+    ///
+    /// 列表由分组标题 + 行 + 空态交错组成；`ScrollHandle::scroll_to_item`
+    /// 只认直接子元素，因此必须把选中的检测行/工具行/动作行换算成子索引。
+    fn palette_child_index(&self, selected: usize) -> Option<usize> {
+        palette_child_index_for(
+            self.clipboard_detections().len(),
+            self.palette_results().len(),
+            self.palette_action_count(),
+            selected,
+        )
+    }
+
+    /// 全局搜索「逻辑选中行」→ 滚动容器直接子元素索引（文本模式含文件分组头，
+    /// 功能模式含类别分组头）。
+    fn search_child_index(&self, selected: usize, cx: &gpui::App) -> Option<usize> {
+        self.global_results(cx).get(selected)?;
+        if self.global_mode == SearchMode::Text {
+            let counts = self
+                .text_groups(cx)
+                .iter()
+                .map(|group| group.matches.len())
+                .collect::<Vec<_>>();
+            return text_search_child_index(&counts, selected);
+        }
+        let results = self.global_results(cx);
+        let mut headers = 1; // 第一组标题
+        for pair in results[..=selected].windows(2) {
+            if pair[0].kind != pair[1].kind {
+                headers += 1;
+            }
+        }
+        Some(selected + headers)
+    }
+
     pub fn move_palette_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
         let count =
             self.clipboard.len() + self.palette_results().len() + self.palette_action_count();
@@ -3841,6 +4067,9 @@ impl QraftShell {
         if !self.palette_selection_active {
             self.palette_selection_active = true;
             self.palette_selection = if delta > 0 { 0 } else { count - 1 };
+            if let Some(index) = self.palette_child_index(self.palette_selection) {
+                self.palette_scroll.scroll_to_item(index);
+            }
             self.refresh_region(RegionKind::Overlay, cx);
             return;
         }
@@ -3850,6 +4079,9 @@ impl QraftShell {
             .min(count - 1);
         if next != self.palette_selection {
             self.palette_selection = next;
+            if let Some(index) = self.palette_child_index(next) {
+                self.palette_scroll.scroll_to_item(index);
+            }
             self.refresh_region(RegionKind::Overlay, cx);
         }
     }
@@ -4100,7 +4332,25 @@ impl QraftShell {
                 if let Some(bar) = clipboard_bar(self, cx) {
                     column = column.child(bar);
                 }
-                column.child(content).into_any_element()
+                let page = column.child(content).into_any_element();
+                if self.page_epoch == 0 || cx.reduce_motion() {
+                    page
+                } else {
+                    // WinUI 页面切换：250ms 24px 水平位移，布局始终在终态，
+                    // 只偏移绘制（不触发布局回流）。只包 View 页面，
+                    // Settings/About 已有自己的浮层动效。
+                    div()
+                        .size_full()
+                        .min_h_0()
+                        .child(page)
+                        .with_animation(
+                            gpui::SharedString::from(format!("qraft-page-{}", self.page_epoch)),
+                            Animation::new(crate::ui::motion::PAGE_TRANSITION)
+                                .with_easing(gpui::ease_out_quint()),
+                            |this, progress| this.relative().left(px(24.0 * (1.0 - progress))),
+                        )
+                        .into_any_element()
+                }
             }
             RegionKind::Overlay => {
                 if let Some(overlay) = self.overlay {
@@ -4114,6 +4364,13 @@ impl QraftShell {
             }
             RegionKind::Toast => toast_layer(self, cx),
         }
+    }
+}
+
+/// 退出时把尚未落盘的偏好同步写一次（`save_async` 可能仍在后台线程）。
+impl Drop for QraftShell {
+    fn drop(&mut self) {
+        self.prefs.save();
     }
 }
 
@@ -4295,6 +4552,10 @@ impl Render for QraftShell {
                     this.open_tool(entry.id, window, cx);
                 }),
             )
+            // 外部文件拖入窗口时的整窗提示（工具自身的 dropzone 另有更强高亮）。
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
+                style.bg(cx.theme().primary.opacity(0.025))
+            })
             .on_drop::<gpui::ExternalPaths>({
                 let entity = cx.entity();
                 move |paths, window, cx| {
@@ -4769,13 +5030,74 @@ fn combo_from_keystroke(keystroke: &gpui::Keystroke) -> Option<String> {
     Some(combo)
 }
 
-/// `#RRGGBB` / `RRGGBB` → 0xRRGGBB；长度或十六进制非法返回 `None`。
+/// `#RGB` / `#RRGGBB` / `RRGGBB` → 0xRRGGBB；长度或十六进制非法返回 `None`。
+///
+/// 与 Tauri `parseHexColor` 一致：三位缩写按位展开（`#F0A` → `#FF00AA`）。
 pub fn parse_accent_hex(raw: &str) -> Option<u32> {
     let hex = raw.trim().trim_start_matches('#');
-    if hex.len() != 6 {
-        return None;
+    let expanded = match hex.len() {
+        3 => hex.chars().flat_map(|c| [c, c]).collect::<String>(),
+        6 => hex.to_string(),
+        _ => return None,
+    };
+    u32::from_str_radix(&expanded, 16).ok()
+}
+
+/// sRGB 通道 → WCAG 2.x 线性亮度分量。
+#[allow(clippy::cast_precision_loss)] // 颜色计算只需 f64 展示精度
+fn linearize_channel(channel: u8) -> f64 {
+    let value = f64::from(channel) / 255.0;
+    if value <= 0.039_28 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
     }
-    u32::from_str_radix(hex, 16).ok()
+}
+
+/// 按 WCAG 3:1 选择 accent 之上的前景色（近白 / 近黑）。
+///
+/// 与 Tauri `pickAccentForeground` 同规则：浅色 accent 上白字不足 3:1
+/// 时切近黑，避免主按钮「白字浅底」不可读。
+#[allow(clippy::cast_precision_loss)]
+fn accent_foreground(value: u32) -> Hsla {
+    let r = u8::try_from((value >> 16) & 0xFF).unwrap_or(0);
+    let g = u8::try_from((value >> 8) & 0xFF).unwrap_or(0);
+    let b = u8::try_from(value & 0xFF).unwrap_or(0);
+    let luminance = 0.2126_f64.mul_add(
+        linearize_channel(r),
+        0.7152_f64.mul_add(linearize_channel(g), 0.0722 * linearize_channel(b)),
+    );
+    let light_luminance = 0.961; // 近白前景 oklch(0.99 0 0)
+    let contrast_on_light = (light_luminance + 0.05) / (luminance + 0.05);
+    if contrast_on_light >= 3.0 {
+        Hsla::from(gpui::rgb(0x00FB_FBFB))
+    } else {
+        Hsla::from(gpui::rgb(0x0026_2626))
+    }
+}
+
+/// 把自定义 accent 写进主题：primary / ring / sidebar 主色与可读前景，
+/// 并按 Tauri `deriveCustomPalette` 派生 hover 底色（15% / 20% 透明 accent）。
+fn apply_accent_tokens(theme: &mut Theme, value: u32) {
+    let accent = Hsla::from(gpui::rgb(value));
+    let foreground = accent_foreground(value);
+    theme.primary = accent;
+    theme.primary_foreground = foreground;
+    theme.ring = accent;
+    theme.sidebar_primary = accent;
+    theme.sidebar_primary_foreground = foreground;
+    theme.button_primary = accent;
+    theme.button_primary_hover = accent;
+    theme.button_primary_active = accent;
+    theme.button_primary_foreground = foreground;
+    theme.accent = accent.opacity(0.15);
+    theme.sidebar_accent = accent.opacity(0.2);
+    theme.tokens.primary = accent.into();
+    theme.tokens.ring = accent.into();
+    theme.tokens.button_primary = accent.into();
+    theme.tokens.button_primary_hover = accent.into();
+    theme.tokens.button_primary_active = accent.into();
+    theme.tokens.button_primary_foreground = foreground.into();
 }
 
 /// f32 通道（0..1）→ u8（取整并钳制）。
@@ -4808,6 +5130,120 @@ fn search_placeholder(mode: SearchMode) -> &'static str {
         SearchMode::Text => i18n::t(i18n::current(), "chrome.search_dialog.placeholder_text"),
         SearchMode::Feature => i18n::t(i18n::current(), "chrome.search_dialog.placeholder_global"),
     }
+}
+
+/// 命令面板逻辑选中行 → 滚动容器直接子元素索引。
+///
+/// 子元素顺序：检测标题 + 检测行；工具标题 + 工具行（无结果时为空态）；
+/// 动作标题 + 动作行。标题与空态都占一个子元素，因此不能直接用选中行号。
+const fn palette_child_index_for(
+    clipboard: usize,
+    results: usize,
+    actions: usize,
+    selected: usize,
+) -> Option<usize> {
+    if selected >= clipboard + results + actions {
+        return None;
+    }
+    let mut offset = 0;
+    if clipboard > 0 {
+        offset += 1;
+        if selected < clipboard {
+            return Some(offset + selected);
+        }
+        offset += clipboard;
+    } else if results == 0 {
+        offset += 1; // 空态占位
+    }
+    if results > 0 {
+        offset += 1;
+        if selected < clipboard + results {
+            return Some(offset + (selected - clipboard));
+        }
+        offset += results;
+    }
+    Some(offset + 1 + (selected - clipboard - results))
+}
+
+/// 文本搜索逻辑选中行 → 直接子元素索引；`counts` 为每个文件分组的命中数，
+/// 空分组不渲染标题与行。
+fn text_search_child_index(counts: &[usize], selected: usize) -> Option<usize> {
+    let mut child = 0;
+    let mut row = 0;
+    for count in counts.iter().copied().filter(|count| *count > 0) {
+        child += 1; // 文件分组标题
+        if selected < row + count {
+            return Some(child + (selected - row));
+        }
+        row += count;
+        child += count;
+    }
+    None
+}
+
+/// 等宽字体优先关键字（与 Tauri `MONO_FONT_PRIORITY_HINTS` 一致）。
+const MONO_FONT_HINTS: [&str; 18] = [
+    "mono",
+    "code",
+    "console",
+    "terminal",
+    "jetbrains",
+    "cascadia",
+    "consolas",
+    "courier",
+    "fira",
+    "hack",
+    "iosevka",
+    "menlo",
+    "monaco",
+    "operator",
+    "sarasa",
+    "sf mono",
+    "source code",
+    "ubuntu mono",
+];
+
+/// 字体族名命中等宽关键字的数量 ×10（Tauri `scoreMonoFontFamily`）。
+fn mono_font_score(family: &str) -> usize {
+    let lower = family.to_lowercase();
+    MONO_FONT_HINTS
+        .iter()
+        .filter(|hint| lower.contains(*hint))
+        .count()
+        * 10
+}
+
+/// 构造字体下拉候选：默认项在首位；等宽模式只保留疑似等宽字体并按评分降序，
+/// 同时保证已保存但未命中的字体仍可见（避免下拉值失联）。
+fn font_select_items(
+    fonts: &[String],
+    default_label: &str,
+    mono: bool,
+    saved: &str,
+) -> Vec<String> {
+    let mut items = vec![default_label.to_string()];
+    let saved_missing = !saved.is_empty()
+        && !fonts
+            .iter()
+            .any(|family| family.eq_ignore_ascii_case(saved));
+    if mono && saved_missing {
+        items.push(saved.to_string());
+    }
+    if mono {
+        let mut candidates = fonts
+            .iter()
+            .filter(|family| mono_font_score(family) > 0)
+            .collect::<Vec<_>>();
+        candidates.sort_by(|left, right| {
+            mono_font_score(right)
+                .cmp(&mono_font_score(left))
+                .then_with(|| left.to_lowercase().cmp(&right.to_lowercase()))
+        });
+        items.extend(candidates.into_iter().cloned());
+    } else {
+        items.extend(fonts.iter().cloned());
+    }
+    items
 }
 
 /// 把 Qraft token 应用到 gpui-component 的全局 Theme。
@@ -6010,5 +6446,146 @@ mod tests {
                 assert_eq!(this.shortcut_value("toggle_sidebar"), "Ctrl+Alt+B");
             });
         });
+    }
+
+    /// 更新弹窗：检查到可用版本时打开；下载/安装期间拒绝关闭，失败后才允许。
+    #[gpui::test]
+    fn update_dialog_blocks_dismiss_while_installing(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, shell) = open_shell(cx, dir.path());
+
+        cx.update(|cx| {
+            shell.update(cx, |this, cx| {
+                this.update_status = Some(UpdateStatus::Available(UpdateAvailability {
+                    version: "9.9.9".to_string(),
+                    published: None,
+                    size: None,
+                    notes: None,
+                    url: None,
+                    signature: Some("sig".to_string()),
+                }));
+                assert!(this.update_dialog_open());
+                assert_eq!(this.update_progress(), None);
+
+                this.update_installing = true;
+                this.update_progress = Some(42);
+                this.dismiss_update(cx);
+                assert!(this.update_dialog_open(), "下载中关闭弹窗必须被拒绝");
+                assert_eq!(this.update_progress(), Some(42));
+
+                this.update_installing = false;
+                this.dismiss_update(cx);
+                assert!(!this.update_dialog_open());
+                assert_eq!(this.update_progress(), None);
+            });
+        });
+    }
+
+    #[test]
+    fn accent_hex_accepts_short_form_and_rejects_invalid() {
+        assert_eq!(super::parse_accent_hex("#F0A"), Some(0xFF_00AA));
+        assert_eq!(super::parse_accent_hex("3b82f6"), Some(0x3B_82F6));
+        assert_eq!(super::parse_accent_hex("#12345"), None);
+        assert_eq!(super::parse_accent_hex("#GGGGGG"), None);
+    }
+
+    #[test]
+    fn accent_foreground_uses_wcag_contrast() {
+        // 亮黄 accent：白字不足 3:1，切近黑。
+        assert_eq!(
+            super::accent_foreground(0xFF_FF00),
+            gpui::Hsla::from(gpui::rgb(0x26_2626))
+        );
+        // 深蓝 accent：维持近白。
+        assert_eq!(
+            super::accent_foreground(0x00_0080),
+            gpui::Hsla::from(gpui::rgb(0xFB_FBFB))
+        );
+    }
+
+    #[test]
+    fn mono_font_items_prioritize_keywords_and_keep_saved() {
+        let fonts = vec![
+            "Arial".to_string(),
+            "Cascadia Code".to_string(),
+            "Consolas".to_string(),
+            "Sarasa Mono SC".to_string(),
+        ];
+        let items = super::font_select_items(&fonts, "DefaultMono", true, "CustomMono");
+        assert_eq!(items[0], "DefaultMono");
+        assert_eq!(items[1], "CustomMono", "已保存但未安装的字体仍需可见");
+        assert!(items.contains(&"Cascadia Code".to_string()));
+        assert!(!items.contains(&"Arial".to_string()), "非等宽字体应被过滤");
+
+        let ui = super::font_select_items(&fonts, "DefaultUI", false, "");
+        assert_eq!(ui.len(), fonts.len() + 1);
+    }
+
+    #[test]
+    fn selection_maps_to_scroll_child_indices() {
+        // 检测 1 行 + 工具 2 行 + 动作 2 行：子元素 = 标题/行/标题/行/标题/行。
+        assert_eq!(super::palette_child_index_for(1, 2, 2, 0), Some(1));
+        assert_eq!(super::palette_child_index_for(1, 2, 2, 1), Some(3));
+        assert_eq!(super::palette_child_index_for(1, 2, 2, 2), Some(4));
+        assert_eq!(super::palette_child_index_for(1, 2, 2, 3), Some(6));
+        assert_eq!(super::palette_child_index_for(1, 2, 2, 4), Some(7));
+        assert_eq!(super::palette_child_index_for(1, 2, 2, 5), None);
+        // 无检测、无工具结果：空态 + 动作标题 + 动作行。
+        assert_eq!(super::palette_child_index_for(0, 0, 2, 0), Some(2));
+        assert_eq!(super::palette_child_index_for(0, 0, 2, 1), Some(3));
+
+        // 文本搜索：空分组不占子元素；分组标题计入索引。
+        assert_eq!(super::text_search_child_index(&[2, 0, 3], 0), Some(1));
+        assert_eq!(super::text_search_child_index(&[2, 0, 3], 1), Some(2));
+        assert_eq!(super::text_search_child_index(&[2, 0, 3], 2), Some(4));
+        assert_eq!(super::text_search_child_index(&[2, 0, 3], 4), Some(6));
+        assert_eq!(super::text_search_child_index(&[2, 0, 3], 5), None);
+    }
+
+    #[gpui::test]
+    fn tool_view_cache_is_bounded_and_keeps_current(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let ids = [
+            "base64_codec",
+            "json_formatter",
+            "hash_calculator",
+            "uuid_generator",
+            "ulid_generator",
+            "nanoid_generator",
+            "password_generator",
+            "lorem_ipsum",
+            "qrcode_tool",
+        ];
+        for id in ids {
+            let _ = cx.update_window(any, |_, window, cx| {
+                shell.update(cx, |this, cx| this.open_tool(id, window, cx));
+            });
+        }
+        let cached = cx.update(|cx| shell.read(cx).cached_tool_ids());
+        assert!(cached.len() <= 8, "缓存必须有上限: {cached:?}");
+        assert!(
+            cached.contains(&"qrcode_tool"),
+            "当前工具不能被淘汰: {cached:?}"
+        );
+        assert!(
+            !cached.contains(&"base64_codec"),
+            "最久未用的工具应被淘汰: {cached:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn page_transition_bumps_epoch_unless_reduced_motion(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let before = cx.update(|cx| shell.read(cx).page_epoch_value());
+        let reduced = cx.update(|cx| cx.reduce_motion());
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.show_welcome(window, cx));
+        });
+        let after = cx.update(|cx| shell.read(cx).page_epoch_value());
+        assert_eq!(after, before + u64::from(!reduced));
     }
 }

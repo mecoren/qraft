@@ -24,6 +24,7 @@ pub mod regex_data_generated;
 pub mod regex_lab;
 pub mod sql_fmt;
 pub mod ulid;
+pub mod units;
 pub mod xml_fmt;
 pub mod xsd;
 pub mod yaml_fmt;

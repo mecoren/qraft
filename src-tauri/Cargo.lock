@@ -7701,6 +7701,7 @@ dependencies = [
  "gif 0.13.3",
  "gpui-kit",
  "hmac",
+ "iana-time-zone",
  "image",
  "image-webp",
  "jmespath",

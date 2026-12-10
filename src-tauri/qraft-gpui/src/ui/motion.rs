@@ -37,3 +37,6 @@ pub const TOAST_EXIT: Duration = Duration::from_millis(167);
 
 /// 侧栏折叠 / 展开宽度过渡。
 pub const SIDEBAR_COLLAPSE: Duration = Duration::from_millis(167);
+
+/// 主内容区页面切换（欢迎 / 工具 / 历史 / 扩展）淡入与 6px 位移。
+pub const PAGE_TRANSITION: Duration = Duration::from_millis(250);

@@ -133,6 +133,69 @@ pub fn render(
             .into_any_element()
     };
 
+    // 更新弹窗叠在关于面板之上：Tauri 在 AboutDialog 打开时再弹一层 UpdateDialog。
+    // 单槽位 `Overlay` 仍保持 About，关闭更新弹窗只清 update_status，不关关于页。
+    let update_layer: Option<AnyElement> = if overlay == Overlay::About
+        && shell.update_dialog_open()
+        && let Some(dialog) = crate::ui::about::update_dialog(shell, shell.lang(), cx)
+    {
+        let dialog: AnyElement = if cx.reduce_motion() {
+            dialog
+        } else {
+            div()
+                .child(dialog)
+                .with_animations(
+                    "qraft-update-dialog-in",
+                    vec![
+                        Animation::new(motion::PANEL_ENTER_SCALE).with_easing(settle),
+                        Animation::new(motion::PANEL_ENTER_FADE),
+                    ],
+                    |this, index, progress| match index {
+                        0 => this.paint_transform(LiveTransformValue::zoom(
+                            (1.0 - PANEL_SCALE_FLOOR).mul_add(progress, PANEL_SCALE_FLOOR),
+                            1.0,
+                        )),
+                        _ => this.opacity(progress),
+                    },
+                )
+                .into_any_element()
+        };
+        Some(
+            div()
+                .id("qraft-update-layer")
+                .test_support()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .bg(hsla(0., 0., 0., 0.55))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                // 安装期间点击遮罩不关闭（Tauri 同语义）。
+                                if !this.update_installing() {
+                                    this.dismiss_update(cx);
+                                }
+                                cx.stop_propagation();
+                            }),
+                        ),
+                )
+                .child(dialog)
+                .into_any_element(),
+        )
+    } else {
+        None
+    };
+
     div()
         .id("qraft-overlay")
         .test_support()
@@ -163,6 +226,7 @@ pub fn render(
         )
         .child(scrim)
         .child(panel)
+        .children(update_layer)
         .into_any_element()
 }
 
