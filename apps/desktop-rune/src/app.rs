@@ -7,12 +7,13 @@
 use std::time::Duration;
 
 use rune::{
-    AppHandle, ColorScheme, Cx, El, ImageCache, Key, KeyEvent, TextEdit, Titlebar, Tx, Waker, col,
+    AppHandle, ColorScheme, Cx, El, ImageCache, Key, KeyEvent, TextEdit, Titlebar, Tx, Waker,
+    WindowBackdrop, col,
 };
 
 use crate::catalog;
 use crate::i18n::{Lang, bi};
-use crate::prefs::Prefs;
+use crate::prefs::{Prefs, WindowState};
 use crate::theme::{PaletteId, Theme, parse_accent};
 use crate::tools::{ToolState, ToolStore};
 use crate::ui::{self, glyph};
@@ -98,6 +99,8 @@ pub struct QraftApp {
     pub applied_scale: std::cell::Cell<f32>,
     /// 图片解码缓存（二维码/图片预览），由  注入 waker。
     pub image_cache: Option<ImageCache>,
+    /// 最近一次窗口位置/尺寸事件，关闭时写入 prefs。
+    pub window_state: Option<WindowState>,
 }
 
 impl Default for QraftApp {
@@ -130,6 +133,7 @@ impl Default for QraftApp {
             history_confirm: false,
             applied_scale: std::cell::Cell::new(1.0),
             image_cache: None,
+            window_state: None,
         }
     }
 }
@@ -419,7 +423,8 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         cx.zoom(scale);
         app.applied_scale.set(scale);
     }
-    let theme = app.theme(system_dark);
+    let mut theme = app.theme(system_dark);
+    theme.translucent = cx.window_backdrop().is_active();
     let kit = theme.kit();
     let (width, height) = cx.window_size();
 
@@ -459,7 +464,7 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(theme.background)
+        .fill(theme.surface(theme.background))
         .child(titlebar);
     if let Some(tool_id) = app.clipboard_tool {
         base = base.child(clipboard_bar(app, &theme, tool_id));
@@ -605,8 +610,21 @@ pub fn run(mut initial: QraftApp) {
         initial.open_tool("text_editor");
         initial.set_file("text_editor", path);
     }
+    let saved_window = initial.prefs.window;
+    let window_options = rune::WindowOptions {
+        // Mica 需要透明表面；不支持系统材质时根视图仍按不透明结构层绘制。
+        transparent: true,
+        position: saved_window.map(|state| (state.x, state.y)),
+        physical_size: saved_window
+            .filter(|state| state.width >= 400 && state.height >= 300)
+            .map(|state| (state.width, state.height)),
+        ..rune::WindowOptions::default()
+    };
     let app = rune::App::new(spec())
         .titlebar(Titlebar::new(32.0))
+        .window_options(window_options)
+        .window_backdrop(WindowBackdrop::Mica)
+        .maximized(saved_window.is_some_and(|state| state.maximized))
         .color_scheme(ColorScheme::System);
     let handle = app.handle();
     app.init(move || {
@@ -614,6 +632,33 @@ pub fn run(mut initial: QraftApp) {
         state.handle = Some(handle);
         state
     })
-    .on_close(|app, _tx| app.prefs.save())
+    .on_placement(|app, placement, _tx| {
+        app.window_state = Some(window_state_from(&placement));
+        false
+    })
+    .on_close(|app, _tx| {
+        if let Some(state) = app.window_state {
+            app.prefs.window = Some(state);
+        }
+        app.prefs.save();
+    })
     .run();
+}
+
+/// 把一次 placement 事件转成持久化结构；最大化时保存系统记录的还原框。
+pub fn window_state_from(placement: &rune::WindowPlacement) -> WindowState {
+    let (position, size) = if placement.maximized {
+        placement
+            .restore
+            .unwrap_or((placement.position, placement.content_size))
+    } else {
+        (placement.position, placement.content_size)
+    };
+    WindowState {
+        x: position.0,
+        y: position.1,
+        width: size.0,
+        height: size.1,
+        maximized: placement.maximized,
+    }
 }

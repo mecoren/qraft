@@ -62,3 +62,42 @@ fn overlays_render() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn window_state_uses_restore_frame_when_maximized() {
+    let placement = rune::WindowPlacement {
+        position: (10, 20),
+        content_position: (10, 52),
+        content_size: (1200, 800),
+        scale: 1.0,
+        maximized: true,
+        restore: Some(((100, 100), (1000, 700))),
+        ..rune::WindowPlacement::default()
+    };
+    assert_eq!(
+        app::window_state_from(&placement),
+        crate::prefs::WindowState {
+            x: 100,
+            y: 100,
+            width: 1000,
+            height: 700,
+            maximized: true,
+        }
+    );
+
+    let normal = rune::WindowPlacement {
+        maximized: false,
+        restore: None,
+        ..placement
+    };
+    assert_eq!(
+        app::window_state_from(&normal),
+        crate::prefs::WindowState {
+            x: 10,
+            y: 20,
+            width: 1200,
+            height: 800,
+            maximized: false,
+        }
+    );
+}

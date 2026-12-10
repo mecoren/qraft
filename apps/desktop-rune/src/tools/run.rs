@@ -511,6 +511,41 @@ fn password(values: &Values) -> Result<Outcome, String> {
     })
 }
 
+/// 生成二维码 SVG（矢量导出，静区与 GPUI 版一致固定 2 模块）。
+pub fn qr_svg(input: &str, values: &Values) -> Result<String, String> {
+    use qrcode::EcLevel;
+    use qrcode::QrCode;
+    use std::fmt::Write as _;
+
+    if input.is_empty() {
+        return Err("empty input".to_string());
+    }
+    let ec = match param_str(values, "ec") {
+        "L" => EcLevel::L,
+        "Q" => EcLevel::Q,
+        "H" => EcLevel::H,
+        _ => EcLevel::M,
+    };
+    let code = QrCode::with_error_correction_level(input.as_bytes(), ec)
+        .map_err(|error| error.to_string())?;
+    let modules = code.width();
+    let quiet = 2;
+    let size = modules + quiet * 2;
+    let colors = code.to_colors();
+    let mut path = String::new();
+    for y in 0..modules {
+        for x in 0..modules {
+            if colors[y * modules + x] == qrcode::Color::Dark {
+                write!(path, "M{} {}h1v1h-1z", x + quiet, y + quiet)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+    }
+    Ok(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {size} {size}\" shape-rendering=\"crispEdges\"><rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/><path d=\"{path}\" fill=\"#000000\"/></svg>"
+    ))
+}
+
 fn qrcode(input: &str, values: &Values) -> Result<Outcome, String> {
     use qrcode::EcLevel;
     use qrcode::QrCode;

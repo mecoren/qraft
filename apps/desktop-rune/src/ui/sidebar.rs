@@ -183,7 +183,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         .w(width)
         .h_full()
         .min_h(0.0)
-        .fill(theme.sidebar)
+        .fill(theme.surface(theme.sidebar))
         .border_sides([0.0, 1.0, 0.0, 0.0], theme.border)
         .child(
             col()

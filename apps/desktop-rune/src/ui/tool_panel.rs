@@ -744,6 +744,49 @@ fn output_card(
             },
         ));
     }
+    if tool_id == "qrcode_tool" {
+        actions = actions.child(icon_action_tx(
+            &icons::Download,
+            bi(lang, "保存 SVG", "Save SVG"),
+            theme,
+            |app: &mut QraftApp, tx: &mut Tx| {
+                let Some(state) = app.tools.get("qrcode_tool") else {
+                    return;
+                };
+                let input = state.input.text.clone();
+                let values = state.snapshot_values();
+                match crate::tools::run::qr_svg(&input, &values) {
+                    Ok(svg) => {
+                        let options = FileDialogOptions {
+                            title: bi(app.lang, "保存 SVG", "Save SVG").to_string(),
+                            file_name: Some("qrcode.svg".to_string()),
+                            ..FileDialogOptions::default()
+                        }
+                        .filter("SVG", &["svg"]);
+                        tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+                            if let Ok(Some(path)) = result {
+                                if let Err(error) = std::fs::write(&path, &svg) {
+                                    app.notify(
+                                        bi(app.lang, "保存失败", "Save failed").to_string(),
+                                        error.to_string(),
+                                    );
+                                } else {
+                                    app.notify(
+                                        bi(app.lang, "已保存", "Saved").to_string(),
+                                        path.display().to_string(),
+                                    );
+                                }
+                            }
+                        });
+                    }
+                    Err(error) => app.notify(
+                        bi(app.lang, "生成失败", "Generation failed").to_string(),
+                        error,
+                    ),
+                }
+            },
+        ));
+    }
     actions = actions.child(if state.output_text.is_empty() {
         icon_action(
             &icons::Copy,

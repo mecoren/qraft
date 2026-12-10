@@ -14,14 +14,14 @@ use serde::{Deserialize, Serialize};
 pub const PREFS_VERSION: u32 = 1;
 pub const MAX_RECENTS: usize = 12;
 
-/// 窗口状态（尺寸/位置/最大化），用于下次启动还原。
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+/// 窗口状态（物理像素位置 / 内容尺寸 / 最大化），用于下次启动还原。
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowState {
-    pub width: f32,
-    pub height: f32,
-    pub x: f32,
-    pub y: f32,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
     pub maximized: bool,
 }
 

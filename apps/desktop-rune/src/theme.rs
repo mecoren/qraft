@@ -112,6 +112,8 @@ fn resolve(spec: ColorSpec) -> Color {
 pub struct Theme {
     pub light: bool,
     pub palette: PaletteId,
+    /// 窗口使用系统材质（Mica）时，结构层按 `layer_base` 透明度叠加。
+    pub translucent: bool,
     pub background: Color,
     pub foreground: Color,
     pub card: Color,
@@ -197,6 +199,7 @@ impl Theme {
         Self {
             light,
             palette,
+            translucent: false,
             background,
             foreground,
             card: token("card"),
@@ -232,6 +235,15 @@ impl Theme {
             logo_fg: token("logo-fg"),
             layer_base: layer("layer-base"),
             layer_content: layer("layer-content"),
+        }
+    }
+
+    /// 结构层填充：Mica 生效时按 `layer_base` 透明，让系统材质透出。
+    pub fn surface(&self, color: Color) -> Color {
+        if self.translucent {
+            color.alpha(self.layer_base)
+        } else {
+            color
         }
     }
 

@@ -553,3 +553,14 @@ fn base64_file_decodes_to_bytes() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn qr_svg_is_crisp_vector() {
+    let svg =
+        run::qr_svg("https://qraft.dev", &values(&[("ec", json!("M"))])).expect("svg generation");
+    assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
+    assert!(svg.contains("shape-rendering=\"crispEdges\""));
+    assert!(svg.contains("fill=\"#000000\""));
+    assert!(svg.matches("h1v1h-1z").count() > 10);
+    assert!(run::qr_svg("", &values(&[])).is_err());
+}

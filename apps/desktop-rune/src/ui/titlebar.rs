@@ -112,7 +112,7 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, cx: &Cx<QraftApp>) -> E
         .key("titlebar")
         .w_full()
         .h(TITLEBAR_HEIGHT)
-        .fill(theme.sidebar)
+        .fill(theme.surface(theme.sidebar))
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
         .window_drag()
         .child(center)
