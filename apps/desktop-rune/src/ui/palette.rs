@@ -31,7 +31,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .placeholder(bi(lang, "输入命令或搜索工具", "Type a command or search tools").to_string())
         .leading_icon(&crate::catalog::icons::Search)
         .on_edit(|app: &mut QraftApp| &mut app.palette_query)
-        .on_change(|app: &mut QraftApp, _tx| app.palette_selected = 0)
+        .on_change(|app: &mut QraftApp, _tx| app.palette_selected = None)
         .on_key(|app: &mut QraftApp, event, _tx| handle_list_key(app, event, false))
         .build(kit);
 
@@ -46,7 +46,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         );
     }
     for (index, hit) in hits.iter().take(12).enumerate() {
-        let selected = index == app.palette_selected;
+        let selected = app.palette_selected == Some(index);
         let mut row = row()
             .key(format!("palette-{index}"))
             .role("button")

@@ -13,6 +13,8 @@ pub mod basic_auth;
 pub mod clipboard_detect;
 #[path = "../../../src-tauri/qraft-gpui/src/logic/cron.rs"]
 pub mod cron;
+#[path = "../../../src-tauri/qraft-gpui/src/ui/tools/video_to_gif_gif.rs"]
+pub mod gif_codec;
 #[path = "../../../src-tauri/qraft-gpui/src/logic/hmac.rs"]
 pub mod hmac;
 #[path = "../../../src-tauri/qraft-gpui/src/logic/html_codec.rs"]
@@ -39,6 +41,10 @@ pub mod password;
 pub mod sql_fmt;
 #[path = "../../../src-tauri/qraft-gpui/src/logic/ulid.rs"]
 pub mod ulid;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+#[path = "../../../src-tauri/qraft-gpui/src/logic/video_decode.rs"]
+pub mod video_decode;
 #[path = "../../../src-tauri/qraft-gpui/src/logic/xml_fmt.rs"]
 pub mod xml_fmt;
 #[path = "../../../src-tauri/qraft-gpui/src/logic/xsd.rs"]

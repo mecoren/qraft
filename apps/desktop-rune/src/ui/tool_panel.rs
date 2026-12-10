@@ -3,7 +3,7 @@
 //! 布局契约与 Tauri/GPUI 版一致：配置区在顶部卡片，主区左右分栏可拖拽；
 //! 编辑器卡片 = 26px 标题栏 + 文本区 + 状态栏。
 
-use rune::{El, TextStyle, col, row};
+use rune::{El, FileDialogOptions, TextStyle, Tx, col, row};
 use rune_kit::shell::SplitPane;
 use rune_kit::{
     Kit, NumberField, ScrollBarStyle, SegmentedControl, Select, Switch, TextArea, TextInput,
@@ -13,7 +13,7 @@ use crate::app::QraftApp;
 use crate::catalog::icons;
 use crate::i18n::{Lang, bi};
 use crate::theme::Theme;
-use crate::tools::{self, ToolState, fields, stats};
+use crate::tools::{self, Preview, ToolState, fields, stats};
 use crate::ui::{self, glyph};
 
 /// 工具页。
@@ -33,12 +33,13 @@ pub fn render(
     };
     let lang = app.lang;
     let specs = fields::fields(tool_id);
+    let picker = fields::file_picker(tool_id);
     let two_pane = fields::two_pane(tool_id);
 
-    let config_height = if specs.is_empty() {
+    let config_height = if specs.is_empty() && picker.is_none() {
         0.0
     } else {
-        (specs.len() as f32).mul_add(30.0, 46.0)
+        (specs.len() as f32).mul_add(30.0, 46.0) + if picker.is_some() { 32.0 } else { 0.0 }
     };
     let error_height = if state.error.is_some() { 38.0 } else { 0.0 };
     let body_height = (height - 32.0 - 16.0 - 12.0 - config_height - error_height - 8.0).max(200.0);
@@ -62,7 +63,7 @@ pub fn render(
 
     if !specs.is_empty() {
         page = page.child(config_card(
-            app, state, theme, kit, lang, tool_id, &specs, layers,
+            app, state, theme, kit, lang, tool_id, &specs, picker, layers,
         ));
     }
 
@@ -88,7 +89,7 @@ pub fn render(
     }
 
     if tool_id == "text_editor" {
-        return page.child(text_editor_placeholder(theme));
+        return page.child(text_editor_card(app, state, theme, kit, lang, body_height));
     }
 
     let run = ActionButton {
@@ -162,9 +163,13 @@ fn config_card(
     lang: Lang,
     tool_id: &'static str,
     fields: &[fields::FieldSpec],
+    picker: Option<fields::FilePicker>,
     layers: &mut Vec<El>,
 ) -> El {
     let mut rows = col().w_full().gap(2.0);
+    if let Some(picker) = picker {
+        rows = rows.child(file_row(state, theme, lang, tool_id, picker));
+    }
     for field in fields {
         rows = rows.child(config_row(
             app, state, theme, kit, lang, tool_id, field, layers,
@@ -197,6 +202,94 @@ fn config_card(
                 ),
         )
         .child(col().w_full().px(12.0).py(8.0).gap(2.0).child(rows))
+}
+
+fn file_row(
+    state: &ToolState,
+    theme: &Theme,
+    lang: Lang,
+    tool_id: &'static str,
+    picker: fields::FilePicker,
+) -> El {
+    let label = if lang.is_zh() { picker.zh } else { picker.en };
+    let current = state.file.as_ref().map_or_else(
+        || bi(lang, "未选择", "No file").to_string(),
+        |path| path.display().to_string(),
+    );
+    let choose = row()
+        .key("choose-file")
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .h(24.0)
+        .items_center()
+        .gap(6.0)
+        .px(8.0)
+        .radius(6.0)
+        .fill(theme.muted)
+        .border(1.0, theme.border)
+        .cursor(rune::Cursor::Pointer)
+        .hover(theme.foreground.alpha(0.05))
+        .on_press_tx(move |_app: &mut QraftApp, tx: &mut Tx| {
+            let mut options = FileDialogOptions {
+                title: label.to_string(),
+                ..FileDialogOptions::default()
+            };
+            if !picker.extensions.is_empty() {
+                options = options.filter("Supported files", picker.extensions);
+            }
+            let callback =
+                move |app: &mut QraftApp, result: rune::FileDialogResult, _tx: &mut Tx| {
+                    if let Ok(Some(path)) = result {
+                        app.set_file(tool_id, path);
+                    }
+                };
+            if picker.folder {
+                tx.open_folder(options, callback);
+            } else {
+                tx.open_file(options, callback);
+            }
+        })
+        .child(glyph(&icons::FolderOpen, 13.0, theme.muted_foreground))
+        .child(
+            rune::text(if picker.folder {
+                bi(lang, "选择文件夹", "Choose folder")
+            } else {
+                bi(lang, "选择文件", "Choose file")
+            })
+            .font(ui::SMALL)
+            .color(theme.foreground),
+        );
+    let mut row_el = row()
+        .w_full()
+        .min_h(28.0)
+        .items_center()
+        .gap(12.0)
+        .child(
+            row().w(96.0).shrink().child(
+                rune::text(bi(lang, "文件", "File"))
+                    .font(ui::SMALL)
+                    .color(theme.muted_foreground),
+            ),
+        )
+        .child(choose)
+        .child(
+            rune::text(current)
+                .font(ui::SMALL)
+                .color(theme.muted_foreground)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        );
+    if state.file.is_some() {
+        row_el = row_el.child(icon_action(
+            &icons::X,
+            bi(lang, "清除文件", "Clear file"),
+            theme,
+            move |app: &mut QraftApp| app.tool_state(tool_id).file = None,
+        ));
+    }
+    row_el
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -577,7 +670,7 @@ fn second_card(
 
 #[allow(clippy::too_many_arguments)]
 fn output_card(
-    _app: &QraftApp,
+    app: &QraftApp,
     state: &ToolState,
     theme: &Theme,
     kit: &Kit,
@@ -608,6 +701,47 @@ fn output_card(
             }));
         }
     }
+    if let Preview::File {
+        bytes,
+        name,
+        filter,
+        extensions,
+    } = &state.preview
+    {
+        let bytes = bytes.clone();
+        let name = name.clone();
+        let filter = *filter;
+        let extensions = *extensions;
+        actions = actions.child(icon_action_tx(
+            &icons::Download,
+            bi(lang, "保存", "Save"),
+            theme,
+            move |app: &mut QraftApp, tx: &mut Tx| {
+                let options = FileDialogOptions {
+                    title: bi(app.lang, "保存结果", "Save result").to_string(),
+                    file_name: Some(name.clone()),
+                    ..FileDialogOptions::default()
+                }
+                .filter(filter, extensions);
+                let bytes = bytes.clone();
+                tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+                    if let Ok(Some(path)) = result {
+                        if let Err(error) = std::fs::write(&path, &bytes) {
+                            app.notify(
+                                bi(app.lang, "保存失败", "Save failed").to_string(),
+                                error.to_string(),
+                            );
+                        } else {
+                            app.notify(
+                                bi(app.lang, "已保存", "Saved").to_string(),
+                                path.display().to_string(),
+                            );
+                        }
+                    }
+                });
+            },
+        ));
+    }
     actions = actions.child(if state.output_text.is_empty() {
         icon_action(
             &icons::Copy,
@@ -624,6 +758,38 @@ fn output_card(
         )
     });
     let header = card_header(bi(lang, "输出", "Output").to_string(), theme, actions);
+
+    let image = if let Preview::File { bytes, name, .. } = &state.preview {
+        if is_image_name(name) {
+            app.image_cache
+                .as_ref()
+                .map(|cache| cache.load(bytes.clone()))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some(image) = image {
+        return col()
+            .key("output-card")
+            .h_full()
+            .min_h(0.0)
+            .w_full()
+            .radius(8.0)
+            .fill(theme.card)
+            .border(1.0, theme.border)
+            .child(header)
+            .child(
+                rune::el()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .padding(12.0)
+                    .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+            )
+            .child(status_bar(stats(&state.output), theme));
+    }
 
     let area = TextArea::new(&state.output)
         .plain()
@@ -649,11 +815,95 @@ fn output_card(
         .child(status_bar(stats(&state.output), theme))
 }
 
-/// 文本编辑器工具入口（P3 批次接入完整工作区）。
-fn text_editor_placeholder(theme: &Theme) -> El {
-    col().grow(1.0).center().child(
-        rune::text("Text editor")
-            .font(ui::BODY)
-            .color(theme.muted_foreground),
-    )
+/// 文本编辑器：单文件编辑、打开与保存（工作区多标签在后续批次扩展）。
+fn text_editor_card(
+    app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    body_height: f32,
+) -> El {
+    let title = state.file.as_ref().map_or_else(
+        || bi(lang, "未命名", "Untitled").to_string(),
+        |path| {
+            path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        },
+    );
+    let save = icon_action_tx(
+        &icons::Save,
+        bi(lang, "保存", "Save"),
+        theme,
+        move |app: &mut QraftApp, tx: &mut rune::Tx| {
+            let text = app.tool_state("text_editor").input.text.clone();
+            if let Some(path) = app.tool_state("text_editor").file.clone() {
+                if let Err(error) = std::fs::write(&path, &text) {
+                    app.notify(
+                        bi(app.lang, "保存失败", "Save failed").to_string(),
+                        error.to_string(),
+                    );
+                } else {
+                    app.notify(
+                        bi(app.lang, "已保存", "Saved").to_string(),
+                        path.display().to_string(),
+                    );
+                }
+            } else {
+                let options = rune::FileDialogOptions {
+                    title: bi(app.lang, "保存文本文件", "Save text file").to_string(),
+                    file_name: Some("untitled.txt".to_string()),
+                    ..rune::FileDialogOptions::default()
+                }
+                .filter("Text", &["txt", "md", "json", "yaml", "toml", "xml", "rs"]);
+                tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+                    if let Ok(Some(path)) = result {
+                        let text = app.tool_state("text_editor").input.text.clone();
+                        if let Err(error) = std::fs::write(&path, text) {
+                            app.notify(
+                                bi(app.lang, "保存失败", "Save failed").to_string(),
+                                error.to_string(),
+                            );
+                        } else {
+                            app.tool_state("text_editor").file = Some(path.clone());
+                            app.notify(
+                                bi(app.lang, "已保存", "Saved").to_string(),
+                                path.display().to_string(),
+                            );
+                        }
+                    }
+                });
+            }
+        },
+    );
+    let area = TextArea::new(&state.input)
+        .plain()
+        .label("Text")
+        .width(None)
+        .rows(400)
+        .max_height((body_height - 46.0).max(160.0))
+        .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
+        .on_edit(|app: &mut QraftApp| app.tool_input_mut("text_editor"))
+        .build(kit);
+    let _ = app;
+    col()
+        .key("text-editor-card")
+        .h_full()
+        .min_h(0.0)
+        .w_full()
+        .radius(8.0)
+        .fill(theme.card)
+        .border(1.0, theme.border)
+        .child(card_header(title, theme, save))
+        .child(area.w_full().h((body_height - 46.0).max(160.0)))
+        .child(status_bar(stats(&state.input), theme))
+}
+
+fn is_image_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ["png", "jpg", "jpeg", "webp", "gif", "bmp"]
+        .iter()
+        .any(|extension| lower.ends_with(extension))
 }

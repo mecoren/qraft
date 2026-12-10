@@ -1,7 +1,7 @@
 //! Qraft 桌面版（Rune）。无头检查：
 //! `qraft-rune --snap out.png --scene welcome` / `--tree tree.json --frames 1`。
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 // Shared pure logic arrives from qraft-gpui through #[path]; its numeric code and test
 // helpers follow that crate's conventions.
 #![allow(

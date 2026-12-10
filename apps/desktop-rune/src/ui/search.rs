@@ -236,7 +236,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         )
         .leading_icon(&icons::Search)
         .on_edit(|app: &mut QraftApp| &mut app.search_query)
-        .on_change(|app: &mut QraftApp, _tx| app.palette_selected = 0)
+        .on_change(|app: &mut QraftApp, _tx| app.palette_selected = None)
         .on_key(|app: &mut QraftApp, event, _tx| {
             if handle_list_key(app, event, true) {
                 return true;
@@ -256,7 +256,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         );
     }
     for (index, hit) in hits.iter().take(30).enumerate() {
-        let selected = index == app.palette_selected;
+        let selected = app.palette_selected == Some(index);
         let mut row = row()
             .key(format!("search-hit-{index}"))
             .role("button")
@@ -353,23 +353,32 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
 
 /// 列表键盘处理（命令面板与全局搜索共用）。
 pub fn handle_list_key(app: &mut QraftApp, event: &rune::KeyEvent, search: bool) -> bool {
+    let query = if search {
+        app.search_query.text.clone()
+    } else {
+        app.palette_query.text.clone()
+    };
+    let len = collect_hits(app, &query, true).len();
     match event.key {
         rune::Key::Down => {
-            app.palette_selected = app.palette_selected.saturating_add(1);
+            app.palette_selected = Some(
+                app.palette_selected
+                    .map_or(0, |current| (current + 1).min(len.saturating_sub(1))),
+            );
             true
         }
         rune::Key::Up => {
-            app.palette_selected = app.palette_selected.saturating_sub(1);
+            app.palette_selected = Some(app.palette_selected.map_or_else(
+                || len.saturating_sub(1),
+                |current| current.saturating_sub(1),
+            ));
             true
         }
         rune::Key::Enter => {
-            let query = if search {
-                app.search_query.text.clone()
-            } else {
-                app.palette_query.text.clone()
-            };
             let hits = collect_hits(app, &query, true);
-            if let Some(hit) = hits.get(app.palette_selected.min(hits.len().saturating_sub(1))) {
+            if let Some(index) = app.palette_selected
+                && let Some(hit) = hits.get(index)
+            {
                 run_hit(app, hit.action);
             }
             true

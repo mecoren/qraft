@@ -97,7 +97,7 @@ pub fn render(
         SettingsSection::Theme => theme_section(app, theme, lang),
         SettingsSection::Font => font_section(app, theme, kit, lang),
         SettingsSection::General => general_section(app, theme, kit, lang),
-        SettingsSection::Tools => tools_section(app, theme, lang),
+        SettingsSection::Tools => tools_section(app, theme, kit, lang),
         SettingsSection::Shortcuts => shortcuts_section(app, theme, lang),
     };
 
@@ -593,7 +593,7 @@ fn setting_row(
         })
 }
 
-fn tools_section(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
+fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
     let mut favorites = col().w_full().gap(4.0);
     if app.prefs.favorites.is_empty() {
         favorites = favorites.child(
@@ -639,6 +639,50 @@ fn tools_section(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
                         .hover(theme.foreground.alpha(0.08))
                         .on_press(move |app: &mut QraftApp| app.toggle_favorite(entry.id))
                         .child(glyph(&icons::X, 12.0, theme.muted_foreground)),
+                ),
+        );
+    }
+
+    let mut all_tools = col().w_full().gap(2.0);
+    for entry in catalog::tools() {
+        let favorite = app.prefs.is_favorite(entry.id);
+        all_tools = all_tools.child(
+            row()
+                .w_full()
+                .h(30.0)
+                .items_center()
+                .gap(8.0)
+                .px(8.0)
+                .radius(6.0)
+                .hover(theme.foreground.alpha(0.03))
+                .child(glyph(catalog::icon(entry), 14.0, theme.muted_foreground))
+                .child(
+                    rune::text(catalog::name(entry, lang).to_string())
+                        .font(ui::SMALL)
+                        .color(theme.foreground)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(
+                    rune::el()
+                        .key(format!("fav-{}", entry.id))
+                        .role("button")
+                        .label(bi(lang, "收藏", "Favorite").to_string())
+                        .focusable(true)
+                        .size(24.0, 24.0)
+                        .center()
+                        .radius(4.0)
+                        .hover(theme.foreground.alpha(0.08))
+                        .on_press(move |app: &mut QraftApp| app.toggle_favorite(entry.id))
+                        .child(glyph(
+                            &icons::Star,
+                            13.0,
+                            if favorite {
+                                theme.primary
+                            } else {
+                                theme.muted_foreground
+                            },
+                        )),
                 ),
         );
     }
@@ -690,6 +734,24 @@ fn tools_section(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
                         .color(theme.foreground),
                 )
                 .child(favorites),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(
+                    rune::text(bi(lang, "所有工具", "All tools"))
+                        .font(ui::LABEL)
+                        .color(theme.foreground),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .h(260.0)
+                        .scroll(ScrollSpec::default())
+                        .scroll_bar(kit)
+                        .child(all_tools),
+                ),
         )
         .child(
             col()

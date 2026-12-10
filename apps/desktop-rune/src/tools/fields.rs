@@ -123,16 +123,16 @@ const DELIMITERS: &[Choice] = &[
 const SQL_DIALECTS: &[Choice] = &[
     choice("sql", "Standard SQL", "Standard SQL"),
     choice("mysql", "MySQL", "MySQL"),
-    choice("mariadb", "MariaDB", "MariaDB"),
     choice("postgresql", "PostgreSQL", "PostgreSQL"),
     choice("sqlite", "SQLite", "SQLite"),
+    choice("mariadb", "MariaDB", "MariaDB"),
     choice("tsql", "SQL Server (T-SQL)", "SQL Server (T-SQL)"),
     choice("plsql", "Oracle (PL/SQL)", "Oracle (PL/SQL)"),
     choice("bigquery", "BigQuery", "BigQuery"),
-    choice("redshift", "Redshift", "Redshift"),
-    choice("snowflake", "Snowflake", "Snowflake"),
-    choice("spark", "Spark SQL", "Spark SQL"),
-    choice("duckdb", "DuckDB", "DuckDB"),
+    choice("db2", "DB2", "DB2"),
+    choice("hive", "Hive", "Hive"),
+    choice("singlestore", "SingleStoreDB", "SingleStoreDB"),
+    choice("trino", "Trino", "Trino"),
 ];
 
 const HTML_MODES: &[Choice] = &[
@@ -240,6 +240,11 @@ const TIMESTAMP_UNITS: &[Choice] = &[
     choice("us", "微秒", "Microseconds"),
 ];
 
+const REGEX_MODES: &[Choice] = &[
+    choice("match", "匹配", "Match"),
+    choice("replace", "替换", "Replace"),
+];
+
 const CSS_COLOR_FORMATS: &[Choice] = &[
     choice("hex", "HEX", "HEX"),
     choice("rgb", "RGB", "RGB"),
@@ -249,6 +254,63 @@ const CSS_COLOR_FORMATS: &[Choice] = &[
 // ---------------------------------------------------------------------------
 // 工具字段
 // ---------------------------------------------------------------------------
+
+/// 文件类工具的输入选择器。
+#[derive(Clone, Copy, Debug)]
+pub struct FilePicker {
+    pub zh: &'static str,
+    pub en: &'static str,
+    pub extensions: &'static [&'static str],
+    pub folder: bool,
+}
+
+/// 返回该工具需要的文件/文件夹选择器。
+pub fn file_picker(id: &str) -> Option<FilePicker> {
+    match id {
+        "certificate_decoder" => Some(FilePicker {
+            zh: "选择证书文件",
+            en: "Choose a certificate",
+            extensions: &["pem", "crt", "cer", "der"],
+            folder: false,
+        }),
+        "public_key_decoder" => Some(FilePicker {
+            zh: "选择公钥文件",
+            en: "Choose a public key",
+            extensions: &["pem", "pub", "der"],
+            folder: false,
+        }),
+        "image_converter" | "png_compressor" | "image_metadata" | "color_blindness_simulator" => {
+            Some(FilePicker {
+                zh: "选择图片",
+                en: "Choose an image",
+                extensions: &["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"],
+                folder: false,
+            })
+        }
+        "video_to_gif" => Some(FilePicker {
+            zh: "选择视频",
+            en: "Choose a video",
+            extensions: &["mp4", "mov", "webm", "avi", "mkv", "wmv"],
+            folder: false,
+        }),
+        "folder_analyzer" => Some(FilePicker {
+            zh: "选择文件夹",
+            en: "Choose a folder",
+            extensions: &[],
+            folder: true,
+        }),
+        "text_editor" => Some(FilePicker {
+            zh: "打开文本文件",
+            en: "Open a text file",
+            extensions: &[
+                "txt", "md", "json", "yaml", "yml", "toml", "xml", "csv", "log", "rs", "ts", "tsx",
+                "js", "css", "html",
+            ],
+            folder: false,
+        }),
+        _ => None,
+    }
+}
 
 /// 按工具 id 返回配置字段；无配置的工具返回空表。
 pub fn fields(id: &str) -> Vec<FieldSpec> {
@@ -322,6 +384,65 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
             FieldKind::Segmented(DIRECTION),
             FieldDefault::Text("encode"),
         )],
+        "regex_tester" => vec![
+            field(
+                "mode",
+                "模式",
+                "Mode",
+                FieldKind::Segmented(REGEX_MODES),
+                FieldDefault::Text("match"),
+            ),
+            field(
+                "pattern",
+                "表达式",
+                "Pattern",
+                FieldKind::Text {
+                    placeholder_zh: "输入正则表达式",
+                    placeholder_en: "Enter a regular expression",
+                    width: 240.0,
+                },
+                FieldDefault::Text(""),
+            ),
+            field(
+                "replacement",
+                "替换为",
+                "Replace with",
+                FieldKind::Text {
+                    placeholder_zh: "支持 $1 / $name",
+                    placeholder_en: "Supports $1 / $name",
+                    width: 240.0,
+                },
+                FieldDefault::Text(""),
+            ),
+            field(
+                "ignore_case",
+                "忽略大小写",
+                "Ignore case",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "multiline",
+                "多行",
+                "Multiline",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "dotall",
+                "点匹配换行",
+                "Dot matches newline",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "extended",
+                "忽略空白",
+                "Ignore whitespace",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+        ],
         "xml_xsd_tester" => vec![],
         "json_formatter" => vec![
             field(
@@ -339,22 +460,13 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldDefault::Bool(false),
             ),
         ],
-        "json_minifier" => vec![
-            field(
-                "sort_keys",
-                "键排序",
-                "Sort keys",
-                FieldKind::Toggle,
-                FieldDefault::Bool(false),
-            ),
-            field(
-                "strip_comments",
-                "移除注释",
-                "Strip comments",
-                FieldKind::Toggle,
-                FieldDefault::Bool(false),
-            ),
-        ],
+        "json_minifier" => vec![field(
+            "sort_keys",
+            "键排序",
+            "Sort keys",
+            FieldKind::Toggle,
+            FieldDefault::Bool(false),
+        )],
         "sql_formatter" => vec![
             field(
                 "dialect",
@@ -606,6 +718,17 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldKind::Select(HASH_ENCODINGS),
                 FieldDefault::Text("hex"),
             ),
+            field(
+                "secret",
+                "密钥",
+                "Secret",
+                FieldKind::Secret {
+                    placeholder_zh: "HMAC 密钥",
+                    placeholder_en: "HMAC secret",
+                    width: 220.0,
+                },
+                FieldDefault::Text(""),
+            ),
         ],
         "otp_generator" => vec![
             field(
@@ -636,6 +759,17 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                     step: 1.0,
                 },
                 FieldDefault::Number(30.0),
+            ),
+            field(
+                "counter",
+                "HOTP 计数器",
+                "HOTP counter",
+                FieldKind::Number {
+                    min: 0.0,
+                    max: 1_000_000.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(0.0),
             ),
         ],
         "aes_crypto" => vec![
@@ -692,33 +826,13 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldDefault::Number(85.0),
             ),
         ],
-        "png_compressor" => vec![
-            field(
-                "level",
-                "压缩级别",
-                "Level",
-                FieldKind::Select(PNG_LEVELS),
-                FieldDefault::Text("3"),
-            ),
-            field(
-                "lossy",
-                "有损",
-                "Lossy",
-                FieldKind::Toggle,
-                FieldDefault::Bool(false),
-            ),
-            field(
-                "quality",
-                "有损质量",
-                "Lossy quality",
-                FieldKind::Number {
-                    min: 10.0,
-                    max: 100.0,
-                    step: 1.0,
-                },
-                FieldDefault::Number(80.0),
-            ),
-        ],
+        "png_compressor" => vec![field(
+            "level",
+            "压缩级别",
+            "Level",
+            FieldKind::Select(PNG_LEVELS),
+            FieldDefault::Text("3"),
+        )],
         "video_to_gif" => vec![
             field(
                 "fps",

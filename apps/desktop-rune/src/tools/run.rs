@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::logic;
 use crate::tools::backend;
+use crate::tools::media;
 use crate::tools::{Outcome, Preview};
 
 type Values = std::collections::BTreeMap<&'static str, Value>;
@@ -44,14 +45,19 @@ fn ok(text: impl Into<String>) -> Result<Outcome, String> {
 /// # Errors
 ///
 /// 输入非法、格式解析失败或工具尚未接入时返回可展示的错误。
-pub fn execute(id: &str, input: &str, values: &Values) -> Result<Outcome, String> {
+pub fn execute(
+    id: &str,
+    input: &str,
+    values: &Values,
+    file: Option<&std::path::Path>,
+) -> Result<Outcome, String> {
     match id {
         "base64_codec" => base64(input, values),
         "gzip_codec" => gzip(input, values),
         "html_codec" => html(input, values),
         "jwt_parser" => jwt(input),
         "basic_auth_generator" => basic_auth(input, values),
-        "regex_tester" => regex(input, values, false),
+        "regex_tester" => regex(input, values, param_str(values, "mode") == "replace"),
         "json_formatter" => json_format(input, values, false),
         "json_minifier" => json_format(input, values, true),
         "sql_formatter" => sql(input, values),
@@ -79,6 +85,17 @@ pub fn execute(id: &str, input: &str, values: &Values) -> Result<Outcome, String
         "duplicate_detector" => duplicates(input, values),
         "text_compare" => text_compare(input, values),
         "json_repair" => json_repair(input),
+        "image_metadata" => media::image_metadata(file, input),
+        "image_converter" => media::image_convert(file, values),
+        "png_compressor" => media::png_compress(file, values),
+        "folder_analyzer" => media::folder_analyze(file, values),
+        "certificate_decoder" => media::certificate(file, input),
+        "public_key_decoder" => media::public_key(file, input),
+        "color_blindness_simulator" => media::color_blindness(file, values),
+        "xml_xsd_tester" => media::xsd(input),
+        "ip_parser" => media::ip_parser(input),
+        "video_to_gif" => media::video_to_gif(file, values),
+        "text_editor" => ok(input.to_string()),
         other => Err(format!("tool '{other}' is not wired yet")),
     }
 }
@@ -410,10 +427,10 @@ fn password(values: &Values) -> Result<Outcome, String> {
     })
 }
 
-#[allow(clippy::format_push_string)]
 fn qrcode(input: &str, values: &Values) -> Result<Outcome, String> {
     use qrcode::EcLevel;
     use qrcode::QrCode;
+
     if input.is_empty() {
         return ok("");
     }
@@ -425,27 +442,49 @@ fn qrcode(input: &str, values: &Values) -> Result<Outcome, String> {
     };
     let code = QrCode::with_error_correction_level(input.as_bytes(), ec)
         .map_err(|error| error.to_string())?;
-    let width = code.width();
+    let modules = code.width();
+    let margin = param_usize(values, "margin").min(16);
+    let target = param_usize(values, "size").clamp(64, 1024);
+    let cells = modules + margin * 2;
+    let scale = (target / cells).max(2) as u32;
+    let side = cells as u32 * scale;
+    let mut pixels = vec![255_u8; side as usize * side as usize * 4];
     let colors = code.to_colors();
-    let mut svg = String::new();
-    svg.push_str(&format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {width}" shape-rendering="crispEdges"><rect width="{width}" height="{width}" fill="#ffffff"/><path fill="#000000" d=""##
-    ));
-    for y in 0..width {
-        for x in 0..width {
-            if colors[y * width + x] == qrcode::Color::Dark {
-                svg.push_str(&format!("M{x},{y}h1v1h-1z"));
+    for y in 0..modules {
+        for x in 0..modules {
+            if colors[y * modules + x] != qrcode::Color::Dark {
+                continue;
+            }
+            let px = (x + margin) as u32 * scale;
+            let py = (y + margin) as u32 * scale;
+            for dy in 0..scale {
+                for dx in 0..scale {
+                    let offset = (((py + dy) * side + px + dx) * 4) as usize;
+                    pixels[offset..offset + 4].copy_from_slice(&[0, 0, 0, 255]);
+                }
             }
         }
     }
-    svg.push_str(r#""/></svg>"#);
+    let image = image::RgbaImage::from_raw(side, side, pixels)
+        .ok_or_else(|| "QR image buffer size mismatch".to_string())?;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut cursor, image::ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    let bytes = cursor.into_inner();
     Ok(Outcome {
-        text: String::new(),
-        status: Some(format!(
-            "{width} × {width} modules · {}",
-            param_str(values, "ec")
-        )),
-        preview: Preview::Qr(svg),
+        text: format!(
+            "{modules} × {modules} modules\nEC: {}\n{side} × {side} px\n{} B",
+            param_str(values, "ec"),
+            bytes.len()
+        ),
+        status: Some(format!("{modules} modules · {} B", bytes.len())),
+        preview: Preview::File {
+            bytes,
+            name: "qrcode.png".to_string(),
+            filter: "PNG image",
+            extensions: &["png"],
+        },
     })
 }
 

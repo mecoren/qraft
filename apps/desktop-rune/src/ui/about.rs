@@ -194,7 +194,7 @@ fn info(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                     theme,
                     lang,
                 ))
-                .child(kv("UI 框架", "Rune 0.0.1 (rune-kit)", theme, lang))
+                .child(kv(bi(lang, "UI 框架", "UI framework"), "Rune 0.0.1 (rune-kit)", theme, lang))
                 .child(kv(
                     bi(lang, "工具引擎", "Tool engine"),
                     "qraft-core 0.3.8",
@@ -230,7 +230,15 @@ fn info(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
             rune::text(format!(
                 "{} {}",
                 bi(app.lang, "当前主题", "Current palette"),
-                app.palette.as_str()
+                match app.palette {
+                    crate::theme::PaletteId::System => bi(app.lang, "跟随系统", "System"),
+                    crate::theme::PaletteId::Obsidian => bi(app.lang, "黑曜石", "Obsidian"),
+                    crate::theme::PaletteId::DeepSea => bi(app.lang, "深海", "Deep sea"),
+                    crate::theme::PaletteId::Twilight => bi(app.lang, "暮光", "Twilight"),
+                    crate::theme::PaletteId::EmeraldNight => bi(app.lang, "翡翠夜", "Emerald night"),
+                    crate::theme::PaletteId::Daylight => bi(app.lang, "日光", "Daylight"),
+                    crate::theme::PaletteId::Custom => bi(app.lang, "自定义", "Custom"),
+                }
             ))
             .font(ui::SMALL)
             .color(theme.muted_foreground),

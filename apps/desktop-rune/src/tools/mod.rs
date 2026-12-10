@@ -6,6 +6,7 @@
 
 pub mod backend;
 pub mod fields;
+pub mod media;
 pub mod run;
 
 use std::collections::BTreeMap;
@@ -32,6 +33,13 @@ pub enum Preview {
     Color(rune::Color),
     /// 键值行（元数据/摘要）。
     Rows(Vec<(String, String)>),
+    /// 可保存的二进制结果（图片、GIF）。
+    File {
+        bytes: Vec<u8>,
+        name: String,
+        filter: &'static str,
+        extensions: &'static [&'static str],
+    },
 }
 
 /// 一次执行的输出。
@@ -45,6 +53,8 @@ pub struct Outcome {
 /// 单个工具的会话状态。
 pub struct ToolState {
     pub id: &'static str,
+    /// 文件类工具的输入路径（图片 / PDF / 视频 / 文件夹）。
+    pub file: Option<std::path::PathBuf>,
     pub input: TextEdit,
     /// 第二个输入区（XML+XSD、A/B 比对）；UI 只在规格要求时渲染。
     pub second: TextEdit,
@@ -98,6 +108,7 @@ impl ToolState {
         }
         Self {
             id,
+            file: None,
             input: TextEdit::new(""),
             second: TextEdit::new(""),
             output: TextEdit::new(""),
@@ -133,6 +144,7 @@ impl ToolState {
 
     /// 清空输入与输出。
     pub fn clear(&mut self) {
+        self.file = None;
         self.input = TextEdit::new("");
         self.output = TextEdit::new("");
         self.output_text.clear();
@@ -221,6 +233,7 @@ pub fn execute_current(app: &mut QraftApp) {
         format!("{}\n---\n{}", state.input.text, state.second.text)
     };
     let values = state.snapshot_values();
+    let file = state.file.clone();
     let tool_id = state.id;
     state.running = true;
     state.error = None;
@@ -229,7 +242,7 @@ pub fn execute_current(app: &mut QraftApp) {
 
     let spawned = rune::task::spawn("qraft tool execution", move || {
         let started = Instant::now();
-        let result = run::execute(tool_id, &input, &values);
+        let result = run::execute(tool_id, &input, &values, file.as_deref());
         let duration_ms = started.elapsed().as_millis() as u64;
         if let Ok(outcome) = &result {
             prefs::append_history(tool_id, &input, &outcome.text, duration_ms);

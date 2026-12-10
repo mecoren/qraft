@@ -63,7 +63,17 @@ oxipng = { version = "9", default-features = false, features = ["parallel", "zop
 libdeflater = "=1.25.2"
 gif = "0.13"
 qrcode = "0.14"
+image-webp = "0.2.5"
+walkdir = "2"
+x509-parser = "0.16"
 uuid = { version = "1", features = ["v4", "v7"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+] }
 
 [patch.crates-io]
 wgpu-hal = { path = "../../../rune-dev/vendor/wgpu-hal" }

@@ -6,14 +6,16 @@
 
 use std::time::Duration;
 
-use rune::{AppHandle, ColorScheme, Cx, El, Key, KeyEvent, TextEdit, Titlebar, Tx, col};
+use rune::{
+    AppHandle, ColorScheme, Cx, El, ImageCache, Key, KeyEvent, TextEdit, Titlebar, Tx, Waker, col,
+};
 
 use crate::catalog;
 use crate::i18n::{Lang, bi};
 use crate::prefs::Prefs;
 use crate::theme::{PaletteId, Theme, parse_accent};
 use crate::tools::{ToolState, ToolStore};
-use crate::ui;
+use crate::ui::{self, glyph};
 
 /// 页面路由（设置/关于是浮层，不占页面）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -82,18 +84,20 @@ pub struct QraftApp {
     pub next_toast: u64,
     pub handle: Option<AppHandle<QraftApp>>,
     /// 剪贴板建议（工具 id + 原因），由窗口激活时刷新。
-    #[allow(dead_code)]
     pub clipboard_tool: Option<&'static str>,
-    #[allow(dead_code)]
     pub clipboard_reason: Option<String>,
+    /// 触发建议的剪贴板原文，打开建议工具时填入输入框。
+    pub clipboard_text: String,
     /// 命令面板当前选中项。
-    pub palette_selected: usize,
+    pub palette_selected: Option<usize>,
     /// 搜索模式：false = 工具，true = 功能（工具 + 设置 + 页面）。
     pub search_feature_mode: bool,
     /// 历史页清空确认。
     pub history_confirm: bool,
     /// 上次应用的 UI 缩放（字体档位），避免每帧重复调用 `cx.zoom`。
     pub applied_scale: std::cell::Cell<f32>,
+    /// 图片解码缓存（二维码/图片预览），由  注入 waker。
+    pub image_cache: Option<ImageCache>,
 }
 
 impl Default for QraftApp {
@@ -120,10 +124,12 @@ impl Default for QraftApp {
             handle: None,
             clipboard_tool: None,
             clipboard_reason: None,
-            palette_selected: 0,
+            clipboard_text: String::new(),
+            palette_selected: None,
             search_feature_mode: true,
             history_confirm: false,
             applied_scale: std::cell::Cell::new(1.0),
+            image_cache: None,
         }
     }
 }
@@ -199,6 +205,7 @@ impl QraftApp {
 
     pub fn open_overlay(&mut self, overlay: Overlay) {
         self.overlay = Some(overlay);
+        self.palette_selected = None;
         if overlay == Overlay::Search {
             self.search_query = TextEdit::new("");
         } else if overlay == Overlay::Palette {
@@ -239,6 +246,30 @@ impl QraftApp {
         self.tools.ensure(tool_id)
     }
 
+    /// 把文件送入当前工具；文本编辑器同时载入内容。
+    pub fn set_file(&mut self, tool_id: &'static str, path: std::path::PathBuf) {
+        if tool_id == "text_editor"
+            && let Ok(text) = std::fs::read_to_string(&path)
+        {
+            self.tool_state(tool_id).input = TextEdit::new(text);
+        }
+        self.tool_state(tool_id).file = Some(path);
+    }
+
+    /// 打开剪贴板建议的工具并填入剪贴板文本。
+    pub fn open_clipboard_suggestion(&mut self) {
+        let Some(tool_id) = self.clipboard_tool.take() else {
+            return;
+        };
+        let text = std::mem::take(&mut self.clipboard_text);
+        self.clipboard_reason = None;
+        self.open_tool(tool_id);
+        if !text.is_empty() {
+            let state = self.tool_state(tool_id);
+            state.input = TextEdit::new(text);
+        }
+    }
+
     /// 全局快捷键；返回 true 表示消费。
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         let primary = event.mods.cmd;
@@ -269,6 +300,111 @@ impl QraftApp {
             _ => false,
         }
     }
+}
+
+/// 剪贴板建议条。
+fn clipboard_bar(app: &QraftApp, theme: &Theme, tool_id: &'static str) -> El {
+    let lang = app.lang;
+    let entry = crate::catalog::by_id(tool_id);
+    let reason = app.clipboard_reason.as_deref().map_or_else(
+        || bi(lang, "检测到可处理的内容", "Clipboard content detected").to_string(),
+        |key| {
+            match key {
+                "chrome.detect.reason_pem" => bi(
+                    lang,
+                    "剪贴板是一张证书",
+                    "The clipboard holds a certificate",
+                ),
+                "chrome.detect.reason_key_pem" => bi(
+                    lang,
+                    "剪贴板是一段 PEM 密钥",
+                    "The clipboard holds a PEM key",
+                ),
+                "chrome.detect.reason_jwt" => {
+                    bi(lang, "剪贴板是一个 JWT", "The clipboard holds a JWT")
+                }
+                "chrome.detect.reason_timestamp" => bi(
+                    lang,
+                    "剪贴板像时间戳",
+                    "The clipboard looks like a timestamp",
+                ),
+                "chrome.detect.reason_hash" => {
+                    bi(lang, "剪贴板像哈希值", "The clipboard looks like a hash")
+                }
+                "chrome.detect.reason_url" => {
+                    bi(lang, "剪贴板是一个 URL", "The clipboard holds a URL")
+                }
+                "chrome.detect.reason_json" => {
+                    bi(lang, "剪贴板是 JSON", "The clipboard holds JSON")
+                }
+                "chrome.detect.reason_base64" => {
+                    bi(lang, "剪贴板像 Base64", "The clipboard looks like Base64")
+                }
+                "chrome.detect.reason_url_encoded" => bi(
+                    lang,
+                    "剪贴板像 URL 编码文本",
+                    "The clipboard looks URL-encoded",
+                ),
+                _ => bi(lang, "检测到可处理的内容", "Clipboard content detected"),
+            }
+            .to_string()
+        },
+    );
+    let name = entry.map_or(tool_id, |entry| crate::catalog::name(entry, lang));
+    rune::row()
+        .key("clipboard-bar")
+        .w_full()
+        .h(36.0)
+        .items_center()
+        .gap(10.0)
+        .px(12.0)
+        .fill(theme.primary.alpha(if theme.light { 0.08 } else { 0.14 }))
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.primary.alpha(0.25))
+        .child(glyph(&crate::catalog::icons::Sparkles, 15.0, theme.primary))
+        .child(
+            rune::text(format!("{reason} · {name}"))
+                .font(ui::SMALL)
+                .color(theme.foreground)
+                .grow(1.0)
+                .truncate(),
+        )
+        .child(
+            rune::row()
+                .h(22.0)
+                .items_center()
+                .gap(4.0)
+                .px(8.0)
+                .radius(4.0)
+                .fill(theme.primary)
+                .cursor(rune::Cursor::Pointer)
+                .on_press(|app: &mut QraftApp| app.open_clipboard_suggestion())
+                .child(
+                    rune::text(bi(lang, "打开", "Open"))
+                        .font(ui::SMALL)
+                        .color(theme.primary_foreground),
+                ),
+        )
+        .child(
+            rune::el()
+                .key("clipboard-dismiss")
+                .role("button")
+                .label(bi(lang, "忽略", "Dismiss").to_string())
+                .focusable(true)
+                .size(22.0, 22.0)
+                .center()
+                .radius(4.0)
+                .hover(theme.foreground.alpha(0.08))
+                .on_press(|app: &mut QraftApp| {
+                    app.clipboard_tool = None;
+                    app.clipboard_reason = None;
+                    app.clipboard_text.clear();
+                })
+                .child(glyph(
+                    &crate::catalog::icons::X,
+                    12.0,
+                    theme.muted_foreground,
+                )),
+        )
 }
 
 /// 根视图。
@@ -314,14 +450,48 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         .child(sidebar)
         .child(main);
 
-    let base = col()
+    let mut base = col()
         .key("app-root")
         .w_full()
         .h_full()
         .min_h(0.0)
         .fill(theme.background)
-        .child(titlebar)
-        .child(body);
+        .child(titlebar);
+    if let Some(tool_id) = app.clipboard_tool {
+        base = base.child(clipboard_bar(app, &theme, tool_id));
+    }
+    let base = base
+        .child(body)
+        .on_window_focus(|app: &mut QraftApp, focused, tx| {
+            if focused && app.prefs.smart_detection {
+                tx.read_clipboard(|app: &mut QraftApp, content, _tx| {
+                    let text = content.text().to_string();
+                    let detection = crate::logic::clipboard_detect::detect(&text);
+                    if let Some(first) = detection.first() {
+                        app.clipboard_tool = Some(first.tool_id);
+                        app.clipboard_reason = Some(first.reason.to_string());
+                        app.clipboard_text = text;
+                    } else {
+                        app.clipboard_tool = None;
+                        app.clipboard_reason = None;
+                        app.clipboard_text.clear();
+                    }
+                });
+            }
+        })
+        .on_drop_files(|app: &mut QraftApp, files, _tx| {
+            let Some(path) = files.first().cloned() else {
+                return;
+            };
+            if let Some(tool_id) = app.current_tool
+                && crate::tools::fields::file_picker(tool_id).is_some()
+            {
+                app.set_file(tool_id, path);
+            } else {
+                app.open_tool("text_editor");
+                app.set_file("text_editor", path);
+            }
+        });
 
     let mut overlays = layers;
     if let Some(overlay) = app.overlay {
@@ -353,6 +523,11 @@ pub const SCENES: &[Scene] = &[
     }),
     ("base64", |app| app.open_tool("base64_codec")),
     ("json", |app| app.open_tool("json_formatter")),
+    ("qr", |app| {
+        app.open_tool("qrcode_tool");
+        let state = app.tool_state("qrcode_tool");
+        state.input = TextEdit::new("https://qraft.dev");
+    }),
     ("settings", |app| {
         app.page = Page::Welcome;
         app.overlay = Some(Overlay::Settings);
@@ -376,6 +551,14 @@ pub const SCENES: &[Scene] = &[
     ("extensions", |app| {
         app.page = Page::Extensions;
     }),
+    ("en", |app| {
+        app.set_lang(Lang::EnUs);
+    }),
+    ("settings-tools", |app| {
+        app.page = Page::Welcome;
+        app.overlay = Some(Overlay::Settings);
+        app.settings_section = SettingsSection::Tools;
+    }),
 ];
 
 /// 主窗口 spec（`main.rs` 与测试共用）。
@@ -385,8 +568,14 @@ pub fn spec() -> rune::AppSpec<QraftApp> {
         min_size: Some((800.0, 600.0)),
         families: ("Segoe UI", "Cascadia Code"),
         on_key: Some(QraftApp::on_key),
+        setup: Some(setup_images),
         ..rune::AppSpec::new("Qraft", (1200.0, 800.0), QraftApp::default, view)
     }
+}
+
+/// 注入图片缓存需要的 waker（窗口首帧前调用一次）。
+fn setup_images(app: &mut QraftApp, waker: Waker) {
+    app.image_cache = Some(ImageCache::new(waker));
 }
 
 /// 运行入口参数（`main.rs` 只做装配）。
