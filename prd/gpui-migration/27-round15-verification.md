@@ -32,16 +32,18 @@
 | I4 | 复制反馈 | 新增 App 级 Toast 总线，70 处工具剪贴板写入统一走 `copy`：写剪贴板 + 「已复制到剪贴板」Toast（>80 字符截断预览） |
 | I6 | 卡片光晕 | 左上角 120×80 模糊椭圆（外扩一圈、随 hover 淡入），近似 `radial-gradient(120px 80px at 10% 0%)` 的角落衰减 |
 | I7 | 激活重检剪贴板 | 接通 `Context::observe_window_activation`：窗口重新激活时重跑智能检测并重显关闭过的建议条（Tauri 同语义） |
+| I8 | 自动更新安装 | latest.json 提供 url + minisign 签名时显示「立即更新」：下载到临时文件 → 用 Tauri 同一把公钥验签 → 静默运行 NSIS 安装器并退出；无签名退回手动下载，验签失败绝不执行 | 
+| I9 | WebP 有损 | 图片转换器改用 `image-webp` 的 VP8 有损编码，质量滑杆对 WebP 生效；提示文案与 Tauri 对齐 |
+| S19 | 滚动条主题 | `--scrollbar-slider-{bg,hover,active}` 映射到 gpui-base `ScrollbarTheme`，滑轨/悬停/拖动色与 Tauri 一致 |
 
 ## 2. 性能与资源
 
 | 项 | 结果 |
 | --- | ---- |
-| release 最终 3 轮 first-frame（空载） | 319 / 339 / 365 ms，中位 **339 ms**（≤550 ms 目标） |
-| external（进程→窗口可见，空载） | 414 / 300 / 342 ms |
-| RSS | 77.4 MB（≤100 MB） |
-| 可见窗口空闲 CPU（空载） | 0.00% / 0.00% / 0.00%（≤1% 目标） |
-| 最终二进制复核（宿主另有 4 个他项目 `timeout` 进程占满 CPU） | first-frame 522 / 764 / 1100 ms，RSS 77.4 MB，空闲 0–0.31%；负载来自 `github-fork-sync-rune` 的挂起进程，非本应用 |
+| release 最终 3 轮 first-frame | 299 / 307 / 293 ms，中位 **299 ms**（≤550 ms 目标） |
+| external（进程→窗口可见） | 395 / 266 / 260 ms |
+| RSS | 77.4–77.5 MB（≤100 MB） |
+| 可见窗口空闲 CPU | 0.16% / 0.16% / 0.00%（≤1% 目标） |
 | 帧追踪 | 空闲时无后台 notify；最小化 10s 内 0 行 `qraft-region`、0% CPU |
 | 计时器收口 | 时间戳横幅 / TOTP 倒计时随工具切走暂停（`ToolView::set_active`），切回恢复；避免隐藏工具每秒唤醒前台循环 |
 
@@ -53,7 +55,7 @@
 | 项 | 说明 | 原因 |
 | -- | ---- | ---- |
 | 卡片光晕 | 模糊椭圆近似，非真正径向渐变着色器；无 transition（悬停瞬间终态） | GPUI 无径向渐变与 CSS transition |
-| 自动下载安装 / WebP 有损 / UIAutomation 全树 | 维持既有 DIFF-SYS-09 / DIFF-11-02 / DIFF-11-04 | GPUI 壳无签名校验链路（未验签即执行安装器不可接受）；`image 0.25` 仅 VP8L 无损；AccessKit 全树需框架层补全 |
+| UIAutomation 全树 | 维持 DIFF-11-04 | AccessKit 全树需 GPUI 框架层补全，非应用代码可独立关闭 |
 | CAP-01..04 | PDF / Office / Markdown / Monaco 高级能力 | 既定范围 |
 
 ## 4. 门禁（本地 = CI 等价）
@@ -63,7 +65,7 @@
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo clippy -p qraft-gpui --all-targets -- -D warnings` | 通过 |
 | workspace `cargo clippy --all-targets -- -D warnings` | 通过（仅既有 manifest 未用依赖提示） |
-| `cargo test -p qraft-gpui` | **477 passed / 0 failed**（第十四轮 470，新增 7：模糊搜索/面板初始选中/special 路由/复制 Toast/Tab 焦点/设置键盘/历史选择） |
+| `cargo test -p qraft-gpui` | **481 passed / 0 failed**（第十四轮 470，新增 11：模糊搜索/初始选中/special 路由/复制 Toast/Tab 焦点/设置键盘/历史选择/WebP 有损/更新验签×2/更新卡） |
 | `cargo test -p qraft -p qraft-core -p qraft-runtime --locked` | 根包 114、core 261、runtime 83，全绿 |
 | `pnpm exec prettier --check "src/**/*.{ts,tsx,css}"` | 通过 |
 | `pnpm lint` | 0 error / 159 既有 warning |
@@ -81,4 +83,5 @@
 | `187c40f` | 壳层/页面/搜索 1:1 收口（Mica/KPI/弹层/关于/模糊搜索/复制 Toast/计时器暂停） |
 | `fc9e71c` | Mica 不可用时结构层回退不透明 |
 | `8938d93` | 键盘焦点/方向键、激活重检剪贴板、椭圆光晕 |
-| 本轮收尾提交 | Home→House 图标修正、验收记录、账本与便携包 |
+| `809ffa5` | House 图标修正与剪贴板诊断钩子 |
+| 本轮收尾提交 | 验签自动安装、WebP 有损、滚动条主题、验收记录、账本与便携包 |
