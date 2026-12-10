@@ -1,0 +1,6 @@
+[
+  {"t": 0.2, "type": "click", "key": "input"},
+  {"t": 0.4, "type": "type", "text": "hello"},
+  {"t": 0.8, "type": "click", "key": "run-action"},
+  {"t": 1.6, "type": "mark", "name": "done"}
+]

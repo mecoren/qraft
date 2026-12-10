@@ -1,0 +1,980 @@
+//! 工具执行分发（纯函数，后台线程调用）。
+//!
+//! 每个工具从这里进入：先取参数，再调用 qraft-core（有 `backend_id` 的工具）
+//! 或 `crate::logic` 的同语义纯逻辑。UI 不参与规则。
+
+use std::io::{Read as _, Write as _};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE};
+use serde_json::Value;
+
+use crate::logic;
+use crate::tools::backend;
+use crate::tools::{Outcome, Preview};
+
+type Values = std::collections::BTreeMap<&'static str, Value>;
+
+fn param_str<'a>(values: &'a Values, key: &str) -> &'a str {
+    values.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn param_bool(values: &Values, key: &str) -> bool {
+    values.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn param_usize(values: &Values, key: &str) -> usize {
+    values
+        .get(key)
+        .and_then(Value::as_f64)
+        .map_or(0, |value| value.max(0.0) as usize)
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn ok(text: impl Into<String>) -> Result<Outcome, String> {
+    Ok(Outcome {
+        text: text.into(),
+        status: None,
+        preview: Preview::None,
+    })
+}
+
+/// 执行入口。
+///
+/// # Errors
+///
+/// 输入非法、格式解析失败或工具尚未接入时返回可展示的错误。
+pub fn execute(id: &str, input: &str, values: &Values) -> Result<Outcome, String> {
+    match id {
+        "base64_codec" => base64(input, values),
+        "gzip_codec" => gzip(input, values),
+        "html_codec" => html(input, values),
+        "jwt_parser" => jwt(input),
+        "basic_auth_generator" => basic_auth(input, values),
+        "regex_tester" => regex(input, values, false),
+        "json_formatter" => json_format(input, values, false),
+        "json_minifier" => json_format(input, values, true),
+        "sql_formatter" => sql(input, values),
+        "xml_formatter" => xml(input, values),
+        "yaml_formatter" => yaml(input, values),
+        "toml_formatter" => toml(input),
+        "hash_calculator" => hash(input, values),
+        "lorem_ipsum" => lorem(values),
+        "password_generator" => password(values),
+        "qrcode_tool" => qrcode(input, values),
+        "uuid_generator" => uuid(values),
+        "ulid_generator" => ulid(values),
+        "nanoid_generator" => nanoid(values),
+        "hmac_generator" => hmac(input, values),
+        "otp_generator" => otp(input, values),
+        "aes_crypto" => aes(input, values),
+        "cron_parser" => cron(input, values),
+        "ipv4_subnet_calculator" => ipv4(input, values),
+        "json_csv_converter" => json_csv(input, values),
+        "timestamp_converter" => timestamp(input, values),
+        "number_base_converter" => number_base(input, values),
+        "json_array_table" => json_array_table(input),
+        "color_converter" => color(input, values),
+        "list_comparer" => list_compare(input, values),
+        "duplicate_detector" => duplicates(input, values),
+        "text_compare" => text_compare(input, values),
+        "json_repair" => json_repair(input),
+        other => Err(format!("tool '{other}' is not wired yet")),
+    }
+}
+
+fn base64(input: &str, values: &Values) -> Result<Outcome, String> {
+    let direction = match param_str(values, "direction") {
+        "decode" => "decode",
+        _ => "encode",
+    };
+    let mode = param_str(values, "mode");
+    let output = backend::run_text(
+        "base64_codec",
+        input,
+        &[
+            ("action", Value::String(direction.to_string())),
+            ("mode", Value::String(mode.to_string())),
+            ("url_safe", Value::Bool(param_bool(values, "url_safe"))),
+            ("strict", Value::Bool(param_bool(values, "strict"))),
+        ],
+    )?;
+    let status = output.meta.as_ref().map(|meta| {
+        format!(
+            "{} B in · {} B out · {} ms",
+            meta.input_bytes, meta.output_bytes, meta.duration_ms
+        )
+    });
+    Ok(Outcome {
+        text: output.text,
+        status,
+        preview: Preview::None,
+    })
+}
+
+fn gzip(input: &str, values: &Values) -> Result<Outcome, String> {
+    use flate2::Compression;
+    use flate2::read::GzDecoder;
+    use flate2::write::GzEncoder;
+
+    if input.is_empty() {
+        return ok("");
+    }
+    if param_str(values, "direction") == "decompress" {
+        let bytes = STANDARD
+            .decode(input.trim())
+            .or_else(|_| URL_SAFE.decode(input.trim()))
+            .map_err(|error| format!("invalid base64: {error}"))?;
+        let mut decoder = GzDecoder::new(bytes.as_slice());
+        let mut out = String::new();
+        decoder
+            .read_to_string(&mut out)
+            .map_err(|error| format!("gzip decode failed: {error}"))?;
+        return ok(out);
+    }
+    let level = param_usize(values, "level").clamp(1, 9) as u32;
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::new(level));
+    encoder
+        .write_all(input.as_bytes())
+        .map_err(|error| error.to_string())?;
+    let bytes = encoder.finish().map_err(|error| error.to_string())?;
+    Ok(Outcome {
+        status: Some(format!("{} B → {} B", input.len(), bytes.len())),
+        text: STANDARD.encode(bytes),
+        preview: Preview::None,
+    })
+}
+
+fn html(input: &str, values: &Values) -> Result<Outcome, String> {
+    if param_str(values, "direction") == "decode" {
+        return ok(logic::html_codec::decode(input));
+    }
+    let mode = match param_str(values, "mode") {
+        "non-ascii" => logic::html_codec::Mode::NonAscii,
+        "all" => logic::html_codec::Mode::All,
+        _ => logic::html_codec::Mode::Minimal,
+    };
+    ok(logic::html_codec::encode(input, mode))
+}
+
+fn jwt(input: &str) -> Result<Outcome, String> {
+    if input.trim().is_empty() {
+        return ok("");
+    }
+    let output = backend::run_text("jwt_parser", input, &[])?;
+    ok(output.text)
+}
+
+fn basic_auth(input: &str, values: &Values) -> Result<Outcome, String> {
+    if param_str(values, "direction") == "decode" {
+        let decoded = logic::basic_auth::decode(input).map_err(str::to_string)?;
+        return ok(format!("{}\n{}", decoded.user, decoded.password));
+    }
+    let (user, password) = input
+        .split_once(':')
+        .ok_or_else(|| "input must be 'user:password'".to_string())?;
+    ok(logic::basic_auth::encode(user, password))
+}
+
+fn regex(input: &str, values: &Values, replace: bool) -> Result<Outcome, String> {
+    let pattern = param_str(values, "pattern");
+    let mut flags = String::new();
+    if param_bool(values, "ignore_case") {
+        flags.push('i');
+    }
+    if param_bool(values, "multiline") {
+        flags.push('m');
+    }
+    if param_bool(values, "dotall") {
+        flags.push('s');
+    }
+    if param_bool(values, "extended") {
+        flags.push('x');
+    }
+    if pattern.is_empty() {
+        return Err("pattern must not be empty".to_string());
+    }
+    if replace {
+        let replacement = param_str(values, "replacement");
+        let regex = build_regex(pattern, &flags)?;
+        return ok(regex.replace_all(input, replacement).to_string());
+    }
+    let output = backend::run_text(
+        "regex_tester",
+        input,
+        &[
+            ("pattern", Value::String(pattern.to_string())),
+            ("flags", Value::String(flags)),
+        ],
+    )?;
+    let mut out = output.text;
+    if let Some(matches) = output
+        .extra
+        .as_ref()
+        .and_then(|extra| extra.get("matches"))
+        .and_then(Value::as_array)
+    {
+        out = format!("{} matches\n{}", matches.len(), out);
+    }
+    ok(out)
+}
+
+fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
+    let mut builder = regex::RegexBuilder::new(pattern);
+    builder.case_insensitive(flags.contains('i'));
+    builder.multi_line(flags.contains('m'));
+    builder.dot_matches_new_line(flags.contains('s'));
+    builder.ignore_whitespace(flags.contains('x'));
+    builder
+        .build()
+        .map_err(|error| format!("regex compile error: {error}"))
+}
+
+fn json_format(input: &str, values: &Values, minify: bool) -> Result<Outcome, String> {
+    if input.trim().is_empty() {
+        return ok("");
+    }
+    let indent = param_str(values, "indent");
+    let use_tabs = indent == "tab";
+    let indent_value = if use_tabs {
+        2
+    } else {
+        indent.parse::<u32>().unwrap_or(2)
+    };
+    let mut params = vec![
+        ("indent", Value::from(indent_value)),
+        ("use_tabs", Value::Bool(use_tabs)),
+        ("sort_keys", Value::Bool(param_bool(values, "sort_keys"))),
+    ];
+    if minify {
+        params.push(("minify", Value::Bool(true)));
+    }
+    let output = backend::run_text("json_formatter", input, &params)?;
+    let status = output.meta.as_ref().map(|meta| {
+        format!(
+            "{} B → {} B · {} ms",
+            meta.input_bytes, meta.output_bytes, meta.duration_ms
+        )
+    });
+    Ok(Outcome {
+        text: output.text,
+        status,
+        preview: Preview::None,
+    })
+}
+
+fn sql(input: &str, values: &Values) -> Result<Outcome, String> {
+    use logic::sql_fmt::{Indent, KeywordCase, SqlDialect};
+    let dialect = match param_str(values, "dialect") {
+        "mysql" => SqlDialect::MySql,
+        "postgresql" => SqlDialect::PostgreSql,
+        "sqlite" => SqlDialect::Sqlite,
+        "mariadb" => SqlDialect::MariaDb,
+        "tsql" => SqlDialect::TransactSql,
+        "plsql" => SqlDialect::PlSql,
+        "bigquery" => SqlDialect::BigQuery,
+        "db2" => SqlDialect::Db2,
+        "hive" => SqlDialect::Hive,
+        "singlestore" => SqlDialect::SingleStoreDb,
+        "trino" => SqlDialect::Trino,
+        _ => SqlDialect::StandardSql,
+    };
+    let indent = match param_str(values, "indent") {
+        "4" => Indent::Four,
+        "tab" => Indent::Tab,
+        _ => Indent::Two,
+    };
+    let case = if param_bool(values, "uppercase") {
+        KeywordCase::Upper
+    } else {
+        KeywordCase::Preserve
+    };
+    let out = logic::sql_fmt::format(input, dialect, case, indent, false)?;
+    ok(out)
+}
+
+fn xml(input: &str, values: &Values) -> Result<Outcome, String> {
+    use logic::xml_fmt::IndentMode;
+    let mode = match param_str(values, "indent") {
+        "4" => IndentMode::Four,
+        "tab" => IndentMode::Tab,
+        _ => IndentMode::Two,
+    };
+    let out = logic::xml_fmt::format_with(input, mode, param_bool(values, "attributes"))?;
+    ok(out)
+}
+
+#[allow(clippy::format_push_string)]
+fn yaml(input: &str, values: &Values) -> Result<Outcome, String> {
+    use logic::yaml_fmt::Indent;
+    let indent = match param_str(values, "indent") {
+        "4" => Indent::Four,
+        "tab" => Indent::Minify,
+        _ => Indent::Two,
+    };
+    let out = logic::yaml_fmt::format_with(input, param_bool(values, "sort_keys"), indent)
+        .map_err(|error| {
+            if let Some(line) = error.line {
+                format!("{} (line {line})", error.message)
+            } else {
+                error.message
+            }
+        })?;
+    if param_bool(values, "split_documents") {
+        let docs: Vec<&str> = out.split("\n---\n").collect();
+        if docs.len() > 1 {
+            let mut joined = String::new();
+            for (index, doc) in docs.iter().enumerate() {
+                if index > 0 {
+                    joined.push_str(&format!("\n// ---- document {} ----\n", index + 1));
+                }
+                joined.push_str(doc);
+            }
+            return ok(joined);
+        }
+    }
+    ok(out)
+}
+
+fn toml(input: &str) -> Result<Outcome, String> {
+    if input.trim().is_empty() {
+        return ok("");
+    }
+    let output = backend::run_text("toml_formatter", input, &[])?;
+    ok(output.text)
+}
+
+fn hash(input: &str, values: &Values) -> Result<Outcome, String> {
+    let encoding = param_str(values, "encoding");
+    let uppercase = param_bool(values, "uppercase");
+    let mut lines = Vec::new();
+    for algorithm in ["md5", "sha1", "sha256", "sha512", "blake3"] {
+        let output = backend::run_text(
+            "hash_calculator",
+            input,
+            &[("algorithm", Value::String(algorithm.to_string()))],
+        )?;
+        let mut value = output.text;
+        if encoding == "base64" {
+            let bytes = hex::decode(&value).map_err(|error| error.to_string())?;
+            value = STANDARD.encode(bytes);
+        } else if uppercase {
+            value = value.to_uppercase();
+        }
+        lines.push(format!("{}  {}", algorithm.to_uppercase(), value));
+    }
+    ok(lines.join("\n"))
+}
+
+fn lorem(values: &Values) -> Result<Outcome, String> {
+    use logic::lorem::Granularity;
+    let granularity = match param_str(values, "kind") {
+        "words" => Granularity::Words,
+        "sentences" => Granularity::Sentences,
+        _ => Granularity::Paragraphs,
+    };
+    let count = param_usize(values, "count").clamp(1, 999);
+    ok(logic::lorem::generate_with_os(
+        granularity,
+        count,
+        param_bool(values, "start_lorem"),
+    ))
+}
+
+fn password(values: &Values) -> Result<Outcome, String> {
+    use logic::password::{PasswordOptions, generate};
+    let mut options = PasswordOptions {
+        length: param_usize(values, "length").clamp(4, 256),
+        lower: true,
+        upper: param_bool(values, "uppercase"),
+        digits: param_bool(values, "digits"),
+        symbols: param_bool(values, "symbols"),
+        exclude_ambiguous: false,
+    };
+    if !options.upper && !options.digits && !options.symbols {
+        options.lower = true;
+    }
+    let count = param_usize(values, "count").clamp(1, 20);
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        out.push(generate(options).map_err(str::to_string)?);
+    }
+    Ok(Outcome {
+        text: out.join("\n"),
+        status: Some(format!(
+            "{} chars · {} bit",
+            options.length,
+            options.entropy()
+        )),
+        preview: Preview::None,
+    })
+}
+
+#[allow(clippy::format_push_string)]
+fn qrcode(input: &str, values: &Values) -> Result<Outcome, String> {
+    use qrcode::EcLevel;
+    use qrcode::QrCode;
+    if input.is_empty() {
+        return ok("");
+    }
+    let ec = match param_str(values, "ec") {
+        "L" => EcLevel::L,
+        "Q" => EcLevel::Q,
+        "H" => EcLevel::H,
+        _ => EcLevel::M,
+    };
+    let code = QrCode::with_error_correction_level(input.as_bytes(), ec)
+        .map_err(|error| error.to_string())?;
+    let width = code.width();
+    let colors = code.to_colors();
+    let mut svg = String::new();
+    svg.push_str(&format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {width}" shape-rendering="crispEdges"><rect width="{width}" height="{width}" fill="#ffffff"/><path fill="#000000" d=""##
+    ));
+    for y in 0..width {
+        for x in 0..width {
+            if colors[y * width + x] == qrcode::Color::Dark {
+                svg.push_str(&format!("M{x},{y}h1v1h-1z"));
+            }
+        }
+    }
+    svg.push_str(r#""/></svg>"#);
+    Ok(Outcome {
+        text: String::new(),
+        status: Some(format!(
+            "{width} × {width} modules · {}",
+            param_str(values, "ec")
+        )),
+        preview: Preview::Qr(svg),
+    })
+}
+
+fn uuid(values: &Values) -> Result<Outcome, String> {
+    let count = param_usize(values, "count").clamp(1, 1000);
+    let version = param_str(values, "version").to_string();
+    let output = backend::run_text(
+        "uuid_generator",
+        "",
+        &[
+            ("version", Value::String(version)),
+            ("count", Value::from(count)),
+        ],
+    )?;
+    ok(output.text)
+}
+
+fn ulid(values: &Values) -> Result<Outcome, String> {
+    let count = param_usize(values, "count").clamp(1, 1000);
+    let out: Vec<String> = (0..count).map(|_| logic::ulid::generate()).collect();
+    ok(out.join("\n"))
+}
+
+fn nanoid(values: &Values) -> Result<Outcome, String> {
+    let size = param_usize(values, "size").clamp(2, 255);
+    let count = param_usize(values, "count").clamp(1, 1000);
+    let alphabet = logic::nanoid::DEFAULT_ALPHABET;
+    let out: Vec<String> = (0..count)
+        .map(|_| logic::nanoid::generate(size, alphabet))
+        .collect();
+    ok(out.join("\n"))
+}
+
+fn hmac(input: &str, values: &Values) -> Result<Outcome, String> {
+    use logic::hmac::{Algorithm, Encoding, compute};
+    let algorithm = match param_str(values, "algorithm") {
+        "sha1" => Algorithm::Sha1,
+        "sha512" => Algorithm::Sha512,
+        "sha224" => Algorithm::Sha224,
+        "sha384" => Algorithm::Sha384,
+        _ => Algorithm::Sha256,
+    };
+    let encoding = match param_str(values, "encoding") {
+        "base64" => Encoding::Base64,
+        "base64url" => Encoding::Base64Url,
+        _ => Encoding::Hex,
+    };
+    let (message, secret) = input
+        .split_once('\n')
+        .ok_or_else(|| "input must be two lines: message, then secret".to_string())?;
+    ok(compute(message, secret, algorithm, encoding))
+}
+
+fn otp(input: &str, values: &Values) -> Result<Outcome, String> {
+    let secret = input.trim().replace(' ', "");
+    let key = base32_decode(&secret)?;
+    let digits = param_usize(values, "digits").clamp(6, 8);
+    let period = param_usize(values, "period").clamp(10, 120) as u64;
+    let mode = param_str(values, "mode");
+    let counter = if mode == "hotp" {
+        param_usize(values, "counter") as u64
+    } else {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_secs());
+        now / period
+    };
+    let code = hotp(&key, counter, digits);
+    let status = if mode == "hotp" {
+        Some(format!("HOTP counter {counter}"))
+    } else {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_secs());
+        Some(format!("expires in {}s", period - now % period))
+    };
+    Ok(Outcome {
+        text: code,
+        status,
+        preview: Preview::None,
+    })
+}
+
+fn hotp(key: &[u8], counter: u64, digits: usize) -> String {
+    use hmac::{Hmac, Mac};
+    use sha1::Sha1;
+    let Ok(mut mac) = <Hmac<Sha1> as Mac>::new_from_slice(key) else {
+        return String::new();
+    };
+    mac.update(&counter.to_be_bytes());
+    let digest = mac.finalize().into_bytes();
+    let offset = (digest[19] & 0x0f) as usize;
+    let binary = ((u32::from(digest[offset]) & 0x7f) << 24)
+        | (u32::from(digest[offset + 1]) << 16)
+        | (u32::from(digest[offset + 2]) << 8)
+        | u32::from(digest[offset + 3]);
+    let code = binary % 10u32.pow(digits as u32);
+    format!("{code:0digits$}")
+}
+
+fn base32_decode(input: &str) -> Result<Vec<u8>, String> {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut bits = 0_u64;
+    let mut bit_count = 0_u32;
+    let mut out = Vec::new();
+    for byte in input.bytes() {
+        if byte == b'=' {
+            break;
+        }
+        let value = ALPHABET
+            .iter()
+            .position(|candidate| *candidate == byte.to_ascii_uppercase())
+            .ok_or_else(|| "secret is not valid base32".to_string())? as u64;
+        bits = (bits << 5) | value;
+        bit_count += 5;
+        if bit_count >= 8 {
+            bit_count -= 8;
+            out.push(((bits >> bit_count) & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
+fn aes(input: &str, values: &Values) -> Result<Outcome, String> {
+    let key = param_str(values, "key");
+    let use_passphrase = param_str(values, "key_mode") != "raw";
+    let result = if param_str(values, "direction") == "decrypt" {
+        logic::aes::decrypt(input.trim(), key, use_passphrase)?
+    } else {
+        logic::aes::encrypt(input, key, use_passphrase)?
+    };
+    ok(result)
+}
+
+fn cron(input: &str, values: &Values) -> Result<Outcome, String> {
+    use chrono::Local;
+    use chrono_tz::Tz;
+    let count = param_usize(values, "count").clamp(1, 50);
+    let expression = input.trim();
+    if expression.is_empty() {
+        return ok("");
+    }
+    let include_seconds = expression.split_whitespace().count() == 6;
+    let schedule = logic::cron::Schedule::parse(expression, include_seconds)
+        .map_err(|error| error.0.to_string())?;
+    let timezone = param_str(values, "timezone").trim();
+    let now = Local::now();
+    let mut lines = vec![format!("Cron: {expression}")];
+    if timezone.is_empty() {
+        for time in schedule.upcoming(now, count) {
+            lines.push(time.format("%Y-%m-%d %H:%M:%S %:z").to_string());
+        }
+    } else {
+        let tz: Tz = timezone
+            .parse()
+            .map_err(|_| format!("unknown time zone: {timezone}"))?;
+        let aware = now.with_timezone(&tz);
+        for time in schedule.upcoming_in(aware, count) {
+            lines.push(format!("{} ({})", time.format("%Y-%m-%d %H:%M:%S %:z"), tz));
+        }
+    }
+    ok(lines.join("\n"))
+}
+
+fn ipv4(input: &str, values: &Values) -> Result<Outcome, String> {
+    let prefix = param_usize(values, "prefix").min(32);
+    let base = input.trim();
+    let expression = if base.contains('/') {
+        base.to_string()
+    } else {
+        format!("{base}/{prefix}")
+    };
+    let info = logic::ipv4::parse_cidr(&expression)
+        .ok_or_else(|| "invalid IPv4 address or prefix".to_string())?;
+    let mut lines = vec![
+        format!("Address:      {}", logic::ipv4::to_ip(info.ip)),
+        format!("Prefix:       /{}", info.prefix),
+        format!("Network:      {}", logic::ipv4::to_ip(info.network)),
+        format!("Netmask:      {}", logic::ipv4::to_ip(info.netmask)),
+        format!("Wildcard:     {}", logic::ipv4::to_ip(info.wildcard)),
+        format!("Broadcast:    {}", logic::ipv4::to_ip(info.broadcast)),
+        format!(
+            "Host range:   {} – {}",
+            logic::ipv4::to_ip(info.first_host),
+            logic::ipv4::to_ip(info.last_host)
+        ),
+        format!("Total:        {}", info.total_addrs),
+        format!("Usable hosts: {}", info.usable_hosts),
+        format!("Binary:       {}", logic::ipv4::to_binary(info.ip)),
+    ];
+    if param_bool(values, "show_hosts") && info.usable_hosts <= 256 {
+        lines.push(String::new());
+        lines.push("Hosts:".to_string());
+        for host in info.first_host..=info.last_host {
+            lines.push(logic::ipv4::to_ip(host));
+        }
+    }
+    ok(lines.join("\n"))
+}
+
+fn json_csv(input: &str, values: &Values) -> Result<Outcome, String> {
+    use logic::json_csv::{Delimiter, convert_csv_to_json, convert_json_to_csv};
+    let delimiter = match param_str(values, "delimiter") {
+        ";" => Delimiter::Semicolon,
+        "\\t" | "\t" => Delimiter::Tab,
+        "|" => Delimiter::Pipe,
+        _ => Delimiter::Comma,
+    };
+    if param_str(values, "direction") == "csv_to_json" {
+        let value = convert_csv_to_json(input, delimiter, param_bool(values, "headers"), true)?;
+        return ok(value);
+    }
+    ok(convert_json_to_csv(input, delimiter, false)?)
+}
+
+fn timestamp(input: &str, values: &Values) -> Result<Outcome, String> {
+    use chrono::{Local, NaiveDateTime, TimeZone};
+    use chrono_tz::Tz;
+    if input.trim().is_empty() {
+        return ok("");
+    }
+    let timezone = param_str(values, "timezone").trim();
+    if param_str(values, "direction") == "to_ts" {
+        let naive = NaiveDateTime::parse_from_str(input.trim(), "%Y-%m-%d %H:%M:%S")
+            .or_else(|_| NaiveDateTime::parse_from_str(input.trim(), "%Y-%m-%dT%H:%M:%S"))
+            .map_err(|error| format!("invalid date/time: {error}"))?;
+        let seconds = if timezone.is_empty() {
+            Local
+                .from_local_datetime(&naive)
+                .single()
+                .map_or(0, |time| time.timestamp())
+        } else {
+            let tz: Tz = timezone
+                .parse()
+                .map_err(|_| format!("unknown time zone: {timezone}"))?;
+            tz.from_local_datetime(&naive)
+                .single()
+                .map_or(0, |time| time.timestamp())
+        };
+        return ok(format!(
+            "Unix (seconds): {seconds}\nUnix (millis): {}",
+            seconds * 1000
+        ));
+    }
+    let unit = param_str(values, "unit");
+    let raw: i64 = input
+        .trim()
+        .parse()
+        .map_err(|_| "timestamp must be an integer".to_string())?;
+    let seconds = match unit {
+        "s" => raw,
+        "us" => raw / 1_000_000,
+        _ => raw / 1_000,
+    };
+    let mut params = vec![(
+        "timezone",
+        Value::String(if timezone.is_empty() {
+            "UTC".to_string()
+        } else {
+            timezone.to_string()
+        }),
+    )];
+    let output = backend::run_text("timestamp_converter", &seconds.to_string(), &params)?;
+    params.clear();
+    ok(output.text)
+}
+
+fn number_base(input: &str, values: &Values) -> Result<Outcome, String> {
+    let from: u32 = param_str(values, "from").parse().unwrap_or(10);
+    let to: u32 = param_str(values, "to").parse().unwrap_or(16);
+    let value = logic::number_base::parse(input.trim(), from)
+        .map_err(|error| format!("invalid input for base {} ({})", error.base, error.key))?;
+    let formatted = logic::number_base::format(&value, to, param_bool(values, "group"), 0);
+    let formatted = if param_bool(values, "uppercase") {
+        formatted.to_uppercase()
+    } else {
+        formatted
+    };
+    ok(formatted)
+}
+
+fn json_array_table(input: &str) -> Result<Outcome, String> {
+    let value: Value =
+        serde_json::from_str(input).map_err(|error| format!("invalid JSON: {error}"))?;
+    let Value::Array(items) = value else {
+        return Err("input must be a JSON array".to_string());
+    };
+    if items.is_empty() {
+        return ok("");
+    }
+    let mut headers: Vec<String> = Vec::new();
+    for item in &items {
+        if let Value::Object(map) = item {
+            for key in map.keys() {
+                if !headers.contains(key) {
+                    headers.push(key.clone());
+                }
+            }
+        }
+    }
+    if headers.is_empty() {
+        return Err("array items must be objects".to_string());
+    }
+    let mut lines = Vec::new();
+    lines.push(format!("| {} |", headers.join(" | ")));
+    lines.push(format!(
+        "| {} |",
+        headers
+            .iter()
+            .map(|_| "---")
+            .collect::<Vec<_>>()
+            .join(" | ")
+    ));
+    for item in &items {
+        let cells = headers
+            .iter()
+            .map(|key| {
+                item.get(key)
+                    .map_or_else(String::new, |value| match value {
+                        Value::String(text) => text.clone(),
+                        other => other.to_string(),
+                    })
+                    .replace('|', "\\|")
+                    .replace('\n', " ")
+            })
+            .collect::<Vec<_>>();
+        lines.push(format!("| {} |", cells.join(" | ")));
+    }
+    Ok(Outcome {
+        text: lines.join("\n"),
+        status: Some(format!("{} rows · {} columns", items.len(), headers.len())),
+        preview: Preview::None,
+    })
+}
+
+fn color(input: &str, values: &Values) -> Result<Outcome, String> {
+    let from = match param_str(values, "format") {
+        "rgb" => "rgb",
+        "hsl" => "hsl",
+        _ => "auto",
+    };
+    let output = backend::run_text(
+        "color_converter",
+        input,
+        &[("from_format", Value::String(from.to_string()))],
+    )?;
+    let hex = output
+        .extra
+        .as_ref()
+        .and_then(|extra| extra.get("hex"))
+        .and_then(Value::as_str)
+        .and_then(rune::theme::hex);
+    Ok(Outcome {
+        text: output.text,
+        status: None,
+        preview: hex.map_or(Preview::None, Preview::Color),
+    })
+}
+
+fn list_compare(input: &str, values: &Values) -> Result<Outcome, String> {
+    use logic::list_compare::Mode;
+    let mode = match param_str(values, "mode") {
+        "union" => Mode::Union,
+        "only_a" => Mode::OnlyA,
+        "only_b" => Mode::OnlyB,
+        _ => Mode::Intersection,
+    };
+    // The second list is appended after a line containing only `---` by the UI.
+    let (a, b) = input
+        .split_once("\n---\n")
+        .ok_or_else(|| "separate the two lists with a line containing ---".to_string())?;
+    let rows = logic::list_compare::compare(
+        a,
+        b,
+        mode,
+        !param_bool(values, "ignore_case"),
+        param_bool(values, "trim"),
+    );
+    let text = rows
+        .iter()
+        .map(|row| format!("{}\t{}", row.value, row.count))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(Outcome {
+        status: Some(format!("{} rows", rows.len())),
+        text,
+        preview: Preview::None,
+    })
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn duplicates(input: &str, values: &Values) -> Result<Outcome, String> {
+    use std::collections::BTreeMap;
+    let ignore_case = param_bool(values, "ignore_case");
+    let trim = param_bool(values, "trim");
+    let keep_empty = param_bool(values, "keep_empty");
+    let mut seen: BTreeMap<String, (String, usize)> = BTreeMap::new();
+    for line in input.split('\n') {
+        let raw = if trim { line.trim() } else { line };
+        if raw.is_empty() && !keep_empty {
+            continue;
+        }
+        let key = if ignore_case {
+            raw.to_lowercase()
+        } else {
+            raw.to_string()
+        };
+        let entry = seen.entry(key).or_insert_with(|| (raw.to_string(), 0));
+        entry.1 += 1;
+    }
+    let mut lines = Vec::new();
+    let mut removed = 0;
+    for (_, (value, count)) in seen {
+        if count > 1 {
+            removed += count - 1;
+            lines.push(format!("{count}\t{value}"));
+        }
+    }
+    Ok(Outcome {
+        status: Some(format!("{removed} duplicates removed")),
+        text: lines.join("\n"),
+        preview: Preview::None,
+    })
+}
+
+fn text_compare(input: &str, values: &Values) -> Result<Outcome, String> {
+    use similar::{ChangeTag, TextDiff};
+    let (a, b) = input
+        .split_once("\n---\n")
+        .ok_or_else(|| "separate the two texts with a line containing ---".to_string())?;
+    let (a, b) = if param_bool(values, "ignore_whitespace") {
+        (normalize_ws(a), normalize_ws(b))
+    } else {
+        (a.to_string(), b.to_string())
+    };
+    let (a, b) = if param_bool(values, "ignore_case") {
+        (a.to_lowercase(), b.to_lowercase())
+    } else {
+        (a, b)
+    };
+    let diff = TextDiff::from_lines(&a, &b);
+    let mut out = String::new();
+    let mut added = 0;
+    let mut removed = 0;
+    for change in diff.iter_all_changes() {
+        let sign = match change.tag() {
+            ChangeTag::Insert => {
+                added += 1;
+                "+"
+            }
+            ChangeTag::Delete => {
+                removed += 1;
+                "-"
+            }
+            ChangeTag::Equal => " ",
+        };
+        out.push_str(sign);
+        out.push_str(change.value());
+        if !change.value().ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    Ok(Outcome {
+        status: Some(format!("+{added} -{removed}")),
+        text: out,
+        preview: Preview::None,
+    })
+}
+
+fn normalize_ws(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn json_repair(input: &str) -> Result<Outcome, String> {
+    if input.trim().is_empty() {
+        return ok("");
+    }
+    if serde_json::from_str::<Value>(input).is_ok() {
+        return ok(input.to_string());
+    }
+    let mut repaired = input.to_string();
+    // Conservative repairs: strip // and /* */ comments, trailing commas, and BOM.
+    repaired = repaired.trim_start_matches('\u{feff}').to_string();
+    let mut without_comments = String::with_capacity(repaired.len());
+    let bytes = repaired.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'"' {
+            without_comments.push('"');
+            index += 1;
+            while index < bytes.len() {
+                let byte = bytes[index];
+                without_comments.push(byte as char);
+                index += 1;
+                if byte == b'\\' && index < bytes.len() {
+                    without_comments.push(bytes[index] as char);
+                    index += 1;
+                } else if byte == b'"' {
+                    break;
+                }
+            }
+        } else if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'/') {
+            while index < bytes.len() && bytes[index] != b'\n' {
+                index += 1;
+            }
+        } else if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'*') {
+            index += 2;
+            while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/') {
+                index += 1;
+            }
+            index = (index + 2).min(bytes.len());
+        } else {
+            without_comments.push(bytes[index] as char);
+            index += 1;
+        }
+    }
+    let mut trimmed = String::with_capacity(without_comments.len());
+    let chars: Vec<char> = without_comments.chars().collect();
+    for (index, ch) in chars.iter().enumerate() {
+        if *ch == ',' {
+            let next = chars[index + 1..].iter().find(|c| !c.is_whitespace());
+            if matches!(next, Some('}' | ']')) {
+                continue;
+            }
+        }
+        trimmed.push(*ch);
+    }
+    let value: Value =
+        serde_json::from_str(&trimmed).map_err(|error| format!("repair failed: {error}"))?;
+    let repaired = serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?;
+    ok(repaired)
+}

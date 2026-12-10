@@ -1,0 +1,1072 @@
+//! 工具配置栏声明（数据驱动）。
+//!
+//! 每行一个字段，渲染层不写工具分支；值与 `ToolState::values` 一一对应。
+//! 二选一语义（方向/模式）用分段控件；算法/格式/数值档位用下拉。
+
+/// 一个下拉/分段选项。
+#[derive(Clone, Copy, Debug)]
+pub struct Choice {
+    pub value: &'static str,
+    pub zh: &'static str,
+    pub en: &'static str,
+}
+
+const fn choice(value: &'static str, zh: &'static str, en: &'static str) -> Choice {
+    Choice { value, zh, en }
+}
+
+/// 字段默认值。
+#[derive(Clone, Copy, Debug)]
+pub enum FieldDefault {
+    Bool(bool),
+    Text(&'static str),
+    Number(f64),
+}
+
+/// 字段类型。
+#[derive(Clone, Copy, Debug)]
+pub enum FieldKind {
+    /// 分段控件（2–4 个互斥方向/模式）。
+    Segmented(&'static [Choice]),
+    /// 开关。
+    Toggle,
+    /// 下拉（算法/格式/档位）。
+    Select(&'static [Choice]),
+    /// 单行文本。
+    Text {
+        placeholder_zh: &'static str,
+        placeholder_en: &'static str,
+        width: f32,
+    },
+    /// 密钥输入（遮罩）。
+    Secret {
+        placeholder_zh: &'static str,
+        placeholder_en: &'static str,
+        width: f32,
+    },
+    /// 数值输入（校验范围）。
+    Number { min: f64, max: f64, step: f64 },
+}
+
+/// 一行配置。
+#[derive(Clone, Copy, Debug)]
+pub struct FieldSpec {
+    pub key: &'static str,
+    pub zh: &'static str,
+    pub en: &'static str,
+    pub hint_zh: Option<&'static str>,
+    pub hint_en: Option<&'static str>,
+    pub kind: FieldKind,
+    pub default: FieldDefault,
+}
+
+const fn field(
+    key: &'static str,
+    zh: &'static str,
+    en: &'static str,
+    kind: FieldKind,
+    default: FieldDefault,
+) -> FieldSpec {
+    FieldSpec {
+        key,
+        zh,
+        en,
+        hint_zh: None,
+        hint_en: None,
+        kind,
+        default,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 共享选项
+// ---------------------------------------------------------------------------
+
+const DIRECTION: &[Choice] = &[
+    choice("encode", "编码", "Encode"),
+    choice("decode", "解码", "Decode"),
+];
+
+const INDENT: &[Choice] = &[
+    choice("2", "2 空格", "2 spaces"),
+    choice("4", "4 空格", "4 spaces"),
+    choice("tab", "Tab", "Tab"),
+];
+
+const HASH_ALGOS: &[Choice] = &[
+    choice("sha256", "SHA-256", "SHA-256"),
+    choice("sha1", "SHA-1", "SHA-1"),
+    choice("sha512", "SHA-512", "SHA-512"),
+    choice("md5", "MD5", "MD5"),
+    choice("blake3", "BLAKE3", "BLAKE3"),
+];
+
+const HASH_ENCODINGS: &[Choice] = &[
+    choice("hex", "Hex", "Hex"),
+    choice("base64", "Base64", "Base64"),
+];
+
+const BASES: &[Choice] = &[
+    choice("2", "2", "2"),
+    choice("8", "8", "8"),
+    choice("10", "10", "10"),
+    choice("16", "16", "16"),
+    choice("36", "36", "36"),
+];
+
+const DELIMITERS: &[Choice] = &[
+    choice(",", "逗号 (,)", "Comma (,)"),
+    choice(";", "分号 (;)", "Semicolon (;)"),
+    choice("\t", "制表符", "Tab"),
+];
+
+const SQL_DIALECTS: &[Choice] = &[
+    choice("sql", "Standard SQL", "Standard SQL"),
+    choice("mysql", "MySQL", "MySQL"),
+    choice("mariadb", "MariaDB", "MariaDB"),
+    choice("postgresql", "PostgreSQL", "PostgreSQL"),
+    choice("sqlite", "SQLite", "SQLite"),
+    choice("tsql", "SQL Server (T-SQL)", "SQL Server (T-SQL)"),
+    choice("plsql", "Oracle (PL/SQL)", "Oracle (PL/SQL)"),
+    choice("bigquery", "BigQuery", "BigQuery"),
+    choice("redshift", "Redshift", "Redshift"),
+    choice("snowflake", "Snowflake", "Snowflake"),
+    choice("spark", "Spark SQL", "Spark SQL"),
+    choice("duckdb", "DuckDB", "DuckDB"),
+];
+
+const HTML_MODES: &[Choice] = &[
+    choice("minimal", "最小实体", "Minimal"),
+    choice("non-ascii", "含非 ASCII", "Non-ASCII"),
+    choice("all", "全部字符", "All characters"),
+];
+
+const BASE64_MODES: &[Choice] = &[
+    choice("text", "文本", "Text"),
+    choice("hex", "Hex", "Hex"),
+    choice("ascii", "ASCII", "ASCII"),
+];
+
+const GZIP_DIRECTION: &[Choice] = &[
+    choice("compress", "压缩", "Compress"),
+    choice("decompress", "解压", "Decompress"),
+];
+
+const GZIP_LEVELS: &[Choice] = &[
+    choice("1", "1（最快）", "1 (fastest)"),
+    choice("6", "6（默认）", "6 (default)"),
+    choice("9", "9（最小）", "9 (smallest)"),
+];
+
+const LOREM_KINDS: &[Choice] = &[
+    choice("words", "词", "Words"),
+    choice("sentences", "句", "Sentences"),
+    choice("paragraphs", "段", "Paragraphs"),
+];
+
+const QR_EC: &[Choice] = &[
+    choice("L", "L（7%）", "L (7%)"),
+    choice("M", "M（15%）", "M (15%)"),
+    choice("Q", "Q（25%）", "Q (25%)"),
+    choice("H", "H（30%）", "H (30%)"),
+];
+
+const UUID_VERSIONS: &[Choice] = &[choice("v4", "v4", "v4"), choice("v7", "v7", "v7")];
+
+const OTP_MODES: &[Choice] = &[
+    choice("totp", "TOTP", "TOTP"),
+    choice("hotp", "HOTP", "HOTP"),
+];
+
+const AES_DIRECTION: &[Choice] = &[
+    choice("encrypt", "加密", "Encrypt"),
+    choice("decrypt", "解密", "Decrypt"),
+];
+
+const AES_KEY_MODES: &[Choice] = &[
+    choice("password", "口令", "Password"),
+    choice("raw", "原始密钥", "Raw key"),
+];
+
+const COLOR_BLINDNESS: &[Choice] = &[
+    choice("protanopia", "红色盲", "Protanopia"),
+    choice("deuteranopia", "绿色盲", "Deuteranopia"),
+    choice("tritanopia", "蓝色盲", "Tritanopia"),
+    choice("achromatopsia", "全色盲", "Achromatopsia"),
+];
+
+const IMAGE_FORMATS: &[Choice] = &[
+    choice("png", "PNG", "PNG"),
+    choice("jpeg", "JPEG", "JPEG"),
+    choice("webp", "WebP", "WebP"),
+    choice("bmp", "BMP", "BMP"),
+];
+
+const PNG_LEVELS: &[Choice] = &[
+    choice("1", "1（快）", "1 (fast)"),
+    choice("2", "2", "2"),
+    choice("3", "3", "3"),
+    choice("4", "4", "4"),
+    choice("5", "5", "5"),
+    choice("6", "6（最小）", "6 (smallest)"),
+];
+
+const LIST_MODES: &[Choice] = &[
+    choice("intersection", "交集", "Intersection"),
+    choice("union", "并集", "Union"),
+    choice("only_a", "仅 A", "Only A"),
+    choice("only_b", "仅 B", "Only B"),
+];
+
+const FOLDER_MODES: &[Choice] = &[
+    choice("all", "全部", "All"),
+    choice("code", "代码", "Code"),
+    choice("data", "数据", "Data"),
+];
+
+const JSON_CSV_DIRECTIONS: &[Choice] = &[
+    choice("json_to_csv", "JSON → CSV", "JSON → CSV"),
+    choice("csv_to_json", "CSV → JSON", "CSV → JSON"),
+];
+
+const TIMESTAMP_DIRECTIONS: &[Choice] = &[
+    choice("to_date", "时间戳 → 日期", "Timestamp → Date"),
+    choice("to_ts", "日期 → 时间戳", "Date → Timestamp"),
+];
+
+const TIMESTAMP_UNITS: &[Choice] = &[
+    choice("s", "秒", "Seconds"),
+    choice("ms", "毫秒", "Milliseconds"),
+    choice("us", "微秒", "Microseconds"),
+];
+
+const CSS_COLOR_FORMATS: &[Choice] = &[
+    choice("hex", "HEX", "HEX"),
+    choice("rgb", "RGB", "RGB"),
+    choice("hsl", "HSL", "HSL"),
+];
+
+// ---------------------------------------------------------------------------
+// 工具字段
+// ---------------------------------------------------------------------------
+
+/// 按工具 id 返回配置字段；无配置的工具返回空表。
+pub fn fields(id: &str) -> Vec<FieldSpec> {
+    match id {
+        "base64_codec" => vec![
+            field(
+                "direction",
+                "方向",
+                "Direction",
+                FieldKind::Segmented(DIRECTION),
+                FieldDefault::Text("encode"),
+            ),
+            field(
+                "mode",
+                "模式",
+                "Mode",
+                FieldKind::Select(BASE64_MODES),
+                FieldDefault::Text("text"),
+            ),
+            field(
+                "url_safe",
+                "URL 安全",
+                "URL-safe",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "strict",
+                "严格模式",
+                "Strict",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+        ],
+        "gzip_codec" => vec![
+            field(
+                "direction",
+                "方向",
+                "Direction",
+                FieldKind::Segmented(GZIP_DIRECTION),
+                FieldDefault::Text("compress"),
+            ),
+            field(
+                "level",
+                "压缩级别",
+                "Level",
+                FieldKind::Select(GZIP_LEVELS),
+                FieldDefault::Text("6"),
+            ),
+        ],
+        "html_codec" => vec![
+            field(
+                "direction",
+                "方向",
+                "Direction",
+                FieldKind::Segmented(DIRECTION),
+                FieldDefault::Text("encode"),
+            ),
+            field(
+                "mode",
+                "转义范围",
+                "Escaping",
+                FieldKind::Select(HTML_MODES),
+                FieldDefault::Text("minimal"),
+            ),
+        ],
+        "basic_auth_generator" => vec![field(
+            "direction",
+            "方向",
+            "Direction",
+            FieldKind::Segmented(DIRECTION),
+            FieldDefault::Text("encode"),
+        )],
+        "xml_xsd_tester" => vec![],
+        "json_formatter" => vec![
+            field(
+                "indent",
+                "缩进",
+                "Indent",
+                FieldKind::Select(INDENT),
+                FieldDefault::Text("2"),
+            ),
+            field(
+                "sort_keys",
+                "键排序",
+                "Sort keys",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+        ],
+        "json_minifier" => vec![
+            field(
+                "sort_keys",
+                "键排序",
+                "Sort keys",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "strip_comments",
+                "移除注释",
+                "Strip comments",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+        ],
+        "sql_formatter" => vec![
+            field(
+                "dialect",
+                "方言",
+                "Dialect",
+                FieldKind::Select(SQL_DIALECTS),
+                FieldDefault::Text("sql"),
+            ),
+            field(
+                "indent",
+                "缩进",
+                "Indent",
+                FieldKind::Select(INDENT),
+                FieldDefault::Text("2"),
+            ),
+            field(
+                "uppercase",
+                "大写关键字",
+                "Uppercase keywords",
+                FieldKind::Toggle,
+                FieldDefault::Bool(true),
+            ),
+        ],
+        "xml_formatter" => vec![
+            field(
+                "indent",
+                "缩进",
+                "Indent",
+                FieldKind::Select(INDENT),
+                FieldDefault::Text("2"),
+            ),
+            field(
+                "attributes",
+                "属性换行",
+                "Attributes on new lines",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+        ],
+        "yaml_formatter" => vec![
+            field(
+                "indent",
+                "缩进",
+                "Indent",
+                FieldKind::Select(INDENT),
+                FieldDefault::Text("2"),
+            ),
+            field(
+                "sort_keys",
+                "键排序",
+                "Sort keys",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "split_documents",
+                "拆分多文档",
+                "Split documents",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+        ],
+        "hash_calculator" => vec![
+            field(
+                "encoding",
+                "输出编码",
+                "Encoding",
+                FieldKind::Select(HASH_ENCODINGS),
+                FieldDefault::Text("hex"),
+            ),
+            field(
+                "uppercase",
+                "大写",
+                "Uppercase",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+        ],
+        "lorem_ipsum" => vec![
+            field(
+                "kind",
+                "类型",
+                "Kind",
+                FieldKind::Segmented(LOREM_KINDS),
+                FieldDefault::Text("paragraphs"),
+            ),
+            field(
+                "count",
+                "数量",
+                "Count",
+                FieldKind::Number {
+                    min: 1.0,
+                    max: 100.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(1.0),
+            ),
+            field(
+                "start_lorem",
+                "以 Lorem 开头",
+                "Start with Lorem",
+                FieldKind::Toggle,
+                FieldDefault::Bool(true),
+            ),
+        ],
+        "password_generator" => vec![
+            field(
+                "length",
+                "长度",
+                "Length",
+                FieldKind::Number {
+                    min: 4.0,
+                    max: 128.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(16.0),
+            ),
+            field(
+                "count",
+                "数量",
+                "Count",
+                FieldKind::Number {
+                    min: 1.0,
+                    max: 20.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(1.0),
+            ),
+            field(
+                "symbols",
+                "符号",
+                "Symbols",
+                FieldKind::Toggle,
+                FieldDefault::Bool(true),
+            ),
+            field(
+                "digits",
+                "数字",
+                "Digits",
+                FieldKind::Toggle,
+                FieldDefault::Bool(true),
+            ),
+            field(
+                "uppercase",
+                "大写字母",
+                "Uppercase",
+                FieldKind::Toggle,
+                FieldDefault::Bool(true),
+            ),
+        ],
+        "qrcode_tool" => vec![
+            field(
+                "ec",
+                "纠错级别",
+                "Error correction",
+                FieldKind::Select(QR_EC),
+                FieldDefault::Text("M"),
+            ),
+            field(
+                "size",
+                "尺寸 (px)",
+                "Size (px)",
+                FieldKind::Number {
+                    min: 64.0,
+                    max: 1024.0,
+                    step: 8.0,
+                },
+                FieldDefault::Number(256.0),
+            ),
+            field(
+                "margin",
+                "边距",
+                "Margin",
+                FieldKind::Number {
+                    min: 0.0,
+                    max: 16.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(4.0),
+            ),
+        ],
+        "uuid_generator" => vec![
+            field(
+                "version",
+                "版本",
+                "Version",
+                FieldKind::Segmented(UUID_VERSIONS),
+                FieldDefault::Text("v4"),
+            ),
+            field(
+                "count",
+                "数量",
+                "Count",
+                FieldKind::Number {
+                    min: 1.0,
+                    max: 100.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(1.0),
+            ),
+        ],
+        "ulid_generator" => vec![field(
+            "count",
+            "数量",
+            "Count",
+            FieldKind::Number {
+                min: 1.0,
+                max: 100.0,
+                step: 1.0,
+            },
+            FieldDefault::Number(1.0),
+        )],
+        "nanoid_generator" => vec![
+            field(
+                "size",
+                "长度",
+                "Length",
+                FieldKind::Number {
+                    min: 2.0,
+                    max: 255.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(21.0),
+            ),
+            field(
+                "count",
+                "数量",
+                "Count",
+                FieldKind::Number {
+                    min: 1.0,
+                    max: 100.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(1.0),
+            ),
+        ],
+        "hmac_generator" => vec![
+            field(
+                "algorithm",
+                "算法",
+                "Algorithm",
+                FieldKind::Select(HASH_ALGOS),
+                FieldDefault::Text("sha256"),
+            ),
+            field(
+                "encoding",
+                "输出编码",
+                "Encoding",
+                FieldKind::Select(HASH_ENCODINGS),
+                FieldDefault::Text("hex"),
+            ),
+        ],
+        "otp_generator" => vec![
+            field(
+                "mode",
+                "模式",
+                "Mode",
+                FieldKind::Segmented(OTP_MODES),
+                FieldDefault::Text("totp"),
+            ),
+            field(
+                "digits",
+                "位数",
+                "Digits",
+                FieldKind::Number {
+                    min: 6.0,
+                    max: 8.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(6.0),
+            ),
+            field(
+                "period",
+                "周期 (秒)",
+                "Period (s)",
+                FieldKind::Number {
+                    min: 10.0,
+                    max: 120.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(30.0),
+            ),
+        ],
+        "aes_crypto" => vec![
+            field(
+                "direction",
+                "方向",
+                "Direction",
+                FieldKind::Segmented(AES_DIRECTION),
+                FieldDefault::Text("encrypt"),
+            ),
+            field(
+                "key_mode",
+                "密钥方式",
+                "Key mode",
+                FieldKind::Segmented(AES_KEY_MODES),
+                FieldDefault::Text("password"),
+            ),
+            field(
+                "key",
+                "密钥",
+                "Key",
+                FieldKind::Secret {
+                    placeholder_zh: "口令或 64 位 hex 密钥",
+                    placeholder_en: "Password or 64-hex key",
+                    width: 240.0,
+                },
+                FieldDefault::Text(""),
+            ),
+        ],
+        "color_blindness_simulator" => vec![field(
+            "type",
+            "类型",
+            "Type",
+            FieldKind::Select(COLOR_BLINDNESS),
+            FieldDefault::Text("deuteranopia"),
+        )],
+        "image_converter" => vec![
+            field(
+                "format",
+                "格式",
+                "Format",
+                FieldKind::Select(IMAGE_FORMATS),
+                FieldDefault::Text("png"),
+            ),
+            field(
+                "quality",
+                "质量",
+                "Quality",
+                FieldKind::Number {
+                    min: 1.0,
+                    max: 100.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(85.0),
+            ),
+        ],
+        "png_compressor" => vec![
+            field(
+                "level",
+                "压缩级别",
+                "Level",
+                FieldKind::Select(PNG_LEVELS),
+                FieldDefault::Text("3"),
+            ),
+            field(
+                "lossy",
+                "有损",
+                "Lossy",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "quality",
+                "有损质量",
+                "Lossy quality",
+                FieldKind::Number {
+                    min: 10.0,
+                    max: 100.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(80.0),
+            ),
+        ],
+        "video_to_gif" => vec![
+            field(
+                "fps",
+                "帧率",
+                "FPS",
+                FieldKind::Number {
+                    min: 1.0,
+                    max: 30.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(10.0),
+            ),
+            field(
+                "width",
+                "宽度 (px)",
+                "Width (px)",
+                FieldKind::Number {
+                    min: 64.0,
+                    max: 1920.0,
+                    step: 2.0,
+                },
+                FieldDefault::Number(480.0),
+            ),
+            field(
+                "start",
+                "开始 (秒)",
+                "Start (s)",
+                FieldKind::Number {
+                    min: 0.0,
+                    max: 600.0,
+                    step: 0.1,
+                },
+                FieldDefault::Number(0.0),
+            ),
+            field(
+                "duration",
+                "时长 (秒)",
+                "Duration (s)",
+                FieldKind::Number {
+                    min: 0.1,
+                    max: 60.0,
+                    step: 0.1,
+                },
+                FieldDefault::Number(5.0),
+            ),
+        ],
+        "text_compare" => vec![
+            field(
+                "ignore_case",
+                "忽略大小写",
+                "Ignore case",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "ignore_whitespace",
+                "忽略空白",
+                "Ignore whitespace",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "context",
+                "上下文行",
+                "Context lines",
+                FieldKind::Number {
+                    min: 0.0,
+                    max: 20.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(3.0),
+            ),
+        ],
+        "list_comparer" => vec![
+            field(
+                "mode",
+                "模式",
+                "Mode",
+                FieldKind::Segmented(LIST_MODES),
+                FieldDefault::Text("intersection"),
+            ),
+            field(
+                "ignore_case",
+                "忽略大小写",
+                "Ignore case",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "trim",
+                "去除空白",
+                "Trim",
+                FieldKind::Toggle,
+                FieldDefault::Bool(true),
+            ),
+        ],
+        "duplicate_detector" => vec![
+            field(
+                "ignore_case",
+                "忽略大小写",
+                "Ignore case",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "trim",
+                "去除空白",
+                "Trim",
+                FieldKind::Toggle,
+                FieldDefault::Bool(true),
+            ),
+            field(
+                "keep_empty",
+                "保留空行",
+                "Keep empty lines",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+        ],
+        "folder_analyzer" => vec![
+            field(
+                "mode",
+                "分类",
+                "Categories",
+                FieldKind::Segmented(FOLDER_MODES),
+                FieldDefault::Text("all"),
+            ),
+            field(
+                "depth",
+                "深度",
+                "Depth",
+                FieldKind::Number {
+                    min: 1.0,
+                    max: 64.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(32.0),
+            ),
+        ],
+        "cron_parser" => vec![
+            field(
+                "count",
+                "预览次数",
+                "Next runs",
+                FieldKind::Number {
+                    min: 1.0,
+                    max: 50.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(5.0),
+            ),
+            field(
+                "timezone",
+                "时区",
+                "Time zone",
+                FieldKind::Text {
+                    placeholder_zh: "本地时区，如 Asia/Shanghai",
+                    placeholder_en: "Local zone, e.g. Asia/Shanghai",
+                    width: 200.0,
+                },
+                FieldDefault::Text(""),
+            ),
+        ],
+        "ipv4_subnet_calculator" => vec![
+            field(
+                "prefix",
+                "前缀长度",
+                "Prefix length",
+                FieldKind::Number {
+                    min: 0.0,
+                    max: 32.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(24.0),
+            ),
+            field(
+                "show_hosts",
+                "列出主机",
+                "List hosts",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+        ],
+        "json_csv_converter" => vec![
+            field(
+                "direction",
+                "方向",
+                "Direction",
+                FieldKind::Segmented(JSON_CSV_DIRECTIONS),
+                FieldDefault::Text("json_to_csv"),
+            ),
+            field(
+                "delimiter",
+                "分隔符",
+                "Delimiter",
+                FieldKind::Select(DELIMITERS),
+                FieldDefault::Text(","),
+            ),
+            field(
+                "headers",
+                "首行表头",
+                "Header row",
+                FieldKind::Toggle,
+                FieldDefault::Bool(true),
+            ),
+        ],
+        "timestamp_converter" => vec![
+            field(
+                "direction",
+                "方向",
+                "Direction",
+                FieldKind::Segmented(TIMESTAMP_DIRECTIONS),
+                FieldDefault::Text("to_date"),
+            ),
+            field(
+                "unit",
+                "单位",
+                "Unit",
+                FieldKind::Select(TIMESTAMP_UNITS),
+                FieldDefault::Text("ms"),
+            ),
+            field(
+                "timezone",
+                "时区",
+                "Time zone",
+                FieldKind::Text {
+                    placeholder_zh: "本地时区，如 Asia/Shanghai",
+                    placeholder_en: "Local zone, e.g. Asia/Shanghai",
+                    width: 200.0,
+                },
+                FieldDefault::Text(""),
+            ),
+        ],
+        "number_base_converter" => vec![
+            field(
+                "from",
+                "源进制",
+                "From",
+                FieldKind::Select(BASES),
+                FieldDefault::Text("10"),
+            ),
+            field(
+                "to",
+                "目标进制",
+                "To",
+                FieldKind::Select(BASES),
+                FieldDefault::Text("16"),
+            ),
+            field(
+                "group",
+                "分组显示",
+                "Group digits",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "uppercase",
+                "大写",
+                "Uppercase",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+        ],
+        "color_converter" => vec![field(
+            "format",
+            "输入格式",
+            "Input format",
+            FieldKind::Select(CSS_COLOR_FORMATS),
+            FieldDefault::Text("hex"),
+        )],
+        _ => Vec::new(),
+    }
+}
+
+/// 该工具是否使用双栏输入/输出布局。
+pub fn two_pane(id: &str) -> bool {
+    !matches!(
+        id,
+        "certificate_decoder"
+            | "public_key_decoder"
+            | "qrcode_tool"
+            | "lorem_ipsum"
+            | "password_generator"
+            | "uuid_generator"
+            | "ulid_generator"
+            | "nanoid_generator"
+            | "otp_generator"
+            | "image_metadata"
+            | "folder_analyzer"
+            | "color_blindness_simulator"
+    )
+}
+
+/// 是否需要第二个输入区（XML + XSD、比对 A/B）。
+pub fn second_input(id: &str) -> Option<(String, String)> {
+    match id {
+        "xml_xsd_tester" => Some(("XSD".to_string(), "XSD".to_string())),
+        "text_compare" => Some(("原文 B".to_string(), "Text B".to_string())),
+        "list_comparer" => Some(("列表 B".to_string(), "List B".to_string())),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog;
+
+    #[test]
+    fn every_tool_has_valid_defaults() {
+        for entry in catalog::tools() {
+            for field in fields(entry.id) {
+                match field.default {
+                    FieldDefault::Text(value) => match field.kind {
+                        FieldKind::Segmented(options) | FieldKind::Select(options) => assert!(
+                            options.iter().any(|option| option.value == value),
+                            "{}: {} default {value} not in options",
+                            entry.id,
+                            field.key
+                        ),
+                        _ => {}
+                    },
+                    FieldDefault::Bool(_) | FieldDefault::Number(_) => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_choice_has_both_languages() {
+        for entry in catalog::tools() {
+            for field in fields(entry.id) {
+                assert!(
+                    !field.zh.is_empty() && !field.en.is_empty(),
+                    "{}: {}",
+                    entry.id,
+                    field.key
+                );
+                if let FieldKind::Segmented(options) | FieldKind::Select(options) = field.kind {
+                    for option in options {
+                        assert!(
+                            !option.zh.is_empty() && !option.en.is_empty(),
+                            "{}: empty option",
+                            field.key
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

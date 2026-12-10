@@ -1,0 +1,659 @@
+//! 工具页：配置栏 + 双栏编辑器卡片 / 单栏结果。
+//!
+//! 布局契约与 Tauri/GPUI 版一致：配置区在顶部卡片，主区左右分栏可拖拽；
+//! 编辑器卡片 = 26px 标题栏 + 文本区 + 状态栏。
+
+use rune::{El, TextStyle, col, row};
+use rune_kit::shell::SplitPane;
+use rune_kit::{
+    Kit, NumberField, ScrollBarStyle, SegmentedControl, Select, Switch, TextArea, TextInput,
+};
+
+use crate::app::QraftApp;
+use crate::catalog::icons;
+use crate::i18n::{Lang, bi};
+use crate::theme::Theme;
+use crate::tools::{self, ToolState, fields, stats};
+use crate::ui::{self, glyph};
+
+/// 工具页。
+pub fn render(
+    app: &QraftApp,
+    theme: &Theme,
+    kit: &Kit,
+    width: f32,
+    height: f32,
+    layers: &mut Vec<El>,
+) -> El {
+    let Some(tool_id) = app.current_tool else {
+        return empty_state(app, theme);
+    };
+    let Some(state) = app.tools.get(tool_id) else {
+        return empty_state(app, theme);
+    };
+    let lang = app.lang;
+    let specs = fields::fields(tool_id);
+    let two_pane = fields::two_pane(tool_id);
+
+    let config_height = if specs.is_empty() {
+        0.0
+    } else {
+        (specs.len() as f32).mul_add(30.0, 46.0)
+    };
+    let error_height = if state.error.is_some() { 38.0 } else { 0.0 };
+    let body_height = (height - 32.0 - 16.0 - 12.0 - config_height - error_height - 8.0).max(200.0);
+    let two_specs = fields::second_input(tool_id).is_some();
+    let editor_body = if two_specs && two_pane {
+        (body_height - 4.0) / 2.0 - 46.0
+    } else {
+        body_height - 46.0
+    };
+
+    let mut page = col()
+        .key("tool-page")
+        .grow(1.0)
+        .min_h(0.0)
+        .min_w(0.0)
+        .w_full()
+        .px(12.0)
+        .pt(8.0)
+        .pb(12.0)
+        .gap(8.0);
+
+    if !specs.is_empty() {
+        page = page.child(config_card(
+            app, state, theme, kit, lang, tool_id, &specs, layers,
+        ));
+    }
+
+    if let Some(error) = &state.error {
+        page = page.child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(8.0)
+                .px(10.0)
+                .py(6.0)
+                .radius(6.0)
+                .fill(theme.destructive.alpha(0.1))
+                .border(1.0, theme.destructive.alpha(0.4))
+                .child(glyph(&icons::CircleAlert, 14.0, theme.destructive))
+                .child(
+                    rune::text(error.clone())
+                        .font(ui::BODY)
+                        .color(theme.destructive)
+                        .wrap(),
+                ),
+        );
+    }
+
+    if tool_id == "text_editor" {
+        return page.child(text_editor_placeholder(theme));
+    }
+
+    let run = ActionButton {
+        label: bi(lang, "执行", "Run"),
+        icon: &icons::Play,
+        fill: theme.primary,
+        ink: theme.primary_foreground,
+    };
+
+    let output = output_card(
+        app,
+        state,
+        theme,
+        kit,
+        lang,
+        tool_id,
+        &run,
+        editor_body,
+        two_pane,
+    );
+
+    let body = if two_pane {
+        let input = input_card(app, state, theme, kit, lang, tool_id, &run, editor_body);
+        let left = if let Some((zh, en)) = fields::second_input(tool_id) {
+            let second = second_card(app, state, theme, kit, lang, tool_id, zh, en, editor_body);
+            col()
+                .h_full()
+                .min_h(0.0)
+                .w_full()
+                .gap(4.0)
+                .child(input.grow(1.0).min_h(0.0))
+                .child(second.grow(1.0).min_h(0.0))
+        } else {
+            input
+        };
+        SplitPane::horizontal(0.5, left, output)
+            .key("tool-split")
+            .min_sizes(260.0, 260.0)
+            .divider_width(1.0)
+            .divider_color(theme.border)
+            .build(kit)
+            .w_full()
+            .h(body_height)
+            .min_h(0.0)
+    } else {
+        output.h(body_height)
+    };
+
+    let _ = width;
+    page.child(body)
+}
+
+fn empty_state(app: &QraftApp, theme: &Theme) -> El {
+    col().grow(1.0).min_h(0.0).w_full().center().child(
+        rune::text(bi(
+            app.lang,
+            "从侧栏或搜索打开一个工具",
+            "Open a tool from the sidebar or search",
+        ))
+        .font(ui::BODY)
+        .color(theme.muted_foreground),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn config_card(
+    app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    tool_id: &'static str,
+    fields: &[fields::FieldSpec],
+    layers: &mut Vec<El>,
+) -> El {
+    let mut rows = col().w_full().gap(2.0);
+    for field in fields {
+        rows = rows.child(config_row(
+            app, state, theme, kit, lang, tool_id, field, layers,
+        ));
+    }
+    ui::card(theme, 8.0)
+        .key("config-card")
+        .w_full()
+        .child(
+            row()
+                .w_full()
+                .h(26.0)
+                .items_center()
+                .justify_between()
+                .px(12.0)
+                .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
+                .child(
+                    rune::text(bi(lang, "配置", "Configuration"))
+                        .font(ui::SMALL_MEDIUM)
+                        .color(theme.foreground),
+                )
+                .child(
+                    rune::text(bi(
+                        lang,
+                        "方向、模式与输出格式选项",
+                        "Direction, mode and output options",
+                    ))
+                    .font(ui::SMALL)
+                    .color(theme.muted_foreground),
+                ),
+        )
+        .child(col().w_full().px(12.0).py(8.0).gap(2.0).child(rows))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn config_row(
+    app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    tool_id: &'static str,
+    field: &fields::FieldSpec,
+    layers: &mut Vec<El>,
+) -> El {
+    let label = if lang.is_zh() { field.zh } else { field.en };
+    let field_key = field.key;
+    let hint = if lang.is_zh() {
+        field.hint_zh
+    } else {
+        field.hint_en
+    };
+    let mut caption = rune::text(label.to_string())
+        .font(ui::SMALL)
+        .color(theme.muted_foreground);
+    if let Some(hint) = hint {
+        caption = caption.help(hint.to_string());
+    }
+
+    let control = match field.kind {
+        fields::FieldKind::Segmented(choices) => {
+            let labels: Vec<&str> = choices
+                .iter()
+                .map(|choice| if lang.is_zh() { choice.zh } else { choice.en })
+                .collect();
+            let current = choices
+                .iter()
+                .position(|choice| choice.value == state.str_value(field_key))
+                .unwrap_or(0);
+            SegmentedControl::new(&labels, Some(current))
+                .fit()
+                .on_pick(move |app: &mut QraftApp, index, _tx| {
+                    if let Some(choice) = choices.get(index) {
+                        let state = app.tool_state(tool_id);
+                        state.set_value(
+                            field_key,
+                            serde_json::Value::String(choice.value.to_string()),
+                        );
+                    }
+                })
+                .build(kit)
+        }
+        fields::FieldKind::Toggle => {
+            let current = state.bool_value(field_key);
+            Switch::new(current)
+                .label(label.to_string())
+                .hide_label()
+                .on_toggle(move |app: &mut QraftApp| {
+                    let state = app.tool_state(tool_id);
+                    let next = !state.bool_value(field_key);
+                    state.set_value(field_key, serde_json::Value::Bool(next));
+                })
+                .build(kit)
+        }
+        fields::FieldKind::Select(choices) => {
+            let labels: Vec<String> = choices
+                .iter()
+                .map(|choice| if lang.is_zh() { choice.zh } else { choice.en }.to_string())
+                .collect();
+            let current_value = state.str_value(field_key).to_string();
+            let current_label = choices
+                .iter()
+                .find(|choice| choice.value == current_value)
+                .map(|choice| if lang.is_zh() { choice.zh } else { choice.en });
+            let is_open = state.open_select == Some(field_key);
+            Select::new(field_key, &labels)
+                .current(current_label)
+                .open(is_open)
+                .on_toggle(move |app: &mut QraftApp| {
+                    let state = app.tool_state(tool_id);
+                    state.open_select = if state.open_select == Some(field_key) {
+                        None
+                    } else {
+                        Some(field_key)
+                    };
+                })
+                .on_close(move |app: &mut QraftApp| {
+                    app.tool_state(tool_id).open_select = None;
+                })
+                .on_choose(move |app: &mut QraftApp, label: &str, _tx| {
+                    if let Some(choice) = choices
+                        .iter()
+                        .find(|choice| choice.zh == label || choice.en == label)
+                    {
+                        let state = app.tool_state(tool_id);
+                        state.set_value(
+                            field_key,
+                            serde_json::Value::String(choice.value.to_string()),
+                        );
+                        state.open_select = None;
+                    }
+                })
+                .build(kit, layers)
+        }
+        fields::FieldKind::Text {
+            placeholder_zh,
+            placeholder_en,
+            width,
+        } => {
+            let Some(model) = state.texts.get(field_key) else {
+                return row();
+            };
+            let placeholder = if lang.is_zh() {
+                placeholder_zh
+            } else {
+                placeholder_en
+            };
+            TextInput::new(model)
+                .width(Some(width))
+                .placeholder(placeholder.to_string())
+                .on_edit(move |app: &mut QraftApp| app.tool_text_mut(tool_id, field_key))
+                .build(kit)
+        }
+        fields::FieldKind::Secret {
+            placeholder_zh,
+            placeholder_en,
+            width,
+        } => {
+            let Some(model) = state.texts.get(field_key) else {
+                return row();
+            };
+            let placeholder = if lang.is_zh() {
+                placeholder_zh
+            } else {
+                placeholder_en
+            };
+            TextInput::new(model)
+                .width(Some(width))
+                .placeholder(placeholder.to_string())
+                .secure()
+                .on_edit(move |app: &mut QraftApp| app.tool_text_mut(tool_id, field_key))
+                .build(kit)
+        }
+        fields::FieldKind::Number { min, max, step } => {
+            let Some(number_state) = state.numbers.get(field_key) else {
+                return row();
+            };
+            NumberField::new(number_state)
+                .width(Some(96.0))
+                .range(min..=max)
+                .step(step)
+                .integer()
+                .on_change(move |app: &mut QraftApp, value| {
+                    let state = app.tool_state(tool_id);
+                    if let Some(value) = value {
+                        state.set_value(field_key, serde_json::json!(value));
+                    }
+                    if let Some(number) = state.numbers.get_mut(field_key) {
+                        number.set_value(value);
+                    }
+                })
+                .build(kit)
+        }
+    };
+
+    let _ = app;
+    row()
+        .w_full()
+        .min_h(28.0)
+        .items_center()
+        .gap(12.0)
+        .child(row().w(96.0).child(caption))
+        .child(control)
+}
+
+struct ActionButton {
+    label: &'static str,
+    icon: &'static rune::Icon,
+    fill: rune::Color,
+    ink: rune::Color,
+}
+
+fn action_button(
+    action: &ActionButton,
+    theme: &Theme,
+    on_press: impl Fn(&mut QraftApp) + 'static,
+) -> El {
+    let _ = theme;
+    row()
+        .key("run-action")
+        .h(20.0)
+        .items_center()
+        .gap(4.0)
+        .px(6.0)
+        .radius(4.0)
+        .fill(action.fill)
+        .hover(action.fill.mix(rune::Color::WHITE, 0.12))
+        .on_press(on_press)
+        .child(glyph(action.icon, 12.0, action.ink))
+        .child(
+            rune::text(action.label)
+                .font(TextStyle::new(11.0, 500.0))
+                .color(action.ink),
+        )
+}
+
+fn icon_action(
+    icon: &'static rune::Icon,
+    label: &'static str,
+    theme: &Theme,
+    on_press: impl Fn(&mut QraftApp) + 'static,
+) -> El {
+    rune::el()
+        .key(format!("action-{label}"))
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .size(22.0, 20.0)
+        .center()
+        .radius(4.0)
+        .hover(theme.foreground.alpha(0.06))
+        .on_press(on_press)
+        .child(glyph(icon, 13.0, theme.muted_foreground))
+}
+
+fn icon_action_tx(
+    icon: &'static rune::Icon,
+    label: &'static str,
+    theme: &Theme,
+    on_press: impl Fn(&mut QraftApp, &mut rune::Tx) + 'static,
+) -> El {
+    rune::el()
+        .key(format!("action-{label}"))
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .size(22.0, 20.0)
+        .center()
+        .radius(4.0)
+        .hover(theme.foreground.alpha(0.06))
+        .on_press_tx(on_press)
+        .child(glyph(icon, 13.0, theme.muted_foreground))
+}
+
+fn card_header(title: String, theme: &Theme, actions: El) -> El {
+    row()
+        .w_full()
+        .h(26.0)
+        .items_center()
+        .justify_between()
+        .px(8.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+        .child(
+            rune::text(title)
+                .font(ui::SMALL_MEDIUM)
+                .color(theme.foreground),
+        )
+        .child(actions)
+}
+
+fn status_bar(stats: tools::EditorStats, theme: &Theme) -> El {
+    row()
+        .w_full()
+        .h(20.0)
+        .items_center()
+        .justify_end()
+        .gap(10.0)
+        .px(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
+        .child(
+            rune::text(format!(
+                "{} 字符  行 {}, 列 {}  空格:{} {}",
+                stats.chars,
+                stats.line,
+                stats.column,
+                stats.spaces,
+                if stats.crlf { "CRLF" } else { "LF" }
+            ))
+            .font(TextStyle::new(10.5, 400.0))
+            .color(theme.muted_foreground),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn input_card(
+    _app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    tool_id: &'static str,
+    run: &ActionButton,
+    body_height: f32,
+) -> El {
+    let mut actions = row().items_center().gap(2.0);
+    if state.running {
+        actions = actions.child(
+            row()
+                .items_center()
+                .gap(4.0)
+                .px(6.0)
+                .child(glyph(&icons::LoaderCircle, 12.0, theme.muted_foreground))
+                .child(
+                    rune::text(bi(lang, "执行中", "Running"))
+                        .font(ui::SMALL)
+                        .color(theme.muted_foreground),
+                ),
+        );
+    } else {
+        actions = actions.child(action_button(run, theme, |app: &mut QraftApp| {
+            tools::execute_current(app);
+        }));
+    }
+    actions = actions.child(icon_action(
+        &icons::Trash2,
+        bi(lang, "清空", "Clear"),
+        theme,
+        |app: &mut QraftApp| tools::clear_current(app),
+    ));
+    let header = card_header(bi(lang, "输入", "Input").to_string(), theme, actions);
+
+    let area = TextArea::new(&state.input)
+        .plain()
+        .label("Input")
+        .width(None)
+        .rows(200)
+        .max_height(body_height.max(60.0))
+        .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
+        .on_edit(move |app: &mut QraftApp| app.tool_input_mut(tool_id))
+        .build(kit);
+
+    col()
+        .key("input-card")
+        .h_full()
+        .min_h(0.0)
+        .w_full()
+        .radius(8.0)
+        .fill(theme.card)
+        .border(1.0, theme.border)
+        .child(header)
+        .child(area.w_full().h(body_height.max(60.0)))
+        .child(status_bar(stats(&state.input), theme))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn second_card(
+    _app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    tool_id: &'static str,
+    label_zh: String,
+    label_en: String,
+    body_height: f32,
+) -> El {
+    let label = if lang.is_zh() { label_zh } else { label_en };
+    let header = card_header(label, theme, row());
+    let area = TextArea::new(&state.second)
+        .plain()
+        .label("Input B")
+        .width(None)
+        .rows(200)
+        .max_height(body_height.max(60.0))
+        .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
+        .on_edit(move |app: &mut QraftApp| app.tool_second_mut(tool_id))
+        .build(kit);
+    col()
+        .key("second-card")
+        .h_full()
+        .min_h(0.0)
+        .w_full()
+        .radius(8.0)
+        .fill(theme.card)
+        .border(1.0, theme.border)
+        .child(header)
+        .child(area.w_full().h(body_height.max(60.0)))
+        .child(status_bar(stats(&state.second), theme))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn output_card(
+    _app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    tool_id: &'static str,
+    run: &ActionButton,
+    body_height: f32,
+    two_pane: bool,
+) -> El {
+    let mut actions = row().items_center().gap(2.0);
+    if !two_pane {
+        if state.running {
+            actions = actions.child(
+                row()
+                    .items_center()
+                    .gap(4.0)
+                    .px(6.0)
+                    .child(glyph(&icons::LoaderCircle, 12.0, theme.muted_foreground))
+                    .child(
+                        rune::text(bi(lang, "执行中", "Running"))
+                            .font(ui::SMALL)
+                            .color(theme.muted_foreground),
+                    ),
+            );
+        } else {
+            actions = actions.child(action_button(run, theme, |app: &mut QraftApp| {
+                tools::execute_current(app);
+            }));
+        }
+    }
+    actions = actions.child(if state.output_text.is_empty() {
+        icon_action(
+            &icons::Copy,
+            bi(lang, "复制", "Copy"),
+            theme,
+            |_: &mut QraftApp| {},
+        )
+    } else {
+        icon_action_tx(
+            &icons::Copy,
+            bi(lang, "复制", "Copy"),
+            theme,
+            |app: &mut QraftApp, tx| tools::copy_output(app, tx),
+        )
+    });
+    let header = card_header(bi(lang, "输出", "Output").to_string(), theme, actions);
+
+    let area = TextArea::new(&state.output)
+        .plain()
+        .label("Output")
+        .width(None)
+        .rows(200)
+        .max_height(body_height.max(60.0))
+        .read_only(true)
+        .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
+        .on_edit(move |app: &mut QraftApp| app.tool_output_mut(tool_id))
+        .build(kit);
+
+    col()
+        .key("output-card")
+        .h_full()
+        .min_h(0.0)
+        .w_full()
+        .radius(8.0)
+        .fill(theme.card)
+        .border(1.0, theme.border)
+        .child(header)
+        .child(area.w_full().h(body_height.max(60.0)))
+        .child(status_bar(stats(&state.output), theme))
+}
+
+/// 文本编辑器工具入口（P3 批次接入完整工作区）。
+fn text_editor_placeholder(theme: &Theme) -> El {
+    col().grow(1.0).center().child(
+        rune::text("Text editor")
+            .font(ui::BODY)
+            .color(theme.muted_foreground),
+    )
+}
