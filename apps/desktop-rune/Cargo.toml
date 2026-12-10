@@ -1,0 +1,95 @@
+[package]
+name = "desktop-rune"
+version = "0.3.8"
+description = "Qraft desktop shell built with Rune and rune-kit"
+authors = ["Qraft Team"]
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[[bin]]
+name = "qraft-rune"
+path = "src/main.rs"
+
+[workspace]
+members = ["."]
+
+[dependencies]
+# Rune is pre-release: the workspace keeps one pinned local snapshot and mirrors its
+# `[patch.crates-io]` block below (Cargo does not inherit patches from a dependency).
+rune = { path = "../../../rune-dev/crates/rune" }
+rune-kit = { path = "../../../rune-dev/crates/rune-kit" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+base64 = "0.22"
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+rand = "0.8"
+num-bigint = "0.4"
+num-traits = "0.2"
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+quick-xml = "0.38"
+serde_yaml = "0.9"
+toml = { version = "0.8", features = ["preserve_order"] }
+regex = "1"
+regex-syntax = "0.8"
+aes-gcm = "0.10"
+pbkdf2 = "0.12"
+flate2 = "1"
+sqlformat = "0.5"
+xsd-schema = { version = "0.4", features = ["xsd11"] }
+similar = "2.7"
+image = { version = "0.25", default-features = false, features = [
+    "png",
+    "jpeg",
+    "webp",
+    "gif",
+    "bmp",
+    "tiff",
+] }
+png = "0.17"
+oxipng = { version = "9", default-features = false, features = ["parallel", "zopfli"] }
+# libdeflater 1.27 ships an arm cpu_features.c that VS 2026's cl.exe rejects without
+# /std:c11; qraft-gpui pins 1.25.2 and builds. Keep the same pin here.
+libdeflater = "=1.25.2"
+gif = "0.13"
+qrcode = "0.14"
+uuid = { version = "1", features = ["v4", "v7"] }
+
+[patch.crates-io]
+wgpu-hal = { path = "../../../rune-dev/vendor/wgpu-hal" }
+naga = { path = "../../../rune-dev/vendor/naga" }
+winit = { path = "../../../rune-dev/vendor/winit" }
+sctk-adwaita = { path = "../../../rune-dev/vendor/sctk-adwaita" }
+parley_engine = { path = "../../../rune-dev/vendor/parley_engine" }
+accesskit_windows = { path = "../../../rune-dev/vendor/accesskit_windows" }
+accesskit_atspi_common = { path = "../../../rune-dev/vendor/accesskit_atspi_common" }
+accesskit_unix = { path = "../../../rune-dev/vendor/accesskit_unix" }
+accesskit_macos = { path = "../../../rune-dev/vendor/accesskit_macos" }
+# Qraft's vendored SQL dialect lexers (npm sql-formatter 15.x clause sets).
+sqlformat = { path = "../../src-tauri/vendor/sqlformat" }
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+dbg_macro = "deny"
+print_stdout = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
