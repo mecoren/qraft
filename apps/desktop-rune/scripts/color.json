@@ -1,0 +1,4 @@
+[
+  {"t": 0.2, "type": "click", "key": "run-action"},
+  {"t": 1.0, "type": "mark", "name": "done"}
+]

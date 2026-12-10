@@ -531,3 +531,25 @@ fn invalid_certificate_reports_an_error() {
     .expect_err("invalid cert");
     assert!(error.contains("parse") || error.contains("PEM"));
 }
+
+#[test]
+fn base64_file_decodes_to_bytes() {
+    let dir = temp_dir("base64-decode");
+    let path = dir.join("payload.b64");
+    std::fs::write(&path, b"aGVsbG8=").expect("write");
+    let out = run::execute(
+        "base64_codec",
+        "",
+        &values(&[("direction", json!("decode"))]),
+        Some(&path),
+    )
+    .expect("decode file");
+    match out.preview {
+        Preview::File { bytes, name, .. } => {
+            assert_eq!(bytes, b"hello");
+            assert_eq!(name, "decoded.bin");
+        }
+        other => panic!("expected decoded file, got {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

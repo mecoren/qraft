@@ -528,6 +528,14 @@ pub const SCENES: &[Scene] = &[
     ("base64", |app| app.open_tool("base64_codec")),
     ("json", |app| app.open_tool("json_formatter")),
     ("image", |app| app.open_tool("image_metadata")),
+    ("large", |app| {
+        app.prefs.font_scale = "large".to_string();
+    }),
+    ("color", |app| {
+        app.open_tool("color_converter");
+        let state = app.tool_state("color_converter");
+        state.input = TextEdit::new("#3b82f6");
+    }),
     ("qr", |app| {
         app.open_tool("qrcode_tool");
         let state = app.tool_state("qrcode_tool");

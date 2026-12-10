@@ -30,12 +30,8 @@ pub enum Preview {
     /// 无额外预览。
     #[default]
     None,
-    /// 二维码 SVG（内联渲染或复制）。
-    Qr(String),
     /// 颜色色卡。
     Color(rune::Color),
-    /// 键值行（元数据/摘要）。
-    Rows(Vec<(String, String)>),
     /// 可保存的二进制结果（图片、GIF）。
     File {
         bytes: Vec<u8>,

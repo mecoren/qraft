@@ -13,6 +13,7 @@ pub mod basic_auth;
 pub mod clipboard_detect;
 #[path = "../../../src-tauri/qraft-gpui/src/logic/cron.rs"]
 pub mod cron;
+#[rustfmt::skip]
 #[path = "../../../src-tauri/qraft-gpui/src/ui/tools/video_to_gif_gif.rs"]
 pub mod gif_codec;
 #[path = "../../../src-tauri/qraft-gpui/src/logic/hmac.rs"]

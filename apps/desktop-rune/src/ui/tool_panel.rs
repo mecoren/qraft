@@ -717,12 +717,14 @@ fn output_card(
             bi(lang, "保存", "Save"),
             theme,
             move |app: &mut QraftApp, tx: &mut Tx| {
-                let options = FileDialogOptions {
+                let mut options = FileDialogOptions {
                     title: bi(app.lang, "保存结果", "Save result").to_string(),
                     file_name: Some(name.clone()),
                     ..FileDialogOptions::default()
+                };
+                if !extensions.is_empty() {
+                    options = options.filter(filter, extensions);
                 }
-                .filter(filter, extensions);
                 let bytes = bytes.clone();
                 tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
                     if let Ok(Some(path)) = result {

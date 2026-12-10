@@ -256,11 +256,7 @@ pub fn folder_analyze(file: Option<&Path>, values: &Values) -> Result<Outcome, S
     Ok(Outcome {
         text: lines.join("\n"),
         status: Some(format!("{files} files · {}", format_bytes(total))),
-        preview: Preview::Rows(vec![
-            ("Files".to_string(), files.to_string()),
-            ("Directories".to_string(), dirs.to_string()),
-            ("Total".to_string(), format_bytes(total)),
-        ]),
+        preview: Preview::None,
     })
 }
 

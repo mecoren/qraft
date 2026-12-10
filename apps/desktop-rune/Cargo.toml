@@ -17,7 +17,7 @@ members = ["."]
 [dependencies]
 # Rune is pre-release: the workspace keeps one pinned local snapshot and mirrors its
 # `[patch.crates-io]` block below (Cargo does not inherit patches from a dependency).
-rune = { path = "../../../rune-dev/crates/rune" }
+rune = { path = "../../../rune-dev/crates/rune", features = ["tooling"] }
 rune-kit = { path = "../../../rune-dev/crates/rune-kit" }
 # Same Rust tool engine the Tauri/GPUI shells call for backend tools.
 qraft-core = { path = "../../src-tauri/qraft-core" }

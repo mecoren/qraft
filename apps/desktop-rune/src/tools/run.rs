@@ -96,7 +96,7 @@ pub fn execute(
         "ip_parser" => media::ip_parser(input),
         "video_to_gif" => media::video_to_gif(file, values),
         "text_editor" => ok(input.to_string()),
-        other => Err(format!("tool '{other}' is not wired yet")),
+        other => Err(format!("unknown tool '{other}'")),
     }
 }
 
@@ -139,20 +139,58 @@ fn base64(input: &str, values: &Values, file: Option<&std::path::Path>) -> Resul
 fn base64_file(path: &std::path::Path, values: &Values) -> Result<Outcome, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
     let direction = param_str(values, "direction");
-    if direction == "decode" {
-        return Err("decode reads Base64 from the text input, not a file".to_string());
-    }
     let engine = if param_bool(values, "url_safe") {
         &URL_SAFE
     } else {
         &STANDARD
     };
+    if direction == "decode" {
+        let input = String::from_utf8_lossy(&bytes);
+        let cleaned: String = input
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect();
+        let decoded = engine
+            .decode(cleaned.as_bytes())
+            .or_else(|_| URL_SAFE.decode(cleaned.as_bytes()))
+            .map_err(|error| format!("invalid base64: {error}"))?;
+        let extension = guess_extension(&decoded);
+        return Ok(Outcome {
+            text: format!("{} B Base64 → {} B file", bytes.len(), decoded.len()),
+            status: Some(format!("{} B", decoded.len())),
+            preview: Preview::File {
+                bytes: decoded,
+                name: format!("decoded.{extension}"),
+                filter: "Decoded file",
+                extensions: &[],
+            },
+        });
+    }
     let encoded = engine.encode(&bytes);
     Ok(Outcome {
         status: Some(format!("{} B → {} chars", bytes.len(), encoded.len())),
         text: encoded,
         preview: Preview::None,
     })
+}
+
+/// 依据文件头猜测扩展名（Base64 解码结果的保存名）。
+fn guess_extension(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "png"
+    } else if bytes.starts_with(&[0xff, 0xd8]) {
+        "jpg"
+    } else if bytes.starts_with(b"GIF8") {
+        "gif"
+    } else if bytes.starts_with(b"%PDF") {
+        "pdf"
+    } else if bytes.starts_with(&[b'P', b'K', 0x03, 0x04]) {
+        "zip"
+    } else if bytes.starts_with(&[0x1f, 0x8b]) {
+        "gz"
+    } else {
+        "bin"
+    }
 }
 
 fn gzip(input: &str, values: &Values) -> Result<Outcome, String> {
@@ -293,12 +331,20 @@ fn json_format(input: &str, values: &Values, minify: bool) -> Result<Outcome, St
         params.push(("minify", Value::Bool(true)));
     }
     let output = backend::run_text("json_formatter", input, &params)?;
-    let status = output.meta.as_ref().map(|meta| {
+    let mut status = output.meta.as_ref().map(|meta| {
         format!(
             "{} B → {} B · {} ms",
             meta.input_bytes, meta.output_bytes, meta.duration_ms
         )
     });
+    if let Some(stats) = output.extra.as_ref().and_then(|extra| extra.get("stats")) {
+        let keys = stats.get("keys").and_then(Value::as_u64).unwrap_or(0);
+        let depth = stats.get("maxDepth").and_then(Value::as_u64).unwrap_or(0);
+        status = Some(status.map_or_else(
+            || format!("{keys} keys · depth {depth}"),
+            |status| format!("{status} · {keys} keys · depth {depth}"),
+        ));
+    }
     Ok(Outcome {
         text: output.text,
         status,
