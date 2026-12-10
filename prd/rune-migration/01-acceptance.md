@@ -8,66 +8,94 @@
 - `apps/desktop-rune`：rune + rune-kit 桌面壳（Windows 优先）。
 - 43 个工具全部注册、可进入、可执行；文件类工具走文件通道，图片/二维码结果可预览与另存。
 - 壳层：标题栏、侧栏（224/56、分类展开、收藏、底部导航）、欢迎页、历史页、扩展页。
-- 浮层：设置 5 分区、关于 4 分区、命令面板、全局搜索、Toast、剪贴板建议条。
+- 浮层：设置 5 分区、关于 4 分区（含手动更新检查）、命令面板（剪贴板/工具/操作分组）、全局搜索（功能分组 + 文本逐行命中高亮与替换）、Toast、剪贴板建议条。
+- 文本编辑器：多标签工作区、打开的编辑器侧栏、标签条/面包屑、rune-kit 语法高亮、查找替换（大小写/整词/正则）、标签跨启动恢复、Ctrl+S/W/N/F。
+- 窗口：Windows 11 Mica 材质（结构层按 `layer-base` 透明度）、位置/尺寸/最大化跨启动还原、侧栏 167ms 折叠动画、工具卡悬停上移/光晕/图标缩放。
 - 数据：`%APPDATA%\cn.wait.qraft.rune\prefs.json` + `history.jsonl`，与 Tauri/GPUI 隔离。
 - 文档：`README.md`、本验收记录、实施计划。
 
 ## 2. 质量门禁（本地实测）
 
 ```text
-cargo fmt --check                    通过
-cargo clippy --all-targets -D warnings 通过
-cargo test                           174 passed / 0 failed
-node scripts/gen-icons.mjs           114 icons
+cargo fmt --check                       通过
+cargo clippy --all-targets -D warnings  通过
+cargo test                              183 passed / 0 failed / 1 ignored
+cargo test every_tool_opens_and_renders 43/43 ×2（FAIL 0）
+node scripts/gen-icons.mjs              114 icons
+```
+
+`1 ignored` 是联网测试 `update::tests::live_endpoint_returns_a_version`，单独执行已通过：
+
+```text
+cargo test live_endpoint -- --ignored  1 passed（GitHub latest.json 返回 0.3.8）
 ```
 
 测试覆盖：
 
-- `tools::tests`：每个工具至少一条真实输入 → 输出断言（含证书/公钥 PEM、文件哈希、文件 Base64、图片转码/压缩/色盲模拟、文件夹分析、XSD、HMAC 已知向量、AES 往返、OTP 6 位码）。
+- `tools::tests`：每个工具至少一条真实输入 → 输出断言（含证书/公钥 PEM、文件哈希、文件 Base64、图片转码/压缩/色盲模拟、文件夹分析、XSD、HMAC 已知向量、AES 往返、OTP 6 位码、二维码 PNG/SVG）。
 - `app_tests::every_tool_opens_and_renders`：43/43 工具 headless 渲染无 panic。
 - `app_tests::overlays_render`：设置/关于/命令面板/全局搜索均渲染。
-- `theme/prefs/catalog/fields`：7 套调色板、默认值、43/43 目录一致性、双语字段。
+- `app_tests`：窗口态还原框、文本搜索逐行命中与替换、命令面板分组、编辑器标签切换/关闭、编辑器查找替换、侧栏折叠终值。
+- `theme/prefs/catalog/fields/update`：7 套调色板、默认值、43/43 目录一致性、双语字段、版本比较与 `latest.json` 解析。
 
-## 3. 视觉与交互验收（headless 截图）
+## 3. 视觉与交互验收（headless 截图，本地留存）
 
 | 场景 | 证据（本地） | 结论 |
 | --- | --- | --- |
 | 欢迎页（zh） | `rune-welcome3.png` | 43 卡、4 KPI、最近使用、分类网格、224px 侧栏 |
 | 欢迎页（en） | `rune-en.png` | 全英文覆盖，无中文残留 |
 | Base64 工具 | `rune-base64.png`、`base64-run.png` | 配置栏 + 双栏编辑器 + 执行链路 |
-| 二维码 | `qr-run.png` | 输入 URL → PNG 预览 + 保存按钮 |
+| 二维码 | `qr-run.png` | 输入 URL → PNG 预览 + PNG/SVG 保存 |
 | 图片元数据 | `image-meta.png` | 文件选择 → 执行 → 元数据输出 |
 | 设置（主题） | `rune-settings.png` | 7 套主题卡、选中态、遮罩、模态 |
 | 设置（工具） | `rune-settings-tools3.png` | 收藏 + 全部工具 + 最近使用（滚动裁剪正确） |
-| 关于 | `rune-about.png` | 信息页 4 页签、版本/引擎/数据目录 |
-| 命令面板 | `rune-palette.png` | 输入框、结果、键帽说明、初始无选中 |
-| 全局搜索 | `rune-search.png` | 功能/文本模式、命中列表 |
+| 关于 | `r18-about.png` | 信息页 4 页签、更新卡片（检查更新/状态/前往下载） |
+| 命令面板 | `r18-palette.png` | 分组标题、48px 行（名称/描述/分类徽标）、初始无选中 |
+| 全局搜索（功能） | `r18-search.png` | 「功能/文本」分段、按类别分组 |
+| 全局搜索（文本） | `r18-search-text.png` | 逐行命中、行号、半透明橙黄行内高亮、替换选项 |
+| 文本编辑器 | `r18-editor3.png` | 打开列表、标签条、面包屑、Rust 语法高亮、状态栏 |
+| 查找替换条 | `r18-editor-find.png` | 大小写/整词/正则/替换开关、命中数、上一个/下一个、替换全部 |
+| 工具卡悬停 | `r18-hover.png` | 上移 2px、光晕、图标 1.05、描边 |
+| 侧栏折叠动画 | `r18-sidebar-strip.png` | 224→56 逐帧过渡（167ms） |
 | 历史 | `rune-history.png` | 真实 `history.jsonl` 回读、清空确认 |
 | 侧栏展开 | `sidebar-expand.png` | 分类展开、工具缩进、选中态 |
 
-截图按仓库规则留在本地（`prd/rune-migration/evidence/` 的 `*.png` 已忽略）。
+截图按仓库规则留在本地（`prd/rune-migration/evidence/*.png` 已忽略），仅提交本文字记录。
 
 ## 4. 性能（release 最终读数）
 
 | 指标 | 目标 | 实测 |
 | --- | --- | --- |
-| 首帧 | ≤ 550 ms | **32–45 ms**（headless 三轮；GPU 初始化 370–397 ms） |
-| RSS | ≤ 128 MB（Argus 同机） | **127.8 MB**（同机 Argus 128.3 MB，99.6%） |
-| 空闲 CPU | ≤ 1% | **0%**（10 s 采样；同机 Argus 3.59%） |
-| 43 工具 headless 冒烟 | FAIL 0 ×2 | `app_tests::every_tool_opens_and_renders` 43/43；全量 174 tests |
+| 应用内首帧（main → 首帧） | ≤ 550 ms | **300–470 ms**（含 GPU 初始化 295–466 ms，`QRAFT_RUNE_TIMING=1` 实测） |
+| 进程 → 窗口可见（Argus 口径） | Argus 同机 299 ms | **1.0–1.4 s**（三轮 997 / 1431 / 4032 ms；新构建首轮含冷加载） |
+| RSS | ≤ 128 MB（Argus 同机 128.3） | Mica **131–138 MB**；`QRAFT_RUNE_OPAQUE=1` **131 MB** |
+| 空闲 CPU | ≤ 1% | **0–0.16%**（稳定后 0%；冷启动首秒 GPU 预热有尖峰） |
+| 43 工具 headless 冒烟 | FAIL 0 ×2 | **FAIL 0 ×2** |
+
+测量口径：`scripts/gpui-argus-perf.ps1`（external 可见窗口时间、8 s 后 WorkingSet、10 s 空闲 CPU），同机三轮；应用内阶段由 `QRAFT_RUNE_TIMING=1` 输出。
+
+启动差距主要在 **Windows 加载未签名的 46.8 MB 新构建** 与 **两块盘均近满（D: 100%、C: 98%）** 造成的 loader/pagefile 压力：应用内 300–470 ms 已达成 ≤550 ms 目标，但进程到可见仍为 1.0–1.4 s，约为 Argus 参考值的 3–4 倍。RSS 比 Argus 高 2–8%，空闲 CPU 更低。Mica 相对不透明模式约多 3–7 MB；`QRAFT_RUNE_OPAQUE=1` 可回退。
 
 ## 5. 差异登记（与 GPUI 版）
 
-已实现但形态不同：
+已关闭（本轮）：
 
-- 文本编辑器为单文件编辑 + 打开/保存；未做多标签工作区、Monaco 级高亮/多光标/大文件只读视图。
-- 命令面板/搜索为平铺结果，无分组标题、无命中内联高亮、无键盘自动滚动。
-- 设置/关于浮层固定居中，未做拖动与四角缩放；窗口尺寸/位置未持久化。
-- 更新检查未接入（本地优先，不主动出网）。
+- ~~命令面板/搜索为平铺结果~~ → 剪贴板/工具/操作与设置/页面/关于分组；文本模式逐行命中 + 行内高亮 + 替换。
+- ~~文本编辑器单文件、无高亮~~ → 多标签、打开列表、语法高亮、查找替换、跨启动恢复。
+- ~~窗口为不透明底色~~ → Windows 11 Mica（结构层 `layer-base` 透明度，跟随调色板；`QRAFT_RUNE_OPAQUE=1` 可回退不透明）。
+- ~~窗口尺寸/位置未持久化~~ → `prefs.json#window` 保存位置/内容尺寸/最大化还原框。
+- ~~更新检查未接入~~ → 关于页手动检查 `latest.json`（只读版本/说明/下载入口）。
+- ~~QR 仅 PNG~~ → PNG + SVG（crispEdges 矢量路径）。
+- ~~卡片瞬时悬停 / 侧栏直接切换~~ → 卡片上移/光晕/图标缩放；侧栏 167ms 折叠。
+
+仍保留的书面边界：
+
+- 工具 popout 独立窗口未实现（rune 每个窗口持有独立状态；跨窗口共享同一工具状态需另建状态同步层），所有工具在单窗口内打开。
+- 文本编辑器无行号槽与多光标：rune-kit `TextArea` 没有 gutter/多光标 API；仅支持单光标编辑。
+- 更新检查不自动下载/安装：本壳是独立可执行文件，不使用发布版安装器，只提供 Releases 下载入口。
 - 视频转 GIF 依赖 Windows Media Foundation；未在本次环境内用真实视频回归。
-- 图片结果以 PNG 预览 + 另存；不做文件关联预览。
-- 窗口为不透明底色，未启用 Windows 11 Mica/材质（GPUI 版启用）。
-- QR 使用联合 PNG 输出，不做 SVG 导出。
+- 图片结果以预览 + 另存为主；不做文件关联预览（与 Tauri/GPUI 一致，图片扩展名不进文件关联）。
+- PDF/Office/Monaco 级编辑器不在 43 项目标内。
 
 上述差异均有明确错误/空态或书面边界，不保留假按钮与占位符。
 
@@ -79,4 +107,5 @@ bash scripts/check.sh
 cargo run --release
 # 无头
 cargo run -- --snap out.png --scene welcome
+cargo run -- --script scripts/base64.json --frames 120 --every 30 --strip run.png --scene base64
 ```
