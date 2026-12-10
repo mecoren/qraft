@@ -817,11 +817,13 @@ fn tool_row(
         )
         .child(
             div()
+                .id(SharedString::from(format!("sidebar-tool-name-{id}")))
                 .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_size(px(13.))
-                .child(name),
+                .child(name)
+                .tooltip(move |window, cx| Tooltip::new(name).build(window, cx)),
         );
 
     // 设置 / 扩展是页面而不是工具：与 Tauri 一致不提供弹窗/收藏菜单。

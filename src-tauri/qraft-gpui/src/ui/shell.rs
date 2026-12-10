@@ -476,6 +476,8 @@ pub struct QraftShell {
     overlay_focus: gpui::FocusHandle,
     /// 打开浮层前的焦点，关闭时归还（Tauri Dialog 的焦点恢复语义）。
     overlay_return_focus: Option<gpui::FocusHandle>,
+    /// 窗口是否在前台：后台轮询降频，避免最小化时持续唤醒。
+    window_active: bool,
     /// 根视图焦点：无输入控件聚焦时承接全局快捷键，避免搜索框光标常驻闪烁。
     root_focus: gpui::FocusHandle,
     /// 设置 / 关于浮层在窗口内的位置与尺寸；关闭后保留，窗口缩放时收敛。
@@ -951,6 +953,7 @@ impl QraftShell {
             overlay: None,
             overlay_focus,
             overlay_return_focus: None,
+            window_active: window.is_window_active(),
             root_focus,
             settings_rect: None,
             about_rect: None,
@@ -1053,6 +1056,7 @@ impl QraftShell {
         shell.track_window(window, cx);
         // 与 Tauri 一致：窗口重新激活时重跑剪贴板智能检测并重显建议条。
         shell.activation_sub = Some(cx.observe_window_activation(window, |this, window, cx| {
+            this.window_active = window.is_window_active();
             if window.is_window_active() {
                 // 系统「减少动画」可能在使用期间被切换：激活时重读一次。
                 let app: &mut gpui::App = cx;
@@ -1878,6 +1882,16 @@ impl QraftShell {
                     .background_executor()
                     .timer(std::time::Duration::from_millis(1000))
                     .await;
+                // 后台/最小化时再等 3s 降频；重新激活后立即恢复 1s 轮询。
+                let active = this
+                    .read_with(async_cx, |shell, _| shell.window_active)
+                    .unwrap_or(true);
+                if !active {
+                    async_cx
+                        .background_executor()
+                        .timer(std::time::Duration::from_millis(3000))
+                        .await;
+                }
                 let executor = async_cx.background_executor().clone();
                 let paths = executor
                     .spawn(async { crate::boot::forward::drain() })
@@ -1931,6 +1945,13 @@ impl QraftShell {
                     .background_executor()
                     .timer(std::time::Duration::from_millis(1500))
                     .await;
+                // 后台/最小化时跳过读取，避免无意义的剪贴板访问。
+                let active = this
+                    .read_with(async_cx, |shell, _| shell.window_active)
+                    .unwrap_or(true);
+                if !active {
+                    continue;
+                }
                 let executor = async_cx.background_executor().clone();
                 let text = executor
                     .spawn(async { read_clipboard_text().unwrap_or_default() })
@@ -2045,6 +2066,10 @@ impl QraftShell {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
+        // 与 Argus 一致：最多同时 4 条，超出时先退掉最旧的一条。
+        while self.toasts.len() >= 4 {
+            self.toasts.remove(0);
+        }
         self.toast_seq += 1;
         let id = self.toast_seq;
         self.toasts.push(Toast {
