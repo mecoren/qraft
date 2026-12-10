@@ -164,38 +164,42 @@ pub fn update_dialog(
         );
     }
     if installing {
-        let percent = progress.unwrap_or(0);
-        card = card.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
+        if let Some(percent) = progress {
+            card =
+                card.child(
                     div()
-                        .h(px(6.))
-                        .w_full()
-                        .overflow_hidden()
-                        .rounded_full()
-                        .bg(theme.muted)
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
                         .child(
                             div()
-                                .h_full()
+                                .h(px(6.))
+                                .w_full()
+                                .overflow_hidden()
                                 .rounded_full()
-                                .bg(theme.primary)
-                                .w(gpui::relative(f32::from(percent) / 100.0)),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(theme.primary)
-                        .child(i18n::t_with(
-                            lang,
-                            "settings.downloading",
-                            &[("progress", &format!(" {percent}%"))],
+                                .bg(theme.muted)
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .rounded_full()
+                                        .bg(theme.primary)
+                                        .w(gpui::relative(f32::from(percent) / 100.0)),
+                                ),
+                        )
+                        .child(div().text_size(px(12.)).text_color(theme.primary).child(
+                            i18n::t_with(
+                                lang,
+                                "settings.downloading",
+                                &[("progress", &format!(" {percent}%"))],
+                            ),
                         )),
-                ),
-        );
+                );
+        } else {
+            // 服务器未提供长度：不确定态只给文案（与 Tauri 不渲染 Progress 一致）。
+            card = card.child(div().text_size(px(12.)).text_color(theme.primary).child(
+                i18n::t_with(lang, "settings.downloading", &[("progress", "…")]),
+            ));
+        }
     }
     if let Some(error) = install_error {
         card = card.child(

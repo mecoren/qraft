@@ -259,7 +259,13 @@ fn panel(
             match event.keystroke.key.as_str() {
                 "escape" => {
                     cx.stop_propagation();
-                    this.close_overlay(window, cx);
+                    // 更新弹窗叠在关于页之上：Esc 只关弹窗，不关关于页；
+                    // 下载中 dismiss_update 自身拒绝，Esc 等同于无效。
+                    if this.update_dialog_open() {
+                        this.dismiss_update(cx);
+                    } else {
+                        this.close_overlay(window, cx);
+                    }
                 }
                 "down" if is_palette => {
                     cx.stop_propagation();
