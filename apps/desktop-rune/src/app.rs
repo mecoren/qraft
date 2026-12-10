@@ -108,6 +108,12 @@ pub struct QraftApp {
     pub editor: EditorWorkspace,
     /// 手动更新检查状态。
     pub update: crate::update::UpdateStatus,
+    /// 侧栏当前宽度（折叠动画在 224↔56 之间插值）。
+    pub sidebar_width: f32,
+    /// 侧栏动画代次，连续切换时旧线程自动作废。
+    pub sidebar_generation: u64,
+    /// 当前悬停的工具卡 id（驱动上移/光晕/图标缩放）。
+    pub hovered_card: Option<&'static str>,
 }
 
 /// 全局搜索文本模式的选项与替换输入。
@@ -136,6 +142,11 @@ impl Default for SearchOptions {
 impl Default for QraftApp {
     fn default() -> Self {
         let prefs = Prefs::load();
+        let sidebar_width = if prefs.sidebar_collapsed {
+            ui::SIDEBAR_COLLAPSED
+        } else {
+            ui::SIDEBAR_WIDTH
+        };
         let lang = Lang::from_code(&prefs.language);
         let palette = PaletteId::from_str(&prefs.palette);
         let custom_accent = parse_accent(&prefs.custom_accent);
@@ -167,6 +178,9 @@ impl Default for QraftApp {
             search_options: SearchOptions::default(),
             editor: EditorWorkspace::default(),
             update: crate::update::UpdateStatus::default(),
+            sidebar_width,
+            sidebar_generation: 0,
+            hovered_card: None,
         }
     }
 }
@@ -211,6 +225,50 @@ impl QraftApp {
     pub fn toggle_sidebar(&mut self) {
         self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed;
         self.prefs.save();
+        self.animate_sidebar();
+    }
+
+    /// 侧栏 224↔56 的 167ms 折叠动画（与 GPUI 版同节奏）。
+    fn animate_sidebar(&mut self) {
+        let target = if self.prefs.sidebar_collapsed {
+            ui::SIDEBAR_COLLAPSED
+        } else {
+            ui::SIDEBAR_WIDTH
+        };
+        let from = self.sidebar_width;
+        if (from - target).abs() < f32::EPSILON {
+            return;
+        }
+        let Some(handle) = self.handle.clone() else {
+            self.sidebar_width = target;
+            return;
+        };
+        self.sidebar_generation = self.sidebar_generation.wrapping_add(1);
+        let generation = self.sidebar_generation;
+        let spawned = rune::task::spawn("qraft sidebar animation", move || {
+            let start = std::time::Instant::now();
+            let duration = Duration::from_millis(167);
+            loop {
+                let t = (start.elapsed().as_secs_f32() / duration.as_secs_f32()).min(1.0);
+                let eased = t * t * 2.0f32.mul_add(-t, 3.0);
+                let width = (target - from).mul_add(eased, from);
+                handle.update_if(move |app: &mut Self, _tx| {
+                    if app.sidebar_generation == generation {
+                        app.sidebar_width = width;
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if t >= 1.0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(16));
+            }
+        });
+        if spawned.is_err() {
+            self.sidebar_width = target;
+        }
     }
 
     pub fn toggle_category(&mut self, category: &str) {
@@ -507,11 +565,7 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     let (width, height) = cx.window_size();
 
     let titlebar = ui::titlebar::render(app, &theme, &kit, cx);
-    let sidebar_width = if app.prefs.sidebar_collapsed {
-        ui::SIDEBAR_COLLAPSED
-    } else {
-        ui::SIDEBAR_WIDTH
-    };
+    let sidebar_width = app.sidebar_width;
     let sidebar = ui::sidebar::render(app, &theme, &kit, sidebar_width);
 
     let mut layers: Vec<El> = Vec::new();

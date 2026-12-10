@@ -197,7 +197,30 @@ fn kpi_card(icon: &'static rune::Icon, value: usize, label: &str, theme: &Theme)
 fn tool_card(app: &QraftApp, theme: &Theme, entry: &'static catalog::Entry) -> El {
     let lang = app.lang;
     let radius = 8.0;
-    ui::card(theme, radius)
+    let hovered = app.hovered_card == Some(entry.id);
+    let glow = if hovered {
+        rune::el()
+            .absolute(0.0, 0.0)
+            .w(120.0)
+            .h(80.0)
+            .radial_gradient(
+                [0.1, 0.0],
+                [120.0, 80.0],
+                [(0.0, theme.card_glow), (0.7, rune::Color::TRANSPARENT)],
+            )
+    } else {
+        rune::el()
+    };
+    let icon = ui::icon_box(
+        catalog::icon(entry),
+        36.0,
+        18.0,
+        theme.primary.alpha(if theme.light { 0.1 } else { 0.18 }),
+        theme.primary,
+    )
+    .scale(if hovered { 1.05 } else { 1.0 })
+    .scale_motion(rune::Spring::new(0.12, 0.0));
+    let mut card = ui::card(theme, radius)
         .key(format!("tool-card-{}", entry.id))
         .role("button")
         .label(catalog::name(entry, lang).to_string())
@@ -205,46 +228,53 @@ fn tool_card(app: &QraftApp, theme: &Theme, entry: &'static catalog::Entry) -> E
         .h(76.0)
         .w_full()
         .cursor(rune::Cursor::Pointer)
+        .offset(0.0, if hovered { -2.0 } else { 0.0 })
+        .offset_motion(rune::Spring::new(0.12, 0.0))
         .hover(theme.primary.alpha(if theme.light { 0.03 } else { 0.05 }))
+        .hover_border(theme.primary.alpha(if theme.light { 0.22 } else { 0.3 }))
         .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.18, 0.0))
-        .on_press(move |app: &mut QraftApp| app.open_tool(entry.id))
-        .child(
-            row()
-                .w_full()
-                .h_full()
-                .items_center()
-                .gap(12.0)
-                .px(14.0)
-                .child(ui::icon_box(
-                    catalog::icon(entry),
-                    36.0,
-                    18.0,
-                    theme.primary.alpha(if theme.light { 0.1 } else { 0.18 }),
-                    theme.primary,
-                ))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(
-                            rune::text(catalog::name(entry, lang).to_string())
-                                .font(TextStyle::new(12.5, 600.0))
-                                .color(theme.foreground)
-                                .truncate(),
-                        )
-                        .child(
-                            rune::text(catalog::description(entry, lang).to_string())
-                                .font(ui::SMALL)
-                                .color(theme.muted_foreground)
-                                .max_lines(2)
-                                .wrap(),
-                        ),
-                )
-                .child(if app.prefs.is_favorite(entry.id) {
-                    glyph(&icons::Star, 12.0, theme.primary)
-                } else {
-                    rune::el()
-                }),
-        )
+        .on_hover_change(move |app: &mut QraftApp, enter, _tx| {
+            if enter {
+                app.hovered_card = Some(entry.id);
+            } else if app.hovered_card == Some(entry.id) {
+                app.hovered_card = None;
+            }
+        })
+        .on_press(move |app: &mut QraftApp| app.open_tool(entry.id));
+    if hovered {
+        card = card.box_shadow(theme.card_shadow_hover());
+    }
+    card.child(glow).child(
+        row()
+            .w_full()
+            .h_full()
+            .items_center()
+            .gap(12.0)
+            .px(14.0)
+            .child(icon)
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(
+                        rune::text(catalog::name(entry, lang).to_string())
+                            .font(TextStyle::new(12.5, 600.0))
+                            .color(theme.foreground)
+                            .truncate(),
+                    )
+                    .child(
+                        rune::text(catalog::description(entry, lang).to_string())
+                            .font(ui::SMALL)
+                            .color(theme.muted_foreground)
+                            .max_lines(2)
+                            .wrap(),
+                    ),
+            )
+            .child(if app.prefs.is_favorite(entry.id) {
+                glyph(&icons::Star, 12.0, theme.primary)
+            } else {
+                rune::el()
+            }),
+    )
 }

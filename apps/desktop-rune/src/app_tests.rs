@@ -208,3 +208,21 @@ fn editor_find_and_replace_all() {
     assert!(crate::tools::editor::matches(&app).is_err());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn sidebar_toggle_settles_without_a_window() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-sidebar-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut app = app::QraftApp::default();
+    app.prefs.sidebar_collapsed = false;
+    app.sidebar_width = crate::ui::SIDEBAR_WIDTH;
+    app.toggle_sidebar();
+    assert!(app.prefs.sidebar_collapsed);
+    assert_eq!(app.sidebar_width, crate::ui::SIDEBAR_COLLAPSED);
+    app.toggle_sidebar();
+    assert!(!app.prefs.sidebar_collapsed);
+    assert_eq!(app.sidebar_width, crate::ui::SIDEBAR_WIDTH);
+    let _ = std::fs::remove_dir_all(dir);
+}
