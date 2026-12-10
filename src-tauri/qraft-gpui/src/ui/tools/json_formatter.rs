@@ -27,6 +27,9 @@ use std::time::Duration;
 /// 前端本地智能解析上限（与 Tauri `FRONTEND_FORMAT_LIMIT` 一致）：2 MiB。
 const FRONTEND_FORMAT_LIMIT: usize = 2 * 1024 * 1024;
 
+/// 后端格式化输入上限（与 Tauri `JSON_BACKEND_MAX_INPUT_BYTES` 一致）：10 MiB。
+const BACKEND_MAX_INPUT: usize = 10 * 1024 * 1024;
+
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{Editor, EditorState, Input, InputEvent, InputState};
 use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
@@ -251,6 +254,8 @@ struct Stats {
     booleans: usize,
     nulls: usize,
     max_depth: usize,
+    /// 顶层键（统计徽标悬浮说明）。
+    top_level_keys: Vec<String>,
 }
 
 impl Stats {
@@ -992,6 +997,7 @@ impl JsonFormatterView {
     }
 
     /// 执行格式化；空输入清空输出，后端错误写入输出框（与 Tauri 一致）。
+    #[allow(clippy::cast_precision_loss)]
     fn format_inner(
         &mut self,
         minify: bool,
@@ -1021,6 +1027,20 @@ impl JsonFormatterView {
         // 参数都能转成 JSON（与 Tauri `parseSmart` 前端分支一致），大文件仍走后端。
         if text.len() <= FRONTEND_FORMAT_LIMIT {
             self.format_locally(&text, minify, sort_keys, window, cx);
+            return;
+        }
+
+        // 与 Tauri `JSON_BACKEND_MAX_INPUT_BYTES` 一致：超过 10 MB 不发给后端，
+        // 保留上一次输出，只报告尺寸上限。
+        if text.len() > BACKEND_MAX_INPUT {
+            let size = format!("{:.1} MB", text.len() as f64 / 1_048_576.0);
+            let max = format!("{:.0} MB", BACKEND_MAX_INPUT as f64 / 1_048_576.0);
+            self.notice = Some(i18n::t_with(
+                i18n::current(),
+                "tools.json_formatter.input_too_large",
+                &[("size", &size), ("max", &max)],
+            ));
+            cx.notify();
             return;
         }
 
@@ -1166,6 +1186,12 @@ impl JsonFormatterView {
             return;
         }
         self.cancel_auto_format();
+        if serde_json::from_str::<serde_json::Value>(&text).is_ok() {
+            self.repair_report =
+                Some(i18n::t(lang, "tools.json_formatter.repair_not_json").to_string());
+            cx.notify();
+            return;
+        }
         let result = json_repair::repair_json(&text);
         if result.fixed {
             if result.text != text {
@@ -2048,15 +2074,27 @@ impl JsonFormatterView {
         if parts.is_empty() {
             return None;
         }
+        let line = parts.join(" · ");
+        let mut tooltip = line.clone();
+        if let Some(stats) = &self.stats
+            && !stats.top_level_keys.is_empty()
+        {
+            tooltip.push('\n');
+            tooltip.push_str(&stats.top_level_keys.join(", "));
+        }
         Some(
             div()
+                .id("json-stats-badge")
                 .flex_shrink_0()
                 .min_w_0()
                 .max_w(px(360.))
                 .overflow_hidden()
                 .text_size(px(11.))
                 .text_color(theme.muted_foreground)
-                .child(div().truncate().child(parts.join(" · ")))
+                .child(div().truncate().child(line))
+                .tooltip(move |window, cx| {
+                    gpui::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                })
                 .into_any_element(),
         )
     }
@@ -2655,7 +2693,22 @@ impl JsonFormatterView {
         let disabled = self.loading || input_text.trim().is_empty();
         let eol = |text: &str| if text.contains("\r\n") { "CRLF" } else { "LF" };
 
-        let mut input_actions = vec![
+        let mut input_actions = Vec::new();
+        if let Some(format) = json_ops::detected_format_label(&input_text) {
+            input_actions.push(
+                div()
+                    .flex_shrink_0()
+                    .h(px(20.))
+                    .px(px(6.))
+                    .rounded(px(4.))
+                    .bg(cx.theme().muted)
+                    .text_size(px(11.))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format)
+                    .into_any_element(),
+            );
+        }
+        input_actions.extend(vec![
             config::header_action(
                 "json-open-file",
                 i18n::t(lang, "chrome.code_editor.open_file"),
@@ -2728,7 +2781,7 @@ impl JsonFormatterView {
                     }
                 }),
             ),
-        ];
+        ]);
         if json_ops::looks_like_escaped_json(&input_text) {
             input_actions.push(config::header_action_disabled(
                 "json-escaped-hint",
@@ -3424,6 +3477,9 @@ fn collect_stats(value: &serde_json::Value) -> Stats {
     use serde_json::Value;
 
     let mut stats = Stats::default();
+    if let Value::Object(map) = value {
+        stats.top_level_keys = map.keys().take(20).cloned().collect();
+    }
     let mut stack: Vec<(&Value, usize)> = vec![(value, 1)];
 
     while let Some((node, depth)) = stack.pop() {

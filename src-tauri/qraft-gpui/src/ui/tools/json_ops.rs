@@ -25,6 +25,30 @@ enum InputFormat {
     Toml,
 }
 
+/// 输入格式提示：非严格 JSON 时返回可展示的格式名（Tauri 输入栏「识别为 …」）。
+pub fn detected_format_label(input: &str) -> Option<&'static str> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || serde_json::from_str::<Value>(trimmed).is_ok() {
+        return None;
+    }
+    match sniff_input_format(trimmed) {
+        Some(InputFormat::Xml) => Some("XML"),
+        Some(InputFormat::UrlParams) => Some("URL"),
+        Some(InputFormat::Properties) => Some("Properties"),
+        Some(InputFormat::Toml) => Some("TOML"),
+        None if trimmed.starts_with('{') || trimmed.starts_with('[') => {
+            parse_json5(trimmed).ok().map(|_| "JSON5")
+        }
+        None => {
+            if parse_yaml(trimmed).is_ok() {
+                Some("YAML")
+            } else {
+                parse_json5(trimmed).ok().map(|_| "JSON5")
+            }
+        }
+    }
+}
+
 /// 智能解析：任意支持格式（XML / YAML / TOML / JSON5 / Properties / URL 参数）
 /// 自动转为 JSON 值；无法嗅探的按 JSON 解析，失败后回退 YAML / JSON5。
 ///
