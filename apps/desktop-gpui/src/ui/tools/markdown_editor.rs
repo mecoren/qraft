@@ -12,7 +12,6 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use gpui::component::input::{EditorState, InputEvent};
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon};
 use gpui::{
     TestSupportExt as _,
@@ -502,7 +501,7 @@ impl MarkdownEditorView {
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover).text_color(foreground))
                 .tooltip(move |window, cx| {
-                    Tooltip::new(tooltip.clone()).build(window, cx)
+                    crate::ui::tooltip(tooltip.clone()).build(window, cx)
                 })
                 .child(
                     Icon::empty()

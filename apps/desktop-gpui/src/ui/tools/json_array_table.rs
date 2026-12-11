@@ -17,7 +17,6 @@ use std::ops::Range;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, TextareaState};
 use gpui::component::switch::Switch;
-use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -688,7 +687,7 @@ fn row_cell(
         .text_color(color)
         .when(truncated, |this| {
             this.tooltip(move |window, cx| {
-                Tooltip::new(tooltip_text.clone())
+                crate::ui::tooltip(tooltip_text.clone())
                     .max_w(px(480.))
                     .build(window, cx)
             })

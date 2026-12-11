@@ -21,7 +21,6 @@ use gpui::component::input::{Input, InputEvent, InputState, Editor, EditorState}
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
-use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, IndexPath, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -1374,7 +1373,7 @@ fn editor_stats_status(
                 .truncate()
                 .cursor_pointer()
                 .tooltip(move |window, cx| {
-                    Tooltip::new(stats_hint.clone())
+                    crate::ui::tooltip(stats_hint.clone())
                         .max_w(px(420.))
                         .build(window, cx)
                 })
@@ -1465,7 +1464,7 @@ fn config_section_with_more(
                         .text_color(theme.muted_foreground)
                         .hover(move |style| style.bg(theme.accent).text_color(theme.foreground))
                         .tooltip(move |window, cx| {
-                            Tooltip::new(i18n::t(lang, "tools.json_minifier.more_toggle"))
+                            crate::ui::tooltip(i18n::t(lang, "tools.json_minifier.more_toggle"))
                                 .max_w(px(420.))
                                 .build(window, cx)
                         })

@@ -1156,6 +1156,27 @@ impl QraftShell {
             }
             shell.overlay = overlay;
         }
+        // 证据/开发：启动即聚焦指定行（工具卡/主题卡等），用于截图核对焦点环。
+        if let Ok(key) = std::env::var("QRAFT_GPUI_FOCUS") {
+            let focus = shell.row_focus(key.clone(), cx);
+            focus.focus(window, cx);
+            // 首帧元素尚未挂载焦点句柄时再聚焦一次，并通知重绘焦点环。
+            let handle = window.window_handle();
+            cx.spawn_in(window, async move |this, async_cx| {
+                async_cx
+                    .background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let _ = handle.update(async_cx, |_, window, cx| {
+                    let _ = this.update(cx, |shell, cx| {
+                        let focus = shell.row_focus(key, cx);
+                        focus.focus(window, cx);
+                        cx.notify();
+                    });
+                });
+            })
+            .detach();
+        }
         // 证据/开发：启动即发起更新检查（网络失败也会显示失败态）。
         if std::env::var("QRAFT_GPUI_CHECK_UPDATE").is_ok() {
             shell.check_update(window, cx);
@@ -4685,6 +4706,8 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
         chips = chips.child(
             div()
                 .id(format!("clipboard-chip-{tool_id}"))
+                .role(gpui::Role::Button)
+                .aria_label(format!("{reason} {name}"))
                 .flex_shrink_0()
                 .h(px(22.))
                 .flex()
@@ -4696,6 +4719,7 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
                 .border_color(theme.border)
                 .bg(theme.background)
                 .text_size(px(12.))
+                .hover_fills_in_place()
                 .hover(move |style| style.bg(hover))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     // 与 Tauri 一致：先写 handoff 原文再切工具，目标工具激活时预填。
@@ -4745,6 +4769,7 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
             .child(
                 div()
                     .id("clipboard-detect-dismiss")
+                    .role(gpui::Role::Button)
                     .flex_shrink_0()
                     .size(px(22.))
                     .flex()
@@ -4752,6 +4777,7 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
                     .justify_center()
                     .rounded(px(6.))
                     .aria_label(i18n::t(lang, "chrome.detect.bar_dismiss"))
+                    .hover_fills_in_place()
                     .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(|this, _, _, cx| this.dismiss_clipboard(cx)))
                     .child(
@@ -6364,6 +6390,29 @@ mod tests {
                 this.sidebar_transition(),
                 Some((2, crate::ui::sidebar::SIDEBAR_COLLAPSED))
             );
+        });
+    }
+
+    #[gpui::test]
+    fn tool_card_is_reachable_with_tab(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        let focus = cx.update(|cx| shell.read(cx).row_focus("tool-card-base64_codec", cx));
+        let _ = cx.update_window(any, |_, window, cx| {
+            let mut reached = focus.is_focused(window);
+            for _ in 0..200 {
+                if reached {
+                    break;
+                }
+                window.focus_next(cx);
+                reached = focus.is_focused(window);
+            }
+            assert!(reached, "tool card should be reachable with Tab");
         });
     }
 

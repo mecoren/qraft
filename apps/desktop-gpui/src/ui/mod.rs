@@ -5,6 +5,7 @@ use gpui::SharedString;
 pub mod about;
 pub mod extensions;
 pub mod history;
+pub mod interaction;
 pub mod motion;
 pub mod overlays;
 pub mod regions;
@@ -23,6 +24,16 @@ pub mod welcome;
 /// Lucide 图标路径（gpui-kit 内置资产，名字为 kebab-case）。
 pub fn icon_path(name: &str) -> SharedString {
     format!("icons/{name}.svg").into()
+}
+
+/// 标准悬浮提示：12px（Tauri `TooltipContent` 的 `text-xs`），长文本在
+/// 420px 处换行；背景/描边/阴影沿用组件主题，与 Tauri `--shadow-card-hover` 同档。
+pub fn tooltip(text: impl Into<gpui::component::text::Text>) -> gpui::component::tooltip::Tooltip {
+    use gpui::Styled as _;
+
+    gpui::component::tooltip::Tooltip::new(text)
+        .text_size(gpui::px(12.))
+        .max_w(gpui::px(420.))
 }
 
 /// 键帽样式：命令面板 / 全局搜索底部提示与 Tauri `kbd` 同形。

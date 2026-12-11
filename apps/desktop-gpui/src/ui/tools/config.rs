@@ -6,7 +6,6 @@
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Editor, EditorState, Textarea, TextareaState};
 use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::{
     AnyElement, App, Context, Hsla, InteractiveElement, IntoElement, ParentElement,
@@ -125,7 +124,7 @@ fn config_row_inner(
             .child(caption),
     );
     let label = if let Some(hint) = caption_hint {
-        label.tooltip(move |window, cx| Tooltip::new(hint).max_w(px(420.)).build(window, cx))
+        label.tooltip(move |window, cx| crate::ui::tooltip(hint).max_w(px(420.)).build(window, cx))
     } else {
         label
     };

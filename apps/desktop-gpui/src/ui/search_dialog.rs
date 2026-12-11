@@ -583,6 +583,7 @@ fn text_match_row(
         .h(px(32.))
         .px(px(12.))
         .when(selected, |this| this.bg(theme.primary.opacity(0.1)))
+        .hover_fills_in_place()
         .hover(move |style| style.bg(theme.secondary))
         .on_click(cx.listener(move |this, _, window, cx| {
             this.activate_search_result(action, click_query.clone(), window, cx);
@@ -746,6 +747,7 @@ fn result_row(
         .h(px(48.))
         .px(px(12.))
         .when(selected, |this| this.bg(theme.primary.opacity(0.1)))
+        .hover_fills_in_place()
         .hover(move |style| style.bg(theme.secondary))
         .on_click(cx.listener(move |this, _, window, cx| {
             this.activate_search_result(action, query.clone(), window, cx);

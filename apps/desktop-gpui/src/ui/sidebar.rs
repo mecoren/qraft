@@ -10,7 +10,6 @@
 use gpui::component::input::Input;
 use gpui::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon};
 use gpui::prelude::FluentBuilder as _;
 
@@ -115,7 +114,8 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     .hover_fills_in_place()
                     .hover(move |style| style.bg(hover))
                     .tooltip(move |window, cx| {
-                        Tooltip::new(i18n::t(lang, "chrome.sidebar.collapse")).build(window, cx)
+                        crate::ui::tooltip(i18n::t(lang, "chrome.sidebar.collapse"))
+                            .build(window, cx)
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
                     .child(
@@ -408,7 +408,8 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                         .hover_fills_in_place()
                         .hover(move |style| style.bg(hover))
                         .tooltip(move |window, cx| {
-                            Tooltip::new(i18n::t(lang, "chrome.sidebar.expand")).build(window, cx)
+                            crate::ui::tooltip(i18n::t(lang, "chrome.sidebar.expand"))
+                                .build(window, cx)
                         })
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
                         .child(
@@ -490,7 +491,7 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                         .rounded(px(6.))
                         .hover_fills_in_place()
                         .hover(move |style| style.bg(hover))
-                        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+                        .tooltip(move |window, cx| crate::ui::tooltip(label).build(window, cx))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.expand_category(id, cx);
                             this.toggle_sidebar(cx);
@@ -792,7 +793,7 @@ fn tool_row(
                 .truncate()
                 .text_size(px(13.))
                 .child(name)
-                .tooltip(move |window, cx| Tooltip::new(name).build(window, cx)),
+                .tooltip(move |window, cx| crate::ui::tooltip(name).build(window, cx)),
         );
 
     // 设置 / 扩展是页面而不是工具：与 Tauri 一致不提供弹窗/收藏菜单。
@@ -878,7 +879,7 @@ fn rail_icon(
         .role(gpui::Role::Button)
         .aria_label(label)
         .aria_selected(active)
-        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .tooltip(move |window, cx| crate::ui::tooltip(label).build(window, cx))
         .when(focus.is_focused(window), |this| {
             this.child(focus_outline(cx))
         })

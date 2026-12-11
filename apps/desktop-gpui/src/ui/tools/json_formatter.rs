@@ -2093,7 +2093,7 @@ impl JsonFormatterView {
                 .text_color(theme.muted_foreground)
                 .child(div().truncate().child(line))
                 .tooltip(move |window, cx| {
-                    gpui::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                    crate::ui::tooltip(tooltip.clone()).build(window, cx)
                 })
                 .into_any_element(),
         )

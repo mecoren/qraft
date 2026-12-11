@@ -198,6 +198,7 @@ fn history_row(
         .gap(px(2.))
         .px(px(16.))
         .when(selected, |this| this.bg(cx.theme().primary.opacity(0.1)))
+        .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
         .when_some(id, |this, id| {
             this.on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))

@@ -25,6 +25,7 @@ use gpui::{
 use crate::i18n::{self, Lang};
 use crate::logic::naming;
 use crate::theme::{self, PaletteId};
+use crate::ui::interaction;
 use crate::ui::shell::{Overlay, OverlayCorner, QraftShell, SettingsMenu, ToolsTab};
 
 /// 默认尺寸与最小尺寸（与 Tauri `SettingsDialog.tsx` 一致）。
@@ -61,7 +62,7 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
         .collect::<Vec<_>>();
 
     let content = match shell.settings_menu() {
-        SettingsMenu::Theme => theme_section(shell, cx),
+        SettingsMenu::Theme => theme_section(shell, window, cx),
         SettingsMenu::Font => font_section(shell, cx),
         SettingsMenu::General => general_section(shell, cx),
         SettingsMenu::Tools => tools_section(shell, window, cx),
@@ -400,13 +401,13 @@ fn section(
         .into_any_element()
 }
 
-fn theme_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
+fn theme_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
     let _ = lang;
     let mut cards = div().grid().grid_cols(3).gap(px(12.));
     for palette in PaletteId::ALL {
-        cards = cards.child(theme_card(shell, palette, cx));
+        cards = cards.child(theme_card(shell, palette, window, cx));
     }
 
     let accent_input = div()
@@ -457,7 +458,12 @@ fn theme_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     )
 }
 
-fn theme_card(shell: &QraftShell, palette: PaletteId, cx: &Context<QraftShell>) -> AnyElement {
+fn theme_card(
+    shell: &QraftShell,
+    palette: PaletteId,
+    window: &Window,
+    cx: &Context<QraftShell>,
+) -> AnyElement {
     let theme = cx.theme();
     let active = shell.palette() == palette;
     // 与 Tauri `ThemeCard` 同口径:左半强调色、右半背景色;System 用日夜背景,
@@ -478,12 +484,29 @@ fn theme_card(shell: &QraftShell, palette: PaletteId, cx: &Context<QraftShell>) 
         ),
     };
     let name = palette_name(shell.lang(), palette);
+    let focus = shell.row_focus(format!("theme-card-{}", palette.as_str()), cx);
 
     div()
         .id(gpui::SharedString::from(format!(
             "theme-card-{}",
             palette.as_str()
         )))
+        .role(gpui::Role::Button)
+        .aria_label(name)
+        .aria_selected(active)
+        .relative()
+        .track_focus(&focus)
+        .when(focus.is_focused(window), |this| {
+            this.child(interaction::focus_ring(theme.primary.opacity(0.6), 6.))
+        })
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            if interaction::handle_tab(event, window, cx) {
+                return;
+            }
+            if interaction::is_activate_key(event) {
+                this.set_palette(palette, window, cx);
+            }
+        }))
         .w_full()
         .flex()
         .flex_col()

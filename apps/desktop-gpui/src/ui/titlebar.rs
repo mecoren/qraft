@@ -12,7 +12,6 @@
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
-use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, GlobalState, Icon, IconName, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -95,7 +94,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             )
             .tooltip({
                 let description = crate::catalog::description(entry, lang).to_string();
-                move |window, cx| Tooltip::new(description.clone()).build(window, cx)
+                move |window, cx| crate::ui::tooltip(description.clone()).build(window, cx)
             });
         if is_popout {
             center = center.child(tool_chip).child(
@@ -129,7 +128,8 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         .hover_fills_in_place()
                         .hover(move |style| style.text_color(foreground))
                         .tooltip(move |window, cx| {
-                            Tooltip::new(i18n::t(lang, "chrome.titlebar.popout")).build(window, cx)
+                            crate::ui::tooltip(i18n::t(lang, "chrome.titlebar.popout"))
+                                .build(window, cx)
                         })
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_popout_current(window, cx);

@@ -22,7 +22,6 @@ use gpui::component::input::{
     InputHighlighter, InputState, Rope,
 };
 use gpui::component::switch::Switch;
-use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -2033,7 +2032,7 @@ fn flag_toggle(kind: FlagKind, lang: Lang, flags: FlagSet, cx: &Context<ToolView
         .cursor_pointer()
         .text_size(px(12.))
         .font_family(theme.mono_font_family.clone())
-        .tooltip(move |window, cx| Tooltip::new(i18n::t(lang, kind.label_key())).build(window, cx))
+        .tooltip(move |window, cx| crate::ui::tooltip(i18n::t(lang, kind.label_key())).build(window, cx))
         .when(active, |this| {
             this.bg(theme.primary.opacity(0.15)).text_color(theme.primary)
         })

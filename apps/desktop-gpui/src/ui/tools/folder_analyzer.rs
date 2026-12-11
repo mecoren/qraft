@@ -21,7 +21,6 @@ use gpui::component::notification::Notification;
 use gpui::component::progress::Progress;
 use gpui::component::switch::Switch;
 use gpui::component::tab::{Tab, TabBar};
-use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Disableable, Sizable, WindowExt as _};
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
@@ -695,7 +694,7 @@ impl FolderAnalyzerView {
             Some(full) => {
                 let full = full.clone();
                 target_label.tooltip(move |window, cx| {
-                    Tooltip::new(full.clone()).max_w(px(640.)).build(window, cx)
+                    crate::ui::tooltip(full.clone()).max_w(px(640.)).build(window, cx)
                 })
             }
             None => target_label,
@@ -885,7 +884,7 @@ impl FolderAnalyzerView {
                     .text_color(theme.muted_foreground)
                     .child(compact_path(&target, TARGET_PATH_CHARS))
                     .tooltip(move |window, cx| {
-                        Tooltip::new(target.clone())
+                        crate::ui::tooltip(target.clone())
                             .max_w(px(640.))
                             .build(window, cx)
                     }),
@@ -1343,7 +1342,7 @@ impl FolderAnalyzerView {
                                         .truncate()
                                         .child(compact)
                                         .tooltip(move |window, cx| {
-                                            Tooltip::new(full.clone())
+                                            crate::ui::tooltip(full.clone())
                                                 .max_w(px(720.))
                                                 .build(window, cx)
                                         }),
@@ -1479,7 +1478,7 @@ impl FolderAnalyzerView {
             .text_size(px(11.))
             .child(compact_path(&report.path, RESULT_PATH_CHARS))
             .tooltip(move |window, cx| {
-                Tooltip::new(full_path.clone())
+                crate::ui::tooltip(full_path.clone())
                     .max_w(px(720.))
                     .build(window, cx)
             })

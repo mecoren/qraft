@@ -6,12 +6,14 @@
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::{ActiveTheme, Icon};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    TestSupportExt, div, px,
+    Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    StatefulInteractiveElement, Styled, TestSupportExt, div, px,
 };
 
 use crate::catalog::{self, Category};
+use crate::ui::interaction;
 use crate::ui::shell::{self, QraftShell};
 
 const ISSUES_URL: &str = "https://github.com/mecoren/qraft/issues/new";
@@ -177,7 +179,7 @@ pub fn render(
             None,
             muted,
         ));
-        body = body.child(tool_grid(shell, &recents, columns, card_width, cx));
+        body = body.child(tool_grid(shell, &recents, columns, card_width, window, cx));
     }
 
     // 收藏（为空隐藏）。
@@ -189,7 +191,9 @@ pub fn render(
             None,
             muted,
         ));
-        body = body.child(tool_grid(shell, &favorites, columns, card_width, cx));
+        body = body.child(tool_grid(
+            shell, &favorites, columns, card_width, window, cx,
+        ));
     }
 
     // 所有工具：按分类分组，组标题带图标与数量（组间 24px，标题下 10px）。
@@ -230,7 +234,7 @@ pub fn render(
                             .child(tools.len().to_string()),
                     ),
             )
-            .child(tool_grid(shell, &tools, columns, card_width, cx));
+            .child(tool_grid(shell, &tools, columns, card_width, window, cx));
     }
     body = body.child(categories);
 
@@ -263,9 +267,25 @@ pub fn render(
                     )
                     .child(shell::label(shell, "chrome.welcome.feedback")),
             )
-            .child(
+            .child({
+                let focus = shell.row_focus("welcome-feedback", cx);
                 div()
                     .id("welcome-feedback")
+                    .role(gpui::Role::Button)
+                    .aria_label(shell::label(shell, "chrome.welcome.propose_idea"))
+                    .relative()
+                    .track_focus(&focus)
+                    .when(focus.is_focused(window), |this| {
+                        this.child(interaction::focus_ring(primary.opacity(0.6), 6.))
+                    })
+                    .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
+                        if interaction::handle_tab(event, window, cx) {
+                            return;
+                        }
+                        if interaction::is_activate_key(event) {
+                            crate::boot::link::open_external(ISSUES_URL);
+                        }
+                    }))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -280,8 +300,8 @@ pub fn render(
                     .on_click(|_, _, _| {
                         crate::boot::link::open_external(ISSUES_URL);
                     })
-                    .child(shell::label(shell, "chrome.welcome.propose_idea")),
-            ),
+                    .child(shell::label(shell, "chrome.welcome.propose_idea"))
+            }),
     );
 
     page.child(body)
@@ -391,11 +411,14 @@ fn tool_grid(
     entries: &[&'static catalog::Entry],
     columns: u16,
     card_width: f32,
+    window: &gpui::Window,
     cx: &Context<QraftShell>,
 ) -> impl IntoElement {
     let mut grid = div().grid().grid_cols(columns).gap(px(12.));
     for entry in entries {
-        grid = grid.child(crate::ui::tool_card::render(shell, entry, card_width, cx));
+        grid = grid.child(crate::ui::tool_card::render(
+            shell, entry, card_width, window, cx,
+        ));
     }
     grid
 }

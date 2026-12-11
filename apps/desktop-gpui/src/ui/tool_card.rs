@@ -8,20 +8,23 @@
 
 use gpui::TestSupportExt;
 use gpui::component::{ActiveTheme, Icon};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Context, InteractiveElement, IntoElement, LiveTransformValue, PaintTransform, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, point, px,
+    Context, InteractiveElement, IntoElement, KeyDownEvent, LiveTransformValue, PaintTransform,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, point, px,
 };
 
 use crate::catalog::{self, Entry};
+use crate::ui::interaction;
 use crate::ui::shell::QraftShell;
 
-/// 渲染一张工具卡；点击打开工具。
+/// 渲染一张工具卡；点击或 Enter/Space 打开工具。
 #[allow(clippy::too_many_lines)]
 pub fn render(
     shell: &QraftShell,
     entry: &'static Entry,
     width: f32,
+    window: &Window,
     cx: &Context<QraftShell>,
 ) -> impl IntoElement {
     let theme = cx.theme();
@@ -31,6 +34,7 @@ pub fn render(
     let muted = theme.muted_foreground;
     let primary = theme.primary;
     let id = entry.id;
+    let focus = shell.row_focus(format!("tool-card-{id}"), cx);
     let card_shadow = crate::theme::card_shadow(card);
     let hover_shadow = crate::theme::card_shadow_hover(card);
     let hover_border = primary.opacity(0.3);
@@ -42,6 +46,15 @@ pub fn render(
         .test_support()
         .role(gpui::Role::Button)
         .aria_label(catalog::name(entry, shell.lang()))
+        .track_focus(&focus)
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            if interaction::handle_tab(event, window, cx) {
+                return;
+            }
+            if interaction::is_activate_key(event) {
+                this.open_tool(id, window, cx);
+            }
+        }))
         .group("tool-card")
         .w(px(width))
         .h(px(72.))
@@ -57,6 +70,9 @@ pub fn render(
         .shadow(card_shadow)
         .relative()
         .overflow_hidden()
+        .when(focus.is_focused(window), |this| {
+            this.child(interaction::focus_ring_inside(primary.opacity(0.6), 12.))
+        })
         .hover(move |mut style| {
             // Tauri 卡片 hover 上浮 2px；GPUI 用 paint transform 表达同一终态
             //（无 CSS transition，悬停瞬间到位）。
@@ -129,8 +145,7 @@ pub fn render(
                 )
                 .child(
                     div()
-                        .max_h(px(32.))
-                        .overflow_hidden()
+                        .line_clamp(2)
                         .text_size(px(12.))
                         .line_height(px(16.))
                         .text_color(muted)
