@@ -21,6 +21,7 @@ pub mod naming;
 pub mod nanoid;
 pub mod number_base;
 pub mod password;
+pub mod pdf;
 pub mod regex_data_generated;
 pub mod regex_lab;
 pub mod sql_fmt;

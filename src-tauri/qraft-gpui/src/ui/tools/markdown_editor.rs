@@ -454,6 +454,17 @@ impl MarkdownEditorView {
             );
         }
         root.child(div().flex_1().min_h_0().child(split))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .px(px(12.))
+                    .py(px(4.))
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t(lang, "tools.markdown_editor.capability_hint")),
+            )
             .into_any_element()
     }
 

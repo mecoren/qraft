@@ -211,7 +211,7 @@ impl Builder {
         match tag {
             Tag::Paragraph => self.begin_inline(InlineKind::Paragraph),
             Tag::Heading { level, .. } => {
-                self.begin_inline(InlineKind::Heading(heading_level(level)))
+                self.begin_inline(InlineKind::Heading(heading_level(level)));
             }
             Tag::BlockQuote(_) | Tag::Item => {
                 self.flush_inline();

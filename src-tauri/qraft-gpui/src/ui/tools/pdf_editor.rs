@@ -1,0 +1,506 @@
+//! PDF 阅读器（GPUI，CAP-02 的 CAP-B 档）：元数据 + 页数 + 逐页文本。
+//!
+//! 不渲染页面位图、不编辑表单/标注；工具栏提供打开、翻页、复制本页与导出
+//! 全文。解析走 `logic::pdf`（纯 Rust `lopdf`），全部在后台线程执行。
+
+use std::path::{Path, PathBuf};
+
+use gpui::component::input::{Editor, EditorState};
+use gpui::component::ActiveTheme;
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Task, Window, div, px, uniform_list,
+};
+
+use crate::i18n::{self, Lang};
+use crate::logic::pdf::{self, PdfDoc};
+use crate::logic::units::human_bytes;
+use crate::ui::tools::ToolView;
+use crate::ui::tools::config;
+
+/// 打开后的 PDF 与其来源信息。
+struct LoadedPdf {
+    path: PathBuf,
+    bytes_len: usize,
+    doc: PdfDoc,
+}
+
+/// PDF 阅读器视图。
+pub struct PdfEditorView {
+    lang: Lang,
+    doc: Option<LoadedPdf>,
+    page_index: usize,
+    page_text: gpui::Entity<EditorState>,
+    error: Option<String>,
+    status: Option<String>,
+    load_task: Option<Task<()>>,
+    export_task: Option<Task<()>>,
+}
+
+#[allow(clippy::needless_pass_by_ref_mut)]
+impl PdfEditorView {
+    /// 创建视图。
+    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+        let page_text = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .line_number(false)
+                .language("text")
+        });
+        let mut view = Self {
+            lang,
+            doc: None,
+            page_index: 0,
+            page_text,
+            error: None,
+            status: None,
+            load_task: None,
+            export_task: None,
+        };
+        if let Ok(path) = std::env::var("QRAFT_GPUI_PDF_SAMPLE") {
+            view.load_path(Path::new(&path), window, cx);
+        }
+        view
+    }
+
+    fn pick_file(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let picked = rfd::FileDialog::new()
+            .add_filter(i18n::t(self.lang, "tools.pdf_editor.open"), &["pdf"])
+            .pick_file();
+        if let Some(path) = picked {
+            self.load_path(&path, window, cx);
+        }
+    }
+
+    fn load_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.error = None;
+        let path = path.to_path_buf();
+        self.load_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+                    let doc = pdf::load_pdf(&bytes)?;
+                    Ok::<_, String>(LoadedPdf {
+                        path,
+                        bytes_len: bytes.len(),
+                        doc,
+                    })
+                })
+                .await;
+            let _ = this.update_in(async_cx, |this, window, cx| {
+                let Some(view) = this.pdf_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(loaded) => view.apply_doc(loaded, window, cx),
+                    Err(error) => {
+                        view.error = Some(load_error_text(view.lang, &error));
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+    }
+
+    fn apply_doc(&mut self, loaded: LoadedPdf, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.doc = Some(loaded);
+        self.page_index = 0;
+        self.error = None;
+        self.status = None;
+        self.show_page(0, window, cx);
+        cx.notify();
+    }
+
+    fn show_page(&mut self, index: usize, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(doc) = self.doc.as_ref() else {
+            return;
+        };
+        if index >= doc.doc.page_count {
+            return;
+        }
+        self.page_index = index;
+        let text = self.page_text(index);
+        self.page_text
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        cx.notify();
+    }
+
+    fn page_text(&self, index: usize) -> String {
+        let Some(doc) = self.doc.as_ref() else {
+            return i18n::t(self.lang, "tools.pdf_editor.no_doc").to_string();
+        };
+        match doc.doc.pages.get(index) {
+            Some(Ok(text)) if !text.is_empty() => text.clone(),
+            Some(Ok(_)) => i18n::t(self.lang, "tools.pdf_editor.page_empty").to_string(),
+            Some(Err(error)) => i18n::t_with(
+                self.lang,
+                "tools.pdf_editor.page_error",
+                &[("message", error)],
+            ),
+            None => String::new(),
+        }
+    }
+
+    fn copy_page(&self, cx: &mut Context<ToolView>) {
+        if self.doc.is_none() {
+            return;
+        }
+        let text = self.page_text.read(cx).value().to_string();
+        if !text.is_empty() {
+            crate::ui::toast_bus::copy(text, cx);
+        }
+    }
+
+    fn export_text(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(doc) = self.doc.as_ref() else {
+            self.error = Some(i18n::t(self.lang, "tools.pdf_editor.no_doc").to_string());
+            cx.notify();
+            return;
+        };
+        let text = pdf::export_text(&doc.doc);
+        let default_name = doc
+            .path
+            .file_stem()
+            .map_or_else(|| "document".to_string(), |stem| stem.to_string_lossy().into_owned());
+        let picked = rfd::FileDialog::new()
+            .add_filter("Text", &["txt"])
+            .set_file_name(format!("{default_name}.txt"))
+            .save_file();
+        let Some(path) = picked else {
+            return;
+        };
+        let display = path
+            .file_name()
+            .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+        self.export_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let write_path = path.clone();
+            let result = async_cx
+                .background_executor()
+                .spawn(async move { std::fs::write(&write_path, text) })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.pdf_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(()) => {
+                        view.status = Some(
+                            i18n::t_with(
+                                view.lang,
+                                "tools.pdf_editor.export_done",
+                                &[("name", &display)],
+                            ),
+                        );
+                        view.error = None;
+                    }
+                    Err(error) => {
+                        view.error = Some(format!(
+                            "{}: {error}",
+                            i18n::t(view.lang, "tools.pdf_editor.export_failed")
+                        ));
+                    }
+                }
+                // 保持当前页文本不变，仅刷新状态条。
+                cx.notify();
+            });
+        }));
+    }
+
+    /// 渲染工具页。
+    #[allow(clippy::too_many_lines, clippy::option_if_let_else)] // 单一视图树
+    pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let toolbar = self.toolbar(lang, cx);
+
+        let body = if let Some(doc) = self.doc.as_ref() {
+            let page_list = self.page_list(cx);
+            let page_pane = config::text_pane(
+                i18n::t(lang, "tools.pdf_editor.title_pages").to_string(),
+                Vec::new(),
+                page_list,
+                cx,
+            );
+            let text_pane = config::text_pane(
+                i18n::t_with(
+                    lang,
+                    "tools.pdf_editor.page_indicator",
+                    &[
+                        ("current", &(self.page_index + 1).to_string()),
+                        ("total", &doc.doc.page_count.to_string()),
+                    ],
+                ),
+                Vec::new(),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(Editor::new(&self.page_text).readonly(true).h_full().w_full())
+                    .into_any_element(),
+                cx,
+            );
+            let split = config::split_ratio(
+                "pdf-split",
+                config::viewport_size(window).0,
+                22.0,
+                page_pane,
+                text_pane,
+                cx,
+            );
+            let meta = metadata_strip(doc, lang, cx);
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(meta)
+                .child(div().flex_1().min_h_0().child(split))
+                .into_any_element()
+        } else {
+            config::empty_state(
+                "file-text",
+                i18n::t(lang, "tools.pdf_editor.empty_title"),
+                cx,
+            )
+        };
+
+        let mut root = div()
+            .id("pdf-editor")
+            .on_drop(config::drop_paths(cx, |this, path, window, cx| {
+                if let Some(view) = this.pdf_mut() {
+                    view.load_path(&path, window, cx);
+                }
+            }))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(toolbar);
+        if let Some(error) = self.error.as_deref() {
+            root = root.child(
+                div()
+                    .flex_shrink_0()
+                    .child(config::error_banner(error, cx)),
+            );
+        }
+        if let Some(status) = self.status.as_deref() {
+            root = root.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(12.))
+                    .py(px(4.))
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(status.to_string()),
+            );
+        }
+        root.child(body)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .px(px(12.))
+                    .py(px(4.))
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t(lang, "tools.pdf_editor.readonly_title")),
+            )
+            .into_any_element()
+    }
+
+    fn toolbar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let has_doc = self.doc.is_some();
+        let page_count = self.doc.as_ref().map_or(0, |doc| doc.doc.page_count);
+        let can_prev = has_doc && self.page_index > 0;
+        let can_next = has_doc && self.page_index + 1 < page_count;
+        let indicator = if has_doc {
+            i18n::t_with(
+                lang,
+                "tools.pdf_editor.page_indicator",
+                &[
+                    ("current", &(self.page_index + 1).to_string()),
+                    ("total", &page_count.to_string()),
+                ],
+            )
+        } else {
+            i18n::t(lang, "tools.pdf_editor.no_doc").to_string()
+        };
+
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(2.))
+            .h(px(34.))
+            .px(px(8.))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(config::header_action(
+                "pdf-open",
+                i18n::t(lang, "tools.pdf_editor.open"),
+                Some("folder-open"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.pdf_mut() {
+                        view.pick_file(window, cx);
+                    }
+                }),
+            ))
+            .child(config::header_action_disabled(
+                "pdf-prev",
+                i18n::t(lang, "tools.office_editor.prev_slide"),
+                Some("chevron-left"),
+                !can_prev,
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.pdf_mut() {
+                        let next = view.page_index.saturating_sub(1);
+                        view.show_page(next, window, cx);
+                    }
+                }),
+            ))
+            .child(config::header_action_disabled(
+                "pdf-next",
+                i18n::t(lang, "tools.office_editor.next_slide"),
+                Some("chevron-right"),
+                !can_next,
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.pdf_mut() {
+                        let next = view.page_index + 1;
+                        view.show_page(next, window, cx);
+                    }
+                }),
+            ))
+            .child(config::header_action_disabled(
+                "pdf-copy",
+                i18n::t(lang, "tools.pdf_editor.copy_page"),
+                Some("copy"),
+                !has_doc,
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.pdf_mut() {
+                        view.copy_page(cx);
+                    }
+                }),
+            ))
+            .child(config::header_action_disabled(
+                "pdf-export",
+                i18n::t(lang, "tools.pdf_editor.export_text"),
+                Some("download"),
+                !has_doc,
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.pdf_mut() {
+                        view.export_text(window, cx);
+                    }
+                }),
+            ))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(indicator),
+            )
+            .into_any_element()
+    }
+
+    fn page_list(&self, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let accent = theme.accent;
+        let accent_foreground = theme.accent_foreground;
+        let muted = theme.muted_foreground;
+        let entity = cx.entity().downgrade();
+        let selected = self.page_index;
+        let count = self.doc.as_ref().map_or(0, |doc| doc.doc.page_count);
+        let list = uniform_list("pdf-page-list", count, move |range, _, _| {
+            range
+                .map(|index| {
+                    let weak = entity.clone();
+                    let active = index == selected;
+                    div()
+                        .id(gpui::SharedString::from(format!("pdf-page-{index}")))
+                        .flex()
+                        .items_center()
+                        .h(px(28.))
+                        .w_full()
+                        .px(px(10.))
+                        .text_size(px(12.))
+                        .text_color(if active { accent_foreground } else { muted })
+                        .when(active, |this| this.bg(accent))
+                        .hover(move |style| style.bg(accent))
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                if let Some(view) = this.pdf_mut() {
+                                    view.show_page(index, window, cx);
+                                }
+                            });
+                        })
+                        .child((index + 1).to_string())
+                        .into_any_element()
+                })
+                .collect::<Vec<_>>()
+        })
+        .h_full()
+        .w_full();
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(list)
+            .into_any_element()
+    }
+}
+
+fn metadata_strip(doc: &LoadedPdf, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    let mut items = vec![
+        i18n::t_with(
+            lang,
+            "tools.pdf_editor.meta_pages",
+            &[("count", &doc.doc.page_count.to_string())],
+        ),
+        i18n::t_with(
+            lang,
+            "tools.pdf_editor.meta_size",
+            &[("size", &human_bytes(doc.bytes_len as u64))],
+        ),
+    ];
+    if let Some(title) = doc.doc.info.title.clone() {
+        items.push(title);
+    }
+    if let Some(author) = doc.doc.info.author.clone() {
+        items.push(author);
+    }
+    div()
+        .flex()
+        .flex_shrink_0()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(14.))
+        .gap_y(px(2.))
+        .px(px(12.))
+        .py(px(6.))
+        .border_b_1()
+        .border_color(theme.border)
+        .text_size(px(11.))
+        .text_color(theme.muted_foreground)
+        .children(
+            items
+                .into_iter()
+                .map(|item| div().truncate().child(item).into_any_element()),
+        )
+        .into_any_element()
+}
+
+fn load_error_text(lang: Lang, error: &str) -> String {
+    if error == "encrypted" {
+        return i18n::t(lang, "tools.pdf_editor.encrypted").to_string();
+    }
+    i18n::t_with(lang, "tools.pdf_editor.load_error", &[("message", error)])
+}
+

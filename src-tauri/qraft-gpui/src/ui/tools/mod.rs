@@ -519,6 +519,7 @@ tool_views! {
     NumberBase / number_base_mut => number_base_converter: NumberBaseView @ "number_base_converter",
     Otp / otp_mut => otp_generator: OtpGeneratorView @ "otp_generator",
     Password / password_mut => password_generator: PasswordGeneratorView @ "password_generator",
+    Pdf / pdf_mut => pdf_editor: PdfEditorView @ "pdf_editor",
     PngCompressor / png_compressor_mut => png_compressor: PngCompressorView @ "png_compressor",
     PublicKey / public_key_mut => public_key_decoder: PublicKeyDecoderView @ "public_key_decoder",
     Qrcode / qrcode_mut => qrcode_tool: QrcodeToolView @ "qrcode_tool",
