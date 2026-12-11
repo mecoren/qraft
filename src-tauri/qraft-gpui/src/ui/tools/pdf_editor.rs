@@ -73,6 +73,16 @@ impl PdfEditorView {
         }
     }
 
+    /// 文件关联/命令行入口。
+    pub fn open_document_path(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.load_path(path, window, cx);
+    }
+
     fn load_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<ToolView>) {
         self.error = None;
         let path = path.to_path_buf();

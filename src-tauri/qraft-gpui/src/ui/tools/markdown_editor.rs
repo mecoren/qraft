@@ -130,6 +130,16 @@ impl MarkdownEditorView {
         }
     }
 
+    /// 文件关联/命令行入口。
+    pub fn open_document_path(
+        &mut self,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.load_path(path, window, cx);
+    }
+
     /// 后台读取并应用 Markdown 文件；拖放与对话框共用。
     fn load_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<ToolView>) {
         self.error = None;

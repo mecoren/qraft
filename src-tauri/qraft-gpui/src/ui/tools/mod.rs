@@ -130,6 +130,21 @@ impl ToolView {
         }
     }
 
+    /// 文件关联/转发：按扩展名把路径载入对应文档工具。
+    pub fn open_document_path(
+        &mut self,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self {
+            Self::Markdown(view) => view.open_document_path(path, window, cx),
+            Self::Pdf(view) => view.open_document_path(path, window, cx),
+            Self::Office(view) => view.open_document_path(path, window, cx),
+            _ => {}
+        }
+    }
+
     /// 文本编辑器菜单动作转发：新建标签。
     pub fn editor_new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Self::TextEditor(view) = self {

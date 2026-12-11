@@ -1119,17 +1119,9 @@ impl QraftShell {
             shell.start_forward_watch(window, cx);
         }
 
-        // 文件关联/命令行：打开文本编辑器并载入第一个待打开文件。
-        if let Some(path) = crate::boot::pending::take().into_iter().next()
-            && let Some(entry) = catalog::find(catalog::DEFAULT_TOOL_ID)
-        {
-            let entity = shell.ensure_tool_view(entry.id, window, cx);
-            entity.update(cx, |view, cx| {
-                view.open_editor_path(path, window, cx);
-            });
-            shell.current_tool = Some(entry);
-            shell.view = View::Tool;
-            shell.tool_view = Some(entity);
+        // 文件关联/命令行：按扩展名路由到文档工具，其余进文本编辑器。
+        if let Some(path) = crate::boot::pending::take().into_iter().next() {
+            shell.open_path(path, window, cx);
         }
 
         // 证据/开发覆盖：启动即进入指定工具或浮层，截图脚本不必抢焦点。
@@ -1996,7 +1988,7 @@ impl QraftShell {
                 let alive = this
                     .update_in(async_cx, |this, window, cx| {
                         for path in paths {
-                            this.open_path_in_editor(path, window, cx);
+                            this.open_path(path, window, cx);
                         }
                         window.activate_window();
                         cx.notify();
@@ -2008,6 +2000,18 @@ impl QraftShell {
             }
         })
         .detach();
+    }
+
+    /// 打开外部路径：PDF / Office / Markdown 进对应工具，其余进文本编辑器。
+    fn open_path(&mut self, path: std::path::PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = Self::tool_id_for_path(&path) {
+            self.open_tool(id, window, cx);
+            if let Some(view) = self.tool_view.clone() {
+                view.update(cx, |view, cx| view.open_document_path(&path, window, cx));
+            }
+            return;
+        }
+        self.open_path_in_editor(path, window, cx);
     }
 
     /// 在文本编辑器中打开路径；自动切换到文本编辑器。
@@ -2024,6 +2028,18 @@ impl QraftShell {
             view.update(cx, |view, cx| {
                 view.open_editor_path(path, window, cx);
             });
+        }
+    }
+
+    /// 外部路径 → 文档工具 id；未知扩展名返回 `None`（走文本编辑器）。
+    fn tool_id_for_path(path: &std::path::Path) -> Option<&'static str> {
+        let extension = path.extension()?.to_string_lossy().to_ascii_lowercase();
+        match extension.as_str() {
+            "pdf" => Some("pdf_editor"),
+            "docx" | "docm" | "doc" | "xlsx" | "xlsm" | "xlsb" | "ods" | "pptx" | "pptm"
+            | "ppt" => Some("office_editor"),
+            "md" | "markdown" => Some("markdown_editor"),
+            _ => None,
         }
     }
 
@@ -4560,23 +4576,26 @@ impl Render for QraftShell {
                 let entity = cx.entity();
                 move |paths, window, cx| {
                     entity.update(cx, |shell, cx| {
-                        // 媒体工具在各自视图内处理拖放；其余位置按文本文件打开。
-                        const MEDIA_TOOLS: [&str; 6] = [
+                        // 自带 dropzone 的工具在视图内处理拖放；其余位置按扩展名路由。
+                        const SELF_DROP_TOOLS: [&str; 9] = [
                             "qrcode_tool",
                             "image_converter",
                             "png_compressor",
                             "image_metadata",
                             "color_blindness_simulator",
                             "video_to_gif",
+                            "pdf_editor",
+                            "office_editor",
+                            "markdown_editor",
                         ];
                         if shell
                             .current_tool
-                            .is_some_and(|entry| MEDIA_TOOLS.contains(&entry.id))
+                            .is_some_and(|entry| SELF_DROP_TOOLS.contains(&entry.id))
                         {
                             return;
                         }
                         for path in paths.paths().iter().filter(|path| path.is_file()) {
-                            shell.open_path_in_editor(path.clone(), window, cx);
+                            shell.open_path(path.clone(), window, cx);
                         }
                     });
                 }
@@ -6573,6 +6592,25 @@ mod tests {
             !cached.contains(&"base64_codec"),
             "最久未用的工具应被淘汰: {cached:?}"
         );
+    }
+
+    #[gpui::test]
+    fn routes_document_extensions_to_restored_tools(_cx: &mut TestAppContext) {
+        for (path, expected) in [
+            ("a.PDF", Some("pdf_editor")),
+            ("a.docx", Some("office_editor")),
+            ("a.xlsx", Some("office_editor")),
+            ("a.ppt", Some("office_editor")),
+            ("a.md", Some("markdown_editor")),
+            ("notes.txt", None),
+            ("noext", None),
+        ] {
+            assert_eq!(
+                QraftShell::tool_id_for_path(std::path::Path::new(path)),
+                expected,
+                "{path}"
+            );
+        }
     }
 
     #[gpui::test]
