@@ -271,7 +271,7 @@ pub fn components(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
             .font(ui::SMALL)
             .color(theme.muted_foreground),
         )
-        .child(picker)
+        .child(row().w_full().items_center().child(picker))
         .child(list)
 }
 
