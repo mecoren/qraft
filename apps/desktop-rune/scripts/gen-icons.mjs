@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..', '..');
-const lucide = join(root, 'node_modules', 'lucide-react', 'dist', 'esm', 'icons');
+// pnpm 把桌面端依赖放在 apps/desktop/node_modules；根 node_modules 只装工具链。
+const lucide = join(root, 'apps', 'desktop', 'node_modules', 'lucide-react', 'dist', 'esm', 'icons');
 
 // Catalog icons + shell/tool chrome. Keep names identical to lucide's.
 const names = [
@@ -27,6 +28,9 @@ const names = [
   'columns-2', 'maximize-2', 'minimize-2', 'panel-left', 'panel-left-close', 'panel-left-open', 'list-filter',
   'arrow-down', 'arrow-up', 'corner-down-left', 'command', 'ellipsis', 'ellipsis', 'file-search',
   'image-plus', 'film', 'scan-line', 'pipette', 'shuffle', 'sparkles', 'shield-check',
+  // markdown toolbar and PDF/Office readers
+  'bold', 'italic', 'strikethrough', 'code', 'heading-1', 'heading-2', 'text-quote', 'list',
+  'list-ordered', 'link', 'save-all', 'chevron-left', 'presentation', 'file-type',
 ];
 
 const attrs = (extra = '') =>

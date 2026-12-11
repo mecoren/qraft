@@ -3,13 +3,13 @@
 > 2026-12-10 · 目标：在 `apps/desktop-rune` 用 rune / rune-kit 交付可运行的 Qraft 桌面版。
 > 基准：**布局与功能以本仓库 GPUI/Tauri 版为准**；**工艺、动效、性能、响应与资源占用以 Argus 为质量基准**（与 `prd/gpui-migration` 各轮同口径）。
 > 唯一 UI 真相源：`apps/desktop-gpui`（布局/交互）+ `prd/gpui-migration/baseline/*.png`（Tauri 像素基准）。
-> 完成条件（Oracle）：`cargo build` 可执行、`cargo fmt --check` / `cargo clippy -D warnings` / `cargo test` 全绿、43 工具目录与 GPUI 版一致且全部可进入执行、壳层/页面/浮层 1:1 验收脚本退出码 0、无 TODO/占位符。
+> 完成条件（Oracle）：`cargo build` 可执行、`cargo fmt --check` / `cargo clippy -D warnings` / `cargo test` 全绿、46 工具目录与 GPUI 版一致且全部可进入执行、壳层/页面/浮层 1:1 验收脚本退出码 0、无 TODO/占位符。
 
 ## 0. 基准解释（消除歧义）
 
 需求 #3 与 #4 的「基准」并不冲突，按仓库既有口径执行（见 `.goal-loop-ledger.md` 前几轮目标行）：
 
-- **布局 / 信息架构 / 工具集**：以 Qraft 的 GPUI/Tauri 版为准（1200×800、224px 侧栏、32px 标题栏、8 大分类、43 工具）。
+- **布局 / 信息架构 / 工具集**：以 Qraft 的 GPUI/Tauri 版为准（1200×800、224px 侧栏、32px 标题栏、8 大分类、46 工具）。
 - **工程工艺 / 动效节奏 / 性能 / 资源占用**：以 Argus 为唯一质量基准（首帧、RSS、空闲 CPU、交互弹性、Toast/浮层出入场）。
 - **实现技术**：rune + rune-kit（2026-12 本地源码 `D:\DevTools\project\rune-dev`），不引入 GPUI/Tauri/WebView。
 
@@ -24,7 +24,7 @@ apps/desktop-rune/                 # 独立 Cargo 包（自己的 workspace 根�
       mod.rs state.rs action.rs keys.rs persistence.rs
     theme.rs                       # 7 套 qraft 调色板 → rune-kit Kit（含自定义强调色）
     i18n.rs                        # zh-CN 源 / en-US 补全（编译期静态表）
-    catalog/                       # 43 工具元数据（从 gpui 生成物同步，单一来源）
+    catalog/                       # 46 工具元数据（从 gpui 生成物同步，单一来源）
       mod.rs generated.rs icons.rs
     ui/
       titlebar.rs sidebar.rs welcome.rs history.rs extensions.rs
@@ -82,20 +82,20 @@ apps/desktop-rune/                 # 独立 Cargo 包（自己的 workspace 根�
 
 | 节点 | 交付 | 验收 |
 | --- | --- | --- |
-| P2-1 | ToolSpec/ConfigField/ToolState 数据驱动框架 | 43 条目全部可渲染配置栏 |
+| P2-1 | ToolSpec/ConfigField/ToolState 数据驱动框架 | 46 条目全部可渲染配置栏 |
 | P2-2 | 双栏编辑器卡片（标题 26px/状态栏/复制/清空/执行） | 与 `tauri-tool-base64.png` 对齐 |
 | P2-3 | 执行链路：后台线程 + AppHandle 回写 + 超时/错误展示 | 大输入不卡 UI；错误可读 |
 | P2-4 | 快捷键：Ctrl+Enter 执行、Ctrl+Shift+C 复制、F7 差异导航 | headless 输入测试 |
 | P2-5 | 空态/拖放/文件选择/剪贴板粘贴 | 双向居中空态；拖入文本文件路由正确 |
 
-### P3 工具批次（5 天，43 项）
+### P3 工具批次（5 天，43 项；R19 已补至 46 项）
 
 | 批次 | 工具 | 验收 |
 | --- | --- | --- |
 | A 编码/解析（12） | Base64、证书解码、公钥解析、GZip、HTML、JWT、Basic Auth、Regex、XSD、JSON 格式化/压缩、JSON 修复 | 每工具 ≥1 个语义单测 + 截图 |
 | B 格式化/生成（18） | SQL/XML/YAML/TOML、Hash、Lorem、密码、QR、UUID/ULID/NanoID、HMAC、OTP、AES、进制、时间戳、Cron、色彩转换 | 同上；生成类有参数校验 |
 | C 图像/文本/系统（13） | 色盲模拟、图片转换、PNG 压缩、图片元数据、视频转 GIF、文本比较、列表比较、重复检测、文件夹分析、文本编辑器、JSON-CSV、IP 解析、IPv4 子网、JSON 数组表格 | 文件通道；大文件后台执行；进度/取消 |
-| 边界 | GPUI 已砍的 PDF/Office/Markdown 不设入口（与 43 项基线一致） | 目录 43/43 一致性脚本 |
+| 边界 | PDF/Office/Markdown 在 R19 恢复为 CAP-B 只读实现 | 目录 46/46 一致性脚本 |
 
 ### P4 页面与浮层（1.5 天）
 
@@ -116,7 +116,7 @@ apps/desktop-rune/                 # 独立 Cargo 包（自己的 workspace 根�
 | P5-1 | 文件对话框、拖放、打开/定位文件、单实例 | 真机操作 |
 | P5-2 | 窗口状态（尺寸/位置/最大化）持久化 | 重启还原 |
 | P5-3 | 性能：首帧 ≤550ms（debug 不计，release 计）、RSS ≤120MB、空闲 CPU ≤1% | `scripts/perf.ps1` 三轮取中位 |
-| P5-4 | 43 工具 headless 冒烟 ×2 | `TOTAL 43 FAIL 0` |
+| P5-4 | 46 工具 headless 冒烟 ×2 | `TOTAL 46 FAIL 0` |
 
 ### P6 验收与交付（0.5 天）
 
@@ -133,7 +133,7 @@ cd apps/desktop-rune
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-node ../../scripts/check-rune-tools.mjs        # 43/43 目录一致性
+node ../../scripts/check-rune-tools.mjs        # 46/46 目录一致性
 cargo run --release -- --snap ... --scene ...  # headless 截图
 ```
 
@@ -153,7 +153,7 @@ cargo run --release -- --snap ... --scene ...  # headless 截图
 | 风险 | 对策 |
 | --- | --- |
 | rune 为预发布 API，路径依赖与 patch 版本漂移 | 固定 `rune-dev` 快照；Cargo.lock 入库；`scripts/check-rune-pins` 校验 |
-| 43 工具 UI 体量（GPUI 4.7 万行） | 数据驱动框架 + 逻辑移植；按批次交付，复杂视图后置并登记 |
+| 46 工具 UI 体量（GPUI 4.7 万行） | 数据驱动框架 + 逻辑移植；按批次交付，复杂视图后置并登记 |
 | rune-kit 组件尺寸与 qraft 设计稿差 1–2px | 用 `Kit::metrics` 覆盖（行高/控件高度/圆角），截图逐像素对照 |
 | 中文/等宽字体 | `AppSpec.families = ("Segoe UI", "Cascadia Code")`，缺字走系统 CJK 回退 |
 | 首帧性能 | release + `font_smoothing` 默认、主题静态表、工具懒加载（按需构造视图状态） |
@@ -177,7 +177,7 @@ cargo run --release -- --snap ... --scene ...  # headless 截图
 | --- | --- | --- |
 | P0 基础设施 | ✅ | `cargo check`/窗口快照；`scripts/check.sh` |
 | P1 壳层 | ✅ | 欢迎/侧栏/标题栏/主题/双语截图；prefs/history 持久化 |
-| P2 工具框架 | ✅ | 43 工具 headless 渲染；后台执行 + AppHandle 回写；文件通道 |
+| P2 工具框架 | ✅ | 46 工具 headless 渲染；后台执行 + AppHandle 回写；文件通道 |
 | P3 工具批次 | ✅（视频待真机样本） | `tools::tests` 覆盖全部工具；图片/二维码/证书/公钥/XSD/视频编码链路 |
 | P4 页面与浮层 | ✅ | 设置/关于/历史/扩展/命令面板（分组）/搜索（分组+行内高亮）/剪贴板条截图 |
 | P5 系统与性能 | ✅ | 单实例；Mica；窗口位置/尺寸/最大化还原；release 读数见验收文档 |
@@ -196,3 +196,19 @@ cargo run --release -- --snap ... --scene ...  # headless 截图
 | R18-5 | 侧栏 167ms 折叠动画、工具卡悬停上移/光晕/图标缩放 | `r18-sidebar-strip/hover`；`183` tests |
 
 仍保留的框架边界见 `01-acceptance.md` §5（popout、行号/多光标、自动安装）。
+
+## 9. 第十九轮（目录 46 项：恢复 PDF / Office / Markdown）
+
+GPUI 在第十八轮把目录从 43 恢复到 46；rune 壳按同一清单补齐最后三个入口，逻辑继续
+用 `#[path]` 复用 `apps/desktop-gpui/src/logic/{pdf,office,markdown}.rs`，不复制规则。
+
+| 节点 | 交付 | 验收 |
+| --- | --- | --- |
+| R19-1 | `catalog` 移除三工具过滤；目录/侧栏/欢迎/搜索/46 工具渲染测试同步 | `catalog_has_exactly_46_tools`；`every_tool_opens_and_renders` 46/46 |
+| R19-2 | PDF 阅读器：打开/上一页/下一页/复制本页/导出全文、元数据条、页面列表 + 页文本、拖放/文件关联 | `r19-pdf.png`；PDF 最小样例解析测试 |
+| R19-3 | Office 查看器：xlsx 工作表标签 + 网格、docx 块、pptx 大纲、旧格式指引、CSV/文本导出 | `r19-office.png`；共享逻辑 6 项 Office 测试 |
+| R19-4 | Markdown 编辑器：源码高亮、受限预览（标题/列表/表格/代码/引用）、12 个格式化动作、打开/保存/另存为、Ctrl+S/B/Alt+1/2 | `r19-markdown2.png`；共享逻辑 9 项 Markdown 测试 |
+| R19-5 | 滚动容器调用顺序修正（`.child` 在 `.scroll_bar` 之前），预览/表格/页面列表顶端对齐 | 截图；`210 passed` |
+
+框架边界：PDF 不渲染页面位图、Office 不还原版式、Markdown 不执行 Mermaid/KaTeX/内联 HTML；
+Office 网格视图最多渲染 200 行，导出包含全部已解析行。

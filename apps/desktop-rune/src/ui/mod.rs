@@ -4,6 +4,7 @@
 //! 每帧派生后以引用传入，避免全局可变主题。
 
 pub mod about;
+pub mod documents;
 pub mod extensions;
 pub mod history;
 pub mod palette;

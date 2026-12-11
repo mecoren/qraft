@@ -1,4 +1,4 @@
-//! 壳层/工具视图的 headless 冒烟：43 个工具全部可渲染。
+//! 壳层/工具视图的 headless 冒烟：46 个工具全部可渲染。
 
 use rune::{Env, Runtime};
 

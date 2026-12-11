@@ -360,8 +360,12 @@ impl QraftApp {
         self.tools.ensure(tool_id)
     }
 
-    /// 把文件送入当前工具；文本编辑器同时载入内容。
+    /// 把文件送入当前工具；文档工具与文本编辑器同时载入内容。
     pub fn set_file(&mut self, tool_id: &'static str, path: std::path::PathBuf) {
+        if crate::tools::documents::is_document_tool(tool_id) {
+            crate::tools::documents::open_path(self, tool_id, path);
+            return;
+        }
         if tool_id == "text_editor"
             && let Ok(text) = std::fs::read_to_string(&path)
         {
@@ -418,6 +422,43 @@ impl QraftApp {
                 crate::tools::editor::save_active(self, tx);
                 true
             }
+            Key::Command('s')
+                if primary
+                    && !shift
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor") =>
+            {
+                crate::tools::documents::save_markdown(self, tx, false);
+                true
+            }
+            Key::Command('b')
+                if primary
+                    && !shift
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor") =>
+            {
+                let placeholder = bi(self.lang, "粗体", "bold");
+                crate::tools::documents::markdown_wrap(self, "**", "**", placeholder);
+                true
+            }
+            Key::Command('1')
+                if primary
+                    && event.mods.alt
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor") =>
+            {
+                crate::tools::documents::markdown_prefix(self, "# ");
+                true
+            }
+            Key::Command('2')
+                if primary
+                    && event.mods.alt
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor") =>
+            {
+                crate::tools::documents::markdown_prefix(self, "## ");
+                true
+            }
             Key::Command('w')
                 if primary
                     && self.overlay.is_none()
@@ -450,7 +491,12 @@ impl QraftApp {
                 true
             }
             Key::Enter if event.mods.ctrl || primary => {
-                crate::tools::execute_current(self);
+                if !self
+                    .current_tool
+                    .is_some_and(crate::tools::documents::is_document_tool)
+                {
+                    crate::tools::execute_current(self);
+                }
                 true
             }
             Key::Command(',') if primary => {
@@ -651,6 +697,9 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
                 && crate::tools::fields::file_picker(tool_id).is_some()
             {
                 app.set_file(tool_id, path);
+            } else if let Some(tool_id) = crate::tools::documents::tool_for_path(&path) {
+                app.open_tool(tool_id);
+                app.set_file(tool_id, path);
             } else {
                 app.open_tool("text_editor");
                 app.set_file("text_editor", path);
@@ -700,6 +749,25 @@ pub const SCENES: &[Scene] = &[
         app.open_tool("qrcode_tool");
         let state = app.tool_state("qrcode_tool");
         state.input = TextEdit::new("https://qraft.dev");
+    }),
+    ("markdown", |app| {
+        app.open_tool("markdown_editor");
+        let source = "# Qraft Markdown\n\n**粗体**、*斜体*、`行内代码` 与 [链接](https://qraft.dev)。\n\n- 任务一\n- 任务二\n\n| 名称 | 值 |\n| --- | --- |\n| 主题 | 7 套 |\n\n```rust\nfn main() {\n    println!(\"hello\");\n}\n```\n";
+        let state = app.tool_state("markdown_editor");
+        state.input = TextEdit::new(source);
+        state.saved_text = source.to_string();
+    }),
+    ("pdf", |app| {
+        app.open_tool("pdf_editor");
+        if let Ok(path) = std::env::var("QRAFT_RUNE_PDF_SAMPLE") {
+            app.set_file("pdf_editor", std::path::PathBuf::from(path));
+        }
+    }),
+    ("office", |app| {
+        app.open_tool("office_editor");
+        if let Ok(path) = std::env::var("QRAFT_RUNE_OFFICE_SAMPLE") {
+            app.set_file("office_editor", std::path::PathBuf::from(path));
+        }
     }),
     ("settings", |app| {
         app.page = Page::Welcome;
@@ -797,8 +865,9 @@ fn setup_images(app: &mut QraftApp, waker: Waker) {
 /// 运行入口参数（`main.rs` 只做装配）。
 pub fn run(mut initial: QraftApp) {
     if let Some(path) = launch_file() {
-        initial.open_tool("text_editor");
-        initial.set_file("text_editor", path);
+        let tool_id = crate::tools::documents::tool_for_path(&path).unwrap_or("text_editor");
+        initial.open_tool(tool_id);
+        initial.set_file(tool_id, path);
     }
     if timing() {
         eprintln!("rune-start: enter run at {:.1} ms", elapsed_ms());

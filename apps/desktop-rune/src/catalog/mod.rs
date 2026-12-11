@@ -1,9 +1,8 @@
-//! 43 工具目录与图标映射。
+//! 46 工具目录与图标映射。
 //!
 //! 元数据生成物与 GPUI 壳共用：`apps/desktop-gpui/src/catalog/generated.rs`
 //! 由 `scripts/gen-gpui-catalog.mjs` 从 `apps/desktop/src/lib/tool-catalog.ts` 生成。这里直接
-//! 复用同一份源，不复制、不手改；rune 尚未移植的 PDF/Office/Markdown 与两个
-//! 特殊页（设置/扩展）不进入 43 项工具集。
+//! 复用同一份源，不复制、不手改；两个特殊页（设置/扩展）不进入工具集。
 
 pub mod icons;
 
@@ -16,15 +15,10 @@ pub use generated::{Category, Entry};
 use crate::i18n::Lang;
 
 /// 工具集数量（与 GPUI 版交付口径一致）。
-pub const TOOL_COUNT: usize = 43;
-
-/// 共享目录已有、但 rune 壳尚未移植实现的工具。
-const NOT_PORTED_TOOL_IDS: &[&str] = &["markdown_editor", "pdf_editor", "office_editor"];
+pub const TOOL_COUNT: usize = 46;
 
 fn is_portable(entry: &Entry) -> bool {
-    entry.special.is_none()
-        && !generated::CUT_TOOL_IDS.contains(&entry.id)
-        && !NOT_PORTED_TOOL_IDS.contains(&entry.id)
+    entry.special.is_none() && !generated::CUT_TOOL_IDS.contains(&entry.id)
 }
 
 pub fn name(entry: &Entry, lang: Lang) -> &'static str {
@@ -59,7 +53,7 @@ pub fn icon(entry: &Entry) -> &'static rune::Icon {
     icons::by_name(entry.icon).unwrap_or(&icons::CodeXml)
 }
 
-/// 43 项可执行/可进入的工具，按目录顺序。
+/// 46 项可执行/可进入的工具，按目录顺序。
 pub fn tools() -> impl Iterator<Item = &'static Entry> {
     generated::ENTRIES.iter().filter(|entry| is_portable(entry))
 }
@@ -73,7 +67,7 @@ pub fn by_category(category: Category) -> impl Iterator<Item = &'static Entry> {
     tools().filter(move |entry| entry.category == category)
 }
 
-/// 工具是否已在本壳交付（43 项 + 特殊页）。
+/// 工具是否已在本壳交付（46 项 + 特殊页）。
 pub fn is_available(id: &str) -> bool {
     by_id(id).is_some_and(is_portable)
 }
@@ -83,7 +77,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_has_exactly_43_tools() {
+    fn catalog_has_exactly_46_tools() {
         assert_eq!(tools().count(), TOOL_COUNT);
     }
 
@@ -127,8 +121,8 @@ mod tests {
         ] {
             assert!(by_id(id).is_some(), "missing {id}");
         }
-        assert!(!is_available("pdf_editor"));
-        assert!(!is_available("office_editor"));
-        assert!(!is_available("markdown_editor"));
+        for id in ["pdf_editor", "office_editor", "markdown_editor"] {
+            assert!(is_available(id), "missing {id}");
+        }
     }
 }

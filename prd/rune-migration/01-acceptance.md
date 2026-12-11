@@ -6,7 +6,8 @@
 ## 1. 交付物
 
 - `apps/desktop-rune`：rune + rune-kit 桌面壳（Windows 优先）。
-- 43 个工具全部注册、可进入、可执行；文件类工具走文件通道，图片/二维码结果可预览与另存。
+- 46 个工具全部注册、可进入、可执行；文件类工具走文件通道，图片/二维码结果可预览与另存。
+- 文档工具：Markdown 编辑器（源码 + 受限预览 + 格式化 + 打开/保存/另存为）、PDF 阅读器（元数据/逐页文本/导出）、Office 查看器（docx/xlsx/pptx 只读 + CSV/文本导出）。
 - 壳层：标题栏、侧栏（224/56、分类展开、收藏、底部导航）、欢迎页、历史页、扩展页。
 - 浮层：设置 5 分区、关于 4 分区（含手动更新检查）、命令面板（剪贴板/工具/操作分组）、全局搜索（功能分组 + 文本逐行命中高亮与替换）、Toast、剪贴板建议条。
 - 文本编辑器：多标签工作区、打开的编辑器侧栏、标签条/面包屑、rune-kit 语法高亮、查找替换（大小写/整词/正则）、标签跨启动恢复、Ctrl+S/W/N/F。
@@ -19,8 +20,8 @@
 ```text
 cargo fmt --check                       通过
 cargo clippy --all-targets -D warnings  通过
-cargo test                              183 passed / 0 failed / 1 ignored
-cargo test every_tool_opens_and_renders 43/43 ×2（FAIL 0）
+cargo test                              210 passed / 0 failed / 1 ignored
+cargo test every_tool_opens_and_renders 46/46 ×2（FAIL 0）
 node scripts/gen-icons.mjs              114 icons
 ```
 
@@ -33,16 +34,20 @@ cargo test live_endpoint -- --ignored  1 passed（GitHub latest.json 返回 0.3.
 测试覆盖：
 
 - `tools::tests`：每个工具至少一条真实输入 → 输出断言（含证书/公钥 PEM、文件哈希、文件 Base64、图片转码/压缩/色盲模拟、文件夹分析、XSD、HMAC 已知向量、AES 往返、OTP 6 位码、二维码 PNG/SVG）。
-- `app_tests::every_tool_opens_and_renders`：43/43 工具 headless 渲染无 panic。
+- `app_tests::every_tool_opens_and_renders`：46/46 工具 headless 渲染无 panic。
 - `app_tests::overlays_render`：设置/关于/命令面板/全局搜索均渲染。
 - `app_tests`：窗口态还原框、文本搜索逐行命中与替换、命令面板分组、编辑器标签切换/关闭、编辑器查找替换、侧栏折叠终值。
-- `theme/prefs/catalog/fields/update`：7 套调色板、默认值、43/43 目录一致性、双语字段、版本比较与 `latest.json` 解析。
+- `theme/prefs/catalog/fields/update`：7 套调色板、默认值、46/46 目录一致性、双语字段、版本比较与 `latest.json` 解析。
+- `tools::documents`：扩展名路由、Markdown 格式化/前缀/模板、PDF 最小样例解析、Office 旧格式指引；共享逻辑自带 Markdown 9 项与 Office 6 项测试。
 
 ## 3. 视觉与交互验收（headless 截图，本地留存）
 
 | 场景 | 证据（本地） | 结论 |
 | --- | --- | --- |
-| 欢迎页（zh） | `rune-welcome3.png` | 43 卡、4 KPI、最近使用、分类网格、224px 侧栏 |
+| 欢迎页（zh） | `rune-welcome3.png` | 46 卡、4 KPI、最近使用、分类网格、224px 侧栏 |
+| Markdown 编辑器 | `r19-markdown2.png` | 格式化工具条、源码高亮、右侧预览（标题/列表/表格/代码），内容顶部对齐 |
+| PDF 阅读器 | `r19-pdf.png` | 打开/翻页/复制/导出、元数据条、页面列表 + 页文本 |
+| Office 查看器 | `r19-office.png` | xlsx 工作表标签 + 网格、格式/大小状态、导出 |
 | 欢迎页（en） | `rune-en.png` | 全英文覆盖，无中文残留 |
 | Base64 工具 | `rune-base64.png`、`base64-run.png` | 配置栏 + 双栏编辑器 + 执行链路 |
 | 二维码 | `qr-run.png` | 输入 URL → PNG 预览 + PNG/SVG 保存 |
@@ -70,7 +75,7 @@ cargo test live_endpoint -- --ignored  1 passed（GitHub latest.json 返回 0.3.
 | 进程 → 窗口可见（Argus 口径） | Argus 同机 299 ms | **1.0–1.4 s**（三轮 997 / 1431 / 4032 ms；新构建首轮含冷加载） |
 | RSS | ≤ 128 MB（Argus 同机 128.3） | Mica **131–138 MB**；`QRAFT_RUNE_OPAQUE=1` **131 MB** |
 | 空闲 CPU | ≤ 1% | **0–0.16%**（稳定后 0%；冷启动首秒 GPU 预热有尖峰） |
-| 43 工具 headless 冒烟 | FAIL 0 ×2 | **FAIL 0 ×2** |
+| 46 工具 headless 冒烟 | FAIL 0 ×2 | **FAIL 0 ×2** |
 
 测量口径：`scripts/gpui-argus-perf.ps1`（external 可见窗口时间、8 s 后 WorkingSet、10 s 空闲 CPU），同机三轮；应用内阶段由 `QRAFT_RUNE_TIMING=1` 输出。
 
@@ -95,7 +100,8 @@ cargo test live_endpoint -- --ignored  1 passed（GitHub latest.json 返回 0.3.
 - 更新检查不自动下载/安装：本壳是独立可执行文件，不使用发布版安装器，只提供 Releases 下载入口。
 - 视频转 GIF 依赖 Windows Media Foundation；未在本次环境内用真实视频回归。
 - 图片结果以预览 + 另存为主；不做文件关联预览（与 Tauri/GPUI 一致，图片扩展名不进文件关联）。
-- PDF/Office/Monaco 级编辑器不在 43 项目标内。
+- PDF 页面位图渲染、表单/标注编辑、Office 版式还原与写回、Markdown WYSIWYG/Mermaid/KaTeX 仍按 CAP-B 边界保留；三个入口已恢复并具备只读/源码级能力。
+- Office 工作表网格视图最多渲染前 200 行（导出包含全部已解析行）；超过 200 行的表格以提示标明。
 
 上述差异均有明确错误/空态或书面边界，不保留假按钮与占位符。
 
@@ -108,4 +114,15 @@ cargo run --release
 # 无头
 cargo run -- --snap out.png --scene welcome
 cargo run -- --script scripts/base64.json --frames 120 --every 30 --strip run.png --scene base64
+# 文档工具（示例文件由 target/fixtures/make_samples.py 生成，不入库）
+QRAFT_RUNE_PDF_SAMPLE=target/fixtures/sample.pdf cargo run -- --snap pdf.png --scene pdf --at 2 --settle
+QRAFT_RUNE_OFFICE_SAMPLE=target/fixtures/sample.xlsx cargo run -- --snap office.png --scene office --at 2 --settle
 ```
+
+## 7. 第十九轮记录（2026-12-12）
+
+- 目录从 43 恢复到 46：PDF 阅读器、Office 查看器、Markdown 编辑器与 GPUI 第十八轮清单一致。
+- 逻辑复用 `apps/desktop-gpui/src/logic/{pdf,office,markdown}.rs`（`#[path]`，本壳不复制规则），新增 `tools::documents` 后台读取/错误本地化/导出与 `ui::documents` 工具页。
+- 文件关联与拖放按扩展名路由：`.pdf` / Office 扩展名 / `.md`；其余仍进文本编辑器。
+- 修正 rune 滚动容器调用顺序：`scroll().child(...).scroll_bar()`，避免内部内容包装器被空置、内容被推到底部（截图 `r19-markdown2.png` 已验证顶端对齐）。
+- 门禁：`cargo fmt --check`、`cargo clippy --all-targets -D warnings`、`cargo test` 210 passed / 1 ignored；46/46 工具 headless 渲染通过。

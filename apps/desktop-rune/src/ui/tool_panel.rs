@@ -33,6 +33,9 @@ pub fn render(
         return empty_state(app, theme);
     };
     let lang = app.lang;
+    if crate::tools::documents::is_document_tool(tool_id) {
+        return crate::ui::documents::render(app, state, theme, kit, lang, height);
+    }
     let specs = fields::fields(tool_id);
     let picker = fields::file_picker(tool_id);
     let two_pane = fields::two_pane(tool_id);

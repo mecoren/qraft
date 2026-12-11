@@ -108,11 +108,17 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                                 .color(theme.foreground),
                         )
                         .child(
-                            rune::text(bi(
-                                lang,
-                                "全部 43 个工具随应用内置，离线可用、无需下载",
-                                "All 43 tools ship with the app; offline and install-free",
-                            ))
+                            rune::text(if lang.is_zh() {
+                                format!(
+                                    "全部 {} 个工具随应用内置，离线可用、无需下载",
+                                    crate::catalog::TOOL_COUNT
+                                )
+                            } else {
+                                format!(
+                                    "All {} tools ship with the app; offline and install-free",
+                                    crate::catalog::TOOL_COUNT
+                                )
+                            })
                             .font(ui::SMALL)
                             .color(theme.muted_foreground),
                         ),
