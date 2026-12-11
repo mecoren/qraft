@@ -191,7 +191,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
                 .w_full()
                 .scroll(ScrollSpec::default())
                 .child(list)
-                .scroll_bar(kit),
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
         )
         .child(footer)
 }
@@ -331,7 +331,7 @@ fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
                 .w_full()
                 .scroll(ScrollSpec::default())
                 .child(list)
-                .scroll_bar(kit),
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
         )
         .child(footer)
 }

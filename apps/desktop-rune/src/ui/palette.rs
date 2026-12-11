@@ -106,7 +106,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .padding(8.0)
                 .scroll(ScrollSpec::default())
                 .child(list)
-                .scroll_bar(kit),
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
         )
         .child(
             row()

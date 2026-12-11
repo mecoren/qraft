@@ -64,6 +64,56 @@ fn overlays_render() {
 }
 
 #[test]
+fn sidebar_context_menu_renders() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-menu-tests-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.sidebar_menu = Some(("base64_codec", rune::PointerPress { x: 120.0, y: 240.0 }));
+    });
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("sidebar-tool-menu-menu").is_some(),
+        "context menu did not mount"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn typed_toasts_render() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-toast-tests-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.notify_kind(
+            "Copied".to_string(),
+            "SGVsbG8=".to_string(),
+            app::ToastKind::Success,
+        );
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("toast-stack").is_some(), "toast stack missing");
+    assert!(runtime.find("toast-1").is_some(), "toast card missing");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn window_state_uses_restore_frame_when_maximized() {
     let placement = rune::WindowPlacement {
         position: (10, 20),

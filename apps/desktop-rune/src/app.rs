@@ -146,6 +146,10 @@ pub struct QraftApp {
     pub overlay: Option<Overlay>,
     pub settings_section: SettingsSection,
     pub about_tab: AboutTab,
+    /// 关于 → 更新日志展开的版本（默认第一项）。
+    pub about_version_open: Option<usize>,
+    /// 关于 → 开源组件来源页签：0 前端 / 1 Rust。
+    pub about_component_tab: usize,
     pub tools: ToolStore,
     pub search_query: TextEdit,
     pub palette_query: TextEdit,
@@ -240,6 +244,8 @@ impl Default for QraftApp {
             overlay: None,
             settings_section: SettingsSection::default(),
             about_tab: AboutTab::default(),
+            about_version_open: Some(0),
+            about_component_tab: 0,
             tools: ToolStore::default(),
             search_query: TextEdit::new(""),
             palette_query: TextEdit::new(""),
@@ -416,6 +422,10 @@ impl QraftApp {
             self.search_query = TextEdit::new("");
         } else if overlay == Overlay::Palette {
             self.palette_query = TextEdit::new("");
+        } else if overlay == Overlay::About {
+            self.about_tab = AboutTab::Info;
+            self.about_version_open = Some(0);
+            self.about_component_tab = 0;
         }
     }
 
@@ -1093,6 +1103,16 @@ pub const SCENES: &[Scene] = &[
         app.page = Page::Welcome;
         app.overlay = Some(Overlay::About);
     }),
+    ("about-changelog", |app| {
+        app.page = Page::Welcome;
+        app.overlay = Some(Overlay::About);
+        app.about_tab = AboutTab::Changelog;
+    }),
+    ("about-components", |app| {
+        app.page = Page::Welcome;
+        app.overlay = Some(Overlay::About);
+        app.about_tab = AboutTab::Components;
+    }),
     ("palette", |app| {
         app.page = Page::Welcome;
         app.overlay = Some(Overlay::Palette);
@@ -1145,6 +1165,23 @@ alpha gamma
     }),
     ("en", |app| {
         app.set_lang(Lang::EnUs);
+    }),
+    ("toast", |app| {
+        app.notify_kind(
+            bi(app.lang, "已复制", "Copied").to_string(),
+            "SGVsbG8sIFFyYWZ0IQ==".to_string(),
+            ToastKind::Success,
+        );
+        app.notify_kind(
+            bi(app.lang, "保存失败", "Save failed").to_string(),
+            r"permission denied: C:\Windows\System32\config".to_string(),
+            ToastKind::Error,
+        );
+        app.notify_kind(
+            bi(app.lang, "历史已清空", "History cleared").to_string(),
+            "history.jsonl removed".to_string(),
+            ToastKind::Info,
+        );
     }),
     ("settings-tools", |app| {
         app.page = Page::Welcome;

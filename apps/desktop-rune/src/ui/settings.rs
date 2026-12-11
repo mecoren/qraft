@@ -138,7 +138,7 @@ pub fn render(
                             .child(content),
                     ),
                 )
-                .scroll_bar(kit),
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
         );
 
     let header = row()
@@ -781,7 +781,7 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                         .h(260.0)
                         .scroll(ScrollSpec::default())
                         .child(all_tools)
-                        .scroll_bar(kit),
+                        .scroll_bar_styled(ui::scroll_style(kit, theme)),
                 ),
         )
         .child(

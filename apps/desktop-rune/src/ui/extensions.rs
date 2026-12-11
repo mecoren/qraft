@@ -150,5 +150,5 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                     .child(third_party),
             ),
         )
-        .scroll_bar(kit)
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
 }

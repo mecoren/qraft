@@ -184,7 +184,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         .w_full()
         .scroll(ScrollSpec::default())
         .child(content)
-        .scroll_bar(kit)
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
 }
 
 fn entries_count(category: Category) -> usize {

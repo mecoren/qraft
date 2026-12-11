@@ -134,3 +134,42 @@ QRAFT_RUNE_OFFICE_SAMPLE=target/fixtures/sample.xlsx cargo run -- --snap office.
 - 门禁：`cargo fmt --check`、`cargo clippy --all-targets -D warnings`、`cargo test` 210 passed / 1 ignored；46/46 工具 headless 渲染通过。
 - 壳层 1:1（对照 GPUI 常量与 Tauri 截图）：关于改为左侧竖向导航（920×640，与 GPUI `DEFAULT_SIZE` 一致）；设置 880×620 且当前分区带勾；命令面板 768×560、提示移到底栏并显示结果数；搜索模式分段左置、右上关闭、底栏键帽与计数；欢迎 Hero 增加品牌图标盒。
 - 通用工具页由「配置卡 + 两张独立圆角卡」改为 GPUI/Tauri 的单卡结构：配置区在卡片顶部，输入/输出为无边框分栏，仅保留 1px 分隔与各自标题/状态栏。截图 `r19-base64-card.png`。
+
+## 8. 第二十轮记录（2026-12-12：壳层/浮层工艺收口）
+
+以 GPUI 版为布局/交互真相源、Argus 为工艺质量基准，逐项审计后完成：
+
+- **侧栏**：52px 头部（32px 折叠按钮 + 实时模糊搜索 / 清空 / 空态）；收藏平铺、分类去数量与重复编辑器、28px 缩进；`sidebar-accent` 系列 token 与 3×20 渐变选中条；折叠态 36px 图标轨（展开/首页/编辑器/分类/设置/关于）；工具行右键收藏/取消收藏/上移/下移（持久化顺序）。
+- **标题栏**：回归 GPUI 形态（品牌 + 居中工具名），搜索移入侧栏；窗口控件留白不变。
+- **欢迎页**：KPI 行上移 24px、图标盒 40、数值 24/700 primary、英文标签大写、收藏区、GitHub 反馈栏；工具卡 72px / 44px 图标 / 圆角 12 / 光晕常驻淡入；区块标题与分类标题的字号/间距对齐。
+- **工具页**：左右分栏可拖动、双击分隔条复位、最小 180px；执行/复制/清空统一 26px ghost 动作（复制/清空带文字），输出 header 显示 `state.status`；输入/输出标题栏 12px/500 + popover 底 + border 分隔；状态栏 22px、中英双语；新增 Ctrl+K/H/Shift+A/L/Shift+C。
+- **浮层**：0.96→1 缩放 + 淡入（250ms 入场 / 167ms 退场）、遮罩 167ms、页面切换 250ms/24px；设置/关于 chrome 对齐（左导航 208/176、48px 表头 + muted 带、抓取图标、24px 内容边距、设置分区卡）；关于复用 `desktop-gpui/src/about/generated.rs`：真实更新日志（可折叠、分类徽标）、第三方许可表、前端/Rust 组件页签；尺寸下限 clamp。
+- **历史页**：40px 表头 + ghost 清空（空态禁用）、56px 行、单条等宽摘要、相对时间、↑/↓/Enter 选择并滚动到选中；进入页面读盘一次，渲染不再逐帧解析。
+- **扩展页**：居中 768 内容列、40px 图标头、内置扩展卡（分类行 + 数量）、第三方扩展说明卡。
+- **Toast**：success/info/error 类型（4px 色条 + 图标）、356px / 16px 内边距 / 圆角 12、250ms 滑入 + 167ms 滑出、悬停暂停停留计时；失败/信息调用点接入类型。
+- **滚动条/焦点**：4→6px 拇指、最短 17px、主题色；焦点环跟随主题 ring。
+- **性能**：release `strip = "symbols"`；Windows GUI 子系统（启动不再闪控制台）；主题/Kit 每帧缓存（调色板/亮暗/强调色/材质变化才重建）；启动计时在 release 写 `%TEMP%\qraft-rune-start.log`；历史页不再逐帧读盘。
+
+质量门禁：`cargo fmt --check`、`cargo clippy --all-targets -D warnings`、`cargo test`（212 passed / 1 ignored）、46/46 工具 headless 渲染连跑两遍通过。
+
+截图（本地留存）：`r20-welcome`、`r20-base64`、`r20-settings`、`r20-about`、`r20-about-changelog`、`r20-about-components`、`r20-search`、`r20-palette`、`r20-history`、`r20-extensions`、`r20-toast`。
+
+release 实测（同机，`scripts/gpui-argus-perf.ps1` 三轮 + `QRAFT_RUNE_TIMING=1`）：
+
+| 指标 | 结果 |
+| --- | --- |
+| 进程 → 窗口可见 | **294 / 82 / 79 ms**（首轮含 Defender 冷扫描；GUI 子系统后不再等待控制台） |
+| 应用内阶段 | enter run 0.8ms / app created 1.7ms / first view 485.7ms（冷启动） |
+| RSS | **132.8 / 133.2 / 132.8 MB** |
+| 空闲 CPU | **0%** |
+| 二进制 | **48.1 MiB**（50,440,704 B），无 PDB；`Subsystem 00000002 (Windows GUI)` |
+| 46 工具冒烟 | **连续两遍 1 passed / 212 filtered（FAIL 0）** |
+
+仍保留的书面边界：
+
+- popout 独立窗口未实现；所有工具在单窗口内打开。
+- 设置「字体」只有字号档位，未接系统字族列表与字重；「快捷键」为静态表（无录制/清除/恢复默认）；「工具设置」为收藏/最近管理，不是 GPUI 的编辑器选项页。
+- 工具页未接完整拖放区/进度条/取消、JSON 多文档标签、哈希 Text/File 模式与 send-to 菜单；文件选择仍走配置栏按钮。
+- 文本编辑器无行号槽与多光标（rune-kit `TextArea` 无 gutter API）。
+- 关于的更新流程仍是内联卡片（无 448px 模态、进度条与自动安装）；文件关联注册 UI 未实现。
+- PDF 页面位图/表单编辑、Office 版式还原与写回、Markdown Mermaid/KaTeX/内联 HTML 仍按 CAP-B 保留；Office 网格最多渲染 200 行。

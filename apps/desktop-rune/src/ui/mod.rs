@@ -4,6 +4,7 @@
 //! 每帧派生后以引用传入，避免全局可变主题。
 
 pub mod about;
+pub mod about_data;
 pub mod documents;
 pub mod extensions;
 pub mod history;
@@ -97,6 +98,16 @@ pub fn keycap(label: &str, theme: &Theme) -> El {
 /// 工具/页面是否处于激活态的高亮底色。
 pub fn active_fill(theme: &Theme) -> Color {
     theme.primary.alpha(if theme.light { 0.1 } else { 0.16 })
+}
+
+/// 统一滚动条：Argus 档位（4→6px 拇指、最短 17px、pill 圆角），颜色取自主题。
+pub fn scroll_style(kit: &rune_kit::Kit, theme: &Theme) -> rune_kit::ScrollBarStyle {
+    rune_kit::ScrollBarStyle::from_kit(kit)
+        .width(4.0)
+        .hover_width(6.0)
+        .min_thumb(17.0)
+        .thumb(theme.scrollbar_slider)
+        .thumb_hover(theme.foreground.alpha(if theme.light { 0.24 } else { 0.3 }))
 }
 
 /// 统一的浮层遮罩。

@@ -6,8 +6,7 @@
 use rune::{El, FileDialogOptions, ScrollSpec, TextStyle, Tx, col, row};
 use rune_kit::shell::SplitPane;
 use rune_kit::{
-    Kit, NumberField, ScrollBar as _, ScrollBarStyle, SegmentedControl, Select, Switch, TextArea,
-    TextInput,
+    Kit, NumberField, ScrollBar as _, SegmentedControl, Select, Switch, TextArea, TextInput,
 };
 
 use crate::app::QraftApp;
@@ -648,35 +647,52 @@ fn card_header(title: String, theme: &Theme, actions: El) -> El {
         .items_center()
         .justify_between()
         .px(8.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+        .fill(theme.popover)
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
         .child(
             rune::text(title)
-                .font(ui::SMALL_MEDIUM)
-                .color(theme.foreground),
+                .font(TextStyle::new(12.0, 500.0))
+                .color(theme.foreground)
+                .grow(1.0)
+                .min_w(0.0)
+                .pl(4.0)
+                .truncate(),
         )
         .child(actions)
 }
 
-fn status_bar(stats: tools::EditorStats, theme: &Theme) -> El {
+fn status_bar(stats: tools::EditorStats, theme: &Theme, lang: Lang) -> El {
+    let text = if lang.is_zh() {
+        format!(
+            "{} 字符  行 {}, 列 {}  空格:{} {}",
+            stats.chars,
+            stats.line,
+            stats.column,
+            stats.spaces,
+            if stats.crlf { "CRLF" } else { "LF" }
+        )
+    } else {
+        format!(
+            "{} chars  Ln {}, Col {}  Spaces:{} {}",
+            stats.chars,
+            stats.line,
+            stats.column,
+            stats.spaces,
+            if stats.crlf { "CRLF" } else { "LF" }
+        )
+    };
     row()
         .w_full()
-        .h(20.0)
+        .h(22.0)
         .items_center()
         .justify_end()
         .gap(10.0)
         .px(8.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
         .child(
-            rune::text(format!(
-                "{} 字符  行 {}, 列 {}  空格:{} {}",
-                stats.chars,
-                stats.line,
-                stats.column,
-                stats.spaces,
-                if stats.crlf { "CRLF" } else { "LF" }
-            ))
-            .font(TextStyle::new(10.5, 400.0))
-            .color(theme.muted_foreground),
+            rune::text(text)
+                .font(TextStyle::new(12.0, 400.0))
+                .color(theme.muted_foreground),
         )
 }
 
@@ -724,7 +740,7 @@ fn input_card(
         .label("Input")
         .width(None)
         .rows(200)
-        .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
         .on_edit(move |app: &mut QraftApp| app.tool_input_mut(tool_id))
         .build(kit);
 
@@ -735,7 +751,7 @@ fn input_card(
         .w_full()
         .child(header)
         .child(area.w_full().grow(1.0).min_h(0.0))
-        .child(status_bar(stats(&state.input), theme))
+        .child(status_bar(stats(&state.input), theme, lang))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -757,7 +773,7 @@ fn second_card(
         .label("Input B")
         .width(None)
         .rows(200)
-        .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
         .on_edit(move |app: &mut QraftApp| app.tool_second_mut(tool_id))
         .build(kit);
     col()
@@ -767,7 +783,7 @@ fn second_card(
         .w_full()
         .child(header)
         .child(area.w_full().grow(1.0).min_h(0.0))
-        .child(status_bar(stats(&state.second), theme))
+        .child(status_bar(stats(&state.second), theme, lang))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -917,7 +933,7 @@ fn output_card(
             .rows(40)
             .max_height((body_height - 120.0).max(80.0))
             .read_only(true)
-            .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
+            .scroll_bar_styled(ui::scroll_style(kit, theme))
             .on_edit(move |app: &mut QraftApp| app.tool_output_mut(tool_id))
             .build(kit);
         return col()
@@ -937,7 +953,7 @@ fn output_card(
                 ),
             )
             .child(area.w_full())
-            .child(status_bar(stats(&state.output), theme));
+            .child(status_bar(stats(&state.output), theme, lang));
     }
 
     let image = if let Preview::File { bytes, name, .. } = &state.preview {
@@ -966,7 +982,7 @@ fn output_card(
                     .padding(12.0)
                     .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
             )
-            .child(status_bar(stats(&state.output), theme));
+            .child(status_bar(stats(&state.output), theme, lang));
     }
 
     let area = TextArea::new(&state.output)
@@ -975,7 +991,7 @@ fn output_card(
         .width(None)
         .rows(200)
         .read_only(true)
-        .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
         .on_edit(move |app: &mut QraftApp| app.tool_output_mut(tool_id))
         .build(kit);
 
@@ -986,7 +1002,7 @@ fn output_card(
         .w_full()
         .child(header)
         .child(area.w_full().grow(1.0).min_h(0.0))
-        .child(status_bar(stats(&state.output), theme))
+        .child(status_bar(stats(&state.output), theme, lang))
 }
 
 /// 文本编辑器：多标签工作区（左侧打开列表 + 标签条 + 语法高亮 + 查找替换）。
@@ -1082,7 +1098,7 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                 .py(4.0)
                 .scroll(ScrollSpec::default())
                 .child(list)
-                .scroll_bar(kit),
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
         )
 }
 
@@ -1332,7 +1348,7 @@ fn editor_card(
         .width(None)
         .rows(400)
         .max_height(content_height.max(160.0))
-        .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
         .spans(spans)
         .on_edit(|app: &mut QraftApp| &mut app.tool_state("text_editor").input)
         .build(kit);
@@ -1364,7 +1380,7 @@ fn editor_card(
         card = card.child(finder);
     }
     card.child(area.w_full().h(content_height.max(160.0)))
-        .child(status_bar(stats(&state.input), theme))
+        .child(status_bar(stats(&state.input), theme, lang))
 }
 
 fn current_editor_text(app: &QraftApp) -> String {

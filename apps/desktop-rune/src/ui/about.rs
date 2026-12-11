@@ -88,9 +88,9 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
 
     let content = match app.about_tab {
         AboutTab::Info => info(app, theme, lang),
-        AboutTab::Changelog => changelog(app, theme, lang),
-        AboutTab::Licenses => licenses(app, theme, lang),
-        AboutTab::Components => components(app, theme, lang),
+        AboutTab::Changelog => super::about_data::changelog(app, theme, lang),
+        AboutTab::Licenses => super::about_data::licenses(app, theme, lang),
+        AboutTab::Components => super::about_data::components(app, theme, kit, lang),
     };
 
     let header = row()
@@ -155,7 +155,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                             .padding(24.0)
                             .child(col().w_full().max_w(768.0).child(content)),
                     )
-                    .scroll_bar(kit),
+                    .scroll_bar_styled(ui::scroll_style(kit, theme)),
             ),
         );
 
@@ -303,203 +303,6 @@ fn kv(label: &str, value: impl Into<String>, theme: &Theme, _lang: crate::i18n::
                 .color(theme.foreground)
                 .truncate(),
         )
-}
-
-fn changelog(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
-    type Change = (&'static str, &'static str);
-    type Entry = (&'static str, &'static str, &'static [Change]);
-    let entries: [Entry; 3] = [
-        (
-            "0.3.8",
-            "2026-12-09",
-            &[
-                (
-                    "新增 rune 桌面壳（apps/desktop-rune）",
-                    "New Rune desktop shell (apps/desktop-rune)",
-                ),
-                (
-                    "43 工具目录与 qraft-core 执行链路",
-                    "43-tool catalog and qraft-core execution",
-                ),
-                ("7 套主题与双语界面", "Seven palettes and bilingual UI"),
-            ],
-        ),
-        (
-            "0.3.7",
-            "2026-12-08",
-            &[
-                (
-                    "GPUI 壳：设置/关于 1:1 对齐",
-                    "GPUI shell: settings/about parity",
-                ),
-                (
-                    "工具卡悬停光晕与搜索命中高亮",
-                    "Tool card hover glow and search highlights",
-                ),
-                (
-                    "默认值契约对齐 Tauri",
-                    "Default-value contract aligned with Tauri",
-                ),
-            ],
-        ),
-        (
-            "0.3.6",
-            "2026-12-07",
-            &[
-                (
-                    "文本比较多 Tab 与块拷贝",
-                    "Multi-tab text compare and block copy",
-                ),
-                (
-                    "文件夹分析流式进度/取消",
-                    "Streaming folder analysis with cancel",
-                ),
-                (
-                    "JSON 历史与 JSONPath/JMESPath",
-                    "JSON history and JSONPath/JMESPath",
-                ),
-            ],
-        ),
-    ];
-    let mut list = col().w_full().gap(16.0);
-    for (version, date, changes) in entries {
-        let mut items = col().w_full().gap(4.0);
-        for (zh, en) in changes {
-            items = items.child(
-                row()
-                    .w_full()
-                    .gap(8.0)
-                    .child(glyph(&icons::Check, 12.0, theme.success))
-                    .child(
-                        rune::text(bi(lang, zh, en))
-                            .font(ui::SMALL)
-                            .color(theme.foreground)
-                            .wrap(),
-                    ),
-            );
-        }
-        list = list.child(
-            col()
-                .w_full()
-                .gap(6.0)
-                .child(
-                    row()
-                        .items_center()
-                        .gap(8.0)
-                        .child(
-                            rune::text(format!("v{version}"))
-                                .font(ui::TITLE)
-                                .color(theme.foreground),
-                        )
-                        .child(
-                            rune::text(date)
-                                .font(ui::SMALL)
-                                .color(theme.muted_foreground),
-                        ),
-                )
-                .child(items),
-        );
-    }
-    col()
-        .w_full()
-        .gap(12.0)
-        .child(
-            rune::text(bi(app.lang, "更新日志", "Changelog"))
-                .font(ui::H2)
-                .color(theme.foreground),
-        )
-        .child(list)
-}
-
-fn licenses(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
-    col()
-        .w_full()
-        .gap(10.0)
-        .child(
-            rune::text(bi(lang, "MIT License", "MIT License"))
-                .font(ui::H2)
-                .color(theme.foreground),
-        )
-        .child(
-            rune::text(
-                "Copyright © Qraft Team\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.",
-            )
-            .font(TextStyle::new(11.5, 400.0).mono())
-            .color(theme.muted_foreground)
-            .wrap(),
-        )
-        .child(
-            rune::text(bi(
-                app.lang,
-                "第三方组件许可见 THIRD-PARTY-NOTICES。",
-                "Third-party licenses are listed in THIRD-PARTY-NOTICES.",
-            ))
-            .font(ui::SMALL)
-            .color(theme.muted_foreground),
-        )
-}
-
-fn components(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
-    let items = [
-        ("Rune", "GPU UI framework (renderer, text, layout, springs)"),
-        ("rune-kit", "Buttons, inputs, overlays, shell components"),
-        ("qraft-core", "Pure Rust tool engine and backend tools"),
-        ("tokio", "Async runtime for backend tool execution"),
-        ("serde / serde_json", "Configuration and data contracts"),
-        (
-            "base64 / sha2 / hmac / aes-gcm",
-            "Codec and crypto primitives",
-        ),
-        ("chrono / chrono-tz", "Timestamp and time zone conversion"),
-        ("quick-xml / serde_yaml / toml / sqlformat", "Formatters"),
-        ("image / png / oxipng / gif / qrcode", "Graphics and QR"),
-        ("similar", "Text diff"),
-    ];
-    let mut list = col().w_full().gap(4.0);
-    for (name, description) in items {
-        list = list.child(
-            row()
-                .w_full()
-                .min_h(32.0)
-                .items_center()
-                .gap(10.0)
-                .px(8.0)
-                .radius(6.0)
-                .fill(theme.card)
-                .border(1.0, theme.border)
-                .child(glyph(&icons::Box, 14.0, theme.muted_foreground))
-                .child(
-                    rune::text(name.to_string())
-                        .font(ui::BODY_MEDIUM)
-                        .color(theme.foreground)
-                        .w(220.0),
-                )
-                .child(
-                    rune::text(description.to_string())
-                        .font(ui::SMALL)
-                        .color(theme.muted_foreground)
-                        .truncate(),
-                ),
-        );
-    }
-    col()
-        .w_full()
-        .gap(12.0)
-        .child(
-            rune::text(bi(lang, "开源组件", "Open-source components"))
-                .font(ui::H2)
-                .color(theme.foreground),
-        )
-        .child(
-            rune::text(bi(
-                app.lang,
-                "全部依赖均为宽松许可，完整清单见 THIRD-PARTY-NOTICES。",
-                "All dependencies use permissive licenses; see THIRD-PARTY-NOTICES.",
-            ))
-            .font(ui::SMALL)
-            .color(theme.muted_foreground),
-        )
-        .child(list)
 }
 
 /// 关于页「更新」卡片：手动检查 GitHub Releases（只读版本号，不自动安装）。
