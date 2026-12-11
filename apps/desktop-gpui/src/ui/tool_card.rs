@@ -146,6 +146,7 @@ pub fn render(
                 .child(
                     div()
                         .line_clamp(2)
+                        .text_ellipsis()
                         .text_size(px(12.))
                         .line_height(px(16.))
                         .text_color(muted)

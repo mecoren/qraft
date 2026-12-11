@@ -1782,14 +1782,16 @@ impl QraftShell {
         self.refresh_region(RegionKind::Content, cx);
         cx.notify();
         if self.sidebar_transition.is_some() && !cfg!(test) {
+            const FRAMES: u8 = 12;
+            const FRAMES_F: f32 = 12.;
+
             let handle = self.window_handle;
             cx.spawn(async move |this, cx| {
                 let ease = gpui::ease_out_quint();
-                const FRAMES: u32 = 12;
-                let step = crate::ui::motion::SIDEBAR_COLLAPSE / FRAMES;
+                let step = crate::ui::motion::SIDEBAR_COLLAPSE / u32::from(FRAMES);
                 for frame in 1..=FRAMES {
                     cx.background_executor().timer(step).await;
-                    let progress = ease(frame as f32 / FRAMES as f32);
+                    let progress = ease(f32::from(frame) / FRAMES_F);
                     let ok = handle.update(cx, |_, _, cx| {
                         this.update(cx, |this, cx| {
                             this.sidebar_visual_width = (target - from).mul_add(progress, from);
@@ -4683,6 +4685,7 @@ impl Render for QraftShell {
 }
 
 /// 剪贴板检测条：命中建议最多 3 个 chip + 关闭。
+#[allow(clippy::too_many_lines)]
 fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::AnyElement> {
     if shell.clipboard.is_empty() {
         return None;
