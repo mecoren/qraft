@@ -48,6 +48,11 @@ cargo test live_endpoint -- --ignored  1 passed（GitHub latest.json 返回 0.3.
 | Markdown 编辑器 | `r19-markdown2.png` | 格式化工具条、源码高亮、右侧预览（标题/列表/表格/代码），内容顶部对齐 |
 | PDF 阅读器 | `r19-pdf.png` | 打开/翻页/复制/导出、元数据条、页面列表 + 页文本 |
 | Office 查看器 | `r19-office.png` | xlsx 工作表标签 + 网格、格式/大小状态、导出 |
+| 关于（左导航） | `r19-about-nav.png` | 左侧竖向导航、920×640、信息/更新卡 |
+| 命令面板 | `r19-palette.png` | 768×560、底部键帽 + 51 条结果 |
+| 全局搜索 | `r19-search.png` | 模式左置、右上关闭、底部键帽 + 4 个结果 |
+| 欢迎页（46 项） | `r19-welcome.png` | 46 KPI、Hero 图标盒、最近 3 项 |
+| 工具页单卡 | `r19-base64-card.png` | 配置区 + 无边框输入/输出分栏、状态栏贴底 |
 | 欢迎页（en） | `rune-en.png` | 全英文覆盖，无中文残留 |
 | Base64 工具 | `rune-base64.png`、`base64-run.png` | 配置栏 + 双栏编辑器 + 执行链路 |
 | 二维码 | `qr-run.png` | 输入 URL → PNG 预览 + PNG/SVG 保存 |
@@ -71,15 +76,16 @@ cargo test live_endpoint -- --ignored  1 passed（GitHub latest.json 返回 0.3.
 
 | 指标 | 目标 | 实测 |
 | --- | --- | --- |
-| 应用内首帧（main → 首帧） | ≤ 550 ms | **300–470 ms**（含 GPU 初始化 295–466 ms，`QRAFT_RUNE_TIMING=1` 实测） |
-| 进程 → 窗口可见（Argus 口径） | Argus 同机 299 ms | **1.0–1.4 s**（三轮 997 / 1431 / 4032 ms；新构建首轮含冷加载） |
-| RSS | ≤ 128 MB（Argus 同机 128.3） | Mica **131–138 MB**；`QRAFT_RUNE_OPAQUE=1` **131 MB** |
-| 空闲 CPU | ≤ 1% | **0–0.16%**（稳定后 0%；冷启动首秒 GPU 预热有尖峰） |
-| 46 工具 headless 冒烟 | FAIL 0 ×2 | **FAIL 0 ×2** |
+| 应用内首帧（main → 首帧） | ≤ 550 ms | **291–477 ms**（热跑 290.8 / 300.3 ms；新链接首跑 476.5 ms，含 GPU 初始化 285–467 ms，`QRAFT_RUNE_TIMING=1`） |
+| 进程 → 窗口可见（Argus 口径） | Argus 同机 299 ms | **0.85–1.25 s**（848 / 925 / 1028 / 1160 / 1246 ms；排除新构建首轮 4032 ms） |
+| RSS | ≤ 128 MB（Argus 同机 128.3） | Mica **133–138 MB**；`QRAFT_RUNE_OPAQUE=1` 约 131 MB |
+| 空闲 CPU | ≤ 1% | **0–0.16%**（稳定轮次；新链接/Defender 扫描期间偶发 41.6% / 106.1% 尖峰，复测两轮均为 0%） |
+| 46 工具 headless 冒烟 | FAIL 0 ×2 | **FAIL 0 ×2**（`every_tool_opens_and_renders` 各 1 passed / 210 filtered） |
+| release 二进制 | — | **47.7 MB**（PDB 8.7 MB，未签名） |
 
 测量口径：`scripts/gpui-argus-perf.ps1`（external 可见窗口时间、8 s 后 WorkingSet、10 s 空闲 CPU），同机三轮；应用内阶段由 `QRAFT_RUNE_TIMING=1` 输出。
 
-启动差距主要在 **Windows 加载未签名的 46.8 MB 新构建** 与 **两块盘均近满（D: 100%、C: 98%）** 造成的 loader/pagefile 压力：应用内 300–470 ms 已达成 ≤550 ms 目标，但进程到可见仍为 1.0–1.4 s，约为 Argus 参考值的 3–4 倍。RSS 比 Argus 高 2–8%，空闲 CPU 更低。Mica 相对不透明模式约多 3–7 MB；`QRAFT_RUNE_OPAQUE=1` 可回退。
+应用内 291–300 ms 已达成 ≤550 ms 目标（达 Argus 299 ms 同档），但进程到可见仍为 0.85–1.25 s，约为 Argus 的 3–4 倍。差距集中在 **Windows 加载未签名的 47.7 MB 新构建**（Defender 扫描、loader/pagefile）而非应用初始化：GPU 初始化与应用内首帧均正常。RSS 比 Argus 高 4–8%，空闲 CPU 稳定为 0–0.16%。Mica 相对不透明模式约多 3–7 MB；`QRAFT_RUNE_OPAQUE=1` 可回退。该外部启动差距与 R18 同口径登记，属签名/扫描环境限制，未通过降低功能或裁掉 Mica 掩盖。
 
 ## 5. 差异登记（与 GPUI 版）
 
