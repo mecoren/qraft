@@ -209,6 +209,7 @@ GPUI 在第十八轮把目录从 43 恢复到 46；rune 壳按同一清单补齐
 | R19-3 | Office 查看器：xlsx 工作表标签 + 网格、docx 块、pptx 大纲、旧格式指引、CSV/文本导出 | `r19-office.png`；共享逻辑 6 项 Office 测试 |
 | R19-4 | Markdown 编辑器：源码高亮、受限预览（标题/列表/表格/代码/引用）、12 个格式化动作、打开/保存/另存为、Ctrl+S/B/Alt+1/2 | `r19-markdown2.png`；共享逻辑 9 项 Markdown 测试 |
 | R19-5 | 滚动容器调用顺序修正（`.child` 在 `.scroll_bar` 之前），预览/表格/页面列表顶端对齐 | 截图；`210 passed` |
+| R19-6 | 壳层/工具页 1:1：关于左导航 920×640、设置 880×620 + 选中勾、命令面板 768×560 底栏键帽/结果数、搜索模式左置 + 关闭按钮 + 底栏、欢迎 Hero 图标盒、通用工具页单卡（配置区 + 无边框分栏） | `r19-about-nav/palette/search/welcome/base64-card` 截图；`210 passed` |
 
 框架边界：PDF 不渲染页面位图、Office 不还原版式、Markdown 不执行 Mermaid/KaTeX/内联 HTML；
 Office 网格视图最多渲染 200 行，导出包含全部已解析行。

@@ -565,7 +565,7 @@ fn text_hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
 pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El {
     let lang = app.lang;
     let (window_width, window_height) = cx.window_size();
-    let width = (window_width - 32.0).min(720.0);
+    let width = (window_width - 32.0).min(768.0);
     let height = (window_height - 32.0).min(560.0);
 
     let scrim = rune::el()
@@ -604,32 +604,18 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .on_key(|app: &mut QraftApp, event, _tx| handle_list_key(app, event, true))
         .build(kit);
 
-    let mut header_col = col()
+    let mut header_row = row()
         .w_full()
+        .items_center()
         .gap(8.0)
         .px(12.0)
-        .pt(12.0)
-        .pb(8.0)
+        .py(10.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
-        .child(
-            row()
-                .items_center()
-                .gap(8.0)
-                .child(input.grow(1.0))
-                .child(mode),
-        );
+        .child(mode)
+        .child(input.grow(1.0));
 
-    if app.search_feature_mode {
-        header_col = header_col.child(
-            rune::text(bi(
-                lang,
-                "↑↓ 选择 · Enter 打开 · Esc 关闭",
-                "↑↓ select · Enter open · Esc close",
-            ))
-            .font(TextStyle::new(10.5, 400.0))
-            .color(theme.muted_foreground),
-        );
-    } else {
+    let mut replace_row = None;
+    if !app.search_feature_mode {
         let mut toggles = row().items_center().gap(4.0).child(toggle_chip(
             "Aa",
             app.search_options.case_sensitive,
@@ -658,22 +644,17 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 |app: &mut QraftApp| {
                     app.search_options.show_replace = !app.search_options.show_replace;
                 },
-            ))
-            .child(
-                rune::text(match text_matcher(app) {
-                    Ok(Some(_)) => format!("{} {}", hits.len(), bi(lang, "处命中", "matches")),
-                    Err(_) => bi(lang, "正则无效", "Invalid regex").to_string(),
-                    Ok(None) => String::new(),
-                })
-                .font(TextStyle::new(11.0, 400.0))
-                .color(theme.muted_foreground),
-            );
-        header_col = header_col.child(toggles);
+            ));
+        header_row = header_row.child(toggles);
         if app.search_options.show_replace {
-            header_col = header_col.child(
+            replace_row = Some(
                 row()
+                    .w_full()
                     .items_center()
                     .gap(8.0)
+                    .px(12.0)
+                    .py(8.0)
+                    .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
                     .child(
                         TextInput::new(&app.search_options.replace)
                             .width(None)
@@ -705,6 +686,24 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                     ),
             );
         }
+    }
+
+    header_row = header_row.child(
+        rune::el()
+            .key("search-close")
+            .role("button")
+            .label(bi(lang, "关闭", "Close"))
+            .focusable(true)
+            .size(26.0, 26.0)
+            .center()
+            .radius(5.0)
+            .hover(theme.foreground.alpha(0.08))
+            .on_press(|app: &mut QraftApp| app.close_overlay())
+            .child(glyph(&icons::X, 14.0, theme.muted_foreground)),
+    );
+    let mut header_col = col().w_full().child(header_row);
+    if let Some(replace_row) = replace_row {
+        header_col = header_col.child(replace_row);
     }
 
     let mut list = col().w_full().gap(1.0).py(4.0);
@@ -790,6 +789,51 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
     for shadow in Theme::palette_shadow() {
         surface = surface.box_shadow(shadow);
     }
+    let count_label = if app.search_feature_mode {
+        if lang.is_zh() {
+            format!("{} 个结果", hits.len())
+        } else {
+            format!("{} results", hits.len())
+        }
+    } else if lang.is_zh() {
+        format!("{} 处命中", hits.len())
+    } else {
+        format!("{} matches", hits.len())
+    };
+    let footer = row()
+        .w_full()
+        .h(36.0)
+        .shrink()
+        .items_center()
+        .gap(6.0)
+        .px(12.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], theme.border)
+        .child(ui::keycap("↑", theme))
+        .child(ui::keycap("↓", theme))
+        .child(
+            rune::text(bi(lang, "导航", "Navigate"))
+                .font(TextStyle::new(10.5, 400.0))
+                .color(theme.muted_foreground),
+        )
+        .child(ui::keycap("Enter", theme))
+        .child(
+            rune::text(bi(lang, "确认", "Confirm"))
+                .font(TextStyle::new(10.5, 400.0))
+                .color(theme.muted_foreground),
+        )
+        .child(ui::keycap("Esc", theme))
+        .child(
+            rune::text(bi(lang, "关闭", "Close"))
+                .font(TextStyle::new(10.5, 400.0))
+                .color(theme.muted_foreground),
+        )
+        .child(rune::el().grow(1.0))
+        .child(
+            rune::text(count_label)
+                .font(TextStyle::new(10.5, 400.0))
+                .color(theme.muted_foreground),
+        );
+
     let surface = surface
         .on_press(|_: &mut QraftApp| {})
         .child(header_col)
@@ -802,7 +846,8 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .scroll(ScrollSpec::default())
                 .child(list)
                 .scroll_bar(kit),
-        );
+        )
+        .child(footer);
 
     col()
         .key("search-overlay")

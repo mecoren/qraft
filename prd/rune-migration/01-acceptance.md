@@ -126,3 +126,5 @@ QRAFT_RUNE_OFFICE_SAMPLE=target/fixtures/sample.xlsx cargo run -- --snap office.
 - 文件关联与拖放按扩展名路由：`.pdf` / Office 扩展名 / `.md`；其余仍进文本编辑器。
 - 修正 rune 滚动容器调用顺序：`scroll().child(...).scroll_bar()`，避免内部内容包装器被空置、内容被推到底部（截图 `r19-markdown2.png` 已验证顶端对齐）。
 - 门禁：`cargo fmt --check`、`cargo clippy --all-targets -D warnings`、`cargo test` 210 passed / 1 ignored；46/46 工具 headless 渲染通过。
+- 壳层 1:1（对照 GPUI 常量与 Tauri 截图）：关于改为左侧竖向导航（920×640，与 GPUI `DEFAULT_SIZE` 一致）；设置 880×620 且当前分区带勾；命令面板 768×560、提示移到底栏并显示结果数；搜索模式分段左置、右上关闭、底栏键帽与计数；欢迎 Hero 增加品牌图标盒。
+- 通用工具页由「配置卡 + 两张独立圆角卡」改为 GPUI/Tauri 的单卡结构：配置区在卡片顶部，输入/输出为无边框分栏，仅保留 1px 分隔与各自标题/状态栏。截图 `r19-base64-card.png`。

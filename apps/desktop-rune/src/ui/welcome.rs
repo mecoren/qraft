@@ -20,7 +20,13 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
             row()
                 .items_center()
                 .gap(12.0)
-                .child(glyph(&icons::CodeXml, 40.0, theme.foreground))
+                .child(ui::icon_box(
+                    &icons::CodeXml,
+                    44.0,
+                    24.0,
+                    theme.primary.alpha(if theme.light { 0.1 } else { 0.18 }),
+                    theme.primary,
+                ))
                 .child(
                     row()
                         .items_center()

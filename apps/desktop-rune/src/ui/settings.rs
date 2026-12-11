@@ -21,7 +21,7 @@ pub fn render(
     let lang = app.lang;
     let (window_width, window_height) = cx.window_size();
     let width = (window_width - 32.0).min(880.0);
-    let height = (window_height - 32.0).min(640.0);
+    let height = (window_height - 32.0).min(620.0);
 
     let scrim = rune::el()
         .key("settings-scrim")
@@ -82,7 +82,10 @@ pub fn render(
                     }),
             );
         if active {
-            item = item.fill(ui::active_fill(theme));
+            item = item
+                .fill(ui::active_fill(theme))
+                .child(rune::el().grow(1.0))
+                .child(glyph(&icons::Check, 14.0, theme.primary));
         }
         item = ui::interactive_row(item, theme, 6.0)
             .key(format!("settings-nav-{zh}"))

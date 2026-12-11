@@ -12,8 +12,8 @@ use crate::ui::{self, glyph};
 pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El {
     let lang = app.lang;
     let (window_width, window_height) = cx.window_size();
-    let width = (window_width - 32.0).min(720.0);
-    let height = (window_height - 32.0).min(560.0);
+    let width = (window_width - 32.0).min(920.0);
+    let height = (window_height - 32.0).min(640.0);
 
     let scrim = rune::el()
         .key("about-scrim")
@@ -24,21 +24,38 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .on_press(|app: &mut QraftApp| app.close_overlay());
 
     let tabs = [
-        (AboutTab::Info, "信息", "Info"),
-        (AboutTab::Changelog, "更新日志", "Changelog"),
-        (AboutTab::Licenses, "许可", "License"),
-        (AboutTab::Components, "开源组件", "Components"),
+        (AboutTab::Info, "信息", "Info", &icons::Info),
+        (AboutTab::Changelog, "更新日志", "Changelog", &icons::Clock),
+        (AboutTab::Licenses, "许可", "License", &icons::BookOpen),
+        (AboutTab::Components, "开源组件", "Components", &icons::Code),
     ];
-    let mut tab_row = row().w_full().gap(2.0).px(12.0).py(8.0);
-    for (tab, zh, en) in tabs {
+    let mut nav = col()
+        .w(168.0)
+        .h_full()
+        .shrink()
+        .gap(2.0)
+        .px(6.0)
+        .py(8.0)
+        .border_sides([0.0, 1.0, 0.0, 0.0], theme.border);
+    for (tab, zh, en, icon) in tabs {
         let active = app.about_tab == tab;
-        let mut item = rune::el()
-            .h(28.0)
+        let mut item = row()
+            .h(32.0)
+            .w_full()
             .items_center()
-            .gap(6.0)
+            .gap(8.0)
             .px(10.0)
             .radius(6.0)
             .cursor(rune::Cursor::Pointer)
+            .child(glyph(
+                icon,
+                14.0,
+                if active {
+                    theme.primary
+                } else {
+                    theme.muted_foreground
+                },
+            ))
             .child(
                 rune::text(bi(lang, zh, en))
                     .font(ui::SMALL)
@@ -50,14 +67,16 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             );
         if active {
             item = item.fill(ui::active_fill(theme));
+        } else {
+            item = ui::interactive_row(item, theme, 6.0);
         }
-        item = ui::interactive_row(item, theme, 6.0)
+        item = item
             .key(format!("about-tab-{zh}"))
             .role("tab")
             .label(bi(lang, zh, en).to_string())
             .focusable(true)
             .on_press(move |app: &mut QraftApp| app.about_tab = tab);
-        tab_row = tab_row.child(item);
+        nav = nav.child(item);
     }
 
     let content = match app.about_tab {
@@ -81,7 +100,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .gap(8.0)
                 .child(glyph(&icons::Info, 16.0, theme.muted_foreground))
                 .child(
-                    rune::text(bi(lang, "关于 Qraft", "About Qraft"))
+                    rune::text(bi(lang, "关于", "About"))
                         .font(TextStyle::new(13.0, 600.0))
                         .color(theme.foreground),
                 ),
@@ -110,14 +129,15 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .box_shadow(Theme::overlay_shadow())
         .on_press(|_: &mut QraftApp| {})
         .child(header)
-        .child(tab_row.border_sides([0.0, 0.0, 1.0, 0.0], theme.border))
         .child(
-            col()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .child(col().w_full().padding(20.0).child(content))
-                .scroll_bar(kit),
+            row().w_full().grow(1.0).min_h(0.0).child(nav).child(
+                col()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .scroll(ScrollSpec::default())
+                    .child(col().w_full().padding(20.0).child(content))
+                    .scroll_bar(kit),
+            ),
         );
 
     col()
