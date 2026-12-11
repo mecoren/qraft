@@ -2,7 +2,7 @@
 //!
 //! 元数据生成物与 GPUI 壳共用：`src-tauri/qraft-gpui/src/catalog/generated.rs`
 //! 由 `scripts/gen-gpui-catalog.mjs` 从 `src/lib/tool-catalog.ts` 生成。这里直接
-//! 复用同一份源，不复制、不手改；GPUI 已砍掉的 PDF/Office/Markdown 与两个
+//! 复用同一份源，不复制、不手改；rune 尚未移植的 PDF/Office/Markdown 与两个
 //! 特殊页（设置/扩展）不进入 43 项工具集。
 
 pub mod icons;
@@ -18,8 +18,14 @@ use crate::i18n::Lang;
 /// 工具集数量（与 GPUI 版交付口径一致）。
 pub const TOOL_COUNT: usize = 43;
 
-#[allow(dead_code)]
-const _: () = ();
+/// 共享目录已有、但 rune 壳尚未移植实现的工具。
+const NOT_PORTED_TOOL_IDS: &[&str] = &["markdown_editor", "pdf_editor", "office_editor"];
+
+fn is_portable(entry: &Entry) -> bool {
+    entry.special.is_none()
+        && !generated::CUT_TOOL_IDS.contains(&entry.id)
+        && !NOT_PORTED_TOOL_IDS.contains(&entry.id)
+}
 
 pub fn name(entry: &Entry, lang: Lang) -> &'static str {
     if lang.is_zh() {
@@ -55,9 +61,7 @@ pub fn icon(entry: &Entry) -> &'static rune::Icon {
 
 /// 43 项可执行/可进入的工具，按目录顺序。
 pub fn tools() -> impl Iterator<Item = &'static Entry> {
-    generated::ENTRIES
-        .iter()
-        .filter(|entry| entry.special.is_none() && !generated::CUT_TOOL_IDS.contains(&entry.id))
+    generated::ENTRIES.iter().filter(|entry| is_portable(entry))
 }
 
 pub fn by_id(id: &str) -> Option<&'static Entry> {
@@ -71,9 +75,7 @@ pub fn by_category(category: Category) -> impl Iterator<Item = &'static Entry> {
 
 /// 工具是否已在本壳交付（43 项 + 特殊页）。
 pub fn is_available(id: &str) -> bool {
-    by_id(id).is_some_and(|entry| {
-        entry.special.is_none() && !generated::CUT_TOOL_IDS.contains(&entry.id)
-    })
+    by_id(id).is_some_and(is_portable)
 }
 
 #[cfg(test)]
