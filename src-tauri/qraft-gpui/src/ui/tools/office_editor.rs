@@ -10,6 +10,7 @@ use gpui::component::ActiveTheme;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
+    TestSupportExt as _,
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Task, Window, div, px, uniform_list,
 };
@@ -230,6 +231,7 @@ impl OfficeEditorView {
 
         let mut root = div()
             .id("office-editor")
+            .test_support()
             .on_drop(config::drop_paths(cx, |this, path, window, cx| {
                 if let Some(view) = this.office_mut() {
                     view.load_path(&path, window, cx);

@@ -15,6 +15,7 @@ use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{ActiveTheme, Icon};
 use gpui::{
+    TestSupportExt as _,
     AnyElement, AppContext as _, Context, Focusable as _, FontStyle, FontWeight, HighlightStyle,
     InteractiveElement, IntoElement, ParentElement, ScrollHandle, SharedString,
     StatefulInteractiveElement, StrikethroughStyle, Styled, StyledText, Subscription, Task, Window,
@@ -425,6 +426,7 @@ impl MarkdownEditorView {
 
         let mut root = div()
             .id("markdown-editor")
+            .test_support()
             .on_drop(config::drop_paths(cx, |this, path, window, cx| {
                 if let Some(view) = this.markdown_mut() {
                     view.load_path(&path, window, cx);

@@ -20,17 +20,17 @@ pub fn find(id: &str) -> Option<&'static Entry> {
     ENTRIES.iter().find(|entry| entry.id == id)
 }
 
-/// 全部非 special 工具（46 个，含 GPUI 本版砍掉/暂缓的 3 个）。
+/// 全部非 special 工具（46 个）。
 pub fn tools() -> impl Iterator<Item = &'static Entry> {
     ENTRIES.iter().filter(|entry| entry.special.is_none())
 }
 
-/// GPUI 本版实际交付的工具（43 个）。
+/// GPUI 交付的工具（46 个；`CUT_TOOL_IDS` 第十八轮起为空）。
 pub fn visible_tools() -> impl Iterator<Item = &'static Entry> {
     tools().filter(|entry| !is_cut(entry.id))
 }
 
-/// 是否属于本版砍掉/暂缓的工具（pdf/office/markdown）。
+/// 是否属于本版砍掉/暂缓的工具（第十八轮恢复后恒为 `false`）。
 pub fn is_cut(id: &str) -> bool {
     CUT_TOOL_IDS.contains(&id)
 }
@@ -192,7 +192,16 @@ mod tests {
     fn catalog_has_46_tools_and_2_specials() {
         assert_eq!(ENTRIES.len(), 48);
         assert_eq!(tools().count(), 46);
-        assert_eq!(visible_tools().count(), 43);
+        assert_eq!(visible_tools().count(), 46);
+    }
+
+    #[test]
+    fn restored_tools_are_visible() {
+        for id in ["pdf_editor", "office_editor", "markdown_editor"] {
+            assert!(find(id).is_some(), "{id} missing from catalog");
+            assert!(!is_cut(id));
+            assert!(visible_tools().any(|entry| entry.id == id));
+        }
     }
 
     #[test]
@@ -235,8 +244,8 @@ mod tests {
             search_visible("BASE64").count(),
             search_visible("base64").count()
         );
-        // 砍掉的工具不出现在搜索结果里。
-        assert!(!search_visible("pdf").any(|entry| entry.id == "pdf_editor"));
+        // 第十八轮恢复的入口必须可搜索。
+        assert!(search_visible("pdf").any(|entry| entry.id == "pdf_editor"));
     }
 
     #[test]
@@ -271,10 +280,10 @@ mod tests {
                 .iter()
                 .any(|entry| entry.id == "extensions")
         );
-        // 空查询返回全目录（含 special），仍排除砍掉的工具。
+        // 空查询返回全目录（含 special 与第十八轮恢复的入口）。
         let all = search_catalog("");
         assert!(all.iter().any(|entry| entry.id == "settings"));
-        assert!(!all.iter().any(|entry| entry.id == "pdf_editor"));
+        assert!(all.iter().any(|entry| entry.id == "pdf_editor"));
     }
 
     #[test]

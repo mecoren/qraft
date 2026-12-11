@@ -6576,6 +6576,24 @@ mod tests {
     }
 
     #[gpui::test]
+    fn restored_catalog_tools_open_and_render(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        for (id, root_id) in [
+            ("markdown_editor", "markdown-editor"),
+            ("pdf_editor", "pdf-editor"),
+            ("office_editor", "office-editor"),
+        ] {
+            let _ = cx.update_window(any, |_, window, cx| {
+                shell.update(cx, |this, cx| this.open_tool(id, window, cx));
+                window.draw(cx).clear(cx);
+                assert!(window.try_find(root_id).is_some(), "{id} root missing");
+            });
+        }
+    }
+
+    #[gpui::test]
     fn page_transition_bumps_epoch_unless_reduced_motion(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (handle, shell) = open_shell(cx, dir.path());

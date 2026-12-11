@@ -9,6 +9,7 @@ use gpui::component::input::{Editor, EditorState};
 use gpui::component::ActiveTheme;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
+    TestSupportExt as _,
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Task, Window, div, px, uniform_list,
 };
@@ -266,6 +267,7 @@ impl PdfEditorView {
 
         let mut root = div()
             .id("pdf-editor")
+            .test_support()
             .on_drop(config::drop_paths(cx, |this, path, window, cx| {
                 if let Some(view) = this.pdf_mut() {
                     view.load_path(&path, window, cx);
