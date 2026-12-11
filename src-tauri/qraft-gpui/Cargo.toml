@@ -42,6 +42,11 @@ num-traits = "0.2"
 serde_yaml = "0.9"
 toml = { version = "0.8", features = ["preserve_order"] }
 quick-xml = "0.38"
+# Markdown / PDF / Office 阅读器（第十八轮恢复的目录入口）。
+pulldown-cmark = "0.13"
+lopdf = "0.48"
+calamine = "0.40"
+zip = "9"
 # SQL 方言格式化：npm sql-formatter 的 Rust 移植；本地 vendor 补丁补齐 12 方言词法。
 sqlformat = "0.5"
 # 真实 XSD 1.0 / 1.1 校验（纯 Rust，替代 Tauri 侧 libxml2 WASM）；

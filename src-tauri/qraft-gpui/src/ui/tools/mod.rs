@@ -514,6 +514,7 @@ tool_views! {
     Jwt / jwt_mut => jwt_parser: JwtParserView @ "jwt_parser",
     ListCompare / list_compare_mut => list_comparer: ListComparerView @ "list_comparer",
     Lorem / lorem_mut => lorem_ipsum: LoremIpsumView @ "lorem_ipsum",
+    Markdown / markdown_mut => markdown_editor: MarkdownEditorView @ "markdown_editor",
     Nanoid / nanoid_mut => nanoid_generator: NanoidGeneratorView @ "nanoid_generator",
     NumberBase / number_base_mut => number_base_converter: NumberBaseView @ "number_base_converter",
     Otp / otp_mut => otp_generator: OtpGeneratorView @ "otp_generator",

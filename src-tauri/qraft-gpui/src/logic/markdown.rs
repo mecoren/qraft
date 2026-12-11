@@ -1,0 +1,591 @@
+//! Markdown 受限预览的纯解析层。
+//!
+//! GPUI 没有 JS 运行时，不能复用 Tauri 的 TipTap/ProseMirror。这里把
+//! `pulldown-cmark` 的事件流整理成块模型，UI 只负责把块画成 GPUI 元素；
+//! Mermaid/KaTeX/内联 HTML 按源码文本呈现（CAP-04 边界，工具内可见）。
+//!
+//! 支持的块：标题、段落、强调/删除线/行内代码/链接、围栏与缩进代码块、
+//! 引用、有序/无序/任务列表（可嵌套）、GFM 表格、分隔线、HTML 块。
+
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+
+/// 一段行内文本及其样式。相同样式的相邻文本会合并，减少渲染 run 数量。
+#[allow(clippy::struct_excessive_bools)] // 样式位就是五个独立布尔语义
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InlineRun {
+    /// 文本内容。
+    pub text: String,
+    /// 加粗。
+    pub bold: bool,
+    /// 斜体。
+    pub italic: bool,
+    /// 删除线。
+    pub strike: bool,
+    /// 行内代码。
+    pub code: bool,
+    /// 链接目标；普通文本为 `None`。
+    pub link: Option<String>,
+}
+
+/// 列表项：`checked` 为 `Some` 时是任务列表。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListItem {
+    /// 任务列表勾选状态。
+    pub checked: Option<bool>,
+    /// 列表项内的块（支持嵌套列表）。
+    pub blocks: Vec<Block>,
+}
+
+/// GFM 表格：表头与正文行都按纯文本单元格保存（预览不对单元格做行内样式）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TableBlock {
+    /// 表头行。
+    pub header: Vec<Vec<String>>,
+    /// 正文行。
+    pub rows: Vec<Vec<String>>,
+}
+
+/// 预览块模型。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Block {
+    /// 标题（1–6 级）。
+    Heading {
+        /// 级别。
+        level: u8,
+        /// 行内内容。
+        runs: Vec<InlineRun>,
+    },
+    /// 普通段落。
+    Paragraph(Vec<InlineRun>),
+    /// 代码块。
+    Code {
+        /// 围栏语言；缩进代码块为空。
+        language: String,
+        /// 原文。
+        text: String,
+    },
+    /// 引用块。
+    Quote(Vec<Self>),
+    /// 列表。
+    List {
+        /// 是否有序。
+        ordered: bool,
+        /// 有序列表起始序号。
+        start: u64,
+        /// 列表项。
+        items: Vec<ListItem>,
+    },
+    /// GFM 表格。
+    Table(TableBlock),
+    /// 分隔线。
+    Rule,
+    /// HTML 块；预览按源码文本显示。
+    Html(String),
+}
+
+/// 解析 Markdown 源码为预览块。
+#[must_use]
+pub fn parse_markdown(source: &str) -> Vec<Block> {
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_TABLES);
+    options.insert(Options::ENABLE_TASKLISTS);
+    options.insert(Options::ENABLE_STRIKETHROUGH);
+    options.insert(Options::ENABLE_FOOTNOTES);
+    let parser = Parser::new_ext(source, options);
+    let mut builder = Builder::default();
+    for event in parser {
+        builder.handle(event);
+    }
+    builder.finish()
+}
+
+#[derive(Clone, Copy)]
+enum InlineKind {
+    Paragraph,
+    Heading(u8),
+}
+
+#[derive(Default)]
+struct StyleState {
+    bold: usize,
+    italic: usize,
+    strike: usize,
+    code: usize,
+    link: Option<String>,
+}
+
+#[derive(Default)]
+struct ListBuilder {
+    ordered: bool,
+    start: u64,
+    items: Vec<ListItem>,
+}
+
+#[derive(Default)]
+struct TableBuilder {
+    header: Vec<Vec<String>>,
+    rows: Vec<Vec<String>>,
+    in_header: bool,
+    row: Vec<String>,
+    cell: String,
+}
+
+struct Builder {
+    dests: Vec<Vec<Block>>,
+    lists: Vec<ListBuilder>,
+    inline: Option<InlineKind>,
+    runs: Vec<InlineRun>,
+    style: StyleState,
+    code: Option<(String, String)>,
+    html: Option<String>,
+    table: Option<TableBuilder>,
+    pending_task: Option<bool>,
+}
+
+impl Default for Builder {
+    fn default() -> Self {
+        Self {
+            dests: vec![Vec::new()],
+            lists: Vec::new(),
+            inline: None,
+            runs: Vec::new(),
+            style: StyleState::default(),
+            code: None,
+            html: None,
+            table: None,
+            pending_task: None,
+        }
+    }
+}
+
+impl Builder {
+    #[allow(clippy::too_many_lines)] // 事件状态机集中在一处更易核对
+    fn handle(&mut self, event: Event<'_>) {
+        match event {
+            Event::Start(tag) => self.start(tag),
+            Event::End(tag) => self.end(tag),
+            Event::Text(text) => self.text(&text),
+            Event::Code(text) => {
+                if let Some(table) = self.table.as_mut() {
+                    table.cell.push_str(&text);
+                    return;
+                }
+                self.ensure_inline();
+                self.push_run(InlineRun {
+                    text: text.to_string(),
+                    code: true,
+                    ..InlineRun::default()
+                });
+            }
+            Event::InlineMath(text) => self.text(&format!("${text}$")),
+            Event::DisplayMath(text) => self.text(&format!("$${text}$$")),
+            Event::Html(text) | Event::InlineHtml(text) => {
+                if let Some(html) = self.html.as_mut() {
+                    html.push_str(&text);
+                } else {
+                    self.ensure_inline();
+                    self.push_plain(&text);
+                }
+            }
+            Event::SoftBreak => {
+                self.ensure_inline();
+                self.push_plain(" ");
+            }
+            Event::HardBreak => {
+                self.ensure_inline();
+                self.push_plain("\n");
+            }
+            Event::Rule => {
+                self.flush_inline();
+                self.push_block(Block::Rule);
+            }
+            Event::FootnoteReference(label) => {
+                self.ensure_inline();
+                self.push_plain(&format!("[^{label}]"));
+            }
+            Event::TaskListMarker(checked) => self.pending_task = Some(checked),
+        }
+    }
+
+    fn start(&mut self, tag: Tag<'_>) {
+        match tag {
+            Tag::Paragraph => self.begin_inline(InlineKind::Paragraph),
+            Tag::Heading { level, .. } => {
+                self.begin_inline(InlineKind::Heading(heading_level(level)))
+            }
+            Tag::BlockQuote(_) | Tag::Item => {
+                self.flush_inline();
+                self.dests.push(Vec::new());
+            }
+            Tag::CodeBlock(kind) => {
+                self.flush_inline();
+                let language = match kind {
+                    CodeBlockKind::Fenced(info) => info
+                        .split_whitespace()
+                        .next()
+                        .map_or_else(String::new, ToString::to_string),
+                    CodeBlockKind::Indented => String::new(),
+                };
+                self.code = Some((language, String::new()));
+            }
+            Tag::HtmlBlock => {
+                self.flush_inline();
+                self.html = Some(String::new());
+            }
+            Tag::List(start) => {
+                self.flush_inline();
+                self.lists.push(ListBuilder {
+                    ordered: start.is_some(),
+                    start: start.unwrap_or(1),
+                    items: Vec::new(),
+                });
+            }
+            Tag::Table(_) => {
+                self.flush_inline();
+                self.table = Some(TableBuilder::default());
+            }
+            Tag::TableHead => {
+                if let Some(table) = self.table.as_mut() {
+                    table.in_header = true;
+                    table.row.clear();
+                }
+            }
+            Tag::TableRow => {
+                if let Some(table) = self.table.as_mut() {
+                    table.row.clear();
+                }
+            }
+            Tag::TableCell => {
+                if let Some(table) = self.table.as_mut() {
+                    table.cell.clear();
+                }
+            }
+            Tag::Emphasis | Tag::Image { .. } => self.style.italic += 1,
+            Tag::Strong => self.style.bold += 1,
+            Tag::Strikethrough => self.style.strike += 1,
+            Tag::Link { dest_url, .. } => self.style.link = Some(dest_url.to_string()),
+            _ => {}
+        }
+    }
+
+    fn end(&mut self, tag: TagEnd) {
+        match tag {
+            TagEnd::Paragraph | TagEnd::Heading(_) => self.flush_inline(),
+            TagEnd::BlockQuote(_) => {
+                self.flush_inline();
+                if let Some(blocks) = self.pop_dest() {
+                    self.push_block(Block::Quote(blocks));
+                }
+            }
+            TagEnd::CodeBlock => {
+                if let Some((language, text)) = self.code.take() {
+                    self.push_block(Block::Code { language, text });
+                }
+            }
+            TagEnd::HtmlBlock => {
+                if let Some(html) = self.html.take() {
+                    self.push_block(Block::Html(html));
+                }
+            }
+            TagEnd::List(_) => {
+                self.flush_inline();
+                if let Some(list) = self.lists.pop() {
+                    self.push_block(Block::List {
+                        ordered: list.ordered,
+                        start: list.start,
+                        items: list.items,
+                    });
+                }
+            }
+            TagEnd::Item => {
+                self.flush_inline();
+                let blocks = self.pop_dest().unwrap_or_default();
+                let checked = self.pending_task.take();
+                if let Some(list) = self.lists.last_mut() {
+                    list.items.push(ListItem { checked, blocks });
+                }
+            }
+            TagEnd::Table => {
+                if let Some(table) = self.table.take() {
+                    self.push_block(Block::Table(TableBlock {
+                        header: table.header,
+                        rows: table.rows,
+                    }));
+                }
+            }
+            TagEnd::TableHead => {
+                if let Some(table) = self.table.as_mut() {
+                    // GFM 表头没有 TableRow 包装：单元格直接挂在 TableHead 下。
+                    let row = std::mem::take(&mut table.row);
+                    if !row.is_empty() {
+                        table.header.push(row);
+                    }
+                    table.in_header = false;
+                }
+            }
+            TagEnd::TableRow => {
+                if let Some(table) = self.table.as_mut() {
+                    let row = std::mem::take(&mut table.row);
+                    if !row.is_empty() {
+                        if table.in_header {
+                            table.header.push(row);
+                        } else {
+                            table.rows.push(row);
+                        }
+                    }
+                }
+            }
+            TagEnd::TableCell => {
+                if let Some(table) = self.table.as_mut() {
+                    let cell = table.cell.trim().to_string();
+                    table.row.push(cell);
+                }
+            }
+            TagEnd::Emphasis | TagEnd::Image => {
+                self.style.italic = self.style.italic.saturating_sub(1);
+            }
+            TagEnd::Strong => self.style.bold = self.style.bold.saturating_sub(1),
+            TagEnd::Strikethrough => self.style.strike = self.style.strike.saturating_sub(1),
+            TagEnd::Link => self.style.link = None,
+            _ => {}
+        }
+    }
+
+    fn text(&mut self, text: &str) {
+        if let Some((_, code)) = self.code.as_mut() {
+            code.push_str(text);
+            return;
+        }
+        if let Some(html) = self.html.as_mut() {
+            html.push_str(text);
+            return;
+        }
+        if let Some(table) = self.table.as_mut() {
+            table.cell.push_str(text);
+            return;
+        }
+        self.ensure_inline();
+        self.push_plain(text);
+    }
+
+    fn begin_inline(&mut self, kind: InlineKind) {
+        if self.inline.is_some() {
+            self.flush_inline();
+        }
+        self.inline = Some(kind);
+        self.runs.clear();
+    }
+
+    const fn ensure_inline(&mut self) {
+        if self.inline.is_none() {
+            self.inline = Some(InlineKind::Paragraph);
+        }
+    }
+
+    fn push_plain(&mut self, text: &str) {
+        self.push_run(InlineRun {
+            text: text.to_string(),
+            bold: self.style.bold > 0,
+            italic: self.style.italic > 0,
+            strike: self.style.strike > 0,
+            code: self.style.code > 0,
+            link: self.style.link.clone(),
+        });
+    }
+
+    fn push_run(&mut self, run: InlineRun) {
+        if run.text.is_empty() {
+            return;
+        }
+        if let Some(last) = self.runs.last_mut()
+            && last.bold == run.bold
+            && last.italic == run.italic
+            && last.strike == run.strike
+            && last.code == run.code
+            && last.link == run.link
+        {
+            last.text.push_str(&run.text);
+            return;
+        }
+        self.runs.push(run);
+    }
+
+    fn flush_inline(&mut self) {
+        let Some(kind) = self.inline.take() else {
+            return;
+        };
+        let runs = std::mem::take(&mut self.runs);
+        if runs.is_empty() {
+            return;
+        }
+        match kind {
+            InlineKind::Paragraph => self.push_block(Block::Paragraph(runs)),
+            InlineKind::Heading(level) => self.push_block(Block::Heading { level, runs }),
+        }
+    }
+
+    fn push_block(&mut self, block: Block) {
+        if let Some(dest) = self.dests.last_mut() {
+            dest.push(block);
+        }
+    }
+
+    fn pop_dest(&mut self) -> Option<Vec<Block>> {
+        if self.dests.len() <= 1 {
+            return None;
+        }
+        self.dests.pop()
+    }
+
+    fn finish(mut self) -> Vec<Block> {
+        self.flush_inline();
+        while self.dests.len() > 1 {
+            if let Some(blocks) = self.pop_dest() {
+                self.push_block(Block::Quote(blocks));
+            }
+        }
+        self.dests.pop().unwrap_or_default()
+    }
+}
+
+const fn heading_level(level: HeadingLevel) -> u8 {
+    match level {
+        HeadingLevel::H1 => 1,
+        HeadingLevel::H2 => 2,
+        HeadingLevel::H3 => 3,
+        HeadingLevel::H4 => 4,
+        HeadingLevel::H5 => 5,
+        HeadingLevel::H6 => 6,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inline(text: &str) -> InlineRun {
+        InlineRun {
+            text: text.to_string(),
+            ..InlineRun::default()
+        }
+    }
+
+    #[test]
+    fn parses_headings_and_paragraphs() {
+        let blocks = parse_markdown("# 标题\n\n正文");
+        assert_eq!(blocks.len(), 2);
+        assert!(matches!(blocks[0], Block::Heading { level: 1, .. }));
+        assert!(matches!(&blocks[1], Block::Paragraph(runs) if runs[0].text == "正文"));
+    }
+
+    #[test]
+    fn parses_inline_styles() {
+        let blocks = parse_markdown("**粗** *斜* ~~删~~ `码` [链](https://example.com)");
+        let Block::Paragraph(runs) = &blocks[0] else {
+            panic!("paragraph");
+        };
+        assert!(runs.iter().any(|run| run.bold && run.text == "粗"));
+        assert!(runs.iter().any(|run| run.italic && run.text == "斜"));
+        assert!(runs.iter().any(|run| run.strike && run.text == "删"));
+        assert!(runs.iter().any(|run| run.code && run.text == "码"));
+        assert!(
+            runs.iter()
+                .any(|run| run.link.as_deref() == Some("https://example.com"))
+        );
+    }
+
+    #[test]
+    fn parses_lists_and_nested_items() {
+        let blocks = parse_markdown("1. 第一\n2. 第二\n   - 子项\n");
+        let Block::List {
+            ordered,
+            start,
+            items,
+        } = &blocks[0]
+        else {
+            panic!("list");
+        };
+        assert!(*ordered);
+        assert_eq!(*start, 1);
+        assert_eq!(items.len(), 2);
+        let nested = items[1]
+            .blocks
+            .iter()
+            .find_map(|block| match block {
+                Block::List { items, .. } => Some(items),
+                _ => None,
+            })
+            .expect("nested list");
+        assert_eq!(nested.len(), 1);
+    }
+
+    #[test]
+    fn parses_task_lists() {
+        let blocks = parse_markdown("- [x] 完成\n- [ ] 待办\n");
+        let Block::List { items, .. } = &blocks[0] else {
+            panic!("list");
+        };
+        assert_eq!(items[0].checked, Some(true));
+        assert_eq!(items[1].checked, Some(false));
+    }
+
+    #[test]
+    fn parses_fenced_code_block() {
+        let blocks = parse_markdown("```rust\nfn main() {}\n```\n");
+        let Block::Code { language, text } = &blocks[0] else {
+            panic!("code");
+        };
+        assert_eq!(language, "rust");
+        assert_eq!(text, "fn main() {}\n");
+    }
+
+    #[test]
+    fn parses_tables() {
+        let blocks = parse_markdown("| A | B |\n| - | - |\n| 1 | 2 |\n");
+        let Block::Table(table) = &blocks[0] else {
+            panic!("table");
+        };
+        assert_eq!(table.header, vec![vec!["A".to_string(), "B".to_string()]]);
+        assert_eq!(table.rows, vec![vec!["1".to_string(), "2".to_string()]]);
+    }
+
+    #[test]
+    fn parses_quote_and_rule() {
+        let blocks = parse_markdown("> 引用\n\n---\n");
+        let Block::Quote(inner) = &blocks[0] else {
+            panic!("quote");
+        };
+        assert!(matches!(&inner[0], Block::Paragraph(runs) if runs[0].text == "引用"));
+        assert!(matches!(blocks[1], Block::Rule));
+    }
+
+    #[test]
+    fn keeps_html_as_text() {
+        let blocks = parse_markdown("<span>原文</span>\n");
+        assert!(matches!(&blocks[0], Block::Paragraph(runs) if runs[0].text.contains("<span>")));
+    }
+
+    #[test]
+    fn joins_soft_breaks_with_space() {
+        let blocks = parse_markdown("第一行\n第二行\n");
+        assert!(matches!(&blocks[0], Block::Paragraph(runs) if runs[0].text == "第一行 第二行"));
+    }
+
+    #[test]
+    fn empty_input_has_no_blocks() {
+        assert!(matches!(parse_markdown("").as_slice(), []));
+        assert!(matches!(parse_markdown("   ").as_slice(), []));
+    }
+
+    #[test]
+    fn merges_adjacent_runs() {
+        let blocks = parse_markdown("普通**粗体**普通");
+        let Block::Paragraph(runs) = &blocks[0] else {
+            panic!("paragraph");
+        };
+        assert_eq!(runs.len(), 3);
+        assert_eq!(runs[0], inline("普通"));
+        assert_eq!(runs[1].text, "粗体");
+        assert_eq!(runs[2], inline("普通"));
+    }
+}
