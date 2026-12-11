@@ -103,7 +103,8 @@ impl OfficeEditorView {
                     if OfficeFormat::from_extension(&extension).is_none() {
                         return Err(OfficeError::Unsupported(extension));
                     }
-                    let doc = office::load_office(&bytes, &extension)
+                    let doc = std::panic::catch_unwind(|| office::load_office(&bytes, &extension))
+                        .map_err(|_| OfficeError::Parse("Office parser panicked".to_string()))?
                         .map_err(OfficeError::Parse)?;
                     Ok::<_, OfficeError>(LoadedOffice {
                         path,

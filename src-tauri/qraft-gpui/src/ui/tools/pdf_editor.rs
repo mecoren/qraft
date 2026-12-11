@@ -81,7 +81,8 @@ impl PdfEditorView {
                 .background_executor()
                 .spawn(async move {
                     let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
-                    let doc = pdf::load_pdf(&bytes)?;
+                    let doc = std::panic::catch_unwind(|| pdf::load_pdf(&bytes))
+                        .map_err(|_| "PDF parser panicked".to_string())??;
                     Ok::<_, String>(LoadedPdf {
                         path,
                         bytes_len: bytes.len(),
@@ -494,7 +495,7 @@ fn metadata_strip(doc: &LoadedPdf, lang: Lang, cx: &Context<ToolView>) -> AnyEle
         .children(
             items
                 .into_iter()
-                .map(|item| div().truncate().child(item).into_any_element()),
+                .map(|item| div().max_w(px(360.)).truncate().child(item).into_any_element()),
         )
         .into_any_element()
 }

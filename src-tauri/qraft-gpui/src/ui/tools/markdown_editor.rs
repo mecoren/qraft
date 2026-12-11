@@ -947,8 +947,11 @@ fn prefix_lines_text(
         .get(end_offset..)
         .and_then(|after| after.find('\n'))
         .map_or(end_offset, |index| end_offset + index);
+    let Some(slice) = text.get(start..end) else {
+        return (range.clone(), text.to_string());
+    };
     let mut replaced = String::new();
-    for (index, line) in text[start..end].split('\n').enumerate() {
+    for (index, line) in slice.split('\n').enumerate() {
         if index > 0 {
             replaced.push('\n');
         }

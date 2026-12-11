@@ -46,7 +46,8 @@ quick-xml = "0.38"
 pulldown-cmark = "0.13"
 lopdf = "0.48"
 calamine = "0.40"
-zip = "9"
+# docx/pptx 只需要 deflate：不启用 bzip2/zstd/lzma/aes，避免无谓的体积与攻击面。
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # SQL 方言格式化：npm sql-formatter 的 Rust 移植；本地 vendor 补丁补齐 12 方言词法。
 sqlformat = "0.5"
 # 真实 XSD 1.0 / 1.1 校验（纯 Rust，替代 Tauri 侧 libxml2 WASM）；
