@@ -517,6 +517,7 @@ tool_views! {
     Markdown / markdown_mut => markdown_editor: MarkdownEditorView @ "markdown_editor",
     Nanoid / nanoid_mut => nanoid_generator: NanoidGeneratorView @ "nanoid_generator",
     NumberBase / number_base_mut => number_base_converter: NumberBaseView @ "number_base_converter",
+    Office / office_mut => office_editor: OfficeEditorView @ "office_editor",
     Otp / otp_mut => otp_generator: OtpGeneratorView @ "otp_generator",
     Password / password_mut => password_generator: PasswordGeneratorView @ "password_generator",
     Pdf / pdf_mut => pdf_editor: PdfEditorView @ "pdf_editor",

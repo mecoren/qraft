@@ -20,6 +20,7 @@ pub mod markdown;
 pub mod naming;
 pub mod nanoid;
 pub mod number_base;
+pub mod office;
 pub mod password;
 pub mod pdf;
 pub mod regex_data_generated;

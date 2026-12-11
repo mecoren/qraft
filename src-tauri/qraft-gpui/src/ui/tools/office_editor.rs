@@ -1,0 +1,851 @@
+//! Office 阅读器（GPUI，CAP-03 的 CAP-B 档）。
+//!
+//! xlsx 以只读表格展示，docx 提取段落/表格文本，pptx 提取文本大纲；
+//! 旧格式（doc/xls/ppt）显示转换指引。不还原版式、不写回文件；解析走
+//! `logic::office`，全部在后台线程执行。
+
+use std::path::{Path, PathBuf};
+
+use gpui::component::ActiveTheme;
+use gpui::component::scroll::ScrollableElement as _;
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Task, Window, div, px, uniform_list,
+};
+
+use crate::i18n::{self, Lang};
+use crate::logic::office::{
+    self, MAX_OFFICE_BYTES, OfficeDoc, OfficeFormat, SheetData, SlidesDoc, WordBlock, WordDoc,
+};
+use crate::logic::units::human_bytes;
+use crate::ui::tools::ToolView;
+use crate::ui::tools::config;
+
+const OFFICE_EXTENSIONS: [&str; 11] = [
+    "docx", "docm", "xlsx", "xlsm", "xlsb", "ods", "pptx", "pptm", "doc", "xls", "ppt",
+];
+
+struct LoadedOffice {
+    path: PathBuf,
+    extension: String,
+    bytes_len: usize,
+    doc: OfficeDoc,
+}
+
+enum OfficeError {
+    TooLarge(u64),
+    Unsupported(String),
+    Parse(String),
+}
+
+/// Office 阅读器视图。
+pub struct OfficeEditorView {
+    lang: Lang,
+    doc: Option<LoadedOffice>,
+    sheet_index: usize,
+    slide_index: usize,
+    error: Option<String>,
+    status: Option<String>,
+    load_task: Option<Task<()>>,
+    export_task: Option<Task<()>>,
+}
+
+#[allow(clippy::needless_pass_by_ref_mut)]
+impl OfficeEditorView {
+    /// 创建视图。
+    pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+        let mut view = Self {
+            lang,
+            doc: None,
+            sheet_index: 0,
+            slide_index: 0,
+            error: None,
+            status: None,
+            load_task: None,
+            export_task: None,
+        };
+        if let Ok(path) = std::env::var("QRAFT_GPUI_OFFICE_SAMPLE") {
+            view.load_path(Path::new(&path), window, cx);
+        }
+        view
+    }
+
+    fn pick_file(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let picked = rfd::FileDialog::new()
+            .add_filter(
+                i18n::t(self.lang, "tools.office_editor.open"),
+                &OFFICE_EXTENSIONS,
+            )
+            .pick_file();
+        if let Some(path) = picked {
+            self.load_path(&path, window, cx);
+        }
+    }
+
+    fn load_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.error = None;
+        let path = path.to_path_buf();
+        self.load_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = std::fs::read(&path).map_err(|error| {
+                        OfficeError::Parse(error.to_string())
+                    })?;
+                    if bytes.len() as u64 > MAX_OFFICE_BYTES {
+                        return Err(OfficeError::TooLarge(bytes.len() as u64));
+                    }
+                    let extension = path
+                        .extension()
+                        .map_or_else(String::new, |ext| ext.to_string_lossy().to_ascii_lowercase());
+                    if OfficeFormat::from_extension(&extension).is_none() {
+                        return Err(OfficeError::Unsupported(extension));
+                    }
+                    let doc = office::load_office(&bytes, &extension)
+                        .map_err(OfficeError::Parse)?;
+                    Ok::<_, OfficeError>(LoadedOffice {
+                        path,
+                        extension,
+                        bytes_len: bytes.len(),
+                        doc,
+                    })
+                })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.office_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(loaded) => view.apply_doc(loaded, cx),
+                    Err(error) => {
+                        view.error = Some(error_text(view.lang, &error));
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+    }
+
+    fn apply_doc(&mut self, loaded: LoadedOffice, cx: &mut Context<ToolView>) {
+        self.doc = Some(loaded);
+        self.sheet_index = 0;
+        self.slide_index = 0;
+        self.error = None;
+        self.status = None;
+        cx.notify();
+    }
+
+    fn copy_text(&self, cx: &mut Context<ToolView>) {
+        let Some(doc) = self.doc.as_ref() else {
+            return;
+        };
+        let text = office::plain_text(&doc.doc);
+        if !text.is_empty() {
+            crate::ui::toast_bus::copy(text, cx);
+        }
+    }
+
+    fn export_text(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(doc) = self.doc.as_ref() else {
+            self.error = Some(i18n::t(self.lang, "tools.office_editor.no_doc").to_string());
+            cx.notify();
+            return;
+        };
+        let (extension, text) = match &doc.doc {
+            OfficeDoc::Sheet(workbook) => (
+                "csv",
+                workbook
+                    .sheets
+                    .get(self.sheet_index)
+                    .map_or_else(String::new, office::sheet_csv),
+            ),
+            other => ("txt", office::plain_text(other)),
+        };
+        let stem = doc
+            .path
+            .file_stem()
+            .map_or_else(|| "document".to_string(), |stem| stem.to_string_lossy().into_owned());
+        let picked = rfd::FileDialog::new()
+            .add_filter(extension.to_uppercase(), &[extension])
+            .set_file_name(format!("{stem}.{extension}"))
+            .save_file();
+        let Some(path) = picked else {
+            return;
+        };
+        let display = path
+            .file_name()
+            .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+        self.export_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let write_path = path.clone();
+            let result = async_cx
+                .background_executor()
+                .spawn(async move { std::fs::write(&write_path, text) })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.office_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(()) => {
+                        view.status = Some(i18n::t_with(
+                            view.lang,
+                            "tools.office_editor.export_done",
+                            &[("name", &display)],
+                        ));
+                        view.error = None;
+                    }
+                    Err(error) => {
+                        view.error = Some(format!(
+                            "{}: {error}",
+                            i18n::t(view.lang, "tools.office_editor.export_failed")
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// 渲染工具页。
+    #[allow(clippy::too_many_lines, clippy::option_if_let_else)] // 单一视图树
+    pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let toolbar = self.toolbar(lang, cx);
+        let body = match self.doc.as_ref().map(|doc| &doc.doc) {
+            Some(OfficeDoc::Word(word)) => word_body(word, lang, cx),
+            Some(OfficeDoc::Sheet(workbook)) => {
+                self.sheet_body(workbook, lang, cx)
+            }
+            Some(OfficeDoc::Slides(slides)) => {
+                self.slides_body(slides, lang, window, cx)
+            }
+            Some(OfficeDoc::Legacy(extension)) => legacy_body(extension, lang, cx),
+            None => config::empty_state(
+                "file-spreadsheet",
+                i18n::t(lang, "tools.office_editor.empty_title"),
+                cx,
+            ),
+        };
+
+        let mut root = div()
+            .id("office-editor")
+            .on_drop(config::drop_paths(cx, |this, path, window, cx| {
+                if let Some(view) = this.office_mut() {
+                    view.load_path(&path, window, cx);
+                }
+            }))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(toolbar);
+        if let Some(error) = self.error.as_deref() {
+            root = root.child(
+                div()
+                    .flex_shrink_0()
+                    .child(config::error_banner(error, cx)),
+            );
+        }
+        if let Some(status) = self.status.as_deref() {
+            root = root.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(12.))
+                    .py(px(4.))
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(status.to_string()),
+            );
+        }
+        root.child(div().flex_1().min_h_0().child(body))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .px(px(12.))
+                    .py(px(4.))
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t(lang, "tools.office_editor.readonly_title")),
+            )
+            .into_any_element()
+    }
+
+    fn toolbar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let has_doc = self.doc.is_some();
+        let format = self
+            .doc
+            .as_ref()
+            .map_or_else(String::new, |doc| doc.extension.to_uppercase());
+        let size = self.doc.as_ref().map_or(0, |doc| doc.bytes_len);
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(2.))
+            .h(px(34.))
+            .px(px(8.))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(config::header_action(
+                "office-open",
+                i18n::t(lang, "tools.office_editor.open"),
+                Some("folder-open"),
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.office_mut() {
+                        view.pick_file(window, cx);
+                    }
+                }),
+            ))
+            .child(config::header_action_disabled(
+                "office-copy",
+                i18n::t(lang, "tools.office_editor.copy_text"),
+                Some("copy"),
+                !has_doc,
+                cx,
+                cx.listener(|this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.office_mut() {
+                        view.copy_text(cx);
+                    }
+                }),
+            ))
+            .child(config::header_action_disabled(
+                "office-export",
+                i18n::t(lang, "tools.office_editor.export_text"),
+                Some("download"),
+                !has_doc,
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.office_mut() {
+                        view.export_text(window, cx);
+                    }
+                }),
+            ))
+            .child(div().flex_1())
+            .when(has_doc, |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(11.))
+                        .text_color(theme.muted_foreground)
+                        .child(format)
+                        .child(human_bytes(u64::try_from(size).unwrap_or(u64::MAX))),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn sheet_body(
+        &self,
+        workbook: &office::Workbook,
+        lang: Lang,
+        cx: &Context<ToolView>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        if workbook.sheets.is_empty() {
+            return config::empty_state(
+                "file-spreadsheet",
+                i18n::t(lang, "tools.office_editor.sheet_empty"),
+                cx,
+            );
+        }
+        let index = self.sheet_index.min(workbook.sheets.len() - 1);
+        let sheet = &workbook.sheets[index];
+        let accent = theme.accent;
+        let tabs = workbook
+            .sheets
+            .iter()
+            .enumerate()
+            .fold(div().flex().items_center().gap(px(4.)).px(px(8.)).py(px(6.)), |row, (i, sheet)| {
+                row.child(
+                    div()
+                        .id(SharedString::from(format!("office-sheet-{i}")))
+                        .role(gpui::Role::Button)
+                        .aria_label(sheet.name.clone())
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .text_size(px(11.))
+                        .text_color(if i == index {
+                            theme.accent_foreground
+                        } else {
+                            theme.muted_foreground
+                        })
+                        .when(i == index, |this| this.bg(theme.accent))
+                        .hover(move |style| style.bg(accent))
+                        .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                            if let Some(view) = this.office_mut() {
+                                view.sheet_index = i;
+                                cx.notify();
+                            }
+                        }))
+                        .child(sheet.name.clone()),
+                )
+            });
+        let stats = i18n::t_with(
+            lang,
+            "tools.office_editor.sheet_stats",
+            &[
+                ("rows", &sheet.rows.len().to_string()),
+                ("cols", &sheet.total_cols.to_string()),
+            ],
+        );
+        let truncated = sheet.truncated.then(|| {
+            i18n::t_with(
+                lang,
+                "tools.office_editor.sheet_truncated",
+                &[
+                    ("rows", &office::MAX_SHEET_ROWS.to_string()),
+                    ("cols", &office::MAX_SHEET_COLS.to_string()),
+                ],
+            )
+        });
+        let table = sheet_table(sheet, lang, cx);
+        let mut info = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(8.))
+            .py(px(4.))
+            .text_size(px(11.))
+            .text_color(theme.muted_foreground)
+            .child(stats);
+        if let Some(truncated) = truncated {
+            info = info.child(truncated);
+        }
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(div().flex_shrink_0().border_b_1().border_color(theme.border).child(tabs))
+            .child(info)
+            .child(div().flex_1().min_h_0().child(table));
+        if workbook.truncated {
+            column = column.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(8.))
+                    .py(px(4.))
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t_with(
+                        lang,
+                        "tools.office_editor.slides_truncated",
+                        &[("count", &office::MAX_SHEETS.to_string())],
+                    )),
+            );
+        }
+        column.into_any_element()
+    }
+
+    #[allow(clippy::too_many_lines)] // 单一视图树
+    fn slides_body(
+        &self,
+        slides: &SlidesDoc,
+        lang: Lang,
+        window: &Window,
+        cx: &Context<ToolView>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        if slides.slides.is_empty() {
+            return config::empty_state(
+                "presentation",
+                i18n::t(lang, "tools.office_editor.slide_empty"),
+                cx,
+            );
+        }
+        let index = self.slide_index.min(slides.slides.len() - 1);
+        let slide = &slides.slides[index];
+        let accent = theme.accent;
+        let accent_foreground = theme.accent_foreground;
+        let muted = theme.muted_foreground;
+        let entity = cx.entity().downgrade();
+        let list = uniform_list("office-slide-list", slides.slides.len(), move |range, _, _| {
+            range
+                .map(|i| {
+                    let weak = entity.clone();
+                    let active = i == index;
+                    div()
+                        .id(SharedString::from(format!("office-slide-{i}")))
+                        .flex()
+                        .items_center()
+                        .h(px(28.))
+                        .w_full()
+                        .px(px(10.))
+                        .text_size(px(12.))
+                        .text_color(if active { accent_foreground } else { muted })
+                        .when(active, |this| this.bg(accent))
+                        .hover(move |style| style.bg(accent))
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                if let Some(view) = this.office_mut() {
+                                    view.slide_index = i;
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .child(format!("{}", i + 1))
+                        .into_any_element()
+                })
+                .collect::<Vec<_>>()
+        })
+        .h_full()
+        .w_full();
+        let left = config::text_pane(
+            i18n::t(lang, "tools.office_editor.title_slides").to_string(),
+            Vec::new(),
+            div().flex().flex_1().min_h_0().w_full().child(list).into_any_element(),
+            cx,
+        );
+        let mut right_body = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .p(px(18.))
+            .text_size(px(13.))
+            .text_color(theme.foreground);
+        if !slide.title.is_empty() {
+            right_body = right_body.child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(slide.title.clone()),
+            );
+        }
+        for line in &slide.lines {
+            right_body = right_body.child(div().flex().items_start().gap(px(6.)).child("•").child(line.clone()));
+        }
+        let right = config::text_pane(
+            i18n::t_with(
+                lang,
+                "tools.office_editor.slide_indicator",
+                &[
+                    ("current", &(index + 1).to_string()),
+                    ("total", &slides.slides.len().to_string()),
+                ],
+            ),
+            Vec::new(),
+            div()
+                .id("office-slides-text")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(right_body)
+                .into_any_element(),
+            cx,
+        );
+        let split = config::split_ratio(
+            "office-slides-split",
+            config::viewport_size(window).0,
+            22.0,
+            left,
+            right,
+            cx,
+        );
+        let mut body = div().flex().flex_col().flex_1().min_h_0().child(split);
+        if slides.truncated {
+            body = body.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(8.))
+                    .py(px(4.))
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t_with(
+                        lang,
+                        "tools.office_editor.slides_truncated",
+                        &[("count", &office::MAX_SLIDES.to_string())],
+                    )),
+            );
+        }
+        body.into_any_element()
+    }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn sheet_table(sheet: &SheetData, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    if sheet.rows.is_empty() {
+        return config::empty_state(
+            "file-spreadsheet",
+            i18n::t(lang, "tools.office_editor.sheet_empty"),
+            cx,
+        );
+    }
+    let border = theme.border;
+    let muted = theme.muted_foreground;
+    let cols = sheet
+        .rows
+        .iter()
+        .map(Vec::len)
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    let content_width = (cols as f32).mul_add(110.0, 48.0);
+    let header = div()
+        .flex()
+        .h(px(24.))
+        .w_full()
+        .border_b_1()
+        .border_color(border)
+        .bg(theme.accent)
+        .child(
+            div()
+                .w(px(48.))
+                .flex_shrink_0()
+                .px(px(6.))
+                .text_size(px(10.))
+                .text_color(muted),
+        )
+        .children((0..cols).map(|col| {
+            div()
+                .w(px(110.))
+                .flex_shrink_0()
+                .px(px(6.))
+                .text_size(px(10.))
+                .text_color(muted)
+                .child(column_letter(col))
+                .into_any_element()
+        }));
+    let rows = sheet.rows.clone();
+    let row_count = rows.len();
+    let list = uniform_list("office-sheet-rows", row_count, move |range, _, _| {
+        range
+            .map(|index| {
+                let row = &rows[index];
+                let mut element = div()
+                    .flex()
+                    .h(px(24.))
+                    .w_full()
+                    .border_b_1()
+                    .border_color(border)
+                    .text_size(px(11.))
+                    .child(
+                        div()
+                            .w(px(48.))
+                            .flex_shrink_0()
+                            .px(px(6.))
+                            .text_color(muted)
+                            .child((index + 1).to_string()),
+                    );
+                for col in 0..cols {
+                    element = element.child(
+                        div()
+                            .w(px(110.))
+                            .flex_shrink_0()
+                            .px(px(6.))
+                            .truncate()
+                            .child(row.get(col).cloned().unwrap_or_default()),
+                    );
+                }
+                element.into_any_element()
+            })
+            .collect::<Vec<_>>()
+    })
+    .h_full()
+    .w(px(content_width));
+    div()
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .overflow_x_scrollbar()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .h_full()
+                .w(px(content_width))
+                .child(header)
+                .child(div().flex_1().min_h_0().child(list)),
+        )
+        .into_any_element()
+}
+
+fn column_letter(index: usize) -> String {
+    let mut value = index + 1;
+    let mut letters = String::new();
+    while value > 0 {
+        let digit = (value - 1) % 26;
+        letters.insert(0, char::from(b'A' + u8::try_from(digit).unwrap_or(0)));
+        value = (value - 1) / 26;
+    }
+    letters
+}
+
+fn word_body(word: &WordDoc, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .p(px(18.))
+        .text_color(theme.foreground);
+    for block in &word.blocks {
+        match block {
+            WordBlock::Heading { level, text } => {
+                let size = match level {
+                    1 => 24.,
+                    2 => 20.,
+                    3 => 17.,
+                    4 => 15.,
+                    _ => 14.,
+                };
+                body = body.child(
+                    div()
+                        .text_size(px(size))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .child(text.clone()),
+                );
+            }
+            WordBlock::Paragraph(text) => {
+                body = body.child(div().text_size(px(13.)).child(text.clone()));
+            }
+            WordBlock::ListItem(text) => {
+                body = body.child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(6.))
+                        .text_size(px(13.))
+                        .child("•")
+                        .child(text.clone()),
+                );
+            }
+            WordBlock::Table(rows) => {
+                let mut table = div()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .overflow_hidden();
+                for row in rows {
+                    let mut row_el = div()
+                        .flex()
+                        .w_full()
+                        .border_b_1()
+                        .border_color(theme.border);
+                    for cell in row {
+                        row_el = row_el.child(
+                            div()
+                                .flex_1()
+                                .min_w(px(64.))
+                                .px(px(8.))
+                                .py(px(4.))
+                                .text_size(px(12.))
+                                .child(cell.clone()),
+                        );
+                    }
+                    table = table.child(row_el);
+                }
+                body = body.child(table);
+            }
+        }
+    }
+    if word.truncated {
+        body = body.child(
+            div()
+                .text_size(px(11.))
+                .text_color(theme.muted_foreground)
+                .child(i18n::t_with(
+                    lang,
+                    "tools.office_editor.word_truncated",
+                    &[("count", &office::MAX_WORD_BLOCKS.to_string())],
+                )),
+        );
+    }
+    div()
+        .id("office-word")
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(body)
+        .into_any_element()
+}
+
+fn legacy_body(extension: &str, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .max_w(px(560.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .p(px(20.))
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .child(i18n::t(lang, "tools.office_editor.legacy_title")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, "tools.office_editor.legacy_desc")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(format!(".{extension}")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .child(i18n::t(lang, "tools.office_editor.legacy_step1")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .child(i18n::t(lang, "tools.office_editor.legacy_step2")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .child(i18n::t(lang, "tools.office_editor.legacy_step3")),
+                ),
+        )
+        .into_any_element()
+}
+
+fn error_text(lang: Lang, error: &OfficeError) -> String {
+    match error {
+        OfficeError::TooLarge(size) => i18n::t_with(
+            lang,
+            "tools.office_editor.err_file_too_large",
+            &[
+                ("size", &human_bytes(*size)),
+                ("max", &human_bytes(MAX_OFFICE_BYTES)),
+            ],
+        ),
+        OfficeError::Unsupported(extension) => i18n::t_with(
+            lang,
+            "tools.office_editor.unsupported",
+            &[("ext", extension)],
+        ),
+        OfficeError::Parse(message) => i18n::t_with(
+            lang,
+            "tools.office_editor.load_error",
+            &[("message", message)],
+        ),
+    }
+}
