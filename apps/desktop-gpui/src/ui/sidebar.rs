@@ -15,14 +15,12 @@ use gpui::component::{ActiveTheme, Icon};
 use gpui::prelude::FluentBuilder as _;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, Hsla, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, div,
-    px,
+    AnyElement, Context, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, div, px,
 };
 
 use crate::catalog::{self, Category, Entry};
 use crate::i18n;
-use crate::ui::motion;
 use crate::ui::shell::{self, Overlay, QraftShell, View};
 
 pub const SIDEBAR_WIDTH: f32 = 224.;
@@ -51,15 +49,10 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
     let current_id = shell.current_tool().map(|entry| entry.id);
     let filtering = !shell.search_query().trim().is_empty();
 
-    let width = if collapsed {
-        SIDEBAR_COLLAPSED
-    } else {
-        SIDEBAR_WIDTH
-    };
-
     let column = div()
         .id("qraft-sidebar")
         .test_support()
+        .w_full()
         .h_full()
         .flex_shrink_0()
         .flex()
@@ -71,22 +64,19 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .text_color(foreground);
 
     if collapsed {
-        return animated_width(
-            render_rail(
-                shell,
-                column,
-                border,
-                foreground,
-                muted,
-                hover,
-                item_background,
-                item_foreground,
-                window,
-                cx,
-            ),
+        return render_rail(
             shell,
-            width,
-        );
+            column,
+            border,
+            foreground,
+            muted,
+            hover,
+            item_background,
+            item_foreground,
+            window,
+            cx,
+        )
+        .into_any_element();
     }
 
     // 顶栏：折叠按钮 + 搜索框（Tauri 的汉堡与搜索同一行）。
@@ -362,28 +352,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             )),
     );
 
-    animated_width(column, shell, width)
-}
-
-/// 侧栏宽度：首次渲染直接使用目标值；折叠切换时按 167ms 插值（与 Argus 导航栏同档）。
-fn animated_width<E>(element: E, shell: &QraftShell, target: f32) -> AnyElement
-where
-    E: Styled + IntoElement + 'static,
-{
-    let Some((epoch, from)) = shell.sidebar_transition() else {
-        return element.w(px(target)).into_any_element();
-    };
-    // 无头测试不等待逐帧动画：直接落终态；生产路径由壳层逐帧重绘区域。
-    if cfg!(test) {
-        return element.w(px(target)).into_any_element();
-    }
-    element
-        .with_animation(
-            format!("sidebar-width-{epoch}"),
-            Animation::new(motion::SIDEBAR_COLLAPSE),
-            move |el, delta| el.w(px((target - from).mul_add(delta, from))),
-        )
-        .into_any_element()
+    column.into_any_element()
 }
 
 /// 折叠态图标栏：展开按钮、首页、固定编辑器、分类、底部设置/关于。

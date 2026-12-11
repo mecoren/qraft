@@ -466,6 +466,9 @@ pub struct QraftShell {
     lang: Lang,
     palette: PaletteId,
     sidebar_collapsed: bool,
+    /// 侧栏当前视觉宽度（逻辑像素）。折叠/展开期间由壳层逐帧插值；
+    /// 缓存区域不按内容测量，导航区域的宽度必须由壳层显式传入。
+    sidebar_visual_width: f32,
     /// 侧栏宽度过渡：`(epoch, from_width)`；首次启动为 `None`，不播放入场动画。
     sidebar_transition: Option<(u64, f32)>,
     /// 侧栏/设置导航行的 Tab 焦点句柄（按稳定 key 缓存，避免每帧重建）。
@@ -968,6 +971,11 @@ impl QraftShell {
             lang,
             palette,
             sidebar_collapsed: prefs.data().sidebar_collapsed,
+            sidebar_visual_width: if prefs.data().sidebar_collapsed {
+                crate::ui::sidebar::SIDEBAR_COLLAPSED
+            } else {
+                crate::ui::sidebar::SIDEBAR_WIDTH
+            },
             sidebar_transition: None,
             row_focus: std::cell::RefCell::new(HashMap::new()),
             search,
@@ -1193,6 +1201,7 @@ impl QraftShell {
     }
 
     /// 侧栏宽度过渡状态：`(epoch, from_width)`；`None` 表示直接使用目标宽度。
+    #[cfg(test)]
     pub const fn sidebar_transition(&self) -> Option<(u64, f32)> {
         self.sidebar_transition
     }
@@ -1726,12 +1735,13 @@ impl QraftShell {
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        let from = if self.sidebar_collapsed {
+        let from = self.sidebar_visual_width;
+        self.sidebar_collapsed = !self.sidebar_collapsed;
+        let target = if self.sidebar_collapsed {
             crate::ui::sidebar::SIDEBAR_COLLAPSED
         } else {
             crate::ui::sidebar::SIDEBAR_WIDTH
         };
-        self.sidebar_collapsed = !self.sidebar_collapsed;
         // 减少动效：直接切换；否则用单调 epoch 触发一次 167ms 宽度过渡。
         self.sidebar_transition = if cx.reduce_motion() {
             None
@@ -1739,23 +1749,30 @@ impl QraftShell {
             let epoch = self.sidebar_transition.map_or(1, |(epoch, _)| epoch + 1);
             Some((epoch, from))
         };
+        if cfg!(test) || cx.reduce_motion() {
+            // 无头测试不等待逐帧动画；直接落终态。
+            self.sidebar_visual_width = target;
+        }
         self.prefs.data_mut().sidebar_collapsed = self.sidebar_collapsed;
         self.prefs.save_async();
-        // 侧栏是独立缓存区域；折叠动画期间逐帧刷新该区域，结束后再落终态。
+        // 侧栏是独立缓存区域；折叠动画期间由壳层逐帧插值导航区域宽度，
+        // 缓存区域不会跟随子元素动画自行改变布局。
         self.refresh_region(RegionKind::Navigation, cx);
         self.refresh_region(RegionKind::Content, cx);
         cx.notify();
         if self.sidebar_transition.is_some() && !cfg!(test) {
-            // 缓存区域不会自动跟随元素动画：过渡期间逐帧重绘 Navigation。
             let handle = self.window_handle;
             cx.spawn(async move |this, cx| {
-                for _ in 0..12 {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(14))
-                        .await;
-                    let ok = handle.update(cx, |_, window, cx| {
-                        this.update(cx, |this, _| {
-                            this.redraw_region(RegionKind::Navigation, window);
+                let ease = gpui::ease_out_quint();
+                const FRAMES: u32 = 12;
+                let step = crate::ui::motion::SIDEBAR_COLLAPSE / FRAMES;
+                for frame in 1..=FRAMES {
+                    cx.background_executor().timer(step).await;
+                    let progress = ease(frame as f32 / FRAMES as f32);
+                    let ok = handle.update(cx, |_, _, cx| {
+                        this.update(cx, |this, cx| {
+                            this.sidebar_visual_width = (target - from).mul_add(progress, from);
+                            cx.notify();
                         })
                         .is_ok()
                     });
@@ -1764,9 +1781,11 @@ impl QraftShell {
                     }
                 }
                 let _ = this.update(cx, |this, cx| {
+                    this.sidebar_visual_width = target;
                     this.sidebar_transition = None;
                     this.refresh_region(RegionKind::Navigation, cx);
                     this.refresh_region(RegionKind::Content, cx);
+                    cx.notify();
                 });
             })
             .detach();
@@ -4439,9 +4458,14 @@ impl Render for QraftShell {
             cx,
         );
         // 侧栏是独立区域：搜索/展开分类只刷新它，不重建内容与工具视图。
+        // 缓存视图不按内容测量，宽度必须显式给出（否则导航区域布局宽为 0，
+        // 内容会压在侧栏上）。
         let navigation = self.region(
             RegionKind::Navigation,
-            gpui::StyleRefinement::default().h_full().flex_shrink_0(),
+            gpui::StyleRefinement::default()
+                .w(px(self.sidebar_visual_width))
+                .h_full()
+                .flex_shrink_0(),
             cx,
         );
 
