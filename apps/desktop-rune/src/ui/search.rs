@@ -4,7 +4,7 @@
 //! 文本模式逐行搜索文本编辑器缓冲区，行内命中用半透明橙黄底色标出，
 //! 支持大小写 / 整词 / 正则与「替换全部」。
 
-use rune::{Cx, El, ScrollSpec, Span, TextStyle, col, row};
+use rune::{Curve, Cx, Easing, El, ScrollSpec, Span, TextStyle, Transition, col, row};
 use rune_kit::{Kit, ScrollBar as _, SegmentedControl, TextInput};
 
 use crate::app::{AboutTab, Page, QraftApp, SettingsSection};
@@ -409,7 +409,7 @@ pub fn run_hit(app: &mut QraftApp, action: HitAction) {
         HitAction::ToggleSidebar => app.toggle_sidebar(),
         HitAction::ClearHistory => {
             crate::prefs::clear_history();
-            app.notify(
+            app.notify_info(
                 bi(app.lang, "历史已清空", "History cleared").to_string(),
                 bi(app.lang, "history.jsonl 已删除", "history.jsonl removed").to_string(),
             );
@@ -428,25 +428,18 @@ pub fn run_hit(app: &mut QraftApp, action: HitAction) {
 
 /// 命中分组标题。
 pub fn group_heading(label: &str, theme: &Theme) -> El {
-    row().w_full().px(4.0).pt(8.0).pb(4.0).child(
+    row().w_full().px(8.0).py(6.0).child(
         rune::text(label.to_string())
-            .font(TextStyle::new(11.0, 500.0))
+            .font(TextStyle::new(12.0, 500.0))
             .color(theme.muted_foreground),
     )
 }
 
 /// 单条命中行（命令面板与全局搜索共用）。
 pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
-    let foreground = if selected {
-        theme.accent_foreground
-    } else {
-        theme.foreground
-    };
-    let muted = if selected {
-        theme.accent_foreground.alpha(0.72)
-    } else {
-        theme.muted_foreground
-    };
+    let foreground = theme.foreground;
+    let muted = theme.muted_foreground;
+    let compact = hit.kind == HitKind::Action;
     let mut label = rune::text(hit.label.clone()).font(TextStyle::new(14.0, 500.0));
     if hit.highlight.is_empty() {
         label = label.color(foreground);
@@ -464,7 +457,7 @@ pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
     }
 
     let mut info = col().grow(1.0).min_w(0.0).gap(1.0).child(label.truncate());
-    if let Some(description) = &hit.description {
+    if !compact && let Some(description) = &hit.description {
         info = info.child(
             rune::text(description.clone())
                 .font(TextStyle::new(12.0, 400.0))
@@ -478,17 +471,19 @@ pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
         .role("button")
         .label(hit.label.clone())
         .focusable(true)
+        .press_on_return()
         .w_full()
-        .min_h(48.0)
+        .min_h(if compact { 32.0 } else { 48.0 })
         .items_center()
         .gap(8.0)
-        .px(10.0)
+        .px(if compact { 12.0 } else { 10.0 })
         .radius(6.0)
         .cursor(rune::Cursor::Pointer)
         .child(glyph(hit.icon, 16.0, muted))
-        .child(info)
-        .child(
-            row()
+        .child(info);
+    if !compact {
+        row = row.child(
+            rune::row()
                 .h(18.0)
                 .px(6.0)
                 .center()
@@ -500,8 +495,9 @@ pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
                         .color(theme.muted_foreground),
                 ),
         );
+    }
     if selected {
-        row = row.fill(theme.accent);
+        row = row.fill(ui::active_fill(theme));
     } else {
         row = ui::interactive_row(row, theme, 6.0);
     }
@@ -511,11 +507,7 @@ pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
 
 /// 文本模式命中行：行号 + 行内容。
 fn text_hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
-    let foreground = if selected {
-        theme.accent_foreground
-    } else {
-        theme.foreground
-    };
+    let foreground = theme.foreground;
     let content = rune::text(hit.label.clone())
         .font(TextStyle::new(12.0, 400.0).mono())
         .color(foreground)
@@ -565,8 +557,10 @@ fn text_hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
 pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El {
     let lang = app.lang;
     let (window_width, window_height) = cx.window_size();
-    let width = (window_width - 32.0).min(768.0);
-    let height = (window_height - 32.0).min(560.0);
+    let max_width = (window_width - 32.0).max(0.0);
+    let max_height = (window_height - 32.0).max(0.0);
+    let width = max_width.min(768.0).max(520.0_f32.min(max_width));
+    let height = max_height.min(560.0).max(400.0_f32.min(max_height));
 
     let scrim = rune::el()
         .key("search-scrim")
@@ -574,6 +568,11 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .w_full()
         .h_full()
         .fill(ui::scrim(theme))
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.167, Easing::EASE_OUT),
+            Curve::tween(0.167, Easing::EASE_IN),
+        )
         .on_press(|app: &mut QraftApp| app.close_overlay());
 
     let hits = search_hits(app);
@@ -600,16 +599,16 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .placeholder(placeholder.to_string())
         .leading_icon(&icons::Search)
         .on_edit(|app: &mut QraftApp| &mut app.search_query)
-        .on_change(|app: &mut QraftApp, _tx| app.palette_selected = None)
+        .on_change(|app: &mut QraftApp, _tx| app.palette_selected = Some(0))
         .on_key(|app: &mut QraftApp, event, _tx| handle_list_key(app, event, true))
         .build(kit);
 
     let mut header_row = row()
         .w_full()
+        .h(48.0)
         .items_center()
         .gap(8.0)
         .px(12.0)
-        .py(10.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
         .child(mode)
         .child(input.grow(1.0));
@@ -617,7 +616,8 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
     let mut replace_row = None;
     if !app.search_feature_mode {
         let mut toggles = row().items_center().gap(4.0).child(toggle_chip(
-            "Aa",
+            &icons::CaseSensitive,
+            bi(lang, "区分大小写", "Match case"),
             app.search_options.case_sensitive,
             theme,
             |app: &mut QraftApp| {
@@ -626,18 +626,21 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         ));
         toggles = toggles
             .child(toggle_chip(
-                bi(lang, "整词", "Word"),
+                &icons::WholeWord,
+                bi(lang, "整词", "Whole word"),
                 app.search_options.whole_word,
                 theme,
                 |app: &mut QraftApp| app.search_options.whole_word = !app.search_options.whole_word,
             ))
             .child(toggle_chip(
-                ".*",
+                &icons::Regex,
+                bi(lang, "正则", "Regex"),
                 app.search_options.regex,
                 theme,
                 |app: &mut QraftApp| app.search_options.regex = !app.search_options.regex,
             ))
             .child(toggle_chip(
+                &icons::Replace,
                 bi(lang, "替换", "Replace"),
                 app.search_options.show_replace,
                 theme,
@@ -783,9 +786,14 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .key("search")
         .w(width)
         .h(height)
-        .radius(12.0)
+        .radius(8.0)
         .fill(theme.popover)
-        .border(1.0, theme.border);
+        .border(1.0, theme.border)
+        .transition(Transition::scale(0.96).combined(Transition::opacity()))
+        .transition_motion(
+            Curve::tween(0.25, Easing::cubic(0.33, 1.0, 0.68, 1.0)),
+            Curve::tween(0.167, Easing::cubic(0.7, 0.0, 1.0, 0.5)),
+        );
     for shadow in Theme::palette_shadow() {
         surface = surface.box_shadow(shadow);
     }
@@ -812,25 +820,25 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .child(ui::keycap("↓", theme))
         .child(
             rune::text(bi(lang, "导航", "Navigate"))
-                .font(TextStyle::new(10.5, 400.0))
+                .font(TextStyle::new(12.0, 400.0))
                 .color(theme.muted_foreground),
         )
         .child(ui::keycap("Enter", theme))
         .child(
             rune::text(bi(lang, "确认", "Confirm"))
-                .font(TextStyle::new(10.5, 400.0))
+                .font(TextStyle::new(12.0, 400.0))
                 .color(theme.muted_foreground),
         )
         .child(ui::keycap("Esc", theme))
         .child(
             rune::text(bi(lang, "关闭", "Close"))
-                .font(TextStyle::new(10.5, 400.0))
+                .font(TextStyle::new(12.0, 400.0))
                 .color(theme.muted_foreground),
         )
         .child(rune::el().grow(1.0))
         .child(
             rune::text(count_label)
-                .font(TextStyle::new(10.5, 400.0))
+                .font(TextStyle::new(12.0, 400.0))
                 .color(theme.muted_foreground),
         );
 
@@ -860,28 +868,38 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
 }
 
 fn toggle_chip(
+    icon: &'static rune::Icon,
     label: &str,
     active: bool,
     theme: &Theme,
     action: impl Fn(&mut QraftApp) + 'static,
 ) -> El {
-    row()
-        .h(22.0)
-        .px(7.0)
+    rune::el()
+        .key(format!("toggle-{label}"))
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
+        .size(28.0, 28.0)
         .center()
         .radius(4.0)
-        .fill(if active { theme.accent } else { theme.muted })
+        .fill(if active {
+            theme.primary.alpha(0.12)
+        } else {
+            theme.muted
+        })
         .cursor(rune::Cursor::Pointer)
-        .child(
-            rune::text(label.to_string())
-                .font(TextStyle::new(10.5, 500.0))
-                .color(if active {
-                    theme.accent_foreground
-                } else {
-                    theme.muted_foreground
-                }),
-        )
+        .hover(theme.accent)
         .on_press(action)
+        .child(glyph(
+            icon,
+            14.0,
+            if active {
+                theme.primary
+            } else {
+                theme.muted_foreground
+            },
+        ))
 }
 
 /// 按当前文本搜索选项替换全部匹配，返回替换次数。

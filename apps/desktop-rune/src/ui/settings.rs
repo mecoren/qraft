@@ -1,6 +1,6 @@
 //! 设置浮层：主题 / 字体 / 通用 / 工具 / 快捷键。
 
-use rune::{Cx, El, ScrollSpec, TextStyle, col, row};
+use rune::{Curve, Cx, Easing, El, ScrollSpec, TextStyle, Transition, col, row};
 use rune_kit::{Kit, ScrollBar as _, SegmentedControl, Switch};
 
 use crate::app::{QraftApp, SettingsSection};
@@ -20,8 +20,10 @@ pub fn render(
 ) -> El {
     let lang = app.lang;
     let (window_width, window_height) = cx.window_size();
-    let width = (window_width - 32.0).min(880.0);
-    let height = (window_height - 32.0).min(620.0);
+    let max_width = (window_width - 32.0).max(0.0);
+    let max_height = (window_height - 32.0).max(0.0);
+    let width = max_width.min(880.0).max(520.0_f32.min(max_width));
+    let height = max_height.min(620.0).max(400.0_f32.min(max_height));
 
     let scrim = rune::el()
         .key("settings-scrim")
@@ -29,9 +31,19 @@ pub fn render(
         .w_full()
         .h_full()
         .fill(ui::scrim(theme))
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.167, Easing::EASE_OUT),
+            Curve::tween(0.167, Easing::EASE_IN),
+        )
         .on_press(|app: &mut QraftApp| app.close_overlay());
 
-    let mut nav = col().w(176.0).h_full().gap(2.0).padding(8.0);
+    let mut nav = col()
+        .w(208.0)
+        .h_full()
+        .gap(2.0)
+        .padding(8.0)
+        .fill(theme.muted.alpha(0.3));
     for (section, icon, zh, en) in [
         (SettingsSection::Theme, &icons::Palette, "主题", "Theme"),
         (SettingsSection::Font, &icons::Type, "字体", "Fonts"),
@@ -57,15 +69,15 @@ pub fn render(
         let active = app.settings_section == section;
         let mut item = row()
             .w_full()
-            .h(32.0)
+            .h(36.0)
             .items_center()
             .gap(8.0)
-            .px(10.0)
+            .px(12.0)
             .radius(6.0)
             .cursor(rune::Cursor::Pointer)
             .child(glyph(
                 icon,
-                15.0,
+                16.0,
                 if active {
                     theme.primary
                 } else {
@@ -74,7 +86,7 @@ pub fn render(
             ))
             .child(
                 rune::text(if lang.is_zh() { zh } else { en })
-                    .font(ui::BODY)
+                    .font(TextStyle::new(14.0, 400.0))
                     .color(if active {
                         theme.primary
                     } else {
@@ -115,22 +127,33 @@ pub fn render(
                 .min_w(0.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .child(col().w_full().padding(16.0).child(content))
+                .child(
+                    col().w_full().padding(24.0).child(
+                        col()
+                            .w_full()
+                            .padding(24.0)
+                            .radius(8.0)
+                            .fill(theme.popover)
+                            .border(1.0, theme.border)
+                            .child(content),
+                    ),
+                )
                 .scroll_bar(kit),
         );
 
     let header = row()
         .w_full()
-        .h(40.0)
+        .h(48.0)
         .items_center()
         .justify_between()
-        .px(12.0)
+        .px(16.0)
+        .fill(theme.muted.alpha(0.3))
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
         .child(
             row()
                 .items_center()
                 .gap(8.0)
-                .child(glyph(&icons::Settings, 16.0, theme.muted_foreground))
+                .child(glyph(&icons::GripHorizontal, 16.0, theme.muted_foreground))
                 .child(
                     rune::text(bi(lang, "设置", "Settings"))
                         .font(TextStyle::new(13.0, 600.0))
@@ -143,7 +166,7 @@ pub fn render(
                 .role("button")
                 .label(bi(lang, "关闭", "Close"))
                 .focusable(true)
-                .size(24.0, 24.0)
+                .size(26.0, 26.0)
                 .center()
                 .radius(4.0)
                 .hover(theme.foreground.alpha(0.08))
@@ -156,9 +179,14 @@ pub fn render(
         .w(width)
         .h(height)
         .radius(12.0)
-        .fill(theme.popover)
+        .fill(theme.background)
         .border(1.0, theme.border)
         .box_shadow(Theme::overlay_shadow())
+        .transition(Transition::scale(0.96).combined(Transition::opacity()))
+        .transition_motion(
+            Curve::tween(0.25, Easing::cubic(0.33, 1.0, 0.68, 1.0)),
+            Curve::tween(0.167, Easing::cubic(0.7, 0.0, 1.0, 0.5)),
+        )
         .on_press(|_: &mut QraftApp| {})
         .child(header)
         .child(body);
@@ -537,7 +565,7 @@ fn general_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                             if app.history_confirm {
                                 prefs::clear_history();
                                 app.history_confirm = false;
-                                app.notify(
+                                app.notify_info(
                                     bi(app.lang, "历史已清空", "History cleared").to_string(),
                                     bi(app.lang, "history.jsonl 已删除", "history.jsonl removed")
                                         .to_string(),

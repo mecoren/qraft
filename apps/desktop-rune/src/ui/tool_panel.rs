@@ -105,8 +105,6 @@ pub fn render(
     let run = ActionButton {
         label: bi(lang, "执行", "Run"),
         icon: &icons::Play,
-        fill: theme.primary,
-        ink: theme.primary_foreground,
     };
 
     let output = output_card(
@@ -135,11 +133,17 @@ pub fn render(
         } else {
             input
         };
-        SplitPane::horizontal(0.5, left, output)
+        SplitPane::horizontal(state.split_ratio, left, output)
             .key("tool-split")
-            .min_sizes(260.0, 260.0)
+            .min_sizes(180.0, 180.0)
             .divider_width(1.0)
             .divider_color(theme.border)
+            .on_change(move |app: &mut QraftApp, ratio| {
+                app.tool_state(tool_id).split_ratio = ratio;
+            })
+            .on_double_press(move |app: &mut QraftApp| {
+                app.tool_state(tool_id).split_ratio = 0.5;
+            })
             .build(kit)
             .w_full()
             .grow(1.0)
@@ -495,32 +499,108 @@ fn config_row(
 struct ActionButton {
     label: &'static str,
     icon: &'static rune::Icon,
-    fill: rune::Color,
-    ink: rune::Color,
 }
 
+/// 26px ghost 动作（与 GPUI `config.rs` header action 一致）：图标 + 12px 文字，
+/// 透明底、hover 出 accent；运行中由调用方替换为只读状态。
 fn action_button(
     action: &ActionButton,
     theme: &Theme,
     on_press: impl Fn(&mut QraftApp) + 'static,
 ) -> El {
-    let _ = theme;
     row()
         .key("run-action")
-        .h(20.0)
+        .role("button")
+        .label(action.label.to_string())
+        .focusable(true)
+        .press_on_return()
+        .h(26.0)
         .items_center()
         .gap(4.0)
         .px(6.0)
         .radius(4.0)
-        .fill(action.fill)
-        .hover(action.fill.mix(rune::Color::WHITE, 0.12))
+        .cursor(rune::Cursor::Pointer)
+        .hover(theme.accent)
+        .press(theme.accent_foreground.alpha(0.12))
         .on_press(on_press)
-        .child(glyph(action.icon, 12.0, action.ink))
+        .child(glyph(action.icon, 14.0, theme.muted_foreground))
         .child(
             rune::text(action.label)
-                .font(TextStyle::new(11.0, 500.0))
-                .color(action.ink),
+                .font(TextStyle::new(12.0, 500.0))
+                .color(theme.muted_foreground),
         )
+}
+
+fn ghost_action(
+    icon: &'static rune::Icon,
+    label: &str,
+    enabled: bool,
+    theme: &Theme,
+    on_press: impl Fn(&mut QraftApp) + 'static,
+) -> El {
+    let mut button = row()
+        .key(format!("action-{label}"))
+        .role("button")
+        .label(label.to_string())
+        .focusable(enabled)
+        .press_on_return()
+        .h(26.0)
+        .items_center()
+        .gap(4.0)
+        .px(6.0)
+        .radius(4.0)
+        .child(glyph(icon, 14.0, theme.muted_foreground))
+        .child(
+            rune::text(label.to_string())
+                .font(TextStyle::new(12.0, 500.0))
+                .color(theme.muted_foreground),
+        );
+    if enabled {
+        button = button
+            .cursor(rune::Cursor::Pointer)
+            .hover(theme.accent)
+            .press(theme.accent_foreground.alpha(0.12))
+            .on_press(on_press);
+    } else {
+        button = button.opacity(0.5);
+    }
+    button
+}
+
+fn ghost_action_tx(
+    icon: &'static rune::Icon,
+    label: &str,
+    enabled: bool,
+    theme: &Theme,
+    on_press: impl Fn(&mut QraftApp, &mut Tx) + 'static,
+) -> El {
+    let mut button = row()
+        .key(format!("action-{label}"))
+        .role("button")
+        .label(label.to_string())
+        .focusable(enabled)
+        .press_on_return()
+        .h(26.0)
+        .items_center()
+        .gap(4.0)
+        .px(6.0)
+        .radius(4.0)
+        .child(glyph(icon, 14.0, theme.muted_foreground))
+        .child(
+            rune::text(label.to_string())
+                .font(TextStyle::new(12.0, 500.0))
+                .color(theme.muted_foreground),
+        );
+    if enabled {
+        button = button
+            .cursor(rune::Cursor::Pointer)
+            .hover(theme.accent)
+            .press(theme.accent_foreground.alpha(0.12))
+            .on_press_tx(on_press);
+    } else {
+        button = button.opacity(0.5);
+    }
+    button
 }
 
 fn icon_action(
@@ -630,9 +710,10 @@ fn input_card(
             tools::execute_current(app);
         }));
     }
-    actions = actions.child(icon_action(
+    actions = actions.child(ghost_action(
         &icons::Trash2,
         bi(lang, "清空", "Clear"),
+        true,
         theme,
         |app: &mut QraftApp| tools::clear_current(app),
     ));
@@ -750,7 +831,7 @@ fn output_card(
                 tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
                     if let Ok(Some(path)) = result {
                         if let Err(error) = std::fs::write(&path, &bytes) {
-                            app.notify(
+                            app.notify_error(
                                 bi(app.lang, "保存失败", "Save failed").to_string(),
                                 error.to_string(),
                             );
@@ -790,7 +871,7 @@ fn output_card(
                         tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
                             if let Ok(Some(path)) = result {
                                 if let Err(error) = std::fs::write(&path, &svg) {
-                                    app.notify(
+                                    app.notify_error(
                                         bi(app.lang, "保存失败", "Save failed").to_string(),
                                         error.to_string(),
                                     );
@@ -803,7 +884,7 @@ fn output_card(
                             }
                         });
                     }
-                    Err(error) => app.notify(
+                    Err(error) => app.notify_error(
                         bi(app.lang, "生成失败", "Generation failed").to_string(),
                         error,
                     ),
@@ -811,21 +892,20 @@ fn output_card(
             },
         ));
     }
-    actions = actions.child(if state.output_text.is_empty() {
-        icon_action(
-            &icons::Copy,
-            bi(lang, "复制", "Copy"),
-            theme,
-            |_: &mut QraftApp| {},
-        )
-    } else {
-        icon_action_tx(
-            &icons::Copy,
-            bi(lang, "复制", "Copy"),
-            theme,
-            |app: &mut QraftApp, tx| tools::copy_output(app, tx),
-        )
-    });
+    actions = actions.child(ghost_action_tx(
+        &icons::Copy,
+        bi(lang, "复制", "Copy"),
+        !state.output_text.is_empty(),
+        theme,
+        |app: &mut QraftApp, tx| tools::copy_output(app, tx),
+    ));
+    if let Some(status) = &state.status {
+        actions = actions.child(
+            rune::text(status.clone())
+                .font(TextStyle::new(11.5, 400.0))
+                .color(theme.muted_foreground),
+        );
+    }
     let header = card_header(bi(lang, "输出", "Output").to_string(), theme, actions);
 
     if let Preview::Color(color) = &state.preview {

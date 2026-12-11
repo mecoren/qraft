@@ -1,182 +1,180 @@
-//! 侧栏：所有工具 / 文本编辑器 / 分类与工具 / 收藏 / 底部导航。
+//! 侧栏：52px 头部（折叠 + 实时搜索）、所有工具 / 文本编辑器 / 收藏 / 分类，
+//! 折叠态为 36px 图标轨，底部「管理扩展 / 设置 / 关于」。
 //!
-//! 224px 展开、56px 折叠；行高 32；分类展开状态持久化在 `prefs.json`。
-//! 折叠态只显示图标，点击分类会展开侧栏并切换该分类。
+//! 结构与 GPUI 版对齐：搜索非空时用模糊匹配结果替换整棵树；分类展开状态持久化
+//! 在 `prefs.json`；折叠态点分类图标会展开侧栏并展开该分类。
 
-use rune::{El, ScrollSpec, col, row};
+use rune::{El, ScrollSpec, TextStyle, col, row};
+use rune_kit::{Kit, ScrollBar as _, TextInput};
 
-use crate::app::{Page, QraftApp};
+use crate::app::{Overlay, Page, QraftApp};
 use crate::catalog::{self, Category, icons};
 use crate::i18n::bi;
 use crate::theme::Theme;
+use crate::ui::search::fuzzy_score;
 use crate::ui::{self, ROW_HEIGHT, glyph};
-use rune_kit::{Kit, ScrollBar as _};
 
 pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
-    let collapsed = app.prefs.sidebar_collapsed;
-    let lang = app.lang;
-
-    let all_active = app.page == Page::Welcome;
-    let all_tools = nav_row(
-        "nav-all",
-        &icons::LayoutGrid,
-        bi(lang, "所有工具", "All tools"),
-        all_active,
-        false,
-        collapsed,
-        theme,
-    )
-    .on_press(|app: &mut QraftApp| app.open_page(Page::Welcome));
-
-    let text_editor_active = app.page == Page::Tool && app.current_tool == Some("text_editor");
-    let text_editor = nav_row(
-        "nav-text-editor",
-        &icons::FileCode,
-        bi(lang, "文本编辑器", "Text editor"),
-        text_editor_active,
-        false,
-        collapsed,
-        theme,
-    )
-    .on_press(|app: &mut QraftApp| app.open_tool("text_editor"));
-
-    let mut list = col().w_full().gap(1.0).px(8.0);
-    list = list.child(all_tools).child(text_editor);
-
-    if !collapsed {
-        list = list.child(rune::el().h(6.0));
+    if app.prefs.sidebar_collapsed {
+        return rail(app, theme, kit, width);
     }
+    let lang = app.lang;
+    let query = app.sidebar_query.text.trim().to_string();
 
-    // 收藏（有内容才显示）。
-    if !collapsed && !app.prefs.favorites.is_empty() {
+    let mut list = col().w_full().gap(2.0).px(8.0).pb(8.0);
+    if query.is_empty() {
+        let all_active = app.page == Page::Welcome;
         list = list.child(
-            row()
-                .h(24.0)
-                .items_center()
-                .gap(6.0)
-                .px(8.0)
-                .child(glyph(&icons::Star, 12.0, theme.primary))
-                .child(ui::section_label(bi(lang, "收藏", "Favorites"), theme)),
+            nav_row(
+                "nav-all",
+                &icons::House,
+                bi(lang, "所有工具", "All tools"),
+                all_active,
+                false,
+                theme,
+            )
+            .on_press(|app: &mut QraftApp| app.open_page(Page::Welcome)),
         );
+
+        let editor_active = app.page == Page::Tool && app.current_tool == Some("text_editor");
+        list = list.child(
+            nav_row(
+                "nav-text-editor",
+                &icons::FileCode,
+                bi(lang, "文本编辑器", "Text editor"),
+                editor_active,
+                false,
+                theme,
+            )
+            .on_press(|app: &mut QraftApp| app.open_tool("text_editor")),
+        );
+
         for tool_id in &app.prefs.favorites {
             let Some(entry) = catalog::by_id(tool_id) else {
                 continue;
             };
             let active = app.page == Page::Tool && app.current_tool == Some(entry.id);
-            let row = nav_row(
-                entry.id,
-                catalog::icon(entry),
-                catalog::name(entry, lang),
-                active,
-                true,
-                collapsed,
-                theme,
-            )
-            .on_press(move |app: &mut QraftApp| app.open_tool(entry.id));
-            list = list.child(row);
-        }
-        list = list.child(rune::el().h(6.0));
-    }
-
-    for category in Category::ALL {
-        let id = category.id();
-        let expanded = app.prefs.is_category_expanded(id);
-        let count = catalog::by_category(*category).count();
-        let chevron = if expanded {
-            &icons::ChevronDown
-        } else {
-            &icons::ChevronRight
-        };
-        let mut header = row()
-            .key(format!("cat-{id}"))
-            .role("button")
-            .label(catalog::category_label(*category, lang))
-            .focusable(true)
-            .w_full()
-            .h(ROW_HEIGHT)
-            .items_center()
-            .gap(8.0)
-            .px(8.0)
-            .cursor(rune::Cursor::Pointer)
-            .child(glyph(
-                catalog::category_icon(*category),
-                16.0,
-                theme.muted_foreground,
-            ))
-            .child(
-                rune::text(catalog::category_label(*category, lang).to_string())
-                    .font(ui::BODY_MEDIUM)
-                    .color(theme.foreground)
-                    .grow(1.0),
-            );
-        if !collapsed {
-            header = header
-                .child(
-                    rune::text(count.to_string())
-                        .font(ui::SMALL)
-                        .color(theme.muted_foreground),
-                )
-                .child(glyph(chevron, 14.0, theme.muted_foreground));
-        }
-        header = ui::interactive_row(header, theme, 6.0).on_press(move |app: &mut QraftApp| {
-            if app.prefs.sidebar_collapsed {
-                app.prefs.sidebar_collapsed = false;
-                app.prefs.save();
-            }
-            app.toggle_category(id);
-        });
-        list = list.child(header);
-
-        if !collapsed && expanded {
-            for entry in catalog::by_category(*category) {
-                let active = app.page == Page::Tool && app.current_tool == Some(entry.id);
-                let item = nav_row(
+            list = list.child(with_tool_menu(
+                nav_row(
                     entry.id,
                     catalog::icon(entry),
                     catalog::name(entry, lang),
                     active,
-                    true,
-                    collapsed,
+                    false,
                     theme,
                 )
-                .on_press(move |app: &mut QraftApp| app.open_tool(entry.id));
-                list = list.child(item);
+                .on_press(move |app: &mut QraftApp| app.open_tool(entry.id)),
+                entry.id,
+            ));
+        }
+
+        for category in Category::ALL {
+            let id = category.id();
+            let expanded = app.prefs.is_category_expanded(id);
+            list = list.child(category_row(app, theme, *category, expanded));
+            if expanded {
+                for entry in
+                    catalog::by_category(*category).filter(|entry| entry.id != "text_editor")
+                {
+                    let active = app.page == Page::Tool && app.current_tool == Some(entry.id);
+                    list = list.child(with_tool_menu(
+                        nav_row(
+                            entry.id,
+                            catalog::icon(entry),
+                            catalog::name(entry, lang),
+                            active,
+                            true,
+                            theme,
+                        )
+                        .on_press(move |app: &mut QraftApp| app.open_tool(entry.id)),
+                        entry.id,
+                    ));
+                }
+            }
+        }
+    } else {
+        let mut hits: Vec<(i32, &'static catalog::Entry)> = catalog::tools()
+            .filter(|entry| catalog::is_available(entry.id))
+            .filter_map(|entry| {
+                let name = catalog::name(entry, lang);
+                let mut best = fuzzy_score(&query, name);
+                for keyword in entry.keywords {
+                    if let Some(score) = fuzzy_score(&query, keyword) {
+                        best = Some(best.map_or(score, |current: i32| current.max(score)));
+                    }
+                }
+                if best.is_none() {
+                    best = fuzzy_score(&query, catalog::description(entry, lang));
+                }
+                best.map(|score| (score, entry))
+            })
+            .collect();
+        hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
+
+        if hits.is_empty() {
+            list = list.child(
+                col().w_full().px(8.0).py(24.0).child(
+                    rune::text(format!(
+                        "{} “{query}”",
+                        bi(lang, "没有匹配的工具", "No tools match")
+                    ))
+                    .font(TextStyle::new(12.0, 400.0))
+                    .color(theme.muted_foreground)
+                    .wrap(),
+                ),
+            );
+        } else {
+            for (_, entry) in hits {
+                let active = app.page == Page::Tool && app.current_tool == Some(entry.id);
+                list = list.child(with_tool_menu(
+                    nav_row(
+                        entry.id,
+                        catalog::icon(entry),
+                        catalog::name(entry, lang),
+                        active,
+                        false,
+                        theme,
+                    )
+                    .on_press(move |app: &mut QraftApp| app.open_tool(entry.id)),
+                    entry.id,
+                ));
             }
         }
     }
 
-    let mut bottom = col().w_full().gap(1.0).px(8.0).pb(8.0);
-    bottom = bottom.child(rune::el().h(1.0).w_full().fill(theme.border));
-    for (key, icon, zh, en, page) in [
-        (
-            "nav-extensions",
-            &icons::Puzzle,
-            "管理扩展",
-            "Extensions",
-            Page::Extensions,
-        ),
-        (
-            "nav-settings",
-            &icons::Settings,
-            "设置",
-            "Settings",
-            Page::Welcome,
-        ),
-        ("nav-about", &icons::Info, "关于", "About", Page::Welcome),
-    ] {
-        let active = key == "nav-extensions" && app.page == Page::Extensions;
-        let row = nav_row(key, icon, bi(lang, zh, en), active, false, collapsed, theme);
-        let row = match key {
-            "nav-settings" => {
-                row.on_press(|app: &mut QraftApp| app.open_overlay(crate::app::Overlay::Settings))
-            }
-            "nav-about" => {
-                row.on_press(|app: &mut QraftApp| app.open_overlay(crate::app::Overlay::About))
-            }
-            _ => row.on_press(move |app: &mut QraftApp| app.open_page(page)),
-        };
-        bottom = bottom.child(row);
-    }
+    let mut footer = col().w_full().gap(2.0).px(6.0).py(6.0);
+    footer = footer
+        .child(rune::el().h(1.0).w_full().fill(theme.border).mb(4.0))
+        .child(
+            footer_row(
+                app,
+                theme,
+                "nav-extensions",
+                &icons::Puzzle,
+                bi(lang, "管理扩展", "Extensions"),
+            )
+            .on_press(|app: &mut QraftApp| app.open_page(Page::Extensions)),
+        )
+        .child(
+            footer_row(
+                app,
+                theme,
+                "nav-settings",
+                &icons::Settings,
+                bi(lang, "设置", "Settings"),
+            )
+            .on_press(|app: &mut QraftApp| app.open_overlay(Overlay::Settings)),
+        )
+        .child(
+            footer_row(
+                app,
+                theme,
+                "nav-about",
+                &icons::Info,
+                bi(lang, "关于", "About"),
+            )
+            .on_press(|app: &mut QraftApp| app.open_overlay(Overlay::About)),
+        );
 
     col()
         .key("sidebar")
@@ -185,6 +183,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         .min_h(0.0)
         .fill(theme.surface(theme.sidebar))
         .border_sides([0.0, 1.0, 0.0, 0.0], theme.border)
+        .child(header(app, theme, kit))
         .child(
             col()
                 .grow(1.0)
@@ -194,7 +193,186 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
                 .child(list)
                 .scroll_bar(kit),
         )
-        .child(bottom)
+        .child(footer)
+}
+
+/// 52px 头部：32×32 折叠按钮 + 实时搜索框（对齐 GPUI `sidebar.rs` 94-167）。
+fn header(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
+    let lang = app.lang;
+    let toggle = rune::el()
+        .key("sidebar-toggle")
+        .role("button")
+        .label(bi(lang, "切换侧栏", "Toggle sidebar"))
+        .focusable(true)
+        .press_on_return()
+        .size(32.0, 32.0)
+        .radius(6.0)
+        .center()
+        .hover(theme.sidebar_accent)
+        .press(theme.sidebar_accent.alpha(0.8))
+        .on_press(|app: &mut QraftApp| app.toggle_sidebar())
+        .child(glyph(&icons::Menu, 16.0, theme.muted_foreground));
+
+    let search = TextInput::new(&app.sidebar_query)
+        .width(None)
+        .height(30.0)
+        .text_style(ui::BODY)
+        .placeholder(bi(lang, "搜索工具…", "Search tools…").to_string())
+        .leading_icon(&icons::Search)
+        .leading_icon_size(14.0)
+        .clear_button()
+        .on_edit(|app: &mut QraftApp| &mut app.sidebar_query)
+        .build(kit);
+
+    row()
+        .key("sidebar-header")
+        .w_full()
+        .h(52.0)
+        .shrink()
+        .items_center()
+        .gap(8.0)
+        .px(12.0)
+        .child(toggle)
+        .child(search.grow(1.0))
+}
+
+/// 折叠态 36px 图标轨：顶部展开按钮、首页 / 编辑器 / 分类，底部设置与关于。
+fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
+    let lang = app.lang;
+    let expand = rune::el()
+        .key("sidebar-expand")
+        .role("button")
+        .label(bi(lang, "展开侧栏", "Expand sidebar"))
+        .focusable(true)
+        .press_on_return()
+        .size(32.0, 32.0)
+        .radius(6.0)
+        .center()
+        .hover(theme.sidebar_accent)
+        .press(theme.sidebar_accent.alpha(0.8))
+        .on_press(|app: &mut QraftApp| app.toggle_sidebar())
+        .child(glyph(&icons::Menu, 16.0, theme.muted_foreground));
+
+    let mut list = col().w_full().items_center().gap(2.0).py(4.0).px(6.0);
+    list = list
+        .child(rail_icon(
+            "rail-home",
+            &icons::House,
+            bi(lang, "所有工具", "All tools"),
+            app.page == Page::Welcome,
+            theme,
+            |app: &mut QraftApp| app.open_page(Page::Welcome),
+        ))
+        .child(rail_icon(
+            "rail-editor",
+            &icons::FileCode,
+            bi(lang, "文本编辑器", "Text editor"),
+            app.page == Page::Tool && app.current_tool == Some("text_editor"),
+            theme,
+            |app: &mut QraftApp| app.open_tool("text_editor"),
+        ))
+        .child(rune::el().my(4.0).h(1.0).w(24.0).fill(theme.sidebar_border));
+
+    for category in Category::ALL {
+        let id = category.id();
+        let label = catalog::category_label(*category, lang);
+        list = list.child(rail_icon(
+            format!("rail-{id}"),
+            catalog::category_icon(*category),
+            label,
+            false,
+            theme,
+            move |app: &mut QraftApp| {
+                app.prefs.sidebar_collapsed = false;
+                app.prefs.save();
+                if !app.prefs.is_category_expanded(id) {
+                    app.toggle_category(id);
+                }
+                app.sidebar_width = ui::SIDEBAR_WIDTH;
+            },
+        ));
+    }
+
+    let footer = col()
+        .w_full()
+        .items_center()
+        .gap(2.0)
+        .py(6.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], theme.sidebar_border)
+        .child(rail_icon(
+            "rail-settings",
+            &icons::Settings,
+            bi(lang, "设置", "Settings"),
+            app.overlay == Some(Overlay::Settings),
+            theme,
+            |app: &mut QraftApp| app.open_overlay(Overlay::Settings),
+        ))
+        .child(rail_icon(
+            "rail-about",
+            &icons::Info,
+            bi(lang, "关于", "About"),
+            app.overlay == Some(Overlay::About),
+            theme,
+            |app: &mut QraftApp| app.open_overlay(Overlay::About),
+        ));
+
+    col()
+        .key("sidebar")
+        .w(width)
+        .h_full()
+        .min_h(0.0)
+        .fill(theme.surface(theme.sidebar))
+        .border_sides([0.0, 1.0, 0.0, 0.0], theme.border)
+        .child(col().w_full().h(48.0).shrink().center().child(expand))
+        .child(
+            col()
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .scroll(ScrollSpec::default())
+                .child(list)
+                .scroll_bar(kit),
+        )
+        .child(footer)
+}
+
+fn category_row(app: &QraftApp, theme: &Theme, category: Category, expanded: bool) -> El {
+    let lang = app.lang;
+    let id = category.id();
+    let chevron = if expanded {
+        &icons::ChevronDown
+    } else {
+        &icons::ChevronRight
+    };
+    row()
+        .key(format!("cat-{id}"))
+        .role("button")
+        .label(catalog::category_label(category, lang))
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .h(ROW_HEIGHT)
+        .items_center()
+        .gap(8.0)
+        .pl(10.0)
+        .pr(8.0)
+        .radius(6.0)
+        .cursor(rune::Cursor::Pointer)
+        .hover(theme.sidebar_accent)
+        .press(theme.sidebar_accent.alpha(0.8))
+        .on_press(move |app: &mut QraftApp| app.toggle_category(id))
+        .child(glyph(
+            catalog::category_icon(category),
+            16.0,
+            theme.sidebar_foreground,
+        ))
+        .child(
+            rune::text(catalog::category_label(category, lang).to_string())
+                .font(ui::BODY)
+                .color(theme.sidebar_foreground)
+                .grow(1.0),
+        )
+        .child(glyph(chevron, 14.0, theme.muted_foreground))
 }
 
 fn nav_row(
@@ -202,51 +380,179 @@ fn nav_row(
     icon: &'static rune::Icon,
     label: &str,
     active: bool,
-    indent: bool,
-    collapsed: bool,
+    nested: bool,
     theme: &Theme,
 ) -> El {
-    let foreground = if active {
-        theme.primary
-    } else {
-        theme.foreground
-    };
-    let icon_color = if active {
-        theme.primary
-    } else {
-        theme.muted_foreground
-    };
     let mut content = row()
         .w_full()
         .h(ROW_HEIGHT)
         .items_center()
         .gap(8.0)
-        .px(8.0)
+        .pl(if nested { 28.0 } else { 10.0 })
+        .pr(8.0)
         .radius(6.0)
-        .cursor(rune::Cursor::Pointer);
+        .cursor(rune::Cursor::Pointer)
+        .hover(theme.sidebar_accent)
+        .press(theme.sidebar_accent.alpha(0.8));
     if active {
-        content = content.fill(ui::active_fill(theme));
+        content = content.fill(theme.sidebar_accent);
     }
-    if indent && !collapsed {
-        content = content.pl(24.0);
-    }
-    if collapsed {
-        content = content.justify_center().px(0.0);
-    }
-    let row = content.child(glyph(icon, 16.0, icon_color));
-    let row = if collapsed {
-        row
-    } else {
-        row.child(
+    let row = content
+        .child(glyph(
+            icon,
+            16.0,
+            if active {
+                theme.sidebar_accent_foreground
+            } else {
+                theme.sidebar_foreground
+            },
+        ))
+        .child(
             rune::text(label.to_string())
-                .font(ui::BODY)
-                .color(foreground)
+                .font(if active { ui::BODY_MEDIUM } else { ui::BODY })
+                .color(if active {
+                    theme.sidebar_accent_foreground
+                } else {
+                    theme.sidebar_foreground
+                })
                 .truncate(),
-        )
+        );
+    let row = if active {
+        row.child(active_indicator(theme))
+    } else {
+        row
     };
-    ui::interactive_row(row, theme, 6.0)
+    row.key(key)
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
+}
+
+fn footer_row(
+    app: &QraftApp,
+    theme: &Theme,
+    key: &'static str,
+    icon: &'static rune::Icon,
+    label: &str,
+) -> El {
+    let active = match key {
+        "nav-extensions" => app.page == Page::Extensions,
+        "nav-settings" => app.overlay == Some(Overlay::Settings),
+        _ => app.overlay == Some(Overlay::About),
+    };
+    let mut row = row()
+        .w_full()
+        .h(ROW_HEIGHT)
+        .items_center()
+        .gap(8.0)
+        .pl(10.0)
+        .pr(8.0)
+        .radius(6.0)
+        .cursor(rune::Cursor::Pointer)
+        .hover(theme.sidebar_accent)
+        .press(theme.sidebar_accent.alpha(0.8));
+    if active {
+        row = row.fill(theme.sidebar_accent);
+    }
+    let row = row
+        .child(glyph(
+            icon,
+            16.0,
+            if active {
+                theme.sidebar_accent_foreground
+            } else {
+                theme.sidebar_foreground
+            },
+        ))
+        .child(
+            rune::text(label.to_string())
+                .font(if active { ui::BODY_MEDIUM } else { ui::BODY })
+                .color(if active {
+                    theme.sidebar_accent_foreground
+                } else {
+                    theme.sidebar_foreground
+                }),
+        );
+    let row = if active {
+        row.child(active_indicator(theme))
+    } else {
+        row
+    };
+    row.key(key)
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
+}
+
+/// 给工具行挂右键菜单入口（收藏 / 上移 / 下移，由 `app.rs` 挂载菜单）。
+fn with_tool_menu(row: El, tool_id: &'static str) -> El {
+    row.on_secondary_press(move |app: &mut QraftApp, press, _tx| {
+        app.sidebar_menu = Some((tool_id, press));
+    })
+}
+
+fn rail_icon(
+    key: impl Into<String>,
+    icon: &'static rune::Icon,
+    label: &str,
+    active: bool,
+    theme: &Theme,
+    action: impl Fn(&mut QraftApp) + 'static,
+) -> El {
+    let mut button = rune::el()
         .key(key)
         .role("button")
         .label(label.to_string())
         .focusable(true)
+        .press_on_return()
+        .size(36.0, 36.0)
+        .radius(6.0)
+        .center()
+        .hover(theme.sidebar_accent.alpha(0.5))
+        .press(theme.sidebar_accent)
+        .on_press(action)
+        .child(glyph(
+            icon,
+            16.0,
+            if active {
+                theme.sidebar_accent_foreground
+            } else {
+                theme.sidebar_foreground
+            },
+        ));
+    if active {
+        button = button.fill(theme.sidebar_accent).child(
+            rune::el()
+                .absolute(6.0, 0.0)
+                .w(24.0)
+                .h(2.0)
+                .radius(1.0)
+                .linear_gradient(
+                    90.0,
+                    [
+                        (0.0, theme.sidebar_primary),
+                        (1.0, theme.sidebar_primary.alpha(0.3)),
+                    ],
+                ),
+        );
+    }
+    button
+}
+
+/// 激活行左侧 3×20 渐变指示条。
+fn active_indicator(theme: &Theme) -> El {
+    rune::el()
+        .absolute(0.0, 6.0)
+        .w(3.0)
+        .h(20.0)
+        .radius(2.0)
+        .linear_gradient(
+            180.0,
+            [
+                (0.0, theme.sidebar_primary),
+                (1.0, theme.sidebar_primary.alpha(0.3)),
+            ],
+        )
 }

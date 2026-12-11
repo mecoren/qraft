@@ -1,6 +1,6 @@
 //! 命令面板（Ctrl+P）：剪贴板建议、工具与操作分组入口。
 
-use rune::{Cx, El, ScrollSpec, TextStyle, col, row};
+use rune::{Curve, Cx, Easing, El, ScrollSpec, TextStyle, Transition, col, row};
 use rune_kit::{Kit, ScrollBar as _, TextInput};
 
 use crate::app::QraftApp;
@@ -12,8 +12,10 @@ use crate::ui::search::{HitKind, group_heading, handle_list_key, hit_row, palett
 pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El {
     let lang = app.lang;
     let (window_width, window_height) = cx.window_size();
-    let width = (window_width - 32.0).min(768.0);
-    let height = (window_height - 32.0).min(560.0);
+    let max_width = (window_width - 32.0).max(0.0);
+    let max_height = (window_height - 32.0).max(0.0);
+    let width = max_width.min(768.0).max(520.0_f32.min(max_width));
+    let height = max_height.min(560.0).max(400.0_f32.min(max_height));
 
     let scrim = rune::el()
         .key("palette-scrim")
@@ -21,6 +23,11 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .w_full()
         .h_full()
         .fill(ui::scrim(theme))
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.167, Easing::EASE_OUT),
+            Curve::tween(0.167, Easing::EASE_IN),
+        )
         .on_press(|app: &mut QraftApp| app.close_overlay());
 
     let query = app.palette_query.text.clone();
@@ -69,9 +76,14 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .key("palette")
         .w(width)
         .h(height)
-        .radius(12.0)
+        .radius(8.0)
         .fill(theme.popover)
-        .border(1.0, theme.border);
+        .border(1.0, theme.border)
+        .transition(Transition::scale(0.96).combined(Transition::opacity()))
+        .transition_motion(
+            Curve::tween(0.25, Easing::cubic(0.33, 1.0, 0.68, 1.0)),
+            Curve::tween(0.167, Easing::cubic(0.7, 0.0, 1.0, 0.5)),
+        );
     for shadow in Theme::palette_shadow() {
         surface = surface.box_shadow(shadow);
     }
@@ -80,8 +92,9 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .child(
             col()
                 .w_full()
+                .h(48.0)
+                .justify_center()
                 .px(12.0)
-                .py(10.0)
                 .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
                 .child(input),
         )
@@ -98,39 +111,39 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .child(
             row()
                 .w_full()
-                .h(34.0)
                 .shrink()
                 .items_center()
-                .gap(6.0)
-                .px(12.0)
+                .gap(8.0)
+                .px(16.0)
+                .py(8.0)
                 .border_sides([1.0, 0.0, 0.0, 0.0], theme.border)
                 .child(ui::keycap("↑", theme))
                 .child(ui::keycap("↓", theme))
                 .child(
                     rune::text(bi(lang, "导航", "Navigate"))
-                        .font(TextStyle::new(10.5, 400.0))
+                        .font(TextStyle::new(12.0, 400.0))
                         .color(theme.muted_foreground),
                 )
                 .child(ui::keycap("Enter", theme))
                 .child(
                     rune::text(bi(lang, "确认", "Confirm"))
-                        .font(TextStyle::new(10.5, 400.0))
+                        .font(TextStyle::new(12.0, 400.0))
                         .color(theme.muted_foreground),
                 )
                 .child(ui::keycap("Esc", theme))
                 .child(
                     rune::text(bi(lang, "关闭", "Close"))
-                        .font(TextStyle::new(10.5, 400.0))
+                        .font(TextStyle::new(12.0, 400.0))
                         .color(theme.muted_foreground),
                 )
                 .child(rune::el().grow(1.0))
                 .child(
                     rune::text(if lang.is_zh() {
-                        format!("{} 条结果", hits.len())
+                        format!("{} 条结果", crate::catalog::TOOL_COUNT)
                     } else {
-                        format!("{} results", hits.len())
+                        format!("{} results", crate::catalog::TOOL_COUNT)
                     })
-                    .font(TextStyle::new(10.5, 400.0))
+                    .font(TextStyle::new(12.0, 400.0))
                     .color(theme.muted_foreground),
                 ),
         );

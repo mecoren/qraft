@@ -231,7 +231,7 @@ pub fn save_active(app: &mut QraftApp, tx: &mut Tx) {
     let path = app.editor.active_tab().and_then(|tab| tab.path.clone());
     if let Some(path) = path {
         if let Err(error) = std::fs::write(&path, &text) {
-            app.notify(
+            app.notify_error(
                 bi(app.lang, "保存失败", "Save failed").to_string(),
                 error.to_string(),
             );
@@ -256,7 +256,7 @@ pub fn save_active(app: &mut QraftApp, tx: &mut Tx) {
         if let Ok(Some(path)) = result {
             let text = current_text(app);
             if let Err(error) = std::fs::write(&path, &text) {
-                app.notify(
+                app.notify_error(
                     bi(app.lang, "保存失败", "Save failed").to_string(),
                     error.to_string(),
                 );
@@ -291,7 +291,7 @@ pub fn save_as(app: &QraftApp, tx: &mut Tx) {
         if let Ok(Some(path)) = result {
             let text = current_text(app);
             if let Err(error) = std::fs::write(&path, &text) {
-                app.notify(
+                app.notify_error(
                     bi(app.lang, "保存失败", "Save failed").to_string(),
                     error.to_string(),
                 );

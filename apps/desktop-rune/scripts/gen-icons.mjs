@@ -18,7 +18,7 @@ const names = [
   'file-code', 'file-cog', 'file-key', 'file-sliders', 'file-spreadsheet', 'file-text', 'fingerprint-pattern',
   'folder-open', 'hash', 'key-round', 'list-checks', 'network', 'puzzle', 'qr-code', 'regex', 'settings', 'table', 'video',
   // shell and actions
-  'menu', 'search', 'layout-grid', 'chevron-down', 'chevron-right', 'chevron-up', 'x', 'external-link', 'info', 'rotate-ccw-clock',
+  'menu', 'search', 'layout-grid', 'house', 'grip-horizontal', 'chevron-down', 'chevron-right', 'chevron-up', 'x', 'external-link', 'info', 'rotate-ccw-clock',
   'star', 'heart', 'copy', 'check', 'play', 'square', 'trash-2', 'refresh-cw', 'folder', 'folder-search',
   'arrow-up-right', 'arrow-up-from-line', 'arrow-down-to-line', 'lock', 'lock-open', 'package', 'package-open',
   'eye', 'eye-closed', 'plus', 'minus', 'sliders-horizontal', 'keyboard', 'sun', 'moon', 'monitor',

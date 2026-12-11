@@ -339,7 +339,7 @@ pub fn export_pdf(app: &mut QraftApp, tx: &mut Tx) {
             return;
         };
         if let Err(error) = std::fs::write(&path, &text) {
-            app.notify(
+            app.notify_error(
                 bi(app.lang, "导出失败", "Export failed").to_string(),
                 error.to_string(),
             );
@@ -385,7 +385,7 @@ pub fn export_office(app: &mut QraftApp, tx: &mut Tx) {
             return;
         };
         if let Err(error) = std::fs::write(&path, &text) {
-            app.notify(
+            app.notify_error(
                 bi(app.lang, "导出失败", "Export failed").to_string(),
                 error.to_string(),
             );
@@ -454,7 +454,7 @@ fn write_markdown(app: &mut QraftApp, path: PathBuf, text: String) {
     };
     match outcome {
         Ok(()) => app.notify(bi(lang, "已保存", "Saved").to_string(), display),
-        Err(error) => app.notify(bi(lang, "保存失败", "Save failed").to_string(), error),
+        Err(error) => app.notify_error(bi(lang, "保存失败", "Save failed").to_string(), error),
     }
 }
 

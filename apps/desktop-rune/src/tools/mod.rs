@@ -82,6 +82,8 @@ pub struct ToolState {
     pub slide_index: usize,
     /// Markdown 最近一次保存的正文（脏标记）。
     pub saved_text: String,
+    /// 左右分栏比例（拖动后保留，双击分隔条复位 0.5）。
+    pub split_ratio: f32,
 }
 
 impl ToolState {
@@ -140,6 +142,7 @@ impl ToolState {
             sheet_index: 0,
             slide_index: 0,
             saved_text: String::new(),
+            split_ratio: 0.5,
         }
     }
 

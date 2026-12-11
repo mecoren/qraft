@@ -1,6 +1,6 @@
 //! 关于浮层：版本信息 / 更新日志 / 许可 / 开源组件。
 
-use rune::{Cx, El, ScrollSpec, TextStyle, col, row};
+use rune::{Curve, Cx, Easing, El, ScrollSpec, TextStyle, Transition, col, row};
 use rune_kit::{Kit, ScrollBar as _};
 
 use crate::app::{AboutTab, QraftApp};
@@ -12,8 +12,10 @@ use crate::ui::{self, glyph};
 pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El {
     let lang = app.lang;
     let (window_width, window_height) = cx.window_size();
-    let width = (window_width - 32.0).min(920.0);
-    let height = (window_height - 32.0).min(640.0);
+    let max_width = (window_width - 32.0).max(0.0);
+    let max_height = (window_height - 32.0).max(0.0);
+    let width = max_width.min(920.0).max(560.0_f32.min(max_width));
+    let height = max_height.min(640.0).max(420.0_f32.min(max_height));
 
     let scrim = rune::el()
         .key("about-scrim")
@@ -21,6 +23,11 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .w_full()
         .h_full()
         .fill(ui::scrim(theme))
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.167, Easing::EASE_OUT),
+            Curve::tween(0.167, Easing::EASE_IN),
+        )
         .on_press(|app: &mut QraftApp| app.close_overlay());
 
     let tabs = [
@@ -30,43 +37,43 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         (AboutTab::Components, "开源组件", "Components", &icons::Code),
     ];
     let mut nav = col()
-        .w(168.0)
+        .w(176.0)
         .h_full()
         .shrink()
         .gap(2.0)
-        .px(6.0)
-        .py(8.0)
+        .padding(8.0)
+        .fill(theme.muted.alpha(0.3))
         .border_sides([0.0, 1.0, 0.0, 0.0], theme.border);
     for (tab, zh, en, icon) in tabs {
         let active = app.about_tab == tab;
         let mut item = row()
-            .h(32.0)
+            .h(36.0)
             .w_full()
             .items_center()
             .gap(8.0)
-            .px(10.0)
+            .px(12.0)
             .radius(6.0)
             .cursor(rune::Cursor::Pointer)
             .child(glyph(
                 icon,
-                14.0,
+                16.0,
                 if active {
-                    theme.primary
+                    theme.accent_foreground
                 } else {
                     theme.muted_foreground
                 },
             ))
             .child(
                 rune::text(bi(lang, zh, en))
-                    .font(ui::SMALL)
+                    .font(TextStyle::new(14.0, if active { 500.0 } else { 400.0 }))
                     .color(if active {
-                        theme.primary
+                        theme.accent_foreground
                     } else {
                         theme.muted_foreground
                     }),
             );
         if active {
-            item = item.fill(ui::active_fill(theme));
+            item = item.fill(theme.accent);
         } else {
             item = ui::interactive_row(item, theme, 6.0);
         }
@@ -88,17 +95,18 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
 
     let header = row()
         .w_full()
-        .h(40.0)
+        .h(48.0)
         .shrink()
         .items_center()
         .justify_between()
-        .px(12.0)
+        .px(16.0)
+        .fill(theme.muted.alpha(0.3))
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
         .child(
             row()
                 .items_center()
                 .gap(8.0)
-                .child(glyph(&icons::Info, 16.0, theme.muted_foreground))
+                .child(glyph(&icons::GripHorizontal, 16.0, theme.muted_foreground))
                 .child(
                     rune::text(bi(lang, "关于", "About"))
                         .font(TextStyle::new(13.0, 600.0))
@@ -111,7 +119,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .role("button")
                 .label(bi(lang, "关闭", "Close"))
                 .focusable(true)
-                .size(24.0, 24.0)
+                .size(26.0, 26.0)
                 .center()
                 .radius(4.0)
                 .hover(theme.foreground.alpha(0.08))
@@ -124,9 +132,14 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .w(width)
         .h(height)
         .radius(12.0)
-        .fill(theme.popover)
+        .fill(theme.background)
         .border(1.0, theme.border)
         .box_shadow(Theme::overlay_shadow())
+        .transition(Transition::scale(0.96).combined(Transition::opacity()))
+        .transition_motion(
+            Curve::tween(0.25, Easing::cubic(0.33, 1.0, 0.68, 1.0)),
+            Curve::tween(0.167, Easing::cubic(0.7, 0.0, 1.0, 0.5)),
+        )
         .on_press(|_: &mut QraftApp| {})
         .child(header)
         .child(
@@ -135,7 +148,13 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                     .grow(1.0)
                     .min_h(0.0)
                     .scroll(ScrollSpec::default())
-                    .child(col().w_full().padding(20.0).child(content))
+                    .child(
+                        col()
+                            .w_full()
+                            .items_center()
+                            .padding(24.0)
+                            .child(col().w_full().max_w(768.0).child(content)),
+                    )
                     .scroll_bar(kit),
             ),
         );

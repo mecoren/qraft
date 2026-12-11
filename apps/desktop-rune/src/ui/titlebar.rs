@@ -1,16 +1,16 @@
-//! 32px 自绘标题栏：品牌、侧栏开关、全局搜索入口、工具标题与窗控留白。
+//! 32px 自绘标题栏：品牌、当前工具标题与窗控留白。
 //!
-//! 与 Tauri/GPUI 版一致：标题栏与侧栏同底色，底部一条 hairline；中段工具
-//! 标题绝对居中；Windows 窗控由 rune 绘制，视图用 `chrome_insets` 让位。
+//! 与 GPUI 版一致：标题栏只放品牌与居中工具名；侧栏开关与搜索框在侧栏
+//! 52px 头部（见 `ui/sidebar.rs`）。中段标题绝对居中；Windows 窗控由 rune
+//! 绘制，视图用 `chrome_insets` 让位。
 
 use rune::{Cx, El, TextStyle, col, row};
 
 use crate::app::{Page, QraftApp};
 use crate::catalog;
 use crate::catalog::icons;
-use crate::i18n::bi;
 use crate::theme::Theme;
-use crate::ui::{self, CAPTION_INSET, TITLEBAR_HEIGHT, glyph};
+use crate::ui::{CAPTION_INSET, TITLEBAR_HEIGHT, glyph};
 use rune_kit::Kit;
 
 pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, cx: &Cx<QraftApp>) -> El {
@@ -27,73 +27,23 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, cx: &Cx<QraftApp>) -> E
         .child(glyph(&icons::CodeXml, 16.0, theme.foreground))
         .child(
             rune::text("Qraft")
-                .font(TextStyle::new(12.0, 600.0))
+                .font(TextStyle::new(12.0, 500.0))
                 .color(theme.foreground),
         );
-
-    let hamburger = rune::el()
-        .key("hamburger")
-        .role("button")
-        .label(bi(lang, "切换侧栏", "Toggle sidebar"))
-        .focusable(true)
-        .size(28.0, 28.0)
-        .radius(6.0)
-        .center()
-        .hover(theme.foreground.alpha(0.06))
-        .press(theme.foreground.alpha(0.1))
-        .on_press(|app: &mut QraftApp| app.toggle_sidebar())
-        .child(glyph(&icons::Menu, 16.0, theme.foreground));
-
-    let search = row()
-        .key("titlebar-search")
-        .role("button")
-        .label(bi(lang, "搜索工具", "Search tools"))
-        .focusable(true)
-        .h(22.0)
-        .w(if app.prefs.sidebar_collapsed {
-            260.0
-        } else {
-            300.0
-        })
-        .items_center()
-        .gap(6.0)
-        .px(8.0)
-        .radius(6.0)
-        .fill(theme.muted)
-        .border(1.0, theme.border)
-        .hover(theme.foreground.alpha(0.04))
-        .on_press_tx(|app: &mut QraftApp, tx| {
-            app.open_overlay(crate::app::Overlay::Search);
-            tx.focus_when_shown("input", true);
-        })
-        .child(glyph(&icons::Search, 13.0, theme.muted_foreground))
-        .child(
-            rune::text(bi(lang, "输入以搜索工具", "Search tools"))
-                .font(ui::BODY)
-                .color(theme.muted_foreground),
-        );
-
-    let left = row()
-        .h_full()
-        .items_center()
-        .gap(8.0)
-        .pl(12.0)
-        .pr(12.0)
-        .child(brand)
-        .child(hamburger)
-        .child(search);
 
     let center = if app.page == Page::Tool {
         let entry = app.current_tool.and_then(catalog::by_id);
         let content = entry.map_or_else(row, |entry| {
             row()
                 .items_center()
-                .gap(6.0)
+                .gap(8.0)
+                .px(4.0)
                 .child(glyph(catalog::icon(entry), 16.0, theme.muted_foreground))
                 .child(
                     rune::text(catalog::name(entry, lang).to_string())
-                        .font(TextStyle::new(13.0, 500.0))
-                        .color(theme.muted_foreground),
+                        .font(TextStyle::new(13.0, 400.0))
+                        .color(theme.muted_foreground)
+                        .truncate(),
                 )
         });
         rune::el()
@@ -120,7 +70,15 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, cx: &Cx<QraftApp>) -> E
             row()
                 .h_full()
                 .items_center()
-                .child(left)
+                .child(
+                    row()
+                        .h_full()
+                        .items_center()
+                        .gap(6.0)
+                        .pl(12.0)
+                        .pr(8.0)
+                        .child(brand),
+                )
                 .child(rune::el().grow(1.0).h_full())
                 .child(rune::el().w(trailing).h_full()),
         )

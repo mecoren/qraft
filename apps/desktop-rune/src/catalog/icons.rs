@@ -238,6 +238,18 @@ pub static LayoutGrid: Icon = Icon {
     body: r#"<rect width="7" height="7" x="3" y="3" rx="1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect width="7" height="7" x="14" y="3" rx="1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect width="7" height="7" x="14" y="14" rx="1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><rect width="7" height="7" x="3" y="14" rx="1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
+pub static House: Icon = Icon {
+    name: "house",
+    view: 24.0,
+    body: r#"<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+pub static GripHorizontal: Icon = Icon {
+    name: "grip-horizontal",
+    view: 24.0,
+    body: r#"<circle cx="12" cy="9" r="1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="19" cy="9" r="1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="5" cy="9" r="1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="12" cy="15" r="1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="19" cy="15" r="1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="5" cy="15" r="1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 pub static ChevronDown: Icon = Icon {
     name: "chevron-down",
     view: 24.0,
@@ -815,6 +827,8 @@ pub fn by_name(name: &str) -> Option<&'static Icon> {
         "menu" => Some(&Menu),
         "search" => Some(&Search),
         "layout-grid" => Some(&LayoutGrid),
+        "house" => Some(&House),
+        "grip-horizontal" => Some(&GripHorizontal),
         "chevron-down" => Some(&ChevronDown),
         "chevron-right" => Some(&ChevronRight),
         "chevron-up" => Some(&ChevronUp),

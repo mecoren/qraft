@@ -115,4 +115,6 @@ debug = false
 [profile.release]
 lto = "thin"
 codegen-units = 1
+# 与 GPUI/Argus 一致：发布二进制不保留符号，缩小 Defender 冷启动扫描量。
+strip = "symbols"
 panic = "unwind"
