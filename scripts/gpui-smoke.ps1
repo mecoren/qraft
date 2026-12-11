@@ -15,7 +15,7 @@ if (-not (Test-Path -LiteralPath $Exe)) {
 }
 
 $catalog = Join-Path $root "src-tauri/qraft-gpui/src/catalog/generated.rs"
-$cut = @("pdf_editor", "office_editor", "markdown_editor", "extensions", "settings")
+$cut = @("extensions", "settings")
 $ids = Select-String -Path $catalog -Pattern 'id: "([a-z0-9_]+)"' |
   ForEach-Object { $_.Matches[0].Groups[1].Value } |
   Where-Object { $cut -notcontains $_ } |

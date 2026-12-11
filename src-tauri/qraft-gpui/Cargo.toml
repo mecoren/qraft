@@ -42,6 +42,12 @@ num-traits = "0.2"
 serde_yaml = "0.9"
 toml = { version = "0.8", features = ["preserve_order"] }
 quick-xml = "0.38"
+# Markdown / PDF / Office 阅读器（第十八轮恢复的目录入口）。
+pulldown-cmark = "0.13"
+lopdf = "0.48"
+calamine = "0.40"
+# docx/pptx 只需要 deflate：不启用 bzip2/zstd/lzma/aes，避免无谓的体积与攻击面。
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # SQL 方言格式化：npm sql-formatter 的 Rust 移植；本地 vendor 补丁补齐 12 方言词法。
 sqlformat = "0.5"
 # 真实 XSD 1.0 / 1.1 校验（纯 Rust，替代 Tauri 侧 libxml2 WASM）；
@@ -50,6 +56,8 @@ xsd-schema = { version = "0.4", features = ["xsd11"] }
 aes-gcm = "0.10"
 pbkdf2 = "0.12"
 chrono = "0.4"
+# 本地时区 IANA 名称（设置/时间戳工具展示；gpui 侧无 Intl）。
+iana-time-zone = "0.1"
 # Cron 解析器的时区选择（与 Tauri 版 cron-parser 的 Intl 时区一致）
 chrono-tz = "0.10"
 # M2 剪贴板检测条轮询。
@@ -82,6 +90,7 @@ regex-syntax = "0.8"
 raw-window-handle = "0.6"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Graphics_DirectWrite",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Media_MediaFoundation",
@@ -89,6 +98,7 @@ windows = { version = "0.61", features = [
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_Security",
+    "Win32_UI_Input_Ime",
     "Win32_UI_Shell",
     "Win32_UI_HiDpi",
 ] }

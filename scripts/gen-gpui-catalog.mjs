@@ -152,9 +152,7 @@ const CATEGORIES = [
 ];
 const categoryMap = new Map(CATEGORIES);
 const sourceCategories = readCategories();
-const categoryMeta = new Map(
-  sourceCategories.map((category) => [category.id, category]),
-);
+const categoryMeta = new Map(sourceCategories.map((category) => [category.id, category]));
 for (const [id] of CATEGORIES) {
   if (!categoryMeta.has(id)) throw new Error(`missing category ${id} in CATALOG_CATEGORIES`);
 }
@@ -238,15 +236,13 @@ const lines = [
   ...CATEGORIES.map(([, variant]) => `        Self::${variant},`),
   '    ];',
   '',
-  '    pub const fn id(self) -> &\'static str {',
+  "    pub const fn id(self) -> &'static str {",
   '        match self {',
-  ...CATEGORIES.map(
-    ([id, variant]) => `            Self::${variant} => ${rustString(id)},`,
-  ),
+  ...CATEGORIES.map(([id, variant]) => `            Self::${variant} => ${rustString(id)},`),
   '        }',
   '    }',
   '',
-  '    pub const fn label_zh(self) -> &\'static str {',
+  "    pub const fn label_zh(self) -> &'static str {",
   '        match self {',
   ...CATEGORIES.map(
     ([id, variant]) =>
@@ -255,7 +251,7 @@ const lines = [
   '        }',
   '    }',
   '',
-  '    pub const fn label_en(self) -> &\'static str {',
+  "    pub const fn label_en(self) -> &'static str {",
   '        match self {',
   ...CATEGORIES.map(
     ([id, variant]) =>
@@ -264,7 +260,7 @@ const lines = [
   '        }',
   '    }',
   '',
-  '    pub const fn icon(self) -> &\'static str {',
+  "    pub const fn icon(self) -> &'static str {",
   '        match self {',
   ...CATEGORIES.map(
     ([id, variant]) =>
@@ -276,25 +272,25 @@ const lines = [
   '',
   '#[derive(Clone, Copy, Debug)]',
   'pub struct Entry {',
-  '    pub id: &\'static str,',
-  '    pub name_zh: &\'static str,',
-  '    pub name_en: &\'static str,',
-  '    pub description_zh: &\'static str,',
-  '    pub description_en: &\'static str,',
+  "    pub id: &'static str,",
+  "    pub name_zh: &'static str,",
+  "    pub name_en: &'static str,",
+  "    pub description_zh: &'static str,",
+  "    pub description_en: &'static str,",
   '    pub category: Category,',
   '    /// gpui-kit 内置 Lucide 图标路径名（不含 `icons/` 前缀与 `.svg`）。',
-  '    pub icon: &\'static str,',
-  '    pub keywords: &\'static [&\'static str],',
-  '    pub backend_id: Option<&\'static str>,',
-  '    pub special: Option<&\'static str>,',
+  "    pub icon: &'static str,",
+  "    pub keywords: &'static [&'static str],",
+  "    pub backend_id: Option<&'static str>,",
+  "    pub special: Option<&'static str>,",
   '    pub heavy: bool,',
   '    pub popout_size: Option<(u32, u32)>,',
   '}',
   '',
   'pub const DEFAULT_TOOL_ID: &str = "text_editor";',
   '',
-  '/// GPUI 本版交付的工具（pdf/office 砍入口、markdown 暂缓）。',
-  'pub const CUT_TOOL_IDS: &[&str] = &["pdf_editor", "office_editor", "markdown_editor"];',
+  '/// GPUI 交付的工具（第十八轮恢复 pdf/office/markdown 入口，能力档 CAP-B）。',
+  'pub const CUT_TOOL_IDS: &[&str] = &[];',
   '',
   '#[rustfmt::skip]',
   'pub static ENTRIES: &[Entry] = &[',

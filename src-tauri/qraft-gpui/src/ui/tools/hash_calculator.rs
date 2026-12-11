@@ -687,6 +687,9 @@ impl HashCalculatorView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .test_support()
+                    .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
+                        style.bg(cx.theme().primary.opacity(0.05))
+                    })
                     .on_drop(config::drop_paths(cx, |this, path, window, cx| {
                         if let Some(view) = this.hash_mut() {
                             view.start_file_hash(path, window, cx);
@@ -724,21 +727,9 @@ fn meta_badge(lang: Lang, bytes: usize, ms: u64, cx: &gpui::App) -> AnyElement {
         .into_any_element()
 }
 
-/// 人类可读字节数（文件模式展示）。
-#[allow(clippy::cast_precision_loss)]
+/// 人类可读字节数（文件模式展示，与 Tauri `formatBytes` 同口径）。
 fn human_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024. && unit < UNITS.len() - 1 {
-        value /= 1024.;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} {}", UNITS[unit])
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
+    crate::logic::units::human_bytes(bytes)
 }
 
 #[cfg(test)]

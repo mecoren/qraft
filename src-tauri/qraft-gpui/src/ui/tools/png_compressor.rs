@@ -47,6 +47,15 @@ struct RgbaPixels {
     pixels: Vec<u8>,
 }
 
+/// 后台载入结果（预览已换成 BGRA 字节，纹理在 UI 线程创建）。
+struct LoadedPng {
+    name: String,
+    bytes: Vec<u8>,
+    width: u32,
+    height: u32,
+    preview_bgra: Vec<u8>,
+}
+
 /// 压缩结果：产物字节 + 前后体积 + 实际调色板条目数。
 struct CompressedPng {
     bytes: Vec<u8>,
@@ -109,6 +118,10 @@ pub struct PngCompressorView {
     status: Option<String>,
     task: Option<Task<()>>,
     batch_task: Option<Task<()>>,
+    /// 单图载入代次与任务：连续拖入多张 PNG 只应用最后一次。
+    load_seq: u64,
+    load_task: Option<Task<()>>,
+    save_task: Option<Task<()>>,
     window_handle: AnyWindowHandle,
 }
 
@@ -153,6 +166,9 @@ impl PngCompressorView {
             status: None,
             task: None,
             batch_task: None,
+            load_seq: 0,
+            load_task: None,
+            save_task: None,
             window_handle: window.window_handle(),
         }
     }
@@ -206,7 +222,7 @@ impl PngCompressorView {
                     Some(i18n::t(lang, "tools.png_compressor.only_png_files").to_string());
                 cx.notify();
             }
-            1 => self.load_path(&pngs[0], lang, cx),
+            1 => self.load_path(&pngs[0], lang, window, cx),
             _ => self.enter_batch(pngs, window, cx),
         }
     }
@@ -241,75 +257,115 @@ impl PngCompressorView {
         cx.notify();
     }
 
-    /// 从指定路径载入 PNG（拖放与文件对话框共用）。
-    pub fn load_path(&mut self, path: &std::path::Path, lang: Lang, cx: &mut Context<ToolView>) {
-        let name = path.file_name().map_or_else(
-            || "image.png".to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.error = Some(i18n::t_with(
-                    lang,
-                    "tools.png_compressor.compress_failed",
-                    &[("message", &error.to_string())],
-                ));
-                cx.notify();
-                return;
-            }
-        };
-        if !bytes.starts_with(&PNG_MAGIC) {
+    /// 从指定路径载入 PNG（拖放与文件对话框共用）；读盘/解码/预览在后台线程。
+    #[allow(clippy::needless_pass_by_ref_mut)]
+    pub fn load_path(
+        &mut self,
+        path: &std::path::Path,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.load_seq = self.load_seq.wrapping_add(1);
+        let seq = self.load_seq;
+        let path = path.to_path_buf();
+        self.error = None;
+        self.status = None;
+        self.load_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async move { load_png_file(&path) })
+                .await;
+            let _ = this.update_in(async_cx, |this, window, cx| {
+                let Some(view) = this.png_compressor_mut() else {
+                    return;
+                };
+                if view.load_seq != seq {
+                    return;
+                }
+                match result {
+                    Ok(loaded) => view.apply_loaded_png(loaded, lang, window, cx),
+                    Err(message) => {
+                        view.source = None;
+                        view.result = None;
+                        view.error = Some(i18n::t_with(
+                            lang,
+                            "tools.png_compressor.compress_failed",
+                            &[("message", &message)],
+                        ));
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+    }
+
+    /// 应用后台载入结果（纹理在 UI 线程创建）。
+    fn apply_loaded_png(
+        &mut self,
+        loaded: LoadedPng,
+        lang: Lang,
+        _window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(preview) = preview_from_bgra(loaded.width, loaded.height, loaded.preview_bgra)
+        else {
             self.error = Some(i18n::t(lang, "tools.png_compressor.only_png_files").to_string());
             cx.notify();
             return;
-        }
-        match decode_png_rgba(&bytes) {
-            Ok(decoded) => {
-                self.source = Some(PngSource {
-                    name,
-                    width: decoded.width,
-                    height: decoded.height,
-                    preview: render_preview(&decoded),
-                    bytes,
-                });
-                self.result = None;
-                self.error = None;
-                self.status = None;
-                self.batch.clear();
-            }
-            Err(message) => {
-                self.source = None;
-                self.result = None;
-                self.error = Some(i18n::t_with(
-                    lang,
-                    "tools.png_compressor.compress_failed",
-                    &[("message", &message)],
-                ));
-            }
-        }
+        };
+        self.source = Some(PngSource {
+            name: loaded.name,
+            bytes: loaded.bytes,
+            width: loaded.width,
+            height: loaded.height,
+            preview,
+        });
+        self.result = None;
+        self.error = None;
+        self.status = None;
+        self.batch.clear();
         cx.notify();
     }
 
-    /// 从剪贴板载入图片（编码为 PNG 后走统一路径）。
-    pub fn load_clipboard(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
-        let Some(rgba) = config::clipboard_rgba() else {
-            self.error = Some(i18n::t(lang, "tools.png_compressor.only_png_files").to_string());
-            cx.notify();
-            return;
-        };
-        let Some(bytes) = config::rgba_to_png(&rgba) else {
-            self.error = Some(i18n::t(lang, "tools.png_compressor.only_png_files").to_string());
-            cx.notify();
-            return;
-        };
-        let path = std::env::temp_dir().join("qraft-clipboard.png");
-        if std::fs::write(&path, &bytes).is_err() {
-            cx.notify();
-            return;
-        }
-        self.load_path(&path, lang, cx);
-        let _ = std::fs::remove_file(path);
+    /// 从剪贴板载入图片（编码 PNG / 解码 / 预览全部在后台线程）。
+    #[allow(clippy::needless_pass_by_ref_mut)]
+    pub fn load_clipboard(
+        &mut self,
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.load_seq = self.load_seq.wrapping_add(1);
+        let seq = self.load_seq;
+        self.error = None;
+        self.status = None;
+        self.load_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async {
+                    let rgba = config::clipboard_rgba()?;
+                    let bytes = config::rgba_to_png(&rgba)?;
+                    load_png_bytes("clipboard.png".to_string(), bytes)
+                })
+                .await;
+            let _ = this.update_in(async_cx, |this, window, cx| {
+                let Some(view) = this.png_compressor_mut() else {
+                    return;
+                };
+                if view.load_seq != seq {
+                    return;
+                }
+                if let Some(loaded) = result {
+                    view.apply_loaded_png(loaded, lang, window, cx);
+                } else {
+                    view.error = Some(
+                        i18n::t(lang, "tools.png_compressor.only_png_files").to_string(),
+                    );
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     /// 后台执行压缩，完成后回到 UI 线程更新结果。
@@ -332,7 +388,17 @@ impl PngCompressorView {
         let executor = cx.background_executor().clone();
         self.task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let outcome = executor
-                .spawn(async move { compress_png(&bytes, lossless, colors, dither, level) })
+                .spawn(async move {
+                    let output = compress_png(&bytes, lossless, colors, dither, level)?;
+                    let decoded = decode_png_rgba(&output.bytes)?;
+                    let preview_bgra = preview_bytes_png(&decoded);
+                    Ok::<_, String>((
+                        output,
+                        decoded.width,
+                        decoded.height,
+                        preview_bgra,
+                    ))
+                })
                 .await;
             let _ = this.update_in(async_cx, |this, _window, cx| {
                 let Some(view) = this.png_compressor_mut() else {
@@ -340,35 +406,35 @@ impl PngCompressorView {
                 };
                 view.task = None;
                 match outcome {
-                    Ok(output) => match decode_png_rgba(&output.bytes) {
-                        Ok(decoded) => {
-                            view.status = Some(i18n::t_with(
-                                lang,
-                                "tools.png_compressor.compress_success",
-                                &[
-                                    ("input", &format_bytes(output.input_bytes)),
-                                    ("output", &format_bytes(output.output_bytes)),
-                                ],
-                            ));
-                            view.result = Some(PngResult {
-                                preview: render_preview(&decoded),
-                                bytes: output.bytes,
-                                input_bytes: output.input_bytes,
-                                output_bytes: output.output_bytes,
-                                colors_used: output.colors_used,
-                                duration_ms: output.duration_ms,
-                            });
-                            view.error = None;
-                        }
-                        Err(message) => {
+                    Ok((output, width, height, preview_bgra)) => {
+                        let Some(preview) = preview_from_bgra(width, height, preview_bgra) else {
                             view.result = None;
-                            view.error = Some(i18n::t_with(
+                            view.error = Some(i18n::t(
                                 lang,
-                                "tools.png_compressor.compress_failed",
-                                &[("message", &message)],
-                            ));
-                        }
-                    },
+                                "tools.png_compressor.only_png_files",
+                            )
+                            .to_string());
+                            cx.notify();
+                            return;
+                        };
+                        view.status = Some(i18n::t_with(
+                            lang,
+                            "tools.png_compressor.compress_success",
+                            &[
+                                ("input", &format_bytes(output.input_bytes)),
+                                ("output", &format_bytes(output.output_bytes)),
+                            ],
+                        ));
+                        view.result = Some(PngResult {
+                            preview,
+                            bytes: output.bytes,
+                            input_bytes: output.input_bytes,
+                            output_bytes: output.output_bytes,
+                            colors_used: output.colors_used,
+                            duration_ms: output.duration_ms,
+                        });
+                        view.error = None;
+                    }
                     Err(message) => {
                         view.result = None;
                         view.status = None;
@@ -384,10 +450,12 @@ impl PngCompressorView {
         }));
     }
 
+    #[allow(clippy::needless_pass_by_ref_mut)]
     fn save(&mut self, lang: Lang, cx: &mut Context<ToolView>) {
-        let Some(result) = self.result.take() else {
+        let Some(result) = self.result.as_ref() else {
             return;
         };
+        let bytes = result.bytes.clone();
         let stem = self
             .source
             .as_ref()
@@ -403,21 +471,34 @@ impl PngCompressorView {
             .add_filter("PNG", &["png"])
             .save_file();
         let Some(path) = picked else {
-            self.result = Some(result);
             return;
         };
-        match std::fs::write(&path, &result.bytes) {
-            Ok(()) => self.error = None,
-            Err(error) => {
-                self.error = Some(i18n::t_with(
-                    lang,
-                    "tools.png_compressor.compress_failed",
-                    &[("message", &error.to_string())],
-                ));
-            }
-        }
-        self.result = Some(result);
-        cx.notify();
+        let handle = self.window_handle;
+        self.save_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    std::fs::write(&path, &bytes).map_err(|error| error.to_string())
+                })
+                .await;
+            let _ = handle.update(cx, |_, _, app| {
+                let _ = this.update(app, |this: &mut ToolView, cx| {
+                    let Some(view) = this.png_compressor_mut() else {
+                        return;
+                    };
+                    match result {
+                        Ok(()) => view.error = None,
+                        Err(error) => {
+                            view.error = Some(i18n::t_with(
+                                lang,
+                                "tools.png_compressor.compress_failed",
+                                &[("message", &error)],
+                            ));
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        }));
     }
 
     fn clear(&mut self, cx: &mut Context<ToolView>) {
@@ -764,6 +845,9 @@ impl PngCompressorView {
 
         div()
             .id("png-compressor")
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
+                style.bg(cx.theme().primary.opacity(0.05))
+            })
             .on_drop(config::drop_paths_all(cx, move |this, paths, window, cx| {
                 if let Some(view) = this.png_compressor_mut() {
                     view.intake(paths, lang, window, cx);
@@ -808,9 +892,9 @@ impl PngCompressorView {
                     .small()
                     .ghost()
                     .label(i18n::t(lang, "chrome.paste_image"))
-                    .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                    .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
                         if let Some(view) = this.png_compressor_mut() {
-                            view.load_clipboard(lang, cx);
+                            view.load_clipboard(lang, window, cx);
                         }
                     })),
             );
@@ -1462,13 +1546,51 @@ fn compress_png(
 }
 
 /// GPUI 的 `RenderImage` 采样 BGRA；把 RGBA 交换 R/B 后交给渲染器。
-fn render_preview(image: &RgbaPixels) -> Arc<gpui::RenderImage> {
-    let mut buffer = image::RgbaImage::from_raw(image.width, image.height, image.pixels.clone())
-        .unwrap_or_else(|| image::RgbaImage::new(1, 1));
+/// 读取 PNG 文件并生成 BGRA 预览（后台线程）。
+fn load_png_file(path: &std::path::Path) -> Result<LoadedPng, String> {
+    let name = path.file_name().map_or_else(
+        || "image.png".to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    load_png_bytes(name, bytes).ok_or_else(|| "not a PNG file".to_string())
+}
+
+/// 校验 PNG 魔数、解码并生成 BGRA 预览（后台线程）。
+fn load_png_bytes(name: String, bytes: Vec<u8>) -> Option<LoadedPng> {
+    if !bytes.starts_with(&PNG_MAGIC) {
+        return None;
+    }
+    let decoded = decode_png_rgba(&bytes).ok()?;
+    let preview_bgra = preview_bytes_png(&decoded);
+    Some(LoadedPng {
+        name,
+        bytes,
+        width: decoded.width,
+        height: decoded.height,
+        preview_bgra,
+    })
+}
+
+/// RGBA 像素交换 R/B（后台线程）。
+fn preview_bytes_png(image: &RgbaPixels) -> Vec<u8> {
+    let mut buffer = image.pixels.clone();
     for pixel in buffer.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buffer)]))
+    buffer
+}
+
+/// UI 线程用 BGRA 字节创建纹理；尺寸与字节数不匹配时返回 `None`。
+fn preview_from_bgra(
+    width: u32,
+    height: u32,
+    preview: Vec<u8>,
+) -> Option<Arc<gpui::RenderImage>> {
+    let frame = image::RgbaImage::from_raw(width, height, preview)?;
+    Some(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
+        frame,
+    )])))
 }
 
 /// 预览区：撑满面板并按 Contain 缩放。
@@ -1551,16 +1673,7 @@ fn saving_percent(input: usize, output: usize) -> i64 {
 /// 体积展示（保留一位小数）。
 #[allow(clippy::cast_precision_loss)] // 展示用途，无需精确到字节
 fn format_bytes(bytes: usize) -> String {
-    let bytes = bytes as f64;
-    if bytes < 1024.0 {
-        format!("{bytes:.0} B")
-    } else if bytes < 1024.0 * 1024.0 {
-        format!("{:.1} KB", bytes / 1024.0)
-    } else if bytes < 1024.0 * 1024.0 * 1024.0 {
-        format!("{:.1} MB", bytes / (1024.0 * 1024.0))
-    } else {
-        format!("{:.2} GB", bytes / (1024.0 * 1024.0 * 1024.0))
-    }
+    crate::logic::units::human_bytes(bytes as u64)
 }
 
 #[cfg(test)]

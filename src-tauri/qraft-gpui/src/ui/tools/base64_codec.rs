@@ -243,19 +243,9 @@ fn mime_of(name: &str) -> &'static str {
     }
 }
 
-/// 人类可读的文件大小（与 Tauri formatBytes 对齐：B / KB / MB）。
+/// 人类可读的文件大小（与 Tauri formatBytes 同口径）。
 fn format_bytes(bytes: usize) -> String {
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let whole = bytes / 1024;
-    let tenths = (bytes % 1024) * 10 / 1024;
-    if whole < 1024 {
-        return format!("{whole}.{tenths} KB");
-    }
-    let mb = bytes / (1024 * 1024);
-    let mb_tenths = (bytes % (1024 * 1024)) * 10 / (1024 * 1024);
-    format!("{mb}.{mb_tenths} MB")
+    crate::logic::units::human_bytes(bytes as u64)
 }
 
 /// 后端告警 chip（宽松解码等）；Tauri 以琥珀色小字排在状态前。
@@ -1260,6 +1250,9 @@ impl Base64View {
 
         div()
             .id("base64-codec")
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
+                style.bg(cx.theme().primary.opacity(0.05))
+            })
             .on_drop(config::drop_paths(cx, |this, path, window, cx| {
                 if let Some(view) = this.base64_mut() {
                     view.load_dropped(&path, window, cx);

@@ -770,6 +770,9 @@ impl QrcodeToolView {
 
         div()
             .id("qrcode-tool")
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
+                style.bg(cx.theme().primary.opacity(0.05))
+            })
             .on_drop(config::drop_paths(cx, move |this, path, window, cx| {
                 if let Some(view) = this.qrcode_mut() {
                     view.load_image_path(&path, window, cx);

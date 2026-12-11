@@ -81,6 +81,26 @@ fn relative_label(lang: Lang, extra: &serde_json::Map<String, serde_json::Value>
     Some(format_relative(lang, -delta))
 }
 
+/// 在所选时区计算星期（Tauri 在前端按 IANA 时区计算；后端 `weekday_index`
+/// 是 UTC 语义，跨日时区会差一天）。
+fn weekday_in_timezone(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    timezone: &str,
+    lang: Lang,
+) -> Option<String> {
+    use chrono::Datelike as _;
+
+    let millis = extra.get("unix_millis")?.as_i64()?;
+    let utc = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(millis)?;
+    let weekday = if timezone == "local" {
+        utc.with_timezone(&chrono::Local).weekday().number_from_monday()
+    } else {
+        let zone = timezone.parse::<chrono_tz::Tz>().ok()?;
+        utc.with_timezone(&zone).weekday().number_from_monday()
+    };
+    weekday_label(lang, Some(i64::from(weekday)))
+}
+
 /// 按最大合适单位四舍五入并本地化；覆盖 `Intl` `numeric: "auto"` 的
 /// now / yesterday / last week 等特例。
 #[allow(clippy::cast_precision_loss)] // 相对时间只用于展示，秒级精度足够
@@ -146,6 +166,8 @@ pub struct TimestampConverterView {
     raw: String,
     loading: bool,
     error: Option<String>,
+    /// 后端 `OutputMeta`：输入字节数与耗时（结果标题栏 meta）。
+    meta: Option<(usize, u64)>,
     /// 当前时间横幅（毫秒），每秒刷新。
     now_millis: i64,
     task: Option<Task<()>>,
@@ -167,7 +189,15 @@ impl TimestampConverterView {
             InputState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.timestamp_converter.input_placeholder"))
         });
-        let local_label = i18n::t(lang, "tools.timestamp_converter.tz_local").to_string();
+        let local_label = iana_time_zone::get_timezone().map_or_else(
+            |_| i18n::t(lang, "tools.timestamp_converter.tz_local").to_string(),
+            |timezone| {
+                format!(
+                    "{} ({timezone})",
+                    i18n::t(lang, "tools.timestamp_converter.tz_local")
+                )
+            },
+        );
         let timezone_items = std::iter::once(local_label.clone())
             .chain(TIMEZONES.iter().map(ToString::to_string))
             .collect::<Vec<String>>();
@@ -207,6 +237,7 @@ impl TimestampConverterView {
             raw: String::new(),
             loading: false,
             error: None,
+            meta: None,
             now_millis: now_millis(),
             task: None,
             clock_task: None,
@@ -273,6 +304,7 @@ impl TimestampConverterView {
             self.results.clear();
             self.raw.clear();
             self.error = None;
+            self.meta = None;
             self.loading = false;
             cx.notify();
             return;
@@ -293,6 +325,7 @@ impl TimestampConverterView {
         self.loading = true;
         self.error = None;
         cx.notify();
+        let weekday_timezone = timezone.clone();
         let input = ToolInput {
             text: Some(text),
             file_path: None,
@@ -320,8 +353,13 @@ impl TimestampConverterView {
                             for (key, label_key) in RESULT_FIELDS {
                                 if let Some(value) = extra.get(key) {
                                     let text = match key {
-                                        "weekday_index" => weekday_label(lang, value.as_i64())
-                                            .unwrap_or_else(|| value.to_string()),
+                                        "weekday_index" => weekday_in_timezone(
+                                            extra,
+                                            &weekday_timezone,
+                                            lang,
+                                        )
+                                        .or_else(|| weekday_label(lang, value.as_i64()))
+                                        .unwrap_or_else(|| value.to_string()),
                                         "relative" => relative_label(lang, extra)
                                             .unwrap_or_else(|| value.to_string()),
                                         _ => value.as_str().map_or_else(
@@ -340,11 +378,16 @@ impl TimestampConverterView {
                         }
                         view.results = rows;
                         view.raw = output.text;
+                        view.meta = output
+                            .meta
+                            .as_ref()
+                            .map(|meta| (meta.input_bytes, meta.duration_ms));
                         view.error = None;
                     }
                     Err(error) => {
                         view.results.clear();
                         view.raw.clear();
+                        view.meta = None;
                         view.error = Some(error.to_string());
                     }
                 }
@@ -475,32 +518,47 @@ impl TimestampConverterView {
             ),
         ];
 
-        let actions = vec![
-            config::header_action(
-                "ts-now",
-                i18n::t(lang, "tools.timestamp_converter.now_btn"),
-                Some("play"),
-                cx,
-                cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.timestamp_mut() {
-                        view.now(window, cx);
-                    }
-                }),
-            ),
-            config::header_action(
-                "ts-copy",
-                i18n::t(lang, "tools.timestamp_converter.copy"),
-                Some("copy"),
-                cx,
-                cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.timestamp_mut()
-                        && !view.raw.is_empty()
-                    {
-                        crate::ui::toast_bus::copy(view.raw.clone(), cx);
-                    }
-                }),
-            ),
-        ];
+        let mut actions: Vec<gpui::AnyElement> = Vec::new();
+        if let Some((input_bytes, duration_ms)) = self.meta {
+            actions.push(
+                div()
+                    .text_size(px(10.))
+                    .text_color(theme.muted_foreground)
+                    .child(i18n::t_with(
+                        lang,
+                        "tools.timestamp_converter.bytes_unit",
+                        &[
+                            ("count", &input_bytes.to_string()),
+                            ("ms", &duration_ms.to_string()),
+                        ],
+                    ))
+                    .into_any_element(),
+            );
+        }
+        actions.push(config::header_action(
+            "ts-now",
+            i18n::t(lang, "tools.timestamp_converter.now_btn"),
+            Some("play"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.timestamp_mut() {
+                    view.now(window, cx);
+                }
+            }),
+        ));
+        actions.push(config::header_action(
+            "ts-copy",
+            i18n::t(lang, "tools.timestamp_converter.copy"),
+            Some("copy"),
+            cx,
+            cx.listener(|this: &mut ToolView, _, _, cx| {
+                if let Some(view) = this.timestamp_mut()
+                    && !view.raw.is_empty()
+                {
+                    crate::ui::toast_bus::copy(view.raw.clone(), cx);
+                }
+            }),
+        ));
 
         let body: gpui::AnyElement = if let Some(error) = self.error.as_ref() {
             config::error_banner(error, cx)
@@ -628,5 +686,22 @@ mod tests {
         assert_eq!(weekday_label(Lang::ZhCn, Some(2)).as_deref(), Some("星期二"));
         assert_eq!(weekday_label(Lang::EnUs, Some(7)).as_deref(), Some("Sunday"));
         assert_eq!(weekday_label(Lang::EnUs, Some(9)), None);
+    }
+
+    #[test]
+    fn weekday_is_computed_in_selected_timezone() {
+        // 2023-07-24T20:00:00Z：UTC 周一，Asia/Shanghai 已跨到周二。
+        let extra = serde_json::json!({ "unix_millis": 1_690_228_800_000_i64 })
+            .as_object()
+            .cloned()
+            .expect("object");
+        assert_eq!(
+            weekday_in_timezone(&extra, "UTC", Lang::EnUs).as_deref(),
+            Some("Monday")
+        );
+        assert_eq!(
+            weekday_in_timezone(&extra, "Asia/Shanghai", Lang::EnUs).as_deref(),
+            Some("Tuesday")
+        );
     }
 }

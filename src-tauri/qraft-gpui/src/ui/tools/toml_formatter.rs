@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use gpui::component::input::{Editor, EditorState, InputEvent};
+use gpui::component::input::{Editor, EditorState, InputEvent, Position};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -33,6 +33,8 @@ pub struct TomlFormatterView {
     output: gpui::Entity<EditorState>,
     loading: bool,
     error: Option<String>,
+    /// 后端错误里的 `L{line}:C{col}`（1 基）；点击错误 chip 时跳转。
+    error_location: Option<(u32, u32)>,
     stats: Option<String>,
     task: Option<Task<()>>,
     debounce: Option<Task<()>>,
@@ -55,6 +57,7 @@ impl TomlFormatterView {
         self.output
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.error = None;
+        self.error_location = None;
         self.stats = None;
         self.schedule_format(window, cx);
         cx.notify();
@@ -119,6 +122,7 @@ impl TomlFormatterView {
             output,
             loading: false,
             error: None,
+            error_location: None,
             stats: None,
             task: None,
             debounce: None,
@@ -145,6 +149,7 @@ impl TomlFormatterView {
             self.loading = false;
             self.task = None;
             self.error = None;
+        self.error_location = None;
             self.stats = None;
             self.output
                 .update(cx, |state, cx| state.set_value("", window, cx));
@@ -184,6 +189,7 @@ impl TomlFormatterView {
         self.output
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.error = None;
+        self.error_location = None;
         self.stats = None;
         self.debounce = None;
         cx.notify();
@@ -204,6 +210,7 @@ impl TomlFormatterView {
             self.loading = false;
             self.task = None;
             self.error = None;
+        self.error_location = None;
             self.stats = None;
             self.output
                 .update(cx, |state, cx| state.set_value("", window, cx));
@@ -233,6 +240,7 @@ impl TomlFormatterView {
 
         self.loading = true;
         self.error = None;
+        self.error_location = None;
         cx.notify();
 
         let output = self.output.clone();
@@ -267,7 +275,9 @@ impl TomlFormatterView {
                     // 错误条叠在结果上方，保留上一次成功结果。
                     Err(error) => {
                         view.stats = None;
-                        view.error = Some(error.to_string());
+                        let message = error.to_string();
+                        view.error_location = parse_error_line_col(&message);
+                        view.error = Some(message);
                     }
                 }
                 cx.notify();
@@ -289,7 +299,7 @@ impl TomlFormatterView {
             ),
             config::config_row(
                 i18n::t(lang, "tools.toml_formatter.align_entries"),
-                None,
+                Some(i18n::t(lang, "tools.toml_formatter.align_entries_hint")),
                 Switch::new("toml-align-entries")
                     .checked(self.align_entries)
                     .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
@@ -303,7 +313,7 @@ impl TomlFormatterView {
             ),
             config::config_row(
                 i18n::t(lang, "tools.toml_formatter.reorder_keys"),
-                None,
+                Some(i18n::t(lang, "tools.toml_formatter.reorder_keys_hint")),
                 Switch::new("toml-reorder-keys")
                     .checked(self.reorder_keys)
                     .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
@@ -340,6 +350,28 @@ impl TomlFormatterView {
 
         let format_label = i18n::t(lang, "tools.toml_formatter.format");
         let mut actions = Vec::new();
+        if let Some((line, column)) = self.error_location {
+            actions.push(config::header_action(
+                "toml-error-loc",
+                format!("L{line}:C{column}"),
+                None,
+                cx,
+                cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.toml_mut() {
+                        view.input.update(cx, |state, cx| {
+                            state.set_cursor_position(
+                                Position {
+                                    line: line.saturating_sub(1),
+                                    character: column.saturating_sub(1),
+                                },
+                                window,
+                                cx,
+                            );
+                        });
+                    }
+                }),
+            ));
+        }
         if let Some(stats) = &self.stats {
             actions.push(
                 div()
@@ -441,5 +473,36 @@ impl TomlFormatterView {
             ))
             .child(div().flex_1().min_h_0().child(split))
             .into_any_element()
+    }
+}
+
+/// 从后端错误文本里取 `L{line}:C{col}`（1 基）；无定位时返回 `None`。
+fn parse_error_line_col(message: &str) -> Option<(u32, u32)> {
+    for token in message.split_whitespace() {
+        let Some(rest) = token.strip_prefix('L') else {
+            continue;
+        };
+        let Some((line, column)) = rest.split_once(":C") else {
+            continue;
+        };
+        if let (Ok(line), Ok(column)) = (line.parse::<u32>(), column.parse::<u32>()) {
+            return Some((line, column));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_error_line_col;
+
+    #[test]
+    fn parses_backend_error_location() {
+        assert_eq!(
+            parse_error_line_col("parse failed: [offset=12] L2:C5 invalid table"),
+            Some((2, 5))
+        );
+        assert_eq!(parse_error_line_col("parse failed: missing key"), None);
+        assert_eq!(parse_error_line_col("L1:C"), None);
     }
 }

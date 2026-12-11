@@ -54,5 +54,21 @@
   "tools.pdf_editor.merge_need_two": "至少打开两个 PDF 才能合并",
   "tools.pdf_editor.merge_done": "已合并 {{count}} 份文档为新文档",
   "tools.pdf_editor.merge_failed": "合并失败:{{message}}",
-  "tools.pdf_editor.merge_title": "merged.pdf"
+  "tools.pdf_editor.merge_title": "merged.pdf",
+  "tools.pdf_editor.readonly_title": "GPUI 版为只读阅读器：不渲染页面，不支持表单与标注编辑。",
+  "tools.pdf_editor.copy_page": "复制本页文本",
+  "tools.pdf_editor.export_text": "导出全文",
+  "tools.pdf_editor.page_empty": "本页没有可提取文本（可能是扫描件）。",
+  "tools.pdf_editor.page_error": "本页文本提取失败：{{message}}",
+  "tools.pdf_editor.page_indicator": "第 {{current}} / {{total}} 页",
+  "tools.pdf_editor.meta_pages": "{{count}} 页",
+  "tools.pdf_editor.meta_size": "{{size}}",
+  "tools.pdf_editor.title_pages": "页面",
+  "tools.pdf_editor.text_title": "页面文本",
+  "tools.pdf_editor.no_doc": "请先打开 PDF",
+  "tools.pdf_editor.export_done": "已导出 {{name}}",
+  "tools.pdf_editor.export_failed": "导出失败",
+  "tools.pdf_editor.encrypted": "该 PDF 受密码保护，GPUI 版暂不支持解密。",
+  "tools.pdf_editor.too_large": "PDF 过大（{{size}}），上限 20 MB。",
+  "tools.pdf_editor.load_error": "PDF 加载失败（文件可能损坏或受密码保护）：{{message}}"
 }

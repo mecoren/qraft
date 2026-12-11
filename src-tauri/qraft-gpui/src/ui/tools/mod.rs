@@ -130,6 +130,21 @@ impl ToolView {
         }
     }
 
+    /// 文件关联/转发：按扩展名把路径载入对应文档工具。
+    pub fn open_document_path(
+        &mut self,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self {
+            Self::Markdown(view) => view.open_document_path(path, window, cx),
+            Self::Pdf(view) => view.open_document_path(path, window, cx),
+            Self::Office(view) => view.open_document_path(path, window, cx),
+            _ => {}
+        }
+    }
+
     /// 文本编辑器菜单动作转发：新建标签。
     pub fn editor_new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Self::TextEditor(view) = self {
@@ -221,8 +236,8 @@ impl ToolView {
         match self {
             Self::ImageConverter(view) => view.load_clipboard(lang, window, cx),
             Self::ColorBlindness(view) => view.load_clipboard(cx),
-            Self::ImageMetadata(view) => view.load_clipboard(cx),
-            Self::PngCompressor(view) => view.load_clipboard(lang, cx),
+            Self::ImageMetadata(view) => view.load_clipboard(window, cx),
+            Self::PngCompressor(view) => view.load_clipboard(lang, window, cx),
             Self::Qrcode(view) => view.load_clipboard(window, cx),
             _ => {}
         }
@@ -514,10 +529,13 @@ tool_views! {
     Jwt / jwt_mut => jwt_parser: JwtParserView @ "jwt_parser",
     ListCompare / list_compare_mut => list_comparer: ListComparerView @ "list_comparer",
     Lorem / lorem_mut => lorem_ipsum: LoremIpsumView @ "lorem_ipsum",
+    Markdown / markdown_mut => markdown_editor: MarkdownEditorView @ "markdown_editor",
     Nanoid / nanoid_mut => nanoid_generator: NanoidGeneratorView @ "nanoid_generator",
     NumberBase / number_base_mut => number_base_converter: NumberBaseView @ "number_base_converter",
+    Office / office_mut => office_editor: OfficeEditorView @ "office_editor",
     Otp / otp_mut => otp_generator: OtpGeneratorView @ "otp_generator",
     Password / password_mut => password_generator: PasswordGeneratorView @ "password_generator",
+    Pdf / pdf_mut => pdf_editor: PdfEditorView @ "pdf_editor",
     PngCompressor / png_compressor_mut => png_compressor: PngCompressorView @ "png_compressor",
     PublicKey / public_key_mut => public_key_decoder: PublicKeyDecoderView @ "public_key_decoder",
     Qrcode / qrcode_mut => qrcode_tool: QrcodeToolView @ "qrcode_tool",

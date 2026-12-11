@@ -162,13 +162,58 @@ impl PrefsStore {
         let Ok(json) = serde_json::to_vec_pretty(&self.data) else {
             return;
         };
-        if let Some(parent) = self.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let tmp = self.path.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, &self.path).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
+        write_atomic(&self.path, &json, None);
+    }
+
+    /// 后台写盘：调用方在 UI 事件里使用，避免每次点击偏好都同步落盘。
+    ///
+    /// 每次调用递增全局代次，只有最新代次允许 rename；旧线程若已被超越
+    /// 直接丢弃临时文件，因此并发写不会把较旧快照覆盖到新快照上。
+    pub fn save_async(&self) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+        let Ok(json) = serde_json::to_vec_pretty(&self.data) else {
+            return;
+        };
+        let path = self.path.clone();
+        let seq = SAVE_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+        std::thread::spawn(move || {
+            write_atomic(&path, &json, Some((&SAVE_SEQ, seq)));
+        });
+    }
+}
+
+/// 同目录临时文件 + rename；`stale` 为 `(代次计数器, 本代次)` 时，
+/// 写前/rename 前各检查一次，被更新代次超越则放弃。
+fn write_atomic(path: &Path, json: &[u8], stale: Option<(&std::sync::atomic::AtomicU64, u64)>) {
+    use std::sync::atomic::Ordering;
+
+    if let Some((seq, mine)) = stale
+        && seq.load(Ordering::SeqCst) != mine
+    {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = if let Some((_, seq)) = stale {
+        path.with_extension(format!("json.{seq}.tmp"))
+    } else {
+        path.with_extension("json.tmp")
+    };
+    if std::fs::write(&tmp, json).is_err() {
+        return;
+    }
+    if let Some((seq, mine)) = stale
+        && seq.load(Ordering::SeqCst) != mine
+    {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    if std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 

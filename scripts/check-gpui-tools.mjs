@@ -5,7 +5,7 @@
  * 真相源：
  * - `src/lib/tool-catalog.ts` 的目录条目（id + special 标记）
  * - `src-tauri/qraft-gpui/src/ui/tools/mod.rs` 的 `tool_views!` 注册表
- * - `src-tauri/qraft-gpui/src/catalog/generated.rs` 的 CUT_TOOL_IDS（本版砍掉）
+ * - `src-tauri/qraft-gpui/src/catalog/generated.rs` 的 CUT_TOOL_IDS（第十八轮起为空）
  *
  * 校验：每个非 special 且未砍掉的工具 id 必须在 GPUI 注册表出现；
  * 注册表不得出现目录之外的 id。退出码非 0 即失败。

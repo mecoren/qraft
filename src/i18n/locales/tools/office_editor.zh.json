@@ -26,5 +26,20 @@
   "tools.office_editor.legacy_desc": "这是 97-2003 旧二进制格式(Microsoft Office 与 WPS 通用),前端渲染库无法解析;请转换为新版格式后打开。",
   "tools.office_editor.legacy_step1": "用 Microsoft Office 或 WPS 打开该文件",
   "tools.office_editor.legacy_step2": "另存为对应的新版格式(docx / xlsx / pptx)",
-  "tools.office_editor.legacy_step3": "回到 Qraft 重新打开转换后的文件"
+  "tools.office_editor.legacy_step3": "回到 Qraft 重新打开转换后的文件",
+  "tools.office_editor.readonly_title": "GPUI 版为只读阅读器：xlsx 以表格展示，docx 提取段落文本，pptx 提取文本大纲；不还原版式、不写回文件。",
+  "tools.office_editor.copy_text": "复制文本",
+  "tools.office_editor.export_text": "导出文本",
+  "tools.office_editor.title_word": "文档",
+  "tools.office_editor.title_sheet": "工作表",
+  "tools.office_editor.title_slides": "幻灯片",
+  "tools.office_editor.no_doc": "请先打开 Office 文档",
+  "tools.office_editor.export_done": "已导出 {{name}}",
+  "tools.office_editor.export_failed": "导出失败",
+  "tools.office_editor.sheet_truncated": "表格较大，仅展示前 {{rows}} 行 × {{cols}} 列。",
+  "tools.office_editor.slides_truncated": "幻灯片较多，仅展示前 {{count}} 页。",
+  "tools.office_editor.word_truncated": "文档较长，仅展示前 {{count}} 个段落/表格。",
+  "tools.office_editor.unsupported": "不支持的文件类型：.{{ext}}",
+  "tools.office_editor.load_error": "文档加载失败（文件可能损坏或受密码保护）：{{message}}",
+  "tools.office_editor.sheet_empty": "工作表为空"
 }

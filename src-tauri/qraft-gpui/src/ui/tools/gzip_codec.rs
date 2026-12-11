@@ -430,6 +430,9 @@ impl GzipCodecView {
 
         div()
             .id("gzip-codec")
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
+                style.bg(cx.theme().primary.opacity(0.05))
+            })
             .on_drop(config::drop_paths_all(cx, move |this, paths, window, cx| {
                 if let Some(view) = this.gzip_mut()
                     && let Some(path) = paths.first()
@@ -509,25 +512,8 @@ fn ratio_summary(lang: Lang, input_bytes: usize, output_bytes: usize) -> Option<
 }
 
 /// 字节数格式化为 B/KB/MB/GB/TB，与 Tauri 版 `formatBytes` 同口径。
-#[allow(clippy::cast_precision_loss)] // 展示用精度足够
 fn format_bytes(bytes: usize) -> String {
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64;
-    let mut unit = "B";
-    for next in ["KB", "MB", "GB", "TB"] {
-        if value < 1024.0 {
-            break;
-        }
-        value /= 1024.0;
-        unit = next;
-    }
-    if value >= 100.0 {
-        format!("{value:.0} {unit}")
-    } else {
-        format!("{value:.1} {unit}")
-    }
+    crate::logic::units::human_bytes(bytes as u64)
 }
 
 #[cfg(test)]

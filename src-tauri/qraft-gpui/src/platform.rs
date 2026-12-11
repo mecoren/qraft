@@ -40,6 +40,118 @@ pub fn apply_window_dark_mode(window: &gpui::Window, dark: bool) {
 #[cfg(not(windows))]
 pub fn apply_window_dark_mode(_window: &gpui::Window, _dark: bool) {}
 
+/// 当前窗口的输入法是否处于合成（未上屏）状态。
+///
+/// GPUI 的 action 分发早于元素级 `key_down`，拼音输入中的字母会命中全局
+/// 快捷键。在 `App::intercept_keystrokes` 里调用本函数即可在合成期间阻止
+/// action 分发，而上屏后的普通按键不受影响。
+#[cfg(windows)]
+pub fn is_ime_composing(window: &gpui::Window) -> bool {
+    use raw_window_handle::RawWindowHandle;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Input::Ime::{
+        GCS_COMPSTR, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext,
+    };
+
+    let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window) else {
+        return false;
+    };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return false;
+    };
+    let hwnd = HWND(win32.hwnd.get() as *mut core::ffi::c_void);
+
+    // SAFETY: hwnd 属于当前 GPUI 窗口；IMM 只读取该窗口的输入上下文，
+    // 查完长度立即释放，不保留 HIMC。
+    let context = unsafe { ImmGetContext(hwnd) };
+    if context.0.is_null() {
+        return false;
+    }
+    let length = unsafe { ImmGetCompositionStringW(context, GCS_COMPSTR, None, 0) };
+    let _ = unsafe { ImmReleaseContext(hwnd, context) };
+    composition_length_is_active(length)
+}
+
+#[cfg(not(windows))]
+pub fn is_ime_composing(_window: &gpui::Window) -> bool {
+    false
+}
+
+/// 合成字符串长度（UTF-16 字节数）> 0 表示正在合成；抽成纯函数便于单测。
+const fn composition_length_is_active(length: i32) -> bool {
+    length > 0
+}
+
+/// 枚举系统已安装字体族（DirectWrite，按名称去重后排序）。
+///
+/// 与 Tauri `list_system_fonts` 同源实现；约 100ms 量级，必须在
+/// `background_executor` 线程调用，不得阻塞 UI。
+#[cfg(windows)]
+#[cfg_attr(test, allow(dead_code))] // 生产路径在 `ensure_fonts_loaded`；测试用同步 gpui 字体表
+pub fn installed_font_families() -> Vec<String> {
+    use std::collections::HashSet;
+
+    use windows::Win32::Graphics::DirectWrite::{
+        DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
+    };
+
+    let Ok(factory) =
+        (unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) })
+    else {
+        return Vec::new();
+    };
+    let mut collection: Option<IDWriteFontCollection> = None;
+    // SAFETY: factory 是本进程共享工厂；collection 写入成功时由 DirectWrite 持有。
+    if unsafe { factory.GetSystemFontCollection(&raw mut collection, false) }.is_err() {
+        return Vec::new();
+    }
+    let Some(collection) = collection else {
+        return Vec::new();
+    };
+
+    let count = unsafe { collection.GetFontFamilyCount() };
+    let mut families = Vec::with_capacity(usize::try_from(count).unwrap_or(0));
+    let mut seen = HashSet::new();
+    for index in 0..count {
+        let Ok(family) = (unsafe { collection.GetFontFamily(index) }) else {
+            continue;
+        };
+        let Ok(names) = (unsafe { family.GetFamilyNames() }) else {
+            continue;
+        };
+        let name = read_first_family_name(&names);
+        if !name.is_empty() && seen.insert(name.to_lowercase()) {
+            families.push(name);
+        }
+    }
+    families.sort_by_key(|name| name.to_lowercase());
+    families
+}
+
+#[cfg(not(windows))]
+pub fn installed_font_families() -> Vec<String> {
+    Vec::new()
+}
+
+/// 读取 `IDWriteLocalizedStrings` 的首条名称（DirectWrite 的 en-us/系统默认）。
+#[cfg(windows)]
+#[cfg_attr(test, allow(dead_code))] // 仅供 installed_font_families
+fn read_first_family_name(
+    names: &windows::Win32::Graphics::DirectWrite::IDWriteLocalizedStrings,
+) -> String {
+    let count = unsafe { names.GetCount() };
+    if count == 0 {
+        return String::new();
+    }
+    let length = unsafe { names.GetStringLength(0).unwrap_or(0) };
+    if length == 0 {
+        return String::new();
+    }
+    let mut buffer = vec![0u16; usize::try_from(length + 1).unwrap_or(0)];
+    let _ = unsafe { names.GetString(0, &mut buffer) };
+    String::from_utf16_lossy(&buffer[..usize::try_from(length).unwrap_or(0)])
+}
+
 /// 主窗与 popout 统一的窗口背景。
 ///
 /// `--opaque-window`（`windows_opaque_window_requested`）下强制不透明，供无合成
@@ -88,7 +200,7 @@ fn os_build() -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::supports_system_backdrop;
+    use super::{composition_length_is_active, supports_system_backdrop};
 
     #[test]
     fn mica_requires_windows_11_22h2() {
@@ -97,5 +209,12 @@ mod tests {
         assert!(!supports_system_backdrop(Some(22000)));
         assert!(supports_system_backdrop(Some(22621)));
         assert!(supports_system_backdrop(Some(26100)));
+    }
+
+    #[test]
+    fn ime_composition_length_maps_to_active() {
+        assert!(!composition_length_is_active(0));
+        assert!(!composition_length_is_active(-1));
+        assert!(composition_length_is_active(2));
     }
 }

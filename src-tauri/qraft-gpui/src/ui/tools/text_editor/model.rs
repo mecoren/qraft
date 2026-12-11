@@ -577,22 +577,10 @@ pub struct WorkspaceTab {
     pub large_file: bool,
 }
 
-/// 文件大小展示（B/KB/MB/GB）。
-#[allow(clippy::cast_precision_loss)] // 仅用于展示，精度足够
+/// 文件大小展示（与 Tauri `formatBytes` 同口径）。
 #[must_use]
 pub fn format_bytes(bytes: u64) -> String {
-    const KB: f64 = 1024.;
-    let value = bytes as f64;
-    if value < KB {
-        return format!("{bytes} B");
-    }
-    if value < KB * KB {
-        return format!("{:.1} KB", value / KB);
-    }
-    if value < KB * KB * KB {
-        return format!("{:.1} MB", value / (KB * KB));
-    }
-    format!("{:.2} GB", value / (KB * KB * KB))
+    crate::logic::units::human_bytes(bytes)
 }
 
 /// 历史版本时间戳（本地时区 `YYYY-MM-DD HH:MM`）。

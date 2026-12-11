@@ -31,7 +31,7 @@ const FRONTEND_FORMAT_LIMIT: usize = 2 * 1024 * 1024;
 const BACKEND_MAX_INPUT: usize = 10 * 1024 * 1024;
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::input::{Editor, EditorState, Input, InputEvent, InputState};
+use gpui::component::input::{Editor, EditorState, Input, InputEvent, InputState, Position};
 use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
@@ -2962,6 +2962,7 @@ impl JsonFormatterView {
                 }
                 Some(
                     div()
+                        .id("json-error-loc")
                         .flex_shrink_0()
                         .border_t_1()
                         .border_color(theme.border)
@@ -2969,7 +2970,28 @@ impl JsonFormatterView {
                         .py(px(2.))
                         .text_size(px(10.))
                         .text_color(theme.muted_foreground)
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(theme.primary))
                         .child(label)
+                        .on_click(cx.listener(
+                            move |this: &mut ToolView, _, window, cx| {
+                                if let Some(view) = this.json_formatter_mut() {
+                                    let line =
+                                        u32::try_from(location.0.saturating_sub(1))
+                                            .unwrap_or(u32::MAX);
+                                    let character =
+                                        u32::try_from(location.1.saturating_sub(1))
+                                            .unwrap_or(u32::MAX);
+                                    view.input().update(cx, |state, cx| {
+                                        state.set_cursor_position(
+                                            Position { line, character },
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }
+                            },
+                        ))
                         .into_any_element(),
                 )
             })
@@ -3142,6 +3164,9 @@ impl JsonFormatterView {
 
         div()
             .id("json-formatter")
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
+                style.bg(cx.theme().primary.opacity(0.05))
+            })
             .on_drop(config::drop_paths(cx, |this, path, window, cx| {
                 if let Some(view) = this.json_formatter_mut() {
                     view.load_document_file(&path, window, cx);
@@ -3786,6 +3811,16 @@ fn modal_overlay(
         .into_any_element()
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum TreeKind {
+    Object,
+    Array,
+    String,
+    Number,
+    Bool,
+    Null,
+}
+
 struct TreeRow {
     path: String,
     depth: usize,
@@ -3795,7 +3830,13 @@ struct TreeRow {
     raw: String,
     expandable: bool,
     expanded: bool,
+    kind: TreeKind,
+    /// 该容器被截断的子节点数；> 0 时本行是「其余 N 项」提示行。
+    hidden: usize,
 }
+
+/// 与 Tauri `JsonTreeView` 一致：每个容器最多渲染 1000 个子节点。
+const MAX_TREE_CHILDREN: usize = 1000;
 
 /// 把 JSON 值展开成可见行（遵循折叠状态）。
 fn collect_tree(
@@ -3811,13 +3852,13 @@ fn collect_tree(
         serde_json::Value::Object(map) if !map.is_empty()
     ) || matches!(value, serde_json::Value::Array(list) if !list.is_empty());
     let expanded = expandable && !collapsed.contains(path);
-    let preview = match value {
-        serde_json::Value::Object(map) => Some(format!("{{{}}}", map.len())),
-        serde_json::Value::Array(list) => Some(format!("[{}]", list.len())),
-        serde_json::Value::String(text) => Some(format!("\"{text}\"")),
-        serde_json::Value::Number(number) => Some(number.to_string()),
-        serde_json::Value::Bool(flag) => Some(flag.to_string()),
-        serde_json::Value::Null => Some("null".to_string()),
+    let (preview, kind) = match value {
+        serde_json::Value::Object(map) => (Some(format!("{{{}}}", map.len())), TreeKind::Object),
+        serde_json::Value::Array(list) => (Some(format!("[{}]", list.len())), TreeKind::Array),
+        serde_json::Value::String(text) => (Some(format!("\"{text}\"")), TreeKind::String),
+        serde_json::Value::Number(number) => (Some(number.to_string()), TreeKind::Number),
+        serde_json::Value::Bool(flag) => (Some(flag.to_string()), TreeKind::Bool),
+        serde_json::Value::Null => (Some("null".to_string()), TreeKind::Null),
     };
     rows.push(TreeRow {
         path: path.to_string(),
@@ -3827,13 +3868,16 @@ fn collect_tree(
         raw: serde_json::to_string(value).unwrap_or_default(),
         expandable,
         expanded,
+        kind,
+        hidden: 0,
     });
     if !expanded {
         return;
     }
     match value {
         serde_json::Value::Object(map) => {
-            for (child_key, child) in map {
+            let hidden = map.len().saturating_sub(MAX_TREE_CHILDREN);
+            for (child_key, child) in map.iter().take(MAX_TREE_CHILDREN) {
                 collect_tree(
                     child,
                     &format!("{path}.{child_key}"),
@@ -3843,9 +3887,13 @@ fn collect_tree(
                     rows,
                 );
             }
+            if hidden > 0 {
+                rows.push(hidden_children_row(path, depth + 1, hidden));
+            }
         }
         serde_json::Value::Array(list) => {
-            for (index, child) in list.iter().enumerate() {
+            let hidden = list.len().saturating_sub(MAX_TREE_CHILDREN);
+            for (index, child) in list.iter().take(MAX_TREE_CHILDREN).enumerate() {
                 collect_tree(
                     child,
                     &format!("{path}[{index}]"),
@@ -3855,8 +3903,26 @@ fn collect_tree(
                     rows,
                 );
             }
+            if hidden > 0 {
+                rows.push(hidden_children_row(path, depth + 1, hidden));
+            }
         }
         _ => {}
+    }
+}
+
+/// 「已省略其余 N 个子节点」占位行；不可折叠、不提供复制动作。
+fn hidden_children_row(path: &str, depth: usize, hidden: usize) -> TreeRow {
+    TreeRow {
+        path: format!("{path}.__hidden"),
+        depth,
+        key: String::new(),
+        value: None,
+        raw: String::new(),
+        expandable: false,
+        expanded: false,
+        kind: TreeKind::Null,
+        hidden,
     }
 }
 
@@ -3959,6 +4025,30 @@ fn tree_body(
         .font_family(theme.mono_font_family.clone())
         .text_size(px(12.));
     for (index, row) in rows.iter().enumerate() {
+        if row.hidden > 0 {
+            list = list.child(
+                div()
+                    .id(gpui::SharedString::from(format!(
+                        "json-tree-hidden-{index}"
+                    )))
+                    .flex()
+                    .items_center()
+                    .h(px(22.))
+                    .pl(px(14.0_f32.mul_add(
+                        f32::from(u16::try_from(row.depth).unwrap_or(0)),
+                        8.,
+                    )))
+                    .pr(px(8.))
+                    .text_color(theme.muted_foreground)
+                    .italic()
+                    .child(i18n::t_with(
+                        lang,
+                        "chrome.json_tree.hidden_children",
+                        &[("count", &row.hidden.to_string())],
+                    )),
+            );
+            continue;
+        }
         let path = row.path.clone();
         let mut line = div()
             .id(gpui::SharedString::from(format!("json-tree-row-{index}")))
@@ -3992,11 +4082,19 @@ fn tree_body(
         ));
         line = line.child(div().text_color(theme.primary).child(row.key.clone()));
         if let Some(value) = &row.value {
+            // 叶子值按类型着色，与 Tauri `LeafValue` 一致。
+            let value_color = match row.kind {
+                TreeKind::String => theme.warning,
+                TreeKind::Number => theme.info,
+                TreeKind::Bool => theme.primary,
+                TreeKind::Null | TreeKind::Object | TreeKind::Array => theme.muted_foreground,
+            };
             line = line.child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_color(theme.muted_foreground)
+                    .text_color(value_color)
+                    .when(row.kind == TreeKind::Null, gpui::Styled::italic)
                     .child(value.clone()),
             );
         }
@@ -4224,6 +4322,18 @@ fn jsonpath_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) ->
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn collect_tree_caps_children_and_marks_hidden_count() {
+        let value = json!((0..1005).collect::<Vec<_>>());
+        let mut rows = Vec::new();
+        collect_tree(&value, "$", "$", 0, &HashSet::new(), &mut rows);
+        // 根 + 1000 个子节点 + 1 条省略提示。
+        assert_eq!(rows.len(), 1002);
+        let last = rows.last().expect("hidden row");
+        assert_eq!(last.hidden, 5);
+        assert!(!last.expandable);
+    }
 
     #[test]
     fn collect_stats_counts_nested_containers_and_leaf_types() {
