@@ -82,7 +82,10 @@
 - `e564745` feat(gpui): PDF 阅读器（元数据/逐页文本/导出）
 - `4ff1d38` feat(gpui): Office 阅读器（xlsx 表格/docx 文本/pptx 大纲）
 - `03a79a4` feat(gpui): 恢复三个目录入口与编辑器分类
-- 本轮门禁提交：验收文档、zip 特性收敛、解析 panic 隔离与目录脚本格式化
+- `4cb4cb3` fix(gpui): 文档解析 panic 隔离与 zip 特性收敛
+- `c776e4c` docs(gpui): 第十八轮验收记录（46 工具/525 测试/46 冒烟）
+- `92ccddb` feat(gpui): 文件关联与拖放按扩展名路由到文档工具
+- `97097d5` docs(gpui): 第十八轮验收补充（526 测试/文件路由/最终性能）
 
 ## 5. 验收结论
 
