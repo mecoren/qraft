@@ -15,6 +15,7 @@
 | 欢迎页 | 工具总数显示 46；最近/收藏/分类统计随目录派生 |
 | 搜索/命令面板 | 三个工具可被侧栏搜索、全局搜索与命令面板命中并打开 |
 | 工具注册 | `tool_views!` 注册 `MarkdownEditorView` / `PdfEditorView` / `OfficeEditorView`；`QRAFT_GPUI_TOOL` 可直接启动 |
+| 文件路由 | 启动参数 / 第二实例转发 / 整窗拖放按扩展名路由：`.pdf` → PDF，docx/xls/xlsx/ppt/pptx 等 → Office，`.md/.markdown` → Markdown，其余 → 文本编辑器 |
 | 门禁脚本 | `check-gpui-tools` 46/46；`gpui-smoke.ps1` 不再排除三个工具（46 项冒烟） |
 
 ### 1.2 Markdown 编辑器（CAP-04 CAP-B）
@@ -51,7 +52,7 @@
 | ---- | ---- |
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo clippy -p qraft-gpui --all-targets -- -D warnings` | 通过 |
-| `cargo test -p qraft-gpui` | **525 passed / 0 failed**（新增 28：Markdown 解析 11 + 编辑器 5 + PDF 4 + Office 6 + 目录恢复可见性 1 + 三工具无头渲染 1） |
+| `cargo test -p qraft-gpui` | **526 passed / 0 failed**（新增 29：Markdown 解析 11 + 编辑器 5 + PDF 4 + Office 6 + 目录恢复可见性 1 + 三工具无头渲染 1 + 扩展名路由 1） |
 | workspace `cargo test -p qraft -p qraft-core -p qraft-runtime --locked` | 通过 |
 | `pnpm test` | 190 文件 / **2217 用例** 通过 |
 | `pnpm typecheck` / `pnpm lint` | 通过；lint 0 error / 159 既有 warning |
@@ -59,7 +60,7 @@
 | 生成物 `--check`（theme/i18n/catalog/about/search/regex） | 全部一致 |
 | `check-gpui-tools` / `check-gpui-ledger --strict` | 46/46；台账通过 |
 | release 46 工具冒烟 | `TOTAL 46 FAIL 0` ×2（含 `pdf_editor` / `office_editor` / `markdown_editor`） |
-| 性能（release，系统空闲，稳定三轮） | first-frame 357 / 521 / 509 ms；external 513 / 510 / 522 ms；RSS 68.4 / 68.4 / 80.0 MB；空闲 CPU 0 / 0 / 0.47% |
+| 性能（release，系统空闲，稳定三轮） | first-frame 406 / 422 / 311 ms；external 541 / 407 / 358 ms；RSS 81.4 / 69.3 / 69.4 MB；空闲 CPU 0.31 / 0 / 0.16% |
 | 便携包 | `dist/gpui-portable-v0.3.8.zip` **21.1 MB**（新增解析器约 +1.3 MB） |
 
 ## 3. 仍存边界（书面登记）
@@ -87,6 +88,6 @@
 
 第十八轮把 Tauri 目录中最后三个可见入口恢复为 GPUI 可用工具：Markdown 交付源码 + 受限预览，PDF 交付元数据/逐页文本/导出，Office 交付 xlsx 表格/docx 文本/pptx 大纲；目录从 43 项回到 46 项，侧栏「编辑器」分类恢复。三个工具均在工具内常驻能力说明，页面渲染/Office 版式/Markdown WYSIWYG 等无 JS 运行时无法复刻的能力按 CAP-B 明确登记。
 
-门禁全绿：525 个 GPUI 测试、2217 个前端测试、46/46 工具 release 冒烟 ×2、性能稳定三轮 357–521 ms / 68–80 MB / ≤0.47% 空闲 CPU；便携包 21.1 MB。
+门禁全绿：526 个 GPUI 测试、2217 个前端测试、46/46 工具 release 冒烟 ×2、性能稳定三轮 311–422 ms / 69–81 MB / ≤0.31% 空闲 CPU；便携包 21.1 MB。新二进制首次运行曾出现 1.0–1.5 s / 8–11% 的 Defender 扫描读数，冷却三轮后回到上述稳定值。
 
 **保留边界**：PDF 页面渲染与表单/标注、Office 版式还原与写回、Markdown WYSIWYG/Mermaid/KaTeX/内联 HTML 渲染仍不在 GPUI 能力范围内；如后续必须完整对齐，需要引入 pdfium、OOXML 版式引擎或 ProseMirror 级富文本编辑器，属于独立立项。
