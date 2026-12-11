@@ -4,7 +4,7 @@
 > 状态：执行中（本计划即开工基线，不再等待逐项确认）
 > 上游依据：`00-master-plan.md`（架构/验收）、`01-ui-parity-inventory.md`（逐行台账）、`02-gpui-kit-api-map.md`（API 映射）、`04-capability-decision-table.md`（能力决策）
 > 参考基准：`C:\Develop\project\00_AI\Argus`（GPUI 视觉 / 组件 / 性能范式，唯一实现基准）
-> 布局基准：Qraft Tauri 壳（`src/` + `src-tauri`），信息架构与工具布局以它为准
+> 布局基准：Qraft Tauri 壳（`apps/desktop/src/` + `apps/desktop/src-tauri`），信息架构与工具布局以它为准
 
 ---
 
@@ -20,7 +20,7 @@
 | O2 | 无占位工具视图 | `ToolView::Empty` 仅出现在未知 id；`catalog::visible_tools()` 每项在 `ToolView::create` 有分支；脚本 `scripts/check-gpui-tools.mjs` 校验 |
 | O3 | 质量门禁全绿 | `cargo fmt --check` + `cargo clippy -p qraft-gpui --all-targets -- -D warnings` + `cargo test -p qraft-gpui` |
 | O4 | Tauri 侧零回归 | `pnpm test` + `cargo test`（根包 / core / runtime） |
-| O5 | 无 `todo!()` / `unimplemented!()` / 占位文案 | `rg 'todo!|unimplemented!|preview_notice' src-tauri/qraft-gpui/src` 零命中 |
+| O5 | 无 `todo!()` / `unimplemented!()` / 占位文案 | `rg 'todo!|unimplemented!|preview_notice' apps/desktop-gpui/src` 零命中 |
 | O6 | 每个工具至少 1 条纯逻辑单测（有逻辑的）| `cargo test -p qraft-gpui` 覆盖 43 工具逻辑模块 |
 
 ---

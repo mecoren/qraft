@@ -92,7 +92,7 @@ audience: 一年经验的开发者
 |----|----------|------|--------|
 | ~~内存分配器~~ | ✅ 已切换 mimalloc(2026-09-12,主二进制 Windows 目标;A/B 实测冷启动/空闲 CPU 持平,常驻 +2.8MB;`no-mimalloc` feature 供回归复测) | — | 已完成 |
 | 内存配额机制 | 无强制限制 | 工具内存配额 | P2 |
-| ~~IPC 性能基准~~ | ✅ 已建立(2026-09-12,`cargo bench --bench ipc_tool_path`:1MB 全路径 17.9–28.8ms < 50ms 达标;bench exe 需 comctl32 v6 manifest,见 `src-tauri/build.rs`) | — | 已完成 |
+| ~~IPC 性能基准~~ | ✅ 已建立(2026-09-12,`cargo bench --bench ipc_tool_path`:1MB 全路径 17.9–28.8ms < 50ms 达标;bench exe 需 comctl32 v6 manifest,见 `apps/desktop/src-tauri/build.rs`) | — | 已完成 |
 | ~~JSON 格式化前后端分流~~ | ✅ 已按实测重定(2026-09-19,阈值 200KB → 2 MiB)。后端 `cargo bench --bench json_formatter` 全路径:200KB 5.2ms / 1MB 26.8ms / 10MB 200.6ms;前端 V8 同文档(解析+序列化+统计):200KB 3.6ms / 1MB 24.6ms / 2MB 47.9ms / 5MB 125.7ms / 10MB 245.9ms。两侧吞吐相当,切点是**前端在主线程上跑**,2 MiB 把停顿压在 50ms 无感线内。同 work 的 `json_format_1mb` 与 `full/1mb` 相差 18.3 / 26.8ms,属同尺寸下的运行顺序噪声,不做优劣解读 | — | 已完成 |
 | Linux WebView 性能 | WebKitGTK 较慢 | 接近 Windows | P2 |
 | Rust 编译时间 | 较慢(debug) | <30s 增量编译 | P1 |
@@ -114,7 +114,7 @@ audience: 一年经验的开发者
 | ~~亮色主题~~ | ✅ 已实现(daylight 主题) | — | 已完成 |
 | ~~自定义强调色~~ | ✅ 已实现(用户可选 HEX 色) | — | 已完成 |
 | UI Token 全量化 | ✅ 已实现(字号/间距/动画/Monaco 主题色 token 化) | — | 已于 v0.1 完成 |
-| ~~命令面板模糊搜索~~ | ✅ 已实现(2026-09-12,自实现子序列打分替代 fuse.js 方案:子串优先档 + 缩写子序列兜档 + 相关度排序,命令面板/侧栏目录/全局搜索三处同口径;落地口径与原计划 fuse.js 的差异见 `src/lib/fuzzy-match.ts` 头注) | — | 已完成 |
+| ~~命令面板模糊搜索~~ | ✅ 已实现(2026-09-12,自实现子序列打分替代 fuse.js 方案:子串优先档 + 缩写子序列兜档 + 相关度排序,命令面板/侧栏目录/全局搜索三处同口径;落地口径与原计划 fuse.js 的差异见 `apps/desktop/src/lib/fuzzy-match.ts` 头注) | — | 已完成 |
 | 工具收藏分组 | 平铺 | 多级分组 | P2 |
 
 ### 3.3 风险清单

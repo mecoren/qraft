@@ -130,11 +130,11 @@ GPUI 0.11 的表格是**「委托驱动 + 行虚拟化」**模型，语义与 Qr
 
 | 能力 | Qraft 现状（file:line） | GPUI 0.11 能力（源码位置） | 结论 | 实现要点 | 里程碑 |
 | --- | --- | --- | --- | --- | --- |
-| JSON 数组表格（排序 + 2000 行截断） | `src/tools/JsonArrayTable.tsx:29`（`RENDER_LIMIT = 2000`）、`:36-37`（sortCol/sortDir）、`:61-66`（`sortTable` + `slice(0, RENDER_LIMIT)` 后直接渲染 DOM table） | `TableState`+`TableDelegate`（`comp:table/state.rs:215`、`delegate.rs:16`）；行虚拟化 `state.rs:2215` | **重建** | 删掉 2000 行截断，改为 `rows_count` 全量 + 虚拟化；排序走 `perform_sort`（`delegate.rs:29`）；列按 JSON key 动态生成 `Column`；超宽单元格按 `dense` 模式截断 + tooltip | M2 |
-| 文件夹分析结果表 | `src/tools/folder-analyzer/ScanResultsPanel.tsx:15`（shadcn `@/components/ui/table`）、`:81`（`scan-table-wrap` 滚动容器） | 同上；列宽 `column.rs:159`、`fit_col`（`state.rs:1344`） | **重建** | 结果行数可达十万级 → 必须虚拟化 + `visible_rows_changed`（`delegate.rs:258`）增量格式化文件大小 | M2 |
-| Excel/CSV 数据网格 | `src/tools/office/xlsxModel.ts`（工作表模型，经 `OfficeEditor.tsx` 渲染） | `TableState` 列/行选择（`state.rs:402/424`）、`ColumnSort`（`column.rs:287`） | **降级** | 只读网格（不做编辑/公式），列头 + 虚拟化；单元格宽高固定、文本截断 | M3 |
-| 文本对比行表 | `src/components/text-diff/TextDiffView.tsx:102` | 见 §6（专用 diff 组件） | 重建 | 不用通用表格，两栏同步滚动列表 | M3 |
-| 历史 / 最近列表 | `src/components/HistoryPanel.tsx:3`、`:23`（`useVirtualizer`）、`:26`（行高 56）、`:27`（`overscan: 8`） | `uniform_list`（`pre:elements/uniform_list.rs:22`） | 重建（见 §3） | 固定行高直接 uniform_list | M1 |
+| JSON 数组表格（排序 + 2000 行截断） | `apps/desktop/src/tools/JsonArrayTable.tsx:29`（`RENDER_LIMIT = 2000`）、`:36-37`（sortCol/sortDir）、`:61-66`（`sortTable` + `slice(0, RENDER_LIMIT)` 后直接渲染 DOM table） | `TableState`+`TableDelegate`（`comp:table/state.rs:215`、`delegate.rs:16`）；行虚拟化 `state.rs:2215` | **重建** | 删掉 2000 行截断，改为 `rows_count` 全量 + 虚拟化；排序走 `perform_sort`（`delegate.rs:29`）；列按 JSON key 动态生成 `Column`；超宽单元格按 `dense` 模式截断 + tooltip | M2 |
+| 文件夹分析结果表 | `apps/desktop/src/tools/folder-analyzer/ScanResultsPanel.tsx:15`（shadcn `@/components/ui/table`）、`:81`（`scan-table-wrap` 滚动容器） | 同上；列宽 `column.rs:159`、`fit_col`（`state.rs:1344`） | **重建** | 结果行数可达十万级 → 必须虚拟化 + `visible_rows_changed`（`delegate.rs:258`）增量格式化文件大小 | M2 |
+| Excel/CSV 数据网格 | `apps/desktop/src/tools/office/xlsxModel.ts`（工作表模型，经 `OfficeEditor.tsx` 渲染） | `TableState` 列/行选择（`state.rs:402/424`）、`ColumnSort`（`column.rs:287`） | **降级** | 只读网格（不做编辑/公式），列头 + 虚拟化；单元格宽高固定、文本截断 | M3 |
+| 文本对比行表 | `apps/desktop/src/components/text-diff/TextDiffView.tsx:102` | 见 §6（专用 diff 组件） | 重建 | 不用通用表格，两栏同步滚动列表 | M3 |
+| 历史 / 最近列表 | `apps/desktop/src/components/HistoryPanel.tsx:3`、`:23`（`useVirtualizer`）、`:26`（行高 56）、`:27`（`overscan: 8`） | `uniform_list`（`pre:elements/uniform_list.rs:22`） | 重建（见 §3） | 固定行高直接 uniform_list | M1 |
 | IP 解析结果表 | —（Qraft 现状为多行文本/键值面板，非表格；若后续要表格化） | 同上 | 待定 | 不阻塞迁移 | M4 |
 | 表格无障碍 | 无（DOM 天然可读） | `cell_label`/`row_label`（`delegate.rs:149/159`）+ `base:table.rs:69` ARIA | **重建** | 每个委托实现必须补 label，否则屏幕阅读器只读数字 | M2 |
 
@@ -182,11 +182,11 @@ GPUI 0.11 的表格是**「委托驱动 + 行虚拟化」**模型，语义与 Qr
 
 | 能力 | Qraft 现状（file:line） | GPUI 0.11 能力（源码位置） | 结论 | 实现要点 | 里程碑 |
 | --- | --- | --- | --- | --- | --- |
-| 历史面板（固定 56px 行） | `src/components/HistoryPanel.tsx:3`（`@tanstack/react-virtual`）、`:26`（`estimateSize: () => 56`）、`:27`（`overscan: 8`） | `uniform_list`（`pre:elements/uniform_list.rs:22`）+ `UniformListScrollHandle` | **直接替代** | 56px → `row_height`；overscan 用默认；分组标题用「非等高 hack → 改 `virtual_list`」 | M1 |
-| 重复检测结果（固定 30px 行，万级） | `src/tools/DuplicateDetector.tsx:20`、`:508`（注释：上万行仍流畅）、`:521`（`useVirtualizer`）、`:524`（`estimateSize: () => 30`） | `uniform_list` + 尺寸缓存（`cell_text` 范式） | **直接替代** | 30px 固定行 → uniform_list；行内高亮片段用 `Rope`/`SharedString` 预切片，禁止每帧重新 split | M2 |
-| 文本对比结果列表 | `src/components/text-diff/TextDiffView.tsx`（Monaco diff 内部虚拟滚动） | `virtual_list`（`base:virtual_list.rs:174`） | **重建** | 见 §6：行高随换行变化 → 变高列表 + 行测量缓存 | M3 |
-| 搜索/全局搜索列表 | `src/lib/search-index.ts` 消费方（结果面板，待定位具体组件） | `uniform_list` / `virtual_list` | 直接替代 | 结果带高亮区间时按 `RangeHighlight` 复用文本布局（`base:text/range_highlight.rs`） | M2 |
-| 文件树/侧栏列表 | `src/tools/code-editor-workspace/FolderTreeSection.tsx:233`（递归 `renderChildren`） | 扁平化 + `uniform_list`（见 §4） | 重建 | 目录项固定行高，天然适合 uniform_list | M2 |
+| 历史面板（固定 56px 行） | `apps/desktop/src/components/HistoryPanel.tsx:3`（`@tanstack/react-virtual`）、`:26`（`estimateSize: () => 56`）、`:27`（`overscan: 8`） | `uniform_list`（`pre:elements/uniform_list.rs:22`）+ `UniformListScrollHandle` | **直接替代** | 56px → `row_height`；overscan 用默认；分组标题用「非等高 hack → 改 `virtual_list`」 | M1 |
+| 重复检测结果（固定 30px 行，万级） | `apps/desktop/src/tools/DuplicateDetector.tsx:20`、`:508`（注释：上万行仍流畅）、`:521`（`useVirtualizer`）、`:524`（`estimateSize: () => 30`） | `uniform_list` + 尺寸缓存（`cell_text` 范式） | **直接替代** | 30px 固定行 → uniform_list；行内高亮片段用 `Rope`/`SharedString` 预切片，禁止每帧重新 split | M2 |
+| 文本对比结果列表 | `apps/desktop/src/components/text-diff/TextDiffView.tsx`（Monaco diff 内部虚拟滚动） | `virtual_list`（`base:virtual_list.rs:174`） | **重建** | 见 §6：行高随换行变化 → 变高列表 + 行测量缓存 | M3 |
+| 搜索/全局搜索列表 | `apps/desktop/src/lib/search-index.ts` 消费方（结果面板，待定位具体组件） | `uniform_list` / `virtual_list` | 直接替代 | 结果带高亮区间时按 `RangeHighlight` 复用文本布局（`base:text/range_highlight.rs`） | M2 |
+| 文件树/侧栏列表 | `apps/desktop/src/tools/code-editor-workspace/FolderTreeSection.tsx:233`（递归 `renderChildren`） | 扁平化 + `uniform_list`（见 §4） | 重建 | 目录项固定行高，天然适合 uniform_list | M2 |
 
 ---
 
@@ -214,11 +214,11 @@ GPUI 的树提供的是**「扁平化条目 + 深度」数据模型**（`TreeIte
 
 | 能力 | Qraft 现状（file:line） | GPUI 0.11 能力（源码位置） | 结论 | 实现要点 | 里程碑 |
 | --- | --- | --- | --- | --- | --- |
-| 文件树（懒加载 + 展开集合持久化） | `src/tools/code-editor-workspace/FolderTreeSection.tsx:49`（`expandedDirs`）、`:61`（`refreshKey` 清缓存）、`:167-175`（effect 按 expandedDirs 预取）、`:233-234`（`renderChildren(dirPath, depth)` 递归） | `TreeEntry` 扁平模型（`base:tree.rs:51-87`）+ `uniform_list` | **重建** | 自研 `flatten_tree(roots, expanded) -> Vec<TreeEntry>`；展开集合仍存 workspace store；预取由 `visible_rows_changed` 驱动（`comp:table/delegate.rs:258` 同款思路） | M2 |
-| 编辑器左侧栏（工具/文件列表） | `src/tools/code-editor-workspace/EditorLeftSidebar.tsx` | `comp:sidebar`（待验证）+ `uniform_list` | 重建（轻） | 侧栏只做布局壳，列表用列表组件 | M2 |
-| 侧栏宽度拖拽 | `src/tools/code-editor-workspace/SidebarResizeHandle.tsx` | `resizable`（§11） | 直接替代 | 见 §11 | M2 |
+| 文件树（懒加载 + 展开集合持久化） | `apps/desktop/src/tools/code-editor-workspace/FolderTreeSection.tsx:49`（`expandedDirs`）、`:61`（`refreshKey` 清缓存）、`:167-175`（effect 按 expandedDirs 预取）、`:233-234`（`renderChildren(dirPath, depth)` 递归） | `TreeEntry` 扁平模型（`base:tree.rs:51-87`）+ `uniform_list` | **重建** | 自研 `flatten_tree(roots, expanded) -> Vec<TreeEntry>`；展开集合仍存 workspace store；预取由 `visible_rows_changed` 驱动（`comp:table/delegate.rs:258` 同款思路） | M2 |
+| 编辑器左侧栏（工具/文件列表） | `apps/desktop/src/tools/code-editor-workspace/EditorLeftSidebar.tsx` | `comp:sidebar`（待验证）+ `uniform_list` | 重建（轻） | 侧栏只做布局壳，列表用列表组件 | M2 |
+| 侧栏宽度拖拽 | `apps/desktop/src/tools/code-editor-workspace/SidebarResizeHandle.tsx` | `resizable`（§11） | 直接替代 | 见 §11 | M2 |
 | 列表选择（多选/范围选） | Qraft 各列表内自管 `selectedId`/`Set` | `TableState::set_selection`（`state.rs:675`）+ `select_on_modifier_click`（`:396`）；列表层需自研 | 重建 | 选择态放上层 `Entity`，列表只读；Shift/Ctrl 语义在 `on_mouse_down` 里判 modifier | M2 |
-| 目录拖拽移动 | `src/tools/code-editor-workspace/fileOps.ts` / `TreeOperationDialogs.tsx` | `on_drag`（§12） | 重建 | 拖拽源 `on_drag` + 目标 `drop_listeners`，落点在行中缝/行内区分上下移 | M3 |
+| 目录拖拽移动 | `apps/desktop/src/tools/code-editor-workspace/fileOps.ts` / `TreeOperationDialogs.tsx` | `on_drag`（§12） | 重建 | 拖拽源 `on_drag` + 目标 `drop_listeners`，落点在行中缝/行内区分上下移 | M3 |
 
 ---
 
@@ -257,7 +257,7 @@ GPUI 0.11 **有**一个可用的代码编辑器内核：`input::EditorState`（�
 
 ### 5.3 Qraft `CodeEditor` props 契约逐项映射
 
-> props 定义：`src/components/ui/code-editor.tsx:155`（`CodeEditorProps`），下列行号为该文件内各字段所在行。
+> props 定义：`apps/desktop/src/components/ui/code-editor.tsx:155`（`CodeEditorProps`），下列行号为该文件内各字段所在行。
 
 | props（行号） | 语义 | GPUI 对位 | 判定 |
 | --- | --- | --- | --- |
@@ -308,10 +308,10 @@ GPUI 0.11 **有**一个可用的代码编辑器内核：`input::EditorState`（�
 ### 5.5 大文件（10 万行）策略
 
 Qraft 已有成熟方案可直接平移语义：
-- 现状：`src/tools/code-editor-workspace/LargeFileViewer.tsx:8`（注释：行内容按需 `fs_read_file_lines` 拉取行窗口）、`:75`（`createWindowCachePool(CACHE_WINDOWS, CACHE_FILES)`）、`:200-232`（按 `visibleUnits` 计算窗口并预取）；扫描侧 `useLargeFileScan.ts` + Rust `commands/fs_large_file.rs`（行索引 + 锚点窗口）。
+- 现状：`apps/desktop/src/tools/code-editor-workspace/LargeFileViewer.tsx:8`（注释：行内容按需 `fs_read_file_lines` 拉取行窗口）、`:75`（`createWindowCachePool(CACHE_WINDOWS, CACHE_FILES)`）、`:200-232`（按 `visibleUnits` 计算窗口并预取）；扫描侧 `useLargeFileScan.ts` + Rust `commands/fs_large_file.rs`（行索引 + 锚点窗口）。
 - GPUI 侧：**保留「行索引 + 行窗口缓存池」**，渲染换 `virtual_list`（变高/固定行高皆可），滚动时对未命中窗口发异步请求；命中缓存直接出元素。只读模式下 `Editor::readonly`（`editor.rs:93`）足够；可编辑模式需 `Rope` 全量载入（10 万行内可接受，超过则拒绝编辑）。
 
-### 5.6 自研模块拆分建议（`src/editor/`）
+### 5.6 自研模块拆分建议（`apps/desktop/src/editor/`）
 
 | 文件 | 职责 | 依赖 |
 | --- | --- | --- |
@@ -341,11 +341,11 @@ Qraft 已有成熟方案可直接平移语义：
 
 | 能力 | Qraft 现状（file:line） | GPUI 0.11 | 判定 |
 | --- | --- | --- | --- |
-| 行对齐算法 | `src/components/text-diff/diff-service.ts:69`（`new Worker('./diff.worker.ts')`，jsdiff 跑在 worker）；`monaco-diff-service.ts`（Monaco diff 计算行区间映射） | 无内置 diff 算法；`similar` crate 可用（`similar-2.7.0` 在注册表） | **重建** |
-| 并排渲染 | `src/components/text-diff/TextDiffView.tsx:102`（`TextDiffViewProps`）+ `monaco-diff-service.ts:160`（`renderSideBySide: true`） | `comp:diff` 提供只读 Split/Unified | 重建（UI 自研，可借组件） |
+| 行对齐算法 | `apps/desktop/src/components/text-diff/diff-service.ts:69`（`new Worker('./diff.worker.ts')`，jsdiff 跑在 worker）；`monaco-diff-service.ts`（Monaco diff 计算行区间映射） | 无内置 diff 算法；`similar` crate 可用（`similar-2.7.0` 在注册表） | **重建** |
+| 并排渲染 | `apps/desktop/src/components/text-diff/TextDiffView.tsx:102`（`TextDiffViewProps`）+ `monaco-diff-service.ts:160`（`renderSideBySide: true`） | `comp:diff` 提供只读 Split/Unified | 重建（UI 自研，可借组件） |
 | 内联（Inline）模式 | `TextDiffViewProps.defaultInline`（`TextDiffView.tsx:118`） | `comp:diff` 支持 Unified（待验证具体开关） | 重建 / 部分替代 |
 | 折叠相同块 | 有（展开上下文） | 无 | **自研** |
-| 块级复制到对侧 | `TextDiffViewProps.onCopyBlock`（`TextDiffView.tsx:130`） | 无 | **自研** |
+| 块级复制到对侧 | `TextDiffViewProps.onCopyBlock`（`TextDiffView.tsx:90`） | 无 | **自研** |
 | 差异快照/导出补丁 | `onDiffSnapshot`（`TextDiffView.tsx:136`）+ 调用方导出 | 无 | **自研** |
 | 两侧可编辑 | 两侧都是可编辑 Monaco | `comp:diff` 只读 | **自研** |
 | 统计（+x/-y）与导航 | 有 | 无 | 自研（薄） |
@@ -403,7 +403,7 @@ Qraft 已有成熟方案可直接平移语义：
 
 ### 7.3 Qraft `markdown-editor` 迁移方案
 
-现状：`src/tools/markdown-editor/MarkdownEditor.tsx:19-27`（tiptap：`@tiptap/react` + StarterKit + TaskList/TaskItem + Table 系列 + Placeholder）；`extensions.ts`；`markdown-doc.ts`；`tiptap-spike.test.ts` 覆盖往返；测试里 mock 了 `renderMermaidIn` 与 KaTeX 渲染（全前端、依赖 DOM）。
+现状：`apps/desktop/src/tools/markdown-editor/MarkdownEditor.tsx:19-27`（tiptap：`@tiptap/react` + StarterKit + TaskList/TaskItem + Table 系列 + Placeholder）；`extensions.ts`；`markdown-doc.ts`；`tiptap-spike.test.ts` 覆盖往返；测试里 mock 了 `renderMermaidIn` 与 KaTeX 渲染（全前端、依赖 DOM）。
 
 | 能力 | Qraft 现状 | GPUI 0.11 | 判定 | 方案 |
 | --- | --- | --- | --- | --- |
@@ -445,13 +445,13 @@ Qraft 已有成熟方案可直接平移语义：
 
 | 能力 | Qraft 现状（file:line） | GPUI 0.11 能力（源码位置） | 结论 | 实现要点 | 里程碑 |
 | --- | --- | --- | --- | --- | --- |
-| 图片格式转换（含缩放/背景合成） | `src/tools/ImageConverter.tsx:2`（canvas 重编码）、`:172`（`canvas` 转换）、`:181-184`（`createElement('canvas')` + `getContext('2d')`） | `image 0.25` + `resvg` + `RenderImage::new`（`pre:assets.rs:59`） | **重建** | Rust 侧解码→缩放（`image::imageops`）→编码；预览用 `img(Arc<RenderImage>)`；GIF→WebP 同理 | M2 |
-| 二维码生成 | `src/tools/QrcodeTool.tsx:18`（`import QRCode from 'qrcode'`）、`:40-42`（canvas 读取图片尺寸做对比图） | `qrcode-0.14.1` 生成 + `resvg` 出 SVG/PNG + `img` 预览 | **重建** | 生成走 Rust（Rust 版已存在 `qrcode` crate，无 IPC 往返延迟问题）；预览直接 `img` | M2 |
+| 图片格式转换（含缩放/背景合成） | `apps/desktop/src/tools/ImageConverter.tsx:2`（canvas 重编码）、`:172`（`canvas` 转换）、`:181-184`（`createElement('canvas')` + `getContext('2d')`） | `image 0.25` + `resvg` + `RenderImage::new`（`pre:assets.rs:59`） | **重建** | Rust 侧解码→缩放（`image::imageops`）→编码；预览用 `img(Arc<RenderImage>)`；GIF→WebP 同理 | M2 |
+| 二维码生成 | `apps/desktop/src/tools/QrcodeTool.tsx:18`（`import QRCode from 'qrcode'`）、`:40-42`（canvas 读取图片尺寸做对比图） | `qrcode-0.14.1` 生成 + `resvg` 出 SVG/PNG + `img` 预览 | **重建** | 生成走 Rust（Rust 版已存在 `qrcode` crate，无 IPC 往返延迟问题）；预览直接 `img` | M2 |
 | 二维码识别（截图解析） | 前端 `jsQR`（同类库） | `rqrr-0.7.1` | 重建 | Rust 解码，返回文本 + 定位框坐标供叠加绘制 | M2 |
-| 色盲模拟（像素矩阵） | `src/tools/ColorBlindnessSimulator.tsx:2`（canvas 像素级颜色矩阵）、`:109-115`（`getImageData(0,0,w,h)`） | 自研 RGBA 矩阵 + `RenderImage` | **重建** | Rust 逐像素矩阵后回传 RGBA，预览用 `img`；滑动对比用双图层 | M3 |
-| PNG 压缩 | `src/tools/PngCompressor.tsx:34`（`invokeCommand`）、`:128/:168`（`png_compress` 命令） | 已是 Rust（`src-tauri` `media/png`），GPUI 侧直接调 crate | 直接替代 | 去掉 IPC 层，直接函数调用 + `background_executor` | M1 |
+| 色盲模拟（像素矩阵） | `apps/desktop/src/tools/ColorBlindnessSimulator.tsx:2`（canvas 像素级颜色矩阵）、`:109-115`（`getImageData(0,0,w,h)`） | 自研 RGBA 矩阵 + `RenderImage` | **重建** | Rust 逐像素矩阵后回传 RGBA，预览用 `img`；滑动对比用双图层 | M3 |
+| PNG 压缩 | `apps/desktop/src/tools/PngCompressor.tsx:34`（`invokeCommand`）、`:128/:168`（`png_compress` 命令） | 已是 Rust（`apps/desktop/src-tauri` `media/png`），GPUI 侧直接调 crate | 直接替代 | 去掉 IPC 层，直接函数调用 + `background_executor` | M1 |
 | 图片元数据（EXIF/尺寸/色彩） | 前端解析（`image_metadata` 工具） | Rust `image` + EXIF crate（版本待验证） | 降级 | 只读展示；不保证全 EXIF 标签 | M3 |
-| 视频转 GIF | `src/tools/VideoToGif.tsx:4-6`（前端 `<video>` 抽帧 + canvas `drawImage` 取 RGBA，Rust `gif_encode` 编码）、`:35-38`（`invokeCommand`） | 无 `<video>`；抽帧需外部 ffmpeg sidecar | **降级 / 砍** | 方案 A：内置 ffmpeg 二进制抽帧（体积 +40MB）；方案 B：仅支持已导出的帧序列；建议 M4 再评估 | M4 |
+| 视频转 GIF | `apps/desktop/src/tools/VideoToGif.tsx:4-6`（前端 `<video>` 抽帧 + canvas `drawImage` 取 RGBA，Rust `gif_encode` 编码）、`:35-38`（`invokeCommand`） | 无 `<video>`；抽帧需外部 ffmpeg sidecar | **降级 / 砍** | 方案 A：内置 ffmpeg 二进制抽帧（体积 +40MB）；方案 B：仅支持已导出的帧序列；建议 M4 再评估 | M4 |
 | 图表（folder_analyzer 占比图等） | ECharts/自绘 SVG（前端） | `comp:chart` / `base:plot`（待验证 API） | 重建 / 直接替代 | 简单柱状/环形自绘 div；复杂图表用 plot | M3 |
 | 图标（SVG） | lucide-react | `svg()` 元素 + `resvg` | 直接替代 | 内联 SVG（Qraft 图标可转 `include_str!` 静态资源） | M1 |
 
@@ -491,11 +491,11 @@ GPUI 生态**没有** PDF/Office 渲染组件，两者都是「重建」。PDF �
 
 | 能力 | Qraft 现状（file:line） | GPUI 0.11 能力 | 结论 | 实现要点 | 里程碑 |
 | --- | --- | --- | --- | --- | --- |
-| PDF 阅读/编辑 | `src/tools/pdf/PdfEditor.tsx`、`pdfOps.ts`、`pdfOverlay.ts`、`pdfForm.ts`、`pdfDocsStore.ts`（pdf.js） | 无内置 | **重建** | pdfium 渲染到 `RenderImage`；页面虚拟化（同 §3 `virtual_list`）；文本层选择 + 搜索；表单/标注降级 | M3 |
+| PDF 阅读/编辑 | `apps/desktop/src/tools/pdf/PdfEditor.tsx`、`pdfOps.ts`、`pdfOverlay.ts`、`pdfForm.ts`、`pdfDocsStore.ts`（pdf.js） | 无内置 | **重建** | pdfium 渲染到 `RenderImage`；页面虚拟化（同 §3 `virtual_list`）；文本层选择 + 搜索；表单/标注降级 | M3 |
 | PDF 缩略图/目录 | 同上（pdf.js outline） | 无 | 重建 | 低 DPI 批量渲染 + 缓存池 | M3 |
-| XLSX 只读 | `src/tools/office/xlsxModel.ts` + `OfficeEditor.tsx` | `calamine` | 重建 | 表/行/列 → `TableState`（§2），公式只读值 | M3 |
-| DOCX 只读 | `src/tools/office/docxRender.ts`、`docxEdit.ts` | 无 | 重建/降级 | 段落 + 内联样式映射到 `TextView` 的富文本流；复杂版式降级 | M3 |
-| PPTX | `src/tools/office/pptxModel.ts` | 无 | **砍掉** | 只保留「导入为缩略图」的降级路径 | M5 |
+| XLSX 只读 | `apps/desktop/src/tools/office/xlsxModel.ts` + `OfficeEditor.tsx` | `calamine` | 重建 | 表/行/列 → `TableState`（§2），公式只读值 | M3 |
+| DOCX 只读 | `apps/desktop/src/tools/office/docxRender.ts`、`docxEdit.ts` | 无 | 重建/降级 | 段落 + 内联样式映射到 `TextView` 的富文本流；复杂版式降级 | M3 |
+| PPTX | `apps/desktop/src/tools/office/pptxModel.ts` | 无 | **砍掉** | 只保留「导入为缩略图」的降级路径 | M5 |
 | Office 编辑 | docx/xlsx 编辑 | 无 | **砍掉** | 只读预览 + 提示用户用外部应用 | M5 |
 
 ---
@@ -523,7 +523,7 @@ GPUI 生态**没有** PDF/Office 渲染组件，两者都是「重建」。PDF �
 
 | 能力 | Qraft 现状 | GPUI 0.11 | 判定 | 要点 |
 | --- | --- | --- | --- | --- |
-| 全局 UI 字体族/字号 | `src/store/config` + `globals.css` 字体 token（跟随设置） | `theme.font_family` + `Styled::font_family`（`styled.rs:708`） | 直接替代 | 启动时 `add_fonts` 注册打包字体 |
+| 全局 UI 字体族/字号 | `apps/desktop/src/store/config` + `globals.css` 字体 token（跟随设置） | `theme.font_family` + `Styled::font_family`（`styled.rs:708`） | 直接替代 | 启动时 `add_fonts` 注册打包字体 |
 | 编辑器 mono 字体 | Monaco 配置 `fontFamily/fontSize` | `add_fonts`（`text_system.rs:301`）+ `font_family` + `text_size` + `line_height` | 直接替代 | 自研 `GutterStyle::with_line_number_font_family`（`gutter_style.rs:153`）对齐行号大小 |
 | 等宽/比例混排（AGENTS.md 字体分工） | CSS `font-mono` 仅编辑器/技术只读 | 元素级 `font_family` | 直接替代 | 遵守现有分工：编辑/哈希/IP 用 mono，其余 UI 字体 |
 | 行高/行距 | Monaco `lineHeight` | `line_height`（`styled.rs:740`） | 直接替代 | 行高变化需失效文本布局缓存（代际戳） |
@@ -554,7 +554,7 @@ GPUI 生态**没有** PDF/Office 渲染组件，两者都是「重建」。PDF �
 | 能力 | Qraft 现状（file:line） | GPUI 0.11 能力 | 结论 | 要点 | 里程碑 |
 | --- | --- | --- | --- | --- | --- |
 | 左右分栏（工具主区统一契约） | `ResizablePanelGroup orientation="horizontal"`（AGENTS.md 规定；`react-resizable-panels`） | `resizable`（`base:resizable/`） | **直接替代** | Qraft 用字符串百分比（`defaultSize="50"`），GPUI 需换算为 flex 比例；`minSize` 对应最小像素 | M1 |
-| 侧栏宽度拖拽 | `src/tools/code-editor-workspace/SidebarResizeHandle.tsx` | resizable 单面板 | 直接替代 | 宽度持久化到 workspace store | M2 |
+| 侧栏宽度拖拽 | `apps/desktop/src/tools/code-editor-workspace/SidebarResizeHandle.tsx` | resizable 单面板 | 直接替代 | 宽度持久化到 workspace store | M2 |
 | 满高滚动区（结果面板） | AGENTS.md「outline」+ `min-h-0 flex-1 overflow-auto`（禁 Radix ScrollArea） | `overflow_y_scroll` + `ScrollHandle` | 直接替代 | 无 Radix 包裹问题，天然正确 | M1 |
 | 空态双向居中 | AGENTS.md 空态规范（`items-center justify-center`） | `flex().items_center().justify_center()` | 直接替代 | 无 table 包裹塌缩问题 | M1 |
 | 底部状态栏 | 各面板 `border-t px-2 py-0.5 text-xs` | `comp:status_bar`（存在，API 待验证）或自绘 | 直接替代 | | M2 |
@@ -585,7 +585,7 @@ GPUI 的拖拽是**「值 + 拖拽视图」**模型：`on_drag(value, constructo
 
 | 能力 | Qraft 现状（file:line） | GPUI 0.11 能力 | 结论 | 要点 | 里程碑 |
 | --- | --- | --- | --- | --- | --- |
-| 拖文件到工具（图片/PDF/代码编辑器） | `acceptFileDrop` props（`code-editor.tsx:338`）；Tauri `fs_authorize_dropped_paths`（`src-tauri/src/lib.rs:283`） | `ExternalPaths`（`interactive.rs:715`）+ `FileDropEvent`（`:758`）+ `on_file_drop_exit`（`div.rs:338`） | **重建（薄）** | 收到 `ExternalPaths` 后直接读文件；权限模型改为「进程内读」→ 需保留路径校验（拒绝符号链接/超长路径） | M2 |
+| 拖文件到工具（图片/PDF/代码编辑器） | `acceptFileDrop` props（`code-editor.tsx:338`）；Tauri `fs_authorize_dropped_paths`（`apps/desktop/src-tauri/src/main.rs:243`） | `ExternalPaths`（`interactive.rs:715`）+ `FileDropEvent`（`:758`）+ `on_file_drop_exit`（`div.rs:338`） | **重建（薄）** | 收到 `ExternalPaths` 后直接读文件；权限模型改为「进程内读」→ 需保留路径校验（拒绝符号链接/超长路径） | M2 |
 | 拖拽分栏 | 拖拽手柄（`react-resizable-panels` 内置） | `resizable`（§11） | 直接替代 | | M1 |
 | 拖拽 tab 重排 | `EditorTabsBar.tsx` / `TabContextMenu.tsx` | `on_drag` + drop | 重建 | 拖拽值 = tab id；目标行中缝判定 | M3 |
 | 拖拽目录移动 | `fileOps.ts` + `TreeOperationDialogs.tsx` | `on_drag` + drop | 重建 | 禁止拖入自身子树（需祖先判定） | M3 |

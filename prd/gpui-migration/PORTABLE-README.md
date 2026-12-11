@@ -40,7 +40,7 @@
 ## 验证
 
 ```bash
-cd src-tauri
+cd apps/desktop/src-tauri
 cargo test -p qraft-gpui -p qraft-runtime -p qraft-core
 cargo clippy -p qraft-gpui --all-targets -- -D warnings
 node scripts/check-gpui-tools.mjs

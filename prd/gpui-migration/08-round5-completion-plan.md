@@ -1,7 +1,7 @@
 # Qraft GPUI 第五轮平价收口计划（v5.0）
 
 > 日期：2026-12-07 · 基线：`main` @ `9530b3d`（编辑器第四轮收口，43 工具视图接入）
-> 参考：布局/交互/功能以 Qraft Tauri 壳（`src/` + `src-tauri`）为准；组件工艺、动效与性能范式以
+> 参考：布局/交互/功能以 Qraft Tauri 壳（`apps/desktop/src/` + `apps/desktop/src-tauri`）为准；组件工艺、动效与性能范式以
 > `C:\Develop\project\00_AI\Argus` 为唯一参照（Argus 为 AGPL-3.0，仅移植规范与手法，不拷源码）。
 >
 > 范围沿用 2026-12-04 的能力决策：PDF / Office / Markdown 三工具在 GPUI 侧保持砍掉
@@ -171,7 +171,7 @@
 - **列表**：一律 `uniform_list`，行高固定；10 万行只渲染窗口；render 内不做 IO。
 - **持久化**：`config.json` 已发布字段与 `tool_prefs.<slot>` 不变；GPUI 专属偏好进 `prefs.json`；
   写入走 runtime 原子存储；hydrate 完成前不覆盖用户操作。
-- **i18n**：zh-CN 源 + en-US 同步；新文案先进 `src/i18n/locales/**` 再跑 `gen-gpui-i18n.mjs`。
+- **i18n**：zh-CN 源 + en-US 同步；新文案先进 `apps/desktop/src/i18n/locales/**` 再跑 `gen-gpui-i18n.mjs`。
 - **测试**：纯逻辑单测放模块内；交互/状态用 GPUI 无头测试；UI 视觉用截图对照。
 - **提交**：每阶段一次；信息 `feat(gpui): …` / `fix(gpui): …` / `refactor(gpui): …` / `perf(gpui): …`；
   用户本轮要求直接进 `main`。
@@ -193,7 +193,7 @@
 
 ## 7. 本轮不做
 
-- 不删除/回退 Tauri 壳；不修改 `src/` 前端行为。
+- 不删除/回退 Tauri 壳；不修改 `apps/desktop/src/` 前端行为。
 - 不新增 toolId；不迁移收藏/最近使用持久化格式。
 - 不做 PDF/Office/Markdown（沿用已批准能力决策）。
 - 不重写 GPUI Kit 自身组件；缺口以本仓库薄封装补齐。

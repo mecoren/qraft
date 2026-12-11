@@ -1,0 +1,155 @@
+[package]
+name = "qraft-gpui"
+version = "0.3.8"
+description = "Qraft native desktop shell (GPUI Kit)"
+authors = ["Qraft Team"]
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+# 独立 workspace：GPUI 依赖图与后端 crates 分离，避免拖慢根 workspace 的
+# cargo test / clippy；后端 crate 仍以 ../../crates 路径依赖共享。
+[workspace]
+
+[[bin]]
+name = "qraft-gpui"
+path = "src/main.rs"
+
+# Windows 优先交付。macOS/Linux 在 M8 前是可编译平台 stub（不链接 GPUI），
+# 这样 CI 的非 Windows job 不依赖 Vulkan/X11 系统库，也不会因为平台缺失变红。
+[target.'cfg(windows)'.dependencies]
+# 唯一直接依赖：gpui-kit 把 gpui-pre / gpui-base / gpui-component 钉在同一组版本上。
+# 不要直接依赖 gpui-pre：升级时三者必须一起动。
+gpui = { package = "gpui-kit", version = "=0.12.0", features = ["syntect"] }
+qraft-core = { path = "../../crates/qraft-core" }
+qraft-runtime = { path = "../../crates/qraft-runtime" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# 工具执行仍在 Tokio 上跑（qraft-core 的 timeout/cancellation 依赖 tokio）；
+# GPUI 侧只 await oneshot，不把 Tokio runtime 泄漏进 UI 线程。
+tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7"
+# 流式工具事件流（folder analyzer 等）需要 StreamExt；与 qraft-core 同版本。
+futures = "0.3"
+async-trait = "0.1"
+# M3 纯前端工具的 Rust 侧算法（与 TS 实现同语义）。
+base64 = "0.22"
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+rand = "0.8"
+num-bigint = "0.4"
+num-traits = "0.2"
+serde_yaml = "0.9"
+toml = { version = "0.8", features = ["preserve_order"] }
+quick-xml = "0.38"
+# Markdown / PDF / Office 阅读器（第十八轮恢复的目录入口）。
+pulldown-cmark = "0.13"
+lopdf = "0.48"
+calamine = "0.40"
+# docx/pptx 只需要 deflate：不启用 bzip2/zstd/lzma/aes，避免无谓的体积与攻击面。
+zip = { version = "9", default-features = false, features = ["deflate"] }
+# SQL 方言格式化：npm sql-formatter 的 Rust 移植；本地 vendor 补丁补齐 12 方言词法。
+sqlformat = "0.5"
+# 真实 XSD 1.0 / 1.1 校验（纯 Rust，替代 Tauri 侧 libxml2 WASM）；
+# xsd11 启用 xs:assert / type alternatives 与内置 XPath 2.0 引擎。
+xsd-schema = { version = "0.4", features = ["xsd11"] }
+aes-gcm = "0.10"
+pbkdf2 = "0.12"
+chrono = "0.4"
+# 本地时区 IANA 名称（设置/时间戳工具展示；gpui 侧无 Intl）。
+iana-time-zone = "0.1"
+# Cron 解析器的时区选择（与 Tauri 版 cron-parser 的 Intl 时区一致）
+chrono-tz = "0.10"
+# M2 剪贴板检测条轮询。
+arboard = "3"
+# M4/M5/M7 工具:压缩、diff、文件选择、图片、二维码、GIF。
+flate2 = "1"
+similar = "2.7"
+rfd = "0.16"
+image = { version = "0.25", default-features = false, features = [
+    "png",
+    "jpeg",
+    "webp",
+    "gif",
+    "bmp",
+    "tiff",
+] }
+png = "0.17"
+oxipng = { version = "9", default-features = false, features = ["parallel", "zopfli"] }
+gif = "0.13"
+qrcode = "0.14"
+rqrr = "0.7"
+# JSONPath / JMESPath 查询（JSON 格式化器工作区）
+jsonpath-rust = "1.0"
+jmespath = "0.5"
+regex = "1"
+# Regex Lab 解释树 / 错误位置（与 Tauri 侧 regex_lab 同一解析器）。
+regex-syntax = "0.8"
+# 单实例命名 mutex 与「已在运行」提示框；只在 Windows 目标编译。
+# raw-window-handle 用于取 HWND 设置 DWM 暗色（Mica 跟随显式暗色调色板）。
+raw-window-handle = "0.6"
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_Security",
+    "Win32_UI_Input_Ime",
+    "Win32_UI_Shell",
+    "Win32_UI_HiDpi",
+] }
+# 更新检查（GitHub Releases latest.json）；仅出网到更新源，符合本地优先白名单。
+image-webp = "0.2.5"
+minisign-verify = "0.3"
+ureq = "2"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# 同一包在测试构建里启用 test-support；正常二进制不受影响。
+gpui = { package = "gpui-kit", version = "=0.12.0", features = ["test-support", "syntect"] }
+tempfile = "3.10"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+dbg_macro = "deny"
+print_stdout = "deny"
+
+# 独立 workspace 不继承根 profile，按原 src-tauri workspace 口径复制。
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+# executor catch_unwind 隔离要求 unwind
+panic = "unwind"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+# GPUI 0.3.15 的本地补丁快照（来源见 vendor/gpui-pre/ARGUS-PATCHES.md）：
+# Windows 按需帧时钟（空闲不再每 vblank 重绘）与绘制期 paint_transform。
+# gpui-kit 0.12 锁定 gpui-pre 0.3.15；独立 workspace 必须自带 patch。
+[patch.crates-io]
+gpui-pre = { path = "../../vendor/gpui-pre" }
+gpui-pre-windows = { path = "../../vendor/gpui-pre-windows" }
+# SQL 方言词法数据（npm sql-formatter 15.x 的 clause 集），排版仍由 0.5.1 完成。
+sqlformat = { path = "../../vendor/sqlformat" }

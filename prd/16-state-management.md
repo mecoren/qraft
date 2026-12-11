@@ -101,7 +101,7 @@ graph TB
 #### Zustand Store 设计
 
 ```typescript
-// src/store/configStore.ts
+// apps/desktop/src/store/configStore.ts
 
 import { create } from 'zustand';
 
@@ -157,7 +157,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
 #### Session Store（UI 临时状态）
 
 ```typescript
-// src/store/sessionStore.ts
+// apps/desktop/src/store/sessionStore.ts
 
 import { create } from 'zustand';
 
@@ -203,7 +203,7 @@ export const useSessionStore = create<SessionState>((set) => ({
 #### 工具执行状态 Store
 
 ```typescript
-// src/store/toolExecutionStore.ts
+// apps/desktop/src/store/toolExecutionStore.ts
 
 import { create } from 'zustand';
 
@@ -265,7 +265,7 @@ export const useToolExecutionStore = create<ToolExecutionState>((set) => ({
 #### 历史 Store
 
 ```typescript
-// src/store/historyStore.ts
+// apps/desktop/src/store/historyStore.ts
 
 import { create } from 'zustand';
 
@@ -313,7 +313,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
 #### ConfigStore 实现
 
 ```rust
-// src-tauri/src/store/config.rs
+// crates/qraft-tauri/src/store/config.rs
 
 use std::path::PathBuf;
 use async_trait::async_trait;
@@ -393,7 +393,7 @@ pub fn workspace_path() -> Result<PathBuf, ConfigError> { Ok(config_dir()?.join(
 #### WorkspaceStore 实现
 
 ```rust
-// src-tauri/src/store/workspace.rs
+// crates/qraft-tauri/src/store/workspace.rs
 
 pub struct WorkspaceStore {
     workspace: RwLock<Workspace>,
@@ -466,7 +466,7 @@ stateDiagram-v2
 #### Hook 封装
 
 ```typescript
-// src/hooks/useToolExecution.ts
+// apps/desktop/src/hooks/useToolExecution.ts
 
 import { useCallback, useState } from 'react';
 import { invokeCommand, CommandError } from '@/lib/ipc';
@@ -538,7 +538,7 @@ export function useToolExecution(toolId: string): UseToolExecutionResult {
 #### 实现示例
 
 ```typescript
-// src/hooks/useClipboardFill.ts
+// apps/desktop/src/hooks/useClipboardFill.ts
 
 import { invokeCommand } from '@/lib/ipc';
 

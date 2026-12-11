@@ -22,9 +22,9 @@
 
 **Files:**
 
-- Create: `src/lib/idle-prefetch.ts`
-- Modify: `src/main.tsx`(挂载后调用)
-- Test: `src/lib/idle-prefetch.test.ts`
+- Create: `apps/desktop/src/lib/idle-prefetch.ts`
+- Modify: `apps/desktop/src/main.tsx`(挂载后调用)
+- Test: `apps/desktop/src/lib/idle-prefetch.test.ts`
 
 **Interfaces:**
 
@@ -32,7 +32,7 @@
 
 - [ ] **Step 1: 写失败测试**
 
-创建 `src/lib/idle-prefetch.test.ts`:
+创建 `apps/desktop/src/lib/idle-prefetch.test.ts`:
 
 ```ts
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -84,12 +84,12 @@ describe('idle-prefetch', () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `pnpm test -- src/lib/idle-prefetch.test.ts`
+Run: `pnpm test -- apps/desktop/src/lib/idle-prefetch.test.ts`
 Expected: FAIL(模块不存在)
 
 - [ ] **Step 3: 实现**
 
-创建 `src/lib/idle-prefetch.ts`:
+创建 `apps/desktop/src/lib/idle-prefetch.ts`:
 
 ```ts
 /**
@@ -122,7 +122,7 @@ export function scheduleIdlePrefetch(options?: { delayMs?: number }): void {
 }
 ```
 
-创建 `src/lib/idle-prefetch-loaders.ts`:
+创建 `apps/desktop/src/lib/idle-prefetch-loaders.ts`:
 
 ```ts
 /**
@@ -134,7 +134,7 @@ export const PREFETCH_LOADERS: Array<() => Promise<unknown>> = [
 ];
 ```
 
-`src/main.tsx` 在应用挂载语句之后追加:
+`apps/desktop/src/main.tsx` 在应用挂载语句之后追加:
 
 ```ts
 import { scheduleIdlePrefetch } from '@/lib/idle-prefetch';
@@ -144,13 +144,13 @@ scheduleIdlePrefetch();
 
 - [ ] **Step 4: 验证**
 
-Run: `pnpm test -- src/lib/idle-prefetch.test.ts && pnpm typecheck && pnpm lint`
+Run: `pnpm test -- apps/desktop/src/lib/idle-prefetch.test.ts && pnpm typecheck && pnpm lint`
 Expected: PASS;`pnpm build` 后 dist 中 markdown/mermaid 相关 chunk 仍存在(未被合并进入口)
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/lib/idle-prefetch.ts src/lib/idle-prefetch-loaders.ts src/main.tsx src/lib/idle-prefetch.test.ts
+git add apps/desktop/src/lib/idle-prefetch.ts apps/desktop/src/lib/idle-prefetch-loaders.ts apps/desktop/src/main.tsx apps/desktop/src/lib/idle-prefetch.test.ts
 git commit -m "perf(prefetch): 空闲期预取 Markdown 工具重型 chunk,消除首访尖峰"
 ```
 
@@ -160,8 +160,8 @@ git commit -m "perf(prefetch): 空闲期预取 Markdown 工具重型 chunk,消�
 
 **Files:**
 
-- Create: `src/store/handoffStore.ts`
-- Test: `src/store/handoffStore.test.ts`
+- Create: `apps/desktop/src/store/handoffStore.ts`
+- Test: `apps/desktop/src/store/handoffStore.test.ts`
 
 **Interfaces:**
 
@@ -172,7 +172,7 @@ git commit -m "perf(prefetch): 空闲期预取 Markdown 工具重型 chunk,消�
 
 - [ ] **Step 1: 写失败测试**
 
-创建 `src/store/handoffStore.test.ts`:
+创建 `apps/desktop/src/store/handoffStore.test.ts`:
 
 ```ts
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -208,12 +208,12 @@ describe('handoffStore', () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `pnpm test -- src/store/handoffStore.test.ts`
+Run: `pnpm test -- apps/desktop/src/store/handoffStore.test.ts`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
 
-创建 `src/store/handoffStore.ts`(结构仿 searchStore):
+创建 `apps/desktop/src/store/handoffStore.ts`(结构仿 searchStore):
 
 ```ts
 /**
@@ -256,11 +256,11 @@ export function consumeHandoff(toolId: string): string | null {
 
 - [ ] **Step 4: 验证并提交**
 
-Run: `pnpm test -- src/store/handoffStore.test.ts && pnpm typecheck && pnpm lint`
+Run: `pnpm test -- apps/desktop/src/store/handoffStore.test.ts && pnpm typecheck && pnpm lint`
 Expected: PASS
 
 ```bash
-git add src/store/handoffStore.ts src/store/handoffStore.test.ts
+git add apps/desktop/src/store/handoffStore.ts apps/desktop/src/store/handoffStore.test.ts
 git commit -m "feat(handoff): 新增跨工具传值信令 store"
 ```
 
@@ -270,9 +270,9 @@ git commit -m "feat(handoff): 新增跨工具传值信令 store"
 
 **Files:**
 
-- Create: `src/hooks/useToolHandoff.ts`
-- Create: `src/components/send-to-menu.tsx`
-- Test: `src/hooks/useToolHandoff.test.tsx`、`src/components/send-to-menu.test.tsx`
+- Create: `apps/desktop/src/hooks/useToolHandoff.ts`
+- Create: `apps/desktop/src/components/send-to-menu.tsx`
+- Test: `apps/desktop/src/hooks/useToolHandoff.test.tsx`、`apps/desktop/src/components/send-to-menu.test.tsx`
 
 **Interfaces:**
 
@@ -283,7 +283,7 @@ git commit -m "feat(handoff): 新增跨工具传值信令 store"
 
 - [ ] **Step 1: 写失败测试(hook)**
 
-创建 `src/hooks/useToolHandoff.test.tsx`:
+创建 `apps/desktop/src/hooks/useToolHandoff.test.tsx`:
 
 ```tsx
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -331,7 +331,7 @@ describe('useToolHandoff', () => {
 
 - [ ] **Step 2: 写失败测试(SendToMenu)**
 
-创建 `src/components/send-to-menu.test.tsx`:
+创建 `apps/desktop/src/components/send-to-menu.test.tsx`:
 
 ```tsx
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -387,12 +387,12 @@ describe('SendToMenu', () => {
 
 - [ ] **Step 3: 运行确认失败**
 
-Run: `pnpm test -- src/hooks/useToolHandoff.test.tsx src/components/send-to-menu.test.tsx`
+Run: `pnpm test -- apps/desktop/src/hooks/useToolHandoff.test.tsx apps/desktop/src/components/send-to-menu.test.tsx`
 Expected: FAIL
 
 - [ ] **Step 4: 实现**
 
-创建 `src/hooks/useToolHandoff.ts`:
+创建 `apps/desktop/src/hooks/useToolHandoff.ts`:
 
 ```ts
 /**
@@ -419,7 +419,7 @@ export function useToolHandoff(toolId: string, apply: (text: string) => void): v
 }
 ```
 
-创建 `src/components/send-to-menu.tsx`:
+创建 `apps/desktop/src/components/send-to-menu.tsx`:
 
 ```tsx
 /**
@@ -497,13 +497,13 @@ export function SendToMenu({ text, currentToolId, testId }: SendToMenuProps): JS
 
 - [ ] **Step 5: 验证**
 
-Run: `pnpm test -- src/hooks/useToolHandoff.test.tsx src/components/send-to-menu.test.tsx && pnpm typecheck && pnpm lint`
+Run: `pnpm test -- apps/desktop/src/hooks/useToolHandoff.test.tsx apps/desktop/src/components/send-to-menu.test.tsx && pnpm typecheck && pnpm lint`
 Expected: PASS(DropdownMenuItem 是否透传 role=menuitem 以 ui/dropdown-menu.tsx 封装为准;若非 menuitem 角色,断言改用 getByText)
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/hooks/useToolHandoff.ts src/components/send-to-menu.tsx src/hooks/useToolHandoff.test.tsx src/components/send-to-menu.test.tsx
+git add apps/desktop/src/hooks/useToolHandoff.ts apps/desktop/src/components/send-to-menu.tsx apps/desktop/src/hooks/useToolHandoff.test.tsx apps/desktop/src/components/send-to-menu.test.tsx
 git commit -m "feat(send-to): 跨工具传值 hook 与输出区发送菜单组件"
 ```
 
@@ -513,7 +513,7 @@ git commit -m "feat(send-to): 跨工具传值 hook 与输出区发送菜单组�
 
 **Files:**
 
-- Modify: `src/tools/JsonFormatter.tsx`、`src/tools/Base64Codec.tsx`、`src/tools/HashCalculator.tsx`(各自输出区 actions 与接收 hook)
+- Modify: `apps/desktop/src/tools/JsonFormatter.tsx`、`apps/desktop/src/tools/Base64Codec.tsx`、`apps/desktop/src/tools/HashCalculator.tsx`(各自输出区 actions 与接收 hook)
 - Test: 各自 shortcuts 测试文件追加 1 个「发送」冒烟用例(可选),或新建最小用例
 
 **Interfaces:**
@@ -585,13 +585,13 @@ useToolHandoff(toolId, (incoming) => setText(incoming));
 
 - [ ] **Step 4: 验证**
 
-Run: `pnpm test -- src/tools/JsonFormatter src/tools/Base64Codec src/tools/HashCalculator && pnpm typecheck && pnpm lint`
+Run: `pnpm test -- apps/desktop/src/tools/JsonFormatter apps/desktop/src/tools/Base64Codec apps/desktop/src/tools/HashCalculator && pnpm typecheck && pnpm lint`
 Expected: 既有用例全绿(新增节点不破坏既有查询)
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tools/JsonFormatter.tsx src/tools/Base64Codec.tsx src/tools/HashCalculator.tsx
+git add apps/desktop/src/tools/JsonFormatter.tsx apps/desktop/src/tools/Base64Codec.tsx apps/desktop/src/tools/HashCalculator.tsx
 git commit -m "feat(send-to): JSON/Base64/哈希 三工具接入输出发送与接收"
 ```
 
@@ -601,8 +601,8 @@ git commit -m "feat(send-to): JSON/Base64/哈希 三工具接入输出发送与�
 
 **Files:**
 
-- Create: `src/lib/clipboard-detect.ts`
-- Test: `src/lib/clipboard-detect.test.ts`
+- Create: `apps/desktop/src/lib/clipboard-detect.ts`
+- Test: `apps/desktop/src/lib/clipboard-detect.test.ts`
 
 **Interfaces:**
 
@@ -618,7 +618,7 @@ git commit -m "feat(send-to): JSON/Base64/哈希 三工具接入输出发送与�
 
 - [ ] **Step 1: 写失败测试**
 
-创建 `src/lib/clipboard-detect.test.ts`:
+创建 `apps/desktop/src/lib/clipboard-detect.test.ts`:
 
 ```ts
 import { describe, expect, it } from 'vitest';
@@ -668,12 +668,12 @@ describe('detectClipboardTools', () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `pnpm test -- src/lib/clipboard-detect.test.ts`
+Run: `pnpm test -- apps/desktop/src/lib/clipboard-detect.test.ts`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
 
-创建 `src/lib/clipboard-detect.ts`:
+创建 `apps/desktop/src/lib/clipboard-detect.ts`:
 
 ```ts
 /**
@@ -736,10 +736,10 @@ export function detectClipboardTools(raw: string): DetectionResult[] {
 
 - [ ] **Step 4: 验证并提交**
 
-Run: `pnpm test -- src/lib/clipboard-detect.test.ts && pnpm typecheck && pnpm lint`
+Run: `pnpm test -- apps/desktop/src/lib/clipboard-detect.test.ts && pnpm typecheck && pnpm lint`
 
 ```bash
-git add src/lib/clipboard-detect.ts src/lib/clipboard-detect.test.ts
+git add apps/desktop/src/lib/clipboard-detect.ts apps/desktop/src/lib/clipboard-detect.test.ts
 git commit -m "feat(smart-detect): 剪贴板类型探测纯函数(JSON/JWT/Base64/PEM/URL)"
 ```
 
@@ -749,14 +749,14 @@ git commit -m "feat(smart-detect): 剪贴板类型探测纯函数(JSON/JWT/Base6
 
 **Files:**
 
-- Modify: `src/store/uiStore.ts`(state 字段 + partialize)、`src/App.tsx`(探测 effect)、`src/components/CommandPalette.tsx`(推荐 Group)、`src/components/SettingsPanel.tsx`(开关行)
-- Test: `src/store/uiStore.smart-detect.test.ts`、`src/components/command-palette.detect.test.tsx`
+- Modify: `apps/desktop/src/store/uiStore.ts`(state 字段 + partialize)、`apps/desktop/src/App.tsx`(探测 effect)、`apps/desktop/src/components/CommandPalette.tsx`(推荐 Group)、`apps/desktop/src/components/SettingsPanel.tsx`(开关行)
+- Test: `apps/desktop/src/store/uiStore.smart-detect.test.ts`、`apps/desktop/src/components/command-palette.detect.test.tsx`
 
 **设计要点(安全不变量)**:开关默认 **false**;关闭状态下全链路零剪贴板读取;release-checklist.md 第 67 条同步改写为「默认关闭;开启后仅在窗口聚焦时读取本地剪贴板,无任何网络请求」。
 
 - [ ] **Step 1: 写失败测试(store)**
 
-创建 `src/store/uiStore.smart-detect.test.ts`:
+创建 `apps/desktop/src/store/uiStore.smart-detect.test.ts`:
 
 ```ts
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -793,7 +793,7 @@ partialize(L111)返回对象加一行 `smartDetectionEnabled: s.smartDetectionEn
 
 - [ ] **Step 3: App 探测 effect + 探测结果 store**
 
-复用 handoffStore 思路但独立轻量:在 `src/store/detectionStore.ts` 新建(3 行状态:`results: DetectionResult[]` + `setResults`),或并入 uiStore(字段 `detectedTools: DetectionResult[]`)。**采用后者减少文件数**:uiStore 加 `detectedTools: DetectionResult[]`(初始 `[]`)与非持久化 setDetectedTools action(partialize 不含它)。
+复用 handoffStore 思路但独立轻量:在 `apps/desktop/src/store/detectionStore.ts` 新建(3 行状态:`results: DetectionResult[]` + `setResults`),或并入 uiStore(字段 `detectedTools: DetectionResult[]`)。**采用后者减少文件数**:uiStore 加 `detectedTools: DetectionResult[]`(初始 `[]`)与非持久化 setDetectedTools action(partialize 不含它)。
 
 App.tsx 在全局快捷键区之前插入:
 
@@ -897,7 +897,7 @@ const toggleSmartDetection = useUiStore((s) => s.toggleSmartDetection);
 
 - [ ] **Step 6: palette 测试**
 
-创建 `src/components/command-palette.detect.test.tsx`(仿 CommandPalette 既有测试的挂载方式):
+创建 `apps/desktop/src/components/command-palette.detect.test.tsx`(仿 CommandPalette 既有测试的挂载方式):
 
 核心用例:`useUiStore.setState({ detectedTools: [{ toolId: 'jwt_parser', reason: 'JWT 结构' }] })` 后打开面板,断言出现文本「检测到剪贴板内容」与「JWT 编解码器」条目;选中后 `openTool` 生效(currentToolId 变为 jwt_parser)。
 
@@ -915,7 +915,7 @@ Run: `pnpm test && pnpm typecheck && pnpm lint`
 Expected: 全绿
 
 ```bash
-git add src/store/uiStore.ts src/App.tsx src/components/CommandPalette.tsx src/components/SettingsPanel.tsx src/store/uiStore.smart-detect.test.ts src/components/command-palette.detect.test.tsx docs/release-checklist.md
+git add apps/desktop/src/store/uiStore.ts apps/desktop/src/App.tsx apps/desktop/src/components/CommandPalette.tsx apps/desktop/src/components/SettingsPanel.tsx apps/desktop/src/store/uiStore.smart-detect.test.ts apps/desktop/src/components/command-palette.detect.test.tsx docs/release-checklist.md
 git commit -m "feat(smart-detect): opt-in 剪贴板探测与命令面板推荐组(默认关闭)"
 ```
 

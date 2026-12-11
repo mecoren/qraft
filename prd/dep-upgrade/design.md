@@ -150,7 +150,7 @@ pnpm tauri dev  # 启动 Tauri 应用（可选，耗时较长）
 
 **根因分析**（systematic-debugging）：
 
-- **错误**：`[plugin:@tailwindcss/vite:generate:serve] Can't resolve 'tailwindcss-animate' in 'src/styles'`
+- **错误**：`[plugin:@tailwindcss/vite:generate:serve] Can't resolve 'tailwindcss-animate' in 'apps/desktop/src/styles'`
 - **现象**：Vite dev 启动后 `@tailwindcss/vite` 插件尝试解析 `tailwindcss-animate` 模块失败
 - **根因**：
   1. `globals.css` 第 2 行 `@plugin "tailwindcss-animate"` 使用 Tailwind v4 的 JS 插件加载语法
@@ -192,7 +192,7 @@ qraft/
 ├── vite.config.ts                        ← 可能微调（v8 breaking change）
 ├── vitest.config.ts                      ← 可能微调（v4 breaking change）
 ├── eslint.config.js                      ← 可能微调（v10 规则变化）
-└── src/
+└── apps/desktop/src/
     ├── components/
     │   ├── ui/sonner.tsx                 ← sonner v2 适配
     │   └── ...(使用 lucide-react 的组件)  ← 图标名替换

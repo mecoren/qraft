@@ -67,7 +67,7 @@
 | workspace `cargo clippy --all-targets -- -D warnings` | 通过（仅既有 manifest 未用依赖提示） |
 | `cargo test -p qraft-gpui` | **481 passed / 0 failed**（第十四轮 470，新增 11：模糊搜索/初始选中/special 路由/复制 Toast/Tab 焦点/设置键盘/历史选择/WebP 有损/更新验签×2/更新卡） |
 | `cargo test -p qraft -p qraft-core -p qraft-runtime --locked` | 根包 114、core 261、runtime 83，全绿 |
-| `pnpm exec prettier --check "src/**/*.{ts,tsx,css}"` | 通过 |
+| `pnpm exec prettier --check "apps/desktop/src/**/*.{ts,tsx,css}"` | 通过 |
 | `pnpm lint` | 0 error / 159 既有 warning |
 | `pnpm typecheck` / `pnpm test` | 通过；190 文件 / **2217 用例** |
 | 生成物 `--check`（theme/i18n/catalog/about/search/regex） | 全部一致（i18n 2274 keys） |

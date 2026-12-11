@@ -16,13 +16,13 @@
 - Node >= 22，pnpm >= 9（package.json engines）。
 - 每个任务完成后保持三项全绿：`pnpm typecheck`、`pnpm lint`、`pnpm test`（当前基线 783 测试）。
 - 新增注释使用中文，解释「为什么」而非「是什么」。
-- 不改动 Rust 端（src-tauri）。
+- 不改动 Rust 端（apps/desktop/src-tauri）。
 - 主题颜色一律走 CSS 变量注入，禁止在组件内硬编码色值。
 
 ## 已核实的关键事实（执行者必读）
 
 1. **min/vs 双产物结构（monaco-editor 0.56）**：AMD 运行时入口 `vs/editor/editor.main.js`（3KB）的 define 依赖全部指向**根级哈希 chunk**（`../json.worker-BizpAl9O` 等）+ `vs/nls.messages-loader!`；worker 载荷经 `MonacoEnvironment.getWorker` 从 `assets/*.js` 加载（`editor.main.js` 内 `toUrl("../assets/editor.worker-lj3bdIIn.js")`，各 worker chunk 内 `require.toUrl("./assets/xx.worker-*.js")`）。**`vs/language/{css,html,json,typescript}/`（7.6MB）是旧版布局遗留**——仅被 `tsMode/jsonMode/cssMode/htmlMode-*.js` 以 `moduleId:"vs/language/typescript/tsWorker"` 字符串引用，该路径在新架构下因 getWorker 覆盖而永不被 AMD 加载。`vs/index.js` 聚合入口（依赖 toggleHighContrast-qGX7E9o7.js 1.2MB）不被 editor.main 图引用。`nls/lang/` 含 15 个 locale 共 ~1.9MB，index.html 只脚本引入 `zh-cn.js`。
-2. **ToolPanel keepalive**：`src/components/ToolPanel.tsx:58` `visited` 只增不减；渲染遍历 visited，非当前工具 `display:none`（第 90 行）。卸载即销毁 Monaco 实例（code-editor.tsx:565 automaticLayout:true）。
+2. **ToolPanel keepalive**：`apps/desktop/src/components/ToolPanel.tsx:58` `visited` 只增不减；渲染遍历 visited，非当前工具 `display:none`（第 90 行）。卸载即销毁 Monaco 实例（code-editor.tsx:565 automaticLayout:true）。
 3. **dompurify**：直依赖 `^3.4.12` 锁 3.4.12；monaco-editor@0.56.0 传递依赖 dompurify@3.4.8；mermaid@11.17.0 → dompurify@3.4.12。`pnpm audit --prod` 当前报 5 个漏洞（3 moderate / 2 low），moderate 均需 >=3.4.13 或 <=3.4.10 已修。
 4. **CI audit job**：ci.yml 与 release.yml 的 audit job 均已具备 pnpm/action-setup + setup-node + install 步骤，只有 cargo audit，无 pnpm audit。
 5. **git 已跟踪的临时文件**：temp-alpha-check.cjs、temp-fold-debug.mjs、temp-fold-summary-test.mjs、temp-logo-check.cjs、temp-build-check/、temp-sharp-bin/（26.4MB）、vitest-result.json。`.gitignore` 无对应规则。
@@ -224,18 +224,18 @@ Expected: 全部通过（测试不触碰 public/monaco）。
 
 **Files:**
 
-- Create: `src/lib/keepalive.ts`
-- Test: `src/lib/keepalive.test.ts`
-- Modify: `src/components/ToolPanel.tsx:56-67`（visited 更新逻辑）
-- Modify: `src/components/ToolPanel.tsx:90`（容器补 data-tool-id 便于测试断言）
-- Test: `src/components/ToolPanel.test.tsx`（追加淘汰用例）
+- Create: `apps/desktop/src/lib/keepalive.ts`
+- Test: `apps/desktop/src/lib/keepalive.test.ts`
+- Modify: `apps/desktop/src/components/ToolPanel.tsx:56-67`（visited 更新逻辑）
+- Modify: `apps/desktop/src/components/ToolPanel.tsx:90`（容器补 data-tool-id 便于测试断言）
+- Test: `apps/desktop/src/components/ToolPanel.test.tsx`（追加淘汰用例）
 
 **Interfaces:**
 
 - Produces: `pushVisited(visited: string[], toolId: string, max: number): string[]`（纯函数）; `MAX_KEEPALIVE_TOOLS = 8` 常量
 - 语义: toolId 已存在则移到末尾（最近使用）；否则追加；超限时从头淘汰，但永不淘汰 toolId 本身且至少保留 1 个
 
-- [ ] **Step 1: 写失败测试 `src/lib/keepalive.test.ts`**
+- [ ] **Step 1: 写失败测试 `apps/desktop/src/lib/keepalive.test.ts`**
 
 ```typescript
 import { describe, expect, it } from 'vitest';
@@ -270,10 +270,10 @@ describe('pushVisited(LRU keepalive 容量管理)', () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `pnpm vitest run src/lib/keepalive.test.ts`
+Run: `pnpm vitest run apps/desktop/src/lib/keepalive.test.ts`
 Expected: FAIL（Cannot find module './keepalive'）
 
-- [ ] **Step 3: 实现 `src/lib/keepalive.ts`**
+- [ ] **Step 3: 实现 `apps/desktop/src/lib/keepalive.ts`**
 
 ```typescript
 /**
@@ -306,12 +306,12 @@ export function pushVisited(visited: string[], toolId: string, max: number): str
 
 - [ ] **Step 4: 运行测试确认通过**
 
-Run: `pnpm vitest run src/lib/keepalive.test.ts`
+Run: `pnpm vitest run apps/desktop/src/lib/keepalive.test.ts`
 Expected: 6 passed
 
 - [ ] **Step 5: 接入 ToolPanel**
 
-`src/components/ToolPanel.tsx` 顶部 import 区新增：
+`apps/desktop/src/components/ToolPanel.tsx` 顶部 import 区新增：
 
 ```typescript
 import { MAX_KEEPALIVE_TOOLS, pushVisited } from '@/lib/keepalive';
@@ -333,7 +333,7 @@ const h = setTimeout(() => {
             <div key={id} data-tool-id={id} className={cn('h-full', id !== toolId && 'hidden')}>
 ```
 
-- [ ] **Step 6: 追加集成用例到 `src/components/ToolPanel.test.tsx`**
+- [ ] **Step 6: 追加集成用例到 `apps/desktop/src/components/ToolPanel.test.tsx`**
 
 describe 块末尾追加：
 
@@ -416,7 +416,7 @@ Expected: `0 vulnerabilities found`（或仅剩 low 且无 moderate 及以上）
 
 - [ ] **Step 4: 渲染相关回归（markdown/dompurify 消费方）**
 
-Run: `pnpm vitest run src/tools/markdown-render.test.ts src/tools/markdown-mermaid.test.ts src/tools/MarkdownPreview.test.tsx`
+Run: `pnpm vitest run apps/desktop/src/tools/markdown-render.test.ts apps/desktop/src/tools/markdown-mermaid.test.ts apps/desktop/src/tools/MarkdownPreview.test.tsx`
 Expected: 全部通过。
 
 - [ ] **Step 5: 全量三绿**
@@ -497,11 +497,11 @@ Expected: 显示 `D`（staged 删除）。文件本体仍在磁盘上。
 
 **Files:**
 
-- Modify: `src/lib/design-tokens.ts`（新增解析/亮度函数 + deriveCustomPalette 使用）
-- Test: `src/lib/design-tokens.test.ts`（新建,若已存在则追加）
-- Modify: `src/lib/color-theme.ts:101-117`(注入前景色变量)
-- Test: `src/lib/color-theme.test.ts`(若存在则追加,否则新建最小用例)
-- Modify: `src/components/SettingsPanel.tsx:304-309,358-371`（HEX 校验与错误提示）
+- Modify: `apps/desktop/src/lib/design-tokens.ts`（新增解析/亮度函数 + deriveCustomPalette 使用）
+- Test: `apps/desktop/src/lib/design-tokens.test.ts`（新建,若已存在则追加）
+- Modify: `apps/desktop/src/lib/color-theme.ts:101-117`(注入前景色变量)
+- Test: `apps/desktop/src/lib/color-theme.test.ts`(若存在则追加,否则新建最小用例)
+- Modify: `apps/desktop/src/components/SettingsPanel.tsx:304-309,358-371`（HEX 校验与错误提示）
 
 **Interfaces:**
 
@@ -509,7 +509,7 @@ Expected: 显示 `D`（staged 删除）。文件本体仍在磁盘上。
 
 - [ ] **Step 1: 写失败测试**
 
-`src/lib/design-tokens.test.ts`（新文件）：
+`apps/desktop/src/lib/design-tokens.test.ts`（新文件）：
 
 ```typescript
 import { describe, expect, it } from 'vitest';
@@ -552,7 +552,7 @@ describe('deriveCustomPalette 对比度防护', () => {
 });
 ```
 
-Run: `pnpm vitest run src/lib/design-tokens.test.ts`
+Run: `pnpm vitest run apps/desktop/src/lib/design-tokens.test.ts`
 Expected: FAIL（函数不存在）
 
 - [ ] **Step 2: design-tokens.ts 实现**
@@ -664,7 +664,7 @@ import 区补充 `parseHexColor`（来自 '@/lib/design-tokens'）。JSX 的 Inp
 
 - [ ] **Step 5: 测试通过 + 三绿**
 
-Run: `pnpm vitest run src/lib/design-tokens.test.ts; pnpm typecheck; pnpm lint; pnpm test`
+Run: `pnpm vitest run apps/desktop/src/lib/design-tokens.test.ts; pnpm typecheck; pnpm lint; pnpm test`
 Expected: 全部通过。若 globals.test.ts 因 CSS 未变不受影响;SettingsPanel 相关测试如有快照需同步更新。
 
 ---
@@ -673,14 +673,14 @@ Expected: 全部通过。若 globals.test.ts 因 CSS 未变不受影响;Settings
 
 **Files:**
 
-- Modify: `src/lib/toast-alert.ts`（新增共享 helper;先读现状再插入）
-- Modify: `src/components/copy-action.tsx`（复用 helper,DRY）
-- Modify: `src/tools/UuidGenerator.tsx:55-59`（handleCopyAll）
-- Modify: `src/tools/TimestampConverter.tsx:71-73`（handleCopy）
-- Modify: `src/tools/ColorConverter.tsx:128-149`（三处复制按钮）
-- Modify: `src/tools/DuplicateDetector.tsx:298-301`（文案统一走 helper）
-- Modify: `src/tools/HashCalculator.tsx:109-117`（输出编辑器加 actions）
-- Test: `src/tools/HashCalculator.test.tsx`（追加复制用例）
+- Modify: `apps/desktop/src/lib/toast-alert.ts`（新增共享 helper;先读现状再插入）
+- Modify: `apps/desktop/src/components/copy-action.tsx`（复用 helper,DRY）
+- Modify: `apps/desktop/src/tools/UuidGenerator.tsx:55-59`（handleCopyAll）
+- Modify: `apps/desktop/src/tools/TimestampConverter.tsx:71-73`（handleCopy）
+- Modify: `apps/desktop/src/tools/ColorConverter.tsx:128-149`（三处复制按钮）
+- Modify: `apps/desktop/src/tools/DuplicateDetector.tsx:298-301`（文案统一走 helper）
+- Modify: `apps/desktop/src/tools/HashCalculator.tsx:109-117`（输出编辑器加 actions）
+- Test: `apps/desktop/src/tools/HashCalculator.test.tsx`（追加复制用例）
 
 **Interfaces:**
 
@@ -770,7 +770,7 @@ import 增加 `import { CopyAction } from '@/components/copy-action';`;109-116 �
 
 - [ ] **Step 5: HashCalculator 测试追加用例**
 
-`src/tools/HashCalculator.test.tsx` describe 末尾追加(沿用该文件既有的 invoke mock 模式):
+`apps/desktop/src/tools/HashCalculator.test.tsx` describe 末尾追加(沿用该文件既有的 invoke mock 模式):
 
 ```typescript
   it('copies hash result with unified feedback', async () => {

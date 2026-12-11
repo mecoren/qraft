@@ -84,7 +84,7 @@
 | workspace `cargo clippy --all-targets -- -D warnings` | 通过（仅既有 manifest 未用依赖提示） |
 | `cargo test -p qraft-gpui` | 456 passed / 0 failed |
 | `cargo test -p qraft -p qraft-core -p qraft-runtime --locked` | root 85 单测 + 31 集成（1 ignored）、core 261、runtime 82 全绿；doc-tests 0 |
-| `pnpm prettier --check "src/**/*.{ts,tsx,css}"` | 通过（CI 同口径）；本轮新增/修改的 8 个 tool locale JSON 也经 `prettier --write` 格式化 |
+| `pnpm prettier --check "apps/desktop/src/**/*.{ts,tsx,css}"` | 通过（CI 同口径）；本轮新增/修改的 8 个 tool locale JSON 也经 `prettier --write` 格式化 |
 | `pnpm lint` | 0 error / 159 既有 warning |
 | `pnpm typecheck` | 通过 |
 | `pnpm test`（全量） | 190 文件 / 2217 用例通过 |

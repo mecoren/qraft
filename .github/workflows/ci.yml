@@ -41,17 +41,25 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
 
       - name: Rust format check
-        working-directory: ./src-tauri
         run: cargo fmt --all -- --check
 
       - name: Rust clippy
-        working-directory: ./src-tauri
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tauri app format check
+        working-directory: ./apps/desktop/src-tauri
+        run: cargo fmt --check
+
+      - name: Tauri app clippy
+        working-directory: ./apps/desktop/src-tauri
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Frontend format check
+        working-directory: ./apps/desktop
         run: pnpm prettier --check "src/**/*.{ts,tsx,css}"
 
       - name: Frontend lint
+        working-directory: ./apps/desktop
         run: pnpm lint
 
   test:
@@ -79,13 +87,18 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
 
       - name: Rust test
-        working-directory: ./src-tauri
         run: cargo test --locked
 
+      - name: Tauri app check
+        working-directory: ./apps/desktop/src-tauri
+        run: cargo check --locked
+
       - name: Frontend typecheck
+        working-directory: ./apps/desktop
         run: pnpm typecheck
 
       - name: Frontend unit test
+        working-directory: ./apps/desktop
         run: pnpm test
 
   gpui-windows:
@@ -109,7 +122,7 @@ jobs:
       - name: Rust cache (GPUI)
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: apps/desktop-gpui -> target
           key: gpui
 
       - name: Generated artifacts are current
@@ -120,16 +133,16 @@ jobs:
           node scripts/check-gpui-ledger.mjs
 
       - name: Format
-        working-directory: ./src-tauri
-        run: cargo fmt --check -p qraft-gpui -p qraft-runtime
+        working-directory: ./apps/desktop-gpui
+        run: cargo fmt --check
 
       - name: Clippy
-        working-directory: ./src-tauri
-        run: cargo clippy -p qraft-gpui --all-targets -- -D warnings
+        working-directory: ./apps/desktop-gpui
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Tests
-        working-directory: ./src-tauri
-        run: cargo test -p qraft-gpui -p qraft-runtime --locked
+        working-directory: ./apps/desktop-gpui
+        run: cargo test --locked
 
   gpui-linux-stub:
     name: GPUI (Linux stub)
@@ -144,18 +157,18 @@ jobs:
       - name: Rust cache (GPUI stub)
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: apps/desktop-gpui -> target
           key: gpui-linux-stub
 
       # GPUI 依赖只在 cfg(windows) 下引入；Linux 编译的是 main.rs 的平台 stub，
       # 因此不需要 Vulkan/X11 系统库。
       - name: Check platform stub
-        working-directory: ./src-tauri
-        run: cargo check -p qraft-gpui --locked
+        working-directory: ./apps/desktop-gpui
+        run: cargo check --locked
 
       - name: Test platform stub
-        working-directory: ./src-tauri
-        run: cargo test -p qraft-gpui --locked
+        working-directory: ./apps/desktop-gpui
+        run: cargo test --locked
 
   audit:
     name: Security audit
@@ -180,7 +193,6 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: cargo audit
-        working-directory: ./src-tauri
         env:
           # 必须 >=0.22:advisory-db 已含 CVSS 4.0 条目(RUSTSEC-2026-0038),
           # 0.21.x 的 cvss 库无法解析会直接报错。0.22.2 为当前最新稳定版。
@@ -191,14 +203,14 @@ jobs:
           cargo install cargo-audit --version "${CARGO_AUDIT_VERSION}" --locked
 
           # cargo-audit 在解析 Cargo.lock 后,会向 target/ 目录写入缓存/SBOM。
-          # CI fresh checkout 后 src-tauri/target 不存在(被 gitignore),
+          # CI fresh checkout 后 target/ 不存在(被 gitignore),
           # 导致写入失败并以 "Couldn't load Cargo.lock" 误报。显式创建目录。
           mkdir -p target
 
           # quick-xml 的两条高危 advisory 在此行内豁免(0.22.2 不支持 --config,
           # 且默认配置查找可能被 $CARGO_HOME/audit.toml 抢占,故不用 audit.toml)。
-          # src-tauri/audit.toml 中的同名豁免保留,待未来版本支持 --config 时启用。
-          # 用绝对路径 --file 指向 src-tauri/Cargo.lock,避免任何目录解析歧义。
+          # 根 audit.toml 中的同名豁免保留,待未来版本支持 --config 时启用。
+          # 用绝对路径 --file 指向根 Cargo.lock,避免任何目录解析歧义。
           cargo audit \
             --file "$(pwd)/Cargo.lock" \
             --ignore RUSTSEC-2026-0194 \

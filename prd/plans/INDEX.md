@@ -95,8 +95,8 @@ scopes: core | shell | ui | tool:<tool_id> | build | ci
 
 ### 4.3 文件路径约定
 
-- Rust 文件:`src-tauri/src/<path>.rs`
-- TS/TSX 文件:`src/<path>.tsx` 或 `src/<path>.ts`
+- Rust 文件:`crates/qraft-tauri/src/<path>.rs`
+- TS/TSX 文件:`apps/desktop/src/<path>.tsx` 或 `apps/desktop/src/<path>.ts`
 - 测试文件:Rust 内联 `#[cfg(test)] mod tests`;TS 同目录 `*.test.ts(x)`
 - 配置文件:项目根目录
 
@@ -115,7 +115,7 @@ scopes: core | shell | ui | tool:<tool_id> | build | ci
 
 ### 4.5 错误码与类型同步
 
-跨 IPC 边界的类型(`ToolInput` / `ToolOutput` / `ToolError` / `ToolMetadata` 等)在 Rust 与 TS 中各有一份定义,必须保持同步。本计划在涉及处会显式标注两侧的代码。CI 校验通过 `cargo test --features export-ts`(ts-rs)对比生成结果与 `src/types/` 内容。
+跨 IPC 边界的类型(`ToolInput` / `ToolOutput` / `ToolError` / `ToolMetadata` 等)在 Rust 与 TS 中各有一份定义,必须保持同步。本计划在涉及处会显式标注两侧的代码。CI 校验通过 `cargo test --features export-ts`(ts-rs)对比生成结果与 `apps/desktop/src/types/` 内容。
 
 ## 五、成功标准
 

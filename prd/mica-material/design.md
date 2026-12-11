@@ -100,7 +100,7 @@
 ## 3. 文件结构
 
 ```
-src/
+apps/desktop/src/
 ├── components/
 │   ├── layout/
 │   │   ├── Titlebar.tsx          ← 新增：自定义标题栏（drag region + 窗口控制按钮）
@@ -122,7 +122,7 @@ src-tauri/
 ├── tauri.macos.conf.json         ← 新增：macOS 平台窗口配置覆盖
 ├── tauri.linux.conf.json         ← 新增：Linux 平台窗口配置覆盖
 ├── tauri.conf.json               ← 微调：decorations/transparent 基线值
-└── src/
+└── apps/desktop/src/
     └── lib.rs                    ← 改造：setup() 中按平台 apply_mica / apply_vibrancy
 ```
 
@@ -150,10 +150,10 @@ src-tauri/
 
 ### 步骤 3：前端 - Titlebar 组件与窗口控制
 
-1. `src/lib/platform.ts`：导出 `isMac` / `isWindows` / `isLinux` / `useNativeTitlebar` / `hasNativeMica`。
-2. `src/lib/window.ts`：封装 `minimize()` / `toggleMaximize()` / `close()` / `isMaximized()`（订阅 Tauri 窗口事件）。
-3. `src/components/ui/window-controls.tsx`：Windows/Linux 三按钮，macOS 渲染 null（用原生红绿灯）。
-4. `src/components/layout/Titlebar.tsx`：drag region + 应用图标 + 标题 + `<WindowControls />`，macOS 左侧留 78px 红绿灯空间。
+1. `apps/desktop/src/lib/platform.ts`：导出 `isMac` / `isWindows` / `isLinux` / `useNativeTitlebar` / `hasNativeMica`。
+2. `apps/desktop/src/lib/window.ts`：封装 `minimize()` / `toggleMaximize()` / `close()` / `isMaximized()`（订阅 Tauri 窗口事件）。
+3. `apps/desktop/src/components/ui/window-controls.tsx`：Windows/Linux 三按钮，macOS 渲染 null（用原生红绿灯）。
+4. `apps/desktop/src/components/layout/Titlebar.tsx`：drag region + 应用图标 + 标题 + `<WindowControls />`，macOS 左侧留 78px 红绿灯空间。
 
 ### 步骤 4：App 布局重构
 

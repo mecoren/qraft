@@ -63,7 +63,7 @@ const cover = `# Qraft GPUI 迁移 · GPUI Kit API 映射与坑
 1. **按视图查节**：实现标题栏/侧栏/对话框/菜单先读第一部分；实现表格/列表/编辑器/PDF 先读第二部分。
 2. **每条 API 结论都带源码位置**；没有源码位置的结论一律按「待验证」处理，M0 批次先补验证再编码。
 3. **「坑」按 现象 → 原因 → 规避 执行**，不是建议；踩中即返工。
-4. 自研模块统一落 \`src-tauri/qraft-gpui/src/\`（\`editor/\`、\`ui/\`、\`shell/\`、\`views/\`、\`theme/\`、\`i18n/\`、\`state/\`、\`service/\`）。
+4. 自研模块统一落 \`apps/desktop-gpui/src/\`（\`editor/\`、\`ui/\`、\`shell/\`、\`views/\`、\`theme/\`、\`i18n/\`、\`state/\`、\`service/\`）。
 5. 本文件只写「GPUI Kit 怎么用」；Qraft 某个子项要做什么，以 \`01-ui-parity-inventory.md\` 的对应行为准。
 
 ## 一页结论（实现期最容易踩的 10 条）

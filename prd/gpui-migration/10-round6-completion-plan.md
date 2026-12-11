@@ -1,7 +1,7 @@
 # Qraft GPUI 第六轮完整平价计划（v6.0）
 
 > 日期：2026-12-07 · 基线：`main` @ `78f48ae`（第五轮验收归档）+ 工作区在途批次
-> 布局 / 页面结构 / 功能以 Qraft Tauri 壳（`src/` + `src-tauri`）为准；
+> 布局 / 页面结构 / 功能以 Qraft Tauri 壳（`apps/desktop/src/` + `apps/desktop/src-tauri`）为准；
 > 组件工艺、动效时长与性能范式以本地 Argus（GPUI Kit 0.10/0.11 实践）为唯一参照。
 >
 > 范围口径沿用 2026-12-04 已确认的能力决策：PDF / Office / Markdown 三工具在 GPUI 侧
@@ -111,7 +111,7 @@
 - **列表**：`uniform_list` / `virtual_list`，行高固定，渲染内不做 IO。
 - **持久化**：`config.json` 已发布字段与 `tool_prefs.<slot>` 不变；GPUI 专属偏好进 `prefs.json`；
   写入走 runtime 原子存储；hydrate 完成前不覆盖用户操作。
-- **i18n**：zh-CN 源 + en-US 同步；新文案先进 `src/i18n/locales/**` 再跑 `gen-gpui-i18n.mjs`。
+- **i18n**：zh-CN 源 + en-US 同步；新文案先进 `apps/desktop/src/i18n/locales/**` 再跑 `gen-gpui-i18n.mjs`。
 - **测试**：纯逻辑单测放模块内；交互 / 状态用 GPUI 无头测试；视觉用截图对照。
 - **提交**：每阶段一次；信息 `feat(gpui): …` / `fix(gpui): …` / `perf(gpui): …` / `docs(gpui): …`。
 
@@ -153,7 +153,7 @@
 ## 6. 验证命令
 
 ```bash
-cd src-tauri
+cd apps/desktop/src-tauri
 cargo fmt --check
 cargo clippy -p qraft-gpui --all-targets -- -D warnings
 cargo test -p qraft-gpui -p qraft-runtime -p qraft-core
@@ -171,7 +171,7 @@ CARGO_TARGET_DIR=C:/qraft-target cargo build -p qraft-gpui --release
 
 ## 7. 回退
 
-- 回退单位是提交；Tauri 壳与 `src/` 前端零改动。
+- 回退单位是提交；Tauri 壳与 `apps/desktop/src/` 前端零改动。
 - 删除 `qraft-gpui.exe` / `prefs.json` / 注册表项即可回到 Tauri 版。
 - 数据层只新增 GPUI 专属槽位，`config.json` 其它字段原样保留。
 

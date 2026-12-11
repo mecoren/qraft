@@ -60,7 +60,7 @@ AES 按「口令派生 / 原始密钥」切换 placeholder 与 captionHint。
 | `cargo test`（根包 + core + runtime） | 根包 lib 85 / core 261 / runtime 82，全绿 |
 | `pnpm lint` | 0 error（159 既有 warning） |
 | `pnpm typecheck` | 通过 |
-| `pnpm prettier --check "src/**/*.{ts,tsx,css}"` | 通过 |
+| `pnpm prettier --check "apps/desktop/src/**/*.{ts,tsx,css}"` | 通过 |
 | `pnpm test`（全量） | 190 文件 / 2217 用例通过 |
 | `gen-gpui-{theme,i18n,about,catalog} --check` | 一致（i18n 2198 keys） |
 | `check-gpui-tools.mjs` | 43 registered / 43 expected（3 cut）— OK |
@@ -119,7 +119,7 @@ AES 按「口令派生 / 原始密钥」切换 placeholder 与 captionHint。
 - `gpui-kit` 0.11 → **0.12.0**（`gpui-pre` 0.3.15），代码零适配改动。
 - `vendor/gpui-pre` + `vendor/gpui-pre-windows`：采用 **0.3.15 + Argus 同源补丁**
   （按需帧时钟、`LiveTransformValue` / `paint_transform`、场景重放等）。
-  `src-tauri/Cargo.toml` 以 `[patch.crates-io]` 接入。
+  `Cargo.toml` 以 `[patch.crates-io]` 接入。
 - `vendor/sqlformat`：0.5.1 + 12 方言词法数据（从 npm `sql-formatter` 15.x 的
   `tokenizerOptions` 生成，许可证 `SQL-FORMATTER-LICENSE`）。
 
@@ -164,7 +164,7 @@ AES 按「口令派生 / 原始密钥」切换 placeholder 与 captionHint。
 | `cargo test`（根包 + core + runtime） | 85 / 261 / 82 全绿，集成 0 失败 |
 | `pnpm lint` | 0 error（159 既有 warning） |
 | `pnpm typecheck` | 通过 |
-| `pnpm prettier --check "src/**/*.{ts,tsx,css}"` | 通过 |
+| `pnpm prettier --check "apps/desktop/src/**/*.{ts,tsx,css}"` | 通过 |
 | `pnpm test`（全量） | 190 文件 / 2217 用例通过（230s） |
 | `gen-gpui-{theme,i18n,about,catalog} --check` | 一致 |
 | `check-gpui-tools.mjs` / `check-gpui-ledger.mjs --strict` | 43/43；台账通过 |

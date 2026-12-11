@@ -23,7 +23,7 @@
 ## 文件结构总览
 
 ```
-src-tauri/src/
+crates/qraft-tauri/src/
 ├── commands/
 │   ├── fs.rs                      # 修改:新增 fs_authorize_dropped_paths(Task 9)
 │   └── tool.rs                    # 修改:stream 支持 params/text;file_path 授权校验(Task 8)
@@ -37,7 +37,7 @@ src-tauri/src/
 │       ├── scanner.rs             # 目录遍历聚合统计(Task 3)
 │       ├── search.rs              # 内容搜索引擎(Task 4)
 │       └── inspect.rs             # 单文件解析(Task 5)
-src/
+apps/desktop/src/
 ├── tools/
 │   ├── FolderAnalyzer.tsx         # 主组件(Task 13)
 │   ├── FolderAnalyzer.test.tsx
@@ -61,9 +61,9 @@ prd/07-tool-catalog.md             # 修改:P2 表追加一行(Task 16)
 
 **Files:**
 
-- Create: `src-tauri/src/tools/folder_analyzer/classify.rs`
-- Create: `src-tauri/src/tools/folder_analyzer/mod.rs`(空壳,后续任务填充)
-- Modify: `src-tauri/src/tools/mod.rs`(追加 `pub mod folder_analyzer;`)
+- Create: `crates/qraft-tauri/src/tools/folder_analyzer/classify.rs`
+- Create: `crates/qraft-tauri/src/tools/folder_analyzer/mod.rs`(空壳,后续任务填充)
+- Modify: `crates/qraft-tauri/src/tools/mod.rs`(追加 `pub mod folder_analyzer;`)
 
 **Interfaces:**
 
@@ -78,7 +78,7 @@ prd/07-tool-catalog.md             # 修改:P2 表追加一行(Task 16)
 
 - [ ] **Step 1: 写失败测试**
 
-创建 `src-tauri/src/tools/folder_analyzer/mod.rs`(暂只有声明):
+创建 `crates/qraft-tauri/src/tools/folder_analyzer/mod.rs`(暂只有声明):
 
 ```rust
 // 文件夹/文件分析器(只读)
@@ -90,7 +90,7 @@ prd/07-tool-catalog.md             # 修改:P2 表追加一行(Task 16)
 pub mod classify;
 ```
 
-在 `src-tauri/src/tools/mod.rs` 与其他 mod 声明并列追加一行:
+在 `crates/qraft-tauri/src/tools/mod.rs` 与其他 mod 声明并列追加一行:
 
 ```rust
 pub mod folder_analyzer;
@@ -165,7 +165,7 @@ mod tests {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cargo test -p qraft --lib folder_analyzer --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test -p qraft --lib folder_analyzer --manifest-path Cargo.toml`
 Expected: 编译失败,报 `extension_of` 等符号不存在
 
 - [ ] **Step 3: 最小实现**
@@ -283,13 +283,13 @@ pub fn bytes_look_binary(bytes: &[u8]) -> bool {
 
 - [ ] **Step 4: 运行验证通过**
 
-Run: `cargo test -p qraft --lib folder_analyzer --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test -p qraft --lib folder_analyzer --manifest-path Cargo.toml`
 Expected: 6 个测试全部 PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src-tauri/src/tools/mod.rs src-tauri/src/tools/folder_analyzer/
+git add crates/qraft-tauri/src/tools/mod.rs crates/qraft-tauri/src/tools/folder_analyzer/
 git commit -m "feat(analyzer): add file classification and magic-sniffing unit"
 ```
 
@@ -299,8 +299,8 @@ git commit -m "feat(analyzer): add file classification and magic-sniffing unit"
 
 **Files:**
 
-- Create: `src-tauri/src/tools/folder_analyzer/text_metrics.rs`
-- Modify: `src-tauri/src/tools/folder_analyzer/mod.rs`(追加 `pub mod text_metrics;`)
+- Create: `crates/qraft-tauri/src/tools/folder_analyzer/text_metrics.rs`
+- Modify: `crates/qraft-tauri/src/tools/folder_analyzer/mod.rs`(追加 `pub mod text_metrics;`)
 
 **Interfaces:**
 
@@ -392,7 +392,7 @@ mod tests {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cargo test -p qraft --lib text_metrics --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test -p qraft --lib text_metrics --manifest-path Cargo.toml`
 Expected: 编译失败(`TextMetrics`/`decode_best_effort` 不存在)
 
 - [ ] **Step 3: 最小实现**
@@ -485,13 +485,13 @@ pub fn count_metrics(text: &str) -> TextMetrics {
 
 - [ ] **Step 4: 运行验证通过**
 
-Run: `cargo test -p qraft --lib text_metrics --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test -p qraft --lib text_metrics --manifest-path Cargo.toml`
 Expected: 9 个测试全部 PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src-tauri/src/tools/folder_analyzer/
+git add crates/qraft-tauri/src/tools/folder_analyzer/
 git commit -m "feat(analyzer): add text decoding and line/word counting"
 ```
 
@@ -501,8 +501,8 @@ git commit -m "feat(analyzer): add text decoding and line/word counting"
 
 **Files:**
 
-- Create: `src-tauri/src/tools/folder_analyzer/scanner.rs`
-- Modify: `src-tauri/src/tools/folder_analyzer/mod.rs`(追加 `pub mod scanner;`)
+- Create: `crates/qraft-tauri/src/tools/folder_analyzer/scanner.rs`
+- Modify: `crates/qraft-tauri/src/tools/folder_analyzer/mod.rs`(追加 `pub mod scanner;`)
 
 **Interfaces:**
 
@@ -698,7 +698,7 @@ mod tests {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cargo test -p qraft --lib scanner --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test -p qraft --lib scanner --manifest-path Cargo.toml`
 Expected: 编译失败(`ScanOptions` 等不存在)
 
 - [ ] **Step 3: 最小实现**
@@ -1015,18 +1015,18 @@ pub fn scan_folder(
 
 - [ ] **Step 4: 运行验证通过**
 
-Run: `cargo test -p qraft --lib scanner --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test -p qraft --lib scanner --manifest-path Cargo.toml`
 Expected: 11 个测试全部 PASS
 
 - [ ] **Step 5: Lint**
 
-Run: `cargo clippy -p qraft --lib --manifest-path src-tauri/Cargo.toml -- -D warnings`
+Run: `cargo clippy -p qraft --lib --manifest-path Cargo.toml -- -D warnings`
 Expected: 无 error
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src-tauri/src/tools/folder_analyzer/
+git add crates/qraft-tauri/src/tools/folder_analyzer/
 git commit -m "feat(analyzer): add read-only folder scanner with per-type aggregation"
 ```
 
@@ -1036,8 +1036,8 @@ git commit -m "feat(analyzer): add read-only folder scanner with per-type aggreg
 
 **Files:**
 
-- Create: `src-tauri/src/tools/folder_analyzer/search.rs`
-- Modify: `src-tauri/src/tools/folder_analyzer/mod.rs`(追加 `pub mod search;`)
+- Create: `crates/qraft-tauri/src/tools/folder_analyzer/search.rs`
+- Modify: `crates/qraft-tauri/src/tools/folder_analyzer/mod.rs`(追加 `pub mod search;`)
 
 **Interfaces:**
 
@@ -1202,7 +1202,7 @@ mod tests {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cargo test -p qraft --lib search --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test -p qraft --lib search --manifest-path Cargo.toml`
 Expected: 编译失败(`SearchOptions` 等不存在)
 
 - [ ] **Step 3: 最小实现**
@@ -1461,15 +1461,15 @@ pub fn search_folder(
 
 - [ ] **Step 4: 运行验证通过**
 
-Run: `cargo test -p qraft --lib search --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test -p qraft --lib search --manifest-path Cargo.toml`
 Expected: 10 个测试全部 PASS
 
 - [ ] **Step 5: Lint + Commit**
 
-Run: `cargo clippy -p qraft --lib --manifest-path src-tauri/Cargo.toml -- -D warnings`
+Run: `cargo clippy -p qraft --lib --manifest-path Cargo.toml -- -D warnings`
 
 ```bash
-git add src-tauri/src/tools/folder_analyzer/
+git add crates/qraft-tauri/src/tools/folder_analyzer/
 git commit -m "feat(analyzer): add content search across text files with caps"
 ```
 
@@ -1479,8 +1479,8 @@ git commit -m "feat(analyzer): add content search across text files with caps"
 
 **Files:**
 
-- Create: `src-tauri/src/tools/folder_analyzer/inspect.rs`
-- Modify: `src-tauri/src/tools/folder_analyzer/mod.rs`(追加 `pub mod inspect;`)
+- Create: `crates/qraft-tauri/src/tools/folder_analyzer/inspect.rs`
+- Modify: `crates/qraft-tauri/src/tools/folder_analyzer/mod.rs`(追加 `pub mod inspect;`)
 
 **Interfaces:**
 
@@ -1566,7 +1566,7 @@ mod tests {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cargo test -p qraft --lib inspect --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test -p qraft --lib inspect --manifest-path Cargo.toml`
 Expected: 编译失败
 
 - [ ] **Step 3: 最小实现**
@@ -1666,13 +1666,13 @@ pub fn inspect_file(path: &Path) -> Result<FileInspectReport, ToolError> {
 
 - [ ] **Step 4: 运行验证通过**
 
-Run: `cargo test -p qraft --lib inspect --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test -p qraft --lib inspect --manifest-path Cargo.toml`
 Expected: 5 个测试全部 PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src-tauri/src/tools/folder_analyzer/
+git add crates/qraft-tauri/src/tools/folder_analyzer/
 git commit -m "feat(analyzer): add single-file inspection with hash and preview"
 ```
 
@@ -1682,7 +1682,7 @@ git commit -m "feat(analyzer): add single-file inspection with hash and preview"
 
 **Files:**
 
-- Modify: `src-tauri/src/tools/folder_analyzer/mod.rs`(主体)
+- Modify: `crates/qraft-tauri/src/tools/folder_analyzer/mod.rs`(主体)
 - Test: 同文件 `#[cfg(test)] mod tool_tests`
 
 **Interfaces:**
@@ -1696,7 +1696,7 @@ git commit -m "feat(analyzer): add single-file inspection with hash and preview"
 
 - [ ] **Step 1: 写失败测试**
 
-先查看 `src-tauri/src/core/test_utils.rs` 与 `core/context.rs`,确认 ToolContext 的测试构造方式(现有工具测试应有先例),以其真实辅助为准。以下假设存在可构造路径:
+先查看 `crates/qraft-tauri/src/core/test_utils.rs` 与 `core/context.rs`,确认 ToolContext 的测试构造方式(现有工具测试应有先例),以其真实辅助为准。以下假设存在可构造路径:
 
 ```rust
 #[cfg(test)]
@@ -1789,7 +1789,7 @@ mod tool_tests {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cargo test -p qraft --lib tool_tests --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test -p qraft --lib tool_tests --manifest-path Cargo.toml`
 Expected: 编译失败(`FolderAnalyzer` 未定义)
 
 - [ ] **Step 3: 实现 Tool 并注册**
@@ -1988,13 +1988,13 @@ register_tool!(FolderAnalyzer, &METADATA);
 
 - [ ] **Step 4: 运行验证通过 + 全量回归**
 
-Run: `cargo test --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test --manifest-path Cargo.toml`
 Expected: 全部 PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src-tauri/src/tools/folder_analyzer/mod.rs
+git add crates/qraft-tauri/src/tools/folder_analyzer/mod.rs
 git commit -m "feat(analyzer): register folder_analyzer tool with sync execute"
 ```
 
@@ -2004,10 +2004,10 @@ git commit -m "feat(analyzer): register folder_analyzer tool with sync execute"
 
 **Files:**
 
-- Modify: `src-tauri/src/core/tool.rs`(`StreamEvent::Progress` 增加字段)
-- Modify: `src-tauri/src/tools/hash_calculator.rs`(既有 Progress 构造点适配)
-- Modify: `src-tauri/src/commands/tool.rs`(emit payload 增加字段)
-- Modify: `src-tauri/src/tools/folder_analyzer/mod.rs`(StreamingTool 实现)
+- Modify: `crates/qraft-tauri/src/core/tool.rs`(`StreamEvent::Progress` 增加字段)
+- Modify: `crates/qraft-tauri/src/tools/hash_calculator.rs`(既有 Progress 构造点适配)
+- Modify: `crates/qraft-tauri/src/commands/tool.rs`(emit payload 增加字段)
+- Modify: `crates/qraft-tauri/src/tools/folder_analyzer/mod.rs`(StreamingTool 实现)
 - 其他编译器指出的 `StreamEvent::Progress` 构造点(全量 grep 确认)
 
 **Interfaces:**
@@ -2091,7 +2091,7 @@ git commit -m "feat(analyzer): register folder_analyzer tool with sync execute"
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cargo test --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test --manifest-path Cargo.toml`
 Expected: 编译失败(StreamEvent 无 processed 字段 / execute_stream 未实现)
 
 - [ ] **Step 3: 实现**
@@ -2109,7 +2109,7 @@ Expected: 编译失败(StreamEvent 无 processed 字段 / execute_stream 未实�
     },
 ```
 
-3b. 全量修复构造点:`cargo check --manifest-path src-tauri/Cargo.toml` 会逐一指出。hash_calculator 两处补 `processed: read_total, total,`;其他工具若有同样补齐(processed 用已有计数,total 已知则填,未知填 0)。
+3b. 全量修复构造点:`cargo check --manifest-path Cargo.toml` 会逐一指出。hash_calculator 两处补 `processed: read_total, total,`;其他工具若有同样补齐(processed 用已有计数,total 已知则填,未知填 0)。
 
 3c. `commands/tool.rs` Progress 分支 payload 改为:
 
@@ -2240,7 +2240,7 @@ register_stream_tool!(FolderAnalyzer, &METADATA);
 
 - [ ] **Step 4: 运行验证通过 + 全量回归**
 
-Run: `cargo test --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test --manifest-path Cargo.toml`
 Expected: 全部 PASS(StreamEvent 字段变更的既有测试断言一并修复)
 
 - [ ] **Step 5: Commit**
@@ -2256,7 +2256,7 @@ git commit -m "feat(analyzer): streaming scan/search with progress and cancellat
 
 **Files:**
 
-- Modify: `src-tauri/src/commands/tool.rs`
+- Modify: `crates/qraft-tauri/src/commands/tool.rs`
 - Test: 同文件底部 tests
 
 **Interfaces:**
@@ -2305,7 +2305,7 @@ git commit -m "feat(analyzer): streaming scan/search with progress and cancellat
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cargo test -p qraft --lib commands::tool --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test -p qraft --lib commands::tool --manifest-path Cargo.toml`
 Expected: 编译失败(签名不匹配)
 
 - [ ] **Step 3: 实现**
@@ -2360,13 +2360,13 @@ pub fn tool_execute_stream_inner(
 
 - [ ] **Step 4: 运行验证通过**
 
-Run: `cargo test --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test --manifest-path Cargo.toml`
 Expected: 全部 PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src-tauri/src/commands/tool.rs
+git add crates/qraft-tauri/src/commands/tool.rs
 git commit -m "feat(ipc): pass params/text to streaming tools and enforce path authorization"
 ```
 
@@ -2376,8 +2376,8 @@ git commit -m "feat(ipc): pass params/text to streaming tools and enforce path a
 
 **Files:**
 
-- Modify: `src-tauri/src/commands/fs.rs`
-- Modify: `src-tauri/src/lib.rs`(invoke_handler 列表追加命令名)
+- Modify: `crates/qraft-tauri/src/commands/fs.rs`
+- Modify: `crates/qraft-tauri/src/lib.rs`(invoke_handler 列表追加命令名)
 - Test: fs.rs tests 模块
 
 **Interfaces:**
@@ -2420,7 +2420,7 @@ fs.rs tests 模块追加:
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cargo test -p qraft --lib fs_authorize --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test -p qraft --lib fs_authorize --manifest-path Cargo.toml`
 Expected: 编译失败
 
 - [ ] **Step 3: 实现**
@@ -2469,13 +2469,13 @@ pub fn fs_authorize_dropped_paths(
 
 - [ ] **Step 4: 运行验证通过**
 
-Run: `cargo test -p qraft --lib fs_authorize --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path src-tauri/Cargo.toml`
+Run: `cargo test -p qraft --lib fs_authorize --manifest-path Cargo.toml && cargo test --manifest-path Cargo.toml`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src-tauri/src/commands/fs.rs src-tauri/src/lib.rs
+git add crates/qraft-tauri/src/commands/fs.rs crates/qraft-tauri/src/lib.rs
 git commit -m "feat(ipc): authorize drag-dropped paths for read-only analysis"
 ```
 
@@ -2485,8 +2485,8 @@ git commit -m "feat(ipc): authorize drag-dropped paths for read-only analysis"
 
 **Files:**
 
-- Create: `src/tools/folder-analyzer/types.ts`
-- Test: `src/tools/folder-analyzer/types.test.ts`
+- Create: `apps/desktop/src/tools/folder-analyzer/types.ts`
+- Test: `apps/desktop/src/tools/folder-analyzer/types.test.ts`
 
 **Interfaces:**
 
@@ -2527,7 +2527,7 @@ describe('zhCategory', () => {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `pnpm vitest run src/tools/folder-analyzer/types.test.ts`
+Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/types.test.ts`
 Expected: FAIL(模块不存在)
 
 - [ ] **Step 3: 实现**
@@ -2668,13 +2668,13 @@ export function zhCategory(c: FileCategory): string {
 
 - [ ] **Step 4: 运行验证通过 + Typecheck**
 
-Run: `pnpm vitest run src/tools/folder-analyzer/types.test.ts && pnpm typecheck`
+Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/types.test.ts && pnpm typecheck`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tools/folder-analyzer/
+git add apps/desktop/src/tools/folder-analyzer/
 git commit -m "feat(analyzer-ui): mirror backend report types and formatters"
 ```
 
@@ -2684,8 +2684,8 @@ git commit -m "feat(analyzer-ui): mirror backend report types and formatters"
 
 **Files:**
 
-- Create: `src/tools/folder-analyzer/analyzerApi.ts`
-- Test: `src/tools/folder-analyzer/analyzerApi.test.ts`
+- Create: `apps/desktop/src/tools/folder-analyzer/analyzerApi.ts`
+- Test: `apps/desktop/src/tools/folder-analyzer/analyzerApi.test.ts`
 
 **Interfaces:**
 
@@ -2783,7 +2783,7 @@ describe('analyzerApi', () => {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `pnpm vitest run src/tools/folder-analyzer/analyzerApi.test.ts`
+Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/analyzerApi.test.ts`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
@@ -2900,13 +2900,13 @@ export async function subscribeTaskEvents(
 
 - [ ] **Step 4: 运行验证通过 + Typecheck**
 
-Run: `pnpm vitest run src/tools/folder-analyzer/analyzerApi.test.ts && pnpm typecheck`
+Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/analyzerApi.test.ts && pnpm typecheck`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tools/folder-analyzer/
+git add apps/desktop/src/tools/folder-analyzer/
 git commit -m "feat(analyzer-ui): ipc service layer for pick/drop/stream tasks"
 ```
 
@@ -2916,8 +2916,8 @@ git commit -m "feat(analyzer-ui): ipc service layer for pick/drop/stream tasks"
 
 **Files:**
 
-- Create: `src/tools/folder-analyzer/useAnalyzerTask.ts`
-- Test: `src/tools/folder-analyzer/useAnalyzerTask.test.tsx`
+- Create: `apps/desktop/src/tools/folder-analyzer/useAnalyzerTask.ts`
+- Test: `apps/desktop/src/tools/folder-analyzer/useAnalyzerTask.test.tsx`
 
 **Interfaces:**
 
@@ -2995,7 +2995,7 @@ describe('useAnalyzerTask', () => {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `pnpm vitest run src/tools/folder-analyzer/useAnalyzerTask.test.tsx`
+Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/useAnalyzerTask.test.tsx`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
@@ -3083,13 +3083,13 @@ export function useAnalyzerTask(): {
 
 - [ ] **Step 4: 运行验证通过 + Typecheck**
 
-Run: `pnpm vitest run src/tools/folder-analyzer/useAnalyzerTask.test.tsx && pnpm typecheck`
+Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/useAnalyzerTask.test.tsx && pnpm typecheck`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tools/folder-analyzer/
+git add apps/desktop/src/tools/folder-analyzer/
 git commit -m "feat(analyzer-ui): local task state hook with stale-event guarding"
 ```
 
@@ -3099,8 +3099,8 @@ git commit -m "feat(analyzer-ui): local task state hook with stale-event guardin
 
 **Files:**
 
-- Create: `src/tools/FolderAnalyzer.tsx`
-- Test: `src/tools/FolderAnalyzer.test.tsx`
+- Create: `apps/desktop/src/tools/FolderAnalyzer.tsx`
+- Test: `apps/desktop/src/tools/FolderAnalyzer.test.tsx`
 
 **Interfaces:**
 
@@ -3282,7 +3282,7 @@ describe('FolderAnalyzer orchestration', () => {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `pnpm vitest run src/tools/FolderAnalyzer.test.tsx`
+Run: `pnpm vitest run apps/desktop/src/tools/FolderAnalyzer.test.tsx`
 Expected: FAIL(组件不存在)
 
 - [ ] **Step 3: 实现主组件**
@@ -3520,13 +3520,13 @@ export function FolderAnalyzer(_props: ToolProps) {
 
 - [ ] **Step 4: 运行验证通过**
 
-Run: `pnpm vitest run src/tools/FolderAnalyzer.test.tsx && pnpm typecheck && pnpm lint`
+Run: `pnpm vitest run apps/desktop/src/tools/FolderAnalyzer.test.tsx && pnpm typecheck && pnpm lint`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tools/
+git add apps/desktop/src/tools/
 git commit -m "feat(analyzer-ui): folder analyzer main tool page with modes and drag-drop"
 ```
 
@@ -3536,10 +3536,10 @@ git commit -m "feat(analyzer-ui): folder analyzer main tool page with modes and 
 
 **Files:**
 
-- Create: `src/tools/folder-analyzer/ScanResultsPanel.tsx`
-- Create: `src/tools/folder-analyzer/SearchResultsPanel.tsx`
-- Create: `src/tools/folder-analyzer/FileInspectPanel.tsx`
-- Test: `src/tools/folder-analyzer/panels.test.tsx`
+- Create: `apps/desktop/src/tools/folder-analyzer/ScanResultsPanel.tsx`
+- Create: `apps/desktop/src/tools/folder-analyzer/SearchResultsPanel.tsx`
+- Create: `apps/desktop/src/tools/folder-analyzer/FileInspectPanel.tsx`
+- Test: `apps/desktop/src/tools/folder-analyzer/panels.test.tsx`
 
 **Interfaces:**
 
@@ -3663,7 +3663,7 @@ describe('FileInspectPanel', () => {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `pnpm vitest run src/tools/folder-analyzer/panels.test.tsx`
+Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/panels.test.tsx`
 Expected: FAIL
 
 - [ ] **Step 3: 实现三个面板**
@@ -3924,13 +3924,13 @@ function FragmentRow({ k, v }: { k: string; v: string }) {
 
 - [ ] **Step 4: 运行验证通过**
 
-Run: `pnpm vitest run src/tools/folder-analyzer/panels.test.tsx && pnpm typecheck && pnpm lint`
+Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/panels.test.tsx && pnpm typecheck && pnpm lint`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tools/folder-analyzer/
+git add apps/desktop/src/tools/folder-analyzer/
 git commit -m "feat(analyzer-ui): scan/search/inspect result panels"
 ```
 
@@ -3940,9 +3940,9 @@ git commit -m "feat(analyzer-ui): scan/search/inspect result panels"
 
 **Files:**
 
-- Modify: `src/tools/registry.ts`(末尾追加注册)
-- Modify: `src/lib/tool-catalog.ts`(import 图标 + 目录条目)
-- Test: 既有 `src/tools/registry.integration.test.ts` / `registry.test.tsx` 自动覆盖
+- Modify: `apps/desktop/src/tools/registry.ts`(末尾追加注册)
+- Modify: `apps/desktop/src/lib/tool-catalog.ts`(import 图标 + 目录条目)
+- Test: 既有 `apps/desktop/src/tools/registry.integration.test.ts` / `registry.test.tsx` 自动覆盖
 
 **Interfaces:**
 
@@ -3981,7 +3981,7 @@ registerTool('folder_analyzer', () =>
 
 - [ ] **Step 3: 运行验证**
 
-Run: `pnpm vitest run src/tools/registry.integration.test.ts src/tools/registry.test.tsx && pnpm typecheck && pnpm lint`
+Run: `pnpm vitest run apps/desktop/src/tools/registry.integration.test.ts apps/desktop/src/tools/registry.test.tsx && pnpm typecheck && pnpm lint`
 Expected: 全部 PASS(catalog↔registry 一致性断言通过)
 
 - [ ] **Step 4: 手动冒烟(可选,dev 环境)**
@@ -3992,7 +3992,7 @@ Expected: 打开「文件夹分析器」→ 选择本仓库目录 → 统计出�
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tools/registry.ts src/lib/tool-catalog.ts
+git add apps/desktop/src/tools/registry.ts apps/desktop/src/lib/tool-catalog.ts
 git commit -m "feat(analyzer-ui): register folder analyzer in tool catalog"
 ```
 
@@ -4025,7 +4025,7 @@ P2 表格末尾加一行:
 
 - [ ] **Step 3: 全量验证(Rust)**
 
-Run: `cargo fmt --manifest-path src-tauri/Cargo.toml --all && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml`
+Run: `cargo fmt --manifest-path Cargo.toml --all && cargo clippy --manifest-path Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path Cargo.toml`
 Expected: 无 diff 遗留、无 warning、全部测试 PASS
 
 - [ ] **Step 4: 全量验证(前端)**

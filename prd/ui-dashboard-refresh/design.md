@@ -51,11 +51,11 @@
 
 | 文件 | 改动 |
 |---|---|
-| `src/styles/globals.css` | 新增 3 个 token，hero 调色微调 |
-| `src/components/tool-card.tsx` | 图标盒渐变 + hover 动效 |
-| `src/pages/WelcomePage.tsx` | KPI 行 + 分区标题 + 卡片网格精修 |
-| `src/components/layout/Sidebar.tsx` | 活动项渐变指示 + 紧凑化 |
-| `src/components/ToolPanel.tsx` | 页头加图标 + 收藏按钮精致化 |
+| `apps/desktop/src/styles/globals.css` | 新增 3 个 token，hero 调色微调 |
+| `apps/desktop/src/components/tool-card.tsx` | 图标盒渐变 + hover 动效 |
+| `apps/desktop/src/pages/WelcomePage.tsx` | KPI 行 + 分区标题 + 卡片网格精修 |
+| `apps/desktop/src/components/layout/Sidebar.tsx` | 活动项渐变指示 + 紧凑化 |
+| `apps/desktop/src/components/ToolPanel.tsx` | 页头加图标 + 收藏按钮精致化 |
 
 **不动**：工具内部组件、SettingsPanel、HistoryPanel、CommandPalette、主题调色板逻辑、store。
 

@@ -59,8 +59,8 @@
 
 红测新增/调整:
 
-- `src/components/ui/dialog.test.tsx`(或现有点位)→ 新增中心缩放类断言。
-- `src/components/ui/command.test.tsx`(或现有点位)→ 新增 `CommandDialog` slots 断言。
+- `apps/desktop/src/components/ui/dialog.test.tsx`(或现有点位)→ 新增中心缩放类断言。
+- `apps/desktop/src/components/ui/command.test.tsx`(或现有点位)→ 新增 `CommandDialog` slots 断言。
 
 回归(不应改动断言,仅确认通过):
 

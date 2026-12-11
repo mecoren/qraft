@@ -1,0 +1,24 @@
+[workspace]
+# 与 omnipass 同构：根 workspace 只收后端 crates；Tauri/GPUI/Rune 壳各自独立
+# workspace（apps/*/Cargo.toml 内声明 `[workspace]`），避免把 GUI 依赖图拖进
+# 后端 crate 的日常 cargo test / clippy。
+members = ["crates/qraft-core", "crates/qraft-runtime", "crates/qraft-tauri"]
+resolver = "3"
+exclude = ["vendor/gpui-pre", "vendor/gpui-pre-windows", "vendor/sqlformat"]
+
+[workspace.package]
+version = "0.3.8"
+edition = "2024"
+rust-version = "1.90"
+authors = ["Qraft Team"]
+
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+# catch_unwind panic 隔离(executor 三重保护)要求 unwind,不可改为 abort
+panic = "unwind"
+# 体积与运行性能优化:thin LTO + 单 codegen unit + 符号剥离。
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

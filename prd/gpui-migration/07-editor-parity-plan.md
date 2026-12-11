@@ -2,7 +2,7 @@
 
 > 日期：2026-12-06 · 基线：`main` @ `83661d9`
 > 上游：`00-master-plan.md`（M6 验收）、`04-capability-decision-table.md`（CAP-01 子矩阵）、`06-parity-completion-plan.md`（第三轮遗留）
-> 布局基准：Qraft Tauri 版文本编辑器工作区（`src/tools/code-editor-workspace/`，15,045 行）
+> 布局基准：Qraft Tauri 版文本编辑器工作区（`apps/desktop/src/tools/code-editor-workspace/`，15,045 行）
 > 组件/性能基准：`C:\Develop\project\00_AI\Argus`（gpui-kit 0.10 规范与手法，不拷源码）
 > 范围：本文件覆盖 `text_editor` 一个工具的 M6 平价收口；PDF/Office/Markdown 仍按 2026-12-04 决定砍掉/暂缓。
 
@@ -139,10 +139,10 @@ GPUI 已有：多标签打开/新建/保存/另存/保存全部、关闭确认�
 
 ## 3. 关键文件
 
-- 编辑视图：`src-tauri/qraft-gpui/src/ui/tools/text_editor/{mod,model,render,tree,dialogs,large_file}.rs`
-- 共享层：`src-tauri/qraft-runtime/src/media/{text_encoding,large_file}.rs`
+- 编辑视图：`apps/desktop-gpui/src/ui/tools/text_editor/{mod,model,render,tree,dialogs,large_file}.rs`
+- 共享层：`crates/qraft-runtime/src/media/{text_encoding,large_file}.rs`
 - 壳层接线：`ui/titlebar.rs`（File/View 菜单）、`state/actions.rs`（快捷键）、`ui/tools/mod.rs`（ToolView 适配）
-- 文案：`src/i18n/locales/tools/text_editor.{zh,en}.json`（GPUI 生成物 `i18n/generated/*`）
+- 文案：`apps/desktop/src/i18n/locales/tools/text_editor.{zh,en}.json`（GPUI 生成物 `i18n/generated/*`）
 - 验证：`scripts/gen-gpui-i18n.mjs --check`、`scripts/check-gpui-tools.mjs`、`scripts/gpui-capture.ps1`
 
 ## 4. 风险与边界

@@ -24,9 +24,9 @@
 
 ## 实现步骤（≤5）
 
-1. 新建 `src/components/text-diff/diff.worker.ts`：消息协议
+1. 新建 `apps/desktop/src/components/text-diff/diff.worker.ts`：消息协议
    `{ id, original, modified, includeWordDiff } → { id, result: LineDiffResult }`。
-2. 新建 `src/components/text-diff/diff-service.ts`：
+2. 新建 `apps/desktop/src/components/text-diff/diff-service.ts`：
    - `createDiffService()` 封装 worker 生命周期与请求路由；
    - 暴露 `compute(original, modified, opts): Promise<LineDiffResult>`；
    - Worker 缺失时同步降级；提供 `dispose()`。

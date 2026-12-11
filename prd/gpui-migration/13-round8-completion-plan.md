@@ -101,7 +101,7 @@ PNG 批量队列合并为一次完整交付，使 GPUI 壳达到「可直接日�
   26px 标题栏 / 滚动内容）；空态双向居中。
 - **列表**：`uniform_list` 固定行高，渲染内不做 IO；长文本 `min_w_0 + truncate`。
 - **持久化**：`config.json` / `tool_prefs.<slot>` 已发布结构不破坏；新字段 `serde(default)`。
-- **i18n**：先改 `src/i18n/locales/**` 与 catalog 字面量，再跑 `gen-gpui-i18n.mjs`；zh/en 同步。
+- **i18n**：先改 `apps/desktop/src/i18n/locales/**` 与 catalog 字面量，再跑 `gen-gpui-i18n.mjs`；zh/en 同步。
 - **依赖**：新增 Rust 依赖必须 Tauri-free、可离线编译、无 C 工具链。
 - **提交**：每阶段一次，单行 Conventional Commits 中文描述。
 
@@ -150,7 +150,7 @@ PNG 批量队列合并为一次完整交付，使 GPUI 壳达到「可直接日�
 ## 7. 验证命令
 
 ```bash
-cd src-tauri
+cd apps/desktop/src-tauri
 cargo fmt --check
 cargo clippy -p qraft-gpui --all-targets -- -D warnings
 cargo clippy --all-targets -- -D warnings
@@ -170,6 +170,6 @@ CARGO_TARGET_DIR=C:/qraft-target cargo build -p qraft-gpui --release
 
 ## 8. 回退
 
-- 回退单位是提交；Tauri 壳与 `src/` 前端零改动。
+- 回退单位是提交；Tauri 壳与 `apps/desktop/src/` 前端零改动。
 - 动效常量集中于 `ui/motion.rs`，回退单文件即可恢复瞬断行为。
 - 数据层只新增 GPUI 专属槽位，旧数据保持可读。

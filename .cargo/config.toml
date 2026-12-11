@@ -1,0 +1,6 @@
+# libdeflater (oxipng) compiles libdeflate's arm/cpu_features.c with cl.exe; VS 2026
+# defaults that file below C11 and `vcruntime_c11_stdatomic.h` rejects it. Scope the
+# flag to MSVC targets so Linux/macOS C toolchains never see `/std:c11`.
+[env]
+CFLAGS_x86_64_pc_windows_msvc = "/std:c11"
+CFLAGS_aarch64_pc_windows_msvc = "/std:c11"

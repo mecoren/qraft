@@ -6,7 +6,7 @@
 
 **Architecture:** 快捷键接线复用 namingCaseCommand 的「模块级注册表 + 全局 handler」范式,新增 `lib/tool-actions.ts`(注册表+三个 handler)与 `hooks/useToolShortcutActions.ts`(工具侧 latest-ref 注册 hook),App.tsx 接线,三个高频工具先行接入。性能基线 = criterion bench(Rust)+ Windows 测量脚本。
 
-**Tech Stack:** React 19 + vitest/jsdom(全局 mock 见 src/test/setup.ts)、Rust criterion 0.5、PowerShell 5.1。
+**Tech Stack:** React 19 + vitest/jsdom(全局 mock 见 apps/desktop/src/test/setup.ts)、Rust criterion 0.5、PowerShell 5.1。
 
 ## Global Constraints
 
@@ -24,8 +24,8 @@
 
 **Files:**
 
-- Modify: `src/hooks/useShortcut.ts:117-123`(onKey 回调)
-- Create: `src/hooks/useShortcut.test.tsx`
+- Modify: `apps/desktop/src/hooks/useShortcut.ts:117-123`(onKey 回调)
+- Create: `apps/desktop/src/hooks/useShortcut.test.tsx`
 
 **Interfaces:**
 
@@ -34,7 +34,7 @@
 
 - [ ] **Step 1: 写失败测试**
 
-创建 `src/hooks/useShortcut.test.tsx`:
+创建 `apps/desktop/src/hooks/useShortcut.test.tsx`:
 
 ```tsx
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -86,12 +86,12 @@ describe('useShortcut', () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `pnpm test -- src/hooks/useShortcut.test.tsx`
+Run: `pnpm test -- apps/desktop/src/hooks/useShortcut.test.tsx`
 Expected: 「长按自动重复」两条 FAIL(handler 被调用),第一条 PASS
 
 - [ ] **Step 3: 最小实现**
 
-`src/hooks/useShortcut.ts` 的 `onKey` 开头加守卫:
+`apps/desktop/src/hooks/useShortcut.ts` 的 `onKey` 开头加守卫:
 
 ```ts
 const onKey = (e: KeyboardEvent) => {
@@ -110,13 +110,13 @@ const onKey = (e: KeyboardEvent) => {
 
 - [ ] **Step 4: 运行确认通过**
 
-Run: `pnpm test -- src/hooks/useShortcut.test.tsx && pnpm typecheck && pnpm lint`
+Run: `pnpm test -- apps/desktop/src/hooks/useShortcut.test.tsx && pnpm typecheck && pnpm lint`
 Expected: 全部 PASS,typecheck/lint 无新增错误
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/hooks/useShortcut.ts src/hooks/useShortcut.test.tsx
+git add apps/desktop/src/hooks/useShortcut.ts apps/desktop/src/hooks/useShortcut.test.tsx
 git commit -m "fix(shortcut): 忽略长按自动重复事件(e.repeat),防止快捷键连发"
 ```
 
@@ -126,14 +126,14 @@ git commit -m "fix(shortcut): 忽略长按自动重复事件(e.repeat),防止快
 
 **Files:**
 
-- Modify: `src/styles/globals.css`(文件末尾追加)
-- Modify: `src/styles/globals.test.ts`(追加守护用例)
+- Modify: `apps/desktop/src/styles/globals.css`(文件末尾追加)
+- Modify: `apps/desktop/src/styles/globals.test.ts`(追加守护用例)
 
 **Interfaces:** 纯 CSS;守护测试锁定媒体查询存在
 
 - [ ] **Step 1: 写失败守护测试**
 
-`src/styles/globals.test.ts` describe 块内追加:
+`apps/desktop/src/styles/globals.test.ts` describe 块内追加:
 
 ```ts
 it('尊重系统减少动态效果偏好(prefers-reduced-motion)', () => {
@@ -144,12 +144,12 @@ it('尊重系统减少动态效果偏好(prefers-reduced-motion)', () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `pnpm test -- src/styles/globals.test.ts`
+Run: `pnpm test -- apps/desktop/src/styles/globals.test.ts`
 Expected: 新用例 FAIL
 
 - [ ] **Step 3: 实现**
 
-`src/styles/globals.css` 末尾(search-anchor-pulse 之后)追加:
+`apps/desktop/src/styles/globals.css` 末尾(search-anchor-pulse 之后)追加:
 
 ```css
 /* ── 无障碍:尊重系统「减少动态效果」偏好(WCAG 2.3.3)───────────────────
@@ -169,13 +169,13 @@ Expected: 新用例 FAIL
 
 - [ ] **Step 4: 验证**
 
-Run: `pnpm test -- src/styles/globals.test.ts && pnpm lint`
+Run: `pnpm test -- apps/desktop/src/styles/globals.test.ts && pnpm lint`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/styles/globals.css src/styles/globals.test.ts
+git add apps/desktop/src/styles/globals.css apps/desktop/src/styles/globals.test.ts
 git commit -m "feat(a11y): 支持 prefers-reduced-motion 减弱动态效果"
 ```
 
@@ -185,8 +185,8 @@ git commit -m "feat(a11y): 支持 prefers-reduced-motion 减弱动态效果"
 
 **Files:**
 
-- Delete: `src/components/SideNav.tsx`、`src/components/SideNav.test.tsx`
-- Modify: `src/lib/tool-icon.tsx:10`(注释)、`src/App.test.tsx:71`(描述)、`src/integration.smoke.test.tsx`(describe 标题)
+- Delete: `apps/desktop/src/components/SideNav.tsx`、`apps/desktop/src/components/SideNav.test.tsx`
+- Modify: `apps/desktop/src/lib/tool-icon.tsx:10`(注释)、`apps/desktop/src/App.test.tsx:71`(描述)、`apps/desktop/src/integration.smoke.test.tsx`(describe 标题)
 
 前置事实:全库 grep 仅 SideNav 自身测试 import 它;App.test/integration 只用 `getByRole('navigation')`(测的是现行 Sidebar),无组件引用。
 
@@ -198,12 +198,12 @@ Expected: 仅 tool-icon.tsx 注释、App.test 描述、integration describe 标�
 - [ ] **Step 2: 删除文件并清理引用**
 
 ```bash
-git rm src/components/SideNav.tsx src/components/SideNav.test.tsx
+git rm apps/desktop/src/components/SideNav.tsx apps/desktop/src/components/SideNav.test.tsx
 ```
 
-- `src/lib/tool-icon.tsx:10` 注释改为:` * - 该模块供 Sidebar / ToolPanel 复用,避免重复解析逻辑`
-- `src/App.test.tsx:71` 改为:`it('renders sidebar with tool groups after mount', async () => {`
-- `src/integration.smoke.test.tsx` describe 改为:`describe('smoke: 侧栏显示工具分组', () => {`
+- `apps/desktop/src/lib/tool-icon.tsx:10` 注释改为:` * - 该模块供 Sidebar / ToolPanel 复用,避免重复解析逻辑`
+- `apps/desktop/src/App.test.tsx:71` 改为:`it('renders sidebar with tool groups after mount', async () => {`
+- `apps/desktop/src/integration.smoke.test.tsx` describe 改为:`describe('smoke: 侧栏显示工具分组', () => {`
 
 - [ ] **Step 3: 全量回归**
 
@@ -223,8 +223,8 @@ git commit -m "refactor(ui): 删除零引用的旧版 SideNav 组件(U6 死代�
 
 **Files:**
 
-- Create: `src/lib/tool-actions.ts`
-- Test: `src/lib/tool-actions.test.ts`
+- Create: `apps/desktop/src/lib/tool-actions.ts`
+- Test: `apps/desktop/src/lib/tool-actions.test.ts`
 
 **Interfaces:**
 
@@ -236,7 +236,7 @@ git commit -m "refactor(ui): 删除零引用的旧版 SideNav 组件(U6 死代�
 
 - [ ] **Step 1: 写失败测试**
 
-创建 `src/lib/tool-actions.test.ts`:
+创建 `apps/desktop/src/lib/tool-actions.test.ts`:
 
 ```ts
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -311,12 +311,12 @@ describe('tool-actions 注册表', () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `pnpm test -- src/lib/tool-actions.test.ts`
+Run: `pnpm test -- apps/desktop/src/lib/tool-actions.test.ts`
 Expected: FAIL(模块不存在)
 
 - [ ] **Step 3: 实现**
 
-创建 `src/lib/tool-actions.ts`:
+创建 `apps/desktop/src/lib/tool-actions.ts`:
 
 ```ts
 /**
@@ -394,13 +394,13 @@ export function copyOutputAction(): void {
 
 - [ ] **Step 4: 验证**
 
-Run: `pnpm test -- src/lib/tool-actions.test.ts && pnpm typecheck && pnpm lint`
+Run: `pnpm test -- apps/desktop/src/lib/tool-actions.test.ts && pnpm typecheck && pnpm lint`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/lib/tool-actions.ts src/lib/tool-actions.test.ts
+git add apps/desktop/src/lib/tool-actions.ts apps/desktop/src/lib/tool-actions.test.ts
 git commit -m "feat(shortcut): 新增工具动作注册表(execute/clear/copy 三件套)"
 ```
 
@@ -410,8 +410,8 @@ git commit -m "feat(shortcut): 新增工具动作注册表(execute/clear/copy �
 
 **Files:**
 
-- Create: `src/hooks/useToolShortcutActions.ts`
-- Test: `src/hooks/useToolShortcutActions.test.tsx`
+- Create: `apps/desktop/src/hooks/useToolShortcutActions.ts`
+- Test: `apps/desktop/src/hooks/useToolShortcutActions.test.tsx`
 
 **Interfaces:**
 
@@ -420,7 +420,7 @@ git commit -m "feat(shortcut): 新增工具动作注册表(execute/clear/copy �
 
 - [ ] **Step 1: 写失败测试**
 
-创建 `src/hooks/useToolShortcutActions.test.tsx`:
+创建 `apps/desktop/src/hooks/useToolShortcutActions.test.tsx`:
 
 ```tsx
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -475,12 +475,12 @@ vi.mock('sonner', () => ({
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `pnpm test -- src/hooks/useToolShortcutActions.test.tsx`
+Run: `pnpm test -- apps/desktop/src/hooks/useToolShortcutActions.test.tsx`
 Expected: FAIL(hook 不存在)
 
 - [ ] **Step 3: 实现**
 
-创建 `src/hooks/useToolShortcutActions.ts`:
+创建 `apps/desktop/src/hooks/useToolShortcutActions.ts`:
 
 ```ts
 /**
@@ -513,13 +513,13 @@ export function useToolShortcutActions(toolId: string, actions: ToolShortcutActi
 
 - [ ] **Step 4: 验证**
 
-Run: `pnpm test -- src/hooks/useToolShortcutActions.test.tsx && pnpm typecheck && pnpm lint`
+Run: `pnpm test -- apps/desktop/src/hooks/useToolShortcutActions.test.tsx && pnpm typecheck && pnpm lint`
 Expected: PASS(lint 若对 effect 内 ref 赋值报警,属 react-x 规则误报时按仓库既有方式处理,不得静默改语义)
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/hooks/useToolShortcutActions.ts src/hooks/useToolShortcutActions.test.tsx
+git add apps/desktop/src/hooks/useToolShortcutActions.ts apps/desktop/src/hooks/useToolShortcutActions.test.tsx
 git commit -m "feat(shortcut): useToolShortcutActions 打通工具与全局注册表"
 ```
 
@@ -529,8 +529,8 @@ git commit -m "feat(shortcut): useToolShortcutActions 打通工具与全局注�
 
 **Files:**
 
-- Modify: `src/App.tsx:145-157`
-- Modify: `src/components/SettingsPanel.tsx:65-67`
+- Modify: `apps/desktop/src/App.tsx:145-157`
+- Modify: `apps/desktop/src/components/SettingsPanel.tsx:65-67`
 
 **Interfaces:**
 
@@ -580,7 +580,7 @@ useShortcut('copy_output', () => copyOutputAction(), []);
 
 - [ ] **Step 3: 验证**
 
-Run: `pnpm test -- src/components/SettingsPanel && pnpm test -- src/App.test.tsx && pnpm typecheck && pnpm lint`
+Run: `pnpm test -- apps/desktop/src/components/SettingsPanel && pnpm test -- apps/desktop/src/App.test.tsx && pnpm typecheck && pnpm lint`
 Expected: PASS(SettingsPanel 若有断言 pending 徽标存在的用例,更新其期望为三键无徽标)
 
 - [ ] **Step 4: 手动冒烟(可选)**
@@ -590,7 +590,7 @@ Run: `pnpm tauri dev`,打开 JSON 格式化器粘贴 `{"a":1}` 按 Ctrl+Enter/Ct
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/App.tsx src/components/SettingsPanel.tsx
+git add apps/desktop/src/App.tsx apps/desktop/src/components/SettingsPanel.tsx
 git commit -m "feat(shortcut): 全局接线 Ctrl+Enter/Ctrl+L/Ctrl+Shift+C 并移除设置页未生效标记"
 ```
 
@@ -600,8 +600,8 @@ git commit -m "feat(shortcut): 全局接线 Ctrl+Enter/Ctrl+L/Ctrl+Shift+C 并�
 
 **Files:**
 
-- Modify: `src/tools/JsonFormatter.tsx`(imports + runFormat 定义之后 ~398 行)
-- Test: Create `src/tools/json-formatter-shortcuts.test.tsx`
+- Modify: `apps/desktop/src/tools/JsonFormatter.tsx`(imports + runFormat 定义之后 ~398 行)
+- Test: Create `apps/desktop/src/tools/json-formatter-shortcuts.test.tsx`
 
 **Interfaces:**
 
@@ -609,7 +609,7 @@ git commit -m "feat(shortcut): 全局接线 Ctrl+Enter/Ctrl+L/Ctrl+Shift+C 并�
 
 - [ ] **Step 1: 写失败测试**
 
-创建 `src/tools/json-formatter-shortcuts.test.tsx`:
+创建 `apps/desktop/src/tools/json-formatter-shortcuts.test.tsx`:
 
 ```tsx
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -678,7 +678,7 @@ describe('JsonFormatter 全局快捷键', () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `pnpm test -- src/tools/json-formatter-shortcuts.test.tsx`
+Run: `pnpm test -- apps/desktop/src/tools/json-formatter-shortcuts.test.tsx`
 Expected: 三条均 FAIL(按键无响应)
 
 - [ ] **Step 3: 实现**
@@ -706,13 +706,13 @@ useToolShortcutActions(toolId, {
 
 - [ ] **Step 4: 验证**
 
-Run: `pnpm test -- src/tools/json-formatter-shortcuts.test.tsx src/tools/JsonFormatter.test.tsx && pnpm typecheck && pnpm lint`
+Run: `pnpm test -- apps/desktop/src/tools/json-formatter-shortcuts.test.tsx apps/desktop/src/tools/JsonFormatter.test.tsx && pnpm typecheck && pnpm lint`
 Expected: 新旧用例全绿(JsonFormatter.test 若因 textarea 数量假设脆弱而失败,修正选择器而非放宽断言)
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tools/JsonFormatter.tsx src/tools/json-formatter-shortcuts.test.tsx
+git add apps/desktop/src/tools/JsonFormatter.tsx apps/desktop/src/tools/json-formatter-shortcuts.test.tsx
 git commit -m "feat(shortcut): JSON 格式化器接入全局快捷键(参考实现)"
 ```
 
@@ -722,8 +722,8 @@ git commit -m "feat(shortcut): JSON 格式化器接入全局快捷键(参考实�
 
 **Files:**
 
-- Modify: `src/tools/Base64Codec.tsx`(imports + 自动执行 effects 之前 ~482 行)
-- Test: Create `src/tools/base64-codec-shortcuts.test.tsx`
+- Modify: `apps/desktop/src/tools/Base64Codec.tsx`(imports + 自动执行 effects 之前 ~482 行)
+- Test: Create `apps/desktop/src/tools/base64-codec-shortcuts.test.tsx`
 
 **Interfaces:**
 
@@ -731,7 +731,7 @@ git commit -m "feat(shortcut): JSON 格式化器接入全局快捷键(参考实�
 
 - [ ] **Step 1: 写失败测试**
 
-创建 `src/tools/base64-codec-shortcuts.test.tsx`:
+创建 `apps/desktop/src/tools/base64-codec-shortcuts.test.tsx`:
 
 ```tsx
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -787,7 +787,7 @@ describe('Base64Codec 全局快捷键', () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `pnpm test -- src/tools/base64-codec-shortcuts.test.tsx`
+Run: `pnpm test -- apps/desktop/src/tools/base64-codec-shortcuts.test.tsx`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
@@ -820,13 +820,13 @@ useToolShortcutActions(toolId, {
 
 - [ ] **Step 4: 验证**
 
-Run: `pnpm test -- src/tools/base64-codec-shortcuts.test.tsx src/tools/Base64Codec.test.tsx && pnpm typecheck && pnpm lint`
+Run: `pnpm test -- apps/desktop/src/tools/base64-codec-shortcuts.test.tsx apps/desktop/src/tools/Base64Codec.test.tsx && pnpm typecheck && pnpm lint`
 Expected: 全绿
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tools/Base64Codec.tsx src/tools/base64-codec-shortcuts.test.tsx
+git add apps/desktop/src/tools/Base64Codec.tsx apps/desktop/src/tools/base64-codec-shortcuts.test.tsx
 git commit -m "feat(shortcut): Base64 转换器接入全局快捷键"
 ```
 
@@ -836,7 +836,7 @@ git commit -m "feat(shortcut): Base64 转换器接入全局快捷键"
 
 **Files:**
 
-- Modify: `src/tools/HashCalculator.tsx`(handleCompute 定义之后)+ `src/tools/HashCalculator.test.tsx`(追加 3 用例)
+- Modify: `apps/desktop/src/tools/HashCalculator.tsx`(handleCompute 定义之后)+ `apps/desktop/src/tools/HashCalculator.test.tsx`(追加 3 用例)
 
 - [ ] **Step 1: 写失败测试**
 
@@ -901,7 +901,7 @@ it('Ctrl+Shift+C 复制哈希输出', async () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `pnpm test -- src/tools/HashCalculator.test.tsx`
+Run: `pnpm test -- apps/desktop/src/tools/HashCalculator.test.tsx`
 Expected: 新增三条 FAIL
 
 - [ ] **Step 3: 实现**
@@ -936,7 +936,7 @@ Expected: 全仓测试全绿(收口验证)
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tools/HashCalculator.tsx src/tools/HashCalculator.test.tsx
+git add apps/desktop/src/tools/HashCalculator.tsx apps/desktop/src/tools/HashCalculator.test.tsx
 git commit -m "feat(shortcut): 哈希计算器接入全局快捷键"
 ```
 
@@ -946,11 +946,11 @@ git commit -m "feat(shortcut): 哈希计算器接入全局快捷键"
 
 **Files:**
 
-- Modify: `src-tauri/Cargo.toml`([dev-dependencies] 与 [[bench]])
-- Create: `src-tauri/benches/json_formatter.rs`
+- Modify: `Cargo.toml`([dev-dependencies] 与 [[bench]])
+- Create: `crates/qraft-tauri/benches/json_formatter.rs`
 - Create: `docs/performance-baseline.md`
 
-关键事实:lib 名 `qraft_lib`(Cargo.toml [lib]);`core/test_utils.rs` 是 `#![cfg(test)]`,bench 不可用 → bench 文件内自建 NoopSink;`ToolContext { cancel_token, config: serde_json::Value, history_sink: Arc<dyn HistorySink> }`;`HistorySink::write(&self, HistoryEntry) -> Result<(), ToolError>`(async_trait);`Tool::execute(&self, ToolInput, &ToolContext)` async。
+关键事实:lib 名 `qraft_tauri`(Cargo.toml [lib]);`core/test_utils.rs` 是 `#![cfg(test)]`,bench 不可用 → bench 文件内自建 NoopSink;`ToolContext { cancel_token, config: serde_json::Value, history_sink: Arc<dyn HistorySink> }`;`HistorySink::write(&self, HistoryEntry) -> Result<(), ToolError>`(async_trait);`Tool::execute(&self, ToolInput, &ToolContext)` async。
 
 - [ ] **Step 1: Cargo.toml 配置**
 
@@ -968,7 +968,7 @@ harness = false
 
 - [ ] **Step 2: 编写基准**
 
-创建 `src-tauri/benches/json_formatter.rs`:
+创建 `crates/qraft-tauri/benches/json_formatter.rs`:
 
 ```rust
 //! JSON 格式化基准(criterion)
@@ -983,11 +983,11 @@ use std::sync::Arc;
 use criterion::{criterion_group, criterion_main, Criterion};
 use tokio_util::sync::CancellationToken;
 
-use qraft_lib::core::context::{HistoryEntry, HistorySink, ToolContext};
-use qraft_lib::core::error::ToolError;
-use qraft_lib::core::input::ToolInput;
-use qraft_lib::core::tool::Tool;
-use qraft_lib::tools::json_formatter::JsonFormatter;
+use qraft_tauri::core::context::{HistoryEntry, HistorySink, ToolContext};
+use qraft_tauri::core::error::ToolError;
+use qraft_tauri::core::input::ToolInput;
+use qraft_tauri::core::tool::Tool;
+use qraft_tauri::tools::json_formatter::JsonFormatter;
 
 struct NoopSink;
 
@@ -1059,12 +1059,12 @@ criterion_main!(benches);
 
 - [ ] **Step 3: 编译检查**
 
-Run(workdir `src-tauri`): `cargo bench --no-run`
-Expected: 编译通过;若 `qraft_lib::core::...` 可见性报错,核对 core 各模块 pub 声明(只修可见性,不改运行时代码)
+Run(workdir `apps/desktop/src-tauri`): `cargo bench --no-run`
+Expected: 编译通过;若 `qraft_tauri::core::...` 可见性报错,核对 core 各模块 pub 声明(只修可见性,不改运行时代码)
 
 - [ ] **Step 4: 运行并记录基线**
 
-Run(workdir `src-tauri`): `cargo bench --bench json_formatter`
+Run(workdir `apps/desktop/src-tauri`): `cargo bench --bench json_formatter`
 记录两行 mean/median 数值。
 
 创建 `docs/performance-baseline.md`:
@@ -1092,13 +1092,13 @@ Run(workdir `src-tauri`): `cargo bench --bench json_formatter`
 
 - [ ] **Step 5: clippy 收口**
 
-Run(workdir `src-tauri`): `cargo clippy --all-targets`
+Run(workdir `apps/desktop/src-tauri`): `cargo clippy --all-targets`
 Expected: 无 deny 级告警(bench 文件同样受检)
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src-tauri/Cargo.toml src-tauri/benches/json_formatter.rs docs/performance-baseline.md
+git add Cargo.toml crates/qraft-tauri/benches/json_formatter.rs docs/performance-baseline.md
 git commit -m "perf(bench): 建立 json_formatter criterion 基准并记录首批数据"
 ```
 
@@ -1121,7 +1121,7 @@ git commit -m "perf(bench): 建立 json_formatter criterion 基准并记录首�
 .SYNOPSIS
   Windows 性能基线:冷启动时间与内存占用(qraft.exe)。
 .EXAMPLE
-  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/perf-baseline.ps1 -ExePath "src-tauri\target\release\qraft.exe"
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/perf-baseline.ps1 -ExePath "apps/desktop/src-tauri\target\release\qraft.exe"
 .NOTES
   冷启动 = 进程 Start 到 MainWindowHandle 非零(含 WebView2 初始化的主进程侧等待)。
   内存 = qraft.exe WorkingSet;WebView2 渲染子进程(msedgewebview2)按启动时间归因,

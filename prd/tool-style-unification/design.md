@@ -2,7 +2,7 @@
 
 ## 需求理解
 
-将 src/tools 下 29 个偏离基准的工具（JsonFormatter / EditorWorkbench / TextCompare 三者为基准）按 A/B/C 三级分级改造，统一外层 shell 卡片、边框 token 与确认交互，视觉层级从「平铺小卡片」迁移为「单卡片 + 内部分区」。
+将 apps/desktop/src/tools 下 29 个偏离基准的工具（JsonFormatter / EditorWorkbench / TextCompare 三者为基准）按 A/B/C 三级分级改造，统一外层 shell 卡片、边框 token 与确认交互，视觉层级从「平铺小卡片」迁移为「单卡片 + 内部分区」。
 
 ## 关键技术决策
 

@@ -4,7 +4,7 @@
 >
 > 口径（沿用 2026-12-04 能力决策与第五/六轮已确认解释）：
 >
-> - **布局 / 页面 / 功能以 Qraft Tauri 壳为准**（`src/` + `src-tauri`）；
+> - **布局 / 页面 / 功能以 Qraft Tauri 壳为准**（`apps/desktop/src/` + `apps/desktop/src-tauri`）；
 > - **组件工艺、动效时长、交互质感、运行时性能范式以本地 Argus（GPUI Kit 0.11 实践）为唯一参照**；
 > - PDF / Office / Markdown 三工具保持砍掉入口（CAP-02/03/04）；Monaco 多光标 / 折叠 / Minimap / LSP
 >   保持 CAP-01 已知限制；不新增 toolId，不改已发布数据契约。
@@ -125,7 +125,7 @@
 - **列表**：`uniform_list` / `virtual_list` 固定行高，渲染内不做 IO；长文本 `min_w_0 + truncate`。
 - **持久化**：`config.json` / `tool_prefs.<slot>` 已发布结构不破坏；新字段 `serde(default)`；
   hydrate 完成前不写盘。
-- **i18n**：先改 `src/i18n/locales/**` 与 catalog 字面量，再跑 `gen-gpui-i18n.mjs`；zh/en 同步。
+- **i18n**：先改 `apps/desktop/src/i18n/locales/**` 与 catalog 字面量，再跑 `gen-gpui-i18n.mjs`；zh/en 同步。
 - **依赖**：新增 Rust 依赖必须 Tauri-free、可离线编译、无 C 工具链；先评估 crate 体积与许可证。
 - **测试**：纯逻辑单测 + GPUI 无头测试；真实样本文本/图片/证书放 `tests/fixtures` 或内联字节。
 - **提交**：每阶段一次，单行 Conventional Commits 中文描述。
@@ -179,7 +179,7 @@
 ## 7. 验证命令
 
 ```bash
-cd src-tauri
+cd apps/desktop/src-tauri
 cargo fmt --check
 cargo clippy -p qraft-gpui --all-targets -- -D warnings
 cargo clippy --all-targets -- -D warnings
@@ -199,7 +199,7 @@ CARGO_TARGET_DIR=C:/qraft-target cargo build -p qraft-gpui --release
 
 ## 8. 回退
 
-- 回退单位是提交；Tauri 壳与 `src/` 前端零改动。
+- 回退单位是提交；Tauri 壳与 `apps/desktop/src/` 前端零改动。
 - 新增依赖只在 `qraft-gpui`；删除依赖 + 恢复提交即可。
 - 数据层只新增 GPUI 专属槽位，旧数据保持可读。
 

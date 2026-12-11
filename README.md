@@ -61,7 +61,7 @@ Qraft 不收集任何数据。唯一的对外请求发生在你主动使用 **IP
 
 - [Node.js](https://nodejs.org/) 22+ (managed via `.nvmrc`)
 - [pnpm](https://pnpm.io/) 9+ (`corepack enable`)
-- [Rust](https://www.rust-lang.org/) stable (1.90+, managed via `src-tauri/rust-toolchain.toml`)
+- [Rust](https://www.rust-lang.org/) stable (1.90+, managed via `rust-toolchain.toml`)
 
 ### Platform-specific requirements
 
@@ -106,8 +106,12 @@ pnpm dev
 
 ```
 qraft/
-├── src/              # React frontend
-├── src-tauri/        # Rust core engine + Tauri shell
+├── Cargo.toml        # Backend workspace (crates/*)
+├── crates/           # qraft-core / qraft-runtime / qraft-tauri
+├── apps/
+│   ├── desktop/      # React frontend + src-tauri shell
+│   ├── desktop-gpui/ # GPUI native shell
+│   └── desktop-rune/ # Rune native shell
 ├── .github/          # CI/CD workflows
 ├── prd/              # Product requirement documents & architecture specs
 └── docs/             # Release checklist & readiness assessments

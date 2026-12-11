@@ -11,10 +11,10 @@
 ## Global Constraints
 
 - toolId = `image_metadata`,三处一致(registry.ts / tool-catalog.ts / PRD 07 目录),纯前端无 `backendId`
-- zh-CN 源语言,en-US 同步补齐(`src/en-locale-sweep.test.tsx` 强制)
-- 双语 i18n 片段:`src/i18n/locales/tools/image_metadata.{zh,en}.json`,扁平全前缀键 `tools.image_metadata.*`
+- zh-CN 源语言,en-US 同步补齐(`apps/desktop/src/en-locale-sweep.test.tsx` 强制)
+- 双语 i18n 片段:`apps/desktop/src/i18n/locales/tools/image_metadata.{zh,en}.json`,扁平全前缀键 `tools.image_metadata.*`
 - 图标 Lucide(`ImageIcon` 已在 catalog 图标集),归 `graphic` 分类
-- 搜索锚点在 `src/lib/search-anchors.ts` 声明并在组件标注 `data-search-anchor`
+- 搜索锚点在 `apps/desktop/src/lib/search-anchors.ts` 声明并在组件标注 `data-search-anchor`
 - 测试夹具为 Pillow/Node 真实生成的字节(base64 嵌入源文件),真值已预计算固化
 
 ## 夹具真值表(2026-09-13 一次性校准,测试断言直接引用)
@@ -34,8 +34,8 @@ Pillow EXIF 怪癖(已知宽容项):RATIONAL 写成 type=4 LONG 对(cnt=2),值�
 
 **Files:**
 
-- Create: `src/tools/image-metadata-utils.ts`
-- Test: `src/tools/image-metadata-utils.test.ts`
+- Create: `apps/desktop/src/tools/image-metadata-utils.ts`
+- Test: `apps/desktop/src/tools/image-metadata-utils.test.ts`
 
 **Interfaces (Produces):**
 
@@ -81,7 +81,7 @@ export function parseImageMetadata(bytes: Uint8Array): ImageMetadataReport;
 - BMP:'BM' + 文件大小 + dataOffset + DIB 头(BITMAPINFOHEADER 40;宽高 i32,高为负=自顶向下;bpp;压缩 0=BI_RGB)
 
 - [ ] **Step 1: 写失败测试**(夹具 base64 常量 + 每格式 1-3 用例 + 未知格式 + 边界截断)
-- [ ] **Step 2: `pnpm vitest run src/tools/image-metadata-utils.test.ts` 验证红**
+- [ ] **Step 2: `pnpm vitest run apps/desktop/src/tools/image-metadata-utils.test.ts` 验证红**
 - [ ] **Step 3: 实现解析库**(纯函数,单文件,内部小工具 u16/u32/LE/BE reader)
 - [ ] **Step 4: 跑测试绿**
 - [ ] **Step 5: Commit** `feat(imgmeta): 纯前端图片元数据解析库(五格式字节直读)`
@@ -90,12 +90,12 @@ export function parseImageMetadata(bytes: Uint8Array): ImageMetadataReport;
 
 **Files:**
 
-- Create: `src/tools/ImageMetadata.tsx`
-- Test: `src/tools/ImageMetadata.test.tsx`
-- Modify: `src/tools/registry.ts`(registerTool)
-- Modify: `src/lib/tool-catalog.ts`(graphic 分类,EN_TOOLS)
-- Modify: `src/lib/search-anchors.ts`(image_metadata 锚点)
-- Create: `src/i18n/locales/tools/image_metadata.zh.json` + `.en.json`
+- Create: `apps/desktop/src/tools/ImageMetadata.tsx`
+- Test: `apps/desktop/src/tools/ImageMetadata.test.tsx`
+- Modify: `apps/desktop/src/tools/registry.ts`(registerTool)
+- Modify: `apps/desktop/src/lib/tool-catalog.ts`(graphic 分类,EN_TOOLS)
+- Modify: `apps/desktop/src/lib/search-anchors.ts`(image_metadata 锚点)
+- Create: `apps/desktop/src/i18n/locales/tools/image_metadata.zh.json` + `.en.json`
 
 **Interfaces (Consumes):** Task 1 的 `parseImageMetadata` / `ImageMetadataReport`。
 

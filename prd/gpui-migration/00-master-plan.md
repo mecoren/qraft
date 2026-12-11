@@ -15,7 +15,7 @@
 2. **三个硬约束**：`gpui-kit = =0.11.0`（已实测本机编译并创建窗口）；业务全部复用 `qraft-core`，GPUI 壳不复制业务规则；双壳并存、共用 `%APPDATA%\cn.wait.qraft` 数据目录，GPUI 写坏可回退。
 3. **已定的事**：`04` 能力取舍已确认（CAP-01 同意；CAP-02/03 砍入口；CAP-04 暂缓；CAP-05/06 随之暂缓）；`qraft-runtime` 下沉范围见 §4.4。其余能力均可重建。
 4. **视觉按 Argus/GPUI Kit 规范，页面结构按 Qraft**。不把 Argus 的任务管理器布局、页面内容带进 Qraft；只借 32px 自绘标题栏 + WindowControlArea、主题 token、虚拟表格、对话框/菜单/浮层规范、窗口验证工具。
-5. **实测基线校正**：目标原文与评估文档称「47 个工具 / 48 目录条目」；实测 `src/tools/registry.ts` 为 **46 个 `registerTool`**，`src/lib/tool-catalog.ts` 为 **48 条目录条目**（46 工具 + `extensions` + `settings`）。本计划与台账一律按实测值，差异登记为 `DIFF-BASE-01`；不据此改任何 toolId。
+5. **实测基线校正**：目标原文与评估文档称「47 个工具 / 48 目录条目」；实测 `apps/desktop/src/tools/registry.ts` 为 **46 个 `registerTool`**，`apps/desktop/src/lib/tool-catalog.ts` 为 **48 条目录条目**（46 工具 + `extensions` + `settings`）。本计划与台账一律按实测值，差异登记为 `DIFF-BASE-01`；不据此改任何 toolId。
 
 ---
 
@@ -25,7 +25,7 @@
 
 | # | 目标 | 说明 |
 | - | ---- | ---- |
-| G1 | 双壳并存 | 新增 `src-tauri/qraft-gpui`（包名 `qraft-gpui`，入口 `qraft-gpui.exe`）；Tauri 壳（`src/` + `src-tauri` 根包）保持可构建、可发布、行为不变 |
+| G1 | 双壳并存 | 新增 `apps/desktop-gpui`（包名 `qraft-gpui`，入口 `qraft-gpui.exe`）；Tauri 壳（`apps/desktop/src/` + `apps/desktop/src-tauri` 根包）保持可构建、可发布、行为不变 |
 | G2 | 功能对齐 | 43 个纳入范围工具的主路径（Tauri 46 个中 pdf/office/markdown 三个入口按用户决策不实现）、壳层五页（Welcome/Extensions/HistoryPanel/CommandPalette/SearchDialog 所属浮层）+ Settings/About/ClipboardDetectBar/ToolPanel + popout 窗口（范围内工具均可弹出；text_compare/text_editor 1100×720，其余 900×640）全部可用 |
 | G3 | 信息架构/布局/交互对齐 | 32px 自绘标题栏（左品牌 + 工具菜单栏，中当前工具名 + popout，右窗控）、侧栏 224/56、tool shell + ConfigSection/ConfigRow + 左右分栏 + CodeEditor、快捷键/模态栈/IME/拖拽/右键菜单/虚拟滚动/Tab 焦点环 |
 | G4 | 视觉按 Argus/GPUI Kit | 主题 token 化、亮/暗、7 套调色板（obsidian/deep-sea/twilight/emerald-night/daylight/custom + 默认）、100%/200% DPI 并排比对 |
@@ -68,16 +68,16 @@
 
 | 维度 | 实测值 | 来源 |
 | ---- | ------ | ---- |
-| 工具 | 46 个 `registerTool`（`src/tools/registry.ts`）；48 条目录条目（`src/lib/tool-catalog.ts`） | grep |
+| 工具 | 46 个 `registerTool`（`apps/desktop/src/tools/registry.ts`）；48 条目录条目（`apps/desktop/src/lib/tool-catalog.ts`） | grep |
 | Rust 后端工具 | 10 个 backendId；10 个 `register_tool!` + 2 个 `register_stream_tool!`（2 个流式工具同时注册普通入口） | `qraft-core/src/tools/`、`Cargo.toml` |
-| IPC 命令 | 62 条（`src-tauri/src/lib.rs:269-332` 的 `generate_handler!`）；分组：工具执行 9 / 配置历史 6 / 文件系统 33 / 媒体网络系统窗口 14；复用分档 22 直接复用 / 20 下沉 `qraft-runtime` / 20 GPUI 壳重写（详见 03） | 精确计数 |
+| IPC 命令 | 62 条（`crates/qraft-tauri/src/lib.rs:269-332` 的 `generate_handler!`）；分组：工具执行 9 / 配置历史 6 / 文件系统 33 / 媒体网络系统窗口 14；复用分档 22 直接复用 / 20 下沉 `qraft-runtime` / 20 GPUI 壳重写（详见 03） | 精确计数 |
 | 事件 | 17 个事件名、19 处 `emit`（`tool_*` 6、`config_changed` 2、`history_*` 2、`fs:*` 2、`app:*` 6、`update-*` 2）；`history_cleared` 只发不收；`window.emit_to` 定向投递 1 处（popout close） | 03 §7 |
-| Tauri 插件 | 6 个：dialog、clipboard-manager、shell、updater、window-state、single-instance；**无托盘 / 无全局热键 / 无系统通知 / 无开机自启 / 无系统消息框 / 无打印**（`window.print()` 仅 `MarkdownEditor.tsx:1080` 一处，已进砍掉清单） | `src-tauri/Cargo.toml:17-24`、`src-tauri/src/lib.rs:125-152` |
-| UI 原语 | 35 个 `src/components/ui/*.tsx`（含非 Radix 自研：window-controls、code-editor、line-editor、font-picker、theme-mode-toggle 等） | 文件计数 |
+| Tauri 插件 | 6 个：dialog、clipboard-manager、shell、updater、window-state、single-instance；**无托盘 / 无全局热键 / 无系统通知 / 无开机自启 / 无系统消息框 / 无打印**（`window.print()` 仅 `MarkdownEditor.tsx:1080` 一处，已进砍掉清单） | `Cargo.toml:17-24`、`crates/qraft-tauri/src/lib.rs:125-152` |
+| UI 原语 | 35 个 `apps/desktop/src/components/ui/*.tsx`（含非 Radix 自研：window-controls、code-editor、line-editor、font-picker、theme-mode-toggle 等） | 文件计数 |
 | CodeEditor 使用点 | `<CodeEditor` 63 处 / 69 个文件提及 | grep |
-| 主题 | `src/styles/globals.css` 180 个唯一 CSS 变量；7 套 palette；亮/暗用 `.dark` | 解析 |
+| 主题 | `apps/desktop/src/styles/globals.css` 180 个唯一 CSS 变量；7 套 palette；亮/暗用 `.dark` | 解析 |
 | i18n | 主 locale `zh-CN.json` 438 叶子 key；`locales/tools/` 90 个文件（45 组 zh/en）；en 缺失由 `en-locale-sweep.test.tsx` 强制 | 解析 |
-| 前端规模 | `src` 486 个 ts/tsx（100 个测试）；`src/tools/*.tsx` 30,093 行；评估文档：生产前端 70,313 行/296 文件，前端测试 29,278 行/190 文件 | wc / 评估文档 |
+| 前端规模 | `src` 486 个 ts/tsx（100 个测试）；`apps/desktop/src/tools/*.tsx` 30,093 行；评估文档：生产前端 70,313 行/296 文件，前端测试 29,278 行/190 文件 | wc / 评估文档 |
 | Rust 规模 | 20,497 行；`qraft-core` + Tauri 壳 | 评估文档 |
 | Rust 模块 Tauri 耦合 | `store/`、`media/`、`net/`、`regex_lab/` **已 Tauri-free**；`shell/`（file_open、fs_reveal、updater、state）与 `commands/` 耦合 `tauri` | grep `use tauri` |
 | 数据路径（实测） | `%APPDATA%\cn.wait.qraft\`：`config.json`（1.8MB 实数据）、`history.jsonl`、`.window-state.json`、`file-history/`；WebView2 localStorage 在 `%LOCALAPPDATA%\cn.wait.qraft\EBWebView\Default\Local Storage\leveldb` | 磁盘检查 |
@@ -87,7 +87,7 @@
 | 性能基线 | 冷启动 164ms（热缓存）、主进程 RSS 33.2MB、空闲 CPU 0.5–1.4%、WebView2 ~350MB；JSON 小输入 23.6µs；IPC 小输入 0.59–0.79ms、1MB 17.9–28.8ms | `docs/performance-baseline.md` |
 | CI | 3 job：lint（ubuntu-22.04）、test、audit；现有审计只扫 Tauri lock | `.github/workflows/ci.yml` |
 | 工具链 | rustc/cargo 1.100.0（2026-12-04 本机实测；评估文档的 1.96 为旧快照）；`gpui-kit 0.11.0` 已缓存并实测编译（812 crates，8m04s，debug exe 54.9MB，窗口创建成功） | `docs/gpui-migration-assessment.md` |
-| popout 窗口 | 范围内 43 工具均可弹出（`isPopoutSupported` = 目录条目非 special，`src/lib/popout-window.ts:52`）；Tauri 基线 5 个声明 `popoutSize`，仍在范围的是 text_compare 1100×720（tool-catalog.ts:496）、text_editor 1100×720（:566），其余 900×640（markdown/pdf/office 的尺寸随工具砍掉） | grep |
+| popout 窗口 | 范围内 43 工具均可弹出（`isPopoutSupported` = 目录条目非 special，`apps/desktop/src/lib/popout-window.ts:52`）；Tauri 基线 5 个声明 `popoutSize`，仍在范围的是 text_compare 1100×720（tool-catalog.ts:496）、text_editor 1100×720（:566），其余 900×640（markdown/pdf/office 的尺寸随工具砍掉） | grep |
 | tauri.conf | identifier `cn.wait.qraft`，version 0.3.8，主窗口 1200×800（min 800×600，visible false 由前端显示），26 组 fileAssociations/40 扩展名，updater 已启用 | 配置文件 |
 
 > 旧评估文档中的 `47 工具 / 56 处 CodeEditor / 34 文件` 为当时快照，已过时；台账以本次实测为准并登记 `DIFF-BASE-01/02/03`。
@@ -104,7 +104,7 @@ src-tauri/
   qraft-core/           # 工具引擎（Tauri-free，已有）
   qraft-runtime/        # 新增：Tauri-free 共享运行时（下沉自 Tauri 壳，见 §4.4）
   qraft-gpui/           # 新增：GPUI 壳（bin qraft-gpui.exe）
-  src/                  # 现有 Tauri 壳代码（commands/shell/store/...），改为薄封装
+  apps/desktop/src/                  # 现有 Tauri 壳代码（commands/shell/store/...），改为薄封装
 ```
 
 依赖方向（单向，禁止反向）：
@@ -124,10 +124,10 @@ qraft (Tauri 根包) ──> qraft-runtime ──> qraft-core
 ### 4.2 `qraft-gpui` 目录（按 omnipass 38 映射）
 
 ```
-src-tauri/qraft-gpui/
+apps/desktop-gpui/
   Cargo.toml
   build.rs                 # Windows manifest/icon；codegen 新鲜度检查
-  src/
+  apps/desktop/src/
     main.rs                # boot 顺序：日志 → 数据目录 → 单实例 → theme/i18n 初始化 → app().run()
     boot/{app,window,data_dir,single_instance,logging}.rs
     theme/{mod,tokens,resolver,generated/*.rs,fonts,radius,spacing}.rs
@@ -138,9 +138,9 @@ src-tauri/qraft-gpui/
     views/{mod,titlebar,sidebar,menubar,tool_panel,welcome,extensions,popout,clipboard_bar}.rs
     dialogs/{mod,command_palette,search,history,settings,about,rename,confirm}.rs
     widgets/{mod,config_section,config_row,code_editor,table,virtual_list,tree,icon,toast,tooltip,diff,empty_state}.rs
-    tools/                 # 43 个工具视图（仅纳入范围者；按域分子目录，与 src/tools 结构对应）
+    tools/                 # 43 个工具视图（仅纳入范围者；按域分子目录，与 apps/desktop/src/tools 结构对应）
   tests/{pure_*, headless_*, golden_*}.rs
-  assets/{icons,file-assoc,fonts?}   # 图标从 src/assets 复制或引用，不重复维护
+  assets/{icons,file-assoc,fonts?}   # 图标从 apps/desktop/src/assets 复制或引用，不重复维护
 ```
 
 纯逻辑（无窗口依赖，可普通单测）：`theme/tokens.rs` + `resolver.rs`、`i18n/*`、`routing/route.rs`、`state/*`（serde 与业务规则）、`service/tools.rs` 的过滤/排序/摘要、工具内的纯函数（校验/格式化/主题换算）。
@@ -164,16 +164,16 @@ qraft-runtime = { path = "../qraft-runtime" }
 
 ### 4.4 业务复用与下沉（M0/M3 的前置重构）
 
-实测 `src-tauri/src/{store,media,net,regex_lab}` 已无 `tauri` 引用，下沉为 `qraft-runtime` 的成本低、风险小：
+实测 `crates/qraft-tauri/src/{store,media,net,regex_lab}` 已无 `tauri` 引用，下沉为 `qraft-runtime` 的成本低、风险小：
 
 | 现有模块 | 内容 | 下沉目标 | 前置测试 |
 | -------- | ---- | -------- | -------- |
-| `src/store/config.rs` | `ConfigStore` trait + `JsonConfigStore`（config.json 原子写） | `qraft-runtime/src/store/` | 现有 store 测试补齐：默认值合并、`version` 迁移、损坏文件回退 |
-| `src/store/history.rs` | `HistoryStore` trait + `JsonlHistoryStore`（追加/裁剪） | 同上 | 追加顺序、max_history 裁剪、非法行跳过 |
-| `src/store/file_history.rs` | 文件历史索引（`file-history/`） | 同上 | 增删改查 |
-| `src/media/*` | large_file 行索引/窗口、png、gif、text_encoding、fs_write | `qraft-runtime/src/media/` | 已有单元测试；补大文件边界 |
-| `src/net/ip_lookup.rs` | 域名白名单 + ureq 查询 | `qraft-runtime/src/net/` | mock 网络，不真连 |
-| `src/regex_lab/*` | 正则引擎共享逻辑（live/tests/codegen/debug） | `qraft-runtime/src/regex_lab/` | 现有测试 |
+| `apps/desktop/src/store/config.rs` | `ConfigStore` trait + `JsonConfigStore`（config.json 原子写） | `qraft-runtime/src/store/` | 现有 store 测试补齐：默认值合并、`version` 迁移、损坏文件回退 |
+| `apps/desktop/src/store/history.rs` | `HistoryStore` trait + `JsonlHistoryStore`（追加/裁剪） | 同上 | 追加顺序、max_history 裁剪、非法行跳过 |
+| `apps/desktop/src/store/file_history.rs` | 文件历史索引（`file-history/`） | 同上 | 增删改查 |
+| `apps/desktop/src/media/*` | large_file 行索引/窗口、png、gif、text_encoding、fs_write | `qraft-runtime/src/media/` | 已有单元测试；补大文件边界 |
+| `apps/desktop/src/net/ip_lookup.rs` | 域名白名单 + ureq 查询 | `qraft-runtime/src/net/` | mock 网络，不真连 |
+| `apps/desktop/src/regex_lab/*` | 正则引擎共享逻辑（live/tests/codegen/debug） | `qraft-runtime/src/regex_lab/` | 现有测试 |
 | `commands/fs.rs` 中的路径授权集合 `AuthorizedPaths` | 拖放授权模型 | `qraft-runtime/src/fs/authorize.rs` | 授权/拒绝矩阵 |
 
 约束：Tauri 命令改为薄封装（同一函数签名与返回 envelope）；`cargo test`、`pnpm test`、`pnpm typecheck` 全绿才算完成；每步一个可回滚提交。Tauri 独有的窗口态/更新器/对话框/剪贴板/Shell 打开**不下沉**，GPUI 侧按 Windows API 重建（见 §4.7）。
@@ -182,15 +182,15 @@ qraft-runtime = { path = "../qraft-runtime" }
 
 ### 4.5 i18n 生成管线
 
-- 真相源仍是 `src/i18n/locales/zh-CN.json`、`en-US.json` 与 `locales/tools/*.json`（45 组片段，构建期合并）。
-- `scripts/gen-gpui-i18n.mjs`：读取上述文件 → 合并（与 `src/i18n/index.ts` 合并规则一致：主 locale 打平 + 工具片段前缀）→ 生成 `qraft-gpui/src/i18n/generated/{zh_cn,en_us}.rs`（`pub static KEYS: &[(&str,&str)]` 的有序表 + 二分查找访问器），并生成 `key_count` 常量。
+- 真相源仍是 `apps/desktop/src/i18n/locales/zh-CN.json`、`en-US.json` 与 `locales/tools/*.json`（45 组片段，构建期合并）。
+- `scripts/gen-gpui-i18n.mjs`：读取上述文件 → 合并（与 `apps/desktop/src/i18n/index.ts` 合并规则一致：主 locale 打平 + 工具片段前缀）→ 生成 `qraft-gpui/src/i18n/generated/{zh_cn,en_us}.rs`（`pub static KEYS: &[(&str,&str)]` 的有序表 + 二分查找访问器），并生成 `key_count` 常量。
 - en 缺失键在生成时回退到 zh 值并计数；Rust 测试断言 zh/en key 集合一致（等价 `en-locale-sweep`）且 key_count 与 JSON 解析结果一致；生成文件头写来源哈希，CI 校验「生成物与源一致」（`--check` 模式）。
 - 不手抄、不运行时读文件；`t!` 宏按 `Lang` 查表，未命中返回 key 并在 debug 下 `warn!`。
 
 ### 4.6 主题生成管线
 
 - **颜色来源（2026-12-03 核实）**：`gpui-component 0.11` 已自带 `theme::color::oklch(lightness, chroma, hue) -> Hsla`（`gpui-component-0.11.0/src/theme/color.rs:149`，实现为 OKLab→linear sRGB→sRGB 并逐通道裁剪，无 alpha；alpha 走 `Colorize::opacity`）。
-- `scripts/gen-gpui-theme.mjs`：解析 `src/styles/globals.css` 的 `:root`、`.dark`、`[data-palette="..."]` 块 → 解析 `var()` 间接引用与 `oklch()`/`hsl()`/`rgb()`/hex → **直接生成 `oklch(L, C, H)` 常量**（调用 gpui-component 的换算，避免自研公式偏差；含 `/ N%` 的 token 生成 `(L, C, H, alpha)` 四元组，构造时套 `.opacity(a)`）→ 输出 `qraft-gpui/src/theme/generated/{default,obsidian,deep_sea,twilight,emerald_night,daylight,custom}.rs`（每个 palette × light/dark 的 `Hsla` 常量与 token 名）。
+- `scripts/gen-gpui-theme.mjs`：解析 `apps/desktop/src/styles/globals.css` 的 `:root`、`.dark`、`[data-palette="..."]` 块 → 解析 `var()` 间接引用与 `oklch()`/`hsl()`/`rgb()`/hex → **直接生成 `oklch(L, C, H)` 常量**（调用 gpui-component 的换算，避免自研公式偏差；含 `/ N%` 的 token 生成 `(L, C, H, alpha)` 四元组，构造时套 `.opacity(a)`）→ 输出 `qraft-gpui/src/theme/generated/{default,obsidian,deep_sea,twilight,emerald_night,daylight,custom}.rs`（每个 palette × light/dark 的 `Hsla` 常量与 token 名）。
 - **兜底**：若 M0 抽样发现库的换算与 WebView2 CSS 实测相差 >1 个 8bit 步进（矩阵常量或裁剪顺序不同），生成脚本加 `--srgb` 开关，回退为自研 OKLab→sRGB 精确转换后写 `Rgba` 常量；两种产物共用同一个 token 结构体，视图层无需改动（登记 DIFF-THEME-02 记录选择）。
 - 两层映射：① `QraftTokens`（自绘用，覆盖壳层已用的语义组：background/foreground/card/popover/sidebar/border/input/ring/primary/…/titlebar/mica-tint/editor-*/hero-*/kpi-*/md-*/hl-*）；② `gpui_component::Theme` 语义 token 映射（内置控件跟随），通过 `Theme::apply_semantic_config_str` 写入 JSON（见 02 文档）。
 - 验证：① 生成脚本对每个 palette 抽样 ≥8 token 输出 sRGB hex，与浏览器 `getComputedStyle` 实测值比对（人工核对一次，存 `evidence/theme-samples.md`）；② Rust 单测：sRGB→OKLCH→sRGB 往返误差 <1/255，亮暗 token 差异断言；③ 无头测试断言标题栏/侧栏背景色等于 token 常量（不是硬编码色）。
@@ -204,7 +204,7 @@ qraft-runtime = { path = "../qraft-runtime" }
 | 文件关联（26 组/40 扩展名） | tauri.conf `fileAssociations` + NSIS 安装器 | 安装器注册表（NSIS 脚本，复用 Tauri 产物同一注册表键）；GPUI 解析 argv/open-with | M8 |
 | 拖放文件进窗口 | Tauri `onDragDropEvent` + `fs_authorize_dropped_paths` | **GPUI 已有原生拖放**：`on_drop::<ExternalPaths>` / `FileDropEvent`（`gpui-pre-0.3.14/src/interactive.rs:715/758`，平台 FileDrop 由 `window.rs:6175-6208` 合成 `active_drag` 再按 hitbox 派发），不需要 `WM_DROPFILES`/`IDropTarget` 自建；授权走 `qraft-runtime::fs::authorize` | M1 打通窗口级 / M8 完整 |
 | 窗口状态 | `tauri-plugin-window-state` 写 `.window-state.json`（实测写盘是 `fs::write` 非原子、对每个 label `or_insert_with` 后无删除路径，动态 popout 会让文件无限膨胀，`lib.rs:117-145/:437-444`） | 自管同格式文件（字段已实测），主窗口 + 每个已开 popout 各自 entry；原子写 + 关闭窗口时删除 entry + 启动时 prune；多显示器负坐标按 `x/y/prev_x/prev_y` 原样保留 | M1 |
-| 多窗口 / popout | WebviewWindow（`isPopoutSupported` 对范围内 43 个工具全开：`src/lib/popout-window.ts:52`） | `gpui::open_window` 按需创建（主窗 + 每工具单实例 popout），窗口间事件用 GPUI entity/全局 channel | M2/M6 |
+| 多窗口 / popout | WebviewWindow（`isPopoutSupported` 对范围内 43 个工具全开：`apps/desktop/src/lib/popout-window.ts:52`） | `gpui::open_window` 按需创建（主窗 + 每工具单实例 popout），窗口间事件用 GPUI entity/全局 channel | M2/M6 |
 | 更新器 | `tauri-plugin-updater`（签名 + GitHub release） | 自实现：检查 feed（同 endpoint JSON）、下载、签名校验（minisign/ed25519）；首版先「检查 + 打开下载页」，自动安装进 04 决策 | M8 |
 | 剪贴板读写 + 检测条轮询 | `tauri-plugin-clipboard-manager` | `arboard`（已缓存）；轮询在后台 executor，内容哈希去重 | M2 |
 | 系统对话框（打开/保存/文件夹） | `tauri-plugin-dialog` | `rfd`（已缓存，GPUI 生态常用，支持 async）；路径授权同一套 | M2 |
@@ -230,7 +230,7 @@ qraft-runtime = { path = "../qraft-runtime" }
 
 - 新增独立 job `gpui`（ubuntu-22.04）：安装 GPUI Linux 依赖（X11/Wayland 系统库，与 Argus CI 对齐）、`cargo fmt --check -p qraft-gpui -p qraft-runtime`、`cargo clippy -p qraft-gpui --all-targets -- -D warnings`、`cargo test -p qraft-gpui -p qraft-runtime`、`cargo check -p qraft-gpui --target x86_64-unknown-linux-gnu`；使用 `Swatinem/rust-cache` 单独 key（按 `qraft-gpui/Cargo.lock` 或 workspace lock + `gpui` 前缀）。
 - 现有 3 个 job 不动；GPUI crate 加入 workspace 但**不加入 `default-members`**，所以 `cargo test`/`cargo clippy --all-targets`（根目录）不会编译 GPUI，Tauri CI 不变慢。
-- 风险检查：workspace 合并 lock 后 `cargo audit` 会扫到 GPUI 依赖；M0 先本地跑，若新增 advisory 导致红，则改为独立 workspace（`src-tauri/qraft-gpui/Cargo.toml` 自带 `[workspace]`）并登记 `DIFF-ARCH-01`。
+- 风险检查：workspace 合并 lock 后 `cargo audit` 会扫到 GPUI 依赖；M0 先本地跑，若新增 advisory 导致红，则改为独立 workspace（`apps/desktop-gpui/Cargo.toml` 自带 `[workspace]`）并登记 `DIFF-ARCH-01`。
 - 生成物校验 job：`node scripts/gen-gpui-i18n.mjs --check` + `node scripts/gen-gpui-theme.mjs --check` + `node scripts/check-gpui-ledger.mjs`。
 
 ---
@@ -244,7 +244,7 @@ qraft-runtime = { path = "../qraft-runtime" }
 | **M0** | 工程基座 | `qraft-runtime` 首批（paths/store/fs_write）；`qraft-gpui` crate 加入 workspace；gpui-kit 0.11 锁定；`main.rs` 启动最小窗口（1200×800，无边框 + 32px 自绘标题栏 + WindowControlArea：拖动/双击最大化/最小化/最大化/关闭）；theme/i18n 生成脚本 + 生成物 + 校验测试；日志（tracing）；CI `gpui` job；无头测试骨架（`test_support` + bounds 断言） | `cargo run -p qraft-gpui` 出窗口且窗控可用；生成脚本 `--check` 通过；`cargo test -p qraft-gpui` 绿；CI gpui job 绿；截图 `evidence/m0-window-*.png` |
 | **M1** | 壳层与主题 | 数据目录/配置读取（复用 config.json）；7 palette（各自固定明暗）+ 字体 token；侧栏 224/56 + 折叠动画 + 工具分组；标题栏工具菜单栏（工具菜单 + 当前工具名 + popout 按钮）；Welcome/Extensions 页面；ToolPanel 骨架；路由（openTool/toolId → 视图）；快捷键注册表与分发框架；窗口态读写；收藏/最近使用（prefs.json）+ 首次导入；单例锁 | 7 palette 截图与基线并排；折叠/展开、菜单下拉、欢迎页工具卡打开主路径可用；快捷键 Ctrl+B/Ctrl+K 生效；`cargo test` 绿；台账 SHELL-/THEME-/I18N-/STATE- 行全部落地 |
 | **M2** | 浮层与检索 | CommandPalette（模糊搜索 + 最近/收藏分组）；SearchDialog + 全局搜索索引；HistoryPanel（虚拟列表）；Settings（通用/主题/快捷键/关于/更新六个页签对齐现状）；About + 更新日志渲染；RenameDialog；确认对话框；模态栈（同时只开一个、Esc 关顶层、焦点归还）；右键菜单；Tooltip；Toast；剪贴板检测条；中文 IME 验证；系统对话框/Shell 打开/字体枚举接线；popout 窗口（5 个自定义尺寸基准 + 缺省 900×640） | 浮层截图并排；Esc/焦点/模态栈无头测试；IME 手工清单；popout 打开/关闭/窗口态恢复；台账 DIA-/SHORTCUT-/UI-/SYS- 行落地 |
-| **M3** | 简单工具（20 个，实测 <250 行或轻量） | 工具视图注册表（46 项，toolId 与现有四处一致）；ConfigSection/ConfigRow 标准件；空态/错误态/复制/发送到菜单；工具执行服务（直接调 qraft-core executor，不走 IPC）；10 个 Rust 后端工具接线；19 个简单工具主路径 | 19 工具冒烟 + 截图；toolId 一致性测试（registry.rs ↔ src/tools/registry.ts ↔ tool-catalog.ts ↔ qraft-core register_tool!）；台账 TOOL-* 行（19）落地 |
+| **M3** | 简单工具（20 个，实测 <250 行或轻量） | 工具视图注册表（46 项，toolId 与现有四处一致）；ConfigSection/ConfigRow 标准件；空态/错误态/复制/发送到菜单；工具执行服务（直接调 qraft-core executor，不走 IPC）；10 个 Rust 后端工具接线；19 个简单工具主路径 | 19 工具冒烟 + 截图；toolId 一致性测试（registry.rs ↔ apps/desktop/src/tools/registry.ts ↔ tool-catalog.ts ↔ qraft-core register_tool!）；台账 TOOL-* 行（19）落地 |
 | **M4** | 中等工具（10 个，250–600 行） | CodeEditor 基础版（语法高亮可选降级、行号、选区、撤销重做、查找/替换单文件、Tab/缩进、右键菜单、大文件只读）；图片/二维码/表格类工具（虚拟表格/树）；剩余 21 个工具主路径 | 21 工具冒烟；编辑器无头测试（输入/选区/查找）；万级列表滚动帧率；台账 21 行落地 |
 | **M5** | 复杂工具（7 个，>600 行） | JsonFormatter（树/表格/历史/文档多标签）；RegexTester（高亮/测试表/代码生成）；Base64Codec（双向/拖放/大文件流式）；TextProcessor（多模式）；ImageConverter | 5 工具主路径 + 边界；台账对应行落地 |
 | **M6** | 编辑器与代码工作区（1 工具） | `code-editor-workspace` 多标签、跨文件查找替换、diff 视图、打开/保存/另存、编码切换、文件监视、大文件窗口化；text_compare/duplicate_detector 的 diff 渲染（Markdown 编辑器按用户决策暂缓，不在本版） | 编辑器 10 万行输入性能达标并记录；跨文件查找替换正确性；台账 SHELL/TOOL 编辑器行落地 |
@@ -276,9 +276,9 @@ qraft-runtime = { path = "../qraft-runtime" }
 
 | # | 待验证 | 状态（2026-12-03） | 结论 / 验证方式 |
 | --- | --- | --- | --- |
-| V1 | `KeyBinding` 构造签名 | ✅ 已核实 | `gpui-pre-0.3.14/src/keymap/binding.rs:10` 结构体字段 `pub(crate)`；只有 `Keymap::new(Vec<KeyBinding>)`（`src/keymap.rs:51`），绑定动作需经 `KeyBinding::new(action, keystrokes, predicate)`（M0 用探针确认该构造器） |
-| V2 | `TestAppContext` / `add_window` / `simulate_*` 签名 | 待验证 | 读 `gpui-pre-0.3.14/src/test_context.rs`；visual context 在 `src/app/visual_test_context.rs:385` |
-| V3 | GPUI 是否有 OKLCH 类型 | ✅ 已核实 | `gpui-component-0.11.0/src/theme/color.rs:149` `pub fn oklch(f32,f32,f32)->Hsla`；gpui-pre 只有 `rgb()/rgba()`（`src/color.rs:14/20`） |
+| V1 | `KeyBinding` 构造签名 | ✅ 已核实 | `gpui-pre-0.3.14/src/keymap/binding.rs:10` 结构体字段 `pub(crate)`；只有 `Keymap::new(Vec<KeyBinding>)`（`apps/desktop/src/keymap.rs:51`），绑定动作需经 `KeyBinding::new(action, keystrokes, predicate)`（M0 用探针确认该构造器） |
+| V2 | `TestAppContext` / `add_window` / `simulate_*` 签名 | 待验证 | 读 `gpui-pre-0.3.14/src/test_context.rs`；visual context 在 `apps/desktop/src/app/visual_test_context.rs:385` |
+| V3 | GPUI 是否有 OKLCH 类型 | ✅ 已核实 | `gpui-component-0.11.0/src/theme/color.rs:149` `pub fn oklch(f32,f32,f32)->Hsla`；gpui-pre 只有 `rgb()/rgba()`（`apps/desktop/src/color.rs:14/20`） |
 | V4 | `InputBaseState::set_value` 等写值 API | ✅ 已核实 | `gpui-base-0.11.0/src/input/base/state.rs:1312` `pub fn set_value(...)` |
 | V5 | `SearchInput` 是否存在 | 待验证 | `gpui-component-0.11.0/src/input/search.rs` |
 | V6 | `ResizablePanelGroup` 面板尺寸配置 | ✅ 部分 | `gpui-base-0.11.0/src/resizable/panel.rs:38` `impl ResizablePanelGroup`（尺寸/最小尺寸参数 M0 读实现确认） |
@@ -390,7 +390,7 @@ prd/gpui-migration/
 scripts/
   gen-gpui-i18n.mjs
   gen-gpui-theme.mjs
-  gen-gpui-catalog.mjs       # src/lib/tool-catalog.ts → GPUI 目录（AST，不手抄）
+  gen-gpui-catalog.mjs       # apps/desktop/src/lib/tool-catalog.ts → GPUI 目录（AST，不手抄）
   check-gpui-ledger.mjs
   gpui-capture.ps1          # 截图（Tauri/GPUI 同口径）
   gpui-smoke.ps1            # 启动/退出/数据一致性
@@ -419,10 +419,10 @@ scripts/
 
 ## 11. M0 立即可执行清单（文件级）
 
-1. `src-tauri/Cargo.toml`：`members` 加 `"qraft-runtime"`, `"qraft-gpui"`；**不改** `default-members`。
-2. `src-tauri/qraft-runtime/Cargo.toml` + `lib.rs`：先搬 `store/`（config/history/file_history）并补测试；Tauri 命令改薄封装；`cargo test` 绿。
-3. `src-tauri/qraft-gpui/Cargo.toml`：`gpui = { package = "gpui-kit", version = "=0.11.0" }`；`[features] test-support = ["gpui/test-support", "gpui-base/test-support"]`；Windows 资源。
-4. `src-tauri/qraft-gpui/src/main.rs` + `boot/{app,window,logging}.rs`：`gpui_kit::application().run` + `init(cx)` + `open_window(WindowOptions{titlebar: None?...})`；32px 自绘标题栏（左品牌「Qraft」、右 WindowControlArea 三键）+ 拖动区；窗口 1200×800、min 800×600、居中/恢复 `.window-state.json`。
+1. `Cargo.toml`：`members` 加 `"qraft-runtime"`, `"qraft-gpui"`；**不改** `default-members`。
+2. `crates/qraft-runtime/Cargo.toml` + `lib.rs`：先搬 `store/`（config/history/file_history）并补测试；Tauri 命令改薄封装；`cargo test` 绿。
+3. `apps/desktop-gpui/Cargo.toml`：`gpui = { package = "gpui-kit", version = "=0.11.0" }`；`[features] test-support = ["gpui/test-support", "gpui-base/test-support"]`；Windows 资源。
+4. `apps/desktop-gpui/src/main.rs` + `boot/{app,window,logging}.rs`：`gpui_kit::application().run` + `init(cx)` + `open_window(WindowOptions{titlebar: None?...})`；32px 自绘标题栏（左品牌「Qraft」、右 WindowControlArea 三键）+ 拖动区；窗口 1200×800、min 800×600、居中/恢复 `.window-state.json`。
 5. `scripts/gen-gpui-theme.mjs` + `theme/generated/default.rs`（先默认 palette 亮暗）+ `theme/tokens.rs` + 单测。
 6. `scripts/gen-gpui-i18n.mjs` + `i18n/generated/{zh_cn,en_us}.rs` + 单测（key 集合一致、样本文案）。
 7. `tests/headless_titlebar.rs`：开窗口 → `snapshots()` 断言标题栏高度 32px、品牌文本、三个窗控 hitbox。

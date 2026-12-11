@@ -61,7 +61,7 @@ v1 提出的阻断/高优项共 10 条，本次逐项源码级核实，**6 项�
 | ------- | -------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | P0-WIP  | 启动性能优化收尾提交             | ✅ 已提交 | commit `0c42abb`                                                                                                                                                     |
 | P1      | Monaco 冗余资源裁剪              | ✅ 已修复 | copy-monaco.mjs:104,207 AMD 引用闭包分析 + 裁剪后断言；public/monaco/vs 实测 14.16MB，旧版 language/ 目录已不存在                                                    |
-| P2      | keepalive 无上限内存失控         | ✅ 已修复 | src/lib/keepalive.ts:15 `MAX_KEEPALIVE_TOOLS = 8` LRU 纯函数 + ToolPanel.tsx:67 接线 + 6 用例单测                                                                    |
+| P2      | keepalive 无上限内存失控         | ✅ 已修复 | apps/desktop/src/lib/keepalive.ts:15 `MAX_KEEPALIVE_TOOLS = 8` LRU 纯函数 + ToolPanel.tsx:67 接线 + 6 用例单测                                                                    |
 | S2      | pnpm audit 缺位 + dompurify 漏洞 | ✅ 已修复 | ci.yml:216 / release.yml:80 均有 audit 门禁步骤；dompurify ^3.4.13 + pnpm.overrides；实测 0 漏洞                                                                     |
 | S3      | temp-* / sharp-bin 仓库污染      | ✅ 已修复 | git ls-files 0 命中；.gitignore:45-47 补齐规则                                                                                                                       |
 | U1      | 自定义 accent 对比度无防护       | ✅ 已修复 | design-tokens.ts:270,299 WCAG 亮度选前景色；color-theme.ts:111 注入 `--primary-foreground`；SettingsPanel HEX 校验 + aria-invalid                                    |
@@ -107,7 +107,7 @@ v1 表格所列架构与功能项全部维持有效（三层架构、Tool trait 
 
 #### F4【中】`history_added` 事件前后端断链（死监听）
 
-- **描述**：App.tsx:76 仍订阅 `'history_added'`，但 Rust 端仅 emit `history_cleared`（commands/history.rs:56），全 src-tauri 无任何 history_added 发出点。用户执行工具后 HistoryPanel 不实时刷新。
+- **描述**：App.tsx:76 仍订阅 `'history_added'`，但 Rust 端仅 emit `history_cleared`（commands/history.rs:56），全 apps/desktop/src-tauri 无任何 history_added 发出点。用户执行工具后 HistoryPanel 不实时刷新。
 - **建议**：在 HistorySinkImpl 写入成功后 emit 该事件，或删除死监听并在打开历史视图时重新拉取。
 - **工作量**：2~4h（含测试）。
 - **影响**：高频操作后的直接体验缺陷。

@@ -79,14 +79,14 @@
 | `cargo fmt --check`（workspace） | 通过 |
 | `pnpm lint` / `pnpm typecheck` | 0 error（159 既有 warning） |
 | `pnpm test` | 190 文件 / 2217 用例通过 |
-| `pnpm prettier --check "src/**/*.{ts,tsx,css}"`（CI 口径） | 通过 |
+| `pnpm prettier --check "apps/desktop/src/**/*.{ts,tsx,css}"`（CI 口径） | 通过 |
 | `gen-gpui-{theme,i18n,about,catalog} --check` | 一致 |
 | `check-gpui-tools.mjs` | 43/43 |
 | `check-gpui-ledger.mjs --strict` | 通过 |
 
 > `pnpm prettier --check .` 会在仓库既有的 32 个文件上报格式差异（locale JSON /
 > 生成脚本 / 未跟踪 `.zcode` 计划），本轮未改这些文件；CI 实际只检查
-> `src/**/*.{ts,tsx,css}`，该项已通过。
+> `apps/desktop/src/**/*.{ts,tsx,css}`，该项已通过。
 
 ## 3. 性能（release）
 
@@ -124,6 +124,6 @@
   `r5-json-formatter.png`、`r5-settings-font.png`。
 - 43 工具 release 冒烟：`C:/qraft-capture/smoke.ps1` → `TOTAL 43 FAIL 0`。
 - 性能：`evidence/performance-gpui.md` 第五轮小节。
-- 回退：Tauri 壳与 `src/` 前端未改；删除 `qraft-gpui` 构建产物即可回到 Tauri 版。
+- 回退：Tauri 壳与 `apps/desktop/src/` 前端未改；删除 `qraft-gpui` 构建产物即可回到 Tauri 版。
   数据层只新增 `tool_prefs.text_compare_*` / `tool_prefs.json_formatter_history_v1`
   槽位与 `jmespath` 依赖，`config.json` 其它字段原样保留。

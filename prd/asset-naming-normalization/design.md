@@ -60,7 +60,7 @@ tauri-action 不支持自定义产物名,且 latest.json 引用默认名。方�
 
 ## 实现步骤
 
-1. [tauri.conf.json](../../src-tauri/tauri.conf.json):`bundle.targets` 改为 `["nsis", "dmg", "deb", "appimage"]`;
+1. [tauri.conf.json](../../apps/desktop/src-tauri/tauri.conf.json):`bundle.targets` 改为 `["nsis", "dmg", "deb", "appimage"]`;
 2. [release.yml](../../.github/workflows/release.yml):新增 `normalize-assets` job(needs: build,tag 且非 dry-run,ubuntu + `gh`),含映射表 sed、资产 PATCH 改名、latest.json 回写三个 step(实为一个 bash step 内三段);
 3. 存量 v0.1.5 Release 一次性清洗:同一映射脚本对已发布 Release 跑一遍(删 msi/rpm 资产、去 latest.json 对应 key、改名其余资产);v0.1.5 刚发布、msi/rpm 用户约等于零,风险可忽略;
 4. 验证:下一次发版后核对资产名与 latest.json URL 逐字节一致;应用内检查更新端到端。

@@ -20,8 +20,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const version = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
-const targetDir = process.env.QRAFT_TARGET_DIR ?? 'C:/qraft-target';
+const version = JSON.parse(readFileSync(join(ROOT, 'apps/desktop/package.json'), 'utf8')).version;
+const targetDir = process.env.QRAFT_TARGET_DIR ?? join(ROOT, 'apps/desktop-gpui/target');
 const exe = join(
   targetDir,
   'release',
@@ -31,7 +31,9 @@ const outDir = join(ROOT, 'dist', `gpui-portable-v${version}`);
 const zipPath = join(ROOT, 'dist', `gpui-portable-v${version}.zip`);
 
 if (!existsSync(exe)) {
-  console.error(`release 二进制不存在：${exe}\n先运行：cargo build -p qraft-gpui --release`);
+  console.error(
+    `release 二进制不存在：${exe}\n先运行：cd apps/desktop-gpui && cargo build --release`,
+  );
   process.exit(1);
 }
 

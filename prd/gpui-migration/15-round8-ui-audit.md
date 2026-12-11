@@ -1,8 +1,8 @@
 # 第八轮独立 UI 审计与修正（2026-12-08）
 
 > 输入：43 个工具 + 4 页面 + 4 浮层。方法：三组只读审计 agent 并行扫描
-> `src-tauri/qraft-gpui/src/ui/tools/`，逐工具对照 AGENTS.md 布局契约与
-> Tauri `src/tools/*.tsx` 语义；主会话按 P0/P1 必修、P2 能修则修的口径落地。
+> `apps/desktop-gpui/src/ui/tools/`，逐工具对照 AGENTS.md 布局契约与
+> Tauri `apps/desktop/src/tools/*.tsx` 语义；主会话按 P0/P1 必修、P2 能修则修的口径落地。
 > 截图与运行证据保留在本地 `evidence/`（按仓库规则不入库）。
 
 ## 1. 审计契约

@@ -1,5 +1,5 @@
 param(
-  [string]$Exe = "src-tauri/target/release/qraft-gpui.exe",
+  [string]$Exe = "apps/desktop-gpui/target/release/qraft-gpui.exe",
   [string]$ProcessName = "qraft-gpui",
   [string]$Arguments = "",
   [int]$Rounds = 3,

@@ -65,7 +65,7 @@ Qraft 把"零网络、本地优先"作为核心价值主张，安全是这一主
 
 #### Tauri CSP 配置
 
-> 配置文件：`src-tauri/tauri.conf.json`
+> 配置文件：`apps/desktop/src-tauri/tauri.conf.json`
 
 ```json
 {
@@ -127,7 +127,7 @@ Qraft 把"零网络、本地优先"作为核心价值主张，安全是这一主
 
 「IP 地址解析器」工具的归属地/运营商查询（Country/Region/City/ISP/ASN/时区）需要联网获取第三方数据。作为**用户手动触发的受控例外**，实现约束：
 
-- 仅使用 `src-tauri/src/net/ip_lookup.rs` 中硬编码白名单域名：`ip-api.com`（数据）、`flagcdn.com`（国旗 PNG）
+- 仅使用 `crates/qraft-tauri/src/net/ip_lookup.rs` 中硬编码白名单域名：`ip-api.com`（数据）、`flagcdn.com`（国旗 PNG）
 - 查询目标 IP 先经过字符白名单校验（仅 `[0-9a-fA-F.:]`），杜绝 URL 路径注入
 - **仅在用户点击「查询归属地」按钮时发起**，不自动请求、无遥测、不持久化查询记录
 - 网络依赖为 `ureq`（rustls + gzip + json，最小特性集）；CSP `connect-src` 不放宽，前端仍禁止直连外网，全部经 Rust IPC 代理
@@ -157,7 +157,7 @@ flowchart TD
 #### Rust 输入校验
 
 ```rust
-// src-tauri/src/core/input.rs
+// crates/qraft-tauri/src/core/input.rs
 
 impl ToolInput {
     pub fn validate(&self, meta: &ToolMetadata) -> Result<(), ToolError> {
@@ -204,7 +204,7 @@ impl ToolInput {
 
 #### Tauri fs 权限配置
 
-> 配置文件：`src-tauri/capabilities/default.json`
+> 配置文件：`apps/desktop/src-tauri/capabilities/default.json`
 
 ```json
 {
@@ -248,7 +248,7 @@ sequenceDiagram
 #### 路径校验
 
 ```rust
-// src-tauri/src/commands/fs.rs
+// crates/qraft-tauri/src/commands/fs.rs
 
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -299,7 +299,7 @@ async fn fs_read_file(
 #### 实现方式
 
 ```rust
-// src-tauri/src/commands/clipboard.rs
+// crates/qraft-tauri/src/commands/clipboard.rs
 
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
@@ -338,7 +338,7 @@ async fn clipboard_write(app: tauri::AppHandle, text: String) -> Result<(), AppE
 
 #### Capabilities 配置
 
-> 配置文件：`src-tauri/capabilities/default.json`
+> 配置文件：`apps/desktop/src-tauri/capabilities/default.json`
 
 ```json
 {

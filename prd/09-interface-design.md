@@ -94,7 +94,7 @@ pub struct ToolExecuteArgs {
 所有 Command 的返回值都包装在统一结构中：
 
 ```rust
-// src-tauri/src/commands/mod.rs
+// crates/qraft-tauri/src/commands/mod.rs
 
 use serde::Serialize;
 
@@ -148,7 +148,7 @@ export interface ResponseMeta {
 #### 前端 IPC 封装
 
 ```typescript
-// src/lib/ipc.ts
+// apps/desktop/src/lib/ipc.ts
 
 import { invoke } from '@tauri-apps/api/core';
 
@@ -283,7 +283,7 @@ try {
 Core 层定义若干 trait，Shell 层注入具体实现：
 
 ```rust
-// src-tauri/src/core/context.rs
+// crates/qraft-tauri/src/core/context.rs
 
 use std::sync::Arc;
 use async_trait::async_trait;

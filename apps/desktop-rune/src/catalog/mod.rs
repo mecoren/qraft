@@ -1,13 +1,13 @@
 //! 43 工具目录与图标映射。
 //!
-//! 元数据生成物与 GPUI 壳共用：`src-tauri/qraft-gpui/src/catalog/generated.rs`
-//! 由 `scripts/gen-gpui-catalog.mjs` 从 `src/lib/tool-catalog.ts` 生成。这里直接
+//! 元数据生成物与 GPUI 壳共用：`apps/desktop-gpui/src/catalog/generated.rs`
+//! 由 `scripts/gen-gpui-catalog.mjs` 从 `apps/desktop/src/lib/tool-catalog.ts` 生成。这里直接
 //! 复用同一份源，不复制、不手改；rune 尚未移植的 PDF/Office/Markdown 与两个
 //! 特殊页（设置/扩展）不进入 43 项工具集。
 
 pub mod icons;
 
-#[path = "../../../../src-tauri/qraft-gpui/src/catalog/generated.rs"]
+#[path = "../../../desktop-gpui/src/catalog/generated.rs"]
 #[allow(dead_code)]
 mod generated;
 

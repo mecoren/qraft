@@ -56,7 +56,7 @@
 | workspace `cargo test -p qraft -p qraft-core -p qraft-runtime --locked` | 通过 |
 | `pnpm test` | 190 文件 / **2217 用例** 通过 |
 | `pnpm typecheck` / `pnpm lint` | 通过；lint 0 error / 159 既有 warning |
-| CI prettier `pnpm exec prettier --check "src/**/*.{ts,tsx,css}"` | 通过 |
+| CI prettier `pnpm exec prettier --check "apps/desktop/src/**/*.{ts,tsx,css}"` | 通过 |
 | 生成物 `--check`（theme/i18n/catalog/about/search/regex） | 全部一致 |
 | `check-gpui-tools` / `check-gpui-ledger --strict` | 46/46；台账通过 |
 | release 46 工具冒烟 | `TOTAL 46 FAIL 0` ×2（含 `pdf_editor` / `office_editor` / `markdown_editor`） |

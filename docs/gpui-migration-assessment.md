@@ -9,7 +9,7 @@
 | Qraft 能不能用 GPUI 重写？ | **能。** GPUI Kit 0.11 已提供 75+ 组件、代码编辑器、Dock、虚拟表格、AccessKit 与 headless UI 测试，覆盖本项目大部分控件需求。                           |
 | 值不值得现在做？           | **不值。** 这不是「改造」，而是把 70,313 行生产前端 + 29,278 行测试整体重写为 Rust，粗估 20–29 人月，且 PDF/Office 会明显降级、Mermaid/KaTeX 基本无解。 |
 | 性能上有没有必要？         | **没有。** 现网冷启动 164ms、主进程 33MB、空闲 CPU 0.5–1.4%，均已优于 PRD 目标；GPUI 唯一确定的收益是去掉 WebView2 那 ~350MB 渲染进程。                 |
-| 最划算的一步是什么？       | **先把 Rust 核心抽成独立 crate（已完成：`src-tauri/qraft-core`，Tauri-free），再用 1–2 周做 GPUI 探针。** 这一步无论最终是否迁移都只有收益。            |
+| 最划算的一步是什么？       | **先把 Rust 核心抽成独立 crate（已完成：`crates/qraft-core`，Tauri-free），再用 1–2 周做 GPUI 探针。** 这一步无论最终是否迁移都只有收益。            |
 
 一句话：**GPUI 现在是「有能力承接」的状态，但 Qraft 没有「必须承接」的理由。** 除非产品目标从「工具箱」转向「IDE 级原生编辑器」，或明确要求摆脱系统 WebView 依赖。
 
@@ -52,11 +52,11 @@
 
 | 区域                                        | 行数                                                                            | 说明                                                      |
 | ------------------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `src/tools/code-editor-workspace/`          | **9,237**                                                                       | 标签页、侧栏、大文件查看、跨文件搜索替换——Monaco 深度绑定 |
-| `src/tools/pdf/`                            | 2,412                                                                           | pdfjs-dist 渲染 + 自研标注编辑                            |
-| `src/tools/markdown-editor/`                | 2,357                                                                           | tiptap WYSIWYG + Mermaid + KaTeX                          |
-| `src/tools/office/`                         | 1,232                                                                           | docx-preview / SheetJS / JSZip                            |
-| `src/lib/`（含 catalog、search、changelog） | ~8,000                                                                          | 目录、搜索索引、命令面板                                  |
+| `apps/desktop/src/tools/code-editor-workspace/`          | **9,237**                                                                       | 标签页、侧栏、大文件查看、跨文件搜索替换——Monaco 深度绑定 |
+| `apps/desktop/src/tools/pdf/`                            | 2,412                                                                           | pdfjs-dist 渲染 + 自研标注编辑                            |
+| `apps/desktop/src/tools/markdown-editor/`                | 2,357                                                                           | tiptap WYSIWYG + Mermaid + KaTeX                          |
+| `apps/desktop/src/tools/office/`                         | 1,232                                                                           | docx-preview / SheetJS / JSZip                            |
+| `apps/desktop/src/lib/`（含 catalog、search、changelog） | ~8,000                                                                          | 目录、搜索索引、命令面板                                  |
 | 单个大工具                                  | JsonFormatter 2,258 / TextProcessor 1,299 / RegexTester 1,229 / Base64Codec 898 | 逻辑复杂、边界多                                          |
 
 45 个工具入口文件中：**19 个 <250 行**（简单）、**21 个 250–600 行**（中等）、**5 个 >600 行**（复杂）。工具本身不是难点，难点是编辑器、PDF、Office、Markdown 四块。
@@ -131,8 +131,8 @@
 
 ### 路线 B：抽核心 + GPUI 试点（推荐的第一步）
 
-**B1（已完成，2026-11-25）**：把 `src-tauri/src/core` + `tools` 抽成独立 crate `qraft-core`，不依赖 Tauri。
-现状：`src-tauri/qraft-core`（`publish = false`）单独 `cargo check` 即可构建；`qraft_lib` 仅做再导出，`crate::core::*` / `qraft_lib::core::*` 路径不变；261 个引擎单测随 crate 迁移，`cargo test` 通过 workspace `default-members` 同时覆盖两个包。收益：任何前端（Tauri / GPUI / CLI）都能直接复用该引擎。
+**B1（已完成，2026-11-25）**：把 `crates/qraft-tauri/src/core` + `tools` 抽成独立 crate `qraft-core`，不依赖 Tauri。
+现状：`crates/qraft-core`（`publish = false`）单独 `cargo check` 即可构建；`qraft_tauri` 仅做再导出，`crate::core::*` / `qraft_tauri::core::*` 路径不变；261 个引擎单测随 crate 迁移，`cargo test` 通过 workspace `default-members` 同时覆盖两个包。收益：任何前端（Tauri / GPUI / CLI）都能直接复用该引擎。
 
 **B2（1–2 周，验证性）**：新建 `qraft-native/` 二进制，用 `gpui-kit` 复刻 3 个工具（Base64、UUID、Hash）+ 一个 10 万行文本编辑器场景，直接调用 `qraft-core`。产出可量化的 go/no-go 数据。
 

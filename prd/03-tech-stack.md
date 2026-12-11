@@ -204,7 +204,7 @@ flowchart TB
 | 类型语言 | TypeScript | ^5.5（2026 年 7 月实际稳定版） |
 | 严格模式 | strict | true |
 | 模块解析 | bundler | 适配 Vite |
-| 路径别名 | `@/*` → `src/*` | tsconfig paths 配置 |
+| 路径别名 | `@/*` → `apps/desktop/src/*` | tsconfig paths 配置 |
 
 > 📌 **项目实际**
 >

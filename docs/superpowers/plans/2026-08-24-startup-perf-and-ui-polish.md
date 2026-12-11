@@ -15,7 +15,7 @@
 - 构建目标锁定 `['es2022', 'chrome120', 'safari16']`,不得改动(vite.config.ts 注释说明 esbuild 降级限制与 BigInt 依赖)。
 - 每个任务完成后必须保持三项全绿:`pnpm typecheck`、`pnpm lint`、`pnpm test`(783 个测试基线)。
 - 所有新增注释使用中文,遵循代码库现有注释风格(解释「为什么」而非「是什么」)。
-- 不改动 Rust 端(src-tauri)与本计划的 UI 视觉规范;主题 token 一律走 CSS 变量,禁止硬编码色值。
+- 不改动 Rust 端(apps/desktop/src-tauri)与本计划的 UI 视觉规范;主题 token 一律走 CSS 变量,禁止硬编码色值。
 - 工具组件的 keepalive 架构(App.tsx display:none 切换、registry.ts memo+lazy)是既定设计,**不要**为「省内存」移除常驻挂载。
 
 ## 背景:已核实的问题清单(含证据)
@@ -143,11 +143,11 @@ Expected: typecheck 无输出、lint 通过、783 个测试全部 passed。(vite
 
 **Files:**
 
-- Create: `src/lib/monaco-loader-config.ts`
-- Modify: `src/main.tsx:3,9-27`(删除 import 与 config 调用,保留说明性注释迁移)
-- Modify: `src/components/ui/code-editor.tsx`(顶部 import 区追加一行 side-effect import)
-- Modify: `src/tools/code-editor-workspace/EditorWorkbench.tsx`(同上)
-- Modify: `src/tools/TextCompare.tsx`(同上)
+- Create: `apps/desktop/src/lib/monaco-loader-config.ts`
+- Modify: `apps/desktop/src/main.tsx:3,9-27`(删除 import 与 config 调用,保留说明性注释迁移)
+- Modify: `apps/desktop/src/components/ui/code-editor.tsx`(顶部 import 区追加一行 side-effect import)
+- Modify: `apps/desktop/src/tools/code-editor-workspace/EditorWorkbench.tsx`(同上)
+- Modify: `apps/desktop/src/tools/TextCompare.tsx`(同上)
 
 **Interfaces:**
 
@@ -158,10 +158,10 @@ Expected: typecheck 无输出、lint 通过、783 个测试全部 passed。(vite
 
 - [ ] **Step 1: 运行编辑器相关测试确认基线绿**
 
-Run: `pnpm vitest run src/tools/CodeEditor.test.tsx src/tools/TextCompare.test.tsx 2>&1 | Select-Object -Last 4`
+Run: `pnpm vitest run apps/desktop/src/tools/CodeEditor.test.tsx apps/desktop/src/tools/TextCompare.test.tsx 2>&1 | Select-Object -Last 4`
 Expected: 全部 passed。(若无 TextCompare.test.tsx 则跳过该文件参数。)
 
-- [ ] **Step 2: 新建 src/lib/monaco-loader-config.ts**
+- [ ] **Step 2: 新建 apps/desktop/src/lib/monaco-loader-config.ts**
 
 ```ts
 /**
@@ -213,14 +213,14 @@ configureMonacoLoader();
 
 - [ ] **Step 4: 三个消费方追加 side-effect import**
 
-`src/components/ui/code-editor.tsx` 在 `import { Popover, ... } from './popover';` 之后追加:
+`apps/desktop/src/components/ui/code-editor.tsx` 在 `import { Popover, ... } from './popover';` 之后追加:
 
 ```ts
 // Monaco loader 路径配置(import 即执行,保证任何 Editor 挂载前就绪;详见模块内注释)
 import '@/lib/monaco-loader-config';
 ```
 
-`src/tools/code-editor-workspace/EditorWorkbench.tsx` 与 `src/tools/TextCompare.tsx`:在各自最后一个 import 之后追加同一行(含同款中文注释)。ESLint import 顺序规则如报错,按其提示放置即可(该行为 side-effect import,通常置于普通 import 末尾)。
+`apps/desktop/src/tools/code-editor-workspace/EditorWorkbench.tsx` 与 `apps/desktop/src/tools/TextCompare.tsx`:在各自最后一个 import 之后追加同一行(含同款中文注释)。ESLint import 顺序规则如报错,按其提示放置即可(该行为 side-effect import,通常置于普通 import 末尾)。
 
 - [ ] **Step 5: 构建并断言 monaco 退出启动图**
 
@@ -251,7 +251,7 @@ Expected: 全绿。
 **Files:**
 
 - Modify: `index.html:10-48`
-- Modify: `src/components/ui/code-editor.tsx:49-76`(泛化 ensureMonacoCodiconStyle)
+- Modify: `apps/desktop/src/components/ui/code-editor.tsx:49-76`(泛化 ensureMonacoCodiconStyle)
 
 **Interfaces:**
 
@@ -270,7 +270,7 @@ Expected: 全绿。
      * - editor.main.css(~342KB)与 codicon.css 仅编辑器类工具需要,若以
      *   rel="stylesheet" 放这里会阻塞首屏渲染。rel="preload" as="style" 只提前
      *   取文件(本地磁盘,近零成本)不应用不阻塞;真正的注入发生在
-     *   src/components/ui/code-editor.tsx 模块初始化(ensureMonacoStyles),
+     *   apps/desktop/src/components/ui/code-editor.tsx 模块初始化(ensureMonacoStyles),
      *   早于任何 Monaco 组件挂载,且命中 preload 缓存即时生效。
      * - Tauri 用 tauri://localhost 静态根,/monaco/... 直接命中 dist/monaco/...
      *   复制产物;dev 由 vite dev server 按 public/ 路径提供。
@@ -354,9 +354,9 @@ Expected: 全绿。
 
 **Files:**
 
-- Modify: `src/tools/JsonPathTester.tsx:7,17-18,20-35`
-- Modify: `src/tools/JsonYamlConverter.tsx:5,33-44`
-- Modify: `src/tools/JsonArrayTable.tsx:5,72-81`
+- Modify: `apps/desktop/src/tools/JsonPathTester.tsx:7,17-18,20-35`
+- Modify: `apps/desktop/src/tools/JsonYamlConverter.tsx:5,33-44`
+- Modify: `apps/desktop/src/tools/JsonArrayTable.tsx:5,72-81`
 
 **Interfaces:**
 
@@ -367,7 +367,7 @@ Expected: 全绿。
 
 - [ ] **Step 1: 基线测试**
 
-Run: `pnpm vitest run src/tools/JsonPathTester.test.tsx src/tools/json-entity.test.ts 2>&1 | Select-Object -Last 4`
+Run: `pnpm vitest run apps/desktop/src/tools/JsonPathTester.test.tsx apps/desktop/src/tools/json-entity.test.ts 2>&1 | Select-Object -Last 4`
 Expected: passed(JsonPathTester 若无独立测试文件,跑 JsonYamlConverter 相关即可;两者均可能并入集成测试,以实际存在文件为准,不存在则直接进入 Step 2)。
 
 - [ ] **Step 2: JsonPathTester.tsx**
@@ -473,9 +473,9 @@ Expected: 全绿。
 
 **Files:**
 
-- Modify: `src/tools/SqlFormatter.tsx:7,34-51`
-- Modify: `src/tools/XmlFormatter.tsx:8,98-110`
-- Modify: `src/tools/XmlXsdTester.tsx:7,85-92`
+- Modify: `apps/desktop/src/tools/SqlFormatter.tsx:7,34-51`
+- Modify: `apps/desktop/src/tools/XmlFormatter.tsx:8,98-110`
+- Modify: `apps/desktop/src/tools/XmlXsdTester.tsx:7,85-92`
 
 **Interfaces:**
 
@@ -578,8 +578,8 @@ Expected: 全绿。手工冒烟同 Task 4 Step 5,对象换成这三个工具。
 
 **Files:**
 
-- Modify: `src/tools/ListComparer.tsx:7,75-85`
-- Modify: `src/tools/IpParser.tsx:8,156-168`
+- Modify: `apps/desktop/src/tools/ListComparer.tsx:7,75-85`
+- Modify: `apps/desktop/src/tools/IpParser.tsx:8,156-168`
 
 **Interfaces:** 同 Task 4/5。
 
@@ -651,7 +651,7 @@ Expected: 全绿(IpParser.test.tsx 13KB 用例是主要回归网)。手工:ListC
 
 **Files:**
 
-- Modify: `src/components/ToolPanel.tsx:82-99`
+- Modify: `apps/desktop/src/components/ToolPanel.tsx:82-99`
 
 **Interfaces:**
 
@@ -702,7 +702,7 @@ Expected: 全绿(registry.test.tsx / registry.integration.test.ts 覆盖 Suspens
   ```
   Expected: 无输出。
 - [ ] 对比优化前后启动负载(可选,写进 PR 描述):优化前 modulepreload 合计约 +686KB(JS)+113KB+22KB 与 371KB 阻塞 CSS;优化后这些全部退出关键路径。
-- [ ] `git status` 确认改动文件仅限: vite.config.ts、index.html、src/main.tsx、src/lib/monaco-loader-config.ts(新)、src/components/ui/code-editor.tsx、src/tools/code-editor-workspace/EditorWorkbench.tsx、src/tools/TextCompare.tsx、src/components/ToolPanel.tsx、以及 Task 4-6 的八个工具组件。**按用户要求不执行 git commit。**
+- [ ] `git status` 确认改动文件仅限: vite.config.ts、index.html、apps/desktop/src/main.tsx、apps/desktop/src/lib/monaco-loader-config.ts(新)、apps/desktop/src/components/ui/code-editor.tsx、apps/desktop/src/tools/code-editor-workspace/EditorWorkbench.tsx、apps/desktop/src/tools/TextCompare.tsx、apps/desktop/src/components/ToolPanel.tsx、以及 Task 4-6 的八个工具组件。**按用户要求不执行 git commit。**
 
 ## Self-Review 结论(已执行)
 

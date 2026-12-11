@@ -258,7 +258,7 @@ stateDiagram-v2
 Qraft 不引入运行时依赖注入，工具间依赖通过**直接调用工具函数**实现：
 
 ```rust
-// src-tauri/src/tools/jwt_parser.rs
+// crates/qraft-tauri/src/tools/jwt_parser.rs
 
 use crate::tools::base64_codec::Base64Codec;
 

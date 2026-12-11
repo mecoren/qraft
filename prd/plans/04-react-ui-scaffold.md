@@ -40,8 +40,8 @@
 
 所有 Vitest 测试遵循以下约定:
 
-1. **Mock Tauri API**:在 `src/test/setup.ts` 中全局 mock `@tauri-apps/api/core` 与 `@tauri-apps/api/event`,避免 jsdom 环境调用真实 IPC
-2. **路径别名**:测试中通过 `@/` 别名引用 `src/` 下文件(`vitest.config.ts` 配置 resolve.alias)
+1. **Mock Tauri API**:在 `apps/desktop/src/test/setup.ts` 中全局 mock `@tauri-apps/api/core` 与 `@tauri-apps/api/event`,避免 jsdom 环境调用真实 IPC
+2. **路径别名**:测试中通过 `@/` 别名引用 `apps/desktop/src/` 下文件(`vitest.config.ts` 配置 resolve.alias)
 3. **每个测试文件命名**:`<file>.test.ts(x)`,与被测文件同目录
 4. **每个 Task 至少 3 个测试**:渲染(或基础调用)、交互(或正常路径)、边界(或错误路径)
 5. **运行单个测试**:`pnpm test -- <pattern>`,运行全部:`pnpm test`
@@ -93,7 +93,7 @@ export default defineConfig({
 });
 ```
 
-- [x] 创建 `src/test/setup.ts`:
+- [x] 创建 `apps/desktop/src/test/setup.ts`:
 
 ```typescript
 import '@testing-library/jest-dom/vitest';
@@ -150,7 +150,7 @@ pnpm typecheck
 - [x] 提交本次变更:
 
 ```bash
-git add package.json pnpm-lock.yaml vitest.config.ts src/test/setup.ts
+git add package.json pnpm-lock.yaml vitest.config.ts apps/desktop/src/test/setup.ts
 git commit -m "chore(ui): install React 19 + shadcn/ui deps and configure vitest"
 ```
 
@@ -162,7 +162,7 @@ git commit -m "chore(ui): install React 19 + shadcn/ui deps and configure vitest
 
 ### Step 1: 写最小验证测试
 
-- [x] 创建 `src/styles/globals.test.ts`:
+- [x] 创建 `apps/desktop/src/styles/globals.test.ts`:
 
 ```typescript
 import { describe, it, expect } from 'vitest';
@@ -207,10 +207,10 @@ describe('globals.css design tokens', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/styles/globals.test.ts
+pnpm test -- apps/desktop/src/styles/globals.test.ts
 ```
 
-预期:3 个测试全部失败,因 `src/styles/globals.css` 不存在或缺少 token 定义。
+预期:3 个测试全部失败,因 `apps/desktop/src/styles/globals.css` 不存在或缺少 token 定义。
 
 ### Step 3: 写实现
 
@@ -282,7 +282,7 @@ export default {
 } satisfies Config;
 ```
 
-- [x] 创建 `src/styles/globals.css`(若已存在则覆盖,严格按 `15-ui-design-system.md` §3.2 token 表):
+- [x] 创建 `apps/desktop/src/styles/globals.css`(若已存在则覆盖,严格按 `15-ui-design-system.md` §3.2 token 表):
 
 ```css
 @tailwind base;
@@ -425,7 +425,7 @@ export default {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/styles/globals.test.ts
+pnpm test -- apps/desktop/src/styles/globals.test.ts
 ```
 
 预期:3 个测试全部通过。
@@ -435,7 +435,7 @@ pnpm test -- src/styles/globals.test.ts
 - [x] 提交:
 
 ```bash
-git add tailwind.config.ts src/styles/globals.css index.html
+git add tailwind.config.ts apps/desktop/src/styles/globals.css index.html
 git commit -m "feat(ui): configure tailwind design tokens and dark theme per PRD 15"
 ```
 
@@ -447,7 +447,7 @@ git commit -m "feat(ui): configure tailwind design tokens and dark theme per PRD
 
 ### Step 1: 写验证测试
 
-- [x] 创建 `src/lib/utils.test.ts`:
+- [x] 创建 `apps/desktop/src/lib/utils.test.ts`:
 
 ```typescript
 import { describe, it, expect } from 'vitest';
@@ -475,14 +475,14 @@ describe('cn utility', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/lib/utils.test.ts
+pnpm test -- apps/desktop/src/lib/utils.test.ts
 ```
 
 预期:`Cannot find module '@/lib/utils'`,3 个测试失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/lib/utils.ts`:
+- [x] 创建 `apps/desktop/src/lib/utils.ts`:
 
 ```typescript
 import { clsx, type ClassValue } from 'clsx';
@@ -507,7 +507,7 @@ export function cn(...inputs: ClassValue[]): string {
   "tsx": true,
   "tailwind": {
     "config": "tailwind.config.ts",
-    "css": "src/styles/globals.css",
+    "css": "apps/desktop/src/styles/globals.css",
     "baseColor": "slate",
     "cssVariables": true,
     "prefix": ""
@@ -528,11 +528,11 @@ export function cn(...inputs: ClassValue[]): string {
 pnpm dlx shadcn@latest add button input textarea label dialog dropdown-menu select switch tabs tooltip scroll-area separator card badge progress sonner command popover
 ```
 
-预期:每个组件在 `src/components/ui/<name>.tsx` 生成,内部使用 `cn` 与 Tailwind 变量。
+预期:每个组件在 `apps/desktop/src/components/ui/<name>.tsx` 生成,内部使用 `cn` 与 Tailwind 变量。
 
 ### Step 4: 验证组件可渲染
 
-- [x] 创建临时验证页面 `src/ScaffoldProbe.tsx`:
+- [x] 创建临时验证页面 `apps/desktop/src/ScaffoldProbe.tsx`:
 
 ```tsx
 import { Button } from '@/components/ui/button';
@@ -548,7 +548,7 @@ export function ScaffoldProbe() {
 }
 ```
 
-- [x] 创建 `src/ScaffoldProbe.test.tsx` 验证渲染:
+- [x] 创建 `apps/desktop/src/ScaffoldProbe.test.tsx` 验证渲染:
 
 ```tsx
 import { describe, it, expect } from 'vitest';
@@ -579,7 +579,7 @@ describe('ScaffoldProbe', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/lib/utils.test.ts src/ScaffoldProbe.test.ts
+pnpm test -- apps/desktop/src/lib/utils.test.ts apps/desktop/src/ScaffoldProbe.test.ts
 ```
 
 预期:全部测试通过。
@@ -589,13 +589,13 @@ pnpm test -- src/lib/utils.test.ts src/ScaffoldProbe.test.ts
 - [x] 删除临时探针文件:
 
 ```bash
-rm src/ScaffoldProbe.tsx src/ScaffoldProbe.test.tsx
+rm apps/desktop/src/ScaffoldProbe.tsx apps/desktop/src/ScaffoldProbe.test.tsx
 ```
 
 - [x] 提交:
 
 ```bash
-git add src/lib/utils.ts src/lib/utils.test.ts components.json src/components/ui
+git add apps/desktop/src/lib/utils.ts apps/desktop/src/lib/utils.test.ts components.json apps/desktop/src/components/ui
 git commit -m "feat(ui): add cn util and shadcn base components"
 ```
 
@@ -603,11 +603,11 @@ git commit -m "feat(ui): add cn util and shadcn base components"
 
 ## Task 4: TypeScript 类型定义(镜像 Rust)
 
-**目标:** 在 `src/types/` 镜像 Rust 侧数据结构,作为前后端契约的前端单一来源。
+**目标:** 在 `apps/desktop/src/types/` 镜像 Rust 侧数据结构,作为前后端契约的前端单一来源。
 
 ### Step 1: 写类型检查测试
 
-- [x] 创建 `src/types/types.test.ts`:
+- [x] 创建 `apps/desktop/src/types/types.test.ts`:
 
 ```typescript
 import { describe, it, expect, expectTypeOf } from 'vitest';
@@ -694,14 +694,14 @@ describe('ipc types', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/types/types.test.ts
+pnpm test -- apps/desktop/src/types/types.test.ts
 ```
 
 预期:模块不存在,全部失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/types/tool.ts`(镜像 `08-data-model.md` §3.1 与 `05-rust-core-engine.md` 的 ToolMetadata):
+- [x] 创建 `apps/desktop/src/types/tool.ts`(镜像 `08-data-model.md` §3.1 与 `05-rust-core-engine.md` 的 ToolMetadata):
 
 ```typescript
 /** 工具分类,与 Rust 侧 ToolCategory enum 对齐 */
@@ -782,7 +782,7 @@ export interface ToolContext {
 }
 ```
 
-- [x] 创建 `src/types/config.ts`(镜像 `08-data-model.md` §3.2):
+- [x] 创建 `apps/desktop/src/types/config.ts`(镜像 `08-data-model.md` §3.2):
 
 ```typescript
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -865,7 +865,7 @@ export const DEFAULT_USER_CONFIG: UserConfig = {
 };
 ```
 
-- [x] 创建 `src/types/history.ts`(镜像 `08-data-model.md` §3.3):
+- [x] 创建 `apps/desktop/src/types/history.ts`(镜像 `08-data-model.md` §3.3):
 
 ```typescript
 export interface InputSummary {
@@ -893,7 +893,7 @@ export interface HistoryEntry {
 }
 ```
 
-- [x] 创建 `src/types/ipc.ts`(镜像 `09-interface-design.md` §3.2):
+- [x] 创建 `apps/desktop/src/types/ipc.ts`(镜像 `09-interface-design.md` §3.2):
 
 ```typescript
 /** 错误信息,镜像 Rust CommandError */
@@ -946,7 +946,7 @@ export interface ToolFailedPayload {
 }
 ```
 
-- [x] 创建 `src/types/index.ts` 统一 re-export:
+- [x] 创建 `apps/desktop/src/types/index.ts` 统一 re-export:
 
 ```typescript
 export * from './tool';
@@ -960,7 +960,7 @@ export * from './ipc';
 - [x] 运行:
 
 ```bash
-pnpm test -- src/types/types.test.ts
+pnpm test -- apps/desktop/src/types/types.test.ts
 pnpm typecheck
 ```
 
@@ -971,7 +971,7 @@ pnpm typecheck
 - [x] 提交:
 
 ```bash
-git add src/types
+git add apps/desktop/src/types
 git commit -m "feat(ui): add TS types mirroring Rust data model and IPC contract"
 ```
 
@@ -983,7 +983,7 @@ git commit -m "feat(ui): add TS types mirroring Rust data model and IPC contract
 
 ### Step 1: 写失败测试
 
-- [x] 创建 `src/lib/ipc.test.ts`:
+- [x] 创建 `apps/desktop/src/lib/ipc.test.ts`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -1085,14 +1085,14 @@ describe('listen', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/lib/ipc.test.ts
+pnpm test -- apps/desktop/src/lib/ipc.test.ts
 ```
 
 预期:模块不存在,全部失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/lib/ipc.ts`:
+- [x] 创建 `apps/desktop/src/lib/ipc.ts`:
 
 ```typescript
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
@@ -1179,7 +1179,7 @@ export async function listen<T>(
 - [x] 运行:
 
 ```bash
-pnpm test -- src/lib/ipc.test.ts
+pnpm test -- apps/desktop/src/lib/ipc.test.ts
 ```
 
 预期:全部测试通过。
@@ -1189,7 +1189,7 @@ pnpm test -- src/lib/ipc.test.ts
 - [x] 提交:
 
 ```bash
-git add src/lib/ipc.ts src/lib/ipc.test.ts
+git add apps/desktop/src/lib/ipc.ts apps/desktop/src/lib/ipc.test.ts
 git commit -m "feat(ui): add safeInvoke and unwrapResponse for CommandResponse"
 ```
 
@@ -1201,7 +1201,7 @@ git commit -m "feat(ui): add safeInvoke and unwrapResponse for CommandResponse"
 
 ### Step 1: 写失败测试
 
-- [x] 创建 `src/store/configStore.test.ts`:
+- [x] 创建 `apps/desktop/src/store/configStore.test.ts`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -1303,14 +1303,14 @@ describe('configStore.applyConfigChanged', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/store/configStore.test.ts
+pnpm test -- apps/desktop/src/store/configStore.test.ts
 ```
 
 预期:模块不存在,全部失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/store/configStore.ts`:
+- [x] 创建 `apps/desktop/src/store/configStore.ts`:
 
 ```typescript
 import { create } from 'zustand';
@@ -1410,7 +1410,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
 - [x] 运行:
 
 ```bash
-pnpm test -- src/store/configStore.test.ts
+pnpm test -- apps/desktop/src/store/configStore.test.ts
 ```
 
 预期:全部测试通过。
@@ -1420,7 +1420,7 @@ pnpm test -- src/store/configStore.test.ts
 - [x] 提交:
 
 ```bash
-git add src/store/configStore.ts src/store/configStore.test.ts
+git add apps/desktop/src/store/configStore.ts apps/desktop/src/store/configStore.test.ts
 git commit -m "feat(ui): add configStore with optimistic update and config_changed subscription"
 ```
 
@@ -1432,7 +1432,7 @@ git commit -m "feat(ui): add configStore with optimistic update and config_chang
 
 ### Step 1: 写失败测试
 
-- [x] 创建 `src/store/historyStore.test.ts`:
+- [x] 创建 `apps/desktop/src/store/historyStore.test.ts`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -1524,14 +1524,14 @@ describe('historyStore.applyHistoryAdded', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/store/historyStore.test.ts
+pnpm test -- apps/desktop/src/store/historyStore.test.ts
 ```
 
 预期:模块不存在,全部失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/store/historyStore.ts`:
+- [x] 创建 `apps/desktop/src/store/historyStore.ts`:
 
 ```typescript
 import { create } from 'zustand';
@@ -1589,7 +1589,7 @@ export const useHistoryStore = create<HistoryState>((set) => ({
 - [x] 运行:
 
 ```bash
-pnpm test -- src/store/historyStore.test.ts
+pnpm test -- apps/desktop/src/store/historyStore.test.ts
 ```
 
 预期:全部测试通过。
@@ -1599,7 +1599,7 @@ pnpm test -- src/store/historyStore.test.ts
 - [x] 提交:
 
 ```bash
-git add src/store/historyStore.ts src/store/historyStore.test.ts
+git add apps/desktop/src/store/historyStore.ts apps/desktop/src/store/historyStore.test.ts
 git commit -m "feat(ui): add historyStore with load/clear and history_added subscription"
 ```
 
@@ -1611,7 +1611,7 @@ git commit -m "feat(ui): add historyStore with load/clear and history_added subs
 
 ### Step 1: 写失败测试
 
-- [x] 创建 `src/store/toolStateStore.test.ts`:
+- [x] 创建 `apps/desktop/src/store/toolStateStore.test.ts`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -1768,14 +1768,14 @@ describe('streaming task lifecycle', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/store/toolStateStore.test.ts
+pnpm test -- apps/desktop/src/store/toolStateStore.test.ts
 ```
 
 预期:模块不存在,全部失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/store/toolStateStore.ts`:
+- [x] 创建 `apps/desktop/src/store/toolStateStore.ts`:
 
 ```typescript
 import { create } from 'zustand';
@@ -1952,7 +1952,7 @@ export const useToolStateStore = create<ToolState>((set, get) => ({
 - [x] 运行:
 
 ```bash
-pnpm test -- src/store/toolStateStore.test.ts
+pnpm test -- apps/desktop/src/store/toolStateStore.test.ts
 ```
 
 预期:全部测试通过。
@@ -1962,7 +1962,7 @@ pnpm test -- src/store/toolStateStore.test.ts
 - [x] 提交:
 
 ```bash
-git add src/store/toolStateStore.ts src/store/toolStateStore.test.ts
+git add apps/desktop/src/store/toolStateStore.ts apps/desktop/src/store/toolStateStore.test.ts
 git commit -m "feat(ui): add toolStateStore with execute/stream and event reducers"
 ```
 
@@ -1974,7 +1974,7 @@ git commit -m "feat(ui): add toolStateStore with execute/stream and event reduce
 
 ### Step 1: 写失败测试
 
-- [x] 创建 `src/hooks/useTool.test.tsx`:
+- [x] 创建 `apps/desktop/src/hooks/useTool.test.tsx`:
 
 ```tsx
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -2063,14 +2063,14 @@ describe('useTool', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/hooks/useTool.test.tsx
+pnpm test -- apps/desktop/src/hooks/useTool.test.tsx
 ```
 
 预期:模块不存在,全部失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/hooks/useTool.ts`:
+- [x] 创建 `apps/desktop/src/hooks/useTool.ts`:
 
 ```typescript
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -2177,7 +2177,7 @@ export function useTool(toolId: string): UseToolResult {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/hooks/useTool.test.tsx
+pnpm test -- apps/desktop/src/hooks/useTool.test.tsx
 ```
 
 预期:全部测试通过。
@@ -2187,7 +2187,7 @@ pnpm test -- src/hooks/useTool.test.tsx
 - [x] 提交:
 
 ```bash
-git add src/hooks/useTool.ts src/hooks/useTool.test.tsx
+git add apps/desktop/src/hooks/useTool.ts apps/desktop/src/hooks/useTool.test.tsx
 git commit -m "feat(ui): add useTool hook with execute/stream and unmount cleanup"
 ```
 
@@ -2199,7 +2199,7 @@ git commit -m "feat(ui): add useTool hook with execute/stream and unmount cleanu
 
 ### Step 1: 写失败测试
 
-- [x] 创建 `src/hooks/useClipboard.test.ts`:
+- [x] 创建 `apps/desktop/src/hooks/useClipboard.test.ts`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -2263,14 +2263,14 @@ describe('useClipboard', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/hooks/useClipboard.test.ts
+pnpm test -- apps/desktop/src/hooks/useClipboard.test.ts
 ```
 
 预期:模块不存在,全部失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/hooks/useClipboard.ts`:
+- [x] 创建 `apps/desktop/src/hooks/useClipboard.ts`:
 
 ```typescript
 import { useCallback, useState } from 'react';
@@ -2309,7 +2309,7 @@ export function useClipboard(): UseClipboardResult {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/hooks/useClipboard.test.ts
+pnpm test -- apps/desktop/src/hooks/useClipboard.test.ts
 ```
 
 预期:全部测试通过。
@@ -2319,7 +2319,7 @@ pnpm test -- src/hooks/useClipboard.test.ts
 - [x] 提交:
 
 ```bash
-git add src/hooks/useClipboard.ts src/hooks/useClipboard.test.ts
+git add apps/desktop/src/hooks/useClipboard.ts apps/desktop/src/hooks/useClipboard.test.ts
 git commit -m "feat(ui): add useClipboard hook wrapping clipboard_read/write_text"
 ```
 
@@ -2331,7 +2331,7 @@ git commit -m "feat(ui): add useClipboard hook wrapping clipboard_read/write_tex
 
 ### Step 1: 写失败测试
 
-- [x] 创建 `src/components/ErrorBoundary.test.tsx`:
+- [x] 创建 `apps/desktop/src/components/ErrorBoundary.test.tsx`:
 
 ```tsx
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -2417,14 +2417,14 @@ describe('ErrorBoundary', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/components/ErrorBoundary.test.tsx
+pnpm test -- apps/desktop/src/components/ErrorBoundary.test.tsx
 ```
 
 预期:模块不存在,全部失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/components/ErrorBoundary.tsx`:
+- [x] 创建 `apps/desktop/src/components/ErrorBoundary.tsx`:
 
 ```tsx
 import { Component, type ErrorInfo, type ReactNode } from 'react';
@@ -2512,7 +2512,7 @@ export class ErrorBoundary extends Component<Props, State> {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/components/ErrorBoundary.test.tsx
+pnpm test -- apps/desktop/src/components/ErrorBoundary.test.tsx
 ```
 
 预期:全部测试通过。
@@ -2522,7 +2522,7 @@ pnpm test -- src/components/ErrorBoundary.test.tsx
 - [x] 提交:
 
 ```bash
-git add src/components/ErrorBoundary.tsx src/components/ErrorBoundary.test.tsx
+git add apps/desktop/src/components/ErrorBoundary.tsx apps/desktop/src/components/ErrorBoundary.test.tsx
 git commit -m "feat(ui): add ErrorBoundary with toast and copy-error button"
 ```
 
@@ -2534,7 +2534,7 @@ git commit -m "feat(ui): add ErrorBoundary with toast and copy-error button"
 
 ### Step 1: 写失败测试
 
-- [x] 创建 `src/components/SideNav.test.tsx`:
+- [x] 创建 `apps/desktop/src/components/SideNav.test.tsx`:
 
 ```tsx
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -2625,14 +2625,14 @@ describe('SideNav', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/components/SideNav.test.tsx
+pnpm test -- apps/desktop/src/components/SideNav.test.tsx
 ```
 
 预期:模块不存在,全部失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/components/SideNav.tsx`:
+- [x] 创建 `apps/desktop/src/components/SideNav.tsx`:
 
 ```tsx
 import { useMemo, useRef, type KeyboardEvent } from 'react';
@@ -2762,7 +2762,7 @@ export function SideNav(): JSX.Element {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/components/SideNav.test.tsx
+pnpm test -- apps/desktop/src/components/SideNav.test.tsx
 ```
 
 预期:全部测试通过。
@@ -2772,7 +2772,7 @@ pnpm test -- src/components/SideNav.test.tsx
 - [x] 提交:
 
 ```bash
-git add src/components/SideNav.tsx src/components/SideNav.test.tsx
+git add apps/desktop/src/components/SideNav.tsx apps/desktop/src/components/SideNav.test.tsx
 git commit -m "feat(ui): add SideNav grouped by category with keyboard navigation"
 ```
 
@@ -2784,7 +2784,7 @@ git commit -m "feat(ui): add SideNav grouped by category with keyboard navigatio
 
 ### Step 1: 写失败测试
 
-- [x] 创建 `src/components/CommandPalette.test.tsx`:
+- [x] 创建 `apps/desktop/src/components/CommandPalette.test.tsx`:
 
 ```tsx
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -2862,14 +2862,14 @@ describe('CommandPalette', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/components/CommandPalette.test.tsx
+pnpm test -- apps/desktop/src/components/CommandPalette.test.tsx
 ```
 
 预期:模块不存在,全部失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/components/CommandPalette.tsx`:
+- [x] 创建 `apps/desktop/src/components/CommandPalette.tsx`:
 
 ```tsx
 import { useEffect } from 'react';
@@ -2998,7 +2998,7 @@ export function CommandPalette({
 - [x] 运行:
 
 ```bash
-pnpm test -- src/components/CommandPalette.test.tsx
+pnpm test -- apps/desktop/src/components/CommandPalette.test.tsx
 ```
 
 预期:全部测试通过。
@@ -3008,7 +3008,7 @@ pnpm test -- src/components/CommandPalette.test.tsx
 - [x] 提交:
 
 ```bash
-git add src/components/CommandPalette.tsx src/components/CommandPalette.test.tsx
+git add apps/desktop/src/components/CommandPalette.tsx apps/desktop/src/components/CommandPalette.test.tsx
 git commit -m "feat(ui): add CommandPalette with tool search and quick actions"
 ```
 
@@ -3020,7 +3020,7 @@ git commit -m "feat(ui): add CommandPalette with tool search and quick actions"
 
 ### Step 1: 写失败测试
 
-- [x] 创建 `src/components/ToolPanel.test.tsx`:
+- [x] 创建 `apps/desktop/src/components/ToolPanel.test.tsx`:
 
 ```tsx
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -3123,14 +3123,14 @@ describe('ToolPanel', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/components/ToolPanel.test.tsx
+pnpm test -- apps/desktop/src/components/ToolPanel.test.tsx
 ```
 
 预期:模块不存在,全部失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/components/ToolPanel.tsx`:
+- [x] 创建 `apps/desktop/src/components/ToolPanel.tsx`:
 
 ```tsx
 import { type ReactNode, useCallback } from 'react';
@@ -3268,7 +3268,7 @@ export function ToolPanel({
 - [x] 运行:
 
 ```bash
-pnpm test -- src/components/ToolPanel.test.tsx
+pnpm test -- apps/desktop/src/components/ToolPanel.test.tsx
 ```
 
 预期:全部测试通过。
@@ -3278,7 +3278,7 @@ pnpm test -- src/components/ToolPanel.test.tsx
 - [x] 提交:
 
 ```bash
-git add src/components/ToolPanel.tsx src/components/ToolPanel.test.tsx
+git add apps/desktop/src/components/ToolPanel.tsx apps/desktop/src/components/ToolPanel.test.tsx
 git commit -m "feat(ui): add ToolPanel with resizable split and alerts footer"
 ```
 
@@ -3290,7 +3290,7 @@ git commit -m "feat(ui): add ToolPanel with resizable split and alerts footer"
 
 ### Step 1: 写失败测试
 
-- [x] 创建 `src/components/HistoryPanel.test.tsx`:
+- [x] 创建 `apps/desktop/src/components/HistoryPanel.test.tsx`:
 
 ```tsx
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -3354,14 +3354,14 @@ describe('HistoryPanel', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/components/HistoryPanel.test.tsx
+pnpm test -- apps/desktop/src/components/HistoryPanel.test.tsx
 ```
 
 预期:模块不存在,全部失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/components/HistoryPanel.tsx`:
+- [x] 创建 `apps/desktop/src/components/HistoryPanel.tsx`:
 
 ```tsx
 import { useRef } from 'react';
@@ -3459,7 +3459,7 @@ export function HistoryPanel({ onSelect }: HistoryPanelProps): JSX.Element {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/components/HistoryPanel.test.tsx
+pnpm test -- apps/desktop/src/components/HistoryPanel.test.tsx
 ```
 
 预期:全部测试通过。
@@ -3469,7 +3469,7 @@ pnpm test -- src/components/HistoryPanel.test.tsx
 - [x] 提交:
 
 ```bash
-git add src/components/HistoryPanel.tsx src/components/HistoryPanel.test.tsx
+git add apps/desktop/src/components/HistoryPanel.tsx apps/desktop/src/components/HistoryPanel.test.tsx
 git commit -m "feat(ui): add HistoryPanel with virtual list and clear action"
 ```
 
@@ -3481,7 +3481,7 @@ git commit -m "feat(ui): add HistoryPanel with virtual list and clear action"
 
 ### Step 1: 写失败测试
 
-- [x] 创建 `src/components/SettingsPanel.test.tsx`:
+- [x] 创建 `apps/desktop/src/components/SettingsPanel.test.tsx`:
 
 ```tsx
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -3547,14 +3547,14 @@ describe('SettingsPanel', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/components/SettingsPanel.test.tsx
+pnpm test -- apps/desktop/src/components/SettingsPanel.test.tsx
 ```
 
 预期:模块不存在,全部失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/components/SettingsPanel.tsx`:
+- [x] 创建 `apps/desktop/src/components/SettingsPanel.tsx`:
 
 ```tsx
 import { useForm } from 'react-hook-form';
@@ -3770,7 +3770,7 @@ pnpm add @hookform/resolvers
 - [x] 运行:
 
 ```bash
-pnpm test -- src/components/SettingsPanel.test.tsx
+pnpm test -- apps/desktop/src/components/SettingsPanel.test.tsx
 ```
 
 预期:全部测试通过。
@@ -3780,7 +3780,7 @@ pnpm test -- src/components/SettingsPanel.test.tsx
 - [x] 提交:
 
 ```bash
-git add src/components/SettingsPanel.tsx src/components/SettingsPanel.test.tsx package.json pnpm-lock.yaml
+git add apps/desktop/src/components/SettingsPanel.tsx apps/desktop/src/components/SettingsPanel.test.tsx package.json pnpm-lock.yaml
 git commit -m "feat(ui): add SettingsPanel with react-hook-form + zod validation"
 ```
 
@@ -3792,7 +3792,7 @@ git commit -m "feat(ui): add SettingsPanel with react-hook-form + zod validation
 
 ### Step 1: 写失败测试
 
-- [x] 创建 `src/App.test.tsx`:
+- [x] 创建 `apps/desktop/src/App.test.tsx`:
 
 ```tsx
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -3884,14 +3884,14 @@ describe('App', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/App.test.tsx
+pnpm test -- apps/desktop/src/App.test.tsx
 ```
 
 预期:模块不存在,全部失败。
 
 ### Step 3: 写实现
 
-- [x] 创建 `src/App.tsx`:
+- [x] 创建 `apps/desktop/src/App.tsx`:
 
 ```tsx
 import { useEffect, useState, useCallback } from 'react';
@@ -4052,7 +4052,7 @@ export function App(): JSX.Element {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/App.test.tsx
+pnpm test -- apps/desktop/src/App.test.tsx
 ```
 
 预期:3 个测试全部通过。
@@ -4062,7 +4062,7 @@ pnpm test -- src/App.test.tsx
 - [x] 提交:
 
 ```bash
-git add src/App.tsx src/App.test.tsx
+git add apps/desktop/src/App.tsx apps/desktop/src/App.test.tsx
 git commit -m "feat(ui): add App root with three-pane layout and global event subscription"
 ```
 
@@ -4074,7 +4074,7 @@ git commit -m "feat(ui): add App root with three-pane layout and global event su
 
 ### Step 1: 创建入口文件
 
-- [x] 创建 `src/main.tsx`:
+- [x] 创建 `apps/desktop/src/main.tsx`:
 
 ```tsx
 import { createRoot } from 'react-dom/client';
@@ -4114,7 +4114,7 @@ pnpm dev
 - [x] 提交:
 
 ```bash
-git add src/main.tsx
+git add apps/desktop/src/main.tsx
 git commit -m "feat(ui): add main.tsx React entry point"
 ```
 
@@ -4122,11 +4122,11 @@ git commit -m "feat(ui): add main.tsx React entry point"
 
 ## Task 19: 集成冒烟测试
 
-**目标:** 在 `src/App.test.tsx` 之外补充一组跨组件交互冒烟测试,验证 SideNav 分组、点击切换 ToolPanel、Ctrl+K 打开 CommandPalette 三个端到端路径。
+**目标:** 在 `apps/desktop/src/App.test.tsx` 之外补充一组跨组件交互冒烟测试,验证 SideNav 分组、点击切换 ToolPanel、Ctrl+K 打开 CommandPalette 三个端到端路径。
 
 ### Step 1: 写失败测试
 
-- [x] 创建 `src/integration.smoke.test.tsx`:
+- [x] 创建 `apps/desktop/src/integration.smoke.test.tsx`:
 
 ```tsx
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -4296,14 +4296,14 @@ describe('smoke: Ctrl+K 打开 CommandPalette', () => {
 - [x] 运行:
 
 ```bash
-pnpm test -- src/integration.smoke.test.tsx
+pnpm test -- apps/desktop/src/integration.smoke.test.tsx
 ```
 
 预期:部分测试失败(若 Task 17 已完成,大多数应通过;此文件为补充覆盖,主要验证 Ctrl+K 关闭、命令面板过滤等交互细节)。
 
 ### Step 3: 修复(若失败)
 
-- [x] 若 CommandPalette 关闭逻辑或搜索过滤未通过,回到 `src/components/CommandPalette.tsx` 检查:
+- [x] 若 CommandPalette 关闭逻辑或搜索过滤未通过,回到 `apps/desktop/src/components/CommandPalette.tsx` 检查:
   - Dialog 的 `onOpenChange` 是否正确传递
   - Command 的 `shouldFilter` 是否为 `true`(默认即 true)
 
@@ -4322,7 +4322,7 @@ pnpm test
 - [x] 提交:
 
 ```bash
-git add src/integration.smoke.test.tsx
+git add apps/desktop/src/integration.smoke.test.tsx
 git commit -m "test(ui): add integration smoke tests for SideNav/ToolPanel/CommandPalette"
 ```
 
@@ -4332,24 +4332,24 @@ git commit -m "test(ui): add integration smoke tests for SideNav/ToolPanel/Comma
 
 | Task | 产物文件 | 测试文件 |
 |------|----------|----------|
-| 1 | `vitest.config.ts`、`src/test/setup.ts`、`package.json` | — |
-| 2 | `tailwind.config.ts`、`src/styles/globals.css`、`index.html` | `src/styles/globals.test.ts` |
-| 3 | `src/lib/utils.ts`、`components.json`、`src/components/ui/*` | `src/lib/utils.test.ts` |
-| 4 | `src/types/{tool,config,history,ipc,index}.ts` | `src/types/types.test.ts` |
-| 5 | `src/lib/ipc.ts` | `src/lib/ipc.test.ts` |
-| 6 | `src/store/configStore.ts` | `src/store/configStore.test.ts` |
-| 7 | `src/store/historyStore.ts` | `src/store/historyStore.test.ts` |
-| 8 | `src/store/toolStateStore.ts` | `src/store/toolStateStore.test.ts` |
-| 9 | `src/hooks/useTool.ts` | `src/hooks/useTool.test.tsx` |
-| 10 | `src/hooks/useClipboard.ts` | `src/hooks/useClipboard.test.ts` |
-| 11 | `src/components/ErrorBoundary.tsx` | `src/components/ErrorBoundary.test.tsx` |
-| 12 | `src/components/SideNav.tsx` | `src/components/SideNav.test.tsx` |
-| 13 | `src/components/CommandPalette.tsx` | `src/components/CommandPalette.test.tsx` |
-| 14 | `src/components/ToolPanel.tsx` | `src/components/ToolPanel.test.tsx` |
-| 15 | `src/components/HistoryPanel.tsx` | `src/components/HistoryPanel.test.tsx` |
-| 16 | `src/components/SettingsPanel.tsx` | `src/components/SettingsPanel.test.tsx` |
-| 17 | `src/App.tsx` | `src/App.test.tsx` |
-| 18 | `src/main.tsx` | — |
-| 19 | — | `src/integration.smoke.test.tsx` |
+| 1 | `vitest.config.ts`、`apps/desktop/src/test/setup.ts`、`package.json` | — |
+| 2 | `tailwind.config.ts`、`apps/desktop/src/styles/globals.css`、`index.html` | `apps/desktop/src/styles/globals.test.ts` |
+| 3 | `apps/desktop/src/lib/utils.ts`、`components.json`、`apps/desktop/src/components/ui/*` | `apps/desktop/src/lib/utils.test.ts` |
+| 4 | `apps/desktop/src/types/{tool,config,history,ipc,index}.ts` | `apps/desktop/src/types/types.test.ts` |
+| 5 | `apps/desktop/src/lib/ipc.ts` | `apps/desktop/src/lib/ipc.test.ts` |
+| 6 | `apps/desktop/src/store/configStore.ts` | `apps/desktop/src/store/configStore.test.ts` |
+| 7 | `apps/desktop/src/store/historyStore.ts` | `apps/desktop/src/store/historyStore.test.ts` |
+| 8 | `apps/desktop/src/store/toolStateStore.ts` | `apps/desktop/src/store/toolStateStore.test.ts` |
+| 9 | `apps/desktop/src/hooks/useTool.ts` | `apps/desktop/src/hooks/useTool.test.tsx` |
+| 10 | `apps/desktop/src/hooks/useClipboard.ts` | `apps/desktop/src/hooks/useClipboard.test.ts` |
+| 11 | `apps/desktop/src/components/ErrorBoundary.tsx` | `apps/desktop/src/components/ErrorBoundary.test.tsx` |
+| 12 | `apps/desktop/src/components/SideNav.tsx` | `apps/desktop/src/components/SideNav.test.tsx` |
+| 13 | `apps/desktop/src/components/CommandPalette.tsx` | `apps/desktop/src/components/CommandPalette.test.tsx` |
+| 14 | `apps/desktop/src/components/ToolPanel.tsx` | `apps/desktop/src/components/ToolPanel.test.tsx` |
+| 15 | `apps/desktop/src/components/HistoryPanel.tsx` | `apps/desktop/src/components/HistoryPanel.test.tsx` |
+| 16 | `apps/desktop/src/components/SettingsPanel.tsx` | `apps/desktop/src/components/SettingsPanel.test.tsx` |
+| 17 | `apps/desktop/src/App.tsx` | `apps/desktop/src/App.test.tsx` |
+| 18 | `apps/desktop/src/main.tsx` | — |
+| 19 | — | `apps/desktop/src/integration.smoke.test.tsx` |
 
 **完成本计划后,UI 脚手架就绪,可交付子计划 05 实现具体工具 UI。**

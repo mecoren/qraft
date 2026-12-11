@@ -45,7 +45,7 @@
 | workspace `cargo clippy --all-targets -- -D warnings` | 通过（仅既有 manifest 未用依赖提示） |
 | `cargo test -p qraft-gpui` | **470 passed / 0 failed**（第十三轮 468，新增 2 项） |
 | `cargo test -p qraft -p qraft-core -p qraft-runtime --locked` | 458 passed / 0 failed |
-| `pnpm exec prettier --check "src/**/*.{ts,tsx,css}"` | 通过 |
+| `pnpm exec prettier --check "apps/desktop/src/**/*.{ts,tsx,css}"` | 通过 |
 | `pnpm lint` | 0 error / 159 既有 warning |
 | `pnpm typecheck` / `pnpm test` | 通过；190 文件 / **2217 用例** |
 | 生成物 `--check`（theme/i18n/catalog/about/search/regex） | 全部一致（i18n 2274 keys） |

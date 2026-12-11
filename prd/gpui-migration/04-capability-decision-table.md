@@ -11,10 +11,10 @@
 
 | ID | 能力 | Tauri 现状（证据） | 建议决策 | 替代工作量 | 用户选择 |
 | -- | ---- | ------------------ | -------- | ---------- | -------- |
-| CAP-01 | 代码编辑器（Monaco 全家桶） | `src/components/ui/code-editor.tsx`(1266 行)、`src/tools/code-editor-workspace/`(15,045 行生产码)、`src/components/text-diff/` | **重建核心 + 降级高级特性**（见 §1 子矩阵） | 大（M4+M6，约 6–8 批） | ☑ 同意（2026-12-04） |
-| CAP-02 | PDF 编辑器 | `src/tools/pdf/`(3,154 行) + `pdfjs-dist`/`pdf-lib`（`package.json:102-103`） | **降级**：首版只读信息/文本/页面导航；渲染与编辑进 M7 决策 | 中（降级 ~1 批；完整重建 +2–3 批 + pdfium 二进制） | ☑ 砍掉工具入口（2026-12-04） |
-| CAP-03 | Office 编辑器（docx/xlsx/pptx） | `src/tools/office/`(1,610 行) + `docx-preview`/`@e965/xlsx`（`package.json:87,36`） | **降级为只读数据视图**：xlsx/csv→虚拟表格、docx→段落文本、pptx→大纲文本；不渲染版式 | 中（~1–2 批） | ☑ 砍掉工具入口（2026-12-04） |
-| CAP-04 | Markdown WYSIWYG | `src/tools/markdown-editor/MarkdownEditor.tsx`(1770 行, TipTap/ProseMirror 14 个扩展) + `markdown-editor-pane.tsx`(465 行) | **降级**：源码编辑 + 受限预览（自研 Markdown 子集）；工具栏改为插入标记 | 中（~2 批） | ☑ 暂缓（先不做，2026-12-04） |
+| CAP-01 | 代码编辑器（Monaco 全家桶） | `apps/desktop/src/components/ui/code-editor.tsx`(1266 行)、`apps/desktop/src/tools/code-editor-workspace/`(15,045 行生产码)、`apps/desktop/src/components/text-diff/` | **重建核心 + 降级高级特性**（见 §1 子矩阵） | 大（M4+M6，约 6–8 批） | ☑ 同意（2026-12-04） |
+| CAP-02 | PDF 编辑器 | `apps/desktop/src/tools/pdf/`(3,154 行) + `pdfjs-dist`/`pdf-lib`（`package.json:102-103`） | **降级**：首版只读信息/文本/页面导航；渲染与编辑进 M7 决策 | 中（降级 ~1 批；完整重建 +2–3 批 + pdfium 二进制） | ☑ 砍掉工具入口（2026-12-04） |
+| CAP-03 | Office 编辑器（docx/xlsx/pptx） | `apps/desktop/src/tools/office/`(1,610 行) + `docx-preview`/`@e965/xlsx`（`package.json:87,36`） | **降级为只读数据视图**：xlsx/csv→虚拟表格、docx→段落文本、pptx→大纲文本；不渲染版式 | 中（~1–2 批） | ☑ 砍掉工具入口（2026-12-04） |
+| CAP-04 | Markdown WYSIWYG | `apps/desktop/src/tools/markdown-editor/MarkdownEditor.tsx`(1770 行, TipTap/ProseMirror 14 个扩展) + `markdown-editor-pane.tsx`(465 行) | **降级**：源码编辑 + 受限预览（自研 Markdown 子集）；工具栏改为插入标记 | 中（~2 批） | ☑ 暂缓（先不做，2026-12-04） |
 | CAP-05 | Mermaid / KaTeX 渲染 | `markdown-editor-pane.tsx:32` `renderMermaidIn`、`MarkdownEditor.tsx:55` katex.css | **砍掉渲染**（显示源码 + 提示），不内嵌 WebView | 小（仅提示与高亮） | ☑ 随 CAP-04 暂缓（2026-12-04） |
 | CAP-06 | HTML 预览 | 现状无独立 HTML 渲染工具；`HtmlCodec` 仅编解码；Markdown 预览内联 HTML 由 TipTap 处理 | **砍掉渲染**：Markdown 预览中内联 HTML 按纯文本显示 | 小 | ☑ 随 CAP-04 暂缓（2026-12-04） |
 
@@ -24,7 +24,7 @@
 
 ## 1. CAP-01 代码编辑器（子能力矩阵）
 
-Tauri 现状：Monaco Editor（`src/components/ui/code-editor.tsx` 1266 行封装；`src/lib/monaco-loader-config.ts` 加载器；`src/lib/editor-text-search.ts` 查找替换；`src/components/text-diff/` diff 视图 + worker；`code-editor-workspace` 多标签工作区 15,045 行生产码 + 测试）。GPUI 无 JS 引擎，Monaco 不可用。
+Tauri 现状：Monaco Editor（`apps/desktop/src/components/ui/code-editor.tsx` 1266 行封装；`apps/desktop/src/lib/monaco-loader-config.ts` 加载器；`apps/desktop/src/lib/editor-text-search.ts` 查找替换；`apps/desktop/src/components/text-diff/` diff 视图 + worker；`code-editor-workspace` 多标签工作区 15,045 行生产码 + 测试）。GPUI 无 JS 引擎，Monaco 不可用。
 
 | 子项 | Tauri 实现 / 证据 | 决策 | GPUI 方案 | 理由 / 影响 |
 | ---- | ----------------- | ---- | --------- | ----------- |
@@ -36,8 +36,8 @@ Tauri 现状：Monaco Editor（`src/components/ui/code-editor.tsx` 1266 行封�
 | CAP-01f 语言检测 | Monaco 按扩展名 + 内容启发 | **重建（简化）** | 扩展名映射表（复用 `code-editor-workspace/languageMap.ts` 思路）+ 简单内容探测（`{`/`[`/`<?xml` 等） | 首版不追求 Monaco 全语言表 |
 | CAP-01g 代码折叠 / Minimap / 补全 / 悬浮提示 | Monaco 原生 | **砍掉** | 不实现；登记 `DIFF-CAP-01g` | 非必要体验项；补全需要语言服务（LSP 级），首版不做 |
 | CAP-01h 右键菜单 | Monaco context menu | **重建** | 自绘右键菜单（剪切/复制/粘贴/全选/跳转行/格式化/编码） | 依赖菜单基建（M2） |
-| CAP-01i 编码检测/切换 | `src/lib/text-encodings.ts` + Rust `text_encoding` | **重建** | 复用 `qraft-runtime::media::text_encoding`；状态栏选择器 | 已有 Tauri-free 逻辑，成本低 |
-| CAP-01j diff 视图 | `src/components/text-diff/`（worker 计算） | **重建** | 行级 diff（`similar` crate）+ 双栏/内联着色；worker 改后台 executor | M6；text_compare/duplicate_detector 共用 |
+| CAP-01i 编码检测/切换 | `apps/desktop/src/lib/text-encodings.ts` + Rust `text_encoding` | **重建** | 复用 `qraft-runtime::media::text_encoding`；状态栏选择器 | 已有 Tauri-free 逻辑，成本低 |
+| CAP-01j diff 视图 | `apps/desktop/src/components/text-diff/`（worker 计算） | **重建** | 行级 diff（`similar` crate）+ 双栏/内联着色；worker 改后台 executor | M6；text_compare/duplicate_detector 共用 |
 | CAP-01k 文件监视/外部变更提示 | `notify` + `useExternalChangeHint` | **重建** | `notify`（已为依赖）+ 事件转发 | M6 |
 | CAP-01l 格式化/命名风格命令 | `namingCaseCommand.ts` 等 | **重建** | 纯函数移植（先写测试） | 属纯逻辑，M4 可完成 |
 
@@ -47,7 +47,7 @@ Tauri 现状：Monaco Editor（`src/components/ui/code-editor.tsx` 1266 行封�
 
 ## 2. CAP-02 PDF
 
-**Tauri 现状**：`src/tools/pdf/` 3,154 行；渲染用 `pdfjs-dist`（`package.json:103`，canvas 渲染 + 文本层 + 表单覆盖层），编辑用 `pdf-lib`（`:102`，合并/拆分/旋转/加密？），表单 `pdfForm.ts`、页面 `pdfOps.ts`、覆盖层 `pdfOverlay.ts`。后端只读字节（`fs_read_pdf` 返回 base64，`commands/fs.rs:1239`）。
+**Tauri 现状**：`apps/desktop/src/tools/pdf/` 3,154 行；渲染用 `pdfjs-dist`（`package.json:103`，canvas 渲染 + 文本层 + 表单覆盖层），编辑用 `pdf-lib`（`:102`，合并/拆分/旋转/加密？），表单 `pdfForm.ts`、页面 `pdfOps.ts`、覆盖层 `pdfOverlay.ts`。后端只读字节（`fs_read_pdf` 返回 base64，`commands/fs.rs:1239`）。
 
 **GPUI 选项**：
 
@@ -63,7 +63,7 @@ Tauri 现状：Monaco Editor（`src/components/ui/code-editor.tsx` 1266 行封�
 
 ## 3. CAP-03 Office
 
-**Tauri 现状**：`src/tools/office/` 1,610 行；`docx-preview` 渲染 docx（`package.json:87`），`@e965/xlsx` 解析 xlsx（`:36`），`pptxModel.ts` 处理 pptx，`docxEdit.ts` 支持文本编辑后回写；后端只读字节（`fs_read_office`，`commands/fs.rs:1459`）。
+**Tauri 现状**：`apps/desktop/src/tools/office/` 1,610 行；`docx-preview` 渲染 docx（`package.json:87`），`@e965/xlsx` 解析 xlsx（`:36`），`pptxModel.ts` 处理 pptx，`docxEdit.ts` 支持文本编辑后回写；后端只读字节（`fs_read_office`，`commands/fs.rs:1459`）。
 
 **GPUI 选项**：
 
@@ -79,7 +79,7 @@ Tauri 现状：Monaco Editor（`src/components/ui/code-editor.tsx` 1266 行封�
 
 ## 4. CAP-04 Markdown WYSIWYG
 
-**Tauri 现状**：`src/tools/markdown-editor/MarkdownEditor.tsx` 1770 行，TipTap/ProseMirror 14 个扩展（`StarterKit`、表格、任务列表、代码块 lowlight、图片、占位符等，`MarkdownEditor.tsx:19-55`）；预览 pane 465 行，含 mermaid 懒渲染（`markdown-editor-pane.tsx:32`）与 KaTeX（`MarkdownEditor.tsx:55`）。
+**Tauri 现状**：`apps/desktop/src/tools/markdown-editor/MarkdownEditor.tsx` 1770 行，TipTap/ProseMirror 14 个扩展（`StarterKit`、表格、任务列表、代码块 lowlight、图片、占位符等，`MarkdownEditor.tsx:19-55`）；预览 pane 465 行，含 mermaid 懒渲染（`markdown-editor-pane.tsx:32`）与 KaTeX（`MarkdownEditor.tsx:55`）。
 
 **GPUI 选项**：
 

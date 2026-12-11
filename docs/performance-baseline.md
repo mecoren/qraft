@@ -18,7 +18,7 @@
 > spawn_blocking 执行 + 历史写入 + `CommandResponse` 包络)到响应 `serde_json`
 > 序列化的完整路径。真实 WebView2 invoke 桥的编解码开销不在 cargo 环境可测范围,
 > 该部分由应用运行时前端侧工具快照 `meta.executionMs` 呈现,与此处互为印证。
-> (bench exe 需嵌入 comctl32 v6 manifest 才能启动,见 `src-tauri/build.rs` 注释。)
+> (bench exe 需嵌入 comctl32 v6 manifest 才能启动,见 `apps/desktop/src-tauri/build.rs` 注释。)
 
 | 日期       | 场景                              | mean            | 说明                                                                        | 机器                                  |
 | ---------- | --------------------------------- | --------------- | --------------------------------------------------------------------------- | ------------------------------------- |

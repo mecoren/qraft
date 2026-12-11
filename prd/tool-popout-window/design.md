@@ -49,15 +49,15 @@ main window ──点击弹出──▶ openToolInNewWindow(toolId)
 
 | 文件 | 变更 |
 | --- | --- |
-| `src/lib/popout-window.ts`（新增） | `openToolInNewWindow`：查重/聚焦、Tauri 建窗、Web 回退、失败 toast |
-| `src/PopoutApp.tsx`（新增） | 弹窗根组件（标题栏 + 工具区 + 事件订阅） |
-| `src/main.tsx` | 启动分支渲染 PopoutApp / App |
-| `src/lib/tool-catalog.ts` | `CatalogEntry` 增加 `popoutSize?`；text_compare/text_editor 1100×720、markdown_preview 1000×720 |
-| `src/components/layout/Titlebar.tsx` | 工具名右侧弹出按钮 |
-| `src/components/CommandPalette.tsx` | 「在新窗口打开当前工具」动作项 |
-| `src/components/layout/Sidebar.tsx` | 工具右键菜单「在新窗口打开」项 |
-| `src/i18n/locales/zh-CN.json` / `en-US.json` | 新增 5 个 `chrome.*` 键 |
-| `src-tauri/capabilities/*.json`（9 个） | `windows` 追加 `popout-*`；default.json 追加 2 个权限 |
+| `apps/desktop/src/lib/popout-window.ts`（新增） | `openToolInNewWindow`：查重/聚焦、Tauri 建窗、Web 回退、失败 toast |
+| `apps/desktop/src/PopoutApp.tsx`（新增） | 弹窗根组件（标题栏 + 工具区 + 事件订阅） |
+| `apps/desktop/src/main.tsx` | 启动分支渲染 PopoutApp / App |
+| `apps/desktop/src/lib/tool-catalog.ts` | `CatalogEntry` 增加 `popoutSize?`；text_compare/text_editor 1100×720、markdown_preview 1000×720 |
+| `apps/desktop/src/components/layout/Titlebar.tsx` | 工具名右侧弹出按钮 |
+| `apps/desktop/src/components/CommandPalette.tsx` | 「在新窗口打开当前工具」动作项 |
+| `apps/desktop/src/components/layout/Sidebar.tsx` | 工具右键菜单「在新窗口打开」项 |
+| `apps/desktop/src/i18n/locales/zh-CN.json` / `en-US.json` | 新增 5 个 `chrome.*` 键 |
+| `apps/desktop/src-tauri/capabilities/*.json`（9 个） | `windows` 追加 `popout-*`；default.json 追加 2 个权限 |
 | 测试：`popout-window.test.ts`、Titlebar/Sidebar/PopoutApp 用例 | 见 §5 |
 
 ## 4. 错误处理

@@ -57,7 +57,7 @@ tauri-action 不产 Portable zip,也不感知 SBOM。方案:
 
 ## 实现步骤
 
-1. [tauri.conf.json](../../src-tauri/tauri.conf.json):`bundle` 下新增 `"createUpdaterArtifacts": true`;
+1. [tauri.conf.json](../../apps/desktop/src-tauri/tauri.conf.json):`bundle` 下新增 `"createUpdaterArtifacts": true`;
 2. 重写 [.github/workflows/release.yml](../../.github/workflows/release.yml) 的 build job:
    - 删除 `Build Tauri app` + 两个 `Package and rename artifacts` + 原 `Upload artifacts`;
    - 新增 tauri-action 步骤(env 注入 GITHUB_TOKEN 与签名密钥 secrets,args 带 `--target ${{ matrix.rust-target }}`);

@@ -52,7 +52,7 @@
 | `cargo test -p qraft-gpui` | **468 passed / 0 failed**（新增 naming 4 项；第十二轮 464） |
 | workspace `cargo clippy --all-targets -- -D warnings` | 通过（仅既有 manifest 未用依赖提示） |
 | `cargo test -p qraft -p qraft-core -p qraft-runtime --locked` | root 85 单测 + 31 集成（1 ignored）、core 261、runtime 82 全绿 |
-| `pnpm exec prettier --check "src/**/*.{ts,tsx,css}"` | 通过 |
+| `pnpm exec prettier --check "apps/desktop/src/**/*.{ts,tsx,css}"` | 通过 |
 | `pnpm lint` | 0 error / 159 既有 warning |
 | `pnpm typecheck` / `pnpm test` | 通过；190 文件 / **2217 用例** |
 | 生成物 `--check`（i18n/catalog/about/theme/regex/search） | 全部一致 |

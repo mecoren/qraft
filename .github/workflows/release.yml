@@ -49,7 +49,6 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: cargo audit
-        working-directory: ./src-tauri
         env:
           # 必须 >=0.22:advisory-db 已含 CVSS 4.0 条目(RUSTSEC-2026-0038),
           # 0.21.x 的 cvss 库无法解析会直接报错。0.22.2 为当前最新稳定版。
@@ -60,18 +59,18 @@ jobs:
           cargo install cargo-audit --version "${CARGO_AUDIT_VERSION}" --locked
 
           # cargo-audit 在解析 Cargo.lock 后,会向 target/ 目录写入缓存/SBOM。
-          # CI fresh checkout 后 src-tauri/target 不存在(被 gitignore),
+          # CI fresh checkout 后 target/ 不存在(被 gitignore),
           # 导致写入失败并以 "Couldn't load Cargo.lock" 误报。显式创建目录。
           mkdir -p target
 
           # 注意:不使用 --deny warnings。GTK3 绑定(atk/gdk/gtk 0.18.x)的
           # unmaintained 与 glib 的 unsound 均来自 Tauri Linux 后端锁死的传递依赖,
-          # 项目层无法升级(需等 Tauri 上游),详见 src-tauri/audit.toml 注释。
+          # 项目层无法升级(需等 Tauri 上游),详见根 audit.toml 注释。
           # 真实 vulnerabilities 仍会使 audit 以非零码退出,拦截能力不受影响。
           # quick-xml 的两条高危 advisory 在此行内豁免(0.22.2 不支持 --config,
           # 且默认配置查找可能被 $CARGO_HOME/audit.toml 抢占,故不用 audit.toml)。
-          # src-tauri/audit.toml 中的同名豁免保留,待未来版本支持 --config 时启用。
-          # 用绝对路径 --file 指向 src-tauri/Cargo.lock,避免任何目录解析歧义。
+          # 根 audit.toml 中的同名豁免保留,待未来版本支持 --config 时启用。
+          # 用绝对路径 --file 指向根 Cargo.lock,避免任何目录解析歧义。
           cargo audit \
             --file "$(pwd)/Cargo.lock" \
             --ignore RUSTSEC-2026-0194 \
@@ -158,23 +157,23 @@ jobs:
       - name: Rust cache
         uses: swatinem/rust-cache@v2.9.2
         with:
-          workspaces: src-tauri -> src-tauri/target
+          workspaces: apps/desktop/src-tauri -> apps/desktop/src-tauri/target
           cache-on-failure: true
 
       - name: Generate SBOM (Linux/macOS)
         if: matrix.platform != 'windows'
         run: |
           cargo install cargo-cyclonedx --locked || true
-          cd src-tauri
-          cargo cyclonedx --all --format json --override-filename ../sbom-${{ matrix.platform }}-${{ matrix.arch }}.cdx.json || true
+          cd apps/desktop/src-tauri
+          cargo cyclonedx --all --format json --override-filename "$GITHUB_WORKSPACE/sbom-${{ matrix.platform }}-${{ matrix.arch }}.cdx.json" || true
 
       - name: Generate SBOM (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
           cargo install cargo-cyclonedx --locked || $true
-          cd src-tauri
-          cargo cyclonedx --all --format json --override-filename ../sbom-${{ matrix.platform }}-${{ matrix.arch }}.cdx.json || $true
+          cd apps/desktop/src-tauri
+          cargo cyclonedx --all --format json --override-filename "$env:GITHUB_WORKSPACE/sbom-${{ matrix.platform }}-${{ matrix.arch }}.cdx.json" || $true
 
       # ──────────────────────────────────────────────────────────────────────
       # tauri-action:构建 + (tag 时)创建 Release 并上传资产。
@@ -195,7 +194,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          projectPath: '.'
+          projectPath: 'apps/desktop'
           args: --target ${{ matrix.rust-target }}
           tagName: ${{ startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true && github.ref_name || '' }}
           releaseName: 'Qraft ${{ github.ref_name }}'
@@ -217,10 +216,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
 
           # 版本号取自 tauri.conf.json,保证与产物/latest.json 一致(tag 名与本地 conf 可能脱节)
-          $ver = ((Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version)
+          $ver = ((Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version)
 
           $rustTarget = '${{ matrix.rust-target }}'
-          $releaseDir = "src-tauri/target/$rustTarget/release"
+          $releaseDir = "apps/desktop/src-tauri/target/$rustTarget/release"
           $exe = @("$releaseDir/Qraft.exe", "$releaseDir/qraft.exe") |
                  Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $exe) { throw "No Qraft exe found under $releaseDir" }
@@ -283,7 +282,7 @@ jobs:
           set -euo pipefail
           TAG="${{ github.ref_name }}"
           # 版本号取自 tauri.conf.json(与 Portable 打包同源),避免 tag 名脱节
-          VER=$(jq -r '.version' src-tauri/tauri.conf.json)
+          VER=$(jq -r '.version' apps/desktop/src-tauri/tauri.conf.json)
 
           # 全程 Release ID 路由:删 tag 会把 Release 转为 draft,而
           # /releases/tags/{tag} 与 tag 型下载 URL 对 draft 均 404
@@ -463,7 +462,7 @@ jobs:
 
           # 版本号取自 tauri.conf.json(与 Windows Portable 打包同源),
           # 避免本地 conf 与 tag 名脱节导致映射落空。
-          VER=$(jq -r '.version' src-tauri/tauri.conf.json)
+          VER=$(jq -r '.version' apps/desktop/src-tauri/tauri.conf.json)
 
           # 旧名 → 新名映射,单一事实来源(与 manifest 生成共用):
           # sed 对主文件名与配套 .sig 同样生效;darwin 更新产物名不带版本号。

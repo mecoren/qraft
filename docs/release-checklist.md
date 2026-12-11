@@ -91,7 +91,7 @@
 
 ## 6. 版本与发布物料
 
-- [ ] `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 版本号一致(用 `scripts/bump-version.sh` 同步)
+- [ ] `apps/desktop/package.json`、根 `Cargo.toml` `[workspace.package]`、`apps/desktop/src-tauri/Cargo.toml`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop-gpui/Cargo.toml`、`apps/desktop-rune/Cargo.toml` 版本号一致(用 `scripts/bump-version.sh` 同步)
 - [ ] CI 已配置 `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`(updater 签名产物 *.sig / latest.json 所需;本地构建无该变量时签名步骤报错属预期,setup 包在此之前已产出)
 - [ ] `CHANGELOG.md` 已更新本次版本条目
 - [ ] SBOM(`qraft-rust-sbom.json`、`qraft-npm-sbom.json`)已生成并附加到 Release

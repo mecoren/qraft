@@ -72,7 +72,7 @@ qraft/
 │   │   ├── release.yml         # tag 触发的发布
 │   │   └── security.yml        # 安全审计
 │   └── PULL_REQUEST_TEMPLATE.md
-├── src/                        # React 前端源码
+├── apps/desktop/src/                        # React 前端源码
 │   ├── components/
 │   │   └── ui/                 # shadcn/ui 组件
 │   ├── tools/                  # 工具 UI 组件
@@ -85,7 +85,7 @@ qraft/
 │   ├── main.tsx                # 入口
 │   └── App.tsx                 # 根组件
 ├── src-tauri/                  # Rust + Tauri 后端
-│   ├── src/
+│   ├── apps/desktop/src/
 │   │   ├── commands/           # IPC Command
 │   │   ├── core/               # 核心引擎
 │   │   ├── store/              # 持久化存储
@@ -119,7 +119,7 @@ qraft/
 #### 格式化
 
 ```toml
-# src-tauri/rustfmt.toml
+# rustfmt.toml
 edition = "2024"
 max_width = 100
 tab_spaces = 4
@@ -132,7 +132,7 @@ CI 强制 `cargo fmt --check`。
 #### Lint
 
 ```toml
-# src-tauri/Cargo.toml
+# Cargo.toml
 [lints.clippy]
 all = "deny"
 pedantic = "warn"
@@ -163,7 +163,7 @@ CI 强制 `cargo clippy -- -D warnings`。
 
 ```rust
 // 推荐：单文件工具实现
-// src-tauri/src/tools/json_formatter.rs
+// crates/qraft-tauri/src/tools/json_formatter.rs
 
 pub struct JsonFormatter;
 impl JsonFormatter { /* ... */ }
@@ -466,7 +466,7 @@ flowchart TD
 ## 新增工具 Checklist
 
 ### Rust 侧
-- [ ] 1. 创建 `src-tauri/qraft-core/src/tools/<tool_name>.rs` 文件
+- [ ] 1. 创建 `crates/qraft-core/src/tools/<tool_name>.rs` 文件
 - [ ] 2. 实现 `Tool` trait（metadata + execute）
 - [ ] 3. 定义 `static METADATA: ToolMetadata`（id/name/category/schema 等）
 - [ ] 4. 调用 `register_tool!(...)` 宏注册
@@ -476,7 +476,7 @@ flowchart TD
 - [ ] 8. 工具无状态（无可变字段）
 
 ### TypeScript 侧
-- [ ] 9. 创建 `src/tools/<ToolName>.tsx` 组件
+- [ ] 9. 创建 `apps/desktop/src/tools/<ToolName>.tsx` 组件
 - [ ] 10. 根据 `input_schema` 渲染表单
 - [ ] 11. 调用 `invokeCommand('tool_execute', ...)` 执行
 - [ ] 12. 错误处理（switch error.code）

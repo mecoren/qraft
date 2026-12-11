@@ -55,7 +55,7 @@
 | workspace `cargo test -p qraft -p qraft-core -p qraft-runtime --locked` | 通过（core 261 / runtime 83） |
 | `pnpm test` | 190 文件 / **2217 用例** 通过 |
 | `pnpm typecheck` / `pnpm lint` | 通过；lint 0 error / 159 既有 warning |
-| CI prettier `pnpm prettier --check "src/**/*.{ts,tsx,css}"` | 通过 |
+| CI prettier `pnpm prettier --check "apps/desktop/src/**/*.{ts,tsx,css}"` | 通过 |
 | 生成物 `--check`（theme/i18n/catalog/about/search/regex） | 全部一致 |
 | `check-gpui-tools` / `check-gpui-ledger --strict` | 43/43；台账通过 |
 | release 43 工具冒烟 | `TOTAL 43 FAIL 0` ×2 |

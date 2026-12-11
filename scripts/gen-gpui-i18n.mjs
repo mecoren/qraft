@@ -3,14 +3,14 @@
  * 把现有 i18next locale（主 locale + 90 个工具片段）生成 GPUI 壳可用的
  * Rust 静态表，避免手抄与运行时读文件。
  *
- * 合并规则与 `src/i18n/index.ts` 一致：
+ * 合并规则与 `apps/desktop/src/i18n/index.ts` 一致：
  *   1. 工具片段是扁平全前缀键（`tools.<id>.<key>`），先展开成嵌套对象；
  *   2. 按文件名后缀 `.zh.json` / `.en.json` 分语言；
  *   3. 深合并进主 locale（片段覆盖主 locale）。
  *
  * 生成物：
- *   src-tauri/qraft-gpui/src/i18n/generated/zh_cn.rs
- *   src-tauri/qraft-gpui/src/i18n/generated/en_us.rs
+ *   apps/desktop-gpui/src/i18n/generated/zh_cn.rs
+ *   apps/desktop-gpui/src/i18n/generated/en_us.rs
  *
  * 用法：
  *   node scripts/gen-gpui-i18n.mjs          # 写入生成物
@@ -22,9 +22,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const LOCALE_DIR = join(ROOT, 'src/i18n/locales');
+const LOCALE_DIR = join(ROOT, 'apps/desktop/src/i18n/locales');
 const TOOL_DIR = join(LOCALE_DIR, 'tools');
-const OUT_DIR = join(ROOT, 'src-tauri/qraft-gpui/src/i18n/generated');
+const OUT_DIR = join(ROOT, 'apps/desktop-gpui/src/i18n/generated');
 const FILES = {
   zh: join(LOCALE_DIR, 'zh-CN.json'),
   en: join(LOCALE_DIR, 'en-US.json'),

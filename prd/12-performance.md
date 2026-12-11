@@ -138,7 +138,7 @@ flowchart TB
 #### tokio 配置
 
 ```rust
-// src-tauri/src/main.rs
+// crates/qraft-tauri/src/main.rs
 
 fn main() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -164,7 +164,7 @@ fn main() {
 #### rayon 配置
 
 ```rust
-// src-tauri/src/main.rs
+// crates/qraft-tauri/src/main.rs
 
 use rayon::ThreadPoolBuilder;
 
@@ -204,7 +204,7 @@ fn init_rayon() {
 #### 流式 JSON 格式化
 
 ```rust
-// src-tauri/src/tools/json_formatter.rs
+// crates/qraft-tauri/src/tools/json_formatter.rs
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::fs::File;
@@ -277,7 +277,7 @@ async fn format_streaming(
 #### 全局内存监控
 
 ```rust
-// src-tauri/src/core/memory_monitor.rs
+// crates/qraft-tauri/src/core/memory_monitor.rs
 
 use sysinfo::{System, Pid};
 
@@ -318,7 +318,7 @@ impl MemoryMonitor {
 > 替换默认 glibc malloc 为 `mimalloc` 或 `jemalloc`，提升多线程分配性能：
 >
 > ```rust
-> // src-tauri/src/main.rs
+> // crates/qraft-tauri/src/main.rs
 > use mimalloc::MiMalloc;
 >
 > #[global_allocator]
@@ -343,7 +343,7 @@ impl MemoryMonitor {
 #### React.memo 示例
 
 ```typescript
-// src/tools/JsonFormatter.tsx
+// apps/desktop/src/tools/JsonFormatter.tsx
 
 import { memo, useState, useCallback } from 'react';
 
@@ -386,7 +386,7 @@ export const JsonFormatter = memo(function JsonFormatter({ config, onExecute }: 
 #### Zustand selector 优化
 
 ```typescript
-// src/store/configStore.ts
+// apps/desktop/src/store/configStore.ts
 
 import { create } from 'zustand';
 
@@ -409,7 +409,7 @@ export const useToolPref = (toolId: string) =>
 历史记录可能积累上千条，必须用虚拟列表：
 
 ```typescript
-// src/components/HistoryPanel.tsx
+// apps/desktop/src/components/HistoryPanel.tsx
 
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useRef } from 'react';

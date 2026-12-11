@@ -38,19 +38,19 @@
 
 | 主题 | Qraft 现状（file:line） | GPUI 0.11 API（源码位置） | 写法/坑 | 里程碑 |
 | --- | --- | --- | --- | --- |
-| 应用入口 | `src/main.tsx`（ReactDOM.render）+ `src-tauri/src/main.rs` | `gpui_kit::application()` `gpui-kit-0.11.0/src/lib.rs:34` | 桌面端 `application()` 直接来自 `platform::application`（`lib.rs:200`），移动端要 `Application::with_platform` | M0 |
+| 应用入口 | `apps/desktop/src/main.tsx`（ReactDOM.render）+ `apps/desktop/src-tauri/src/main.rs` | `gpui_kit::application()` `gpui-kit-0.11.0/src/lib.rs:34` | 桌面端 `application()` 直接来自 `platform::application`（`lib.rs:200`），移动端要 `Application::with_platform` | M0 |
 | 初始化 | 无对应（Radix/vite 各自 init） | `gpui_kit::init(cx)` `lib.rs:207-212` | 必须在任何组件/主题调用前；漏调 → 运行期 panic 而非编译错误 | M0 |
-| 开窗 | `src-tauri/src/shell/window.rs`（Tauri WebviewWindow） | `gpui_kit::open_window(options, cx, build)` `lib.rs:181-196` | builder 返回内容 Entity；Root 自动套（`lib.rs:190`）；异步上下文要在 `cx.update` 内调（`lib.rs:180`） | M0 |
+| 开窗 | `crates/qraft-tauri/src/shell/window.rs`（Tauri WebviewWindow） | `gpui_kit::open_window(options, cx, build)` `lib.rs:181-196` | builder 返回内容 Entity；Root 自动套（`lib.rs:190`）；异步上下文要在 `cx.update` 内调（`lib.rs:180`） | M0 |
 | 原生开窗 | 同上 | `App::open_window` `app.rs:1645` | 需自己套 Root，一般不用；返回 `WindowHandle<V>` | M0 |
-| 窗口参数 | `tauri.conf.json` 的 `windows` 段 + `src-tauri/src/shell/window_state.rs` | `WindowOptions` `platform.rs:2691-2776` | 字段见下条；`window_bounds`（2695）、`titlebar`（2698）、`focus`（2701）、`show`（2704）、`kind`（2707）、`is_movable`（2712）、`is_resizable`（2746）、`is_minimizable`（2749）、`display_id`（2753）、`window_background`（2756）、`app_id`（2759）、`window_min_size`（2762）、`window_decorations`（2766）、`tabbing_identifier`（2772，macOS 原生 tab） | M0 |
+| 窗口参数 | `tauri.conf.json` 的 `windows` 段 + `crates/qraft-tauri/src/shell/window_state.rs` | `WindowOptions` `platform.rs:2691-2776` | 字段见下条；`window_bounds`（2695）、`titlebar`（2698）、`focus`（2701）、`show`（2704）、`kind`（2707）、`is_movable`（2712）、`is_resizable`（2746）、`is_minimizable`（2749）、`display_id`（2753）、`window_background`（2756）、`app_id`（2759）、`window_min_size`（2762）、`window_decorations`（2766）、`tabbing_identifier`（2772，macOS 原生 tab） | M0 |
 | 帧率上限 | 无 | `WindowOptions::{inactive,low_power,thermal}_frame_interval` `platform.rs:2731,2737,2743` | 默认约 30/30/60fps；`None` 关闭限制。Qraft 后台长时间轮询剪贴板时这能省电 | M8 |
-| 关窗 | `closeWindow()` in `src/lib/window.ts` | `Window::remove_window()` `window.rs:2742` | 只关当前窗口，不退出进程 → popout 正确语义 | M1 |
-| 退出 | `src-tauri` 的 `app.exit(0)` | `App::quit()` `app.rs:1349` | 需自己写 `actions!(app, [Quit])` + `on_window_should_close` 确认流程（`lib.rs:176` 明说这是应用责任） | M1 |
+| 关窗 | `closeWindow()` in `apps/desktop/src/lib/window.ts` | `Window::remove_window()` `window.rs:2742` | 只关当前窗口，不退出进程 → popout 正确语义 | M1 |
+| 退出 | `apps/desktop/src-tauri` 的 `app.exit(0)` | `App::quit()` `app.rs:1349` | 需自己写 `actions!(app, [Quit])` + `on_window_should_close` 确认流程（`lib.rs:176` 明说这是应用责任） | M1 |
 | 拦截关闭 | `on_window_event(CloseRequested)` | `Window::on_window_should_close(...)` `window.rs:7410` | 返回布尔；窗口关闭确认（未保存输入）走这里 | M1 |
-| 窗口内状态 | `useState` in `src/App.tsx:231-460` | `Window::use_state` `window.rs:4792` | TitleBar 同款用法 `title_bar.rs:373-377`；热路径状态别放 use_state | M2 |
+| 窗口内状态 | `useState` in `apps/desktop/src/App.tsx:231-460` | `Window::use_state` `window.rs:4792` | TitleBar 同款用法 `title_bar.rs:373-377`；热路径状态别放 use_state | M2 |
 | 延后绘制 | `requestAnimationFrame` / `useEffect` | `Window::defer(cx, f)` `window.rs:2975` | 用于"等布局量完再画"，Argus caption 分层 `caption.rs:76` | M2 |
-| 后台任务 | `invoke('tool_execute')` + `src-tauri/qraft-core/src/core/executor.rs` | `App::background_executor()` `app.rs:383`、`App::background_executor` 引用版 `app.rs:2488` | `cx.spawn_in(window, async move { ... }.detach())`，参考 `root.rs:489-504`；**禁止**在 render 里 await | M0 |
-| 重启 | `src-tauri` updater | `App::restart()` `app.rs:2176` | 更新器安装后重启用 | M8 |
+| 后台任务 | `invoke('tool_execute')` + `crates/qraft-core/src/core/executor.rs` | `App::background_executor()` `app.rs:383`、`App::background_executor` 引用版 `app.rs:2488` | `cx.spawn_in(window, async move { ... }.detach())`，参考 `root.rs:489-504`；**禁止**在 render 里 await | M0 |
+| 重启 | `apps/desktop/src-tauri` updater | `App::restart()` `app.rs:2176` | 更新器安装后重启用 | M8 |
 | 激活/隐藏 | Tauri `set_focus` / `hide` | `App::{activate,hide,hide_other_apps}` `app.rs:1685,1690,1695` | 单实例唤起（`SYS-###`）用 `activate(true)` | M8 |
 
 ### 最小启动骨架（可编译风格，`// 伪` 标注处需按 01b 台账补）
@@ -61,7 +61,7 @@ use gpui_kit::{component::title_bar::TitleBar, *};
 actions!(app, [Quit]);
 
 struct Qraft {
-    // 伪：根状态（对应 src/store/uiStore.ts 的 view / sidebarCollapsed / favorites / recents）
+    // 伪：根状态（对应 apps/desktop/src/store/uiStore.ts 的 view / sidebarCollapsed / favorites / recents）
 }
 
 impl Render for Qraft {
@@ -84,7 +84,7 @@ fn main() {
         })
         .expect("failed to open main window");                // 4) 留住 handle 给 popout 广播用
 
-        cx.bind_keys([ /* §8 的 KeyBinding 列表 */ ]);         // app.rs:2839
+        cx.bind_keys([ /* §8 的 KeyBinding 列表 */ ]);         // app.rs:2439
         let _ = (handle, qraft);
     });
 }
@@ -97,8 +97,8 @@ fn main() {
 ### 结论
 
 - 组件库的默认标题栏是 **34px**（`title_bar.rs:20`），Qraft 要 **32px** → 必须自绘或用 `TitleBar::new().h(...)` 之外的自定义 div；`TitleBar` 的 style 只能 refine 内层 div，高度常量写死在 `382-407` 的 `.h(TITLE_BAR_HEIGHT)`，**改不了**。结论：Qraft 参考 Argus `caption.rs:39-84` 的 `title_row()` 自己写，组件库只借 `WindowControlArea` 和配色。
-- 内边距：macOS 左 80px（让出红绿灯，`title_bar.rs:21-24`）；Qraft CSS 是 78px（`src/styles/globals.css:1893-1895`），可直接沿用 78 或对齐 80，**两者会差 2px**，需在 M9 截图对照里定稿。
-- Windows 窗控按钮尺寸：组件库实际 34×34（`title_bar.rs:252`，宽高都用 `TITLE_BAR_HEIGHT`）；Qraft 现状 46×32（`globals.css:2029-2041`，`src/components/ui/window-controls.tsx:93`）；Argus 也是 46×32（`caption.rs:14-15`）。**Qraft 保持 46×32**，不要用组件库的 `WindowControls`（它按 34px 方按钮画）。
+- 内边距：macOS 左 80px（让出红绿灯，`title_bar.rs:21-24`）；Qraft CSS 是 78px（`apps/desktop/src/styles/globals.css:1893-1895`），可直接沿用 78 或对齐 80，**两者会差 2px**，需在 M9 截图对照里定稿。
+- Windows 窗控按钮尺寸：组件库实际 34×34（`title_bar.rs:252`，宽高都用 `TITLE_BAR_HEIGHT`）；Qraft 现状 46×32（`globals.css:2029-2041`，`apps/desktop/src/components/ui/window-controls.tsx:93`）；Argus 也是 46×32（`caption.rs:14-15`）。**Qraft 保持 46×32**，不要用组件库的 `WindowControls`（它按 34px 方按钮画）。
 - 拖拽：两种实现二选一 —— (a) 组件库式，整条标题栏注册 `WindowControlArea::Drag`（`title_bar.rs:462-471`），鼠标按下时若控件未 `prevent_default` 则 `should_move = true`（`419-433`），移动时 `window.start_window_move()`（`440-454`）；(b) Argus 式，`on_mouse_down(Left)` 只调 `GlobalState::suppress_text_selection(cx)` 防止拖出文本选区的鬼影（`caption.rs:52-58`）。推荐 (a)，因为 (a) 顺带解决"拖拽中不要选中文本"。
 - 双击最大化：Windows 由原生 caption 区处理；macOS 显式 `window.titlebar_double_click()`（`title_bar.rs:411-413`）；Linux `window.zoom_window()`（`408-410`）。Qraft 现在完全依赖 Tauri 内置（`Titlebar.tsx:6-10` 注释），迁移后**三个平台都要显式写**。
 - 中心标题必须绝对定位：Qraft `.titlebar-center` 用 `position:absolute; left:50%; transform:translateX(-50%)` + `pointer-events:none`（`globals.css:1970-1983`）。GPUI 里用 `div().absolute().left_0().right_0().flex().justify_center().pointer_events_none()` 包一层，子元素再 `.pointer_events_auto`（`globals.css:1980-1983` 的 `> * {pointer-events:auto}` 对应用法）。
@@ -125,7 +125,7 @@ fn main() {
 | 窗控悬停色 | `globals.css:2043-2065`（close 用 destructive） | `theme.{secondary_hover,secondary_active,danger,danger_active,danger_foreground}` `title_bar.rs:208-232` | 三态：hover_fg / hover_bg / active_bg，直接抄这组映射 | M1 |
 | 窗控图标 | `window-controls.tsx` 内联 SVG（16×16, strokeWidth 1.25） | `IconName::Window{Minimize,Restore,Maximize,Close}` `title_bar.rs:186-193` | 组件库图标是矢量图标不是 SVG 字面量；`Icon::new(..).small()`（`284`） | M1 |
 | 工具菜单栏位 | `Titlebar.tsx:61`（`{hasMenus && <ToolMenuBar/>}`）、`hasMenus` `:48-49` | `TitleBar::new().child(...)` 或自绘 div 的 children | 自绘时直接 `.child(ToolMenuBar)`；条件不变（tool 视图 + 有 menus） | M1 |
-| popout 标题栏 | `src/lib/popout-window.tsx`（Tauri WebviewWindow） | 同一 `TitleBar::window_options()` + 不挂 ToolMenuBar | 每窗口独立 Entity，标题栏随内容 Entity 重建 | M2 |
+| popout 标题栏 | `apps/desktop/src/lib/popout-window.tsx`（Tauri WebviewWindow） | 同一 `TitleBar::window_options()` + 不挂 ToolMenuBar | 每窗口独立 Entity，标题栏随内容 Entity 重建 | M2 |
 | 圆角 | `globals.css`（无显式窗口圆角） | `window_corner_radii(window,cx)` `window_border.rs:28`、`.rounded_tl/.rounded_tr` `title_bar.rs:396-397` | 最大化时半径为 0 由该函数返回，**不要写死** | M1 |
 | Linux 半透明 | `globals.css:2071-2076`（`backdrop-filter: blur(20px)`） | `WindowOptions::window_background` `platform.rs:2756`；`window_decorations`（`2766`） | GPUI 无 backdrop-filter，毛玻璃要靠平台（Mica/acrylic）或放弃 | M1 |
 
@@ -141,7 +141,7 @@ fn main() {
 - 圆角/字体/间距走 token 而非散落数字：`Theme::{radius,radius_lg,window_radius,font_size,mono_font_size}`（`theme/mod.rs:162-231`）、`radius_tokens()`（`595`）、`spacing_tokens()`（`606`）、`typography_tokens()`（`610`）。Qraft 的 `--radius-sm` 等要落进 `ThemeConfig.radius`（默认 6，`schema.rs:70`）与 `radius.lg`（默认 8，`schema.rs:73`）。
 - 强调色：Qraft 每个 palette 用 `--primary`（= `sidebar-primary`），GPUI 侧落到 `tokens.colors.primary` / `primary_foreground`；**没有"blue 主题"这种第二套强调色机制**，强调色就是 primary 本身（Argus 额外支持用户自定义 accent：`theme.rs:235-241` 在 palette 之后覆盖 primary）。
 - **OKLCH 已有现成换算（2026-12-03 核实，修正本节旧判断）**：gpui-pre 只有 `rgb()/rgba()`（`gpui-pre-0.3.14/src/color.rs:14/20`），但 gpui-component 0.11 提供 `theme::color::oklch(lightness: f32, chroma: f32, hue: f32) -> Hsla`（`gpui-component-0.11.0/src/theme/color.rs:149`，OKLab→linear sRGB→sRGB，逐通道裁剪，无 alpha）。因此生成期**不必自研 OKLab 公式**：生成 `oklch(L, C, H)` 常量即可，含 `/ N%` 的 token 生成 alpha 并套 `Colorize::opacity(a)`；`color-mix()` 仍需生成期按 CSS 规则求值（Qraft 的 `--sidebar-layer` 等 token 涉及）。兜底：M0 抽样与 WebView2 实测差 >1 个 8bit 步进时切 `--srgb` 生成模式（登记 DIFF-THEME-02）。
-- 生成方案：`scripts/gpui-theme.ts`（输入 `src/styles/globals.css`）→ 输出 `src-tauri/qraft-gpui/src/theme/tokens.rs` + `tokens.golden.json`；CI 以 `--check` 模式跑 diff。校验抽样三处：`--background`、`--primary`、`--sidebar-layer`（后者本身是 `color-mix`，`globals.css:92`），断言 Rust 常量与 golden 相等。
+- 生成方案：`scripts/gpui-theme.ts`（输入 `apps/desktop/src/styles/globals.css`）→ 输出 `apps/desktop-gpui/src/theme/tokens.rs` + `tokens.golden.json`；CI 以 `--check` 模式跑 diff。校验抽样三处：`--background`、`--primary`、`--sidebar-layer`（后者本身是 `color-mix`，`globals.css:92`），断言 Rust 常量与 golden 相等。
 - 暗/亮切换：`Theme::change` 接受 `impl Into<ThemeMode>`（`theme/mod.rs:408`），`ThemeMode::from(WindowAppearance)` 已实现（`856-863`），系统跟随用 `Theme::sync_system_appearance(window, cx)`（`374`）。写在 `on_window_should_close` 旁边监听外观变化即可（**待验证**：外观变化事件的具体 API，`rg -n "on_appearance|WindowAppearance" gpui-pre-0.3.14/src/window.rs`）。
 - 组件库文案语言是全局 rust-i18n（`gpui-component-0.11.0/src/lib.rs:126,155-162`），切换 Qraft 语言时必须同步 `gpui_kit::component::set_locale("zh-CN")`，否则菜单/对话框里的 "OK/Cancel" 是英文。
 
@@ -149,7 +149,7 @@ fn main() {
 
 | 主题 | Qraft 现状（file:line） | GPUI 0.11 API（源码位置） | 写法/坑 | 里程碑 |
 | --- | --- | --- | --- | --- |
-| 全局主题 | `src/lib/theme.ts`（applyTheme 写 `data-palette`） | `Theme::global(cx)` / `global_mut(cx)` `theme/mod.rs:259,271` | `global_mut` 仅在窗口/组件上下文可用（有 `&mut App`）；纯函数里只能读 | M0 |
+| 全局主题 | `apps/desktop/src/lib/theme.ts`（applyTheme 写 `data-palette`） | `Theme::global(cx)` / `global_mut(cx)` `theme/mod.rs:259,271` | `global_mut` 仅在窗口/组件上下文可用（有 `&mut App`）；纯函数里只能读 | M0 |
 | 亮暗模式 | `data-theme="dark"`、`globals.css:133-140` | `ThemeMode` `theme/mod.rs:835-839`、`Theme::change` `408` | `change` 的 `_window` 参数只为兼容，实际刷新全部窗口（`408-418` 注释） | M0 |
 | 跟随系统 | `prefers-color-scheme` | `Theme::sync_system_appearance` `theme/mod.rs:374`、`From<WindowAppearance>` `856-863` | 需在窗口外观变化时调用（事件 API **待验证**） | M1 |
 | 背景 | `--background` `globals.css:46` | `tokens.colors.background`（`ThemeColor.background` `theme_color.rs:61`） | 语义层 16 项之一 | M0 |
@@ -170,15 +170,15 @@ fn main() {
 | 圆角 | `--radius-sm/md/lg` | `ThemeConfig.radius`（默认 6）/`radius.lg`（默认 8）/`window_radius`（默认 0）`schema.rs:70-79`；`radius_tokens()` `theme/mod.rs:595` | 三档不够就自建 `radius_tokens` 覆盖 | M0 |
 | 字体 | 「设置→字体」两族 token（AGENTS.md） | `Theme.font_family/font_size/mono_font_family/mono_font_size`（`theme/mod.rs:162-231`）；`typography.sans`（`Argus theme.rs:255`） | 字体族名必须与系统已装字串匹配，Argus 有 `installed_font()` 做 fallback（`theme.rs:222`） | M0 |
 | 间距 | `--space-1..n` | `Theme.spacing_tokens()` `theme/mod.rs:606` | 无 `Theme.spacing` 字段，只有 token 结构；Qraft 用 `px()` 字面量更省事 | M0 |
-| 组件库 locale | `src/i18n/*`（i18next） | `component::locale()/set_locale()` `lib.rs:155-162` | 两套 i18n 并存，切换语言要同时调 | M1 |
+| 组件库 locale | `apps/desktop/src/i18n/*`（i18next） | `component::locale()/set_locale()` `lib.rs:155-162` | 两套 i18n 并存，切换语言要同时调 | M1 |
 
 ### 生成脚本契约
 
 ```
-输入  src/styles/globals.css            # :root[data-palette=X] 与 .dark 块里的 oklch()/color-mix()
+输入  apps/desktop/src/styles/globals.css            # :root[data-palette=X] 与 .dark 块里的 oklch()/color-mix()
 处理  oklch→sRGB（culori 或内联 12 行实现）；color-mix(in srgb, A p%, B) → 加权平均
-输出  src-tauri/qraft-gpui/src/theme/tokens.rs   # pub const PALETTES: [Palette; 7]，每项 { light: RawPalette, dark: RawPalette }
-      src-tauri/qraft-gpui/src/theme/tokens.golden.json
+输出  apps/desktop-gpui/src/theme/tokens.rs   # pub const PALETTES: [Palette; 7]，每项 { light: RawPalette, dark: RawPalette }
+      apps/desktop-gpui/src/theme/tokens.golden.json
 校验  cargo test -p qraft-gpui theme::golden   # 抽样 --background/--primary/--sidebar-layer 三点
       pnpm gpui-theme --check                  # CI 里 diff 生成物，防手改
 ```
@@ -219,8 +219,8 @@ fn main() {
 | 关于 | `AboutDialog.tsx:1`（`view==='about'`） | 同 dialog，`.w(px(...))` 固定窄宽 | 当前是 view 切换不是浮层（`App.tsx:556-562`），迁移后**改成 dialog** 才能保留底部页面 | M2 |
 | 重命名 | `RenameDialog`（工具内） | dialog + **预先建好** `InputState`（`window_ext.rs:47-50`） | 输入框 Entity 在 open 前 `cx.new`，builder 只捕获 | M3 |
 | 确认/破坏性 | `ConfirmDialog` / `DeleteConfirm` | `open_alert_dialog` `window_ext.rs:101` + `.overlay_closable(false)` | AlertDialog 语义更贴 | M2 |
-| 命令面板 | `src/components/CommandPalette.tsx` | dialog 或 `Popover` + `Command`（`command/command.rs:60`） | 见 §9；用 dialog 时 `.keyboard(true)` + `.close_button(false)` | M2 |
-| 搜索 | `src/components/SearchDialog.tsx`（`App.tsx:542`） | 同上 + `InputState` | 每次打开清空输入：Entity 每次新建（对应 Qraft 的 `key={...}` 重挂载，`App.tsx:540-542`） | M2 |
+| 命令面板 | `apps/desktop/src/components/CommandPalette.tsx` | dialog 或 `Popover` + `Command`（`command/command.rs:60`） | 见 §9；用 dialog 时 `.keyboard(true)` + `.close_button(false)` | M2 |
+| 搜索 | `apps/desktop/src/components/SearchDialog.tsx`（`App.tsx:542`） | 同上 + `InputState` | 每次打开清空输入：Entity 每次新建（对应 Qraft 的 `key={...}` 重挂载，`App.tsx:540-542`） | M2 |
 | 对话框内输入 | 受控 state | `AnyInputState` via `window.focused_input(cx)` `window_ext.rs:139` | 判断"是否在输入框里"用它，别用全局 flag | M2 |
 | 文本选区 | 浏览器原生 | `TextSelection::clear(window, cx)` 在 open/close 各调一次（`root.rs:423,468`） | 否则对话框下会残留页面选区 | M2 |
 
@@ -243,7 +243,7 @@ fn main() {
 
 | 主题 | Qraft 现状（file:line） | GPUI 0.11 API（源码位置） | 写法/坑 | 里程碑 |
 | --- | --- | --- | --- | --- |
-| 工具菜单栏 | `src/components/layout/ToolMenuBar.tsx:107-118`（Radix Menubar） | `PopupMenu` + `DropdownMenuPopover`（`menu/dropdown_menu.rs:36,64`） | 每组一个 `PopupMenu` Entity；`Menubar` 语义用 `app_menu_bar`（**待验证**：`menu/app_menu_bar.rs` 是否面向原生菜单栏） | M1 |
+| 工具菜单栏 | `apps/desktop/src/components/layout/ToolMenuBar.tsx:107-118`（Radix Menubar） | `PopupMenu` + `DropdownMenuPopover`（`menu/dropdown_menu.rs:36,64`） | 每组一个 `PopupMenu` Entity；`Menubar` 语义用 `app_menu_bar`（**待验证**：`menu/app_menu_bar.rs` 是否面向原生菜单栏） | M1 |
 | 分组 | `ToolMenuBar.tsx:83-95`（renderGroup + Separator） | `.separator()` `menu/popup_menu.rs:119,700` | 空分组跳过（`ToolMenuBar.tsx:36`）→ 构建时就不 push | M1 |
 | 菜单项 | `ToolMenuBar.tsx:38-77`（MenubarItem） | `.menu(label, action)` `popup_menu.rs:483` / `.item(PopupMenuItem::new(...))` `748` | 结构式更短，数据式更灵活 | M1 |
 | 图标 | `ToolMenuBar.tsx` `[data-icon]`（lucide） | `.icon(Icon)` `popup_menu.rs:132` | 只用组件库随附 Lucide（Argus AGENTS.md：旧版图标已改名） | M1 |
@@ -252,12 +252,12 @@ fn main() {
 | 禁用项 | `disabled` prop `ToolMenuBar.tsx` | `.disabled(bool)` `popup_menu.rs:167` | 无"denied"提示；需要说明就配 tooltip | M1 |
 | 子菜单 | 无 | `.submenu(label, Entity<PopupMenu>)` `popup_menu.rs:108` / `.submenu_with_icon` `725` | 子菜单 Entity 必须提前建好并持有 | M3 |
 | 动态菜单 | `useToolMenubarStore`（AGENTS.md 目录约定） | `PopupMenu::build(...)` `popup_menu.rs:372` + `.rebuild(...)` `773` | 工具切换时重建菜单 Entity，不要 mutate 旧 Entity | M2 |
-| 工具内右键 | `src/components/ui/monaco-context-menu.tsx:194` | `ContextMenu::new(id, element)` `menu/context_menu.rs:57` | 包住编辑器区域；Monaco 场景可继续用 Monaco 自己的菜单 | M5 |
+| 工具内右键 | `apps/desktop/src/components/ui/monaco-context-menu.tsx:194` | `ContextMenu::new(id, element)` `menu/context_menu.rs:57` | 包住编辑器区域；Monaco 场景可继续用 Monaco 自己的菜单 | M5 |
 | 全局右键 | 无 | 同上 + `PopupMenu` | 或走系统原生菜单（Argus 做法） | M2 |
 | 菜单宽度 | `ToolMenuBar.tsx` CSS | `.min_w/.max_w(px)` `popup_menu.rs:445,452` | 长工具名配 `max_w(320.)` + `text_ellipsis` | M1 |
 | 菜单滚动 | Radix 内置 | `.scrollable(bool)` `.max_h(px)` `popup_menu.rs:465,459` | 40+ 工具的分类菜单必须开 | M1 |
 | 菜单关投影 | `globals.css` 的 `shadow-*` 已去掉 | `Popover::appearance(false)` `popover.rs:270`（DropdownMenu 用法 `menu/dropdown_menu.rs:112-113`） | 框架默认画 ring+shadow（`popover.rs:101`），彻底关要自绘容器 | M2 |
-| 菜单文案 | `src/i18n/locales/zh-CN.json` | Qraft 自研 i18n 传给 `.label(...)` | 不要依赖组件库 rust-i18n 的菜单文案 | M1 |
+| 菜单文案 | `apps/desktop/src/i18n/locales/zh-CN.json` | Qraft 自研 i18n 传给 `.label(...)` | 不要依赖组件库 rust-i18n 的菜单文案 | M1 |
 
 ---
 
@@ -281,9 +281,9 @@ fn main() {
 
 | 主题 | Qraft 现状（file:line） | GPUI 0.11 API（源码位置） | 写法/坑 | 里程碑 |
 | --- | --- | --- | --- | --- |
-| Input | `src/components/ui/input.tsx:22` | `Input::new(&Entity<InputState>)` `input/input.rs:241`；`InputState` 别名 `gpui-base/src/input/input/mod.rs:10` | Entity 建在持有者里，不要每次 render `cx.new` | M1 |
+| Input | `apps/desktop/src/components/ui/input.tsx:22` | `Input::new(&Entity<InputState>)` `input/input.rs:241`；`InputState` 别名 `gpui-base/src/input/input/mod.rs:10` | Entity 建在持有者里，不要每次 render `cx.new` | M1 |
 | InputState 构造 | 受控 `value/onChange` | `InputState::new(window, cx)` `gpui-base/src/input/base/state.rs:13578` | 需要 `&mut Window`；builder 内建于 dialog 会丢状态（§5） | M1 |
-| Textarea | `src/components/ui/textarea.tsx:21` | `Textarea::new(&Entity<TextareaState>)` `input/textarea.rs:70`；`TextareaState::new` `gpui-base/.../base/state.rs:13826` | `.h(px)`（`92`）`set_auto_grow(min,max,cx)`（`13830`） | M1 |
+| Textarea | `apps/desktop/src/components/ui/textarea.tsx:21` | `Textarea::new(&Entity<TextareaState>)` `input/textarea.rs:70`；`TextareaState::new` `gpui-base/.../base/state.rs:13826` | `.h(px)`（`92`）`set_auto_grow(min,max,cx)`（`13830`） | M1 |
 | NumberInput | 无（原生 number） | `NumberInput::new(&Entity<InputState>)` `input/number_input.rs:37` + `.stepper(bool)` `91` | 步进/长按增减由组件处理（Argus frontend.md 同款） | M3 |
 | OtpInput | 无 | `OtpInput::new(&Entity<OtpState>)` `input/otp_input.rs:32` + `.groups(n)` `43` | TOTP 工具用得上 | M4 |
 | 清空按钮 | `Input` 内 clear | `.cleanable(bool)` `input/input.rs:375` | 密码框配 `.mask_toggle()`（`381`） | M1 |
@@ -295,12 +295,12 @@ fn main() {
 | 右键菜单 | 浏览器原生 | `.context_menu(...)` `input/input.rs:429` | 可替换成 Qraft 自己的复制/粘贴菜单 | M2 |
 | 粘贴 | `onPaste` | `.on_paste(...)` `input/input.rs:452` | 大文本粘贴要防卡：先截断再 set | M3 |
 | 内容类型 | `type=` | `.content_type(InputContentType)` `input/input.rs:390` | 移动端键盘类型；桌面影响小 | M1 |
-| Select | `src/components/ui/select.tsx:142` | `SelectState<D>` `select.rs:127` + `Select::new(&Entity<..>)` `697` | `D: SearchableListDelegate`；`set_items`（`364`）换数据，`selected_value()`（`404`）取值 | M2 |
+| Select | `apps/desktop/src/components/ui/select.tsx:142` | `SelectState<D>` `select.rs:127` + `Select::new(&Entity<..>)` `697` | `D: SearchableListDelegate`；`set_items`（`364`）换数据，`selected_value()`（`404`）取值 | M2 |
 | Select 尺寸 | `h-7 w-20 text-xs`（AGENTS.md 基准） | `.menu_width(Length)` `.menu_max_h(Length)` `select.rs:713,719` | **注意收 `Length` 不是 `Pixels`**（与 menu 不同） | M2 |
 | Select 搜索 | 无 | `.searchable(bool)` `select.rs:310` + `.search_placeholder`（`770`） | 40+ 工具搜索用 | M2 |
-| Checkbox | `src/components/ui/checkbox.tsx:16` | `Checkbox::new(id).checked(b).label(Text)` `checkbox.rs:40,98,82` | `.on_change(Fn(&bool,&mut Window,&mut App))`（`125`） | M1 |
+| Checkbox | `apps/desktop/src/components/ui/checkbox.tsx:16` | `Checkbox::new(id).checked(b).label(Text)` `checkbox.rs:40,98,82` | `.on_change(Fn(&bool,&mut Window,&mut App))`（`125`） | M1 |
 | Checkbox 三态 | `indeterminate` | `.indeterminate(bool)` `checkbox.rs:109` | 批量选择用 | M3 |
-| Switch | `src/components/ui/switch.tsx:27` | `Switch::new(id).checked(b)` `switch.rs:37,58` | `.on_change`（`95`）；Qraft 的二选一语义**禁用 Switch**（AGENTS.md：用分段控件 = `TabBar`） | M1 |
+| Switch | `apps/desktop/src/components/ui/switch.tsx:27` | `Switch::new(id).checked(b)` `switch.rs:37,58` | `.on_change`（`95`）；Qraft 的二选一语义**禁用 Switch**（AGENTS.md：用分段控件 = `TabBar`） | M1 |
 | 二选一分段 | `Tabs` + `TabsTrigger`（AGENTS.md 基准 `Base64Codec.tsx`） | `TabBar::new(id).segmented()` + `Tab::new().label()` `tab/tab_bar.rs:49,107`；`tab/tab.rs:535,668` | 用 segmented 变体，不要 pill | M1 |
 | Slider | 无 `slider.tsx` | `component::slider`（lib.rs:84 声明） | Qraft 无对应原语，暂不用（`UI-###` 待 01b 确认） | — |
 | 校验错误 | 自定义 | `Input::bordered(false)` + 自绘 suffix；或 `theme.colors.danger` 边框 | 无内置 validator | M3 |
@@ -313,7 +313,7 @@ fn main() {
 ### 结论
 
 - Action 用 `gpui_kit::actions!` 宏定义（`lib.rs:53-81`），**不要**直接 `#[derive(gpui::Action)]`——facade 场景下 `gpui::Action` 路径不解析（`lib.rs:47-51` 注释原文）。
-- 注册：`cx.bind_keys([KeyBinding::new("ctrl-shift-p", TogglePalette, Some("Qraft"))])`（`app.rs:2839`）；`KeyBinding::new` 在 `keymap.rs`（`rg -n "impl KeyBinding" -A20 .../keymap.rs` 可定位精确行，本文件**待验证**行号）。
+- 注册：`cx.bind_keys([KeyBinding::new("ctrl-shift-p", TogglePalette, Some("Qraft"))])`（`app.rs:2439`）；`KeyBinding::new` 在 `keymap.rs`（`rg -n "impl KeyBinding" -A20 .../keymap.rs` 可定位精确行，本文件**待验证**行号）。
 - 全局 vs 局部：`KeyBinding::new(stroke, action, context: Option<&str>)` 的第三个参数是 context 名；`None` = 全局。Qraft 的 `useShortcut` 目前是 window 级（`App.tsx:460-487`），映射成 `Some("Qraft")` 全局 + 工具内 `Some("Qraft > Editor")` 局部两层。
 - 焦点：`cx.focus_handle()`（`app.rs:3268`）建 handle，元素 `.track_focus(&handle)`；`FocusHandle::focus(window,cx)` 主动聚焦，`window.focused(cx)` 读当前（`root.rs:400` 用法）。对话框栈已接管"还焦点"，业务代码只在新面板打开时抢焦点。
 - Tab 焦点环：需要元素支持 `tab_stop`/`tab_index`（`Checkbox::tab_stop` `checkbox.rs:131`、`Input::tab_index` `input/input.rs:420`、`Switch` `switch.rs:126`）；容器级没有"tab 组"，靠 `tab_index` 排序或自己写 keymap。
@@ -325,9 +325,9 @@ fn main() {
 
 | 主题 | Qraft 现状（file:line） | GPUI 0.11 API（源码位置） | 写法/坑 | 里程碑 |
 | --- | --- | --- | --- | --- |
-| Action 定义 | `src/hooks/useShortcut.ts`（字符串 id + handler） | `gpui_kit::actions!(qraft, [ToggleSidebar, OpenSettings, ...])` `gpui-kit-0.11.0/src/lib.rs:53-81` | 用 facade 宏；不要 derive gpui::Action（`lib.rs:47-51`） | M0 |
-| 注册 | `useShortcut(id, fn)` 各处 | `cx.bind_keys(impl IntoIterator<Item=KeyBinding>)` `app.rs:2839` | 启动时一次性注册全部；运行期改键位需重绑 | M0 |
-| KeyBinding | `src/lib/shortcuts.ts`（字符串表） | `KeyBinding::new(stroke, action, Some(context))` `gpui-pre-0.3.14/src/keymap.rs`（行号**待验证**） | context 名要与 `.key_context("...")` 一致，否则不触发 | M0 |
+| Action 定义 | `apps/desktop/src/hooks/useShortcut.ts`（字符串 id + handler） | `gpui_kit::actions!(qraft, [ToggleSidebar, OpenSettings, ...])` `gpui-kit-0.11.0/src/lib.rs:53-81` | 用 facade 宏；不要 derive gpui::Action（`lib.rs:47-51`） | M0 |
+| 注册 | `useShortcut(id, fn)` 各处 | `cx.bind_keys(impl IntoIterator<Item=KeyBinding>)` `app.rs:2439` | 启动时一次性注册全部；运行期改键位需重绑 | M0 |
+| KeyBinding | `apps/desktop/src/lib/shortcuts.ts`（字符串表） | `KeyBinding::new(stroke, action, Some(context))` `gpui-pre-0.3.14/src/keymap.rs`（行号**待验证**） | context 名要与 `.key_context("...")` 一致，否则不触发 | M0 |
 | 全局快捷键 | `App.tsx:460-465`（toggle_sidebar/settings/switch_tool/open_history/global_search） | `Some("Qraft")` 全局 context | 五个 action 一一对应 | M1 |
 | Esc 关面板 | `App.tsx:471-487`（priority if/else） | 单 action + `has_active_dialog`/`has_focused_input` 链 `window_ext.rs:109,141` | 现在靠 Monaco focus 特判（`:482-484`），迁移后改成 input 判断 | M1 |
 | Editor 内 Esc 放行 | `:482-484`（`closest('.monaco-editor')`） | `window.focused_input(cx)` `window_ext.rs:139` 或 key context 分层 | 编辑器内 Esc 属于编辑器（关查找条） | M5 |
@@ -358,21 +358,21 @@ fn main() {
 
 | 主题 | Qraft 现状（file:line） | GPUI 0.11 API（源码位置） | 写法/坑 | 里程碑 |
 | --- | --- | --- | --- | --- |
-| Tooltip | `src/components/ui/tooltip.tsx:35` | `Tooltip::new(text)` `tooltip.rs:49`、`.action().key_binding()` `75,87` | 组件库默认 `.shadow_md()`（`125`），Argus 要关投影得覆盖 | M2 |
-| 全局 title 层 | `src/components/ui/global-title-tooltip.tsx`（`main.tsx` 挂载） | 自研 overlay：`root.rs:622-697`（tooltip_overlay / press_tooltip_trigger） | Radix 的 title 接管不存在，要自己实现 hover 状态机 | M2 |
+| Tooltip | `apps/desktop/src/components/ui/tooltip.tsx:35` | `Tooltip::new(text)` `tooltip.rs:49`、`.action().key_binding()` `75,87` | 组件库默认 `.shadow_md()`（`125`），Argus 要关投影得覆盖 | M2 |
+| 全局 title 层 | `apps/desktop/src/components/ui/global-title-tooltip.tsx`（`main.tsx` 挂载） | 自研 overlay：`root.rs:622-697`（tooltip_overlay / press_tooltip_trigger） | Radix 的 title 接管不存在，要自己实现 hover 状态机 | M2 |
 | HoverCard | 无 | `HoverCard::new(id)` `hover_card.rs:42`、`.open_delay/close_delay(Duration)` `96,102` | 延迟用原生定时器（Argus AGENTS.md 坑 7） | M3 |
-| Popover | `src/components/ui/popover.tsx:29` | `Popover::new(id)` `popover.rs:108`、`.anchor/.offset/.arrow` `162,169,177` | 默认带 ring+shadow，关投影用 `.appearance(false)`（`270`） | M2 |
+| Popover | `apps/desktop/src/components/ui/popover.tsx:29` | `Popover::new(id)` `popover.rs:108`、`.anchor/.offset/.arrow` `162,169,177` | 默认带 ring+shadow，关投影用 `.appearance(false)`（`270`） | M2 |
 | Popover 受控 | `open/onOpenChange` | `.open(bool)` `.on_open_change(f)` `popover.rs:215,225` | `default_open`（`205`）是非受控版，Qraft 用受控 | M2 |
 | Popover 焦点 | Radix 内建 | `.track_focus(&FocusHandle)` `popover.rs:279` | 不设则关闭后焦点不回原位 | M2 |
 | 遮罩点击关闭 | Radix DismissableLayer | `.overlay_closable(bool)` `popover.rs:244` | 与 Tooltip 的 click-through 语义不同 | M2 |
-| Toast | `src/components/ui/sonner.tsx:86`（`App.tsx:564`） | `WindowExt::push_notification` `window_ext.rs:118`；`Notification::with_type/.title/.autohide` `notification.rs:264,250,321` | `Notification::info/success/warning/error`（`203-224`）四档直接映射 | M2 |
+| Toast | `apps/desktop/src/components/ui/sonner.tsx:86`（`App.tsx:564`） | `WindowExt::push_notification` `window_ext.rs:118`；`Notification::with_type/.title/.autohide` `notification.rs:264,250,321` | `Notification::info/success/warning/error`（`203-224`）四档直接映射 | M2 |
 | Toast 去重 | 同一 key 覆盖 | `.id1::<T>(key)` `notification.rs:242` | 用 `id1` 避免重复堆叠 | M2 |
 | 系统通知 | 无 | `.system()` `.in_app_and_system()` `.delivery(..)` `notification.rs:306,316,297` | 长时间任务完成时可用；需平台通知权限（**待验证** Windows 行为） | M8 |
 | 通知清理 | `toast.dismiss()` | `.dismiss(window,cx)` `notification.rs:357`、`clear_notifications` `window_ext.rs:128` | 退出/切工具清场 | M2 |
 | Sheet | `HistoryPanel`（view 切换，`App.tsx:526-528`） | `Sheet::new` `sheet.rs:75`、`open_sheet_at(Placement, cx, build)` `window_ext.rs:30` | 右侧 320–400px；`.size(DefiniteLength)`（`105`） | M2 |
-| CommandPalette | `src/components/CommandPalette.tsx` | `Command::new(&Entity<CommandState>)` `command/command.rs:75`；`.items/.group/.searchable/.on_confirm/.on_cancel` `97,104,116,169,180` | `CommandState` 构造行号**待验证**（`command/state.rs`） | M2 |
-| 搜索面板 | `src/components/SearchDialog.tsx` | 同 Command 或 dialog+Input | 交互不同（搜索=结果列表+跳转） | M2 |
-| 剪贴板探测条 | `src/components/layout/ClipboardDetectBar.tsx` | `Notification` 或顶部 `div` 常驻条 | 现在是 main 内一行（`App.tsx:505`），不是浮层 | M2 |
+| CommandPalette | `apps/desktop/src/components/CommandPalette.tsx` | `Command::new(&Entity<CommandState>)` `command/command.rs:75`；`.items/.group/.searchable/.on_confirm/.on_cancel` `97,104,116,169,180` | `CommandState` 构造行号**待验证**（`command/state.rs`） | M2 |
+| 搜索面板 | `apps/desktop/src/components/SearchDialog.tsx` | 同 Command 或 dialog+Input | 交互不同（搜索=结果列表+跳转） | M2 |
+| 剪贴板探测条 | `apps/desktop/src/components/layout/ClipboardDetectBar.tsx` | `Notification` 或顶部 `div` 常驻条 | 现在是 main 内一行（`App.tsx:505`），不是浮层 | M2 |
 | 浮层投影惯例 | `globals.css`（`shadow-*` 已默认关闭） | Popover `appearance(false)`；Tooltip 需覆盖 `.shadow_md()` `tooltip.rs:125` | 逐个关，没有全局开关（`ThemeConfig.shadow` 是给 Button/Input 的，`schema.rs:79`） | M2 |
 
 ---
@@ -420,7 +420,7 @@ fn main() {
 
 - 每个窗口独立 `open_window`（`lib.rs:181`），独立 Root、独立对话框栈、独立主题响应。跨窗口共享状态只能靠 **Entity + 事件** 或后台任务/通道，没有 React 的 context/store 自动穿透。
 - 推荐模型：`AppState` 做成 `Entity<QraftGlobal>`（持有 favorites/recents/theme 等），各窗口持有 `Entity<QraftGlobal>` 的克隆 + `cx.subscribe`；`WeakEntity`（见 §2 概念）用于回调里避免循环引用。
-- 窗口 bounds 持久化：`WindowOptions::window_bounds: Option<WindowBounds>`（`platform.rs:2695`，`Some(WindowBounds)` 会同时给出状态和 restore 尺寸）；读回当前用 `window.bounds()`（**待验证**行号：`rg -n "pub fn bounds\(" gpui-pre-0.3.14/src/window.rs`）；写盘沿用 Rust 侧 `src-tauri/src/shell/window_state.rs` 的 JSON 结构（已发布数据契约，别改格式）。
+- 窗口 bounds 持久化：`WindowOptions::window_bounds: Option<WindowBounds>`（`platform.rs:2695`，`Some(WindowBounds)` 会同时给出状态和 restore 尺寸）；读回当前用 `window.bounds()`（**待验证**行号：`rg -n "pub fn bounds\(" gpui-pre-0.3.14/src/window.rs`）；写盘沿用 Rust 侧 `crates/qraft-tauri/src/shell/window_state.rs` 的 JSON 结构（已发布数据契约，别改格式）。
 - popout 六个窗口（`SHELL-###`）：每个都要自己的 `WindowOptions`（尺寸来自 `CatalogEntry.popoutSize`，缺省 900×640）+ `TitleBar::window_options()`；**不要**共用主窗口的方案常量。
 - DPI：`Window::scale_factor()`（`window.rs:3494`）；逻辑像素单位就是 `Pixels`，布局写逻辑像素即可，不需要手动乘 scale。截图核对 100%/200% 时比对的是**逻辑布局**是否一致（位置/尺寸），不是物理像素。
 - `WindowOptions::display_id`（`platform.rs:2753`）把窗口开在指定显示器；多显示器 popout 要传当前主窗口所在 display，否则会跳到主屏。
@@ -431,12 +431,12 @@ fn main() {
 
 | 主题 | Qraft 现状（file:line） | GPUI 0.11 API（源码位置） | 写法/坑 | 里程碑 |
 | --- | --- | --- | --- | --- |
-| popout 开窗 | `src/lib/popout-window.tsx`（Tauri WebviewWindow） | `gpui_kit::open_window(options, cx, build)` `lib.rs:181` | 每窗口一套 Root/对话框栈 | M2 |
+| popout 开窗 | `apps/desktop/src/lib/popout-window.tsx`（Tauri WebviewWindow） | `gpui_kit::open_window(options, cx, build)` `lib.rs:181` | 每窗口一套 Root/对话框栈 | M2 |
 | 窗口尺寸 | `CatalogEntry.popoutSize`（900×640 缺省，AGENTS.md） | `WindowOptions::window_bounds` `platform.rs:2695` | `WindowBounds` 带状态（maximized 等）与恢复尺寸 | M2 |
 | 窗口标题 | `popout-window.tsx` 设 title | `TitlebarOptions::title: Option<SharedString>` `platform.rs:2915-2917` | 自绘标题栏时不显示系统 title，仍建议设（任务栏用） | M2 |
 | 窗口分组 | — | `app_id: Option<String>` `platform.rs:2759` | Linux 任务栏分组；macOS 忽略 | M2 |
 | 指定显示器 | — | `display_id: Option<DisplayId>` `platform.rs:2753` | 不传会用活动窗口的显示器（`2751-2753` 注释） | M2 |
-| bounds 持久化 | `src-tauri/src/shell/window_state.rs` | `window.bounds()`（**待验证** `window.rs`）+ `window_bounds` | 沿用既有 JSON 契约（AGENTS.md 已发布数据契约） | M2 |
+| bounds 持久化 | `crates/qraft-tauri/src/shell/window_state.rs` | `window.bounds()`（**待验证** `window.rs`）+ `window_bounds` | 沿用既有 JSON 契约（AGENTS.md 已发布数据契约） | M2 |
 | 跨窗状态 | zustand 全局 store | `Entity<AppState>` + `cx.subscribe` + `WeakEntity` | 无自动穿透；改主题要 `Theme::change` 刷新全部窗口（`theme/mod.rs:408-418`） | M2 |
 | 跨窗事件 | `emit`/`listen`（Tauri event） | `cx.emit(...)` / `cx.subscribe`（gpui EventEmitter） | 类型化事件，不用字符串 topic | M2 |
 | 单实例 | `tauri-plugin-single-instance` | 平台层（`gpui_platform`） | **待验证**：gpui-pre 是否提供单实例；否则自己在 main 加锁 | M8 |
@@ -522,7 +522,7 @@ mod tests {
 | 14 | Tooltip 默认 `.shadow_md()` | 同上 | 覆盖 `.shadow(...)`（待验证是否对 Tooltip 生效） | `tooltip.rs:125` |
 | 15 | 半透明 surface 会被自己的阴影染色 | 菜单边缘发暗 | `surface` 用不透明色 | Argus `theme.rs:227-232` |
 | 16 | `color-mix()`/`oklch()` 无 GPUI 对应 | 主题色算不出来 | 生成期转 sRGB → `Hsla` | 本文件 §4（`gpui-pre/src/color.rs` 无 oklch，**待验证**） |
-| 17 | `KeyBinding` context 名不匹配 | 快捷键静默不触发 | context 与 `.key_context("...")` 严格一致 | `app.rs:2839` + gpui keymap 语义（**待验证**） |
+| 17 | `KeyBinding` context 名不匹配 | 快捷键静默不触发 | context 与 `.key_context("...")` 严格一致 | `app.rs:2439` + gpui keymap 语义（**待验证**） |
 | 18 | `TabBar`/`Select` 尺寸参数类型不一致 | 编译错（`Pixels` vs `Length`/`DefiniteLength`） | 记牢：Select `menu_width` 收 `Length`（`select.rs:713`），Dialog `w()` 收 `Pixels`（`dialog/dialog.rs:517`），Sheet `size()` 收 `DefiniteLength`（`sheet.rs:105`） | 源码 |
 | 19 | 输入框默认高度高于 `h-7` | 配置栏整行被撑高 2–4px | 一律显式 `.h(px(28.))` | `input/input.rs:353` + AGENTS.md 配置栏标准 |
 | 20 | 组件库自带 rust-i18n | 菜单/对话框按钮文案停在英文 | 切语言时同步 `component::set_locale` | `gpui-component lib.rs:126,155-162` |
@@ -545,7 +545,7 @@ mod tests {
 
 | 主题 | Qraft 现状（file:line） | GPUI 0.11 API（源码位置） | 写法/坑 | 里程碑 |
 | --- | --- | --- | --- | --- |
-| Button | `src/components/ui/button.tsx:53` | `component::button::Button`（`gpui-component/src/button.rs`） | `.primary()/.label()/.icon()`；危险操作用 `ButtonVariant::Danger`（`dialog/dialog.rs:66` 引用） | M1 |
+| Button | `apps/desktop/src/components/ui/button.tsx:53` | `component::button::Button`（`gpui-component/src/button.rs`） | `.primary()/.label()/.icon()`；危险操作用 `ButtonVariant::Danger`（`dialog/dialog.rs:66` 引用） | M1 |
 | ButtonGroup | `ui/button-group.tsx:128` | `component::button`（组容器**待验证**：`rg -n "ButtonGroup" gpui-component-0.11.0/src/button.rs`） | 无则用 `div().flex()` 包裹 | M3 |
 | Input | `ui/input.tsx:22` | `input::Input` `input/input.rs:135` + `InputState` `gpui-base/src/input/input/mod.rs:10` | Entity 驱动；`.h(px(28.))` 覆盖默认高 | M1 |
 | Textarea | `ui/textarea.tsx:21` | `input::Textarea` `input/textarea.rs:14` + `TextareaState`（`textarea/mod.rs:10`） | `set_auto_grow`（`13830`） | M1 |
@@ -587,7 +587,7 @@ mod tests {
 
 | # | 待验证项 | 验证方法 |
 | --- | --- | --- |
-| V1 | `KeyBinding::new` 精确签名与行号 | ✅ 已核实：结构体在 `gpui-pre-0.3.14/src/keymap/binding.rs:10`（字段 `pub(crate)`）；`Keymap::new(Vec<KeyBinding>)` 在 `src/keymap.rs:51`，动作绑定构造器 M0 探针确认 |
+| V1 | `KeyBinding::new` 精确签名与行号 | ✅ 已核实：结构体在 `gpui-pre-0.3.14/src/keymap/binding.rs:10`（字段 `pub(crate)`）；`Keymap::new(Vec<KeyBinding>)` 在 `apps/desktop/src/keymap.rs:51`，动作绑定构造器 M0 探针确认 |
 | V2 | `TestAppContext` / `add_window` / `simulate_click` / `simulate_keystrokes` 签名 | `rg -n "impl TestAppContext" -A60 .../gpui-pre-0.3.14/src/test_context.rs` |
 | V3 | gpui 是否有 OKLCH 颜色类型 | ✅ 已核实：gpui-pre 无；gpui-component `theme/color.rs:149` 有 `oklch() -> Hsla` |
 | V4 | `InputBaseState::set_value` 等写值 API | ✅ 已核实：`gpui-base-0.11.0/src/input/base/state.rs:1312` `pub fn set_value(...)` |

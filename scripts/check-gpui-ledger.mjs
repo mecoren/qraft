@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const LEDGER = 'prd/gpui-migration/01-ui-parity-inventory.md';
 const PARTS_DIR = 'prd/gpui-migration/.parts';
-const CATALOG = 'src/lib/tool-catalog.ts';
+const CATALOG = 'apps/desktop/src/lib/tool-catalog.ts';
 
 const VALID_STATUS = ['待实现', '降级', '砍掉', '已实现'];
 const VALID_NAMESPACES = new Set([
@@ -86,7 +86,7 @@ function collectToolIds() {
     const m = /^\s+id: '([a-z0-9_]+)'/.exec(line);
     if (m && !specialEntries.has(m[1])) ids.add(m[1]);
   });
-  const registryPath = join(ROOT, 'src/tools/registry.ts');
+  const registryPath = join(ROOT, 'apps/desktop/src/tools/registry.ts');
   if (existsSync(registryPath)) {
     const reg = readFileSync(registryPath, 'utf8');
     for (const m of reg.matchAll(/registerTool\(\s*'([a-z0-9_]+)'/g)) ids.add(m[1]);
@@ -97,7 +97,7 @@ function collectToolIds() {
 /** 仓库文件索引：把证据里的裸文件名（无目录）解析到唯一真实路径。 */
 const fileIndex = new Map();
 function buildFileIndex() {
-  const roots = ['src', 'src-tauri', 'scripts', 'prd'];
+  const roots = ['apps', 'crates', 'scripts', 'prd'];
   const walk = (rel) => {
     const abs = join(ROOT, rel);
     if (!existsSync(abs)) return;

@@ -18,28 +18,28 @@
 
 | # | 工具 / 区域 | 偏差 | GPUI 证据 | Tauri 基准 | 修复 |
 | - | ----------- | ---- | --------- | ---------- | ---- |
-| 1 | certificate_decoder | 仅在按钮 / handoff 时解析；输入变化或清空后报告不更新 | `ui/tools/certificate_decoder.rs:107-219` | `src/tools/CertificateDecoder.tsx:103-142` | 订阅输入 300ms 防抖解析；空输入清空报告 |
-| 2 | gzip_codec | 输入变化不重算，清空后保留旧输出；文件通道已砍但 headerHint 仍在宣传 | `ui/tools/gzip_codec.rs:60-152` | `src/tools/GzipCodec.tsx:52-98` | 订阅输入即时重算；空输入清空；删除文件通道提示 |
-| 3 | html_codec | 仅按钮触发；方向 / 转义级别切换后输出陈旧；空输入保留旧输出 | `ui/tools/html_codec.rs:59-149` | `src/tools/HtmlCodec.tsx:36-131` | 订阅输入 + 方向 + 级别；空输入清空；去掉重复转换动作 |
-| 4 | basic_auth_generator | 用户名 / 密码 / 编码输入不实时；方向切换保留上方向输出；空编码输入仍报错 | `ui/tools/basic_auth.rs:47-136` | `src/tools/BasicAuthGenerator.tsx:28-192` | 订阅输入与方向；空输入空态；解码结果拆两行只读 |
-| 5 | aes_crypto | 无 ready 门禁 / 订阅；空明文可加出非空信封；空密文报错；方向切换 placeholder 不变 | `ui/tools/aes_crypto.rs:50-231` | `src/tools/AesCrypto.tsx:34-222` | ready 门禁 + 订阅；空输入清空不报错；placeholder 随方向 |
-| 6 | toml_formatter | 输入 / 缩进 / 对齐 / 重排不自动格式化；错误条替换输出并吞掉上次结果 | `ui/tools/toml_formatter.rs:94-283` | `src/tools/TomlFormatter.tsx:127-280` | 四项订阅 400ms 防抖；错误条叠在结果上方保留旧结果 |
-| 7 | hash_calculator | 文件模式切算法不重算且无计算按钮；空文本可点计算；算法标签小写、缺 hint 与 meta | `ui/tools/hash_calculator.rs:65-353` | `src/tools/HashCalculator.tsx:75-543` | 算法 Select 订阅后重跑文件哈希；compute 回左栏并空文本禁用；标签 / hint / meta 对齐 |
-| 8 | qrcode_tool | 读取模式上下堆叠而非左右分栏；默认生成而非读取；纠错级别复用 HTML 文案；无码时可导出 | `ui/tools/qrcode_tool.rs:242-699` | `src/tools/QrcodeTool.tsx:56-409` | 读取模式左右分栏；默认 scan；专用 EC/scale i18n；无码禁用导出；PNG 1024 |
-| 9 | nanoid_generator | 字母表 / 长度 / 数量无订阅，非法状态与参数摘要不更新；非法生成静默 return；生成按钮在右栏 | `ui/tools/nanoid_generator.rs:22-214` | `src/tools/NanoidGenerator.tsx:27-142` | 订阅三输入并 notify；非法时显式 error；生成移回左栏；参数改三行 dl |
-| 10 | hmac_generator | 仅按钮计算；消息 / 密钥 / 算法 / 编码变化不重算；空输入仍产出 HMAC | `ui/tools/hmac_generator.rs:26-152` | `src/tools/HmacGenerator.tsx:43-143` | 四项订阅即时重算；`!ready` 清空；secret 行前置 + privacy_hint |
-| 11 | text_compare | 主区被 28px 标签栏 + 28px 工具条 + 固定 42% 编辑器 + 底部独立 diff 面板切碎；Tauri 为满高 diff 视图 | `ui/tools/text_compare.rs:1220-2157` | `src/tools/TextCompare.tsx:562`；`src/components/text-diff/TextDiffView.tsx:933-964` | 去掉固定 42%；diff 行留在编辑器内；列表可折叠；工具条 26px；补 paste/clear |
-| 12 | duplicate_detector | 匹配 / 去重模式从 Select 改成 TabBar；新增 3 个开关且复用其他工具 i18n key；统计移到底栏 | `ui/tools/duplicate_detector.rs:540-879` | `src/tools/DuplicateDetector.tsx:338-594` | 恢复 Select；删除未登记开关或补独立 key；统计回 26px 标题栏；行 hover |
-| 13 | ipv4_subnet_calculator | CIDR 输入不订阅，必须点 Parse；split 选项恒显 8..32，未按 /32 隐藏 / 排除 base；缺千分位与“N of M” | `ui/tools/ipv4_subnet.rs:34-205` | `src/tools/Ipv4SubnetCalculator.tsx:25-220` | 订阅 CIDR 即时重算；动态 split + 不可用提示；千分位；截断说明 |
-| 14 | json_csv_converter | 输入 / 输出均无订阅，仅按钮转换；裸 Editor 无状态栏 / 清空；错误条替换整个输出；输入 JSON 高亮 | `ui/tools/json_csv_converter.rs:32-306` | `src/tools/JsonCsvConverter.tsx:80-235` | 订阅输入即时转换；`editor_pane` + 状态栏；错误叠在输出内；输入纯文本 |
-| 15 | timestamp_converter | 默认 UTC 而非 local；缺当前时间横幅（秒 / 毫秒 + 复制）；时区 6 个 vs 21；结果行顺序不同 | `ui/tools/timestamp_converter.rs:24-235` | `src/tools/TimestampConverter.tsx:56-396` | 默认 local；补 NowBanner；补齐时区；行顺序对齐 |
-| 16 | json_array_table | 无列排序（升 / 降 / 取消 + aria-sort）；仅 Copy TSV，缺 Markdown / CSV / TSV 导出；列宽按字符估计不铺满；状态栏无截断说明 | `ui/tools/json_array_table.rs:178-373` | `src/tools/JsonArrayTable.tsx:79-286` | 排序状态 + 表头按钮 / 箭头；四种导出；`w-full` 布局；状态栏说明与右对齐 |
-| 17 | command palette | 缺剪贴板检测分组（Tauri 第一组）与“清空历史”动作；footer 计数用过滤结果而非目录总数 | `ui/overlays.rs:220-380` | `src/components/CommandPalette.tsx:81-184` | 加检测分组、清空历史、总数 footer |
-| 18 | global search | footer 中文硬编码（英文界面仍中文）；宽度 760 vs 768；替换为独立行而非输入尾部开关；无正则非法态 | `ui/search_dialog.rs:22-312` | `src/components/SearchDialog.tsx:386-490` | 文案进 i18n；768；尾部替换开关；非法正则态 |
+| 1 | certificate_decoder | 仅在按钮 / handoff 时解析；输入变化或清空后报告不更新 | `ui/tools/certificate_decoder.rs:107-219` | `apps/desktop/src/tools/CertificateDecoder.tsx:103-142` | 订阅输入 300ms 防抖解析；空输入清空报告 |
+| 2 | gzip_codec | 输入变化不重算，清空后保留旧输出；文件通道已砍但 headerHint 仍在宣传 | `ui/tools/gzip_codec.rs:60-152` | `apps/desktop/src/tools/GzipCodec.tsx:52-98` | 订阅输入即时重算；空输入清空；删除文件通道提示 |
+| 3 | html_codec | 仅按钮触发；方向 / 转义级别切换后输出陈旧；空输入保留旧输出 | `ui/tools/html_codec.rs:59-149` | `apps/desktop/src/tools/HtmlCodec.tsx:36-131` | 订阅输入 + 方向 + 级别；空输入清空；去掉重复转换动作 |
+| 4 | basic_auth_generator | 用户名 / 密码 / 编码输入不实时；方向切换保留上方向输出；空编码输入仍报错 | `ui/tools/basic_auth.rs:47-136` | `apps/desktop/src/tools/BasicAuthGenerator.tsx:28-192` | 订阅输入与方向；空输入空态；解码结果拆两行只读 |
+| 5 | aes_crypto | 无 ready 门禁 / 订阅；空明文可加出非空信封；空密文报错；方向切换 placeholder 不变 | `ui/tools/aes_crypto.rs:50-231` | `apps/desktop/src/tools/AesCrypto.tsx:34-222` | ready 门禁 + 订阅；空输入清空不报错；placeholder 随方向 |
+| 6 | toml_formatter | 输入 / 缩进 / 对齐 / 重排不自动格式化；错误条替换输出并吞掉上次结果 | `ui/tools/toml_formatter.rs:94-283` | `apps/desktop/src/tools/TomlFormatter.tsx:127-280` | 四项订阅 400ms 防抖；错误条叠在结果上方保留旧结果 |
+| 7 | hash_calculator | 文件模式切算法不重算且无计算按钮；空文本可点计算；算法标签小写、缺 hint 与 meta | `ui/tools/hash_calculator.rs:65-353` | `apps/desktop/src/tools/HashCalculator.tsx:75-543` | 算法 Select 订阅后重跑文件哈希；compute 回左栏并空文本禁用；标签 / hint / meta 对齐 |
+| 8 | qrcode_tool | 读取模式上下堆叠而非左右分栏；默认生成而非读取；纠错级别复用 HTML 文案；无码时可导出 | `ui/tools/qrcode_tool.rs:242-699` | `apps/desktop/src/tools/QrcodeTool.tsx:56-409` | 读取模式左右分栏；默认 scan；专用 EC/scale i18n；无码禁用导出；PNG 1024 |
+| 9 | nanoid_generator | 字母表 / 长度 / 数量无订阅，非法状态与参数摘要不更新；非法生成静默 return；生成按钮在右栏 | `ui/tools/nanoid_generator.rs:22-214` | `apps/desktop/src/tools/NanoidGenerator.tsx:27-142` | 订阅三输入并 notify；非法时显式 error；生成移回左栏；参数改三行 dl |
+| 10 | hmac_generator | 仅按钮计算；消息 / 密钥 / 算法 / 编码变化不重算；空输入仍产出 HMAC | `ui/tools/hmac_generator.rs:26-152` | `apps/desktop/src/tools/HmacGenerator.tsx:43-143` | 四项订阅即时重算；`!ready` 清空；secret 行前置 + privacy_hint |
+| 11 | text_compare | 主区被 28px 标签栏 + 28px 工具条 + 固定 42% 编辑器 + 底部独立 diff 面板切碎；Tauri 为满高 diff 视图 | `ui/tools/text_compare.rs:1220-2157` | `apps/desktop/src/tools/TextCompare.tsx:562`；`apps/desktop/src/components/text-diff/TextDiffView.tsx:933-964` | 去掉固定 42%；diff 行留在编辑器内；列表可折叠；工具条 26px；补 paste/clear |
+| 12 | duplicate_detector | 匹配 / 去重模式从 Select 改成 TabBar；新增 3 个开关且复用其他工具 i18n key；统计移到底栏 | `ui/tools/duplicate_detector.rs:540-879` | `apps/desktop/src/tools/DuplicateDetector.tsx:338-594` | 恢复 Select；删除未登记开关或补独立 key；统计回 26px 标题栏；行 hover |
+| 13 | ipv4_subnet_calculator | CIDR 输入不订阅，必须点 Parse；split 选项恒显 8..32，未按 /32 隐藏 / 排除 base；缺千分位与“N of M” | `ui/tools/ipv4_subnet.rs:34-205` | `apps/desktop/src/tools/Ipv4SubnetCalculator.tsx:25-220` | 订阅 CIDR 即时重算；动态 split + 不可用提示；千分位；截断说明 |
+| 14 | json_csv_converter | 输入 / 输出均无订阅，仅按钮转换；裸 Editor 无状态栏 / 清空；错误条替换整个输出；输入 JSON 高亮 | `ui/tools/json_csv_converter.rs:32-306` | `apps/desktop/src/tools/JsonCsvConverter.tsx:80-235` | 订阅输入即时转换；`editor_pane` + 状态栏；错误叠在输出内；输入纯文本 |
+| 15 | timestamp_converter | 默认 UTC 而非 local；缺当前时间横幅（秒 / 毫秒 + 复制）；时区 6 个 vs 21；结果行顺序不同 | `ui/tools/timestamp_converter.rs:24-235` | `apps/desktop/src/tools/TimestampConverter.tsx:56-396` | 默认 local；补 NowBanner；补齐时区；行顺序对齐 |
+| 16 | json_array_table | 无列排序（升 / 降 / 取消 + aria-sort）；仅 Copy TSV，缺 Markdown / CSV / TSV 导出；列宽按字符估计不铺满；状态栏无截断说明 | `ui/tools/json_array_table.rs:178-373` | `apps/desktop/src/tools/JsonArrayTable.tsx:79-286` | 排序状态 + 表头按钮 / 箭头；四种导出；`w-full` 布局；状态栏说明与右对齐 |
+| 17 | command palette | 缺剪贴板检测分组（Tauri 第一组）与“清空历史”动作；footer 计数用过滤结果而非目录总数 | `ui/overlays.rs:220-380` | `apps/desktop/src/components/CommandPalette.tsx:81-184` | 加检测分组、清空历史、总数 footer |
+| 18 | global search | footer 中文硬编码（英文界面仍中文）；宽度 760 vs 768；替换为独立行而非输入尾部开关；无正则非法态 | `ui/search_dialog.rs:22-312` | `apps/desktop/src/components/SearchDialog.tsx:386-490` | 文案进 i18n；768；尾部替换开关；非法正则态 |
 
 ### 2.1 P1 收口结果（2026-12-08）
 
-18 项全部关闭，改动集中在 `src-tauri/qraft-gpui/src/ui/tools/*` 与
+18 项全部关闭，改动集中在 `apps/desktop-gpui/src/ui/tools/*` 与
 `ui/{shell,overlays,search_dialog,settings,about,sidebar,history}.rs`：
 
 - 实时重算：certificate / gzip / html / basic_auth / aes / toml / hash / nanoid /

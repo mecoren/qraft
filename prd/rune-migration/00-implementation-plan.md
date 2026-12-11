@@ -2,7 +2,7 @@
 
 > 2026-12-10 · 目标：在 `apps/desktop-rune` 用 rune / rune-kit 交付可运行的 Qraft 桌面版。
 > 基准：**布局与功能以本仓库 GPUI/Tauri 版为准**；**工艺、动效、性能、响应与资源占用以 Argus 为质量基准**（与 `prd/gpui-migration` 各轮同口径）。
-> 唯一 UI 真相源：`src-tauri/qraft-gpui`（布局/交互）+ `prd/gpui-migration/baseline/*.png`（Tauri 像素基准）。
+> 唯一 UI 真相源：`apps/desktop-gpui`（布局/交互）+ `prd/gpui-migration/baseline/*.png`（Tauri 像素基准）。
 > 完成条件（Oracle）：`cargo build` 可执行、`cargo fmt --check` / `cargo clippy -D warnings` / `cargo test` 全绿、43 工具目录与 GPUI 版一致且全部可进入执行、壳层/页面/浮层 1:1 验收脚本退出码 0、无 TODO/占位符。
 
 ## 0. 基准解释（消除歧义）
@@ -18,7 +18,7 @@
 ```
 apps/desktop-rune/                 # 独立 Cargo 包（自己的 workspace 根）
   Cargo.toml                       # rune/rune-kit 路径依赖 + crates.io patch（与 rune-dev 同 rev）
-  src/
+  apps/desktop/src/
     main.rs                        # AppSpec + 自定义 Titlebar + 窗口参数
     app/                           # AppState、路由、浮层、快捷键、后台任务
       mod.rs state.rs action.rs keys.rs persistence.rs

@@ -94,7 +94,7 @@ graph TB
 每个 Rust 源文件底部内联单元测试：
 
 ```rust
-// src-tauri/src/tools/json_formatter.rs
+// crates/qraft-tauri/src/tools/json_formatter.rs
 
 #[cfg(test)]
 mod tests {
@@ -172,7 +172,7 @@ mod tests {
 #### Mock ToolContext
 
 ```rust
-// src-tauri/src/core/test_utils.rs
+// crates/qraft-tauri/src/core/test_utils.rs
 
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -199,10 +199,10 @@ impl HistorySink for MockHistorySink {
 
 ### 3.3 Rust 集成测试
 
-集成测试放在 `src-tauri/tests/` 目录：
+集成测试放在 `crates/qraft-tauri/tests/` 目录：
 
 ```rust
-// src-tauri/tests/tool_registry.rs
+// crates/qraft-tauri/tests/tool_registry.rs
 
 use qraft::core::registry::ToolRegistry;
 
@@ -248,7 +248,7 @@ fn test_tool_metadata_complete() {
 #### 跨工具依赖测试
 
 ```rust
-// src-tauri/tests/tool_dependencies.rs
+// crates/qraft-tauri/tests/tool_dependencies.rs
 
 use qraft::tools::jwt_parser::JwtParser;
 use qraft::tools::base64_codec::Base64Codec;
@@ -277,7 +277,7 @@ async fn test_jwt_parser_uses_base64() {
 用 `proptest` 对解析类工具做模糊测试：
 
 ```rust
-// src-tauri/src/tools/json_formatter.rs
+// crates/qraft-tauri/src/tools/json_formatter.rs
 
 #[cfg(test)]
 mod proptests {
@@ -318,7 +318,7 @@ mod proptests {
 用 `criterion` 测量关键工具性能：
 
 ```rust
-// src-tauri/benches/json_formatter.rs
+// crates/qraft-tauri/benches/json_formatter.rs
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use qraft::tools::json_formatter::JsonFormatter;
@@ -372,7 +372,7 @@ CI 中对比基准结果，性能退化 >10% 时告警。
 用 `Vitest` + `@testing-library/react`：
 
 ```typescript
-// src/tools/JsonFormatter.test.tsx
+// apps/desktop/src/tools/JsonFormatter.test.tsx
 
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -487,7 +487,7 @@ describe('JSON Formatter E2E', () => {
 #### Fixtures 目录结构
 
 ```
-src-tauri/tests/fixtures/
+crates/qraft-tauri/tests/fixtures/
 ├── json/
 │   ├── simple.json
 │   ├── nested.json
@@ -509,7 +509,7 @@ src-tauri/tests/fixtures/
 #### Fixture 加载辅助
 
 ```rust
-// src-tauri/tests/common/mod.rs
+// crates/qraft-tauri/tests/common/mod.rs
 
 use std::path::PathBuf;
 

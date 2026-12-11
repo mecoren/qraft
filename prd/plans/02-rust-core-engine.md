@@ -16,39 +16,39 @@
 
 | 文件 | 职责 |
 |------|------|
-| `src-tauri/Cargo.toml` | 添加 Core 层所有依赖 |
-| `src-tauri/src/core/mod.rs` | 声明 core 子模块并重导出 |
-| `src-tauri/src/core/error.rs` | ToolError / EngineError / AppError 错误层级 |
-| `src-tauri/src/core/input.rs` | ToolInput 输入抽象 |
-| `src-tauri/src/core/output.rs` | ToolOutput / OutputMeta / Alert 输出抽象 |
-| `src-tauri/src/core/tool.rs` | Tool / StreamingTool trait + ToolMetadata + StreamEvent |
-| `src-tauri/src/core/context.rs` | ToolContext + HistorySink + HistoryEntry |
-| `src-tauri/src/core/registry.rs` | ToolRegistry + inventory 注册 + 宏 |
-| `src-tauri/src/core/executor.rs` | ToolExecutor(超时 / 取消 / panic 隔离) |
-| `src-tauri/src/store/mod.rs` | ProjectDirs 基目录解析 |
-| `src-tauri/src/store/config.rs` | ConfigStore trait + JsonConfigStore |
-| `src-tauri/src/store/history.rs` | HistoryStore trait + JsonlHistoryStore |
-| `src-tauri/src/tools/mod.rs` | 工具聚合模块(本子计划中为空) |
-| `src-tauri/src/lib.rs` | 模块声明与重导出 |
+| `Cargo.toml` | 添加 Core 层所有依赖 |
+| `crates/qraft-tauri/src/core/mod.rs` | 声明 core 子模块并重导出 |
+| `crates/qraft-tauri/src/core/error.rs` | ToolError / EngineError / AppError 错误层级 |
+| `crates/qraft-tauri/src/core/input.rs` | ToolInput 输入抽象 |
+| `crates/qraft-tauri/src/core/output.rs` | ToolOutput / OutputMeta / Alert 输出抽象 |
+| `crates/qraft-tauri/src/core/tool.rs` | Tool / StreamingTool trait + ToolMetadata + StreamEvent |
+| `crates/qraft-tauri/src/core/context.rs` | ToolContext + HistorySink + HistoryEntry |
+| `crates/qraft-tauri/src/core/registry.rs` | ToolRegistry + inventory 注册 + 宏 |
+| `crates/qraft-tauri/src/core/executor.rs` | ToolExecutor(超时 / 取消 / panic 隔离) |
+| `crates/qraft-tauri/src/store/mod.rs` | ProjectDirs 基目录解析 |
+| `crates/qraft-tauri/src/store/config.rs` | ConfigStore trait + JsonConfigStore |
+| `crates/qraft-tauri/src/store/history.rs` | HistoryStore trait + JsonlHistoryStore |
+| `crates/qraft-tauri/src/tools/mod.rs` | 工具聚合模块(本子计划中为空) |
+| `crates/qraft-tauri/src/lib.rs` | 模块声明与重导出 |
 
 ---
 
 ## Task 0: Cargo.toml 依赖与 panic 策略
 
 **Files:**
-- Modify: `src-tauri/Cargo.toml`
+- Modify: `Cargo.toml`
 
 - [x] **Step 1: 查看当前 Cargo.toml**
 
 ```bash
-cat src-tauri/Cargo.toml
+cat Cargo.toml
 ```
 
 确认 `[package]` 段中 `edition = "2024"`、`name = "qraft"`。若 edition 不是 2024,修改为 `edition = "2024"`。
 
 - [x] **Step 2: 添加 Core 依赖**
 
-在 `src-tauri/Cargo.toml` 的 `[dependencies]` 段追加以下依赖(保留 Tauri 已有依赖不动):
+在 `Cargo.toml` 的 `[dependencies]` 段追加以下依赖(保留 Tauri 已有依赖不动):
 
 ```toml
 [dependencies]
@@ -74,7 +74,7 @@ tempfile = "3.10"
 
 - [x] **Step 3: 添加 panic 策略**
 
-在 `src-tauri/Cargo.toml` 末尾追加(catch_unwind 需要 unwind 策略,见 10-error-handling.md §6.3):
+在 `Cargo.toml` 末尾追加(catch_unwind 需要 unwind 策略,见 10-error-handling.md §6.3):
 
 ```toml
 [profile.dev]
@@ -95,7 +95,7 @@ cargo check -p qraft
 - [x] **Step 5: 提交**
 
 ```bash
-git add src-tauri/Cargo.toml src-tauri/Cargo.lock
+git add Cargo.toml Cargo.lock
 git commit -m "build(core): add Core layer dependencies and panic=unwind profile"
 ```
 
@@ -104,13 +104,13 @@ git commit -m "build(core): add Core layer dependencies and panic=unwind profile
 ## Task 1: error.rs — 错误类型层级
 
 **Files:**
-- Create: `src-tauri/src/lib.rs`(临时声明 core 模块)
-- Create: `src-tauri/src/core/mod.rs`
-- Create: `src-tauri/src/core/error.rs`
+- Create: `crates/qraft-tauri/src/lib.rs`(临时声明 core 模块)
+- Create: `crates/qraft-tauri/src/core/mod.rs`
+- Create: `crates/qraft-tauri/src/core/error.rs`
 
 - [x] **Step 1: 写失败测试**
 
-创建 `src-tauri/src/core/error.rs`,只写入测试模块(实现尚未写,编译应失败):
+创建 `crates/qraft-tauri/src/core/error.rs`,只写入测试模块(实现尚未写,编译应失败):
 
 ```rust
 use serde_json::json;
@@ -208,13 +208,13 @@ mod tests {
 
 - [x] **Step 2: 运行测试验证失败**
 
-先创建临时 `src-tauri/src/lib.rs`:
+先创建临时 `crates/qraft-tauri/src/lib.rs`:
 
 ```rust
 pub mod core;
 ```
 
-再创建 `src-tauri/src/core/mod.rs`:
+再创建 `crates/qraft-tauri/src/core/mod.rs`:
 
 ```rust
 pub mod error;
@@ -230,7 +230,7 @@ cargo test -p qraft core::error -- --nocapture
 
 - [x] **Step 3: 写最小实现**
 
-在 `src-tauri/src/core/error.rs` 测试模块之上插入实现代码:
+在 `crates/qraft-tauri/src/core/error.rs` 测试模块之上插入实现代码:
 
 ```rust
 use std::time::Duration;
@@ -347,7 +347,7 @@ cargo test -p qraft core::error -- --nocapture
 - [x] **Step 5: 提交**
 
 ```bash
-git add src-tauri/src/lib.rs src-tauri/src/core/mod.rs src-tauri/src/core/error.rs
+git add crates/qraft-tauri/src/lib.rs crates/qraft-tauri/src/core/mod.rs crates/qraft-tauri/src/core/error.rs
 git commit -m "feat(core): add ToolError/EngineError/AppError with serde-tagged variants"
 ```
 
@@ -356,12 +356,12 @@ git commit -m "feat(core): add ToolError/EngineError/AppError with serde-tagged 
 ## Task 2: input.rs — ToolInput
 
 **Files:**
-- Create: `src-tauri/src/core/input.rs`
-- Modify: `src-tauri/src/core/mod.rs`
+- Create: `crates/qraft-tauri/src/core/input.rs`
+- Modify: `crates/qraft-tauri/src/core/mod.rs`
 
 - [x] **Step 1: 写失败测试**
 
-创建 `src-tauri/src/core/input.rs`,只写测试模块:
+创建 `crates/qraft-tauri/src/core/input.rs`,只写测试模块:
 
 ```rust
 use std::collections::HashMap;
@@ -459,7 +459,7 @@ mod tests {
 
 - [x] **Step 2: 运行测试验证失败**
 
-更新 `src-tauri/src/core/mod.rs`:
+更新 `crates/qraft-tauri/src/core/mod.rs`:
 
 ```rust
 pub mod error;
@@ -476,7 +476,7 @@ cargo test -p qraft core::input -- --nocapture
 
 - [x] **Step 3: 写最小实现**
 
-在 `src-tauri/src/core/input.rs` 测试模块之上插入实现:
+在 `crates/qraft-tauri/src/core/input.rs` 测试模块之上插入实现:
 
 ```rust
 use std::collections::HashMap;
@@ -533,7 +533,7 @@ cargo test -p qraft core::input -- --nocapture
 - [x] **Step 5: 提交**
 
 ```bash
-git add src-tauri/src/core/input.rs src-tauri/src/core/mod.rs
+git add crates/qraft-tauri/src/core/input.rs crates/qraft-tauri/src/core/mod.rs
 git commit -m "feat(core): add ToolInput with text/file_path/params accessors"
 ```
 
@@ -542,12 +542,12 @@ git commit -m "feat(core): add ToolInput with text/file_path/params accessors"
 ## Task 3: output.rs — ToolOutput
 
 **Files:**
-- Create: `src-tauri/src/core/output.rs`
-- Modify: `src-tauri/src/core/mod.rs`
+- Create: `crates/qraft-tauri/src/core/output.rs`
+- Modify: `crates/qraft-tauri/src/core/mod.rs`
 
 - [x] **Step 1: 写失败测试**
 
-创建 `src-tauri/src/core/output.rs`,只写测试模块:
+创建 `crates/qraft-tauri/src/core/output.rs`,只写测试模块:
 
 ```rust
 use serde_json::{json, Value};
@@ -643,7 +643,7 @@ mod tests {
 
 - [x] **Step 2: 运行测试验证失败**
 
-更新 `src-tauri/src/core/mod.rs`:
+更新 `crates/qraft-tauri/src/core/mod.rs`:
 
 ```rust
 pub mod error;
@@ -661,7 +661,7 @@ cargo test -p qraft core::output -- --nocapture
 
 - [x] **Step 3: 写最小实现**
 
-在 `src-tauri/src/core/output.rs` 测试模块之上插入实现:
+在 `crates/qraft-tauri/src/core/output.rs` 测试模块之上插入实现:
 
 ```rust
 use serde::{Deserialize, Serialize};
@@ -715,7 +715,7 @@ cargo test -p qraft core::output -- --nocapture
 - [x] **Step 5: 提交**
 
 ```bash
-git add src-tauri/src/core/output.rs src-tauri/src/core/mod.rs
+git add crates/qraft-tauri/src/core/output.rs crates/qraft-tauri/src/core/mod.rs
 git commit -m "feat(core): add ToolOutput with OutputMeta and Alert types"
 ```
 
@@ -724,12 +724,12 @@ git commit -m "feat(core): add ToolOutput with OutputMeta and Alert types"
 ## Task 4: tool.rs — Tool trait + ToolMetadata + ToolCategory + StreamingTool + StreamEvent
 
 **Files:**
-- Create: `src-tauri/src/core/tool.rs`
-- Modify: `src-tauri/src/core/mod.rs`
+- Create: `crates/qraft-tauri/src/core/tool.rs`
+- Modify: `crates/qraft-tauri/src/core/mod.rs`
 
 - [x] **Step 1: 写失败测试**
 
-创建 `src-tauri/src/core/tool.rs`,只写测试模块:
+创建 `crates/qraft-tauri/src/core/tool.rs`,只写测试模块:
 
 ```rust
 use serde_json::json;
@@ -832,7 +832,7 @@ mod tests {
 
 - [x] **Step 2: 运行测试验证失败**
 
-更新 `src-tauri/src/core/mod.rs`:
+更新 `crates/qraft-tauri/src/core/mod.rs`:
 
 ```rust
 pub mod error;
@@ -851,7 +851,7 @@ cargo test -p qraft core::tool -- --nocapture
 
 - [x] **Step 3: 写最小实现**
 
-在 `src-tauri/src/core/tool.rs` 测试模块之上插入实现:
+在 `crates/qraft-tauri/src/core/tool.rs` 测试模块之上插入实现:
 
 ```rust
 use async_trait::async_trait;
@@ -928,14 +928,14 @@ pub enum StreamEvent {
 }
 ```
 
-注意:`tool.rs` 引用了 `crate::core::context::ToolContext`,该模块在 Task 5 才实现。为了让 Task 4 的测试独立编译通过,需先创建一个临时的 `src-tauri/src/core/context.rs` 占位文件:
+注意:`tool.rs` 引用了 `crate::core::context::ToolContext`,该模块在 Task 5 才实现。为了让 Task 4 的测试独立编译通过,需先创建一个临时的 `crates/qraft-tauri/src/core/context.rs` 占位文件:
 
 ```rust
 // 占位:Task 5 将填充完整实现
 pub struct ToolContext;
 ```
 
-并更新 `src-tauri/src/core/mod.rs`:
+并更新 `crates/qraft-tauri/src/core/mod.rs`:
 
 ```rust
 pub mod context;
@@ -956,7 +956,7 @@ cargo test -p qraft core::tool -- --nocapture
 - [x] **Step 5: 提交**
 
 ```bash
-git add src-tauri/src/core/tool.rs src-tauri/src/core/context.rs src-tauri/src/core/mod.rs
+git add crates/qraft-tauri/src/core/tool.rs crates/qraft-tauri/src/core/context.rs crates/qraft-tauri/src/core/mod.rs
 git commit -m "feat(core): add Tool/StreamingTool traits, ToolMetadata, StreamEvent"
 ```
 
@@ -965,11 +965,11 @@ git commit -m "feat(core): add Tool/StreamingTool traits, ToolMetadata, StreamEv
 ## Task 5: context.rs — ToolContext + HistorySink + HistoryEntry
 
 **Files:**
-- Modify: `src-tauri/src/core/context.rs`(替换 Task 4 的占位)
+- Modify: `crates/qraft-tauri/src/core/context.rs`(替换 Task 4 的占位)
 
 - [x] **Step 1: 写失败测试**
 
-将 `src-tauri/src/core/context.rs` 内容替换为以下测试模块(覆盖占位实现):
+将 `crates/qraft-tauri/src/core/context.rs` 内容替换为以下测试模块(覆盖占位实现):
 
 ```rust
 use std::sync::Arc;
@@ -1103,7 +1103,7 @@ cargo test -p qraft core::context -- --nocapture
 
 - [x] **Step 3: 写最小实现**
 
-在 `src-tauri/src/core/context.rs` 测试模块之上插入实现(替换占位):
+在 `crates/qraft-tauri/src/core/context.rs` 测试模块之上插入实现(替换占位):
 
 ```rust
 use std::sync::Arc;
@@ -1155,7 +1155,7 @@ cargo test -p qraft core::context -- --nocapture
 - [x] **Step 5: 提交**
 
 ```bash
-git add src-tauri/src/core/context.rs
+git add crates/qraft-tauri/src/core/context.rs
 git commit -m "feat(core): add ToolContext, HistorySink trait, HistoryEntry"
 ```
 
@@ -1164,12 +1164,12 @@ git commit -m "feat(core): add ToolContext, HistorySink trait, HistoryEntry"
 ## Task 6: registry.rs — ToolRegistry + inventory 注册
 
 **Files:**
-- Create: `src-tauri/src/core/registry.rs`
-- Modify: `src-tauri/src/core/mod.rs`
+- Create: `crates/qraft-tauri/src/core/registry.rs`
+- Modify: `crates/qraft-tauri/src/core/mod.rs`
 
 - [x] **Step 1: 写失败测试**
 
-创建 `src-tauri/src/core/registry.rs`,只写测试模块:
+创建 `crates/qraft-tauri/src/core/registry.rs`,只写测试模块:
 
 ```rust
 use async_trait::async_trait;
@@ -1262,7 +1262,7 @@ mod tests {
 
 - [x] **Step 2: 运行测试验证失败**
 
-更新 `src-tauri/src/core/mod.rs`:
+更新 `crates/qraft-tauri/src/core/mod.rs`:
 
 ```rust
 pub mod context;
@@ -1283,7 +1283,7 @@ cargo test -p qraft core::registry -- --nocapture
 
 - [x] **Step 3: 写最小实现**
 
-在 `src-tauri/src/core/registry.rs` 测试模块之上插入实现:
+在 `crates/qraft-tauri/src/core/registry.rs` 测试模块之上插入实现:
 
 ```rust
 use std::collections::HashMap;
@@ -1378,7 +1378,7 @@ cargo test -p qraft core::registry -- --nocapture
 - [x] **Step 5: 提交**
 
 ```bash
-git add src-tauri/src/core/registry.rs src-tauri/src/core/mod.rs
+git add crates/qraft-tauri/src/core/registry.rs crates/qraft-tauri/src/core/mod.rs
 git commit -m "feat(core): add ToolRegistry with inventory-based compile-time registration"
 ```
 
@@ -1387,12 +1387,12 @@ git commit -m "feat(core): add ToolRegistry with inventory-based compile-time re
 ## Task 7: executor.rs — ToolExecutor
 
 **Files:**
-- Create: `src-tauri/src/core/executor.rs`
-- Modify: `src-tauri/src/core/mod.rs`
+- Create: `crates/qraft-tauri/src/core/executor.rs`
+- Modify: `crates/qraft-tauri/src/core/mod.rs`
 
 - [x] **Step 1: 写失败测试**
 
-创建 `src-tauri/src/core/executor.rs`,只写测试模块:
+创建 `crates/qraft-tauri/src/core/executor.rs`,只写测试模块:
 
 ```rust
 use std::sync::Arc;
@@ -1572,7 +1572,7 @@ mod tests {
 
 - [x] **Step 2: 运行测试验证失败**
 
-更新 `src-tauri/src/core/mod.rs`:
+更新 `crates/qraft-tauri/src/core/mod.rs`:
 
 ```rust
 pub mod context;
@@ -1594,7 +1594,7 @@ cargo test -p qraft core::executor -- --nocapture
 
 - [x] **Step 3: 写最小实现**
 
-在 `src-tauri/src/core/executor.rs` 测试模块之上插入实现:
+在 `crates/qraft-tauri/src/core/executor.rs` 测试模块之上插入实现:
 
 ```rust
 use std::panic::AssertUnwindSafe;
@@ -1691,7 +1691,7 @@ cargo test -p qraft core::executor -- --nocapture
 - [x] **Step 5: 提交**
 
 ```bash
-git add src-tauri/src/core/executor.rs src-tauri/src/core/mod.rs
+git add crates/qraft-tauri/src/core/executor.rs crates/qraft-tauri/src/core/mod.rs
 git commit -m "feat(core): add ToolExecutor with timeout/cancel/panic isolation"
 ```
 
@@ -1700,12 +1700,12 @@ git commit -m "feat(core): add ToolExecutor with timeout/cancel/panic isolation"
 ## Task 8: store/mod.rs — ProjectDirs 基目录
 
 **Files:**
-- Create: `src-tauri/src/store/mod.rs`
-- Modify: `src-tauri/src/lib.rs`
+- Create: `crates/qraft-tauri/src/store/mod.rs`
+- Modify: `crates/qraft-tauri/src/lib.rs`
 
 - [x] **Step 1: 写失败测试**
 
-创建 `src-tauri/src/store/mod.rs`,只写测试模块:
+创建 `crates/qraft-tauri/src/store/mod.rs`,只写测试模块:
 
 ```rust
 use std::path::PathBuf;
@@ -1763,7 +1763,7 @@ mod tests {
 
 - [x] **Step 2: 运行测试验证失败**
 
-更新 `src-tauri/src/lib.rs`:
+更新 `crates/qraft-tauri/src/lib.rs`:
 
 ```rust
 pub mod core;
@@ -1780,7 +1780,7 @@ cargo test -p qraft store::tests -- --nocapture
 
 - [x] **Step 3: 写最小实现**
 
-在 `src-tauri/src/store/mod.rs` 测试模块之上插入实现:
+在 `crates/qraft-tauri/src/store/mod.rs` 测试模块之上插入实现:
 
 ```rust
 use std::path::PathBuf;
@@ -1824,7 +1824,7 @@ cargo test -p qraft store::tests -- --nocapture
 - [x] **Step 5: 提交**
 
 ```bash
-git add src-tauri/src/store/mod.rs src-tauri/src/lib.rs
+git add crates/qraft-tauri/src/store/mod.rs crates/qraft-tauri/src/lib.rs
 git commit -m "feat(store): add ProjectDirs-based config/history/workspace path resolution"
 ```
 
@@ -1833,12 +1833,12 @@ git commit -m "feat(store): add ProjectDirs-based config/history/workspace path 
 ## Task 9: store/config.rs — ConfigStore trait + JsonConfigStore
 
 **Files:**
-- Create: `src-tauri/src/store/config.rs`
-- Modify: `src-tauri/src/store/mod.rs`
+- Create: `crates/qraft-tauri/src/store/config.rs`
+- Modify: `crates/qraft-tauri/src/store/mod.rs`
 
 - [x] **Step 1: 写失败测试**
 
-创建 `src-tauri/src/store/config.rs`,只写测试模块:
+创建 `crates/qraft-tauri/src/store/config.rs`,只写测试模块:
 
 ```rust
 use std::collections::HashMap;
@@ -1943,7 +1943,7 @@ mod tests {
 
 - [x] **Step 2: 运行测试验证失败**
 
-更新 `src-tauri/src/store/mod.rs`:
+更新 `crates/qraft-tauri/src/store/mod.rs`:
 
 ```rust
 pub mod config;
@@ -1983,7 +1983,7 @@ cargo test -p qraft store::config -- --nocapture
 
 - [x] **Step 3: 写最小实现**
 
-在 `src-tauri/src/store/config.rs` 测试模块之上插入实现:
+在 `crates/qraft-tauri/src/store/config.rs` 测试模块之上插入实现:
 
 ```rust
 use std::collections::HashMap;
@@ -2201,7 +2201,7 @@ cargo test -p qraft store::config -- --nocapture
 - [x] **Step 5: 提交**
 
 ```bash
-git add src-tauri/src/store/config.rs src-tauri/src/store/mod.rs
+git add crates/qraft-tauri/src/store/config.rs crates/qraft-tauri/src/store/mod.rs
 git commit -m "feat(store): add ConfigStore trait and JsonConfigStore with atomic writes"
 ```
 
@@ -2210,12 +2210,12 @@ git commit -m "feat(store): add ConfigStore trait and JsonConfigStore with atomi
 ## Task 10: store/history.rs — HistoryStore
 
 **Files:**
-- Create: `src-tauri/src/store/history.rs`
-- Modify: `src-tauri/src/store/mod.rs`
+- Create: `crates/qraft-tauri/src/store/history.rs`
+- Modify: `crates/qraft-tauri/src/store/mod.rs`
 
 - [x] **Step 1: 写失败测试**
 
-创建 `src-tauri/src/store/history.rs`,只写测试模块:
+创建 `crates/qraft-tauri/src/store/history.rs`,只写测试模块:
 
 ```rust
 use std::path::PathBuf;
@@ -2319,7 +2319,7 @@ mod tests {
 
 - [x] **Step 2: 运行测试验证失败**
 
-更新 `src-tauri/src/store/mod.rs`(在 `pub mod config;` 后加一行):
+更新 `crates/qraft-tauri/src/store/mod.rs`(在 `pub mod config;` 后加一行):
 
 ```rust
 pub mod config;
@@ -2336,7 +2336,7 @@ cargo test -p qraft store::history -- --nocapture
 
 - [x] **Step 3: 写最小实现**
 
-在 `src-tauri/src/store/history.rs` 测试模块之上插入实现:
+在 `crates/qraft-tauri/src/store/history.rs` 测试模块之上插入实现:
 
 ```rust
 use std::path::{Path, PathBuf};
@@ -2445,7 +2445,7 @@ cargo test -p qraft store::history -- --nocapture
 - [x] **Step 5: 提交**
 
 ```bash
-git add src-tauri/src/store/history.rs src-tauri/src/store/mod.rs
+git add crates/qraft-tauri/src/store/history.rs crates/qraft-tauri/src/store/mod.rs
 git commit -m "feat(store): add HistoryStore trait and JsonlHistoryStore with append-only writes"
 ```
 
@@ -2454,12 +2454,12 @@ git commit -m "feat(store): add HistoryStore trait and JsonlHistoryStore with ap
 ## Task 11: lib.rs — 模块导出与整体验证
 
 **Files:**
-- Create: `src-tauri/src/tools/mod.rs`(空模块)
-- Modify: `src-tauri/src/lib.rs`
+- Create: `crates/qraft-tauri/src/tools/mod.rs`(空模块)
+- Modify: `crates/qraft-tauri/src/lib.rs`
 
 - [x] **Step 1: 写失败测试**
 
-更新 `src-tauri/src/lib.rs` 为以下内容(声明所有模块 + 重导出):
+更新 `crates/qraft-tauri/src/lib.rs` 为以下内容(声明所有模块 + 重导出):
 
 ```rust
 pub mod core;
@@ -2526,7 +2526,7 @@ mod tests {
 }
 ```
 
-创建空的 `src-tauri/src/tools/mod.rs`:
+创建空的 `crates/qraft-tauri/src/tools/mod.rs`:
 
 ```rust
 // 工具实现模块(P0 工具将在 05-p0-tools.md 中填充)
@@ -2542,7 +2542,7 @@ cargo test -p qraft --lib -- --nocapture
 
 - [x] **Step 3: 修正 lib.rs 与 core/mod.rs**
 
-更新 `src-tauri/src/core/mod.rs` 添加重导出:
+更新 `crates/qraft-tauri/src/core/mod.rs` 添加重导出:
 
 ```rust
 pub mod context;
@@ -2562,7 +2562,7 @@ pub use registry::{StreamingEntry, ToolEntry, ToolRegistry};
 pub use tool::{StreamEvent, StreamingTool, Tool, ToolCategory, ToolMetadata};
 ```
 
-修正 `src-tauri/src/lib.rs` 中的宏重导出(Rust 中 `pub use crate::macro_name` 需用 `pub use ::crate_name::macro_name` 或直接 `pub use macro_name`):
+修正 `crates/qraft-tauri/src/lib.rs` 中的宏重导出(Rust 中 `pub use crate::macro_name` 需用 `pub use ::crate_name::macro_name` 或直接 `pub use macro_name`):
 
 ```rust
 pub mod core;
@@ -2646,7 +2646,7 @@ cargo fmt -p qraft --check
 - [x] **Step 5: 提交**
 
 ```bash
-git add src-tauri/src/lib.rs src-tauri/src/core/mod.rs src-tauri/src/tools/mod.rs
+git add crates/qraft-tauri/src/lib.rs crates/qraft-tauri/src/core/mod.rs crates/qraft-tauri/src/tools/mod.rs
 git commit -m "feat(core): finalize module exports and lib.rs re-exports"
 ```
 

@@ -3,7 +3,7 @@
 > 日期：2026-12-05 · 基线：`main` @ `8c05022`（43 工具视图已接入，壳层部分完成）
 > 上游：`00-master-plan.md`（架构/验收）、`01-ui-parity-inventory.md`（台账）、`04-capability-decision-table.md`（能力决策）、`05-execution-plan.md`（首轮执行）
 > 本文件替代 `05` 作为**当前开工基线**：05 的 P1–P5 已完成，本轮聚焦 P6–P9 的真实差距。
-> 基准：布局/交互以 Qraft Tauri 壳（`src/` + `src-tauri`）为准；组件、视觉与性能范式以 `C:\Develop\project\00_AI\Argus` 为唯一参照。
+> 基准：布局/交互以 Qraft Tauri 壳（`apps/desktop/src/` + `apps/desktop/src-tauri`）为准；组件、视觉与性能范式以 `C:\Develop\project\00_AI\Argus` 为唯一参照。
 
 ---
 
@@ -133,7 +133,7 @@
 每个 P 阶段结束：
 
 ```bash
-cd src-tauri && cargo fmt --check && cargo clippy -p qraft-gpui --all-targets -- -D warnings && cargo test -p qraft-gpui
+cd apps/desktop/src-tauri && cargo fmt --check && cargo clippy -p qraft-gpui --all-targets -- -D warnings && cargo test -p qraft-gpui
 cd .. && node scripts/check-gpui-tools.mjs && node scripts/gen-gpui-i18n.mjs --check && node scripts/gen-gpui-theme.mjs --check
 ```
 

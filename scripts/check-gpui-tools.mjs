@@ -3,9 +3,9 @@
  * GPUI 工具覆盖校验（CI 门禁用）。
  *
  * 真相源：
- * - `src/lib/tool-catalog.ts` 的目录条目（id + special 标记）
- * - `src-tauri/qraft-gpui/src/ui/tools/mod.rs` 的 `tool_views!` 注册表
- * - `src-tauri/qraft-gpui/src/catalog/generated.rs` 的 CUT_TOOL_IDS（第十八轮起为空）
+ * - `apps/desktop/src/lib/tool-catalog.ts` 的目录条目（id + special 标记）
+ * - `apps/desktop-gpui/src/ui/tools/mod.rs` 的 `tool_views!` 注册表
+ * - `apps/desktop-gpui/src/catalog/generated.rs` 的 CUT_TOOL_IDS（第十八轮起为空）
  *
  * 校验：每个非 special 且未砍掉的工具 id 必须在 GPUI 注册表出现；
  * 注册表不得出现目录之外的 id。退出码非 0 即失败。
@@ -15,9 +15,9 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const catalogPath = resolve(root, 'src/lib/tool-catalog.ts');
-const modPath = resolve(root, 'src-tauri/qraft-gpui/src/ui/tools/mod.rs');
-const generatedPath = resolve(root, 'src-tauri/qraft-gpui/src/catalog/generated.rs');
+const catalogPath = resolve(root, 'apps/desktop/src/lib/tool-catalog.ts');
+const modPath = resolve(root, 'apps/desktop-gpui/src/ui/tools/mod.rs');
+const generatedPath = resolve(root, 'apps/desktop-gpui/src/catalog/generated.rs');
 
 for (const path of [catalogPath, modPath, generatedPath]) {
   if (!existsSync(path)) {

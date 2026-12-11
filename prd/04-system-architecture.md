@@ -133,7 +133,7 @@ flowchart TB
 
 ### 3.2 模块划分
 
-#### React UI 模块（`src/`）
+#### React UI 模块（`apps/desktop/src/`）
 
 | 模块 | 职责 | 关键文件 |
 |------|------|----------|
@@ -146,7 +146,7 @@ flowchart TB
 | `types/` | TypeScript 类型定义 | 与 Rust 类型一一对应 |
 | `styles/` | 全局样式 | `globals.css` |
 
-#### Tauri Shell 模块（`src-tauri/src/commands/`）
+#### Tauri Shell 模块（`crates/qraft-tauri/src/commands/`）
 
 | 模块 | 职责 |
 |------|------|
@@ -156,7 +156,7 @@ flowchart TB
 | `commands/clipboard.rs` | `clipboard_read` / `clipboard_write` |
 | `commands/fs.rs` | `fs_read_file` / `fs_write_file`（受权限管控） |
 
-#### Rust Core 模块（独立 crate `src-tauri/qraft-core/`，Tauri-free）
+#### Rust Core 模块（独立 crate `crates/qraft-core/`，Tauri-free）
 
 | 模块 | 职责 |
 |------|------|
@@ -166,8 +166,8 @@ flowchart TB
 | `qraft-core/src/core/error.rs` | `ToolError` / `EngineError` 错误类型 |
 | `qraft-core/src/core/context.rs` | `ToolContext`、`HistorySink` trait |
 | `qraft-core/src/tools/*.rs` | 具体工具实现（每工具一文件） |
-| `src/store/config.rs` | `ConfigStore` 配置读写（Tauri 壳侧） |
-| `src/store/history.rs` | `HistoryStore` 历史读写（Tauri 壳侧） |
+| `apps/desktop/src/store/config.rs` | `ConfigStore` 配置读写（Tauri 壳侧） |
+| `apps/desktop/src/store/history.rs` | `HistoryStore` 历史读写（Tauri 壳侧） |
 
 ### 3.3 进程模型
 
@@ -458,7 +458,7 @@ sequenceDiagram
 >
 > 1. **优先用 `ts-rs` crate** 自动从 Rust 类型生成 TypeScript 类型
 > 2. **无法自动生成的**（如复杂 enum）手工维护，并在 PR Review 中检查
-> 3. **CI 校验**：构建时运行 `cargo test --features export-ts`，对比生成结果与 `src/types/` 内容，不一致则失败
+> 3. **CI 校验**：构建时运行 `cargo test --features export-ts`，对比生成结果与 `apps/desktop/src/types/` 内容，不一致则失败
 
 ### 6.2 主线程阻塞约束
 

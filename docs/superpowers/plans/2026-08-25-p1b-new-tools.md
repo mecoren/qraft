@@ -13,10 +13,10 @@
 - 命令:`pnpm test -- <path>` / `pnpm typecheck` / `pnpm lint`
 - 提交:conventional commits 中文;一工具一提交
 - 注册点清单(每个工具必做,缺一会被既有测试拦截):
-  1. `src/tools/<Component>.tsx` 组件(命名导出,`ToolProps` 契约)
-  2. `src/tools/registry.ts` 追加 `registerTool('<id>', () => import('./<Component>').then(m => ({ default: m.<Component> })))`
-  3. `src/lib/tool-catalog.ts` 追加 CatalogEntry(id/name/description/category/icon/keywords,**无 backendId**)
-  4. `src/lib/search-anchors.ts` 的 TOOL_ANCHORS 追加 ≥1 锚点(search-index.test 强制)
+  1. `apps/desktop/src/tools/<Component>.tsx` 组件(命名导出,`ToolProps` 契约)
+  2. `apps/desktop/src/tools/registry.ts` 追加 `registerTool('<id>', () => import('./<Component>').then(m => ({ default: m.<Component> })))`
+  3. `apps/desktop/src/lib/tool-catalog.ts` 追加 CatalogEntry(id/name/description/category/icon/keywords,**无 backendId**)
+  4. `apps/desktop/src/lib/search-anchors.ts` 的 TOOL_ANCHORS 追加 ≥1 锚点(search-index.test 强制)
 - UI 文案中文;effect 内禁止同步 setState
 
 ---
@@ -25,13 +25,13 @@
 
 **Files:**
 
-- Create: `src/tools/TextStatistics.tsx`
+- Create: `apps/desktop/src/tools/TextStatistics.tsx`
 - Modify: registry.ts / tool-catalog.ts / search-anchors.ts
-- Test: `src/tools/TextStatistics.test.tsx`
+- Test: `apps/desktop/src/tools/TextStatistics.test.tsx`
 
 - [ ] **Step 1: 写失败测试**
 
-创建 `src/tools/TextStatistics.test.tsx`:
+创建 `apps/desktop/src/tools/TextStatistics.test.tsx`:
 
 ```tsx
 import { describe, expect, it } from 'vitest';
@@ -64,12 +64,12 @@ describe('TextStatistics', () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `pnpm test -- src/tools/TextStatistics.test.tsx`
+Run: `pnpm test -- apps/desktop/src/tools/TextStatistics.test.tsx`
 Expected: FAIL(模块不存在)
 
 - [ ] **Step 3: 实现**
 
-创建 `src/tools/TextStatistics.tsx`:
+创建 `apps/desktop/src/tools/TextStatistics.tsx`:
 
 ```tsx
 /**
@@ -194,12 +194,12 @@ anchors(search-anchors.ts TOOL_ANCHORS):
 
 - [ ] **Step 4: 验证**
 
-Run: `pnpm test -- src/tools/TextStatistics.test.tsx src/lib/search-index.test.ts && pnpm typecheck && pnpm lint`
+Run: `pnpm test -- apps/desktop/src/tools/TextStatistics.test.tsx apps/desktop/src/lib/search-index.test.ts && pnpm typecheck && pnpm lint`
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/tools/TextStatistics.tsx src/tools/TextStatistics.test.tsx src/tools/registry.ts src/lib/tool-catalog.ts src/lib/search-anchors.ts
+git add apps/desktop/src/tools/TextStatistics.tsx apps/desktop/src/tools/TextStatistics.test.tsx apps/desktop/src/tools/registry.ts apps/desktop/src/lib/tool-catalog.ts apps/desktop/src/lib/search-anchors.ts
 git commit -m "feat(tools): 新增文本统计工具(字符/词数/行数/字节)"
 ```
 
@@ -209,7 +209,7 @@ git commit -m "feat(tools): 新增文本统计工具(字符/词数/行数/字节
 
 **Files:**
 
-- Create: `src/tools/UlidGenerator.tsx`;Modify: 三处注册;Test: `src/tools/UlidGenerator.test.tsx`
+- Create: `apps/desktop/src/tools/UlidGenerator.tsx`;Modify: 三处注册;Test: `apps/desktop/src/tools/UlidGenerator.test.tsx`
 - 额外:`tool-catalog.ts` 中 uuid_generator 条目的 keywords 移除 `'ulid'`(搜索归新工具)
 
 - [ ] **Step 1: 写失败测试**
@@ -247,11 +247,11 @@ describe('UlidGenerator', () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `pnpm test -- src/tools/UlidGenerator.test.tsx` → FAIL
+Run: `pnpm test -- apps/desktop/src/tools/UlidGenerator.test.tsx` → FAIL
 
 - [ ] **Step 3: 实现**
 
-创建 `src/tools/UlidGenerator.tsx`(核心:48bit ms 时间戳 + 80bit 随机,Crockford Base32):
+创建 `apps/desktop/src/tools/UlidGenerator.tsx`(核心:48bit ms 时间戳 + 80bit 随机,Crockford Base32):
 
 ```tsx
 /** ULID 生成器 —— 纯前端 crypto.getRandomValues,按毫秒时间戳有序。 */
@@ -357,12 +357,12 @@ anchors:`'ulid_generator:config': ['ULID']`。uuid_generator keywords 删 `'ulid
 
 - [ ] **Step 4: 验证**
 
-Run: `pnpm test -- src/tools/UlidGenerator.test.tsx src/lib/search-index.test.ts && pnpm typecheck && pnpm lint`
+Run: `pnpm test -- apps/desktop/src/tools/UlidGenerator.test.tsx apps/desktop/src/lib/search-index.test.ts && pnpm typecheck && pnpm lint`
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add -A src/tools src/lib
+git add -A apps/desktop/src/tools apps/desktop/src/lib
 git commit -m "feat(tools): 新增 ULID 生成器(Crockford Base32,时间有序)"
 ```
 
@@ -370,7 +370,7 @@ git commit -m "feat(tools): 新增 ULID 生成器(Crockford Base32,时间有序)
 
 ### Task 3: Basic Auth 生成器(basic_auth_generator)
 
-**Files:** Create `src/tools/BasicAuthGenerator.tsx` + 三处注册 + Test
+**Files:** Create `apps/desktop/src/tools/BasicAuthGenerator.tsx` + 三处注册 + Test
 
 - [ ] **Step 1: 写失败测试**
 
@@ -403,7 +403,7 @@ describe('BasicAuthGenerator', () => {
 });
 ```
 
-- [ ] **Step 2: 运行失败** → `pnpm test -- src/tools/BasicAuthGenerator.test.tsx` FAIL
+- [ ] **Step 2: 运行失败** → `pnpm test -- apps/desktop/src/tools/BasicAuthGenerator.test.tsx` FAIL
 
 - [ ] **Step 3: 实现**(单列布局,两个 LineEditor/Input + 只读输出)
 
@@ -474,7 +474,7 @@ catalog(icon `KeyRound`,category `'encoder'`,keywords `['basic auth','authorizat
 
 ### Task 4: IPv4 子网计算器(ipv4_subnet_calculator)
 
-**Files:** Create `src/tools/Ipv4SubnetCalculator.tsx` + 三处注册 + Test
+**Files:** Create `apps/desktop/src/tools/Ipv4SubnetCalculator.tsx` + 三处注册 + Test
 
 - [ ] **Step 1: 写失败测试**
 
@@ -654,7 +654,7 @@ catalog(icon `Network`,category `'converter'`,keywords `['subnet','cidr','netmas
 
 ### Task 5: JSON↔CSV 转换器(json_csv_converter)
 
-**Files:** Create `src/tools/JsonCsvConverter.tsx`(含 csv 序列化/状态机解析纯函数)+ 三处注册 + Test
+**Files:** Create `apps/desktop/src/tools/JsonCsvConverter.tsx`(含 csv 序列化/状态机解析纯函数)+ 三处注册 + Test
 
 - [ ] **Step 1: 写失败测试**
 
@@ -879,7 +879,7 @@ function SendToMenuFallback(): null {
 
 catalog(icon `Table2`,category `'converter'`,keywords `['csv','excel','表格']`),anchors `['JSON CSV','转换']`。
 
-- [ ] **Step 4–5:** `pnpm test -- src/tools/JsonCsvConverter.test.tsx src/lib/search-index.test.ts && pnpm typecheck && pnpm lint`;`git commit -m "feat(tools): 新增 JSON↔CSV 转换器(RFC 4180)"`
+- [ ] **Step 4–5:** `pnpm test -- apps/desktop/src/tools/JsonCsvConverter.test.tsx apps/desktop/src/lib/search-index.test.ts && pnpm typecheck && pnpm lint`;`git commit -m "feat(tools): 新增 JSON↔CSV 转换器(RFC 4180)"`
 
 ---
 

@@ -64,7 +64,7 @@ Qraft 项目的 design token 体系在颜色/圆角/阴影层面已较完善，�
 
 ### 2.7 快捷键体系（P1）
 
-- **FR-7.1**：新建 `src/hooks/useShortcut.ts`，实现 PRD [15-ui-design-system.md:440-462](../15-ui-design-system.md) 规定的 `useShortcut(key, handler, deps)` API。
+- **FR-7.1**：新建 `apps/desktop/src/hooks/useShortcut.ts`，实现 PRD [15-ui-design-system.md:440-462](../15-ui-design-system.md) 规定的 `useShortcut(key, handler, deps)` API。
 - **FR-7.2**：在 [App.tsx](../../src/App.tsx) 中实现 8 个缺失快捷键：
   - Ctrl+, 打开设置
   - Ctrl+P 切换工具（打开命令面板）
@@ -81,7 +81,7 @@ Qraft 项目的 design token 体系在颜色/圆角/阴影层面已较完善，�
 
 - **FR-8.1**：[DiffView.tsx:24](../../src/tools/text-compare/DiffView.tsx) `rounded-[2px]` → `rounded-sm`。
 - **FR-8.2**：[WelcomePage.tsx:83](../../src/pages/WelcomePage.tsx) `text-[26px]` → `text-hero`（见 FR-2.1）。
-- **FR-8.3**：新建 `src/lib/icon-constants.ts`，导出 `ICON_STROKE_WIDTH = 1.75`，替换 5 处重复。
+- **FR-8.3**：新建 `apps/desktop/src/lib/icon-constants.ts`，导出 `ICON_STROKE_WIDTH = 1.75`，替换 5 处重复。
 
 ### 2.9 PRD 文档同步（P3）
 
@@ -118,7 +118,7 @@ Qraft 项目的 design token 体系在颜色/圆角/阴影层面已较完善，�
 | `pnpm run lint` | exit 0，0 errors（warnings 允许） |
 | `pnpm run typecheck` | exit 0 |
 | `pnpm run test` | 141+ 测试全绿 |
-| `cd src-tauri && cargo test` | 197+ 测试全绿 |
+| `cd apps/desktop/src-tauri && cargo test` | 197+ 测试全绿 |
 | `text-[13px]` 出现次数 | 0（业务文件中） |
 | `text-[11px]` 出现次数 | 0（业务文件中） |
 | `text-[26px]` 出现次数 | 0 |

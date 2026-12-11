@@ -63,7 +63,7 @@
 
 ### 2.5 快捷键：useShortcut hook + 全局 keydown 监听
 
-**决策**：新建 `src/hooks/useShortcut.ts`，导出 `useShortcut(key, handler, deps)` hook。App.tsx 中使用多个 `useShortcut` 调用注册 10 个快捷键。
+**决策**：新建 `apps/desktop/src/hooks/useShortcut.ts`，导出 `useShortcut(key, handler, deps)` hook。App.tsx 中使用多个 `useShortcut` 调用注册 10 个快捷键。
 
 **API 设计**：
 ```typescript
@@ -134,13 +134,13 @@ function useShortcut(key: ShortcutKey, handler: () => void, deps: readonly unkno
 2. 业务组件 `duration-150` → `duration-fast`、`duration-200` → `duration-base`
 
 ### 步骤 7：快捷键体系
-1. 新建 [src/hooks/useShortcut.ts](../../src/hooks/useShortcut.ts)
+1. 新建 [apps/desktop/src/hooks/useShortcut.ts](../../src/hooks/useShortcut.ts)
 2. 在 [App.tsx](../../src/App.tsx) 注册 6 个导航快捷键 + Esc 全局关闭
 3. 工具操作类快捷键标注 TODO(v1.1)
 
 ### 步骤 8：零散硬编码
 1. [DiffView.tsx](../../src/tools/text-compare/DiffView.tsx) `rounded-[2px]` → `rounded-sm`
-2. 新建 [src/lib/icon-constants.ts](../../src/lib/icon-constants.ts)，替换 5 处 `strokeWidth={1.75}`
+2. 新建 [apps/desktop/src/lib/icon-constants.ts](../../src/lib/icon-constants.ts)，替换 5 处 `strokeWidth={1.75}`
 
 ### 步骤 9：PRD 文档同步
 1. 更新 [18-known-issues.md](../18-known-issues.md) 与 [19-roadmap.md](../19-roadmap.md)

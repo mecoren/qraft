@@ -45,20 +45,20 @@
 | `tailwind.config.ts` | Tailwind CSS 配置(darkMode class) |
 | `postcss.config.js` | PostCSS 配置(tailwind + autoprefixer) |
 | `index.html` | Vite 入口 HTML |
-| `src/main.tsx` | React 入口 |
-| `src/App.tsx` | 根组件(Hello World) |
-| `src/vite-env.d.ts` | Vite 类型声明 |
-| `src/styles/globals.css` | 全局样式(Tailwind 指令) |
-| `src-tauri/rust-toolchain.toml` | Rust 工具链锁定 |
-| `src-tauri/rustfmt.toml` | Rust 格式化规则 |
-| `src-tauri/clippy.toml` | Clippy MSRV 配置 |
-| `src-tauri/Cargo.toml` | Rust 依赖清单(Tauri + plugins) |
-| `src-tauri/Cargo.lock` | Cargo 锁文件(生成) |
-| `src-tauri/build.rs` | Tauri 构建脚本 |
-| `src-tauri/tauri.conf.json` | Tauri 应用配置(CSP + bundle + window) |
-| `src-tauri/capabilities/default.json` | Tauri V2 权限配置 |
-| `src-tauri/src/main.rs` | Rust 入口 |
-| `src-tauri/src/lib.rs` | Rust 库(Tauri Builder + 插件注册) |
+| `apps/desktop/src/main.tsx` | React 入口 |
+| `apps/desktop/src/App.tsx` | 根组件(Hello World) |
+| `apps/desktop/src/vite-env.d.ts` | Vite 类型声明 |
+| `apps/desktop/src/styles/globals.css` | 全局样式(Tailwind 指令) |
+| `rust-toolchain.toml` | Rust 工具链锁定 |
+| `rustfmt.toml` | Rust 格式化规则 |
+| `clippy.toml` | Clippy MSRV 配置 |
+| `Cargo.toml` | Rust 依赖清单(Tauri + plugins) |
+| `Cargo.lock` | Cargo 锁文件(生成) |
+| `apps/desktop/src-tauri/build.rs` | Tauri 构建脚本 |
+| `apps/desktop/src-tauri/tauri.conf.json` | Tauri 应用配置(CSP + bundle + window) |
+| `apps/desktop/src-tauri/capabilities/default.json` | Tauri V2 权限配置 |
+| `crates/qraft-tauri/src/main.rs` | Rust 入口 |
+| `crates/qraft-tauri/src/lib.rs` | Rust 库(Tauri Builder + 插件注册) |
 | `.github/workflows/ci.yml` | GitHub Actions CI 工作流 |
 | `.github/PULL_REQUEST_TEMPLATE.md` | PR 模板 |
 | `README.md` | 项目说明与开发指南 |
@@ -68,7 +68,7 @@
 ## Task 1: 创建 Monorepo 根目录结构
 
 **Files:**
-- Create: `src-tauri/src/`、`src-tauri/capabilities/`、`src-tauri/icons/`、`src-tauri/tests/fixtures/`、`src-tauri/benches/`、`src/components/ui/`、`src/tools/`、`src/store/`、`src/hooks/`、`src/lib/`、`src/types/`、`src/styles/`、`scripts/`、`docs/`、`.github/workflows/`
+- Create: `crates/qraft-tauri/src/`、`apps/desktop/src-tauri/capabilities/`、`apps/desktop/src-tauri/icons/`、`crates/qraft-tauri/tests/fixtures/`、`crates/qraft-tauri/benches/`、`apps/desktop/src/components/ui/`、`apps/desktop/src/tools/`、`apps/desktop/src/store/`、`apps/desktop/src/hooks/`、`apps/desktop/src/lib/`、`apps/desktop/src/types/`、`apps/desktop/src/styles/`、`scripts/`、`docs/`、`.github/workflows/`
 - Create: 各空目录下的 `.gitkeep`
 
 - [x] **Step 1: 创建目录树**
@@ -76,7 +76,7 @@
 在项目根目录 `d:\DevTools\project\qraft` 下执行(PowerShell):
 
 ```powershell
-New-Item -ItemType Directory -Force -Path src-tauri/src/commands, src-tauri/src/core, src-tauri/src/store, src-tauri/src/tools, src-tauri/capabilities, src-tauri/icons, src-tauri/tests/fixtures, src-tauri/benches, src/components/ui, src/tools, src/store, src/hooks, src/lib, src/types, src/styles, scripts, docs, .github/workflows
+New-Item -ItemType Directory -Force -Path crates/qraft-tauri/src/commands, crates/qraft-tauri/src/core, crates/qraft-tauri/src/store, crates/qraft-tauri/src/tools, apps/desktop/src-tauri/capabilities, apps/desktop/src-tauri/icons, crates/qraft-tauri/tests/fixtures, src-tauri/benches, apps/desktop/src/components/ui, apps/desktop/src/tools, apps/desktop/src/store, apps/desktop/src/hooks, apps/desktop/src/lib, apps/desktop/src/types, apps/desktop/src/styles, scripts, docs, .github/workflows
 ```
 
 预期输出:每个目录创建成功,无报错。`prd/` 已存在,不需要创建。
@@ -87,19 +87,19 @@ New-Item -ItemType Directory -Force -Path src-tauri/src/commands, src-tauri/src/
 
 ```powershell
 @(
-  "src-tauri/src/commands/.gitkeep",
-  "src-tauri/src/core/.gitkeep",
-  "src-tauri/src/store/.gitkeep",
-  "src-tauri/src/tools/.gitkeep",
-  "src-tauri/tests/fixtures/.gitkeep",
-  "src-tauri/benches/.gitkeep",
-  "src-tauri/icons/.gitkeep",
-  "src/components/ui/.gitkeep",
-  "src/tools/.gitkeep",
-  "src/store/.gitkeep",
-  "src/hooks/.gitkeep",
-  "src/lib/.gitkeep",
-  "src/types/.gitkeep",
+  "crates/qraft-tauri/src/commands/.gitkeep",
+  "crates/qraft-tauri/src/core/.gitkeep",
+  "crates/qraft-tauri/src/store/.gitkeep",
+  "crates/qraft-tauri/src/tools/.gitkeep",
+  "crates/qraft-tauri/tests/fixtures/.gitkeep",
+  "crates/qraft-tauri/benches/.gitkeep",
+  "apps/desktop/src-tauri/icons/.gitkeep",
+  "apps/desktop/src/components/ui/.gitkeep",
+  "apps/desktop/src/tools/.gitkeep",
+  "apps/desktop/src/store/.gitkeep",
+  "apps/desktop/src/hooks/.gitkeep",
+  "apps/desktop/src/lib/.gitkeep",
+  "apps/desktop/src/types/.gitkeep",
   "scripts/.gitkeep",
   "docs/.gitkeep",
   ".github/workflows/.gitkeep"
@@ -111,7 +111,7 @@ New-Item -ItemType Directory -Force -Path src-tauri/src/commands, src-tauri/src/
 - [x] **Step 3: 提交**
 
 ```bash
-git add src-tauri/src/commands/.gitkeep src-tauri/src/core/.gitkeep src-tauri/src/store/.gitkeep src-tauri/src/tools/.gitkeep src-tauri/tests/fixtures/.gitkeep src-tauri/benches/.gitkeep src-tauri/icons/.gitkeep src/components/ui/.gitkeep src/tools/.gitkeep src/store/.gitkeep src/hooks/.gitkeep src/lib/.gitkeep src/types/.gitkeep scripts/.gitkeep docs/.gitkeep .github/workflows/.gitkeep
+git add crates/qraft-tauri/src/commands/.gitkeep crates/qraft-tauri/src/core/.gitkeep crates/qraft-tauri/src/store/.gitkeep crates/qraft-tauri/src/tools/.gitkeep crates/qraft-tauri/tests/fixtures/.gitkeep crates/qraft-tauri/benches/.gitkeep apps/desktop/src-tauri/icons/.gitkeep apps/desktop/src/components/ui/.gitkeep apps/desktop/src/tools/.gitkeep apps/desktop/src/store/.gitkeep apps/desktop/src/hooks/.gitkeep apps/desktop/src/lib/.gitkeep apps/desktop/src/types/.gitkeep scripts/.gitkeep docs/.gitkeep .github/workflows/.gitkeep
 git commit -m "chore: initialize monorepo directory structure"
 ```
 
@@ -120,11 +120,11 @@ git commit -m "chore: initialize monorepo directory structure"
 ## Task 2: Rust 工具链配置
 
 **Files:**
-- Create: `src-tauri/rust-toolchain.toml`
-- Create: `src-tauri/rustfmt.toml`
-- Create: `src-tauri/clippy.toml`
+- Create: `rust-toolchain.toml`
+- Create: `rustfmt.toml`
+- Create: `clippy.toml`
 
-- [x] **Step 1: 创建 `src-tauri/rust-toolchain.toml`**
+- [x] **Step 1: 创建 `rust-toolchain.toml`**
 
 ```toml
 [toolchain]
@@ -135,7 +135,7 @@ profile = "minimal"
 
 说明:锁定 stable channel(自动满足 MSRV 1.85+),包含 rustfmt 与 clippy 组件。
 
-- [x] **Step 2: 创建 `src-tauri/rustfmt.toml`**
+- [x] **Step 2: 创建 `rustfmt.toml`**
 
 ```toml
 edition = "2024"
@@ -147,7 +147,7 @@ use_try_shorthand = true
 
 说明:遵循 17-dev-workflow.md §3.2 的格式化规则。
 
-- [x] **Step 3: 创建 `src-tauri/clippy.toml`**
+- [x] **Step 3: 创建 `clippy.toml`**
 
 ```toml
 msrv = "1.85"
@@ -158,7 +158,7 @@ msrv = "1.85"
 - [x] **Step 4: 验证并提交**
 
 ```bash
-cd src-tauri
+cd apps/desktop/src-tauri
 rustup show
 cargo fmt --check
 cd ..
@@ -169,7 +169,7 @@ cd ..
 - `cargo fmt --check` 无输出(表示格式正确,因为没有 .rs 文件则直接通过)
 
 ```bash
-git add src-tauri/rust-toolchain.toml src-tauri/rustfmt.toml src-tauri/clippy.toml
+git add rust-toolchain.toml rustfmt.toml clippy.toml
 git commit -m "chore(build): configure rust toolchain, rustfmt, and clippy"
 ```
 
@@ -375,7 +375,7 @@ export default defineConfig({
 pnpm typecheck
 ```
 
-预期输出:无错误(此时 `src/` 下尚无 .ts/.tsx 文件,typecheck 通过)。
+预期输出:无错误(此时 `apps/desktop/src/` 下尚无 .ts/.tsx 文件,typecheck 通过)。
 
 ```bash
 git add tsconfig.json tsconfig.node.json vite.config.ts
@@ -389,7 +389,7 @@ git commit -m "chore(build): configure typescript and vite"
 **Files:**
 - Create: `tailwind.config.ts`
 - Create: `postcss.config.js`
-- Create: `src/styles/globals.css`
+- Create: `apps/desktop/src/styles/globals.css`
 
 - [x] **Step 1: 创建 `tailwind.config.ts` 与 `postcss.config.js`**
 
@@ -419,7 +419,7 @@ export default {
 
 说明:`darkMode: 'class'` 支持暗色主题切换(15-ui-design-system.md),content 覆盖 Vite 入口与 src 下所有 TS/TSX。
 
-- [x] **Step 2: 创建 `src/styles/globals.css`**
+- [x] **Step 2: 创建 `apps/desktop/src/styles/globals.css`**
 
 ```css
 @tailwind base;
@@ -432,7 +432,7 @@ export default {
 - [x] **Step 3: 提交**
 
 ```bash
-git add tailwind.config.ts postcss.config.js src/styles/globals.css
+git add tailwind.config.ts postcss.config.js apps/desktop/src/styles/globals.css
 git commit -m "chore(build): configure tailwind css and postcss"
 ```
 
@@ -456,9 +456,9 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
 
 // ESLint flat config(TS + React)
-// 忽略 dist / src-tauri / node_modules(后者 ESLint 自动忽略)
+// 忽略 dist / apps/desktop/src-tauri / node_modules(后者 ESLint 自动忽略)
 export default tseslint.config(
-  { ignores: ['dist', 'src-tauri', 'node_modules'] },
+  { ignores: ['dist', 'apps/desktop/src-tauri', 'node_modules'] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],
@@ -503,7 +503,7 @@ export default tseslint.config(
 ```
 dist
 node_modules
-src-tauri/target
+apps/desktop/src-tauri/target
 src-tauri/gen
 pnpm-lock.yaml
 Cargo.lock
@@ -544,7 +544,7 @@ pnpm lint
 pnpm format:check
 ```
 
-预期输出:两条命令均无错误(此时 `src/` 下尚无 .ts/.tsx 文件,lint 无目标,format:check 无需格式化的文件)。
+预期输出:两条命令均无错误(此时 `apps/desktop/src/` 下尚无 .ts/.tsx 文件,lint 无目标,format:check 无需格式化的文件)。
 
 ```bash
 git add eslint.config.js .prettierrc .prettierignore .editorconfig
@@ -571,7 +571,7 @@ dist-ssr/
 *.local
 
 # Rust / Tauri
-src-tauri/target/
+apps/desktop/src-tauri/target/
 src-tauri/gen/
 
 # IDE
@@ -654,10 +654,10 @@ git commit -m "chore: add gitignore and gitattributes"
 ## Task 8: Tauri Cargo.toml 与 build.rs
 
 **Files:**
-- Create: `src-tauri/Cargo.toml`
-- Create: `src-tauri/build.rs`
+- Create: `Cargo.toml`
+- Create: `apps/desktop/src-tauri/build.rs`
 
-- [x] **Step 1: 创建 `src-tauri/Cargo.toml`**
+- [x] **Step 1: 创建 `Cargo.toml`**
 
 ```toml
 [package]
@@ -669,7 +669,7 @@ edition = "2024"
 rust-version = "1.85"
 
 [lib]
-name = "qraft_lib"
+name = "qraft_tauri"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -715,7 +715,7 @@ panic = "unwind"
 - `rust-version = "1.85"` 锁定 MSRV
 - 注释标注 Core 依赖将由子计划 02 添加,且明确禁止网络 crate
 
-- [x] **Step 2: 创建 `src-tauri/build.rs`**
+- [x] **Step 2: 创建 `apps/desktop/src-tauri/build.rs`**
 
 ```rust
 fn main() {
@@ -728,7 +728,7 @@ fn main() {
 - [x] **Step 3: 验证依赖解析**
 
 ```bash
-cd src-tauri
+cd apps/desktop/src-tauri
 cargo check
 cd ..
 ```
@@ -738,7 +738,7 @@ cd ..
 - [x] **Step 4: 提交**
 
 ```bash
-git add src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/build.rs
+git add Cargo.toml Cargo.lock apps/desktop/src-tauri/build.rs
 git commit -m "build(shell): initialize tauri cargo manifest and build script"
 ```
 
@@ -747,10 +747,10 @@ git commit -m "build(shell): initialize tauri cargo manifest and build script"
 ## Task 9: tauri.conf.json 与 capabilities
 
 **Files:**
-- Create: `src-tauri/tauri.conf.json`
-- Create: `src-tauri/capabilities/default.json`
+- Create: `apps/desktop/src-tauri/tauri.conf.json`
+- Create: `apps/desktop/src-tauri/capabilities/default.json`
 
-- [x] **Step 1: 创建 `src-tauri/tauri.conf.json`**
+- [x] **Step 1: 创建 `apps/desktop/src-tauri/tauri.conf.json`**
 
 ```json
 {
@@ -802,7 +802,7 @@ git commit -m "build(shell): initialize tauri cargo manifest and build script"
 - 窗口 label 为 `main`(capabilities 中引用)
 - 图标文件本阶段不创建,`tauri dev` / `cargo check` 不需要图标,仅 `tauri build` 需要(后续子计划 06 会通过 `pnpm tauri icon` 生成)
 
-- [x] **Step 2: 创建 `src-tauri/capabilities/default.json`**
+- [x] **Step 2: 创建 `apps/desktop/src-tauri/capabilities/default.json`**
 
 ```json
 {
@@ -834,8 +834,8 @@ git commit -m "build(shell): initialize tauri cargo manifest and build script"
 - [x] **Step 3: 验证 JSON 合法性**
 
 ```bash
-node -e "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')); console.log('tauri.conf.json OK')"
-node -e "JSON.parse(require('fs').readFileSync('src-tauri/capabilities/default.json','utf8')); console.log('capabilities OK')"
+node -e "JSON.parse(require('fs').readFileSync('apps/desktop/src-tauri/tauri.conf.json','utf8')); console.log('tauri.conf.json OK')"
+node -e "JSON.parse(require('fs').readFileSync('apps/desktop/src-tauri/capabilities/default.json','utf8')); console.log('capabilities OK')"
 ```
 
 预期输出:
@@ -847,7 +847,7 @@ capabilities OK
 - [x] **Step 4: 提交**
 
 ```bash
-git add src-tauri/tauri.conf.json src-tauri/capabilities/default.json
+git add apps/desktop/src-tauri/tauri.conf.json apps/desktop/src-tauri/capabilities/default.json
 git commit -m "build(shell): configure tauri.conf.json and capabilities"
 ```
 
@@ -856,23 +856,23 @@ git commit -m "build(shell): configure tauri.conf.json and capabilities"
 ## Task 10: Rust 入口文件(main.rs + lib.rs)
 
 **Files:**
-- Create: `src-tauri/src/main.rs`
-- Create: `src-tauri/src/lib.rs`
+- Create: `crates/qraft-tauri/src/main.rs`
+- Create: `crates/qraft-tauri/src/lib.rs`
 
-- [x] **Step 1: 创建 `src-tauri/src/main.rs`**
+- [x] **Step 1: 创建 `crates/qraft-tauri/src/main.rs`**
 
 ```rust
 // 在 release 模式下隐藏 Windows 控制台窗口
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    qraft_lib::run()
+    qraft_tauri::run()
 }
 ```
 
-说明:最小入口,仅调用 `qraft_lib::run()`。`windows_subsystem = "windows"` 在 release 模式下隐藏控制台窗口。
+说明:最小入口,仅调用 `qraft_tauri::run()`。`windows_subsystem = "windows"` 在 release 模式下隐藏控制台窗口。
 
-- [x] **Step 2: 创建 `src-tauri/src/lib.rs`**
+- [x] **Step 2: 创建 `crates/qraft-tauri/src/lib.rs`**
 
 ```rust
 // 后续子计划将在此处声明业务模块:
@@ -907,7 +907,7 @@ pub fn run() {
 - [x] **Step 3: 验证编译**
 
 ```bash
-cd src-tauri
+cd apps/desktop/src-tauri
 cargo check
 cargo clippy -- -D warnings
 cargo fmt --check
@@ -922,7 +922,7 @@ cd ..
 - [x] **Step 4: 提交**
 
 ```bash
-git add src-tauri/src/main.rs src-tauri/src/lib.rs
+git add crates/qraft-tauri/src/main.rs crates/qraft-tauri/src/lib.rs
 git commit -m "feat(shell): add minimal tauri entry point"
 ```
 
@@ -932,9 +932,9 @@ git commit -m "feat(shell): add minimal tauri entry point"
 
 **Files:**
 - Create: `index.html`
-- Create: `src/main.tsx`
-- Create: `src/vite-env.d.ts`
-- Create: `src/App.tsx`
+- Create: `apps/desktop/src/main.tsx`
+- Create: `apps/desktop/src/vite-env.d.ts`
+- Create: `apps/desktop/src/App.tsx`
 
 - [x] **Step 1: 创建 `index.html`**
 
@@ -955,9 +955,9 @@ git commit -m "feat(shell): add minimal tauri entry point"
 
 说明:`class="dark"` 启用 Tailwind 暗色主题(darkMode: 'class'),后续子计划 04 会实现主题切换。
 
-- [x] **Step 2: 创建 `src/main.tsx` 与 `src/vite-env.d.ts`**
+- [x] **Step 2: 创建 `apps/desktop/src/main.tsx` 与 `apps/desktop/src/vite-env.d.ts`**
 
-`src/main.tsx`:
+`apps/desktop/src/main.tsx`:
 ```tsx
 import React from 'react';
 import ReactDOM from 'react-dom/client';
@@ -971,14 +971,14 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 );
 ```
 
-`src/vite-env.d.ts`:
+`apps/desktop/src/vite-env.d.ts`:
 ```typescript
 /// <reference types="vite/client" />
 ```
 
 说明:`vite-env.d.ts` 提供 Vite 客户端类型(`import.meta.env` 等)。
 
-- [x] **Step 3: 创建 `src/App.tsx`**
+- [x] **Step 3: 创建 `apps/desktop/src/App.tsx`**
 
 ```tsx
 function App() {
@@ -1006,7 +1006,7 @@ pnpm lint
 - `pnpm lint`:无错误
 
 ```bash
-git add index.html src/main.tsx src/vite-env.d.ts src/App.tsx
+git add index.html apps/desktop/src/main.tsx apps/desktop/src/vite-env.d.ts apps/desktop/src/App.tsx
 git commit -m "feat(ui): add react entry point and html"
 ```
 
@@ -1081,7 +1081,7 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: apps/desktop/src-tauri
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -1098,10 +1098,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
       - name: Rust format check
-        working-directory: src-tauri
+        working-directory: apps/desktop/src-tauri
         run: cargo fmt --check
       - name: Clippy
-        working-directory: src-tauri
+        working-directory: apps/desktop/src-tauri
         run: cargo clippy -- -D warnings
       - name: TypeScript lint
         run: pnpm lint
@@ -1118,7 +1118,7 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: apps/desktop/src-tauri
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -1135,7 +1135,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
       - name: Rust test
-        working-directory: src-tauri
+        working-directory: apps/desktop/src-tauri
         run: cargo test
       - name: Frontend test
         run: pnpm test
@@ -1162,7 +1162,7 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: apps/desktop/src-tauri
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -1203,7 +1203,7 @@ jobs:
       - name: cargo audit
         run: |
           cargo install cargo-audit --locked
-          cd src-tauri && cargo audit
+          cd apps/desktop/src-tauri && cargo audit
       - name: pnpm audit
         run: pnpm audit --audit-level moderate
 ```
@@ -1287,7 +1287,7 @@ git commit -m "ci: add github actions workflow and pr template"
 
 - [Node.js](https://nodejs.org/) 22+ (managed via `.nvmrc`)
 - [pnpm](https://pnpm.io/) 9+ (`corepack enable`)
-- [Rust](https://www.rust-lang.org/) stable (1.85+, managed via `src-tauri/rust-toolchain.toml`)
+- [Rust](https://www.rust-lang.org/) stable (1.85+, managed via `rust-toolchain.toml`)
 
 ### Platform-specific requirements
 
@@ -1332,7 +1332,7 @@ pnpm dev
 
 ```
 qraft/
-├── src/              # React frontend
+├── apps/desktop/src/              # React frontend
 ├── src-tauri/        # Rust + Tauri backend
 ├── .github/          # CI/CD workflows
 ├── prd/              # Product requirement documents
@@ -1358,7 +1358,7 @@ MIT
 - [x] **Step 2: 验证 Rust 编译**
 
 ```bash
-cd src-tauri
+cd apps/desktop/src-tauri
 cargo check
 cargo clippy -- -D warnings
 cd ..

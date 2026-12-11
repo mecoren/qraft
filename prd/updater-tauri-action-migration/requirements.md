@@ -7,7 +7,7 @@
 1. 本机直连 GitHub 连接超时(网络层问题,叠加因素);
 2. 通过代理访问更新端点,返回 **HTTP 404** —— Release 上根本不存在 `latest.json`;
 3. 最新 release v0.1.2 的 14 个资产中**没有任何 `.sig` 签名文件**;
-4. 根因:[tauri.conf.json](../../src-tauri/tauri.conf.json) 缺少 `"createUpdaterArtifacts": true`,Tauri 构建从未生成更新器产物;且 [.github/workflows/release.yml](../../.github/workflows/release.yml) 使用裸构建 + softprops 发布,没有生成 `latest.json` 的环节。
+4. 根因:[tauri.conf.json](../../apps/desktop/src-tauri/tauri.conf.json) 缺少 `"createUpdaterArtifacts": true`,Tauri 构建从未生成更新器产物;且 [.github/workflows/release.yml](../../.github/workflows/release.yml) 使用裸构建 + softprops 发布,没有生成 `latest.json` 的环节。
 
 即:自动更新的客户端配置完好,但服务端(Release 资产)从第一个版本起就缺失必需文件。
 

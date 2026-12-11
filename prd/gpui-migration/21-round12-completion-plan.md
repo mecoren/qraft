@@ -25,7 +25,7 @@ v0.3.8 GPUI 壳。
 
 **完成条件（可客观检查）**：
 
-1. `cd src-tauri && cargo fmt --all -- --check` 退出码 0。
+1. `cd apps/desktop/src-tauri && cargo fmt --all -- --check` 退出码 0。
 2. `cargo clippy -p qraft-gpui --all-targets -- -D warnings` 与 workspace
    `cargo clippy --all-targets -- -D warnings` 退出码 0。
 3. `cargo test -p qraft-gpui`、`cargo test`（根包 + core + runtime）全绿。

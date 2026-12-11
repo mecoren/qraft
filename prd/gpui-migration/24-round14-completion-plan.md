@@ -30,7 +30,7 @@
 ## 2. 验证方式
 
 - 每个阶段：`cargo fmt --all -- --check` + `cargo clippy -p qraft-gpui --all-targets -- -D warnings` + `cargo test -p qraft-gpui`。
-- P1 额外：`cargo test -p qraft-runtime`；默认值单测断言与 `src/types/config.ts` 字面量逐项相等。
+- P1 额外：`cargo test -p qraft-runtime`；默认值单测断言与 `apps/desktop/src/types/config.ts` 字面量逐项相等。
 - P2/P3 额外：用 `QRAFT_GPUI_OVERLAY=settings|palette|search`、`QRAFT_GPUI_SETTINGS_MENU=*` 启动真实进程截图，与基线逐项目视核对。
 - P5：`node scripts/check-gpui-tools.mjs`、`node scripts/check-gpui-ledger.mjs --strict`、生成物 `--check`、`pnpm test`、43 工具冒烟 ×2、`gpui-perf.ps1` + 同机 Argus 对照。
 

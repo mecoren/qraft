@@ -90,7 +90,7 @@
 | `pnpm test` | 190 文件 / 2217 用例通过 |
 | `pnpm lint` | 0 error（159 既有 warning） |
 | `pnpm typecheck` | 通过 |
-| `pnpm prettier --check "src/**/*.{ts,tsx,css}"`（CI 口径） | 通过 |
+| `pnpm prettier --check "apps/desktop/src/**/*.{ts,tsx,css}"`（CI 口径） | 通过 |
 | `gen-gpui-{theme,i18n,about,catalog} --check` | 一致 |
 | `check-gpui-tools.mjs` | 43 registered / 43 expected（3 cut）— OK |
 | `check-gpui-ledger.mjs --strict` | 通过 |
@@ -144,5 +144,5 @@
 
 - 截图：`evidence/r7-*.png`、`evidence/r7-audit/*.png`、`evidence/r7-final-smoke5|6/`（本地留存）。
 - 本文件是第七轮范围记录；全仓库最终门禁与第八轮审计修正以 `16-round8-verification.md` 为准。
-- 回退：回退单位是提交；Tauri 壳与 `src/` 前端零改动；删除 `qraft-gpui` 产物 / `prefs.json` /
+- 回退：回退单位是提交；Tauri 壳与 `apps/desktop/src/` 前端零改动；删除 `qraft-gpui` 产物 / `prefs.json` /
   注册表项即可回到 Tauri 版。

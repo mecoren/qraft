@@ -8,7 +8,7 @@
 
 ## 1. 需求理解
 
-1. **立即修复**：`src/styles/globals.css` 第 2 行 `@plugin "tailwindcss-animate"` 在仅安装 `tw-animate-css` 的环境下无法解析，导致 `@tailwindcss/vite:generate:serve` 报 `Can't resolve 'tailwindcss-animate'`。
+1. **立即修复**：`apps/desktop/src/styles/globals.css` 第 2 行 `@plugin "tailwindcss-animate"` 在仅安装 `tw-animate-css` 的环境下无法解析，导致 `@tailwindcss/vite:generate:serve` 报 `Can't resolve 'tailwindcss-animate'`。
 2. **全量升级**：把 `package.json` 中所有 dependencies 与 devDependencies 一次性升到 npm 最新稳定版（含大版本跨越，如 TS 5→7、Vite 5→8、Zod 3→4、Vitest 2→4、ESLint 9→10、lucide-react 0.x→1.x 等），并修复由 breaking changes 引起的构建/类型/测试失败。
 
 ## 2. 功能需求
@@ -74,7 +74,7 @@
 | **不破坏现有功能** | `pnpm test` 全部通过；`pnpm typecheck` 无错误；`pnpm build` 成功产出 |
 | **保留 lockfile 一致性** | 升级后 `pnpm-lock.yaml` 重新生成，无残留旧版本 |
 | **配置文件最小改动** | 仅在 breaking change 必要时改 `tsconfig.json` / `vite.config.ts` / `vitest.config.ts` / `eslint.config.js`，不做无关重构 |
-| **Tauri 兼容** | `@tauri-apps/*` 升级后 `src-tauri/Cargo.toml` 中 Tauri 版本无需联动（前端 JS 包独立） |
+| **Tauri 兼容** | `@tauri-apps/*` 升级后 `Cargo.toml` 中 Tauri 版本无需联动（前端 JS 包独立） |
 | **不引入新依赖** | 仅升级版本，不新增包；如 breaking change 必须新增替代包，需在设计文档中说明 |
 
 ## 4. 范围与边界

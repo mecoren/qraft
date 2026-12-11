@@ -1,5 +1,5 @@
 param(
-  [string]$Exe = "src-tauri/target/release/qraft-gpui.exe",
+  [string]$Exe = "apps/desktop-gpui/target/release/qraft-gpui.exe",
   [int]$TimeoutSeconds = 12
 )
 
@@ -14,7 +14,7 @@ if (-not (Test-Path -LiteralPath $Exe)) {
   throw "missing executable: $Exe"
 }
 
-$catalog = Join-Path $root "src-tauri/qraft-gpui/src/catalog/generated.rs"
+$catalog = Join-Path $root "apps/desktop-gpui/src/catalog/generated.rs"
 $cut = @("extensions", "settings")
 $ids = Select-String -Path $catalog -Pattern 'id: "([a-z0-9_]+)"' |
   ForEach-Object { $_.Matches[0].Groups[1].Value } |

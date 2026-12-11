@@ -19,7 +19,7 @@
 
 ### 3.1 范围内
 
-* `src/components/ui/command.tsx`:新增 `QuickPickDialog` + `QuickPickItem`/`QuickPickGroup` 类型,
+* `apps/desktop/src/components/ui/command.tsx`:新增 `QuickPickDialog` + `QuickPickItem`/`QuickPickGroup` 类型,
   移除旧 `CommandDialog` 导出(`Command` 原语族保留,font-picker 在用)。
 * 迁移消费方:`SearchDialog.tsx`、`CommandPalette.tsx`、`EditorLanguagePicker.tsx`、
   `code-editor-quick-picks.tsx`(Encoding / Eol / Indent / GotoLine)。

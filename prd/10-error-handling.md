@@ -136,7 +136,7 @@ classDiagram
 #### ToolError（工具层错误）
 
 ```rust
-// src-tauri/src/core/error.rs
+// crates/qraft-tauri/src/core/error.rs
 
 use thiserror::Error;
 use serde::Serialize;
@@ -188,7 +188,7 @@ impl ToolError {
 #### EngineError（引擎层错误）
 
 ```rust
-// src-tauri/src/core/engine_error.rs
+// crates/qraft-tauri/src/core/engine_error.rs
 
 #[derive(Debug, Error)]
 pub enum EngineError {
@@ -209,7 +209,7 @@ pub enum EngineError {
 #### AppError（应用层错误）
 
 ```rust
-// src-tauri/src/commands/error.rs
+// crates/qraft-tauri/src/commands/error.rs
 
 use crate::core::{ToolError, EngineError};
 use crate::store::{ConfigError, HistoryError};
@@ -298,7 +298,7 @@ pub enum ConfigError {
 ```
 
 ```rust
-// src-tauri/src/shell/fs_error.rs
+// crates/qraft-tauri/src/shell/fs_error.rs
 #[derive(Debug, thiserror::Error)]
 pub enum FsError {
     #[error("file not found: {path}")]
@@ -314,7 +314,7 @@ pub enum FsError {
     IoError(#[from] std::io::Error),
 }
 
-// src-tauri/src/shell/clipboard_error.rs
+// crates/qraft-tauri/src/shell/clipboard_error.rs
 #[derive(Debug, thiserror::Error)]
 pub enum ClipboardError {
     #[error("clipboard unavailable")]
@@ -369,7 +369,7 @@ fn execute_tool(input: ToolInput) -> Result<ToolOutput, AppError> {
 React Error Boundary 捕获组件渲染中的错误，避免整个应用白屏。
 
 ```typescript
-// src/components/ErrorBoundary.tsx
+// apps/desktop/src/components/ErrorBoundary.tsx
 
 import { Component, ErrorInfo, ReactNode } from 'react';
 
@@ -458,7 +458,7 @@ flowchart TB
 #### 超时实现
 
 ```rust
-// src-tauri/src/core/executor.rs
+// crates/qraft-tauri/src/core/executor.rs
 
 use tokio::time::timeout;
 use std::time::Duration;
@@ -576,7 +576,7 @@ impl StreamingTool for JsonFormatter {
 #### catch_unwind 包裹
 
 ```rust
-// src-tauri/src/core/executor.rs
+// crates/qraft-tauri/src/core/executor.rs
 
 use std::panic::AssertUnwindSafe;
 use futures::FutureExt;

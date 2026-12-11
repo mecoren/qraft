@@ -75,7 +75,7 @@ Qraft 需要支持 Windows / macOS / Linux 三平台。每个平台有自己的�
 #### Tauri 配置
 
 ```json
-// src-tauri/tauri.conf.json
+// apps/desktop/src-tauri/tauri.conf.json
 {
   "bundle": {
     "active": true,
@@ -142,7 +142,7 @@ pnpm tauri build --target universal-apple-darwin
 #### Tauri 配置
 
 ```json
-// src-tauri/tauri.conf.json
+// apps/desktop/src-tauri/tauri.conf.json
 {
   "bundle": {
     "targets": ["dmg", "app"],
@@ -216,7 +216,7 @@ xcrun stapler staple Qraft.app
 #### Tauri 配置
 
 ```json
-// src-tauri/tauri.conf.json
+// apps/desktop/src-tauri/tauri.conf.json
 {
   "bundle": {
     "targets": ["appimage", "deb"],
@@ -267,7 +267,7 @@ sequenceDiagram
 #### 更新配置
 
 ```json
-// src-tauri/tauri.conf.json
+// apps/desktop/src-tauri/tauri.conf.json
 {
   "plugins": {
     "updater": {

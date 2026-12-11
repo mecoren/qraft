@@ -6,9 +6,9 @@ author: [wait]
 audience: 一年经验的开发者
 ---
 
-> 说明（2026-11-25）：引擎已抽成独立 crate `src-tauri/qraft-core`（Tauri-free）。
-> 本文代码注释里的 `src-tauri/src/core/`、`src-tauri/src/tools/` 路径，现对应
-> `src-tauri/qraft-core/src/core/` 与 `src-tauri/qraft-core/src/tools/`；类型名与 API 未变。
+> 说明（2026-11-25）：引擎已抽成独立 crate `crates/qraft-core`（Tauri-free）。
+> 本文代码注释里的 `crates/qraft-tauri/src/core/`、`crates/qraft-tauri/src/tools/` 路径，现对应
+> `crates/qraft-core/src/core/` 与 `crates/qraft-core/src/tools/`；类型名与 API 未变。
 
 ## 目录
 
@@ -68,7 +68,7 @@ Rust Core 是 Qraft 的心脏——所有 30+ 工具的实现、注册、调度�
 `Tool` trait 是 Qraft 中所有工具的核心抽象。一个工具是一个实现了 `Tool` 的 Rust 类型。
 
 ```rust
-// src-tauri/src/core/tool.rs
+// crates/qraft-tauri/src/core/tool.rs
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -102,7 +102,7 @@ pub trait Tool: Send + Sync {
 #### Tool Metadata 定义
 
 ```rust
-// src-tauri/src/core/tool.rs
+// crates/qraft-tauri/src/core/tool.rs
 
 /// 工具的静态元数据
 ///
@@ -214,7 +214,7 @@ classDiagram
 `Tool` trait 的 `execute` 一次性返回 `ToolOutput`，不适合大输入（如 100MB 文件 Hash）。对 `ToolMetadata.streaming_supported == true` 的工具，额外实现 `StreamingTool` trait，通过事件逐段回传进度与中间结果：
 
 ```rust
-// src-tauri/src/core/tool.rs
+// crates/qraft-tauri/src/core/tool.rs
 
 use futures::stream::BoxStream;
 use crate::core::{context::ToolContext, error::ToolError, input::ToolInput, output::ToolOutput};
@@ -265,7 +265,7 @@ pub enum StreamEvent {
 #### ToolInput
 
 ```rust
-// src-tauri/src/core/input.rs
+// crates/qraft-tauri/src/core/input.rs
 
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
@@ -313,7 +313,7 @@ impl ToolInput {
 #### ToolOutput
 
 ```rust
-// src-tauri/src/core/output.rs
+// crates/qraft-tauri/src/core/output.rs
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -362,7 +362,7 @@ pub enum AlertLevel {
 ### 3.3 错误类型层级
 
 ```rust
-// src-tauri/src/core/error.rs
+// crates/qraft-tauri/src/core/error.rs
 
 use thiserror::Error;
 
@@ -424,7 +424,7 @@ impl ToolError {
 Qraft 使用 `inventory` crate 在编译期自动收集所有工具实例，无需手动维护注册列表。
 
 ```rust
-// src-tauri/src/core/registry.rs
+// crates/qraft-tauri/src/core/registry.rs
 
 use inventory::{iter, submit};
 use std::collections::HashMap;
@@ -479,7 +479,7 @@ impl ToolRegistry {
 为了避免每个工具都写 `inventory::submit!` 样板代码，定义辅助宏：
 
 ```rust
-// src-tauri/src/core/registry.rs
+// crates/qraft-tauri/src/core/registry.rs
 
 #[macro_export]
 macro_rules! register_tool {
@@ -527,7 +527,7 @@ macro_rules! register_stream_tool {
 工具实现示例：
 
 ```rust
-// src-tauri/src/tools/json_formatter.rs
+// crates/qraft-tauri/src/tools/json_formatter.rs
 
 use async_trait::async_trait;
 use crate::core::tool::{Tool, ToolMetadata, ToolCategory};
@@ -609,7 +609,7 @@ register_tool!(JsonFormatter, &METADATA);
 工具模块需要在 `tools/mod.rs` 中声明，触发编译与注册：
 
 ```rust
-// src-tauri/src/tools/mod.rs
+// crates/qraft-tauri/src/tools/mod.rs
 
 pub mod json_formatter;
 pub mod base64_codec;
@@ -620,7 +620,7 @@ pub mod jwt_parser;
 ```
 
 ```rust
-// src-tauri/src/main.rs
+// crates/qraft-tauri/src/main.rs
 
 // 引入 tools 模块，触发 inventory 注册
 mod tools;
@@ -644,7 +644,7 @@ fn main() {
 ### 3.5 Tool Executor 执行器
 
 ```rust
-// src-tauri/src/core/executor.rs
+// crates/qraft-tauri/src/core/executor.rs
 
 use std::time::Duration;
 use tokio::time::timeout;
@@ -778,11 +778,11 @@ unsafe fn read_clipboard_windows() -> Result<String, ToolError> {
 
 ```mermaid
 flowchart TD
-    A[1. 创建 Rust 文件<br/>src-tauri/src/tools/my_tool.rs] --> B[2. 实现 Tool trait<br/>metadata + execute]
+    A[1. 创建 Rust 文件<br/>crates/qraft-tauri/src/tools/my_tool.rs] --> B[2. 实现 Tool trait<br/>metadata + execute]
     B --> C[3. 定义 static METADATA<br/>id/name/schema/tags]
     C --> D[4. 调用 register_tool! 宏<br/>触发 inventory 注册]
     D --> E[5. 在 tools/mod.rs 声明模块]
-    E --> F[6. 创建 React 组件<br/>src/tools/MyTool.tsx]
+    E --> F[6. 创建 React 组件<br/>apps/desktop/src/tools/MyTool.tsx]
     F --> G[7. 编写单元测试<br/>tools/my_tool.rs#test]
     G --> H[完成]
 ```
@@ -791,7 +791,7 @@ flowchart TD
 
 **步骤 1：创建 Rust 文件**
 
-文件路径：`src-tauri/src/tools/my_tool.rs`，文件名使用 snake_case。
+文件路径：`crates/qraft-tauri/src/tools/my_tool.rs`，文件名使用 snake_case。
 
 **步骤 2：实现 Tool trait**
 
@@ -836,7 +836,7 @@ pub mod my_tool;
 
 **步骤 6：创建 React 组件**
 
-文件路径：`src/tools/MyTool.tsx`，组件名使用 PascalCase，与 Rust 文件名对应。
+文件路径：`apps/desktop/src/tools/MyTool.tsx`，组件名使用 PascalCase，与 Rust 文件名对应。
 
 **步骤 7：编写单元测试**
 

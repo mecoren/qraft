@@ -17,7 +17,7 @@
 
 辅助参照:He3(Electron,已收缩)、DevUtils(macOS 付费)。性能基线引用第三方 Tauri vs Electron 基准(Nickel benchmark suite 2026-02、johal.in 2026-04、ironcall 实测 2026-06)。
 
-**信息来源**:Qraft 数据来自代码库实查(src/、src-tauri/、docs/release-readiness-assessment.md v2.1);竞品数据来自官网、GitHub README/CHANGELOG 及公开评测。
+**信息来源**:Qraft 数据来自代码库实查(apps/desktop/src/、src-tauri/、docs/release-readiness-assessment.md v2.1);竞品数据来自官网、GitHub README/CHANGELOG 及公开评测。
 
 ---
 
@@ -49,9 +49,9 @@
 
 **Qraft 实测**:
 
-- OKLCH 色彩体系全量落地:每主题约 45 个语义变量(`src/styles/globals.css`,1944 行),半透明用 `oklch(... / x%)`、混色用 `color-mix(in oklab)`;6 套主题(daylight/obsidian/deep-sea/twilight/emerald-night/custom)+ 系统跟随。
+- OKLCH 色彩体系全量落地:每主题约 45 个语义变量(`apps/desktop/src/styles/globals.css`,1944 行),半透明用 `oklch(... / x%)`、混色用 `color-mix(in oklab)`;6 套主题(daylight/obsidian/deep-sea/twilight/emerald-night/custom)+ 系统跟随。
 - Windows Mica 三层材质架构(`--mica-tint` / `--layer-base` / `--layer-content`),Rust 侧 window_vibrancy 应用;macOS NSVisualEffectView::Sidebar;Linux CSS `backdrop-filter` 回退。
-- 自定义 accent 时前景色按 WCAG 2.x 相对亮度自动切换(`src/lib/design-tokens.ts:299 pickAccentForeground`),有守护测试。
+- 自定义 accent 时前景色按 WCAG 2.x 相对亮度自动切换(`apps/desktop/src/lib/design-tokens.ts:299 pickAccentForeground`),有守护测试。
 - 主题切换仅改 `<html data-palette>` 属性,无 React 重渲染、无 FOUC(`main.tsx:13` 启动前注入)。
 
 **对比**:DevToys 用 Fluent/Mica 但主题不可深度定制;IT-Tools 仅亮暗两态、Naive UI 默认观感;CyberChef 无主题工程。**此项 Qraft 为四者最强**。
@@ -84,8 +84,8 @@
 
 **Qraft 自身交互缺陷(实例,已核实)**:
 
-1. **3 个快捷键在设置中可见、可配置,但从未接线**:`execute_tool`(Ctrl+Enter)、`clear_input`(Ctrl+L)、`copy_output`(Ctrl+Shift+C)定义于 `src/types/config.ts:73-75` 与 SettingsPanel,但 `App.tsx:149-161` 仅接线 11 个导航类快捷键。用户配置了一个不生效的快捷键,属于信任伤害。
-2. **useShortcut 缺 `e.repeat` 守卫**(`src/hooks/useShortcut.ts`):长按任一快捷键会连续触发,波及全部 14 个绑定(评估报告 U5)。
+1. **3 个快捷键在设置中可见、可配置,但从未接线**:`execute_tool`(Ctrl+Enter)、`clear_input`(Ctrl+L)、`copy_output`(Ctrl+Shift+C)定义于 `apps/desktop/src/types/config.ts:73-75` 与 SettingsPanel,但 `App.tsx:149-161` 仅接线 11 个导航类快捷键。用户配置了一个不生效的快捷键,属于信任伤害。
+2. **useShortcut 缺 `e.repeat` 守卫**(`apps/desktop/src/hooks/useShortcut.ts`):长按任一快捷键会连续触发,波及全部 14 个绑定(评估报告 U5)。
 3. Ctrl+P「切换工具」实际行为是打开命令面板,与 Ctrl+K 语义重复。
 
 ### 2.4 可访问性
@@ -136,7 +136,7 @@
 
 ### 3.2 核心功能的有效性
 
-**Qraft 架构优势**:10 个重计算工具走 Rust IPC(Base64/JWT/URL/GZip/JSON 格式化/哈希/UUID/时间戳/颜色/PNG 压缩 + folder_analyzer),带**超时(默认 5s)/取消(CancellationToken)/panic(catch_unwind)三重隔离**(`src-tauri/src/core/executor.rs:100-135`),`spawn_blocking` 防 tokio 阻塞。24 个纯前端 TS 工具与 PRD「React 层禁止业务逻辑」存在意识偏离(F3),一致性欠佳。
+**Qraft 架构优势**:10 个重计算工具走 Rust IPC(Base64/JWT/URL/GZip/JSON 格式化/哈希/UUID/时间戳/颜色/PNG 压缩 + folder_analyzer),带**超时(默认 5s)/取消(CancellationToken)/panic(catch_unwind)三重隔离**(`crates/qraft-tauri/src/core/executor.rs:100-135`),`spawn_blocking` 防 tokio 阻塞。24 个纯前端 TS 工具与 PRD「React 层禁止业务逻辑」存在意识偏离(F3),一致性欠佳。
 
 **大输入处理对比**:
 
@@ -267,13 +267,13 @@ i18n 是增值面最刺眼的缺口:中文硬编码直接把潜在用户盘缩�
 
 | 结论                    | 证据位置                                                                                                     |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------ |
-| 幽灵快捷键              | src/types/config.ts:73-75;src/App.tsx:149-161(仅 11 个接线);src/components/SettingsPanel.tsx:824-826         |
+| 幽灵快捷键              | apps/desktop/src/types/config.ts:73-75;apps/desktop/src/App.tsx:149-161(仅 11 个接线);apps/desktop/src/components/SettingsPanel.tsx:824-826         |
 | 无 reduced-motion       | 全 src grep `prefers-reduced-motion` 0 命中                                                                  |
-| benches 为空            | src-tauri/benches/(仅 .gitkeep);prd/11-testing-strategy.md:318-365(计划)                                     |
+| benches 为空            | crates/qraft-tauri/benches/(仅 .gitkeep);prd/11-testing-strategy.md:318-365(计划)                                     |
 | 性能目标口径            | prd/01-project-overview.md:374-380;prd/12-performance.md:76-102(预算列)                                      |
 | bundle 数据             | docs/release-readiness-assessment.md §三(dist 21.8MB/入口 196KB/Monaco 裁剪 23.4→14.2MB)                     |
 | updater S1              | docs/release-readiness-assessment.md(No-Go 结论)                                                             |
-| 三重隔离                | src-tauri/src/core/executor.rs:100-135;Cargo.toml profile.release panic="unwind" 注释                        |
+| 三重隔离                | crates/qraft-tauri/src/core/executor.rs:100-135;Cargo.toml profile.release panic="unwind" 注释                        |
 | Tauri/Electron 基准     | Nickel suite 2026-02;johal.in 2026-04(420ms/89MB vs 1120ms/312MB);tech-insider 2026-04(IPC 0.12ms vs 0.45ms) |
 | DevToys Smart Detection | devtoys.app;devtoys.app/doc/articles/.../support-smart-detection.html                                        |
 | IT-Tools 规模/i18n      | github.com/CorentinTh/it-tools(40.3k★);DeepWiki(9 语言/PWA/工具双层测试)                                     |

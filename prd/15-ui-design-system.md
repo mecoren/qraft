@@ -68,9 +68,9 @@ Qraft 是 34 个（规划）工具的集合，UI 是用户接触工具的直接�
 > 📌 **项目实际**
 >
 > 1. **按需引入**：用 `pnpm dlx shadcn@latest add <component>` 按需添加组件，不引入全量包
-> 2. **源码可改**：组件源码复制到 `src/components/ui/`，可自由修改
+> 2. **源码可改**：组件源码复制到 `apps/desktop/src/components/ui/`，可自由修改
 > 3. **不依赖全量包**：不安装 `shadcn-ui` 整包，每个组件独立
-> 4. **统一目录**：所有 shadcn 组件放在 `src/components/ui/`
+> 4. **统一目录**：所有 shadcn 组件放在 `apps/desktop/src/components/ui/`
 
 #### 必备组件清单
 
@@ -96,7 +96,7 @@ Qraft 是 34 个（规划）工具的集合，UI 是用户接触工具的直接�
 #### 组件使用示例
 
 ```typescript
-// src/tools/Base64Codec.tsx
+// apps/desktop/src/tools/Base64Codec.tsx
 
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -141,7 +141,7 @@ export function Base64Codec() {
 #### CSS 变量定义
 
 ```css
-/* src/styles/globals.css */
+/* apps/desktop/src/styles/globals.css */
 
 @layer base {
   :root {
@@ -249,9 +249,9 @@ export default {
 >
 > | 层级 | 文件 | 职责 |
 > |------|------|------|
-> | Layer 1 | `src/lib/design-tokens.ts` | 语义化 `ColorPalette` 接口 + 5 套预设主题（4 深 1 亮）+ 自定义 accent 派生工厂 |
-> | Layer 2 | `src/styles/globals.css` | `[data-palette="..."]` 块注入 CSS 变量；`@theme inline` 映射为 Tailwind utility |
-> | Layer 3 | `src/lib/color-theme.ts` | 无闪烁主题切换（`data-palette` + `.dark` 类 + inline style），持久化到 localStorage |
+> | Layer 1 | `apps/desktop/src/lib/design-tokens.ts` | 语义化 `ColorPalette` 接口 + 5 套预设主题（4 深 1 亮）+ 自定义 accent 派生工厂 |
+> | Layer 2 | `apps/desktop/src/styles/globals.css` | `[data-palette="..."]` 块注入 CSS 变量；`@theme inline` 映射为 Tailwind utility |
+> | Layer 3 | `apps/desktop/src/lib/color-theme.ts` | 无闪烁主题切换（`data-palette` + `.dark` 类 + inline style），持久化到 localStorage |
 >
 > 核心约定：
 >
@@ -265,7 +265,7 @@ export default {
 #### 主题切换实现
 
 ```typescript
-// src/lib/theme.ts
+// apps/desktop/src/lib/theme.ts
 
 import { useEffect } from 'react';
 import { useConfigStore } from '@/store/configStore';
@@ -333,7 +333,7 @@ Qraft 是纯桌面端，不考虑移动端。但仍需响应不同窗口大小�
 #### 最小窗口约束
 
 ```typescript
-// src-tauri/src/main.rs
+// crates/qraft-tauri/src/main.rs
 
 tauri::Builder::default()
     .setup(|app| {
@@ -435,7 +435,7 @@ interface ToolPref {
 #### 快捷键配置存储
 
 ```typescript
-// src/store/configStore.ts
+// apps/desktop/src/store/configStore.ts
 
 interface ShortcutBinding {
   open_command_palette: string; // "Ctrl+K"
@@ -457,7 +457,7 @@ interface ShortcutBinding {
 #### 实现示例
 
 ```typescript
-// src/hooks/useShortcut.ts
+// apps/desktop/src/hooks/useShortcut.ts
 
 import { useEffect } from 'react';
 import { useConfigStore } from '@/store/configStore';
@@ -581,7 +581,7 @@ sequenceDiagram
 ### 6.3 字体加载
 
 ```css
-/* src/styles/globals.css */
+/* apps/desktop/src/styles/globals.css */
 @font-face {
   font-family: 'Inter';
   src: url('/fonts/Inter.woff2') format('woff2');

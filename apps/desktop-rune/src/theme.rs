@@ -1,6 +1,6 @@
 //! Qraft 调色板 → rune / rune-kit token。
 //!
-//! 颜色真相源仍是 `src/styles/globals.css`；`src-tauri/qraft-gpui/src/theme/generated.rs`
+//! 颜色真相源仍是 `apps/desktop/src/styles/globals.css`；`apps/desktop-gpui/src/theme/generated.rs`
 //! 是脚本生成的静态表。这里通过 `#[path]` 复用同一份生成物，保证 GPUI 版与
 //! rune 版颜色逐 token 一致，不再手工抄一份。
 //!
@@ -11,7 +11,7 @@ use rune::theme::hex;
 use rune::{Color, Shadow, oklcha};
 use rune_kit::{Kit, Palette, PaletteFocus, PaletteSeed, Radius, StateColors};
 
-#[path = "../../../src-tauri/qraft-gpui/src/theme/generated.rs"]
+#[path = "../../desktop-gpui/src/theme/generated.rs"]
 #[allow(dead_code)]
 mod generated;
 

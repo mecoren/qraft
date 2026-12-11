@@ -22,7 +22,7 @@
 src-tauri/
   Cargo.toml
   tauri.conf.json
-  src/
+  apps/desktop/src/
     main.rs              # 入口,调用 lib::run()
     lib.rs               # Tauri 应用装配
     shell/
@@ -107,9 +107,9 @@ src-tauri/
 
 **目标:** 为 Shell 层添加 Tauri V2 运行时与官方插件依赖。
 
-### 步骤 1.1: 添加依赖到 `src-tauri/Cargo.toml`
+### 步骤 1.1: 添加依赖到 `Cargo.toml`
 
-- [x] 编辑 `src-tauri/Cargo.toml`,在 `[dependencies]` 段添加以下内容(若 `serde_json`、`tracing`、`tokio`、`serde`、`async-trait`、`anyhow`、`thiserror` 已在 02 添加则跳过):
+- [x] 编辑 `Cargo.toml`,在 `[dependencies]` 段添加以下内容(若 `serde_json`、`tracing`、`tokio`、`serde`、`async-trait`、`anyhow`、`thiserror` 已在 02 添加则跳过):
 
 ```toml
 [package]
@@ -118,7 +118,7 @@ version = "0.1.0"
 edition = "2021"
 
 [lib]
-name = "qraft_lib"
+name = "qraft_tauri"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
@@ -166,7 +166,7 @@ panic = "unwind"
 - [x] 运行以下命令,确认依赖解析无误:
 
 ```bash
-cd src-tauri && cargo check
+cd apps/desktop/src-tauri && cargo check
 ```
 
 **预期输出:** `Finished` 且无错误(可能有 unused warning,可忽略)。
@@ -176,7 +176,7 @@ cd src-tauri && cargo check
 - [x] 执行 git 提交:
 
 ```bash
-git add src-tauri/Cargo.toml src-tauri/Cargo.lock
+git add Cargo.toml Cargo.lock
 git commit -m "build(shell): add tauri v2 and plugin dependencies"
 ```
 
@@ -184,7 +184,7 @@ git commit -m "build(shell): add tauri v2 and plugin dependencies"
 
 ## Task 2: AppError 顶层错误类型
 
-**目标:** 在 `src-tauri/src/shell/error.rs` 实现 AppError 顶层错误,封装 Core 层错误与 Shell 层错误,可序列化跨越 IPC 边界。
+**目标:** 在 `crates/qraft-tauri/src/shell/error.rs` 实现 AppError 顶层错误,封装 Core 层错误与 Shell 层错误,可序列化跨越 IPC 边界。
 
 ### 设计说明
 
@@ -192,10 +192,10 @@ AppError 需要序列化通过 IPC 传给前端。由于 `std::io::Error` 和 `a
 
 ### 步骤 2.1: 写失败测试
 
-- [x] 创建 `src-tauri/src/shell/error.rs` 并写入以下测试代码(此时无实现,测试应编译失败):
+- [x] 创建 `crates/qraft-tauri/src/shell/error.rs` 并写入以下测试代码(此时无实现,测试应编译失败):
 
 ```rust
-// src-tauri/src/shell/error.rs
+// crates/qraft-tauri/src/shell/error.rs
 
 use serde::Serialize;
 
@@ -374,17 +374,17 @@ mod tests {
 - [x] 运行测试,确认编译失败(因为 `shell/mod.rs` 未导出、`crate::core` 未导出):
 
 ```bash
-cd src-tauri && cargo test --lib shell::error
+cd apps/desktop/src-tauri && cargo test --lib shell::error
 ```
 
 **预期:** 编译错误,提示找不到 `crate::core::error::ToolError` 或 `shell` 模块未声明。
 
 ### 步骤 2.3: 写实现(创建 shell 模块导出)
 
-- [x] 创建 `src-tauri/src/shell/mod.rs`:
+- [x] 创建 `crates/qraft-tauri/src/shell/mod.rs`:
 
 ```rust
-// src-tauri/src/shell/mod.rs
+// crates/qraft-tauri/src/shell/mod.rs
 
 pub mod error;
 pub mod response;
@@ -395,10 +395,10 @@ pub use response::{CommandResponse, ErrorInfo};
 pub use state::{AppState, StreamingTaskRegistry, HistorySinkImpl};
 ```
 
-- [x] 在 `src-tauri/src/lib.rs`(若 02 已创建则编辑,否则创建)中添加模块声明:
+- [x] 在 `crates/qraft-tauri/src/lib.rs`(若 02 已创建则编辑,否则创建)中添加模块声明:
 
 ```rust
-// src-tauri/src/lib.rs
+// crates/qraft-tauri/src/lib.rs
 
 pub mod core;
 pub mod store;
@@ -413,7 +413,7 @@ pub mod commands;
 - [x] 运行测试:
 
 ```bash
-cd src-tauri && cargo test --lib shell::error
+cd apps/desktop/src-tauri && cargo test --lib shell::error
 ```
 
 **预期:** 7 个测试全部通过。
@@ -423,7 +423,7 @@ cd src-tauri && cargo test --lib shell::error
 - [x] 执行 git 提交:
 
 ```bash
-git add src-tauri/src/shell/
+git add crates/qraft-tauri/src/shell/
 git commit -m "feat(shell): add AppError top-level error type with serde"
 ```
 
@@ -431,14 +431,14 @@ git commit -m "feat(shell): add AppError top-level error type with serde"
 
 ## Task 3: CommandResponse 包络
 
-**目标:** 在 `src-tauri/src/shell/response.rs` 实现统一响应包络,所有 Command 返回 `Result<CommandResponse<T>, AppError>`。
+**目标:** 在 `crates/qraft-tauri/src/shell/response.rs` 实现统一响应包络,所有 Command 返回 `Result<CommandResponse<T>, AppError>`。
 
 ### 步骤 3.1: 写失败测试
 
-- [x] 创建 `src-tauri/src/shell/response.rs` 并写入测试与实现:
+- [x] 创建 `crates/qraft-tauri/src/shell/response.rs` 并写入测试与实现:
 
 ```rust
-// src-tauri/src/shell/response.rs
+// crates/qraft-tauri/src/shell/response.rs
 
 use serde::{Deserialize, Serialize};
 
@@ -605,7 +605,7 @@ mod tests {
 - [x] 运行测试:
 
 ```bash
-cd src-tauri && cargo test --lib shell::response
+cd apps/desktop/src-tauri && cargo test --lib shell::response
 ```
 
 **预期:** 5 个测试通过(若 `AppError` 未实现 Clone,`clone_for_display` 会编译失败,需在 Task 2 中为 AppError 派生 Clone 或调整实现)。
@@ -651,7 +651,7 @@ impl ErrorInfo {
 - [x] 运行测试:
 
 ```bash
-cd src-tauri && cargo test --lib shell::response
+cd apps/desktop/src-tauri && cargo test --lib shell::response
 ```
 
 **预期:** 5 个测试全部通过。
@@ -661,7 +661,7 @@ cd src-tauri && cargo test --lib shell::response
 - [x] 执行 git 提交:
 
 ```bash
-git add src-tauri/src/shell/response.rs
+git add crates/qraft-tauri/src/shell/response.rs
 git commit -m "feat(shell): add CommandResponse envelope and ErrorInfo"
 ```
 
@@ -669,14 +669,14 @@ git commit -m "feat(shell): add CommandResponse envelope and ErrorInfo"
 
 ## Task 4: AppState — 全局状态容器
 
-**目标:** 在 `src-tauri/src/shell/state.rs` 实现全局状态容器,持有 ToolExecutor、ConfigStore、HistoryStore、流式任务注册表,并提供 HistorySink 实现。
+**目标:** 在 `crates/qraft-tauri/src/shell/state.rs` 实现全局状态容器,持有 ToolExecutor、ConfigStore、HistoryStore、流式任务注册表,并提供 HistorySink 实现。
 
 ### 步骤 4.1: 写失败测试
 
-- [x] 创建 `src-tauri/src/shell/state.rs` 并写入测试与实现:
+- [x] 创建 `crates/qraft-tauri/src/shell/state.rs` 并写入测试与实现:
 
 ```rust
-// src-tauri/src/shell/state.rs
+// crates/qraft-tauri/src/shell/state.rs
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -966,7 +966,7 @@ mod tests {
 - [x] 运行测试:
 
 ```bash
-cd src-tauri && cargo test --lib shell::state
+cd apps/desktop/src-tauri && cargo test --lib shell::state
 ```
 
 **预期:** 若 `ConfigStore` trait 无 `reset` 方法或 `UserConfig` 无 `Default`,编译失败。需在 02 Core 中补充(或本计划中调整 Mock)。
@@ -979,7 +979,7 @@ cd src-tauri && cargo test --lib shell::state
 
 ### 步骤 4.3: 确保 Core 类型满足要求
 
-- [x] 若 02 的 `ConfigStore` trait 缺少 `reset` 方法,在 `src-tauri/src/store/config.rs` 中添加:
+- [x] 若 02 的 `ConfigStore` trait 缺少 `reset` 方法,在 `crates/qraft-tauri/src/store/config.rs` 中添加:
 
 ```rust
 #[async_trait]
@@ -1005,7 +1005,7 @@ pub struct UserConfig {
 - [x] 运行测试:
 
 ```bash
-cd src-tauri && cargo test --lib shell::state
+cd apps/desktop/src-tauri && cargo test --lib shell::state
 ```
 
 **预期:** 5 个测试全部通过。
@@ -1015,7 +1015,7 @@ cd src-tauri && cargo test --lib shell::state
 - [x] 执行 git 提交:
 
 ```bash
-git add src-tauri/src/shell/state.rs src-tauri/src/store/config.rs
+git add crates/qraft-tauri/src/shell/state.rs crates/qraft-tauri/src/store/config.rs
 git commit -m "feat(shell): add AppState, StreamingTaskRegistry, HistorySinkImpl"
 ```
 
@@ -1031,10 +1031,10 @@ git commit -m "feat(shell): add AppState, StreamingTaskRegistry, HistorySinkImpl
 
 ### 步骤 5.1: 写失败测试
 
-- [x] 创建 `src-tauri/src/commands/tool.rs` 并写入测试与实现:
+- [x] 创建 `crates/qraft-tauri/src/commands/tool.rs` 并写入测试与实现:
 
 ```rust
-// src-tauri/src/commands/tool.rs
+// crates/qraft-tauri/src/commands/tool.rs
 
 use std::sync::Arc;
 
@@ -1369,14 +1369,14 @@ mod tests {
 - [x] 运行测试:
 
 ```bash
-cd src-tauri && cargo test --lib commands::tool
+cd apps/desktop/src-tauri && cargo test --lib commands::tool
 ```
 
 **预期:** 若 `ToolExecutor` 缺少 `list_tools`、`get_tool`、`execute_stream` 方法,编译失败。
 
 ### 步骤 5.3: 确保 ToolExecutor 暴露必要方法
 
-- [x] 若 02 的 `ToolExecutor` 缺少以下方法,在 `src-tauri/src/core/executor.rs` 中补充:
+- [x] 若 02 的 `ToolExecutor` 缺少以下方法,在 `crates/qraft-tauri/src/core/executor.rs` 中补充:
 
 ```rust
 impl ToolExecutor {
@@ -1411,10 +1411,10 @@ impl ToolExecutor {
 }
 ```
 
-- [x] 创建 `src-tauri/src/commands/mod.rs`:
+- [x] 创建 `crates/qraft-tauri/src/commands/mod.rs`:
 
 ```rust
-// src-tauri/src/commands/mod.rs
+// crates/qraft-tauri/src/commands/mod.rs
 
 pub mod tool;
 pub mod config;
@@ -1429,7 +1429,7 @@ pub mod app;
 - [x] 运行测试:
 
 ```bash
-cd src-tauri && cargo test --lib commands::tool
+cd apps/desktop/src-tauri && cargo test --lib commands::tool
 ```
 
 **预期:** 5 个测试全部通过。
@@ -1439,7 +1439,7 @@ cd src-tauri && cargo test --lib commands::tool
 - [x] 执行 git 提交:
 
 ```bash
-git add src-tauri/src/commands/ src-tauri/src/core/executor.rs
+git add crates/qraft-tauri/src/commands/ crates/qraft-tauri/src/core/executor.rs
 git commit -m "feat(shell): add tool IPC commands (list/metadata/execute/stream/cancel)"
 ```
 
@@ -1451,10 +1451,10 @@ git commit -m "feat(shell): add tool IPC commands (list/metadata/execute/stream/
 
 ### 步骤 6.1: 写失败测试
 
-- [x] 创建 `src-tauri/src/commands/config.rs` 并写入测试与实现:
+- [x] 创建 `crates/qraft-tauri/src/commands/config.rs` 并写入测试与实现:
 
 ```rust
-// src-tauri/src/commands/config.rs
+// crates/qraft-tauri/src/commands/config.rs
 
 use serde_json::Value;
 use tauri::Emitter;
@@ -1705,7 +1705,7 @@ mod tests {
 - [x] 运行测试:
 
 ```bash
-cd src-tauri && cargo test --lib commands::config
+cd apps/desktop/src-tauri && cargo test --lib commands::config
 ```
 
 **预期:** 5 个测试通过(emit 相关逻辑需集成测试覆盖,单元测试绕过)。
@@ -1715,7 +1715,7 @@ cd src-tauri && cargo test --lib commands::config
 - [x] 执行 git 提交:
 
 ```bash
-git add src-tauri/src/commands/config.rs
+git add crates/qraft-tauri/src/commands/config.rs
 git commit -m "feat(shell): add config IPC commands with config_changed event"
 ```
 
@@ -1727,10 +1727,10 @@ git commit -m "feat(shell): add config IPC commands with config_changed event"
 
 ### 步骤 7.1: 写失败测试
 
-- [x] 创建 `src-tauri/src/commands/history.rs` 并写入测试与实现:
+- [x] 创建 `crates/qraft-tauri/src/commands/history.rs` 并写入测试与实现:
 
 ```rust
-// src-tauri/src/commands/history.rs
+// crates/qraft-tauri/src/commands/history.rs
 
 use tauri::Emitter;
 
@@ -1898,7 +1898,7 @@ mod tests {
 - [x] 运行测试:
 
 ```bash
-cd src-tauri && cargo test --lib commands::history
+cd apps/desktop/src-tauri && cargo test --lib commands::history
 ```
 
 **预期:** 4 个测试通过。
@@ -1910,7 +1910,7 @@ cd src-tauri && cargo test --lib commands::history
 - [x] 执行 git 提交:
 
 ```bash
-git add src-tauri/src/commands/history.rs
+git add crates/qraft-tauri/src/commands/history.rs
 git commit -m "feat(shell): add history IPC commands (list/clear)"
 ```
 
@@ -1922,10 +1922,10 @@ git commit -m "feat(shell): add history IPC commands (list/clear)"
 
 ### 步骤 8.1: 写失败测试与实现
 
-- [x] 创建 `src-tauri/src/commands/clipboard.rs` 并写入测试与实现:
+- [x] 创建 `crates/qraft-tauri/src/commands/clipboard.rs` 并写入测试与实现:
 
 ```rust
-// src-tauri/src/commands/clipboard.rs
+// crates/qraft-tauri/src/commands/clipboard.rs
 
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
@@ -2013,7 +2013,7 @@ mod tests {
 - [x] 运行测试(仅非 ignore 的):
 
 ```bash
-cd src-tauri && cargo test --lib commands::clipboard
+cd apps/desktop/src-tauri && cargo test --lib commands::clipboard
 ```
 
 **预期:** 1 个非 ignore 测试通过,2 个 ignore 测试跳过。
@@ -2023,7 +2023,7 @@ cd src-tauri && cargo test --lib commands::clipboard
 - [x] 执行 git 提交:
 
 ```bash
-git add src-tauri/src/commands/clipboard.rs
+git add crates/qraft-tauri/src/commands/clipboard.rs
 git commit -m "feat(shell): add clipboard IPC commands via tauri-plugin-clipboard-manager"
 ```
 
@@ -2035,10 +2035,10 @@ git commit -m "feat(shell): add clipboard IPC commands via tauri-plugin-clipboar
 
 ### 步骤 9.1: 写失败测试与实现
 
-- [x] 创建 `src-tauri/src/commands/fs.rs` 并写入测试与实现:
+- [x] 创建 `crates/qraft-tauri/src/commands/fs.rs` 并写入测试与实现:
 
 ```rust
-// src-tauri/src/commands/fs.rs
+// crates/qraft-tauri/src/commands/fs.rs
 
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -2232,7 +2232,7 @@ mod tests {
 - [x] 运行测试:
 
 ```bash
-cd src-tauri && cargo test --lib commands::fs
+cd apps/desktop/src-tauri && cargo test --lib commands::fs
 ```
 
 **预期:** 6 个测试通过。
@@ -2242,7 +2242,7 @@ cd src-tauri && cargo test --lib commands::fs
 - [x] 执行 git 提交:
 
 ```bash
-git add src-tauri/src/commands/fs.rs
+git add crates/qraft-tauri/src/commands/fs.rs
 git commit -m "feat(shell): add fs IPC commands with AuthorizedPaths sandbox"
 ```
 
@@ -2254,10 +2254,10 @@ git commit -m "feat(shell): add fs IPC commands with AuthorizedPaths sandbox"
 
 ### 步骤 10.1: 写失败测试与实现
 
-- [x] 创建 `src-tauri/src/commands/app.rs` 并写入测试与实现:
+- [x] 创建 `crates/qraft-tauri/src/commands/app.rs` 并写入测试与实现:
 
 ```rust
-// src-tauri/src/commands/app.rs
+// crates/qraft-tauri/src/commands/app.rs
 
 use tauri_plugin_shell::ShellExt;
 
@@ -2389,7 +2389,7 @@ mod tests {
 - [x] 运行测试:
 
 ```bash
-cd src-tauri && cargo test --lib commands::app
+cd apps/desktop/src-tauri && cargo test --lib commands::app
 ```
 
 **预期:** 7 个非 ignore 测试通过,1 个 ignore 测试跳过。
@@ -2399,7 +2399,7 @@ cd src-tauri && cargo test --lib commands::app
 - [x] 执行 git 提交:
 
 ```bash
-git add src-tauri/src/commands/app.rs
+git add crates/qraft-tauri/src/commands/app.rs
 git commit -m "feat(shell): add app IPC commands (open_external/version/quit) with url validation"
 ```
 
@@ -2407,11 +2407,11 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 
 ## Task 11: capabilities/ — 权限配置
 
-**目标:** 在 `src-tauri/capabilities/` 创建 8 个 JSON 文件,严格遵循最小权限原则,禁止 `**` 通配。
+**目标:** 在 `apps/desktop/src-tauri/capabilities/` 创建 8 个 JSON 文件,严格遵循最小权限原则,禁止 `**` 通配。
 
 ### 步骤 11.1: 创建 capabilities 文件
 
-- [x] 创建 `src-tauri/capabilities/default.json`:
+- [x] 创建 `apps/desktop/src-tauri/capabilities/default.json`:
 
 ```json
 {
@@ -2432,7 +2432,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 }
 ```
 
-- [x] 创建 `src-tauri/capabilities/tool.json`:
+- [x] 创建 `apps/desktop/src-tauri/capabilities/tool.json`:
 
 ```json
 {
@@ -2446,7 +2446,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 
 > 注:Tauri V2 中自定义 `#[tauri::command]` 默认可被调用,capabilities 中无需额外声明。此文件作为文档保留,记录 tool 命令的权限意图。若后续需要限制自定义命令访问,可通过 Tauri 的命令权限系统扩展。
 
-- [x] 创建 `src-tauri/capabilities/config.json`:
+- [x] 创建 `apps/desktop/src-tauri/capabilities/config.json`:
 
 ```json
 {
@@ -2458,7 +2458,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 }
 ```
 
-- [x] 创建 `src-tauri/capabilities/history.json`:
+- [x] 创建 `apps/desktop/src-tauri/capabilities/history.json`:
 
 ```json
 {
@@ -2470,7 +2470,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 }
 ```
 
-- [x] 创建 `src-tauri/capabilities/clipboard.json`:
+- [x] 创建 `apps/desktop/src-tauri/capabilities/clipboard.json`:
 
 ```json
 {
@@ -2485,7 +2485,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 }
 ```
 
-- [x] 创建 `src-tauri/capabilities/fs.json`:
+- [x] 创建 `apps/desktop/src-tauri/capabilities/fs.json`:
 
 ```json
 {
@@ -2502,7 +2502,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 
 > 注:`fs_read_file` / `fs_write_file` 为自定义命令,通过 AuthorizedPaths 在应用层校验路径,不使用 Tauri 内置 fs 插件权限(保持沙箱严格性)。dialog 权限供文件选择对话框使用。
 
-- [x] 创建 `src-tauri/capabilities/shell.json`:
+- [x] 创建 `apps/desktop/src-tauri/capabilities/shell.json`:
 
 ```json
 {
@@ -2516,7 +2516,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 }
 ```
 
-- [x] 创建 `src-tauri/capabilities/updater.json`:
+- [x] 创建 `apps/desktop/src-tauri/capabilities/updater.json`:
 
 ```json
 {
@@ -2535,7 +2535,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 - [x] 运行 `pnpm tauri dev`(若前端尚未就绪,可仅 `cargo build` 验证 capabilities 解析):
 
 ```bash
-cd src-tauri && cargo build
+cd apps/desktop/src-tauri && cargo build
 ```
 
 **预期:** 编译成功,无 capabilities 解析错误。若出现 `permission not found` 错误,检查插件是否在 lib.rs 中注册(见 Task 12)。
@@ -2545,7 +2545,7 @@ cd src-tauri && cargo build
 - [x] 执行 git 提交:
 
 ```bash
-git add src-tauri/capabilities/
+git add apps/desktop/src-tauri/capabilities/
 git commit -m "feat(shell): add capability files with minimum permissions"
 ```
 
@@ -2553,14 +2553,14 @@ git commit -m "feat(shell): add capability files with minimum permissions"
 
 ## Task 12: lib.rs + main.rs — Tauri 应用装配
 
-**目标:** 在 `src-tauri/src/lib.rs` 注册所有 commands、plugins、setup hook 初始化 AppState;`src-tauri/src/main.rs` 调用 `qraft_lib::run()`。
+**目标:** 在 `crates/qraft-tauri/src/lib.rs` 注册所有 commands、plugins、setup hook 初始化 AppState;`crates/qraft-tauri/src/main.rs` 调用 `qraft_tauri::run()`。
 
 ### 步骤 12.1: 写 lib.rs
 
-- [x] 编辑 `src-tauri/src/lib.rs`:
+- [x] 编辑 `crates/qraft-tauri/src/lib.rs`:
 
 ```rust
-// src-tauri/src/lib.rs
+// crates/qraft-tauri/src/lib.rs
 
 pub mod commands;
 pub mod core;
@@ -2663,16 +2663,16 @@ pub fn run() -> anyhow::Result<()> {
 
 ### 步骤 12.2: 写 main.rs
 
-- [x] 编辑 `src-tauri/src/main.rs`:
+- [x] 编辑 `crates/qraft-tauri/src/main.rs`:
 
 ```rust
-// src-tauri/src/main.rs
+// crates/qraft-tauri/src/main.rs
 
 // 防止 Windows release 构建弹出控制台窗口
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    if let Err(e) = qraft_lib::run() {
+    if let Err(e) = qraft_tauri::run() {
         eprintln!("fatal error: {:#}", e);
         std::process::exit(1);
     }
@@ -2684,7 +2684,7 @@ fn main() {
 - [x] 运行:
 
 ```bash
-cd src-tauri && cargo check
+cd apps/desktop/src-tauri && cargo check
 ```
 
 **预期:** 编译通过,无错误。
@@ -2707,7 +2707,7 @@ pnpm tauri dev
 - [x] 执行 git 提交:
 
 ```bash
-git add src-tauri/src/lib.rs src-tauri/src/main.rs
+git add crates/qraft-tauri/src/lib.rs crates/qraft-tauri/src/main.rs
 git commit -m "feat(shell): wire up tauri app with all commands, plugins, and state setup"
 ```
 
@@ -2715,14 +2715,14 @@ git commit -m "feat(shell): wire up tauri app with all commands, plugins, and st
 
 ## Task 13: 集成冒烟测试
 
-**目标:** 在 `src-tauri/tests/smoke.rs` 编写集成测试,启动 Tauri 应用并调用 tool_list,验证 Shell 层端到端可用。
+**目标:** 在 `crates/qraft-tauri/tests/smoke.rs` 编写集成测试,启动 Tauri 应用并调用 tool_list,验证 Shell 层端到端可用。
 
 ### 步骤 13.1: 写冒烟测试
 
-- [x] 创建 `src-tauri/tests/smoke.rs`: <!-- 已完成(采用简化版): 不依赖 tauri::test feature,改为验证 CommandResponse/ToolMetadata 类型可导入与序列化契约;端到端 mock_app 测试标记 #[ignore] 留待手动运行,见 Task 13.3 -->
+- [x] 创建 `crates/qraft-tauri/tests/smoke.rs`: <!-- 已完成(采用简化版): 不依赖 tauri::test feature,改为验证 CommandResponse/ToolMetadata 类型可导入与序列化契约;端到端 mock_app 测试标记 #[ignore] 留待手动运行,见 Task 13.3 -->
 
 ```rust
-// src-tauri/tests/smoke.rs
+// crates/qraft-tauri/tests/smoke.rs
 //
 // 集成冒烟测试:验证 Tauri Shell 层端到端可用。
 //
@@ -2732,8 +2732,8 @@ git commit -m "feat(shell): wire up tauri app with all commands, plugins, and st
 // 标记 #[ignore] 因为需要窗口环境(WebView 初始化),
 // 在无头 CI 环境中可能失败,需手动运行或在带桌面的 CI runner 中运行。
 
-use qraft_lib::shell::response::CommandResponse;
-use qraft_lib::core::tool::ToolMetadata;
+use qraft_tauri::shell::response::CommandResponse;
+use qraft_tauri::core::tool::ToolMetadata;
 
 /// 冒烟测试:启动 Tauri 应用,调用 tool_list,验证返回成功响应
 ///
@@ -2793,7 +2793,7 @@ async fn smoke_app_version() {
 #[tokio::test]
 #[ignore = "requires desktop environment with window support"]
 async fn smoke_tool_not_found() {
-    use qraft_lib::core::input::ToolInput;
+    use qraft_tauri::core::input::ToolInput;
 
     let app = tauri::test::mock_app()
         .build(tauri::generate_context!())
@@ -2824,7 +2824,7 @@ async fn smoke_tool_not_found() {
 - [x] 运行(仅编译,不运行 ignored 测试): <!-- 已完成: cargo test --test smoke --no-run 编译成功;2 个非 ignored 测试通过,1 个 #[ignore] 留待桌面环境手动运行 -->
 
 ```bash
-cd src-tauri && cargo test --test smoke --no-run
+cd apps/desktop/src-tauri && cargo test --test smoke --no-run
 ```
 
 **预期:** 编译成功。
@@ -2841,7 +2841,7 @@ cd src-tauri && cargo test --test smoke --no-run
 - [ ] 在带桌面环境的机器上运行: <!-- 跳过: 需桌面环境,本地无头环境无法运行;smoke_tool_list_end_to_end 测试标记 #[ignore],应在带桌面的 CI runner 或手动运行 cargo test --test smoke -- --ignored -->
 
 ```bash
-cd src-tauri && cargo test --test smoke -- --ignored
+cd apps/desktop/src-tauri && cargo test --test smoke -- --ignored
 ```
 
 **预期:** 3 个测试通过(或因 Tauri 测试 API 差异需微调,但核心逻辑验证 tool_list 可调用)。
@@ -2851,7 +2851,7 @@ cd src-tauri && cargo test --test smoke -- --ignored
 - [x] 执行 git 提交:
 
 ```bash
-git add src-tauri/tests/smoke.rs
+git add crates/qraft-tauri/tests/smoke.rs
 git commit -m "test(shell): add integration smoke tests for tool_list, app_version, tool_not_found"
 ```
 
@@ -2863,11 +2863,11 @@ git commit -m "test(shell): add integration smoke tests for tool_list, app_versi
 
 ### 编译与测试
 
-- [x] `cd src-tauri && cargo check` 无错误
-- [x] `cd src-tauri && cargo clippy -- -D warnings` 无 warning
-- [x] `cd src-tauri && cargo fmt --check` 格式正确
-- [x] `cd src-tauri && cargo test` 所有非 ignore 测试通过
-- [ ] `cd src-tauri && cargo test -- --ignored` 冒烟测试通过(需桌面环境) <!-- 跳过: 需桌面环境,smoke_tool_list_end_to_end 标记 #[ignore] 留待带桌面的 CI runner 或手动运行 -->
+- [x] `cd apps/desktop/src-tauri && cargo check` 无错误
+- [x] `cd apps/desktop/src-tauri && cargo clippy -- -D warnings` 无 warning
+- [x] `cd apps/desktop/src-tauri && cargo fmt --check` 格式正确
+- [x] `cd apps/desktop/src-tauri && cargo test` 所有非 ignore 测试通过
+- [ ] `cd apps/desktop/src-tauri && cargo test -- --ignored` 冒烟测试通过(需桌面环境) <!-- 跳过: 需桌面环境,smoke_tool_list_end_to_end 标记 #[ignore] 留待带桌面的 CI runner 或手动运行 -->
 
 ### 功能验证
 

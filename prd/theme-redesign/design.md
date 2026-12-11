@@ -74,7 +74,7 @@ Layer 3: color-theme.ts      ← 无闪烁切换器（applyPalette + localStorag
 ## 2. 文件结构
 
 ```
-src/
+apps/desktop/src/
 ├── lib/
 │   ├── design-tokens.ts     ← 新增：5 套预设色板 + 自定义派生
 │   ├── color-theme.ts       ← 新增：applyPalette/setPalette/setThemeMode
@@ -103,7 +103,7 @@ src/
 ├── App.tsx                  ← 微调：empty state 已是中文
 └── main.tsx                 ← 新增：initThemeOnStartup + initFontSettingsOnStartup 调用
 
-src-tauri/src/commands/
+crates/qraft-tauri/src/commands/
 └── app.rs                   ← 新增：list_system_fonts IPC 命令
 ```
 
@@ -152,10 +152,10 @@ system → 监听 prefers-color-scheme（dark→obsidian, light→daylight）
 
 ### 步骤 2：移植主题三层架构
 
-1. 新建 `src/lib/design-tokens.ts`：复制 wait-home 的 5 套主题定义 + `deriveCustomPalette`，但 `DEFAULT_PALETTE_ID` 改为 `'daylight'`
-2. 新建 `src/lib/color-theme.ts`：复制 `applyPalette/setPalette/setThemeMode/initColorThemeOnStartup`，但 `getStoredThemeMode()` 默认返回 `'light'`，`getStoredPaletteId()` 默认返回 `'daylight'`
-3. 新建 `src/lib/theme.ts`：复制字体设置函数（与 wait-home 一致，无修改）
-4. 重写 `src/styles/globals.css`：5 个 `[data-palette="..."]` 块 + `@theme inline` 映射
+1. 新建 `apps/desktop/src/lib/design-tokens.ts`：复制 wait-home 的 5 套主题定义 + `deriveCustomPalette`，但 `DEFAULT_PALETTE_ID` 改为 `'daylight'`
+2. 新建 `apps/desktop/src/lib/color-theme.ts`：复制 `applyPalette/setPalette/setThemeMode/initColorThemeOnStartup`，但 `getStoredThemeMode()` 默认返回 `'light'`，`getStoredPaletteId()` 默认返回 `'daylight'`
+3. 新建 `apps/desktop/src/lib/theme.ts`：复制字体设置函数（与 wait-home 一致，无修改）
+4. 重写 `apps/desktop/src/styles/globals.css`：5 个 `[data-palette="..."]` 块 + `@theme inline` 映射
 
 ### 步骤 3：main.tsx 启动初始化
 
@@ -185,7 +185,7 @@ pub fn list_system_fonts() -> Result<Vec<FontInfo>, AppError> {
 ### 步骤 5：封装 Monaco CodeEditor 组件
 
 ```typescript
-// src/components/ui/code-editor.tsx
+// apps/desktop/src/components/ui/code-editor.tsx
 interface CodeEditorProps {
   value: string;
   onChange?: (value: string) => void;

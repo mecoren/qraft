@@ -25,7 +25,7 @@
 
 | # | 差距 | 基准 | 现状（file:line） |
 | - | ---- | ---- | ----------------- |
-| D1 | 目录缺 3 个工具入口 | `src/lib/tool-catalog.ts:499,570,592` 有 markdown/pdf/office 条目（category `text` / `editor`） | `src-tauri/qraft-gpui/src/catalog/generated.rs:101` 把三者列入 `CUT_TOOL_IDS`；`catalog/mod.rs:35` 过滤后只剩 43 项 |
+| D1 | 目录缺 3 个工具入口 | `apps/desktop/src/lib/tool-catalog.ts:499,570,592` 有 markdown/pdf/office 条目（category `text` / `editor`） | `apps/desktop-gpui/src/catalog/generated.rs:101` 把三者列入 `CUT_TOOL_IDS`；`catalog/mod.rs:35` 过滤后只剩 43 项 |
 | D2 | 侧栏缺「编辑器」分类 | Tauri 侧栏 9 个分类含「编辑器」（pdf/office） | `ui/sidebar.rs:275` 按 `Category::ALL` 渲染，但 `visible_tools()` 无 `editor` 条目，分类为空被跳过 |
 | D3 | 工具注册表无三个视图 | Tauri 三个页面可用 | `ui/tools/mod.rs:493` 的 `tool_views!` 无 markdown/pdf/office；`ToolView::Empty` 会显示占位 |
 | D4 | 无 Markdown 预览解析 | Tauri TipTap 所见即所得 + Markdown 源码/预览切换 | GPUI 仅文本编辑器按 `markdown` 高亮，无预览渲染器、无 `pulldown-cmark` 依赖 |
@@ -86,7 +86,7 @@ GPUI 无 JS/WebView 运行时，以下 Tauri 能力**本轮不重建**，按 CAP
 | ---- | ---- | -------- | ---- |
 | P4-1 | `gen-gpui-catalog.mjs` 与 `catalog/generated.rs`：移除 `CUT_TOOL_IDS`（保留空常量以兼容脚本）；`catalog/mod.rs` 的 `visible_tools` 语义收口 | 目录 46 项；侧栏出现「编辑器」；欢迎页 46 | `check-gpui-tools` 46/46；无头断言分类 |
 | P4-2 | `tool_views!` 注册三个视图；`ToolView::Empty` 不再覆盖三者；命令面板/全局搜索/侧栏搜索可达 | 三工具可从所有入口打开；popout 可用 | 无头测试三入口；真机 |
-| P4-3 | locale：新增本轮降级 UI key（zh 源 + en 同步），跑 `gen-gpui-i18n.mjs`；更新三个工具的空态/错误文案 | `src/en-locale-sweep.test.tsx` 通过；i18n 生成物 `--check` 一致 | `pnpm test`；生成物 check |
+| P4-3 | locale：新增本轮降级 UI key（zh 源 + en 同步），跑 `gen-gpui-i18n.mjs`；更新三个工具的空态/错误文案 | `apps/desktop/src/en-locale-sweep.test.tsx` 通过；i18n 生成物 `--check` 一致 | `pnpm test`；生成物 check |
 | P4-4 | `gpui-smoke.ps1` 去掉三个工具的排除；`check-gpui-tools.mjs` 期望 46；台账把三工具行从「砍掉」改为「降级(CAP-B)」并补 GPUI 证据 | 冒烟 46/46；台账严格通过 | 脚本输出 |
 
 ### P5 门禁与交付（T+15h）

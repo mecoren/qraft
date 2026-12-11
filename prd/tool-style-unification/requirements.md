@@ -2,7 +2,7 @@
 
 ## 需求理解
 
-以 JSON 格式化器（JsonFormatter）和文本编辑器（EditorWorkbench）为样式基准，将 src/tools 下其余工具的 UI 风格统一到同一套视觉规范：外层 shell 卡片、工具栏、面板边框、确认交互四要素对齐，消除 `bg-card shadow-card` 平铺布局与基准样式并存导致的视觉割裂。
+以 JSON 格式化器（JsonFormatter）和文本编辑器（EditorWorkbench）为样式基准，将 apps/desktop/src/tools 下其余工具的 UI 风格统一到同一套视觉规范：外层 shell 卡片、工具栏、面板边框、确认交互四要素对齐，消除 `bg-card shadow-card` 平铺布局与基准样式并存导致的视觉割裂。
 
 ## 背景
 

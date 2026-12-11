@@ -101,8 +101,8 @@ Qraft 当前 UI 为不透明 DevToys 风格，与 Windows 11 / macOS 现代桌�
 
 | 编号 | 需求 | 验收标准 |
 |------|------|----------|
-| NFR-4.1 | 平台检测集中化 | `src/lib/platform.ts` 单点导出 `isMac` / `isWindows` / `isLinux` |
-| NFR-4.2 | 窗口控制 IPC 封装 | `src/lib/window.ts` 封装 minimize / toggleMaximize / close |
+| NFR-4.1 | 平台检测集中化 | `apps/desktop/src/lib/platform.ts` 单点导出 `isMac` / `isWindows` / `isLinux` |
+| NFR-4.2 | 窗口控制 IPC 封装 | `apps/desktop/src/lib/window.ts` 封装 minimize / toggleMaximize / close |
 | NFR-4.3 | 透明度 token 集中管理 | `globals.css` 每个主题块统一定义，不散落到组件 inline style |
 
 ---
@@ -182,23 +182,23 @@ Qraft 当前 UI 为不透明 DevToys 风格，与 Windows 11 / macOS 现代桌�
 
 ### 7.2 修改文件清单
 
-- `src-tauri/Cargo.toml`：新增 window-vibrancy 依赖
-- `src-tauri/tauri.conf.json`：基线 decorations / transparent 调整
-- `src-tauri/tauri.windows.conf.json`、`tauri.macos.conf.json`、`tauri.linux.conf.json`：新增平台覆盖
-- `src-tauri/src/lib.rs`：setup() 中按平台 apply_mica / apply_vibrancy
-- `src/styles/globals.css`：root 透明 + 3 token × 6 主题块 + 标题栏样式
-- `src/App.tsx`：顶层布局加 Titlebar
-- `src/components/layout/Sidebar.tsx`：背景改 L2 半透明
-- `src/components/layout/Titlebar.tsx`：新增
-- `src/components/ui/window-controls.tsx`：新增
-- `src/lib/platform.ts`：新增
-- `src/lib/window.ts`：新增
-- `src/App.test.tsx` / `src/components/SideNav.test.tsx` 等：更新断言
+- `Cargo.toml`：新增 window-vibrancy 依赖
+- `apps/desktop/src-tauri/tauri.conf.json`：基线 decorations / transparent 调整
+- `apps/desktop/src-tauri/tauri.windows.conf.json`、`tauri.macos.conf.json`、`tauri.linux.conf.json`：新增平台覆盖
+- `crates/qraft-tauri/src/lib.rs`：setup() 中按平台 apply_mica / apply_vibrancy
+- `apps/desktop/src/styles/globals.css`：root 透明 + 3 token × 6 主题块 + 标题栏样式
+- `apps/desktop/src/App.tsx`：顶层布局加 Titlebar
+- `apps/desktop/src/components/layout/Sidebar.tsx`：背景改 L2 半透明
+- `apps/desktop/src/components/layout/Titlebar.tsx`：新增
+- `apps/desktop/src/components/ui/window-controls.tsx`：新增
+- `apps/desktop/src/lib/platform.ts`：新增
+- `apps/desktop/src/lib/window.ts`：新增
+- `apps/desktop/src/App.test.tsx` / `apps/desktop/src/components/SideNav.test.tsx` 等：更新断言
 
 ### 7.3 不影响
 
 - 主题三层架构（design-tokens / color-theme / theme）逻辑不变
-- 工具实现（src/tools/*）不动
+- 工具实现（apps/desktop/src/tools/*）不动
 - IPC 命令集不变（窗口控制走 Tauri 内置 `@tauri-apps/api/window`，不需新 IPC）
 - Store 层不动
 - 依赖锁定清单（除新增 window-vibrancy）不动

@@ -20,7 +20,7 @@ members = ["."]
 rune = { path = "../../../rune-dev/crates/rune", features = ["tooling"] }
 rune-kit = { path = "../../../rune-dev/crates/rune-kit" }
 # Same Rust tool engine the Tauri/GPUI shells call for backend tools.
-qraft-core = { path = "../../src-tauri/qraft-core" }
+qraft-core = { path = "../../crates/qraft-core" }
 tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "time"] }
 tokio-util = "0.7"
 async-trait = "0.1"
@@ -87,7 +87,7 @@ accesskit_atspi_common = { path = "../../../rune-dev/vendor/accesskit_atspi_comm
 accesskit_unix = { path = "../../../rune-dev/vendor/accesskit_unix" }
 accesskit_macos = { path = "../../../rune-dev/vendor/accesskit_macos" }
 # Qraft's vendored SQL dialect lexers (npm sql-formatter 15.x clause sets).
-sqlformat = { path = "../../src-tauri/vendor/sqlformat" }
+sqlformat = { path = "../../vendor/sqlformat" }
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }
