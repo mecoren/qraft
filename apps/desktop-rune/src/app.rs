@@ -612,6 +612,33 @@ impl QraftApp {
         self.tools.ensure(tool_id)
     }
 
+    /// 打开文件对话框：按扩展名路由到文本编辑器 / Markdown / PDF / Office。
+    pub fn open_file_dialog(&self, tx: &mut Tx) {
+        let options = rune::FileDialogOptions {
+            title: bi(self.lang, "打开文件", "Open file").to_string(),
+            ..rune::FileDialogOptions::default()
+        }
+        .filter(
+            "Supported files",
+            &[
+                "txt", "md", "markdown", "json", "yaml", "yml", "toml", "xml", "csv", "log", "rs",
+                "ts", "tsx", "js", "css", "html", "pdf", "docx", "xlsx", "pptx", "doc", "xls",
+                "ppt",
+            ],
+        );
+        tx.open_file(
+            options,
+            move |app: &mut Self, result: rune::FileDialogResult, _tx: &mut Tx| {
+                if let Ok(Some(path)) = result {
+                    let tool_id =
+                        crate::tools::documents::tool_for_path(&path).unwrap_or("text_editor");
+                    app.open_tool(tool_id);
+                    app.set_file(tool_id, path);
+                }
+            },
+        );
+    }
+
     /// 把文件送入当前工具；文档工具与文本编辑器同时载入内容。
     pub fn set_file(&mut self, tool_id: &'static str, path: std::path::PathBuf) {
         if crate::tools::documents::is_document_tool(tool_id) {
@@ -838,6 +865,7 @@ impl QraftApp {
                 crate::tools::copy_output(self, tx);
             }
             "toggle_sidebar" => self.toggle_sidebar(),
+            "open_file" if self.overlay.is_none() => self.open_file_dialog(tx),
             "execute"
                 if !self
                     .current_tool
@@ -1090,6 +1118,10 @@ impl QraftApp {
                 {
                     crate::tools::execute_current(self);
                 }
+                true
+            }
+            Key::Command('o') if primary && self.prefs.shortcut_is_default("open_file") => {
+                self.open_file_dialog(tx);
                 true
             }
             Key::Command(',') if primary && self.prefs.shortcut_is_default("settings") => {
