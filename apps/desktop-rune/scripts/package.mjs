@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+/**
+ * 打包 desktop-rune 便携版：release exe + 便携说明 + VERSION → 版本化 zip + SHA256。
+ *
+ * 命名与 `scripts/release-asset-map.sh` 的规范化资产同构：
+ *   Qraft-<版本>-Windows-Amd64-Rune-Portable.zip
+ *
+ * 用法：
+ *   cd apps/desktop-rune && cargo build --release
+ *   node scripts/package.mjs
+ *   QRAFT_TARGET_DIR=D:/target node scripts/package.mjs
+ *
+ * 仅支持 Windows x64：本壳的 Mica、媒体与文件关联路径均为 Windows 优先实现，
+ * 其它平台未做发布验证，打包脚本直接拒绝而不是产出未经验证的资产。
+ */
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = resolve(APP, '../..');
+const version = JSON.parse(readFileSync(join(ROOT, 'apps/desktop/package.json'), 'utf8')).version;
+const targetDir = process.env.QRAFT_TARGET_DIR ?? join(APP, 'target');
+const exe = join(targetDir, 'release', 'qraft-rune.exe');
+const staging = join(ROOT, 'dist', `rune-portable-v${version}`);
+const zipPath = join(ROOT, 'dist', `Qraft-${version}-Windows-Amd64-Rune-Portable.zip`);
+const checksumPath = `${zipPath}.sha256`;
+
+if (process.platform !== 'win32') {
+  console.error('desktop-rune 便携包仅支持 Windows x64（其它平台未做发布验证）。');
+  process.exit(1);
+}
+if (!existsSync(exe)) {
+  console.error(
+    `release 二进制不存在：${exe}\n先运行：cd apps/desktop-rune && cargo build --release`,
+  );
+  process.exit(1);
+}
+
+rmSync(staging, { recursive: true, force: true });
+mkdirSync(staging, { recursive: true });
+copyFileSync(exe, join(staging, 'qraft-rune.exe'));
+copyFileSync(join(ROOT, 'prd/rune-migration/PORTABLE-README.md'), join(staging, 'README.md'));
+writeFileSync(
+  join(staging, 'VERSION.txt'),
+  `Qraft Rune ${version}\nbuilt ${new Date().toISOString()}\n`,
+);
+
+const delay = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+const hasExe = () => existsSync(zipPath) && statSync(zipPath).size > 1_000_000;
+
+// 新复制的 exe 会被 Defender 瞬时扫描锁定，Compress-Archive/tar 可能读到空条目；
+// 每次失败后等待并重新压缩，最多 4 轮。
+let zipped = false;
+for (let attempt = 0; attempt < 4 && !zipped; attempt += 1) {
+  if (attempt > 0) {
+    await delay(1500);
+    console.warn(`打包第 ${attempt + 1} 次尝试（文件可能被扫描占用）`);
+  }
+  rmSync(zipPath, { force: true });
+  const ps = spawnSync(
+    'powershell',
+    [
+      '-NoProfile',
+      '-Command',
+      `Compress-Archive -Path '${staging}\\*' -DestinationPath '${zipPath}' -Force`,
+    ],
+    { stdio: 'ignore' },
+  );
+  zipped = ps.status === 0 && hasExe();
+  if (!zipped) {
+    const tar = spawnSync('tar', ['-a', '-c', '-f', zipPath, '-C', staging, '.'], {
+      stdio: 'ignore',
+    });
+    zipped = tar.status === 0 && hasExe();
+  }
+}
+if (!zipped) {
+  console.error('压缩失败：多次重试后 zip 仍缺少 exe');
+  process.exit(1);
+}
+
+const digest = createHash('sha256').update(readFileSync(zipPath)).digest('hex');
+writeFileSync(checksumPath, `${digest}  Qraft-${version}-Windows-Amd64-Rune-Portable.zip\n`);
+
+const mb = (statSync(zipPath).size / (1024 * 1024)).toFixed(1);
+console.log(`portable: ${zipPath} (${mb} MB)`);
+console.log(`sha256:   ${digest}`);

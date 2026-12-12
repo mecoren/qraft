@@ -81,9 +81,29 @@ jobs:
         # --prod 只审计 dependencies;阈值 moderate 与 cargo audit 拦截口径对齐。
         run: pnpm audit --prod --audit-level moderate
 
+  # rune 壳不参与 CI 编译（依赖仓库外 rune-dev 快照），但发版前必须确认
+  # 工具目录 / 版本 / 快捷键 / 发版接线没有漂移；作为 build 的前置门禁。
+  rune-parity:
+    name: Rune release parity
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Generated catalog is current
+        run: node scripts/gen-gpui-catalog.mjs --check
+
+      - name: Rune parity (release)
+        run: node scripts/check-rune-parity.mjs --release
+
   build:
     name: Build ${{ matrix.platform }} (${{ matrix.arch }})
-    needs: [audit]
+    needs: [audit, rune-parity]
     strategy:
       fail-fast: false
       matrix:

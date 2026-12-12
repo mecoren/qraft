@@ -88,6 +88,56 @@ fn sidebar_context_menu_renders() {
 }
 
 #[test]
+fn editor_all_tabs_menu_appears_with_six_tabs() {
+    let dir =
+        std::env::temp_dir().join(format!("qraft-rune-tabs-menu-tests-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| state.open_tool("text_editor"));
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("editor-tabs-menu-trigger").is_none(),
+        "single tab must not show the all-tabs menu"
+    );
+
+    runtime.update(|state, _| {
+        for _ in 0..6 {
+            crate::tools::editor::new_tab(state);
+        }
+        state.editor.tabs_menu_open = true;
+    });
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("editor-tabs-menu-trigger").is_some(),
+        "six tabs must show the all-tabs trigger"
+    );
+    assert!(
+        runtime.find("editor-tabs-menu-menu").is_some(),
+        "open all-tabs menu did not mount"
+    );
+    for index in 0..7 {
+        assert!(
+            runtime.find(&format!("editor-all-tabs-{index}")).is_some(),
+            "tab {index} missing from the all-tabs menu"
+        );
+    }
+    assert!(
+        runtime.find("editor-all-tabs-close").is_some(),
+        "close-current item missing from the all-tabs menu"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn editor_tree_and_modals_render() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-editor-tests-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

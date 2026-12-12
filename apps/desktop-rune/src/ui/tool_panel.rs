@@ -6,8 +6,8 @@
 use rune::{El, FileDialogOptions, Key, KeyEvent, LineFill, ScrollSpec, TextStyle, Tx, col, row};
 use rune_kit::shell::SplitPane;
 use rune_kit::{
-    Kit, NumberField, Progress, ScrollBar as _, SegmentedControl, Select, Switch, TextArea,
-    TextInput,
+    Kit, Menu, MenuItem, NumberField, Progress, ScrollBar as _, SegmentedControl, Select, Switch,
+    TextArea, TextInput,
 };
 
 use crate::app::QraftApp;
@@ -99,7 +99,15 @@ pub fn render(
         if let Some(error) = error_el {
             text_page = text_page.child(error);
         }
-        return text_page.child(text_editor_panel(app, state, theme, kit, lang, body_height));
+        return text_page.child(text_editor_panel(
+            app,
+            state,
+            theme,
+            kit,
+            lang,
+            body_height,
+            layers,
+        ));
     }
 
     let run = ActionButton {
@@ -1407,9 +1415,10 @@ fn text_editor_panel(
     kit: &Kit,
     lang: Lang,
     body_height: f32,
+    layers: &mut Vec<El>,
 ) -> El {
     let open_list = open_editors_card(app, theme, kit);
-    let card = editor_card(app, state, theme, kit, lang, body_height);
+    let card = editor_card(app, state, theme, kit, lang, body_height, layers);
     row()
         .h_full()
         .min_h(0.0)
@@ -1648,6 +1657,7 @@ fn editor_card(
     kit: &Kit,
     lang: Lang,
     body_height: f32,
+    layers: &mut Vec<El>,
 ) -> El {
     let active_text = current_editor_text(app);
     let mut tab_strip = row().items_center().gap(2.0).px(4.0);
@@ -1704,9 +1714,57 @@ fn editor_card(
         }));
     }
 
-    let actions = row()
-        .items_center()
-        .gap(1.0)
+    // 标签数达到阈值时提供「全部标签」下拉。声明式布局读不到标签条实际宽度，
+    // 用数量阈值保证入口确定出现；下拉不替代原有横向滚动。
+    let mut actions = row().items_center().gap(1.0);
+    if crate::tools::editor::tab_overflow_visible(app.editor.tabs.len()) {
+        let mut menu = Menu::new("editor-tabs-menu")
+            .label(format!(
+                "{} ({})",
+                bi(lang, "全部标签", "All tabs"),
+                app.editor.tabs.len()
+            ))
+            .open(app.editor.tabs_menu_open)
+            .min_width(220.0)
+            .on_close(|app: &mut QraftApp| app.editor.tabs_menu_open = false);
+        for (index, tab) in app.editor.tabs.iter().enumerate() {
+            let dirty = tab.dirty(if index == app.editor.active {
+                Some(&active_text)
+            } else {
+                None
+            });
+            let label = if dirty {
+                format!("{} ●", tab.name)
+            } else {
+                tab.name.clone()
+            };
+            menu = menu.item(
+                MenuItem::new(label)
+                    .key(format!("editor-all-tabs-{index}"))
+                    .on_select(move |app: &mut QraftApp| {
+                        app.editor.tabs_menu_open = false;
+                        crate::tools::editor::switch(app, index);
+                    }),
+            );
+        }
+        let active = app.editor.active;
+        menu = menu.separator().item(
+            MenuItem::new(bi(lang, "关闭当前标签", "Close current tab"))
+                .key("editor-all-tabs-close")
+                .on_select(move |app: &mut QraftApp| {
+                    app.editor.tabs_menu_open = false;
+                    crate::tools::editor::request_close(app, active);
+                }),
+        );
+        let trigger = icon_action(
+            &icons::List,
+            bi(lang, "全部标签", "All tabs"),
+            theme,
+            |app: &mut QraftApp| app.editor.tabs_menu_open = !app.editor.tabs_menu_open,
+        );
+        actions = actions.child(menu.trigger(trigger).build(kit, layers));
+    }
+    actions = actions
         .child(icon_action(
             &icons::Plus,
             bi(lang, "新建", "New"),

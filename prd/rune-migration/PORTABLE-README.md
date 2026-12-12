@@ -1,0 +1,57 @@
+# Qraft Rune 便携版（Windows x64）
+
+本目录是 Qraft 的 Rune + rune-kit 原生壳（`qraft-rune.exe`）：GPU 直接绘制、无 WebView、无遥测、无账号。它与 Tauri / GPUI 壳并行，数据目录独立，可随时删除回退。
+
+## 运行要求
+
+- Windows 10 / 11 x64，DirectX 11 及以上。
+- 无需 WebView2、无需安装；未签名二进制首次启动可能被 SmartScreen 拦一次。
+- 出网仅限「关于 → 检查更新」访问 GitHub Releases；其余功能全离线。
+
+## 使用
+
+1. 双击 `qraft-rune.exe`。
+2. 文件关联 / 命令行：`qraft-rune.exe <文件路径>` 按扩展名打开 PDF / Office / Markdown / 文本编辑器；也可把文件拖进窗口。
+3. 「关于 → 信息」可注册/移除当前用户的文件关联（只写 HKCU `OpenWithProgids`，不抢占默认打开方式）。
+
+## 数据目录
+
+`%APPDATA%\cn.wait.qraft.rune\`（与 Tauri `cn.wait.qraft`、GPUI `cn.wait.qraft.gpui` 隔离）：
+
+- `prefs.json`：主题/强调色、字族字重字号、语言、收藏与最近使用、侧栏、窗口位置尺寸、快捷键、编辑器选项、文件夹工作区根与展开状态。
+- `history.jsonl`：与 Tauri 同构的历史行（工具、输入/输出摘要、时间戳、耗时）。
+- `regex-session.json`：正则工作区会话（防抖写盘）。
+
+环境变量：
+
+- `QRAFT_RUNE_DATA_DIR=<dir>`：覆盖数据目录（测试/便携隔离）。
+- `QRAFT_RUNE_OPAQUE=1`：关闭 Mica/透明表面（无合成、低端环境回退）。
+- `QRAFT_RUNE_TIMING=1`：记录启动阶段耗时（release 写 `%TEMP%\qraft-rune-start.log`）。
+
+## 本版能力
+
+- 46 个工具：编解码、正则/JSON/XML/SQL/YAML/TOML、哈希/HMAC/AES/OTP、二维码、证书/公钥、图片/PNG/元数据/色盲、视频转 GIF、文本比较、列表比较、重复检测、文件夹分析、Cron/IP/时间戳/进制/颜色、JSON↔CSV、JSON 数组表格等。
+- 壳层：自绘标题栏（可 popout）、侧栏实时搜索/收藏/右键排序/折叠轨、欢迎页 KPI 与分类网格、历史页、扩展页、命令面板、全局搜索（功能 + 文本行内命中与替换）。
+- 浮层：设置（主题/字体/通用/工具/快捷键录制）、关于（更新日志、许可、组件、手动更新与安装、文件关联）、Toast、剪贴板建议条。
+- 文本编辑器：多标签、打开列表 + 文件夹树（新建/重命名/删除/持久化）、行号槽、当前行高亮、多光标、行操作与注释、查找替换、外部修改提示、脏关闭确认、标签跨启动恢复。
+- 文档：Markdown 源码 + 预览（Mermaid/KaTeX）、PDF 页面位图/文本/导出、Office（docx/xlsx/pptx）只读网格/文本与导出。
+- 7 套主题（跟随系统/黑曜石/深海/暮光/翡翠夜/日光/自定义强调色）与 zh-CN / en-US 双语。
+
+## 已知边界
+
+- PDF 表单/标注编辑、Office 版式还原与写回、Markdown 内联 HTML 渲染未实现（与 GPUI/Tauri 同口径保留）。
+- 视频转 GIF 依赖 Windows Media Foundation；非 Windows 返回明确错误。
+- popout 每个窗口持有独立工具状态（rune 无跨窗口状态同步层）。
+- 更新器安装的是官方发布版安装包，不替换本便携目录里的 `qraft-rune.exe`。
+- 本包只发布 Windows x64；macOS / Linux 未做发布验证，不提供资产。
+
+## 校验与回退
+
+```bash
+cd apps/desktop-rune
+bash scripts/check.sh
+node ../../scripts/check-rune-parity.mjs --release
+```
+
+- 完整性：同目录 `.sha256` 为 zip 的 SHA-256（`certutil -hashfile <zip> SHA256` 对照）。
+- 回退：删除本目录即可；`%APPDATA%\cn.wait.qraft.rune\` 不影响 Tauri/GPUI 数据。若偏好异常，删除该目录下的 `prefs.json` 后重启。
