@@ -8,7 +8,7 @@ Qraft 桌面版，使用 [Rune](https://github.com/anomalyco/rune) + rune-kit �
 - **文档阅读**：PDF 元数据/页面位图/逐页文本与全文导出；Office（docx/xlsx/pptx）只读查看与 CSV/文本导出；Markdown 源码 + rune-kit 预览（Mermaid 图表、KaTeX 公式）、格式化、打开/保存/另存为。
 - **壳层**：32px 自绘标题栏（可 popout 到独立窗口）、224/56px 侧栏（52px 头部：折叠 + 实时搜索；折叠态 36px 图标轨；工具行右键收藏/上移/下移）、欢迎页 KPI/最近/收藏/分类网格 + 反馈栏、历史页键盘选择、扩展页内置/第三方说明。
 - **浮层**：设置（主题/字体字族与字重/通用/工具/快捷键录制）、关于（信息/真实更新日志/许可表/前端+Rust 组件，含手动更新检查、下载进度与安装、文件关联）、命令面板（Ctrl+P，剪贴板/工具/操作分组）、全局搜索（Ctrl+Shift+F，功能分组 + 文本逐行命中高亮与替换）；浮层 0.96→1 缩放入场、页面 24px 位移转场。
-- **文本编辑器**：多标签工作区、打开的编辑器侧栏、行号槽、当前行高亮、Ctrl+Alt+↑/↓ 多光标与 Ctrl+D 选择下一个匹配、语法高亮、查找/替换（大小写/整词/正则）、标签跨启动恢复、Ctrl+S/W/N/F。
+- **文本编辑器**：多标签工作区、打开的编辑器 + 文件夹树侧栏（打开文件夹、树内新建/重命名/删除、根与展开状态持久化）、行号槽、当前行高亮、多光标（Alt+点击、Ctrl+Alt+↑/↓、Ctrl+D、Ctrl+Shift+L）、行操作（Ctrl+Shift+K/D、Alt+↑/↓、Ctrl+/ 注释）、语法高亮、查找/替换（大小写/整词/正则）、外部修改提示、脏关闭确认（标签与窗口）、标签跨启动恢复、Ctrl+S/W/N/F。
 - **工作流**：收藏与最近使用、剪贴板智能检测建议条、完整文件拖放区、执行进度/取消、JSON 多文档标签、哈希 Text/File 模式、输出 send-to、图片与二维码预览（PNG/SVG 导出）、结果另存为、类型化 Toast（成功/信息/失败，悬停暂停）、单实例。
 - **窗口**：Windows GUI 子系统（不闪控制台）、Windows 11 Mica 材质、窗口位置/尺寸/最大化跨启动还原、侧栏 167ms 折叠动画、Argus 档滚动条。
 - **7 套主题**（跟随系统/黑曜石/深海/暮光/翡翠夜/日光/自定义强调色）与 zh-CN / en-US 双语。
@@ -28,6 +28,10 @@ Qraft 桌面版，使用 [Rune](https://github.com/anomalyco/rune) + rune-kit �
 | `Ctrl+,` | 设置 |
 | `Ctrl+S` / `Ctrl+W` / `Ctrl+N` | 文本编辑器保存 / 关闭标签 / 新建标签 |
 | `Ctrl+F` | 文本编辑器查找替换 |
+| `Ctrl+D` / `Ctrl+Shift+L` | 选择下一个匹配 / 选中全部出现 |
+| `Alt+点击` / `Ctrl+Alt+↑↓` | 追加光标 / 上下增加光标 |
+| `Ctrl+Shift+K` / `Ctrl+Shift+D` | 删除行 / 复制行 |
+| `Alt+↑↓` / `Ctrl+/` | 上移下移行 / 切换行注释 |
 | `Ctrl+S` | Markdown 保存（`Ctrl+Shift+S` 未占用，用工具栏另存为） |
 | `Ctrl+B` / `Ctrl+Alt+1` / `Ctrl+Alt+2` | Markdown 加粗 / 一、二级标题 |
 | `Esc` | 关闭浮层 |
@@ -61,7 +65,9 @@ cargo run -- --tree tree.json --frames 1
 
 可用场景：`welcome` `light` `dark` `base64` `json` `qr` `image` `markdown`
 `markdown-rich` `markdown-math` `pdf` `office` `settings` `settings-tools` `about`
-`update` `palette` `search` `history` `extensions` `en`。`pdf` / `office` 场景分别读取
+`update` `palette` `search` `history` `extensions` `editor` `editor-find`
+`editor-tree` `editor-tree-menu` `editor-dirty` `editor-external` `en`。
+`pdf` / `office` 场景分别读取
 `QRAFT_RUNE_PDF_SAMPLE` / `QRAFT_RUNE_OFFICE_SAMPLE` 指向的样例文件。
 `markdown-math` 的 KaTeX 在位图/真实窗口中由后台线程渲染，截图需加 `--realtime`。
 
@@ -75,11 +81,11 @@ bash scripts/check.sh   # fmt --check + clippy -D warnings + test
 
 - 视频转 GIF 依赖 Windows Media Foundation；非 Windows 返回明确错误，不打包 ffmpeg。
 - 大文件哈希在后台单趟流式读取并支持取消；图片处理仍按内存预览，超大文件请使用专门工具。
-- 编辑器行号槽与多光标已接入；行号槽对超过 2 万行的文件自动回退为普通编辑器，多光标使用 Ctrl+Alt+↑/↓ 与 Ctrl+D，不含 Alt+点击加光标。
+- 编辑器行号槽与多光标已接入；行号槽对超过 2 万行的文件自动回退为普通编辑器。多光标支持 Alt+点击、Ctrl+Alt+↑/↓、Ctrl+D 与 Ctrl+Shift+L；行操作见上。标签溢出仍为横向滚动，无「全部标签」下拉。
 - popout 独立窗口已实现；每个窗口持有独立工具状态（rune 窗口状态不跨窗口共享），关闭后不保留未执行编辑。
 - 设置已支持字族/字重/字号、快捷键录制与编辑器选项；字族未安装时按系统回退。
 - 更新模态从官方 GitHub Releases 下载并启动安装包；它安装的是发布版 Qraft，不替换本仓库的 rune 开发二进制。
 - 文件关联仅 Windows 当前用户（HKCU），只写 OpenWithProgids，不抢占默认打开方式。
-- PDF 已渲染页面位图；表单/标注编辑未实现。Office 仍为只读文本/网格查看与导出，未做版式还原或写回；xlsx 网格最多渲染前 200 行（导出含全部解析行）。
+- PDF 已渲染页面位图；表单/标注编辑未实现。Office 仍为只读文本/网格查看与导出，未做版式还原或写回；xlsx 网格使用虚拟滚动（解析上限 2000 行，仅挂载可视行），导出含全部已解析行。
 - Markdown 预览支持 Mermaid 与 KaTeX；内联 HTML 仍按源码呈现（不做 HTML 渲染）。
 - 欢迎页与侧栏无键盘焦点环以外的 Tab 导航增强；历史页已支持 ↑/↓/Enter。

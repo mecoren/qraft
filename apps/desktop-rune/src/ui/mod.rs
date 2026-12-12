@@ -6,6 +6,7 @@
 pub mod about;
 pub mod about_data;
 pub mod documents;
+pub mod editor_close;
 pub mod extensions;
 pub mod history;
 pub mod palette;
@@ -15,6 +16,7 @@ pub mod sidebar;
 pub mod titlebar;
 pub mod toast;
 pub mod tool_panel;
+pub mod tree_dialog;
 pub mod update_modal;
 pub mod welcome;
 

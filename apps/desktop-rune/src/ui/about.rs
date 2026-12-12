@@ -523,7 +523,7 @@ fn update_block(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                                 .font(ui::small_medium())
                                 .color(theme.foreground),
                         )
-                        .on_press_tx(move |_app: &mut QraftApp, tx: &mut rune::Tx| {
+                        .on_press(move |_app: &mut QraftApp, tx: &mut rune::Tx| {
                             let _ = tx.open_url(&url);
                         }),
                 ),

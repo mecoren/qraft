@@ -60,6 +60,9 @@ pub struct Prefs {
     /// 文本编辑器上次打开的标签（路径）与活动下标。
     pub editor_tabs: Vec<String>,
     pub editor_active: usize,
+    /// 编辑器左栏文件夹根与展开目录（重启恢复）。
+    pub editor_folders: Vec<String>,
+    pub editor_expanded: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -84,6 +87,8 @@ impl Default for Prefs {
             window: None,
             editor_tabs: Vec::new(),
             editor_active: 0,
+            editor_folders: Vec::new(),
+            editor_expanded: Vec::new(),
         }
     }
 }

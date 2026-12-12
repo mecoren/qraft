@@ -286,7 +286,7 @@ fn link_button(url: &'static str, label: &'static str, theme: &Theme) -> El {
         .gap(4.0)
         .cursor(rune::Cursor::Pointer)
         .hover(theme.primary.alpha(0.12))
-        .on_press_tx(move |_app: &mut QraftApp, tx| {
+        .on_press(move |_app: &mut QraftApp, tx: &mut rune::Tx| {
             let _ = tx.open_url(url);
         })
         .child(

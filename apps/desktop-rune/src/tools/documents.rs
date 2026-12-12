@@ -401,7 +401,7 @@ fn page_text_from_state(state: &ToolState) -> String {
 }
 
 /// 导出 PDF 全文为 `.txt`。
-#[allow(clippy::needless_pass_by_ref_mut)] // 与工具条 `on_press_tx` 回调签名一致
+#[allow(clippy::needless_pass_by_ref_mut)] // 与工具条 `on_press` 回调签名一致
 pub fn export_pdf(app: &mut QraftApp, tx: &mut Tx) {
     let Some(state) = app.tools.get("pdf_editor") else {
         return;
@@ -444,7 +444,7 @@ pub fn export_pdf(app: &mut QraftApp, tx: &mut Tx) {
 }
 
 /// 导出 Office 当前工作表 CSV 或全文文本。
-#[allow(clippy::needless_pass_by_ref_mut)] // 与工具条 `on_press_tx` 回调签名一致
+#[allow(clippy::needless_pass_by_ref_mut)] // 与工具条 `on_press` 回调签名一致
 pub fn export_office(app: &mut QraftApp, tx: &mut Tx) {
     let Some(state) = app.tools.get("office_editor") else {
         return;
