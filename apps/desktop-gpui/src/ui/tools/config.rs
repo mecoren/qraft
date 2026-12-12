@@ -12,10 +12,47 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use crate::catalog;
 use crate::i18n;
 use crate::state::actions::SendToTool;
 use crate::ui::tools::ToolView;
+
+/// 工具内代码编辑器的全局字号（由设置页 `editor.display.fontSize` 同步）。
+///
+/// 各工具在 render 期间通过 [`editor_font_size`] 读取，避免每次重绘都读配置文件。
+static EDITOR_FONT_SIZE: AtomicU32 = AtomicU32::new(13);
+
+/// 设置页字号落到可读区间；配置损坏（0 / 超大值）时不把编辑器画没。
+fn clamp_editor_font_size(size: u32) -> u32 {
+    size.clamp(8, 48)
+}
+
+/// 更新工具内代码编辑器字号。
+pub fn set_editor_font_size(size: u32) {
+    EDITOR_FONT_SIZE.store(clamp_editor_font_size(size), Ordering::Relaxed);
+}
+
+/// 当前工具内代码编辑器字号。
+#[must_use]
+pub fn editor_font_size() -> f32 {
+    let size = EDITOR_FONT_SIZE.load(Ordering::Relaxed);
+    f32::from(u16::try_from(size).unwrap_or(13))
+}
+
+/// 统一的代码编辑器元素：跟随设置页字号，可选只读。
+pub fn editor(state: &gpui::Entity<EditorState>, readonly: bool) -> AnyElement {
+    let editor = Editor::new(state)
+        .h_full()
+        .w_full()
+        .text_size(px(editor_font_size()));
+    if readonly {
+        editor.readonly(true).into_any_element()
+    } else {
+        editor.into_any_element()
+    }
+}
 
 /// 配置区：扁平区块，顶部 28px「配置 + 行内说明」标题行 + 若干 `config_row`。
 ///
@@ -239,12 +276,7 @@ pub fn code_editor(
     } else {
         "LF"
     };
-    let editor = Editor::new(state).h_full().w_full();
-    let editor = if readonly {
-        editor.readonly(true).into_any_element()
-    } else {
-        editor.into_any_element()
-    };
+    let editor = editor(state, readonly);
     div()
         .flex()
         .flex_col()
@@ -866,4 +898,18 @@ pub fn highlight_for_path(path: &std::path::Path) -> &'static str {
 pub fn viewport_size(window: &gpui::Window) -> (f32, f32) {
     let size = window.viewport_size();
     (size.width.as_f32(), size.height.as_f32())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clamp_editor_font_size;
+
+    #[test]
+    fn editor_font_size_clamps_corrupt_config_values() {
+        assert_eq!(clamp_editor_font_size(0), 8);
+        assert_eq!(clamp_editor_font_size(7), 8);
+        assert_eq!(clamp_editor_font_size(13), 13);
+        assert_eq!(clamp_editor_font_size(48), 48);
+        assert_eq!(clamp_editor_font_size(100), 48);
+    }
 }

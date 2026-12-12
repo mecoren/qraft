@@ -2,8 +2,9 @@
 //!
 //! Tauri 的收藏 / 最近使用 / 主题 / 侧栏状态存在 `WebView2` `localStorage`；
 //! GPUI 不能读 localStorage 作为主存储，因此用同目录 `prefs.json`。
-//! 首次导入（LevelDB 只读）在 M1 后续批次接入；解析失败一律回退默认值，
-//! 不阻塞启动，也不改写 Tauri 已发布的数据文件。
+//! Tauri 启动时会把当前 `localStorage` 快照写入 `config.json` 的
+//! `tool_prefs.shell_ui`；GPUI 首次没有 `prefs.json` 时从该快照导入一次。
+//! 解析失败一律回退默认值，不阻塞启动，也不改写 Tauri 已发布的数据文件。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -124,6 +125,69 @@ impl Prefs {
     }
 }
 
+/// Tauri 写入 `config.json` 的跨壳偏好快照（`tool_prefs.shell_ui`）。
+///
+/// 字段全部可选：旧版本可能只写其中一部分，缺失项保持 GPUI 默认值。
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ShellPrefsSnapshot {
+    favorites: Vec<String>,
+    recents: Vec<String>,
+    sidebar_collapsed: bool,
+    expanded_categories: Vec<String>,
+    smart_detection: bool,
+    palette: String,
+    theme_mode: String,
+    font_ui: String,
+    font_mono: String,
+    font_scale: String,
+    font_weight: String,
+}
+
+impl Prefs {
+    /// 从 Tauri 的跨壳快照构造偏好；空字段回退默认值。
+    #[allow(clippy::field_reassign_with_default)]
+    fn from_snapshot(snapshot: ShellPrefsSnapshot) -> Self {
+        let mut prefs = Self::default();
+        prefs.favorites = snapshot.favorites;
+        prefs.recents = snapshot.recents.into_iter().take(MAX_RECENTS).collect();
+        prefs.sidebar_collapsed = snapshot.sidebar_collapsed;
+        prefs.expanded_categories = snapshot.expanded_categories;
+        prefs.smart_detection = snapshot.smart_detection;
+        if !snapshot.palette.is_empty() {
+            prefs.palette = snapshot.palette;
+        }
+        if !snapshot.theme_mode.is_empty() {
+            prefs.theme_mode = snapshot.theme_mode;
+        }
+        prefs.font_ui = snapshot.font_ui;
+        prefs.font_mono = snapshot.font_mono;
+        if !snapshot.font_scale.is_empty() {
+            prefs.font_scale = snapshot.font_scale;
+        }
+        if !snapshot.font_weight.is_empty() {
+            prefs.font_weight = snapshot.font_weight;
+        }
+        prefs
+    }
+}
+
+/// 读取 Tauri 写入 `config.json` 的 `tool_prefs.shell_ui` 快照。
+#[cfg(not(test))]
+fn import_from_config() -> Option<Prefs> {
+    let raw = std::fs::read_to_string(qraft_runtime::paths::config_path()).ok()?;
+    let config: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let snapshot = config.get("tool_prefs")?.get("shell_ui")?;
+    let snapshot: ShellPrefsSnapshot = serde_json::from_value(snapshot.clone()).ok()?;
+    Some(Prefs::from_snapshot(snapshot))
+}
+
+/// 测试构建不读真实用户配置，避免把开发机偏好带进用例。
+#[cfg(test)]
+const fn import_from_config() -> Option<Prefs> {
+    None
+}
+
 /// 带路径的偏好存储；写盘为同目录临时文件 + rename。
 pub struct PrefsStore {
     path: PathBuf,
@@ -140,6 +204,7 @@ impl PrefsStore {
         let data = std::fs::read_to_string(&path)
             .ok()
             .and_then(|raw| serde_json::from_str::<Prefs>(&raw).ok())
+            .or_else(import_from_config)
             .unwrap_or_default();
         Self { path, data }
     }
@@ -246,6 +311,38 @@ mod tests {
         prefs.push_recent("tool_19");
         assert_eq!(prefs.recents.len(), MAX_RECENTS);
         assert_eq!(prefs.recents[0], "tool_19");
+    }
+
+    #[test]
+    fn snapshot_maps_tauri_prefs_and_falls_back_for_empty_fields() {
+        let prefs = Prefs::from_snapshot(ShellPrefsSnapshot {
+            favorites: vec!["base64_codec".to_string()],
+            recents: (0..20).map(|index| format!("tool_{index}")).collect(),
+            sidebar_collapsed: true,
+            expanded_categories: vec!["text".to_string()],
+            smart_detection: true,
+            palette: "obsidian".to_string(),
+            theme_mode: "dark".to_string(),
+            font_ui: "Inter".to_string(),
+            font_mono: "JetBrains Mono".to_string(),
+            font_scale: "large".to_string(),
+            font_weight: "semibold".to_string(),
+        });
+        assert_eq!(prefs.favorites, vec!["base64_codec"]);
+        assert_eq!(prefs.recents.len(), MAX_RECENTS);
+        assert!(prefs.sidebar_collapsed);
+        assert!(prefs.smart_detection);
+        assert_eq!(prefs.palette, "obsidian");
+        assert_eq!(prefs.theme_mode, "dark");
+        assert_eq!(prefs.font_ui, "Inter");
+        assert_eq!(prefs.font_scale, "large");
+        assert_eq!(prefs.font_weight, "semibold");
+
+        let empty = Prefs::from_snapshot(ShellPrefsSnapshot::default());
+        assert_eq!(empty.palette, "daylight");
+        assert_eq!(empty.theme_mode, "light");
+        assert_eq!(empty.font_scale, "standard");
+        assert_eq!(empty.font_weight, "regular");
     }
 
     #[test]

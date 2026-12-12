@@ -635,7 +635,7 @@ fn text_match_row(
         .hover(move |style| style.bg(theme.secondary))
         .active(move |style| style.bg(theme.list_active))
         .on_click(cx.listener(move |this, _, window, cx| {
-            this.activate_search_result(action, click_query.clone(), window, cx);
+            this.activate_search_result(action, &click_query, window, cx);
         }))
         .child(
             div()
@@ -800,7 +800,7 @@ fn result_row(
         .hover(move |style| style.bg(theme.secondary))
         .active(move |style| style.bg(theme.list_active))
         .on_click(cx.listener(move |this, _, window, cx| {
-            this.activate_search_result(action, query.clone(), window, cx);
+            this.activate_search_result(action, &query, window, cx);
         }))
         .child(
             Icon::empty()

@@ -10,7 +10,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64_STANDARD, URL_SAFE as BASE64_URL_SAFE};
-use gpui::component::input::{Editor, EditorState, InputEvent, Position};
+use gpui::component::input::{EditorState, InputEvent, Position};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -1131,7 +1131,7 @@ impl Base64View {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Editor::new(&self.input).h_full().w_full())
+                .child(config::editor(&self.input, false))
                 .into_any_element();
             config::editor_pane(input_title.to_string(), vec![run_action], body, input_status, cx)
         };
@@ -1222,7 +1222,7 @@ impl Base64View {
                             .flex_1()
                             .min_h_0()
                             .w_full()
-                            .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
+                            .child(config::editor(&self.output, true)),
                     )
                     .into_any_element()
             };

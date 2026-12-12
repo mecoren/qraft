@@ -51,9 +51,10 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
     let view = shell.view();
     let show_tool = is_popout || view == crate::ui::shell::View::Tool;
     let tool = shell.current_tool();
+    let is_markdown = tool.is_some_and(|entry| entry.id == "markdown_editor");
     let show_menus = !is_popout
         && view == crate::ui::shell::View::Tool
-        && tool.is_some_and(|entry| entry.id == "text_editor");
+        && tool.is_some_and(|entry| entry.id == "text_editor" || entry.id == "markdown_editor");
     let popout_focus = shell.row_focus("titlebar-popout", cx);
 
     // 中段：主窗绝对居中（两侧拖拽填充），popout 左对齐（与 Tauri
@@ -216,9 +217,13 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             );
 
         if show_menus {
-            left = left
-                .child(menu_button_file(shell, cx))
-                .child(menu_button_view(shell, cx));
+            if is_markdown {
+                left = left.child(menu_button_markdown_file(shell, cx));
+            } else {
+                left = left
+                    .child(menu_button_file(shell, cx))
+                    .child(menu_button_view(shell, cx));
+            }
         }
 
         bar = bar.child(left);
@@ -391,6 +396,112 @@ fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
                 None,
                 ToolView::editor_close_all,
                 !enabled,
+            ))
+        })
+}
+
+/// Markdown 编辑器「文件」菜单（对齐 Tauri `MarkdownEditor` 的 useToolMenus）。
+fn menu_button_markdown_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement {
+    let lang = shell.lang();
+    let muted = cx.theme().muted_foreground;
+    let view = shell.tool_view().cloned();
+    let shortcut = |key: &str| shell.shortcut_value(key).to_string();
+    let combo_or_none = |value: String| (!value.is_empty()).then_some(value);
+    let make =
+        move |label: String,
+              combo: Option<String>,
+              icon: Option<&'static str>,
+              action: fn(&mut ToolView, &mut Window, &mut Context<ToolView>)| {
+            let handle = view.clone();
+            let on_click = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                if let Some(handle) = &handle {
+                    handle.update(cx, |view, cx| action(view, window, cx));
+                }
+            };
+            let item = if let Some(combo) = combo {
+                PopupMenuItem::element(move |_, cx| {
+                    let muted = cx.theme().muted_foreground;
+                    div()
+                        .flex()
+                        .w_full()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(div().child(label.clone()))
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(muted)
+                                .child(combo.clone()),
+                        )
+                })
+                .on_click(on_click)
+            } else {
+                PopupMenuItem::new(label).on_click(on_click)
+            };
+            if let Some(icon) = icon {
+                item.icon(
+                    Icon::empty()
+                        .path(crate::ui::icon_path(icon))
+                        .size(px(14.))
+                        .text_color(muted),
+                )
+            } else {
+                item
+            }
+        };
+
+    let new_combo = shortcut("new_file");
+    let open_combo = shortcut("open_file");
+    let save_combo = shortcut("save_file");
+    let save_as_combo = shortcut("save_all");
+    let close_combo = shortcut("close_editor");
+
+    Button::new("titlebar-menu-markdown-file")
+        .ghost()
+        .compact()
+        .h(px(24.))
+        .text_size(px(12.))
+        .label(i18n::t(lang, "tools.markdown_editor.menu_file"))
+        .dropdown_menu(move |menu: PopupMenu, _window, _cx| {
+            menu.item(make(
+                i18n::t(lang, "tools.markdown_editor.menu_new").to_string(),
+                combo_or_none(new_combo.clone()),
+                Some("file-plus"),
+                ToolView::markdown_new_document,
+            ))
+            .item(make(
+                i18n::t(lang, "tools.markdown_editor.menu_open").to_string(),
+                combo_or_none(open_combo.clone()),
+                Some("folder-open"),
+                ToolView::markdown_open_file,
+            ))
+            .separator()
+            .item(make(
+                i18n::t(lang, "tools.markdown_editor.menu_save").to_string(),
+                combo_or_none(save_combo.clone()),
+                Some("save"),
+                ToolView::markdown_save,
+            ))
+            .item(make(
+                i18n::t(lang, "tools.markdown_editor.menu_save_as").to_string(),
+                combo_or_none(save_as_combo.clone()),
+                Some("save-all"),
+                ToolView::markdown_save_as,
+            ))
+            .separator()
+            .item(make(
+                i18n::t(lang, "tools.markdown_editor.export_html").to_string(),
+                None,
+                Some("file-code"),
+                ToolView::markdown_export_html,
+            ))
+            .separator()
+            .item(make(
+                i18n::t(lang, "tools.markdown_editor.menu_close").to_string(),
+                combo_or_none(close_combo.clone()),
+                None,
+                ToolView::markdown_close,
             ))
         })
 }

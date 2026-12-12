@@ -99,6 +99,13 @@ impl ToolView {
         }
     }
 
+    /// 关闭窗口前冲刷文本编辑器工作区；其余工具无持久化草稿。
+    pub fn flush_workspace(&mut self, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.flush_workspace(cx);
+        }
+    }
+
     /// 文本编辑器左栏当前是否可见。
     pub const fn editor_sidebar_visible(&self) -> bool {
         matches!(self, Self::TextEditor(view) if view.sidebar_visible())
@@ -145,6 +152,48 @@ impl ToolView {
             Self::Pdf(view) => view.open_document_path(path, window, cx),
             Self::Office(view) => view.open_document_path(path, window, cx),
             _ => {}
+        }
+    }
+
+    /// Markdown 菜单动作转发：新建文档。
+    pub fn markdown_new_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::Markdown(view) = self {
+            view.new_document(window, cx);
+        }
+    }
+
+    /// Markdown 菜单动作转发：打开文件。
+    pub fn markdown_open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::Markdown(view) = self {
+            view.open_file(window, cx);
+        }
+    }
+
+    /// Markdown 菜单动作转发：保存。
+    pub fn markdown_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::Markdown(view) = self {
+            view.save_document(window, cx);
+        }
+    }
+
+    /// Markdown 菜单动作转发：另存为。
+    pub fn markdown_save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::Markdown(view) = self {
+            view.save_as_document(window, cx);
+        }
+    }
+
+    /// Markdown 菜单动作转发：关闭。
+    pub fn markdown_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::Markdown(view) = self {
+            view.close_document(window, cx);
+        }
+    }
+
+    /// Markdown 菜单动作转发：导出 HTML。
+    pub fn markdown_export_html(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::Markdown(view) = self {
+            view.export_html(window, cx);
         }
     }
 
@@ -345,16 +394,42 @@ impl ToolView {
         }
     }
 
-    /// 跳到文本编辑器指定 Tab 的行（全局搜索结果激活）。
-    pub fn editor_jump_to(
+    /// 文本编辑器缩进参考线开关。
+    pub fn editor_set_indent_guides(
         &mut self,
-        tab_id: u64,
-        line: u64,
-        window: &Window,
+        enabled: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Self::TextEditor(view) = self {
-            view.jump_to_location(tab_id, line, window, cx);
+            view.set_indent_guides(enabled, window, cx);
+        }
+    }
+
+    /// 跳到全局文本搜索命中，并在编辑器中高亮查询词。
+    #[allow(clippy::too_many_arguments)]
+    pub fn editor_jump_to_search_match(
+        &mut self,
+        tab_id: u64,
+        line: u64,
+        query: &str,
+        case_sensitive: bool,
+        regex: bool,
+        whole_word: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Self::TextEditor(view) = self {
+            view.jump_to_search_match(
+                tab_id,
+                line,
+                query,
+                case_sensitive,
+                regex,
+                whole_word,
+                window,
+                cx,
+            );
         }
     }
 

@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use gpui::component::input::{Editor, EditorState, InputEvent, Position};
+use gpui::component::input::{EditorState, InputEvent, Position};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -347,7 +347,7 @@ impl TomlFormatterView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Editor::new(&self.input).h_full().w_full()),
+                    .child(config::editor(&self.input, false)),
             );
 
         let format_label = i18n::t(lang, "tools.toml_formatter.format");
@@ -437,7 +437,7 @@ impl TomlFormatterView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
+                    .child(config::editor(&self.output, true)),
             )
             .into_any_element();
         let output_pane = div()

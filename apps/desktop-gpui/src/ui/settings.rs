@@ -22,6 +22,7 @@ use gpui::{
     ParentElement, StatefulInteractiveElement, Styled, TestSupportExt, Window, div, px,
 };
 
+use crate::catalog;
 use crate::i18n::{self, Lang};
 use crate::logic::naming;
 use crate::theme::{self, PaletteId};
@@ -143,7 +144,28 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(theme.foreground)
                                 .child(i18n::t(lang, "settings.title")),
-                        ),
+                        )
+                        .children(shell.settings_anchor().and_then(|anchor| {
+                            let field = catalog::SETTING_FIELDS.iter().find(|field| {
+                                field.menu_id == shell.settings_menu().id() && field.key == anchor
+                            })?;
+                            let title = match lang {
+                                Lang::ZhCn => field.title_zh,
+                                Lang::EnUs => field.title_en,
+                            };
+                            Some(
+                                div()
+                                    .id("settings-anchor-pill")
+                                    .test_support()
+                                    .px(px(6.))
+                                    .py(px(2.))
+                                    .rounded(px(4.))
+                                    .bg(theme.primary.opacity(0.12))
+                                    .text_size(px(11.))
+                                    .text_color(theme.primary)
+                                    .child(title),
+                            )
+                        })),
                 )
                 .child({
                     let focus = shell.row_focus("settings-close", cx);
@@ -809,6 +831,12 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .gap(px(12.))
         .child(field_label(i18n::t(lang, "settings.max_history"), theme))
         .child(Input::new(shell.max_history_input()).w_full())
+        .children(shell.settings_error().map(|error| {
+            div()
+                .text_size(px(12.))
+                .text_color(theme.danger)
+                .child(error.to_string())
+        }))
         .child(
             div().flex().items_center().gap(px(8.)).child(
                 Checkbox::new("settings-confirm-clear")
@@ -990,33 +1018,53 @@ fn editor_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let display = &shell.user_config().editor.display;
 
     let mut rows = div().flex().flex_col().gap(px(8.));
-    let toggles: [(&'static str, &'static str, bool); 5] = [
+    // GPUI 文本编辑器已接入自动换行与缩进参考线；括号着色 / 吸顶滚动 /
+    // Minimap 尚未接入渲染层，开关保持禁用并标注「暂未生效」，避免假开关。
+    let toggles: [(&'static str, &'static str, bool, bool); 5] = [
         (
             "bracketPairColorization",
             "settings.editor_bracketPairColorization",
             display.bracket_pair_colorization,
+            false,
         ),
         (
             "stickyScroll",
             "settings.editor_stickyScroll",
             display.sticky_scroll,
+            false,
         ),
         (
             "indentationGuides",
             "settings.editor_indentationGuides",
             display.indentation_guides,
+            true,
         ),
-        ("wordWrap", "settings.editor_wordWrap", display.word_wrap),
-        ("minimap", "settings.editor_minimap", display.minimap),
+        (
+            "wordWrap",
+            "settings.editor_wordWrap",
+            display.word_wrap,
+            true,
+        ),
+        ("minimap", "settings.editor_minimap", display.minimap, false),
     ];
-    for (key, label_key, checked) in toggles {
+    for (key, label_key, checked, supported) in toggles {
         let hint_key = format!("{label_key}_hint");
         let hint = i18n::t(shell.lang(), &hint_key);
+        let hint = if supported {
+            hint.to_string()
+        } else {
+            format!(
+                "{}（{}）",
+                hint,
+                i18n::t(shell.lang(), "settings.pending_badge")
+            )
+        };
         rows = rows.child(switch_row(
             "editor-display",
             i18n::t(shell.lang(), label_key),
             hint,
             checked,
+            supported,
             move |this, window, cx| {
                 let value = !checked;
                 this.set_editor_display(key, serde_json::Value::Bool(value), window, cx);
@@ -1198,11 +1246,18 @@ fn json_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         .gap(px(12.))
         .child(field_label(i18n::t(lang, "settings.json_indent"), theme))
         .child(Input::new(shell.json_indent_input()).small().w(px(120.)))
+        .children(shell.settings_error().map(|error| {
+            div()
+                .text_size(px(12.))
+                .text_color(theme.danger)
+                .child(error.to_string())
+        }))
         .child(switch_row(
             "json-use-tabs",
             i18n::t(lang, "settings.json_use_tabs"),
             i18n::t(lang, "settings.json_use_tabs_hint"),
             shell.json_use_tabs(),
+            true,
             |this, _window, cx| this.toggle_json_use_tabs(cx),
             cx,
         ))
@@ -1400,12 +1455,14 @@ fn field_label(label: &'static str, theme: &gpui::component::Theme) -> AnyElemen
 fn switch_row(
     id: &'static str,
     label: &'static str,
-    hint: &'static str,
+    hint: impl Into<gpui::SharedString>,
     checked: bool,
+    enabled: bool,
     toggle: impl Fn(&mut QraftShell, &mut Window, &mut Context<QraftShell>) + 'static,
     cx: &Context<QraftShell>,
 ) -> AnyElement {
     let theme = cx.theme();
+    let hint: gpui::SharedString = hint.into();
     let mut text = div().flex().flex_col().gap(px(2.)).child(
         div()
             .text_size(px(14.))
@@ -1421,6 +1478,13 @@ fn switch_row(
         );
     }
 
+    let mut switch = Switch::new(id).checked(checked);
+    if enabled {
+        switch = switch.on_click(cx.listener(move |this, _, window, cx| toggle(this, window, cx)));
+    } else {
+        switch = switch.disabled(true);
+    }
+
     div()
         .flex()
         .items_start()
@@ -1432,11 +1496,7 @@ fn switch_row(
         .border_1()
         .border_color(theme.border)
         .child(text)
-        .child(
-            Switch::new(id)
-                .checked(checked)
-                .on_click(cx.listener(move |this, _, window, cx| toggle(this, window, cx))),
-        )
+        .child(switch)
         .into_any_element()
 }
 

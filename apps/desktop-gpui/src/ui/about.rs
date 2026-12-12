@@ -111,7 +111,9 @@ pub fn update_dialog(
     let url = info.url.clone();
     let installing = shell.update_installing();
     let progress = shell.update_progress();
-    let can_auto_install = info.signature.is_some();
+    // 只有带签名且是 Windows NSIS 包才走静默安装；其余包型回退到下载页。
+    let can_auto_install = info.signature.is_some()
+        && crate::boot::updater::supports_auto_install(info.url.as_deref().unwrap_or_default());
     let install_error = shell.update_install_error().map(str::to_string);
 
     let mut card = div()

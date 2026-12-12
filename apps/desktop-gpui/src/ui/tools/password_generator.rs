@@ -1,7 +1,7 @@
 //! 密码生成器（M3）：纯本地生成，参数与熵提示对齐 TS 版。
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Editor, EditorState, Input, InputEvent, InputState, MaskPattern};
+use gpui::component::input::{EditorState, Input, InputEvent, InputState, MaskPattern};
 use gpui::component::progress::Progress;
 use gpui::component::switch::Switch;
 use gpui::component::{ActiveTheme, Disableable, Sizable};
@@ -294,7 +294,7 @@ impl PasswordGeneratorView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Editor::new(&self.output).readonly(true).h_full().w_full())
+                    .child(config::editor(&self.output, true))
                     .into_any_element()
             },
             |error| config::error_banner(error, cx),

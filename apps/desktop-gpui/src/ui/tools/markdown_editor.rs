@@ -240,6 +240,110 @@ impl MarkdownEditorView {
         }));
     }
 
+    /// 新建空白文档（标题栏 File 菜单）。
+    pub fn new_document(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.path = None;
+        self.mtime_ms = None;
+        self.baseline.clear();
+        self.dirty = false;
+        self.conflict = false;
+        self.status = None;
+        self.error = None;
+        self.blocks.clear();
+        self.source
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// 打开 Markdown 文件（标题栏 File 菜单）。
+    pub fn open_file(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.pick_file(window, cx);
+    }
+
+    /// 保存当前文档（标题栏 File 菜单）。
+    pub fn save_document(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.save(window, cx);
+    }
+
+    /// 另存为 Markdown（标题栏 File 菜单）。
+    pub fn save_as_document(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.save_as(window, cx);
+    }
+
+    /// 关闭当前文档；有未保存修改时保留内容并提示先保存。
+    pub fn close_document(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        if self.dirty {
+            self.status = Some(
+                i18n::t(self.lang, "tools.markdown_editor.unsaved_close_hint")
+                    .replace("{{title}}", &self.document_title()),
+            );
+            cx.notify();
+            return;
+        }
+        self.new_document(window, cx);
+    }
+
+    /// 导出独立 HTML 文件（标题栏 File 菜单 / 导出菜单）。
+    pub fn export_html(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let source = self.source.read(cx).value().to_string();
+        let blocks = markdown::parse_markdown(&source);
+        let title = self.document_title();
+        let html = markdown::to_html_document(&title, &blocks);
+        let name = self.path.as_ref().map_or_else(
+            || "untitled.html".to_string(),
+            |path| file_name(&path.with_extension("html")),
+        );
+        let picked = rfd::FileDialog::new()
+            .add_filter(
+                i18n::t(self.lang, "tools.markdown_editor.export_html"),
+                &["html"],
+            )
+            .set_file_name(name)
+            .save_file();
+        let Some(path) = picked else {
+            return;
+        };
+        let display = file_name(&path);
+        self.load_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let path_for_write = path.clone();
+            let result = async_cx
+                .background_executor()
+                .spawn(async move { std::fs::write(&path_for_write, html) })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.markdown_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(()) => {
+                        view.status = Some(
+                            i18n::t(view.lang, "tools.markdown_editor.toast_exported")
+                                .replace("{{name}}", &display),
+                        );
+                    }
+                    Err(error) => {
+                        view.error = Some(format!(
+                            "{}: {error}",
+                            i18n::t(view.lang, "tools.markdown_editor.err_save")
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// 文档标题：文件名去掉扩展名；未命名文档回退 `untitled`。
+    fn document_title(&self) -> String {
+        self.path.as_ref().map_or_else(
+            || "untitled".to_string(),
+            |path| {
+                path.file_stem()
+                    .map_or_else(|| file_name(path), |stem| stem.to_string_lossy().into_owned())
+            },
+        )
+    }
+
     fn save(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let Some(path) = self.path.clone() else {
             self.save_as(window, cx);

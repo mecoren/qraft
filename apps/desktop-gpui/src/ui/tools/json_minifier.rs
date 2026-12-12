@@ -17,7 +17,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use gpui::component::input::{Input, InputEvent, InputState, Editor, EditorState};
+use gpui::component::input::{Input, InputEvent, InputState, EditorState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
 use gpui::component::switch::Switch;
@@ -2133,7 +2133,7 @@ impl TextProcessorView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Editor::new(&self.input).h_full().w_full())
+                .child(config::editor(&self.input, false))
                 .into_any_element(),
             input_status,
             cx,
@@ -2179,7 +2179,7 @@ impl TextProcessorView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
+                .child(config::editor(&self.output, true)),
         );
         if let Some(error) = self.error.as_ref() {
             output_body = output_body.child(config::error_banner(error, cx));

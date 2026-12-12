@@ -101,6 +101,7 @@
   "tools.markdown_editor.menu_save_as": "Save As...",
   "tools.markdown_editor.menu_close": "Close",
   "tools.markdown_editor.dirty_tooltip": "Unsaved changes",
+  "tools.markdown_editor.unsaved_close_hint": "\"{{title}}\" has unsaved changes; save before closing",
   "tools.markdown_editor.toast_saved": "Saved {{name}}",
   "tools.markdown_editor.err_save": "Save failed",
   "tools.markdown_editor.err_open_file": "Failed to open file",

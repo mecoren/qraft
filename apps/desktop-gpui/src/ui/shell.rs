@@ -252,7 +252,6 @@ fn resized_rect(
 
 /// Toast 类型；颜色映射见 `toast_layer`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // 三态由后续错误/成功反馈接入
 pub enum ToastKind {
     Info,
     Success,
@@ -331,6 +330,37 @@ impl SettingsMenu {
         Self::Tools,
         Self::Shortcuts,
     ];
+
+    /// 与生成索引 `menu_id` 一致的稳定 id。
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Theme => "theme",
+            Self::Font => "font",
+            Self::General => "general",
+            Self::Tools => "tools",
+            Self::Shortcuts => "shortcuts",
+        }
+    }
+}
+
+/// 设置字段锚点的近似滚动偏移（逻辑像素）。
+///
+/// 设置区不是 uniform list，无法按行精确测量；按生成索引顺序估算行高，
+/// 足以把目标字段滚入视口，并配合整卡高亮提示落点。
+fn settings_anchor_offset(menu: SettingsMenu, anchor: &str) -> f32 {
+    let index = catalog::SETTING_FIELDS
+        .iter()
+        .filter(|field| field.menu_id == menu.id())
+        .position(|field| field.key == anchor)
+        .unwrap_or(0);
+    let row_height = match menu {
+        SettingsMenu::Theme => 120.,
+        SettingsMenu::Font => 86.,
+        SettingsMenu::General | SettingsMenu::Tools => 64.,
+        SettingsMenu::Shortcuts => 44.,
+    };
+    let index = f32::from(u16::try_from(index).unwrap_or(0));
+    index.mul_add(row_height, 24.)
 }
 
 /// 「工具设置」内的二级标签页。
@@ -446,7 +476,11 @@ pub enum SearchAction {
     Welcome,
     Extensions,
     History,
-    Settings(SettingsMenu),
+    Settings {
+        menu: SettingsMenu,
+        /// 设置字段锚点（`SETTING_FIELDS.key`）；分区级结果为空。
+        anchor: Option<&'static str>,
+    },
     About(AboutSection),
 }
 
@@ -550,6 +584,10 @@ pub struct QraftShell {
     confirm_on_clear: bool,
     /// 全局搜索命中设置分区时,目标分区卡片高亮闪烁 ~1.2s。
     settings_highlight: bool,
+    /// 设置表单校验错误（最大历史数 / JSON 缩进）；空表示无错误。
+    settings_error: Option<String>,
+    /// 全局搜索命中的设置字段锚点；用于滚动到对应行。
+    settings_anchor: Option<&'static str>,
     /// JSON 工具设置：是否使用 Tab 缩进。
     json_use_tabs: bool,
     settings_tools_tab: ToolsTab,
@@ -659,6 +697,7 @@ impl QraftShell {
         i18n::set_current(lang);
 
         let config = load_user_config(&qraft_runtime::paths::config_path());
+        crate::ui::tools::config::set_editor_font_size(config.editor.display.font_size);
         crate::state::actions::apply_config(cx, &config.shortcuts);
         // 自定义调色板启动时应用已保存的 accent；否则主题停留在生成物的默认蓝。
         if palette == PaletteId::Custom
@@ -1033,6 +1072,8 @@ impl QraftShell {
             },
             confirm_on_clear: confirm_on_clear_initial,
             settings_highlight: false,
+            settings_error: None,
+            settings_anchor: None,
             json_use_tabs: json_use_tabs_initial,
             settings_tools_tab: ToolsTab::Editor,
             capturing_shortcut: None,
@@ -1126,6 +1167,12 @@ impl QraftShell {
             *shell.shared.popout_closed_hook.borrow_mut() = Some(Box::new(move |app| {
                 let _ = weak.update(app, Self::reconcile_popouts);
             }));
+
+            // 关闭主窗前同步落盘编辑器工作区，避免最后约 2 秒的编辑丢失。
+            let weak = cx.entity().downgrade();
+            *shell.shared.close_flush_hook.borrow_mut() = Some(Box::new(move |app| {
+                let _ = weak.update(app, Self::flush_workspace);
+            }));
         }
 
         // 与 Tauri 一致：智能检测是 opt-in，关闭时零剪贴板读取。
@@ -1137,7 +1184,9 @@ impl QraftShell {
         }
 
         // 文件关联/命令行：按扩展名路由到文档工具，其余进文本编辑器。
-        if let Some(path) = crate::boot::pending::take().into_iter().next() {
+        // 多文件启动时全部交给 open_path；文本编辑器会各自开 Tab，单文档工具
+        // 保留最后一个（与当前单文档模型一致）。
+        for path in crate::boot::pending::take() {
             shell.open_path(path, window, cx);
         }
 
@@ -1372,6 +1421,13 @@ impl QraftShell {
 
     pub const fn tool_view(&self) -> Option<&Entity<ToolView>> {
         self.tool_view.as_ref()
+    }
+
+    /// 关闭窗口前把当前工具（文本编辑器）的工作区同步落盘。
+    fn flush_workspace(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.tool_view.clone() {
+            view.update(cx, super::tools::ToolView::flush_workspace);
+        }
     }
 
     /// 全局 Ctrl+Enter：转发给当前工具视图。
@@ -1686,7 +1742,7 @@ impl QraftShell {
         self.favorites()
             .iter()
             .filter_map(|id| catalog::find(id))
-            .filter(|entry| !catalog::is_cut(entry.id))
+            .filter(|entry| !catalog::is_cut(entry.id) && entry.id != catalog::DEFAULT_TOOL_ID)
             .collect()
     }
 
@@ -2410,6 +2466,20 @@ impl QraftShell {
         self.settings_highlight
     }
 
+    pub fn settings_error(&self) -> Option<&str> {
+        self.settings_error.as_deref()
+    }
+
+    pub const fn settings_anchor(&self) -> Option<&'static str> {
+        self.settings_anchor
+    }
+
+    /// 当前设置内容滚动偏移（锚点验收专用）。
+    #[cfg(test)]
+    pub fn settings_scroll_offset(&self) -> f32 {
+        f32::from(self.settings_scroll.offset().y)
+    }
+
     pub const fn settings_menu(&self) -> SettingsMenu {
         self.settings_menu
     }
@@ -2418,6 +2488,7 @@ impl QraftShell {
         self.settings_menu = menu;
         self.capturing_shortcut = None;
         self.settings_highlight = false;
+        self.settings_anchor = None;
         self.refresh_region(RegionKind::Overlay, cx);
         cx.notify();
     }
@@ -2559,14 +2630,15 @@ impl QraftShell {
 
     pub fn confirm_global_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(result) = self.global_results(cx).get(self.global_selection).cloned() {
-            self.activate_search_result(result.action, self.global_query.clone(), window, cx);
+            let query = self.global_query.clone();
+            self.activate_search_result(result.action, &query, window, cx);
         }
     }
 
     pub fn activate_search_result(
         &mut self,
         action: SearchAction,
-        _query: String,
+        query: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2578,18 +2650,36 @@ impl QraftShell {
             SearchAction::EditorLocation { tab_id, line } => {
                 self.open_tool("text_editor", window, cx);
                 if let Some(view) = &self.tool_view {
+                    let case_sensitive = self.global_case_sensitive;
+                    let regex = self.global_regex;
+                    let whole_word = self.global_whole_word;
                     view.update(cx, |view, cx| {
-                        view.editor_jump_to(tab_id, line, window, cx);
+                        view.editor_jump_to_search_match(
+                            tab_id,
+                            line,
+                            query,
+                            case_sensitive,
+                            regex,
+                            whole_word,
+                            window,
+                            cx,
+                        );
                     });
                 }
             }
             SearchAction::Welcome => self.show_welcome(window, cx),
             SearchAction::Extensions => self.show_extensions(window, cx),
             SearchAction::History => self.show_history(window, cx),
-            SearchAction::Settings(menu) => {
+            SearchAction::Settings { menu, anchor } => {
                 // open_overlay 会把分区重置为默认值，命中分区要在其后写入。
                 self.open_overlay(Overlay::Settings, window, cx);
                 self.settings_menu = menu;
+                self.settings_anchor = anchor;
+                if let Some(anchor) = anchor {
+                    let offset = settings_anchor_offset(menu, anchor);
+                    self.settings_scroll
+                        .set_offset(gpui::Point::new(px(0.), px(offset)));
+                }
                 self.settings_highlight = true;
                 self.refresh_region(RegionKind::Overlay, cx);
                 let epoch = self.overlay_exit_epoch;
@@ -2604,6 +2694,7 @@ impl QraftShell {
                             && this.settings_highlight
                         {
                             this.settings_highlight = false;
+                            this.settings_anchor = None;
                             cx.notify();
                         }
                     });
@@ -2630,7 +2721,10 @@ impl QraftShell {
                 "welcome" => SearchAction::Welcome,
                 "history" => SearchAction::History,
                 "extensions" => SearchAction::Extensions,
-                "settings" => SearchAction::Settings(SettingsMenu::Theme),
+                "settings" => SearchAction::Settings {
+                    menu: SettingsMenu::Theme,
+                    anchor: None,
+                },
                 "about" => SearchAction::About(AboutSection::Info),
                 _ => continue,
             };
@@ -2698,7 +2792,7 @@ impl QraftShell {
                     title: format!("{} · {}", i18n::t(lang, "settings.title"), title),
                     subtitle: i18n::t(lang, "settings.theme_desc").to_string(),
                     icon,
-                    action: SearchAction::Settings(menu),
+                    action: SearchAction::Settings { menu, anchor: None },
                     kind: SearchResultKind::Setting,
                     group: i18n::t(lang, "chrome.search_dialog.group_setting").to_string(),
                 });
@@ -2726,7 +2820,10 @@ impl QraftShell {
                 title: format!("{} · {}", i18n::t(lang, menu_key), title),
                 subtitle: desc.to_string(),
                 icon: "settings",
-                action: SearchAction::Settings(menu),
+                action: SearchAction::Settings {
+                    menu,
+                    anchor: Some(field.key),
+                },
                 kind: SearchResultKind::SettingField,
                 group: i18n::t(lang, menu_key).to_string(),
             });
@@ -3309,15 +3406,20 @@ impl QraftShell {
     /// 保存通用设置（最大历史数）。
     pub fn save_general(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.max_history_input.read(cx).value().to_string();
-        if let Ok(limit) = raw.trim().parse::<usize>() {
-            self.config.general.max_history = limit;
-            self.set_config_value(
-                "general.max_history",
-                serde_json::Value::from(limit),
-                window,
-                cx,
-            );
-        }
+        let Ok(limit) = raw.trim().parse::<usize>() else {
+            self.settings_error =
+                Some(i18n::t(self.lang, "settings.max_history_error").to_string());
+            cx.notify();
+            return;
+        };
+        self.settings_error = None;
+        self.config.general.max_history = limit;
+        self.set_config_value(
+            "general.max_history",
+            serde_json::Value::from(limit),
+            window,
+            cx,
+        );
         self.config.general.confirm_on_clear = self.confirm_on_clear;
         self.set_config_value(
             "general.confirm_on_clear",
@@ -3355,6 +3457,7 @@ impl QraftShell {
                 display.font_size = value
                     .as_u64()
                     .map_or(13, |n| u32::try_from(n).unwrap_or(13));
+                crate::ui::tools::config::set_editor_font_size(display.font_size);
             }
             "tabSize" => {
                 display.tab_size = value.as_u64().map_or(2, |n| u32::try_from(n).unwrap_or(2));
@@ -3372,6 +3475,14 @@ impl QraftShell {
             "tabSize" => "editor.display.tabSize",
             _ => return,
         };
+        if key == "indentationGuides" {
+            let enabled = self.config.editor.display.indentation_guides;
+            if let Some(view) = self.tool_view.clone() {
+                view.update(cx, |view, cx| {
+                    view.editor_set_indent_guides(enabled, window, cx);
+                });
+            }
+        }
         self.set_config_value(path, value, window, cx);
         cx.notify();
     }
@@ -3398,12 +3509,16 @@ impl QraftShell {
     /// 保存 JSON 格式化器设置：`tool_prefs.json_formatter` 整槽写入（与 Tauri 同口径）。
     pub fn save_json_prefs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.json_indent_input.read(cx).value().to_string();
-        let Ok(size) = raw.trim().parse::<u64>() else {
-            return;
+        let size = match raw.trim().parse::<u64>() {
+            Ok(size) if size <= 8 => size,
+            _ => {
+                self.settings_error =
+                    Some(i18n::t(self.lang, "settings.json_indent_error").to_string());
+                cx.notify();
+                return;
+            }
         };
-        if size > 8 {
-            return;
-        }
+        self.settings_error = None;
         let value = serde_json::json!({
             "values": {
                 "indent": { "useTabs": self.json_use_tabs, "size": size }
@@ -3603,6 +3718,7 @@ impl QraftShell {
                 }
                 let fresh = service.config_all().await;
                 let _ = this.update_in(async_cx, |this, _window, cx| {
+                    crate::ui::tools::config::set_editor_font_size(fresh.editor.display.font_size);
                     this.config = fresh;
                     cx.notify();
                 });
@@ -3893,6 +4009,7 @@ impl QraftShell {
                 self.settings_menu = SettingsMenu::Theme;
                 self.settings_tools_tab = ToolsTab::Editor;
                 self.settings_highlight = false;
+                self.settings_anchor = None;
                 self.capturing_shortcut = None;
                 self.shortcut_draft = None;
             }
@@ -3998,6 +4115,7 @@ impl QraftShell {
         // 设置面板关闭即丢弃未保存的快捷键草稿(Tauri 表单同语义)。
         self.shortcut_draft = None;
         self.settings_highlight = false;
+        self.settings_anchor = None;
         let Some(overlay) = self.overlay.take() else {
             return;
         };
@@ -4101,14 +4219,14 @@ impl QraftShell {
             return actions;
         }
         actions.retain(|action| {
-            let key = match action {
-                PaletteAction::Home => "chrome.palette.back_home",
-                PaletteAction::History => "chrome.palette.open_history",
-                PaletteAction::Settings => "chrome.palette.open_settings",
-                PaletteAction::Popout => "chrome.palette.popout_current",
-                PaletteAction::ClearHistory => "chrome.palette.clear_history",
+            let (key, english) = match action {
+                PaletteAction::Home => ("chrome.palette.back_home", "home welcome"),
+                PaletteAction::History => ("chrome.palette.open_history", "history"),
+                PaletteAction::Settings => ("chrome.palette.open_settings", "settings preferences"),
+                PaletteAction::Popout => ("chrome.palette.popout_current", "popout window"),
+                PaletteAction::ClearHistory => ("chrome.palette.clear_history", "clear history"),
             };
-            i18n::t(self.lang, key).to_lowercase().contains(&query)
+            i18n::t(self.lang, key).to_lowercase().contains(&query) || english.contains(&query)
         });
         actions
     }
@@ -4202,7 +4320,9 @@ impl QraftShell {
         if let Some(entry) = results.get(after_clipboard) {
             let id = entry.id;
             self.overlay = None;
-            self.open_tool(id, window, cx);
+            // 命令面板同时收纳设置 / 扩展等特殊页；统一走 open_entry，
+            // 否则键盘确认会把特殊页当作工具创建出 Empty 占位。
+            self.open_entry(id, window, cx);
             return;
         }
 
@@ -4361,6 +4481,9 @@ impl QraftShell {
             WindowMode::Popout(id) => Some(id),
         };
         window.on_window_should_close(cx, move |window, cx| {
+            if let Some(hook) = shared.close_flush_hook.borrow().as_ref() {
+                hook(cx);
+            }
             let mut state = shared.window_state.borrow_mut();
             state.record_window(&label, window);
             if let Some(id) = popout_id {
@@ -5458,6 +5581,7 @@ pub fn test_shared(dir: &std::path::Path) -> ShellShared {
         window_state: std::rc::Rc::new(std::cell::RefCell::new(state)),
         popouts: std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashMap::new())),
         popout_closed_hook: std::rc::Rc::new(std::cell::RefCell::new(None)),
+        close_flush_hook: std::rc::Rc::new(std::cell::RefCell::new(None)),
     }
 }
 
@@ -6367,6 +6491,38 @@ mod tests {
     }
 
     #[gpui::test]
+    fn palette_keyboard_routes_specials_to_pages(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.toggle_command_palette(window, cx);
+                this.palette_input.update(cx, |state, cx| {
+                    state.set_value("settings", window, cx);
+                });
+                let index = this
+                    .palette_results()
+                    .iter()
+                    .position(|entry| entry.id == "settings")
+                    .expect("settings entry should be searchable");
+                this.palette_selection = this.clipboard.len() + index;
+                this.palette_selection_active = true;
+                this.confirm_palette(window, cx);
+            });
+            assert_eq!(shell.read(cx).overlay(), Some(Overlay::Settings));
+            assert!(
+                shell
+                    .read(cx)
+                    .current_tool()
+                    .is_none_or(|entry| entry.id != "settings"),
+                "keyboard confirm must not route a special page through open_tool"
+            );
+        });
+    }
+
+    #[gpui::test]
     fn toast_with_detail_records_description(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (handle, shell) = open_shell(cx, dir.path());
@@ -6712,13 +6868,21 @@ mod tests {
         let _ = cx.update_window(any, |_, window, cx| {
             shell.update(cx, |this, cx| {
                 this.activate_search_result(
-                    SearchAction::Settings(SettingsMenu::Font),
-                    String::new(),
+                    SearchAction::Settings {
+                        menu: SettingsMenu::Font,
+                        anchor: Some("size"),
+                    },
+                    "",
                     window,
                     cx,
                 );
                 assert_eq!(this.overlay(), Some(Overlay::Settings));
                 assert_eq!(this.settings_menu(), SettingsMenu::Font);
+                assert_eq!(this.settings_anchor(), Some("size"));
+                assert!(
+                    this.settings_scroll_offset() > 0.0,
+                    "字段锚点应把设置内容滚到目标行附近"
+                );
                 assert!(this.settings_highlight());
             });
         });
@@ -6729,6 +6893,11 @@ mod tests {
             assert!(
                 !shell.read(cx).settings_highlight(),
                 "高亮应在 1.2s 后自动消退"
+            );
+            assert_eq!(
+                shell.read(cx).settings_anchor(),
+                None,
+                "锚点标记随高亮一起清除"
             );
         });
     }

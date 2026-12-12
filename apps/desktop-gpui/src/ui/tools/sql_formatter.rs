@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use gpui::component::input::{Editor, EditorState, InputEvent};
+use gpui::component::input::{EditorState, InputEvent};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -328,7 +328,7 @@ impl SqlFormatterView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Editor::new(&self.input).h_full().w_full())
+                .child(config::editor(&self.input, false))
                 .into_any_element(),
             status(&self.input),
             cx,
@@ -373,7 +373,7 @@ impl SqlFormatterView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
+                    .child(config::editor(&self.output, true)),
             )
             .into_any_element();
         let output_pane = config::editor_pane(

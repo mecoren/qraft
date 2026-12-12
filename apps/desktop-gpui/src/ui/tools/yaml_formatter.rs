@@ -1,6 +1,6 @@
 //! YAML 格式化（M3）：多文档、2/4 空格或压缩、可选键排序（`serde_yaml` 语义往返）。
 
-use gpui::component::input::{Editor, EditorState, InputEvent};
+use gpui::component::input::{EditorState, InputEvent};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
 use gpui::component::switch::Switch;
@@ -201,7 +201,7 @@ impl YamlFormatterView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Editor::new(&self.input).h_full().w_full())
+                .child(config::editor(&self.input, false))
                 .into_any_element(),
             status(&self.input),
             cx,
@@ -263,7 +263,7 @@ impl YamlFormatterView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Editor::new(&self.output).readonly(true).h_full().w_full()),
+                    .child(config::editor(&self.output, true)),
             )
             .into_any_element();
         let output_pane = config::editor_pane(

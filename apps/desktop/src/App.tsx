@@ -25,6 +25,7 @@ import { readClipboardText } from '@/lib/clipboard';
 import { detectClipboardTools } from '@/lib/clipboard-detect';
 import { listen, CommandError } from '@/lib/ipc';
 import { formatBytes } from '@/lib/file-utils';
+import { exportShellPrefsToConfig } from '@/lib/shell-prefs-sync';
 import { cn } from '@/lib/utils';
 import {
   isMarkdownPath,
@@ -235,6 +236,7 @@ export function App(): JSX.Element {
   const [searchOpen, setSearchOpen] = useState(false);
 
   const loadConfig = useConfigStore((s) => s.loadConfig);
+  const config = useConfigStore((s) => s.config);
   const applyConfigChanged = useConfigStore((s) => s.applyConfigChanged);
   const loadTools = useToolStateStore((s) => s.loadTools);
   const currentToolId = useToolStateStore((s) => s.currentToolId);
@@ -251,6 +253,11 @@ export function App(): JSX.Element {
     void loadTools();
     void loadHistory();
   }, [loadConfig, loadTools, loadHistory]);
+
+  // config 就绪后把 Tauri 偏好导出到共享 config.json，供 GPUI 首次导入。
+  useEffect(() => {
+    if (config) exportShellPrefsToConfig();
+  }, [config]);
 
   // 订阅全局事件:配置变更、历史新增、流式工具事件、文件打开
   useEffect(() => {

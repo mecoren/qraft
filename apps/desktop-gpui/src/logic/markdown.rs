@@ -471,6 +471,163 @@ const fn heading_level(level: HeadingLevel) -> u8 {
     }
 }
 
+/// 把解析后的块模型导出为独立 HTML 文档（供「导出 HTML」使用）。
+///
+/// 只做静态排版，不引入 KaTeX/Mermaid 的运行时；公式与 Mermaid 围栏按源码
+/// 文本输出，避免导出文件依赖网络或额外脚本。
+#[must_use]
+#[allow(clippy::format_push_string)]
+pub fn to_html_document(title: &str, blocks: &[Block]) -> String {
+    format!(
+        "<!doctype html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>{}</title><style>{}</style></head><body><main class=\"markdown-body\">{}\
+         </main></body></html>\n",
+        escape_html(title),
+        EXPORT_CSS,
+        blocks_html(blocks)
+    )
+}
+
+const EXPORT_CSS: &str = "\
+body{margin:0;background:#fff;color:#1f2328;font:16px/1.7 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}\
+.markdown-body{max-width:860px;margin:0 auto;padding:40px 24px}\
+h1,h2{border-bottom:1px solid #d8dee4;padding-bottom:.3em}\
+code{background:#f0f2f5;border-radius:4px;padding:.15em .35em;font-family:ui-monospace,Consolas,monospace}\
+pre{background:#f6f8fa;border-radius:6px;padding:16px;overflow:auto}\
+pre code{background:none;padding:0}\
+blockquote{margin:0;padding:0 1em;color:#59636e;border-left:4px solid #d8dee4}\
+table{border-collapse:collapse;width:100%}\
+th,td{border:1px solid #d8dee4;padding:6px 10px;text-align:left}\
+th{background:#f6f8fa}\
+img{max-width:100%}\
+hr{border:0;border-top:1px solid #d8dee4;margin:24px 0}";
+
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn inline_html(runs: &[InlineRun]) -> String {
+    let mut out = String::new();
+    for run in runs {
+        let mut text = escape_html(&run.text);
+        if run.code {
+            text = format!("<code>{text}</code>");
+        }
+        if run.bold {
+            text = format!("<strong>{text}</strong>");
+        }
+        if run.italic {
+            text = format!("<em>{text}</em>");
+        }
+        if run.strike {
+            text = format!("<del>{text}</del>");
+        }
+        if let Some(link) = run.link.as_ref() {
+            text = format!(
+                "<a href=\"{}\" rel=\"noreferrer noopener\">{text}</a>",
+                escape_html(link)
+            );
+        }
+        out.push_str(&text);
+    }
+    out
+}
+
+#[allow(clippy::format_push_string)]
+fn blocks_html(blocks: &[Block]) -> String {
+    let mut out = String::new();
+    for block in blocks {
+        match block {
+            Block::Heading { level, runs } => {
+                out.push_str(&format!("<h{level}>{}</h{level}>\n", inline_html(runs)));
+            }
+            Block::Paragraph(runs) => {
+                out.push_str(&format!("<p>{}</p>\n", inline_html(runs)));
+            }
+            Block::Code { language, text } => {
+                let class = if language.is_empty() {
+                    String::new()
+                } else {
+                    format!(" class=\"language-{}\"", escape_html(language))
+                };
+                out.push_str(&format!(
+                    "<pre><code{class}>{}</code></pre>\n",
+                    escape_html(text)
+                ));
+            }
+            Block::Quote(inner) => {
+                out.push_str(&format!(
+                    "<blockquote>\n{}</blockquote>\n",
+                    blocks_html(inner)
+                ));
+            }
+            Block::List {
+                ordered,
+                start,
+                items,
+            } => {
+                let tag = if *ordered { "ol" } else { "ul" };
+                if *ordered && *start > 1 {
+                    out.push_str(&format!("<ol start=\"{start}\">\n"));
+                } else {
+                    out.push_str(&format!("<{tag}>\n"));
+                }
+                for item in items {
+                    out.push_str("<li>");
+                    if let Some(checked) = item.checked {
+                        out.push_str("<input type=\"checkbox\" disabled");
+                        if checked {
+                            out.push_str(" checked");
+                        }
+                        out.push_str("> ");
+                    }
+                    out.push_str(&blocks_html(&item.blocks));
+                    out.push_str("</li>\n");
+                }
+                out.push_str(&format!("</{tag}>\n"));
+            }
+            Block::Table(table) => {
+                out.push_str("<table>\n<thead><tr>");
+                for cell in &table.header {
+                    out.push_str(&format!("<th>{}</th>", escape_html(&cell.join(" "))));
+                }
+                out.push_str("</tr></thead>\n<tbody>\n");
+                for row in &table.rows {
+                    out.push_str("<tr>");
+                    for cell in row {
+                        out.push_str(&format!("<td>{}</td>", escape_html(cell)));
+                    }
+                    out.push_str("</tr>\n");
+                }
+                out.push_str("</tbody></table>\n");
+            }
+            Block::Rule => out.push_str("<hr>\n"),
+            Block::Math { latex } => {
+                out.push_str(&format!(
+                    "<pre class=\"math\"><code>{}</code></pre>\n",
+                    escape_html(latex)
+                ));
+            }
+            Block::Html(html) => {
+                out.push_str(&format!("<pre><code>{}</code></pre>\n", escape_html(html)));
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -594,6 +751,21 @@ mod tests {
     fn empty_input_has_no_blocks() {
         assert!(matches!(parse_markdown("").as_slice(), []));
         assert!(matches!(parse_markdown("   ").as_slice(), []));
+    }
+
+    #[test]
+    fn exports_html_document_with_escaped_text() {
+        let blocks = parse_markdown(
+            "# 标题
+
+**粗体** & <tag>
+",
+        );
+        let html = to_html_document("文档", &blocks);
+        assert!(html.starts_with("<!doctype html>"));
+        assert!(html.contains("<h1>标题</h1>"));
+        assert!(html.contains("<strong>粗体</strong> &amp; &lt;tag&gt;"));
+        assert!(html.contains("<title>文档</title>"));
     }
 
     #[test]

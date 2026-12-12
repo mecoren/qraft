@@ -22,7 +22,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use gpui::component::input::{
-    Editor, EditorState, FoldRange, HighlightStyleResolver, Input, InputEdit, InputEvent,
+    EditorState, FoldRange, HighlightStyleResolver, Input, InputEdit, InputEvent,
     InputHighlighter, InputState, Rope,
 };
 use gpui::component::switch::Switch;
@@ -1002,7 +1002,7 @@ impl RegexTesterView {
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(Editor::new(&self.text).h_full().w_full())
+            .child(config::editor(&self.text, false))
             .into_any_element();
         let left = config::text_pane(
             i18n::t(lang, "tools.regex_tester.text_title").to_string(),

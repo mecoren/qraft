@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::component::input::{Editor, EditorState};
+use gpui::component::input::{EditorState};
 use gpui::component::ActiveTheme;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -247,7 +247,7 @@ impl PdfEditorView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Editor::new(&self.page_text).readonly(true).h_full().w_full())
+                    .child(config::editor(&self.page_text, true))
                     .into_any_element(),
                 cx,
             );

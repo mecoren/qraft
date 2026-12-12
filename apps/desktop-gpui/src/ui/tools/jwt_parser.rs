@@ -3,7 +3,7 @@
 //! 三节各自可复制，与 Tauri `JwtParser.tsx` 对齐。
 
 use chrono::{Local, TimeZone as _};
-use gpui::component::input::{Editor, EditorState, InputEvent};
+use gpui::component::input::{EditorState, InputEvent};
 use gpui::component::ActiveTheme;
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Styled,
@@ -240,7 +240,7 @@ impl JwtParserView {
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(Editor::new(&self.token).h_full().w_full())
+                .child(config::editor(&self.token, false))
                 .into_any_element(),
             status(&self.token),
             cx,
@@ -276,7 +276,7 @@ impl JwtParserView {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(Editor::new(state).readonly(true).h_full().w_full())
+                        .child(config::editor(state, true))
                         .into_any_element(),
                     status(state),
                     cx,
@@ -315,10 +315,7 @@ impl JwtParserView {
                     .min_h_0()
                     .w_full()
                     .child(
-                        Editor::new(&self.signature)
-                            .readonly(true)
-                            .h_full()
-                            .w_full(),
+                        config::editor(&self.signature, true),
                     )
                     .into_any_element(),
                 status(&self.signature),

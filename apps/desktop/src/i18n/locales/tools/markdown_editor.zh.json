@@ -96,6 +96,7 @@
   "tools.markdown_editor.menu_save_as": "另存为...",
   "tools.markdown_editor.menu_close": "关闭",
   "tools.markdown_editor.dirty_tooltip": "有未保存的修改",
+  "tools.markdown_editor.unsaved_close_hint": "「{{title}}」有未保存的修改，请先保存再关闭",
   "tools.markdown_editor.toast_saved": "已保存 {{name}}",
   "tools.markdown_editor.err_save": "保存失败",
   "tools.markdown_editor.err_open_file": "打开文件失败",

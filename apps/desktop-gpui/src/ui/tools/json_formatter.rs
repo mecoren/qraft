@@ -31,7 +31,7 @@ const FRONTEND_FORMAT_LIMIT: usize = 2 * 1024 * 1024;
 const BACKEND_MAX_INPUT: usize = 10 * 1024 * 1024;
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::input::{Editor, EditorState, Input, InputEvent, InputState, Position};
+use gpui::component::input::{EditorState, Input, InputEvent, InputState, Position};
 use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectEvent, SelectState};
@@ -2845,7 +2845,7 @@ impl JsonFormatterView {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .child(Editor::new(self.input()).h_full().w_full()),
+                    .child(config::editor(self.input(), false)),
             )
             .children(
                 self.repair_report
@@ -2945,7 +2945,7 @@ impl JsonFormatterView {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(Editor::new(self.output()).readonly(true).h_full().w_full()),
+                        .child(config::editor(self.output(), true)),
                 )
                 .into_any_element()
         };
@@ -4270,10 +4270,7 @@ fn query_body(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> A
             .min_h_0()
             .w_full()
             .child(
-                Editor::new(&view.query_result)
-                    .readonly(true)
-                    .h_full()
-                    .w_full(),
+                config::editor(&view.query_result, true),
             )
             .into_any_element()
     };

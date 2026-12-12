@@ -183,6 +183,7 @@ pub struct TextEditorView {
     pub(super) editor_font_size: f32,
     pub(super) global_indent: IndentStyle,
     pub(super) global_word_wrap: bool,
+    pub(super) global_indent_guides: bool,
     pub(super) find: gpui::Entity<InputState>,
     pub(super) replace: gpui::Entity<InputState>,
     pub(super) find_visible: bool,
@@ -232,6 +233,7 @@ struct EditorDefaults {
     font_size: f32,
     indent: IndentStyle,
     word_wrap: bool,
+    indent_guides: bool,
 }
 
 fn load_editor_defaults() -> EditorDefaults {
@@ -244,6 +246,7 @@ fn load_editor_defaults() -> EditorDefaults {
             font_size: 13.,
             indent: IndentStyle::default(),
             word_wrap: true,
+            indent_guides: true,
         };
     };
     let display = config.editor.display;
@@ -262,6 +265,7 @@ fn load_editor_defaults() -> EditorDefaults {
         // `editor.display.wordWrap` 缺省值为 true；若整个 editor 段缺失
         // （font_size == 0）也按 Tauri 默认开启处理。
         word_wrap: display.word_wrap || display.font_size == 0,
+        indent_guides: display.indentation_guides || display.font_size == 0,
     }
 }
 
@@ -295,6 +299,7 @@ impl TextEditorView {
             editor_font_size: defaults.font_size,
             global_indent: defaults.indent,
             global_word_wrap: defaults.word_wrap,
+            global_indent_guides: defaults.indent_guides,
             find,
             replace,
             find_visible: false,
@@ -425,6 +430,13 @@ impl TextEditorView {
         }
     }
 
+    /// 关闭窗口前同步冲刷工作区（把最多 2.1s 的编辑窗口收口）。
+    pub fn flush_workspace(&mut self, cx: &mut Context<ToolView>) {
+        if self.workspace_dirty {
+            self.persist_workspace(cx);
+        }
+    }
+
     pub(super) fn active_tab_mut(&mut self) -> Option<&mut EditorTab> {
         self.tabs.get_mut(self.active)
     }
@@ -507,6 +519,7 @@ impl TextEditorView {
         language: &str,
         word_wrap: bool,
         indent: IndentStyle,
+        indent_guides: bool,
         window: &mut Window,
         cx: &mut Context<ToolView>,
     ) -> gpui::Entity<EditorState> {
@@ -522,6 +535,7 @@ impl TextEditorView {
                 cx,
             );
             state.set_soft_wrap(word_wrap, window, cx);
+            state.set_indent_guides(indent_guides, window, cx);
             state.set_highlighter(highlight, cx);
             state.set_value(text, window, cx);
             state
@@ -589,6 +603,7 @@ impl TextEditorView {
             "plaintext",
             self.global_word_wrap,
             self.global_indent,
+            self.global_indent_guides,
             window,
             cx,
         );
@@ -638,6 +653,7 @@ impl TextEditorView {
             "plaintext",
             self.global_word_wrap,
             self.global_indent,
+            self.global_indent_guides,
             window,
             cx,
         );
@@ -766,6 +782,7 @@ impl TextEditorView {
             &language,
             true,
             self.global_indent,
+            self.global_indent_guides,
             window,
             cx,
         );
@@ -1522,6 +1539,7 @@ impl TextEditorView {
             &snapshot.language,
             self.global_word_wrap,
             indent,
+            self.global_indent_guides,
             window,
             cx,
         );
@@ -2145,19 +2163,49 @@ impl TextEditorView {
             .collect()
     }
 
-    /// 跳转到指定 Tab 的行（全局搜索结果激活）。
-    pub fn jump_to_location(
+    /// 运行时切换缩进参考线（设置页「缩进参考线」开关）。
+    pub fn set_indent_guides(
+        &mut self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.global_indent_guides = enabled;
+        for tab in &self.tabs {
+            if let Some(editor) = tab.editor.as_ref() {
+                editor.update(cx, |state, cx| state.set_indent_guides(enabled, window, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 跳转到全局文本搜索命中，并把查询词写入查找栏高亮全部命中。
+    ///
+    /// 先切 Tab、再写查找输入与选项，最后按光标位置选中首个命中；
+    /// 与 Tauri Monaco decoration 的“全部命中高亮 + 选中首个”语义一致。
+    #[allow(clippy::too_many_arguments)]
+    pub fn jump_to_search_match(
         &mut self,
         tab_id: u64,
         line: u64,
-        window: &Window,
+        query: &str,
+        case_sensitive: bool,
+        regex: bool,
+        whole_word: bool,
+        window: &mut Window,
         cx: &mut Context<ToolView>,
     ) {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
         self.select_tab(index, window, cx);
+        self.find.update(cx, |state, cx| state.set_value(query, window, cx));
+        self.find_case = case_sensitive;
+        self.find_regex = regex;
+        self.find_word = whole_word;
+        self.find_visible = true;
         self.goto_line_col(usize::try_from(line).unwrap_or(1), 1, cx);
+        self.refresh_find(cx);
     }
 
     /// 替换单个 Tab（全局搜索的「替换该文件」）；返回替换次数。
@@ -2625,6 +2673,7 @@ impl TextEditorView {
             "plaintext",
             true,
             self.global_indent,
+            self.global_indent_guides,
             window,
             cx,
         );
@@ -2874,6 +2923,7 @@ impl TextEditorView {
                 &language,
                 word_wrap,
                 indent,
+                self.global_indent_guides,
                 window,
                 cx,
             );

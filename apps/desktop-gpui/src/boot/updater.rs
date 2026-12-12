@@ -122,12 +122,48 @@ fn download_verified_with_progress(
     Ok(path)
 }
 
+/// 更新包类型；决定能否静默安装以及失败时的回退文案。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdatePackageKind {
+    Nsis,
+    Msi,
+    Dmg,
+    Deb,
+    AppImage,
+    Unknown,
+}
+
+/// 按下载地址后缀判断安装包类型。
+#[must_use]
+pub fn package_kind(url: &str) -> UpdatePackageKind {
+    let path = url.split(['?', '#']).next().unwrap_or(url).to_lowercase();
+    let extension = std::path::Path::new(&path)
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or_default();
+    match extension {
+        "exe" => UpdatePackageKind::Nsis,
+        "msi" => UpdatePackageKind::Msi,
+        "dmg" => UpdatePackageKind::Dmg,
+        "deb" => UpdatePackageKind::Deb,
+        "appimage" => UpdatePackageKind::AppImage,
+        _ => UpdatePackageKind::Unknown,
+    }
+}
+
+/// 当前平台能否对该 URL 静默安装。只有 Windows + NSIS 走自动安装，
+/// MSI/dmg/deb/AppImage 一律回退到手动下载，避免装错包。
+#[must_use]
+pub fn supports_auto_install(url: &str) -> bool {
+    cfg!(windows) && package_kind(url) == UpdatePackageKind::Nsis
+}
+
 /// 下载、验签并静默运行 NSIS 安装器；成功返回后调用方应立即退出应用，
 /// 以便安装器替换正在运行的程序。`on_progress(downloaded, total)` 在下载线程执行。
 ///
 /// # Errors
 ///
-/// 非 Windows 平台、网络/磁盘失败或验签失败时返回可读错误；
+/// 非 Windows 平台、非 NSIS 包、网络/磁盘失败或验签失败时返回可读错误；
 /// 安装器启动失败同样返回错误（不会静默吞掉）。
 pub fn download_and_install_with_progress(
     version: &str,
@@ -137,6 +173,12 @@ pub fn download_and_install_with_progress(
 ) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("自动安装目前仅支持 Windows".to_string());
+    }
+    if package_kind(url) != UpdatePackageKind::Nsis {
+        return Err(format!(
+            "该更新包类型（{:?}）不支持静默安装，请前往 Releases 手动下载",
+            package_kind(url)
+        ));
     }
     let installer = download_verified_with_progress(version, url, signature_b64, on_progress)?;
 
@@ -182,6 +224,39 @@ mod tests {
         let pubkey_file =
             format!("untrusted comment: minisign public key: 1FE8B4420F62E799\n{PUBKEY_LINE}\n");
         assert!(verify_bytes(&b64(&pubkey_file), &b64(SIG_FILE), b"tampered").is_err());
+    }
+
+    #[test]
+    fn package_kind_routes_only_nsis_to_auto_install() {
+        assert_eq!(
+            package_kind("https://example.com/qraft-setup.exe"),
+            UpdatePackageKind::Nsis
+        );
+        assert_eq!(
+            package_kind("https://example.com/qraft.msi?token=1"),
+            UpdatePackageKind::Msi
+        );
+        assert_eq!(
+            package_kind("https://example.com/qraft.dmg"),
+            UpdatePackageKind::Dmg
+        );
+        assert_eq!(
+            package_kind("https://example.com/qraft.deb"),
+            UpdatePackageKind::Deb
+        );
+        assert_eq!(
+            package_kind("https://example.com/qraft.AppImage"),
+            UpdatePackageKind::AppImage
+        );
+        assert_eq!(
+            package_kind("https://example.com/latest.json"),
+            UpdatePackageKind::Unknown
+        );
+        assert_eq!(
+            supports_auto_install("https://example.com/qraft-setup.exe"),
+            cfg!(windows)
+        );
+        assert!(!supports_auto_install("https://example.com/qraft.msi"));
     }
 
     #[test]

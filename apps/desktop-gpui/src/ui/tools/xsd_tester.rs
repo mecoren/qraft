@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use gpui::component::ActiveTheme;
-use gpui::component::input::{Editor, EditorState, InputEvent};
+use gpui::component::input::{EditorState, InputEvent};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, InteractiveElement, IntoElement,
     ParentElement, Styled, Subscription, Task, Window, div, px,
@@ -319,7 +319,7 @@ impl XsdTesterView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(Editor::new(state).h_full().w_full())
+                    .child(config::editor(state, false))
                     .into_any_element(),
                 config::editor_status(&cursor.text, cursor.line, cursor.column, 2, eol, cx),
                 cx,
