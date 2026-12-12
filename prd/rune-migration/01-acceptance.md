@@ -173,3 +173,41 @@ release 实测（同机，`scripts/gpui-argus-perf.ps1` 三轮 + `QRAFT_RUNE_TIM
 - 文本编辑器无行号槽与多光标（rune-kit `TextArea` 无 gutter API）。
 - 关于的更新流程仍是内联卡片（无 448px 模态、进度条与自动安装）；文件关联注册 UI 未实现。
 - PDF 页面位图/表单编辑、Office 版式还原与写回、Markdown Mermaid/KaTeX/内联 HTML 仍按 CAP-B 保留；Office 网格最多渲染 200 行。
+
+## 9. 第二十一轮记录（2026-12-12：剩余边界收口）
+
+按第二十轮列出的书面边界逐项落地；仍无法用现有纯 Rust 文档引擎完成的 CAP-B 项单独保留。
+
+已关闭：
+
+- **工具页拖放区**：所有文件类工具的入口移到输入区；文件型工具显示居中拖放区（选择/清除/替换），文本型工具保留拖放提示条；`on_drop_hover` 高亮，拖入即设置文件。图片工具 headless 拖放截图 `snap-drop-image.png` 验证。
+- **执行进度/取消**：后台执行带代次与取消标志；哈希文件模式单趟读取并逐块回写 0–99%，UI 显示百分比 + 进度条 + 取消；取消或重跑后旧结果不回写。
+- **哈希 Text/File 模式**：配置栏新增来源分段；文件模式走流式单趟五算法（MD5/SHA1/SHA256/SHA512/BLAKE3），不再为每个算法重复读盘。
+- **JSON 多文档标签**：格式化器/压缩器支持新建、切换、关闭、每标签独立输入与输出；标签条置于左右分栏上方，两侧标题栏重新对齐。
+- **send-to**：输出区新增「发送到」下拉，目标为文本编辑器 / JSON 格式化器 / JSON 压缩器 / Base64 / 哈希 / 文本比较（原文/修改后）；发送后打开目标并填入对应输入区。
+- **设置字体**：UI/代码字族预设 + 字重档位即时生效（`Tx::set_font_families` + 全局字重偏移），旧 `prefs.json` 缺字段自动回退。
+- **快捷键录制**：13 个动作可录制、清除（Backspace）与恢复默认；录制冲突按动作表拒绝；改绑后旧内置分支自动失效。
+- **编辑器选项页**：工具设置新增行号槽、当前行高亮开关；行号槽用底层 `text_input` + 无换行共享滚动区实现，`caret_follow` 仍由运行时接管。
+- **多光标**：编辑器支持 Ctrl+Alt+↑/↓ 增加上下光标、Ctrl+D 选择下一个同文匹配。
+- **popout**：标题栏「在新窗口打开」调用 `open_window`，独立窗口复用同一工具页；窗口状态独立，不再写主窗口位置。
+- **更新模态**：448px 模态、版本/说明、官方 Releases 下载（仅允许 `github.com/mecoren/qraft/releases/download/` 前缀）、百分比进度、下载后「安装并重启」启动安装包并退出。
+- **文件关联 UI**：关于 → 信息新增注册/移除按钮，写 HKCU `OpenWithProgids`，可撤销；与 GPUI 便携版同一策略。
+- **Markdown Mermaid/KaTeX**：预览改用 `rune_kit::Markdown`（启用 `markdown,mermaid,math`），流程图与 `$$…$$` 显示公式由 rune-kit 原生渲染；接入 `math::Client` 的 `waker`/`changed()`，后台公式完成后提交一帧。内联 HTML 仍按源码呈现。
+- **PDF 页面位图**：引入纯 Rust `hayro`，切换页面时后台栅格化当前页（1.5×，白底）并显示在文本上方；PDF 全文提取/复制/导出不变。表单与标注编辑仍未实现。
+
+质量门禁：
+
+```text
+cargo fmt --check                       通过
+cargo clippy --all-targets -D warnings  通过
+cargo test                              217 passed / 0 failed / 1 ignored
+```
+
+headless 场景新增 `markdown-rich` / `markdown-math` / `update`；本地截图验证：`snap-editor2.png`（行号槽）、`snap-json3.png`（标签条对齐）、`snap-font2.png`（字族/字重）、`snap-shortcuts2.png`（录制器）、`snap-drop-image.png`（拖放区）、`snap-update.png`（更新模态）、`snap-pdf-bitmap4.png`（PDF 页面位图）。
+
+仍保留的书面边界：
+
+- PDF 表单/标注编辑、Office 版式还原与写回、Markdown 内联 HTML 渲染仍按 CAP-B 保留；Office 网格最多渲染 200 行（导出含全部解析行）。
+- popout 每个窗口持有独立状态；rune 未提供跨窗口状态同步层，未做编辑内容实时互通。
+- 多光标为快捷键驱动，不含 Alt+点击加光标；编辑器查找仍为自绘条，不是 Monaco 级 find 部件。
+- 更新器运行官方发布版安装包，不替换本仓库的 rune 开发二进制；本机 release 启动/RSS 未在本轮重新基线。
