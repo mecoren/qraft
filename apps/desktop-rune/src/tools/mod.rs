@@ -114,8 +114,9 @@ pub struct ToolState {
 
 impl ToolState {
     pub fn new(id: &'static str) -> Self {
+        let specs = fields::flat_fields(&fields::fields(id));
         let mut values = BTreeMap::new();
-        for field in fields::fields(id) {
+        for field in &specs {
             let default = match field.default {
                 fields::FieldDefault::Bool(value) => Value::Bool(value),
                 fields::FieldDefault::Text(value) => Value::String(value.to_string()),
@@ -127,7 +128,7 @@ impl ToolState {
         }
         let mut numbers = BTreeMap::new();
         let mut texts = BTreeMap::new();
-        for field in fields::fields(id) {
+        for field in &specs {
             match field.kind {
                 fields::FieldKind::Number { .. } => {
                     let value = match field.default {
@@ -203,6 +204,23 @@ impl ToolState {
 
     pub fn set_value(&mut self, key: &'static str, value: Value) {
         self.values.insert(key, value);
+        // 动态选项跟着依赖字段变化；旧取值不在新列表时退回第一项，
+        // 避免方向切换后下拉显示空白（Base64 编码/解码模式表）。
+        let specs = fields::flat_fields(&fields::fields(self.id));
+        for field in specs {
+            let fields::FieldKind::SelectDynamic(choices) = field.kind else {
+                continue;
+            };
+            let choices = choices(self);
+            let current = self.str_value(field.key);
+            if choices.iter().any(|choice| choice.value == current) {
+                continue;
+            }
+            if let Some(first) = choices.first() {
+                self.values
+                    .insert(field.key, Value::String(first.value.to_string()));
+            }
+        }
     }
 
     /// 清空输入与输出。

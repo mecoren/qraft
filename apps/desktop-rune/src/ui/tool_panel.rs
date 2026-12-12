@@ -36,7 +36,10 @@ pub fn render(
     if crate::tools::documents::is_document_tool(tool_id) {
         return crate::ui::documents::render(app, state, theme, kit, lang, height);
     }
-    let specs = fields::fields(tool_id);
+    let specs: Vec<fields::FieldSpec> = fields::fields(tool_id)
+        .into_iter()
+        .filter(|spec| fields::shown(spec, state))
+        .collect();
     let picker = fields::file_picker(tool_id);
     let two_pane = fields::two_pane(tool_id);
 
@@ -407,7 +410,6 @@ fn config_row(
     layers: &mut Vec<El>,
 ) -> El {
     let label = if lang.is_zh() { field.zh } else { field.en };
-    let field_key = field.key;
     let hint = if lang.is_zh() {
         field.hint_zh
     } else {
@@ -420,7 +422,34 @@ fn config_row(
         caption = caption.help(hint.to_string());
     }
 
-    let control = match field.kind {
+    let _ = app;
+    row()
+        .w_full()
+        .min_h(28.0)
+        .items_center()
+        .gap(12.0)
+        .child(row().w(96.0).child(caption))
+        .child(
+            field_control(state, theme, kit, lang, tool_id, field, false, layers)
+                .unwrap_or_else(row),
+        )
+}
+
+/// 渲染单个字段控件；复合行（`Group`）把可见子控件平铺在同一行。
+#[allow(clippy::too_many_arguments)]
+fn field_control(
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    tool_id: &'static str,
+    field: &fields::FieldSpec,
+    show_label: bool,
+    layers: &mut Vec<El>,
+) -> Option<El> {
+    let label = if lang.is_zh() { field.zh } else { field.en };
+    let field_key = field.key;
+    match field.kind {
         fields::FieldKind::Segmented(choices) => {
             let labels: Vec<&str> = choices
                 .iter()
@@ -430,22 +459,24 @@ fn config_row(
                 .iter()
                 .position(|choice| choice.value == state.str_value(field_key))
                 .unwrap_or(0);
-            SegmentedControl::new(&labels, Some(current))
-                .fit()
-                .on_pick(move |app: &mut QraftApp, index, _tx| {
-                    if let Some(choice) = choices.get(index) {
-                        let state = app.tool_state(tool_id);
-                        state.set_value(
-                            field_key,
-                            serde_json::Value::String(choice.value.to_string()),
-                        );
-                    }
-                })
-                .build(kit)
+            Some(
+                SegmentedControl::new(&labels, Some(current))
+                    .fit()
+                    .on_pick(move |app: &mut QraftApp, index, _tx| {
+                        if let Some(choice) = choices.get(index) {
+                            let state = app.tool_state(tool_id);
+                            state.set_value(
+                                field_key,
+                                serde_json::Value::String(choice.value.to_string()),
+                            );
+                        }
+                    })
+                    .build(kit),
+            )
         }
         fields::FieldKind::Toggle => {
             let current = state.bool_value(field_key);
-            Switch::new(current)
+            let switch = Switch::new(current)
                 .label(label.to_string())
                 .hide_label()
                 .on_toggle(move |app: &mut QraftApp| {
@@ -453,117 +484,163 @@ fn config_row(
                     let next = !state.bool_value(field_key);
                     state.set_value(field_key, serde_json::Value::Bool(next));
                 })
-                .build(kit)
+                .build(kit);
+            if show_label {
+                Some(
+                    row()
+                        .items_center()
+                        .gap(6.0)
+                        .child(
+                            rune::text(label.to_string())
+                                .font(ui::small())
+                                .color(theme.muted_foreground),
+                        )
+                        .child(switch),
+                )
+            } else {
+                Some(switch)
+            }
         }
-        fields::FieldKind::Select(choices) => {
-            let labels: Vec<String> = choices
-                .iter()
-                .map(|choice| if lang.is_zh() { choice.zh } else { choice.en }.to_string())
-                .collect();
-            let current_value = state.str_value(field_key).to_string();
-            let current_label = choices
-                .iter()
-                .find(|choice| choice.value == current_value)
-                .map(|choice| if lang.is_zh() { choice.zh } else { choice.en });
-            let is_open = state.open_select == Some(field_key);
-            Select::new(field_key, &labels)
-                .current(current_label)
-                .open(is_open)
-                .on_toggle(move |app: &mut QraftApp| {
-                    let state = app.tool_state(tool_id);
-                    state.open_select = if state.open_select == Some(field_key) {
-                        None
-                    } else {
-                        Some(field_key)
-                    };
-                })
-                .on_close(move |app: &mut QraftApp| {
-                    app.tool_state(tool_id).open_select = None;
-                })
-                .on_choose(move |app: &mut QraftApp, label: &str, _tx| {
-                    if let Some(choice) = choices
-                        .iter()
-                        .find(|choice| choice.zh == label || choice.en == label)
-                    {
-                        let state = app.tool_state(tool_id);
-                        state.set_value(
-                            field_key,
-                            serde_json::Value::String(choice.value.to_string()),
-                        );
-                        state.open_select = None;
-                    }
-                })
-                .build(kit, layers)
+        fields::FieldKind::Select(choices) => Some(select_control(
+            state, kit, lang, tool_id, field_key, label, choices, layers,
+        )),
+        fields::FieldKind::SelectDynamic(choices) => Some(select_control(
+            state,
+            kit,
+            lang,
+            tool_id,
+            field_key,
+            label,
+            choices(state),
+            layers,
+        )),
+        fields::FieldKind::Group(_) => {
+            let mut controls = row().items_center().flex_wrap().gap(10.0);
+            let children = fields::visible_children(field, state);
+            for (index, child) in children.iter().enumerate() {
+                if index > 0 {
+                    controls = controls.child(row().w(1.0).h(16.0).fill(theme.border));
+                }
+                if let Some(control) =
+                    field_control(state, theme, kit, lang, tool_id, child, true, layers)
+                {
+                    controls = controls.child(control);
+                }
+            }
+            Some(controls)
         }
         fields::FieldKind::Text {
             placeholder_zh,
             placeholder_en,
             width,
         } => {
-            let Some(model) = state.texts.get(field_key) else {
-                return row();
-            };
+            let model = state.texts.get(field_key)?;
             let placeholder = if lang.is_zh() {
                 placeholder_zh
             } else {
                 placeholder_en
             };
-            TextInput::new(model)
-                .width(Some(width))
-                .placeholder(placeholder.to_string())
-                .on_edit(move |app: &mut QraftApp| app.tool_text_mut(tool_id, field_key))
-                .build(kit)
+            Some(
+                TextInput::new(model)
+                    .width(Some(width))
+                    .placeholder(placeholder.to_string())
+                    .on_edit(move |app: &mut QraftApp| app.tool_text_mut(tool_id, field_key))
+                    .build(kit),
+            )
         }
         fields::FieldKind::Secret {
             placeholder_zh,
             placeholder_en,
             width,
         } => {
-            let Some(model) = state.texts.get(field_key) else {
-                return row();
-            };
+            let model = state.texts.get(field_key)?;
             let placeholder = if lang.is_zh() {
                 placeholder_zh
             } else {
                 placeholder_en
             };
-            TextInput::new(model)
-                .width(Some(width))
-                .placeholder(placeholder.to_string())
-                .secure()
-                .on_edit(move |app: &mut QraftApp| app.tool_text_mut(tool_id, field_key))
-                .build(kit)
+            Some(
+                TextInput::new(model)
+                    .width(Some(width))
+                    .placeholder(placeholder.to_string())
+                    .secure()
+                    .on_edit(move |app: &mut QraftApp| app.tool_text_mut(tool_id, field_key))
+                    .build(kit),
+            )
         }
         fields::FieldKind::Number { min, max, step } => {
-            let Some(number_state) = state.numbers.get(field_key) else {
-                return row();
-            };
-            NumberField::new(number_state)
-                .width(Some(96.0))
-                .range(min..=max)
-                .step(step)
-                .integer()
-                .on_change(move |app: &mut QraftApp, value| {
-                    let state = app.tool_state(tool_id);
-                    if let Some(value) = value {
-                        state.set_value(field_key, serde_json::json!(value));
-                    }
-                    if let Some(number) = state.numbers.get_mut(field_key) {
-                        number.set_value(value);
-                    }
-                })
-                .build(kit)
+            let number_state = state.numbers.get(field_key)?;
+            Some(
+                NumberField::new(number_state)
+                    .width(Some(96.0))
+                    .range(min..=max)
+                    .step(step)
+                    .integer()
+                    .on_change(move |app: &mut QraftApp, value| {
+                        let state = app.tool_state(tool_id);
+                        if let Some(value) = value {
+                            state.set_value(field_key, serde_json::json!(value));
+                        }
+                        if let Some(number) = state.numbers.get_mut(field_key) {
+                            number.set_value(value);
+                        }
+                    })
+                    .build(kit),
+            )
         }
-    };
+    }
+}
 
-    let _ = app;
-    row()
-        .w_full()
-        .min_h(28.0)
-        .items_center()
-        .gap(12.0)
-        .child(row().w(96.0).child(caption))
-        .child(control)
+#[allow(clippy::too_many_arguments)]
+fn select_control(
+    state: &ToolState,
+    kit: &Kit,
+    lang: Lang,
+    tool_id: &'static str,
+    field_key: &'static str,
+    label: &'static str,
+    choices: &'static [fields::Choice],
+    layers: &mut Vec<El>,
+) -> El {
+    let labels: Vec<String> = choices
+        .iter()
+        .map(|choice| if lang.is_zh() { choice.zh } else { choice.en }.to_string())
+        .collect();
+    let current_value = state.str_value(field_key).to_string();
+    let current_label = choices
+        .iter()
+        .find(|choice| choice.value == current_value)
+        .map(|choice| if lang.is_zh() { choice.zh } else { choice.en });
+    let is_open = state.open_select == Some(field_key);
+    Select::new(field_key, &labels)
+        .label(label.to_string())
+        .current(current_label)
+        .open(is_open)
+        .on_toggle(move |app: &mut QraftApp| {
+            let state = app.tool_state(tool_id);
+            state.open_select = if state.open_select == Some(field_key) {
+                None
+            } else {
+                Some(field_key)
+            };
+        })
+        .on_close(move |app: &mut QraftApp| {
+            app.tool_state(tool_id).open_select = None;
+        })
+        .on_choose(move |app: &mut QraftApp, label: &str, _tx| {
+            if let Some(choice) = choices
+                .iter()
+                .find(|choice| choice.zh == label || choice.en == label)
+            {
+                let state = app.tool_state(tool_id);
+                state.set_value(
+                    field_key,
+                    serde_json::Value::String(choice.value.to_string()),
+                );
+                state.open_select = None;
+            }
+        })
+        .build(kit, layers)
 }
 
 struct ActionButton {
@@ -854,7 +931,8 @@ fn input_card(
     let header = card_header(bi(lang, "输入", "Input").to_string(), theme, actions);
 
     let hash_file = tool_id == "hash_calculator" && state.str_value("source") == "file";
-    let dropzone_picker = picker.filter(|_| fields::file_only(tool_id) || hash_file);
+    let qr_scan = tool_id == "qrcode_tool" && state.str_value("mode") == "scan";
+    let dropzone_picker = picker.filter(|_| fields::file_only(tool_id) || hash_file || qr_scan);
 
     let mut card = col().key("input-card").h_full().min_h(0.0).w_full();
 
@@ -1259,7 +1337,7 @@ fn output_card(
             },
         ));
     }
-    if tool_id == "qrcode_tool" {
+    if tool_id == "qrcode_tool" && state.str_value("mode") != "scan" {
         actions = actions.child(icon_action_tx(
             &icons::Download,
             bi(lang, "保存 SVG", "Save SVG"),

@@ -1518,6 +1518,16 @@ pub const SCENES: &[Scene] = &[
         let state = app.tool_state("qrcode_tool");
         state.input = TextEdit::new("https://qraft.dev");
     }),
+    ("qr-scan", |app| {
+        app.open_tool("qrcode_tool");
+        app.tool_state("qrcode_tool")
+            .set_value("mode", serde_json::json!("scan"));
+    }),
+    ("base64-file", |app| {
+        app.open_tool("base64_codec");
+        app.tool_state("base64_codec")
+            .set_value("mode", serde_json::json!("file"));
+    }),
     ("markdown", |app| {
         app.open_tool("markdown_editor");
         let source = "# Qraft Markdown\n\n**粗体**、*斜体*、`行内代码` 与 [链接](https://qraft.dev)。\n\n- 任务一\n- 任务二\n\n| 名称 | 值 |\n| --- | --- |\n| 主题 | 7 套 |\n\n```rust\nfn main() {\n    println!(\"hello\");\n}\n```\n";

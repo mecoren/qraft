@@ -77,6 +77,8 @@ oxipng = { version = "9", default-features = false, features = ["parallel", "zop
 libdeflater = "=1.25.2"
 gif = "0.13"
 qrcode = "0.14"
+# 二维码读取（与 GPUI 同款纯 Rust 识别器）。
+rqrr = "0.7"
 image-webp = "0.2.5"
 walkdir = "2"
 x509-parser = "0.16"
