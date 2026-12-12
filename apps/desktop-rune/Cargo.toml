@@ -18,7 +18,11 @@ members = ["."]
 # Rune is pre-release: the workspace keeps one pinned local snapshot and mirrors its
 # `[patch.crates-io]` block below (Cargo does not inherit patches from a dependency).
 rune = { path = "../../../rune-dev/crates/rune", features = ["tooling"] }
-rune-kit = { path = "../../../rune-dev/crates/rune-kit" }
+rune-kit = { path = "../../../rune-dev/crates/rune-kit", features = [
+    "markdown",
+    "mermaid",
+    "math",
+] }
 # Same Rust tool engine the Tauri/GPUI shells call for backend tools.
 qraft-core = { path = "../../crates/qraft-core" }
 tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "time"] }
@@ -32,6 +36,8 @@ hex = "0.4"
 hmac = "0.12"
 sha1 = "0.10"
 sha2 = "0.10"
+md-5 = "0.10"
+blake3 = "1.5"
 rand = "0.8"
 num-bigint = "0.4"
 num-traits = "0.2"
@@ -41,6 +47,8 @@ quick-xml = "0.38"
 # Markdown / PDF / Office 阅读器（与 GPUI 壳共用同一纯逻辑实现）。
 pulldown-cmark = "0.13"
 lopdf = "0.48"
+# 纯 Rust PDF 页面栅格化（PDF 预览位图；不引入 PDFium 原生 DLL）。
+hayro = "0.10"
 calamine = "0.40"
 # docx/pptx 只需要 deflate：不启用 bzip2/zstd/lzma/aes，避免无谓的体积与攻击面。
 zip = { version = "9", default-features = false, features = ["deflate"] }
@@ -79,8 +87,11 @@ ureq = "2.12"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Media_MediaFoundation",
+    "Win32_Security",
     "Win32_System_Com",
+    "Win32_System_Registry",
 ] }
+windows-sys = { version = "0.59", features = ["Win32_UI_Shell"] }
 
 [patch.crates-io]
 wgpu-hal = { path = "../../../rune-dev/vendor/wgpu-hal" }

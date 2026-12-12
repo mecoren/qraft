@@ -106,6 +106,11 @@ const HASH_ENCODINGS: &[Choice] = &[
     choice("base64", "Base64", "Base64"),
 ];
 
+const HASH_SOURCES: &[Choice] = &[
+    choice("text", "文本", "Text"),
+    choice("file", "文件", "File"),
+];
+
 const BASES: &[Choice] = &[
     choice("2", "2", "2"),
     choice("8", "8", "8"),
@@ -556,6 +561,13 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
             ),
         ],
         "hash_calculator" => vec![
+            field(
+                "source",
+                "来源",
+                "Source",
+                FieldKind::Segmented(HASH_SOURCES),
+                FieldDefault::Text("text"),
+            ),
             field(
                 "encoding",
                 "输出编码",
@@ -1126,19 +1138,32 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
 pub fn two_pane(id: &str) -> bool {
     !matches!(
         id,
-        "certificate_decoder"
-            | "public_key_decoder"
-            | "qrcode_tool"
+        "qrcode_tool"
             | "lorem_ipsum"
             | "password_generator"
             | "uuid_generator"
             | "ulid_generator"
             | "nanoid_generator"
             | "otp_generator"
-            | "image_metadata"
-            | "folder_analyzer"
-            | "color_blindness_simulator"
     )
+}
+
+/// 该工具是否把文件作为唯一输入（输入区显示拖放区，不显示文本编辑器）。
+pub fn file_only(id: &str) -> bool {
+    matches!(
+        id,
+        "image_converter"
+            | "png_compressor"
+            | "image_metadata"
+            | "color_blindness_simulator"
+            | "folder_analyzer"
+            | "video_to_gif"
+    )
+}
+
+/// JSON 类工具是否支持多文档标签。
+pub fn document_tabs(id: &str) -> bool {
+    matches!(id, "json_formatter" | "json_minifier")
 }
 
 /// 是否需要第二个输入区（XML + XSD、比对 A/B）。

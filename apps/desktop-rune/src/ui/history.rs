@@ -79,7 +79,7 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             .child(
                 col().grow(1.0).min_h(0.0).w_full().center().child(
                     rune::text(bi(lang, "暂无历史记录", "No history yet"))
-                        .font(ui::BODY)
+                        .font(ui::body())
                         .color(theme.muted_foreground),
                 ),
             );

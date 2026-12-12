@@ -28,6 +28,7 @@ pub struct WindowState {
 /// `prefs.json` 根结构。字段 camelCase，便于将来手动导入/导出。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Prefs {
     pub version: u32,
     pub language: String,
@@ -43,8 +44,18 @@ pub struct Prefs {
     pub smart_detection: bool,
     /// small / standard / large / xlarge / xxlarge
     pub font_scale: String,
+    /// UI 字族；空串表示跟随系统默认（Segoe UI）。
+    pub font_family: String,
+    /// 代码字族；空串表示 Cascadia Code。
+    pub code_font_family: String,
     /// light / regular / medium / semibold / bold
     pub font_weight: String,
+    /// 文本编辑器显示行号。
+    pub editor_line_numbers: bool,
+    /// 文本编辑器高亮当前行。
+    pub editor_current_line: bool,
+    /// 可录制快捷键（动作 → Shortcut 字符串）；缺省走内置表。
+    pub shortcuts: std::collections::BTreeMap<String, String>,
     pub window: Option<WindowState>,
     /// 文本编辑器上次打开的标签（路径）与活动下标。
     pub editor_tabs: Vec<String>,
@@ -64,7 +75,12 @@ impl Default for Prefs {
             expanded_categories: Vec::new(),
             smart_detection: false,
             font_scale: "standard".to_string(),
+            font_family: String::new(),
+            code_font_family: String::new(),
             font_weight: "regular".to_string(),
+            editor_line_numbers: true,
+            editor_current_line: false,
+            shortcuts: std::collections::BTreeMap::new(),
             window: None,
             editor_tabs: Vec::new(),
             editor_active: 0,
@@ -73,6 +89,66 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    /// 可录制动作及其内置快捷键（设置页按此顺序展示）。
+    pub const SHORTCUT_ACTIONS: [(&'static str, &'static str, &'static str); 13] = [
+        ("palette", "命令面板", "Command palette"),
+        ("search", "全局搜索", "Global search"),
+        ("history", "历史记录", "History"),
+        ("settings", "设置", "Settings"),
+        ("about", "关于", "About"),
+        ("clear", "清空当前工具", "Clear tool"),
+        ("copy_output", "复制输出", "Copy output"),
+        ("toggle_sidebar", "折叠侧栏", "Toggle sidebar"),
+        ("execute", "执行", "Run"),
+        ("new_tab", "新建编辑器标签", "New editor tab"),
+        ("close_tab", "关闭编辑器标签", "Close editor tab"),
+        ("find", "编辑器查找", "Find in editor"),
+        ("save", "保存编辑器", "Save editor"),
+    ];
+
+    /// 动作当前绑定；空串表示用户显式清除，不在表内才用内置默认值。
+    pub fn shortcut(&self, action: &str) -> String {
+        if let Some(value) = self.shortcuts.get(action) {
+            return value.clone();
+        }
+        Self::default_shortcut(action).to_string()
+    }
+
+    /// 该动作是否仍使用内置绑定（未录制/未清除）。
+    pub fn shortcut_is_default(&self, action: &str) -> bool {
+        !self.shortcuts.contains_key(action)
+    }
+
+    /// 恢复内置绑定。
+    pub fn reset_shortcut(&mut self, action: &str) {
+        self.shortcuts.remove(action);
+    }
+
+    /// 内置默认绑定。
+    pub fn default_shortcut(action: &str) -> &'static str {
+        match action {
+            "palette" => "mod+k",
+            "search" => "mod+shift+f",
+            "history" => "mod+h",
+            "settings" => "mod+comma",
+            "about" => "mod+shift+a",
+            "clear" => "mod+l",
+            "copy_output" => "mod+shift+c",
+            "toggle_sidebar" => "mod+b",
+            "execute" => "mod+enter",
+            "new_tab" => "mod+n",
+            "close_tab" => "mod+w",
+            "find" => "mod+f",
+            "save" => "mod+s",
+            _ => "",
+        }
+    }
+
+    pub fn set_shortcut(&mut self, action: &str, shortcut: Option<&str>) {
+        self.shortcuts
+            .insert(action.to_string(), shortcut.unwrap_or_default().to_string());
+    }
+
     /// 读盘；任何错误/损坏都回退默认值。
     pub fn load() -> Self {
         let path = prefs_path();
@@ -352,5 +428,32 @@ mod tests {
         // load() reads the real path; use the pure parser here to avoid env races.
         assert!(serde_json::from_str::<Prefs>("{not json").is_err());
         assert_eq!(Prefs::default().version, PREFS_VERSION);
+    }
+
+    #[test]
+    fn shortcuts_default_clear_and_reset() {
+        let mut prefs = Prefs::default();
+        assert_eq!(prefs.shortcut("palette"), "mod+k");
+        assert!(prefs.shortcut_is_default("palette"));
+        prefs.set_shortcut("palette", Some("mod+shift+p"));
+        assert_eq!(prefs.shortcut("palette"), "mod+shift+p");
+        assert!(!prefs.shortcut_is_default("palette"));
+        prefs.set_shortcut("palette", None);
+        assert_eq!(
+            prefs.shortcut("palette"),
+            "",
+            "Backspace clears the binding"
+        );
+        prefs.reset_shortcut("palette");
+        assert_eq!(prefs.shortcut("palette"), "mod+k");
+    }
+
+    #[test]
+    fn new_prefs_fields_default_for_old_files() {
+        let prefs: Prefs = serde_json::from_str(r#"{"language":"en-US"}"#).expect("old prefs");
+        assert_eq!(prefs.font_family, "");
+        assert!(prefs.editor_line_numbers);
+        assert!(!prefs.editor_current_line);
+        assert!(prefs.shortcuts.is_empty());
     }
 }

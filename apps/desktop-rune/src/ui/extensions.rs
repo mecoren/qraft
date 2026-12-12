@@ -33,7 +33,7 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             ))
             .child(
                 rune::text(catalog::category_label(*category, lang).to_string())
-                    .font(ui::BODY)
+                    .font(ui::body())
                     .color(theme.foreground)
                     .grow(1.0),
             )
@@ -127,7 +127,7 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                         "在 Qraft 中添加和管理第三方扩展",
                         "Add and manage third-party extensions in Qraft",
                     ))
-                    .font(ui::BODY)
+                    .font(ui::body())
                     .color(theme.muted_foreground),
                 ),
         );

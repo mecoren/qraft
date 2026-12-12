@@ -727,7 +727,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         list = list.child(
             col().w_full().h(160.0).center().child(
                 rune::text(empty.to_string())
-                    .font(ui::BODY)
+                    .font(ui::body())
                     .color(theme.muted_foreground),
             ),
         );

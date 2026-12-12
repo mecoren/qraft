@@ -198,7 +198,7 @@ fn info(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                                 )
                                 .child(
                                     rune::text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                                        .font(ui::SMALL)
+                                        .font(ui::small())
                                         .color(theme.muted_foreground),
                                 ),
                         )
@@ -208,7 +208,7 @@ fn info(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                                 "本地优先的跨平台开发者工具箱",
                                 "A local-first, cross-platform developer toolbox",
                             ))
-                            .font(ui::BODY)
+                            .font(ui::body())
                             .color(theme.muted_foreground),
                         ),
                 ),
@@ -219,7 +219,7 @@ fn info(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                 "Rust 工具引擎 + rune GPU 界面。无遥测、无账号，全部处理在本机完成。",
                 "Rust tool engine with Rune's GPU UI. No telemetry, no account; everything runs locally.",
             ))
-            .font(ui::BODY)
+            .font(ui::body())
             .color(theme.foreground)
             .wrap(),
         )
@@ -248,13 +248,14 @@ fn info(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                 )),
         )
         .child(update_block(app, theme, lang))
+        .child(file_assoc_block(theme, lang))
         .child(
             rune::text(bi(
                 lang,
                 "MIT License · © Qraft Team",
                 "MIT License · © Qraft Team",
             ))
-            .font(ui::SMALL)
+            .font(ui::small())
             .color(theme.muted_foreground),
         )
         .child(
@@ -263,7 +264,7 @@ fn info(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                 "GitHub: github.com/mecoren/qraft",
                 "GitHub: github.com/mecoren/qraft",
             ))
-            .font(ui::SMALL)
+            .font(ui::small())
             .color(theme.primary),
         )
         .child(
@@ -280,7 +281,7 @@ fn info(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                     crate::theme::PaletteId::Custom => bi(app.lang, "自定义", "Custom"),
                 }
             ))
-            .font(ui::SMALL)
+            .font(ui::small())
             .color(theme.muted_foreground),
         )
 }
@@ -293,19 +294,101 @@ fn kv(label: &str, value: impl Into<String>, theme: &Theme, _lang: crate::i18n::
         .child(
             row().w(140.0).shrink().child(
                 rune::text(label.to_string())
-                    .font(ui::SMALL)
+                    .font(ui::small())
                     .color(theme.muted_foreground),
             ),
         )
         .child(
             rune::text(value.into())
-                .font(ui::SMALL)
+                .font(ui::small())
                 .color(theme.foreground)
                 .truncate(),
         )
 }
 
 /// 关于页「更新」卡片：手动检查 GitHub Releases（只读版本号，不自动安装）。
+fn file_assoc_block(theme: &Theme, lang: crate::i18n::Lang) -> El {
+    let registered = crate::file_assoc::is_registered();
+    let label = if registered {
+        bi(lang, "移除文件关联", "Remove file associations")
+    } else {
+        bi(lang, "注册文件关联", "Register file associations")
+    };
+    ui::card(theme, 10.0)
+        .w_full()
+        .padding(12.0)
+        .gap(6.0)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(
+                    rune::text(bi(lang, "文件关联", "File associations"))
+                        .font(ui::body_medium())
+                        .color(theme.foreground),
+                )
+                .child(
+                    row()
+                        .h(26.0)
+                        .px(10.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(if registered {
+                            theme.muted
+                        } else {
+                            theme.primary
+                        })
+                        .cursor(rune::Cursor::Pointer)
+                        .child(
+                            rune::text(label)
+                                .font(ui::small_medium())
+                                .color(if registered {
+                                    theme.foreground
+                                } else {
+                                    theme.primary_foreground
+                                }),
+                        )
+                        .on_press(|app: &mut QraftApp| {
+                            let result = if crate::file_assoc::is_registered() {
+                                crate::file_assoc::unregister()
+                            } else {
+                                std::env::current_exe()
+                                    .map_err(|error| error.to_string())
+                                    .and_then(|exe| crate::file_assoc::register(&exe))
+                            };
+                            match result {
+                                Ok(()) => app.notify(
+                                    bi(app.lang, "文件关联已更新", "File associations updated")
+                                        .to_string(),
+                                    bi(
+                                        app.lang,
+                                        "可在「打开方式」中选择 Qraft Rune",
+                                        "Choose Qraft Rune from Open with",
+                                    )
+                                    .to_string(),
+                                ),
+                                Err(error) => app.notify_error(
+                                    bi(app.lang, "文件关联更新失败", "File associations failed")
+                                        .to_string(),
+                                    error,
+                                ),
+                            }
+                        }),
+                ),
+        )
+        .child(
+            rune::text(bi(
+                lang,
+                "只写入当前用户 HKCU\\Software\\Classes 的 OpenWithProgids，不抢占默认打开方式，可随时撤销。",
+                "Writes only to the current user's HKCU\\Software\\Classes OpenWithProgids; it never takes over the default and can be undone.",
+            ))
+            .font(ui::small())
+            .color(theme.muted_foreground)
+            .wrap(),
+        )
+}
+
 fn update_block(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
     use crate::update::UpdateStatus;
 
@@ -363,7 +446,7 @@ fn update_block(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
             } else {
                 bi(lang, "检查更新", "Check for updates")
             })
-            .font(ui::SMALL_MEDIUM)
+            .font(ui::small_medium())
             .color(if checking {
                 theme.muted_foreground
             } else {
@@ -388,16 +471,16 @@ fn update_block(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                 .justify_between()
                 .child(
                     rune::text(bi(lang, "应用更新", "App updates"))
-                        .font(ui::BODY_MEDIUM)
+                        .font(ui::body_medium())
                         .color(theme.foreground),
                 )
                 .child(check_button),
         )
-        .child(rune::text(label).font(ui::SMALL).color(tone).wrap());
+        .child(rune::text(label).font(ui::small()).color(tone).wrap());
     if !detail.is_empty() {
         card = card.child(
             rune::text(detail)
-                .font(ui::SMALL)
+                .font(ui::small())
                 .color(theme.muted_foreground)
                 .wrap(),
         );
@@ -407,20 +490,43 @@ fn update_block(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
     {
         card = card.child(
             row()
-                .h(26.0)
-                .px(10.0)
-                .center()
-                .radius(6.0)
-                .fill(theme.muted)
-                .cursor(rune::Cursor::Pointer)
+                .items_center()
+                .gap(8.0)
                 .child(
-                    rune::text(bi(lang, "前往下载", "Open download"))
-                        .font(ui::SMALL_MEDIUM)
-                        .color(theme.foreground),
+                    row()
+                        .h(26.0)
+                        .px(10.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(theme.primary)
+                        .cursor(rune::Cursor::Pointer)
+                        .child(
+                            rune::text(bi(lang, "下载并安装", "Download and install"))
+                                .font(ui::small_medium())
+                                .color(theme.primary_foreground),
+                        )
+                        .on_press(|app: &mut QraftApp| {
+                            app.update_modal = true;
+                            app.update_download = crate::update::UpdateDownload::Idle;
+                        }),
                 )
-                .on_press_tx(move |_app: &mut QraftApp, tx: &mut rune::Tx| {
-                    let _ = tx.open_url(&url);
-                }),
+                .child(
+                    row()
+                        .h(26.0)
+                        .px(10.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(theme.muted)
+                        .cursor(rune::Cursor::Pointer)
+                        .child(
+                            rune::text(bi(lang, "前往下载", "Open download"))
+                                .font(ui::small_medium())
+                                .color(theme.foreground),
+                        )
+                        .on_press_tx(move |_app: &mut QraftApp, tx: &mut rune::Tx| {
+                            let _ = tx.open_url(&url);
+                        }),
+                ),
         );
     }
     card

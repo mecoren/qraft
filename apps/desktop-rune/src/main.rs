@@ -20,6 +20,8 @@ mod app;
 #[cfg(test)]
 mod app_tests;
 mod catalog;
+#[allow(unsafe_code)]
+mod file_assoc;
 mod i18n;
 mod logic;
 mod prefs;

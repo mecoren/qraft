@@ -9,7 +9,9 @@ use rune::{FileDialogOptions, TextEdit, Tx};
 
 use crate::app::QraftApp;
 use crate::i18n::{Lang, bi};
-use crate::logic::{markdown, office, pdf};
+#[cfg(test)]
+use crate::logic::markdown;
+use crate::logic::{office, pdf};
 use crate::tools::ToolState;
 
 /// 已解析的文档。
@@ -111,12 +113,14 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
         let result = load_for(tool_id, lang, &task_path, &extension);
         if let Some(handle) = handle {
             handle.update(move |app, tx| {
+                let app_handle = app.handle.clone();
                 let Some(state) = app.tools.get_mut(tool_id) else {
                     return;
                 };
                 state.running = false;
                 match result {
                     Ok((document, bytes_len)) => {
+                        let is_pdf = matches!(document, LoadedDocument::Pdf(_));
                         state.document = Some(document);
                         state.document_bytes = bytes_len;
                         state.error = None;
@@ -124,6 +128,11 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
                         state.sheet_index = 0;
                         state.slide_index = 0;
                         refresh_derived_text(state);
+                        if is_pdf
+                            && let (Some(handle), Some(path)) = (app_handle, state.file.clone())
+                        {
+                            render_pdf_page_async(&handle, &path, 0);
+                        }
                     }
                     Err(error) => {
                         state.error = Some(error);
@@ -248,11 +257,90 @@ pub fn office_text(doc: &office::OfficeDoc, sheet_index: usize) -> String {
 
 /// 切换 PDF 页。
 pub fn show_pdf_page(app: &mut QraftApp, index: usize) {
+    let handle = app.handle.clone();
     let Some(state) = app.tools.get_mut("pdf_editor") else {
         return;
     };
     state.page_index = index;
+    state.pdf_page_png = None;
     refresh_derived_text(state);
+    let path = state.file.clone();
+    if let (Some(handle), Some(path)) = (handle, path) {
+        render_pdf_page_async(&handle, &path, index);
+    }
+}
+
+/// 后台栅格化 PDF 当前页（纯 Rust `hayro`，不引入 `PDFium`）。
+fn render_pdf_page_async(handle: &rune::AppHandle<QraftApp>, path: &Path, index: usize) {
+    let worker = handle.clone();
+    let path = path.to_path_buf();
+    let spawned = rune::task::spawn("qraft pdf page render", move || {
+        let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            render_pdf_page(&path, index)
+        }))
+        .ok()
+        .flatten();
+        worker.update(move |app, tx| {
+            let Some(state) = app.tools.get_mut("pdf_editor") else {
+                return;
+            };
+            if state.page_index != index {
+                return;
+            }
+            match rendered {
+                Some(Ok(png)) => {
+                    state.pdf_page_png = Some(png);
+                    state.status = None;
+                }
+                Some(Err(error)) => {
+                    state.pdf_page_png = None;
+                    state.status = Some(error);
+                }
+                None => {
+                    state.pdf_page_png = None;
+                }
+            }
+            tx.instant();
+        });
+    });
+    if spawned.is_err() {
+        handle.update(|app: &mut QraftApp, _tx| {
+            if let Some(state) = app.tools.get_mut("pdf_editor") {
+                state.status = Some("page render worker failed to start".to_string());
+            }
+        });
+    }
+}
+
+fn render_pdf_page(path: &Path, index: usize) -> Option<Result<Vec<u8>, String>> {
+    use hayro::hayro_interpret::InterpreterSettings;
+    use hayro::vello_cpu::color::palette::css::WHITE;
+    use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+
+    let bytes = std::fs::read(path).ok()?;
+    let pdf = match hayro::hayro_syntax::Pdf::new(bytes) {
+        Ok(pdf) => pdf,
+        Err(error) => return Some(Err(format!("pdf render: {error:?}"))),
+    };
+    let page = pdf.pages().get(index)?;
+    let cache = RenderCache::new();
+    let settings = InterpreterSettings::default();
+    let rendered = render(
+        page,
+        &cache,
+        &settings,
+        &RenderSettings::default(),
+        &PixmapSettings {
+            x_scale: 1.5,
+            y_scale: 1.5,
+            bg_color: WHITE,
+        },
+    );
+    Some(
+        rendered
+            .into_png()
+            .map_err(|error| format!("pdf png: {error}")),
+    )
 }
 
 /// 切换工作表。
@@ -458,7 +546,8 @@ fn write_markdown(app: &mut QraftApp, path: PathBuf, text: String) {
     }
 }
 
-/// 解析 Markdown 预览块（视图每帧调用，文档较小时开销可忽略）。
+/// 解析 Markdown 预览块（仅测试使用；视图改由 rune-kit Markdown 渲染）。
+#[cfg(test)]
 #[must_use]
 pub fn markdown_blocks(source: &str) -> Vec<markdown::Block> {
     markdown::parse_markdown(source)
@@ -634,6 +723,20 @@ mod tests {
         let doc = load_pdf(&bytes, Lang::ZhCn).expect("load pdf");
         assert_eq!(doc.page_count, 1);
         assert_eq!(doc.pages.len(), 1);
+
+        let path = std::env::temp_dir().join(format!(
+            "qraft-rune-pdf-render-{}-{}.pdf",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        std::fs::write(&path, &bytes).expect("write pdf");
+        let png = render_pdf_page(&path, 0)
+            .expect("render result")
+            .expect("render page");
+        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

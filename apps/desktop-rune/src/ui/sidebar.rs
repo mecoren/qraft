@@ -216,7 +216,7 @@ fn header(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
     let search = TextInput::new(&app.sidebar_query)
         .width(None)
         .height(30.0)
-        .text_style(ui::BODY)
+        .text_style(ui::body())
         .placeholder(bi(lang, "搜索工具…", "Search tools…").to_string())
         .leading_icon(&icons::Search)
         .leading_icon_size(14.0)
@@ -368,7 +368,7 @@ fn category_row(app: &QraftApp, theme: &Theme, category: Category, expanded: boo
         ))
         .child(
             rune::text(catalog::category_label(category, lang).to_string())
-                .font(ui::BODY)
+                .font(ui::body())
                 .color(theme.sidebar_foreground)
                 .grow(1.0),
         )
@@ -409,7 +409,11 @@ fn nav_row(
         ))
         .child(
             rune::text(label.to_string())
-                .font(if active { ui::BODY_MEDIUM } else { ui::BODY })
+                .font(if active {
+                    ui::body_medium()
+                } else {
+                    ui::body()
+                })
                 .color(if active {
                     theme.sidebar_accent_foreground
                 } else {
@@ -467,7 +471,11 @@ fn footer_row(
         ))
         .child(
             rune::text(label.to_string())
-                .font(if active { ui::BODY_MEDIUM } else { ui::BODY })
+                .font(if active {
+                    ui::body_medium()
+                } else {
+                    ui::body()
+                })
                 .color(if active {
                     theme.sidebar_accent_foreground
                 } else {

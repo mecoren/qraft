@@ -135,7 +135,7 @@ impl Toast {
 }
 
 /// 根状态。
-#[allow(clippy::use_self)]
+#[allow(clippy::use_self, clippy::struct_excessive_bools)]
 pub struct QraftApp {
     pub prefs: Prefs,
     pub lang: Lang,
@@ -182,6 +182,8 @@ pub struct QraftApp {
     pub theme_cache: std::cell::RefCell<Option<ThemeCache>>,
     /// 图片解码缓存（二维码/图片预览），由  注入 waker。
     pub image_cache: Option<ImageCache>,
+    /// `KaTeX` 后台渲染完成通知（`rune-kit` math）。
+    pub math_client: rune_kit::math::Client,
     /// 最近一次窗口位置/尺寸事件，关闭时写入 prefs。
     pub window_state: Option<WindowState>,
     /// 文本搜索选项（大小写 / 整词 / 正则 / 替换）。
@@ -190,6 +192,9 @@ pub struct QraftApp {
     pub editor: EditorWorkspace,
     /// 手动更新检查状态。
     pub update: crate::update::UpdateStatus,
+    /// 更新模态与下载状态。
+    pub update_modal: bool,
+    pub update_download: crate::update::UpdateDownload,
     /// 侧栏当前宽度（折叠动画在 224↔56 之间插值）。
     pub sidebar_width: f32,
     /// 侧栏动画代次，连续切换时旧线程自动作废。
@@ -198,6 +203,13 @@ pub struct QraftApp {
     pub hovered_card: Option<&'static str>,
     /// 侧栏工具行右键菜单：工具 id + 打开位置。
     pub sidebar_menu: Option<(&'static str, rune::PointerPress)>,
+    /// 设置页当前展开的下拉（字族选择）。
+    pub settings_select: Option<&'static str>,
+    /// 快捷键录制器状态（每个动作一个）。
+    pub shortcut_recorders:
+        std::collections::BTreeMap<&'static str, rune_kit::ShortcutRecorderState>,
+    /// 独立工具窗口（popout）；主窗口为 false。
+    pub popout: bool,
 }
 
 /// 全局搜索文本模式的选项与替换输入。
@@ -234,6 +246,16 @@ impl Default for QraftApp {
         let lang = Lang::from_code(&prefs.language);
         let palette = PaletteId::from_str(&prefs.palette);
         let custom_accent = parse_accent(&prefs.custom_accent);
+        let shortcut_recorders = Prefs::SHORTCUT_ACTIONS
+            .iter()
+            .map(|(action, _, _)| {
+                let chord = prefs.shortcut(action);
+                (
+                    *action,
+                    rune_kit::ShortcutRecorderState::new(chord.parse::<rune::Shortcut>().ok()),
+                )
+            })
+            .collect();
         Self {
             prefs,
             lang,
@@ -267,14 +289,20 @@ impl Default for QraftApp {
             reduced_motion: std::cell::Cell::new(false),
             theme_cache: std::cell::RefCell::new(None),
             image_cache: None,
+            math_client: rune_kit::math::Client::default(),
             window_state: None,
             search_options: SearchOptions::default(),
             editor: EditorWorkspace::default(),
             update: crate::update::UpdateStatus::default(),
+            update_modal: false,
+            update_download: crate::update::UpdateDownload::Idle,
             sidebar_width,
             sidebar_generation: 0,
             hovered_card: None,
             sidebar_menu: None,
+            settings_select: None,
+            shortcut_recorders,
+            popout: false,
         }
     }
 }
@@ -310,6 +338,39 @@ impl QraftApp {
         let hex = color.hex();
         self.custom_accent = Some(color);
         self.prefs.custom_accent = hex;
+        self.prefs.save();
+    }
+
+    /// 解析后的界面/代码字族栈（CSS 家族列表）。
+    pub fn font_families(&self) -> (String, String) {
+        let sans = if self.prefs.font_family.trim().is_empty() {
+            "Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, sans-serif".to_string()
+        } else {
+            format!(
+                "{}, Segoe UI, Microsoft YaHei UI, sans-serif",
+                self.prefs.font_family
+            )
+        };
+        let mono = if self.prefs.code_font_family.trim().is_empty() {
+            "Cascadia Code, Consolas, ui-monospace".to_string()
+        } else {
+            format!(
+                "{}, Cascadia Code, Consolas, ui-monospace",
+                self.prefs.code_font_family
+            )
+        };
+        (sans, mono)
+    }
+
+    /// 应用字族设置并持久化（字族切换会重排全部窗口）。
+    pub fn apply_fonts(&self, tx: &mut Tx) {
+        let (sans, mono) = self.font_families();
+        tx.set_font_families(sans, mono);
+        self.prefs.save();
+    }
+
+    /// 应用字重设置；界面文字样式在下一帧读取全局档位。
+    pub fn apply_font_weight(&self) {
         self.prefs.save();
     }
 
@@ -550,6 +611,95 @@ impl QraftApp {
             crate::tools::editor::open_path(self, path.clone(), text);
         }
         self.tool_state(tool_id).file = Some(path);
+        if tool_id == "hash_calculator" {
+            self.tool_state(tool_id)
+                .set_value("source", serde_json::Value::String("file".to_string()));
+        }
+    }
+
+    /// 把一个工具的输出作为另一个工具的输入（send-to）。
+    ///
+    /// `side` 1 表示送入第二个输入区（文本比较的 B 侧）。
+    pub fn send_to(&mut self, tool_id: &'static str, text: String, side: u8) {
+        if !catalog::is_available(tool_id) {
+            return;
+        }
+        self.open_tool(tool_id);
+        let state = self.tool_state(tool_id);
+        if side == 1 {
+            state.second = TextEdit::new(text);
+        } else {
+            state.input = TextEdit::new(text);
+            if tool_id == "hash_calculator" {
+                state.set_value("source", serde_json::Value::String("text".to_string()));
+                state.file = None;
+            }
+        }
+        self.notify_info(
+            bi(self.lang, "已发送", "Sent").to_string(),
+            crate::catalog::by_id(tool_id).map_or_else(
+                || tool_id.to_string(),
+                |entry| catalog::name(entry, self.lang).to_string(),
+            ),
+        );
+    }
+
+    /// 在独立窗口中打开当前工具。
+    pub fn open_popout(&mut self, tool_id: &'static str) {
+        if self.popout || !catalog::is_available(tool_id) {
+            return;
+        }
+        let entry = catalog::by_id(tool_id);
+        let name = entry.map_or(tool_id, |entry| catalog::name(entry, self.lang));
+        let size = entry
+            .and_then(|entry| entry.popout_size)
+            .map_or((900.0, 640.0), |(width, height)| {
+                (width as f32, height as f32)
+            });
+        let title: &'static str = Box::leak(format!("Qraft — {name}").into_boxed_str());
+        let (sans, mono) = self.font_families();
+        let spec = rune::AppSpec {
+            min_size: Some((640.0, 480.0)),
+            families: (
+                Box::leak(sans.into_boxed_str()),
+                Box::leak(mono.into_boxed_str()),
+            ),
+            on_key: Some(Self::on_key),
+            setup: Some(setup_images),
+            poll: Some(poll),
+            ..rune::AppSpec::new(title, size, Self::default, view)
+        };
+        let mut app = rune::App::new(spec)
+            .titlebar(Titlebar::new(32.0))
+            .window_options(rune::WindowOptions {
+                transparent: std::env::var_os("QRAFT_RUNE_OPAQUE").is_none(),
+                ..rune::WindowOptions::default()
+            })
+            .color_scheme(color_scheme(self.palette));
+        if std::env::var_os("QRAFT_RUNE_OPAQUE").is_none() {
+            app = app.window_backdrop(WindowBackdrop::Mica);
+        }
+        let handle = app.handle();
+        let mut state = Self {
+            handle: Some(handle),
+            popout: true,
+            lang: self.lang,
+            palette: self.palette,
+            custom_accent: self.custom_accent,
+            current_tool: Some(tool_id),
+            page: Page::Tool,
+            ..Self::default()
+        };
+        state.tools.ensure(tool_id);
+        if tool_id == "text_editor" {
+            crate::tools::editor::ensure_restored(&mut state);
+        }
+        let window = rune::WindowSpec::from_app(format!("popout-{tool_id}"), app).state(state);
+        rune::open_window(window);
+        self.notify_info(
+            bi(self.lang, "已在新窗口打开", "Opened in a new window").to_string(),
+            name.to_string(),
+        );
     }
 
     /// 打开剪贴板建议的工具并填入剪贴板文本。
@@ -566,8 +716,145 @@ impl QraftApp {
         }
     }
 
+    /// 把当前按键规范化为 `Shortcut` 的显示格式，用于和录制结果比较。
+    fn event_chord(event: &KeyEvent) -> Option<String> {
+        use rune::Key;
+
+        let key = match &event.key {
+            Key::Command(character) => match character {
+                ' ' => "space".to_string(),
+                ',' => "comma".to_string(),
+                '.' => "period".to_string(),
+                '/' => "slash".to_string(),
+                ';' => "semicolon".to_string(),
+                '\'' => "quote".to_string(),
+                '-' => "minus".to_string(),
+                '=' => "equal".to_string(),
+                '[' => "bracketleft".to_string(),
+                ']' => "bracketright".to_string(),
+                '\\' => "backslash".to_string(),
+                '`' => "backquote".to_string(),
+                other => other.to_ascii_lowercase().to_string(),
+            },
+            Key::Text(text) if text.chars().count() == 1 => {
+                let character = text.chars().next()?;
+                match character {
+                    ' ' => "space".to_string(),
+                    ',' => "comma".to_string(),
+                    '.' => "period".to_string(),
+                    '/' => "slash".to_string(),
+                    other => other.to_ascii_lowercase().to_string(),
+                }
+            }
+            Key::Enter => "enter".to_string(),
+            Key::Escape => "escape".to_string(),
+            Key::Backspace => "backspace".to_string(),
+            Key::Delete => "delete".to_string(),
+            Key::Tab => "tab".to_string(),
+            Key::Up => "up".to_string(),
+            Key::Down => "down".to_string(),
+            Key::Left => "left".to_string(),
+            Key::Right => "right".to_string(),
+            Key::Home => "home".to_string(),
+            Key::End => "end".to_string(),
+            Key::PageUp => "pageup".to_string(),
+            Key::PageDown => "pagedown".to_string(),
+            Key::Function(number) => format!("f{number}"),
+            _ => return None,
+        };
+
+        let mut parts = Vec::new();
+        if event.mods.ctrl || (!cfg!(target_os = "macos") && event.mods.cmd) {
+            parts.push("ctrl");
+        }
+        if event.mods.alt {
+            parts.push("alt");
+        }
+        if event.mods.shift {
+            parts.push("shift");
+        }
+        if event.mods.logo || (cfg!(target_os = "macos") && event.mods.cmd) {
+            parts.push("super");
+        }
+        parts.push(&key);
+        Some(parts.join("+"))
+    }
+
+    /// 当前按键是否命中用户改过的绑定；内置绑定仍由 `on_key` 的原有分支处理。
+    fn custom_shortcut_action(&self, event: &KeyEvent) -> Option<&'static str> {
+        let chord = Self::event_chord(event)?;
+        for (action, _, _) in Prefs::SHORTCUT_ACTIONS {
+            let Some(binding) = self.prefs.shortcuts.get(action) else {
+                continue;
+            };
+            if binding.is_empty() {
+                continue;
+            }
+            let Ok(shortcut) = binding.parse::<rune::Shortcut>() else {
+                continue;
+            };
+            if shortcut.to_string() == chord {
+                return Some(action);
+            }
+        }
+        None
+    }
+
+    /// 执行一个可录制动作；返回是否消费按键。
+    pub fn run_shortcut_action(&mut self, action: &str, tx: &mut Tx) -> bool {
+        let editor_active = self.overlay.is_none() && self.current_tool == Some("text_editor");
+        match action {
+            "palette" => {
+                self.open_overlay(Overlay::Palette);
+                tx.focus_when_shown("input", true);
+            }
+            "search" => {
+                self.open_overlay(Overlay::Search);
+                tx.focus_when_shown("input", true);
+            }
+            "history" => self.open_page(Page::History),
+            "settings" => self.open_overlay(Overlay::Settings),
+            "about" => self.open_overlay(Overlay::About),
+            "clear" if self.overlay.is_none() => crate::tools::clear_current(self),
+            "copy_output" if self.overlay.is_none() && self.page == Page::Tool => {
+                crate::tools::copy_output(self, tx);
+            }
+            "toggle_sidebar" => self.toggle_sidebar(),
+            "execute"
+                if !self
+                    .current_tool
+                    .is_some_and(crate::tools::documents::is_document_tool) =>
+            {
+                crate::tools::execute_current(self);
+            }
+            "new_tab" if editor_active => crate::tools::editor::new_tab(self),
+            "close_tab" if editor_active => {
+                let index = self.editor.active;
+                crate::tools::editor::close_tab(self, index);
+            }
+            "find" if editor_active => self.editor.find.open = true,
+            "save" if self.overlay.is_none() => {
+                if self.current_tool == Some("markdown_editor") {
+                    crate::tools::documents::save_markdown(self, tx, false);
+                } else if editor_active {
+                    crate::tools::editor::save_active(self, tx);
+                } else {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// 全局快捷键；返回 true 表示消费。
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if let Some(action) = self.custom_shortcut_action(event)
+            && self.run_shortcut_action(action, tx)
+        {
+            return true;
+        }
+
         let primary = event.mods.cmd;
         let shift = event.mods.shift;
         match event.key {
@@ -605,6 +892,10 @@ impl QraftApp {
                 }
                 true
             }
+            Key::Escape if self.update_modal => {
+                self.update_modal = false;
+                true
+            }
             Key::Escape if self.overlay.is_some() => {
                 self.close_overlay();
                 true
@@ -620,6 +911,7 @@ impl QraftApp {
             Key::Command('f')
                 if primary
                     && !shift
+                    && self.prefs.shortcut_is_default("find")
                     && self.overlay.is_none()
                     && self.current_tool == Some("text_editor") =>
             {
@@ -628,6 +920,7 @@ impl QraftApp {
             }
             Key::Command('s')
                 if primary
+                    && self.prefs.shortcut_is_default("save")
                     && self.overlay.is_none()
                     && self.current_tool == Some("text_editor") =>
             {
@@ -637,6 +930,7 @@ impl QraftApp {
             Key::Command('s')
                 if primary
                     && !shift
+                    && self.prefs.shortcut_is_default("save")
                     && self.overlay.is_none()
                     && self.current_tool == Some("markdown_editor") =>
             {
@@ -673,6 +967,7 @@ impl QraftApp {
             }
             Key::Command('w')
                 if primary
+                    && self.prefs.shortcut_is_default("close_tab")
                     && self.overlay.is_none()
                     && self.current_tool == Some("text_editor") =>
             {
@@ -682,49 +977,67 @@ impl QraftApp {
             }
             Key::Command('n')
                 if primary
+                    && self.prefs.shortcut_is_default("new_tab")
                     && self.overlay.is_none()
                     && self.current_tool == Some("text_editor") =>
             {
                 crate::tools::editor::new_tab(self);
                 true
             }
-            Key::Command('k' | 'p') if primary && !shift => {
+            Key::Command('k' | 'p')
+                if primary && !shift && self.prefs.shortcut_is_default("palette") =>
+            {
                 self.open_overlay(Overlay::Palette);
                 tx.focus_when_shown("input", true);
                 true
             }
-            Key::Command('h') if primary && !shift => {
+            Key::Command('h') if primary && !shift && self.prefs.shortcut_is_default("history") => {
                 self.open_page(Page::History);
                 true
             }
-            Key::Command('a') if primary && shift => {
+            Key::Command('a') if primary && shift && self.prefs.shortcut_is_default("about") => {
                 self.open_overlay(Overlay::About);
                 true
             }
-            Key::Command('l') if primary && self.overlay.is_none() => {
+            Key::Command('l')
+                if primary && self.prefs.shortcut_is_default("clear") && self.overlay.is_none() =>
+            {
                 crate::tools::clear_current(self);
                 true
             }
             Key::Command('c')
-                if primary && shift && self.overlay.is_none() && self.page == Page::Tool =>
+                if primary
+                    && shift
+                    && self.prefs.shortcut_is_default("copy_output")
+                    && self.overlay.is_none()
+                    && self.page == Page::Tool =>
             {
                 crate::tools::copy_output(self, tx);
                 true
             }
-            Key::Command('b') if primary && !shift && self.overlay.is_none() => {
+            Key::Command('b')
+                if primary
+                    && !shift
+                    && self.prefs.shortcut_is_default("toggle_sidebar")
+                    && self.overlay.is_none() =>
+            {
                 self.toggle_sidebar();
                 true
             }
-            Key::Command('f') if primary && shift => {
+            Key::Command('f') if primary && shift && self.prefs.shortcut_is_default("search") => {
                 self.open_overlay(Overlay::Search);
                 tx.focus_when_shown("input", true);
                 true
             }
-            Key::Command('b') if primary && shift => {
+            Key::Command('b')
+                if primary && shift && self.prefs.shortcut_is_default("toggle_sidebar") =>
+            {
                 self.toggle_sidebar();
                 true
             }
-            Key::Enter if event.mods.ctrl || primary => {
+            Key::Enter
+                if (event.mods.ctrl || primary) && self.prefs.shortcut_is_default("execute") =>
+            {
                 if !self
                     .current_tool
                     .is_some_and(crate::tools::documents::is_document_tool)
@@ -733,7 +1046,7 @@ impl QraftApp {
                 }
                 true
             }
-            Key::Command(',') if primary => {
+            Key::Command(',') if primary && self.prefs.shortcut_is_default("settings") => {
                 self.open_overlay(Overlay::Settings);
                 true
             }
@@ -803,7 +1116,7 @@ fn clipboard_bar(app: &QraftApp, theme: &Theme, tool_id: &'static str) -> El {
         .child(glyph(&crate::catalog::icons::Sparkles, 15.0, theme.primary))
         .child(
             rune::text(format!("{reason} · {name}"))
-                .font(ui::SMALL)
+                .font(ui::small())
                 .color(theme.foreground)
                 .grow(1.0)
                 .truncate(),
@@ -820,7 +1133,7 @@ fn clipboard_bar(app: &QraftApp, theme: &Theme, tool_id: &'static str) -> El {
                 .on_press(|app: &mut QraftApp| app.open_clipboard_suggestion())
                 .child(
                     rune::text(bi(lang, "打开", "Open"))
-                        .font(ui::SMALL)
+                        .font(ui::small())
                         .color(theme.primary_foreground),
                 ),
         )
@@ -858,6 +1171,7 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     }
     let system_dark = cx.system_dark();
     app.reduced_motion.set(cx.is_reduced_motion());
+    crate::ui::set_font_weight(&app.prefs.font_weight);
     let scale = app.font_scale();
     if (app.applied_scale.get() - scale).abs() > f32::EPSILON {
         cx.zoom(scale);
@@ -898,7 +1212,12 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     let main = match app.page {
         Page::Welcome => ui::welcome::render(app, theme, kit, width),
         Page::Tool => {
-            ui::tool_panel::render(app, theme, kit, width - sidebar_width, height, &mut layers)
+            let content_width = if app.popout {
+                width
+            } else {
+                width - sidebar_width
+            };
+            ui::tool_panel::render(app, theme, kit, content_width, height, &mut layers)
         }
         Page::History => ui::history::render_page(app, theme, kit),
         Page::Extensions => ui::extensions::render_page(app, theme, kit),
@@ -937,13 +1256,22 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         page
     };
 
-    let body = rune::row()
-        .key("app-body")
-        .grow(1.0)
-        .min_h(0.0)
-        .w_full()
-        .child(sidebar)
-        .child(main);
+    let body = if app.popout {
+        rune::row()
+            .key("app-body")
+            .grow(1.0)
+            .min_h(0.0)
+            .w_full()
+            .child(main)
+    } else {
+        rune::row()
+            .key("app-body")
+            .grow(1.0)
+            .min_h(0.0)
+            .w_full()
+            .child(sidebar)
+            .child(main)
+    };
 
     let base = col()
         .key("app-root")
@@ -996,6 +1324,9 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             Overlay::Search => ui::search::render(app, theme, kit, cx),
         };
         overlays.push(element);
+    }
+    if let Some(modal) = ui::update_modal::render(app, theme, kit, app.lang, cx) {
+        overlays.push(modal);
     }
     if let Some((tool_id, press)) = app.sidebar_menu
         && let Some(entry) = catalog::by_id(tool_id)
@@ -1083,6 +1414,21 @@ pub const SCENES: &[Scene] = &[
         state.input = TextEdit::new(source);
         state.saved_text = source.to_string();
     }),
+    ("markdown-rich", |app| {
+        app.open_tool("markdown_editor");
+        let source = "# Mermaid + KaTeX\n\n```mermaid\ngraph TD\n  A[输入] --> B{校验}\n  B -->|通过| C[输出]\n  B -->|失败| D[报错]\n```\n\n$$\nE = mc^2\n$$\n";
+        let state = app.tool_state("markdown_editor");
+        state.input = TextEdit::new(source);
+        state.saved_text = source.to_string();
+    }),
+    ("markdown-math", |app| {
+        app.open_tool("markdown_editor");
+        let source =
+            "# KaTeX\n\nInline $E=mc^2$ and display:\n\n$$\n\\int_0^1 x^2 dx = \\frac{1}{3}\n$$\n";
+        let state = app.tool_state("markdown_editor");
+        state.input = TextEdit::new(source);
+        state.saved_text = source.to_string();
+    }),
     ("pdf", |app| {
         app.open_tool("pdf_editor");
         if let Ok(path) = std::env::var("QRAFT_RUNE_PDF_SAMPLE") {
@@ -1102,6 +1448,17 @@ pub const SCENES: &[Scene] = &[
     ("about", |app| {
         app.page = Page::Welcome;
         app.overlay = Some(Overlay::About);
+    }),
+    ("update", |app| {
+        app.page = Page::Welcome;
+        app.overlay = Some(Overlay::About);
+        app.update = crate::update::UpdateStatus::Available(crate::update::UpdateInfo {
+            version: "0.3.9".to_string(),
+            notes: Some("修复拖放与快捷键录制；新增编辑器行号与多光标。".to_string()),
+            published: None,
+            url: None,
+        });
+        app.update_modal = true;
     }),
     ("about-changelog", |app| {
         app.page = Page::Welcome;
@@ -1198,6 +1555,7 @@ pub fn spec() -> rune::AppSpec<QraftApp> {
         families: ("Segoe UI Variable Text", "Cascadia Code"),
         on_key: Some(QraftApp::on_key),
         setup: Some(setup_images),
+        poll: Some(poll),
         ..rune::AppSpec::new("Qraft", (1200.0, 800.0), QraftApp::default, view)
     }
 }
@@ -1212,7 +1570,13 @@ fn launch_file() -> Option<std::path::PathBuf> {
 
 /// 注入图片缓存需要的 waker（窗口首帧前调用一次）。
 fn setup_images(app: &mut QraftApp, waker: Waker) {
+    app.math_client.set_waker(waker.clone());
     app.image_cache = Some(ImageCache::new(waker));
+}
+
+/// 每帧轮询 `KaTeX` 后台渲染；完成后提交一帧。
+fn poll(app: &mut QraftApp, _seconds: f64, _tx: &mut Tx) -> bool {
+    app.math_client.changed()
 }
 
 /// 运行入口参数（`main.rs` 只做装配）。
@@ -1237,11 +1601,19 @@ pub fn run(mut initial: QraftApp) {
             .map(|state| (state.width, state.height)),
         ..rune::WindowOptions::default()
     };
-    let app = rune::App::new(spec())
-        .titlebar(Titlebar::new(32.0))
-        .window_options(window_options)
-        .maximized(saved_window.is_some_and(|state| state.maximized))
-        .color_scheme(color_scheme(initial.palette));
+    let app = rune::App::new({
+        let (sans, mono) = initial.font_families();
+        let mut spec = spec();
+        spec.families = (
+            Box::leak(sans.into_boxed_str()),
+            Box::leak(mono.into_boxed_str()),
+        );
+        spec
+    })
+    .titlebar(Titlebar::new(32.0))
+    .window_options(window_options)
+    .maximized(saved_window.is_some_and(|state| state.maximized))
+    .color_scheme(color_scheme(initial.palette));
     let app = if opaque {
         app
     } else {
@@ -1268,6 +1640,7 @@ pub fn run(mut initial: QraftApp) {
             app.prefs.window = Some(state);
         }
         app.prefs.save();
+        app.math_client.rest();
     })
     .run();
 }

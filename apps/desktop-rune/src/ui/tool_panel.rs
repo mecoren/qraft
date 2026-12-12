@@ -3,10 +3,11 @@
 //! 布局契约与 Tauri/GPUI 版一致：配置区在顶部卡片，主区左右分栏可拖拽；
 //! 编辑器卡片 = 26px 标题栏 + 文本区 + 状态栏。
 
-use rune::{El, FileDialogOptions, ScrollSpec, TextStyle, Tx, col, row};
+use rune::{El, FileDialogOptions, Key, KeyEvent, LineFill, ScrollSpec, TextStyle, Tx, col, row};
 use rune_kit::shell::SplitPane;
 use rune_kit::{
-    Kit, NumberField, ScrollBar as _, SegmentedControl, Select, Switch, TextArea, TextInput,
+    Kit, NumberField, Progress, ScrollBar as _, SegmentedControl, Select, Switch, TextArea,
+    TextInput,
 };
 
 use crate::app::QraftApp;
@@ -39,10 +40,10 @@ pub fn render(
     let picker = fields::file_picker(tool_id);
     let two_pane = fields::two_pane(tool_id);
 
-    let config_height = if specs.is_empty() && picker.is_none() {
+    let config_height = if specs.is_empty() {
         0.0
     } else {
-        (specs.len() as f32).mul_add(30.0, 46.0) + if picker.is_some() { 32.0 } else { 0.0 }
+        (specs.len() as f32).mul_add(30.0, 46.0)
     };
     let error_height = if state.error.is_some() { 38.0 } else { 0.0 };
     let body_height = (height - 32.0 - 16.0 - 12.0 - config_height - error_height - 8.0).max(200.0);
@@ -64,11 +65,11 @@ pub fn render(
         .pb(12.0)
         .gap(8.0);
 
-    let config = if specs.is_empty() && picker.is_none() {
+    let config = if specs.is_empty() {
         None
     } else {
         Some(config_card(
-            app, state, theme, kit, lang, tool_id, &specs, picker, layers,
+            app, state, theme, kit, lang, tool_id, &specs, layers,
         ))
     };
     let error_el = state.error.as_ref().map(|error| {
@@ -84,7 +85,7 @@ pub fn render(
             .child(glyph(&icons::CircleAlert, 14.0, theme.destructive))
             .child(
                 rune::text(error.clone())
-                    .font(ui::BODY)
+                    .font(ui::body())
                     .color(theme.destructive)
                     .wrap(),
             )
@@ -116,10 +117,11 @@ pub fn render(
         &run,
         editor_body,
         two_pane,
+        layers,
     );
 
     let body = if two_pane {
-        let input = input_card(app, state, theme, kit, lang, tool_id, &run, editor_body);
+        let input = input_card(app, state, theme, kit, lang, tool_id, &run, picker);
         let left = if let Some((zh, en)) = fields::second_input(tool_id) {
             let second = second_card(app, state, theme, kit, lang, tool_id, zh, en, editor_body);
             col()
@@ -163,6 +165,9 @@ pub fn render(
     if let Some(error) = error_el {
         card = card.child(error);
     }
+    if fields::document_tabs(tool_id) {
+        card = card.child(document_tabs_strip(state, theme, lang));
+    }
     page.child(card.child(body))
 }
 
@@ -173,7 +178,7 @@ fn empty_state(app: &QraftApp, theme: &Theme) -> El {
             "从侧栏或搜索打开一个工具",
             "Open a tool from the sidebar or search",
         ))
-        .font(ui::BODY)
+        .font(ui::body())
         .color(theme.muted_foreground),
     )
 }
@@ -187,13 +192,9 @@ fn config_card(
     lang: Lang,
     tool_id: &'static str,
     fields: &[fields::FieldSpec],
-    picker: Option<fields::FilePicker>,
     layers: &mut Vec<El>,
 ) -> El {
     let mut rows = col().w_full().gap(2.0);
-    if let Some(picker) = picker {
-        rows = rows.child(file_row(state, theme, lang, tool_id, picker));
-    }
     for field in fields {
         rows = rows.child(config_row(
             app, state, theme, kit, lang, tool_id, field, layers,
@@ -212,7 +213,7 @@ fn config_card(
                 .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
                 .child(
                     rune::text(bi(lang, "配置", "Configuration"))
-                        .font(ui::SMALL_MEDIUM)
+                        .font(ui::small_medium())
                         .color(theme.foreground),
                 )
                 .child(
@@ -221,7 +222,7 @@ fn config_card(
                         "方向、模式与输出格式选项",
                         "Direction, mode and output options",
                     ))
-                    .font(ui::SMALL)
+                    .font(ui::small())
                     .color(theme.muted_foreground),
                 ),
         )
@@ -236,27 +237,23 @@ fn config_card(
         )
 }
 
-fn file_row(
-    state: &ToolState,
+/// 「选择文件 / 文件夹」按钮；点击后走系统文件对话框。
+fn choose_file_button(
+    picker: fields::FilePicker,
     theme: &Theme,
     lang: Lang,
     tool_id: &'static str,
-    picker: fields::FilePicker,
 ) -> El {
     let label = if lang.is_zh() { picker.zh } else { picker.en };
-    let current = state.file.as_ref().map_or_else(
-        || bi(lang, "未选择", "No file").to_string(),
-        |path| path.display().to_string(),
-    );
-    let choose = row()
+    row()
         .key("choose-file")
         .role("button")
         .label(label.to_string())
         .focusable(true)
-        .h(24.0)
+        .h(26.0)
         .items_center()
         .gap(6.0)
-        .px(8.0)
+        .px(10.0)
         .radius(6.0)
         .fill(theme.muted)
         .border(1.0, theme.border)
@@ -289,39 +286,105 @@ fn file_row(
             } else {
                 bi(lang, "选择文件", "Choose file")
             })
-            .font(ui::SMALL)
+            .font(ui::small())
             .color(theme.foreground),
-        );
-    let mut row_el = row()
-        .w_full()
-        .min_h(28.0)
-        .items_center()
-        .gap(12.0)
-        .child(
-            row().w(96.0).shrink().child(
-                rune::text(bi(lang, "文件", "File"))
-                    .font(ui::SMALL)
-                    .color(theme.muted_foreground),
-            ),
         )
-        .child(choose)
-        .child(
-            rune::text(current)
-                .font(ui::SMALL)
-                .color(theme.muted_foreground)
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate(),
-        );
-    if state.file.is_some() {
-        row_el = row_el.child(icon_action(
-            &icons::X,
-            bi(lang, "清除文件", "Clear file"),
-            theme,
-            move |app: &mut QraftApp| app.tool_state(tool_id).file = None,
+}
+
+/// 文件类工具的空态拖放区（也接受点击选择）。
+fn dropzone(
+    state: &ToolState,
+    picker: fields::FilePicker,
+    theme: &Theme,
+    lang: Lang,
+    tool_id: &'static str,
+) -> El {
+    let folder = picker.folder;
+    let hint = if folder {
+        bi(
+            lang,
+            "把文件夹拖到这里，或点击选择文件夹",
+            "Drop a folder here, or click to choose one",
+        )
+    } else {
+        bi(
+            lang,
+            "把文件拖到这里，或点击选择文件",
+            "Drop a file here, or click to choose one",
+        )
+    };
+    let current = state.file.as_ref().map(|path| path.display().to_string());
+    let mut body = col()
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .items_center()
+        .justify_center()
+        .gap(8.0)
+        .child(ui::icon_box(
+            if folder {
+                &icons::Folder
+            } else {
+                &icons::Upload
+            },
+            44.0,
+            21.0,
+            theme.primary.alpha(if theme.light { 0.08 } else { 0.14 }),
+            theme.primary,
         ));
+    if let Some(path) = &current {
+        body = body
+            .child(
+                rune::text(path.clone())
+                    .font(ui::body_medium())
+                    .color(theme.foreground)
+                    .max_w(520.0)
+                    .truncate(),
+            )
+            .child(
+                rune::text(bi(lang, "拖入新文件可替换", "Drop another file to replace"))
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+            );
+    } else {
+        body = body.child(
+            rune::text(hint)
+                .font(ui::body())
+                .color(theme.muted_foreground),
+        );
     }
-    row_el
+    body = body.child(
+        row()
+            .items_center()
+            .gap(8.0)
+            .child(choose_file_button(picker, theme, lang, tool_id))
+            .child(if current.is_some() {
+                icon_action(
+                    &icons::X,
+                    bi(lang, "清除文件", "Clear file"),
+                    theme,
+                    move |app: &mut QraftApp| {
+                        app.tool_state(tool_id).file = None;
+                        if tool_id == "hash_calculator" {
+                            app.tool_state(tool_id)
+                                .set_value("source", serde_json::Value::String("text".to_string()));
+                        }
+                    },
+                )
+            } else {
+                rune::el()
+            }),
+    );
+    col()
+        .key("dropzone")
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .items_center()
+        .justify_center()
+        .border(1.0, theme.border)
+        .radius(8.0)
+        .child(body)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -343,7 +406,7 @@ fn config_row(
         field.hint_en
     };
     let mut caption = rune::text(label.to_string())
-        .font(ui::SMALL)
+        .font(ui::small())
         .color(theme.muted_foreground);
     if let Some(hint) = hint {
         caption = caption.help(hint.to_string());
@@ -705,10 +768,11 @@ fn input_card(
     lang: Lang,
     tool_id: &'static str,
     run: &ActionButton,
-    _body_height: f32,
+    picker: Option<fields::FilePicker>,
 ) -> El {
     let mut actions = row().items_center().gap(2.0);
     if state.running {
+        let percent = state.progress.load(std::sync::atomic::Ordering::Relaxed);
         actions = actions.child(
             row()
                 .items_center()
@@ -716,15 +780,61 @@ fn input_card(
                 .px(6.0)
                 .child(glyph(&icons::LoaderCircle, 12.0, theme.muted_foreground))
                 .child(
-                    rune::text(bi(lang, "执行中", "Running"))
-                        .font(ui::SMALL)
-                        .color(theme.muted_foreground),
+                    rune::text(if percent > 0 {
+                        format!("{percent}%")
+                    } else {
+                        bi(lang, "执行中", "Running").to_string()
+                    })
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
                 ),
         );
+        actions = actions.child(icon_action(
+            &icons::X,
+            bi(lang, "取消", "Cancel"),
+            theme,
+            |app: &mut QraftApp| tools::cancel_current(app),
+        ));
     } else {
         actions = actions.child(action_button(run, theme, |app: &mut QraftApp| {
             tools::execute_current(app);
         }));
+    }
+    if let Some(picker) = picker {
+        actions = actions.child(icon_action_tx(
+            if picker.folder {
+                &icons::Folder
+            } else {
+                &icons::FolderOpen
+            },
+            if lang.is_zh() { picker.zh } else { picker.en },
+            theme,
+            move |_app: &mut QraftApp, tx: &mut Tx| {
+                let label = if picker.folder {
+                    bi(lang, "选择文件夹", "Choose folder")
+                } else {
+                    bi(lang, "选择文件", "Choose file")
+                };
+                let mut options = FileDialogOptions {
+                    title: label.to_string(),
+                    ..FileDialogOptions::default()
+                };
+                if !picker.extensions.is_empty() {
+                    options = options.filter("Supported files", picker.extensions);
+                }
+                let callback =
+                    move |app: &mut QraftApp, result: rune::FileDialogResult, _tx: &mut Tx| {
+                        if let Ok(Some(path)) = result {
+                            app.set_file(tool_id, path);
+                        }
+                    };
+                if picker.folder {
+                    tx.open_folder(options, callback);
+                } else {
+                    tx.open_file(options, callback);
+                }
+            },
+        ));
     }
     actions = actions.child(ghost_action(
         &icons::Trash2,
@@ -735,23 +845,192 @@ fn input_card(
     ));
     let header = card_header(bi(lang, "输入", "Input").to_string(), theme, actions);
 
-    let area = TextArea::new(&state.input)
-        .plain()
-        .label("Input")
-        .width(None)
-        .rows(200)
-        .scroll_bar_styled(ui::scroll_style(kit, theme))
-        .on_edit(move |app: &mut QraftApp| app.tool_input_mut(tool_id))
-        .build(kit);
+    let hash_file = tool_id == "hash_calculator" && state.str_value("source") == "file";
+    let dropzone_picker = picker.filter(|_| fields::file_only(tool_id) || hash_file);
 
-    col()
-        .key("input-card")
-        .h_full()
-        .min_h(0.0)
+    let mut card = col().key("input-card").h_full().min_h(0.0).w_full();
+
+    card = card.child(header);
+
+    if let Some(picker) = picker {
+        let extensions: Vec<String> = picker
+            .extensions
+            .iter()
+            .map(|extension| (*extension).to_string())
+            .collect();
+        let folder = picker.folder;
+        card = card
+            .accepts_files(move |path| {
+                folder
+                    || extensions.is_empty()
+                    || path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| {
+                            extensions
+                                .iter()
+                                .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+                        })
+            })
+            .on_drop_files(move |app: &mut QraftApp, files, _tx| {
+                let Some(path) = files.first().cloned() else {
+                    return;
+                };
+                app.set_file(tool_id, path);
+                app.tool_state(tool_id).drop_hover = false;
+            })
+            .on_drop_hover(move |app: &mut QraftApp, over, _tx| {
+                app.tool_state(tool_id).drop_hover = over;
+            });
+    }
+
+    if state.drop_hover {
+        card = card.fill(theme.primary.alpha(if theme.light { 0.04 } else { 0.08 }));
+    }
+
+    if let Some(picker) = dropzone_picker {
+        card = card.child(dropzone(state, picker, theme, lang, tool_id).padding(12.0));
+    } else {
+        let area = TextArea::new(&state.input)
+            .plain()
+            .label("Input")
+            .width(None)
+            .rows(200)
+            .scroll_bar_styled(ui::scroll_style(kit, theme))
+            .on_edit(move |app: &mut QraftApp| app.tool_input_mut(tool_id))
+            .build(kit);
+        card = card.child(area.w_full().grow(1.0).min_h(0.0));
+        if picker.is_some() {
+            card = card.child(drop_hint(state, theme, lang, tool_id));
+        }
+    }
+    if dropzone_picker.is_some() {
+        card
+    } else {
+        card.child(status_bar(stats(&state.input), theme, lang))
+    }
+}
+
+/// 文本输入类文件工具底部的拖放提示条。
+fn drop_hint(state: &ToolState, theme: &Theme, lang: Lang, tool_id: &'static str) -> El {
+    let current = state.file.as_ref().map_or_else(
+        || {
+            bi(
+                lang,
+                "拖放文件到输入区，或点击标题栏的文件按钮",
+                "Drop a file on the input pane, or use the file button in the header",
+            )
+            .to_string()
+        },
+        |path| path.display().to_string(),
+    );
+    let mut hint = row()
         .w_full()
-        .child(header)
-        .child(area.w_full().grow(1.0).min_h(0.0))
-        .child(status_bar(stats(&state.input), theme, lang))
+        .h(24.0)
+        .items_center()
+        .gap(6.0)
+        .px(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
+        .child(glyph(&icons::Upload, 12.0, theme.muted_foreground))
+        .child(
+            rune::text(current)
+                .font(ui::small())
+                .color(theme.muted_foreground)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        );
+    if state.file.is_some() {
+        hint = hint.child(icon_action(
+            &icons::X,
+            bi(lang, "清除文件", "Clear file"),
+            theme,
+            move |app: &mut QraftApp| {
+                app.tool_state(tool_id).file = None;
+                if tool_id == "hash_calculator" {
+                    app.tool_state(tool_id)
+                        .set_value("source", serde_json::Value::String("text".to_string()));
+                }
+            },
+        ));
+    }
+    hint
+}
+
+/// JSON 类工具的多文档标签条。
+fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
+    let mut tabs = row().items_center().gap(2.0).px(4.0);
+    for (index, doc) in state.docs.iter().enumerate() {
+        let active = index == state.active_doc;
+        let title = doc.title.clone();
+        let mut tab = row()
+            .key(format!("json-doc-{index}"))
+            .role("tab")
+            .label(title.clone())
+            .focusable(true)
+            .h(24.0)
+            .max_w(160.0)
+            .min_w(56.0)
+            .items_center()
+            .gap(6.0)
+            .px(8.0)
+            .radius(5.0)
+            .cursor(rune::Cursor::Pointer)
+            .child(
+                rune::text(title)
+                    .font(ui::small())
+                    .color(if active {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .truncate(),
+            );
+        if state.docs.len() > 1 {
+            tab = tab.child(
+                rune::el()
+                    .key(format!("json-doc-close-{index}"))
+                    .role("button")
+                    .label(bi(lang, "关闭", "Close"))
+                    .size(16.0, 16.0)
+                    .center()
+                    .radius(3.0)
+                    .hover(theme.foreground.alpha(0.08))
+                    .on_press(move |app: &mut QraftApp| {
+                        if let Some(tool_id) = app.current_tool {
+                            app.tool_state(tool_id).close_doc(index);
+                        }
+                    })
+                    .child(glyph(&icons::X, 10.0, theme.muted_foreground)),
+            );
+        }
+        if active {
+            tab = tab.fill(theme.muted);
+        } else {
+            tab = ui::interactive_row(tab, theme, 5.0);
+        }
+        tabs = tabs.child(tab.on_press(move |app: &mut QraftApp| {
+            if let Some(tool_id) = app.current_tool {
+                app.tool_state(tool_id).switch_doc(index);
+            }
+        }));
+    }
+    tabs = tabs.child(icon_action(
+        &icons::Plus,
+        bi(lang, "新建文档", "New document"),
+        theme,
+        |app: &mut QraftApp| {
+            if let Some(tool_id) = app.current_tool {
+                app.tool_state(tool_id).new_doc();
+            }
+        },
+    ));
+    row()
+        .w_full()
+        .h(30.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+        .child(tabs)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -786,6 +1065,96 @@ fn second_card(
         .child(status_bar(stats(&state.second), theme, lang))
 }
 
+/// 输出区「发送到…」下拉；目标与 GPUI/Tauri 的 send-to 清单一致。
+fn send_to_select(
+    state: &ToolState,
+    _theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    tool_id: &'static str,
+    layers: &mut Vec<El>,
+) -> Option<El> {
+    let mut entries: Vec<(String, &'static str, u8)> = Vec::new();
+    for target in [
+        "text_editor",
+        "json_formatter",
+        "json_minifier",
+        "base64_codec",
+        "hash_calculator",
+    ] {
+        if target == tool_id {
+            continue;
+        }
+        let label = crate::catalog::by_id(target).map_or_else(
+            || target.to_string(),
+            |entry| crate::catalog::name(entry, lang).to_string(),
+        );
+        entries.push((label, target, 0));
+    }
+    if tool_id != "text_compare" {
+        let label = crate::catalog::by_id("text_compare").map_or_else(
+            || "text_compare".to_string(),
+            |entry| crate::catalog::name(entry, lang).to_string(),
+        );
+        entries.push((
+            format!("{label} · {}", bi(lang, "原文", "Original")),
+            "text_compare",
+            0,
+        ));
+        entries.push((
+            format!("{label} · {}", bi(lang, "修改后", "Modified")),
+            "text_compare",
+            1,
+        ));
+    }
+    if entries.is_empty() {
+        return None;
+    }
+    let labels: Vec<String> = entries.iter().map(|(label, _, _)| label.clone()).collect();
+    let open = state.send_open;
+    Some(
+        Select::new("send-to", &labels)
+            .current(None)
+            .placeholder(bi(lang, "发送到", "Send to"))
+            .width(92.0)
+            .menu_width(220.0)
+            .open(open)
+            .on_toggle(move |app: &mut QraftApp| {
+                if let Some(tool_id) = app.current_tool {
+                    let state = app.tool_state(tool_id);
+                    state.send_open = !state.send_open;
+                }
+            })
+            .on_close(move |app: &mut QraftApp| {
+                if let Some(tool_id) = app.current_tool {
+                    app.tool_state(tool_id).send_open = false;
+                }
+            })
+            .on_choose(move |app: &mut QraftApp, label: &str, _tx| {
+                let Some((_, target, side)) = entries
+                    .iter()
+                    .find(|(candidate, _, _)| candidate == label)
+                    .cloned()
+                else {
+                    return;
+                };
+                let Some(tool_id) = app.current_tool else {
+                    return;
+                };
+                let text = app
+                    .tools
+                    .get(tool_id)
+                    .map_or_else(String::new, |state| state.output_text.clone());
+                app.tool_state(tool_id).send_open = false;
+                if text.is_empty() {
+                    return;
+                }
+                app.send_to(target, text, side);
+            })
+            .build(kit, layers),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn output_card(
     app: &QraftApp,
@@ -797,27 +1166,47 @@ fn output_card(
     run: &ActionButton,
     body_height: f32,
     two_pane: bool,
+    layers: &mut Vec<El>,
 ) -> El {
     let mut actions = row().items_center().gap(2.0);
-    if !two_pane {
-        if state.running {
-            actions = actions.child(
-                row()
-                    .items_center()
-                    .gap(4.0)
-                    .px(6.0)
-                    .child(glyph(&icons::LoaderCircle, 12.0, theme.muted_foreground))
-                    .child(
-                        rune::text(bi(lang, "执行中", "Running"))
-                            .font(ui::SMALL)
-                            .color(theme.muted_foreground),
-                    ),
-            );
-        } else {
-            actions = actions.child(action_button(run, theme, |app: &mut QraftApp| {
-                tools::execute_current(app);
-            }));
-        }
+    if state.running {
+        let percent = state.progress.load(std::sync::atomic::Ordering::Relaxed);
+        actions = actions.child(
+            row()
+                .items_center()
+                .gap(4.0)
+                .px(6.0)
+                .child(glyph(&icons::LoaderCircle, 12.0, theme.muted_foreground))
+                .child(
+                    rune::text(if percent > 0 {
+                        format!("{percent}%")
+                    } else {
+                        bi(lang, "执行中", "Running").to_string()
+                    })
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+                ),
+        );
+        actions = actions.child(
+            row().w(64.0).child(
+                Progress::new(if percent > 0 {
+                    Some(f32::from(percent) / 100.0)
+                } else {
+                    None
+                })
+                .build(kit),
+            ),
+        );
+        actions = actions.child(icon_action(
+            &icons::X,
+            bi(lang, "取消", "Cancel"),
+            theme,
+            |app: &mut QraftApp| tools::cancel_current(app),
+        ));
+    } else if !two_pane {
+        actions = actions.child(action_button(run, theme, |app: &mut QraftApp| {
+            tools::execute_current(app);
+        }));
     }
     if let Preview::File {
         bytes,
@@ -907,6 +1296,11 @@ fn output_card(
                 }
             },
         ));
+    }
+    if !state.output_text.is_empty()
+        && let Some(send) = send_to_select(state, theme, kit, lang, tool_id, layers)
+    {
+        actions = actions.child(send);
     }
     actions = actions.child(ghost_action_tx(
         &icons::Copy,
@@ -1050,7 +1444,7 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             .child(glyph(&icons::FileCode, 13.0, theme.muted_foreground))
             .child(
                 rune::text(tab.name.clone())
-                    .font(ui::SMALL)
+                    .font(ui::small())
                     .color(if active {
                         theme.foreground
                     } else {
@@ -1086,7 +1480,7 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                 .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
                 .child(
                     rune::text(bi(lang, "打开的编辑器", "Open editors"))
-                        .font(ui::SMALL_MEDIUM)
+                        .font(ui::small_medium())
                         .color(theme.muted_foreground),
                 ),
         )
@@ -1130,7 +1524,7 @@ fn editor_card(
             .cursor(rune::Cursor::Pointer)
             .child(
                 rune::text(tab.name.clone())
-                    .font(ui::SMALL)
+                    .font(ui::small())
                     .color(if active {
                         theme.foreground
                     } else {
@@ -1266,7 +1660,7 @@ fn editor_card(
             .child(options)
             .child(
                 rune::text(status)
-                    .font(ui::SMALL)
+                    .font(ui::small())
                     .color(theme.muted_foreground),
             )
             .child(icon_action(
@@ -1301,7 +1695,7 @@ fn editor_card(
                         .cursor(rune::Cursor::Pointer)
                         .child(
                             rune::text(bi(lang, "替换", "Replace"))
-                                .font(ui::SMALL)
+                                .font(ui::small())
                                 .color(theme.foreground),
                         )
                         .on_press(|app: &mut QraftApp| {
@@ -1318,7 +1712,7 @@ fn editor_card(
                         .cursor(rune::Cursor::Pointer)
                         .child(
                             rune::text(bi(lang, "全部替换", "Replace all"))
-                                .font(ui::SMALL)
+                                .font(ui::small())
                                 .color(theme.primary_foreground),
                         )
                         .on_press(|app: &mut QraftApp| {
@@ -1342,16 +1736,32 @@ fn editor_card(
     } else {
         Vec::new()
     };
-    let area = TextArea::new(&state.input)
-        .plain()
-        .label("Text")
-        .width(None)
-        .rows(400)
-        .max_height(content_height.max(160.0))
-        .scroll_bar_styled(ui::scroll_style(kit, theme))
-        .spans(spans)
-        .on_edit(|app: &mut QraftApp| &mut app.tool_state("text_editor").input)
-        .build(kit);
+    let (line_byte_start, line_byte_end) = current_line_range(&state.input);
+    let fills = if app.prefs.editor_current_line {
+        vec![
+            LineFill::new(line_byte_start, line_byte_end)
+                .bg(theme.editor_line_highlight_bg)
+                .radius(0.0),
+        ]
+    } else {
+        Vec::new()
+    };
+    let area = if app.prefs.editor_line_numbers {
+        line_numbered_editor(state, theme, kit, content_height.max(160.0), spans, fills)
+    } else {
+        TextArea::new(&state.input)
+            .plain()
+            .label("Text")
+            .width(None)
+            .rows(400)
+            .max_height(content_height.max(160.0))
+            .scroll_bar_styled(ui::scroll_style(kit, theme))
+            .spans(spans)
+            .line_fills(fills)
+            .on_key(editor_key)
+            .on_edit(|app: &mut QraftApp| &mut app.tool_state("text_editor").input)
+            .build(kit)
+    };
 
     let mut card = col()
         .key("text-editor-card")
@@ -1371,7 +1781,7 @@ fn editor_card(
                 .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
                 .child(
                     rune::text(breadcrumb)
-                        .font(ui::SMALL.mono())
+                        .font(ui::small().mono())
                         .color(theme.muted_foreground)
                         .truncate(),
                 ),
@@ -1381,6 +1791,103 @@ fn editor_card(
     }
     card.child(area.w_full().h(content_height.max(160.0)))
         .child(status_bar(stats(&state.input), theme, lang))
+}
+
+/// 当前光标所在行的字节范围（用于行高亮）。
+fn current_line_range(edit: &rune::TextEdit) -> (usize, usize) {
+    let text = &edit.text;
+    let focus = edit.focus.min(text.len());
+    let start = text[..focus].rfind('\n').map_or(0, |index| index + 1);
+    let end = text[focus..]
+        .find('\n')
+        .map_or(text.len(), |index| focus + index);
+    (start, end)
+}
+
+/// 行号槽 + 无换行代码编辑器的共享滚动区。
+///
+/// `TextArea` 没有 gutter API，因此这里用底层 `text_input` 关闭自动换行，
+/// 让行号与源码处在同一个纵向滚动视口里；`caret_follow` 仍由运行时负责。
+fn line_numbered_editor(
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    height: f32,
+    spans: Vec<rune::Span>,
+    fills: Vec<LineFill>,
+) -> El {
+    let code_style = ui::body().mono();
+    let line_height = 18.2;
+    let line_count = state.input.text.split('\n').count().max(1);
+    let digits = line_count.to_string().len().max(3);
+    let mut gutter = col().w((digits as f32).mul_add(8.0, 18.0)).shrink();
+    for line in 1..=line_count {
+        gutter = gutter.child(
+            row()
+                .h(line_height)
+                .items_center()
+                .justify_end()
+                .pr(8.0)
+                .child(
+                    rune::text(format!("{line:>digits$}"))
+                        .font(code_style)
+                        .color(theme.muted_foreground),
+                ),
+        );
+    }
+    let code = rune::text_input(&state.input, code_style)
+        .key("code-editor")
+        .role("textbox")
+        .label("Text")
+        .nowrap()
+        .pl(8.0)
+        .spans(spans)
+        .line_fills(fills)
+        .caret(theme.foreground, theme.primary.alpha(0.22))
+        .reveal_caret_on_focus(true)
+        .on_key(editor_key)
+        .on_edit(|app: &mut QraftApp| &mut app.tool_state("text_editor").input);
+    let content = row()
+        .items_start()
+        .padding(8.0)
+        .child(gutter.sticky_left(0.0))
+        .child(code);
+    col()
+        .key("code-scroll")
+        .w_full()
+        .h(height)
+        .scroll_xy()
+        .child(content)
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
+}
+
+/// 文本编辑器的多光标快捷键：Ctrl+Alt+↑/↓ 增加上下光标，Ctrl+D 选中下一个匹配。
+fn editor_key(app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx) -> bool {
+    let primary = event.mods.cmd || event.mods.ctrl;
+    if !primary {
+        return false;
+    }
+    let edit = &mut app.tool_state("text_editor").input;
+    if event.mods.alt && matches!(event.key, Key::Up | Key::Down) {
+        return if matches!(event.key, Key::Up) {
+            edit.add_caret_above(None)
+        } else {
+            edit.add_caret_below(None)
+        };
+    }
+    if event.key == Key::Command('d') {
+        let (start, end) = edit.range();
+        if start == end {
+            return false;
+        }
+        let needle = edit.text[start..end].to_string();
+        let Some(offset) = edit.text[end..].find(&needle) else {
+            return false;
+        };
+        let at = end + offset;
+        return edit.add_selection(at, at + needle.len());
+    }
+    false
 }
 
 fn current_editor_text(app: &QraftApp) -> String {

@@ -3,14 +3,14 @@
 //! 布局对齐 GPUI 壳：顶部工具条 + 元数据/标签 + 左右分栏（页面列表 / 文本、
 //! 源码 / 预览）。视图只读状态并转发事件，解析与导出在 `tools::documents`。
 
-use rune::{El, ScrollSpec, Span, TextStyle, Tx, col, row};
+use rune::{El, ScrollSpec, TextStyle, Tx, col, row};
 use rune_kit::shell::SplitPane;
-use rune_kit::{Kit, ScrollBar as _, ScrollBarStyle, TextArea};
+use rune_kit::{Kit, Markdown, ScrollBar as _, ScrollBarStyle, TextArea};
 
 use crate::app::QraftApp;
 use crate::catalog::icons;
 use crate::i18n::{Lang, bi};
-use crate::logic::{markdown, office, pdf};
+use crate::logic::{office, pdf};
 use crate::theme::Theme;
 use crate::tools::documents::{self, LoadedDocument};
 use crate::tools::{ToolState, stats};
@@ -47,7 +47,7 @@ pub fn render(
 }
 
 #[allow(clippy::option_if_let_else)] // 三分支视图树比闭包链更直观
-fn pdf_body(_app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
+fn pdf_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
     let doc = match &state.document {
         Some(LoadedDocument::Pdf(doc)) => Some(doc),
         _ => None,
@@ -121,7 +121,7 @@ fn pdf_body(_app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang: 
     let body = if let Some(doc) = doc {
         let meta = metadata_strip(doc, state, theme, lang);
         let pages = pdf_pages_pane(state, doc, theme, kit, lang);
-        let text = pdf_text_pane(state, doc, theme, kit, lang);
+        let text = pdf_text_pane(app, state, doc, theme, kit, lang);
         let split = SplitPane::horizontal(0.22, pages, text)
             .key("pdf-split")
             .min_sizes(180.0, 320.0)
@@ -160,8 +160,8 @@ fn pdf_body(_app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang: 
     page.child(body).child(hint_bar(
         bi(
             lang,
-            "只读模式：不渲染页面位图，不编辑表单或标注",
-            "Read-only: no page bitmaps, forms or annotations",
+            "只读模式：渲染页面位图；表单与标注不编辑",
+            "Read-only: page bitmaps are rendered; forms and annotations are not editable",
         ),
         theme,
     ))
@@ -190,7 +190,7 @@ fn pdf_pages_pane(
             .cursor(rune::Cursor::Pointer)
             .child(
                 rune::text((index + 1).to_string())
-                    .font(ui::SMALL)
+                    .font(ui::small())
                     .color(if active {
                         theme.accent_foreground
                     } else {
@@ -236,7 +236,14 @@ fn pdf_pages_pane(
         )
 }
 
-fn pdf_text_pane(state: &ToolState, doc: &pdf::PdfDoc, theme: &Theme, kit: &Kit, lang: Lang) -> El {
+fn pdf_text_pane(
+    app: &QraftApp,
+    state: &ToolState,
+    doc: &pdf::PdfDoc,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+) -> El {
     let title = format!(
         "{} {} / {}",
         bi(lang, "第", "Page"),
@@ -259,9 +266,28 @@ fn pdf_text_pane(state: &ToolState, doc: &pdf::PdfDoc, theme: &Theme, kit: &Kit,
         theme,
         documents::copy_pdf_page,
     ));
+    let bitmap = state.pdf_page_png.as_ref().and_then(|bytes| {
+        app.image_cache
+            .as_ref()
+            .map(|cache| cache.load(bytes.clone()))
+    });
+    let mut content = col().w_full().grow(1.0).min_h(0.0);
+    if let Some(image) = bitmap {
+        content = content.child(
+            rune::el()
+                .w_full()
+                .h(340.0)
+                .shrink()
+                .padding(10.0)
+                .fill(theme.muted.alpha(0.25))
+                .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
+                .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+        );
+    }
+    content = content.child(area.w_full().grow(1.0).min_h(0.0));
     pane_card(theme)
         .child(pane_header(title, actions, theme))
-        .child(area.w_full().grow(1.0).min_h(0.0))
+        .child(content)
         .child(status_bar(stats(&state.output), theme))
 }
 
@@ -439,7 +465,7 @@ fn sheet_body(
                 .border_sides([0.0, 1.0, 1.0, 0.0], theme.border)
                 .child(
                     rune::text(cell.clone())
-                        .font(ui::SMALL.mono())
+                        .font(ui::small().mono())
                         .color(theme.foreground)
                         .truncate(),
                 );
@@ -530,7 +556,7 @@ fn slides_body(
             .cursor(rune::Cursor::Pointer)
             .child(
                 rune::text((slide_index + 1).to_string())
-                    .font(ui::SMALL)
+                    .font(ui::small())
                     .color(if active {
                         theme.accent_foreground
                     } else {
@@ -576,7 +602,7 @@ fn slides_body(
     for line in &slide.lines {
         content = content.child(
             rune::text(line.clone())
-                .font(ui::BODY)
+                .font(ui::body())
                 .color(theme.foreground)
                 .wrap(),
         );
@@ -637,17 +663,21 @@ fn word_body(word: &office::WordDoc, theme: &Theme, lang: Lang) -> El {
                 .color(theme.foreground)
                 .wrap(),
             office::WordBlock::Paragraph(text) => rune::text(text.clone())
-                .font(ui::BODY)
+                .font(ui::body())
                 .color(theme.foreground)
                 .wrap(),
             office::WordBlock::ListItem(text) => row()
                 .w_full()
                 .items_start()
                 .gap(8.0)
-                .child(rune::text("•").font(ui::BODY).color(theme.muted_foreground))
+                .child(
+                    rune::text("•")
+                        .font(ui::body())
+                        .color(theme.muted_foreground),
+                )
                 .child(
                     rune::text(text.clone())
-                        .font(ui::BODY)
+                        .font(ui::body())
                         .color(theme.foreground)
                         .wrap()
                         .grow(1.0),
@@ -665,7 +695,7 @@ fn word_body(word: &office::WordDoc, theme: &Theme, lang: Lang) -> El {
                                 .border(1.0, theme.border)
                                 .child(
                                     rune::text(cell.clone())
-                                        .font(ui::SMALL)
+                                        .font(ui::small())
                                         .color(theme.foreground)
                                         .wrap(),
                                 ),
@@ -895,7 +925,7 @@ fn markdown_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, la
         .child(source_area.w_full().grow(1.0).min_h(0.0))
         .child(status_bar(stats(&state.input), theme));
 
-    let blocks = documents::markdown_blocks(&state.input.text);
+    let markdown_text = state.input.text.clone();
     let preview_actions = row().child(icon_button_tx(
         "md-copy-source",
         bi(lang, "复制源码", "Copy source"),
@@ -903,7 +933,7 @@ fn markdown_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, la
         theme,
         documents::copy_markdown,
     ));
-    let preview_body = if blocks.is_empty() {
+    let preview_body = if markdown_text.trim().is_empty() {
         empty_state(
             &icons::FileText,
             bi(lang, "在左侧输入 Markdown", "Type Markdown on the left"),
@@ -917,11 +947,12 @@ fn markdown_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, la
             .min_h(0.0)
             .scroll(ScrollSpec::default())
             .child(
-                col()
-                    .w_full()
-                    .gap(10.0)
-                    .padding(18.0)
-                    .children(blocks.iter().map(|block| preview_block(block, theme))),
+                col().w_full().padding(18.0).child(
+                    Markdown::new(markdown_text)
+                        .selectable(true)
+                        .scroll_wide(true)
+                        .build(kit),
+                ),
             )
             .scroll_bar(kit)
     };
@@ -948,183 +979,14 @@ fn markdown_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, la
     page.child(split).child(hint_bar(
         bi(
             lang,
-            "受限预览：Mermaid / KaTeX / 内联 HTML 按源码呈现",
-            "Limited preview: Mermaid / KaTeX / inline HTML render as source",
+            "预览支持 Mermaid 图表与 KaTeX 公式；内联 HTML 按源码呈现",
+            "Preview renders Mermaid diagrams and KaTeX math; inline HTML shows as source",
         ),
         theme,
     ))
 }
 
-/// 预览块渲染。
-fn preview_block(block: &markdown::Block, theme: &Theme) -> El {
-    match block {
-        markdown::Block::Heading { level, runs } => {
-            let style = TextStyle::new(
-                match level {
-                    1 => 26.0,
-                    2 => 22.0,
-                    3 => 19.0,
-                    4 => 17.0,
-                    5 => 15.0,
-                    _ => 14.0,
-                },
-                700.0,
-            );
-            inline_text(runs, style, theme)
-        }
-        markdown::Block::Paragraph(runs) => inline_text(runs, ui::BODY, theme),
-        markdown::Block::Code { language, text } => {
-            let mut card = col()
-                .w_full()
-                .radius(6.0)
-                .fill(theme.muted)
-                .border(1.0, theme.border);
-            if !language.is_empty() {
-                card = card.child(
-                    row()
-                        .w_full()
-                        .px(10.0)
-                        .py(4.0)
-                        .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
-                        .child(
-                            rune::text(language.clone())
-                                .font(TextStyle::new(10.5, 500.0))
-                                .color(theme.muted_foreground),
-                        ),
-                );
-            }
-            card.child(
-                col().w_full().padding(10.0).child(
-                    rune::text(text.clone())
-                        .font(ui::SMALL.mono())
-                        .color(theme.foreground)
-                        .wrap(),
-                ),
-            )
-        }
-        markdown::Block::Quote(inner) => row()
-            .w_full()
-            .items_start()
-            .gap(8.0)
-            .child(rune::el().w(3.0).radius(1.5).fill(theme.primary).h_full())
-            .child(
-                col()
-                    .grow(1.0)
-                    .gap(6.0)
-                    .children(inner.iter().map(|block| preview_block(block, theme))),
-            ),
-        markdown::Block::List {
-            ordered,
-            start,
-            items,
-        } => {
-            let mut list = col().w_full().gap(4.0);
-            for (index, item) in items.iter().enumerate() {
-                let marker = item.checked.map_or_else(
-                    || {
-                        if *ordered {
-                            format!("{}.", start + index as u64)
-                        } else {
-                            "•".to_string()
-                        }
-                    },
-                    |checked| if checked { "☑" } else { "☐" }.to_string(),
-                );
-                list =
-                    list.child(
-                        row()
-                            .w_full()
-                            .items_start()
-                            .gap(8.0)
-                            .child(
-                                rune::text(marker)
-                                    .font(ui::BODY)
-                                    .color(theme.muted_foreground)
-                                    .min_w(16.0),
-                            )
-                            .child(col().grow(1.0).gap(4.0).children(
-                                item.blocks.iter().map(|block| preview_block(block, theme)),
-                            )),
-                    );
-            }
-            list
-        }
-        markdown::Block::Table(table) => {
-            let mut grid = col().w_full();
-            for header_cells in &table.header {
-                let mut header = row().w_full();
-                for cell in header_cells {
-                    header = header.child(table_cell(cell, true, theme));
-                }
-                grid = grid.child(header);
-            }
-            for cells in &table.rows {
-                let mut line = row().w_full();
-                for cell in cells {
-                    line = line.child(table_cell(cell, false, theme));
-                }
-                grid = grid.child(line);
-            }
-            col().w_full().scroll_x().child(grid.min_w(0.0))
-        }
-        markdown::Block::Rule => rune::el().w_full().h(1.0).fill(theme.border),
-        markdown::Block::Html(html) => rune::text(html.clone())
-            .font(ui::SMALL.mono())
-            .color(theme.muted_foreground)
-            .wrap(),
-    }
-}
-
-fn table_cell(text: &str, header: bool, theme: &Theme) -> El {
-    let mut cell = rune::el()
-        .min_w(96.0)
-        .px(8.0)
-        .py(5.0)
-        .border(1.0, theme.border);
-    if header {
-        cell = cell.fill(theme.muted);
-    }
-    cell.child(
-        rune::text(text.to_string())
-            .font(TextStyle::new(11.5, if header { 600.0 } else { 400.0 }))
-            .color(theme.foreground)
-            .wrap(),
-    )
-}
-
-fn inline_text(runs: &[markdown::InlineRun], style: TextStyle, theme: &Theme) -> El {
-    let mut text = String::new();
-    let mut spans = Vec::new();
-    for run in runs {
-        let start = text.len();
-        text.push_str(&run.text);
-        let end = text.len();
-        let mut span = Span::new(start, end);
-        if run.bold {
-            span = span.bold();
-        }
-        if run.italic {
-            span = span.italic();
-        }
-        if run.code {
-            span = span.mono().bg(theme.muted, 2.0).color(theme.foreground);
-        }
-        if run.strike {
-            span = span.color(theme.muted_foreground);
-        }
-        if run.link.is_some() {
-            span = span.color(theme.primary).underline(theme.primary);
-        }
-        spans.push(span);
-    }
-    rune::text(text)
-        .font(style)
-        .color(theme.foreground)
-        .wrap()
-        .spans(spans)
-}
-
-/// 顶部工具条：动作区 + 右侧状态。
+/// 顶部工具条/// 顶部工具条：动作区 + 右侧状态。
 fn toolbar(theme: &Theme, actions: El, status: Option<String>) -> El {
     let mut bar = row()
         .w_full()
@@ -1305,7 +1167,7 @@ fn pane_header(title: String, actions: El, theme: &Theme) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
         .child(
             rune::text(title)
-                .font(ui::SMALL_MEDIUM)
+                .font(ui::small_medium())
                 .color(theme.foreground)
                 .grow(1.0)
                 .min_w(0.0)
@@ -1349,7 +1211,7 @@ fn error_banner(message: &str, theme: &Theme) -> El {
         .child(glyph(&icons::CircleAlert, 14.0, theme.destructive))
         .child(
             rune::text(message.to_string())
-                .font(ui::BODY)
+                .font(ui::body())
                 .color(theme.destructive)
                 .wrap(),
         )
@@ -1386,13 +1248,13 @@ fn empty_state(icon: &'static rune::Icon, title: &str, hint: &str, theme: &Theme
         .child(glyph(icon, 32.0, theme.muted_foreground))
         .child(
             rune::text(title.to_string())
-                .font(ui::BODY_MEDIUM)
+                .font(ui::body_medium())
                 .color(theme.foreground),
         );
     if !hint.is_empty() {
         content = content.child(
             rune::text(hint.to_string())
-                .font(ui::SMALL)
+                .font(ui::small())
                 .color(theme.muted_foreground)
                 .wrap()
                 .max_w(420.0),

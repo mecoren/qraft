@@ -58,6 +58,30 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, cx: &Cx<QraftApp>) -> E
         rune::el().absolute(0.0, 0.0)
     };
 
+    let popout = if app.page == Page::Tool && !app.popout {
+        rune::el()
+            .key("titlebar-popout")
+            .role("button")
+            .label(crate::i18n::bi(
+                app.lang,
+                "在新窗口打开",
+                "Open in new window",
+            ))
+            .focusable(true)
+            .size(26.0, 24.0)
+            .center()
+            .radius(4.0)
+            .hover(theme.foreground.alpha(0.08))
+            .on_press(|app: &mut QraftApp| {
+                if let Some(tool_id) = app.current_tool {
+                    app.open_popout(tool_id);
+                }
+            })
+            .child(glyph(&icons::ExternalLink, 13.0, theme.muted_foreground))
+    } else {
+        rune::el()
+    };
+
     col()
         .key("titlebar")
         .w_full()
@@ -80,6 +104,7 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, cx: &Cx<QraftApp>) -> E
                         .child(brand),
                 )
                 .child(rune::el().grow(1.0).h_full())
+                .child(popout)
                 .child(rune::el().w(trailing).h_full()),
         )
 }

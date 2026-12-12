@@ -47,7 +47,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         list = list.child(
             col().w_full().h(140.0).center().child(
                 rune::text(bi(lang, "没有匹配的命令", "No matching commands"))
-                    .font(ui::BODY)
+                    .font(ui::body())
                     .color(theme.muted_foreground),
             ),
         );

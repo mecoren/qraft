@@ -15,7 +15,9 @@ pub mod media;
 pub mod run;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Instant;
 
 use rune::{AppHandle, TextEdit, Tx};
@@ -51,6 +53,14 @@ pub struct Outcome {
     pub preview: Preview,
 }
 
+/// JSON 类工具的多文档标签快照。
+#[derive(Clone, Debug, Default)]
+pub struct DocumentTab {
+    pub title: String,
+    pub text: String,
+    pub output: String,
+}
+
 /// 单个工具的会话状态。
 pub struct ToolState {
     pub id: &'static str,
@@ -78,12 +88,27 @@ pub struct ToolState {
     pub document_ext: String,
     /// PDF 当前页 / Office 当前工作表与幻灯片。
     pub page_index: usize,
+    /// PDF 当前页的位图（PNG 字节）。
+    pub pdf_page_png: Option<Vec<u8>>,
     pub sheet_index: usize,
     pub slide_index: usize,
     /// Markdown 最近一次保存的正文（脏标记）。
     pub saved_text: String,
     /// 左右分栏比例（拖动后保留，双击分隔条复位 0.5）。
     pub split_ratio: f32,
+    /// 文件拖入时输入区高亮。
+    pub drop_hover: bool,
+    /// 当前执行进度（0–100；100 表示完成/不确定）。
+    pub progress: Arc<AtomicU8>,
+    /// 当前执行的取消标志。
+    pub cancel: Option<Arc<AtomicBool>>,
+    /// 执行代次：取消或重跑后旧结果不回写。
+    pub run_token: u64,
+    /// 输出区「发送到」下拉是否展开。
+    pub send_open: bool,
+    /// JSON 类工具的多文档标签。
+    pub docs: Vec<DocumentTab>,
+    pub active_doc: usize,
 }
 
 impl ToolState {
@@ -139,10 +164,25 @@ impl ToolState {
             document_bytes: 0,
             document_ext: String::new(),
             page_index: 0,
+            pdf_page_png: None,
             sheet_index: 0,
             slide_index: 0,
             saved_text: String::new(),
             split_ratio: 0.5,
+            drop_hover: false,
+            progress: Arc::new(AtomicU8::new(0)),
+            cancel: None,
+            run_token: 0,
+            send_open: false,
+            docs: if fields::document_tabs(id) {
+                vec![DocumentTab {
+                    title: "JSON 1".to_string(),
+                    ..DocumentTab::default()
+                }]
+            } else {
+                Vec::new()
+            },
+            active_doc: 0,
         }
     }
 
@@ -166,6 +206,14 @@ impl ToolState {
 
     /// 清空输入与输出。
     pub fn clear(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.run_token = self.run_token.wrapping_add(1);
+        self.running = false;
+        self.progress.store(0, Ordering::Relaxed);
+        self.drop_hover = false;
+        self.send_open = false;
         self.file = None;
         self.input = TextEdit::new("");
         self.output = TextEdit::new("");
@@ -177,9 +225,89 @@ impl ToolState {
         self.document_bytes = 0;
         self.document_ext.clear();
         self.page_index = 0;
+        self.pdf_page_png = None;
         self.sheet_index = 0;
         self.slide_index = 0;
         self.saved_text.clear();
+        for doc in &mut self.docs {
+            doc.text.clear();
+            doc.output.clear();
+        }
+    }
+
+    /// 取消正在执行的任务；旧代次的结果会被丢弃。
+    pub fn cancel_run(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.run_token = self.run_token.wrapping_add(1);
+        self.running = false;
+        self.progress.store(0, Ordering::Relaxed);
+    }
+
+    /// 把当前输入/输出写回活动 JSON 文档标签。
+    pub fn stash_doc(&mut self) {
+        let Some(doc) = self.docs.get_mut(self.active_doc) else {
+            return;
+        };
+        doc.text.clone_from(&self.input.text);
+        doc.output.clone_from(&self.output_text);
+    }
+
+    /// 切到指定 JSON 文档标签，先保存当前标签的快照。
+    pub fn switch_doc(&mut self, index: usize) {
+        if index >= self.docs.len() || index == self.active_doc {
+            return;
+        }
+        self.stash_doc();
+        self.active_doc = index;
+        let (text, output) = {
+            let doc = &self.docs[index];
+            (doc.text.clone(), doc.output.clone())
+        };
+        self.input = TextEdit::new(text);
+        self.output = TextEdit::new(output.clone());
+        self.output_text = output;
+        self.status = None;
+        self.error = None;
+    }
+
+    /// 新建 JSON 文档标签。
+    pub fn new_doc(&mut self) {
+        self.stash_doc();
+        let title = format!("JSON {}", self.docs.len() + 1);
+        self.docs.push(DocumentTab {
+            title,
+            ..DocumentTab::default()
+        });
+        self.active_doc = self.docs.len() - 1;
+        self.input = TextEdit::new("");
+        self.output = TextEdit::new("");
+        self.output_text.clear();
+        self.status = None;
+        self.error = None;
+    }
+
+    /// 关闭 JSON 文档标签；至少保留一个。
+    pub fn close_doc(&mut self, index: usize) {
+        if self.docs.len() <= 1 || index >= self.docs.len() {
+            return;
+        }
+        self.stash_doc();
+        self.docs.remove(index);
+        if self.active_doc >= index {
+            self.active_doc = self.active_doc.saturating_sub(1);
+        }
+        self.active_doc = self.active_doc.min(self.docs.len() - 1);
+        let (text, output) = {
+            let doc = &self.docs[self.active_doc];
+            (doc.text.clone(), doc.output.clone())
+        };
+        self.input = TextEdit::new(text);
+        self.output = TextEdit::new(output.clone());
+        self.output_text = output;
+        self.status = None;
+        self.error = None;
     }
 
     /// 执行前快照：把数值/文本控件的最新值并回参数表。
@@ -264,6 +392,15 @@ pub fn execute_current(app: &mut QraftApp) {
     let values = state.snapshot_values();
     let file = state.file.clone();
     let tool_id = state.id;
+    if let Some(doc) = state.docs.get_mut(state.active_doc) {
+        doc.text.clone_from(&state.input.text);
+    }
+    let token = state.run_token.wrapping_add(1);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let progress = Arc::new(AtomicU8::new(0));
+    state.run_token = token;
+    state.cancel = Some(Arc::clone(&cancel));
+    state.progress = Arc::clone(&progress);
     state.running = true;
     state.error = None;
     state.status = None;
@@ -271,13 +408,14 @@ pub fn execute_current(app: &mut QraftApp) {
 
     let spawned = rune::task::spawn("qraft tool execution", move || {
         let started = Instant::now();
-        let result = run::execute(tool_id, &input, &values, file.as_deref());
+        let control = run::RunControl::new(Arc::clone(&cancel), Arc::clone(&progress));
+        let result = run::execute_controlled(tool_id, &input, &values, file.as_deref(), &control);
         let duration_ms = started.elapsed().as_millis() as u64;
         if let Ok(outcome) = &result {
             prefs::append_history(tool_id, &input, &outcome.text, duration_ms);
         }
         if let Some(handle) = handle {
-            apply_result(&handle, tool_id, result);
+            apply_result(&handle, tool_id, token, result);
         }
     });
     if spawned.is_err()
@@ -293,13 +431,19 @@ pub fn execute_current(app: &mut QraftApp) {
 fn apply_result(
     handle: &AppHandle<QraftApp>,
     tool_id: &'static str,
+    token: u64,
     result: Result<Outcome, String>,
 ) {
     handle.update(move |app, tx| {
         let Some(state) = app.tools.get_mut(tool_id) else {
             return;
         };
+        if state.run_token != token {
+            return;
+        }
         state.running = false;
+        state.cancel = None;
+        state.progress.store(0, Ordering::Relaxed);
         match result {
             Ok(outcome) => {
                 state.output_text.clone_from(&outcome.text);
@@ -308,13 +452,31 @@ fn apply_result(
                 state.preview = outcome.preview;
                 state.error = None;
             }
+            Err(error) if error == run::CANCELLED => {
+                state.status = None;
+                state.error = None;
+            }
             Err(error) => {
                 state.error = Some(error);
                 state.status = None;
             }
         }
+        if let Some(doc) = state.docs.get_mut(state.active_doc) {
+            doc.output.clone_from(&state.output_text);
+            doc.text.clone_from(&state.input.text);
+        }
         tx.instant();
     });
+}
+
+/// 取消当前工具的后台执行。
+pub fn cancel_current(app: &mut QraftApp) {
+    let Some(tool_id) = app.current_tool else {
+        return;
+    };
+    if let Some(state) = app.tools.get_mut(tool_id) {
+        state.cancel_run();
+    }
 }
 
 /// 复制当前工具输出。

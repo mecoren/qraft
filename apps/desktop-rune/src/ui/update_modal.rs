@@ -1,0 +1,288 @@
+//! 更新模态：展示版本、下载进度并启动官方安装包。
+
+use rune::{Cx, El, col, row};
+use rune_kit::{Kit, Progress};
+
+use crate::app::QraftApp;
+use crate::catalog::icons;
+use crate::i18n::{Lang, bi};
+use crate::theme::Theme;
+use crate::ui::{self, glyph};
+use crate::update::{UpdateDownload, UpdateStatus};
+
+pub fn render(
+    app: &QraftApp,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    cx: &Cx<QraftApp>,
+) -> Option<El> {
+    if !app.update_modal {
+        return None;
+    }
+    let UpdateStatus::Available(info) = &app.update else {
+        return None;
+    };
+    let (window_width, window_height) = cx.window_size();
+    let width = (window_width - 32.0).clamp(320.0, 448.0);
+    let max_height = (window_height - 32.0).max(0.0);
+
+    let detail = info.notes.clone().unwrap_or_default();
+    let mut body = col()
+        .w_full()
+        .gap(10.0)
+        .child(
+            row()
+                .items_center()
+                .gap(10.0)
+                .child(ui::icon_box(
+                    &icons::Download,
+                    38.0,
+                    18.0,
+                    theme.primary.alpha(if theme.light { 0.1 } else { 0.16 }),
+                    theme.primary,
+                ))
+                .child(
+                    col()
+                        .gap(2.0)
+                        .child(
+                            rune::text(bi(lang, "安装更新", "Install update"))
+                                .font(ui::body_medium())
+                                .color(theme.foreground),
+                        )
+                        .child(
+                            rune::text(format!(
+                                "v{} → v{}",
+                                env!("CARGO_PKG_VERSION"),
+                                info.version
+                            ))
+                            .font(ui::small())
+                            .color(theme.muted_foreground),
+                        ),
+                ),
+        )
+        .child(
+            rune::text(bi(
+                lang,
+                "下载 GitHub Releases 的官方安装包并启动安装；安装期间当前窗口会关闭。",
+                "Downloads the official GitHub Releases installer and launches it; this window closes during installation.",
+            ))
+            .font(ui::small())
+            .color(theme.muted_foreground)
+            .wrap(),
+        );
+    if !detail.is_empty() {
+        body = body.child(
+            col()
+                .w_full()
+                .max_h(140.0)
+                .radius(6.0)
+                .fill(theme.muted.alpha(0.4))
+                .padding(10.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(
+                    rune::text(detail)
+                        .font(ui::small())
+                        .color(theme.foreground)
+                        .wrap(),
+                ),
+        );
+    }
+
+    let mut actions = row().items_center().gap(8.0).justify_end();
+    let url = info.url.clone();
+    match &app.update_download {
+        UpdateDownload::Idle => {
+            body = body.child(
+                rune::text(bi(
+                    lang,
+                    "更新包仅从 qraft 官方 Releases 下载，不读取其他地址。",
+                    "The update package is downloaded only from Qraft's official Releases.",
+                ))
+                .font(ui::small())
+                .color(theme.muted_foreground)
+                .wrap(),
+            );
+            if let Some(url) = url {
+                actions = actions.child(
+                    row()
+                        .h(28.0)
+                        .px(12.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(theme.primary)
+                        .cursor(rune::Cursor::Pointer)
+                        .child(
+                            rune::text(bi(lang, "下载并安装", "Download and install"))
+                                .font(ui::small_medium())
+                                .color(theme.primary_foreground),
+                        )
+                        .on_press(move |app: &mut QraftApp| {
+                            crate::update::download(app.handle.clone(), url.clone());
+                        }),
+                );
+            }
+        }
+        UpdateDownload::Downloading(percent) => {
+            body = body.child(
+                col()
+                    .w_full()
+                    .gap(6.0)
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_between()
+                            .child(
+                                rune::text(bi(lang, "正在下载…", "Downloading…"))
+                                    .font(ui::small())
+                                    .color(theme.foreground),
+                            )
+                            .child(
+                                rune::text(format!("{percent}%"))
+                                    .font(ui::small().mono())
+                                    .color(theme.muted_foreground),
+                            ),
+                    )
+                    .child(Progress::new(Some(f32::from(*percent) / 100.0)).build(kit)),
+            );
+        }
+        UpdateDownload::Ready(path) => {
+            let path = path.clone();
+            body = body.child(
+                rune::text(bi(
+                    lang,
+                    "下载完成。点击「安装并重启」将运行官方安装包。",
+                    "Download complete. Selecting Install and restart runs the official installer.",
+                ))
+                .font(ui::small())
+                .color(theme.success)
+                .wrap(),
+            );
+            actions = actions.child(
+                row()
+                    .h(28.0)
+                    .px(12.0)
+                    .center()
+                    .radius(6.0)
+                    .fill(theme.primary)
+                    .cursor(rune::Cursor::Pointer)
+                    .child(
+                        rune::text(bi(lang, "安装并重启", "Install and restart"))
+                            .font(ui::small_medium())
+                            .color(theme.primary_foreground),
+                    )
+                    .on_press(move |app: &mut QraftApp| {
+                        crate::update::install(app.handle.clone(), &path);
+                    }),
+            );
+        }
+        UpdateDownload::Installing => {
+            body = body.child(
+                rune::text(bi(lang, "正在启动安装程序…", "Starting the installer…"))
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+            );
+        }
+        UpdateDownload::Failed(error) => {
+            body = body.child(
+                rune::text(format!(
+                    "{}: {error}",
+                    bi(lang, "下载失败", "Download failed")
+                ))
+                .font(ui::small())
+                .color(theme.destructive)
+                .wrap(),
+            );
+            if let Some(url) = url {
+                actions = actions.child(
+                    row()
+                        .h(28.0)
+                        .px(12.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(theme.primary)
+                        .cursor(rune::Cursor::Pointer)
+                        .child(
+                            rune::text(bi(lang, "重试", "Retry"))
+                                .font(ui::small_medium())
+                                .color(theme.primary_foreground),
+                        )
+                        .on_press(move |app: &mut QraftApp| {
+                            crate::update::download(app.handle.clone(), url.clone());
+                        }),
+                );
+            }
+        }
+    }
+    actions = actions.child(
+        row()
+            .h(28.0)
+            .px(12.0)
+            .center()
+            .radius(6.0)
+            .fill(theme.muted)
+            .cursor(rune::Cursor::Pointer)
+            .child(
+                rune::text(bi(lang, "取消", "Cancel"))
+                    .font(ui::small_medium())
+                    .color(theme.foreground),
+            )
+            .on_press(|app: &mut QraftApp| app.update_modal = false),
+    );
+    body = body.child(actions);
+
+    let scrim = rune::el()
+        .key("update-scrim")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(ui::scrim(theme))
+        .on_press(|app: &mut QraftApp| app.update_modal = false);
+    let surface = col()
+        .key("update-modal")
+        .w(width)
+        .max_h(max_height)
+        .radius(12.0)
+        .fill(theme.background)
+        .border(1.0, theme.border)
+        .box_shadow(Theme::overlay_shadow())
+        .on_press(|_: &mut QraftApp| {})
+        .child(
+            row()
+                .w_full()
+                .h(44.0)
+                .items_center()
+                .justify_between()
+                .px(16.0)
+                .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
+                .child(
+                    rune::text(bi(lang, "应用更新", "App update"))
+                        .font(ui::body_medium())
+                        .color(theme.foreground),
+                )
+                .child(
+                    rune::el()
+                        .key("update-close")
+                        .role("button")
+                        .label(bi(lang, "关闭", "Close"))
+                        .focusable(true)
+                        .size(24.0, 24.0)
+                        .center()
+                        .radius(4.0)
+                        .hover(theme.foreground.alpha(0.08))
+                        .on_press(|app: &mut QraftApp| app.update_modal = false)
+                        .child(glyph(&icons::X, 13.0, theme.muted_foreground)),
+                ),
+        )
+        .child(col().w_full().padding(16.0).gap(12.0).child(body));
+    Some(
+        col()
+            .key("update-overlay")
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .center()
+            .child(scrim)
+            .child(surface),
+    )
+}

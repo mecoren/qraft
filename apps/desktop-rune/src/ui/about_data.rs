@@ -45,7 +45,7 @@ pub fn changelog(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
                             .gap(8.0)
                             .child(
                                 rune::text(format!("v{}", version.version))
-                                    .font(ui::TITLE)
+                                    .font(ui::title())
                                     .color(theme.foreground),
                             )
                             .child(
@@ -121,7 +121,7 @@ pub fn changelog(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         .gap(12.0)
         .child(
             rune::text(bi(lang, "更新日志", "Changelog"))
-                .font(ui::H2)
+                .font(ui::h2())
                 .color(theme.foreground),
         )
         .child(list)
@@ -147,7 +147,7 @@ pub fn licenses(_app: &QraftApp, theme: &Theme, lang: Lang) -> El {
             .py(8.0)
             .child(
                 rune::text(license.name)
-                    .font(ui::BODY_MEDIUM)
+                    .font(ui::body_medium())
                     .color(theme.foreground)
                     .grow(1.0),
             )
@@ -169,7 +169,7 @@ pub fn licenses(_app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         .gap(12.0)
         .child(
             rune::text(bi(lang, "第三方许可", "Third-party licenses"))
-                .font(ui::H2)
+                .font(ui::h2())
                 .color(theme.foreground),
         )
         .child(
@@ -178,7 +178,7 @@ pub fn licenses(_app: &QraftApp, theme: &Theme, lang: Lang) -> El {
                 "全部依赖均为宽松许可。",
                 "All dependencies use permissive licenses.",
             ))
-            .font(ui::SMALL)
+            .font(ui::small())
             .color(theme.muted_foreground),
         )
         .child(list)
@@ -225,7 +225,7 @@ pub fn components(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                             .gap(8.0)
                             .child(
                                 rune::text(component.name)
-                                    .font(ui::BODY_MEDIUM)
+                                    .font(ui::body_medium())
                                     .color(theme.foreground),
                             )
                             .child(
@@ -259,7 +259,7 @@ pub fn components(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
         .gap(12.0)
         .child(
             rune::text(bi(lang, "开源组件", "Open-source components"))
-                .font(ui::H2)
+                .font(ui::h2())
                 .color(theme.foreground),
         )
         .child(
@@ -268,7 +268,7 @@ pub fn components(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                 "全部依赖均为宽松许可，完整清单见 THIRD-PARTY-NOTICES。",
                 "All dependencies use permissive licenses; see THIRD-PARTY-NOTICES.",
             ))
-            .font(ui::SMALL)
+            .font(ui::small())
             .color(theme.muted_foreground),
         )
         .child(row().w_full().items_center().child(picker))

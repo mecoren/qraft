@@ -42,12 +42,12 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
                         .gap(8.0)
                         .child(
                             rune::text(bi(lang, "欢迎使用 Qraft", "Welcome to Qraft"))
-                                .font(ui::HERO)
+                                .font(ui::hero())
                                 .color(theme.foreground),
                         )
                         .child(
                             rune::text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                                .font(ui::LABEL)
+                                .font(ui::label())
                                 .color(theme.muted_foreground),
                         ),
                 ),
@@ -58,7 +58,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
                 "本地优先的开发者工具箱 —— 离线可用、零遥测",
                 "A local-first developer toolbox — offline, zero telemetry",
             ))
-            .font(ui::BODY)
+            .font(ui::body())
             .color(theme.muted_foreground),
         );
 
@@ -165,7 +165,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
                         )
                         .child(
                             rune::text(entries_count(*category).to_string())
-                                .font(ui::LABEL)
+                                .font(ui::label())
                                 .color(theme.muted_foreground)
                                 .ml(4.0),
                         ),
@@ -246,7 +246,7 @@ fn feedback_bar(lang: Lang, theme: &Theme) -> El {
                         "找不到想要的东西？在 GitHub 上提出功能请求",
                         "Missing something? Request a feature on GitHub",
                     ))
-                    .font(ui::LABEL)
+                    .font(ui::label())
                     .color(theme.muted_foreground),
                 ),
         )
@@ -267,7 +267,7 @@ fn feedback_bar(lang: Lang, theme: &Theme) -> El {
                 })
                 .child(
                     rune::text(bi(lang, "提出想法", "Suggest an idea"))
-                        .font(ui::LABEL)
+                        .font(ui::label())
                         .color(theme.foreground),
                 ),
         )

@@ -521,6 +521,33 @@ fn hash_file_hashes_bytes() {
 }
 
 #[test]
+fn hash_source_chooses_text_or_file() {
+    let dir = temp_dir("hash-source");
+    let path = dir.join("abc.txt");
+    std::fs::write(&path, b"file-bytes").expect("write");
+    let text = run::execute(
+        "hash_calculator",
+        "abc",
+        &values(&[("source", json!("text")), ("encoding", json!("hex"))]),
+        Some(&path),
+    )
+    .expect("text source");
+    assert_eq!(
+        text.text.lines().nth(2).unwrap().split_whitespace().nth(1),
+        Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    );
+    let file = run::execute(
+        "hash_calculator",
+        "abc",
+        &values(&[("source", json!("file")), ("encoding", json!("hex"))]),
+        Some(&path),
+    )
+    .expect("file source");
+    assert_ne!(file.text, text.text);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn invalid_certificate_reports_an_error() {
     let error = run::execute(
         "certificate_decoder",
@@ -563,4 +590,22 @@ fn qr_svg_is_crisp_vector() {
     assert!(svg.contains("fill=\"#000000\""));
     assert!(svg.matches("h1v1h-1z").count() > 10);
     assert!(run::qr_svg("", &values(&[])).is_err());
+}
+
+#[test]
+fn json_document_tabs_keep_independent_text_and_output() {
+    let mut state = super::ToolState::new("json_formatter");
+    state.input = rune::TextEdit::new("{\"a\":1}");
+    state.output_text = "A".to_string();
+    state.new_doc();
+    assert_eq!(state.docs.len(), 2);
+    assert_eq!(state.input.text, "");
+    state.input = rune::TextEdit::new("{\"b\":2}");
+    state.output_text = "B".to_string();
+    state.switch_doc(0);
+    assert_eq!(state.input.text, "{\"a\":1}");
+    assert_eq!(state.output_text, "A");
+    state.close_doc(0);
+    assert_eq!(state.docs.len(), 1);
+    assert_eq!(state.input.text, "{\"b\":2}");
 }

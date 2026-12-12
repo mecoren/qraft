@@ -4,6 +4,8 @@
 //! 或 `crate::logic` 的同语义纯逻辑。UI 不参与规则。
 
 use std::io::{Read as _, Write as _};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE};
@@ -15,6 +17,44 @@ use crate::tools::media;
 use crate::tools::{Outcome, Preview};
 
 type Values = std::collections::BTreeMap<&'static str, Value>;
+
+/// 取消时返回的错误文本；UI 识别后不改写为失败。
+pub const CANCELLED: &str = "__qraft_cancelled__";
+
+/// 一次后台执行的取消/进度句柄。
+#[derive(Clone, Default)]
+pub struct RunControl {
+    cancel: Arc<AtomicBool>,
+    progress: Arc<AtomicU8>,
+}
+
+impl RunControl {
+    pub fn new(cancel: Arc<AtomicBool>, progress: Arc<AtomicU8>) -> Self {
+        Self { cancel, progress }
+    }
+
+    /// 无取消需求的同步调用（测试 / 单次执行）。
+    #[cfg(test)]
+    pub fn detached() -> Self {
+        Self::default()
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    pub fn set_progress(&self, percent: u8) {
+        self.progress.store(percent.min(100), Ordering::Relaxed);
+    }
+
+    fn ensure_running(&self) -> Result<(), String> {
+        if self.cancelled() {
+            Err(CANCELLED.to_string())
+        } else {
+            Ok(())
+        }
+    }
+}
 
 fn param_str<'a>(values: &'a Values, key: &str) -> &'a str {
     values.get(key).and_then(Value::as_str).unwrap_or_default()
@@ -40,18 +80,36 @@ fn ok(text: impl Into<String>) -> Result<Outcome, String> {
     })
 }
 
-/// 执行入口。
+/// 执行入口（无取消/进度需求）。
 ///
 /// # Errors
 ///
 /// 输入非法、格式解析失败或工具尚未接入时返回可展示的错误。
+#[cfg(test)]
 pub fn execute(
     id: &str,
     input: &str,
     values: &Values,
     file: Option<&std::path::Path>,
 ) -> Result<Outcome, String> {
-    match id {
+    execute_controlled(id, input, values, file, &RunControl::detached())
+}
+
+/// 执行入口，支持取消与进度回写。
+///
+/// # Errors
+///
+/// 输入非法、格式解析失败、任务被取消或工具尚未接入时返回可展示的错误。
+pub fn execute_controlled(
+    id: &str,
+    input: &str,
+    values: &Values,
+    file: Option<&std::path::Path>,
+    control: &RunControl,
+) -> Result<Outcome, String> {
+    control.ensure_running()?;
+    control.set_progress(0);
+    let outcome = match id {
         "base64_codec" => base64(input, values, file),
         "gzip_codec" => gzip(input, values),
         "html_codec" => html(input, values),
@@ -64,7 +122,7 @@ pub fn execute(
         "xml_formatter" => xml(input, values),
         "yaml_formatter" => yaml(input, values),
         "toml_formatter" => toml(input),
-        "hash_calculator" => hash(input, values, file),
+        "hash_calculator" => hash(input, values, file, control),
         "lorem_ipsum" => lorem(values),
         "password_generator" => password(values),
         "qrcode_tool" => qrcode(input, values),
@@ -97,7 +155,10 @@ pub fn execute(
         "video_to_gif" => media::video_to_gif(file, values),
         "text_editor" => ok(input.to_string()),
         other => Err(format!("unknown tool '{other}'")),
-    }
+    };
+    control.ensure_running()?;
+    control.set_progress(100);
+    outcome
 }
 
 fn base64(input: &str, values: &Values, file: Option<&std::path::Path>) -> Result<Outcome, String> {
@@ -433,28 +494,29 @@ fn toml(input: &str) -> Result<Outcome, String> {
     ok(output.text)
 }
 
-fn hash(input: &str, values: &Values, file: Option<&std::path::Path>) -> Result<Outcome, String> {
+fn hash(
+    input: &str,
+    values: &Values,
+    file: Option<&std::path::Path>,
+    control: &RunControl,
+) -> Result<Outcome, String> {
     let encoding = param_str(values, "encoding");
     let uppercase = param_bool(values, "uppercase");
+    let source = param_str(values, "source");
+    let use_file = source == "file" || (source.is_empty() && file.is_some());
+
+    if use_file {
+        let path = file.ok_or_else(|| "choose a file first".to_string())?;
+        return hash_file(path, encoding, uppercase, control);
+    }
+
     let mut lines = Vec::new();
     for algorithm in ["md5", "sha1", "sha256", "sha512", "blake3"] {
-        let output = if let Some(path) = file {
-            backend::run(
-                "hash_calculator",
-                None,
-                Some(&path.display().to_string()),
-                std::collections::HashMap::from([(
-                    "algorithm".to_string(),
-                    Value::String(algorithm.to_string()),
-                )]),
-            )?
-        } else {
-            backend::run_text(
-                "hash_calculator",
-                input,
-                &[("algorithm", Value::String(algorithm.to_string()))],
-            )?
-        };
+        let output = backend::run_text(
+            "hash_calculator",
+            input,
+            &[("algorithm", Value::String(algorithm.to_string()))],
+        )?;
         let mut value = output.text;
         if encoding == "base64" {
             let bytes = hex::decode(&value).map_err(|error| error.to_string())?;
@@ -464,7 +526,90 @@ fn hash(input: &str, values: &Values, file: Option<&std::path::Path>) -> Result<
         }
         lines.push(format!("{}  {}", algorithm.to_uppercase(), value));
     }
-    ok(lines.join("\n"))
+    Ok(Outcome {
+        text: lines.join("\n"),
+        status: Some(format!("{} B · 5 algorithms", input.len())),
+        preview: Preview::None,
+    })
+}
+
+/// 单次读取文件，同时更新五种哈希，按块回写进度并响应取消。
+fn hash_file(
+    path: &std::path::Path,
+    encoding: &str,
+    uppercase: bool,
+    control: &RunControl,
+) -> Result<Outcome, String> {
+    use md5::Md5;
+    use sha1::Sha1;
+    use sha2::{Digest as _, Sha256, Sha512};
+
+    let started = std::time::Instant::now();
+    let mut file =
+        std::fs::File::open(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let total = file.metadata().map_or(0, |meta| meta.len());
+    if total == 0 {
+        return Err("file is empty".to_string());
+    }
+    let mut md5 = Md5::new();
+    let mut sha1 = Sha1::new();
+    let mut sha256 = Sha256::new();
+    let mut sha512 = Sha512::new();
+    let mut blake3 = blake3::Hasher::new();
+    let mut buffer = vec![0_u8; 1024 * 1024];
+    let mut read = 0_u64;
+    loop {
+        if control.cancelled() {
+            return Err(CANCELLED.to_string());
+        }
+        let count = file
+            .read(&mut buffer)
+            .map_err(|error| format!("read {}: {error}", path.display()))?;
+        if count == 0 {
+            break;
+        }
+        let chunk = &buffer[..count];
+        md5.update(chunk);
+        sha1.update(chunk);
+        sha256.update(chunk);
+        sha512.update(chunk);
+        blake3.update(chunk);
+        read += count as u64;
+        control.set_progress(((read.saturating_mul(100)) / total).min(99) as u8);
+    }
+    if read == 0 {
+        return Err("file is empty".to_string());
+    }
+
+    let values = [
+        ("MD5", hex::encode(md5.finalize())),
+        ("SHA1", hex::encode(sha1.finalize())),
+        ("SHA256", hex::encode(sha256.finalize())),
+        ("SHA512", hex::encode(sha512.finalize())),
+        ("BLAKE3", blake3.finalize().to_hex().to_string()),
+    ];
+    let mut lines = Vec::with_capacity(values.len());
+    for (algorithm, value) in values {
+        let value = if encoding == "base64" {
+            let bytes = hex::decode(&value).map_err(|error| error.to_string())?;
+            STANDARD.encode(bytes)
+        } else if uppercase {
+            value.to_uppercase()
+        } else {
+            value
+        };
+        lines.push(format!("{algorithm}  {value}"));
+    }
+    control.set_progress(100);
+    Ok(Outcome {
+        text: lines.join("\n"),
+        status: Some(format!(
+            "{} B · {} ms",
+            total,
+            started.elapsed().as_millis()
+        )),
+        preview: Preview::None,
+    })
 }
 
 fn lorem(values: &Values) -> Result<Outcome, String> {

@@ -15,7 +15,10 @@ pub mod sidebar;
 pub mod titlebar;
 pub mod toast;
 pub mod tool_panel;
+pub mod update_modal;
 pub mod welcome;
+
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use rune::{Color, El, Icon, Spring, TextStyle};
 
@@ -34,15 +37,55 @@ pub const CAPTION_WIDTH: f32 = 46.0;
 /// 三段窗控总宽。
 pub const CAPTION_INSET: f32 = CAPTION_WIDTH * 3.0;
 
-/// 常用字号/字重（与 Tauri Tailwind 档位对齐）。
-pub const HERO: TextStyle = TextStyle::new(26.0, 700.0).lh(36.4);
-pub const H2: TextStyle = TextStyle::new(16.0, 600.0).lh(22.4);
-pub const TITLE: TextStyle = TextStyle::new(14.0, 600.0).lh(19.6);
-pub const BODY: TextStyle = TextStyle::new(13.0, 400.0).lh(18.2);
-pub const BODY_MEDIUM: TextStyle = TextStyle::new(13.0, 500.0).lh(18.2);
-pub const LABEL: TextStyle = TextStyle::new(12.0, 500.0).lh(16.8);
-pub const SMALL: TextStyle = TextStyle::new(11.5, 400.0).lh(16.1);
-pub const SMALL_MEDIUM: TextStyle = TextStyle::new(11.5, 500.0).lh(16.1);
+/// 全局字重档位（300–700），由 `QraftApp::prefs.font_weight` 每帧同步。
+static FONT_WEIGHT: AtomicU16 = AtomicU16::new(400);
+
+/// 设置界面字重；映射到 `TextStyle` 的基准偏移。
+pub fn set_font_weight(weight: &str) {
+    let value = match weight {
+        "light" => 300,
+        "medium" => 500,
+        "semibold" => 600,
+        "bold" => 700,
+        _ => 400,
+    };
+    FONT_WEIGHT.store(value, Ordering::Relaxed);
+}
+
+fn weighted(base: f32) -> f32 {
+    let target = f32::from(FONT_WEIGHT.load(Ordering::Relaxed));
+    (base + target - 400.0).clamp(200.0, 900.0)
+}
+
+fn text_style(size: f32, weight: f32, line_height: f32) -> TextStyle {
+    TextStyle::new(size, weighted(weight)).lh(line_height)
+}
+
+/// 常用字号/字重（与 Tauri Tailwind 档位对齐）；字重跟随设置偏移。
+pub fn hero() -> TextStyle {
+    text_style(26.0, 700.0, 36.4)
+}
+pub fn h2() -> TextStyle {
+    text_style(16.0, 600.0, 22.4)
+}
+pub fn title() -> TextStyle {
+    text_style(14.0, 600.0, 19.6)
+}
+pub fn body() -> TextStyle {
+    text_style(13.0, 400.0, 18.2)
+}
+pub fn body_medium() -> TextStyle {
+    text_style(13.0, 500.0, 18.2)
+}
+pub fn label() -> TextStyle {
+    text_style(12.0, 500.0, 16.8)
+}
+pub fn small() -> TextStyle {
+    text_style(11.5, 400.0, 16.1)
+}
+pub fn small_medium() -> TextStyle {
+    text_style(11.5, 500.0, 16.1)
+}
 
 /// 图标元素。
 pub fn glyph(icon: &'static Icon, size: f32, color: Color) -> El {
