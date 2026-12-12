@@ -1,0 +1,645 @@
+//! PDF / Office / Markdown 文档工具：后台解析、页面导航与导出。
+//!
+//! 解析逻辑与 GPUI 壳共用 `crate::logic::{pdf, office, markdown}`；这里只负责
+//! 文件读取、后台线程与 `ToolState` 回写，规则不进入视图。
+
+use std::path::{Path, PathBuf};
+
+use rune::{FileDialogOptions, TextEdit, Tx};
+
+use crate::app::QraftApp;
+use crate::i18n::{Lang, bi};
+use crate::logic::{markdown, office, pdf};
+use crate::tools::ToolState;
+
+/// 已解析的文档。
+#[derive(Clone, Debug)]
+pub enum LoadedDocument {
+    /// PDF 元数据与逐页文本。
+    Pdf(pdf::PdfDoc),
+    /// `Word` / `Excel` / `PowerPoint` 只读内容。
+    Office(office::OfficeDoc),
+}
+
+/// Markdown 文件扩展名。
+pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown"];
+/// PDF 扩展名。
+pub const PDF_EXTENSIONS: &[&str] = &["pdf"];
+/// Office 扩展名（与 GPUI 工具条一致）。
+pub const OFFICE_EXTENSIONS: &[&str] = &[
+    "docx", "docm", "xlsx", "xlsm", "xlsb", "ods", "pptx", "pptm", "doc", "xls", "ppt",
+];
+
+/// 是否为文档类工具。
+#[must_use]
+pub fn is_document_tool(tool_id: &str) -> bool {
+    matches!(tool_id, "pdf_editor" | "office_editor" | "markdown_editor")
+}
+
+/// 按扩展名选择文件关联入口。
+#[must_use]
+pub fn tool_for_path(path: &Path) -> Option<&'static str> {
+    let extension = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())?;
+    if PDF_EXTENSIONS.contains(&extension.as_str()) {
+        return Some("pdf_editor");
+    }
+    if OFFICE_EXTENSIONS.contains(&extension.as_str()) {
+        return Some("office_editor");
+    }
+    if MARKDOWN_EXTENSIONS.contains(&extension.as_str()) {
+        return Some("markdown_editor");
+    }
+    None
+}
+
+/// 把文件送入对应文档工具；Markdown 同步读取为可编辑文本。
+pub fn open_path(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
+    if tool_id == "markdown_editor" {
+        open_markdown(app, path);
+    } else {
+        load_document(app, tool_id, path);
+    }
+}
+
+/// 读取 Markdown 文件到输入编辑器。
+pub fn open_markdown(app: &mut QraftApp, path: PathBuf) {
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            let state = app.tools.ensure("markdown_editor");
+            state.file = Some(path);
+            state.input = TextEdit::new(text.clone());
+            state.saved_text = text;
+            state.error = None;
+            state.status = None;
+        }
+        Err(error) => {
+            let lang = app.lang;
+            let state = app.tools.ensure("markdown_editor");
+            state.file = Some(path);
+            state.error = Some(format!(
+                "{}: {error}",
+                bi(lang, "无法读取文件", "Failed to open file")
+            ));
+        }
+    }
+}
+
+/// 后台读取并解析 PDF / Office 文件。
+pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
+    let lang = app.lang;
+    let handle = app.handle.clone();
+    let extension = path.extension().map_or_else(String::new, |ext| {
+        ext.to_string_lossy().to_ascii_lowercase()
+    });
+    {
+        let state = app.tools.ensure(tool_id);
+        state.file = Some(path.clone());
+        state.document = None;
+        state.document_bytes = 0;
+        state.document_ext.clone_from(&extension);
+        state.page_index = 0;
+        state.sheet_index = 0;
+        state.slide_index = 0;
+        state.error = None;
+        state.status = None;
+        state.running = true;
+    }
+    let task_path = path;
+    let spawned = rune::task::spawn("qraft document load", move || {
+        let result = load_for(tool_id, lang, &task_path, &extension);
+        if let Some(handle) = handle {
+            handle.update(move |app, tx| {
+                let Some(state) = app.tools.get_mut(tool_id) else {
+                    return;
+                };
+                state.running = false;
+                match result {
+                    Ok((document, bytes_len)) => {
+                        state.document = Some(document);
+                        state.document_bytes = bytes_len;
+                        state.error = None;
+                        state.page_index = 0;
+                        state.sheet_index = 0;
+                        state.slide_index = 0;
+                        refresh_derived_text(state);
+                    }
+                    Err(error) => {
+                        state.error = Some(error);
+                        state.status = None;
+                    }
+                }
+                tx.instant();
+            });
+        }
+    });
+    if spawned.is_err()
+        && let Some(state) = app.tools.get_mut(tool_id)
+    {
+        state.running = false;
+        state.error = Some(bi(lang, "后台线程启动失败", "failed to start worker").to_string());
+    }
+}
+
+/// 后台线程里的读取与解析。
+fn load_for(
+    tool_id: &str,
+    lang: Lang,
+    path: &Path,
+    extension: &str,
+) -> Result<(LoadedDocument, usize), String> {
+    let bytes = std::fs::read(path).map_err(|error| {
+        format!(
+            "{}: {error}",
+            bi(lang, "无法读取文件", "Failed to open file")
+        )
+    })?;
+    let bytes_len = bytes.len();
+    let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if tool_id == "pdf_editor" {
+            load_pdf(&bytes, lang).map(LoadedDocument::Pdf)
+        } else {
+            load_office(&bytes, extension, lang).map(LoadedDocument::Office)
+        }
+    }))
+    .map_err(|_| bi(lang, "解析器异常", "Parser panicked").to_string())??;
+    Ok((parsed, bytes_len))
+}
+
+fn load_pdf(bytes: &[u8], lang: Lang) -> Result<pdf::PdfDoc, String> {
+    if bytes.len() as u64 > pdf::MAX_PDF_BYTES {
+        return Err(bi(lang, "PDF 超过 20 MB 上限", "PDF exceeds the 20 MB limit").to_string());
+    }
+    pdf::load_pdf(bytes).map_err(|error| {
+        if error == "encrypted" {
+            return bi(lang, "PDF 已加密，无法读取", "PDF is encrypted").to_string();
+        }
+        format!(
+            "{}: {error}",
+            bi(lang, "PDF 解析失败", "Failed to parse PDF")
+        )
+    })
+}
+
+fn load_office(bytes: &[u8], extension: &str, lang: Lang) -> Result<office::OfficeDoc, String> {
+    if bytes.len() as u64 > office::MAX_OFFICE_BYTES {
+        return Err(bi(
+            lang,
+            "文档超过 20 MB 上限",
+            "Document exceeds the 20 MB limit",
+        )
+        .to_string());
+    }
+    if office::OfficeFormat::from_extension(extension).is_none() {
+        return Err(format!(
+            "{}: {extension}",
+            bi(lang, "不支持的扩展名", "Unsupported extension")
+        ));
+    }
+    office::load_office(bytes, extension).map_err(|error| {
+        format!(
+            "{}: {error}",
+            bi(
+                lang,
+                "Office 文档解析失败",
+                "Failed to parse Office document"
+            )
+        )
+    })
+}
+
+/// 按当前索引刷新 PDF 页文本 / Office 复制文本。
+pub fn refresh_derived_text(state: &mut ToolState) {
+    let text = match state.document.as_ref() {
+        Some(LoadedDocument::Pdf(doc)) => {
+            state.page_index = state.page_index.min(doc.page_count.saturating_sub(1));
+            page_text(doc, state.page_index)
+        }
+        Some(LoadedDocument::Office(doc)) => office_text(doc, state.sheet_index),
+        None => String::new(),
+    };
+    state.output_text.clone_from(&text);
+    state.output = TextEdit::new(text);
+}
+
+/// PDF 单页文本；解析失败的页返回可读标记。
+#[must_use]
+pub fn page_text(doc: &pdf::PdfDoc, index: usize) -> String {
+    doc.pages
+        .get(index)
+        .map_or_else(String::new, |page| match page {
+            Ok(text) => text.clone(),
+            Err(error) => format!("[page {}] {error}", index + 1),
+        })
+}
+
+/// Office 当前可复制文本：工作表导出 CSV，其余导出纯文本。
+#[must_use]
+pub fn office_text(doc: &office::OfficeDoc, sheet_index: usize) -> String {
+    match doc {
+        office::OfficeDoc::Sheet(workbook) => workbook
+            .sheets
+            .get(sheet_index)
+            .map_or_else(String::new, office::sheet_csv),
+        other => office::plain_text(other),
+    }
+}
+
+/// 切换 PDF 页。
+pub fn show_pdf_page(app: &mut QraftApp, index: usize) {
+    let Some(state) = app.tools.get_mut("pdf_editor") else {
+        return;
+    };
+    state.page_index = index;
+    refresh_derived_text(state);
+}
+
+/// 切换工作表。
+pub fn show_sheet(app: &mut QraftApp, index: usize) {
+    let Some(state) = app.tools.get_mut("office_editor") else {
+        return;
+    };
+    state.sheet_index = index;
+    refresh_derived_text(state);
+}
+
+/// 复制 PDF 当前页。
+pub fn copy_pdf_page(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("pdf_editor") else {
+        return;
+    };
+    let text = page_text_from_state(state);
+    if !text.is_empty() {
+        let label = bi(app.lang, "当前页", "Current page").to_string();
+        app.copy_with_toast(tx, &text, label);
+    }
+}
+
+/// 复制 Office 当前内容。
+pub fn copy_office(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("office_editor") else {
+        return;
+    };
+    if state.output_text.is_empty() {
+        return;
+    }
+    let label = bi(app.lang, "文档内容", "Document text").to_string();
+    let text = state.output_text.clone();
+    app.copy_with_toast(tx, &text, label);
+}
+
+/// 复制 Markdown 源码。
+pub fn copy_markdown(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("markdown_editor") else {
+        return;
+    };
+    if state.input.text.is_empty() {
+        return;
+    }
+    let label = bi(app.lang, "Markdown 源码", "Markdown source").to_string();
+    let text = state.input.text.clone();
+    app.copy_with_toast(tx, &text, label);
+}
+
+fn page_text_from_state(state: &ToolState) -> String {
+    let Some(LoadedDocument::Pdf(doc)) = state.document.as_ref() else {
+        return String::new();
+    };
+    page_text(doc, state.page_index)
+}
+
+/// 导出 PDF 全文为 `.txt`。
+#[allow(clippy::needless_pass_by_ref_mut)] // 与工具条 `on_press_tx` 回调签名一致
+pub fn export_pdf(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("pdf_editor") else {
+        return;
+    };
+    let Some(LoadedDocument::Pdf(doc)) = state.document.as_ref() else {
+        return;
+    };
+    let text = pdf::export_text(doc);
+    let default_name = state.file.as_ref().map_or_else(
+        || "document.txt".to_string(),
+        |path| {
+            path.file_stem().map_or_else(
+                || "document".to_string(),
+                |stem| stem.to_string_lossy().into_owned(),
+            ) + ".txt"
+        },
+    );
+    let options = FileDialogOptions {
+        title: bi(app.lang, "导出 PDF 文本", "Export PDF text").to_string(),
+        file_name: Some(default_name),
+        ..FileDialogOptions::default()
+    }
+    .filter("Text", &["txt"]);
+    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+        let Ok(Some(path)) = result else {
+            return;
+        };
+        if let Err(error) = std::fs::write(&path, &text) {
+            app.notify_error(
+                bi(app.lang, "导出失败", "Export failed").to_string(),
+                error.to_string(),
+            );
+        } else {
+            app.notify(
+                bi(app.lang, "已导出", "Exported").to_string(),
+                path.display().to_string(),
+            );
+        }
+    });
+}
+
+/// 导出 Office 当前工作表 CSV 或全文文本。
+#[allow(clippy::needless_pass_by_ref_mut)] // 与工具条 `on_press_tx` 回调签名一致
+pub fn export_office(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("office_editor") else {
+        return;
+    };
+    let Some(LoadedDocument::Office(doc)) = state.document.as_ref() else {
+        return;
+    };
+    let (extension, text) = match doc {
+        office::OfficeDoc::Sheet(_) => ("csv", office_text(doc, state.sheet_index)),
+        other => ("txt", office::plain_text(other)),
+    };
+    let stem = state.file.as_ref().map_or_else(
+        || "document".to_string(),
+        |path| {
+            path.file_stem().map_or_else(
+                || "document".to_string(),
+                |stem| stem.to_string_lossy().into_owned(),
+            )
+        },
+    );
+    let options = FileDialogOptions {
+        title: bi(app.lang, "导出文档内容", "Export document text").to_string(),
+        file_name: Some(format!("{stem}.{extension}")),
+        ..FileDialogOptions::default()
+    }
+    .filter(extension.to_uppercase(), &[extension]);
+    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+        let Ok(Some(path)) = result else {
+            return;
+        };
+        if let Err(error) = std::fs::write(&path, &text) {
+            app.notify_error(
+                bi(app.lang, "导出失败", "Export failed").to_string(),
+                error.to_string(),
+            );
+        } else {
+            app.notify(
+                bi(app.lang, "已导出", "Exported").to_string(),
+                path.display().to_string(),
+            );
+        }
+    });
+}
+
+/// 保存 Markdown；无路径或「另存为」时先弹保存对话框。
+pub fn save_markdown(app: &mut QraftApp, tx: &mut Tx, save_as: bool) {
+    let Some(state) = app.tools.get("markdown_editor") else {
+        return;
+    };
+    let text = state.input.text.clone();
+    let current = state.file.clone();
+    if !save_as && let Some(path) = current {
+        write_markdown(app, path, text);
+        return;
+    }
+    let default_name = state.file.as_ref().map_or_else(
+        || "untitled.md".to_string(),
+        |path| {
+            path.file_name().map_or_else(
+                || "untitled.md".to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        },
+    );
+    let options = FileDialogOptions {
+        title: bi(app.lang, "保存 Markdown", "Save Markdown").to_string(),
+        file_name: Some(default_name),
+        ..FileDialogOptions::default()
+    }
+    .filter("Markdown", MARKDOWN_EXTENSIONS);
+    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+        let Ok(Some(path)) = result else {
+            return;
+        };
+        write_markdown(app, path, text);
+    });
+}
+
+fn write_markdown(app: &mut QraftApp, path: PathBuf, text: String) {
+    let lang = app.lang;
+    let display = path.display().to_string();
+    let outcome = {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        match std::fs::write(&path, &text) {
+            Ok(()) => {
+                state.file = Some(path);
+                state.saved_text = text;
+                state.error = None;
+                Ok(())
+            }
+            Err(error) => {
+                state.error = Some(format!("{}: {error}", bi(lang, "保存失败", "Save failed")));
+                Err(error.to_string())
+            }
+        }
+    };
+    match outcome {
+        Ok(()) => app.notify(bi(lang, "已保存", "Saved").to_string(), display),
+        Err(error) => app.notify_error(bi(lang, "保存失败", "Save failed").to_string(), error),
+    }
+}
+
+/// 解析 Markdown 预览块（视图每帧调用，文档较小时开销可忽略）。
+#[must_use]
+pub fn markdown_blocks(source: &str) -> Vec<markdown::Block> {
+    markdown::parse_markdown(source)
+}
+
+/// 用左右标记包住选区；无选区时插入占位文本并选中占位。
+pub fn markdown_wrap(app: &mut QraftApp, left: &str, right: &str, placeholder: &str) {
+    let Some(state) = app.tools.get_mut("markdown_editor") else {
+        return;
+    };
+    let edit = &mut state.input;
+    let start = edit.anchor.min(edit.focus).min(edit.text.len());
+    let end = edit.anchor.max(edit.focus).min(edit.text.len());
+    let start = boundary(&edit.text, start);
+    let end = boundary(&edit.text, end);
+    let selected = edit.text.get(start..end).unwrap_or_default().to_string();
+    let (inserted, selection) = wrap_text(&selected, left, right, placeholder);
+    edit.text.replace_range(start..end, &inserted);
+    edit.anchor = start + selection.0;
+    edit.focus = start + selection.1;
+}
+
+/// 给选区覆盖的每一行加前缀；无选区时只处理光标所在行。
+pub fn markdown_prefix(app: &mut QraftApp, prefix: &str) {
+    let Some(state) = app.tools.get_mut("markdown_editor") else {
+        return;
+    };
+    let edit = &mut state.input;
+    let start = boundary(&edit.text, edit.anchor.min(edit.focus).min(edit.text.len()));
+    let end = boundary(&edit.text, edit.anchor.max(edit.focus).min(edit.text.len()));
+    let line_start = edit.text[..start].rfind('\n').map_or(0, |index| index + 1);
+    let line_end = edit.text[end..]
+        .find('\n')
+        .map_or(edit.text.len(), |index| end + index);
+    let segment = edit.text[line_start..line_end].to_string();
+    let cursor_line = start - line_start;
+    let lines: Vec<&str> = segment.split('\n').collect();
+    let mut inserted = String::new();
+    let mut cursor_shift = 0;
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            inserted.push('\n');
+        }
+        if line.is_empty() && lines.len() > 1 {
+            continue;
+        }
+        if index <= cursor_line {
+            cursor_shift += prefix.len();
+        }
+        inserted.push_str(prefix);
+        inserted.push_str(line);
+    }
+    edit.text.replace_range(line_start..line_end, &inserted);
+    edit.anchor = line_start + cursor_line + cursor_shift;
+    edit.focus = edit.anchor;
+}
+
+/// 在光标处插入模板。
+pub fn markdown_insert(app: &mut QraftApp, template: &str) {
+    let Some(state) = app.tools.get_mut("markdown_editor") else {
+        return;
+    };
+    let edit = &mut state.input;
+    let at = boundary(&edit.text, edit.focus.min(edit.text.len()));
+    edit.text.insert_str(at, template);
+    edit.anchor = at + template.len();
+    edit.focus = edit.anchor;
+}
+
+fn wrap_text(
+    selected: &str,
+    left: &str,
+    right: &str,
+    placeholder: &str,
+) -> (String, (usize, usize)) {
+    if selected.is_empty() {
+        let inserted = format!("{left}{placeholder}{right}");
+        let start = left.len();
+        return (inserted, (start, start + placeholder.len()));
+    }
+    let inserted = format!("{left}{selected}{right}");
+    let start = left.len();
+    (inserted, (start, start + selected.len()))
+}
+
+/// UTF-8 边界校正：光标索引来自编辑器，正常情况已在边界上。
+fn boundary(text: &str, mut index: usize) -> usize {
+    while index > 0 && !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routes_extensions_to_tools() {
+        assert_eq!(tool_for_path(Path::new("a.PDF")), Some("pdf_editor"));
+        assert_eq!(tool_for_path(Path::new("book.xlsx")), Some("office_editor"));
+        assert_eq!(
+            tool_for_path(Path::new("notes.md")),
+            Some("markdown_editor")
+        );
+        assert_eq!(tool_for_path(Path::new("main.rs")), None);
+    }
+
+    #[test]
+    fn rejects_oversized_pdf() {
+        let oversized = vec![0; usize::try_from(pdf::MAX_PDF_BYTES).unwrap() + 1];
+        assert!(load_pdf(&oversized, Lang::ZhCn).is_err());
+    }
+
+    #[test]
+    fn wraps_and_prefixes_plain_text() {
+        let (text, selection) = wrap_text("abc", "**", "**", "bold");
+        assert_eq!(text, "**abc**");
+        assert_eq!(selection, (2, 5));
+
+        let (text, selection) = wrap_text("", "**", "**", "bold");
+        assert_eq!(text, "**bold**");
+        assert_eq!(selection, (2, 6));
+    }
+
+    #[test]
+    fn markdown_blocks_parse() {
+        let blocks = markdown_blocks("# 标题\n\n正文");
+        assert_eq!(blocks.len(), 2);
+    }
+
+    #[test]
+    fn loads_minimal_pdf() {
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut doc = Document::with_version("1.5");
+        let root_pages = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let resources_id = doc.add_object(dictionary! {
+            "Font" => dictionary! { "F1" => font_id },
+        });
+        let content_id = doc.add_object(Stream::new(
+            dictionary! {},
+            b"BT /F1 18 Tf 72 720 Td (Hello PDF) Tj ET".to_vec(),
+        ));
+        let first_page = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => root_pages,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Contents" => content_id,
+            "Resources" => resources_id,
+        });
+        doc.objects.insert(
+            root_pages,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![first_page.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => root_pages,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).expect("save pdf");
+
+        let doc = load_pdf(&bytes, Lang::ZhCn).expect("load pdf");
+        assert_eq!(doc.page_count, 1);
+        assert_eq!(doc.pages.len(), 1);
+    }
+
+    #[test]
+    fn office_legacy_returns_conversion_hint() {
+        let doc = load_office(b"old", "doc", Lang::ZhCn).expect("legacy");
+        assert!(matches!(doc, office::OfficeDoc::Legacy(ref ext) if ext == "doc"));
+        assert!(office_text(&doc, 0).contains("doc"));
+    }
+}

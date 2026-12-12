@@ -6,7 +6,8 @@
 ## 1. 交付物
 
 - `apps/desktop-rune`：rune + rune-kit 桌面壳（Windows 优先）。
-- 43 个工具全部注册、可进入、可执行；文件类工具走文件通道，图片/二维码结果可预览与另存。
+- 46 个工具全部注册、可进入、可执行；文件类工具走文件通道，图片/二维码结果可预览与另存。
+- 文档工具：Markdown 编辑器（源码 + 受限预览 + 格式化 + 打开/保存/另存为）、PDF 阅读器（元数据/逐页文本/导出）、Office 查看器（docx/xlsx/pptx 只读 + CSV/文本导出）。
 - 壳层：标题栏、侧栏（224/56、分类展开、收藏、底部导航）、欢迎页、历史页、扩展页。
 - 浮层：设置 5 分区、关于 4 分区（含手动更新检查）、命令面板（剪贴板/工具/操作分组）、全局搜索（功能分组 + 文本逐行命中高亮与替换）、Toast、剪贴板建议条。
 - 文本编辑器：多标签工作区、打开的编辑器侧栏、标签条/面包屑、rune-kit 语法高亮、查找替换（大小写/整词/正则）、标签跨启动恢复、Ctrl+S/W/N/F。
@@ -19,8 +20,8 @@
 ```text
 cargo fmt --check                       通过
 cargo clippy --all-targets -D warnings  通过
-cargo test                              183 passed / 0 failed / 1 ignored
-cargo test every_tool_opens_and_renders 43/43 ×2（FAIL 0）
+cargo test                              210 passed / 0 failed / 1 ignored
+cargo test every_tool_opens_and_renders 46/46 ×2（FAIL 0）
 node scripts/gen-icons.mjs              114 icons
 ```
 
@@ -33,16 +34,25 @@ cargo test live_endpoint -- --ignored  1 passed（GitHub latest.json 返回 0.3.
 测试覆盖：
 
 - `tools::tests`：每个工具至少一条真实输入 → 输出断言（含证书/公钥 PEM、文件哈希、文件 Base64、图片转码/压缩/色盲模拟、文件夹分析、XSD、HMAC 已知向量、AES 往返、OTP 6 位码、二维码 PNG/SVG）。
-- `app_tests::every_tool_opens_and_renders`：43/43 工具 headless 渲染无 panic。
+- `app_tests::every_tool_opens_and_renders`：46/46 工具 headless 渲染无 panic。
 - `app_tests::overlays_render`：设置/关于/命令面板/全局搜索均渲染。
 - `app_tests`：窗口态还原框、文本搜索逐行命中与替换、命令面板分组、编辑器标签切换/关闭、编辑器查找替换、侧栏折叠终值。
-- `theme/prefs/catalog/fields/update`：7 套调色板、默认值、43/43 目录一致性、双语字段、版本比较与 `latest.json` 解析。
+- `theme/prefs/catalog/fields/update`：7 套调色板、默认值、46/46 目录一致性、双语字段、版本比较与 `latest.json` 解析。
+- `tools::documents`：扩展名路由、Markdown 格式化/前缀/模板、PDF 最小样例解析、Office 旧格式指引；共享逻辑自带 Markdown 9 项与 Office 6 项测试。
 
 ## 3. 视觉与交互验收（headless 截图，本地留存）
 
 | 场景 | 证据（本地） | 结论 |
 | --- | --- | --- |
-| 欢迎页（zh） | `rune-welcome3.png` | 43 卡、4 KPI、最近使用、分类网格、224px 侧栏 |
+| 欢迎页（zh） | `rune-welcome3.png` | 46 卡、4 KPI、最近使用、分类网格、224px 侧栏 |
+| Markdown 编辑器 | `r19-markdown2.png` | 格式化工具条、源码高亮、右侧预览（标题/列表/表格/代码），内容顶部对齐 |
+| PDF 阅读器 | `r19-pdf.png` | 打开/翻页/复制/导出、元数据条、页面列表 + 页文本 |
+| Office 查看器 | `r19-office.png` | xlsx 工作表标签 + 网格、格式/大小状态、导出 |
+| 关于（左导航） | `r19-about-nav.png` | 左侧竖向导航、920×640、信息/更新卡 |
+| 命令面板 | `r19-palette.png` | 768×560、底部键帽 + 51 条结果 |
+| 全局搜索 | `r19-search.png` | 模式左置、右上关闭、底部键帽 + 4 个结果 |
+| 欢迎页（46 项） | `r19-welcome.png` | 46 KPI、Hero 图标盒、最近 3 项 |
+| 工具页单卡 | `r19-base64-card.png` | 配置区 + 无边框输入/输出分栏、状态栏贴底 |
 | 欢迎页（en） | `rune-en.png` | 全英文覆盖，无中文残留 |
 | Base64 工具 | `rune-base64.png`、`base64-run.png` | 配置栏 + 双栏编辑器 + 执行链路 |
 | 二维码 | `qr-run.png` | 输入 URL → PNG 预览 + PNG/SVG 保存 |
@@ -66,15 +76,16 @@ cargo test live_endpoint -- --ignored  1 passed（GitHub latest.json 返回 0.3.
 
 | 指标 | 目标 | 实测 |
 | --- | --- | --- |
-| 应用内首帧（main → 首帧） | ≤ 550 ms | **300–470 ms**（含 GPU 初始化 295–466 ms，`QRAFT_RUNE_TIMING=1` 实测） |
-| 进程 → 窗口可见（Argus 口径） | Argus 同机 299 ms | **1.0–1.4 s**（三轮 997 / 1431 / 4032 ms；新构建首轮含冷加载） |
-| RSS | ≤ 128 MB（Argus 同机 128.3） | Mica **131–138 MB**；`QRAFT_RUNE_OPAQUE=1` **131 MB** |
-| 空闲 CPU | ≤ 1% | **0–0.16%**（稳定后 0%；冷启动首秒 GPU 预热有尖峰） |
-| 43 工具 headless 冒烟 | FAIL 0 ×2 | **FAIL 0 ×2** |
+| 应用内首帧（main → 首帧） | ≤ 550 ms | **291–477 ms**（热跑 290.8 / 300.3 ms；新链接首跑 476.5 ms，含 GPU 初始化 285–467 ms，`QRAFT_RUNE_TIMING=1`） |
+| 进程 → 窗口可见（Argus 口径） | Argus 同机 299 ms | **0.85–1.25 s**（848 / 925 / 1028 / 1160 / 1246 ms；排除新构建首轮 4032 ms） |
+| RSS | ≤ 128 MB（Argus 同机 128.3） | Mica **133–138 MB**；`QRAFT_RUNE_OPAQUE=1` 约 131 MB |
+| 空闲 CPU | ≤ 1% | **0–0.16%**（稳定轮次；新链接/Defender 扫描期间偶发 41.6% / 106.1% 尖峰，复测两轮均为 0%） |
+| 46 工具 headless 冒烟 | FAIL 0 ×2 | **FAIL 0 ×2**（`every_tool_opens_and_renders` 各 1 passed / 210 filtered） |
+| release 二进制 | — | **47.7 MB**（PDB 8.7 MB，未签名） |
 
 测量口径：`scripts/gpui-argus-perf.ps1`（external 可见窗口时间、8 s 后 WorkingSet、10 s 空闲 CPU），同机三轮；应用内阶段由 `QRAFT_RUNE_TIMING=1` 输出。
 
-启动差距主要在 **Windows 加载未签名的 46.8 MB 新构建** 与 **两块盘均近满（D: 100%、C: 98%）** 造成的 loader/pagefile 压力：应用内 300–470 ms 已达成 ≤550 ms 目标，但进程到可见仍为 1.0–1.4 s，约为 Argus 参考值的 3–4 倍。RSS 比 Argus 高 2–8%，空闲 CPU 更低。Mica 相对不透明模式约多 3–7 MB；`QRAFT_RUNE_OPAQUE=1` 可回退。
+应用内 291–300 ms 已达成 ≤550 ms 目标（达 Argus 299 ms 同档），但进程到可见仍为 0.85–1.25 s，约为 Argus 的 3–4 倍。差距集中在 **Windows 加载未签名的 47.7 MB 新构建**（Defender 扫描、loader/pagefile）而非应用初始化：GPU 初始化与应用内首帧均正常。RSS 比 Argus 高 4–8%，空闲 CPU 稳定为 0–0.16%。Mica 相对不透明模式约多 3–7 MB；`QRAFT_RUNE_OPAQUE=1` 可回退。该外部启动差距与 R18 同口径登记，属签名/扫描环境限制，未通过降低功能或裁掉 Mica 掩盖。
 
 ## 5. 差异登记（与 GPUI 版）
 
@@ -95,7 +106,8 @@ cargo test live_endpoint -- --ignored  1 passed（GitHub latest.json 返回 0.3.
 - 更新检查不自动下载/安装：本壳是独立可执行文件，不使用发布版安装器，只提供 Releases 下载入口。
 - 视频转 GIF 依赖 Windows Media Foundation；未在本次环境内用真实视频回归。
 - 图片结果以预览 + 另存为主；不做文件关联预览（与 Tauri/GPUI 一致，图片扩展名不进文件关联）。
-- PDF/Office/Monaco 级编辑器不在 43 项目标内。
+- PDF 页面位图渲染、表单/标注编辑、Office 版式还原与写回、Markdown WYSIWYG/Mermaid/KaTeX 仍按 CAP-B 边界保留；三个入口已恢复并具备只读/源码级能力。
+- Office 工作表网格视图最多渲染前 200 行（导出包含全部已解析行）；超过 200 行的表格以提示标明。
 
 上述差异均有明确错误/空态或书面边界，不保留假按钮与占位符。
 
@@ -108,4 +120,56 @@ cargo run --release
 # 无头
 cargo run -- --snap out.png --scene welcome
 cargo run -- --script scripts/base64.json --frames 120 --every 30 --strip run.png --scene base64
+# 文档工具（示例文件由 target/fixtures/make_samples.py 生成，不入库）
+QRAFT_RUNE_PDF_SAMPLE=target/fixtures/sample.pdf cargo run -- --snap pdf.png --scene pdf --at 2 --settle
+QRAFT_RUNE_OFFICE_SAMPLE=target/fixtures/sample.xlsx cargo run -- --snap office.png --scene office --at 2 --settle
 ```
+
+## 7. 第十九轮记录（2026-12-12）
+
+- 目录从 43 恢复到 46：PDF 阅读器、Office 查看器、Markdown 编辑器与 GPUI 第十八轮清单一致。
+- 逻辑复用 `apps/desktop-gpui/src/logic/{pdf,office,markdown}.rs`（`#[path]`，本壳不复制规则），新增 `tools::documents` 后台读取/错误本地化/导出与 `ui::documents` 工具页。
+- 文件关联与拖放按扩展名路由：`.pdf` / Office 扩展名 / `.md`；其余仍进文本编辑器。
+- 修正 rune 滚动容器调用顺序：`scroll().child(...).scroll_bar()`，避免内部内容包装器被空置、内容被推到底部（截图 `r19-markdown2.png` 已验证顶端对齐）。
+- 门禁：`cargo fmt --check`、`cargo clippy --all-targets -D warnings`、`cargo test` 210 passed / 1 ignored；46/46 工具 headless 渲染通过。
+- 壳层 1:1（对照 GPUI 常量与 Tauri 截图）：关于改为左侧竖向导航（920×640，与 GPUI `DEFAULT_SIZE` 一致）；设置 880×620 且当前分区带勾；命令面板 768×560、提示移到底栏并显示结果数；搜索模式分段左置、右上关闭、底栏键帽与计数；欢迎 Hero 增加品牌图标盒。
+- 通用工具页由「配置卡 + 两张独立圆角卡」改为 GPUI/Tauri 的单卡结构：配置区在卡片顶部，输入/输出为无边框分栏，仅保留 1px 分隔与各自标题/状态栏。截图 `r19-base64-card.png`。
+
+## 8. 第二十轮记录（2026-12-12：壳层/浮层工艺收口）
+
+以 GPUI 版为布局/交互真相源、Argus 为工艺质量基准，逐项审计后完成：
+
+- **侧栏**：52px 头部（32px 折叠按钮 + 实时模糊搜索 / 清空 / 空态）；收藏平铺、分类去数量与重复编辑器、28px 缩进；`sidebar-accent` 系列 token 与 3×20 渐变选中条；折叠态 36px 图标轨（展开/首页/编辑器/分类/设置/关于）；工具行右键收藏/取消收藏/上移/下移（持久化顺序）。
+- **标题栏**：回归 GPUI 形态（品牌 + 居中工具名），搜索移入侧栏；窗口控件留白不变。
+- **欢迎页**：KPI 行上移 24px、图标盒 40、数值 24/700 primary、英文标签大写、收藏区、GitHub 反馈栏；工具卡 72px / 44px 图标 / 圆角 12 / 光晕常驻淡入；区块标题与分类标题的字号/间距对齐。
+- **工具页**：左右分栏可拖动、双击分隔条复位、最小 180px；执行/复制/清空统一 26px ghost 动作（复制/清空带文字），输出 header 显示 `state.status`；输入/输出标题栏 12px/500 + popover 底 + border 分隔；状态栏 22px、中英双语；新增 Ctrl+K/H/Shift+A/L/Shift+C。
+- **浮层**：0.96→1 缩放 + 淡入（250ms 入场 / 167ms 退场）、遮罩 167ms、页面切换 250ms/24px；设置/关于 chrome 对齐（左导航 208/176、48px 表头 + muted 带、抓取图标、24px 内容边距、设置分区卡）；关于复用 `desktop-gpui/src/about/generated.rs`：真实更新日志（可折叠、分类徽标）、第三方许可表、前端/Rust 组件页签；尺寸下限 clamp。
+- **历史页**：40px 表头 + ghost 清空（空态禁用）、56px 行、单条等宽摘要、相对时间、↑/↓/Enter 选择并滚动到选中；进入页面读盘一次，渲染不再逐帧解析。
+- **扩展页**：居中 768 内容列、40px 图标头、内置扩展卡（分类行 + 数量）、第三方扩展说明卡。
+- **Toast**：success/info/error 类型（4px 色条 + 图标）、356px / 16px 内边距 / 圆角 12、250ms 滑入 + 167ms 滑出、悬停暂停停留计时；失败/信息调用点接入类型。
+- **滚动条/焦点**：4→6px 拇指、最短 17px、主题色；焦点环跟随主题 ring。
+- **性能**：release `strip = "symbols"`；Windows GUI 子系统（启动不再闪控制台）；主题/Kit 每帧缓存（调色板/亮暗/强调色/材质变化才重建）；启动计时在 release 写 `%TEMP%\qraft-rune-start.log`；历史页不再逐帧读盘。
+
+质量门禁：`cargo fmt --check`、`cargo clippy --all-targets -D warnings`、`cargo test`（212 passed / 1 ignored）、46/46 工具 headless 渲染连跑两遍通过。
+
+截图（本地留存）：`r20-welcome`、`r20-base64`、`r20-settings`、`r20-about`、`r20-about-changelog`、`r20-about-components`、`r20-search`、`r20-palette`、`r20-history`、`r20-extensions`、`r20-toast`。
+
+release 实测（同机，`scripts/gpui-argus-perf.ps1` 三轮 + `QRAFT_RUNE_TIMING=1`）：
+
+| 指标 | 结果 |
+| --- | --- |
+| 进程 → 窗口可见 | **294 / 82 / 79 ms**（首轮含 Defender 冷扫描；GUI 子系统后不再等待控制台） |
+| 应用内阶段 | enter run 0.8ms / app created 1.7ms / first view 485.7ms（冷启动） |
+| RSS | **132.8 / 133.2 / 132.8 MB** |
+| 空闲 CPU | **0%** |
+| 二进制 | **48.1 MiB**（50,440,704 B），无 PDB；`Subsystem 00000002 (Windows GUI)` |
+| 46 工具冒烟 | **连续两遍 1 passed / 212 filtered（FAIL 0）** |
+
+仍保留的书面边界：
+
+- popout 独立窗口未实现；所有工具在单窗口内打开。
+- 设置「字体」只有字号档位，未接系统字族列表与字重；「快捷键」为静态表（无录制/清除/恢复默认）；「工具设置」为收藏/最近管理，不是 GPUI 的编辑器选项页。
+- 工具页未接完整拖放区/进度条/取消、JSON 多文档标签、哈希 Text/File 模式与 send-to 菜单；文件选择仍走配置栏按钮。
+- 文本编辑器无行号槽与多光标（rune-kit `TextArea` 无 gutter API）。
+- 关于的更新流程仍是内联卡片（无 448px 模态、进度条与自动安装）；文件关联注册 UI 未实现。
+- PDF 页面位图/表单编辑、Office 版式还原与写回、Markdown Mermaid/KaTeX/内联 HTML 仍按 CAP-B 保留；Office 网格最多渲染 200 行。

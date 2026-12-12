@@ -38,6 +38,12 @@ num-traits = "0.2"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 quick-xml = "0.38"
+# Markdown / PDF / Office 阅读器（与 GPUI 壳共用同一纯逻辑实现）。
+pulldown-cmark = "0.13"
+lopdf = "0.48"
+calamine = "0.40"
+# docx/pptx 只需要 deflate：不启用 bzip2/zstd/lzma/aes，避免无谓的体积与攻击面。
+zip = { version = "9", default-features = false, features = ["deflate"] }
 serde_yaml = "0.9"
 toml = { version = "0.8", features = ["preserve_order"] }
 regex = "1"
@@ -109,4 +115,6 @@ debug = false
 [profile.release]
 lto = "thin"
 codegen-units = 1
+# 与 GPUI/Argus 一致：发布二进制不保留符号，缩小 Defender 冷启动扫描量。
+strip = "symbols"
 panic = "unwind"

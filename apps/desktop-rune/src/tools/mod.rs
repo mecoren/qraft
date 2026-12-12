@@ -8,6 +8,7 @@
 mod tests;
 
 pub mod backend;
+pub mod documents;
 pub mod editor;
 pub mod fields;
 pub mod media;
@@ -70,6 +71,19 @@ pub struct ToolState {
     pub texts: BTreeMap<&'static str, TextEdit>,
     pub open_select: Option<&'static str>,
     pub preview: Preview,
+    /// PDF / Office 已解析文档；Markdown 不使用。
+    pub document: Option<documents::LoadedDocument>,
+    /// 文档原始字节数与扩展名（工具条展示）。
+    pub document_bytes: usize,
+    pub document_ext: String,
+    /// PDF 当前页 / Office 当前工作表与幻灯片。
+    pub page_index: usize,
+    pub sheet_index: usize,
+    pub slide_index: usize,
+    /// Markdown 最近一次保存的正文（脏标记）。
+    pub saved_text: String,
+    /// 左右分栏比例（拖动后保留，双击分隔条复位 0.5）。
+    pub split_ratio: f32,
 }
 
 impl ToolState {
@@ -121,6 +135,14 @@ impl ToolState {
             values,
             open_select: None,
             preview: Preview::None,
+            document: None,
+            document_bytes: 0,
+            document_ext: String::new(),
+            page_index: 0,
+            sheet_index: 0,
+            slide_index: 0,
+            saved_text: String::new(),
+            split_ratio: 0.5,
         }
     }
 
@@ -151,6 +173,13 @@ impl ToolState {
         self.error = None;
         self.status = None;
         self.preview = Preview::None;
+        self.document = None;
+        self.document_bytes = 0;
+        self.document_ext.clear();
+        self.page_index = 0;
+        self.sheet_index = 0;
+        self.slide_index = 0;
+        self.saved_text.clear();
     }
 
     /// 执行前快照：把数值/文本控件的最新值并回参数表。
@@ -168,7 +197,7 @@ impl ToolState {
     }
 }
 
-/// 工具状态表，按需创建（启动不构造 43 个编辑器）。
+/// 工具状态表，按需创建（启动不构造 46 个编辑器）。
 #[derive(Default)]
 pub struct ToolStore {
     states: BTreeMap<&'static str, ToolState>,

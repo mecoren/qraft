@@ -23,7 +23,30 @@ use crate::ui::{self, glyph};
 pub static PROCESS_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 fn timing() -> bool {
-    std::env::var_os("QRAFT_RUNE_TIMING").is_some()
+    static TIMING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TIMING.get_or_init(|| std::env::var_os("QRAFT_RUNE_TIMING").is_some())
+}
+
+/// 启动耗时输出：debug 走 stderr，release（GUI 子系统无控制台）写入文件。
+/// 路径可用 `QRAFT_RUNE_TIMING_FILE` 覆盖，默认 `%TEMP%\qraft-rune-start.log`。
+pub fn timing_trace(message: &str) {
+    if !timing() {
+        return;
+    }
+    #[cfg(debug_assertions)]
+    eprintln!("{message}");
+    let path = std::env::var_os("QRAFT_RUNE_TIMING_FILE").map_or_else(
+        || std::env::temp_dir().join("qraft-rune-start.log"),
+        std::path::PathBuf::from,
+    );
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        use std::io::Write as _;
+        let _ = writeln!(file, "{message}");
+    }
 }
 
 fn elapsed_ms() -> f64 {
@@ -72,12 +95,43 @@ pub enum AboutTab {
     Components,
 }
 
-/// 一条 Toast。
-#[derive(Clone, Debug)]
+/// 主题/Kit 缓存：调色板、系统亮暗、强调色与材质任一变化才重建。
+pub struct ThemeCache {
+    pub palette: PaletteId,
+    pub dark: bool,
+    pub accent: Option<rune::Color>,
+    pub translucent: bool,
+    pub theme: Theme,
+    pub kit: rune_kit::Kit,
+}
+
+/// Toast 类型：决定左侧色条与图标。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastKind {
+    Success,
+    Info,
+    Error,
+}
+
+/// 一条 Toast。停留计时可被悬停暂停，暂停时长记在 `remaining`。
 pub struct Toast {
     pub id: u64,
     pub title: String,
     pub body: String,
+    pub kind: ToastKind,
+    pub hovered: bool,
+    /// 悬停期间到期：不立即移除，等鼠标离开再退场。
+    pub expired: bool,
+    /// 悬停暂停时剩余的停留时长。
+    pub remaining: Duration,
+    /// 计时器代次：重排计时后旧线程自动作废。
+    pub timer: u64,
+    pub expire_at: Option<std::time::Instant>,
+}
+
+impl Toast {
+    /// 自动消失前的停留时间（与 GPUI `TOAST_DWELL` 一致）。
+    pub const DWELL: Duration = Duration::from_secs(4);
 }
 
 /// 根状态。
@@ -92,11 +146,18 @@ pub struct QraftApp {
     pub overlay: Option<Overlay>,
     pub settings_section: SettingsSection,
     pub about_tab: AboutTab,
+    /// 关于 → 更新日志展开的版本（默认第一项）。
+    pub about_version_open: Option<usize>,
+    /// 关于 → 开源组件来源页签：0 前端 / 1 Rust。
+    pub about_component_tab: usize,
     pub tools: ToolStore,
     pub search_query: TextEdit,
     pub palette_query: TextEdit,
+    /// 侧栏实时过滤输入。
+    pub sidebar_query: TextEdit,
     pub toasts: Vec<Toast>,
     pub next_toast: u64,
+    pub next_toast_timer: u64,
     pub handle: Option<AppHandle<QraftApp>>,
     /// 剪贴板建议（工具 id + 原因），由窗口激活时刷新。
     pub clipboard_tool: Option<&'static str>,
@@ -109,8 +170,16 @@ pub struct QraftApp {
     pub search_feature_mode: bool,
     /// 历史页清空确认。
     pub history_confirm: bool,
+    /// 历史页缓存（进入页面时读取一次，渲染不再读盘）。
+    pub history_rows: Vec<crate::prefs::HistoryRow>,
+    pub history_loaded: bool,
+    pub history_selected: usize,
     /// 上次应用的 UI 缩放（字体档位），避免每帧重复调用 `cx.zoom`。
     pub applied_scale: std::cell::Cell<f32>,
+    /// 系统「减少动效」：为 true 时侧栏折叠直接落到终态（GPUI 同口径）。
+    pub reduced_motion: std::cell::Cell<bool>,
+    /// 主题与 rune-kit 的派生缓存（避免每帧 30+ 次 token 查找与 Kit 分配）。
+    pub theme_cache: std::cell::RefCell<Option<ThemeCache>>,
     /// 图片解码缓存（二维码/图片预览），由  注入 waker。
     pub image_cache: Option<ImageCache>,
     /// 最近一次窗口位置/尺寸事件，关闭时写入 prefs。
@@ -127,6 +196,8 @@ pub struct QraftApp {
     pub sidebar_generation: u64,
     /// 当前悬停的工具卡 id（驱动上移/光晕/图标缩放）。
     pub hovered_card: Option<&'static str>,
+    /// 侧栏工具行右键菜单：工具 id + 打开位置。
+    pub sidebar_menu: Option<(&'static str, rune::PointerPress)>,
 }
 
 /// 全局搜索文本模式的选项与替换输入。
@@ -173,11 +244,15 @@ impl Default for QraftApp {
             overlay: None,
             settings_section: SettingsSection::default(),
             about_tab: AboutTab::default(),
+            about_version_open: Some(0),
+            about_component_tab: 0,
             tools: ToolStore::default(),
             search_query: TextEdit::new(""),
             palette_query: TextEdit::new(""),
+            sidebar_query: TextEdit::new(""),
             toasts: Vec::new(),
             next_toast: 1,
+            next_toast_timer: 1,
             handle: None,
             clipboard_tool: None,
             clipboard_reason: None,
@@ -185,7 +260,12 @@ impl Default for QraftApp {
             palette_selected: None,
             search_feature_mode: true,
             history_confirm: false,
+            history_rows: Vec::new(),
+            history_loaded: false,
+            history_selected: 0,
             applied_scale: std::cell::Cell::new(1.0),
+            reduced_motion: std::cell::Cell::new(false),
+            theme_cache: std::cell::RefCell::new(None),
             image_cache: None,
             window_state: None,
             search_options: SearchOptions::default(),
@@ -194,6 +274,7 @@ impl Default for QraftApp {
             sidebar_width,
             sidebar_generation: 0,
             hovered_card: None,
+            sidebar_menu: None,
         }
     }
 }
@@ -207,10 +288,10 @@ impl QraftApp {
     /// 字体档位 → UI 缩放。
     pub fn font_scale(&self) -> f32 {
         match self.prefs.font_scale.as_str() {
-            "small" => 0.9,
-            "large" => 1.1,
-            "xlarge" => 1.2,
-            "xxlarge" => 1.3,
+            "small" => 0.875,
+            "large" => 1.125,
+            "xlarge" => 1.25,
+            "xxlarge" => 1.375,
             _ => 1.0,
         }
     }
@@ -255,6 +336,10 @@ impl QraftApp {
         if (from - target).abs() < f32::EPSILON {
             return;
         }
+        if self.reduced_motion.get() {
+            self.sidebar_width = target;
+            return;
+        }
         let Some(handle) = self.handle.clone() else {
             self.sidebar_width = target;
             return;
@@ -266,8 +351,7 @@ impl QraftApp {
             let duration = Duration::from_millis(167);
             loop {
                 let t = (start.elapsed().as_secs_f32() / duration.as_secs_f32()).min(1.0);
-                let eased = t * t * 2.0f32.mul_add(-t, 3.0);
-                let width = (target - from).mul_add(eased, from);
+                let width = (target - from).mul_add(t, from);
                 handle.update_if(move |app: &mut Self, _tx| {
                     if app.sidebar_generation == generation {
                         app.sidebar_width = width;
@@ -315,15 +399,33 @@ impl QraftApp {
     pub fn open_page(&mut self, page: Page) {
         self.page = page;
         self.overlay = None;
+        if page == Page::History {
+            self.refresh_history();
+        }
+    }
+
+    /// 重新读取历史（进入历史页 / 清空后）。
+    pub fn refresh_history(&mut self) {
+        self.history_rows = crate::prefs::load_history(200);
+        self.history_selected = 0;
+        self.history_loaded = true;
     }
 
     pub fn open_overlay(&mut self, overlay: Overlay) {
         self.overlay = Some(overlay);
-        self.palette_selected = None;
+        self.palette_selected = if overlay == Overlay::Search {
+            Some(0)
+        } else {
+            None
+        };
         if overlay == Overlay::Search {
             self.search_query = TextEdit::new("");
         } else if overlay == Overlay::Palette {
             self.palette_query = TextEdit::new("");
+        } else if overlay == Overlay::About {
+            self.about_tab = AboutTab::Info;
+            self.about_version_open = Some(0);
+            self.about_component_tab = 0;
         }
     }
 
@@ -337,22 +439,98 @@ impl QraftApp {
         self.notify(bi(self.lang, "已复制", "Copied").to_string(), label.into());
     }
 
-    /// 弹一条 Toast；4 秒后由后台任务移除，最多保留 4 条。
+    /// 弹一条成功 Toast（复制/保存等），4 秒停留，最多保留 4 条。
     pub fn notify(&mut self, title: String, body: String) {
+        self.notify_kind(title, body, ToastKind::Success);
+    }
+
+    /// 失败提示（红色色条 + 警示图标）。
+    pub fn notify_error(&mut self, title: String, body: String) {
+        self.notify_kind(title, body, ToastKind::Error);
+    }
+
+    /// 中性信息提示（蓝色色条）。
+    pub fn notify_info(&mut self, title: String, body: String) {
+        self.notify_kind(title, body, ToastKind::Info);
+    }
+
+    /// 按类型弹 Toast；悬停暂停停留计时（对齐 GPUI toast 生命周期）。
+    pub fn notify_kind(&mut self, title: String, body: String, kind: ToastKind) {
         let id = self.next_toast;
         self.next_toast += 1;
-        self.toasts.push(Toast { id, title, body });
+        self.toasts.push(Toast {
+            id,
+            title,
+            body,
+            kind,
+            hovered: false,
+            expired: false,
+            remaining: Toast::DWELL,
+            timer: 0,
+            expire_at: Some(std::time::Instant::now() + Toast::DWELL),
+        });
         while self.toasts.len() > 4 {
             self.toasts.remove(0);
         }
-        if let Some(handle) = self.handle.clone() {
-            rune::task::spawn_after("qraft toast expiry", Duration::from_secs(4), move || {
-                handle.update(move |s, _| {
-                    s.toasts.retain(|toast| toast.id != id);
-                });
-            })
-            .ok();
+        self.schedule_toast_expiry(id, Toast::DWELL);
+    }
+
+    fn schedule_toast_expiry(&mut self, id: u64, after: Duration) {
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let timer = self.next_toast_timer;
+        self.next_toast_timer = self.next_toast_timer.wrapping_add(1);
+        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
+            toast.timer = timer;
+            toast.expire_at = std::time::Instant::now().checked_add(after);
         }
+        rune::task::spawn_after("qraft toast expiry", after, move || {
+            handle.update(move |app: &mut Self, tx| {
+                let Some(index) = app.toasts.iter().position(|toast| toast.id == id) else {
+                    return;
+                };
+                if app.toasts[index].timer != timer {
+                    return;
+                }
+                if app.toasts[index].hovered {
+                    app.toasts[index].expired = true;
+                    app.toasts[index].expire_at = None;
+                    return;
+                }
+                app.toasts.remove(index);
+                tx.animated();
+            });
+        })
+        .ok();
+    }
+
+    /// 悬停暂停 / 恢复一条 Toast 的停留计时。
+    pub fn set_toast_hovered(&mut self, id: u64, hovered: bool) {
+        let Some(index) = self.toasts.iter().position(|toast| toast.id == id) else {
+            return;
+        };
+        if self.toasts[index].hovered == hovered {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if hovered {
+            let toast = &mut self.toasts[index];
+            toast.hovered = true;
+            if let Some(at) = toast.expire_at.take() {
+                toast.remaining = at.saturating_duration_since(now);
+            }
+            return;
+        }
+
+        let toast = &mut self.toasts[index];
+        toast.hovered = false;
+        if toast.expired || toast.remaining.is_zero() {
+            self.toasts.remove(index);
+            return;
+        }
+        let remaining = toast.remaining;
+        self.schedule_toast_expiry(id, remaining);
     }
 
     /// 刷新当前工具状态（切工具时懒创建）。
@@ -360,8 +538,12 @@ impl QraftApp {
         self.tools.ensure(tool_id)
     }
 
-    /// 把文件送入当前工具；文本编辑器同时载入内容。
+    /// 把文件送入当前工具；文档工具与文本编辑器同时载入内容。
     pub fn set_file(&mut self, tool_id: &'static str, path: std::path::PathBuf) {
+        if crate::tools::documents::is_document_tool(tool_id) {
+            crate::tools::documents::open_path(self, tool_id, path);
+            return;
+        }
         if tool_id == "text_editor"
             && let Ok(text) = std::fs::read_to_string(&path)
         {
@@ -389,6 +571,40 @@ impl QraftApp {
         let primary = event.mods.cmd;
         let shift = event.mods.shift;
         match event.key {
+            Key::Down
+                if self.overlay.is_none()
+                    && self.page == Page::History
+                    && !self.history_rows.is_empty() =>
+            {
+                self.history_selected =
+                    (self.history_selected + 1).min(self.history_rows.len() - 1);
+                if let Some(record) = self.history_rows.get(self.history_selected) {
+                    tx.scroll_into_view(format!("history-row-{}", record.timestamp));
+                }
+                true
+            }
+            Key::Up
+                if self.overlay.is_none()
+                    && self.page == Page::History
+                    && !self.history_rows.is_empty() =>
+            {
+                self.history_selected = self.history_selected.saturating_sub(1);
+                if let Some(record) = self.history_rows.get(self.history_selected) {
+                    tx.scroll_into_view(format!("history-row-{}", record.timestamp));
+                }
+                true
+            }
+            Key::Enter
+                if self.overlay.is_none()
+                    && self.page == Page::History
+                    && !self.history_rows.is_empty() =>
+            {
+                let tool_id = self.history_rows[self.history_selected].tool_id.clone();
+                if let Some(entry) = crate::catalog::by_id(&tool_id) {
+                    self.open_tool(entry.id);
+                }
+                true
+            }
             Key::Escape if self.overlay.is_some() => {
                 self.close_overlay();
                 true
@@ -418,6 +634,43 @@ impl QraftApp {
                 crate::tools::editor::save_active(self, tx);
                 true
             }
+            Key::Command('s')
+                if primary
+                    && !shift
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor") =>
+            {
+                crate::tools::documents::save_markdown(self, tx, false);
+                true
+            }
+            Key::Command('b')
+                if primary
+                    && !shift
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor") =>
+            {
+                let placeholder = bi(self.lang, "粗体", "bold");
+                crate::tools::documents::markdown_wrap(self, "**", "**", placeholder);
+                true
+            }
+            Key::Command('1')
+                if primary
+                    && event.mods.alt
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor") =>
+            {
+                crate::tools::documents::markdown_prefix(self, "# ");
+                true
+            }
+            Key::Command('2')
+                if primary
+                    && event.mods.alt
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor") =>
+            {
+                crate::tools::documents::markdown_prefix(self, "## ");
+                true
+            }
             Key::Command('w')
                 if primary
                     && self.overlay.is_none()
@@ -435,9 +688,31 @@ impl QraftApp {
                 crate::tools::editor::new_tab(self);
                 true
             }
-            Key::Command('p') if primary && !shift => {
+            Key::Command('k' | 'p') if primary && !shift => {
                 self.open_overlay(Overlay::Palette);
                 tx.focus_when_shown("input", true);
+                true
+            }
+            Key::Command('h') if primary && !shift => {
+                self.open_page(Page::History);
+                true
+            }
+            Key::Command('a') if primary && shift => {
+                self.open_overlay(Overlay::About);
+                true
+            }
+            Key::Command('l') if primary && self.overlay.is_none() => {
+                crate::tools::clear_current(self);
+                true
+            }
+            Key::Command('c')
+                if primary && shift && self.overlay.is_none() && self.page == Page::Tool =>
+            {
+                crate::tools::copy_output(self, tx);
+                true
+            }
+            Key::Command('b') if primary && !shift && self.overlay.is_none() => {
+                self.toggle_sidebar();
                 true
             }
             Key::Command('f') if primary && shift => {
@@ -450,7 +725,12 @@ impl QraftApp {
                 true
             }
             Key::Enter if event.mods.ctrl || primary => {
-                crate::tools::execute_current(self);
+                if !self
+                    .current_tool
+                    .is_some_and(crate::tools::documents::is_document_tool)
+                {
+                    crate::tools::execute_current(self);
+                }
                 true
             }
             Key::Command(',') if primary => {
@@ -573,37 +853,88 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         static FIRST_VIEW: std::sync::atomic::AtomicBool =
             std::sync::atomic::AtomicBool::new(false);
         if !FIRST_VIEW.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            eprintln!("rune-start: first view at {:.1} ms", elapsed_ms());
+            timing_trace(&format!("rune-start: first view at {:.1} ms", elapsed_ms()));
         }
     }
     let system_dark = cx.system_dark();
+    app.reduced_motion.set(cx.is_reduced_motion());
     let scale = app.font_scale();
     if (app.applied_scale.get() - scale).abs() > f32::EPSILON {
         cx.zoom(scale);
         app.applied_scale.set(scale);
     }
-    let mut theme = app.theme(system_dark);
-    theme.translucent = cx.window_backdrop().is_active();
-    let kit = theme.kit();
+    let translucent = cx.window_backdrop().is_active();
+    let mut cache = app.theme_cache.borrow_mut();
+    let rebuild = cache.as_ref().is_none_or(|previous| {
+        previous.palette != app.palette
+            || previous.dark != system_dark
+            || previous.accent != app.custom_accent
+            || previous.translucent != translucent
+    });
+    if rebuild {
+        *cache = None;
+    }
+    let current = cache.get_or_insert_with(|| {
+        let mut theme = app.theme(system_dark);
+        theme.translucent = translucent;
+        ThemeCache {
+            palette: app.palette,
+            dark: system_dark,
+            accent: app.custom_accent,
+            translucent,
+            kit: theme.kit(),
+            theme,
+        }
+    });
+    cx.focus_ring(2.0, 2.0, current.theme.ring);
+    let (theme, kit) = (&current.theme, &current.kit);
     let (width, height) = cx.window_size();
 
-    let titlebar = ui::titlebar::render(app, &theme, &kit, cx);
+    let titlebar = ui::titlebar::render(app, theme, kit, cx);
     let sidebar_width = app.sidebar_width;
-    let sidebar = ui::sidebar::render(app, &theme, &kit, sidebar_width);
+    let sidebar = ui::sidebar::render(app, theme, kit, sidebar_width);
 
     let mut layers: Vec<El> = Vec::new();
     let main = match app.page {
-        Page::Welcome => ui::welcome::render(app, &theme, &kit, width - sidebar_width),
-        Page::Tool => ui::tool_panel::render(
-            app,
-            &theme,
-            &kit,
-            width - sidebar_width,
-            height,
-            &mut layers,
-        ),
-        Page::History => ui::history::render_page(app, &theme, &kit),
-        Page::Extensions => ui::extensions::render_page(app, &theme, &kit),
+        Page::Welcome => ui::welcome::render(app, theme, kit, width),
+        Page::Tool => {
+            ui::tool_panel::render(app, theme, kit, width - sidebar_width, height, &mut layers)
+        }
+        Page::History => ui::history::render_page(app, theme, kit),
+        Page::Extensions => ui::extensions::render_page(app, theme, kit),
+    };
+
+    // 页面切换：250ms 淡入 + 24px 位移（WinUI 页面转场，GPUI 同口径）。
+    let page_key = match app.page {
+        Page::Welcome => "page-welcome".to_string(),
+        Page::Tool => format!("page-tool-{}", app.current_tool.unwrap_or("")),
+        Page::History => "page-history".to_string(),
+        Page::Extensions => "page-extensions".to_string(),
+    };
+    let page = col()
+        .key(page_key)
+        .grow(1.0)
+        .min_h(0.0)
+        .min_w(0.0)
+        .w_full()
+        .transition(rune::Transition::offset(24.0, 0.0).combined(rune::Transition::opacity()))
+        .transition_motion(
+            rune::Curve::tween(0.25, rune::Easing::cubic(0.23, 1.0, 0.32, 1.0)),
+            rune::Curve::tween(0.167, rune::Easing::EASE_OUT),
+        )
+        .child(main);
+
+    // 剪贴板建议条只在内容列上方，不横跨侧栏（对齐 GPUI RegionKind::Content）。
+    let main = if let Some(tool_id) = app.clipboard_tool {
+        col()
+            .grow(1.0)
+            .min_h(0.0)
+            .min_w(0.0)
+            .w_full()
+            .child(clipboard_bar(app, theme, tool_id))
+            .child(page)
+    } else {
+        page
     };
 
     let body = rune::row()
@@ -614,17 +945,13 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         .child(sidebar)
         .child(main);
 
-    let mut base = col()
+    let base = col()
         .key("app-root")
         .w_full()
         .h_full()
         .min_h(0.0)
         .fill(theme.surface(theme.background))
-        .child(titlebar);
-    if let Some(tool_id) = app.clipboard_tool {
-        base = base.child(clipboard_bar(app, &theme, tool_id));
-    }
-    let base = base
+        .child(titlebar)
         .child(body)
         .on_window_focus(|app: &mut QraftApp, focused, tx| {
             if focused && app.prefs.smart_detection {
@@ -651,6 +978,9 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
                 && crate::tools::fields::file_picker(tool_id).is_some()
             {
                 app.set_file(tool_id, path);
+            } else if let Some(tool_id) = crate::tools::documents::tool_for_path(&path) {
+                app.open_tool(tool_id);
+                app.set_file(tool_id, path);
             } else {
                 app.open_tool("text_editor");
                 app.set_file("text_editor", path);
@@ -660,14 +990,59 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     let mut overlays = layers;
     if let Some(overlay) = app.overlay {
         let element = match overlay {
-            Overlay::Settings => ui::settings::render(app, &theme, &kit, cx, &mut overlays),
-            Overlay::About => ui::about::render(app, &theme, &kit, cx),
-            Overlay::Palette => ui::palette::render(app, &theme, &kit, cx),
-            Overlay::Search => ui::search::render(app, &theme, &kit, cx),
+            Overlay::Settings => ui::settings::render(app, theme, kit, cx, &mut overlays),
+            Overlay::About => ui::about::render(app, theme, kit, cx),
+            Overlay::Palette => ui::palette::render(app, theme, kit, cx),
+            Overlay::Search => ui::search::render(app, theme, kit, cx),
         };
         overlays.push(element);
     }
-    overlays.push(ui::toast::render(app, &theme, &kit));
+    if let Some((tool_id, press)) = app.sidebar_menu
+        && let Some(entry) = catalog::by_id(tool_id)
+    {
+        let favorite = app.prefs.is_favorite(tool_id);
+        let index = app.prefs.favorites.iter().position(|id| id == tool_id);
+        let count = app.prefs.favorites.len();
+        let menu = rune_kit::context_menu("sidebar-tool-menu", rune::el(), Some(press))
+            .label(catalog::name(entry, app.lang).to_string())
+            .item(
+                rune_kit::MenuItem::new(bi(
+                    app.lang,
+                    if favorite { "取消收藏" } else { "收藏" },
+                    if favorite { "Unfavorite" } else { "Favorite" },
+                ))
+                .key("sidebar-favorite")
+                .on_select(move |app: &mut QraftApp| {
+                    app.toggle_favorite(tool_id);
+                    app.sidebar_menu = None;
+                }),
+            )
+            .separator()
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "上移", "Move up"))
+                    .key("sidebar-move-up")
+                    .disabled(index.is_none_or(|index| index == 0))
+                    .on_select(move |app: &mut QraftApp| {
+                        app.prefs.move_favorite(tool_id, -1);
+                        app.prefs.save();
+                        app.sidebar_menu = None;
+                    }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "下移", "Move down"))
+                    .key("sidebar-move-down")
+                    .disabled(index.is_none_or(|index| index + 1 >= count))
+                    .on_select(move |app: &mut QraftApp| {
+                        app.prefs.move_favorite(tool_id, 1);
+                        app.prefs.save();
+                        app.sidebar_menu = None;
+                    }),
+            )
+            .on_close(|app: &mut QraftApp| app.sidebar_menu = None);
+        let trigger = menu.build(kit, &mut overlays);
+        overlays.push(trigger);
+    }
+    overlays.push(ui::toast::render(app, theme, kit));
 
     rune_kit::root(base, overlays)
 }
@@ -701,6 +1076,25 @@ pub const SCENES: &[Scene] = &[
         let state = app.tool_state("qrcode_tool");
         state.input = TextEdit::new("https://qraft.dev");
     }),
+    ("markdown", |app| {
+        app.open_tool("markdown_editor");
+        let source = "# Qraft Markdown\n\n**粗体**、*斜体*、`行内代码` 与 [链接](https://qraft.dev)。\n\n- 任务一\n- 任务二\n\n| 名称 | 值 |\n| --- | --- |\n| 主题 | 7 套 |\n\n```rust\nfn main() {\n    println!(\"hello\");\n}\n```\n";
+        let state = app.tool_state("markdown_editor");
+        state.input = TextEdit::new(source);
+        state.saved_text = source.to_string();
+    }),
+    ("pdf", |app| {
+        app.open_tool("pdf_editor");
+        if let Ok(path) = std::env::var("QRAFT_RUNE_PDF_SAMPLE") {
+            app.set_file("pdf_editor", std::path::PathBuf::from(path));
+        }
+    }),
+    ("office", |app| {
+        app.open_tool("office_editor");
+        if let Ok(path) = std::env::var("QRAFT_RUNE_OFFICE_SAMPLE") {
+            app.set_file("office_editor", std::path::PathBuf::from(path));
+        }
+    }),
     ("settings", |app| {
         app.page = Page::Welcome;
         app.overlay = Some(Overlay::Settings);
@@ -708,6 +1102,16 @@ pub const SCENES: &[Scene] = &[
     ("about", |app| {
         app.page = Page::Welcome;
         app.overlay = Some(Overlay::About);
+    }),
+    ("about-changelog", |app| {
+        app.page = Page::Welcome;
+        app.overlay = Some(Overlay::About);
+        app.about_tab = AboutTab::Changelog;
+    }),
+    ("about-components", |app| {
+        app.page = Page::Welcome;
+        app.overlay = Some(Overlay::About);
+        app.about_tab = AboutTab::Components;
     }),
     ("palette", |app| {
         app.page = Page::Welcome;
@@ -754,13 +1158,30 @@ alpha gamma
         app.overlay = Some(Overlay::Search);
     }),
     ("history", |app| {
-        app.page = Page::History;
+        app.open_page(Page::History);
     }),
     ("extensions", |app| {
-        app.page = Page::Extensions;
+        app.open_page(Page::Extensions);
     }),
     ("en", |app| {
         app.set_lang(Lang::EnUs);
+    }),
+    ("toast", |app| {
+        app.notify_kind(
+            bi(app.lang, "已复制", "Copied").to_string(),
+            "SGVsbG8sIFFyYWZ0IQ==".to_string(),
+            ToastKind::Success,
+        );
+        app.notify_kind(
+            bi(app.lang, "保存失败", "Save failed").to_string(),
+            r"permission denied: C:\Windows\System32\config".to_string(),
+            ToastKind::Error,
+        );
+        app.notify_kind(
+            bi(app.lang, "历史已清空", "History cleared").to_string(),
+            "history.jsonl removed".to_string(),
+            ToastKind::Info,
+        );
     }),
     ("settings-tools", |app| {
         app.page = Page::Welcome;
@@ -774,7 +1195,7 @@ pub fn spec() -> rune::AppSpec<QraftApp> {
     rune::AppSpec {
         scenes: SCENES,
         min_size: Some((800.0, 600.0)),
-        families: ("Segoe UI", "Cascadia Code"),
+        families: ("Segoe UI Variable Text", "Cascadia Code"),
         on_key: Some(QraftApp::on_key),
         setup: Some(setup_images),
         ..rune::AppSpec::new("Qraft", (1200.0, 800.0), QraftApp::default, view)
@@ -797,11 +1218,12 @@ fn setup_images(app: &mut QraftApp, waker: Waker) {
 /// 运行入口参数（`main.rs` 只做装配）。
 pub fn run(mut initial: QraftApp) {
     if let Some(path) = launch_file() {
-        initial.open_tool("text_editor");
-        initial.set_file("text_editor", path);
+        let tool_id = crate::tools::documents::tool_for_path(&path).unwrap_or("text_editor");
+        initial.open_tool(tool_id);
+        initial.set_file(tool_id, path);
     }
     if timing() {
-        eprintln!("rune-start: enter run at {:.1} ms", elapsed_ms());
+        timing_trace(&format!("rune-start: enter run at {:.1} ms", elapsed_ms()));
     }
     let saved_window = initial.prefs.window;
     // 无合成/Low-end 环境可用 QRAFT_RUNE_OPAQUE=1 回退不透明窗口（CPU-first 启动）。
@@ -826,7 +1248,10 @@ pub fn run(mut initial: QraftApp) {
         app.window_backdrop(WindowBackdrop::Mica)
     };
     if timing() {
-        eprintln!("rune-start: app created at {:.1} ms", elapsed_ms());
+        timing_trace(&format!(
+            "rune-start: app created at {:.1} ms",
+            elapsed_ms()
+        ));
     }
     let handle = app.handle();
     app.init(move || {

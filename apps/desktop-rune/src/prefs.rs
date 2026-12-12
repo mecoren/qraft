@@ -106,6 +106,20 @@ impl Prefs {
         self.recents.truncate(MAX_RECENTS);
     }
 
+    /// 在收藏列表中上移/下移一项（`delta` 为 -1 / 1），越界不动。
+    pub fn move_favorite(&mut self, tool_id: &str, delta: i32) {
+        let Some(index) = self.favorites.iter().position(|id| id == tool_id) else {
+            return;
+        };
+        let Some(target) = index
+            .checked_add_signed(delta as isize)
+            .filter(|target| *target < self.favorites.len())
+        else {
+            return;
+        };
+        self.favorites.swap(index, target);
+    }
+
     pub fn toggle_favorite(&mut self, tool_id: &str) {
         if let Some(index) = self.favorites.iter().position(|id| id == tool_id) {
             self.favorites.remove(index);

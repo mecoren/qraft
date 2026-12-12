@@ -293,6 +293,26 @@ pub fn file_picker(id: &str) -> Option<FilePicker> {
                 folder: false,
             })
         }
+        "pdf_editor" => Some(FilePicker {
+            zh: "选择 PDF 文件",
+            en: "Choose a PDF",
+            extensions: &["pdf"],
+            folder: false,
+        }),
+        "office_editor" => Some(FilePicker {
+            zh: "选择 Office 文档",
+            en: "Choose an Office document",
+            extensions: &[
+                "docx", "docm", "xlsx", "xlsm", "xlsb", "ods", "pptx", "pptm", "doc", "xls", "ppt",
+            ],
+            folder: false,
+        }),
+        "markdown_editor" => Some(FilePicker {
+            zh: "选择 Markdown 文件",
+            en: "Choose a Markdown file",
+            extensions: &["md", "markdown"],
+            folder: false,
+        }),
         "video_to_gif" => Some(FilePicker {
             zh: "选择视频",
             en: "Choose a video",
