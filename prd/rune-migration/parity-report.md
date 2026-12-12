@@ -1,7 +1,7 @@
 # desktop-rune 对齐度报告
 
 > 由 `node scripts/check-rune-parity.mjs --write` 生成，勿手改。
-> 版本 0.3.8 · 校验结果：**通过** · 生成于 2026-12-12T14:47:56.236Z
+> 版本 0.3.8 · 校验结果：**通过** · 生成于 2026-12-12T14:56:40.333Z
 
 ## 1. 工具覆盖
 
@@ -62,6 +62,17 @@
 ## 4. 占位扫描
 
 TODO / FIXME：0 处。
+
+## 5. 发版接线
+
+| 检查项 | 结果 |
+| --- | --- |
+| apps/desktop-rune/scripts/package.mjs | 有 |
+| prd/rune-migration/04-release-process.md | 有 |
+| .github/workflows/ci.yml rune-static | 有 |
+| docs/release-checklist.md rune 章节 | 有 |
+| package.mjs 版本化命名 | 有 |
+| apps/desktop-rune/README.md 打包接线 | 有 |
 
 ## 6. 复现
 

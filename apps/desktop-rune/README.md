@@ -74,8 +74,27 @@ cargo run -- --tree tree.json --frames 1
 ## 质量门禁
 
 ```bash
-bash scripts/check.sh   # fmt --check + clippy -D warnings + test
+bash scripts/check.sh                                  # fmt --check + clippy -D warnings + test
+node ../../scripts/check-rune-parity.mjs               # 工具/版本/快捷键/占位对齐
+node ../../scripts/check-rune-parity.mjs --release     # 追加发版接线校验
 ```
+
+`check-rune-parity` 同时是 CI 的 `rune-static` 作业；报告写入
+`prd/rune-migration/parity-report.md`（`--write` 刷新）。完整编译门禁因 rune-dev
+本机快照无法在 GitHub runner 解析，由本地/发版机器强制执行。
+
+## 打包与发版
+
+```bash
+cargo build --release
+node scripts/package.mjs
+# dist/Qraft-<ver>-Windows-Amd64-Rune-Portable.zip
+# dist/Qraft-<ver>-Windows-Amd64-Rune-Portable.zip.sha256
+```
+
+便携包含 `qraft-rune.exe`、`README.md`、`VERSION.txt`；只发布 Windows x64。
+完整流程（版本规则、灰度、回滚）见 `prd/rune-migration/04-release-process.md`，
+发版勾选项见 `docs/release-checklist.md` §8。
 
 ## 已知边界
 

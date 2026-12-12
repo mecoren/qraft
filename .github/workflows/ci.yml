@@ -236,7 +236,7 @@ jobs:
         run: node scripts/gen-gpui-catalog.mjs --check
 
       - name: Rune parity
-        run: node scripts/check-rune-parity.mjs
+        run: node scripts/check-rune-parity.mjs --release
 
   audit:
     name: Security audit
