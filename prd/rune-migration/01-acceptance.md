@@ -229,7 +229,7 @@ release 复测（同机，`scripts/gpui-argus-perf.ps1` 三轮，新增 hayro / 
 
 环境与依赖：
 
-- `apps/desktop-rune/Cargo.toml` 指向的本地 rune 快照目录在开工时缺失；从 Cargo 缓存恢复 `3510090`（2026-12-10）到 `C:\Develop\project\00_AI\rune-dev`，并随快照更新 `Cargo.lock`（新增 rune-headless/justify/paint/preview/transfer、symphonia 等）。该快照已启用 `on_press` 统一回调、`WindowOptions` builder 与 `virtual_rows`；旧调用点已迁移，未修改 rune-dev。
+- `apps/desktop-rune/Cargo.toml` 指向的本地 rune 快照目录在开工时缺失；从 Cargo 缓存恢复 `3510090`（2026-12-10）到 `C:\Develop\project\00_AI\rune-dev`，并随快照更新 `Cargo.lock`。上游 dev HEAD（2026-12-12）两次 `git clone` 均被连接重置阻断，无法拉取；本轮使用本机可获取的最新完整快照（新增 rune-headless/justify/paint/preview/transfer、symphonia 等）。该快照已启用 `on_press` 统一回调、`WindowOptions` builder 与 `virtual_rows`；旧调用点已迁移，未修改 rune-dev。
 - 测试证书夹具缺失（`tests/fixtures/*.pem` 被仓库密钥忽略规则排除）；改为公开自签名测试证书 `cert.pem.txt` / `pub.pem.txt`（无私钥），测试路径同步。
 - 1.99.1 工具链补齐 `rust-std`/`clippy`/`rustfmt` 后，门禁改用与 `rust-toolchain.toml` 一致的 1.99.1。
 
@@ -272,3 +272,16 @@ cargo test every_tool_opens_and_renders 连续两遍 1 passed / 0 failed
 - 标签溢出仍为横向滚动，无「全部标签」下拉；popout 每个窗口仍持有独立状态。
 - PDF 表单/标注编辑、Office 版式还原与写回、Markdown 内联 HTML 与 GPUI/Tauri 同口径保留；视频转 GIF 仍需 Windows Media Foundation 真机样本。
 - 更新器安装官方发布版，不替换本仓库 rune 开发二进制；macOS/Linux 未在本机验证。
+
+release 性能（同机，2026-12-12，前台激活后测量；新 rune 快照 + hayro/KaTeX）：
+
+| 指标 | 结果 |
+| --- | --- |
+| 进程 → 窗口可见 | **1075 ms（首轮冷启动/Defender）/ 94 / 141 ms** |
+| WorkingSet（可见后 8s） | **94.1 / 98.5 / 85.9 MB** |
+| Private Bytes | **80.8 / 63.7 / 58.4 MB** |
+| Peak WorkingSet | **97.7 / 98.6 / 86.1 MB** |
+| 空闲 CPU（10s） | **0% / 0% / 0%** |
+| release 二进制 | **68.4 MiB**（71,700,480 B），无 PDB |
+
+测量口径沿用 `scripts/gpui-argus-perf.ps1`，并额外用 `AppActivate` 把窗口置于前台，避免 Windows 对后台进程的 working-set 修剪造成 RSS 假性偏低（未激活时曾读到 18–22 MB）。
