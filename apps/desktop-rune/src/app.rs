@@ -679,6 +679,7 @@ impl QraftApp {
         if std::env::var_os("QRAFT_RUNE_OPAQUE").is_none() {
             app = app.window_backdrop(WindowBackdrop::Mica);
         }
+        app = app.on_close(|app: &mut Self, _tx| app.math_client.rest());
         let handle = app.handle();
         let mut state = Self {
             handle: Some(handle),
@@ -1424,7 +1425,7 @@ pub const SCENES: &[Scene] = &[
     ("markdown-math", |app| {
         app.open_tool("markdown_editor");
         let source =
-            "# KaTeX\n\nInline $E=mc^2$ and display:\n\n$$\n\\int_0^1 x^2 dx = \\frac{1}{3}\n$$\n";
+            "# KaTeX\n\nHello $x^2$ world. Display:\n\n$$\n\\int_0^1 x^2 dx = \\frac{1}{3}\n$$\n";
         let state = app.tool_state("markdown_editor");
         state.input = TextEdit::new(source);
         state.saved_text = source.to_string();

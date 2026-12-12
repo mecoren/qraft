@@ -102,6 +102,7 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
         state.document_bytes = 0;
         state.document_ext.clone_from(&extension);
         state.page_index = 0;
+        state.pdf_page_png = None;
         state.sheet_index = 0;
         state.slide_index = 0;
         state.error = None;
@@ -277,9 +278,7 @@ fn render_pdf_page_async(handle: &rune::AppHandle<QraftApp>, path: &Path, index:
     let spawned = rune::task::spawn("qraft pdf page render", move || {
         let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             render_pdf_page(&path, index)
-        }))
-        .ok()
-        .flatten();
+        }));
         worker.update(move |app, tx| {
             let Some(state) = app.tools.get_mut("pdf_editor") else {
                 return;
@@ -288,16 +287,17 @@ fn render_pdf_page_async(handle: &rune::AppHandle<QraftApp>, path: &Path, index:
                 return;
             }
             match rendered {
-                Some(Ok(png)) => {
+                Ok(Ok(png)) => {
                     state.pdf_page_png = Some(png);
                     state.status = None;
                 }
-                Some(Err(error)) => {
+                Ok(Err(error)) => {
                     state.pdf_page_png = None;
                     state.status = Some(error);
                 }
-                None => {
+                Err(_) => {
                     state.pdf_page_png = None;
+                    state.status = Some("pdf render panicked".to_string());
                 }
             }
             tx.instant();
@@ -312,17 +312,22 @@ fn render_pdf_page_async(handle: &rune::AppHandle<QraftApp>, path: &Path, index:
     }
 }
 
-fn render_pdf_page(path: &Path, index: usize) -> Option<Result<Vec<u8>, String>> {
+fn render_pdf_page(path: &Path, index: usize) -> Result<Vec<u8>, String> {
     use hayro::hayro_interpret::InterpreterSettings;
     use hayro::vello_cpu::color::palette::css::WHITE;
     use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => return Err(format!("pdf read: {error}")),
+    };
     let pdf = match hayro::hayro_syntax::Pdf::new(bytes) {
         Ok(pdf) => pdf,
-        Err(error) => return Some(Err(format!("pdf render: {error:?}"))),
+        Err(error) => return Err(format!("pdf render: {error:?}")),
     };
-    let page = pdf.pages().get(index)?;
+    let Some(page) = pdf.pages().get(index) else {
+        return Err(format!("pdf page {index} is out of range"));
+    };
     let cache = RenderCache::new();
     let settings = InterpreterSettings::default();
     let rendered = render(
@@ -336,11 +341,9 @@ fn render_pdf_page(path: &Path, index: usize) -> Option<Result<Vec<u8>, String>>
             bg_color: WHITE,
         },
     );
-    Some(
-        rendered
-            .into_png()
-            .map_err(|error| format!("pdf png: {error}")),
-    )
+    rendered
+        .into_png()
+        .map_err(|error| format!("pdf png: {error}"))
 }
 
 /// 切换工作表。
@@ -732,9 +735,7 @@ mod tests {
                 .map_or(0, |duration| duration.as_nanos())
         ));
         std::fs::write(&path, &bytes).expect("write pdf");
-        let png = render_pdf_page(&path, 0)
-            .expect("render result")
-            .expect("render page");
+        let png = render_pdf_page(&path, 0).expect("render page");
         assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
         let _ = std::fs::remove_file(path);
     }

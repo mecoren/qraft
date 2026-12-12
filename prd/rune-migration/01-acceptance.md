@@ -203,7 +203,7 @@ cargo clippy --all-targets -D warnings  通过
 cargo test                              217 passed / 0 failed / 1 ignored
 ```
 
-headless 场景新增 `markdown-rich` / `markdown-math` / `update`；本地截图验证：`snap-editor2.png`（行号槽）、`snap-json3.png`（标签条对齐）、`snap-font2.png`（字族/字重）、`snap-shortcuts2.png`（录制器）、`snap-drop-image.png`（拖放区）、`snap-update.png`（更新模态）、`snap-pdf-bitmap4.png`（PDF 页面位图）。
+headless 场景新增 `markdown-rich` / `markdown-math` / `update`；本地截图验证：`snap-editor2.png`（行号槽）、`snap-json3.png`（标签条对齐）、`snap-font2.png`（字族/字重）、`snap-shortcuts2.png`（录制器）、`snap-drop-image.png`（拖放区）、`snap-update.png`（更新模态）、`snap-pdf-bitmap4.png`（PDF 页面位图）、`snap-popout.png`（独立窗口）。
 
 仍保留的书面边界：
 
@@ -211,3 +211,14 @@ headless 场景新增 `markdown-rich` / `markdown-math` / `update`；本地截�
 - popout 每个窗口持有独立状态；rune 未提供跨窗口状态同步层，未做编辑内容实时互通。
 - 多光标为快捷键驱动，不含 Alt+点击加光标；编辑器查找仍为自绘条，不是 Monaco 级 find 部件。
 - 更新器运行官方发布版安装包，不替换本仓库的 rune 开发二进制；本机 release 启动/RSS 未在本轮重新基线。
+
+release 复测（同机，`scripts/gpui-argus-perf.ps1` 三轮，新增 hayro / math 依赖后）：
+
+| 指标 | 结果 |
+| --- | --- |
+| 进程 → 窗口可见 | **2646 ms（首轮 Defender 冷扫描）/ 79 / 78 ms** |
+| RSS | **132.0 / 128.3 / 128.1 MB** |
+| 空闲 CPU | **0% / 0% / 0%** |
+| 二进制 | **58.1 MiB**（60,902,912 B），无 PDB |
+
+首轮冷扫描仍受未签名新二进制影响；扫描缓存后外部可见时间已降到 78–79 ms，RSS 回到 128 MB 附近，空闲 CPU 为 0%。RSS 与体积增长来自 hayro 页面栅格化与 KaTeX wasm/字体资产。

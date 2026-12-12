@@ -266,6 +266,17 @@ fn pdf_text_pane(
         theme,
         documents::copy_pdf_page,
     ));
+    let actions = if let Some(status) = &state.status {
+        actions.child(
+            rune::text(status.clone())
+                .font(ui::small())
+                .color(theme.destructive)
+                .max_w(240.0)
+                .truncate(),
+        )
+    } else {
+        actions
+    };
     let bitmap = state.pdf_page_png.as_ref().and_then(|bytes| {
         app.image_cache
             .as_ref()

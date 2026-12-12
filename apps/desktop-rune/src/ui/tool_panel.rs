@@ -1746,7 +1746,7 @@ fn editor_card(
     } else {
         Vec::new()
     };
-    let area = if app.prefs.editor_line_numbers {
+    let area = if app.prefs.editor_line_numbers && state.input.text.lines().count() <= 20_000 {
         line_numbered_editor(state, theme, kit, content_height.max(160.0), spans, fills)
     } else {
         TextArea::new(&state.input)

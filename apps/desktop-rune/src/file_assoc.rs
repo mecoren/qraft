@@ -1,8 +1,8 @@
 //! Rune 便携版文件关联（HKCU，仅用户级，可撤销）。
 //!
-//! Tauri 安装版由 NSIS 写注册表；GPUI 便携版没有安装器，因此在「关于 → 信息」
+//! Tauri 安装版由 NSIS 写注册表；Rune 便携版没有安装器，因此在「关于 → 信息」
 //! 提供显式注册 / 撤销入口。只写 `HKCU\Software\Classes` 下本应用自己的
-//! `ProgID`、`Applications\qraft-gpui.exe` 与各扩展名的 `OpenWithProgids` 值，
+//! `ProgID`、`Applications\qraft-rune.exe` 与各扩展名的 `OpenWithProgids` 值，
 //! 不抢占系统默认打开方式、不写 `HKLM`、不改用户已有默认程序。
 
 /// 本应用在「打开方式」中的 `ProgID`。
