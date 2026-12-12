@@ -364,8 +364,11 @@ describe('SearchDialog 文本模式匹配选项(Aa/整词/正则)', () => {
     const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
     await typeQuery(user, 'v\\d+');
-    // 默认子串模式:查询含反斜杠无命中
-    expect(await waitFor(() => screen.queryByRole('option'))).toBeNull();
+    // 默认子串模式:查询含反斜杠无命中；waitFor 必须等「持续为空」，
+    // 否则会拿到输入中途 `v` 的瞬时命中（queryByRole 返回 null 也算完成）。
+    await waitFor(() => {
+      expect(screen.queryByRole('option')).toBeNull();
+    });
 
     await user.click(screen.getByRole('button', { name: '正则表达式' }));
     // 正则模式:v1 命中,mark 内容为实际命中片段

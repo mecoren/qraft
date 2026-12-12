@@ -109,6 +109,10 @@
 | `ui::shell::tests::palette_keyboard_routes_specials_to_pages` | 命令面板键盘确认特殊页不建工具 |
 | `ui::shell::tests::search_hit_on_settings_highlights_section_then_fades`（扩展） | 锚点滚动、1.2s 后高亮与锚点同时清除 |
 
+测试稳定性修正（同轮发现）：`SearchDialog.test.tsx` 正则用例的 `waitFor` 原先直接返回
+首次查询值（`null` 也算完成），偶发拿到输入中途 `v` 的瞬时命中；改为在回调内断言
+「持续为空」。修正后单文件连跑 3 次全绿（27/27 ×3）。
+
 ## 5. 未完成与风险
 
 | 项 | 状态 |
