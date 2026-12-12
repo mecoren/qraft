@@ -8,6 +8,8 @@
  * - 生成物：theme / i18n / catalog 与源一致（复用 gen-*-gpui-* --check）
  * - 台账：`01-ui-parity-inventory.md` 覆盖全部工具且 ID 唯一（复用 check-gpui-ledger）
  * - CI：Windows / Linux / macOS 三个 GPUI job 都跑 fmt / clippy / test
+ * - 发版标签：tag ↔ 6 处版本来源 ↔ 双更新日志（复用 verify-release-tag --skip-git）
+ * - 发版流水线：release.yml 的 GPUI 六平台构建、打包命令、publish-extras 与校验和
  * - 文档口径：便携版说明的工具数与注册表一致
  *
  * 输出即对标检查报告；CI 与本地门禁共用。
@@ -120,13 +122,61 @@ check('CI 三平台 GPUI', () => {
   return 'Windows / Linux / macOS 均跑 fmt + clippy + test';
 });
 
+check('发版标签契约', () => {
+  const version = JSON.parse(read('apps/desktop/package.json')).version;
+  return runNode('verify-release-tag.mjs', [`v${version}`, '--skip-git']);
+});
+
+check('发版流水线 GPUI', () => {
+  const workflow = read('.github/workflows/release.yml');
+
+  if (!workflow.includes('verify-release-tag.mjs')) {
+    throw new Error('release.yml 缺少发版 tag 校验');
+  }
+
+  const start = workflow.indexOf('  gpui:');
+  if (start === -1) throw new Error('release.yml 缺少 gpui job');
+  const rest = workflow.slice(start + '  gpui:'.length);
+  const end = rest.search(/\n {2}[a-z][\w-]*:/);
+  const block = rest.slice(0, end === -1 ? undefined : end);
+
+  const targets = [
+    ['windows', 'x86_64-pc-windows-msvc'],
+    ['windows', 'aarch64-pc-windows-msvc'],
+    ['linux', 'x86_64-unknown-linux-gnu'],
+    ['linux', 'aarch64-unknown-linux-gnu'],
+    ['macos', 'aarch64-apple-darwin'],
+    ['macos', 'x86_64-apple-darwin'],
+  ];
+  for (const [platform, target] of targets) {
+    if (!block.includes(`platform: ${platform}`) || !block.includes(`rust-target: ${target}`)) {
+      throw new Error(`gpui 矩阵缺少 ${platform} / ${target}`);
+    }
+  }
+
+  for (const marker of [
+    'cargo build --release --locked',
+    'package-gpui-portable.mjs --release',
+    'name: qraft-gpui-${{ matrix.platform }}-${{ matrix.arch }}',
+    'pattern: qraft-{portable,sbom,gpui}-*',
+    'Qraft-GPUI-$VER-SHA256SUMS.txt',
+  ]) {
+    if (!workflow.includes(marker)) throw new Error(`release.yml 缺少：${marker}`);
+  }
+
+  return 'tag 校验 + 6 平台矩阵 + 便携打包 + 发布资产 + SHA256SUMS';
+});
+
 check('便携版文档口径', () => {
   const readme = read('prd/gpui-migration/PORTABLE-README.md');
   if (toolCount === 0) throw new Error('工具数未知');
   if (!readme.includes(`${toolCount} 个工具`)) {
     throw new Error(`文档未写「${toolCount} 个工具」`);
   }
-  return `${toolCount} 个工具`;
+  if (!readme.includes('Qraft-GPUI-<ver>-SHA256SUMS.txt')) {
+    throw new Error('文档未写发布资产校验和');
+  }
+  return `${toolCount} 个工具 + 发布资产命名`;
 });
 
 for (const result of results) {

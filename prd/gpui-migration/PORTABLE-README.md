@@ -1,26 +1,46 @@
-# Qraft GPUI 便携版（Windows）
+# Qraft GPUI 便携版
 
-本目录是 Qraft 的原生 GPUI 壳（`qraft-gpui.exe`），与 Tauri 壳并行、数据互通，可随时回退。
+本目录是 Qraft 的原生 GPUI 壳（`qraft-gpui` / `qraft-gpui.exe`），与 Tauri 壳并行、数据互通，可随时回退。
 
 ## 运行要求
 
-- Windows 10 / 11 x64（GPUI/DirectComposition）。
+- Windows 10 / 11 x64 / arm64（GPUI/DirectComposition）。
+- Linux x64 / arm64（X11 或 Wayland，需 fontconfig）；macOS 12+（Apple Silicon / Intel）。
 - 无需 WebView2；不联网（更新检查除外）。
-- 与 Tauri 版共用 `%APPDATA%\cn.wait.qraft` 下的 `config.json`、`history.jsonl`、`file-history/`。
+- 与 Tauri 版共用同一数据目录下的 `config.json`、`history.jsonl`、`file-history/`：
+  - Windows：`%APPDATA%\cn.wait.qraft`
+  - macOS：`~/Library/Application Support/cn.wait.qraft`
+  - Linux：`$XDG_CONFIG_HOME/cn.wait.qraft`（缺省 `~/.config/cn.wait.qraft`）与 `$XDG_DATA_HOME/cn.wait.qraft`
 
 ## 使用
 
-1. 双击 `qraft-gpui.exe`。
-2. 命令行/文件关联：`qraft-gpui.exe <文件路径>` 打开文本编辑器并载入该文件。
-3. GPUI 专属状态在 `%APPDATA%\cn.wait.qraft`：
+1. 运行 `qraft-gpui.exe`（Windows）或 `qraft-gpui`（Linux/macOS）。
+2. 命令行/文件关联：`qraft-gpui <文件路径>` 打开文本编辑器并载入该文件。
+3. GPUI 专属状态在数据目录：
    - `prefs.json`：调色板、字体、收藏、最近使用、侧栏状态。
    - `editor-workspace.json`：编辑器 Tab/文件夹/未保存草稿（单 Tab 最多 20 万字符）。
    - `.window-state.json`：窗口位置与尺寸（与 Tauri 共用读写格式）。
 
+## 发布资产（GitHub Releases）
+
+每个 tag 除 Tauri 安装包外，还附带 GPUI 原生壳归档（文件平铺，解压即用）：
+
+| 平台 | 资产名 |
+| ---- | ------ |
+| Windows x64 / arm64 | `Qraft-GPUI-<ver>-Windows-Amd64.zip` / `Qraft-GPUI-<ver>-Windows-Arm64.zip` |
+| Linux x64 / arm64 | `Qraft-GPUI-<ver>-Linux-x86_64.tar.gz` / `Qraft-GPUI-<ver>-Linux-aarch64.tar.gz` |
+| macOS arm64 / x64 | `Qraft-GPUI-<ver>-macOS-arm64.zip` / `Qraft-GPUI-<ver>-macOS-x64.zip` |
+| 校验和 | `Qraft-GPUI-<ver>-SHA256SUMS.txt` |
+
+- GPUI 归档由 `release.yml` 的 `gpui` job 构建，`publish-extras` 追加到同一 Release；不进入 `latest.json` 自动更新清单。
+- Linux / macOS 归档由 CI 真编与 `cargo test`，本机仅验证 Windows；非 Windows 运行问题请附系统信息反馈。
+- 校验：`sha256sum -c Qraft-GPUI-<ver>-SHA256SUMS.txt`（Windows 可用 `Get-FileHash -Algorithm SHA256` 对照）。
+
 ## 回退
 
-- 删除 `qraft-gpui.exe` 即回到 Tauri 版；`config.json` / `history.jsonl` 不会被改写为不兼容格式。
+- 删除 GPUI 可执行文件即回到 Tauri 版；`config.json` / `history.jsonl` 不会被改写为不兼容格式。
 - 如 GPUI 偏好异常，可删除 `prefs.json` 与 `editor-workspace.json` 后重启（不会影响 Tauri 数据）。
+- 发布回滚沿用 `prd/14-build-and-distribution.md`：用上一版本 `latest.json` 覆盖并撤回新版本 Release；GPUI 归档随 Release 一起回退。
 
 ## 本版已实现
 

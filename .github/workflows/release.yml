@@ -32,6 +32,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          # tag 校验需要 tag commit 与 origin/main 的祖先关系,浅克隆取不到。
+          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -44,6 +47,17 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # 与 Argus 的发版前置校验同口径:tag、版本文件、双更新日志、main 分支
+      # 必须一致,否则直接拦截,不进入 6 平台构建。
+      - name: Verify release tag
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git fetch origin main --depth=1
+          node scripts/verify-release-tag.mjs "$RELEASE_TAG"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -251,6 +265,111 @@ jobs:
           retention-days: 7
 
   # ──────────────────────────────────────────────────────────────────────────
+  # gpui:与 Tauri build 并行的原生壳发布矩阵。GPUI 是独立 workspace
+  # (apps/desktop-gpui),二进制与 Tauri 安装包互不冲突;产物只作为
+  # Release 附件(GPUI 便携归档),不进入 latest.json 更新清单。
+  #
+  # 使用原生架构 runner:GPUI 依赖 DirectWrite / X11 / fontconfig 等 C 库,
+  # 交叉链接风险高于 Tauri,arm64 一律走真机/真架构 runner。
+  # ──────────────────────────────────────────────────────────────────────────
+  gpui:
+    name: GPUI ${{ matrix.platform }} (${{ matrix.arch }})
+    needs: [audit]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            os: windows-2022
+            arch: x64
+            rust-target: x86_64-pc-windows-msvc
+            bin: qraft-gpui.exe
+          - platform: windows
+            os: windows-2022
+            arch: arm64
+            rust-target: aarch64-pc-windows-msvc
+            bin: qraft-gpui.exe
+          - platform: linux
+            os: ubuntu-22.04
+            arch: x64
+            rust-target: x86_64-unknown-linux-gnu
+            bin: qraft-gpui
+          - platform: linux
+            os: ubuntu-22.04-arm
+            arch: arm64
+            rust-target: aarch64-unknown-linux-gnu
+            bin: qraft-gpui
+          - platform: macos
+            os: macos-latest
+            arch: arm64
+            rust-target: aarch64-apple-darwin
+            bin: qraft-gpui
+          - platform: macos
+            os: macos-latest
+            arch: x64
+            rust-target: x86_64-apple-darwin
+            bin: qraft-gpui
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-target }}
+
+      - name: Install GPUI system dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev \
+            libxcb1-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-shape0-dev \
+            libxcb-xkb-dev libxcb-composite0-dev libxcb-damage0-dev \
+            libxcb-render0-dev libxcb-sync-dev libxcb-shm0-dev \
+            libfontconfig1-dev libfreetype6-dev libasound2-dev libssl-dev
+
+      - name: Rust cache (GPUI)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-gpui -> target
+          key: gpui-release-${{ matrix.platform }}-${{ matrix.arch }}
+          cache-on-failure: true
+
+      - name: Build GPUI release
+        working-directory: ./apps/desktop-gpui
+        run: cargo build --release --locked --target ${{ matrix.rust-target }}
+
+      # 归档内容与本地便携包一致:二进制 + README + VERSION.txt,
+      # 文件平铺在归档根,不带目录壳。
+      - name: Package GPUI portable
+        run: |
+          node scripts/package-gpui-portable.mjs --release \
+            --bin "apps/desktop-gpui/target/${{ matrix.rust-target }}/release/${{ matrix.bin }}" \
+            --platform "${{ matrix.platform }}" \
+            --arch "${{ matrix.arch }}" \
+            --out-dir extras/gpui
+
+      - name: Upload GPUI artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: qraft-gpui-${{ matrix.platform }}-${{ matrix.arch }}
+          path: extras/gpui/**
+          if-no-files-found: error
+          retention-days: 7
+
+  # ──────────────────────────────────────────────────────────────────────────
   # publish-updater-manifest:tag 且非 dry-run 时,在矩阵全部构建完成后单点
   # 生成 updater manifest 并上传。
   #
@@ -367,13 +486,13 @@ jobs:
           echo "uploaded latest.json"
 
   # ──────────────────────────────────────────────────────────────────────────
-  # publish-extras:tag 且非 dry-run 时,把 SBOM 与 Portable 等非 updater 资产
-  # 追加到 tauri-action 已创建的 Release(softprops 按 tag 定位既有 Release,
-  # 上传同名/新文件均为增量添加,不影响 latest.json 引用的资产)。
+  # publish-extras:tag 且非 dry-run 时,把 SBOM / Portable / GPUI 归档等非
+  # updater 资产追加到 tauri-action 已创建的 Release(softprops 按 tag 定位既有
+  # Release,上传同名/新文件均为增量添加,不影响 latest.json 引用的资产)。
   # ──────────────────────────────────────────────────────────────────────────
   publish-extras:
     name: Publish extra assets
-    needs: [build]
+    needs: [build, gpui]
     if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
     runs-on: ubuntu-22.04
     permissions:
@@ -383,9 +502,26 @@ jobs:
         uses: actions/download-artifact@v6
         with:
           path: extras
-          # 单一 glob(brace 展开):Portable 与 SBOM 全部落到 extras/ 根目录
-          pattern: qraft-{portable,sbom}-*
+          # 单一 glob(brace 展开):Portable / SBOM / GPUI 全部落到 extras/ 根目录
+          pattern: qraft-{portable,sbom,gpui}-*
           merge-multiple: true
+
+      # GPUI 归档按平台产出 zip 或 tar.gz;校验和只覆盖归档本体,不把自身
+      # (重跑时已存在的 SHA256SUMS)算进去。
+      - name: Generate GPUI checksums
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(extras/Qraft-GPUI-*.zip extras/Qraft-GPUI-*.tar.gz)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "no GPUI assets to checksum"
+            exit 0
+          fi
+          VER=$(jq -r '.version' apps/desktop/src-tauri/tauri.conf.json)
+          names=()
+          for f in "${files[@]}"; do names+=("$(basename "$f")"); done
+          (cd extras && sha256sum "${names[@]}" > "Qraft-GPUI-$VER-SHA256SUMS.txt")
+          cat "extras/Qraft-GPUI-$VER-SHA256SUMS.txt"
 
       # 不用 action-gh-release——GitHub 同一 tag 只允许一个非草稿 Release,该
       # Action 在 tag 被强移后(与 Release.target_commitish 脱节)会走
