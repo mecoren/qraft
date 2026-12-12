@@ -473,7 +473,8 @@ fn text_editor_passes_text_through() {
 
 #[test]
 fn certificate_decoder_reads_pem() {
-    let pem = include_str!("../../tests/fixtures/cert.pem");
+    // 公开自签名测试证书；`.txt` 后缀避开仓库对真实证书/密钥的忽略规则。
+    let pem = include_str!("../../tests/fixtures/cert.pem.txt");
     let out = run_tool("certificate_decoder", pem, &[]);
     assert!(out.text.contains("example.com"));
     assert!(out.text.contains("SHA-256:"));
@@ -482,7 +483,8 @@ fn certificate_decoder_reads_pem() {
 
 #[test]
 fn public_key_decoder_reads_pem() {
-    let pem = include_str!("../../tests/fixtures/pub.pem");
+    // 与上一条证书配套的公开测试公钥。
+    let pem = include_str!("../../tests/fixtures/pub.pem.txt");
     let out = run_tool("public_key_decoder", pem, &[]);
     assert!(out.text.contains("RSA: true"));
     assert!(out.text.contains("2048 bits"));

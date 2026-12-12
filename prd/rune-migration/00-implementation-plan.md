@@ -232,3 +232,15 @@ Office 网格视图最多渲染 200 行，导出包含全部已解析行。
 | R20-9 | 性能：release `strip = "symbols"`、Windows GUI 子系统（不再闪控制台）、主题/Kit 每帧缓存、启动计时写 `%TEMP%\qraft-rune-start.log`、历史页不再逐帧读盘 | 二进制体积/启动读数见验收文档 |
 | R20-10 | 回归：fmt/clippy/test、46 工具渲染 ×2、关键场景截图、验收与看板回填 | 全绿 |
 
+
+## 11. 第二十二轮（编辑器工作区 1:1 与 Office 虚拟化）
+
+| 节点 | 交付 | 验收 |
+| --- | --- | --- |
+| R22-0 | 恢复缺失的 rune-dev 快照（`3510090`）并适配新 API；补齐测试证书夹具；1.99.1 工具链修复 | `cargo check --all-targets`、`cargo test` 绿 |
+| R22-1 | 编辑器命令层：`Ctrl+Shift+L/K/D`、`Alt+↑/↓`、`Ctrl+/`、`Alt+点击` 加光标 | 纯函数单测 + `TextEdit` 断言 |
+| R22-2 | 文件夹树：打开/关闭根、展开、开文件、右键新建/重命名/删除、持久化与标签路径迁移 | 模型单测 + `editor-tree3.png` |
+| R22-3 | 脏标签关闭确认（按标签与窗口两个入口） | 状态机单测 + `editor-dirty.png` |
+| R22-4 | 外部修改探测（2s 节流、重新加载/忽略） | `editor-external.png` |
+| R22-5 | Office 表格 `virtual_rows` 虚拟化（解析上限 2000 行） | 300 行 xlsx 截图 `office-virtual2.png` |
+| R22-6 | 全量门禁、46 工具冒烟 ×2、release 性能复测 | 见 `01-acceptance.md` §10 |

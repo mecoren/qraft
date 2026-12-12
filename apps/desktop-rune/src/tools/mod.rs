@@ -10,6 +10,7 @@ mod tests;
 pub mod backend;
 pub mod documents;
 pub mod editor;
+pub mod editor_tree;
 pub mod fields;
 pub mod media;
 pub mod run;
