@@ -289,7 +289,7 @@ jobs:
             rust-target: x86_64-pc-windows-msvc
             bin: qraft-gpui.exe
           - platform: windows
-            os: windows-2022
+            os: windows-11-arm
             arch: arm64
             rust-target: aarch64-pc-windows-msvc
             bin: qraft-gpui.exe
