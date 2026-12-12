@@ -65,7 +65,7 @@ cargo run -- --tree tree.json --frames 1
 
 可用场景：`welcome` `light` `dark` `base64` `json` `qr` `image` `markdown`
 `markdown-rich` `markdown-math` `pdf` `office` `settings` `settings-tools` `about`
-`update` `palette` `search` `history` `extensions` `editor` `editor-find`
+`update` `palette` `search` `history` `extensions` `editor` `editor-tabs` `editor-find`
 `editor-tree` `editor-tree-menu` `editor-dirty` `editor-external` `en`。
 `pdf` / `office` 场景分别读取
 `QRAFT_RUNE_PDF_SAMPLE` / `QRAFT_RUNE_OFFICE_SAMPLE` 指向的样例文件。
@@ -100,7 +100,7 @@ node scripts/package.mjs
 
 - 视频转 GIF 依赖 Windows Media Foundation；非 Windows 返回明确错误，不打包 ffmpeg。
 - 大文件哈希在后台单趟流式读取并支持取消；图片处理仍按内存预览，超大文件请使用专门工具。
-- 编辑器行号槽与多光标已接入；行号槽对超过 2 万行的文件自动回退为普通编辑器。多光标支持 Alt+点击、Ctrl+Alt+↑/↓、Ctrl+D 与 Ctrl+Shift+L；行操作见上。标签溢出仍为横向滚动，无「全部标签」下拉。
+- 编辑器行号槽与多光标已接入；行号槽对超过 2 万行的文件自动回退为普通编辑器。多光标支持 Alt+点击、Ctrl+Alt+↑/↓、Ctrl+D 与 Ctrl+Shift+L；行操作见上。标签数 ≥6 时动作区显示「全部标签」下拉（可切换/关闭当前项），横向滚动保留。
 - popout 独立窗口已实现；每个窗口持有独立工具状态（rune 窗口状态不跨窗口共享），关闭后不保留未执行编辑。
 - 设置已支持字族/字重/字号、快捷键录制与编辑器选项；字族未安装时按系统回退。
 - 更新模态从官方 GitHub Releases 下载并启动安装包；它安装的是发布版 Qraft，不替换本仓库的 rune 开发二进制。

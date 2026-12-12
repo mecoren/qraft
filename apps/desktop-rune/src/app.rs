@@ -1605,6 +1605,37 @@ pub const SCENES: &[Scene] = &[
         app.tool_state("text_editor").input = TextEdit::new("alpha beta\nalpha gamma\n");
         crate::tools::editor::switch(app, 0);
     }),
+    ("editor-tabs", |app| {
+        app.open_tool("text_editor");
+        let names = [
+            "main.rs",
+            "lib.rs",
+            "mod.rs",
+            "api.rs",
+            "config.rs",
+            "README.md",
+            "util.rs",
+        ];
+        for (index, name) in names.iter().enumerate() {
+            if index > 0 {
+                crate::tools::editor::new_tab(app);
+            }
+            app.editor.tabs[index].name = (*name).to_string();
+            app.editor.tabs[index].path = Some(std::path::PathBuf::from(name));
+            let stem = name.trim_end_matches(".rs");
+            app.tool_state("text_editor").input = TextEdit::new(format!(
+                "// {name}\nfn {stem}() {{\n    println!(\"{stem}\");\n}}\n"
+            ));
+        }
+        // 只有活动标签保持未保存状态，其余标签标记为已保存，避免演示场景满屏脏点。
+        crate::tools::editor::switch(app, 0);
+        for (index, tab) in app.editor.tabs.iter_mut().enumerate() {
+            if index != 0 {
+                tab.saved = tab.text.clone();
+            }
+        }
+        app.editor.tabs_menu_open = true;
+    }),
     ("editor-find", |app| {
         app.open_tool("text_editor");
         app.tool_state("text_editor").input = TextEdit::new(

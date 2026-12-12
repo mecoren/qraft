@@ -83,6 +83,8 @@ pub struct EditorWorkspace {
     pub external_change: Option<PathBuf>,
     /// 上次 mtime 轮询时间（2s 节流）。
     pub mtime_checked: Option<std::time::Instant>,
+    /// 「全部标签」下拉是否展开。
+    pub tabs_menu_open: bool,
 }
 
 impl Default for EditorWorkspace {
@@ -97,6 +99,7 @@ impl Default for EditorWorkspace {
             pending_close: None,
             external_change: None,
             mtime_checked: None,
+            tabs_menu_open: false,
         }
     }
 }
@@ -481,6 +484,18 @@ pub fn open_path(app: &mut QraftApp, path: PathBuf, text: String) {
     state.input = TextEdit::new(text);
     state.file = path;
     sync_prefs(app);
+}
+
+/// 标签达到该数量时显示「全部标签」下拉。
+///
+/// 声明式布局读不到标签条的实际宽度，因此用数量阈值作为确定性判据；
+/// 下拉是横向滚动的补充入口，不替代原有标签条。
+pub const TAB_OVERFLOW_THRESHOLD: usize = 6;
+
+/// 是否显示「全部标签」下拉。
+#[must_use]
+pub fn tab_overflow_visible(count: usize) -> bool {
+    count >= TAB_OVERFLOW_THRESHOLD
 }
 
 /// 新建空白标签。
@@ -1292,6 +1307,14 @@ pub fn ignore_external(app: &mut QraftApp) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_overflow_appears_from_six_tabs() {
+        assert!(!tab_overflow_visible(0));
+        assert!(!tab_overflow_visible(5));
+        assert!(tab_overflow_visible(6));
+        assert!(tab_overflow_visible(12));
+    }
 
     #[test]
     fn word_range_prefers_word_under_caret() {
