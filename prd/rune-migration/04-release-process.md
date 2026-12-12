@@ -60,10 +60,14 @@ cd apps/desktop-rune
 node scripts/package.mjs
 # dist/Qraft-<ver>-Windows-Amd64-Rune-Portable.zip
 # dist/Qraft-<ver>-Windows-Amd64-Rune-Portable.zip.sha256
+# dist/qraft-rune-sbom.cdx.json（CycloneDX 1.5）
 ```
 
-zip 内容：`qraft-rune.exe`、`README.md`（`prd/rune-migration/PORTABLE-README.md`）、`VERSION.txt`。
-脚本内置 4 轮重试，规避 Defender 扫描锁文件导致的空 zip。
+zip 内容：`qraft-rune.exe`、`README.md`（`prd/rune-migration/PORTABLE-README.md`）、`VERSION.txt`、
+`qraft-rune-sbom.cdx.json`。脚本内置 4 轮重试，规避 Defender 扫描锁文件导致的空 zip；
+打包前用 exe 的 `VERSIONINFO` 校验版本（`build.rs` 注入），拒绝「旧 exe + 新版本号」的错配产物。
+`rune-sbom.mjs` 直接读 `apps/desktop-rune/Cargo.lock` 生成应用 + 全部依赖组件，
+覆盖 rune-dev 路径依赖；Tauri 壳的 SBOM 仍由 CI 的 cargo-cyclonedx 生成。
 
 产物校验：
 
@@ -80,7 +84,9 @@ certutil -hashfile dist/Qraft-<ver>-Windows-Amd64-Rune-Portable.zip SHA256
 
 ## 5. 灰度发布
 
-1. 以 `vX.Y.Z-rc.N` 打 tag，创建 **Pre-release**，附 rune zip + sha256（Tauri 资产由 release.yml 自动产出）。
+1. 以 `vX.Y.Z-rc.N` 打 tag，创建 **Pre-release**，附 rune zip + sha256 + SBOM（Tauri 资产由 release.yml
+   自动产出）。release.yml 对含 `-` 的 tag 自动置 `prerelease: true`，normalize 步骤沿用该值，
+   因此灰度版不会顶掉 `/releases/latest` 指向的稳定 `latest.json`。
 2. soak 至少 48 小时或一轮外部反馈；期间只修 P0/P1，修复后递增 `rc.N`。
 3. 晋级条件：46 冒烟 ×2 通过、无数据损坏/崩溃、性能不低于上一稳定版基线。
 4. 晋级方式：同一 commit 重新打包（校验和随构建时间变化，需重传），Release 取消 Pre-release；

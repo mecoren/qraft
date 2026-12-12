@@ -116,9 +116,10 @@
 - [ ] 对齐接线:`node scripts/check-rune-parity.mjs --release --write`(报告入库)
 - [ ] 发布构建:`cargo build --release`
 - [ ] 打包:`node scripts/package.mjs` → `dist/Qraft-<ver>-Windows-Amd64-Rune-Portable.zip` + `.sha256`
+- [ ] 依赖清单:`dist/qraft-rune-sbom.cdx.json`(`bomFormat=CycloneDX`,组件数 = Cargo.lock 包数)
 - [ ] 解压启动,执行 §1.1 的 10 个 P0 工具与编辑器/文档三件套冒烟
 - [ ] 数据隔离:确认写入 `%APPDATA%\cn.wait.qraft.rune`,不改写 Tauri/GPUI 目录
 - [ ] 关闭窗口后任务管理器无 `qraft-rune.exe` 残留
 - [ ] 性能读数回填 `prd/rune-migration/01-acceptance.md`(可见时间 / RSS / 空闲 CPU)
-- [ ] Release 附 zip 与 `.sha256`;若为灰度,标记 Pre-release 并保留上一稳定版资产
+- [ ] Release 附 zip、`.sha256` 与 `qraft-rune-sbom.cdx.json`;若为灰度,标记 Pre-release 并保留上一稳定版资产
 - [ ] 回滚演练:确认上一稳定版 zip 与校验和可下载,删除本版资产不影响用户数据

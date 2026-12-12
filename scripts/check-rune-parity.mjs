@@ -21,6 +21,7 @@
  * 退出码：0 = 全部通过（允许告警）；1 = 存在不一致或缺少文件。
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -255,6 +256,16 @@ if (placeholders.length > 0) errors.push(`未登记占位 ${placeholders.length}
 
 const releaseRows = [];
 if (args.has('--release')) {
+  const runNode = (script, ...rest) =>
+    spawnSync(process.execPath, [join(ROOT, script), ...rest], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    }).status === 0;
+  const checkSyntax = (script) =>
+    spawnSync(process.execPath, ['--check', join(ROOT, script)], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    }).status === 0;
   const checks = [
     [`${RUNE}/scripts/package.mjs`, () => existsSync(join(ROOT, `${RUNE}/scripts/package.mjs`))],
     [
@@ -267,16 +278,53 @@ if (args.has('--release')) {
     ],
     [
       'docs/release-checklist.md rune 章节',
-      () => /rune/i.test(read('docs/release-checklist.md')),
+      () => {
+        const doc = read('docs/release-checklist.md');
+        return [
+          'Rune 便携版',
+          'Windows-Amd64-Rune-Portable.zip',
+          '.sha256',
+          'qraft-rune-sbom.cdx.json',
+          '回滚',
+          '46 工具',
+        ].every((anchor) => doc.includes(anchor));
+      },
     ],
     [
       'package.mjs 版本化命名',
       () => /Windows-Amd64-Rune-Portable/.test(readOrNull(`${RUNE}/scripts/package.mjs`) ?? ''),
     ],
     [
+      'package.mjs 校验 exe 版本',
+      () => /FileVersion/.test(readOrNull(`${RUNE}/scripts/package.mjs`) ?? ''),
+    ],
+    [
+      'package.mjs 生成 SBOM',
+      () => /rune-sbom\.mjs/.test(readOrNull(`${RUNE}/scripts/package.mjs`) ?? ''),
+    ],
+    [
       `${RUNE}/README.md 打包接线`,
       () => /package\.mjs/.test(read(`${RUNE}/README.md`)),
     ],
+    [
+      `CHANGELOG.md 含 ${version}`,
+      () => (readOrNull('CHANGELOG.md') ?? '').includes(version),
+    ],
+    [
+      `changelog.ts 含 ${version}`,
+      () => (readOrNull('apps/desktop/src/lib/changelog.ts') ?? '').includes(version),
+    ],
+    [
+      'rune 脚本语法',
+      () =>
+        [
+          `${RUNE}/scripts/package.mjs`,
+          `${RUNE}/scripts/rune-sbom.mjs`,
+          `${RUNE}/scripts/gen-icons.mjs`,
+        ].every((script) => checkSyntax(script)),
+    ],
+    ['主题生成物一致', () => runNode('scripts/gen-gpui-theme.mjs', '--check')],
+    ['i18n 生成物一致', () => runNode('scripts/gen-gpui-i18n.mjs', '--check')],
   ];
   for (const [label, ok] of checks) {
     releaseRows.push({ label, ok: ok() });

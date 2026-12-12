@@ -91,6 +91,8 @@ pub fn render(
 
     let mut actions = row().items_center().gap(8.0).justify_end();
     let url = info.url.clone();
+    let signature = info.signature.clone();
+    let version = info.version.clone();
     match &app.update_download {
         UpdateDownload::Idle => {
             body = body.child(
@@ -118,7 +120,12 @@ pub fn render(
                                 .color(theme.primary_foreground),
                         )
                         .on_press(move |app: &mut QraftApp| {
-                            crate::update::download(app.handle.clone(), url.clone());
+                            crate::update::download(
+                                app.handle.clone(),
+                                url.clone(),
+                                signature.clone(),
+                                version.clone(),
+                            );
                         }),
                 );
             }
@@ -172,7 +179,12 @@ pub fn render(
                             .color(theme.primary_foreground),
                     )
                     .on_press(move |app: &mut QraftApp| {
-                        crate::update::install(app.handle.clone(), &path);
+                        crate::update::install(
+                            app.handle.clone(),
+                            &path,
+                            signature.as_deref(),
+                            &version,
+                        );
                     }),
             );
         }
@@ -208,7 +220,12 @@ pub fn render(
                                 .color(theme.primary_foreground),
                         )
                         .on_press(move |app: &mut QraftApp| {
-                            crate::update::download(app.handle.clone(), url.clone());
+                            crate::update::download(
+                                app.handle.clone(),
+                                url.clone(),
+                                signature.clone(),
+                                version.clone(),
+                            );
                         }),
                 );
             }

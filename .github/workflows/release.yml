@@ -227,7 +227,9 @@ jobs:
           releaseName: 'Qraft ${{ github.ref_name }}'
           releaseBody: 'See the assets below to download and install this version.'
           releaseDraft: false
-          prerelease: false
+          # rc/灰度 tag（vX.Y.Z-rc.N）必须保持 Pre-release：GitHub 的
+          # /releases/latest 只指向非预发布，stable 用户的 latest.json 不会被灰度版改写。
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generateReleaseNotes: true
           includeUpdaterJson: false
 
@@ -549,8 +551,11 @@ jobs:
           done
 
           # 2) 兜底确保发布态(幂等):tauri-action 命中已存在的 draft 时只上传
-          #    资产不会反草稿化。失败不阻断(资产已就绪),但告警提示人工检查。
+          #    资产不会反草稿化。prerelease 必须沿用当前值:rc/灰度 tag 的
+          #    Release 不能在这里被强行改成稳定版(否则会顶上 /releases/latest)。
+          #    失败不阻断(资产已就绪),但告警提示人工检查。
+          PRERELEASE=$(gh api "$API/releases/$RELEASE_ID" | jq -r '.prerelease')
           if ! gh api -X PATCH "$API/releases/$RELEASE_ID" \
-               -f draft=false -f prerelease=false > /dev/null; then
+               -F draft=false -F prerelease="$PRERELEASE" > /dev/null; then
             echo "WARN: failed to enforce published state; check release visibility" >&2
           fi

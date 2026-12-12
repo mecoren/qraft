@@ -47,13 +47,47 @@ if (!existsSync(exe)) {
   process.exit(1);
 }
 
+// 拒绝「旧 exe + 新版本号」：exe 的 VERSIONINFO 由 build.rs 注入，
+// 与 package.json 不一致说明没有按新版本重建（Tauri 由构建系统自动注入版本）。
+const fileVersion = spawnSync(
+  'powershell',
+  [
+    '-NoProfile',
+    '-Command',
+    `(Get-Item -LiteralPath '${exe.replaceAll("'", "''")}').VersionInfo.FileVersion`,
+  ],
+  { encoding: 'utf8' },
+).stdout?.trim();
+if (!fileVersion) {
+  console.error(`无法读取 exe 版本（缺少 VERSIONINFO）：${exe}\n请先 cargo build --release`);
+  process.exit(1);
+}
+if (fileVersion !== version) {
+  console.error(
+    `exe 版本 ${fileVersion} 与 package.json ${version} 不一致：请先 cargo build --release 重建`,
+  );
+  process.exit(1);
+}
+
 rmSync(staging, { recursive: true, force: true });
 mkdirSync(staging, { recursive: true });
 copyFileSync(exe, join(staging, 'qraft-rune.exe'));
 copyFileSync(join(ROOT, 'prd/rune-migration/PORTABLE-README.md'), join(staging, 'README.md'));
+
+// 依赖清单（CycloneDX）：同时放进 zip 与 dist 根，随 Release 一起分发。
+const sbomPath = join(ROOT, 'dist', 'qraft-rune-sbom.cdx.json');
+const sbom = spawnSync(process.execPath, [join(APP, 'scripts/rune-sbom.mjs'), sbomPath], {
+  stdio: 'inherit',
+});
+if (sbom.status !== 0 || !existsSync(sbomPath)) {
+  console.error('SBOM 生成失败');
+  process.exit(1);
+}
+copyFileSync(sbomPath, join(staging, 'qraft-rune-sbom.cdx.json'));
+
 writeFileSync(
   join(staging, 'VERSION.txt'),
-  `Qraft Rune ${version}\nbuilt ${new Date().toISOString()}\n`,
+  `Qraft Rune ${version}\nexe FileVersion ${fileVersion}\nbuilt ${new Date().toISOString()}\n`,
 );
 
 const delay = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));

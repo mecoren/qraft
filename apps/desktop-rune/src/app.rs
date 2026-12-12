@@ -1585,6 +1585,7 @@ pub const SCENES: &[Scene] = &[
             notes: Some("修复拖放与快捷键录制；新增编辑器行号与多光标。".to_string()),
             published: None,
             url: None,
+            signature: None,
         });
         app.update_modal = true;
     }),
