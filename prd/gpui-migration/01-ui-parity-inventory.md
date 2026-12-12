@@ -1830,7 +1830,9 @@ GPUI 复刻要点：这是本组唯一后端流式工具，难点在「Tauri eve
 
 #### text_editor · 代码编辑器工作区（CodeEditor 工具） · apps/desktop/src/tools/CodeEditor.tsx（8 行壳 → re-export）+ apps/desktop/src/tools/code-editor-workspace/（38 文件，约 1.4 万行；分类 editor；backendId 无） · M6
 
-> **2026-12-06 编辑器重写（`07-editor-parity-plan.md` E1–E6）**：本组行中标注「降级/砍掉」的多数能力已落地——左右卡片 + 可拖拽左栏、Tab 右键/固定/重开/批量关闭、对比差异分组与只读 diff、多根懒加载文件树 + 新建/重命名/删除、编码/EOL/缩进/换行/语言选择器、跨标签查找替换、Alt+←/→ 位置历史、>20MB 大文件只读窗口（虚拟滚动/搜索/跳转/复制）、历史与磁盘快照对比、全局搜索覆盖全部打开标签。仍保留的降级：多光标/折叠/Minimap/LSP（CAP-01d/g）、Tab 与文件行拖拽排序、Markdown 预览（CAP-04）、对比视图只读（不内嵌可编辑 diff）。
+> **2026-12-06 编辑器重写（`07-editor-parity-plan.md` E1–E6）**：本组行中标注「降级/砍掉」的多数能力已落地——左右卡片 + 可拖拽左栏、Tab 右键/固定/重开/批量关闭、对比差异分组与只读 diff、多根懒加载文件树 + 新建/重命名/删除、编码/EOL/缩进/换行/语言选择器、跨标签查找替换、Alt+←/→ 位置历史、>20MB 大文件只读窗口（虚拟滚动/搜索/跳转/复制）、历史与磁盘快照对比、全局搜索覆盖全部打开标签。仍保留的降级：折叠/Minimap/LSP（CAP-01g）、Tab 与文件行拖拽排序、Markdown 预览（CAP-04）、对比视图只读（不内嵌可编辑 diff）。
+>
+> **2026-12-12 多光标收口（`38-round21-completion-plan.md`）**：编辑器命令层对齐 Zed——Alt+点击、Ctrl+Alt+↑/↓（macOS Cmd+Alt）多光标，`Ctrl/Cmd+D` 选中下一次出现、`Ctrl/Cmd+Shift+L` 选中全部出现，`Ctrl/Cmd+Shift+K` 删除行、`Ctrl/Cmd+Shift+D` 复制行、`Alt+↑/↓`（macOS Ctrl+Cmd+↑/↓）移动行、`Ctrl/Cmd+/` 切换行注释；输入/删除/剪贴板/撤销按多选区执行由 gpui-base 提供。仍保留：折叠/Minimap/LSP（CAP-01g）。
 
 工具职责与主路径：一个多标签代码编辑器工作区（VSCode 简化版）——文件/文件夹打开 → Tab 池化编辑（Monaco）→ 保存/编码/EOL/缩进 → 左右并排 Diff、本地历史版本、大文件（>20MB）流式只读查看与全文搜索；无配置栏，全部命令在 Titlebar 菜单栏 + Tab 栏 + 左栏 + 状态栏。
 

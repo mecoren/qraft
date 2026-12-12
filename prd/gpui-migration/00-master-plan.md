@@ -158,6 +158,7 @@ qraft-runtime = { path = "../qraft-runtime" }
 - `use gpui_kit::*;` 即 GPUI（**实际锁定 `gpui-pre 0.3.14`**，`gpui-kit-0.11.0/Cargo.toml:275-277` 以 `version = "=0.3.14", package = "gpui-pre"` 传递依赖；本地 registry 同时存在 0.3.12，读源码/写 API 时不要抄错版本）；组件走 `gpui::component::*`；窗口必须经 `gpui::open_window` 创建（内部套 `base::Root`，见 `gpui-kit-0.11.0/src/lib.rs:181`）。
 - 平台能力依赖：`arboard = "3"`（剪贴板）、`rfd`（文件对话框，0.16/0.17 在 M0 定版）、`notify = "8"`（文件监视）、`interprocess` 或 Win32 命名管道（单实例转发）；Windows 专有 API 经 `windows` crate 0.61（已在 Tauri 依赖树缓存）。
 - **平台门控（DIFF-ARCH-03）**：GPUI 依赖放在 `[target.'cfg(windows)'.dependencies]`；非 Windows 只编译 `main.rs` 的平台 stub，不链接 GPUI/Vulkan/X11，CI 的 `gpui-linux-stub` job 因此无需系统图形库。
+  - **2026-12-12 第 21 轮更新**：已撤销该门控——GPUI 改为三平台共用依赖，`main.rs` 不再有平台 stub；Windows 专有 crate 仍留 target 段。CI 换成 `gpui-linux`（安装 X11/Wayland/fontconfig 系统库）与 `gpui-macos` 两个真编 job。macOS/Linux 的首轮 CI 验证与安装器/公证仍待后续批次（见 `38-round21-completion-plan.md`）。
 - 不沿用 omnipass 的 gpui-kit 0.10，不照搬 Argus 的 vendored gpui 1.100 工具链。
 - 版本升级流程：先升级 `gpui-kit` 与配套 `gpui-pre-*` 全家桶，跑 `02-gpui-kit-api-map.md` 的核对清单，再合入。
 - 新增第三方依赖准入：纯 Rust、无网络、许可证 MIT/Apache-2.0/BSD、能在 CI 三平台编译；每次新增在 03 文档登记。
@@ -414,6 +415,7 @@ scripts/
 | M9 | **部分完成** | `scripts/check-gpui-tools.mjs` 43/43 覆盖；`cargo fmt/clippy/test` 与根包 `cargo test` 全绿；逐行台账回填与截图证据留待收尾 |
 
 > 2026-12-04 额外完成：工具目录 codegen（48 条目，TypeScript AST）、7 palette token 应用、`prefs.json` 持久化、非 Windows 平台 stub 与 `gpui-linux-stub` CI job。
+> 2026-12-12（第 21 轮）：编辑器命令层对齐 Zed（多光标/选中下次出现/选中全部/行命令，538 GPUI 测试）；macOS/Linux 从 stub 切到真编（Cargo 三平台共用、`main.rs` 去门控、单实例文件锁、`open`/`xdg-open`、gpui 字体表、Media Foundation 之外的视频解码明确降级），CI 增加 `gpui-linux` / `gpui-macos` job。Markdown 预览补行间 KaTeX（`ratex-gpui`）与 Mermaid（`mermaid-svg` → gpui `SvgRenderer`），不引入 WebView；行内公式/内联 HTML/WYSIWYG 未做。PDF 渲染/Office 版式（用户确认砍掉）、LSP 与安装签名仍未动（`38-round21-completion-plan.md` §2）。
 > 2026-12-05：43 个纳入范围工具全部有 GPUI 视图（`node scripts/check-gpui-tools.mjs` 输出 43 registered / 43 expected）；`cargo test -p qraft-gpui` 250 passed；`cargo clippy -p qraft-gpui --all-targets -D warnings` 与 `cargo fmt --check` 全绿；7 个代表工具真实进程启动冒烟（5s 存活、无 stderr）。
 > 台账仍保留大量 `待实现` 行（逐行验收证据未回填）；`check-gpui-ledger.mjs` 非 strict 模式通过，不声称零悬空。
 

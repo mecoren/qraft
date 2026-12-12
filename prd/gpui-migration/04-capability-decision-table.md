@@ -31,7 +31,7 @@ Tauri 现状：Monaco Editor（`apps/desktop/src/components/ui/code-editor.tsx` 
 | CAP-01a 语法高亮 | Monaco 内置语言 + 自定义主题 | **重建**（首版 15 种语言） | gpui-component `highlighter`（syntect 后端 / 可选 tree-sitter feature）+ 语言注册表 | 工具编辑 JSON/YAML/TOML/XML/SQL/Markdown/HTML/JS/TS/Rust/CSS 等；高亮是编辑体验核心，不能砍 |
 | CAP-01b 查找/替换（单文件） | `editor-text-search.ts`、Monaco find widget | **重建** | 自研查找栏（匹配计数、下一个/上一个、大小写/正则、替换/全部替换）+ 高亮区间 | M4 必须完成；无头测试断言匹配数 |
 | CAP-01c 多标签 / 跨文件查找替换 | `code-editor-workspace`（标签、树、历史、面包屑、保存） | **重建**（M6，工作量最大） | 自研 workspace 视图 + 跨文件扫描（复用 `qraft-runtime` 行窗口/搜索） | 15,045 行生产码里大部分是这块；按 M6 分批，先多标签/打开/保存，后跨文件替换/diff |
-| CAP-01d 多光标 | Monaco 原生 | **降级**（首版单光标 + 列选择暂不做） | 单光标 + 选区；多光标进差异登记（可选 M6 后） | 多光标与输入法/撤销栈耦合，成本高、使用频率低于查找替换 |
+| CAP-01d 多光标 | Monaco 原生 | **已实现（2026-12-12 第 21 轮，覆盖原「降级」决定）** | gpui-base 提供多选区内核 + 自研 Zed 命令层：Alt+点击 / Ctrl+Alt+↑↓ / 选中下次出现 / 选中全部出现 / 行命令；输入、删除、剪贴板、撤销按多选区执行 | 原「成本高、使用频率低」的评估被 gpui-base 0.12 内置多选区推翻；LSP 仍归 CAP-01g |
 | CAP-01e 大文件（10 万行） | Monaco + `fs_large_file` 行窗口读取 | **重建** | 编辑器内部行索引（`Vec<&str>`/rope）+ 只绘制可见行；大文件走只读窗口（复用 Rust 行扫描） | 验收 A7 要求 10 万行输入；M4 先 1 万行，M6 达标 |
 | CAP-01f 语言检测 | Monaco 按扩展名 + 内容启发 | **重建（简化）** | 扩展名映射表（复用 `code-editor-workspace/languageMap.ts` 思路）+ 简单内容探测（`{`/`[`/`<?xml` 等） | 首版不追求 Monaco 全语言表 |
 | CAP-01g 代码折叠 / Minimap / 补全 / 悬浮提示 | Monaco 原生 | **砍掉** | 不实现；登记 `DIFF-CAP-01g` | 非必要体验项；补全需要语言服务（LSP 级），首版不做 |
@@ -91,6 +91,8 @@ Tauri 现状：Monaco Editor（`apps/desktop/src/components/ui/code-editor.tsx` 
 
 **建议**：B。验收口径：源码编辑 + 预览子集正确渲染；工具栏命令映射为标记插入；不支持的内联 HTML/Mermaid/KaTeX 以代码块/纯文本呈现且 UI 提示。
 
+> **2026-12-12 第 21 轮更新**：B 档保留，但预览能力增强——行间公式 `$$…$$` 用 `ratex-gpui`（KaTeX 移植，MIT）栅格化；Mermaid 围栏用 `mermaid-svg`（MIT，23 类）渲染 SVG 后经 gpui `SvgRenderer` 栅格化。行内公式与内联 HTML 仍按源码；WYSIWYG 仍不重建。
+
 ---
 
 ## 5. CAP-05 Mermaid / KaTeX
@@ -98,7 +100,8 @@ Tauri 现状：Monaco Editor（`apps/desktop/src/components/ui/code-editor.tsx` 
 - Tauri：`markdown-editor-pane.tsx:32` 动态加载 mermaid 渲染；KaTeX 由 TipTap 扩展 + CSS 渲染。
 - GPUI：无 JS 运行时，无法执行 mermaid/katex。
 - **建议决策：砍掉渲染**。Markdown 预览把 ```mermaid / $…$ 按代码块/纯文本显示，并在设置「关于 GPUI 版」列出限制。内嵌 WebView 方案不采纳（目标禁止 `gpui-webview` 捷径，且引入 Chromium 运行时与体积）。
-- 影响：仅 Markdown 工具与文档预览；登记 `DIFF-CAP-05`。
+- **2026-12-12 第 21 轮修订**：原「砍掉渲染」被纯 Rust 渲染引擎推翻——行间 KaTeX 用 `ratex-gpui`，Mermaid 用 `mermaid-svg`（23 类）→ SVG → gpui `SvgRenderer`；均不引入 JS/WebView。仍不支持的：行内 `$…$`、Mermaid 解析失败时的降级（回退源码块）、内联 HTML。
+- 影响：仅 Markdown 工具与文档预览；`DIFF-CAP-05` 范围缩小为「行内公式 / 内联 HTML」。
 
 ---
 
