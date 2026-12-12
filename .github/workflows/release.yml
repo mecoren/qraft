@@ -59,6 +59,10 @@ jobs:
           git fetch origin main --depth=1
           node scripts/verify-release-tag.mjs "$RELEASE_TAG"
 
+      # 发版同样跑双壳对齐校验,避免 tag 指向一个工具注册表/生成物漂移的提交。
+      - name: Cross-shell parity
+        run: node scripts/check-gpui-parity.mjs
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
