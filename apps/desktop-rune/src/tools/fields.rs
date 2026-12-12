@@ -3,6 +3,8 @@
 //! 每行一个字段，渲染层不写工具分支；值与 `ToolState::values` 一一对应。
 //! 二选一语义（方向/模式）用分段控件；算法/格式/数值档位用下拉。
 
+use crate::tools::ToolState;
+
 /// 一个下拉/分段选项。
 #[derive(Clone, Copy, Debug)]
 pub struct Choice {
@@ -32,6 +34,10 @@ pub enum FieldKind {
     Toggle,
     /// 下拉（算法/格式/档位）。
     Select(&'static [Choice]),
+    /// 下拉，选项随其他字段取值变化（如 Base64 编码/解码的模式表）。
+    SelectDynamic(fn(&ToolState) -> &'static [Choice]),
+    /// 复合行：共用左侧 caption，右侧按顺序平铺子控件（开关带小标签）。
+    Group(&'static [FieldSpec]),
     /// 单行文本。
     Text {
         placeholder_zh: &'static str,
@@ -58,6 +64,8 @@ pub struct FieldSpec {
     pub hint_en: Option<&'static str>,
     pub kind: FieldKind,
     pub default: FieldDefault,
+    /// 条件可见：返回 false 时该行（或复合行内的子控件）不渲染。
+    pub visible_when: Option<fn(&ToolState) -> bool>,
 }
 
 const fn field(
@@ -75,7 +83,42 @@ const fn field(
         hint_en: None,
         kind,
         default,
+        visible_when: None,
     }
+}
+
+/// 带条件可见的字段（链式写法，保持声明表紧凑）。
+const fn when(mut spec: FieldSpec, condition: fn(&ToolState) -> bool) -> FieldSpec {
+    spec.visible_when = Some(condition);
+    spec
+}
+
+/// 条件可见字段是否显示（配置卡按此过滤行）。
+pub fn shown(spec: &FieldSpec, state: &ToolState) -> bool {
+    spec.visible_when.is_none_or(|condition| condition(state))
+}
+
+/// 复合行里实际可见的子字段。
+pub fn visible_children<'a>(spec: &'a FieldSpec, state: &'a ToolState) -> Vec<&'a FieldSpec> {
+    let FieldKind::Group(children) = spec.kind else {
+        return vec![spec];
+    };
+    children
+        .iter()
+        .filter(|child| shown(child, state))
+        .collect()
+}
+
+/// 字段树扁平化（含复合行子字段），用于初始化控件状态。
+pub fn flat_fields(specs: &[FieldSpec]) -> Vec<FieldSpec> {
+    let mut flat = Vec::new();
+    for spec in specs {
+        flat.push(*spec);
+        if let FieldKind::Group(children) = spec.kind {
+            flat.extend_from_slice(children);
+        }
+    }
+    flat
 }
 
 // ---------------------------------------------------------------------------
@@ -146,16 +189,144 @@ const HTML_MODES: &[Choice] = &[
     choice("all", "全部字符", "All characters"),
 ];
 
-const BASE64_MODES: &[Choice] = &[
-    choice("text", "文本", "Text"),
+/// Base64 编码方向：文本类 5 种 + 文件类 5 种（与 Tauri `ENCODE_MODES` 一致）。
+const BASE64_ENCODE_MODES: &[Choice] = &[
+    choice("text", "Text", "Text"),
+    choice("url", "URL", "URL"),
+    choice("css", "CSS", "CSS"),
+    choice("html", "HTML", "HTML"),
     choice("hex", "Hex", "Hex"),
+    choice("file", "文件", "File"),
+    choice("image", "图片", "Image"),
+    choice("audio", "音频", "Audio"),
+    choice("video", "视频", "Video"),
+    choice("pdf", "PDF", "PDF"),
+];
+
+/// Base64 解码方向：文本类 4 种 + 二进制类 5 种（与 Tauri `DECODE_MODES` 一致）。
+const BASE64_DECODE_MODES: &[Choice] = &[
+    choice("text", "Text", "Text"),
     choice("ascii", "ASCII", "ASCII"),
+    choice("hex", "Hex", "Hex"),
+    choice("basic_auth", "Basic Auth", "Basic Auth"),
+    choice("file", "文件", "File"),
+    choice("image", "图片", "Image"),
+    choice("audio", "音频", "Audio"),
+    choice("video", "视频", "Video"),
+    choice("pdf", "PDF", "PDF"),
+];
+
+fn base64_modes(state: &ToolState) -> &'static [Choice] {
+    if state.str_value("direction") == "decode" {
+        BASE64_DECODE_MODES
+    } else {
+        BASE64_ENCODE_MODES
+    }
+}
+
+fn base64_file_mode(state: &ToolState) -> bool {
+    matches!(
+        state.str_value("mode"),
+        "file" | "image" | "audio" | "video" | "pdf"
+    )
+}
+
+fn base64_show_url_safe(state: &ToolState) -> bool {
+    !base64_file_mode(state)
+}
+
+fn base64_show_hex_case(state: &ToolState) -> bool {
+    state.str_value("direction") == "decode" && state.str_value("mode") == "hex"
+}
+
+fn base64_show_data_url(state: &ToolState) -> bool {
+    state.str_value("direction") == "encode" && base64_file_mode(state)
+}
+
+fn base64_show_strict(state: &ToolState) -> bool {
+    state.str_value("direction") == "decode" && !base64_file_mode(state)
+}
+
+/// Base64「模式」复合行：开关与下拉同一行（与 GPUI/Tauri 布局一致）。
+const BASE64_MODE_ROW: &[FieldSpec] = &[
+    when(
+        field(
+            "url_safe",
+            "URL 安全",
+            "URL-safe",
+            FieldKind::Toggle,
+            FieldDefault::Bool(false),
+        ),
+        base64_show_url_safe,
+    ),
+    when(
+        field(
+            "hex_case_upper",
+            "十六进制大写",
+            "Uppercase hex",
+            FieldKind::Toggle,
+            FieldDefault::Bool(false),
+        ),
+        base64_show_hex_case,
+    ),
+    when(
+        field(
+            "data_url_prefix",
+            "Data URL",
+            "Data URL",
+            FieldKind::Toggle,
+            FieldDefault::Bool(false),
+        ),
+        base64_show_data_url,
+    ),
+    when(
+        field(
+            "strict",
+            "严格模式",
+            "Strict",
+            FieldKind::Toggle,
+            FieldDefault::Bool(false),
+        ),
+        base64_show_strict,
+    ),
+    field(
+        "mode",
+        "模式",
+        "Mode",
+        FieldKind::SelectDynamic(base64_modes),
+        FieldDefault::Text("text"),
+    ),
 ];
 
 const GZIP_DIRECTION: &[Choice] = &[
     choice("compress", "压缩", "Compress"),
     choice("decompress", "解压", "Decompress"),
 ];
+
+const QR_MODES: &[Choice] = &[
+    choice("generate", "生成", "Generate"),
+    choice("scan", "读取", "Scan"),
+];
+
+fn qr_generate(state: &ToolState) -> bool {
+    state.str_value("mode") != "scan"
+}
+
+fn otp_totp(state: &ToolState) -> bool {
+    state.str_value("mode") != "hotp"
+}
+
+fn otp_hotp(state: &ToolState) -> bool {
+    state.str_value("mode") == "hotp"
+}
+
+fn basic_auth_encode(state: &ToolState) -> bool {
+    state.str_value("direction") != "decode"
+}
+
+fn basic_auth_decode(state: &ToolState) -> bool {
+    state.str_value("direction") == "decode"
+}
 
 const GZIP_LEVELS: &[Choice] = &[
     choice("1", "1（最快）", "1 (fastest)"),
@@ -278,6 +449,12 @@ pub fn file_picker(id: &str) -> Option<FilePicker> {
             extensions: &[],
             folder: false,
         }),
+        "gzip_codec" => Some(FilePicker {
+            zh: "选择文件",
+            en: "Choose a file",
+            extensions: &["gz", "txt", "log", "json", "csv", "bin"],
+            folder: false,
+        }),
         "certificate_decoder" => Some(FilePicker {
             zh: "选择证书文件",
             en: "Choose a certificate",
@@ -298,6 +475,12 @@ pub fn file_picker(id: &str) -> Option<FilePicker> {
                 folder: false,
             })
         }
+        "qrcode_tool" => Some(FilePicker {
+            zh: "选择二维码图片",
+            en: "Choose a QR image",
+            extensions: &["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"],
+            folder: false,
+        }),
         "pdf_editor" => Some(FilePicker {
             zh: "选择 PDF 文件",
             en: "Choose a PDF",
@@ -354,27 +537,17 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldKind::Segmented(DIRECTION),
                 FieldDefault::Text("encode"),
             ),
-            field(
-                "mode",
-                "模式",
-                "Mode",
-                FieldKind::Select(BASE64_MODES),
-                FieldDefault::Text("text"),
-            ),
-            field(
-                "url_safe",
-                "URL 安全",
-                "URL-safe",
-                FieldKind::Toggle,
-                FieldDefault::Bool(false),
-            ),
-            field(
-                "strict",
-                "严格模式",
-                "Strict",
-                FieldKind::Toggle,
-                FieldDefault::Bool(false),
-            ),
+            FieldSpec {
+                hint_zh: Some("不同模式的输入区与可用选项随之变化"),
+                hint_en: Some("Input shape and available options follow the mode"),
+                ..field(
+                    "mode_row",
+                    "模式",
+                    "Mode",
+                    FieldKind::Group(BASE64_MODE_ROW),
+                    FieldDefault::Text(""),
+                )
+            },
         ],
         "gzip_codec" => vec![
             field(
@@ -408,13 +581,57 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldDefault::Text("minimal"),
             ),
         ],
-        "basic_auth_generator" => vec![field(
-            "direction",
-            "方向",
-            "Direction",
-            FieldKind::Segmented(DIRECTION),
-            FieldDefault::Text("encode"),
-        )],
+        "basic_auth_generator" => vec![
+            field(
+                "direction",
+                "方向",
+                "Direction",
+                FieldKind::Segmented(DIRECTION),
+                FieldDefault::Text("encode"),
+            ),
+            when(
+                field(
+                    "username",
+                    "用户名",
+                    "Username",
+                    FieldKind::Text {
+                        placeholder_zh: "用户名",
+                        placeholder_en: "Username",
+                        width: 220.0,
+                    },
+                    FieldDefault::Text(""),
+                ),
+                basic_auth_encode,
+            ),
+            when(
+                field(
+                    "password",
+                    "密码",
+                    "Password",
+                    FieldKind::Secret {
+                        placeholder_zh: "密码",
+                        placeholder_en: "Password",
+                        width: 220.0,
+                    },
+                    FieldDefault::Text(""),
+                ),
+                basic_auth_encode,
+            ),
+            when(
+                field(
+                    "encoded",
+                    "Authorization",
+                    "Authorization",
+                    FieldKind::Text {
+                        placeholder_zh: "粘贴 Basic ... 或裸 Base64",
+                        placeholder_en: "Paste Basic ... or raw Base64",
+                        width: 360.0,
+                    },
+                    FieldDefault::Text(""),
+                ),
+                basic_auth_decode,
+            ),
+        ],
         "regex_tester" => vec![
             field(
                 "mode",
@@ -657,33 +874,49 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
         ],
         "qrcode_tool" => vec![
             field(
-                "ec",
-                "纠错级别",
-                "Error correction",
-                FieldKind::Select(QR_EC),
-                FieldDefault::Text("M"),
+                "mode",
+                "模式",
+                "Mode",
+                FieldKind::Segmented(QR_MODES),
+                FieldDefault::Text("generate"),
             ),
-            field(
-                "size",
-                "尺寸 (px)",
-                "Size (px)",
-                FieldKind::Number {
-                    min: 64.0,
-                    max: 1024.0,
-                    step: 8.0,
-                },
-                FieldDefault::Number(256.0),
+            when(
+                field(
+                    "ec",
+                    "纠错级别",
+                    "Error correction",
+                    FieldKind::Select(QR_EC),
+                    FieldDefault::Text("M"),
+                ),
+                qr_generate,
             ),
-            field(
-                "margin",
-                "边距",
-                "Margin",
-                FieldKind::Number {
-                    min: 0.0,
-                    max: 16.0,
-                    step: 1.0,
-                },
-                FieldDefault::Number(4.0),
+            when(
+                field(
+                    "size",
+                    "尺寸 (px)",
+                    "Size (px)",
+                    FieldKind::Number {
+                        min: 64.0,
+                        max: 1024.0,
+                        step: 8.0,
+                    },
+                    FieldDefault::Number(256.0),
+                ),
+                qr_generate,
+            ),
+            when(
+                field(
+                    "margin",
+                    "边距",
+                    "Margin",
+                    FieldKind::Number {
+                        min: 0.0,
+                        max: 16.0,
+                        step: 1.0,
+                    },
+                    FieldDefault::Number(4.0),
+                ),
+                qr_generate,
             ),
         ],
         "uuid_generator" => vec![
@@ -691,7 +924,7 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "version",
                 "版本",
                 "Version",
-                FieldKind::Segmented(UUID_VERSIONS),
+                FieldKind::Select(UUID_VERSIONS),
                 FieldDefault::Text("v4"),
             ),
             field(
@@ -704,6 +937,20 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                     step: 1.0,
                 },
                 FieldDefault::Number(1.0),
+            ),
+            field(
+                "uppercase",
+                "大写",
+                "Uppercase",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "hyphens",
+                "连字符",
+                "Hyphens",
+                FieldKind::Toggle,
+                FieldDefault::Bool(true),
             ),
         ],
         "ulid_generator" => vec![field(
@@ -777,6 +1024,17 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldDefault::Text("totp"),
             ),
             field(
+                "secret",
+                "密钥",
+                "Secret",
+                FieldKind::Secret {
+                    placeholder_zh: "Base32 密钥（可含空格）",
+                    placeholder_en: "Base32 secret (spaces allowed)",
+                    width: 240.0,
+                },
+                FieldDefault::Text(""),
+            ),
+            field(
                 "digits",
                 "位数",
                 "Digits",
@@ -787,27 +1045,33 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 },
                 FieldDefault::Number(6.0),
             ),
-            field(
-                "period",
-                "周期 (秒)",
-                "Period (s)",
-                FieldKind::Number {
-                    min: 10.0,
-                    max: 120.0,
-                    step: 1.0,
-                },
-                FieldDefault::Number(30.0),
+            when(
+                field(
+                    "period",
+                    "周期 (秒)",
+                    "Period (s)",
+                    FieldKind::Number {
+                        min: 10.0,
+                        max: 120.0,
+                        step: 1.0,
+                    },
+                    FieldDefault::Number(30.0),
+                ),
+                otp_totp,
             ),
-            field(
-                "counter",
-                "HOTP 计数器",
-                "HOTP counter",
-                FieldKind::Number {
-                    min: 0.0,
-                    max: 1_000_000.0,
-                    step: 1.0,
-                },
-                FieldDefault::Number(0.0),
+            when(
+                field(
+                    "counter",
+                    "HOTP 计数器",
+                    "HOTP counter",
+                    FieldKind::Number {
+                        min: 0.0,
+                        max: 1_000_000.0,
+                        step: 1.0,
+                    },
+                    FieldDefault::Number(0.0),
+                ),
+                otp_hotp,
             ),
         ],
         "aes_crypto" => vec![
@@ -1138,13 +1402,13 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
 pub fn two_pane(id: &str) -> bool {
     !matches!(
         id,
-        "qrcode_tool"
-            | "lorem_ipsum"
+        "lorem_ipsum"
             | "password_generator"
             | "uuid_generator"
             | "ulid_generator"
             | "nanoid_generator"
             | "otp_generator"
+            | "basic_auth_generator"
     )
 }
 
