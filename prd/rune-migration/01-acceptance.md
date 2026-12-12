@@ -397,12 +397,28 @@ working-set 修剪；应用内阶段由 `QRAFT_RUNE_TIMING=1` 写入 `%TEMP%\qra
 cargo fmt --check                       通过
 cargo clippy --all-targets -D warnings  通过
 cargo test                              248 passed / 0 failed / 1 ignored
+46 工具 headless 冒烟                    FAIL 0 ×2（1 passed / 248 filtered）
 node scripts/check-rune-parity.mjs --release
   tools 46/46 · versions 0.3.8 · shortcuts 30/30 · todo 0 · release 13/13 — 通过
 ```
 
-### 12.5 仍保留的后续项
+### 12.5 release 性能与制品（同机，2026-12-13）
 
-标题栏菜单/`Ctrl+O`、快捷键 27 项、跨标签搜索、富文本比较/正则工作台、JSON 树/JSONPath、
+| 指标              | 结果                                                                      |
+| ----------------- | ------------------------------------------------------------------------- |
+| 进程 → 窗口可见   | **3195 ms（新二进制 Defender 首扫）/ 157 / 79 ms**                        |
+| WorkingSet        | **85.6 / 88.2 / 84.7 MB**                                                 |
+| 空闲 CPU          | **21.41%（首扫期）/ 0.16% / 0%**                                          |
+| 应用内 first view | **339.0 ms**（enter run 0.8 / app created 1.6）                           |
+| release 二进制    | **69.3 MiB**（72,697,856 B），`FileVersion 0.3.8`                         |
+| 便携包            | **27.8 MB** zip + SHA256 `78960fba…d30cc`；解压 exe 可启动；SBOM 734 组件 |
+
+第三轮 79 ms / 84.7 MB / 0% 与第二十三轮基线同档；first view 339 ms 优于上轮 331–379 ms
+区间上沿。制品 `dist/Qraft-0.3.8-Windows-Amd64-Rune-Portable.zip` 内容为 exe / README /
+VERSION / `qraft-rune-sbom.cdx.json`。
+
+### 12.6 仍保留的后续项
+
+标题栏 File/View 菜单、快捷键 14 项 vs GPUI 27 项、跨标签搜索、富文本比较/正则工作台、JSON 树/JSONPath、
 图片缩放/批量、PNG 有损、文件夹分析模式、popout 状态共享、PDF 缩放/页面导出、标签草稿恢复、
 首帧与帧级性能分解——详见 `06-round24-verification.md` §4。

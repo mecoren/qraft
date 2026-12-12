@@ -61,14 +61,18 @@ node scripts/check-rune-parity.mjs --release
 新增回归：Base64 模式矩阵/文件 Data URL/二进制解码、GZip 文件往返、二维码生成→识别、
 保存冲突判定、Markdown 脏标记、更新签名解析与非法签名拒绝。
 
-## 3. 冒烟与制品（待终门禁回填）
+## 3. 冒烟与制品
 
-| 项                       | 结果   |
-| ------------------------ | ------ |
-| 46 工具 headless 冒烟 ×2 | 待回填 |
-| release 构建             | 待回填 |
-| 便携包 + SHA256 + SBOM   | 待回填 |
-| 热启动 / RSS / 空闲 CPU  | 待回填 |
+| 项                       | 结果                                                                                                             |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| 46 工具 headless 冒烟 ×2 | **FAIL 0 ×2**（`1 passed / 248 filtered`）                                                                       |
+| release 构建             | 退出码 0；`qraft-rune.exe` 72,697,856 B（69.3 MiB），`FileVersion 0.3.8`                                         |
+| 便携包 + SHA256 + SBOM   | zip 29,147,879 B（27.8 MB）+ SHA256 `78960fba…d30cc`；含 exe/README/VERSION/SBOM；解压 exe 可启动；SBOM 734 组件 |
+| 热启动 / RSS / 空闲 CPU  | 157 / 79 ms；85.6 / 88.2 / 84.7 MB；21.41%（首轮 Defender 扫描）/ 0.16% / 0%；应用内 first view 339.0 ms         |
+
+口径：`scripts/gpui-argus-perf.ps1` 三轮（新二进制首轮含 Defender 扫描）；应用内阶段由
+`QRAFT_RUNE_TIMING=1` 写入文件。第三轮 79 ms / 84.7 MB / 0% 与第二十三轮基线（64–81 ms /
+84.7–84.9 MB / 0%）同档；first view 339 ms 优于上轮 331–379 ms 区间上沿。
 
 ## 4. 仍保留的边界与后续项
 
