@@ -89,12 +89,22 @@
 | 标签宽度无法在声明式布局中测量 | 用标签数量阈值（≥6）作为确定性判据；下拉是追加入口，不替代横向滚动 |
 | 下拉与标签点击抢事件 | 下拉项独立 `on_press`；容器 `on_press` 与外层滚动分离；Esc 只关下拉 |
 
-## 4. 执行结果（收口时回填）
+## 4. 执行结果
 
 | 节点 | 状态 | 证据 |
 | --- | --- | --- |
-| P0 | 完成 | `check.sh` 240 passed；本文件 |
-| P1 | 待填 | |
-| P2 | 待填 | |
-| P3 | 待填 | |
-| P4 | 待填 | |
+| P0 基线与计划 | 完成 | `check.sh` 240 passed / 0 failed / 1 ignored；本文件 |
+| P1 对齐度校验机制 | 完成 | `check-rune-parity.mjs` 退出码 0（tools 46/46 · versions 0.3.8 · shortcuts 29/29 · todo 0）；改坏版本号负测退出码 1；CI `rune-static`；`parity-report.md` |
+| P2 发版流水线 | 完成 | `package.mjs` 产出 27.4 MB zip（exe/README/VERSION）+ SHA256，`sha256sum -c` OK；`--release` 6/6；`04-release-process.md`、清单 §8、release.yml `rune-parity` 前置 |
+| P3 标签溢出下拉 | 完成 | 阈值 ≥6；`editor_all_tabs_menu_appears_with_six_tabs` 通过；截图 `r23-editor-tabs.png`（7 标签 + 关闭项） |
+| P4 终门禁与交付 | 完成 | 242 passed；46 冒烟 ×2 FAIL 0；release 构建 9m11s；热启动 64/81 ms、RSS 84.7–84.9 MB、空闲 0%；zip 27.4 MB + SHA256 |
+
+### P4 收口读数
+
+- 门禁：`cargo fmt --check` / `cargo clippy --all-targets -D warnings` / `cargo test` 242 passed。
+- 冒烟：`every_tool_opens_and_renders` 连续两遍 `1 passed / 242 filtered`，FAIL 0。
+- 对齐：`check-rune-parity --release` tools 46/46 · versions 0.3.8 · shortcuts 29/29 · todo 0 · release 6/6。
+- 审计：`cargo audit` 豁免两条已知 quick-xml 告警后退出码 0。
+- 性能：进程可见 2780 ms（Defender 首扫）/ 64 / 81 ms；RSS 84.7–84.9 MB；空闲 CPU 0%；
+  应用内首帧 331–379 ms；release 68.4 MiB（71,729,152 B）。
+- 制品：`Qraft-0.3.8-Windows-Amd64-Rune-Portable.zip`（28,731,190 B）+ `.sha256`，校验通过。

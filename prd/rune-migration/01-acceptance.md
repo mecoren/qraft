@@ -285,3 +285,81 @@ release 性能（同机，2026-12-12，前台激活后测量；新 rune 快照 +
 | release 二进制 | **68.4 MiB**（71,700,480 B），无 PDB |
 
 测量口径沿用 `scripts/gpui-argus-perf.ps1`，并额外用 `AppActivate` 把窗口置于前台，避免 Windows 对后台进程的 working-set 修剪造成 RSS 假性偏低（未激活时曾读到 18–22 MB）。
+
+## 11. 第二十三轮记录（2026-12-12：发版流水线与对齐度校验机制）
+
+本轮把 rune 从「本机能跑」提升为「可重复验收、可发布交付」：静态对齐校验进 CI、便携包与发版流程
+对齐 Tauri 规范、关闭编辑器标签溢出边界。
+
+### 11.1 对齐度校验机制
+
+- 新增 `scripts/check-rune-parity.mjs`（`--write` / `--release`）：
+  - 工具覆盖：目录 46 项 = rune `run.rs` 分发 + `documents.rs` 三个文档工具；缺失即失败，
+    目录外分发（`json_repair` 死分支）只告警，留待后续清理；
+  - 版本同步：`package.json` / 根 `Cargo.toml` / rune / gpui / `tauri.conf.json` 五处一致；
+  - 快捷键文档：README 表格 29 个键位逐个能在 `prefs.rs` / `app.rs` / `tool_panel.rs` 找到处理点；
+  - 占位扫描：`src` 下 TODO / FIXME 为 0（`placeholder_*` 是字段规格，不计）；
+  - 发版接线（`--release`）：打包脚本、发版流程文档、CI 静态作业、发布清单章节、版本化命名、
+    README 接线 6 项齐全。
+- 报告 `prd/rune-migration/parity-report.md` 由 `--write` 生成，随发版刷新。
+- CI：`.github/workflows/ci.yml` 新增 `rune-static`（`gen-gpui-catalog --check` + parity）；
+  `.github/workflows/release.yml` 新增 `rune-parity` 并作为 `build` 前置门禁。
+- 负向测试：临时把 rune `Cargo.toml` 版本改为 9.9.9，校验器以退出码 1 报版本不一致；恢复后 0。
+
+### 11.2 发版流水线与制品
+
+- `apps/desktop-rune/scripts/package.mjs`：release exe + 便携 README + VERSION → 版本化 zip +
+  SHA256；Defender 占用时 4 轮重试；非 Windows 直接拒绝。
+- `prd/rune-migration/04-release-process.md`：与 Tauri 发版逐阶段映射（版本规则、预发布审计、
+  构建校验、打包、验收、灰度 rc → 稳定、正式发布、回滚）；标注 rune-dev 快照与 Windows-only 边界。
+- `docs/release-checklist.md` 新增 §8「Rune 便携版」逐项勾选。
+- 制品：`dist/Qraft-0.3.8-Windows-Amd64-Rune-Portable.zip`，含 `qraft-rune.exe` / `README.md` /
+  `VERSION.txt`；`sha256sum -c` 通过（dist 不入库）。
+- 依赖审计：`cargo audit --file Cargo.lock` 仅两条已知 quick-xml 告警，按与 Tauri release 同口径
+  豁免 `RUSTSEC-2026-0194/0195` 后退出码 0。
+
+### 11.3 编辑器「全部标签」下拉
+
+- 标签数 ≥6 时动作区出现「全部标签」按钮（`List` 图标）；下拉列出全部标签（脏点标记）、
+  点击切换、底部「关闭当前标签」；打开时菜单接管焦点，Esc/外部点击经 `on_close` 收起。
+- 阈值 6 是声明式布局读不到标签条宽度时的确定性判据；原横向滚动保留。
+- 测试：阈值单测 4 个取值 + `editor_all_tabs_menu_appears_with_six_tabs`（1 标签无入口、
+  7 标签入口与 7 行 + 关闭项全部挂载）。
+- 截图：`prd/rune-migration/evidence/r23-editor-tabs.png`（本地留存）。
+
+### 11.4 质量门禁
+
+```text
+cargo fmt --check                       通过
+cargo clippy --all-targets -D warnings  通过
+cargo test                              242 passed / 0 failed / 1 ignored
+cargo test every_tool_opens_and_renders 连续两遍 1 passed / FAIL 0
+node scripts/check-rune-parity.mjs --release
+  tools 46/46 · versions 0.3.8 · shortcuts 29/29 · todo 0 · release 6/6 — 通过
+node scripts/gen-gpui-catalog.mjs --check  catalog: 48 entries，生成物一致
+```
+
+### 11.5 release 性能（同机，新构建，前台激活）
+
+| 指标 | 结果 |
+| --- | --- |
+| 进程 → 窗口可见 | **2780 ms（新二进制 Defender 首扫）/ 64 / 81 ms** |
+| WorkingSet（可见后 8s） | **84.7 / 84.7 / 84.9 MB** |
+| Private Bytes | **58.2 / 55.6 / 56.4 MB** |
+| Peak WorkingSet | **84.7 / 84.7 / 85.0 MB** |
+| 空闲 CPU（10s） | **0% / 0% / 0%** |
+| 应用内首帧 | **379.4 / 344.6 / 331.4 ms**（enter run 0.5–1.2 ms / app created 1.1–2.5 ms） |
+| release 二进制 | **68.4 MiB**（71,729,152 B），无 PDB |
+
+口径：`scripts/gpui-argus-perf.ps1` 同一轮询逻辑，额外 `SetForegroundWindow` 避免后台
+working-set 修剪；应用内阶段由 `QRAFT_RUNE_TIMING=1` 写入 `%TEMP%\qraft-rune-start.log`。
+热启动 64–81 ms、RSS 84.7–84.9 MB，优于第二十二轮（94–141 ms / 85.9–98.5 MB）。
+
+### 11.6 仍保留的书面边界
+
+- GitHub CI 不能编译本壳（依赖仓库外 rune-dev 快照），只跑静态对齐；编译门禁由
+  `apps/desktop-rune/scripts/check.sh` 在本地/发版机器执行。
+- 便携包只发 Windows x64；macOS / Linux 未做发布验证。
+- 便携包不接自更新；关于页更新检查只读官方 `latest.json`，安装动作运行官方安装包。
+- `json_repair` 分发臂为目录外死代码，按仓库规则仅告警不删除。
+- PDF 表单/标注、Office 版式写回、Markdown 内联 HTML、视频转 GIF 的 MF 依赖等既有边界不变。
