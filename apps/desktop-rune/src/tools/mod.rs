@@ -95,6 +95,8 @@ pub struct ToolState {
     pub slide_index: usize,
     /// Markdown 最近一次保存的正文（脏标记）。
     pub saved_text: String,
+    /// Markdown 最近一次读/写磁盘的 mtime（保存前冲突校验）。
+    pub saved_mtime: Option<std::time::SystemTime>,
     /// 左右分栏比例（拖动后保留，双击分隔条复位 0.5）。
     pub split_ratio: f32,
     /// 文件拖入时输入区高亮。
@@ -170,6 +172,7 @@ impl ToolState {
             sheet_index: 0,
             slide_index: 0,
             saved_text: String::new(),
+            saved_mtime: None,
             split_ratio: 0.5,
             drop_hover: false,
             progress: Arc::new(AtomicU8::new(0)),
@@ -248,6 +251,7 @@ impl ToolState {
         self.sheet_index = 0;
         self.slide_index = 0;
         self.saved_text.clear();
+        self.saved_mtime = None;
         for doc in &mut self.docs {
             doc.text.clear();
             doc.output.clear();

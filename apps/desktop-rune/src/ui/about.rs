@@ -82,6 +82,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             .role("tab")
             .label(bi(lang, zh, en).to_string())
             .focusable(true)
+            .press_on_return()
             .on_press(move |app: &mut QraftApp| app.about_tab = tab);
         nav = nav.child(item);
     }
@@ -119,6 +120,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .role("button")
                 .label(bi(lang, "关闭", "Close"))
                 .focusable(true)
+                .press_on_return()
                 .size(26.0, 26.0)
                 .center()
                 .radius(4.0)

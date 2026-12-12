@@ -598,6 +598,20 @@ pub fn save_and_close(app: &mut QraftApp, tx: &mut Tx) {
         app.editor.tabs[index].text.clone()
     };
     if let Some(path) = app.editor.tabs[index].path.clone() {
+        if let Some(conflict) = save_conflict(app, index) {
+            app.editor.pending_close = Some(index);
+            app.editor.external_change = Some(conflict);
+            app.notify_error(
+                bi(app.lang, "保存被阻止", "Save blocked").to_string(),
+                bi(
+                    app.lang,
+                    "文件已在磁盘上修改：请先重新加载，或取消关闭后点「忽略」",
+                    "File changed on disk: reload first, or cancel and choose Ignore",
+                )
+                .to_string(),
+            );
+            return;
+        }
         if let Err(error) = std::fs::write(&path, &text) {
             app.editor.pending_close = Some(index);
             app.notify_error(
@@ -699,11 +713,42 @@ pub fn current_text(app: &QraftApp) -> String {
         .map_or_else(String::new, |state| state.input.text.clone())
 }
 
+/// 保存前冲突校验：磁盘内容已被外部改写（或删除）时返回冲突路径。
+///
+/// 只比较内容：仅 mtime 变化（touch / 保存事件）不算冲突，由调用方刷新基准。
+fn save_conflict(app: &QraftApp, index: usize) -> Option<PathBuf> {
+    let tab = app.editor.tabs.get(index)?;
+    let path = tab.path.clone()?;
+    let expected = tab.mtime?;
+    let current = file_mtime(&path);
+    if current == Some(expected) {
+        return None;
+    }
+    match std::fs::read_to_string(&path) {
+        Ok(disk) if disk != tab.saved => Some(path),
+        Ok(_) => None,
+        Err(_) => Some(path),
+    }
+}
+
 /// 保存活动标签；无路径时弹出另存为。
 pub fn save_active(app: &mut QraftApp, tx: &mut Tx) {
     let text = current_text(app);
     let path = app.editor.active_tab().and_then(|tab| tab.path.clone());
     if let Some(path) = path {
+        if let Some(conflict) = save_conflict(app, app.editor.active) {
+            app.editor.external_change = Some(conflict);
+            app.notify_error(
+                bi(app.lang, "保存被阻止", "Save blocked").to_string(),
+                bi(
+                    app.lang,
+                    "文件已在磁盘上修改：请先重新加载，或点「忽略」后再保存覆盖",
+                    "File changed on disk: reload first, or Ignore and save again to overwrite",
+                )
+                .to_string(),
+            );
+            return;
+        }
         if let Err(error) = std::fs::write(&path, &text) {
             app.notify_error(
                 bi(app.lang, "保存失败", "Save failed").to_string(),
@@ -1243,42 +1288,55 @@ pub fn poll_external(app: &mut QraftApp) -> bool {
         return false;
     }
     app.editor.mtime_checked = Some(now);
-    let Some(tab) = app.editor.active_tab() else {
-        return false;
-    };
-    let Some(path) = tab.path.clone() else {
-        return false;
-    };
-    let mtime = file_mtime(&path);
-    if mtime == tab.mtime {
-        return false;
-    }
-    let saved = tab.saved.clone();
-    let Ok(disk) = std::fs::read_to_string(&path) else {
-        return false;
-    };
-    if disk == saved {
-        // 只有时间戳变化（touch / 保存事件）：接受新 mtime，不打扰用户。
-        if let Some(tab) = app.editor.tabs.get_mut(app.editor.active) {
-            tab.mtime = mtime;
+    let mut changed = false;
+    for index in 0..app.editor.tabs.len() {
+        let Some(path) = app.editor.tabs[index].path.clone() else {
+            continue;
+        };
+        let Some(expected) = app.editor.tabs[index].mtime else {
+            continue;
+        };
+        let mtime = file_mtime(&path);
+        if mtime == Some(expected) {
+            continue;
         }
-        return app.editor.external_change.take().is_some();
+        let saved = app.editor.tabs[index].saved.clone();
+        match std::fs::read_to_string(&path) {
+            Ok(disk) if disk == saved => {
+                // 只有时间戳变化（touch / 保存事件）：接受新 mtime，不打扰用户。
+                app.editor.tabs[index].mtime = mtime;
+            }
+            // 内容变化或文件被删除：按外部变化提示（重新加载会给出可读错误）。
+            _ => {
+                if app.editor.external_change.as_deref() != Some(path.as_path()) {
+                    app.editor.external_change = Some(path);
+                    changed = true;
+                }
+            }
+        }
     }
-    if app.editor.external_change.as_deref() == Some(path.as_path()) {
-        return false;
-    }
-    app.editor.external_change = Some(path);
-    true
+    changed
 }
 
-/// 用磁盘内容重新加载活动文件（放弃内存草稿）。
+/// 用磁盘内容重新加载外部修改的文件（放弃该标签的内存草稿）。
 pub fn reload_external(app: &mut QraftApp) {
     let Some(path) = app.editor.external_change.take() else {
         return;
     };
+    let Some(index) = app
+        .editor
+        .tabs
+        .iter()
+        .position(|tab| tab.path.as_deref() == Some(path.as_path()))
+    else {
+        return;
+    };
+    if index != app.editor.active {
+        switch(app, index);
+    }
     match std::fs::read_to_string(&path) {
         Ok(text) => {
-            if let Some(tab) = app.editor.tabs.get_mut(app.editor.active) {
+            if let Some(tab) = app.editor.tabs.get_mut(index) {
                 tab.text.clone_from(&text);
                 tab.saved.clone_from(&text);
                 tab.mtime = file_mtime(&path);
@@ -1294,13 +1352,18 @@ pub fn reload_external(app: &mut QraftApp) {
     }
 }
 
-/// 忽略磁盘变化：把当前 mtime 记为基准，不再提示。
+/// 忽略磁盘变化：把该标签的当前 mtime 记为基准，不再提示。
 pub fn ignore_external(app: &mut QraftApp) {
     let Some(path) = app.editor.external_change.take() else {
         return;
     };
-    if let Some(tab) = app.editor.tabs.get_mut(app.editor.active) {
-        tab.mtime = file_mtime(&path);
+    if let Some(index) = app
+        .editor
+        .tabs
+        .iter()
+        .position(|tab| tab.path.as_deref() == Some(path.as_path()))
+    {
+        app.editor.tabs[index].mtime = file_mtime(&path);
     }
 }
 
@@ -1361,6 +1424,35 @@ mod tests {
             "a selection ending at the next line start stays on the first line"
         );
         assert_eq!(line_block_range("one\n", 4, 4), 4..4);
+    }
+
+    #[test]
+    fn save_conflict_detects_external_rewrite_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "qraft-rune-save-conflict-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("main.rs");
+        std::fs::write(&path, "original").expect("write");
+        let mut app = crate::app::QraftApp::default();
+        app.editor.tabs.push(EditorTab {
+            path: Some(path.clone()),
+            name: "main.rs".to_string(),
+            text: "original".to_string(),
+            saved: "original".to_string(),
+            mtime: Some(std::time::UNIX_EPOCH),
+        });
+        // 外部改写：内容与上次保存不同 → 冲突。
+        std::fs::write(&path, "external").expect("rewrite");
+        assert_eq!(save_conflict(&app, 0), Some(path));
+        // 仅时间戳变化（内容仍是上次保存的）→ 不算冲突。
+        app.editor.tabs[0].saved = "external".to_string();
+        assert_eq!(save_conflict(&app, 0), None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

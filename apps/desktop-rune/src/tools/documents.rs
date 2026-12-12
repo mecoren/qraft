@@ -69,10 +69,12 @@ pub fn open_path(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
 pub fn open_markdown(app: &mut QraftApp, path: PathBuf) {
     match std::fs::read_to_string(&path) {
         Ok(text) => {
+            let mtime = file_mtime(&path);
             let state = app.tools.ensure("markdown_editor");
             state.file = Some(path);
             state.input = TextEdit::new(text.clone());
             state.saved_text = text;
+            state.saved_mtime = mtime;
             state.error = None;
             state.status = None;
         }
@@ -86,6 +88,34 @@ pub fn open_markdown(app: &mut QraftApp, path: PathBuf) {
             ));
         }
     }
+}
+
+/// Markdown 是否有未保存更改。
+pub fn markdown_dirty(app: &QraftApp) -> bool {
+    app.tools
+        .get("markdown_editor")
+        .is_some_and(|state| state.input.text != state.saved_text)
+}
+
+/// 放弃 Markdown 草稿并关闭窗口。
+pub fn discard_markdown_close(app: &mut QraftApp) {
+    app.markdown_close_pending = false;
+    app.close_requested = false;
+    if let Some(handle) = &app.handle {
+        handle.close();
+    }
+}
+
+/// 取消关闭并保留 Markdown 草稿。
+pub fn cancel_markdown_close(app: &mut QraftApp) {
+    app.markdown_close_pending = false;
+    app.close_requested = false;
+}
+
+fn file_mtime(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
 }
 
 /// 后台读取并解析 PDF / Office 文件。
@@ -526,14 +556,42 @@ pub fn save_markdown(app: &mut QraftApp, tx: &mut Tx, save_as: bool) {
 fn write_markdown(app: &mut QraftApp, path: PathBuf, text: String) {
     let lang = app.lang;
     let display = path.display().to_string();
+
+    // 保存前校验磁盘 mtime：外部改写时拒绝覆盖，避免静默丢别人的改动。
+    let conflict = {
+        let Some(state) = app.tools.get("markdown_editor") else {
+            return;
+        };
+        path.exists()
+            && state.saved_mtime.is_some_and(|expected| {
+                file_mtime(&path).is_some_and(|current| current != expected)
+            })
+            && std::fs::read_to_string(&path).is_ok_and(|disk| disk != state.saved_text)
+    };
+    if conflict {
+        if let Some(state) = app.tools.get_mut("markdown_editor") {
+            state.error = Some(bi(
+                lang,
+                "文件已在磁盘上修改，保存已取消；请重新打开文件载入最新内容",
+                "File changed on disk; save cancelled. Reopen the file to load the latest content.",
+            )
+            .to_string());
+        }
+        app.markdown_close_pending = false;
+        app.close_requested = false;
+        return;
+    }
+
     let outcome = {
         let Some(state) = app.tools.get_mut("markdown_editor") else {
             return;
         };
         match std::fs::write(&path, &text) {
             Ok(()) => {
+                let mtime = file_mtime(&path);
                 state.file = Some(path);
                 state.saved_text = text;
+                state.saved_mtime = mtime;
                 state.error = None;
                 Ok(())
             }
@@ -544,7 +602,12 @@ fn write_markdown(app: &mut QraftApp, path: PathBuf, text: String) {
         }
     };
     match outcome {
-        Ok(()) => app.notify(bi(lang, "已保存", "Saved").to_string(), display),
+        Ok(()) => {
+            app.notify(bi(lang, "已保存", "Saved").to_string(), display);
+            if app.markdown_close_pending {
+                crate::tools::documents::discard_markdown_close(app);
+            }
+        }
         Err(error) => app.notify_error(bi(lang, "保存失败", "Save failed").to_string(), error),
     }
 }
@@ -647,6 +710,17 @@ fn boundary(text: &str, mut index: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_dirty_tracks_saved_text() {
+        let mut app = crate::app::QraftApp::default();
+        let state = app.tools.ensure("markdown_editor");
+        state.input = TextEdit::new("draft");
+        state.saved_text = "draft".to_string();
+        assert!(!markdown_dirty(&app));
+        app.tool_state("markdown_editor").input = TextEdit::new("changed");
+        assert!(markdown_dirty(&app));
+    }
 
     #[test]
     fn routes_extensions_to_tools() {

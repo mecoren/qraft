@@ -74,7 +74,7 @@ pub enum HitAction {
     About(AboutTab),
     ToggleSidebar,
     ClearHistory,
-    Clipboard,
+    Clipboard(&'static str),
     /// 打开文本编辑器并定位到字节偏移。
     TextLine(usize),
 }
@@ -281,9 +281,10 @@ pub fn collect_hits(app: &QraftApp, query: &str, feature_mode: bool) -> Vec<Hit>
 pub fn palette_hits(app: &QraftApp, query: &str) -> Vec<Hit> {
     let lang = app.lang;
     let mut hits = Vec::new();
-    if let Some(tool_id) = app.clipboard_tool
-        && let Some(entry) = catalog::by_id(tool_id)
-    {
+    for detection in &app.clipboard_detections {
+        let Some(entry) = catalog::by_id(detection.tool_id) else {
+            continue;
+        };
         let name = catalog::name(entry, lang);
         if let Some(score) = fuzzy_score(query, name) {
             hits.push((
@@ -291,10 +292,10 @@ pub fn palette_hits(app: &QraftApp, query: &str) -> Vec<Hit> {
                 Hit {
                     icon: catalog::icon(entry),
                     label: name.to_string(),
-                    description: app.clipboard_reason.clone(),
+                    description: Some(crate::app::detection_reason(lang, detection.reason)),
                     hint: catalog::category_label(entry.category, lang).to_string(),
                     kind: HitKind::Clipboard,
-                    action: HitAction::Clipboard,
+                    action: HitAction::Clipboard(detection.tool_id),
                     highlight: Vec::new(),
                 },
             ));
@@ -414,7 +415,7 @@ pub fn run_hit(app: &mut QraftApp, action: HitAction) {
                 bi(app.lang, "history.jsonl 已删除", "history.jsonl removed").to_string(),
             );
         }
-        HitAction::Clipboard => app.open_clipboard_suggestion(),
+        HitAction::Clipboard(tool_id) => app.open_clipboard_suggestion(tool_id),
         HitAction::TextLine(offset) => {
             app.open_tool("text_editor");
             let state = app.tool_state("text_editor");
