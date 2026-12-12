@@ -687,7 +687,8 @@ impl QraftApp {
                 rune::WindowOptions::default()
                     .transparent(std::env::var_os("QRAFT_RUNE_OPAQUE").is_none()),
             )
-            .color_scheme(color_scheme(self.palette));
+            .color_scheme(color_scheme(self.palette))
+            .on_close_request(Self::on_close_request);
         if std::env::var_os("QRAFT_RUNE_OPAQUE").is_none() {
             app = app.window_backdrop(WindowBackdrop::Mica);
         }
