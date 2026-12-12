@@ -41,7 +41,9 @@ cd apps/desktop-rune
 bash scripts/check.sh                                   # fmt + clippy -D warnings + cargo test
 cargo test every_tool_opens_and_renders -- --nocapture  # 46/46 渲染，连跑两遍
 node ../../scripts/check-rune-parity.mjs --release      # 工具/版本/快捷键/占位/发版接线
-cargo audit --file Cargo.lock                           # 依赖漏洞；已知豁免与根 audit.toml 同口径
+cargo audit --file Cargo.lock --ignore RUSTSEC-2026-0194 --ignore RUSTSEC-2026-0195
+# 两条豁免与根 release.yml 同口径（quick-xml 0.38 的 CVSS 7.5 告警；
+# 升级到 0.41 需等 rune 快照升级，届时删除豁免）。
 cargo build --release                                   # 发布构建
 ```
 
