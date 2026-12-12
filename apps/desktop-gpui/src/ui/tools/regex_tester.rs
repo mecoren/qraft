@@ -14,8 +14,12 @@
 
 use std::collections::HashSet;
 use std::ops::Range;
+#[cfg(not(test))]
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
 
 use gpui::component::input::{
     Editor, EditorState, FoldRange, HighlightStyleResolver, Input, InputEdit, InputEvent,
@@ -247,6 +251,61 @@ enum ToolTab {
     Codegen,
 }
 
+/// 持久化的 Regex Lab 会话（`data_dir/regex-session.json`）。
+///
+/// 与 Tauri 的 `qraft.regex_lab.session.v1` localStorage 同字段语义：模式 /
+/// 标志 / 待测文本 / 替换文本 / 单元测试用例。GPUI 不能读 localStorage，
+/// 因此落同目录数据文件；新版本新增字段一律 `#[serde(default)]`。
+#[derive(Default, Serialize, Deserialize)]
+struct RegexSession {
+    #[serde(default)]
+    pattern: String,
+    #[serde(default)]
+    flags: String,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    replacement: String,
+    #[serde(default)]
+    cases: Vec<RegexSessionCase>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct RegexSessionCase {
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    text: String,
+    #[serde(default = "default_should_match")]
+    should_match: bool,
+}
+
+const fn default_should_match() -> bool {
+    true
+}
+
+#[cfg(not(test))]
+fn session_path() -> PathBuf {
+    qraft_runtime::paths::data_dir().join("regex-session.json")
+}
+
+impl RegexSession {
+    fn load() -> Self {
+        // 无头测试不读真实用户会话，避免用例结果依赖本机数据。
+        #[cfg(test)]
+        {
+            Self::default()
+        }
+        #[cfg(not(test))]
+        {
+            std::fs::read_to_string(session_path())
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default()
+        }
+    }
+}
+
 /// 一条测试用例：描述 / 文本输入实体 + 断言 + 最近一次结果。
 struct TestCaseRow {
     id: u64,
@@ -296,6 +355,8 @@ pub struct RegexTesterView {
     collapsed_ref: HashSet<String>,
     collapsed_tpl: HashSet<String>,
     subs: Vec<Subscription>,
+    /// 会话落盘的 800ms 防抖任务。
+    session_task: Option<Task<()>>,
 }
 
 /// 右栏下部页签。
@@ -307,10 +368,14 @@ enum RightTab {
 
 impl RegexTesterView {
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+        let session = RegexSession::load();
         let pattern = cx.new(|cx| {
             let mut state =
                 InputState::new(window, cx)
                     .placeholder(i18n::t(lang, "tools.regex_tester.pattern_placeholder"));
+            if !session.pattern.is_empty() {
+                state.set_value(session.pattern.clone(), window, cx);
+            }
             if let Ok(value) = std::env::var("QRAFT_GPUI_REGEX_PATTERN") {
                 state.set_value(value, window, cx);
             }
@@ -319,6 +384,11 @@ impl RegexTesterView {
         let text = cx.new(|cx| {
             let state = EditorState::new(window, cx).line_number(true).language("text")
                 .placeholder(i18n::t(lang, "tools.regex_tester.text_placeholder"));
+            let state = if session.text.is_empty() {
+                state
+            } else {
+                state.default_value(session.text.clone())
+            };
             match std::env::var("QRAFT_GPUI_REGEX_TEXT") {
                 Ok(sample) => state.default_value(sample),
                 Err(_) => state,
@@ -327,6 +397,9 @@ impl RegexTesterView {
         let replacement = cx.new(|cx| {
             let mut state = InputState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.regex_tester.substitution_placeholder"));
+            if !session.replacement.is_empty() {
+                state.set_value(session.replacement.clone(), window, cx);
+            }
             if let Ok(value) = std::env::var("QRAFT_GPUI_REGEX_REPLACE") {
                 state.set_value(value, window, cx);
             }
@@ -347,7 +420,11 @@ impl RegexTesterView {
                 _ => RegexMode::Match,
             },
             replacement,
-            flags: FlagSet::with_defaults(),
+            flags: if session.flags.is_empty() {
+                FlagSet::with_defaults()
+            } else {
+                flags_from_str(&session.flags)
+            },
             live: None,
             loading: false,
             error: None,
@@ -374,7 +451,39 @@ impl RegexTesterView {
             collapsed_ref: HashSet::new(),
             collapsed_tpl: HashSet::new(),
             subs: Vec::new(),
+            session_task: None,
         };
+
+        // 恢复持久化的单元测试用例（描述 / 文本 / 断言）。
+        for case in session.cases {
+            let description_text = case.description;
+            let case_text = case.text;
+            let description = cx.new(|cx| {
+                let mut state = InputState::new(window, cx)
+                    .placeholder(i18n::t(lang, "tools.regex_tester.case_description"));
+                if !description_text.is_empty() {
+                    state.set_value(description_text.clone(), window, cx);
+                }
+                state
+            });
+            let text = cx.new(|cx| {
+                let mut state = InputState::new(window, cx)
+                    .placeholder(i18n::t(lang, "tools.regex_tester.case_text_placeholder"));
+                if !case_text.is_empty() {
+                    state.set_value(case_text.clone(), window, cx);
+                }
+                state
+            });
+            let id = view.next_case_id;
+            view.next_case_id = view.next_case_id.wrapping_add(1);
+            view.cases.push(TestCaseRow {
+                id,
+                description,
+                text,
+                should_match: case.should_match,
+                result: None,
+            });
+        }
 
         let pattern_sub = cx.subscribe(&view.pattern, move |this: &mut ToolView, _, event, cx| {
             if matches!(event, InputEvent::Change)
@@ -444,8 +553,71 @@ impl RegexTesterView {
         }
     }
 
+    /// 800ms 防抖后把会话写入 `data_dir/regex-session.json`。
+    fn schedule_session_persist(&mut self, cx: &mut Context<ToolView>) {
+        let _ = self.session_task.take();
+        let handle = self.window_handle;
+        self.session_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(800))
+                .await;
+            let _ = handle.update(cx, |_, _, cx| {
+                let _ = this.update(cx, |this: &mut ToolView, cx| {
+                    if let Some(view) = this.regex_mut() {
+                        view.persist_session(cx);
+                    }
+                });
+            });
+        }));
+    }
+
+    #[cfg(not(test))]
+    fn session_snapshot(&self, cx: &App) -> RegexSession {
+        RegexSession {
+            pattern: self.pattern.read(cx).value().to_string(),
+            flags: self.flags.as_string(),
+            text: self.text.read(cx).value().to_string(),
+            replacement: self.replacement.read(cx).value().to_string(),
+            cases: self
+                .cases
+                .iter()
+                .map(|row| RegexSessionCase {
+                    description: row.description.read(cx).value().to_string(),
+                    text: row.text.read(cx).value().to_string(),
+                    should_match: row.should_match,
+                })
+                .collect(),
+        }
+    }
+
+    /// 快照在 UI 线程读取实体，JSON 序列化与写盘交给后台线程。
+    /// 快照在 UI 线程读取实体，JSON 序列化与写盘交给后台线程。
+    #[cfg(not(test))]
+    fn persist_session(&self, cx: &Context<ToolView>) {
+        let Ok(json) = serde_json::to_vec_pretty(&self.session_snapshot(cx)) else {
+            return;
+        };
+        let path = session_path();
+        cx.background_spawn(async move {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let tmp = path.with_extension("json.tmp");
+            if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        })
+        .detach();
+    }
+
+    /// 无头测试不落盘，避免污染本机会话文件。
+    #[cfg(test)]
+    #[allow(clippy::unused_self, clippy::missing_const_for_fn)]
+    fn persist_session(&self, _cx: &Context<ToolView>) {}
+
     /// 本地计算一次 Regex Lab 输出；后台执行，避免大文本阻塞首帧。
     pub fn run(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.schedule_session_persist(cx);
         self.run_seq = self.run_seq.wrapping_add(1);
         let seq = self.run_seq;
         let input = self.live_input(cx);
@@ -589,6 +761,7 @@ impl RegexTesterView {
             result: None,
         });
         self.tests_output = None;
+        self.schedule_session_persist(cx);
         cx.notify();
     }
 
@@ -602,6 +775,7 @@ impl RegexTesterView {
         self.pending_remove = None;
         self.cases.retain(|row| row.id != id);
         self.tests_output = None;
+        self.schedule_session_persist(cx);
         cx.notify();
     }
 
@@ -615,6 +789,7 @@ impl RegexTesterView {
         self.pending_clear = false;
         self.cases.clear();
         self.tests_output = None;
+        self.schedule_session_persist(cx);
         cx.notify();
     }
 
@@ -631,6 +806,7 @@ impl RegexTesterView {
             row.result = None;
         }
         self.tests_output = None;
+        self.schedule_session_persist(cx);
         cx.notify();
     }
 
@@ -1027,6 +1203,9 @@ impl RegexTesterView {
                             .flex()
                             .items_center()
                             .gap(px(4.))
+                            .role(gpui::Role::Button)
+                            .aria_label(category_label)
+                            .aria_expanded(!collapsed)
                             .cursor_pointer()
                             .px(px(4.))
                             .py(px(2.))
@@ -1043,7 +1222,15 @@ impl RegexTesterView {
                                     cx.notify();
                                 }
                             }))
-                            .child(if collapsed { "▸" } else { "▾" })
+                            .child(
+                                Icon::empty()
+                                    .path(crate::ui::icon_path(if collapsed {
+                                        "chevron-right"
+                                    } else {
+                                        "chevron-down"
+                                    }))
+                                    .size(px(12.)),
+                            )
                             .child(category_label),
                     );
                     if !collapsed {
@@ -1121,6 +1308,9 @@ impl RegexTesterView {
                             .flex()
                             .items_center()
                             .gap(px(4.))
+                            .role(gpui::Role::Button)
+                            .aria_label(category_label)
+                            .aria_expanded(!collapsed)
                             .cursor_pointer()
                             .px(px(4.))
                             .py(px(2.))
@@ -1137,7 +1327,15 @@ impl RegexTesterView {
                                     cx.notify();
                                 }
                             }))
-                            .child(if collapsed { "▸" } else { "▾" })
+                            .child(
+                                Icon::empty()
+                                    .path(crate::ui::icon_path(if collapsed {
+                                        "chevron-right"
+                                    } else {
+                                        "chevron-down"
+                                    }))
+                                    .size(px(12.)),
+                            )
                             .child(category_label),
                     );
                     if !collapsed {
@@ -1544,7 +1742,7 @@ impl RegexTesterView {
                             .rounded(px(3.))
                             .p(px(2.))
                             .hover(move |style| style.bg(theme.accent))
-                            .child(menu_icon("trash-2", theme.muted_foreground))
+                            .child(menu_icon("trash", theme.muted_foreground))
                             .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                                 if let Some(view) = this.regex_mut() {
                                     view.remove_case(case_id, cx);

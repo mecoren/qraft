@@ -348,6 +348,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .h(px(48.))
                 .px(px(12.))
                 .bg(background)
+                .hover_fills_in_place()
                 .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let text = this.detected_text().to_string();
@@ -460,6 +461,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                     .h(px(48.))
                     .px(px(12.))
                     .bg(background)
+                    .hover_fills_in_place()
                     .hover(move |style| style.bg(theme.accent))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.open_entry(id, window, cx)),
@@ -545,6 +547,7 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .h(px(32.))
                 .px(px(12.))
                 .when(selected, |this| this.bg(theme.accent))
+                .hover_fills_in_place()
                 .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.run_palette_action(index, window, cx);

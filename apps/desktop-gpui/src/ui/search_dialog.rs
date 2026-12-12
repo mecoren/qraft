@@ -18,6 +18,7 @@ use gpui::{
 };
 
 use crate::i18n;
+use crate::ui::interaction;
 use crate::ui::shell::{
     MATCH_BATCH_SIZE, QraftShell, SearchAction, SearchMode, SearchResult, TextSearchGroup,
     TextSearchMatch,
@@ -28,7 +29,7 @@ const HEIGHT: f32 = 560.;
 
 /// 渲染全局搜索面板（遮罩由 `overlays` 负责）。
 #[allow(clippy::too_many_lines)]
-pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>) -> AnyElement {
+pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
     let mode = shell.global_mode();
@@ -285,17 +286,21 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                         .rounded(px(8.))
                         .bg(theme.muted)
                         .child(mode_button(
+                            shell,
                             SearchMode::Feature,
                             i18n::t(lang, "chrome.search_dialog.mode_feature"),
                             "search",
                             mode,
+                            window,
                             cx,
                         ))
                         .child(mode_button(
+                            shell,
                             SearchMode::Text,
                             i18n::t(lang, "chrome.search_dialog.mode_text"),
                             "file-text",
                             mode,
+                            window,
                             cx,
                         )),
                 )
@@ -309,9 +314,16 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                     ),
                 )
                 .child(toggles)
-                .child(
+                .child({
+                    let focus = shell.row_focus("search-close", cx);
                     div()
                         .id("search-close")
+                        .relative()
+                        .role(gpui::Role::Button)
+                        .track_focus(&focus)
+                        .when(focus.is_focused(window), |this| {
+                            this.child(interaction::focus_ring(theme.primary.opacity(0.6), 5.))
+                        })
                         .flex()
                         .items_center()
                         .justify_center()
@@ -320,11 +332,20 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
                         .text_color(theme.muted_foreground)
                         .aria_label(i18n::t(lang, "chrome.search_dialog.footer_close"))
                         .hover(move |style| style.bg(theme.secondary))
+                        .active(move |style| style.bg(theme.list_active))
+                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                            if interaction::handle_tab(event, window, cx) {
+                                return;
+                            }
+                            if interaction::is_activate_key(event) {
+                                this.close_overlay(window, cx);
+                            }
+                        }))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.close_overlay(window, cx);
                         }))
-                        .child(Icon::empty().path(crate::ui::icon_path("x")).size(px(14.))),
-                ),
+                        .child(Icon::empty().path(crate::ui::icon_path("x")).size(px(14.)))
+                }),
         )
         .child(replace_row)
         .child(list)
@@ -393,16 +414,31 @@ pub fn render(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShell>
 }
 
 fn mode_button(
+    shell: &QraftShell,
     mode: SearchMode,
     label: &'static str,
     icon: &'static str,
     active: SearchMode,
+    window: &Window,
     cx: &Context<QraftShell>,
 ) -> AnyElement {
     let theme = cx.theme();
     let selected = mode == active;
+    let key = match mode {
+        SearchMode::Feature => "search-mode-feature",
+        SearchMode::Text => "search-mode-text",
+    };
+    let focus = shell.row_focus(key, cx);
     div()
         .id(gpui::SharedString::from(format!("search-mode-{label}")))
+        .relative()
+        .role(gpui::Role::Tab)
+        .aria_label(label)
+        .aria_selected(selected)
+        .track_focus(&focus)
+        .when(focus.is_focused(window), |this| {
+            this.child(interaction::focus_ring(theme.primary.opacity(0.6), 5.))
+        })
         .flex()
         .items_center()
         .gap(px(4.))
@@ -422,8 +458,19 @@ fn mode_button(
             ])
         })
         .when(!selected, |this| {
-            this.hover(move |style| style.text_color(theme.foreground))
+            this.hover_fills_in_place()
+                .hover(move |style| style.text_color(theme.foreground))
         })
+        .on_key_down(
+            cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                if interaction::handle_tab(event, window, cx) {
+                    return;
+                }
+                if interaction::is_activate_key(event) {
+                    this.set_search_mode(mode, window, cx);
+                }
+            }),
+        )
         .on_click(cx.listener(move |this, _, window, cx| {
             this.set_search_mode(mode, window, cx);
         }))
@@ -457,6 +504,7 @@ fn toggle_button(
         } else {
             theme.muted_foreground
         })
+        .hover_fills_in_place()
         .hover(move |style| style.bg(theme.secondary))
         .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))
         .child(Icon::empty().path(crate::ui::icon_path(icon)).size(px(14.)))
@@ -585,6 +633,7 @@ fn text_match_row(
         .when(selected, |this| this.bg(theme.primary.opacity(0.1)))
         .hover_fills_in_place()
         .hover(move |style| style.bg(theme.secondary))
+        .active(move |style| style.bg(theme.list_active))
         .on_click(cx.listener(move |this, _, window, cx| {
             this.activate_search_result(action, click_query.clone(), window, cx);
         }))
@@ -749,6 +798,7 @@ fn result_row(
         .when(selected, |this| this.bg(theme.primary.opacity(0.1)))
         .hover_fills_in_place()
         .hover(move |style| style.bg(theme.secondary))
+        .active(move |style| style.bg(theme.list_active))
         .on_click(cx.listener(move |this, _, window, cx| {
             this.activate_search_result(action, query.clone(), window, cx);
         }))

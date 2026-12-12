@@ -1,13 +1,13 @@
 //! 全局动效时长与节奏常量。
 //!
-//! 时长取自 Argus（GPUI 原生壳）的 Windows 11 动效规格：遮罩 167ms、Toast
-//! 250ms 入场 / 2.5s 停留 / 167ms 退场、浮层面板 250ms 缩放入场（前 83ms
-//! 淡入）/ 167ms 缩放 + 100ms 淡出、菜单 167ms、Tooltip 500ms（gpui-base
-//! 默认值）。所有动画入口都必须先判 `cx.reduce_motion()`，减少动效时直接
-//! 落在终态。
+//! 时长取自 Windows 11 动效规格：遮罩 167ms、Toast 250ms 入场 / 4s 停留
+//! （Tauri `showAlert` / sonner 默认）/ 167ms 退场、浮层面板 250ms 缩放入场
+//! （前 83ms 淡入）/ 167ms 缩放 + 100ms 淡出、菜单 167ms、Tooltip 500ms
+//! （gpui-base 默认值）。所有动画入口都必须先判 `cx.reduce_motion()`，减少
+//! 动效时直接落在终态。
 //!
-//! 浮层缩放走 vendored gpui-pre 的 `LiveTransformValue` 绘制期变换，不触发
-//! 布局回流；面板尺寸与命中区始终是终态。
+//! 浮层缩放与页面切换都用 vendored gpui-pre 的 `LiveTransformValue` 绘制期
+//! 变换，不触发布局回流；面板尺寸与命中区始终是终态。
 
 use std::time::Duration;
 
@@ -38,5 +38,5 @@ pub const TOAST_EXIT: Duration = Duration::from_millis(167);
 /// 侧栏折叠 / 展开宽度过渡。
 pub const SIDEBAR_COLLAPSE: Duration = Duration::from_millis(167);
 
-/// 主内容区页面切换（欢迎 / 工具 / 历史 / 扩展）淡入与 6px 位移。
+/// 主内容区页面切换（欢迎 / 工具 / 历史 / 扩展）250ms、24px 水平绘制位移。
 pub const PAGE_TRANSITION: Duration = Duration::from_millis(250);

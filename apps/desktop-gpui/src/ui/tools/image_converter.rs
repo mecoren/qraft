@@ -1439,6 +1439,7 @@ impl ImageConverterView {
                     .child(
                         Switch::new("image-converter-bg-switch")
                             .checked(self.use_bg)
+                            .accessibility_label(i18n::t(lang, "tools.image_converter.label_bg"))
                             .on_click(cx.listener(move |this: &mut ToolView, checked, _window, cx| {
                                 if let Some(view) = this.image_converter_mut() {
                                     view.use_bg = *checked;

@@ -171,6 +171,7 @@ impl ListComparerView {
                 None,
                 Switch::new("lc-case")
                     .checked(self.case_sensitive)
+                    .accessibility_label(i18n::t(lang, "tools.list_comparer.case_sensitive"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
                         if let Some(view) = this.list_compare_mut() {
                             view.case_sensitive = *checked;
@@ -186,6 +187,7 @@ impl ListComparerView {
                 Some(i18n::t(lang, "tools.list_comparer.trim_whitespace_hint")),
                 Switch::new("lc-trim")
                     .checked(self.trim)
+                    .accessibility_label(i18n::t(lang, "tools.list_comparer.trim_whitespace"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
                         if let Some(view) = this.list_compare_mut() {
                             view.trim = *checked;
@@ -201,6 +203,7 @@ impl ListComparerView {
                 Some(i18n::t(lang, "tools.list_comparer.with_counts_hint")),
                 Switch::new("lc-counts")
                     .checked(self.with_counts)
+                    .accessibility_label(i18n::t(lang, "tools.list_comparer.with_counts"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
                         if let Some(view) = this.list_compare_mut() {
                             view.with_counts = *checked;
@@ -234,6 +237,14 @@ impl ListComparerView {
             }),
         )];
 
+        // 结果为空时给双向居中的空态，而不是让只读编辑器左上角落显示 placeholder。
+        let result_empty = self.result.read(cx).value().trim().is_empty();
+        let result_body = if result_empty {
+            config::empty_hint(i18n::t(lang, "tools.list_comparer.result_pending"), cx)
+        } else {
+            config::text_editor(&self.result, true, 2, cx)
+        };
+
         // 三栏宽度对齐 Tauri：34 / 33 / 33。
         let split = config::split_three(
             "list-compare-split",
@@ -252,13 +263,7 @@ impl ListComparerView {
                     config::text_editor(&self.list_b, false, 2, cx),
                     cx,
                 ),
-                // 始终渲染结果编辑器，空态提示交给 Textarea 的 placeholder。
-                config::text_pane(
-                    result_title,
-                    actions,
-                    config::text_editor(&self.result, true, 2, cx),
-                    cx,
-                ),
+                config::text_pane(result_title, actions, result_body, cx),
             ],
             cx,
         );

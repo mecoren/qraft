@@ -145,9 +145,16 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                                 .child(i18n::t(lang, "settings.title")),
                         ),
                 )
-                .child(
+                .child({
+                    let focus = shell.row_focus("settings-close", cx);
                     div()
                         .id("settings-close")
+                        .relative()
+                        .role(gpui::Role::Button)
+                        .track_focus(&focus)
+                        .when(focus.is_focused(window), |this| {
+                            this.child(interaction::focus_ring(theme.primary.opacity(0.6), 5.))
+                        })
                         .flex()
                         .items_center()
                         .justify_center()
@@ -155,11 +162,21 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                         .rounded(px(5.))
                         .text_color(theme.muted_foreground)
                         .aria_label(i18n::t(lang, "chrome.settings_dialog.close_aria"))
+                        .hover_fills_in_place()
                         .hover(move |style| style.bg(theme.secondary_hover))
+                        .active(move |style| style.bg(theme.secondary_active))
+                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                            if interaction::handle_tab(event, window, cx) {
+                                return;
+                            }
+                            if interaction::is_activate_key(event) {
+                                this.close_overlay(window, cx);
+                            }
+                        }))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx)))
-                        .child(Icon::empty().path(crate::ui::icon_path("x")).size(px(14.))),
-                ),
+                        .child(Icon::empty().path(crate::ui::icon_path("x")).size(px(14.)))
+                }),
         )
         .child(
             div()
@@ -524,6 +541,7 @@ fn theme_card(
         })
         .when(!active, Styled::border_1)
         .hover(move |style| style.border_color(theme.primary))
+        .active(move |style| style.bg(theme.list_active))
         .on_click(cx.listener(move |this, _, window, cx| this.set_palette(palette, window, cx)))
         .child(
             div()

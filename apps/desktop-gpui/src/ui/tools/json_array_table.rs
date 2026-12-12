@@ -543,6 +543,7 @@ impl JsonArrayTableView {
             .h_full()
             .w_full()
             .min_h_0()
+            .overflow_hidden()
             .child(table_header)
             .child(body)
             .child(status_bar);

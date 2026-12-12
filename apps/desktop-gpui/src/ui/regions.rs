@@ -8,9 +8,10 @@
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
+use gpui::base::StyledExt as _;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, IntoElement, Render, StyleRefinement,
-    WeakEntity, Window, div,
+    AnyElement, AnyView, App, AppContext as _, Context, IntoElement, ParentElement, Render,
+    StyleRefinement, WeakEntity, Window, div,
 };
 
 use crate::ui::shell::QraftShell;
@@ -91,6 +92,15 @@ impl QraftShell {
                 RegionKind::Toast => view::<named::Toast>(shell, kind, cx),
             })
             .clone();
+        // 浮层不缓存渲染树：设置/关于的内部状态（分区、页签、折叠、语言）
+        // 全部由 shell 字段驱动，缓存会把这些变更挡在已渲染子树之外。
+        // 浮层动画帧仍经 `redraw_region(Overlay)` 单独重绘，不重建壳层。
+        if kind == RegionKind::Overlay {
+            return div()
+                .refine_style(&style)
+                .child(view.into_any_element())
+                .into_any_element();
+        }
         view.cached(style).into_any_element()
     }
 
@@ -99,6 +109,20 @@ impl QraftShell {
         if let Some(view) = self.regions.views.get(&kind) {
             let app: &mut App = cx;
             app.notify(view.entity_id());
+        }
+    }
+
+    /// 全局变更（语言 / 字体 / 主题）后刷新全部区域：缓存视图不会因 shell
+    /// 自身 notify 而重建，必须逐个唤醒。
+    pub(crate) fn refresh_all_regions(&self, cx: &mut Context<Self>) {
+        for kind in [
+            RegionKind::Titlebar,
+            RegionKind::Navigation,
+            RegionKind::Content,
+            RegionKind::Overlay,
+            RegionKind::Toast,
+        ] {
+            self.refresh_region(kind, cx);
         }
     }
 

@@ -21,9 +21,9 @@ use gpui::component::select::{SelectEvent, SelectState};
 use gpui::component::{ActiveTheme, Icon, IndexPath, Theme, ThemeMode};
 use gpui::{
     Animation, AnimationExt as _, AnyWindowHandle, AppContext as _, Bounds, Context, Entity,
-    Focusable, Hsla, InteractiveElement, IntoElement, ParentElement, Point, Render, Rgba,
-    StatefulInteractiveElement, Styled, Subscription, Window, WindowBounds, WindowOptions, div, px,
-    size,
+    Focusable, Hsla, InteractiveElement, IntoElement, LiveTransformValue, ParentElement, Point,
+    Render, Rgba, StatefulInteractiveElement, Styled, Subscription, Window, WindowBounds,
+    WindowOptions, div, point, px, size,
 };
 
 use crate::catalog::{self, Entry};
@@ -1096,8 +1096,17 @@ impl QraftShell {
         shell.track_window(window, cx);
         // 与 Tauri 一致：窗口重新激活时重跑剪贴板智能检测并重显建议条。
         shell.activation_sub = Some(cx.observe_window_activation(window, |this, window, cx| {
-            this.window_active = window.is_window_active();
-            if window.is_window_active() {
+            let active = window.is_window_active();
+            this.window_active = active;
+            // 窗口失焦/最小化时暂停当前工具的后台轮询，重新激活时恢复；
+            // 浮层遮住工具时由 open/close_overlay 负责暂停与恢复。
+            if this.view == View::Tool
+                && this.overlay.is_none()
+                && let Some(view) = this.tool_view.clone()
+            {
+                view.update(cx, |view, cx| view.set_active(active, window, cx));
+            }
+            if active {
                 // 系统「减少动画」可能在使用期间被切换：激活时重读一次。
                 let app: &mut gpui::App = cx;
                 gpui::base::apply_system_reduce_motion(app);
@@ -2341,6 +2350,7 @@ impl QraftShell {
             Theme::sync_base(cx);
         }
         crate::platform::apply_window_dark_mode(window, resolved.is_dark());
+        self.refresh_all_regions(cx);
         cx.notify();
     }
 
@@ -2371,6 +2381,7 @@ impl QraftShell {
         let scale = font_scale_factor(&self.prefs);
         let handle = self.window_handle;
         let _ = handle.update(cx, |_, window, cx| window.set_content_zoom(scale, cx));
+        self.refresh_all_regions(cx);
         cx.notify();
     }
 
@@ -2383,6 +2394,7 @@ impl QraftShell {
                     let resolved = shell.palette.resolve(appearance_dark(window.appearance()));
                     apply_theme(cx, resolved);
                     crate::platform::apply_window_dark_mode(window, resolved.is_dark());
+                    shell.refresh_all_regions(cx);
                     cx.notify();
                 }
             });
@@ -3622,6 +3634,7 @@ impl QraftShell {
             let view = self.ensure_tool_view(entry.id, window, cx);
             self.tool_view = Some(view);
         }
+        self.refresh_all_regions(cx);
         cx.notify();
     }
 
@@ -3902,9 +3915,17 @@ impl QraftShell {
         self.overlay_exit_epoch += 1;
         self.overlay = Some(overlay);
         self.overlay_drag = None;
+        // 浮层遮住当前工具时暂停其后台轮询；关闭浮层后恢复（见 close_overlay）。
+        if self.view == View::Tool
+            && let Some(view) = self.tool_view.clone()
+        {
+            view.update(cx, |view, cx| view.set_active(false, window, cx));
+        }
         let handle = self.overlay_focus.clone();
         window.focus(&handle, cx);
         self.redraw_region(RegionKind::Overlay, window);
+        // 浮层区域不缓存渲染树：同时通知壳层，确保首次打开就按新状态重建。
+        cx.notify();
     }
 
     /// 首次打开设置页时枚举系统字体并补全两个下拉；之后复用缓存。
@@ -3974,6 +3995,12 @@ impl QraftShell {
         };
         // 关闭后编辑器内容可能继续变化，下次打开重新扫描。
         self.invalidate_text_cache();
+        // 浮层关闭后恢复当前工具的后台轮询。
+        if self.view == View::Tool
+            && let Some(view) = self.tool_view.clone()
+        {
+            view.update(cx, |view, cx| view.set_active(true, window, cx));
+        }
         let return_focus = self
             .overlay_return_focus
             .take()
@@ -3983,11 +4010,13 @@ impl QraftShell {
         if cx.reduce_motion() {
             self.overlay_leaving = None;
             self.redraw_region(RegionKind::Overlay, window);
+            cx.notify();
             return;
         }
         self.overlay_leaving = Some(overlay);
         let epoch = self.overlay_exit_epoch;
         self.redraw_region(RegionKind::Overlay, window);
+        cx.notify();
         cx.spawn_in(window, async move |this, async_cx| {
             async_cx
                 .background_executor()
@@ -4405,7 +4434,12 @@ impl QraftShell {
                             gpui::SharedString::from(format!("qraft-page-{}", self.page_epoch)),
                             Animation::new(crate::ui::motion::PAGE_TRANSITION)
                                 .with_easing(gpui::ease_out_quint()),
-                            |this, progress| this.relative().left(px(24.0 * (1.0 - progress))),
+                            |this, progress| {
+                                this.paint_transform(LiveTransformValue {
+                                    offset: point(px(24.0 * (1.0 - progress)), px(0.)),
+                                    ..Default::default()
+                                })
+                            },
                         )
                         .into_any_element()
                 }
@@ -5430,8 +5464,9 @@ mod tests {
     };
 
     use super::{
-        HistoryRow, OVERLAY_MARGIN, Overlay, OverlayCorner, OverlayRect, QraftShell, SearchAction,
-        SettingsMenu, ToastKind, UpdateAvailability, UpdateStatus, View, moved_rect, resized_rect,
+        AboutSection, HistoryRow, OVERLAY_MARGIN, Overlay, OverlayCorner, OverlayRect, QraftShell,
+        SearchAction, SettingsMenu, ToastKind, UpdateAvailability, UpdateStatus, View, moved_rect,
+        resized_rect,
     };
     use crate::state::actions;
     use crate::state::prefs::PrefsStore;
@@ -6394,6 +6429,51 @@ mod tests {
                 Some((2, crate::ui::sidebar::SIDEBAR_COLLAPSED))
             );
         });
+    }
+
+    #[gpui::test]
+    fn about_disclosures_are_reachable_with_tab(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let reachable =
+            |cx: &mut TestAppContext, shell: &Entity<QraftShell>, key: &str, label: &str| {
+                let focus = cx.update(|cx| shell.read(cx).row_focus(key, cx));
+                let base = cx.update(|cx| shell.read(cx).overlay_focus().clone());
+                let _ = cx.update_window(any, |_, window, cx| {
+                    // 从浮层根焦点出发，Tab 必须能走到目标元素。
+                    base.focus(window, cx);
+                    assert!(base.is_focused(window), "overlay focus must take");
+                    let mut reached = focus.is_focused(window);
+                    for _ in 0..300 {
+                        if reached {
+                            break;
+                        }
+                        window.focus_next(cx);
+                        reached = focus.is_focused(window);
+                    }
+                    assert!(reached, "{label} should be reachable with Tab");
+                });
+            };
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.open_overlay(Overlay::About, window, cx);
+                this.set_about_section(AboutSection::Changelog, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        reachable(cx, &shell, "about-changelog-0", "changelog version header");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.set_about_section(AboutSection::Components, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        reachable(cx, &shell, "about-components-tab-rust", "components tab");
+        reachable(cx, &shell, "about-component-0", "components row");
     }
 
     #[gpui::test]

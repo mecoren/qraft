@@ -494,18 +494,13 @@ impl HashCalculatorView {
             .child(output_header)
             .child(output_body);
 
-        let half = ((crate::ui::tools::config::viewport_size(window).0 - 300.) / 2.).max(180.);
-        let split = gpui::component::h_resizable("hash-split")
-            .child(
-                gpui::component::resizable_panel()
-                    .size(px(half))
-                    .child(left_pane),
-            )
-            .child(
-                gpui::component::resizable_panel()
-                    .size(px(half))
-                    .child(output_pane),
-            );
+        let split = config::split_half(
+            "hash-split",
+            config::viewport_size(window).0,
+            left_pane.into_any_element(),
+            output_pane.into_any_element(),
+            cx,
+        );
 
         div()
             .id("hash-calculator")

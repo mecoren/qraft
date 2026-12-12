@@ -20,6 +20,7 @@ use gpui::{
 };
 
 use crate::i18n;
+use crate::ui::interaction;
 use crate::ui::shell::QraftShell;
 use crate::ui::tools::ToolView;
 
@@ -53,6 +54,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
     let show_menus = !is_popout
         && view == crate::ui::shell::View::Tool
         && tool.is_some_and(|entry| entry.id == "text_editor");
+    let popout_focus = shell.row_focus("titlebar-popout", cx);
 
     // 中段：主窗绝对居中（两侧拖拽填充），popout 左对齐（与 Tauri
     // `PopoutApp` 的 `.titlebar-left` 一致）。
@@ -116,8 +118,13 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     div()
                         .id("titlebar-popout")
                         .test_support()
+                        .relative()
                         .role(gpui::Role::Button)
                         .aria_label(i18n::t(lang, "chrome.titlebar.popout"))
+                        .track_focus(&popout_focus)
+                        .when(popout_focus.is_focused(window), |this| {
+                            this.child(interaction::focus_ring(theme.primary.opacity(0.6), 4.))
+                        })
                         .flex_shrink_0()
                         .h_full()
                         .w(px(24.))
@@ -131,6 +138,14 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                             crate::ui::tooltip(i18n::t(lang, "chrome.titlebar.popout"))
                                 .build(window, cx)
                         })
+                        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                            if interaction::handle_tab(event, window, cx) {
+                                return;
+                            }
+                            if interaction::is_activate_key(event) {
+                                this.open_popout_current(window, cx);
+                            }
+                        }))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_popout_current(window, cx);
                         }))

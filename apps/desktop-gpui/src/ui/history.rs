@@ -185,11 +185,13 @@ fn history_row(
     let relative = relative_time(row.timestamp, lang);
     let summary = row.input_summary.clone();
     let mono = cx.theme().mono_font_family.clone();
+    let press = cx.theme().list_active;
 
     div()
         .id(format!("history-row-{index}"))
         .role(gpui::Role::Button)
         .aria_label(title.clone())
+        .aria_selected(selected)
         .h(px(ROW_HEIGHT))
         .flex_shrink_0()
         .flex()
@@ -200,6 +202,7 @@ fn history_row(
         .when(selected, |this| this.bg(cx.theme().primary.opacity(0.1)))
         .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
+        .active(move |style| style.bg(press))
         .when_some(id, |this, id| {
             this.on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
         })

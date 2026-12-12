@@ -14,6 +14,7 @@ use gpui::{
 
 use crate::about::{self, Component, License, Version};
 use crate::i18n::{self, Lang};
+use crate::ui::interaction;
 use crate::ui::shell::{AboutSection, Overlay, OverlayCorner, QraftShell};
 
 /// 默认尺寸与最小尺寸（与 Tauri `AboutDialog.tsx` 一致）。
@@ -300,9 +301,9 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
 
     let content = match shell.about_section() {
         AboutSection::Info => info_section(shell, cx),
-        AboutSection::Changelog => changelog_section(shell, cx),
+        AboutSection::Changelog => changelog_section(shell, window, cx),
         AboutSection::Licenses => licenses_section(shell, cx),
-        AboutSection::Components => components_section(shell, cx),
+        AboutSection::Components => components_section(shell, window, cx),
     };
 
     div()
@@ -376,9 +377,16 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                                 .child(i18n::t(lang, "chrome.about.title")),
                         ),
                 )
-                .child(
+                .child({
+                    let focus = shell.row_focus("about-close", cx);
                     div()
                         .id("about-close")
+                        .relative()
+                        .role(gpui::Role::Button)
+                        .track_focus(&focus)
+                        .when(focus.is_focused(window), |this| {
+                            this.child(interaction::focus_ring(theme.primary.opacity(0.6), 5.))
+                        })
                         .flex()
                         .items_center()
                         .justify_center()
@@ -386,11 +394,21 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         .rounded(px(5.))
                         .text_color(theme.muted_foreground)
                         .aria_label(i18n::t(lang, "chrome.about.close_aria"))
+                        .hover_fills_in_place()
                         .hover(move |style| style.bg(theme.secondary_hover))
+                        .active(move |style| style.bg(theme.secondary_active))
+                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                            if interaction::handle_tab(event, window, cx) {
+                                return;
+                            }
+                            if interaction::is_activate_key(event) {
+                                this.close_overlay(window, cx);
+                            }
+                        }))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx)))
-                        .child(Icon::empty().path(crate::ui::icon_path("x")).size(px(14.))),
-                ),
+                        .child(Icon::empty().path(crate::ui::icon_path("x")).size(px(14.)))
+                }),
         )
         .child(
             div()
@@ -790,7 +808,7 @@ fn file_assoc_row(lang: Lang, cx: &Context<QraftShell>) -> AnyElement {
 }
 
 #[allow(clippy::too_many_lines)]
-fn changelog_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
+fn changelog_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
     let count = about::generated::VERSIONS.len().to_string();
@@ -802,6 +820,7 @@ fn changelog_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
             version,
             index,
             shell.about_expanded() == Some(index),
+            window,
             cx,
         ));
     }
@@ -843,6 +862,7 @@ fn version_card(
     version: &Version,
     index: usize,
     expanded: bool,
+    window: &Window,
     cx: &Context<QraftShell>,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -852,6 +872,7 @@ fn version_card(
         Lang::ZhCn => version.summary_zh,
         Lang::EnUs => version.summary_en,
     };
+    let focus = shell.row_focus(format!("about-changelog-{index}"), cx);
 
     let mut card = div()
         .id(gpui::SharedString::from(format!("changelog-{index}")))
@@ -868,9 +889,25 @@ fn version_card(
                 .id(gpui::SharedString::from(format!(
                     "changelog-header-{index}"
                 )))
+                .relative()
                 .flex()
                 .items_center()
                 .gap(px(8.))
+                .role(gpui::Role::Button)
+                .aria_label(title.clone())
+                .aria_expanded(expanded)
+                .track_focus(&focus)
+                .when(focus.is_focused(window), |this| {
+                    this.child(interaction::focus_ring(theme.primary.opacity(0.6), 4.))
+                })
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    if interaction::handle_tab(event, window, cx) {
+                        return;
+                    }
+                    if interaction::is_activate_key(event) {
+                        this.toggle_about_version(index, cx);
+                    }
+                }))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_about_version(index, cx)))
                 .child(
                     div()
@@ -1066,7 +1103,7 @@ fn license_row(
         .into_any_element()
 }
 
-fn components_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
+fn components_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
     let frontend = about::generated::COMPONENTS
@@ -1102,7 +1139,9 @@ fn components_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElemen
         .filter(|component| component.source == source)
         .enumerate()
     {
-        rows = rows.child(component_row(shell, component, index, theme, lang, cx));
+        rows = rows.child(component_row(
+            shell, component, index, theme, lang, window, cx,
+        ));
     }
 
     div()
@@ -1131,6 +1170,7 @@ fn components_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElemen
         .child(
             div()
                 .flex()
+                .self_start()
                 .items_center()
                 .gap(px(2.))
                 .h(px(36.))
@@ -1143,6 +1183,7 @@ fn components_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElemen
                     "layers",
                     "chrome.about.tab_frontend",
                     !show_rust,
+                    window,
                     cx,
                 ))
                 .child(components_tab(
@@ -1151,6 +1192,7 @@ fn components_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElemen
                     "cog",
                     "chrome.about.tab_rust",
                     show_rust,
+                    window,
                     cx,
                 )),
         )
@@ -1165,17 +1207,31 @@ fn components_tab(
     icon: &'static str,
     label_key: &'static str,
     active: bool,
+    window: &Window,
     cx: &Context<QraftShell>,
 ) -> AnyElement {
     let theme = cx.theme();
+    let focus = shell.row_focus(
+        format!(
+            "about-components-tab-{}",
+            if is_rust { "rust" } else { "frontend" }
+        ),
+        cx,
+    );
     div()
         .id(if is_rust {
             "about-components-rust"
         } else {
             "about-components-frontend"
         })
+        .relative()
         .role(gpui::Role::Tab)
+        .aria_label(i18n::t(shell.lang(), label_key))
         .aria_selected(active)
+        .track_focus(&focus)
+        .when(focus.is_focused(window), |this| {
+            this.child(interaction::focus_ring(theme.primary.opacity(0.6), 7.))
+        })
         .flex()
         .items_center()
         .gap(px(6.))
@@ -1197,6 +1253,14 @@ fn components_tab(
         .when(!active, |this| {
             this.hover(move |style| style.text_color(theme.foreground))
         })
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            if interaction::handle_tab(event, window, cx) {
+                return;
+            }
+            if interaction::is_activate_key(event) {
+                this.set_about_components_rust(is_rust, cx);
+            }
+        }))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.set_about_components_rust(is_rust, cx);
         }))
@@ -1222,6 +1286,7 @@ fn component_row(
     index: usize,
     theme: &gpui::component::Theme,
     lang: Lang,
+    window: &Window,
     cx: &Context<QraftShell>,
 ) -> AnyElement {
     let description = match lang {
@@ -1230,9 +1295,12 @@ fn component_row(
     };
     let expanded = shell.about_component_expanded() == Some(index);
     let version = format!("v{}", component.version);
+    let focus = shell.row_focus(format!("about-component-{index}"), cx);
     let head = div()
         .id(gpui::SharedString::from(format!("component-{index}")))
+        .relative()
         .role(gpui::Role::Button)
+        .aria_label(component.name)
         .aria_expanded(expanded)
         .flex()
         .items_center()
@@ -1240,9 +1308,21 @@ fn component_row(
         .gap(px(12.))
         .px(px(14.))
         .py(px(10.))
+        .track_focus(&focus)
+        .when(focus.is_focused(window), |this| {
+            this.child(interaction::focus_ring(theme.primary.opacity(0.6), 4.))
+        })
         .when(index > 0, |this| {
             this.border_t_1().border_color(theme.border)
         })
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            if interaction::handle_tab(event, window, cx) {
+                return;
+            }
+            if interaction::is_activate_key(event) {
+                this.toggle_about_component(index, cx);
+            }
+        }))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_about_component(index, cx)))
         .child(
             div()
@@ -1325,6 +1405,9 @@ fn component_row(
                 lang,
                 index,
                 "repo",
+                &shell.row_focus(format!("about-component-repo-{index}"), cx),
+                window,
+                cx,
             ));
         }
         if let Some(homepage) = component.homepage {
@@ -1335,6 +1418,9 @@ fn component_row(
                 lang,
                 index,
                 "home",
+                &shell.row_focus(format!("about-component-home-{index}"), cx),
+                window,
+                cx,
             ));
         }
         body.child(
@@ -1360,6 +1446,7 @@ fn component_row(
 }
 
 /// 组件详情里的一行「标签: 链接」。
+#[allow(clippy::too_many_arguments)]
 fn detail_link(
     label_key: &'static str,
     url: &'static str,
@@ -1367,6 +1454,9 @@ fn detail_link(
     lang: Lang,
     index: usize,
     suffix: &'static str,
+    focus: &gpui::FocusHandle,
+    window: &Window,
+    cx: &Context<QraftShell>,
 ) -> AnyElement {
     div()
         .flex()
@@ -1383,10 +1473,25 @@ fn detail_link(
                 .id(gpui::SharedString::from(format!(
                     "component-{suffix}-{index}"
                 )))
+                .relative()
+                .role(gpui::Role::Link)
+                .aria_label(url)
                 .min_w_0()
                 .overflow_hidden()
                 .text_color(theme.primary)
+                .track_focus(focus)
+                .when(focus.is_focused(window), |this| {
+                    this.child(interaction::focus_ring(theme.primary.opacity(0.6), 4.))
+                })
                 .hover(move |style| style.text_color(theme.primary.opacity(0.8)))
+                .on_key_down(cx.listener(move |_this, event: &KeyDownEvent, window, cx| {
+                    if interaction::handle_tab(event, window, cx) {
+                        return;
+                    }
+                    if interaction::is_activate_key(event) {
+                        crate::boot::link::open_external(url);
+                    }
+                }))
                 .on_click(move |_, _, _| {
                     crate::boot::link::open_external(url);
                 })

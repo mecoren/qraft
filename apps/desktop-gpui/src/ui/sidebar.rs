@@ -605,7 +605,9 @@ fn nav_row(
         })
         .text_color(if active { item_foreground } else { foreground })
         .hover_fills_in_place()
-        .hover(move |style| style.bg(hover.opacity(0.5)).text_color(item_foreground))
+        // 仅底色变化，hover 原地填充；改文字色会让整行重绘（缓存视图）。
+        .hover(move |style| style.bg(hover.opacity(0.5)))
+        .active(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| {
             click_activate(this, window, cx);
         }))
@@ -908,6 +910,7 @@ fn rail_icon(
         })
         .hover_fills_in_place()
         .hover(move |style| style.bg(hover.opacity(0.5)))
+        .active(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| {
             click_activate(this, window, cx);
         }))

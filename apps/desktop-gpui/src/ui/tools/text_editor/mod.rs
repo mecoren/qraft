@@ -223,7 +223,7 @@ pub struct TextEditorView {
     locations: LocationHistory,
     last_sample_ms: u64,
     _find_subs: Vec<Subscription>,
-    _external_task: Task<()>,
+    external_task: Option<Task<()>>,
 }
 
 /// 编辑器默认配置（`config.json` 的 `editor.display`）。
@@ -330,36 +330,10 @@ impl TextEditorView {
             locations: LocationHistory::default(),
             last_sample_ms: 0,
             _find_subs: vec![find_sub],
-            _external_task: cx.spawn_in(window, async move |this, async_cx| {
-                let mut tick = 0u32;
-                loop {
-                    async_cx
-                        .background_executor()
-                        .timer(std::time::Duration::from_millis(700))
-                        .await;
-                    let alive = this
-                        .update_in(async_cx, |this, _window, cx| {
-                            if let Some(view) = this.text_editor_mut() {
-                                view.sample_location(cx);
-                                view.poll_large_progress(cx);
-                                tick = tick.wrapping_add(1);
-                                if tick.is_multiple_of(3) {
-                                    view.check_external(cx);
-                                    view.sync_sidebar_width(cx);
-                                    if view.workspace_dirty {
-                                        view.persist_workspace(cx);
-                                    }
-                                }
-                            }
-                        })
-                        .is_ok();
-                    if !alive {
-                        break;
-                    }
-                }
-            }),
+            external_task: None,
         };
         view.restore_workspace(window, cx);
+        view.start_external_tick(window, cx);
         // 冒烟/截图用钩子：预置查找栏或浮层，避免自动化驱动输入。
         if std::env::var("QRAFT_GPUI_EDITOR_FIND").as_deref() == Ok("1") {
             view.find_visible = true;
@@ -398,6 +372,56 @@ impl TextEditorView {
 
     pub(super) fn active_tab(&self) -> Option<&EditorTab> {
         self.tabs.get(self.active)
+    }
+
+    /// 启动编辑器后台节拍（位置采样、大文件进度、外部修改轮询、工作区落盘）。
+    ///
+    /// 只在编辑器为当前工具时运行；切走后由 `set_active(false)` 取消，
+    /// 避免非可驱逐的编辑器实体在后台每 700ms 唤醒前台一次。
+    fn start_external_tick(&mut self, window: &Window, cx: &Context<ToolView>) {
+        if self.external_task.is_some() {
+            return;
+        }
+        self.external_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let mut tick = 0u32;
+            loop {
+                async_cx
+                    .background_executor()
+                    .timer(std::time::Duration::from_millis(700))
+                    .await;
+                let alive = this
+                    .update_in(async_cx, |this, _window, cx| {
+                        if let Some(view) = this.text_editor_mut() {
+                            view.sample_location(cx);
+                            view.poll_large_progress(cx);
+                            tick = tick.wrapping_add(1);
+                            if tick.is_multiple_of(3) {
+                                view.check_external(cx);
+                                view.sync_sidebar_width(cx);
+                                if view.workspace_dirty {
+                                    view.persist_workspace(cx);
+                                }
+                            }
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// 当前工具切走 / 切回：切走前冲刷未保存的工作区状态，再停止后台节拍。
+    pub fn set_active(&mut self, active: bool, window: &Window, cx: &Context<ToolView>) {
+        if active {
+            self.start_external_tick(window, cx);
+        } else {
+            if self.workspace_dirty {
+                self.persist_workspace(cx);
+            }
+            self.external_task = None;
+        }
     }
 
     pub(super) fn active_tab_mut(&mut self) -> Option<&mut EditorTab> {

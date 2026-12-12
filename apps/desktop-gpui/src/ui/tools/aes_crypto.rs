@@ -300,18 +300,13 @@ impl AesCryptoView {
             .child(output_header)
             .child(output_body);
 
-        let half = ((crate::ui::tools::config::viewport_size(window).0 - 300.) / 2.).max(180.);
-        let split = gpui::component::h_resizable("aes-split")
-            .child(
-                gpui::component::resizable_panel()
-                    .size(px(half))
-                    .child(input_pane),
-            )
-            .child(
-                gpui::component::resizable_panel()
-                    .size(px(half))
-                    .child(output_pane),
-            );
+        let split = config::split_half(
+            "aes-split",
+            config::viewport_size(window).0,
+            input_pane.into_any_element(),
+            output_pane.into_any_element(),
+            cx,
+        );
 
         div()
             .id("aes-crypto")

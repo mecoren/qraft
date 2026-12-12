@@ -348,7 +348,20 @@ impl TextCompareView {
         };
         view.add_doc(false, window, cx);
         view.spawn_hydrate(window, cx);
-        view._scroll_sync_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+        view.start_scroll_sync(window, cx);
+        view
+    }
+
+    /// 启动并排视图的滚动同步轮询。
+    ///
+    /// 只在工具可见、并排视图且开启同步时运行；切走或切回行内视图时由
+    /// `set_active` / `toggle_view_mode` 取消任务，避免缓存视图在后台每
+    /// 120ms 唤醒前台一次。
+    fn start_scroll_sync(&mut self, window: &Window, cx: &Context<ToolView>) {
+        if self._scroll_sync_task.is_some() {
+            return;
+        }
+        self._scroll_sync_task = Some(cx.spawn_in(window, async move |this, async_cx| {
             loop {
                 async_cx
                     .background_executor()
@@ -366,7 +379,15 @@ impl TextCompareView {
                 }
             }
         }));
-        view
+    }
+
+    /// 当前工具切走 / 切回：切走时停止滚动同步轮询，切回时按需恢复。
+    pub fn set_active(&mut self, active: bool, window: &Window, cx: &Context<ToolView>) {
+        if active && self.sync_scroll && self.view_mode == CompareViewMode::SideBySide {
+            self.start_scroll_sync(window, cx);
+        } else if !active {
+            self._scroll_sync_task = None;
+        }
     }
 
     /// 新建空白文档并激活；`touched` 区分初始占位文档与用户主动新建。
@@ -699,17 +720,27 @@ impl TextCompareView {
     }
 
     /// 切换并排 / 行内视图。
-    fn toggle_view_mode(&mut self, cx: &mut Context<ToolView>) {
+    fn toggle_view_mode(&mut self, window: &Window, cx: &mut Context<ToolView>) {
         self.view_mode = match self.view_mode {
             CompareViewMode::SideBySide => CompareViewMode::Inline,
             CompareViewMode::Inline => CompareViewMode::SideBySide,
         };
+        if self.view_mode == CompareViewMode::SideBySide && self.sync_scroll {
+            self.start_scroll_sync(window, cx);
+        } else {
+            self._scroll_sync_task = None;
+        }
         cx.notify();
     }
 
     /// 切换滚动同步开关。
-    fn toggle_sync_scroll(&mut self, cx: &mut Context<ToolView>) {
+    fn toggle_sync_scroll(&mut self, window: &Window, cx: &mut Context<ToolView>) {
         self.sync_scroll = !self.sync_scroll;
+        if self.sync_scroll {
+            self.start_scroll_sync(window, cx);
+        } else {
+            self._scroll_sync_task = None;
+        }
         cx.notify();
     }
 
@@ -1953,9 +1984,9 @@ fn render_toolbar(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) ->
             "⇆",
             view.view_mode == CompareViewMode::Inline,
             ToggleColors::new(theme),
-            cx.listener(|this: &mut ToolView, _: &ClickEvent, _: &mut Window, cx| {
+            cx.listener(|this: &mut ToolView, _: &ClickEvent, window, cx| {
                 if let Some(view) = this.text_compare_mut() {
-                    view.toggle_view_mode(cx);
+                    view.toggle_view_mode(window, cx);
                 }
             }),
         ))
@@ -1965,9 +1996,9 @@ fn render_toolbar(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) ->
                 "⇅",
                 view.sync_scroll,
                 ToggleColors::new(theme),
-                cx.listener(|this: &mut ToolView, _: &ClickEvent, _: &mut Window, cx| {
+                cx.listener(|this: &mut ToolView, _: &ClickEvent, window, cx| {
                     if let Some(view) = this.text_compare_mut() {
-                        view.toggle_sync_scroll(cx);
+                        view.toggle_sync_scroll(window, cx);
                     }
                 }),
             ))

@@ -728,6 +728,7 @@ impl PngCompressorView {
                 Some(i18n::t(lang, "tools.png_compressor.hint_dither")),
                 Switch::new("png-dither")
                     .checked(self.dither)
+                    .accessibility_label(i18n::t(lang, "tools.png_compressor.label_dither"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, _, cx| {
                         if let Some(view) = this.png_compressor_mut() {
                             view.dither = *checked;

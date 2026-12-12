@@ -189,18 +189,13 @@ impl HtmlCodecView {
             .child(output_header)
             .child(config::code_editor(&self.output, true, 2, cx));
 
-        let half = ((crate::ui::tools::config::viewport_size(window).0 - 300.) / 2.).max(180.);
-        let split = gpui::component::h_resizable("html-split")
-            .child(
-                gpui::component::resizable_panel()
-                    .size(px(half))
-                    .child(input_pane),
-            )
-            .child(
-                gpui::component::resizable_panel()
-                    .size(px(half))
-                    .child(output_pane),
-            );
+        let split = config::split_half(
+            "html-split",
+            config::viewport_size(window).0,
+            input_pane.into_any_element(),
+            output_pane.into_any_element(),
+            cx,
+        );
 
         div()
             .id("html-codec")

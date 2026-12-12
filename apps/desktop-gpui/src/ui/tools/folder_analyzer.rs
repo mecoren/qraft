@@ -608,6 +608,7 @@ impl FolderAnalyzerView {
             .child(Tab::new().label(i18n::t(lang, "tools.folder_analyzer.tab_file")));
         let mode_bar = div()
             .flex_shrink_0()
+            .flex()
             .border_b_1()
             .border_color(theme.border)
             .px(px(16.))

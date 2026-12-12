@@ -2686,8 +2686,10 @@ impl JsonFormatterView {
         } else {
             i18n::t(lang, "tools.json_formatter.format")
         };
-        let input_text = self.input().read(cx).value().to_string();
-        let output_text = self.output().read(cx).value().to_string();
+        // `value()` 已是引用计数的 SharedString；不要 `to_string()`，否则每次
+        // 渲染都会复制最大 2MiB 的输入/输出（悬停、滚动都会触发）。
+        let input_text = self.input().read(cx).value();
+        let output_text = self.output().read(cx).value();
         let choice = self.resolved_indent();
         let tab_size = usize::try_from(choice.size).unwrap_or(2);
         let disabled = self.loading || input_text.trim().is_empty();
@@ -4073,13 +4075,22 @@ fn tree_body(
                     cx.notify();
                 }
             }));
-        line = line.child(div().w(px(12.)).text_color(theme.muted_foreground).child(
-            if row.expandable {
-                if row.expanded { "▾" } else { "▸" }
-            } else {
-                " "
-            },
-        ));
+        line = line.child(
+            div()
+                .w(px(12.))
+                .text_color(theme.muted_foreground)
+                .when(row.expandable, |this| {
+                    this.child(
+                        Icon::empty()
+                            .path(crate::ui::icon_path(if row.expanded {
+                                "chevron-down"
+                            } else {
+                                "chevron-right"
+                            }))
+                            .size(px(12.)),
+                    )
+                }),
+        );
         line = line.child(div().text_color(theme.primary).child(row.key.clone()));
         if let Some(value) = &row.value {
             // 叶子值按类型着色，与 Tauri `LeafValue` 一致。

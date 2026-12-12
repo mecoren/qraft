@@ -302,6 +302,7 @@ impl TomlFormatterView {
                 Some(i18n::t(lang, "tools.toml_formatter.align_entries_hint")),
                 Switch::new("toml-align-entries")
                     .checked(self.align_entries)
+                    .accessibility_label(i18n::t(lang, "tools.toml_formatter.align_entries"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
                         if let Some(view) = this.toml_mut() {
                             view.align_entries = *checked;
@@ -316,6 +317,7 @@ impl TomlFormatterView {
                 Some(i18n::t(lang, "tools.toml_formatter.reorder_keys_hint")),
                 Switch::new("toml-reorder-keys")
                     .checked(self.reorder_keys)
+                    .accessibility_label(i18n::t(lang, "tools.toml_formatter.reorder_keys"))
                     .on_click(cx.listener(|this: &mut ToolView, checked, window, cx| {
                         if let Some(view) = this.toml_mut() {
                             view.reorder_keys = *checked;
@@ -447,18 +449,13 @@ impl TomlFormatterView {
             .child(output_header)
             .child(output_body);
 
-        let half = ((crate::ui::tools::config::viewport_size(window).0 - 300.) / 2.).max(180.);
-        let split = gpui::component::h_resizable("toml-split")
-            .child(
-                gpui::component::resizable_panel()
-                    .size(px(half))
-                    .child(input_pane),
-            )
-            .child(
-                gpui::component::resizable_panel()
-                    .size(px(half))
-                    .child(output_pane),
-            );
+        let split = config::split_half(
+            "toml-split",
+            config::viewport_size(window).0,
+            input_pane.into_any_element(),
+            output_pane.into_any_element(),
+            cx,
+        );
 
         div()
             .id("toml-formatter")

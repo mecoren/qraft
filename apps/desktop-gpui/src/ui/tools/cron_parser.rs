@@ -553,6 +553,7 @@ impl CronParserView {
             .flex_1()
             .min_h_0()
             .min_w_0()
+            .overflow_hidden()
             .border_1()
             .border_color(theme.border)
             .child(config::pane_header(

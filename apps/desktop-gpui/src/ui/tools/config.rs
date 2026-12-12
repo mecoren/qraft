@@ -618,7 +618,6 @@ pub fn header_action(
 ) -> AnyElement {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
-    let foreground = theme.foreground;
     let hover_bg = theme.accent;
     let label = label.into();
 
@@ -635,7 +634,9 @@ pub fn header_action(
         .text_size(px(12.))
         .text_color(muted)
         .cursor_pointer()
-        .hover(move |style| style.bg(hover_bg).text_color(foreground))
+        // 仅底色变化：hover 原地填充，不重绘整个 ToolView（工具栏有多处动作）。
+        .hover_fills_in_place()
+        .hover(move |style| style.bg(hover_bg))
         .children(icon.map(|name| {
             Icon::empty()
                 .path(crate::ui::icon_path(name))
@@ -658,7 +659,6 @@ pub fn header_action_disabled(
 ) -> AnyElement {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
-    let foreground = theme.foreground;
     let hover_bg = theme.accent;
     let label = label.into();
 
@@ -687,7 +687,8 @@ pub fn header_action_disabled(
     } else {
         action = action
             .cursor_pointer()
-            .hover(move |style| style.bg(hover_bg).text_color(foreground))
+            .hover_fills_in_place()
+            .hover(move |style| style.bg(hover_bg))
             .on_click(on_click);
     }
 
