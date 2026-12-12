@@ -6,19 +6,19 @@
 
 ## 0. 与 Tauri 发版流程的映射
 
-| 阶段 | Tauri 实现 | Rune 实现 | 差异 / 边界 |
-| --- | --- | --- | --- |
-| 版本号管理 | `scripts/bump-version.sh` 单一来源 `apps/desktop/package.json` | 同一脚本同步 `apps/desktop-rune/Cargo.toml` | 无差异 |
-| 提交与标签 | 单行 Conventional Commits；tag `vX.Y.Z` | 同一规则；灰度用 `vX.Y.Z-rc.N` | 无差异 |
-| 预发布审计 | release.yml `audit`：cargo audit + pnpm audit | 发版机器对 rune `Cargo.lock` 跑 cargo audit；CI `rune-static` 跑对齐校验 | rune 依赖树独立，审计按 rune 的 lock |
-| 构建校验 | CI 矩阵 build + tauri-action | 发版机器 `scripts/check.sh` + 46 冒烟 + release 构建 | GitHub runner 无 rune-dev 快照，无法编译本壳 |
-| 打包 | tauri-action：NSIS/MSI/dmg/deb/AppImage | `apps/desktop-rune/scripts/package.mjs`：版本化便携 zip + SHA256 | 仅 Windows x64；其它平台未做发布验证 |
-| 资产命名 | `scripts/release-asset-map.sh` 规范名 | `Qraft-<ver>-Windows-Amd64-Rune-Portable.zip`（同构命名） | 资产由发版人手工上传 |
-| 更新清单 | `latest.json` + updater 签名 | 不适用：便携包不参与自更新；关于页只读检查 `latest.json` | 无自动更新通道 |
-| 测试验收 | `docs/release-checklist.md` §1–§5 | 同一清单 §8「Rune 便携版」 | 无差异 |
-| 灰度 | tag → Release（可 Pre-release）→ 稳定 | `vX.Y.Z-rc.N` → Pre-release → soak → 稳定 | 无差异 |
-| 正式发布 | tag 触发 CI；资产规范化后发布 | 手工附加 zip/sha256 + Release Notes | 无 CI 构建产物 |
-| 回滚 | 标记 Pre-release、重建旧 latest.json | 撤回/标记 Pre-release、恢复上一版 zip 与校验和 | 便携版无需重建 manifest |
+| 阶段       | Tauri 实现                                                     | Rune 实现                                                                | 差异 / 边界                                  |
+| ---------- | -------------------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------- |
+| 版本号管理 | `scripts/bump-version.sh` 单一来源 `apps/desktop/package.json` | 同一脚本同步 `apps/desktop-rune/Cargo.toml`                              | 无差异                                       |
+| 提交与标签 | 单行 Conventional Commits；tag `vX.Y.Z`                        | 同一规则；灰度用 `vX.Y.Z-rc.N`                                           | 无差异                                       |
+| 预发布审计 | release.yml `audit`：cargo audit + pnpm audit                  | 发版机器对 rune `Cargo.lock` 跑 cargo audit；CI `rune-static` 跑对齐校验 | rune 依赖树独立，审计按 rune 的 lock         |
+| 构建校验   | CI 矩阵 build + tauri-action                                   | 发版机器 `scripts/check.sh` + 46 冒烟 + release 构建                     | GitHub runner 无 rune-dev 快照，无法编译本壳 |
+| 打包       | tauri-action：NSIS/MSI/dmg/deb/AppImage                        | `apps/desktop-rune/scripts/package.mjs`：版本化便携 zip + SHA256         | 仅 Windows x64；其它平台未做发布验证         |
+| 资产命名   | `scripts/release-asset-map.sh` 规范名                          | `Qraft-<ver>-Windows-Amd64-Rune-Portable.zip`（同构命名）                | 资产由发版人手工上传                         |
+| 更新清单   | `latest.json` + updater 签名                                   | 不适用：便携包不参与自更新；关于页只读检查 `latest.json`                 | 无自动更新通道                               |
+| 测试验收   | `docs/release-checklist.md` §1–§5                              | 同一清单 §8「Rune 便携版」                                               | 无差异                                       |
+| 灰度       | tag → Release（可 Pre-release）→ 稳定                          | `vX.Y.Z-rc.N` → Pre-release → soak → 稳定                                | 无差异                                       |
+| 正式发布   | tag 触发 CI；资产规范化后发布                                  | 手工附加 zip/sha256 + Release Notes                                      | 无 CI 构建产物                               |
+| 回滚       | 标记 Pre-release、重建旧 latest.json                           | 撤回/标记 Pre-release、恢复上一版 zip 与校验和                           | 便携版无需重建 manifest                      |
 
 ## 1. 版本号规则
 
@@ -102,12 +102,12 @@ certutil -hashfile dist/Qraft-<ver>-Windows-Amd64-Rune-Portable.zip SHA256
 
 ## 7. 回滚预案
 
-| 触发 | 动作 |
-| --- | --- |
-| 启动崩溃 / 数据损坏 / 安全漏洞 | 立即把 Release 标记 Pre-release 或撤回 rune 资产；恢复上一稳定版 zip 与 `.sha256`；发布 hotfix 补丁版本 |
-| 单工具功能回归 | 保留 Release，Release Notes 标注已知问题；下一 patch 修复 |
-| 数据兼容问题 | rune 数据目录独立（`%APPDATA%\cn.wait.qraft.rune`），删除 `prefs.json` 可回默认；引导用户回退上一版便携包 |
-| 误发版本 | 删除新 tag 对应资产，恢复旧版下载链接；不删除用户本地数据 |
+| 触发                           | 动作                                                                                                      |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| 启动崩溃 / 数据损坏 / 安全漏洞 | 立即把 Release 标记 Pre-release 或撤回 rune 资产；恢复上一稳定版 zip 与 `.sha256`；发布 hotfix 补丁版本   |
+| 单工具功能回归                 | 保留 Release，Release Notes 标注已知问题；下一 patch 修复                                                 |
+| 数据兼容问题                   | rune 数据目录独立（`%APPDATA%\cn.wait.qraft.rune`），删除 `prefs.json` 可回默认；引导用户回退上一版便携包 |
+| 误发版本                       | 删除新 tag 对应资产，恢复旧版下载链接；不删除用户本地数据                                                 |
 
 保留最近两个稳定版便携包与校验和；回滚不需要重建 `latest.json`（便携包不参与自更新）。
 

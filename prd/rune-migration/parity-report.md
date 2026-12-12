@@ -1,7 +1,7 @@
 # desktop-rune 对齐度报告
 
 > 由 `node scripts/check-rune-parity.mjs --write` 生成，勿手改。
-> 版本 0.3.8 · 校验结果：**通过** · 生成于 2026-12-12T15:38:45.022Z
+> 版本 0.3.8 · 校验结果：**通过** · 生成于 2026-12-12T22:19:33.402Z
 
 ## 1. 工具覆盖
 
@@ -72,7 +72,14 @@ TODO / FIXME：0 处。
 | .github/workflows/ci.yml rune-static | 有 |
 | docs/release-checklist.md rune 章节 | 有 |
 | package.mjs 版本化命名 | 有 |
+| package.mjs 校验 exe 版本 | 有 |
+| package.mjs 生成 SBOM | 有 |
 | apps/desktop-rune/README.md 打包接线 | 有 |
+| CHANGELOG.md 含 0.3.8 | 有 |
+| changelog.ts 含 0.3.8 | 有 |
+| rune 脚本语法 | 有 |
+| 主题生成物一致 | 有 |
+| i18n 生成物一致 | 有 |
 
 ## 6. 复现
 

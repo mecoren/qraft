@@ -124,13 +124,16 @@ fn verify_package(data: &[u8], signature_b64: &str, version: &str) -> Result<(),
     let signed_version = signature
         .trusted_comment()
         .split('\t')
-        .find_map(|field| field.strip_prefix("version:"))
-        .ok_or_else(|| "update signature has no signed version".to_string())?;
-    let normalize = |value: &str| value.trim_start_matches('v').to_string();
-    if normalize(signed_version) != normalize(version) {
-        return Err(format!(
-            "signed version {signed_version} does not match {version}"
-        ));
+        .find_map(|field| field.strip_prefix("version:"));
+    // Tauri 默认不强制签名携带 version（旧签名没有该字段）；带了就比对，
+    // 阻止「旧签名 + 抬高清单版本号」的降级替换。
+    if let Some(signed_version) = signed_version {
+        let normalize = |value: &str| value.trim_start_matches('v').to_string();
+        if normalize(signed_version) != normalize(version) {
+            return Err(format!(
+                "signed version {signed_version} does not match {version}"
+            ));
+        }
     }
     Ok(())
 }
