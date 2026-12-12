@@ -2,10 +2,11 @@
 //!
 //! GPUI 没有 JS 运行时，不能复用 Tauri 的 TipTap/ProseMirror。这里把
 //! `pulldown-cmark` 的事件流整理成块模型，UI 只负责把块画成 GPUI 元素；
-//! Mermaid/KaTeX/内联 HTML 按源码文本呈现（CAP-04 边界，工具内可见）。
+//! 行间公式（`$$…$$`）与 Mermaid 围栏在 UI 层用原生引擎渲染，行内公式与
+//! 内联 HTML 仍按源码文本呈现。
 //!
 //! 支持的块：标题、段落、强调/删除线/行内代码/链接、围栏与缩进代码块、
-//! 引用、有序/无序/任务列表（可嵌套）、GFM 表格、分隔线、HTML 块。
+//! 引用、有序/无序/任务列表（可嵌套）、GFM 表格、分隔线、行间公式、HTML 块。
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
@@ -79,6 +80,11 @@ pub enum Block {
     Table(TableBlock),
     /// 分隔线。
     Rule,
+    /// 行间数学公式（`$$…$$`）；UI 用 `RaTeX` 渲染，失败时回退源码。
+    Math {
+        /// LaTeX 源码（不含定界符）。
+        latex: String,
+    },
     /// HTML 块；预览按源码文本显示。
     Html(String),
 }
@@ -90,6 +96,7 @@ pub fn parse_markdown(source: &str) -> Vec<Block> {
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_STRIKETHROUGH);
+    options.insert(Options::ENABLE_MATH);
     options.insert(Options::ENABLE_FOOTNOTES);
     let parser = Parser::new_ext(source, options);
     let mut builder = Builder::default();
@@ -178,7 +185,12 @@ impl Builder {
                 });
             }
             Event::InlineMath(text) => self.text(&format!("${text}$")),
-            Event::DisplayMath(text) => self.text(&format!("$${text}$$")),
+            Event::DisplayMath(text) => {
+                self.flush_inline();
+                self.push_block(Block::Math {
+                    latex: text.to_string(),
+                });
+            }
             Event::Html(text) | Event::InlineHtml(text) => {
                 if let Some(html) = self.html.as_mut() {
                     html.push_str(&text);
@@ -563,6 +575,13 @@ mod tests {
     fn keeps_html_as_text() {
         let blocks = parse_markdown("<span>原文</span>\n");
         assert!(matches!(&blocks[0], Block::Paragraph(runs) if runs[0].text.contains("<span>")));
+    }
+
+    #[test]
+    fn parses_display_math_and_keeps_inline_math_as_source() {
+        let blocks = parse_markdown("$$\n\\frac{1}{2}\n$$\n\n行内 $x^2$ 保留源码\n");
+        assert!(matches!(&blocks[0], Block::Math { latex } if latex.contains("\\frac{1}{2}")));
+        assert!(matches!(&blocks[1], Block::Paragraph(runs) if runs[0].text.contains("$x^2$")));
     }
 
     #[test]

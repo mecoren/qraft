@@ -17,6 +17,85 @@ pub const KEY_CONTEXT: &str = "Qraft";
 /// 文本编辑器工作区的 key context（编辑器内快捷键只在焦点落进该子树时生效）。
 pub const EDITOR_KEY_CONTEXT: &str = "QraftEditor";
 
+// Zed 风格编辑命令按平台取主修饰键：macOS 用 Cmd（与 Zed 默认键位一致），
+// Windows/Linux 用 Ctrl；移动行在 macOS 是 Ctrl+Cmd+↑/↓（Alt+↑ 被系统占用）。
+const SELECT_NEXT_KEY: &str = if cfg!(target_os = "macos") {
+    "cmd-d"
+} else {
+    "ctrl-d"
+};
+const SELECT_NEXT_COMBO: &str = if cfg!(target_os = "macos") {
+    "Cmd+D"
+} else {
+    "Ctrl+D"
+};
+
+const SELECT_ALL_KEY: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-l"
+} else {
+    "ctrl-shift-l"
+};
+const SELECT_ALL_COMBO: &str = if cfg!(target_os = "macos") {
+    "Cmd+Shift+L"
+} else {
+    "Ctrl+Shift+L"
+};
+
+const DELETE_LINE_KEY: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-k"
+} else {
+    "ctrl-shift-k"
+};
+const DELETE_LINE_COMBO: &str = if cfg!(target_os = "macos") {
+    "Cmd+Shift+K"
+} else {
+    "Ctrl+Shift+K"
+};
+
+const DUPLICATE_LINE_KEY: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-d"
+} else {
+    "ctrl-shift-d"
+};
+const DUPLICATE_LINE_COMBO: &str = if cfg!(target_os = "macos") {
+    "Cmd+Shift+D"
+} else {
+    "Ctrl+Shift+D"
+};
+
+const MOVE_LINE_UP_KEY: &str = if cfg!(target_os = "macos") {
+    "ctrl-cmd-up"
+} else {
+    "alt-up"
+};
+const MOVE_LINE_UP_COMBO: &str = if cfg!(target_os = "macos") {
+    "Ctrl+Cmd+Up"
+} else {
+    "Alt+Up"
+};
+
+const MOVE_LINE_DOWN_KEY: &str = if cfg!(target_os = "macos") {
+    "ctrl-cmd-down"
+} else {
+    "alt-down"
+};
+const MOVE_LINE_DOWN_COMBO: &str = if cfg!(target_os = "macos") {
+    "Ctrl+Cmd+Down"
+} else {
+    "Alt+Down"
+};
+
+const TOGGLE_COMMENT_KEY: &str = if cfg!(target_os = "macos") {
+    "cmd-/"
+} else {
+    "ctrl-/"
+};
+const TOGGLE_COMMENT_COMBO: &str = if cfg!(target_os = "macos") {
+    "Cmd+/"
+} else {
+    "Ctrl+/"
+};
+
 actions!(
     qraft,
     [
@@ -42,6 +121,13 @@ actions!(
         EditorReopenClosed,
         EditorNavBack,
         EditorNavForward,
+        EditorSelectNextOccurrence,
+        EditorSelectAllOccurrences,
+        EditorDeleteLine,
+        EditorDuplicateLine,
+        EditorMoveLineUp,
+        EditorMoveLineDown,
+        EditorToggleComment,
         ExecuteTool,
         ClearInput,
         CopyOutput,
@@ -66,6 +152,7 @@ pub struct SendToTool {
 }
 
 /// 启动时一次性注册全部全局键位。
+#[allow(clippy::too_many_lines)] // 一张扁平的 action → 键位表，拆开反而难核对
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-b", ToggleSidebar, Some(KEY_CONTEXT)),
@@ -143,6 +230,71 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-shift-t", EditorReopenClosed, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("alt-left", EditorNavBack, Some(EDITOR_KEY_CONTEXT)),
         KeyBinding::new("alt-right", EditorNavForward, Some(EDITOR_KEY_CONTEXT)),
+        // Zed 风格的编辑命令：选中下一个相同文本、选中全部、删除行、复制行、
+        // 移动行、切换注释。同时在输入框 context 注册，避免 gpui-base 的默认
+        // 键位或全局动作抢键。
+        KeyBinding::new(
+            SELECT_NEXT_KEY,
+            EditorSelectNextOccurrence,
+            Some(EDITOR_KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            SELECT_ALL_KEY,
+            EditorSelectAllOccurrences,
+            Some(EDITOR_KEY_CONTEXT),
+        ),
+        KeyBinding::new(DELETE_LINE_KEY, EditorDeleteLine, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new(
+            DUPLICATE_LINE_KEY,
+            EditorDuplicateLine,
+            Some(EDITOR_KEY_CONTEXT),
+        ),
+        KeyBinding::new(MOVE_LINE_UP_KEY, EditorMoveLineUp, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new(
+            MOVE_LINE_DOWN_KEY,
+            EditorMoveLineDown,
+            Some(EDITOR_KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            TOGGLE_COMMENT_KEY,
+            EditorToggleComment,
+            Some(EDITOR_KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            SELECT_NEXT_KEY,
+            EditorSelectNextOccurrence,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
+            SELECT_ALL_KEY,
+            EditorSelectAllOccurrences,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
+            DELETE_LINE_KEY,
+            EditorDeleteLine,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
+            DUPLICATE_LINE_KEY,
+            EditorDuplicateLine,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
+            MOVE_LINE_UP_KEY,
+            EditorMoveLineUp,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
+            MOVE_LINE_DOWN_KEY,
+            EditorMoveLineDown,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
+            TOGGLE_COMMENT_KEY,
+            EditorToggleComment,
+            Some("Input && mode == editor"),
+        ),
     ]);
 }
 
@@ -271,6 +423,23 @@ pub fn apply_config(cx: &App, shortcuts: &qraft_runtime::store::config::Shortcut
             Box::new(EditorNavForward),
             context,
         );
+        // Zed 风格编辑命令没有设置项（Tauri 快捷键表同样不含），
+        // 重绑定时仍要注册，否则保存设置后静默失效。
+        add(
+            SELECT_NEXT_COMBO,
+            Box::new(EditorSelectNextOccurrence),
+            context,
+        );
+        add(
+            SELECT_ALL_COMBO,
+            Box::new(EditorSelectAllOccurrences),
+            context,
+        );
+        add(DELETE_LINE_COMBO, Box::new(EditorDeleteLine), context);
+        add(DUPLICATE_LINE_COMBO, Box::new(EditorDuplicateLine), context);
+        add(MOVE_LINE_UP_COMBO, Box::new(EditorMoveLineUp), context);
+        add(MOVE_LINE_DOWN_COMBO, Box::new(EditorMoveLineDown), context);
+        add(TOGGLE_COMMENT_COMBO, Box::new(EditorToggleComment), context);
     }
 
     let keymap = cx.key_bindings();
@@ -282,7 +451,7 @@ pub fn apply_config(cx: &App, shortcuts: &qraft_runtime::store::config::Shortcut
 
 /// 是否为本应用注册的动作（重绑定时整体替换）。
 fn is_qraft_action(action: &dyn gpui::Action) -> bool {
-    const NAMES: [&str; 31] = [
+    const NAMES: [&str; 38] = [
         "ToggleSidebar",
         "ToggleCommandPalette",
         "OpenSettings",
@@ -305,6 +474,13 @@ fn is_qraft_action(action: &dyn gpui::Action) -> bool {
         "EditorReopenClosed",
         "EditorNavBack",
         "EditorNavForward",
+        "EditorSelectNextOccurrence",
+        "EditorSelectAllOccurrences",
+        "EditorDeleteLine",
+        "EditorDuplicateLine",
+        "EditorMoveLineUp",
+        "EditorMoveLineDown",
+        "EditorToggleComment",
         "ExecuteTool",
         "ClearInput",
         "CopyOutput",
@@ -355,9 +531,11 @@ mod tests {
     use gpui::{Action, KeyBinding};
 
     use super::{
-        EditorCloseAll, EditorCloseTab, EditorFind, EditorNavBack, EditorNavForward, EditorNewTab,
+        EditorCloseAll, EditorCloseTab, EditorDeleteLine, EditorDuplicateLine, EditorFind,
+        EditorMoveLineDown, EditorMoveLineUp, EditorNavBack, EditorNavForward, EditorNewTab,
         EditorNextTab, EditorOpenFile, EditorPrevTab, EditorReopenClosed, EditorReplace,
-        EditorSaveAll, EditorSaveFile, EditorToggleSidebar, FocusSearch, OpenAbout, OpenHistory,
+        EditorSaveAll, EditorSaveFile, EditorSelectAllOccurrences, EditorSelectNextOccurrence,
+        EditorToggleComment, EditorToggleSidebar, FocusSearch, OpenAbout, OpenHistory,
         OpenSettings, ToggleCommandPalette, ToggleSidebar,
     };
 
@@ -410,8 +588,54 @@ mod tests {
                 EditorNavForward,
                 Some(super::EDITOR_KEY_CONTEXT),
             ),
+            KeyBinding::new(
+                "ctrl-d",
+                EditorSelectNextOccurrence,
+                Some(super::EDITOR_KEY_CONTEXT),
+            ),
+            KeyBinding::new(
+                "ctrl-shift-l",
+                EditorSelectAllOccurrences,
+                Some(super::EDITOR_KEY_CONTEXT),
+            ),
+            KeyBinding::new(
+                "ctrl-shift-k",
+                EditorDeleteLine,
+                Some(super::EDITOR_KEY_CONTEXT),
+            ),
+            KeyBinding::new(
+                "ctrl-shift-d",
+                EditorDuplicateLine,
+                Some(super::EDITOR_KEY_CONTEXT),
+            ),
+            KeyBinding::new("alt-up", EditorMoveLineUp, Some(super::EDITOR_KEY_CONTEXT)),
+            KeyBinding::new(
+                "alt-down",
+                EditorMoveLineDown,
+                Some(super::EDITOR_KEY_CONTEXT),
+            ),
+            KeyBinding::new(
+                "ctrl-/",
+                EditorToggleComment,
+                Some(super::EDITOR_KEY_CONTEXT),
+            ),
         ];
-        assert_eq!(bindings.len(), 21);
+        assert_eq!(bindings.len(), 28);
+    }
+
+    /// 各平台自己的编辑器命令键位必须能被 GPUI 解析（macOS CI 跑 Cmd 变体）。
+    #[test]
+    fn editor_command_bindings_parse_on_this_platform() {
+        let context = Some(super::EDITOR_KEY_CONTEXT);
+        KeyBinding::new(super::SELECT_NEXT_KEY, EditorSelectNextOccurrence, context);
+        KeyBinding::new(super::SELECT_ALL_KEY, EditorSelectAllOccurrences, context);
+        KeyBinding::new(super::DELETE_LINE_KEY, EditorDeleteLine, context);
+        KeyBinding::new(super::DUPLICATE_LINE_KEY, EditorDuplicateLine, context);
+        KeyBinding::new(super::MOVE_LINE_UP_KEY, EditorMoveLineUp, context);
+        KeyBinding::new(super::MOVE_LINE_DOWN_KEY, EditorMoveLineDown, context);
+        KeyBinding::new(super::TOGGLE_COMMENT_KEY, EditorToggleComment, context);
+        assert!(super::combo_to_keystrokes(super::SELECT_NEXT_COMBO).is_some());
+        assert!(super::combo_to_keystrokes(super::MOVE_LINE_UP_COMBO).is_some());
     }
 
     #[test]
@@ -427,6 +651,10 @@ mod tests {
         assert_eq!(
             super::combo_to_keystrokes("Ctrl+Shift+F").as_deref(),
             Some("ctrl-shift-f")
+        );
+        assert_eq!(
+            super::combo_to_keystrokes("Ctrl+/").as_deref(),
+            Some("ctrl-/")
         );
         assert_eq!(
             super::combo_to_keystrokes("Ctrl+,").as_deref(),

@@ -11,7 +11,8 @@
 #![allow(
     clippy::too_many_lines,
     clippy::option_if_let_else,
-    clippy::redundant_closure_for_method_calls
+    clippy::redundant_closure_for_method_calls,
+    clippy::needless_pass_by_ref_mut
 )] // 编辑器工作区是单一视图树，拆函数只为可读性
 
 
@@ -1654,6 +1655,177 @@ impl TextEditorView {
     pub(super) fn toggle_find_regex(&mut self, cx: &mut Context<ToolView>) {
         self.find_regex = !self.find_regex;
         self.refresh_find(cx);
+        cx.notify();
+    }
+
+    /// Ctrl+D：无选区时选中光标所在单词；已有选区时追加下一个相同文本。
+    ///
+    /// 与 Zed `SelectNext` 一致：第一次按选词，之后每次把下一处加入多光标，
+    /// 到文末后从开头绕回。追加的是活动选区之外的匹配，交给 gpui-base 的
+    /// `add_selection` 合并重叠区间。
+    pub(super) fn select_next_occurrence(&mut self, cx: &mut Context<ToolView>) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| {
+            let text = state.value().to_string();
+            let selection = state.selected_range();
+            if selection.is_empty() {
+                let word = model::word_range_at(&text, selection.start);
+                if !word.is_empty() {
+                    state.set_selected_range(word, cx);
+                }
+                return;
+            }
+            let Some(needle) = text.get(selection.clone()) else {
+                return;
+            };
+            if let Some(range) =
+                model::next_occurrence(&text, needle, selection.end, selection)
+            {
+                state.add_selection(range, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    /// Ctrl+Shift+L：把当前选区文本的全部出现位置变成多光标。
+    ///
+    /// 无选区时先选中光标所在单词，再选全部出现位置（上限 `10_000`，避免
+    /// 病态文件把选区数撑爆）。
+    pub(super) fn select_all_occurrences(&mut self, cx: &mut Context<ToolView>) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| {
+            let text = state.value().to_string();
+            let selection = state.selected_range();
+            let range = if selection.is_empty() {
+                model::word_range_at(&text, selection.start)
+            } else {
+                selection
+            };
+            let Some(needle) = text.get(range) else {
+                return;
+            };
+            if needle.is_empty() {
+                return;
+            }
+            let ranges = model::occurrence_ranges(&text, needle, 10_000);
+            let Some(first) = ranges.first().cloned() else {
+                return;
+            };
+            state.set_selected_range(first, cx);
+            for range in &ranges[1..] {
+                state.add_selection(range.clone(), cx);
+            }
+        });
+        cx.notify();
+    }
+
+    /// Ctrl+Shift+K：删除活动选区覆盖的整行（Zed `DeleteLine`）。
+    pub(super) fn delete_line(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| {
+            let text = state.value().to_string();
+            if text.is_empty() {
+                return;
+            }
+            let selection = state.selected_range();
+            let range = model::line_block_range(&text, selection.start, selection.end);
+            if range.is_empty() {
+                return;
+            }
+            state.set_selected_range(range, cx);
+            state.replace("", window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Ctrl+Shift+D：复制活动选区覆盖的整行（Zed `DuplicateLine`）。
+    pub(super) fn duplicate_line(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| {
+            let text = state.value().to_string();
+            let selection = state.selected_range();
+            let range = model::line_block_range(&text, selection.start, selection.end);
+            let Some(block) = text.get(range.clone()) else {
+                return;
+            };
+            if block.is_empty() {
+                return;
+            }
+            let block_ends_with_newline = block.ends_with('\n');
+            let replacement = if block_ends_with_newline {
+                format!("{block}{block}")
+            } else {
+                format!("{block}\n{block}")
+            };
+            let caret = range.start
+                + block.len()
+                + usize::from(!block_ends_with_newline)
+                + selection.start.saturating_sub(range.start);
+            state.set_selected_range(range, cx);
+            state.replace(replacement, window, cx);
+            state.set_selected_range(caret..caret, cx);
+        });
+        cx.notify();
+    }
+
+    /// Alt+↑/↓：把活动行与上一行 / 下一行交换（Zed `MoveLineUp/Down`）。
+    pub(super) fn move_line(
+        &mut self,
+        up: bool,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| {
+            let text = state.value().to_string();
+            let selection = state.selected_range();
+            let Some((range, replacement, cursor)) =
+                model::move_line_block(&text, selection.start, up)
+            else {
+                return;
+            };
+            state.set_selected_range(range, cx);
+            state.replace(replacement, window, cx);
+            state.set_selected_range(cursor..cursor, cx);
+        });
+        cx.notify();
+    }
+
+    /// Ctrl+/：按当前语言的行注释 token 切换整行注释。
+    pub(super) fn toggle_comment(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(language) = self.active_tab().map(|tab| tab.language.clone()) else {
+            return;
+        };
+        let Some(token) = model::line_comment_token(&language) else {
+            return;
+        };
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| {
+            let text = state.value().to_string();
+            let selection = state.selected_range();
+            let Some((range, replacement)) =
+                model::toggle_line_comments(&text, selection.start, selection.end, token)
+            else {
+                return;
+            };
+            let start = range.start;
+            let new_len = replacement.len();
+            state.set_selected_range(range, cx);
+            state.replace(replacement, window, cx);
+            state.set_selected_range(start..start + new_len, cx);
+        });
         cx.notify();
     }
 
@@ -3619,7 +3791,16 @@ fn workspace_path() -> PathBuf {
     if let Ok(path) = std::env::var("QRAFT_GPUI_EDITOR_WORKSPACE") {
         return PathBuf::from(path);
     }
-    qraft_runtime::paths::data_dir().join("editor-workspace.json")
+    // 用例并行执行时，一个用例的 remove_var 可能落在另一个用例的保存节拍之前；
+    // 测试构建绝不回退到真实 `data_dir`，只落在临时目录。
+    #[cfg(test)]
+    {
+        std::env::temp_dir().join("qraft-gpui-editor-workspace-test.json")
+    }
+    #[cfg(not(test))]
+    {
+        qraft_runtime::paths::data_dir().join("editor-workspace.json")
+    }
 }
 
 fn picker_placeholder(picker: &Picker, lang: Lang) -> String {
@@ -3726,6 +3907,42 @@ impl TextEditorView {
     ) {
         self.set_indent(Some(IndentStyle { insert_spaces, tab_size }), window, cx);
     }
+
+    /// 无头测试：直接写入内容并把光标放到指定字节偏移。
+    pub fn test_set_text_cursor(
+        &mut self,
+        text: &str,
+        offset: usize,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| {
+            state.set_value(text.to_string(), window, cx);
+            state.set_selected_range(offset..offset, cx);
+        });
+    }
+
+    /// 无头测试：活动 Tab 的文本。
+    pub fn test_active_text(&self, cx: &gpui::App) -> String {
+        self.active_content(cx)
+    }
+
+    /// 无头测试：活动选区。
+    pub fn test_active_selection(&self, cx: &gpui::App) -> Option<Range<usize>> {
+        self.active_editor()
+            .map(|editor| editor.read(cx).selected_range())
+    }
+
+    /// 无头测试：固定活动 Tab 的语言（跳过内容嗅探）。
+    pub fn test_set_language(&mut self, language: &str) {
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.language = language.to_string();
+            tab.language_auto = false;
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -3738,7 +3955,27 @@ fn reveal_path(path: &Path) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn reveal_path(path: &Path) -> Result<(), String> {
+    std::process::Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn reveal_path(path: &Path) -> Result<(), String> {
+    let parent = path.parent().unwrap_or(path);
+    std::process::Command::new("xdg-open")
+        .arg(parent)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(not(any(windows, unix)))]
 fn reveal_path(_path: &Path) -> Result<(), String> {
     Err("reveal in file manager is unsupported on this platform".to_string())
 }

@@ -29,7 +29,9 @@ use gpui::{
 use crate::i18n::{self, Lang};
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
-use video_to_gif_gif::{EncodeOutcome, MAX_DIM, MAX_FRAMES};
+use video_to_gif_gif::{EncodeOutcome, MAX_DIM};
+#[cfg(windows)]
+use video_to_gif_gif::MAX_FRAMES;
 
 const FPS_OPTIONS: [&str; 4] = ["5 fps", "10 fps", "15 fps", "24 fps"];
 const WIDTH_OPTIONS: [&str; 4] = ["320px", "480px", "640px", "854px"];
@@ -37,6 +39,9 @@ const GIF_EXTENSIONS: &[&str] = &["gif"];
 const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "webm", "mkv", "avi", "mov", "m4v", "flv", "wmv", "ts", "m2ts", "ogv", "3gp",
 ];
+
+/// 平台解码结果：(宽, 高, RGBA 帧序列, 帧间隔毫秒)。
+type DecodedFrames = (u32, u32, Vec<Vec<u8>>, u32);
 
 /// 视频转 GIF 工具视图。
 pub struct VideoToGifView {
@@ -603,37 +608,42 @@ impl VideoToGifView {
     }
 }
 
-/// 读取并解码视频（Media Foundation 系统解码器）。
+/// 读取并解码视频（Windows Media Foundation 系统解码器）。
+///
+/// 非 Windows 保留同一入口但返回明确错误：GIF 编码管线仍然可用，
+/// 只是没有系统视频解码器（CAP-07 既定边界）。
 fn load_video(path: &Path) -> Result<Source, String> {
     // Media Foundation 在已初始化的 GPUI 线程池 STA 上可能死锁；
     // 用独立线程（MTA）解码，再回投结果。
     let decode_path = path.to_path_buf();
-    let joined = std::thread::spawn(move || {
-        crate::logic::video_decode::decode_video(&decode_path, 15, MAX_FRAMES)
-    })
-    .join()
-    .map_err(|_| "decode thread panicked".to_string())?;
-    let decoded = joined?;
-    if decoded.width > MAX_DIM
-        || decoded.height > MAX_DIM
-        || decoded.width == 0
-        || decoded.height == 0
-    {
+    let joined = std::thread::spawn(move || decode_video_frames(&decode_path))
+        .join()
+        .map_err(|_| "decode thread panicked".to_string())?;
+    let (width, height, frames, delay_ms) = joined?;
+    if width > MAX_DIM || height > MAX_DIM || width == 0 || height == 0 {
         return Err("video dimensions exceed limit".to_string());
     }
     Ok(Source {
         name: file_name(path),
-        width: decoded.width,
-        height: decoded.height,
-        frames: decoded
-            .frames
+        width,
+        height,
+        frames: frames
             .into_iter()
-            .map(|rgba| SourceFrame {
-                rgba,
-                delay_ms: decoded.delay_ms,
-            })
+            .map(|rgba| SourceFrame { rgba, delay_ms })
             .collect(),
     })
+}
+
+/// 平台视频解码：Windows 走 Media Foundation，其余平台返回明确错误。
+#[cfg(windows)]
+fn decode_video_frames(path: &Path) -> Result<DecodedFrames, String> {
+    let decoded = crate::logic::video_decode::decode_video(path, 15, MAX_FRAMES)?;
+    Ok((decoded.width, decoded.height, decoded.frames, decoded.delay_ms))
+}
+
+#[cfg(not(windows))]
+fn decode_video_frames(_path: &Path) -> Result<DecodedFrames, String> {
+    Err("video decoding requires Windows Media Foundation".to_string())
 }
 
 /// RGBA8 → GPUI 可渲染图像。

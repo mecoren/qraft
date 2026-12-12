@@ -104,5 +104,5 @@
   "tools.markdown_editor.err_file_too_large": "{{name}} 超过编辑器大小上限,可在文本编辑器中以大文件只读模式查看",
   "tools.markdown_editor.modified_disk_copy": "磁盘快照({{name}})",
   "tools.markdown_editor.external_modified_hint": "{{title}} 已被磁盘上的外部程序修改,保存时将弹出冲突处理",
-  "tools.markdown_editor.capability_hint": "GPUI 版：源码 + 受限预览；Mermaid / KaTeX / 内联 HTML 按源码显示。"
+  "tools.markdown_editor.capability_hint": "GPUI 版：源码 + 受限预览；行间公式与 Mermaid 图表由原生引擎渲染，内联 HTML 按源码显示。"
 }

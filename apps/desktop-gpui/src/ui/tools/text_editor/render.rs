@@ -155,6 +155,64 @@ pub(super) fn render(
                 }
             },
         ))
+        .on_action(cx.listener(
+            |this: &mut ToolView,
+             _: &crate::state::actions::EditorSelectNextOccurrence,
+             _window,
+             cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.select_next_occurrence(cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView,
+             _: &crate::state::actions::EditorSelectAllOccurrences,
+             _window,
+             cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.select_all_occurrences(cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorDeleteLine, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.delete_line(window, cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView,
+             _: &crate::state::actions::EditorDuplicateLine,
+             window,
+             cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.duplicate_line(window, cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorMoveLineUp, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.move_line(true, window, cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorMoveLineDown, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.move_line(false, window, cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorToggleComment, window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.toggle_comment(window, cx);
+                }
+            },
+        ))
         .capture_key_down(cx.listener(
             |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();

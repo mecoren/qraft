@@ -406,6 +406,42 @@ impl ToolView {
         }
     }
 
+    /// 无头测试：写入编辑器内容并把光标放到指定字节偏移。
+    pub fn editor_test_set_text_cursor(
+        &mut self,
+        text: &str,
+        offset: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Self::TextEditor(view) = self {
+            view.test_set_text_cursor(text, offset, window, cx);
+        }
+    }
+
+    /// 无头测试：活动 Tab 文本。
+    pub fn editor_test_text(&self, cx: &gpui::App) -> String {
+        match self {
+            Self::TextEditor(view) => view.test_active_text(cx),
+            _ => String::new(),
+        }
+    }
+
+    /// 无头测试：活动选区。
+    pub fn editor_test_selection(&self, cx: &gpui::App) -> Option<std::ops::Range<usize>> {
+        match self {
+            Self::TextEditor(view) => view.test_active_selection(cx),
+            _ => None,
+        }
+    }
+
+    /// 无头测试：固定活动 Tab 语言。
+    pub fn editor_test_set_language(&mut self, language: &str) {
+        if let Self::TextEditor(view) = self {
+            view.test_set_language(language);
+        }
+    }
+
     /// 无头测试：打开编辑器的缩进浮层。
     pub fn editor_test_open_indent_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Self::TextEditor(view) = self {

@@ -78,6 +78,7 @@ pub fn is_ime_composing(_window: &gpui::Window) -> bool {
 }
 
 /// 合成字符串长度（UTF-16 字节数）> 0 表示正在合成；抽成纯函数便于单测。
+#[cfg_attr(not(any(windows, test)), allow(dead_code))] // 非 Windows 不做 IMM 探测
 const fn composition_length_is_active(length: i32) -> bool {
     length > 0
 }
@@ -129,6 +130,7 @@ pub fn installed_font_families() -> Vec<String> {
 }
 
 #[cfg(not(windows))]
+#[allow(dead_code)] // 非 Windows 生产路径改用 gpui 字体表
 pub fn installed_font_families() -> Vec<String> {
     Vec::new()
 }
@@ -154,21 +156,30 @@ fn read_first_family_name(
 
 /// 主窗与 popout 统一的窗口背景。
 ///
-/// `--opaque-window`（`windows_opaque_window_requested`）下强制不透明，供无合成
-/// 环境与测试使用；其余平台保持既有行为，由 GPUI 平台层自行降级。
+/// Windows 在 `--opaque-window`（`windows_opaque_window_requested`）或系统不支持
+/// Mica 时回退不透明；macOS/Linux 没有 Mica，统一用不透明背景，避免把
+/// `MicaBackdrop` 传给不支持的平台层。
 pub fn window_background() -> WindowBackgroundAppearance {
-    if gpui::windows_opaque_window_requested() {
-        return WindowBackgroundAppearance::Opaque;
+    #[cfg(windows)]
+    {
+        if gpui::windows_opaque_window_requested() {
+            return WindowBackgroundAppearance::Opaque;
+        }
+        if !supports_system_backdrop(os_build()) {
+            return WindowBackgroundAppearance::Opaque;
+        }
+        WindowBackgroundAppearance::MicaBackdrop
     }
-    if cfg!(windows) && !supports_system_backdrop(os_build()) {
-        return WindowBackgroundAppearance::Opaque;
+    #[cfg(not(windows))]
+    {
+        WindowBackgroundAppearance::Opaque
     }
-    WindowBackgroundAppearance::MicaBackdrop
 }
 
 /// Mica 是否需要 Windows 11 22H2 及以上（build 22621）。
 ///
 /// 纯函数，便于在任意平台单测阈值；`None` 表示无法取得版本号，按不支持处理。
+#[cfg_attr(not(any(windows, test)), allow(dead_code))] // 非 Windows 生产路径不查 Mica
 fn supports_system_backdrop(build: Option<u32>) -> bool {
     build.is_some_and(|build| build >= 22621)
 }
@@ -194,6 +205,7 @@ fn os_build() -> Option<u32> {
 }
 
 #[cfg(not(windows))]
+#[allow(dead_code)] // 非 Windows 没有 Mica，保留同签名便于平台分支阅读
 fn os_build() -> Option<u32> {
     None
 }

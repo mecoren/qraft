@@ -109,5 +109,5 @@
   "tools.markdown_editor.err_file_too_large": "{{name}} exceeds the editor size limit; open it in the text editor's large-file read-only mode",
   "tools.markdown_editor.modified_disk_copy": "Disk snapshot ({{name}})",
   "tools.markdown_editor.external_modified_hint": "{{title}} has been modified on disk by an external program; a conflict dialog will appear on save",
-  "tools.markdown_editor.capability_hint": "GPUI build: source + limited preview; Mermaid / KaTeX / inline HTML are shown as source."
+  "tools.markdown_editor.capability_hint": "GPUI build: source + limited preview; display math and Mermaid diagrams are rendered natively; inline HTML is shown as source."
 }

@@ -8,30 +8,18 @@
 // workspace 的 warn 约束。
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
-#[cfg(windows)]
 mod about;
-#[cfg(windows)]
 mod assets;
-#[cfg(windows)]
 mod boot;
-#[cfg(windows)]
 mod catalog;
-#[cfg(windows)]
 mod i18n;
-#[cfg(windows)]
 mod logic;
-#[cfg(windows)]
 mod platform;
-#[cfg(windows)]
 mod service;
-#[cfg(windows)]
 mod state;
-#[cfg(windows)]
 mod theme;
-#[cfg(windows)]
 mod ui;
 
-#[cfg(windows)]
 fn main() {
     boot::startup::init();
     boot::logging::init();
@@ -84,11 +72,4 @@ fn main() {
             }
             boot::startup::mark("window-open");
         });
-}
-
-/// 非 Windows 平台 stub：M8 再按平台补真实后端。此处保证 workspace 与 CI
-/// 在 Linux/macOS 上可编译，不链接 GPUI/Vulkan。
-#[cfg(not(windows))]
-fn main() {
-    eprintln!("qraft-gpui: Windows-first build; this platform is a stub until M8.");
 }

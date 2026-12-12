@@ -465,6 +465,245 @@ pub fn trim_trailing_whitespace(content: &str) -> String {
     out
 }
 
+/// 把字节偏移夹到合法 UTF-8 字符边界（向前回退）。
+fn char_boundary(text: &str, offset: usize) -> usize {
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    offset
+}
+
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+/// 光标所在单词的字节区间（Unicode 字母 / 数字 / 下划线）。
+///
+/// 光标落在单词尾部时选左侧单词；落在非单词字符上时选中该字符。
+/// 与 Zed `SelectNext` 第一次按下时选当前词的语义一致。
+#[must_use]
+pub fn word_range_at(text: &str, offset: usize) -> Range<usize> {
+    let offset = char_boundary(text, offset);
+    let after = text[offset..].chars().next();
+    let before = text[..offset].chars().next_back();
+
+    if after.is_some_and(is_word_char) || before.is_some_and(is_word_char) {
+        let mut start = offset;
+        while let Some(ch) = text[..start].chars().next_back() {
+            if !is_word_char(ch) {
+                break;
+            }
+            start -= ch.len_utf8();
+        }
+        let mut end = offset;
+        while let Some(ch) = text[end..].chars().next() {
+            if !is_word_char(ch) {
+                break;
+            }
+            end += ch.len_utf8();
+        }
+        return start..end;
+    }
+
+    match (after, before) {
+        (Some(ch), _) => offset..offset + ch.len_utf8(),
+        (None, Some(ch)) => offset - ch.len_utf8()..offset,
+        (None, None) => offset..offset,
+    }
+}
+
+/// 活动选区之后的下一个匹配；到达文本末尾后从开头绕回，最多绕一圈。
+///
+/// `active` 是当前活动选区，用来避免重复选中同一处；返回值与活动选区
+/// 不重叠，交给 `add_selection` 追加为多光标。
+#[must_use]
+pub fn next_occurrence(
+    text: &str,
+    needle: &str,
+    after: usize,
+    active: Range<usize>,
+) -> Option<Range<usize>> {
+    if needle.is_empty() {
+        return None;
+    }
+    let mut wrapped = None;
+    for (start, _) in text.match_indices(needle) {
+        let range = start..start + needle.len();
+        if range == active {
+            continue;
+        }
+        if start >= after {
+            return Some(range);
+        }
+        if wrapped.is_none() && range.end <= active.start {
+            wrapped = Some(range);
+        }
+    }
+    wrapped
+}
+
+/// 全部匹配区间（非重叠），最多 `limit` 条。
+#[must_use]
+pub fn occurrence_ranges(text: &str, needle: &str, limit: usize) -> Vec<Range<usize>> {
+    if needle.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+    let mut ranges = Vec::new();
+    for (start, _) in text.match_indices(needle) {
+        ranges.push(start..start + needle.len());
+        if ranges.len() >= limit {
+            break;
+        }
+    }
+    ranges
+}
+
+/// 包含 `start..end` 中所有字符的整行区间（行尾换行符一并包含）。
+///
+/// 选区结束在下一行行首时，不把下一行算进来；最后一行没有换行时区间到
+/// 文本末尾。行操作（删除 / 复制 / 移动 / 注释）共用这一口径。
+#[must_use]
+pub fn line_block_range(text: &str, start: usize, end: usize) -> Range<usize> {
+    let start = char_boundary(text, start);
+    let end = char_boundary(text, end.max(start));
+    let block_start = text[..start].rfind('\n').map_or(0, |index| index + 1);
+    let last = if end > start { end - 1 } else { end };
+    let block_end = text[last..]
+        .find('\n')
+        .map_or(text.len(), |index| last + index + 1);
+    block_start..block_end
+}
+
+/// 把活动行块与上一行 / 下一行交换。
+///
+/// 返回 `(被替换区间, 替换文本, 交换后光标在替换文本内的偏移)`。最后一行
+/// 没有换行时按“交换行内容”补一个换行，避免把两行粘成一行。
+#[must_use]
+pub fn move_line_block(
+    text: &str,
+    offset: usize,
+    up: bool,
+) -> Option<(Range<usize>, String, usize)> {
+    let offset = char_boundary(text, offset);
+    let block = line_block_range(text, offset, offset);
+    if block.is_empty() {
+        return None;
+    }
+    let block_text = &text[block.clone()];
+    let relative = offset - block.start;
+
+    if up {
+        if block.start == 0 {
+            return None;
+        }
+        let prev_start = text[..block.start - 1].rfind('\n').map_or(0, |index| index + 1);
+        let prev_text = &text[prev_start..block.start];
+        let swapped = if block_text.ends_with('\n') {
+            format!("{block_text}{prev_text}")
+        } else {
+            let prev_body = prev_text.strip_suffix('\n').unwrap_or(prev_text);
+            format!("{block_text}\n{prev_body}")
+        };
+        Some((prev_start..block.end, swapped, relative))
+    } else {
+        if block.end >= text.len() {
+            return None;
+        }
+        let next_end = text[block.end..]
+            .find('\n')
+            .map_or(text.len(), |index| block.end + index + 1);
+        let next_text = &text[block.end..next_end];
+        let (swapped, cursor) = if next_text.ends_with('\n') {
+            (format!("{next_text}{block_text}"), next_text.len() + relative)
+        } else {
+            let block_body = block_text.strip_suffix('\n')?;
+            (
+                format!("{next_text}\n{block_body}"),
+                next_text.len() + 1 + relative,
+            )
+        };
+        Some((block.start..next_end, swapped, cursor))
+    }
+}
+
+/// 行注释 token（按编辑器语言 id）；没有行注释语法的语言返回 `None`。
+#[must_use]
+pub fn line_comment_token(language: &str) -> Option<&'static str> {
+    Some(match language {
+        "rust" | "javascript" | "typescript" | "c" | "cpp" | "csharp" | "java" | "go" | "swift"
+        | "kotlin" | "dart" | "php" | "scala" | "objective-c" | "fsharp" | "proto" | "pascal"
+        | "graphql" | "hcl" => "//",
+        "python" | "ruby" | "shell" | "perl" | "r" | "toml" | "yaml" | "dockerfile"
+        | "powershell" | "julia" | "elixir" => "#",
+        "sql" | "lua" => "--",
+        "ini" | "clojure" => ";",
+        "vb" => "'",
+        "bat" => "REM",
+        _ => return None,
+    })
+}
+
+/// 切换整行注释：全部已注释时去掉 token，否则给每个非空行加 token。
+///
+/// 返回 `(原行块区间, 替换文本)`；替换后调用方按新文本长度重设选区。
+#[must_use]
+pub fn toggle_line_comments(
+    text: &str,
+    start: usize,
+    end: usize,
+    token: &str,
+) -> Option<(Range<usize>, String)> {
+    if token.is_empty() {
+        return None;
+    }
+    let block = line_block_range(text, start, end);
+    let block_text = &text[block.clone()];
+    if block_text.trim().is_empty() {
+        return None;
+    }
+
+    let mut all_commented = true;
+    for line in block_text.split_inclusive('\n') {
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        let rest = body.trim_start();
+        if rest.trim().is_empty() {
+            continue;
+        }
+        if !rest.starts_with(token) {
+            all_commented = false;
+            break;
+        }
+    }
+
+    let mut out = String::with_capacity(block_text.len() + 8);
+    for line in block_text.split_inclusive('\n') {
+        let (body, newline) = match line.strip_suffix('\n') {
+            Some(body) => (body, "\n"),
+            None => (line, ""),
+        };
+        let leading = body.len() - body.trim_start().len();
+        if body.trim().is_empty() {
+            out.push_str(line);
+        } else if all_commented {
+            let rest = &body[leading..];
+            if let Some(after_token) = rest.strip_prefix(token) {
+                out.push_str(&body[..leading]);
+                out.push_str(after_token.strip_prefix(' ').unwrap_or(after_token));
+            } else {
+                out.push_str(body);
+            }
+            out.push_str(newline);
+        } else {
+            out.push_str(&body[..leading]);
+            out.push_str(token);
+            out.push(' ');
+            out.push_str(&body[leading..]);
+            out.push_str(newline);
+        }
+    }
+    Some((block, out))
+}
+
 /// 编辑器位置记录（Alt+←/→ 导航栈）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocationEntry {
@@ -753,6 +992,87 @@ mod tests {
                 tab_size: 4
             })
         );
+    }
+
+    #[test]
+    fn word_range_selects_word_under_or_before_caret() {
+        let text = "foo bar_baz 中文";
+        assert_eq!(word_range_at(text, 1), 0..3);
+        assert_eq!(word_range_at(text, 3), 0..3);
+        assert_eq!(word_range_at(text, 4), 4..11);
+        // 中文按字符切分，不会停在 UTF-8 中间。
+        assert_eq!(word_range_at(text, 12), 12..18);
+        assert_eq!(word_range_at("a b", 1), 0..1);
+        assert_eq!(word_range_at("a b", 2), 2..3);
+        assert_eq!(word_range_at("ab", 2), 0..2);
+        assert_eq!(word_range_at("", 0), 0..0);
+    }
+
+    #[test]
+    fn occurrence_helpers_skip_active_and_wrap() {
+        let text = "foo bar foo baz foo";
+        let active = 0..3;
+        assert_eq!(next_occurrence(text, "foo", 3, active), Some(8..11));
+        // 到文末后绕回活动选区之前的第一处。
+        assert_eq!(next_occurrence(text, "foo", 18, 16..19), Some(0..3));
+        assert_eq!(next_occurrence(text, "foo", 3, 8..11), Some(16..19));
+        assert_eq!(occurrence_ranges(text, "foo", 10), vec![0..3, 8..11, 16..19]);
+        assert_eq!(occurrence_ranges(text, "foo", 2), vec![0..3, 8..11]);
+        assert_eq!(
+            occurrence_ranges(text, "", 10),
+            Vec::<Range<usize>>::new()
+        );
+    }
+
+    #[test]
+    fn line_block_range_covers_whole_lines() {
+        let text = "a\nbb\nccc\n";
+        assert_eq!(line_block_range(text, 0, 0), 0..2);
+        assert_eq!(line_block_range(text, 3, 3), 2..5);
+        // 选区结束在下一行行首时不包含下一行。
+        assert_eq!(line_block_range(text, 2, 3), 2..5);
+        assert_eq!(line_block_range(text, 7, 7), 5..9);
+        // 末尾空行（文本以换行结束）落在最后一个行首。
+        assert_eq!(line_block_range(text, 9, 9), 9..9);
+    }
+
+    #[test]
+    fn move_line_block_swaps_adjacent_lines() {
+        let text = "a\nb\nc";
+        let (range, swapped, cursor) = move_line_block(text, 2, true).unwrap();
+        assert_eq!(range, 0..4);
+        assert_eq!(swapped, "b\na\n");
+        assert_eq!(cursor, 0);
+        let (range, swapped, cursor) = move_line_block(text, 0, false).unwrap();
+        assert_eq!(range, 0..4);
+        assert_eq!(swapped, "b\na\n");
+        assert_eq!(cursor, 2);
+        // 首行上移 / 末行下移无操作。
+        assert!(move_line_block(text, 0, true).is_none());
+        assert!(move_line_block(text, 4, false).is_none());
+        // 末行没有换行：交换内容而不是粘成一行。
+        assert_eq!(
+            move_line_block("a\nb", 2, true).unwrap().1,
+            "b\na"
+        );
+        assert_eq!(move_line_block("a\nb", 0, false).unwrap().1, "b\na");
+    }
+
+    #[test]
+    fn toggle_line_comments_adds_and_removes_prefix() {
+        let (range, out) =
+            toggle_line_comments("a\n  b\n", 0, 5, "//").unwrap();
+        assert_eq!(range, 0..6);
+        assert_eq!(out, "// a\n  // b\n");
+        let (_, out) = toggle_line_comments(&out, 0, out.len(), "//").unwrap();
+        assert_eq!(out, "a\n  b\n");
+        // 全部已注释时只移除 token 与一个空格。
+        let (_, out) = toggle_line_comments("//a\n//  b", 0, 9, "//").unwrap();
+        assert_eq!(out, "a\n b");
+        assert_eq!(line_comment_token("rust"), Some("//"));
+        assert_eq!(line_comment_token("python"), Some("#"));
+        assert_eq!(line_comment_token("json"), None);
+        assert!(toggle_line_comments("a", 0, 0, "").is_none());
     }
 
     #[test]

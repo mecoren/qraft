@@ -1,13 +1,17 @@
 //! Markdown 编辑器（GPUI）：源码编辑 + 受限实时预览 + 标记插入工具栏。
 //!
 //! Tauri 版是 `TipTap` 所见即所得；GPUI 没有 JS 运行时，按 CAP-04 的 CAP-B
-//! 档交付源码 + 预览。预览支持的块由 `logic::markdown` 解析，Mermaid/KaTeX/
-//! 内联 HTML 按源码文本显示，工具内可见能力说明。
+//! 档交付源码 + 预览。预览支持标题/列表/表格/代码/引用等块；行间公式用
+//! RaTeX（KaTeX 移植）栅格化，Mermaid 围栏用纯 Rust 渲染为 SVG 再栅格化。
+//! 行内公式、内联 HTML、TipTap 式所见即所得仍不在范围内。
 //!
 //! 文件读写沿用文本编辑器的安全口径：打开记录 mtime，保存前发现磁盘变化
 //! 先拦截一次，再次保存才覆盖；所有读写在后台线程执行。
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use gpui::component::input::{EditorState, InputEvent};
@@ -17,8 +21,8 @@ use gpui::{
     TestSupportExt as _,
     AnyElement, AppContext as _, Context, Focusable as _, FontStyle, FontWeight, HighlightStyle,
     InteractiveElement, IntoElement, ParentElement, ScrollHandle, SharedString,
-    StatefulInteractiveElement, StrikethroughStyle, Styled, StyledText, Subscription, Task, Window,
-    div, px,
+    StatefulInteractiveElement, StrikethroughStyle, Styled, StyledImage, StyledText, Subscription,
+    Task, Window, div, img, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -45,6 +49,36 @@ enum LoadError {
     Io(String),
 }
 
+/// 行间公式缓存键：公式、字号、DPI、前景色任一变化都会重新栅格化。
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct MathCacheKey {
+    latex: String,
+    font_bits: u32,
+    dpr_bits: u32,
+    color: [u8; 4],
+}
+
+/// 已栅格化的公式（逻辑尺寸，单位 px）。
+#[derive(Clone)]
+struct MathImage {
+    image: Arc<gpui::RenderImage>,
+    width: f32,
+    height: f32,
+}
+
+/// Mermaid 图缓存键：源码、主题明暗、DPI。
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct MermaidCacheKey {
+    source: String,
+    dark: bool,
+    dpr_bits: u32,
+}
+
+/// 公式渲染缓存上限；编辑长文档时避免无限增长。
+const MATH_CACHE_MAX: usize = 256;
+/// 行间公式字号（px/em）。
+const MATH_FONT_SIZE: f32 = 16.0;
+
 /// Markdown 编辑器视图状态。
 pub struct MarkdownEditorView {
     lang: Lang,
@@ -63,6 +97,10 @@ pub struct MarkdownEditorView {
     preview_task: Option<Task<()>>,
     load_task: Option<Task<()>>,
     preview_scroll: ScrollHandle,
+    /// 行间公式栅格化缓存（只在 UI 线程访问，用 `RefCell` 兼容 `&self` 渲染）。
+    math_cache: RefCell<HashMap<MathCacheKey, Option<MathImage>>>,
+    /// Mermaid SVG 栅格化缓存。
+    mermaid_cache: RefCell<HashMap<MermaidCacheKey, Option<Arc<gpui::RenderImage>>>>,
     _input_sub: Subscription,
 }
 
@@ -108,6 +146,8 @@ impl MarkdownEditorView {
             preview_task: None,
             load_task: None,
             preview_scroll: ScrollHandle::new(),
+            math_cache: RefCell::new(HashMap::new()),
+            mermaid_cache: RefCell::new(HashMap::new()),
             _input_sub: input_sub,
         };
         if let Ok(path) = std::env::var("QRAFT_GPUI_MARKDOWN_SAMPLE") {
@@ -338,6 +378,7 @@ impl MarkdownEditorView {
     #[allow(clippy::too_many_lines)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
+        let dpr = window.scale_factor();
         let toolbar = self.toolbar(lang, cx);
 
         let title = self.path.as_ref().map_or_else(
@@ -411,7 +452,11 @@ impl MarkdownEditorView {
                         .flex_col()
                         .gap(px(10.))
                         .p(px(18.))
-                        .children(self.blocks.iter().map(|block| render_block(block, cx))),
+                        .children(
+                            self.blocks
+                                .iter()
+                                .map(|block| render_block(self, block, dpr, cx)),
+                        ),
                 )
                 .into_any_element()
         };
@@ -697,8 +742,13 @@ fn divider(color: gpui::Hsla) -> AnyElement {
 }
 
 /// 渲染单个预览块。
-#[allow(clippy::too_many_lines)]
-fn render_block(block: &Block, cx: &Context<ToolView>) -> AnyElement {
+#[allow(clippy::too_many_lines, clippy::cast_precision_loss)] // 图像像素尺寸 < 2^23
+fn render_block(
+    view: &MarkdownEditorView,
+    block: &Block,
+    dpr: f32,
+    cx: &Context<ToolView>,
+) -> AnyElement {
     let theme = cx.theme();
     let foreground = theme.foreground;
     let muted = theme.muted_foreground;
@@ -719,25 +769,30 @@ fn render_block(block: &Block, cx: &Context<ToolView>) -> AnyElement {
             inline_element(runs, 13., FontWeight::NORMAL, foreground, &mono, cx)
         }
         Block::Code { language, text } => {
-            let mut block = div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .rounded(px(6.))
-                .bg(theme.accent)
-                .p(px(10.))
-                .font_family(mono)
-                .text_size(px(12.))
-                .text_color(foreground);
-            if !language.is_empty() {
-                block = block.child(
-                    div()
-                        .text_size(px(10.))
-                        .text_color(muted)
-                        .child(language.to_uppercase()),
-                );
+            if language.eq_ignore_ascii_case("mermaid")
+                && let Some(image) = mermaid_image(view, text, dpr, cx)
+            {
+                // SVG 的固有尺寸可能远大于分栏宽度；按比例缩到可视框内，
+                // 避免大图撑满预览并压掉后面的块。
+                let size = image.size(0);
+                let raw_w = size.width.0.max(1) as f32 / dpr;
+                let raw_h = size.height.0.max(1) as f32 / dpr;
+                let scale = (640.0 / raw_w).min(520.0 / raw_h).min(1.0);
+                return div()
+                    .flex()
+                    .w_full()
+                    .justify_center()
+                    .p(px(6.))
+                    .child(
+                        img(image)
+                            .w(px(raw_w * scale))
+                            .h(px(raw_h * scale))
+                            .object_fit(gpui::ObjectFit::Contain)
+                            .max_w_full(),
+                    )
+                    .into_any_element();
             }
-            block.child(StyledText::new(text.clone())).into_any_element()
+            code_block(language, text, cx)
         }
         Block::Quote(inner) => div()
             .flex()
@@ -746,7 +801,7 @@ fn render_block(block: &Block, cx: &Context<ToolView>) -> AnyElement {
             .border_l_3()
             .border_color(theme.primary.opacity(0.4))
             .pl(px(12.))
-            .children(inner.iter().map(|block| render_block(block, cx)))
+            .children(inner.iter().map(|block| render_block(view, block, dpr, cx)))
             .into_any_element(),
         Block::List {
             ordered,
@@ -796,7 +851,7 @@ fn render_block(block: &Block, cx: &Context<ToolView>) -> AnyElement {
                         .flex()
                         .flex_col()
                         .gap(px(4.))
-                        .children(item.blocks.iter().map(|block| render_block(block, cx))),
+                        .children(item.blocks.iter().map(|block| render_block(view, block, dpr, cx))),
                 );
                 list = list.child(row);
             }
@@ -840,6 +895,7 @@ fn render_block(block: &Block, cx: &Context<ToolView>) -> AnyElement {
             .w_full()
             .bg(theme.border)
             .into_any_element(),
+        Block::Math { latex } => render_math(view, latex, dpr, cx),
         Block::Html(html) => div()
             .rounded(px(6.))
             .bg(theme.accent)
@@ -850,6 +906,142 @@ fn render_block(block: &Block, cx: &Context<ToolView>) -> AnyElement {
             .child(html.clone())
             .into_any_element(),
     }
+}
+
+/// 行间公式：按（公式 / 字号 / DPI / 前景色）缓存栅格化结果；失败回退源码。
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn render_math(
+    view: &MarkdownEditorView,
+    latex: &str,
+    dpr: f32,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let color = theme.foreground;
+    let rgba: gpui::Rgba = color.into();
+    let key = MathCacheKey {
+        latex: latex.to_string(),
+        font_bits: MATH_FONT_SIZE.to_bits(),
+        dpr_bits: dpr.to_bits(),
+        color: [
+            (rgba.r * 255.0).round() as u8,
+            (rgba.g * 255.0).round() as u8,
+            (rgba.b * 255.0).round() as u8,
+            (rgba.a * 255.0).round() as u8,
+        ],
+    };
+    let cached = {
+        let mut cache = view.math_cache.borrow_mut();
+        if cache.len() >= MATH_CACHE_MAX && !cache.contains_key(&key) {
+            cache.clear();
+        }
+        cache
+            .entry(key)
+            .or_insert_with(|| {
+                ratex_gpui::render::render_latex(latex, MATH_FONT_SIZE, dpr, color).map(
+                    |rendered| MathImage {
+                        image: rendered.image,
+                        width: rendered.width,
+                        height: rendered.height,
+                    },
+                )
+            })
+            .clone()
+    };
+
+    cached.map_or_else(
+        || {
+            div()
+                .rounded(px(6.))
+                .bg(theme.accent)
+                .p(px(8.))
+                .font_family(theme.mono_font_family.clone())
+                .text_size(px(12.))
+                .text_color(theme.muted_foreground)
+                .child(format!("$$\n{latex}\n$$"))
+                .into_any_element()
+        },
+        |math| {
+            div()
+                .flex()
+                .w_full()
+                .justify_center()
+                .py(px(4.))
+                .child(
+                    img(math.image)
+                        .w(px(math.width))
+                        .h(px(math.height))
+                        .max_w_full(),
+                )
+                .into_any_element()
+        },
+    )
+}
+
+/// 代码块外观（Mermaid 渲染失败时也复用它显示源码）。
+fn code_block(language: &str, text: &str, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    let mut block = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .rounded(px(6.))
+        .bg(theme.accent)
+        .p(px(10.))
+        .font_family(theme.mono_font_family.clone())
+        .text_size(px(12.))
+        .text_color(theme.foreground);
+    if !language.is_empty() {
+        block = block.child(
+            div()
+                .text_size(px(10.))
+                .text_color(theme.muted_foreground)
+                .child(language.to_uppercase()),
+        );
+    }
+    block
+        .child(StyledText::new(text.to_string()))
+        .into_any_element()
+}
+
+/// gpui 的 SVG 栅格化器（系统字体表只加载一次）。
+fn svg_renderer() -> &'static gpui::SvgRenderer {
+    static RENDERER: std::sync::OnceLock<gpui::SvgRenderer> = std::sync::OnceLock::new();
+    RENDERER.get_or_init(|| {
+        gpui::SvgRenderer::new(Arc::new(gpui::assets::AllAssets))
+    })
+}
+
+/// Mermaid 围栏 → SVG（纯 Rust 渲染）→ RenderImage；按源码/明暗/DPI 缓存。
+fn mermaid_image(
+    view: &MarkdownEditorView,
+    source: &str,
+    dpr: f32,
+    cx: &Context<ToolView>,
+) -> Option<Arc<gpui::RenderImage>> {
+    let dark = cx.theme().background.l < 0.5;
+    let key = MermaidCacheKey {
+        source: source.to_string(),
+        dark,
+        dpr_bits: dpr.to_bits(),
+    };
+    let mut cache = view.mermaid_cache.borrow_mut();
+    if cache.len() >= MATH_CACHE_MAX && !cache.contains_key(&key) {
+        cache.clear();
+    }
+    cache
+        .entry(key)
+        .or_insert_with(|| {
+            let theme = if dark {
+                mermaid_svg::Theme::dark()
+            } else {
+                mermaid_svg::Theme::default()
+            };
+            mermaid_svg::render_with(source, &theme)
+                .ok()
+                .and_then(|svg| svg_renderer().render_single_frame(svg.as_bytes(), dpr).ok())
+        })
+        .clone()
 }
 
 fn table_cell(text: &str, header: bool, cx: &Context<ToolView>) -> AnyElement {
@@ -1020,7 +1212,37 @@ fn file_name(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{prefix_lines_text, wrap_text};
+    use super::{MATH_FONT_SIZE, prefix_lines_text, wrap_text};
+
+    #[test]
+    fn display_math_rasterizes_and_invalid_latex_falls_back() {
+        let rendered = ratex_gpui::render::render_latex(
+            r"\frac{1}{2}",
+            MATH_FONT_SIZE,
+            1.0,
+            gpui::black(),
+        )
+        .expect("valid LaTeX should rasterize");
+        assert!(rendered.width > 0.0, "width={}", rendered.width);
+        assert!(rendered.height > 0.0, "height={}", rendered.height);
+        assert!(
+            ratex_gpui::render::render_latex(r"\frac{1}{", MATH_FONT_SIZE, 1.0, gpui::black())
+                .is_none(),
+            "invalid LaTeX must fall back to source"
+        );
+    }
+
+    #[test]
+    fn mermaid_flowchart_renders_to_raster_image() {
+        let svg = mermaid_svg::render("graph TD\n    A[Start] --> B[End]\n")
+            .expect("valid Mermaid should produce SVG");
+        assert!(svg.starts_with("<svg"));
+        let image = super::svg_renderer()
+            .render_single_frame(svg.as_bytes(), 1.0)
+            .expect("SVG should rasterize");
+        assert!(image.size(0).width.0 > 0, "{:?}", image.size(0));
+        assert!(image.size(0).height.0 > 0, "{:?}", image.size(0));
+    }
 
     #[test]
     fn wrap_without_selection_selects_placeholder() {

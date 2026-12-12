@@ -1,4 +1,4 @@
-//! 外部链接打开（Windows `ShellExecuteW`）。
+//! 外部链接打开（Windows `ShellExecuteW` / macOS `open` / Linux `xdg-open`）。
 //!
 //! 与 Tauri `app_open_external` 同一语义：只打开 `https://` / `http://` 链接，
 //! 其余 scheme 一律拒绝，避免被网页内容诱导执行本地程序。
@@ -37,7 +37,18 @@ pub fn open_external(url: &str) -> bool {
         // ShellExecuteW 返回 > 32 表示成功。
         result as isize > 32
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(url).spawn().is_ok()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         false
     }

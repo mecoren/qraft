@@ -3941,7 +3941,7 @@ impl QraftShell {
             self.apply_font_list(&fonts, window, cx);
             self.fonts_loaded = true;
         }
-        #[cfg(not(test))]
+        #[cfg(all(not(test), windows))]
         {
             self.fonts_loading = true;
             self.fonts_task = Some(cx.spawn_in(window, async move |this, async_cx| {
@@ -3956,6 +3956,14 @@ impl QraftShell {
                     cx.notify();
                 });
             }));
+        }
+        // macOS/Linux 的 gpui 字体表已经来自系统字体服务（CoreText/fontconfig），
+        // 直接同步读取即可；不需要再维护一套平台枚举。
+        #[cfg(all(not(test), not(windows)))]
+        {
+            let fonts = cx.text_system().all_font_names();
+            self.apply_font_list(&fonts, window, cx);
+            self.fonts_loaded = true;
         }
     }
 
@@ -5808,6 +5816,137 @@ mod tests {
             window.draw(cx).clear(cx);
             assert!(!editor_test_state(&shell, cx).0, "Esc 应关闭查找栏");
         });
+
+        unsafe { std::env::remove_var("QRAFT_GPUI_EDITOR_WORKSPACE") };
+    }
+
+    /// 选中下一次 / 全部出现、行命令与多光标输入的主路径。
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)] // 一个用例覆盖 6 条命令，拆开重复搭建窗口
+    fn editor_multi_cursor_select_next_and_select_all(cx: &mut TestAppContext) {
+        fn prepare(
+            cx: &mut TestAppContext,
+            any: gpui::AnyWindowHandle,
+            shell: &Entity<QraftShell>,
+            text: &str,
+            language: Option<&str>,
+        ) {
+            let _ = cx.update_window(any, |_, window, cx| {
+                shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+                let tool = shell
+                    .read(cx)
+                    .tool_view()
+                    .expect("text editor view")
+                    .clone();
+                tool.update(cx, |view, cx| {
+                    view.editor_new_tab(window, cx);
+                    if let Some(language) = language {
+                        view.editor_test_set_language(language);
+                    }
+                    view.editor_test_set_text_cursor(text, 0, window, cx);
+                });
+                window.draw(cx).clear(cx);
+                tool.update(cx, |view, cx| view.editor_test_focus(window, cx));
+            });
+        }
+        fn text_now(
+            cx: &mut TestAppContext,
+            any: gpui::AnyWindowHandle,
+            shell: &Entity<QraftShell>,
+        ) -> String {
+            cx.update_window(any, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                shell
+                    .read(cx)
+                    .tool_view()
+                    .expect("text editor view")
+                    .read(cx)
+                    .editor_test_text(cx)
+            })
+            .expect("read editor text")
+        }
+        fn selection_now(
+            cx: &mut TestAppContext,
+            any: gpui::AnyWindowHandle,
+            shell: &Entity<QraftShell>,
+        ) -> Option<std::ops::Range<usize>> {
+            cx.update_window(any, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                shell
+                    .read(cx)
+                    .tool_view()
+                    .expect("text editor view")
+                    .read(cx)
+                    .editor_test_selection(cx)
+            })
+            .expect("read editor selection")
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        // SAFETY: 该变量仅编辑器读写；用例串行控制（无其它用例打开编辑器）。
+        unsafe { std::env::set_var("QRAFT_GPUI_EDITOR_WORKSPACE", &workspace) };
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        #[cfg(target_os = "macos")]
+        let (select_next, select_all, delete_line, move_down, select_all_text, toggle_comment) = (
+            "cmd-d",
+            "cmd-shift-l",
+            "cmd-shift-k",
+            "ctrl-cmd-down",
+            "cmd-a",
+            "cmd-/",
+        );
+        #[cfg(not(target_os = "macos"))]
+        let (select_next, select_all, delete_line, move_down, select_all_text, toggle_comment) = (
+            "ctrl-d",
+            "ctrl-shift-l",
+            "ctrl-shift-k",
+            "alt-down",
+            "ctrl-a",
+            "ctrl-/",
+        );
+
+        prepare(cx, any, &shell, "foo bar foo baz foo", None);
+        cx.simulate_keystrokes(any, select_next);
+        cx.simulate_keystrokes(any, select_next);
+        assert_eq!(
+            selection_now(cx, any, &shell),
+            Some(0..3),
+            "活动选区保持第一处，追加的第二处靠输入结果验证"
+        );
+        cx.simulate_input(any, "X");
+        assert_eq!(
+            text_now(cx, any, &shell),
+            "X bar X baz foo",
+            "选中下一次出现应追加多光标"
+        );
+
+        prepare(cx, any, &shell, "foo bar foo baz foo", None);
+        cx.simulate_keystrokes(any, select_all);
+        cx.simulate_input(any, "Y");
+        assert_eq!(
+            text_now(cx, any, &shell),
+            "Y bar Y baz Y",
+            "选中全部出现应覆盖三处"
+        );
+
+        // 行命令同样走 action 分发：删行、下移、按语言注释。
+        prepare(cx, any, &shell, "a\nb\nc", None);
+        cx.simulate_keystrokes(any, delete_line);
+        assert_eq!(text_now(cx, any, &shell), "b\nc", "删除行应移除当前行");
+        cx.simulate_keystrokes(any, move_down);
+        assert_eq!(text_now(cx, any, &shell), "c\nb", "下移行应与下一行交换");
+
+        prepare(cx, any, &shell, "fn main() {}\nlet x = 1;", Some("rust"));
+        cx.simulate_keystrokes(any, select_all_text);
+        cx.simulate_keystrokes(any, toggle_comment);
+        assert_eq!(
+            text_now(cx, any, &shell),
+            "// fn main() {}\n// let x = 1;",
+            "切换注释应按 rust 语言加行注释"
+        );
 
         unsafe { std::env::remove_var("QRAFT_GPUI_EDITOR_WORKSPACE") };
     }

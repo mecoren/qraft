@@ -15,9 +15,9 @@ publish = false
 name = "qraft-gpui"
 path = "src/main.rs"
 
-# Windows 优先交付。macOS/Linux 在 M8 前是可编译平台 stub（不链接 GPUI），
-# 这样 CI 的非 Windows job 不依赖 Vulkan/X11 系统库，也不会因为平台缺失变红。
-[target.'cfg(windows)'.dependencies]
+# 三平台共用依赖。Windows / macOS / Linux 都编译完整 GPUI 壳；平台专有 API
+# 在源码里用 cfg 分支隔离，Windows 专有 crate 放在文件末尾的 target 段。
+[dependencies]
 # 唯一直接依赖：gpui-kit 把 gpui-pre / gpui-base / gpui-component 钉在同一组版本上。
 # 不要直接依赖 gpui-pre：升级时三者必须一起动。
 gpui = { package = "gpui-kit", version = "=0.12.0", features = ["syntect"] }
@@ -48,6 +48,10 @@ toml = { version = "0.8", features = ["preserve_order"] }
 quick-xml = "0.38"
 # Markdown / PDF / Office 阅读器（第十八轮恢复的目录入口）。
 pulldown-cmark = "0.13"
+# Markdown 行间公式：RaTeX（KaTeX 移植）→ RenderImage；只要渲染层，不带公式编辑器。
+ratex-gpui = { version = "0.4", default-features = false }
+# Markdown Mermaid 围栏：纯 Rust → SVG（23 种图）；再经 gpui SvgRenderer 栅格化。
+mermaid-svg = "0.8"
 lopdf = "0.48"
 calamine = "0.40"
 # docx/pptx 只需要 deflate：不启用 bzip2/zstd/lzma/aes，避免无谓的体积与攻击面。
@@ -89,7 +93,18 @@ jmespath = "0.5"
 regex = "1"
 # Regex Lab 解释树 / 错误位置（与 Tauri 侧 regex_lab 同一解析器）。
 regex-syntax = "0.8"
-# 单实例命名 mutex 与「已在运行」提示框；只在 Windows 目标编译。
+# 更新检查（GitHub Releases latest.json）；仅出网到更新源，符合本地优先白名单。
+image-webp = "0.2.5"
+minisign-verify = "0.3"
+ureq = "2"
+
+# 单实例：非 Windows 用文件锁（Windows 用命名 mutex，见下方 target 段）。
+[target.'cfg(not(windows))'.dependencies]
+fs2 = "0.4"
+
+# Windows 专有：单实例命名 mutex、DWM/Mica、DirectWrite 字体枚举、
+# Media Foundation 视频解码、资源管理器定位。
+[target.'cfg(windows)'.dependencies]
 # raw-window-handle 用于取 HWND 设置 DWM 暗色（Mica 跟随显式暗色调色板）。
 raw-window-handle = "0.6"
 windows = { version = "0.61", features = [
@@ -106,10 +121,6 @@ windows = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_HiDpi",
 ] }
-# 更新检查（GitHub Releases latest.json）；仅出网到更新源，符合本地优先白名单。
-image-webp = "0.2.5"
-minisign-verify = "0.3"
-ureq = "2"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -118,7 +129,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-[target.'cfg(windows)'.dev-dependencies]
+[dev-dependencies]
 # 同一包在测试构建里启用 test-support；正常二进制不受影响。
 gpui = { package = "gpui-kit", version = "=0.12.0", features = ["test-support", "syntect"] }
 tempfile = "3.10"

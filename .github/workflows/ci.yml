@@ -144,9 +144,12 @@ jobs:
         working-directory: ./apps/desktop-gpui
         run: cargo test --locked
 
-  gpui-linux-stub:
-    name: GPUI (Linux stub)
+  gpui-linux:
+    name: GPUI (Linux)
     runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -154,19 +157,64 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Rust cache (GPUI stub)
+      - name: Rust cache (GPUI Linux)
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop-gpui -> target
-          key: gpui-linux-stub
+          key: gpui-linux
 
-      # GPUI 依赖只在 cfg(windows) 下引入；Linux 编译的是 main.rs 的平台 stub，
-      # 因此不需要 Vulkan/X11 系统库。
-      - name: Check platform stub
+      # GPUI 的 X11/Wayland 后端与字体/输入法依赖。与 Zed 的 Linux CI 同口径。
+      - name: Install GPUI system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev \
+            libxcb1-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-shape0-dev \
+            libxcb-xkb-dev libxcb-composite0-dev libxcb-damage0-dev \
+            libxcb-render0-dev libxcb-sync-dev libxcb-shm0-dev \
+            libfontconfig1-dev libfreetype6-dev libasound2-dev libssl-dev
+
+      - name: Format
         working-directory: ./apps/desktop-gpui
-        run: cargo check --locked
+        run: cargo fmt --check
 
-      - name: Test platform stub
+      - name: Clippy
+        working-directory: ./apps/desktop-gpui
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        working-directory: ./apps/desktop-gpui
+        run: cargo test --locked
+
+  gpui-macos:
+    name: GPUI (macOS)
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache (GPUI macOS)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-gpui -> target
+          key: gpui-macos
+
+      - name: Format
+        working-directory: ./apps/desktop-gpui
+        run: cargo fmt --check
+
+      - name: Clippy
+        working-directory: ./apps/desktop-gpui
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
         working-directory: ./apps/desktop-gpui
         run: cargo test --locked
 
