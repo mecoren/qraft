@@ -463,21 +463,54 @@ fn sheet_body(
     let row_count = sheet.rows.len();
     let rows = sheet.rows.clone();
     let theme_copy = *theme;
+    // 按内容估算列宽（有上限），避免固定 96px 把所有长内容都截断。
+    let column_count = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let widths: Vec<f32> = (0..column_count)
+        .map(|index| {
+            let chars = rows
+                .iter()
+                .take(2000)
+                .filter_map(|cells| cells.get(index))
+                .map(|cell| cell.chars().count())
+                .max()
+                .unwrap_or(0);
+            ((chars as f32).mul_add(7.2, 24.0)).clamp(96.0, 320.0)
+        })
+        .collect();
+    let mut header = row().w_full().h(24.0);
+    for (index, width) in widths.iter().enumerate() {
+        header = header.child(
+            rune::el()
+                .w(*width)
+                .h(24.0)
+                .px(8.0)
+                .items_center()
+                .fill(theme.muted)
+                .border_sides([0.0, 1.0, 1.0, 0.0], theme.border)
+                .child(
+                    rune::text(column_letter(index))
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                ),
+        );
+    }
     let table = col()
         .key("office-sheet-rows")
         .w_full()
         .growth(GrowthSpec::default())
-        .virtual_rows(
+        .child(header)
+        .child(col().w_full().growth(GrowthSpec::default()).virtual_rows(
             row_count,
             24.0,
             |_: &QraftApp, row_index| std::borrow::Cow::Owned(format!("office-row-{row_index}")),
             move |_: &QraftApp, row_index| {
                 let cells = &rows[row_index];
                 let mut line = row().w_full().h(24.0);
-                for cell in cells {
+                for (index, cell) in cells.iter().enumerate() {
+                    let width = widths.get(index).copied().unwrap_or(96.0);
                     let mut cell_el = rune::el()
+                        .w(width)
                         .h(24.0)
-                        .min_w(96.0)
                         .px(8.0)
                         .items_center()
                         .border_sides([0.0, 1.0, 1.0, 0.0], theme_copy.border)
@@ -494,7 +527,7 @@ fn sheet_body(
                 }
                 line
             },
-        );
+        ));
     let mut stats_line = row().items_center().gap(10.0).px(8.0).py(4.0).child(
         rune::text(format!(
             "{} {} × {} {}",
@@ -1255,6 +1288,18 @@ fn loading_state(theme: &Theme, lang: Lang) -> El {
         ),
         theme,
     )
+}
+
+/// 列字母表头：0 → A，25 → Z，26 → AA（与 Excel 一致）。
+fn column_letter(index: usize) -> String {
+    let mut value = index + 1;
+    let mut letters = String::new();
+    while value > 0 {
+        let digit = (value - 1) % 26;
+        letters.insert(0, char::from(b'A' + u8::try_from(digit).unwrap_or(0)));
+        value = (value - 1) / 26;
+    }
+    letters
 }
 
 fn empty_state(icon: &'static rune::Icon, title: &str, hint: &str, theme: &Theme) -> El {

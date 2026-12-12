@@ -159,9 +159,8 @@ pub struct QraftApp {
     pub next_toast: u64,
     pub next_toast_timer: u64,
     pub handle: Option<AppHandle<QraftApp>>,
-    /// 剪贴板建议（工具 id + 原因），由窗口激活时刷新。
-    pub clipboard_tool: Option<&'static str>,
-    pub clipboard_reason: Option<String>,
+    /// 剪贴板建议（最多 3 条：工具 id + 原因），由窗口激活时刷新。
+    pub clipboard_detections: Vec<crate::logic::clipboard_detect::Detection>,
     /// 触发建议的剪贴板原文，打开建议工具时填入输入框。
     pub clipboard_text: String,
     /// 命令面板当前选中项。
@@ -218,6 +217,8 @@ pub struct QraftApp {
     pub popout: bool,
     /// 用户已请求关闭窗口，正在逐个确认脏标签。
     pub close_requested: bool,
+    /// Markdown 有未保存更改，关闭前等待确认。
+    pub markdown_close_pending: bool,
 }
 
 /// 全局搜索文本模式的选项与替换输入。
@@ -284,8 +285,7 @@ impl Default for QraftApp {
             next_toast: 1,
             next_toast_timer: 1,
             handle: None,
-            clipboard_tool: None,
-            clipboard_reason: None,
+            clipboard_detections: Vec::new(),
             clipboard_text: String::new(),
             palette_selected: None,
             search_feature_mode: true,
@@ -315,6 +315,7 @@ impl Default for QraftApp {
             shortcut_recorders,
             popout: false,
             close_requested: false,
+            markdown_close_pending: false,
         }
     }
 }
@@ -717,12 +718,9 @@ impl QraftApp {
     }
 
     /// 打开剪贴板建议的工具并填入剪贴板文本。
-    pub fn open_clipboard_suggestion(&mut self) {
-        let Some(tool_id) = self.clipboard_tool.take() else {
-            return;
-        };
+    pub fn open_clipboard_suggestion(&mut self, tool_id: &'static str) {
         let text = std::mem::take(&mut self.clipboard_text);
-        self.clipboard_reason = None;
+        self.clipboard_detections.clear();
         self.open_tool(tool_id);
         if !text.is_empty() {
             let state = self.tool_state(tool_id);
@@ -827,8 +825,14 @@ impl QraftApp {
                 tx.focus_when_shown("input", true);
             }
             "history" => self.open_page(Page::History),
-            "settings" => self.open_overlay(Overlay::Settings),
-            "about" => self.open_overlay(Overlay::About),
+            "settings" => {
+                self.open_overlay(Overlay::Settings);
+                tx.focus_when_shown("settings-close", true);
+            }
+            "about" => {
+                self.open_overlay(Overlay::About);
+                tx.focus_when_shown("about-close", true);
+            }
             "clear" if self.overlay.is_none() => crate::tools::clear_current(self),
             "copy_output" if self.overlay.is_none() && self.page == Page::Tool => {
                 crate::tools::copy_output(self, tx);
@@ -861,8 +865,13 @@ impl QraftApp {
         true
     }
 
-    /// 窗口关闭请求：有脏标签时先弹出保存确认（逐个处理），全部处理完再关闭。
+    /// 窗口关闭请求：先确认 Markdown 草稿，再逐个确认文本编辑器脏标签。
     fn on_close_request(app: &mut Self, _tx: &mut Tx) -> rune::CloseResponse {
+        if crate::tools::documents::markdown_dirty(app) {
+            app.close_requested = true;
+            app.markdown_close_pending = true;
+            return rune::CloseResponse::Defer;
+        }
         if let Some(index) = crate::tools::editor::first_dirty_tab(app) {
             app.close_requested = true;
             app.editor.pending_close = Some(index);
@@ -1033,6 +1042,7 @@ impl QraftApp {
             }
             Key::Command('a') if primary && shift && self.prefs.shortcut_is_default("about") => {
                 self.open_overlay(Overlay::About);
+                tx.focus_when_shown("about-close", true);
                 true
             }
             Key::Command('l')
@@ -1084,6 +1094,7 @@ impl QraftApp {
             }
             Key::Command(',') if primary && self.prefs.shortcut_is_default("settings") => {
                 self.open_overlay(Overlay::Settings);
+                tx.focus_when_shown("settings-close", true);
                 true
             }
             _ => false,
@@ -1091,54 +1102,53 @@ impl QraftApp {
     }
 }
 
+/// 检测原因 i18n 键 → 当前语言文案（剪贴板条与命令面板共用）。
+pub fn detection_reason(lang: crate::i18n::Lang, key: &str) -> String {
+    match key {
+        "chrome.detect.reason_pem" => bi(
+            lang,
+            "剪贴板是一张证书",
+            "The clipboard holds a certificate",
+        ),
+        "chrome.detect.reason_key_pem" => bi(
+            lang,
+            "剪贴板是一段 PEM 密钥",
+            "The clipboard holds a PEM key",
+        ),
+        "chrome.detect.reason_jwt" => bi(lang, "剪贴板是一个 JWT", "The clipboard holds a JWT"),
+        "chrome.detect.reason_timestamp" => bi(
+            lang,
+            "剪贴板像时间戳",
+            "The clipboard looks like a timestamp",
+        ),
+        "chrome.detect.reason_hash" => {
+            bi(lang, "剪贴板像哈希值", "The clipboard looks like a hash")
+        }
+        "chrome.detect.reason_url" => bi(lang, "剪贴板是一个 URL", "The clipboard holds a URL"),
+        "chrome.detect.reason_json" => bi(lang, "剪贴板是 JSON", "The clipboard holds JSON"),
+        "chrome.detect.reason_base64" => {
+            bi(lang, "剪贴板像 Base64", "The clipboard looks like Base64")
+        }
+        "chrome.detect.reason_url_encoded" => bi(
+            lang,
+            "剪贴板像 URL 编码文本",
+            "The clipboard looks URL-encoded",
+        ),
+        _ => bi(lang, "检测到可处理的内容", "Clipboard content detected"),
+    }
+    .to_string()
+}
+
 /// 剪贴板建议条。
-fn clipboard_bar(app: &QraftApp, theme: &Theme, tool_id: &'static str) -> El {
+fn clipboard_bar(
+    app: &QraftApp,
+    theme: &Theme,
+    detection: crate::logic::clipboard_detect::Detection,
+) -> El {
     let lang = app.lang;
+    let tool_id = detection.tool_id;
     let entry = crate::catalog::by_id(tool_id);
-    let reason = app.clipboard_reason.as_deref().map_or_else(
-        || bi(lang, "检测到可处理的内容", "Clipboard content detected").to_string(),
-        |key| {
-            match key {
-                "chrome.detect.reason_pem" => bi(
-                    lang,
-                    "剪贴板是一张证书",
-                    "The clipboard holds a certificate",
-                ),
-                "chrome.detect.reason_key_pem" => bi(
-                    lang,
-                    "剪贴板是一段 PEM 密钥",
-                    "The clipboard holds a PEM key",
-                ),
-                "chrome.detect.reason_jwt" => {
-                    bi(lang, "剪贴板是一个 JWT", "The clipboard holds a JWT")
-                }
-                "chrome.detect.reason_timestamp" => bi(
-                    lang,
-                    "剪贴板像时间戳",
-                    "The clipboard looks like a timestamp",
-                ),
-                "chrome.detect.reason_hash" => {
-                    bi(lang, "剪贴板像哈希值", "The clipboard looks like a hash")
-                }
-                "chrome.detect.reason_url" => {
-                    bi(lang, "剪贴板是一个 URL", "The clipboard holds a URL")
-                }
-                "chrome.detect.reason_json" => {
-                    bi(lang, "剪贴板是 JSON", "The clipboard holds JSON")
-                }
-                "chrome.detect.reason_base64" => {
-                    bi(lang, "剪贴板像 Base64", "The clipboard looks like Base64")
-                }
-                "chrome.detect.reason_url_encoded" => bi(
-                    lang,
-                    "剪贴板像 URL 编码文本",
-                    "The clipboard looks URL-encoded",
-                ),
-                _ => bi(lang, "检测到可处理的内容", "Clipboard content detected"),
-            }
-            .to_string()
-        },
-    );
+    let reason = detection_reason(lang, detection.reason);
     let name = entry.map_or(tool_id, |entry| crate::catalog::name(entry, lang));
     rune::row()
         .key("clipboard-bar")
@@ -1166,7 +1176,7 @@ fn clipboard_bar(app: &QraftApp, theme: &Theme, tool_id: &'static str) -> El {
                 .radius(4.0)
                 .fill(theme.primary)
                 .cursor(rune::Cursor::Pointer)
-                .on_press(|app: &mut QraftApp| app.open_clipboard_suggestion())
+                .on_press(move |app: &mut QraftApp| app.open_clipboard_suggestion(tool_id))
                 .child(
                     rune::text(bi(lang, "打开", "Open"))
                         .font(ui::small())
@@ -1184,8 +1194,7 @@ fn clipboard_bar(app: &QraftApp, theme: &Theme, tool_id: &'static str) -> El {
                 .radius(4.0)
                 .hover(theme.foreground.alpha(0.08))
                 .on_press(|app: &mut QraftApp| {
-                    app.clipboard_tool = None;
-                    app.clipboard_reason = None;
+                    app.clipboard_detections.clear();
                     app.clipboard_text.clear();
                 })
                 .child(glyph(
@@ -1280,13 +1289,13 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         .child(main);
 
     // 剪贴板建议条只在内容列上方，不横跨侧栏（对齐 GPUI RegionKind::Content）。
-    let main = if let Some(tool_id) = app.clipboard_tool {
+    let main = if let Some(detection) = app.clipboard_detections.first() {
         col()
             .grow(1.0)
             .min_h(0.0)
             .min_w(0.0)
             .w_full()
-            .child(clipboard_bar(app, theme, tool_id))
+            .child(clipboard_bar(app, theme, *detection))
             .child(page)
     } else {
         page
@@ -1321,15 +1330,13 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             if focused && app.prefs.smart_detection {
                 tx.read_clipboard(|app: &mut QraftApp, content, _tx| {
                     let text = content.text().to_string();
-                    let detection = crate::logic::clipboard_detect::detect(&text);
-                    if let Some(first) = detection.first() {
-                        app.clipboard_tool = Some(first.tool_id);
-                        app.clipboard_reason = Some(first.reason.to_string());
-                        app.clipboard_text = text;
-                    } else {
-                        app.clipboard_tool = None;
-                        app.clipboard_reason = None;
+                    let detections = crate::logic::clipboard_detect::detect(&text);
+                    if detections.is_empty() {
+                        app.clipboard_detections.clear();
                         app.clipboard_text.clear();
+                    } else {
+                        app.clipboard_detections = detections;
+                        app.clipboard_text = text;
                     }
                 });
             }

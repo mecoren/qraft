@@ -23,7 +23,7 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit) -> El {
         .items_end()
         // 绝对铺满的容器在 rune 里按内容盒计算，padding 会把卡片推到窗口外；
         // 用绘制偏移把右下角收进 20px（命中测试随子元素一起偏移）。
-        .offset(-40.0, -20.0)
+        .offset(-20.0, -20.0)
         .gap(8.0);
 
     for toast in &app.toasts {
