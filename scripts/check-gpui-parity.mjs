@@ -1,0 +1,138 @@
+#!/usr/bin/env node
+/**
+ * Qraft 双壳（Tauri ↔ GPUI）对齐度校验。
+ *
+ * 聚合以下可自动验证的契约，任一失败即退出码 1：
+ * - 版本单一来源：`apps/desktop/package.json` 与三处 Cargo.toml / tauri.conf.json 一致
+ * - 工具注册表：目录条目与 GPUI `tool_views!` 数量/ID 一致（复用 check-gpui-tools）
+ * - 生成物：theme / i18n / catalog 与源一致（复用 gen-*-gpui-* --check）
+ * - 台账：`01-ui-parity-inventory.md` 覆盖全部工具且 ID 唯一（复用 check-gpui-ledger）
+ * - CI：Windows / Linux / macOS 三个 GPUI job 都跑 fmt / clippy / test
+ * - 文档口径：便携版说明的工具数与注册表一致
+ *
+ * 输出即对标检查报告；CI 与本地门禁共用。
+ */
+import { readFileSync, existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const results = [];
+
+function read(path) {
+  const absolute = resolve(root, path);
+  if (!existsSync(absolute)) throw new Error(`缺少文件：${path}`);
+  return readFileSync(absolute, 'utf8');
+}
+
+function check(name, run) {
+  try {
+    results.push({ name, ok: true, detail: run() });
+  } catch (error) {
+    results.push({ name, ok: false, detail: error.message });
+  }
+}
+
+function runNode(script, args = []) {
+  const result = spawnSync(process.execPath, [resolve(root, 'scripts', script), ...args], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  if (result.status !== 0) {
+    const output = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim();
+    throw new Error(output || `${script} 退出码 ${result.status}`);
+  }
+  return (result.stdout ?? '').trim();
+}
+
+/** 从 Cargo.toml 取 `[workspace.package]` 或 `[package]` 的 version。 */
+function cargoVersion(path, section) {
+  const source = read(path);
+  const start = source.indexOf(`[${section}]`);
+  if (start === -1) throw new Error(`${path} 缺少 [${section}]`);
+  const next = source.indexOf('\n[', start + 1);
+  const block = source.slice(start, next === -1 ? undefined : next);
+  const match = block.match(/^version\s*=\s*"([^"]+)"/m);
+  if (!match) throw new Error(`${path} 缺少 version`);
+  return match[1];
+}
+
+check('版本单一来源', () => {
+  const expected = JSON.parse(read('apps/desktop/package.json')).version;
+  const versions = {
+    'package.json': expected,
+    'tauri.conf.json': JSON.parse(read('apps/desktop/src-tauri/tauri.conf.json')).version,
+    'Cargo.toml [workspace.package]': cargoVersion('Cargo.toml', 'workspace.package'),
+    'src-tauri/Cargo.toml': cargoVersion('apps/desktop/src-tauri/Cargo.toml', 'package'),
+    'desktop-gpui/Cargo.toml': cargoVersion('apps/desktop-gpui/Cargo.toml', 'package'),
+    'desktop-rune/Cargo.toml': cargoVersion('apps/desktop-rune/Cargo.toml', 'package'),
+  };
+  const mismatched = Object.entries(versions).filter(([, version]) => version !== expected);
+  if (mismatched.length > 0) {
+    throw new Error(
+      mismatched.map(([path, version]) => `${path}=${version}`).join(' / ') + `，期望 ${expected}`,
+    );
+  }
+  return `${expected}（6 处一致）`;
+});
+
+let toolCount = 0;
+
+check('工具注册表', () => {
+  const output = runNode('check-gpui-tools.mjs');
+  const match = output.match(/(\d+) registered, (\d+) expected/);
+  if (!match) throw new Error(`无法解析输出：${output}`);
+  toolCount = Number(match[1]);
+  return output;
+});
+
+check('生成物 theme/i18n/catalog', () => {
+  for (const script of ['gen-gpui-theme.mjs', 'gen-gpui-i18n.mjs', 'gen-gpui-catalog.mjs']) {
+    runNode(script, ['--check']);
+  }
+  return 'theme / i18n / catalog 与源一致';
+});
+
+check('能力台账', () => {
+  const output = runNode('check-gpui-ledger.mjs');
+  const coverage = output.match(/覆盖工具：(\d+\/\d+)/);
+  if (!coverage) throw new Error(`无法解析输出：${output}`);
+  if (coverage[1].split('/')[0] !== coverage[1].split('/')[1]) {
+    throw new Error(`工具覆盖不完整：${coverage[1]}`);
+  }
+  return `台账 ${coverage[1]}，ID 唯一`;
+});
+
+check('CI 三平台 GPUI', () => {
+  const workflow = read('.github/workflows/ci.yml');
+  for (const job of ['gpui-windows:', 'gpui-linux:', 'gpui-macos:']) {
+    const start = workflow.indexOf(`  ${job}`);
+    if (start === -1) throw new Error(`缺少 job ${job}`);
+    // 下一个顶格 job 键（恰好两个空格 + 名称 + 冒号），步骤行缩进更深不会误伤。
+    const rest = workflow.slice(start + job.length + 2);
+    const end = rest.search(/\n {2}[a-z][\w-]*:/);
+    const block = rest.slice(0, end === -1 ? undefined : end);
+    for (const step of ['cargo fmt --check', 'cargo clippy', 'cargo test --locked']) {
+      if (!block.includes(step)) throw new Error(`${job} 缺少 ${step}`);
+    }
+  }
+  return 'Windows / Linux / macOS 均跑 fmt + clippy + test';
+});
+
+check('便携版文档口径', () => {
+  const readme = read('prd/gpui-migration/PORTABLE-README.md');
+  if (toolCount === 0) throw new Error('工具数未知');
+  if (!readme.includes(`${toolCount} 个工具`)) {
+    throw new Error(`文档未写「${toolCount} 个工具」`);
+  }
+  return `${toolCount} 个工具`;
+});
+
+for (const result of results) {
+  console.log(`${result.ok ? '✓' : '✗'} ${result.name}：${result.detail}`);
+}
+
+const failed = results.filter((result) => !result.ok);
+console.log(`\n对齐度：${results.length - failed.length}/${results.length} 项通过`);
+process.exit(failed.length === 0 ? 0 : 1);

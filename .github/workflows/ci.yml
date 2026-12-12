@@ -132,6 +132,9 @@ jobs:
           node scripts/gen-gpui-catalog.mjs --check
           node scripts/check-gpui-ledger.mjs
 
+      - name: Cross-shell parity
+        run: node scripts/check-gpui-parity.mjs
+
       - name: Format
         working-directory: ./apps/desktop-gpui
         run: cargo fmt --check
