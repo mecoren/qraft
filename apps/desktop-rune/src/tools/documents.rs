@@ -133,6 +133,10 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
         state.document_ext.clone_from(&extension);
         state.page_index = 0;
         state.pdf_page_png = None;
+        state.pdf_page_images.clear();
+        state.pdf_pending.clear();
+        state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
+        state.pdf_generation = state.pdf_generation.wrapping_add(1);
         state.sheet_index = 0;
         state.slide_index = 0;
         state.error = None;
@@ -158,8 +162,14 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
                         state.page_index = 0;
                         state.sheet_index = 0;
                         state.slide_index = 0;
+                        let continuous = state.pdf_continuous && is_pdf;
+                        state.pdf_page_images.clear();
+                        state.pdf_pending.clear();
+                        state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
+                        state.pdf_generation = state.pdf_generation.wrapping_add(1);
                         refresh_derived_text(state);
                         if is_pdf
+                            && !continuous
                             && let (Some(handle), Some(path)) = (app_handle, state.file.clone())
                         {
                             render_pdf_page_async(&handle, &path, 0, state.pdf_zoom);
@@ -293,8 +303,11 @@ pub fn show_pdf_page(app: &mut QraftApp, index: usize) {
         return;
     };
     state.page_index = index;
-    state.pdf_page_png = None;
     refresh_derived_text(state);
+    if state.pdf_continuous {
+        return;
+    }
+    state.pdf_page_png = None;
     let path = state.file.clone();
     let zoom = state.pdf_zoom;
     if let (Some(handle), Some(path)) = (handle, path) {
@@ -302,16 +315,177 @@ pub fn show_pdf_page(app: &mut QraftApp, index: usize) {
     }
 }
 
-/// 切换 PDF 渲染缩放并重绘当前页。
+/// 切换 PDF 渲染缩放并重绘（单页或连续页；连续页清空位图后由可视行按需重渲染）。
 pub fn set_pdf_zoom(app: &mut QraftApp, zoom: f32) {
-    let index = {
+    let (index, continuous) = {
         let Some(state) = app.tools.get_mut("pdf_editor") else {
             return;
         };
         state.pdf_zoom = zoom.clamp(0.5, 4.0);
+        (state.page_index, state.pdf_continuous)
+    };
+    if continuous {
+        reset_pdf_continuous(app);
+        request_pdf_pages(app, index.saturating_sub(1)..index.saturating_add(2));
+    } else {
+        show_pdf_page(app, index);
+    }
+}
+
+/// 单页 / 连续页切换。
+pub fn set_pdf_continuous(app: &mut QraftApp, continuous: bool) {
+    let index = {
+        let Some(state) = app.tools.get_mut("pdf_editor") else {
+            return;
+        };
+        if state.pdf_continuous == continuous {
+            return;
+        }
+        state.pdf_continuous = continuous;
+        if !continuous {
+            state.pdf_generation = state.pdf_generation.wrapping_add(1);
+            state.pdf_page_images.clear();
+            state.pdf_pending.clear();
+            state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
+        }
         state.page_index
     };
-    show_pdf_page(app, index);
+    if continuous {
+        reset_pdf_continuous(app);
+        request_pdf_pages(app, index.saturating_sub(1)..index.saturating_add(2));
+    } else {
+        show_pdf_page(app, index);
+    }
+}
+
+/// 作废连续页代次并清空位图（缩放 / 模式切换 / 重载文件）。
+fn reset_pdf_continuous(app: &mut QraftApp) {
+    let Some(state) = app.tools.get_mut("pdf_editor") else {
+        return;
+    };
+    state.pdf_generation = state.pdf_generation.wrapping_add(1);
+    state.pdf_page_images.clear();
+    state.pdf_pending.clear();
+    state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
+}
+
+/// 连续页可视范围：按需渲染可见页，并释放远离视口的页缓存。
+///
+/// 只保留视口附近 4 页的位图，滚动时内存与可视窗口同阶（对齐 Tauri pdfjs 只渲染可见页）。
+/// 返回 `true` 表示位图集合发生变化（视图需要重跑）。
+pub fn request_pdf_pages(app: &mut QraftApp, range: std::ops::Range<usize>) -> bool {
+    let mut changed = false;
+    let mut to_render = Vec::new();
+    let (path, zoom, generation) = {
+        let Some(state) = app.tools.get_mut("pdf_editor") else {
+            return false;
+        };
+        if !state.pdf_continuous {
+            return false;
+        }
+        let Some(LoadedDocument::Pdf(doc)) = state.document.as_ref() else {
+            return false;
+        };
+        let end = range.end.min(doc.page_count);
+        if range.start >= end {
+            return false;
+        }
+
+        // 释放远离视口的页，连续滚动时内存只与可视窗口同阶。
+        let keep_start = range.start.saturating_sub(4);
+        let keep_end = end.saturating_add(4);
+        let dropped: Vec<usize> = state
+            .pdf_page_images
+            .keys()
+            .copied()
+            .filter(|index| *index < keep_start || *index >= keep_end)
+            .collect();
+        if !dropped.is_empty() {
+            for index in dropped {
+                state.pdf_page_images.remove(&index);
+            }
+            state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
+            changed = true;
+        }
+
+        for index in range.start..end {
+            if state.pdf_page_images.contains_key(&index) || state.pdf_pending.contains(&index) {
+                continue;
+            }
+            state.pdf_pending.insert(index);
+            to_render.push(index);
+        }
+        (state.file.clone(), state.pdf_zoom, state.pdf_generation)
+    };
+    let Some(handle) = app.handle.clone() else {
+        mark_pdf_pending_failed(app, &to_render);
+        return changed;
+    };
+    let Some(path) = path else {
+        mark_pdf_pending_failed(app, &to_render);
+        return changed;
+    };
+    if !to_render.is_empty() {
+        changed = true;
+    }
+    for index in to_render {
+        spawn_pdf_page_render(&handle, &path, index, zoom, generation);
+    }
+    changed
+}
+
+/// 没有后台句柄/路径时，把已登记的待渲染页撤回，下次可见时再试。
+fn mark_pdf_pending_failed(app: &mut QraftApp, indices: &[usize]) {
+    if let Some(state) = app.tools.get_mut("pdf_editor") {
+        for index in indices {
+            state.pdf_pending.remove(index);
+        }
+    }
+}
+
+/// 后台渲染连续页中的一页；完成后写回位图并按代次丢弃过期结果。
+fn spawn_pdf_page_render(
+    handle: &rune::AppHandle<QraftApp>,
+    path: &Path,
+    index: usize,
+    zoom: f32,
+    generation: u64,
+) {
+    let worker = handle.clone();
+    let path = path.to_path_buf();
+    let spawned = rune::task::spawn("qraft pdf continuous page", move || {
+        let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            render_pdf_page(&path, index, zoom)
+        }));
+        worker.update(move |app, tx| {
+            let Some(state) = app.tools.get_mut("pdf_editor") else {
+                return;
+            };
+            if state.pdf_generation != generation {
+                return;
+            }
+            state.pdf_pending.remove(&index);
+            match rendered {
+                Ok(Ok(png)) => {
+                    if state.pdf_continuous {
+                        state.pdf_page_images.insert(index, png);
+                        state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
+                    }
+                }
+                Ok(Err(error)) => state.status = Some(error),
+                Err(_) => state.status = Some("pdf render panicked".to_string()),
+            }
+            tx.instant();
+        });
+    });
+    if spawned.is_err() {
+        handle.update(move |app: &mut QraftApp, _tx| {
+            if let Some(state) = app.tools.get_mut("pdf_editor") {
+                state.pdf_pending.remove(&index);
+                state.status = Some("page render worker failed to start".to_string());
+            }
+        });
+    }
 }
 
 /// 导出当前页位图为 PNG。
@@ -911,8 +1085,8 @@ mod tests {
         assert_eq!(blocks.len(), 2);
     }
 
-    #[test]
-    fn loads_minimal_pdf() {
+    /// 构造一页的最小 PDF（多个用例共用的夹具）。
+    fn minimal_pdf_bytes() -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
         let mut doc = Document::with_version("1.5");
@@ -951,6 +1125,12 @@ mod tests {
         doc.trailer.set("Root", catalog_id);
         let mut bytes = Vec::new();
         doc.save_to(&mut bytes).expect("save pdf");
+        bytes
+    }
+
+    #[test]
+    fn loads_minimal_pdf() {
+        let bytes = minimal_pdf_bytes();
 
         let doc = load_pdf(&bytes, Lang::ZhCn).expect("load pdf");
         assert_eq!(doc.page_count, 1);
@@ -967,6 +1147,48 @@ mod tests {
         let png = render_pdf_page(&path, 0, 1.5).expect("render page");
         assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn pdf_continuous_mode_renders_virtual_rows() {
+        let mut app = crate::app::QraftApp::default();
+        app.current_tool = Some("pdf_editor");
+        app.page = crate::app::Page::Tool;
+        let doc = load_pdf(&minimal_pdf_bytes(), Lang::ZhCn).expect("pdf");
+        let state = app.tool_state("pdf_editor");
+        state.document = Some(LoadedDocument::Pdf(doc));
+        state.pdf_continuous = true;
+
+        let mut runtime = rune::Runtime::new(
+            app,
+            crate::app::view,
+            (1200.0, 800.0),
+            rune::Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        assert!(
+            runtime.find("pdf-continuous-rows").is_some(),
+            "continuous PDF view did not render"
+        );
+    }
+
+    #[test]
+    fn pdf_continuous_toggle_resets_page_cache() {
+        let mut app = crate::app::QraftApp::default();
+        {
+            let state = app.tool_state("pdf_editor");
+            state.pdf_zoom = 2.0;
+            state.pdf_page_images.insert(0, vec![1, 2, 3]);
+        }
+        set_pdf_continuous(&mut app, true);
+        let state = app.tools.get("pdf_editor").expect("pdf state");
+        assert!(state.pdf_continuous);
+        assert!(state.pdf_page_images.is_empty());
+        assert_eq!(state.pdf_zoom, 2.0);
+        set_pdf_continuous(&mut app, false);
+        let state = app.tools.get("pdf_editor").expect("pdf state");
+        assert!(!state.pdf_continuous);
+        assert!(state.pdf_page_images.is_empty());
     }
 
     #[test]

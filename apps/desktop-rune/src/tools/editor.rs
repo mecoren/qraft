@@ -191,6 +191,10 @@ pub struct EditorWorkspace {
     pub mtime_checked: Option<std::time::Instant>,
     /// 「全部标签」下拉是否展开。
     pub tabs_menu_open: bool,
+    /// 正在拖拽的标签下标。
+    pub tab_drag: Option<usize>,
+    /// 拖拽落点标签下标（高亮提示）。
+    pub tab_drop: Option<usize>,
 }
 
 impl Default for EditorWorkspace {
@@ -212,6 +216,8 @@ impl Default for EditorWorkspace {
             external_change: None,
             mtime_checked: None,
             tabs_menu_open: false,
+            tab_drag: None,
+            tab_drop: None,
         }
     }
 }
@@ -891,6 +897,51 @@ pub fn toggle_pin(app: &mut QraftApp, index: usize) {
         app.editor.active = position;
     }
     sync_prefs(app);
+}
+
+/// 拖拽重排标签：把 `from` 移到 `to`；固定区仍稳定排在前面（与 `toggle_pin` 同约束）。
+pub fn reorder_tab(app: &mut QraftApp, from: usize, to: usize) {
+    if from >= app.editor.tabs.len() || to >= app.editor.tabs.len() || from == to {
+        return;
+    }
+    let active_id = app.editor.active_tab().map(|tab| tab.id);
+    let tab = app.editor.tabs.remove(from);
+    let to = to.min(app.editor.tabs.len());
+    app.editor.tabs.insert(to, tab);
+    let mut pinned: Vec<EditorTab> = Vec::new();
+    let mut normal: Vec<EditorTab> = Vec::new();
+    for tab in app.editor.tabs.drain(..) {
+        if tab.pinned {
+            pinned.push(tab);
+        } else {
+            normal.push(tab);
+        }
+    }
+    pinned.extend(normal);
+    app.editor.tabs = pinned;
+    if let Some(active_id) = active_id
+        && let Some(position) = app.editor.tabs.iter().position(|tab| tab.id == active_id)
+    {
+        app.editor.active = position;
+    }
+    sync_prefs(app);
+}
+
+/// 命中测试：窗口横坐标 `x` 对应的标签下标（取中心点最近者）。
+///
+/// `rects` 是上一帧标签条各标签的窗口矩形（`Cx::window_layout`），水平滚动后仍然准确。
+pub fn tab_index_in(rects: &[(usize, [f32; 4])], x: f32) -> usize {
+    let mut best = rects.first().map_or(0, |(index, _)| *index);
+    let mut best_distance = f32::INFINITY;
+    for (index, rect) in rects {
+        let center = rect[2].mul_add(0.5, rect[0]);
+        let distance = (x - center).abs();
+        if distance < best_distance {
+            best_distance = distance;
+            best = *index;
+        }
+    }
+    best
 }
 
 /// 第一个有未保存修改的标签（窗口关闭流程逐个确认）。
@@ -2187,6 +2238,52 @@ pub fn ignore_external(app: &mut QraftApp) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reorder_tab_moves_unpinned_after_target_center() {
+        let dir = std::env::temp_dir().join(format!(
+            "qraft-rune-reorder-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        crate::prefs::set_test_data_dir(dir.clone());
+
+        let mut app = crate::app::QraftApp::default();
+        let lang = app.lang;
+        for (id, pinned) in [(1, false), (2, false), (3, false)] {
+            let mut tab = EditorTab::untitled(id, id as usize, lang);
+            tab.pinned = pinned;
+            app.editor.tabs.push(tab);
+        }
+        app.editor.active = 0;
+        reorder_tab(&mut app, 0, 2);
+        let ids: Vec<u64> = app.editor.tabs.iter().map(|tab| tab.id).collect();
+        assert_eq!(ids, vec![2, 3, 1], "活动标签随拖动跟随");
+        assert_eq!(app.editor.tabs[app.editor.active].id, 1);
+
+        // 固定标签保持在最前：把未固定标签拖到固定区前会被稳定分区拉回。
+        app.editor.tabs[0].pinned = true;
+        reorder_tab(&mut app, 2, 0);
+        let ids: Vec<u64> = app.editor.tabs.iter().map(|tab| tab.id).collect();
+        assert_eq!(ids, vec![2, 1, 3]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tab_index_in_picks_nearest_center() {
+        let rects = [
+            (0, [100.0, 0.0, 90.0, 24.0]),
+            (1, [200.0, 0.0, 90.0, 24.0]),
+            (2, [300.0, 0.0, 90.0, 24.0]),
+        ];
+        assert_eq!(tab_index_in(&rects, 0.0), 0);
+        assert_eq!(tab_index_in(&rects, 200.0), 1);
+        assert_eq!(tab_index_in(&rects, 999.0), 2);
+        assert_eq!(tab_index_in(&[], 120.0), 0, "空矩形表退回第一个标签");
+    }
 
     #[test]
     fn tab_overflow_appears_from_six_tabs() {

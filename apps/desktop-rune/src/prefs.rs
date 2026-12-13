@@ -57,6 +57,8 @@ pub struct Prefs {
     /// 可录制快捷键（动作 → Shortcut 字符串）；缺省走内置表。
     pub shortcuts: std::collections::BTreeMap<String, String>,
     pub window: Option<WindowState>,
+    /// popout 独立窗口的位置/尺寸（与主窗口分开持久化）。
+    pub popout_window: Option<WindowState>,
     /// 文本编辑器上次打开的标签（路径）与活动下标。
     pub editor_tabs: Vec<String>,
     pub editor_active: usize,
@@ -87,6 +89,7 @@ impl Default for Prefs {
             editor_current_line: false,
             shortcuts: std::collections::BTreeMap::new(),
             window: None,
+            popout_window: None,
             editor_tabs: Vec::new(),
             editor_active: 0,
             editor_folders: Vec::new(),

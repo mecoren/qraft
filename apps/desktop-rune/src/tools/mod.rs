@@ -8,6 +8,7 @@
 mod tests;
 
 pub mod backend;
+pub mod batch;
 pub mod documents;
 pub mod editor;
 pub mod editor_tree;
@@ -134,6 +135,16 @@ pub struct ToolState {
     pub pdf_page_png: Option<Vec<u8>>,
     /// PDF 渲染缩放（0.75 / 1.0 / 1.5 / 2.0）。
     pub pdf_zoom: f32,
+    /// 连续页模式：所有页纵向排列并可滚动。
+    pub pdf_continuous: bool,
+    /// 连续页已渲染的页位图（只保留可视窗口附近，滚动时按需重渲染）。
+    pub pdf_page_images: std::collections::BTreeMap<usize, Vec<u8>>,
+    /// 连续页正在渲染的页（去重用）。
+    pub pdf_pending: std::collections::BTreeSet<usize>,
+    /// 连续页位图版本（增删/重渲染后让虚拟列表重挂可视行）。
+    pub pdf_images_version: u64,
+    /// 连续页渲染代次（缩放/重载后旧任务作废）。
+    pub pdf_generation: u64,
     pub sheet_index: usize,
     pub slide_index: usize,
     /// Markdown 最近一次保存的正文（脏标记）。
@@ -161,6 +172,14 @@ pub struct ToolState {
     pub json_tree_expanded: std::collections::BTreeSet<String>,
     /// JSON 历史下拉是否展开。
     pub json_history_open: bool,
+    /// 图片工具批量队列（转换器 / PNG 压缩器）。
+    pub batch: Vec<batch::BatchItem>,
+    /// 批量任务是否运行中。
+    pub batch_running: bool,
+    /// 批量任务取消标志。
+    pub batch_cancel: Option<Arc<AtomicBool>>,
+    /// 队列代次：清空/重建后旧任务结果作废。
+    pub batch_token: u64,
 }
 
 impl ToolState {
@@ -219,6 +238,11 @@ impl ToolState {
             page_index: 0,
             pdf_page_png: None,
             pdf_zoom: 1.5,
+            pdf_continuous: false,
+            pdf_page_images: std::collections::BTreeMap::new(),
+            pdf_pending: std::collections::BTreeSet::new(),
+            pdf_images_version: 0,
+            pdf_generation: 0,
             sheet_index: 0,
             slide_index: 0,
             saved_text: String::new(),
@@ -241,6 +265,10 @@ impl ToolState {
             compare: None,
             json_tree_expanded: std::collections::BTreeSet::new(),
             json_history_open: false,
+            batch: Vec::new(),
+            batch_running: false,
+            batch_cancel: None,
+            batch_token: 0,
         }
     }
 
@@ -309,6 +337,12 @@ impl ToolState {
             doc.text.clear();
             doc.output.clear();
         }
+        if let Some(cancel) = self.batch_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.batch.clear();
+        self.batch_running = false;
+        self.batch_token = self.batch_token.wrapping_add(1);
     }
 
     /// 取消正在执行的任务；旧代次的结果会被丢弃。
