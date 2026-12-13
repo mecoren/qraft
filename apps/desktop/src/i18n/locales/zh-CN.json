@@ -55,7 +55,11 @@
     },
     "common": {
       "cancel": "取消",
-      "confirm": "确定"
+      "confirm": "确定",
+      "item_count": {
+        "one": "{{count}} 项",
+        "other": "{{count}} 项"
+      }
     },
     "toast": {
       "copied": "已复制到剪贴板",

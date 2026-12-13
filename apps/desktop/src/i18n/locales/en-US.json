@@ -55,7 +55,11 @@
     },
     "common": {
       "cancel": "Cancel",
-      "confirm": "Confirm"
+      "confirm": "Confirm",
+      "item_count": {
+        "one": "{{count}} item",
+        "other": "{{count}} items"
+      }
     },
     "toast": {
       "copied": "Copied to clipboard",

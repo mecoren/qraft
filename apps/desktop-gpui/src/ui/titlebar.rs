@@ -237,6 +237,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             .flex_row()
             .child(control_button(
                 "window-minimize",
+                i18n::t(lang, "chrome.window.minimize"),
                 WindowControlArea::Min,
                 IconName::WindowMinimize,
                 theme.secondary_hover,
@@ -248,6 +249,11 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     "window-restore"
                 } else {
                     "window-maximize"
+                },
+                if maximized {
+                    i18n::t(lang, "chrome.window.restore")
+                } else {
+                    i18n::t(lang, "chrome.window.maximize")
                 },
                 WindowControlArea::Max,
                 if maximized {
@@ -261,6 +267,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             ))
             .child(control_button(
                 "window-close",
+                i18n::t(lang, "chrome.window.close"),
                 WindowControlArea::Close,
                 IconName::WindowClose,
                 theme.danger,
@@ -565,12 +572,42 @@ fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
                     view.editor_toggle_sidebar(cx);
                 },
             ))
+            .separator()
+            .item(make(
+                i18n::t(lang, "chrome.editor_menu.fold"),
+                "Ctrl+Shift+[".to_string(),
+                |view: &mut ToolView, _window, cx| {
+                    view.editor_fold_at_cursor(cx);
+                },
+            ))
+            .item(make(
+                i18n::t(lang, "chrome.editor_menu.unfold"),
+                "Ctrl+Shift+]".to_string(),
+                |view: &mut ToolView, _window, cx| {
+                    view.editor_unfold_at_cursor(cx);
+                },
+            ))
+            .item(make(
+                i18n::t(lang, "chrome.editor_menu.fold_all"),
+                "Ctrl+Alt+[".to_string(),
+                |view: &mut ToolView, _window, cx| {
+                    view.editor_fold_all(cx);
+                },
+            ))
+            .item(make(
+                i18n::t(lang, "chrome.editor_menu.unfold_all"),
+                "Ctrl+Alt+]".to_string(),
+                |view: &mut ToolView, _window, cx| {
+                    view.editor_unfold_all(cx);
+                },
+            ))
         })
 }
 
 /// 单个窗控按钮。命中区与图标都由平台负责，只有悬停/按下反馈是自绘的。
 fn control_button(
     id: &'static str,
+    label: &'static str,
     area: WindowControlArea,
     icon: IconName,
     hover_background: Hsla,
@@ -580,6 +617,8 @@ fn control_button(
     div()
         .id(id)
         .test_support()
+        .role(gpui::Role::Button)
+        .aria_label(label)
         .flex_shrink_0()
         .w(px(CONTROL_WIDTH))
         .h(px(CONTROL_HEIGHT))

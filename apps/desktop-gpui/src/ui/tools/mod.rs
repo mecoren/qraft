@@ -347,6 +347,34 @@ impl ToolView {
         }
     }
 
+    /// 文本编辑器菜单动作转发：折叠光标所在行。
+    pub fn editor_fold_at_cursor(&mut self, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.fold_at_cursor(cx);
+        }
+    }
+
+    /// 文本编辑器菜单动作转发：展开光标所在折叠。
+    pub fn editor_unfold_at_cursor(&mut self, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.unfold_at_cursor(cx);
+        }
+    }
+
+    /// 文本编辑器菜单动作转发：折叠全部。
+    pub fn editor_fold_all(&mut self, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.fold_all(cx);
+        }
+    }
+
+    /// 文本编辑器菜单动作转发：展开全部。
+    pub fn editor_unfold_all(&mut self, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.unfold_all(cx);
+        }
+    }
+
     /// 全局「切换字符命名风格」：只对文本编辑器生效。
     pub fn editor_cycle_naming_case(
         &mut self,
@@ -514,6 +542,21 @@ impl ToolView {
     pub fn editor_test_set_language(&mut self, language: &str) {
         if let Self::TextEditor(view) = self {
             view.test_set_language(language);
+        }
+    }
+
+    /// 无头测试：折叠全部候选区域。
+    pub fn editor_test_fold_all(&mut self, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.test_fold_all(cx);
+        }
+    }
+
+    /// 无头测试：活动编辑器的折叠候选数。
+    pub fn editor_test_fold_candidates(&self, cx: &gpui::App) -> usize {
+        match self {
+            Self::TextEditor(view) => view.test_fold_candidates(cx),
+            _ => 0,
         }
     }
 

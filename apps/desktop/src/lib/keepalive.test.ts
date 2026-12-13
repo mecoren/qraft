@@ -4,6 +4,10 @@ import { MAX_KEEPALIVE_SLOTS, pushVisited, totalSlots } from './keepalive';
 describe('pushVisited(LRU keepalive 容量管理)', () => {
   // 下述用例的 a/b/c/d 均为轻工具(catalog 无 heavy 标记或未知 id → 1 名额)
 
+  it('默认容量固定为 8 个名额', () => {
+    expect(MAX_KEEPALIVE_SLOTS).toBe(8);
+  });
+
   it('新工具追加到末尾', () => {
     expect(pushVisited(['a', 'b'], 'c', 8)).toEqual(['a', 'b', 'c']);
   });
@@ -41,7 +45,7 @@ describe('名额制容量(重型工具 ×2)', () => {
     expect(totalSlots([HEAVY, LIGHT])).toBe(3);
   });
 
-  it('同样 10 名额:6 个重工具(12 名额)只留最近 5 个', () => {
+  it('同样 8 名额:6 个重工具(12 名额)只留最近 4 个', () => {
     const heavies = [
       HEAVY,
       HEAVY_2,
@@ -54,9 +58,9 @@ describe('名额制容量(重型工具 ×2)', () => {
     for (const id of heavies) {
       visited = pushVisited(visited, id, MAX_KEEPALIVE_SLOTS);
     }
-    // 12 名额 > 10:最旧的 HEAVY 被淘汰,剩 5 个重工具恰好 10 名额
-    expect(visited).toEqual(heavies.slice(1));
-    expect(totalSlots(visited)).toBe(10);
+    // 12 名额 > 8:最旧的两个 HEAVY 被淘汰,剩 4 个重工具恰好 8 名额
+    expect(visited).toEqual(heavies.slice(2));
+    expect(totalSlots(visited)).toBe(8);
   });
 
   it('混驻场景:重+轻组合按总名额淘汰最旧', () => {

@@ -2,8 +2,8 @@
 //!
 //! Tauri 的收藏 / 最近使用 / 主题 / 侧栏状态存在 `WebView2` `localStorage`；
 //! GPUI 不能读 localStorage 作为主存储，因此用同目录 `prefs.json`。
-//! Tauri 启动时会把当前 `localStorage` 快照写入 `config.json` 的
-//! `tool_prefs.shell_ui`；GPUI 首次没有 `prefs.json` 时从该快照导入一次。
+//! 两侧通过 `config.json` 的 `tool_prefs.shell_ui` 快照同步：快照带
+//! `updatedAt` / `source`，启动时采用更新时间较新的一份，保存时写回。
 //! 解析失败一律回退默认值，不阻塞启动，也不改写 Tauri 已发布的数据文件。
 
 use std::collections::HashMap;
@@ -54,6 +54,12 @@ pub struct Prefs {
     /// 预留：窗口 label → 尺寸/位置；M1 窗口态落地后使用。
     #[serde(default)]
     pub windows: HashMap<String, serde_json::Value>,
+    /// 最后修改时间（Unix 毫秒），用于与 Tauri 快照做最后写入者胜出。
+    #[serde(default)]
+    pub updated_at: u64,
+    /// 最后写入方：gpui / tauri；空字符串按旧数据兼容处理。
+    #[serde(default)]
+    pub source: String,
 }
 
 const fn prefs_version() -> u32 {
@@ -97,6 +103,8 @@ impl Default for Prefs {
             font_scale: default_font_scale(),
             font_weight: default_font_weight(),
             windows: HashMap::new(),
+            updated_at: 0,
+            source: String::new(),
         }
     }
 }
@@ -128,7 +136,7 @@ impl Prefs {
 /// Tauri 写入 `config.json` 的跨壳偏好快照（`tool_prefs.shell_ui`）。
 ///
 /// 字段全部可选：旧版本可能只写其中一部分，缺失项保持 GPUI 默认值。
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 struct ShellPrefsSnapshot {
     favorites: Vec<String>,
@@ -142,10 +150,12 @@ struct ShellPrefsSnapshot {
     font_mono: String,
     font_scale: String,
     font_weight: String,
+    updated_at: u64,
+    source: String,
 }
 
 impl Prefs {
-    /// 从 Tauri 的跨壳快照构造偏好；空字段回退默认值。
+    /// 从共享快照构造偏好；空字段回退默认值。
     #[allow(clippy::field_reassign_with_default)]
     fn from_snapshot(snapshot: ShellPrefsSnapshot) -> Self {
         let mut prefs = Self::default();
@@ -168,45 +178,130 @@ impl Prefs {
         if !snapshot.font_weight.is_empty() {
             prefs.font_weight = snapshot.font_weight;
         }
+        prefs.updated_at = snapshot.updated_at;
+        prefs.source = if snapshot.source.is_empty() {
+            "tauri".to_string()
+        } else {
+            snapshot.source
+        };
         prefs
+    }
+
+    /// 序列化为共享快照；`updatedAt` / `source` 由保存路径盖章。
+    fn to_snapshot(&self) -> ShellPrefsSnapshot {
+        ShellPrefsSnapshot {
+            favorites: self.favorites.clone(),
+            recents: self.recents.clone(),
+            sidebar_collapsed: self.sidebar_collapsed,
+            expanded_categories: self.expanded_categories.clone(),
+            smart_detection: self.smart_detection,
+            palette: self.palette.clone(),
+            theme_mode: self.theme_mode.clone(),
+            font_ui: self.font_ui.clone(),
+            font_mono: self.font_mono.clone(),
+            font_scale: self.font_scale.clone(),
+            font_weight: self.font_weight.clone(),
+            updated_at: self.updated_at,
+            source: self.source.clone(),
+        }
     }
 }
 
-/// 读取 Tauri 写入 `config.json` 的 `tool_prefs.shell_ui` 快照。
-#[cfg(not(test))]
-fn import_from_config() -> Option<Prefs> {
-    let raw = std::fs::read_to_string(qraft_runtime::paths::config_path()).ok()?;
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+/// 读取 `config.json` 的 `tool_prefs.shell_ui` 快照。
+fn import_from_config_path(path: &Path) -> Option<Prefs> {
+    let raw = std::fs::read_to_string(path).ok()?;
     let config: serde_json::Value = serde_json::from_str(&raw).ok()?;
     let snapshot = config.get("tool_prefs")?.get("shell_ui")?;
     let snapshot: ShellPrefsSnapshot = serde_json::from_value(snapshot.clone()).ok()?;
     Some(Prefs::from_snapshot(snapshot))
 }
 
-/// 测试构建不读真实用户配置，避免把开发机偏好带进用例。
-#[cfg(test)]
-const fn import_from_config() -> Option<Prefs> {
-    None
+/// 把 GPUI 偏好写入共享快照；已有更新快照时让位，避免旧值覆盖新值。
+fn sync_snapshot_to_config_path(path: &Path, data: &Prefs) {
+    let Ok(snapshot) = serde_json::to_value(data.to_snapshot()) else {
+        return;
+    };
+    let mut config = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if !config.is_object() {
+        config = serde_json::json!({});
+    }
+    let existing = config
+        .get("tool_prefs")
+        .and_then(|value| value.get("shell_ui"))
+        .and_then(|value| value.get("updatedAt"))
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    if data.updated_at < existing {
+        return;
+    }
+    let Some(root) = config.as_object_mut() else {
+        return;
+    };
+    let tool_prefs = root
+        .entry("tool_prefs")
+        .or_insert_with(|| serde_json::json!({}));
+    if !tool_prefs.is_object() {
+        *tool_prefs = serde_json::json!({});
+    }
+    if let Some(map) = tool_prefs.as_object_mut() {
+        map.insert("shell_ui".to_string(), snapshot);
+    }
+    let Ok(json) = serde_json::to_vec_pretty(&config) else {
+        return;
+    };
+    write_atomic(path, &json, None);
 }
 
 /// 带路径的偏好存储；写盘为同目录临时文件 + rename。
 pub struct PrefsStore {
     path: PathBuf,
+    config_path: Option<PathBuf>,
     data: Prefs,
 }
 
 impl PrefsStore {
-    /// 读取 `prefs.json`；不存在或解析失败时回退默认值。
+    /// 读取 `prefs.json`；本地与共享快照谁更新用谁。
     ///
     /// 解析失败的文件不会被覆盖，除非调用方显式 `save()`；启动路径应保持
     /// 只读，避免把用户的半截文件当成默认值写回。
     pub fn load(path: impl Into<PathBuf>) -> Self {
+        let config_path = if cfg!(test) {
+            None
+        } else {
+            Some(qraft_runtime::paths::config_path())
+        };
+        Self::load_with_config(path, config_path)
+    }
+
+    /// 测试/多档案入口：显式指定共享 `config.json` 路径。
+    pub fn load_with_config(path: impl Into<PathBuf>, config_path: Option<PathBuf>) -> Self {
         let path = path.into();
-        let data = std::fs::read_to_string(&path)
+        let local = std::fs::read_to_string(&path)
             .ok()
-            .and_then(|raw| serde_json::from_str::<Prefs>(&raw).ok())
-            .or_else(import_from_config)
-            .unwrap_or_default();
-        Self { path, data }
+            .and_then(|raw| serde_json::from_str::<Prefs>(&raw).ok());
+        let imported = config_path.as_deref().and_then(import_from_config_path);
+        let data = match (local, imported) {
+            (Some(local), Some(imported)) if imported.updated_at > local.updated_at => imported,
+            (Some(local), _) => local,
+            (None, Some(imported)) => imported,
+            (None, None) => Prefs::default(),
+        };
+        Self {
+            path,
+            config_path,
+            data,
+        }
     }
 
     pub const fn data(&self) -> &Prefs {
@@ -224,10 +319,12 @@ impl PrefsStore {
 
     /// 原子写盘；失败只记日志，不阻断 UI。
     pub fn save(&self) {
-        let Ok(json) = serde_json::to_vec_pretty(&self.data) else {
+        let data = self.stamped();
+        let Ok(json) = serde_json::to_vec_pretty(&data) else {
             return;
         };
         write_atomic(&self.path, &json, None);
+        self.sync_config(&data);
     }
 
     /// 后台写盘：调用方在 UI 事件里使用，避免每次点击偏好都同步落盘。
@@ -239,14 +336,37 @@ impl PrefsStore {
 
         static SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
 
-        let Ok(json) = serde_json::to_vec_pretty(&self.data) else {
+        let data = self.stamped();
+        let Ok(json) = serde_json::to_vec_pretty(&data) else {
             return;
         };
         let path = self.path.clone();
+        let config_path = self.config_path.clone();
         let seq = SAVE_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
         std::thread::spawn(move || {
             write_atomic(&path, &json, Some((&SAVE_SEQ, seq)));
+            // 代次已被更新写超越时，连共享快照也放弃，避免旧值后写。
+            if SAVE_SEQ.load(Ordering::SeqCst) != seq {
+                return;
+            }
+            if let Some(config_path) = config_path {
+                sync_snapshot_to_config_path(&config_path, &data);
+            }
         });
+    }
+
+    /// 保存时盖章：每次写盘都刷新 `updatedAt`，让另一侧能判断新旧。
+    fn stamped(&self) -> Prefs {
+        let mut data = self.data.clone();
+        data.updated_at = now_ms();
+        data.source = "gpui".to_string();
+        data
+    }
+
+    fn sync_config(&self, data: &Prefs) {
+        if let Some(path) = self.config_path.as_deref() {
+            sync_snapshot_to_config_path(path, data);
+        }
     }
 }
 
@@ -327,6 +447,8 @@ mod tests {
             font_mono: "JetBrains Mono".to_string(),
             font_scale: "large".to_string(),
             font_weight: "semibold".to_string(),
+            updated_at: 42,
+            source: "tauri".to_string(),
         });
         assert_eq!(prefs.favorites, vec!["base64_codec"]);
         assert_eq!(prefs.recents.len(), MAX_RECENTS);
@@ -337,6 +459,8 @@ mod tests {
         assert_eq!(prefs.font_ui, "Inter");
         assert_eq!(prefs.font_scale, "large");
         assert_eq!(prefs.font_weight, "semibold");
+        assert_eq!(prefs.updated_at, 42);
+        assert_eq!(prefs.source, "tauri");
 
         let empty = Prefs::from_snapshot(ShellPrefsSnapshot::default());
         assert_eq!(empty.palette, "daylight");
@@ -361,5 +485,115 @@ mod tests {
         std::fs::write(&path, "not json").unwrap();
         let recovered = PrefsStore::load(&path);
         assert_eq!(recovered.data().language, "zh-CN");
+    }
+
+    #[test]
+    fn newer_shared_snapshot_wins_and_save_stamps_gpui_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefs_path = dir.path().join("prefs.json");
+        let config_path = dir.path().join("config.json");
+        std::fs::write(
+            &config_path,
+            serde_json::json!({
+                "version": 1,
+                "tool_prefs": {
+                    "shell_ui": {
+                        "favorites": ["uuid_generator"],
+                        "palette": "obsidian",
+                        "updatedAt": 200,
+                        "source": "tauri"
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let store = PrefsStore::load_with_config(&prefs_path, Some(config_path.clone()));
+        assert!(store.data().is_favorite("uuid_generator"));
+        assert_eq!(store.data().palette, "obsidian");
+
+        store.save();
+        let config: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
+        assert_eq!(config["tool_prefs"]["shell_ui"]["source"], "gpui");
+        assert_eq!(
+            config["tool_prefs"]["shell_ui"]["favorites"],
+            serde_json::json!(["uuid_generator"])
+        );
+        assert!(
+            config["tool_prefs"]["shell_ui"]["updatedAt"]
+                .as_u64()
+                .unwrap()
+                >= 200
+        );
+    }
+
+    #[test]
+    fn stale_gpui_save_does_not_overwrite_newer_shared_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefs_path = dir.path().join("prefs.json");
+        let config_path = dir.path().join("config.json");
+        std::fs::write(
+            &config_path,
+            serde_json::json!({
+                "tool_prefs": {
+                    "shell_ui": {
+                        "favorites": ["json_formatter"],
+                        "updatedAt": u64::MAX,
+                        "source": "tauri"
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let mut store = PrefsStore::load_with_config(&prefs_path, Some(config_path.clone()));
+        store.data_mut().toggle_favorite("base64_codec");
+        store.save();
+
+        let config: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
+        assert_eq!(
+            config["tool_prefs"]["shell_ui"]["favorites"],
+            serde_json::json!(["json_formatter"])
+        );
+        assert_eq!(config["tool_prefs"]["shell_ui"]["source"], "tauri");
+    }
+
+    #[test]
+    fn local_newer_than_shared_snapshot_keeps_local_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefs_path = dir.path().join("prefs.json");
+        let config_path = dir.path().join("config.json");
+        std::fs::write(
+            &prefs_path,
+            serde_json::json!({
+                "favorites": ["nanoid_generator"],
+                "updatedAt": 300,
+                "source": "gpui"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            &config_path,
+            serde_json::json!({
+                "tool_prefs": {
+                    "shell_ui": {
+                        "favorites": ["uuid_generator"],
+                        "updatedAt": 100,
+                        "source": "tauri"
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let store = PrefsStore::load_with_config(&prefs_path, Some(config_path));
+        assert!(store.data().is_favorite("nanoid_generator"));
+        assert!(!store.data().is_favorite("uuid_generator"));
     }
 }
