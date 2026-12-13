@@ -40,7 +40,9 @@ export function collectReleaseMeta() {
   const commit = stdout('git', ['rev-parse', 'HEAD'], ROOT) || 'unknown';
   const short = commit === 'unknown' ? 'unknown' : commit.slice(0, 7);
   const dirty = stdout('git', ['status', '--porcelain'], ROOT).length > 0;
-  const rustc = stdout('rustc', ['--version'], ROOT) || 'unknown';
+  // rustc 从工具目录采集：`apps/desktop-rune/rust-toolchain.toml` 固定构建工具链，
+  // 仓库根是 stable 别名会随环境漂移，导致 VERSION.txt 记录的编译器与实际构建不一致。
+  const rustc = stdout('rustc', ['--version'], APP) || 'unknown';
   const snapshotLock = join(RUNE_DEV, 'Cargo.lock');
   const snapshotPresent = existsSync(snapshotLock);
   const snapshotSha256 = snapshotPresent
