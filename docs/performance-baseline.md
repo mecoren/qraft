@@ -52,6 +52,57 @@
 | 2026-09-12 | `searchTabsText 10 文件×100 行`       | **0.19ms**   | 跨文件查找(Ctrl+Shift+F)的核心扫描;10 文件千行毫秒内                | 同上                                  |
 | 2026-09-12 | `replaceInContent 10 文件全文替换`    | **0.20ms**   | 跨文件查找替换核心纯函数,与搜索同量级(替换不引入额外热点)           | 同上                                  |
 
+## GPUI 发布预算门禁(2026-12-13)
+- 基线文件:`scripts/gpui-budgets.json`(budget = 发布硬门禁,target = 优化目标)。
+- 当前 budget:exe ≤90MB、便携 zip ≤28MB、首帧 ≤550ms、RSS ≤100MB、空闲 CPU ≤1%。
+- 当前 target:exe ≤60MB、zip ≤22MB、启动 ≤250ms、RSS ≤80MB、空闲 CPU ≤0.5%。
+- 校验:`node scripts/check-gpui-budgets.mjs --exe <exe> --zip <archive> --strict`;`release.yml` 的 GPUI 矩阵在打包后执行,超限直接阻断发布。
+- 性能读数:`scripts/gpui-perf.ps1 -JsonOut dist/gpui-perf.json` 输出 `medianStartupMs` / `medianFirstFrameMs` / `medianRssMb` / `medianIdleCpuPct`,可再传 `--metrics` 复核。
+- 2026-12-13 release 复测(3 轮,10s 空闲):首帧中位 **357ms**、外部可见中位 **309ms**、RSS **76.7MB**、空闲 CPU **0%**;exe **75.47MB**、便携 zip **26.05MB**。均通过 budget 门禁。
+
+## GPUI 体积/启动权衡实验(2026-12-13)
+
+- 默认 release(opt-level=3, thin LTO):**75.47MB**,首帧 **357ms**,RSS 76.7MB。
+- 中间档(`opt-level=2` + `lto=fat`,独立 `target-opt2fat`):**70.15MB**(−7.0%),高优先级负载口径首帧 **488–521ms**,RSS 76.4–77.3MB。体积收益只有 5.3MB,启动反而比默认慢约 15–50ms,不采用。
+- 体积优先(`opt-level=s` + `lto=fat`,独立 `target-size`):**51.46MB**(−31.8%),但首帧 **656ms**、RSS 73.7MB。
+- 结论:体积目标 60MB 只有 `opt-level=s` 能跨过,但启动会超出 550ms 预算;`opt-level=2 + fat` 又只省 5MB 且启动更慢。当前依赖图下 **60MB 与 550ms 不能同时满足**,默认发布保持 opt-level=3;体积目标登记为“需裁剪功能/依赖才能达成”。
+
+### 启动阶段分解(2026-12-13)
+
+> 背景:上一节只记录了结果,没有回答“250ms 还差在哪”。本轮在 `boot/window.rs` 与
+> `QraftShell::with_prefs` 增加默认关闭的阶段埋点(`QRAFT_GPUI_STARTUP_TRACE=1`),
+> 用隔离 identifier 复测。高优先级读数用于抵消同机其它构建的负载影响。
+
+release(opt-level=3 / thin LTO,欢迎页,3 轮取稳定轮):
+
+| 阶段 | 累计耗时 | 区间成本 |
+| --- | ---: | ---: |
+| logging / args / data-dir / single-instance | 2 ms | 2 ms |
+| app-init(`gpui::init` + actions) | 204 ms | 202 ms |
+| app-init → `shell:start`(ShellShared + `gpui::open_window`) | 465 ms | **261 ms** |
+| `QraftShell::with_prefs` | 472 ms | **7 ms** |
+| first-frame | 473 ms | 1 ms |
+| window-open(平台显示返回) | 527 ms | 54 ms |
+
+debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
+`window:shared` 1ms(`ShellShared` 窗口状态加载/清理)、`window:options` 2ms、
+`window:options` 342ms → `window:closure` 1152ms 的平台建窗/渲染器初始化 **810ms**;
+闭包内 shell 构造 68ms,首帧仅比 shell ready 晚 5ms。debug 的绝对耗时被 debug
+代码放大,但“平台建窗占绝对大头、应用壳只有个位数毫秒”的比例与 release 一致。
+
+- **结论**:GPUI 首帧的 90% 以上成本在 `gpui::init` 与 `gpui::open_window` 的平台层
+  (DirectWrite/GPU 表面/字体系统),应用侧 `QraftShell` 只有约 7ms。继续压 250ms
+  需要上游 gpui 平台层优化或减少启动期功能,不是本仓库改几行 UI 代码能解决。
+- 因此当前策略保持 **550ms 硬门禁 + 357ms 常态中位**;250ms 登记为上游/功能取舍项,
+  不再用高风险重构换取个位数毫秒。
+
+## Tauri keepalive 调优(2026-12-13)
+
+- 工具页 keepalive 名额 **10 → 8**：重型工具仍按 2 名额计，内嵌 Monaco 实例上限从 5 个降到 4 个。
+- 代价：多工具交叉会话中更早淘汰旧工具；输入状态在 zustand store 的仍可恢复，纯本地 state 会重置。
+- 包体不进一步裁剪 Monaco 语言 worker（ts/css/html 约 8.8MB）：它们是 `.ts/.css/.html` 编辑器诊断的运行时依赖，删除会破坏语言服务；当前安装包目标 <30MB 仍达标。
+- 需在 release 构建上补测长会话 RSS，确认总内存收益。
+
 ## 对标结论(2026-09-12)
 
 - **冷启动**:DevToys 类应用普遍 300ms–1.5s(Electron 壳普遍 >500ms);qraft 热缓存 164ms(Tauri 原生壳 + Vite 产物),处于同类工具箱第一梯队。

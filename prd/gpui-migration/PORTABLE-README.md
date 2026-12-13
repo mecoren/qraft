@@ -42,21 +42,30 @@
 - 如 GPUI 偏好异常，可删除 `prefs.json` 与 `editor-workspace.json` 后重启（不会影响 Tauri 数据）。
 - 发布回滚沿用 `prd/14-build-and-distribution.md`：用上一版本 `latest.json` 覆盖并撤回新版本 Release；GPUI 归档随 Release 一起回退。
 
+## 发布形态
+
+GPUI 壳的正式发布形态**只有便携归档**（zip / tar.gz，解压即用）：
+
+- 不新增 GPUI 专属安装器、代码签名与公证；这三项不纳入双壳对齐目标。
+- Windows 自动更新继续复用 Tauri 的 `latest.json` + NSIS 验签链路；便携版文件关联需在关于页手动注册/撤销。
+- 若未来产品要求 GPUI 独立安装包，需单独立项（签名证书、公证、安装/升级/回滚矩阵），不作为当前维护承诺。
+
 ## 本版已实现
 
-46 个工具；标题栏（含文件/视图菜单快捷键提示、Markdown 文件菜单与 HTML 导出）/侧栏/欢迎页/扩展页/历史页；设置 5 分区（主题含 Custom 实时取色器、字体、通用、工具设置含字号/缩进参考线/命名风格启用与排序、快捷键）；关于 4 分区与更新说明卡片；命令面板（工具图标、动作过滤）；全局搜索（功能 + 文本双模式：默认文本、按文件分组、逐文件替换、加载更多、大小写/整词/正则/替换）；功能索引覆盖工具区块/设置字段/页面（设置字段命中滚动并短暂高亮）；剪贴板智能检测；popout 窗口；文本编辑器（左右卡片/多标签/固定/重开/多根文件树新建重命名删除/语法高亮/编码与 EOL/缩进/逐 Tab 换行/语言选择器/查找替换/历史快照（清空二次确认）/位置历史/>20MB 大文件只读视图/文件对比/F7 差异导航/多光标（Ctrl+D、Ctrl+Shift+L、Alt+点击、Ctrl+Alt+↑↓、行命令）/Tab 拖拽排序/工作区恢复）；命名风格循环与大小写快捷键；JSON 工作区（智能解析 XML/YAML/TOML/JSON5/Properties/URL）；正则工作区（快速参考 85 条 + 模板 24 条）；视频转 GIF 解码（Windows Media Foundation）；图片工具 Ctrl+V 粘贴；WebP 有损质量参数；YAML 注释保留；XSD 校验；GZip 文件通道；工具级快捷键（Ctrl+Enter / Ctrl+L / Ctrl+Shift+C）；Windows 自动更新（下载 + minisign 验签 + 仅 NSIS 静默安装）与 HKCU 用户级文件关联。
+46 个工具；标题栏（含文件/视图菜单快捷键提示、Markdown 文件菜单与 HTML 导出）/侧栏/欢迎页/扩展页/历史页；设置 5 分区（主题含 Custom 实时取色器、字体、通用、工具设置含字号/缩进参考线/命名风格启用与排序、快捷键）；关于 4 分区与更新说明卡片；命令面板（工具图标、动作过滤）；全局搜索（功能 + 文本双模式：默认文本、按文件分组、逐文件替换、加载更多、大小写/整词/正则/替换）；功能索引覆盖工具区块/设置字段/页面（设置字段命中滚动并短暂高亮）；剪贴板智能检测；popout 窗口；文本编辑器（左右卡片/多标签/固定/重开/多根文件树新建重命名删除/语法高亮/编码与 EOL/缩进/逐 Tab 换行/语言选择器/查找替换/历史快照（清空二次确认）/位置历史/>20MB 大文件只读视图/文件对比/F7 差异导航/多光标（Ctrl+D、Ctrl+Shift+L、Alt+点击、Ctrl+Alt+↑↓、行命令）/Tab 拖拽排序/工作区恢复/缩进折叠（Ctrl+Shift+[ / Ctrl+Shift+] / Ctrl+Alt+[ / Ctrl+Alt+]））；命名风格循环与大小写快捷键；JSON 工作区（智能解析 XML/YAML/TOML/JSON5/Properties/URL）；正则工作区（快速参考 85 条 + 模板 24 条）；视频转 GIF 解码（Windows Media Foundation）；图片工具 Ctrl+V 粘贴；WebP 有损质量参数；YAML 注释保留；XSD 校验；GZip 文件通道；工具级快捷键（Ctrl+Enter / Ctrl+L / Ctrl+Shift+C）；Windows 自动更新（下载 + minisign 验签 + 仅 NSIS 静默安装）与 HKCU 用户级文件关联。
 
 ## 已知限制（与 Tauri 版差异）
 
 - PDF 为只读文本阅读器：仅元数据、逐页文本、翻页与导出全文；不渲染页面位图、不支持表单/批注/合并拆分/页面编辑，单文档。
 - Office 为只读数据视图：xlsx 表格、docx 段落/表格文本、pptx 文本大纲；不还原版式、不写回原文件，单文档。
 - Markdown 为源码 + 受限预览：支持 GFM 表格、任务列表、行间公式、Mermaid、导出独立 HTML；不支持 WYSIWYG、行内公式、内联 HTML、图片渲染/粘贴、脚注、PDF 导出、多文档。
-- 代码编辑器未实现代码折叠、Minimap、括号配对着色、吸顶滚动与 Monaco 内置补全/hover；设置页对应开关已禁用并标注「暂未生效」。
+- 代码编辑器已支持缩进折叠与括号配对高亮（填充样式，随光标/鼠标移动刷新）；Minimap、吸顶滚动与 Monaco 内置补全/hover 仍未实现，设置页对应开关已禁用并标注「暂未生效」。
 - 文件对比为只读 diff（编辑请切回各自 Tab）。
 - 设置字段搜索命中会滚动并短暂高亮；工具内区块锚点仍只打开对应工具，不滚动到具体位置。
 - 「检查更新」在 Windows 安装版走静默安装；非 Windows 仅提示前往 Releases 手动下载；便携版文件关联需在关于页手动注册/撤销。
-- 工具卡 hover 有 2px 上浮与阴影，但无 CSS radial 光晕与图标缩放（GPUI 无对应原语）；Tooltip 与菜单互斥受组件库限制。
-- 收藏/最近使用/调色板/字体存 `prefs.json`；Tauri 启动时会把当前值写入 `config.json` 的 `tool_prefs.shell_ui`，GPUI 首次启动自动导入；GPUI 侧修改暂不回写 Tauri。`config.json`、`history.jsonl`、`.window-state.json` 共享。
+- 工具卡 hover 已实现 2px 上浮、阴影、左上光晕与图标 1.05 缩放；光晕用大模糊阴影近似 CSS `radial-gradient`。`backdrop-filter` 类背景模糊仍未实现（Windows 由 Mica 承担）。
+- Tooltip 与菜单的互斥仍受 gpui-kit 组件库限制；本次未 fork 上游，避免维护整份 5MB 源码。
+- 收藏/最近使用/调色板/字体存 `prefs.json`，并与 `config.json` 的 `tool_prefs.shell_ui` 带时间戳双向同步（最后写入者胜出）；`config.json`、`history.jsonl`、`.window-state.json` 共享。
 
 ## 验证
 
@@ -70,4 +79,8 @@ cd ../..
 node scripts/check-gpui-tools.mjs
 node scripts/check-gpui-ledger.mjs
 node scripts/check-gpui-parity.mjs
+node scripts/check-gpui-budgets.mjs --exe apps/desktop-gpui/target/release/qraft-gpui.exe
+
+# Linux：xvfb-run -a bash scripts/gpui-smoke.sh apps/desktop-gpui/target/debug/qraft-gpui 3
+# macOS：bash scripts/gpui-smoke.sh apps/desktop-gpui/target/debug/qraft-gpui 3
 ```
