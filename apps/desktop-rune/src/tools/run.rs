@@ -11,6 +11,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE};
 use serde_json::Value;
 
+use crate::i18n::{Lang, bi};
 use crate::logic;
 use crate::tools::backend;
 use crate::tools::media;
@@ -98,10 +99,10 @@ pub fn execute(
     values: &Values,
     file: Option<&std::path::Path>,
 ) -> Result<Outcome, String> {
-    execute_controlled(id, input, values, file, &RunControl::detached())
+    execute_controlled(id, input, values, file, Lang::ZhCn, &RunControl::detached())
 }
 
-/// 执行入口，支持取消与进度回写。
+/// 执行入口，支持取消与进度回写；`lang` 决定错误文案与实体注释的语言。
 ///
 /// # Errors
 ///
@@ -111,6 +112,7 @@ pub fn execute_controlled(
     input: &str,
     values: &Values,
     file: Option<&std::path::Path>,
+    lang: Lang,
     control: &RunControl,
 ) -> Result<Outcome, String> {
     control.ensure_running()?;
@@ -122,7 +124,7 @@ pub fn execute_controlled(
         "jwt_parser" => jwt(input),
         "basic_auth_generator" => basic_auth(input, values),
         "regex_tester" => regex(input, values, param_str(values, "mode") == "replace"),
-        "json_formatter" => json_format(input, values, false),
+        "json_formatter" => json_format(input, values, false, lang),
         // 文本处理工具的转换按钮即时执行，通用执行入口保持输入不变（可被 send-to 预填后查看）。
         "json_minifier" => ok(input),
         "sql_formatter" => sql(input, values),
@@ -139,11 +141,11 @@ pub fn execute_controlled(
         "hmac_generator" => hmac(input, values),
         "otp_generator" => otp(input, values),
         "aes_crypto" => aes(input, values),
-        "cron_parser" => cron(input, values),
+        "cron_parser" => cron(input, values, lang),
         "ipv4_subnet_calculator" => ipv4(input, values),
         "json_csv_converter" => json_csv(input, values),
         "timestamp_converter" => timestamp(input, values),
-        "number_base_converter" => number_base(input, values),
+        "number_base_converter" => number_base(input, values, lang),
         "json_array_table" => json_array_table(input),
         "color_converter" => color(input, values),
         "list_comparer" => list_compare(input, values),
@@ -668,7 +670,7 @@ fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
         .map_err(|error| format!("regex compile error: {error}"))
 }
 
-fn json_format(input: &str, values: &Values, minify: bool) -> Result<Outcome, String> {
+fn json_format(input: &str, values: &Values, minify: bool, lang: Lang) -> Result<Outcome, String> {
     if input.trim().is_empty() {
         return ok("");
     }
@@ -682,11 +684,20 @@ fn json_format(input: &str, values: &Values, minify: bool) -> Result<Outcome, St
             "rust" => EntityLanguage::Rust,
             "python" => EntityLanguage::Python,
             "csharp" => EntityLanguage::CSharp,
-            other => return Err(format!("未知实体语言：{other}")),
+            other => {
+                return Err(format!(
+                    "{}: {other}",
+                    bi(lang, "未知实体语言", "Unknown entity language")
+                ));
+            }
         };
-        let value: Value =
-            serde_json::from_str(input).map_err(|error| format!("JSON 解析失败: {error}"))?;
-        let code = generate_entity_code(&value, language, "Root", crate::i18n::Lang::ZhCn);
+        let value: Value = serde_json::from_str(input).map_err(|error| {
+            format!(
+                "{}: {error}",
+                bi(lang, "JSON 解析失败", "JSON parse failed")
+            )
+        })?;
+        let code = generate_entity_code(&value, language, "Root", lang);
         return Ok(Outcome {
             status: Some(format!("generated {entity}")),
             text: code,
@@ -696,14 +707,25 @@ fn json_format(input: &str, values: &Values, minify: bool) -> Result<Outcome, St
     let query = param_str(values, "jsonpath").trim();
     if !query.is_empty() {
         use jsonpath_rust::JsonPath as _;
-        let value: Value =
-            serde_json::from_str(input).map_err(|error| format!("JSON 解析失败: {error}"))?;
-        let found = value
-            .query(query)
-            .map_err(|error| format!("JSONPath 表达式错误: {error}"))?;
+        let value: Value = serde_json::from_str(input).map_err(|error| {
+            format!(
+                "{}: {error}",
+                bi(lang, "JSON 解析失败", "JSON parse failed")
+            )
+        })?;
+        let found = value.query(query).map_err(|error| {
+            format!(
+                "{}: {error}",
+                bi(lang, "JSONPath 表达式错误", "Invalid JSONPath expression")
+            )
+        })?;
         let result = Value::Array(found.into_iter().cloned().collect());
-        let text = serde_json::to_string_pretty(&result)
-            .map_err(|error| format!("JSON 序列化失败: {error}"))?;
+        let text = serde_json::to_string_pretty(&result).map_err(|error| {
+            format!(
+                "{}: {error}",
+                bi(lang, "JSON 序列化失败", "JSON serialization failed")
+            )
+        })?;
         return Ok(Outcome {
             status: Some(format!(
                 "{} {}",
@@ -1290,7 +1312,7 @@ fn aes(input: &str, values: &Values) -> Result<Outcome, String> {
     ok(result)
 }
 
-fn cron(input: &str, values: &Values) -> Result<Outcome, String> {
+fn cron(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String> {
     use chrono::Local;
     use chrono_tz::Tz;
     let count = param_usize(values, "count").clamp(1, 50);
@@ -1299,8 +1321,23 @@ fn cron(input: &str, values: &Values) -> Result<Outcome, String> {
         return ok("");
     }
     let include_seconds = expression.split_whitespace().count() == 6;
-    let schedule = logic::cron::Schedule::parse(expression, include_seconds)
-        .map_err(|error| error.0.to_string())?;
+    let schedule = logic::cron::Schedule::parse(expression, include_seconds).map_err(|error| {
+        match error.0 {
+            "tools.cron_parser.error_five_parts_required" => bi(
+                lang,
+                "标准 Cron 表达式应为 5 段(分 时 日 月 周)",
+                "A standard cron expression must have 5 fields (minute hour day month weekday)",
+            )
+            .to_string(),
+            "tools.cron_parser.error_seconds_required" => bi(
+                lang,
+                "包含秒的 Cron 表达式应为 6 段",
+                "A cron expression with seconds must have 6 fields",
+            )
+            .to_string(),
+            _ => bi(lang, "Cron 表达式无效", "Invalid cron expression").to_string(),
+        }
+    })?;
     let timezone = param_str(values, "timezone").trim();
     let now = Local::now();
     let mut lines = vec![format!("Cron: {expression}")];
@@ -1423,13 +1460,18 @@ fn timestamp(input: &str, values: &Values) -> Result<Outcome, String> {
     ok(output.text)
 }
 
-fn number_base(input: &str, values: &Values) -> Result<Outcome, String> {
+fn number_base(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String> {
     let from = u32::try_from(param_usize(values, "from").clamp(2, 36)).unwrap_or(10);
     let grouped = param_bool(values, "group");
     let uppercase = param_bool(values, "uppercase");
     let width = u32::try_from(param_usize(values, "width").min(64)).unwrap_or(0);
-    let value = logic::number_base::parse(input.trim(), from)
-        .map_err(|error| format!("invalid input for base {} ({})", error.base, error.key))?;
+    let value = logic::number_base::parse(input.trim(), from).map_err(|error| match error.key {
+        "tools.number_base_converter.error_empty_input" => {
+            bi(lang, "空输入", "Empty input").to_string()
+        }
+        _ if lang.is_zh() => format!("不是有效的 {} 进制数", error.base),
+        _ => format!("Not a valid base-{} number", error.base),
+    })?;
     let render = |base: u32| {
         let formatted = logic::number_base::format(&value, base, grouped, width);
         if uppercase {

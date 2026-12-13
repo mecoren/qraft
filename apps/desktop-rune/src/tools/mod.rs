@@ -535,6 +535,7 @@ pub fn execute_current(app: &mut QraftApp) {
     let values = state.snapshot_values();
     let file = state.file.clone();
     let tool_id = state.id;
+    let lang = app.lang;
     if let Some(doc) = state.docs.get_mut(state.active_doc) {
         doc.text.clone_from(&state.input.text);
     }
@@ -552,7 +553,8 @@ pub fn execute_current(app: &mut QraftApp) {
     let spawned = rune::task::spawn("qraft tool execution", move || {
         let started = Instant::now();
         let control = run::RunControl::new(Arc::clone(&cancel), Arc::clone(&progress));
-        let result = run::execute_controlled(tool_id, &input, &values, file.as_deref(), &control);
+        let result =
+            run::execute_controlled(tool_id, &input, &values, file.as_deref(), lang, &control);
         let compare = if tool_id == "text_compare" && result.is_ok() {
             run::build_compare(&input, &values)
         } else {

@@ -934,3 +934,112 @@ fn json_document_tabs_keep_independent_text_and_output() {
     assert_eq!(state.docs.len(), 1);
     assert_eq!(state.input.text, "{\"b\":2}");
 }
+
+/// 46 个工具对空输入与垃圾输入都必须给出可读结果或错误：不 panic、不泄露原始 i18n 键。
+#[test]
+fn every_tool_survives_empty_and_garbage_input() {
+    for entry in crate::catalog::tools() {
+        let state = super::ToolState::new(entry.id);
+        let values = state.snapshot_values();
+        for input in ["", "\u{0}bad {{[ input \u{1F600}"] {
+            match run::execute(entry.id, input, &values, None) {
+                Ok(outcome) => {
+                    assert!(
+                        !outcome.text.contains("tools."),
+                        "{} output leaked an i18n key for {input:?}",
+                        entry.id
+                    );
+                    assert!(
+                        !outcome
+                            .status
+                            .as_deref()
+                            .is_some_and(|status| status.contains("tools.")),
+                        "{} status leaked an i18n key for {input:?}",
+                        entry.id
+                    );
+                }
+                Err(error) => {
+                    assert!(
+                        !error.trim().is_empty(),
+                        "{} returned an empty error for {input:?}",
+                        entry.id
+                    );
+                    assert!(
+                        !error.contains("tools."),
+                        "{} error leaked an i18n key for {input:?}: {error}",
+                        entry.id
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// 共享逻辑返回的 i18n 键必须在执行层翻译成当前界面语言（GPUI 在视图层翻译，
+/// rune 在这里补同一语义），避免用户看到 `tools.*` 原始键或英文界面里的中文。
+#[test]
+fn tool_errors_follow_the_interface_language() {
+    let run_in = |id: &str, input: &str, pairs: &[(&'static str, Value)], lang| {
+        run::execute_controlled(
+            id,
+            input,
+            &values(pairs),
+            None,
+            lang,
+            &run::RunControl::detached(),
+        )
+    };
+
+    let zh =
+        run_in("cron_parser", "a b", &[], crate::i18n::Lang::ZhCn).expect_err("two cron fields");
+    assert!(zh.contains("5 段"), "{zh}");
+    let en =
+        run_in("cron_parser", "a b", &[], crate::i18n::Lang::EnUs).expect_err("two cron fields");
+    assert!(en.contains("5 fields"), "{en}");
+
+    let zh = run_in("cron_parser", "a b c d e", &[], crate::i18n::Lang::ZhCn)
+        .expect_err("bad cron field");
+    assert_eq!(zh, "Cron 表达式无效");
+    let en = run_in("cron_parser", "a b c d e", &[], crate::i18n::Lang::EnUs)
+        .expect_err("bad cron field");
+    assert_eq!(en, "Invalid cron expression");
+
+    let base = [("from", json!(10))];
+    let zh = run_in(
+        "number_base_converter",
+        "@@",
+        &base,
+        crate::i18n::Lang::ZhCn,
+    )
+    .expect_err("invalid base-10 digit");
+    assert!(zh.contains("10 进制"), "{zh}");
+    let en = run_in(
+        "number_base_converter",
+        "@@",
+        &base,
+        crate::i18n::Lang::EnUs,
+    )
+    .expect_err("invalid base-10 digit");
+    assert!(en.contains("base-10"), "{en}");
+
+    let en = run_in(
+        "json_formatter",
+        "{",
+        &[("entity", json!("java"))],
+        crate::i18n::Lang::EnUs,
+    )
+    .expect_err("invalid JSON");
+    assert!(en.starts_with("JSON parse failed"), "{en}");
+    let entity = run_in(
+        "json_formatter",
+        "42",
+        &[("entity", json!("java"))],
+        crate::i18n::Lang::EnUs,
+    )
+    .expect("entity code");
+    assert!(
+        entity.text.contains("Root is not a JSON object"),
+        "{}",
+        entity.text
+    );
+}
