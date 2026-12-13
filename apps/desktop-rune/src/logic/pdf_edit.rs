@@ -575,18 +575,20 @@ fn escape_pdf_text(text: &str) -> String {
 
 /// 确保页 `Resources/Font` 含 `/QraftF1`。
 fn attach_page_font(doc: &mut Document, page_id: ObjectId, font_id: ObjectId) {
-    let mut resources = doc
+    let resource_object = doc
         .get_object(page_id)
         .ok()
         .and_then(|object| object.as_dict().ok())
-        .and_then(|dict| dict.get(b"Resources").ok())
+        .and_then(|dict| dict.get(b"Resources").ok().cloned())
+        .or_else(|| inherited(doc, page_id, b"Resources"));
+    let mut resources = resource_object
         .and_then(|object| match object {
             Object::Reference(id) => doc
-                .get_object(*id)
+                .get_object(id)
                 .ok()
                 .and_then(|resolved| resolved.as_dict().ok())
                 .cloned(),
-            Object::Dictionary(dict) => Some(dict.clone()),
+            Object::Dictionary(dict) => Some(dict),
             _ => None,
         })
         .unwrap_or_default();

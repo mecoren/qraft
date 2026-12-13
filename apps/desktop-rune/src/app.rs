@@ -2165,6 +2165,20 @@ pub const SCENES: &[Scene] = &[
         state.input = TextEdit::new(source);
         state.saved_text = source.to_string();
     }),
+    ("markdown-html", |app| {
+        app.open_tool("markdown_editor");
+        let source = "# Inline HTML
+
+A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<br>and <code>inline code</code>.
+
+<ul><li>first</li><li>second <strong>strong</strong></li></ul>
+
+<script>alert(1)</script>
+";
+        let state = app.tool_state("markdown_editor");
+        state.input = TextEdit::new(source);
+        state.saved_text = source.to_string();
+    }),
     ("markdown-math", |app| {
         app.open_tool("markdown_editor");
         let source =

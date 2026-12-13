@@ -485,8 +485,6 @@ fn pdf_form_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El 
 
 /// 标注页签：类型选择 / 文字 / 当前页已放置标注。
 fn pdf_overlay_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
-    use crate::logic::pdf_edit::OverlayKind;
-
     let kinds = [
         (OverlayKind::Text, "文本", "Text", &icons::Type),
         (OverlayKind::Note, "便签", "Note", &icons::SquarePen),
@@ -740,6 +738,36 @@ fn pdf_text_pane(
                 .shrink()
                 .fill(theme.muted.alpha(0.25))
                 .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
+                .on_any_press(
+                    move |app: &mut QraftApp,
+                          button: rune::PointerButton,
+                          press: rune::PointerEvent,
+                          tx: &mut Tx| {
+                        if !matches!(button, rune::PointerButton::Primary)
+                            || !matches!(kind, OverlayKind::Text | OverlayKind::Note)
+                            || disp_w <= 1.0
+                            || disp_h <= 1.0
+                        {
+                            return;
+                        }
+                        let x = ((press.x - off_x) / disp_w).clamp(0.0, 1.0);
+                        let y = ((press.y - off_y) / disp_h).clamp(0.0, 1.0);
+                        let (width, height) = if matches!(kind, OverlayKind::Text) {
+                            (0.28_f32, 0.045_f32)
+                        } else {
+                            (0.2_f32, 0.06_f32)
+                        };
+                        documents::add_pdf_overlay(
+                            app,
+                            kind,
+                            x.min(1.0 - width),
+                            y.min(1.0 - height),
+                            width,
+                            height,
+                        );
+                        tx.instant();
+                    },
+                )
                 .on_drag(
                     move |app: &mut QraftApp, drag: &mut rune::Drag, tx: &mut Tx| {
                         if disp_w <= 1.0 || disp_h <= 1.0 {
@@ -754,12 +782,10 @@ fn pdf_text_pane(
                         let (nx, ny) = point(drag.x, drag.y);
                         match drag.phase {
                             rune::Phase::Down => {
-                                use crate::logic::pdf_edit::OverlayKind;
-                                let (width, height) = match kind {
-                                    OverlayKind::Text => (0.28_f32, 0.045_f32),
-                                    OverlayKind::Note => (0.2_f32, 0.06_f32),
-                                    _ => (0.02_f32, 0.02_f32),
-                                };
+                                if matches!(kind, OverlayKind::Text | OverlayKind::Note) {
+                                    return;
+                                }
+                                let (width, height) = (0.02_f32, 0.02_f32);
                                 app.tool_state("pdf_editor").pdf_overlay_draft = Some((
                                     nx.min(1.0 - width),
                                     ny.min(1.0 - height),
@@ -768,7 +794,6 @@ fn pdf_text_pane(
                                 ));
                             }
                             rune::Phase::Move => {
-                                use crate::logic::pdf_edit::OverlayKind;
                                 if !matches!(kind, OverlayKind::Text | OverlayKind::Note)
                                     && let Some((sx, sy, _, _)) = app
                                         .tools
