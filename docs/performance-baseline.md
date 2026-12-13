@@ -96,6 +96,25 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - 因此当前策略保持 **550ms 硬门禁 + 357ms 常态中位**;250ms 登记为上游/功能取舍项,
   不再用高风险重构换取个位数毫秒。
 
+## GPUI/Tauri 共用执行链复测(2026-12-13)
+
+> 新增 `crates/qraft-core/benches/tool_execute.rs`：直接调用 `ToolExecutor::execute`
+> （工具查找 + 实例化 + timeout/cancel/panic 隔离 + `spawn_blocking`），即 GPUI
+> `ToolService` 与 Tauri 命令层共同的下半段路径；Tauri 侧差异只剩 IPC 序列化。
+> 同机同输入（`nested_json`）对照 `crates/qraft-tauri/benches/json_formatter.rs`。
+
+| 场景 | GPUI 直调 executor | Tauri `Tool::execute` 对照 | 说明 |
+| --- | ---: | ---: | --- |
+| 24B 小输入 | **87.8–115.6µs** | 23.6µs（2026-09-12 core）/ 0.59–0.79ms（IPC） | executor 增加隔离/调度开销，但仍比 Tauri 全 IPC 路径低约 0.5–0.7ms |
+| 1MB JSON | **83.6–92.6ms** | 77.2–84.8ms | 两端同档；旧基线 38.9ms 与本轮输入/机器负载口径不一致，后续以本表为准 |
+| 10MB JSON | **805.6–884.3ms** | 841.7–955.6ms | **超出 PRD「10MB <500ms」**；`serde_parse_only/10mb` 610.6–657.2ms，单解析已超预算 |
+
+- 结论：GPUI 去掉 IPC 后，小输入有可感知优势；1MB/10MB 由 `serde_json` 解析与格式化主导，
+  两端几乎同速。10MB 目标不是壳层能解决的，需 JSON 流式/并行解析或调整 PRD 上限；
+  前端分流阈值应继续避免把 10MB 输入送到同步格式化路径。
+- 运行：`cargo bench -p qraft-core --bench tool_execute`；Tauri 对照
+  `cargo bench -p qraft-tauri --bench json_formatter`。
+
 ## Tauri keepalive 调优(2026-12-13)
 
 - 工具页 keepalive 名额 **10 → 8**：重型工具仍按 2 名额计，内嵌 Monaco 实例上限从 5 个降到 4 个。
