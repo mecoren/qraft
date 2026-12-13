@@ -5,6 +5,7 @@ use gpui::SharedString;
 pub mod about;
 pub mod extensions;
 pub mod history;
+pub mod icon_motion;
 pub mod interaction;
 pub mod motion;
 pub mod overlays;

@@ -200,7 +200,7 @@ check('交互动效契约', () => {
 
   for (const marker of [
     'shell.card_hover_value(id)',
-    'set_hovered_card(id, *hovered, cx)',
+    'set_hovered_card(id, entry.icon, *hovered, cx)',
     'card_shadow_at(card, hover)',
   ]) {
     if (!card.includes(marker)) throw new Error(`tool_card.rs 缺少：${marker}`);
@@ -215,6 +215,55 @@ check('交互动效契约', () => {
   }
 
   return '工具卡 200ms 过渡 + 阴影端点插值 + Content 按需刷新';
+});
+
+check('图标动效契约', () => {
+  const motion = read('apps/desktop-gpui/src/ui/motion.rs');
+  const icons = read('apps/desktop-gpui/src/ui/icon_motion.rs');
+  const card = read('apps/desktop-gpui/src/ui/tool_card.rs');
+  const shell = read('apps/desktop-gpui/src/ui/shell.rs');
+
+  for (const marker of [
+    'pub fn bezier(',
+    'pub fn ease_enter(',
+    'pub fn ease_move(',
+    'pub fn ease_out(',
+  ]) {
+    if (!motion.includes(marker)) throw new Error(`motion.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'pub enum Motion',
+    'pub fn of(',
+    'fn there_and_back(',
+    'pub fn played(',
+    'pub fn pose(',
+    'pub fn next_play(',
+    'pub fn moving_icon(',
+    'with_animation(',
+    'Transformation::scale(',
+  ]) {
+    if (!icons.includes(marker)) throw new Error(`icon_motion.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'icon_motion::moving_icon(',
+    'shell.card_icon_play(id)',
+    'set_hovered_card(id, entry.icon',
+  ]) {
+    if (!card.includes(marker)) throw new Error(`tool_card.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'card_icon_plays',
+    'pub(crate) fn card_icon_play(',
+    'crate::ui::icon_motion::next_play(',
+    'self.card_icon_plays.clear()',
+  ]) {
+    if (!shell.includes(marker)) throw new Error(`shell.rs 缺少：${marker}`);
+  }
+
+  return '工具卡图标播放 + 绝对时间姿态 + 减少动效静止';
 });
 
 for (const result of results) {

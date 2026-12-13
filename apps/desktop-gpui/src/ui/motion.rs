@@ -75,6 +75,42 @@ fn cubic_bezier(p1: f32, p2: f32, t: f32) -> f32 {
     (3. * inverse * inverse * t).mul_add(p1, (3. * inverse * t * t).mul_add(p2, t * t * t))
 }
 
+/// CSS `cubic-bezier(x1, y1, x2, y2)` 在 `t` 处的采样值（Argus `theme::bezier` 同构）。
+///
+/// 用二分求 x 轴参数再取 y 轴值；本文件与图标动效用到的曲线在 x 轴单调。
+pub fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    let curve = |a: f32, b: f32, s: f32| {
+        let inverse = 1. - s;
+        (3. * inverse * inverse * s).mul_add(a, (3. * inverse * s * s).mul_add(b, s * s * s))
+    };
+    let (mut low, mut high) = (0f32, 1f32);
+    for _ in 0..24 {
+        let mid = f32::midpoint(low, high);
+        if curve(x1, x2, mid) < t {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    curve(y1, y2, f32::midpoint(low, high))
+}
+
+/// Fluent 减速入场曲线（Argus `ease_enter`，0.33, 1, 0.68, 1）。
+pub fn ease_enter(t: f32) -> f32 {
+    bezier(0.33, 1., 0.68, 1., t)
+}
+
+/// Fluent 位置移动曲线（Argus `ease_move`，0.33, 0, 0.1, 1）。
+pub fn ease_move(t: f32) -> f32 {
+    bezier(0.33, 0., 0.1, 1., t)
+}
+
+/// Fluent 减速曲线（Argus `ease_out`，0.1, 0.9, 0.2, 1）。
+pub fn ease_out(t: f32) -> f32 {
+    bezier(0.1, 0.9, 0.2, 1., t)
+}
+
 /// 一张工具卡的悬停过渡：记录起点、终点与起始时间，渲染时按经过时间取值。
 ///
 /// 用绝对时间而不是逐帧累加，多个刷新任务重叠时不会加速；中途反向时以
@@ -121,7 +157,7 @@ pub const PAGE_TRANSITION: Duration = Duration::from_millis(250);
 
 #[cfg(test)]
 mod tests {
-    use super::{HOVER, HoverTransition, ease_standard};
+    use super::{HOVER, HoverTransition, bezier, ease_enter, ease_move, ease_out, ease_standard};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -172,5 +208,41 @@ mod tests {
         let inward = HoverTransition::new(current, 0., half);
         assert!((inward.current(half) - current).abs() < 1e-6);
         assert!((inward.current(half + HOVER) - 0.).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn argus_curves_hit_both_endpoints() {
+        for curve in [ease_enter, ease_move, ease_out] {
+            assert!(curve(0.).abs() < 1e-6, "curve must start at 0");
+            assert!((curve(1.) - 1.).abs() < 1e-6, "curve must end at 1");
+            assert!(curve(-1.).abs() < 1e-6);
+            assert!((curve(2.) - 1.).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn argus_curves_are_monotonic_and_front_loaded() {
+        for curve in [ease_enter, ease_move, ease_out] {
+            let mut previous = 0.;
+            for step in 0..=100_u16 {
+                let value = curve(f32::from(step) / 100.);
+                assert!(value >= previous - 1e-6, "curve went backwards at {step}");
+                previous = value;
+            }
+            assert!(
+                curve(0.5) > 0.5,
+                "Fluent deceleration should be ahead at the midpoint"
+            );
+        }
+    }
+
+    #[test]
+    fn bezier_sampling_matches_known_curve_points() {
+        // 线性曲线的等价控制点必须还原为 t 本身。
+        for step in 0..=10_u16 {
+            let t = f32::from(step) / 10.;
+            assert!((bezier(0., 0., 1., 1., t) - t).abs() < 1e-4, "t={t}");
+        }
+        assert!((bezier(0.33, 0., 0.1, 1., 0.5) - 0.8346).abs() < 1e-3);
     }
 }

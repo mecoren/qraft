@@ -544,6 +544,8 @@ pub struct QraftShell {
     tool_view_order: Vec<&'static str>,
     /// 工具卡悬停进度（id → 200ms 过渡）；欢迎页 / 扩展页共用。
     card_hover: HashMap<&'static str, crate::ui::motion::HoverTransition>,
+    /// 工具卡图标的最近一次播放（id → 播放戳）；与悬停进度同步清理。
+    card_icon_plays: HashMap<&'static str, crate::ui::icon_motion::IconPlay>,
     /// 是否已有悬停刷新任务在跑：快速扫过多张卡片时共用一个逐帧任务。
     card_hover_refreshing: bool,
     /// 标题栏 / 内容 / 浮层 / Toast 的 cached view 槽位。
@@ -1048,6 +1050,7 @@ impl QraftShell {
             tool_views: HashMap::new(),
             tool_view_order: Vec::new(),
             card_hover: HashMap::new(),
+            card_icon_plays: HashMap::new(),
             card_hover_refreshing: false,
             regions: Regions::default(),
             history: Arc::new(Vec::new()),
@@ -2344,13 +2347,21 @@ impl QraftShell {
     /// 清空工具卡悬停进度；页面切换后卡片已卸载，不会补发 hover-out。
     fn reset_card_hover(&mut self) {
         self.card_hover.clear();
+        self.card_icon_plays.clear();
         self.card_hover_refreshing = false;
     }
 
-    /// 记录指针进入 / 离开某张工具卡，启动或反向 200ms 过渡。
+    /// 工具卡图标的当前播放戳；无播放或已结束时返回 `None` 供静止渲染。
+    pub(crate) fn card_icon_play(&self, id: &str) -> Option<&crate::ui::icon_motion::IconPlay> {
+        self.card_icon_plays.get(id)
+    }
+
+    /// 记录指针进入 / 离开某张工具卡，启动或反向 200ms 过渡，并在进入时
+    /// 播放一次图标动效（Argus `icon_motion`）。
     pub(crate) fn set_hovered_card(
         &mut self,
         id: &'static str,
+        icon: &'static str,
         hovered: bool,
         cx: &mut Context<Self>,
     ) {
@@ -2383,6 +2394,13 @@ impl QraftShell {
                 id,
                 crate::ui::motion::HoverTransition::new(from, target, now),
             );
+        }
+
+        // 指针进入时播放一次图标动效；减少动效下不记录播放，图标保持静止。
+        if target > 0. && !cx.reduce_motion() {
+            let play =
+                crate::ui::icon_motion::next_play(self.card_icon_plays.get(&id), icon, now, false);
+            self.card_icon_plays.insert(id, play);
         }
 
         // 工具卡位于缓存的 Content 区域，必须显式刷新该区域才能看到过渡。
@@ -7022,6 +7040,14 @@ mod tests {
         });
         cx.update(|cx| {
             assert_eq!(shell.read(cx).card_hover_value("base64_codec"), 1.);
+            assert_eq!(
+                shell
+                    .read(cx)
+                    .card_icon_play("base64_codec")
+                    .expect("hover starts icon motion")
+                    .plays,
+                1
+            );
         });
 
         let _ = cx.update_window(any, |_, window, cx| {
@@ -7030,6 +7056,8 @@ mod tests {
         });
         cx.update(|cx| {
             assert_eq!(shell.read(cx).card_hover_value("base64_codec"), 0.);
+            // 图标播放独立于整卡过渡，离开后仍会按自己的时钟走完。
+            assert!(shell.read(cx).card_icon_play("base64_codec").is_some());
         });
     }
 
@@ -7354,27 +7382,31 @@ mod tests {
         let (handle, shell) = open_shell(cx, dir.path());
         let _ = cx.update_window(handle.into(), |_, window, cx| {
             shell.update(cx, |this, cx| {
-                this.set_hovered_card("base64_codec", true, cx);
+                this.set_hovered_card("base64_codec", "binary", true, cx);
                 assert_eq!(this.card_hover_value("base64_codec"), 1.);
+                assert_eq!(this.card_icon_play("base64_codec").unwrap().plays, 1);
 
                 // A→B：A 的离开不能清掉 B 的悬停态。
-                this.set_hovered_card("json_formatter", true, cx);
-                this.set_hovered_card("base64_codec", false, cx);
+                this.set_hovered_card("json_formatter", "braces", true, cx);
+                this.set_hovered_card("base64_codec", "binary", false, cx);
                 assert_eq!(this.card_hover_value("base64_codec"), 0.);
                 assert_eq!(this.card_hover_value("json_formatter"), 1.);
 
-                // 重复进入是幂等的；离开后回到静止。
-                this.set_hovered_card("json_formatter", true, cx);
+                // 重复进入是幂等的；离开后回到静止，再次进入重新播放图标动效。
+                this.set_hovered_card("json_formatter", "braces", true, cx);
                 assert_eq!(this.card_hover_value("json_formatter"), 1.);
-                this.set_hovered_card("json_formatter", false, cx);
+                this.set_hovered_card("json_formatter", "braces", false, cx);
                 assert_eq!(this.card_hover_value("json_formatter"), 0.);
-                assert!(this.card_hover.is_empty());
+                this.set_hovered_card("json_formatter", "braces", true, cx);
+                assert_eq!(this.card_icon_play("json_formatter").unwrap().plays, 2);
+                this.set_hovered_card("json_formatter", "braces", false, cx);
 
                 // 页面切换卸载卡片，不补发 hover-out；返回欢迎页必须从静止开始。
-                this.set_hovered_card("base64_codec", true, cx);
+                this.set_hovered_card("base64_codec", "binary", true, cx);
                 this.show_welcome(window, cx);
                 assert_eq!(this.card_hover_value("base64_codec"), 0.);
                 assert!(this.card_hover.is_empty());
+                assert!(this.card_icon_plays.is_empty());
             });
         });
     }

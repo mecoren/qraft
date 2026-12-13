@@ -7,7 +7,7 @@
 //! 过渡；壳层按绝对时间插值并只刷新缓存的 Content 区域。
 
 use gpui::TestSupportExt;
-use gpui::component::{ActiveTheme, Icon};
+use gpui::component::ActiveTheme;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement, IntoElement, KeyDownEvent, LiveTransformValue, ParentElement,
@@ -60,7 +60,7 @@ pub fn render(
             }
         }))
         .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
-            this.set_hovered_card(id, *hovered, cx);
+            this.set_hovered_card(id, entry.icon, *hovered, cx);
         }))
         .w(px(width))
         .h(px(72.))
@@ -121,12 +121,14 @@ pub fn render(
                         ..Default::default()
                     })
                 })
-                .child(
-                    Icon::empty()
-                        .path(crate::ui::icon_path(entry.icon))
-                        .size(px(20.))
-                        .text_color(primary),
-                ),
+                .child(crate::ui::icon_motion::moving_icon(
+                    shell.card_icon_play(id),
+                    entry.icon,
+                    20.,
+                    primary,
+                    cfg!(test) || cx.reduce_motion(),
+                    id,
+                )),
         )
         .child(
             div()
