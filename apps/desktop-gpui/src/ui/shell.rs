@@ -546,8 +546,10 @@ pub struct QraftShell {
     card_hover: HashMap<&'static str, crate::ui::motion::HoverTransition>,
     /// 工具卡图标的最近一次播放（id → 播放戳）；与悬停进度同步清理。
     card_icon_plays: HashMap<&'static str, crate::ui::icon_motion::IconPlay>,
-    /// 是否已有悬停刷新任务在跑：快速扫过多张卡片时共用一个逐帧任务。
-    card_hover_refreshing: bool,
+    /// 悬停刷新任务的启动时刻：`Some` 表示有任务在跑；超过 2s 仍是 `Some`
+    /// 说明任务在窗口尚未就绪时退出且没来得及清标记（启动瞬间指针已在卡片上），
+    /// 下次 hover 视为陈旧标记并重开任务。
+    card_hover_refreshing: Option<Instant>,
     /// 标题栏 / 内容 / 浮层 / Toast 的 cached view 槽位。
     pub(crate) regions: Regions,
     /// 历史页数据；打开页面时异步载入，清空后重新载入。
@@ -1051,7 +1053,7 @@ impl QraftShell {
             tool_view_order: Vec::new(),
             card_hover: HashMap::new(),
             card_icon_plays: HashMap::new(),
-            card_hover_refreshing: false,
+            card_hover_refreshing: None,
             regions: Regions::default(),
             history: Arc::new(Vec::new()),
             history_loading: false,
@@ -2348,7 +2350,7 @@ impl QraftShell {
     fn reset_card_hover(&mut self) {
         self.card_hover.clear();
         self.card_icon_plays.clear();
-        self.card_hover_refreshing = false;
+        self.card_hover_refreshing = None;
     }
 
     /// 工具卡图标的当前播放戳；无播放或已结束时返回 `None` 供静止渲染。
@@ -2414,10 +2416,15 @@ impl QraftShell {
     /// 悬停动画帧：所有卡片共用一个任务，每 16ms 刷新 Content 区域，直到全部
     /// 过渡落定。过渡按绝对时间取值，刷新频率不会随卡片数量增加。
     fn spawn_card_hover_frames(&mut self, cx: &mut Context<Self>) {
-        if cfg!(test) || cx.reduce_motion() || self.card_hover_refreshing {
+        if cfg!(test) || cx.reduce_motion() {
             return;
         }
-        self.card_hover_refreshing = true;
+        if let Some(started) = self.card_hover_refreshing
+            && started.elapsed() < Duration::from_secs(2)
+        {
+            return;
+        }
+        self.card_hover_refreshing = Some(Instant::now());
 
         let handle = self.window_handle;
         cx.spawn(async move |this, cx| {
@@ -2438,7 +2445,7 @@ impl QraftShell {
                         this.refresh_region(RegionKind::Content, cx);
                         cx.notify();
                         if !pending {
-                            this.card_hover_refreshing = false;
+                            this.card_hover_refreshing = None;
                         }
                     })
                     .is_ok()
