@@ -106,6 +106,89 @@ pub fn t_with(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
     text
 }
 
+/// 复数取词：英文按 `count == 1` 选 `.one`，其余（含中文）选 `.other`。
+///
+/// 找不到变体时回退到基础键并只做 `{{count}}` 插值，兼容尚未补复数键的旧文案。
+pub fn t_plural(lang: Lang, key: &str, count: u64) -> String {
+    let suffix = match lang {
+        Lang::EnUs if count == 1 => "one",
+        _ => "other",
+    };
+    let variant = format!("{key}.{suffix}");
+    let count = count.to_string();
+    if t(lang, &variant) == "<missing>" {
+        t_with(lang, key, &[("count", &count)])
+    } else {
+        t_with(lang, &variant, &[("count", &count)])
+    }
+}
+
+/// 千分位数字格式化；zh-CN 与 en-US 都使用逗号分组。
+pub fn format_number(_lang: Lang, value: f64, decimals: usize) -> String {
+    if !value.is_finite() {
+        return value.to_string();
+    }
+    let negative = value.is_sign_negative();
+    let formatted = format!("{:.*}", decimals, value.abs());
+    let (integer, fraction) = formatted.split_once('.').unwrap_or((&formatted, ""));
+    let mut grouped = String::with_capacity(integer.len() + integer.len() / 3);
+    for (index, ch) in integer.chars().rev().enumerate() {
+        if index > 0 && index % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    let grouped: String = grouped.chars().rev().collect();
+    let mut out = String::with_capacity(grouped.len() + decimals + 1);
+    if negative {
+        out.push('-');
+    }
+    out.push_str(&grouped);
+    if decimals > 0 {
+        out.push('.');
+        out.push_str(fraction);
+    }
+    out
+}
+
+/// 带固定偏移的日期时间格式化；避免依赖系统时区导致测试/截图不可复现。
+pub fn format_datetime(lang: Lang, timestamp_ms: i64, offset_minutes: i32) -> String {
+    use chrono::{Datelike, Timelike};
+
+    let offset = chrono::FixedOffset::east_opt(offset_minutes.saturating_mul(60))
+        .or_else(|| chrono::FixedOffset::east_opt(0));
+    let Some(offset) = offset else {
+        return String::new();
+    };
+    let Some(utc) = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(timestamp_ms) else {
+        return String::new();
+    };
+    let local = utc.with_timezone(&offset);
+    match lang {
+        Lang::ZhCn => format!(
+            "{}年{}月{}日 {:02}:{:02}",
+            local.year(),
+            local.month(),
+            local.day(),
+            local.hour(),
+            local.minute()
+        ),
+        Lang::EnUs => {
+            const MONTHS: [&str; 12] = [
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+            ];
+            format!(
+                "{} {}, {} {:02}:{:02}",
+                MONTHS[local.month0() as usize],
+                local.day(),
+                local.year(),
+                local.hour(),
+                local.minute()
+            )
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,5 +250,41 @@ mod tests {
         );
         assert!(text.contains("boom"));
         assert!(!text.contains("{{message}}"));
+    }
+
+    #[test]
+    fn plural_uses_english_one_and_other() {
+        assert_eq!(
+            t_plural(Lang::EnUs, "chrome.common.item_count", 1),
+            "1 item"
+        );
+        assert_eq!(
+            t_plural(Lang::EnUs, "chrome.common.item_count", 2),
+            "2 items"
+        );
+        assert_eq!(t_plural(Lang::ZhCn, "chrome.common.item_count", 1), "1 项");
+        assert_eq!(t_plural(Lang::ZhCn, "chrome.common.item_count", 3), "3 项");
+    }
+
+    #[test]
+    fn number_format_groups_thousands_and_keeps_sign() {
+        assert_eq!(format_number(Lang::EnUs, 1_234_567.89, 2), "1,234,567.89");
+        assert_eq!(format_number(Lang::ZhCn, -1234.5, 1), "-1,234.5");
+        assert_eq!(format_number(Lang::EnUs, 999.0, 0), "999");
+    }
+
+    #[test]
+    fn datetime_format_is_stable_for_fixed_offset() {
+        let timestamp = chrono::DateTime::parse_from_rfc3339("2026-12-13T02:30:00Z")
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(
+            format_datetime(Lang::ZhCn, timestamp, 480),
+            "2026年12月13日 10:30"
+        );
+        assert_eq!(
+            format_datetime(Lang::EnUs, timestamp, 480),
+            "Dec 13, 2026 10:30"
+        );
     }
 }

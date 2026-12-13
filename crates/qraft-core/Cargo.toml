@@ -36,7 +36,12 @@ tokio-util = "0.7"
 uuid = { version = "1", features = ["v4", "v7"] }
 
 [dev-dependencies]
+criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 tempfile = "3.10"
+
+[[bench]]
+name = "tool_execute"
+harness = false
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }

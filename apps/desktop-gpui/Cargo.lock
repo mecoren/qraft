@@ -6682,6 +6682,7 @@ dependencies = [
  "jmespath",
  "jsonpath-rust",
  "lopdf",
+ "lsp-types",
  "mermaid-svg",
  "minisign-verify",
  "num-bigint",

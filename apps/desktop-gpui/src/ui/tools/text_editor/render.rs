@@ -213,6 +213,34 @@ pub(super) fn render(
                 }
             },
         ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorFold, _window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.fold_at_cursor(cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorUnfold, _window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.unfold_at_cursor(cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorFoldAll, _window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.fold_all(cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this: &mut ToolView, _: &crate::state::actions::EditorUnfoldAll, _window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.unfold_all(cx);
+                }
+            },
+        ))
         .capture_key_down(cx.listener(
             |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();
@@ -251,6 +279,25 @@ pub(super) fn render(
                 }
             },
         ))
+        .on_key_down(cx.listener(
+            |_this: &mut ToolView, _: &gpui::KeyDownEvent, window, cx| {
+                cx.defer_in(window, |this, _window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.refresh_bracket_highlight(cx);
+                    }
+                });
+            },
+        ))
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|_this: &mut ToolView, _: &gpui::MouseDownEvent, window, cx| {
+                cx.defer_in(window, |this, _window, cx| {
+                    if let Some(view) = this.text_editor_mut() {
+                        view.refresh_bracket_highlight(cx);
+                    }
+                });
+            }),
+        )
         .relative()
         .flex()
         .h_full()

@@ -643,6 +643,236 @@ pub fn line_comment_token(language: &str) -> Option<&'static str> {
     })
 }
 
+/// 缩进折叠候选：返回 `(start_line, end_line)`，0-based、闭区间。
+///
+/// 语言无关：某行之后的连续非空行缩进更深时，折叠到最后一个更深行。
+/// 空白行不结束候选（避免 JSON/YAML 中空行打断整块），遇到同级/更浅缩进即停。
+#[must_use]
+pub fn fold_ranges(text: &str) -> Vec<(usize, usize)> {
+    const MAX_CANDIDATES: usize = 20_000;
+
+    let lines: Vec<&str> = text.lines().collect();
+    let indents: Vec<Option<usize>> = lines
+        .iter()
+        .map(|line| {
+            if line.trim().is_empty() {
+                None
+            } else {
+                Some(
+                    line.chars()
+                        .take_while(|ch| ch.is_whitespace())
+                        .map(|ch| if ch == '\t' { 4 } else { 1 })
+                        .sum(),
+                )
+            }
+        })
+        .collect();
+
+    let mut ranges = Vec::new();
+    for (start, indent) in indents.iter().enumerate() {
+        let Some(indent) = indent else {
+            continue;
+        };
+        let mut end = start;
+        for (index, next) in indents.iter().enumerate().skip(start + 1) {
+            match next {
+                Some(next_indent) if *next_indent > *indent => end = index,
+                Some(_) => break,
+                None => {}
+            }
+        }
+        if end > start && ranges.len() < MAX_CANDIDATES {
+            ranges.push((start, end));
+        }
+    }
+    ranges
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScanState {
+    Normal,
+    SingleQuote,
+    DoubleQuote,
+    Backtick,
+    LineComment,
+    BlockComment,
+}
+
+const fn is_opener(byte: u8) -> bool {
+    matches!(byte, b'(' | b'[' | b'{')
+}
+
+const fn is_closer(byte: u8) -> bool {
+    matches!(byte, b')' | b']' | b'}')
+}
+
+const fn closer_for(opener: u8) -> u8 {
+    match opener {
+        b'(' => b')',
+        b'[' => b']',
+        b'{' => b'}',
+        other => other,
+    }
+}
+
+/// 括号配对高亮的最大扫描字节数；超过则不扫描，避免大文件每次按键线性遍历。
+pub const BRACKET_SCAN_MAX_BYTES: usize = 1_000_000;
+
+/// 光标处括号的配对区间（两个 1-byte 区间字符的字节下标）。
+///
+/// 只处理光标前/后的 ASCII 括号；跳过字符串与 `//`、`#`、`/* */` 注释。
+/// 超过 [`BRACKET_SCAN_MAX_BYTES`] 的文本直接返回 `None`。
+#[must_use]
+pub fn matching_bracket(text: &str, cursor: usize) -> Option<(usize, usize)> {
+    if text.len() > BRACKET_SCAN_MAX_BYTES {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let candidates = [cursor.checked_sub(1), Some(cursor)];
+    for position in candidates.into_iter().flatten() {
+        let Some(&byte) = bytes.get(position) else {
+            continue;
+        };
+        if is_opener(byte) {
+            if let Some(close) = scan_forward(bytes, position, byte) {
+                return Some((position, close));
+            }
+        } else if is_closer(byte)
+            && let Some(open) = scan_backward(bytes, position, byte)
+        {
+            return Some((open, position));
+        }
+    }
+    None
+}
+
+fn scan_forward(bytes: &[u8], start: usize, opener: u8) -> Option<usize> {
+    let closer = closer_for(opener);
+    let mut depth = 0usize;
+    let mut state = ScanState::Normal;
+    let mut index = start;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        match state {
+            ScanState::Normal => {
+                if byte == b'/' && bytes.get(index + 1) == Some(&b'/') {
+                    state = ScanState::LineComment;
+                    index += 2;
+                    continue;
+                }
+                if byte == b'/' && bytes.get(index + 1) == Some(&b'*') {
+                    state = ScanState::BlockComment;
+                    index += 2;
+                    continue;
+                }
+                match byte {
+                    b'#' => state = ScanState::LineComment,
+                    b'\'' => state = ScanState::SingleQuote,
+                    b'"' => state = ScanState::DoubleQuote,
+                    b'`' => state = ScanState::Backtick,
+                    _ if byte == opener => depth += 1,
+                    _ if byte == closer => {
+                        depth = depth.checked_sub(1)?;
+                        if depth == 0 {
+                            return Some(index);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            ScanState::SingleQuote | ScanState::DoubleQuote | ScanState::Backtick => {
+                let quote = match state {
+                    ScanState::SingleQuote => b'\'',
+                    ScanState::DoubleQuote => b'"',
+                    _ => b'`',
+                };
+                if byte == b'\\' {
+                    index += 1;
+                } else if byte == quote {
+                    state = ScanState::Normal;
+                }
+            }
+            ScanState::LineComment => {
+                if byte == b'\n' {
+                    state = ScanState::Normal;
+                }
+            }
+            ScanState::BlockComment => {
+                if byte == b'*' && bytes.get(index + 1) == Some(&b'/') {
+                    state = ScanState::Normal;
+                    index += 1;
+                }
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+fn scan_backward(bytes: &[u8], target: usize, closer: u8) -> Option<usize> {
+    let mut stack: Vec<(u8, usize)> = Vec::new();
+    let mut state = ScanState::Normal;
+    let mut index = 0;
+    while index <= target {
+        let byte = bytes[index];
+        match state {
+            ScanState::Normal => {
+                if byte == b'/' && bytes.get(index + 1) == Some(&b'/') {
+                    state = ScanState::LineComment;
+                    index += 2;
+                    continue;
+                }
+                if byte == b'/' && bytes.get(index + 1) == Some(&b'*') {
+                    state = ScanState::BlockComment;
+                    index += 2;
+                    continue;
+                }
+                match byte {
+                    b'#' => state = ScanState::LineComment,
+                    b'\'' => state = ScanState::SingleQuote,
+                    b'"' => state = ScanState::DoubleQuote,
+                    b'`' => state = ScanState::Backtick,
+                    _ if is_opener(byte) => stack.push((byte, index)),
+                    _ if is_closer(byte) => match stack.pop() {
+                        Some((opener, open)) if closer_for(opener) == byte => {
+                            if index == target && byte == closer {
+                                return Some(open);
+                            }
+                        }
+                        _ => stack.clear(),
+                    },
+                    _ => {}
+                }
+            }
+            ScanState::SingleQuote | ScanState::DoubleQuote | ScanState::Backtick => {
+                let quote = match state {
+                    ScanState::SingleQuote => b'\'',
+                    ScanState::DoubleQuote => b'"',
+                    _ => b'`',
+                };
+                if byte == b'\\' {
+                    index += 1;
+                } else if byte == quote {
+                    state = ScanState::Normal;
+                }
+            }
+            ScanState::LineComment => {
+                if byte == b'\n' {
+                    state = ScanState::Normal;
+                }
+            }
+            ScanState::BlockComment => {
+                if byte == b'*' && bytes.get(index + 1) == Some(&b'/') {
+                    state = ScanState::Normal;
+                    index += 1;
+                }
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
 /// 切换整行注释：全部已注释时去掉 token，否则给每个非空行加 token。
 ///
 /// 返回 `(原行块区间, 替换文本)`；替换后调用方按新文本长度重设选区。
@@ -1073,6 +1303,75 @@ mod tests {
         assert_eq!(line_comment_token("python"), Some("#"));
         assert_eq!(line_comment_token("json"), None);
         assert!(toggle_line_comments("a", 0, 0, "").is_none());
+    }
+
+    #[test]
+    fn fold_ranges_follow_indentation_and_ignore_blank_lines() {
+        let json = "{\n  \"outer\": {\n    \"inner\": [1, 2, 3]\n\n  }\n}";
+        let ranges = fold_ranges(json);
+        assert!(ranges.contains(&(0, 4)), "外层对象应折叠到闭合行: {ranges:?}");
+        assert!(
+            ranges.contains(&(1, 2)),
+            "内层对象应折叠到最后一个更深缩进行: {ranges:?}"
+        );
+        assert!(!ranges.contains(&(2, 3)), "叶子行不应成为折叠候选");
+    }
+
+    #[test]
+    fn fold_ranges_is_empty_for_flat_text() {
+        assert_eq!(fold_ranges("one\ntwo\nthree"), Vec::<(usize, usize)>::new());
+        assert_eq!(fold_ranges(""), Vec::<(usize, usize)>::new());
+    }
+
+    #[test]
+    fn matching_bracket_handles_open_close_and_nesting() {
+        let text = "{\"a\": [1, (2)]}";
+        let open = text.find('[').unwrap();
+        let close = text.rfind(']').unwrap();
+        assert_eq!(matching_bracket(text, open + 1), Some((open, close)));
+        assert_eq!(matching_bracket(text, close + 1), Some((open, close)));
+
+        let outer = text.find('{').unwrap();
+        let final_close = text.rfind('}').unwrap();
+        assert_eq!(
+            matching_bracket(text, final_close + 1),
+            Some((outer, final_close))
+        );
+    }
+
+    #[test]
+    fn matching_bracket_ignores_strings_comments_and_unmatched() {
+        let text = "{\"[\": 1} // ]\nlet x = (";
+        let bracket_in_string = text.find('[').unwrap();
+        assert_eq!(matching_bracket(text, bracket_in_string + 1), None);
+        let unmatched = text.rfind('(').unwrap();
+        assert_eq!(matching_bracket(text, unmatched + 1), None);
+    }
+
+    #[test]
+    fn matching_bracket_handles_escaped_quotes_and_nested_braces() {
+        let text = "let s = \"\\\\\\\"[\";\n{ let a = { b: 1 }; }";
+        let outer = text.find('{').unwrap();
+        let outer_close = text.rfind('}').unwrap();
+        assert_eq!(
+            matching_bracket(text, outer + 1),
+            Some((outer, outer_close))
+        );
+
+        let inner = text.find("{ b:").unwrap();
+        let inner_close = text.find("}; }").unwrap();
+        assert_eq!(
+            matching_bracket(text, inner + 1),
+            Some((inner, inner_close))
+        );
+    }
+
+    #[test]
+    fn fold_ranges_handles_tabs_and_crlf() {
+        let text = "{\r\n\t\"a\": {\r\n\t\t\"b\": 1\r\n\t}\r\n}";
+        let ranges = fold_ranges(text);
+        assert!(ranges.contains(&(0, 3)), "CRLF/制表符外层折叠: {ranges:?}");
+        assert!(ranges.contains(&(1, 2)), "CRLF/制表符内层折叠: {ranges:?}");
     }
 
     #[test]

@@ -25,7 +25,7 @@ import { readClipboardText } from '@/lib/clipboard';
 import { detectClipboardTools } from '@/lib/clipboard-detect';
 import { listen, CommandError } from '@/lib/ipc';
 import { formatBytes } from '@/lib/file-utils';
-import { exportShellPrefsToConfig } from '@/lib/shell-prefs-sync';
+import { startShellPrefsSync } from '@/lib/shell-prefs-sync';
 import { cn } from '@/lib/utils';
 import {
   isMarkdownPath,
@@ -237,6 +237,7 @@ export function App(): JSX.Element {
 
   const loadConfig = useConfigStore((s) => s.loadConfig);
   const config = useConfigStore((s) => s.config);
+  const shellPrefsReady = config !== null;
   const applyConfigChanged = useConfigStore((s) => s.applyConfigChanged);
   const loadTools = useToolStateStore((s) => s.loadTools);
   const currentToolId = useToolStateStore((s) => s.currentToolId);
@@ -254,10 +255,12 @@ export function App(): JSX.Element {
     void loadHistory();
   }, [loadConfig, loadTools, loadHistory]);
 
-  // config 就绪后把 Tauri 偏好导出到共享 config.json，供 GPUI 首次导入。
+  // config 就绪后启动双壳偏好双向同步；只在「未就绪 → 就绪」时启动，
+  // 避免每次 config 字段更新都重建订阅。
   useEffect(() => {
-    if (config) exportShellPrefsToConfig();
-  }, [config]);
+    if (!shellPrefsReady) return;
+    return startShellPrefsSync();
+  }, [shellPrefsReady]);
 
   // 订阅全局事件:配置变更、历史新增、流式工具事件、文件打开
   useEffect(() => {

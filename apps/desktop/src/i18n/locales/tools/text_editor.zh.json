@@ -1,4 +1,6 @@
 {
+  "tools.text_editor.completion_detail": "词级补全",
+  "tools.text_editor.hover_word": "标识符（词级 hover，未接入 LSP）",
   "tools.text_editor.save": "保存",
   "tools.text_editor.find_prev": "上一个",
   "tools.text_editor.find_next": "下一个",

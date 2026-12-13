@@ -17,6 +17,7 @@
 
 
 mod compare;
+mod completion;
 mod large_file;
 mod model;
 
@@ -29,7 +30,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui::component::input::{
-    Editor, EditorState, InputEvent, InputState, RangeDecoration, RangeDecorationCollection,
+    Editor, EditorState, FoldRange, InputEvent, InputState, RangeDecoration, RangeDecorationCollection,
     RangeDecorationStyle, TabSize,
 };
 use gpui::component::resizable::ResizableState;
@@ -159,6 +160,8 @@ pub(super) struct EditorTab {
     large_file: Option<LargeFileState>,
     pub(super) editor: Option<gpui::Entity<EditorState>>,
     pub(super) decorations: Option<RangeDecorationCollection>,
+    /// 括号配对高亮独立集合，避免查找高亮 `set()` 时清掉配对标记。
+    pub(super) bracket_decorations: Option<RangeDecorationCollection>,
     _sub: Option<Subscription>,
 }
 
@@ -527,6 +530,7 @@ impl TextEditorView {
         let text = text.to_string();
         cx.new(|cx| {
             let mut state = EditorState::new(window, cx).line_number(true);
+            completion::install(&mut state);
             state.set_tab_size(
                 TabSize {
                     tab_size: indent.tab_size,
@@ -538,6 +542,12 @@ impl TextEditorView {
             state.set_indent_guides(indent_guides, window, cx);
             state.set_highlighter(highlight, cx);
             state.set_value(text, window, cx);
+            // syntect 高亮器不提供折叠候选；用缩进规则补一层，保证语言无关。
+            let folds = model::fold_ranges(&state.value())
+                .into_iter()
+                .map(|(start, end)| FoldRange::new(start, end))
+                .collect();
+            state.apply_highlighter_fold_candidates(folds, cx);
             state
         })
     }
@@ -627,6 +637,7 @@ impl TextEditorView {
             large_file: None,
             editor: Some(editor),
             decorations: None,
+            bracket_decorations: None,
             _sub: Some(sub),
         });
         self.active = self.tabs.len() - 1;
@@ -678,6 +689,7 @@ impl TextEditorView {
             large_file: None,
             editor: Some(editor),
             decorations: None,
+            bracket_decorations: None,
             _sub: Some(sub),
         });
         self.active = self.tabs.len() - 1;
@@ -806,6 +818,7 @@ impl TextEditorView {
             large_file: None,
             editor: Some(editor),
             decorations: None,
+            bracket_decorations: None,
             _sub: Some(sub),
         });
         self.active = self.tabs.len() - 1;
@@ -870,6 +883,7 @@ impl TextEditorView {
             large_file: Some(state),
             editor: None,
             decorations: None,
+            bracket_decorations: None,
             _sub: Some(search_sub),
         };
         self.tabs.push(tab);
@@ -1567,6 +1581,7 @@ impl TextEditorView {
             large_file: None,
             editor: Some(editor),
             decorations: None,
+            bracket_decorations: None,
             _sub: Some(sub),
         });
         self.active = self.tabs.len() - 1;
@@ -1845,6 +1860,93 @@ impl TextEditorView {
             state.set_selected_range(start..start + new_len, cx);
         });
         cx.notify();
+    }
+
+    /// Ctrl+Shift+[：折叠光标所在行（仅高亮器给出候选时生效）。
+    pub(super) fn fold_at_cursor(&mut self, cx: &mut Context<ToolView>) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        let line = usize::try_from(editor.read(cx).cursor_position().line).unwrap_or(usize::MAX);
+        editor.update(cx, |state, cx| {
+            state.set_folded(line, true, cx);
+        });
+        cx.notify();
+    }
+
+    /// Ctrl+Shift+]：展开光标所在的折叠区域。
+    pub(super) fn unfold_at_cursor(&mut self, cx: &mut Context<ToolView>) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        let position = editor.read(cx).cursor_position();
+        editor.update(cx, |state, cx| {
+            state.unfold_at(position, cx);
+        });
+        cx.notify();
+    }
+
+    /// Ctrl+Alt+[：折叠全部候选区域。
+    pub(super) fn fold_all(&mut self, cx: &mut Context<ToolView>) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| state.fold_all(cx));
+        cx.notify();
+    }
+
+    /// Ctrl+Alt+]：展开全部折叠区域。
+    pub(super) fn unfold_all(&mut self, cx: &mut Context<ToolView>) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| state.unfold_all(cx));
+        cx.notify();
+    }
+
+    /// 刷新光标处括号配对高亮；无配对时清空。
+    pub(super) fn refresh_bracket_highlight(&mut self, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some(editor) = tab.editor.clone() else {
+            return;
+        };
+        let (cursor, len) = {
+            let state = editor.read(cx);
+            (state.cursor(), state.text().len())
+        };
+        if len > model::BRACKET_SCAN_MAX_BYTES {
+            if let Some(collection) = tab.bracket_decorations.clone() {
+                collection.clear(cx);
+            }
+            return;
+        }
+        let text = editor.read(cx).value().to_string();
+        let pair = model::matching_bracket(&text, cursor);
+        let collection = if let Some(collection) = tab.bracket_decorations.clone() {
+            collection
+        } else {
+            let collection =
+                editor.update(cx, |state, cx| state.create_range_decorations_collection(Vec::new(), cx));
+            if let Some(tab) = self.active_tab_mut() {
+                tab.bracket_decorations = Some(collection.clone());
+            }
+            collection
+        };
+        let theme = cx.theme();
+        let color = theme.primary.opacity(0.3);
+        let decorations = pair.map_or_else(Vec::new, |(open, close)| {
+            vec![
+                RangeDecoration::new(open..open + 1)
+                    .with_style(RangeDecorationStyle::Fill)
+                    .with_color(color),
+                RangeDecoration::new(close..close + 1)
+                    .with_style(RangeDecorationStyle::Fill)
+                    .with_color(color),
+            ]
+        });
+        collection.set(decorations, cx);
     }
 
     /// 切换左栏。
@@ -2697,6 +2799,7 @@ impl TextEditorView {
             large_file: None,
             editor: Some(editor),
             decorations: None,
+            bracket_decorations: None,
             _sub: Some(sub),
         });
         self.active = self.tabs.len() - 1;
@@ -2947,6 +3050,7 @@ impl TextEditorView {
                 large_file: None,
                 editor: Some(editor),
                 decorations: None,
+            bracket_decorations: None,
                 _sub: Some(sub),
             });
         }
@@ -3971,6 +4075,11 @@ impl TextEditorView {
         };
         editor.update(cx, |state, cx| {
             state.set_value(text.to_string(), window, cx);
+            let folds = model::fold_ranges(&state.value())
+                .into_iter()
+                .map(|(start, end)| FoldRange::new(start, end))
+                .collect();
+            state.apply_highlighter_fold_candidates(folds, cx);
             state.set_selected_range(offset..offset, cx);
         });
     }
@@ -3992,6 +4101,17 @@ impl TextEditorView {
             tab.language = language.to_string();
             tab.language_auto = false;
         }
+    }
+
+    /// 无头测试：折叠全部候选区域。
+    pub fn test_fold_all(&mut self, cx: &mut Context<ToolView>) {
+        self.fold_all(cx);
+    }
+
+    /// 无头测试：当前活动编辑器的折叠候选数。
+    pub fn test_fold_candidates(&self, cx: &gpui::App) -> usize {
+        self.active_editor()
+            .map_or(0, |editor| editor.read(cx).fold_candidates().len())
     }
 }
 

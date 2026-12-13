@@ -3485,6 +3485,7 @@ dependencies = [
  "blake3",
  "chrono",
  "chrono-tz",
+ "criterion",
  "encoding_rs",
  "futures",
  "hex",
