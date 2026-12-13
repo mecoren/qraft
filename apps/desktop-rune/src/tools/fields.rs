@@ -164,6 +164,23 @@ const KEYWORD_CASES: &[Choice] = &[
     choice("preserve", "保留原样", "Preserve"),
 ];
 
+/// 重复检测：按整行或行内子串比较。
+const DUP_MODES: &[Choice] = &[
+    choice("line", "按行", "By line"),
+    choice("substring", "按子串", "By substring"),
+];
+
+/// 去重策略（保留首次 / 保留最后 / 全部删除）。
+const DUP_STRATEGIES: &[Choice] = &[
+    choice("keep_first", "保留首次", "Keep first"),
+    choice("keep_last", "保留最后", "Keep last"),
+    choice("remove_all", "全部删除", "Remove all"),
+];
+
+fn dup_substring(state: &ToolState) -> bool {
+    state.str_value("mode") == "substring"
+}
+
 /// 位宽档位（0 = 不限）。
 const BIT_WIDTHS: &[Choice] = &[
     choice("0", "不限", "None"),
@@ -1505,6 +1522,48 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
             ),
         ],
         "duplicate_detector" => vec![
+            field(
+                "mode",
+                "模式",
+                "Mode",
+                FieldKind::Segmented(DUP_MODES),
+                FieldDefault::Text("line"),
+            ),
+            when(
+                field(
+                    "offset",
+                    "子串起点",
+                    "Substring offset",
+                    FieldKind::Number {
+                        min: 0.0,
+                        max: 10_000.0,
+                        step: 1.0,
+                    },
+                    FieldDefault::Number(0.0),
+                ),
+                dup_substring,
+            ),
+            when(
+                field(
+                    "length",
+                    "子串长度",
+                    "Substring length",
+                    FieldKind::Number {
+                        min: 1.0,
+                        max: 1_000.0,
+                        step: 1.0,
+                    },
+                    FieldDefault::Number(1.0),
+                ),
+                dup_substring,
+            ),
+            field(
+                "strategy",
+                "去重策略",
+                "Strategy",
+                FieldKind::Select(DUP_STRATEGIES),
+                FieldDefault::Text("keep_first"),
+            ),
             field(
                 "ignore_case",
                 "忽略大小写",

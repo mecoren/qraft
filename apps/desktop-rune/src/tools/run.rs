@@ -1574,31 +1574,72 @@ fn duplicates(input: &str, values: &Values) -> Result<Outcome, String> {
     let ignore_case = param_bool(values, "ignore_case");
     let trim = param_bool(values, "trim");
     let keep_empty = param_bool(values, "keep_empty");
-    let mut seen: BTreeMap<String, (String, usize)> = BTreeMap::new();
-    for line in input.split('\n') {
-        let raw = if trim { line.trim() } else { line };
+    let substring = param_str(values, "mode") == "substring";
+    let offset = param_usize(values, "offset");
+    let length = param_usize(values, "length").max(1);
+    let strategy = param_str(values, "strategy");
+    let lines: Vec<&str> = input.split('\n').collect();
+    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut orphan: Vec<usize> = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let raw = if trim { line.trim() } else { *line };
         if raw.is_empty() && !keep_empty {
             continue;
         }
-        let key = if ignore_case {
-            raw.to_lowercase()
+        let key = if substring {
+            // 代理对安全：按字符而非字节切片。
+            let chars: Vec<char> = raw.chars().collect();
+            let start = offset.min(chars.len());
+            let end = start.saturating_add(length).min(chars.len());
+            chars[start..end].iter().collect::<String>()
         } else {
             raw.to_string()
         };
-        let entry = seen.entry(key).or_insert_with(|| (raw.to_string(), 0));
-        entry.1 += 1;
+        if key.is_empty() {
+            orphan.push(index);
+            continue;
+        }
+        let key = if ignore_case { key.to_lowercase() } else { key };
+        groups.entry(key).or_default().push(index);
     }
-    let mut lines = Vec::new();
-    let mut removed = 0;
-    for (_, (value, count)) in seen {
-        if count > 1 {
-            removed += count - 1;
-            lines.push(format!("{count}\t{value}"));
+
+    let mut keep = vec![false; lines.len()];
+    for index in &orphan {
+        keep[*index] = true;
+    }
+    let mut duplicate_lines = 0_usize;
+    for indexes in groups.values() {
+        if indexes.len() == 1 {
+            keep[indexes[0]] = true;
+            continue;
+        }
+        duplicate_lines += indexes.len();
+        match strategy {
+            "remove_all" => {}
+            "keep_last" => keep[*indexes.last().unwrap_or(&indexes[0])] = true,
+            _ => keep[indexes[0]] = true,
         }
     }
+
+    let mut output = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if keep[index] {
+            output.push(*line);
+        }
+    }
+    let removed = duplicate_lines.saturating_sub(
+        groups
+            .values()
+            .filter(|indexes| indexes.len() > 1)
+            .filter(|_| strategy != "remove_all")
+            .count(),
+    );
     Ok(Outcome {
-        status: Some(format!("{removed} duplicates removed")),
-        text: lines.join("\n"),
+        status: Some(format!(
+            "{} lines · {duplicate_lines} duplicated · {removed} removed",
+            lines.len()
+        )),
+        text: output.join("\n"),
         preview: Preview::None,
     })
 }

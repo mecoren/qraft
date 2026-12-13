@@ -540,6 +540,41 @@ fn list_compare_and_duplicates() {
 }
 
 #[test]
+fn duplicate_detector_dedupes_with_strategies_and_substrings() {
+    let keep_first = run_tool("duplicate_detector", "x\ny\nx\n", &[("trim", json!(true))]);
+    assert_eq!(keep_first.text, "x\ny");
+    let keep_last = run_tool(
+        "duplicate_detector",
+        "a\nx\nb\nx\n",
+        &[("strategy", json!("keep_last"))],
+    );
+    assert_eq!(keep_last.text, "a\nb\nx");
+    let remove_all = run_tool(
+        "duplicate_detector",
+        "a\nx\nb\nx\n",
+        &[("strategy", json!("remove_all"))],
+    );
+    assert_eq!(remove_all.text, "a\nb");
+    // 子串模式：按第 0..1 个字符分组（字符而非字节，代理对安全）。
+    let substring = run_tool(
+        "duplicate_detector",
+        "1one\n2two\n1three\n",
+        &[
+            ("mode", json!("substring")),
+            ("offset", json!(0)),
+            ("length", json!(1)),
+        ],
+    );
+    assert_eq!(substring.text, "1one\n2two");
+    let case = run_tool(
+        "duplicate_detector",
+        "Alpha\nALPHA\nbeta\n",
+        &[("ignore_case", json!(true))],
+    );
+    assert_eq!(case.text, "Alpha\nbeta");
+}
+
+#[test]
 fn text_compare_reports_changes() {
     let out = run_tool("text_compare", "a\nb\n---\na\nc", &[]);
     assert!(out.text.contains("+c"));
