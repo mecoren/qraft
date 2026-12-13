@@ -4,8 +4,9 @@
  *
  * 打包（package.mjs）与 SBOM（rune-sbom.mjs）共用同一份口径，避免 VERSION.txt
  * 与 SBOM 各写一套。快照指纹取 rune-dev/Cargo.lock 的 SHA-256：rune 框架尚未
- * 发布 crates.io，仓库兄弟目录的 rune-dev 快照不是 git 仓库，没有 commit 可读，
- * 但 lock 文件能唯一定位依赖树。
+ * 发布 crates.io，仓库同级目录的 rune-dev 快照不是 git 仓库，没有 commit 可读，
+ * 但 lock 文件能唯一定位依赖树。打包与复验必须调用 requireSnapshot：缺失时
+ * `missing` 不是可发布的元数据，不能静默写进 VERSION.txt/SBOM。
  *
  * 用法：
  *   import { collectReleaseMeta } from './release-meta.mjs';
@@ -18,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = resolve(APP, '../..');
-const RUNE_DEV = resolve(ROOT, '../../rune-dev');
+const RUNE_DEV = resolve(ROOT, '..', 'rune-dev');
 
 /** 读取子进程标准输出；失败/缺失时返回空串，由调用方决定是否致命。 */
 function stdout(command, args, cwd) {
@@ -51,4 +52,21 @@ export function collectReleaseMeta() {
 /** 人类可读的 git 描述：`bdceb15` 或 `bdceb15 (dirty)`。 */
 export function gitDescription(meta) {
   return meta.dirty ? `${meta.short} (dirty)` : meta.short;
+}
+
+/**
+ * 断言 rune-dev 快照存在，返回原 meta 以便链式使用。
+ *
+ * # Throws
+ *
+ * 快照缺失（不在仓库同级目录）时抛错：此时无法生成或核验
+ * `rune-snapshot-sha256`，继续打包会把 `missing` 写进发布资产。
+ */
+export function requireSnapshot(meta) {
+  if (!meta.snapshotPresent) {
+    throw new Error(
+      `缺少 rune-dev 快照：期望 ${join(RUNE_DEV, 'Cargo.lock')}；无法生成或核验快照指纹`,
+    );
+  }
+  return meta;
 }

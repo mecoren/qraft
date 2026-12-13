@@ -27,7 +27,7 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { collectReleaseMeta, gitDescription } from './release-meta.mjs';
+import { collectReleaseMeta, gitDescription, requireSnapshot } from './release-meta.mjs';
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = resolve(APP, '../..');
@@ -87,7 +87,7 @@ if (sbom.status !== 0 || !existsSync(sbomPath)) {
 }
 copyFileSync(sbomPath, join(staging, 'qraft-rune-sbom.cdx.json'));
 
-const meta = collectReleaseMeta();
+const meta = requireSnapshot(collectReleaseMeta());
 writeFileSync(
   join(staging, 'VERSION.txt'),
   [

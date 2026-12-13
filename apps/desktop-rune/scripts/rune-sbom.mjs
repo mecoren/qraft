@@ -15,7 +15,7 @@ import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { collectReleaseMeta } from './release-meta.mjs';
+import { collectReleaseMeta, requireSnapshot } from './release-meta.mjs';
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = resolve(APP, '../..');
@@ -45,7 +45,7 @@ const components = packages.map((pkg) => ({
   ...(pkg.source ? { properties: [{ name: 'cargo:source', value: pkg.source }] } : {}),
 }));
 
-const meta = collectReleaseMeta();
+const meta = requireSnapshot(collectReleaseMeta());
 
 const bom = {
   bomFormat: 'CycloneDX',
