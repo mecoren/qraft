@@ -839,6 +839,52 @@ fn json_sort_mode(value: &str) -> Option<(crate::logic::json_ops::SortMode, bool
     })
 }
 
+/// JSON 快捷动作：任意文本 → JSON 字符串字面量（写入输出框，输入不变）。
+pub fn json_escape(input: &str) -> String {
+    crate::logic::json_ops::escape_json_string(input)
+}
+
+/// JSON 快捷动作：转义字符串 → 原始文本（写入输出框，输入不变）。
+///
+/// # Errors
+///
+/// 输入不是合法的转义字符串时返回解析错误。
+pub fn json_unescape(input: &str) -> Result<String, String> {
+    crate::logic::json_ops::unescape_json_string(input)
+}
+
+/// JSON 快捷动作：展开字符串叶子里的 JSON 文本。
+///
+/// 返回 `(2 空格缩进的 JSON, 展开次数)`；次数为 0 时调用方不应改写输入。
+///
+/// # Errors
+///
+/// 输入无法按任意支持格式解析时返回错误。
+pub fn json_expand_nested(input: &str) -> Result<(String, usize), String> {
+    let value = crate::logic::json_ops::parse_smart(input)?;
+    let (value, count) = crate::logic::json_ops::expand_nested_json(&value);
+    let text = serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?;
+    Ok((text, count))
+}
+
+/// JSON 快捷动作：时间戳 ↔ 日期文本批量互转。
+///
+/// 返回 `(2 空格缩进的 JSON, 转换次数)`；次数为 0 时调用方不应改写输入。
+///
+/// # Errors
+///
+/// 输入无法按任意支持格式解析时返回错误。
+pub fn json_convert_timestamps(input: &str, to_date: bool) -> Result<(String, usize), String> {
+    let value = crate::logic::json_ops::parse_smart(input)?;
+    let (value, count) = if to_date {
+        crate::logic::json_ops::timestamps_to_dates(&value)
+    } else {
+        crate::logic::json_ops::dates_to_timestamps(&value)
+    };
+    let text = serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?;
+    Ok((text, count))
+}
+
 fn sql(input: &str, values: &Values) -> Result<Outcome, String> {
     use logic::sql_fmt::{Indent, KeywordCase, SqlDialect};
     let dialect = match param_str(values, "dialect") {

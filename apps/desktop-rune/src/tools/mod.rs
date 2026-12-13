@@ -188,6 +188,8 @@ pub struct ToolState {
     pub json_tree_expanded: std::collections::BTreeSet<String>,
     /// JSON 历史下拉是否展开。
     pub json_history_open: bool,
+    /// JSON 时间戳互转下拉是否展开。
+    pub json_timestamp_open: bool,
     /// 图片工具批量队列（转换器 / PNG 压缩器）。
     pub batch: Vec<batch::BatchItem>,
     /// 批量任务是否运行中。
@@ -291,6 +293,7 @@ impl ToolState {
             compare: None,
             json_tree_expanded: std::collections::BTreeSet::new(),
             json_history_open: false,
+            json_timestamp_open: false,
             batch: Vec::new(),
             batch_running: false,
             batch_cancel: None,
@@ -659,6 +662,114 @@ pub fn clear_current(app: &mut QraftApp) {
     };
     if let Some(state) = app.tools.get_mut(tool_id) {
         state.clear();
+    }
+}
+
+/// JSON 转义：输入不变，结果写入输出（与 Tauri「转义」同语义）。
+pub fn json_escape_current(app: &mut QraftApp) {
+    let lang = app.lang;
+    let state = app.tool_state("json_formatter");
+    let input = state.input.text.clone();
+    if input.trim().is_empty() {
+        return;
+    }
+    state.output_text = run::json_escape(&input);
+    state.output = TextEdit::new(state.output_text.clone());
+    state.status = Some(crate::i18n::bi(lang, "已转义", "Escaped").to_string());
+    state.error = None;
+    sync_json_doc(state);
+}
+
+/// JSON 去转义：输入不变，结果写入输出；失败时输出错误（与 Tauri 同语义）。
+pub fn json_unescape_current(app: &mut QraftApp) {
+    let lang = app.lang;
+    let state = app.tool_state("json_formatter");
+    let input = state.input.text.clone();
+    if input.trim().is_empty() {
+        return;
+    }
+    match run::json_unescape(&input) {
+        Ok(text) => {
+            state.output_text = text;
+            state.output = TextEdit::new(state.output_text.clone());
+            state.status = Some(crate::i18n::bi(lang, "已去除转义", "Unescaped").to_string());
+            state.error = None;
+        }
+        Err(error) => {
+            state.output_text.clear();
+            state.output = TextEdit::new(String::new());
+            state.status = None;
+            state.error = Some(format!(
+                "{}: {error}",
+                crate::i18n::bi(lang, "去除转义失败", "Unescape failed")
+            ));
+        }
+    }
+    sync_json_doc(state);
+}
+
+/// 展开字符串叶子里的 JSON：写回输入并重新格式化（与 Tauri 同语义）。
+pub fn json_expand_current(app: &mut QraftApp) {
+    let lang = app.lang;
+    let input = app.tool_state("json_formatter").input.text.clone();
+    if input.trim().is_empty() {
+        return;
+    }
+    match run::json_expand_nested(&input) {
+        Ok((text, count)) if count > 0 => {
+            app.tool_state("json_formatter").input = TextEdit::new(text);
+            execute_current(app);
+            app.notify_info(
+                crate::i18n::bi(lang, "已展开嵌套", "Nested JSON expanded").to_string(),
+                format!("{count} {}", crate::i18n::bi(lang, "处", "fields")),
+            );
+        }
+        Ok(_) => app.notify_info(
+            crate::i18n::bi(lang, "没有可展开的嵌套 JSON", "No nested JSON found").to_string(),
+            String::new(),
+        ),
+        Err(error) => app.notify_error(
+            crate::i18n::bi(lang, "展开失败", "Expand failed").to_string(),
+            error,
+        ),
+    }
+}
+
+/// 时间戳 ↔ 日期批量互转：写回输入并重新格式化（与 Tauri 同语义）。
+pub fn json_timestamps_current(app: &mut QraftApp, to_date: bool) {
+    let lang = app.lang;
+    let input = {
+        let state = app.tool_state("json_formatter");
+        state.json_timestamp_open = false;
+        state.input.text.clone()
+    };
+    if input.trim().is_empty() {
+        return;
+    }
+    match run::json_convert_timestamps(&input, to_date) {
+        Ok((text, count)) if count > 0 => {
+            app.tool_state("json_formatter").input = TextEdit::new(text);
+            execute_current(app);
+            app.notify_info(
+                crate::i18n::bi(lang, "已转换时间戳", "Timestamps converted").to_string(),
+                format!("{count} {}", crate::i18n::bi(lang, "处", "fields")),
+            );
+        }
+        Ok(_) => app.notify_info(
+            crate::i18n::bi(lang, "没有可转换的时间戳", "No timestamps found").to_string(),
+            String::new(),
+        ),
+        Err(error) => app.notify_error(
+            crate::i18n::bi(lang, "转换失败", "Conversion failed").to_string(),
+            error,
+        ),
+    }
+}
+
+/// 把当前输出同步到活跃的 JSON 文档标签，切换标签后仍保留快捷动作结果。
+fn sync_json_doc(state: &mut ToolState) {
+    if let Some(doc) = state.docs.get_mut(state.active_doc) {
+        doc.output.clone_from(&state.output_text);
     }
 }
 

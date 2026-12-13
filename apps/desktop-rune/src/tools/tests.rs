@@ -277,6 +277,77 @@ fn json_formatter_queries_with_jmespath() {
 }
 
 #[test]
+fn json_quick_actions_write_state() {
+    use crate::app::QraftApp;
+
+    let dir = temp_dir("json-actions");
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut app = QraftApp::default();
+    app.open_tool("json_formatter");
+
+    {
+        let state = app.tools.get_mut("json_formatter").expect("json tool");
+        state.input = rune::TextEdit::new("a\"b");
+        state.docs[0].text = "a\"b".to_string();
+    }
+    super::json_escape_current(&mut app);
+    let state = app.tools.get("json_formatter").expect("json tool");
+    assert_eq!(state.output_text, "\"a\\\"b\"");
+    assert_eq!(state.docs[0].output, "\"a\\\"b\"");
+
+    {
+        let state = app.tools.get_mut("json_formatter").expect("json tool");
+        state.input = rune::TextEdit::new("\"a\\\"b\"");
+    }
+    super::json_unescape_current(&mut app);
+    assert_eq!(
+        app.tools
+            .get("json_formatter")
+            .expect("json tool")
+            .output_text,
+        "a\"b"
+    );
+
+    {
+        let state = app.tools.get_mut("json_formatter").expect("json tool");
+        state.input = rune::TextEdit::new(r#""\q""#);
+    }
+    super::json_unescape_current(&mut app);
+    let state = app.tools.get("json_formatter").expect("json tool");
+    assert!(state.error.is_some());
+    assert_eq!(state.output_text, "");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn json_quick_actions_escape_unescape_expand_and_timestamps() {
+    assert_eq!(run::json_escape("a\"b"), "\"a\\\"b\"");
+    assert_eq!(run::json_unescape("\"a\\\"b\"").expect("unescape"), "a\"b");
+    assert!(run::json_unescape(r#""\q""#).is_err());
+
+    let (expanded, count) = run::json_expand_nested(r#"{"payload":"{\"a\":1}"}"#).expect("expand");
+    assert_eq!(count, 1);
+    assert!(expanded.contains("\"a\": 1"), "{expanded}");
+    assert_eq!(
+        run::json_expand_nested(r#"{"a":1}"#)
+            .expect("nothing to expand")
+            .1,
+        0
+    );
+
+    let (dates, count) = run::json_convert_timestamps(r#"{"ts":1700000000}"#, true).expect("dates");
+    assert_eq!(count, 1);
+    assert!(!dates.contains("1700000000"), "{dates}");
+    assert_eq!(
+        run::json_convert_timestamps(r#"{"a":1}"#, true)
+            .expect("no timestamps")
+            .1,
+        0
+    );
+}
+
+#[test]
 fn json_formatter_generates_entity_types() {
     let input = r#"{"name":"qraft","owner":{"id":1,"admin":true},"tags":["a"]}"#;
     let typescript = run_tool("json_formatter", input, &[("entity", json!("typescript"))]);
