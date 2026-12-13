@@ -695,6 +695,45 @@ fn ipv4_subnet_and_ip_parser() {
     assert!(subnet.text.contains("254"));
     let ip = run_tool("ip_parser", "192.168.1.1", &[]);
     assert!(ip.text.contains("Private: true"));
+
+    let cidr = run_tool("ip_parser", "192.168.1.130/26", &[]);
+    assert!(
+        cidr.text.contains("CIDR: 192.168.1.128/26"),
+        "{}",
+        cidr.text
+    );
+    assert!(cidr.text.contains("Netmask: 255.255.255.192"));
+    assert!(cidr.text.contains("Broadcast: 192.168.1.191"));
+    assert!(
+        cidr.text
+            .contains("Host range: 192.168.1.129 - 192.168.1.190")
+    );
+    assert!(cidr.text.contains("Usable hosts: 62"));
+    assert!(cidr.text.contains("130.1.168.192.in-addr.arpa"));
+
+    let v6 = run_tool("ip_parser", "2001:db8::/48", &[]);
+    assert!(v6.text.contains("Network: 2001:db8::/48") || v6.text.contains("Network: 2001:db8::"));
+    assert!(
+        v6.text
+            .contains("Last address: 2001:db8:0:ffff:ffff:ffff:ffff:ffff"),
+        "{}",
+        v6.text
+    );
+    assert!(
+        v6.text
+            .contains("Total addresses: 1208925819614629174706176"),
+        "{}",
+        v6.text
+    );
+    assert!(v6.text.contains(".ip6.arpa"), "{}", v6.text);
+    assert!(
+        v6.text
+            .contains("Full: 2001:0db8:0000:0000:0000:0000:0000:0000"),
+        "{}",
+        v6.text
+    );
+
+    assert!(run::execute("ip_parser", "192.168.1.1/33", &values(&[]), None).is_err());
 }
 
 #[test]
