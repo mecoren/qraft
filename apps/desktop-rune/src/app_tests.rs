@@ -635,3 +635,52 @@ fn snapshot_tab_names(runtime: &mut Runtime<app::QraftApp>) -> Vec<String> {
     });
     names.borrow().clone()
 }
+
+#[test]
+fn editor_open_list_drag_reorders_tabs() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-list-drag-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.update(|state, _| {
+        state.open_tool("text_editor");
+        crate::tools::editor::new_tab(state);
+        crate::tools::editor::new_tab(state);
+    });
+    runtime.frame(0.0);
+
+    let before = snapshot_tab_names(&mut runtime);
+    assert!(before.len() >= 2, "need two tabs to drag, got {before:?}");
+    let last_index = before.len() - 1;
+    let first = runtime
+        .find("editor-tab-list-0")
+        .expect("list row 0 rendered");
+    let last = runtime
+        .find(&format!("editor-tab-list-{last_index}"))
+        .expect("list last row rendered");
+    runtime.pointer_move(first.0, first.1);
+    runtime.pointer_down(first.0, first.1);
+    runtime.frame(0.0);
+    // 纵向拖拽：第一次移动跨阈值接管（交付 Down），第二次移动才是 Move。
+    runtime.pointer_move(first.0, first.1 + 20.0);
+    runtime.frame(0.008);
+    runtime.pointer_move(last.0, last.1 + 20.0);
+    runtime.frame(0.016);
+    runtime.pointer_up(last.0, last.1 + 20.0);
+    runtime.frame(0.032);
+
+    let after = snapshot_tab_names(&mut runtime);
+    let mut expected = before[1..].to_vec();
+    expected.push(before[0].clone());
+    assert_eq!(
+        after, expected,
+        "dragging the first list row down should move it last"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

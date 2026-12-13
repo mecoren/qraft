@@ -2170,7 +2170,7 @@ fn text_editor_panel(
     cx: &rune::Cx<QraftApp>,
     layers: &mut Vec<El>,
 ) -> El {
-    let open_list = open_editors_card(app, theme, kit);
+    let open_list = open_editors_card(app, theme, kit, cx);
     let card = editor_card(app, state, theme, kit, lang, body_height, cx, layers);
     if app.editor.sidebar_visible {
         row()
@@ -2184,17 +2184,66 @@ fn text_editor_panel(
     }
 }
 
-fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
+fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &rune::Cx<QraftApp>) -> El {
     let lang = app.lang;
     let active_text = app
         .tools
         .get("text_editor")
         .map(|state| state.input.text.as_str());
-    let mut list = col().w_full().gap(1.0).px(4.0);
+    // 上一帧各行列相对列表顶缘的矩形：纵向拖拽命中测试。
+    let list_y = cx
+        .window_layout("editor-open-list")
+        .map_or(0.0, |rect| rect[1]);
+    let row_rects: std::rc::Rc<Vec<(usize, [f32; 4])>> = std::rc::Rc::new(
+        (0..app.editor.tabs.len())
+            .filter_map(|index| {
+                cx.window_layout(&format!("editor-tab-list-{index}"))
+                    .map(|rect| (index, [rect[0], rect[1] - list_y, rect[2], rect[3]]))
+            })
+            .collect(),
+    );
+    let mut list = col()
+        .key("editor-open-list")
+        .w_full()
+        .gap(1.0)
+        .px(4.0)
+        .claims_drag_axis(false)
+        .on_drag({
+            let rects = row_rects;
+            move |app: &mut QraftApp, drag: &mut rune::Drag, tx: &mut Tx| match drag.phase {
+                rune::Phase::Down => {
+                    let source = crate::tools::editor::list_index_in(&rects, drag.start_y);
+                    app.editor.tab_drag = Some(source);
+                    app.editor.tab_drop = Some(source);
+                }
+                rune::Phase::Move => {
+                    if app.editor.tab_drag.is_some() {
+                        let target = crate::tools::editor::list_index_in(&rects, drag.y);
+                        if app.editor.tab_drop != Some(target) {
+                            app.editor.tab_drop = Some(target);
+                            tx.animated();
+                        }
+                    }
+                }
+                rune::Phase::Up => {
+                    let source = app.editor.tab_drag.take();
+                    let target = app.editor.tab_drop.take();
+                    if !drag.cancelled()
+                        && let (Some(from), Some(to)) = (source, target)
+                        && from != to
+                    {
+                        crate::tools::editor::reorder_tab(app, from, to);
+                    }
+                    tx.instant();
+                }
+            }
+        });
     for (index, tab) in app.editor.tabs.iter().enumerate() {
         let active = index == app.editor.active;
         let dirty = tab.dirty(if active { active_text } else { None });
         let tab_id = tab.id;
+        let dropping =
+            app.editor.tab_drag.is_some() && app.editor.tab_drop == Some(index) && !active;
         let mut list_row = row()
             .key(format!("editor-tab-list-{index}"))
             .role("button")
@@ -2237,6 +2286,9 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             );
         if dirty {
             list_row = list_row.child(rune::el().size(6.0, 6.0).radius(3.0).fill(theme.primary));
+        }
+        if dropping {
+            list_row = list_row.border_sides([0.0, 0.0, 0.0, 2.0], theme.accent);
         }
         if active {
             list_row = list_row.fill(ui::active_fill(theme));
@@ -2799,12 +2851,24 @@ fn editor_card(
 
     let text = &state.input.text;
     let language = crate::tools::editor::language_for(active_tab_path(app));
-    let spans = if text.len() <= 1_500_000 {
+    let mut spans = if text.len() <= 1_500_000 {
         rune_kit::syntax::SyntaxTheme::from_kit(kit)
             .spans(&app.editor.highlighter.highlight(language, text), 0)
     } else {
         Vec::new()
     };
+    if app.editor.find.open
+        && !app.editor.find.query.text.is_empty()
+        && text.len() <= 1_500_000
+        && let Ok(ranges) = crate::tools::editor::matches(app)
+    {
+        let selection = crate::tools::editor::selection_range(&state.input);
+        let normal = theme.primary.alpha(if theme.light { 0.18 } else { 0.3 });
+        let active = theme.primary.alpha(if theme.light { 0.45 } else { 0.6 });
+        spans.extend(crate::tools::editor::match_highlight_spans(
+            &ranges, selection, normal, active, 5_000,
+        ));
+    }
     let (line_byte_start, line_byte_end) = current_line_range(&state.input);
     let fills = if app.prefs.editor_current_line {
         vec![
