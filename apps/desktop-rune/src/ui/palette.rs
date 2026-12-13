@@ -39,7 +39,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .leading_icon(&crate::catalog::icons::Search)
         .on_edit(|app: &mut QraftApp| &mut app.palette_query)
         .on_change(|app: &mut QraftApp, _tx| app.palette_selected = None)
-        .on_key(|app: &mut QraftApp, event, _tx| handle_list_key(app, event, false))
+        .on_key(|app: &mut QraftApp, event, tx| handle_list_key(app, event, false, tx))
         .build(kit);
 
     let mut list = col().w_full().gap(1.0).py(4.0);

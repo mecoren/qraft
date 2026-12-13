@@ -618,7 +618,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .leading_icon(&icons::Search)
         .on_edit(|app: &mut QraftApp| &mut app.search_query)
         .on_change(|app: &mut QraftApp, _tx| app.palette_selected = Some(0))
-        .on_key(|app: &mut QraftApp, event, _tx| handle_list_key(app, event, true))
+        .on_key(|app: &mut QraftApp, event, tx| handle_list_key(app, event, true, tx))
         .build(kit);
 
     let mut header_row = row()
@@ -958,27 +958,56 @@ pub fn replace_all(app: &mut QraftApp) -> usize {
     total
 }
 
-/// 列表键盘处理（命令面板与全局搜索共用）。
-pub fn handle_list_key(app: &mut QraftApp, event: &rune::KeyEvent, search: bool) -> bool {
+/// 列表键盘处理（命令面板与全局搜索共用）：方向键移动并滚动到可见，
+/// Home/End/PageUp/PageDown 与常见列表一致（每页 8 行）。
+pub fn handle_list_key(
+    app: &mut QraftApp,
+    event: &rune::KeyEvent,
+    search: bool,
+    tx: &mut rune::Tx,
+) -> bool {
     let hits = if search {
         search_hits(app)
     } else {
         palette_hits(app, &app.palette_query.text)
     };
     let len = hits.len();
-    match event.key {
+    let last = len.saturating_sub(1);
+    let moved = match event.key {
         rune::Key::Down => {
             app.palette_selected = Some(
                 app.palette_selected
-                    .map_or(0, |current| (current + 1).min(len.saturating_sub(1))),
+                    .map_or(0, |current| (current + 1).min(last)),
             );
             true
         }
         rune::Key::Up => {
-            app.palette_selected = Some(app.palette_selected.map_or_else(
-                || len.saturating_sub(1),
-                |current| current.saturating_sub(1),
-            ));
+            app.palette_selected = Some(
+                app.palette_selected
+                    .map_or(last, |current| current.saturating_sub(1)),
+            );
+            true
+        }
+        rune::Key::Home => {
+            app.palette_selected = Some(0);
+            true
+        }
+        rune::Key::End => {
+            app.palette_selected = Some(last);
+            true
+        }
+        rune::Key::PageDown => {
+            app.palette_selected = Some(
+                app.palette_selected
+                    .map_or(0, |current| (current + 8).min(last)),
+            );
+            true
+        }
+        rune::Key::PageUp => {
+            app.palette_selected = Some(
+                app.palette_selected
+                    .map_or(0, |current| current.saturating_sub(8)),
+            );
             true
         }
         rune::Key::Enter => {
@@ -990,5 +1019,17 @@ pub fn handle_list_key(app: &mut QraftApp, event: &rune::KeyEvent, search: bool)
             true
         }
         _ => false,
+    };
+    if moved && let Some(index) = app.palette_selected {
+        let key = if search && !app.search_feature_mode {
+            Some(format!("text-hit-{index}"))
+        } else {
+            hits.get(index)
+                .map(|hit| format!("hit-{}-{index}", hit.kind.rank()))
+        };
+        if let Some(key) = key {
+            tx.scroll_into_view(key);
+        }
     }
+    moved
 }
