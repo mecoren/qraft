@@ -292,6 +292,31 @@ pub fn folder_analyze(
     }
 }
 
+/// 预扫描条目数：进度百分比估算；每 4096 项检查一次取消。
+fn count_entries(
+    root: &Path,
+    depth: usize,
+    control: &crate::tools::run::RunControl,
+    filter: impl Fn(&walkdir::DirEntry) -> bool,
+) -> Result<usize, String> {
+    let mut count = 0usize;
+    for (index, entry) in walkdir::WalkDir::new(root)
+        .max_depth(depth)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(Result::ok)
+        .enumerate()
+    {
+        if index.is_multiple_of(4096) && control.cancelled() {
+            return Err(crate::tools::run::CANCELLED.to_string());
+        }
+        if filter(&entry) {
+            count += 1;
+        }
+    }
+    Ok(count.max(1))
+}
+
 /// scan：目录数、文件数、总大小、分类占比与最大文件。
 fn folder_scan(
     root: &Path,
@@ -305,15 +330,17 @@ fn folder_scan(
     let mut total = 0_u64;
     let mut categories = std::collections::BTreeMap::<&'static str, (u64, u64)>::new();
     let mut largest: Vec<(u64, std::path::PathBuf)> = Vec::new();
+    // 先估算条目总数，进度条按已处理条目推进（大目录不再恒为 0%）。
+    let estimated = count_entries(root, depth, control, |_| true)?;
     let walker = walkdir::WalkDir::new(root)
         .max_depth(depth)
         .follow_links(false);
     for (index, entry) in walker.into_iter().filter_map(Result::ok).enumerate() {
-        if index.is_multiple_of(256) {
+        if index.is_multiple_of(8) {
             if control.cancelled() {
                 return Err(crate::tools::run::CANCELLED.to_string());
             }
-            control.set_progress(0);
+            control.set_progress(((index * 100) / estimated).min(99) as u8);
         }
         let is_dir = entry.file_type().is_dir();
         if is_dir {
@@ -408,6 +435,16 @@ fn folder_search(
         .filter(|value| !value.is_empty())
         .collect();
     let depth = param_usize(values, "depth").clamp(1, 64);
+    // 先估算候选文件数（扩展名过滤同扫描口径），进度按已扫描文件推进。
+    let estimated = count_entries(root, depth, control, |entry| {
+        entry.file_type().is_file()
+            && (extensions.is_empty()
+                || entry.path().extension().is_some_and(|extension| {
+                    extensions
+                        .iter()
+                        .any(|allowed| extension.to_string_lossy().eq_ignore_ascii_case(allowed))
+                }))
+    })?;
     let mut hits = Vec::new();
     let mut files_with_matches = 0usize;
     let mut scanned = 0usize;
@@ -417,14 +454,16 @@ fn folder_search(
         .into_iter()
         .filter_map(Result::ok)
     {
-        if scanned.is_multiple_of(64) && control.cancelled() {
+        if control.cancelled() {
             return Err(crate::tools::run::CANCELLED.to_string());
         }
         if !entry.file_type().is_file() {
             continue;
         }
         scanned += 1;
-        control.set_progress(0);
+        if scanned.is_multiple_of(8) {
+            control.set_progress(((scanned * 100) / estimated).min(99) as u8);
+        }
         if !extensions.is_empty()
             && !entry.path().extension().is_some_and(|extension| {
                 extensions
@@ -971,6 +1010,39 @@ second line
         assert!(outcome.text.contains("a.txt:1:1"), "{}", outcome.text);
         assert!(outcome.text.contains("b.rs:1:4"), "{}", outcome.text);
         assert_eq!(outcome.status.as_deref(), Some("2 matches"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn folder_search_advances_progress() {
+        let dir =
+            std::env::temp_dir().join(format!("qraft-rune-folder-progress-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        for index in 0..20 {
+            std::fs::write(
+                dir.join(format!("f{index}.txt")),
+                "needle
+",
+            )
+            .expect("file");
+        }
+        let values = Values::from([
+            ("mode", Value::from("search")),
+            ("pattern", Value::from("needle")),
+            ("is_regex", Value::from(false)),
+            ("case_insensitive", Value::from(true)),
+            ("extensions", Value::from("txt")),
+            ("depth", Value::from(2)),
+        ]);
+        let control = crate::tools::run::RunControl::detached();
+        let outcome = folder_analyze(Some(&dir), &values, &control).expect("search");
+        assert_eq!(outcome.status.as_deref(), Some("20 matches"));
+        assert!(
+            control.progress() > 0,
+            "progress should advance while scanning, got {}",
+            control.progress()
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

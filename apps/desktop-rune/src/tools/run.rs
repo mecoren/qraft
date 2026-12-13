@@ -47,6 +47,12 @@ impl RunControl {
         self.progress.store(percent.min(100), Ordering::Relaxed);
     }
 
+    /// 当前进度（仅测试用于断言进度推进）。
+    #[cfg(test)]
+    pub fn progress(&self) -> u8 {
+        self.progress.load(Ordering::Relaxed)
+    }
+
     fn ensure_running(&self) -> Result<(), String> {
         if self.cancelled() {
             Err(CANCELLED.to_string())
