@@ -149,7 +149,7 @@ fn json_formatter_and_minifier() {
     let formatted = run_tool(
         "json_formatter",
         "{\"b\":2,\"a\":1}",
-        &[("indent", json!("2")), ("sort_keys", json!(true))],
+        &[("indent", json!("2")), ("sort", json!("alpha_asc"))],
     );
     assert!(formatted.text.contains("\n  \"a\": 1"));
     let minified = run_tool(
@@ -158,6 +158,122 @@ fn json_formatter_and_minifier() {
         &[("minify", json!(true))],
     );
     assert_eq!(minified.text, "{\"a\":1,\"b\":2}");
+}
+
+#[test]
+fn json_formatter_sorts_keys_by_all_modes() {
+    let natural = run_tool(
+        "json_formatter",
+        r#"{"item10":1,"item2":2,"Item1":3}"#,
+        &[("sort", json!("natural_asc"))],
+    );
+    assert!(
+        natural.text.find("Item1").unwrap_or(1) < natural.text.find("item2").unwrap_or(0),
+        "{}",
+        natural.text
+    );
+    assert!(
+        natural.text.find("item2").unwrap_or(1) < natural.text.find("item10").unwrap_or(0),
+        "{}",
+        natural.text
+    );
+
+    let length = run_tool(
+        "json_formatter",
+        r#"{"aaaa":1,"b":2,"cc":3}"#,
+        &[("sort", json!("length_asc"))],
+    );
+    assert!(
+        length.text.find("\"b\"").unwrap_or(1) < length.text.find("\"cc\"").unwrap_or(0),
+        "{}",
+        length.text
+    );
+
+    let reverse = run_tool(
+        "json_formatter",
+        r#"{"a":1,"b":2}"#,
+        &[("sort", json!("reverse"))],
+    );
+    assert!(
+        reverse.text.find("\"b\"").unwrap_or(1) < reverse.text.find("\"a\"").unwrap_or(0),
+        "{}",
+        reverse.text
+    );
+    assert!(
+        reverse
+            .status
+            .as_deref()
+            .unwrap_or_default()
+            .contains("sort")
+    );
+}
+
+#[test]
+fn json_formatter_parses_non_json_formats() {
+    let xml = run_tool("json_formatter", "<root><name>qraft</name></root>", &[]);
+    assert!(xml.text.contains("\"root\""), "{}", xml.text);
+    assert!(xml.status.as_deref().unwrap_or_default().contains("XML"));
+
+    let json5 = run_tool(
+        "json_formatter",
+        "{name: 'qraft', // comment\n port: 1420}",
+        &[],
+    );
+    assert!(json5.text.contains("\"name\""), "{}", json5.text);
+    assert!(
+        json5
+            .status
+            .as_deref()
+            .unwrap_or_default()
+            .contains("JSON5")
+    );
+
+    let params = run_tool("json_formatter", "a=1&b=two", &[]);
+    assert!(params.text.contains("\"b\": \"two\""), "{}", params.text);
+
+    let escaped = run_tool("json_formatter", "\"{\\\"a\\\":1}\"", &[]);
+    assert!(
+        escaped
+            .status
+            .as_deref()
+            .unwrap_or_default()
+            .contains("escaped"),
+        "{:?}",
+        escaped.status
+    );
+}
+
+#[test]
+fn json_formatter_queries_with_jmespath() {
+    let input = r#"{"store":{"book":[{"price":10},{"price":20}]}}"#;
+    let out = run_tool(
+        "json_formatter",
+        input,
+        &[
+            ("engine", json!("jmespath")),
+            ("jsonpath", json!("store.book[?price > `15`].price")),
+        ],
+    );
+    assert!(out.text.contains("20"), "{}", out.text);
+    assert!(
+        out.status
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("JMESPath"),
+        "{:?}",
+        out.status
+    );
+
+    let invalid = run::execute(
+        "json_formatter",
+        input,
+        &values(&[
+            ("engine", json!("jmespath")),
+            ("jsonpath", json!("store..[")),
+        ]),
+        None,
+    );
+    assert!(invalid.is_err(), "invalid JMESPath must report an error");
 }
 
 #[test]
@@ -183,7 +299,7 @@ fn jsonpath_query_returns_matching_values() {
     );
     assert!(out.text.contains("\"alpha\""));
     assert!(out.text.contains("\"beta\""));
-    assert_eq!(out.status.as_deref(), Some("2 results"));
+    assert_eq!(out.status.as_deref(), Some("JSONPath 2 results"));
     let invalid = run::execute(
         "json_formatter",
         "{\"a\":1}",

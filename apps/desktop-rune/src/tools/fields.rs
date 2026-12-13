@@ -491,6 +491,36 @@ const JSON_VIEWS: &[Choice] = &[
     choice("tree", "树形", "Tree"),
 ];
 
+/// 键排序档位（与 Tauri `SORT_MENU_GROUPS` 的 12 种模式一致；`none` 保持原键序）。
+const JSON_SORTS: &[Choice] = &[
+    choice("none", "保持原序", "Keep order"),
+    choice("alpha_asc", "A→Z（区分大小写）", "A→Z (case-sensitive)"),
+    choice("alpha_desc", "Z→A（区分大小写）", "Z→A (case-sensitive)"),
+    choice(
+        "alpha_insensitive_asc",
+        "A→Z（忽略大小写）",
+        "A→Z (ignore case)",
+    ),
+    choice(
+        "alpha_insensitive_desc",
+        "Z→A（忽略大小写）",
+        "Z→A (ignore case)",
+    ),
+    choice("natural_asc", "自然升序（数字按值）", "Natural ascending"),
+    choice("natural_desc", "自然降序（数字按值）", "Natural descending"),
+    choice("length_asc", "长度升序", "Length ascending"),
+    choice("length_desc", "长度降序", "Length descending"),
+    choice("hex_asc", "十六进制升序", "Hex ascending"),
+    choice("hex_desc", "十六进制降序", "Hex descending"),
+    choice("reverse", "反转原序", "Reverse order"),
+    choice("random", "随机顺序", "Random order"),
+];
+
+const JSON_QUERY_ENGINES: &[Choice] = &[
+    choice("jsonpath", "JSONPath", "JSONPath"),
+    choice("jmespath", "JMESPath", "JMESPath"),
+];
+
 /// 文本处理工具的提取预设（与 Tauri `EXTRACT_PRESETS` 一致）。
 pub const EXTRACT_PRESETS: &[Choice] = &[
     choice("url", "URL", "URLs"),
@@ -808,11 +838,11 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldDefault::Text("2"),
             ),
             field(
-                "sort_keys",
+                "sort",
                 "键排序",
-                "Sort keys",
-                FieldKind::Toggle,
-                FieldDefault::Bool(false),
+                "Key sort",
+                FieldKind::Select(JSON_SORTS),
+                FieldDefault::Text("none"),
             ),
             field(
                 "minify",
@@ -829,9 +859,16 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldDefault::Text("none"),
             ),
             field(
+                "engine",
+                "查询引擎",
+                "Query engine",
+                FieldKind::Segmented(JSON_QUERY_ENGINES),
+                FieldDefault::Text("jsonpath"),
+            ),
+            field(
                 "jsonpath",
-                "JSONPath",
-                "JSONPath",
+                "查询表达式",
+                "Query",
                 FieldKind::Text {
                     placeholder_zh: "$.items[*].name",
                     placeholder_en: "$.items[*].name",

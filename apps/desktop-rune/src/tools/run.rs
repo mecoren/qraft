@@ -674,6 +674,14 @@ fn json_format(input: &str, values: &Values, minify: bool, lang: Lang) -> Result
     if input.trim().is_empty() {
         return ok("");
     }
+    let parse = || {
+        crate::logic::json_ops::parse_smart(input).map_err(|error| {
+            format!(
+                "{}: {error}",
+                bi(lang, "JSON 解析失败", "JSON parse failed")
+            )
+        })
+    };
     let entity = param_str(values, "entity");
     if !entity.is_empty() && entity != "none" {
         use crate::logic::json_entity::{EntityLanguage, generate_entity_code};
@@ -691,12 +699,7 @@ fn json_format(input: &str, values: &Values, minify: bool, lang: Lang) -> Result
                 ));
             }
         };
-        let value: Value = serde_json::from_str(input).map_err(|error| {
-            format!(
-                "{}: {error}",
-                bi(lang, "JSON 解析失败", "JSON parse failed")
-            )
-        })?;
+        let value = parse()?;
         let code = generate_entity_code(&value, language, "Root", lang);
         return Ok(Outcome {
             status: Some(format!("generated {entity}")),
@@ -706,20 +709,36 @@ fn json_format(input: &str, values: &Values, minify: bool, lang: Lang) -> Result
     }
     let query = param_str(values, "jsonpath").trim();
     if !query.is_empty() {
-        use jsonpath_rust::JsonPath as _;
-        let value: Value = serde_json::from_str(input).map_err(|error| {
-            format!(
-                "{}: {error}",
-                bi(lang, "JSON 解析失败", "JSON parse failed")
-            )
-        })?;
-        let found = value.query(query).map_err(|error| {
-            format!(
-                "{}: {error}",
-                bi(lang, "JSONPath 表达式错误", "Invalid JSONPath expression")
-            )
-        })?;
-        let result = Value::Array(found.into_iter().cloned().collect());
+        let value = parse()?;
+        let (result, status) = if param_str(values, "engine") == "jmespath" {
+            let compiled = jmespath::compile(query).map_err(|error| {
+                format!(
+                    "{}: {error}",
+                    bi(lang, "JMESPath 表达式错误", "Invalid JMESPath expression")
+                )
+            })?;
+            let found = compiled.search(&value).map_err(|error| {
+                format!(
+                    "{}: {error}",
+                    bi(lang, "JMESPath 表达式错误", "Invalid JMESPath expression")
+                )
+            })?;
+            let variable: &jmespath::Variable = &found;
+            let result = serde_json::to_value(variable).unwrap_or(Value::Null);
+            let count = result.as_array().map_or(1, Vec::len);
+            (result, format!("JMESPath {count} results"))
+        } else {
+            use jsonpath_rust::JsonPath as _;
+            let found = value.query(query).map_err(|error| {
+                format!(
+                    "{}: {error}",
+                    bi(lang, "JSONPath 表达式错误", "Invalid JSONPath expression")
+                )
+            })?;
+            let result = Value::Array(found.into_iter().cloned().collect());
+            let count = result.as_array().map_or(0, Vec::len);
+            (result, format!("JSONPath {count} results"))
+        };
         let text = serde_json::to_string_pretty(&result).map_err(|error| {
             format!(
                 "{}: {error}",
@@ -727,15 +746,38 @@ fn json_format(input: &str, values: &Values, minify: bool, lang: Lang) -> Result
             )
         })?;
         return Ok(Outcome {
-            status: Some(format!(
-                "{} {}",
-                result.as_array().map_or(0, Vec::len),
-                "results"
-            )),
+            status: Some(status),
             text,
             preview: Preview::None,
         });
     }
+    // 与 Tauri `parseSmart` 同口径：非 JSON 输入（JSON5 / XML / URL / Properties /
+    // YAML / TOML）先转成 JSON，再交给格式化后端；键排序也在值上递归应用。
+    let sort = param_str(values, "sort");
+    let mut extras = Vec::new();
+    if let Some(label) = crate::logic::json_ops::detected_format_label(input) {
+        extras.push(label.to_string());
+    } else if crate::logic::json_ops::looks_like_escaped_json(input) {
+        extras.push("escaped".to_string());
+    }
+    let sort_mode = json_sort_mode(sort);
+    let strict = serde_json::from_str::<serde::de::IgnoredAny>(input).is_ok();
+    let prepared = if !strict || sort_mode.is_some() {
+        let mut value = parse()?;
+        if let Some((mode, descending)) = sort_mode {
+            value = crate::logic::json_ops::sort_json_keys_by(&value, mode, descending);
+            extras.push(format!("sort {sort}"));
+        }
+        Some(serde_json::to_string(&value).map_err(|error| {
+            format!(
+                "{}: {error}",
+                bi(lang, "JSON 序列化失败", "JSON serialization failed")
+            )
+        })?)
+    } else {
+        None
+    };
+    let format_input = prepared.as_deref().unwrap_or(input);
     let indent = param_str(values, "indent");
     let use_tabs = indent == "tab";
     let indent_value = if use_tabs {
@@ -746,12 +788,11 @@ fn json_format(input: &str, values: &Values, minify: bool, lang: Lang) -> Result
     let mut params = vec![
         ("indent", Value::from(indent_value)),
         ("use_tabs", Value::Bool(use_tabs)),
-        ("sort_keys", Value::Bool(param_bool(values, "sort_keys"))),
     ];
     if minify || param_bool(values, "minify") {
         params.push(("minify", Value::Bool(true)));
     }
-    let output = backend::run_text("json_formatter", input, &params)?;
+    let output = backend::run_text("json_formatter", format_input, &params)?;
     let mut status = output.meta.as_ref().map(|meta| {
         format!(
             "{} B → {} B · {} ms",
@@ -766,10 +807,35 @@ fn json_format(input: &str, values: &Values, minify: bool, lang: Lang) -> Result
             |status| format!("{status} · {keys} keys · depth {depth}"),
         ));
     }
+    if !extras.is_empty() {
+        let prefix = extras.join(" · ");
+        status =
+            Some(status.map_or_else(|| prefix.clone(), |status| format!("{prefix} · {status}")));
+    }
     Ok(Outcome {
         text: output.text,
         status,
         preview: Preview::None,
+    })
+}
+
+/// JSON 键排序字段值 → (`json_ops` 排序模式, 是否降序)；`none` / 未知值不排序。
+fn json_sort_mode(value: &str) -> Option<(crate::logic::json_ops::SortMode, bool)> {
+    use crate::logic::json_ops::SortMode;
+    Some(match value {
+        "alpha_asc" => (SortMode::Alpha, false),
+        "alpha_desc" => (SortMode::Alpha, true),
+        "alpha_insensitive_asc" => (SortMode::AlphaInsensitive, false),
+        "alpha_insensitive_desc" => (SortMode::AlphaInsensitive, true),
+        "natural_asc" => (SortMode::Natural, false),
+        "natural_desc" => (SortMode::Natural, true),
+        "length_asc" => (SortMode::Length, false),
+        "length_desc" => (SortMode::Length, true),
+        "hex_asc" => (SortMode::Hex, false),
+        "hex_desc" => (SortMode::Hex, true),
+        "reverse" => (SortMode::Reverse, false),
+        "random" => (SortMode::Random, false),
+        _ => return None,
     })
 }
 
