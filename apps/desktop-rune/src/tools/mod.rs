@@ -190,6 +190,8 @@ pub struct ToolState {
     pub json_history_open: bool,
     /// JSON 时间戳互转下拉是否展开。
     pub json_timestamp_open: bool,
+    /// Cron 常用表达式下拉是否展开。
+    pub cron_presets_open: bool,
     /// 图片工具批量队列（转换器 / PNG 压缩器）。
     pub batch: Vec<batch::BatchItem>,
     /// 批量任务是否运行中。
@@ -294,6 +296,7 @@ impl ToolState {
             json_tree_expanded: std::collections::BTreeSet::new(),
             json_history_open: false,
             json_timestamp_open: false,
+            cron_presets_open: false,
             batch: Vec::new(),
             batch_running: false,
             batch_cancel: None,

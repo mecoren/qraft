@@ -1047,6 +1047,9 @@ fn input_card(
             },
         ));
     }
+    if tool_id == "cron_parser" {
+        actions = actions.child(cron_presets_menu(state, theme, kit, lang, layers));
+    }
     actions = actions.child(ghost_action(
         &icons::Trash2,
         bi(lang, "清空", "Clear"),
@@ -1592,6 +1595,57 @@ fn json_timestamp_menu(
         |app| {
             let state = app.tool_state("json_formatter");
             state.json_timestamp_open = !state.json_timestamp_open;
+        },
+    );
+    menu.trigger(trigger).build(kit, layers)
+}
+
+/// Cron 常用表达式下拉：选择后写入输入并执行。
+fn cron_presets_menu(
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    layers: &mut Vec<El>,
+) -> El {
+    const PRESETS: [(&str, &str, &str); 8] = [
+        ("* * * * *", "每分钟", "Every minute"),
+        ("*/5 * * * *", "每 5 分钟", "Every 5 minutes"),
+        ("0 * * * *", "每小时", "Hourly"),
+        ("0 0 * * *", "每天零点", "Daily at midnight"),
+        ("0 9 * * 1-5", "工作日 9 点", "Weekdays at 9:00"),
+        ("0 0 * * 0", "每周日零点", "Sundays at midnight"),
+        ("0 0 1 * *", "每月 1 号零点", "Monthly on the 1st"),
+        ("0 0 1 1 *", "每年 1 月 1 日", "Yearly on Jan 1"),
+    ];
+    let mut menu = Menu::new("cron-presets")
+        .label(bi(lang, "常用表达式", "Presets"))
+        .open(state.cron_presets_open)
+        .min_width(220.0)
+        .on_close(|app: &mut QraftApp| {
+            app.tool_state("cron_parser").cron_presets_open = false;
+        });
+    for (index, (expression, zh, en)) in PRESETS.iter().enumerate() {
+        let expression = *expression;
+        menu = menu.item(
+            MenuItem::new(bi(lang, zh, en).to_string())
+                .key(format!("cron-preset-{index}"))
+                .description(expression.to_string())
+                .on_select(move |app: &mut QraftApp| {
+                    let state = app.tool_state("cron_parser");
+                    state.cron_presets_open = false;
+                    state.input = rune::TextEdit::new(expression.to_string());
+                    tools::execute_current(app);
+                }),
+        );
+    }
+    let trigger = icon_action(
+        &icons::Calendar,
+        bi(lang, "常用表达式", "Presets"),
+        theme,
+        |app| {
+            let state = app.tool_state("cron_parser");
+            state.cron_presets_open = !state.cron_presets_open;
         },
     );
     menu.trigger(trigger).build(kit, layers)
