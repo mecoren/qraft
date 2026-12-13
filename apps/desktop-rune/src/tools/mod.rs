@@ -134,6 +134,16 @@ pub struct ToolState {
     pub pdf_page_png: Option<Vec<u8>>,
     /// PDF 渲染缩放（0.75 / 1.0 / 1.5 / 2.0）。
     pub pdf_zoom: f32,
+    /// 连续页模式：所有页纵向排列并可滚动。
+    pub pdf_continuous: bool,
+    /// 连续页已渲染的页位图（只保留可视窗口附近，滚动时按需重渲染）。
+    pub pdf_page_images: std::collections::BTreeMap<usize, Vec<u8>>,
+    /// 连续页正在渲染的页（去重用）。
+    pub pdf_pending: std::collections::BTreeSet<usize>,
+    /// 连续页位图版本（增删/重渲染后让虚拟列表重挂可视行）。
+    pub pdf_images_version: u64,
+    /// 连续页渲染代次（缩放/重载后旧任务作废）。
+    pub pdf_generation: u64,
     pub sheet_index: usize,
     pub slide_index: usize,
     /// Markdown 最近一次保存的正文（脏标记）。
@@ -219,6 +229,11 @@ impl ToolState {
             page_index: 0,
             pdf_page_png: None,
             pdf_zoom: 1.5,
+            pdf_continuous: false,
+            pdf_page_images: std::collections::BTreeMap::new(),
+            pdf_pending: std::collections::BTreeSet::new(),
+            pdf_images_version: 0,
+            pdf_generation: 0,
             sheet_index: 0,
             slide_index: 0,
             saved_text: String::new(),

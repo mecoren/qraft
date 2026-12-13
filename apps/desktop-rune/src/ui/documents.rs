@@ -121,6 +121,7 @@ fn pdf_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang: L
                 theme,
                 documents::export_pdf_page,
             ))
+            .child(pdf_view_control(state, kit, lang))
             .child(pdf_zoom_control(state, kit)),
         Some(indicator),
     );
@@ -173,6 +174,25 @@ fn pdf_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang: L
     ))
 }
 
+/// PDF 单页 / 连续页切换。
+fn pdf_view_control(state: &ToolState, kit: &Kit, lang: Lang) -> El {
+    let labels = [bi(lang, "单页", "Single"), bi(lang, "连续", "Continuous")];
+    SegmentedControl::new(&labels, Some(usize::from(state.pdf_continuous)))
+        .fit()
+        .on_pick(move |app: &mut QraftApp, index, tx| {
+            let continuous = index == 1;
+            documents::set_pdf_continuous(app, continuous);
+            if continuous {
+                let page = app
+                    .tools
+                    .get("pdf_editor")
+                    .map_or(0, |state| state.page_index);
+                tx.scroll_key_to(format!("pdf-page-{page}"), 0.0);
+            }
+        })
+        .build(kit)
+}
+
 /// PDF 缩放档位（75% / 100% / 150% / 200%）。
 fn pdf_zoom_control(state: &ToolState, kit: &Kit) -> El {
     let zooms = [0.75_f32, 1.0, 1.5, 2.0];
@@ -202,7 +222,7 @@ fn pdf_pages_pane(
     for index in 0..doc.page_count {
         let active = index == state.page_index;
         let mut item = row()
-            .key(format!("pdf-page-{index}"))
+            .key(format!("pdf-page-image-{index}"))
             .role("button")
             .label((index + 1).to_string())
             .focusable(true)
@@ -226,8 +246,15 @@ fn pdf_pages_pane(
         } else {
             item = ui::interactive_row(item, theme, 4.0);
         }
-        list = list.child(item.on_press(move |app: &mut QraftApp| {
+        list = list.child(item.on_press(move |app: &mut QraftApp, tx: &mut Tx| {
             documents::show_pdf_page(app, index);
+            let continuous = app
+                .tools
+                .get("pdf_editor")
+                .is_some_and(|state| state.pdf_continuous);
+            if continuous {
+                tx.scroll_key_to(format!("pdf-page-{index}"), 0.0);
+            }
         }));
     }
     pane_card(theme)
@@ -301,29 +328,168 @@ fn pdf_text_pane(
     } else {
         actions
     };
-    let bitmap = state.pdf_page_png.as_ref().and_then(|bytes| {
-        app.image_cache
-            .as_ref()
-            .map(|cache| cache.load(bytes.clone()))
-    });
     let mut content = col().w_full().grow(1.0).min_h(0.0);
-    if let Some(image) = bitmap {
+    if state.pdf_continuous {
+        let images = pdf_continuous_pane(state, doc, theme, kit, lang);
+        let text = col()
+            .w_full()
+            .min_h(0.0)
+            .border_sides([1.0, 0.0, 0.0, 0.0], theme.border)
+            .child(area.w_full().grow(1.0).min_h(0.0));
         content = content.child(
-            rune::el()
-                .w_full()
-                .h(340.0)
-                .shrink()
-                .padding(10.0)
-                .fill(theme.muted.alpha(0.25))
-                .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
-                .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+            SplitPane::vertical(0.72, images, text)
+                .key("pdf-continuous-split")
+                .min_sizes(180.0, 120.0)
+                .divider_width(1.0)
+                .divider_color(theme.border)
+                .build(kit),
         );
+    } else {
+        let bitmap = state.pdf_page_png.as_ref().and_then(|bytes| {
+            app.image_cache
+                .as_ref()
+                .map(|cache| cache.load(bytes.clone()))
+        });
+        if let Some(image) = bitmap {
+            content = content.child(
+                rune::el()
+                    .w_full()
+                    .h(340.0)
+                    .shrink()
+                    .padding(10.0)
+                    .fill(theme.muted.alpha(0.25))
+                    .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
+                    .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+            );
+        }
+        content = content.child(area.w_full().grow(1.0).min_h(0.0));
     }
-    content = content.child(area.w_full().grow(1.0).min_h(0.0));
     pane_card(theme)
         .child(pane_header(title, actions, theme))
         .child(content)
         .child(status_bar(stats(&state.output), theme))
+}
+
+/// 连续页视图：全部页纵向排列，仅挂载可视行并逐页按需渲染（对齐 Tauri pdfjs）。
+fn pdf_continuous_pane(
+    state: &ToolState,
+    doc: &pdf::PdfDoc,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+) -> El {
+    let display_height = (620.0 * (state.pdf_zoom / 1.5)).clamp(320.0, 1000.0);
+    let row_height = display_height + 34.0;
+    let page_count = doc.page_count;
+    let theme_copy = *theme;
+    let version = (
+        state.pdf_generation,
+        state.pdf_images_version,
+        (display_height * 10.0) as u32,
+    );
+    let list = col()
+        .key("pdf-continuous-rows")
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            page_count,
+            row_height,
+            |_: &QraftApp, index| std::borrow::Cow::Owned(format!("pdf-page-{index}")),
+            move |app: &QraftApp, index| {
+                let label = format!("{} {} / {page_count}", bi(lang, "第", "Page"), index + 1);
+                let image = app
+                    .tools
+                    .get("pdf_editor")
+                    .and_then(|state| state.pdf_page_images.get(&index))
+                    .and_then(|bytes| {
+                        app.image_cache
+                            .as_ref()
+                            .map(|cache| cache.load(bytes.clone()))
+                    });
+                let mut page = col().w_full().h(row_height).items_center().gap(6.0).child(
+                    rune::text(label)
+                        .font(TextStyle::new(10.5, 500.0))
+                        .color(theme_copy.muted_foreground),
+                );
+                if let Some(image) = image {
+                    page = page.child(
+                        rune::el()
+                            .w_full()
+                            .h(display_height)
+                            .fill(theme_copy.muted.alpha(0.18))
+                            .border(1.0, theme_copy.border)
+                            .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+                    );
+                } else {
+                    page = page.child(
+                        col()
+                            .w_full()
+                            .h(display_height)
+                            .center()
+                            .gap(8.0)
+                            .fill(theme_copy.muted.alpha(0.12))
+                            .border(1.0, theme_copy.border)
+                            .child(glyph(
+                                &icons::LoaderCircle,
+                                18.0,
+                                theme_copy.muted_foreground,
+                            ))
+                            .child(
+                                rune::text(bi(lang, "渲染中…", "Rendering…"))
+                                    .font(ui::small())
+                                    .color(theme_copy.muted_foreground),
+                            ),
+                    );
+                }
+                page
+            },
+        )
+        .virtual_rows_version(version)
+        .virtual_overscan(1.0, 0.5)
+        .on_visible_rows(|app: &mut QraftApp, range| documents::request_pdf_pages(app, range));
+    let mut status = row().w_full().h(20.0).items_center().gap(8.0).px(8.0);
+    if state.pdf_pending.is_empty() {
+        status = status.child(
+            rune::text(format!(
+                "{} {}",
+                state.pdf_page_images.len(),
+                bi(lang, "页已渲染（可视窗口）", "pages rendered (visible)")
+            ))
+            .font(TextStyle::new(10.5, 400.0))
+            .color(theme.muted_foreground),
+        );
+    } else {
+        status = status
+            .child(glyph(&icons::LoaderCircle, 12.0, theme.muted_foreground))
+            .child(
+                rune::text(format!(
+                    "{} {}",
+                    state.pdf_pending.len(),
+                    bi(lang, "页渲染中…", "pages rendering…")
+                ))
+                .font(TextStyle::new(10.5, 400.0))
+                .color(theme.muted_foreground),
+            )
+            .child(
+                rune::el()
+                    .grow(1.0)
+                    .child(rune_kit::Progress::new(None).build(kit)),
+            );
+    }
+    col()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(list)
+                .scroll_bar(kit),
+        )
+        .child(status)
 }
 
 fn metadata_strip(doc: &pdf::PdfDoc, state: &ToolState, theme: &Theme, lang: Lang) -> El {

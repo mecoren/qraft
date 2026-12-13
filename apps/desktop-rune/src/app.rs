@@ -81,6 +81,21 @@ pub enum TitlebarMenu {
     View,
 }
 
+/// popout 与主窗口之间交换的工具快照（同进程静态槽）。
+pub struct ToolHandoff {
+    pub tool_id: &'static str,
+    pub input: String,
+    pub second: String,
+    pub output: String,
+    pub status: Option<String>,
+    pub values: std::collections::BTreeMap<String, serde_json::Value>,
+    pub texts: std::collections::BTreeMap<String, String>,
+    pub numbers: std::collections::BTreeMap<String, f64>,
+}
+
+static OPEN_HANDOFF: std::sync::Mutex<Option<ToolHandoff>> = std::sync::Mutex::new(None);
+static CLOSE_HANDOFF: std::sync::Mutex<Option<ToolHandoff>> = std::sync::Mutex::new(None);
+
 /// 设置分区。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SettingsSection {
@@ -706,6 +721,81 @@ impl QraftApp {
         );
     }
 
+    /// 采集当前工具状态（popout 打开/关闭时交接）。
+    fn tool_handoff(&self, tool_id: &'static str) -> ToolHandoff {
+        let Some(state) = self.tools.get(tool_id) else {
+            return ToolHandoff {
+                tool_id,
+                input: String::new(),
+                second: String::new(),
+                output: String::new(),
+                status: None,
+                values: std::collections::BTreeMap::new(),
+                texts: std::collections::BTreeMap::new(),
+                numbers: std::collections::BTreeMap::new(),
+            };
+        };
+        let values = state
+            .snapshot_values()
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect();
+        let texts = state
+            .texts
+            .iter()
+            .map(|(key, edit)| ((*key).to_string(), edit.text.clone()))
+            .collect();
+        let numbers = state
+            .numbers
+            .iter()
+            .filter_map(|(key, number)| number.value().map(|value| ((*key).to_string(), value)))
+            .collect();
+        ToolHandoff {
+            tool_id,
+            input: state.input.text.clone(),
+            second: state.second.text.clone(),
+            output: state.output_text.clone(),
+            status: state.status.clone(),
+            values,
+            texts,
+            numbers,
+        }
+    }
+
+    /// 应用交接快照（只覆盖本工具已有字段，避免把未知键写进状态）。
+    ///
+    /// 不切换页面：popout 关闭回写时主窗口可能停在别的工具/页面，内容静默合并进工具状态。
+    fn apply_handoff(&mut self, handoff: ToolHandoff) {
+        let state = self.tool_state(handoff.tool_id);
+        state.input = TextEdit::new(handoff.input.clone());
+        state.second = TextEdit::new(handoff.second);
+        state.output_text.clone_from(&handoff.output);
+        state.output = TextEdit::new(handoff.output);
+        state.status = handoff.status;
+        for (key, value) in handoff.values {
+            if let Some(existing) = state.values.keys().find(|candidate| **candidate == key) {
+                state.values.insert(existing, value);
+            }
+        }
+        for (key, text) in handoff.texts {
+            if let Some(existing) = state.texts.keys().find(|candidate| **candidate == key) {
+                state.texts.insert(existing, TextEdit::new(text));
+            }
+        }
+        for (key, value) in handoff.numbers {
+            if let Some(existing) = state.numbers.keys().find(|candidate| **candidate == key) {
+                state
+                    .numbers
+                    .insert(existing, rune_kit::NumberFieldState::new(Some(value)));
+            }
+        }
+        if handoff.tool_id == "text_editor"
+            && let Some(tab) = self.editor.tabs.get_mut(self.editor.active)
+        {
+            tab.text = handoff.input;
+        }
+    }
+
     /// 在独立窗口中打开当前工具。
     pub fn open_popout(&mut self, tool_id: &'static str) {
         if self.popout || !catalog::is_available(tool_id) {
@@ -719,6 +809,14 @@ impl QraftApp {
                 (width as f32, height as f32)
             });
         let title: &'static str = Box::leak(format!("Qraft — {name}").into_boxed_str());
+        let handoff = self.tool_handoff(tool_id);
+        {
+            let mut slot = OPEN_HANDOFF
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *slot = Some(handoff);
+        }
+        let saved_popout = self.prefs.popout_window;
         let (sans, mono) = self.font_families();
         let spec = rune::AppSpec {
             min_size: Some((640.0, 480.0)),
@@ -731,18 +829,40 @@ impl QraftApp {
             poll: Some(poll),
             ..rune::AppSpec::new(title, size, Self::default, view)
         };
+        let mut window_options = rune::WindowOptions::default()
+            .transparent(std::env::var_os("QRAFT_RUNE_OPAQUE").is_none());
+        if let Some(state) = saved_popout {
+            window_options = window_options.position((state.x, state.y));
+            if state.width >= 400 && state.height >= 300 {
+                window_options = window_options.physical_size((state.width, state.height));
+            }
+        }
         let mut app = rune::App::new(spec)
             .titlebar(Titlebar::new(32.0))
-            .window_options(
-                rune::WindowOptions::default()
-                    .transparent(std::env::var_os("QRAFT_RUNE_OPAQUE").is_none()),
-            )
+            .window_options(window_options)
             .color_scheme(color_scheme(self.palette))
             .on_close_request(Self::on_close_request);
         if std::env::var_os("QRAFT_RUNE_OPAQUE").is_none() {
             app = app.window_backdrop(WindowBackdrop::Mica);
         }
-        app = app.on_close(|app: &mut Self, _tx| app.math_client.rest());
+        app = app.on_close(|app: &mut Self, _tx| {
+            let window = app.window_state;
+            let handoff = app.current_tool.map(|tool_id| app.tool_handoff(tool_id));
+            // 弹出窗持有的是打开时的偏好快照；关闭时重读磁盘再只写 popout 字段，
+            // 避免覆盖主窗口这段时间写入的偏好。
+            app.prefs = crate::prefs::Prefs::load();
+            if let Some(state) = window {
+                app.prefs.popout_window = Some(state);
+            }
+            if let Some(handoff) = handoff {
+                let mut slot = CLOSE_HANDOFF
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                *slot = Some(handoff);
+            }
+            app.prefs.save();
+            app.math_client.rest();
+        });
         let handle = app.handle();
         let mut state = Self {
             handle: Some(handle),
@@ -757,6 +877,14 @@ impl QraftApp {
         state.tools.ensure(tool_id);
         if tool_id == "text_editor" {
             crate::tools::editor::ensure_restored(&mut state);
+        }
+        if let Some(handoff) = OPEN_HANDOFF
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            && handoff.tool_id == tool_id
+        {
+            state.apply_handoff(handoff);
         }
         let window = rune::WindowSpec::from_app(format!("popout-{tool_id}"), app).state(state);
         rune::open_window(window);
@@ -2193,11 +2321,24 @@ fn setup_images(app: &mut QraftApp, waker: Waker) {
     app.image_cache = Some(ImageCache::new(waker));
 }
 
-/// 每帧轮询：`KaTeX` 后台渲染与编辑器活动文件的外部修改（内部 2s 节流）。
+/// 每帧轮询：`KaTeX` 后台渲染、编辑器外部修改（2s 节流）与 popout 关闭回写。
 fn poll(app: &mut QraftApp, _seconds: f64, _tx: &mut Tx) -> bool {
     let mut changed = app.math_client.changed();
     if app.current_tool == Some("text_editor") && app.overlay.is_none() {
         changed |= crate::tools::editor::poll_external(app);
+    }
+    if !app.popout
+        && let Some(handoff) = CLOSE_HANDOFF
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    {
+        // 主窗口停在别的工具/浮层时也静默合并，但不抢走当前页面。
+        let visible = app.current_tool == Some(handoff.tool_id)
+            && app.page == Page::Tool
+            && app.overlay.is_none();
+        app.apply_handoff(handoff);
+        changed |= visible;
     }
     changed
 }
@@ -2260,7 +2401,11 @@ pub fn run(mut initial: QraftApp) {
     })
     .on_close(|app, _tx| {
         if let Some(state) = app.window_state {
-            app.prefs.window = Some(state);
+            if app.popout {
+                app.prefs.popout_window = Some(state);
+            } else {
+                app.prefs.window = Some(state);
+            }
         }
         app.prefs.save();
         app.math_client.rest();
@@ -2292,5 +2437,70 @@ pub fn window_state_from(placement: &rune::WindowPlacement) -> WindowState {
         width: size.0,
         height: size.1,
         maximized: placement.maximized,
+    }
+}
+
+#[cfg(test)]
+mod handoff_tests {
+    use super::*;
+
+    /// 交接测试只读写临时目录，避免污染真实 `%APPDATA%`。
+    fn isolated_app() -> QraftApp {
+        let dir = std::env::temp_dir().join(format!(
+            "qraft-rune-handoff-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        crate::prefs::set_test_data_dir(dir);
+        QraftApp::default()
+    }
+
+    #[test]
+    fn handoff_roundtrip_keeps_fields_without_navigation() {
+        let mut source = isolated_app();
+        source.open_tool("base64_codec");
+        let state = source.tool_state("base64_codec");
+        state.input = TextEdit::new("hello");
+        state.second = TextEdit::new("second");
+        state.output_text = "aGVsbG8=".to_string();
+        state.status = Some("ok".to_string());
+        let handoff = source.tool_handoff("base64_codec");
+
+        let mut target = isolated_app();
+        target.open_tool("json_formatter");
+        target.apply_handoff(handoff);
+
+        assert_eq!(
+            target.current_tool,
+            Some("json_formatter"),
+            "popout 回写不得抢走主窗口页面"
+        );
+        let state = target.tools.get("base64_codec").expect("handoff state");
+        assert_eq!(state.input.text, "hello");
+        assert_eq!(state.second.text, "second");
+        assert_eq!(state.output_text, "aGVsbG8=");
+        assert_eq!(state.status.as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn handoff_ignores_unknown_keys() {
+        let mut source = isolated_app();
+        source.open_tool("base64_codec");
+        let state = source.tool_state("base64_codec");
+        state.values.insert("mode", serde_json::json!("encode"));
+        let mut handoff = source.tool_handoff("base64_codec");
+        handoff
+            .values
+            .insert("not_a_field".to_string(), serde_json::json!(1));
+        handoff.texts.insert("ghost".to_string(), "x".to_string());
+
+        let mut target = isolated_app();
+        target.apply_handoff(handoff);
+        let state = target.tools.get("base64_codec").expect("state");
+        assert!(!state.values.contains_key("not_a_field"));
+        assert!(!state.texts.contains_key("ghost"));
     }
 }
