@@ -41,6 +41,7 @@ pub mod nanoid;
 pub mod number_base;
 #[path = "../../desktop-gpui/src/logic/office.rs"]
 pub mod office;
+pub mod office_export;
 #[path = "../../desktop-gpui/src/logic/password.rs"]
 pub mod password;
 #[path = "../../desktop-gpui/src/logic/pdf.rs"]

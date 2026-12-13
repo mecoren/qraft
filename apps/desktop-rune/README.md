@@ -73,7 +73,7 @@ cargo run -- --tree tree.json --frames 1
 ```
 
 可用场景：`welcome` `light` `dark` `base64` `json` `qr` `image` `markdown`
-`markdown-rich` `markdown-math` `pdf` `pdf-continuous` `image-batch` `office` `settings` `settings-tools` `about`
+`markdown-rich` `markdown-math` `pdf` `pdf-continuous` `pdf-form` `pdf-mark` `image-batch` `office` `settings` `settings-tools` `about`
 `update` `palette` `search` `history` `extensions` `editor` `editor-tabs` `editor-find`
 `editor-tree` `editor-tree-menu` `editor-dirty` `editor-external` `titlebar-menu` `compare` `json-tree` `regex-table` `en`。
 `pdf` / `office` 场景分别读取

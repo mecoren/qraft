@@ -1045,6 +1045,7 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
         Some(LoadedDocument::Office(doc)) => Some(doc),
         _ => None,
     };
+    let sheet = doc.is_some_and(|doc| matches!(doc, office::OfficeDoc::Sheet(_)));
     let toolbar = toolbar(
         theme,
         row()
@@ -1071,6 +1072,14 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
                 doc.is_some(),
                 theme,
                 documents::export_office,
+            ))
+            .child(header_button_tx(
+                "office-export-csv",
+                bi(lang, "导出 CSV", "Export CSV"),
+                &icons::FileText,
+                sheet,
+                theme,
+                documents::export_office_csv,
             )),
         doc.map(|_| {
             format!(
@@ -1111,8 +1120,8 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
     page.child(body).child(hint_bar(
         bi(
             lang,
-            "只读模式：不还原版式、不写回文件；xlsx 当前表可导出 CSV",
-            "Read-only: layout is simplified and files are never written; export the active sheet as CSV",
+            "只读查看，不还原版式；可导出 Word（docx）/ 工作表（xlsx），当前表也可导出 CSV",
+            "Read-only view, layout is simplified; export Word (docx) / sheets (xlsx), or the active sheet as CSV",
         ),
         theme,
     ))

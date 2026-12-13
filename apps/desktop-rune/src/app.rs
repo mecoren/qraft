@@ -2186,6 +2186,36 @@ pub const SCENES: &[Scene] = &[
         }
         app.tool_state("pdf_editor").pdf_continuous = true;
     }),
+    ("pdf-form", |app| {
+        app.open_tool("pdf_editor");
+        if let Ok(path) = std::env::var("QRAFT_RUNE_PDF_SAMPLE") {
+            app.set_file("pdf_editor", std::path::PathBuf::from(path));
+        }
+        app.tool_state("pdf_editor").pdf_side_tab = 1;
+    }),
+    ("pdf-mark", |app| {
+        app.open_tool("pdf_editor");
+        if let Ok(path) = std::env::var("QRAFT_RUNE_PDF_SAMPLE") {
+            app.set_file("pdf_editor", std::path::PathBuf::from(path));
+        }
+        app.tool_state("pdf_editor").pdf_side_tab = 2;
+        crate::tools::documents::add_pdf_overlay(
+            app,
+            crate::logic::pdf_edit::OverlayKind::Highlight,
+            0.12,
+            0.16,
+            0.4,
+            0.05,
+        );
+        crate::tools::documents::add_pdf_overlay(
+            app,
+            crate::logic::pdf_edit::OverlayKind::Text,
+            0.12,
+            0.24,
+            0.3,
+            0.05,
+        );
+    }),
     ("image-batch", |app| {
         app.open_tool("image_converter");
         crate::tools::batch::set_paths(

@@ -137,6 +137,9 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
         state.pdf_pending.clear();
         state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
         state.pdf_generation = state.pdf_generation.wrapping_add(1);
+        state.pdf_overlays.clear();
+        state.pdf_overlay_draft = None;
+        state.pdf_edit_status = None;
         state.sheet_index = 0;
         state.slide_index = 0;
         state.error = None;
@@ -181,9 +184,6 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
                             })
                             .map(|field| (field.name.clone(), TextEdit::new(field.value.clone())))
                             .collect();
-                        state.pdf_overlays.clear();
-                        state.pdf_overlay_draft = None;
-                        state.pdf_edit_status = None;
                         let continuous = state.pdf_continuous && is_pdf;
                         state.pdf_page_images.clear();
                         state.pdf_pending.clear();
@@ -932,6 +932,52 @@ pub fn export_pdf(app: &mut QraftApp, tx: &mut Tx) {
 
 /// 导出 Office 当前工作表 CSV 或全文文本。
 #[allow(clippy::needless_pass_by_ref_mut)] // 与工具条 `on_press` 回调签名一致
+/// 仅导出当前工作表为 CSV（与 xlsx 导出并列）。
+pub fn export_office_csv(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("office_editor") else {
+        return;
+    };
+    let Some(LoadedDocument::Office(doc)) = state.document.as_ref() else {
+        return;
+    };
+    if !matches!(doc, office::OfficeDoc::Sheet(_)) {
+        return;
+    }
+    let text = office_text(doc, state.sheet_index);
+    let stem = state.file.as_ref().map_or_else(
+        || "sheet".to_string(),
+        |path| {
+            path.file_stem().map_or_else(
+                || "sheet".to_string(),
+                |stem| stem.to_string_lossy().into_owned(),
+            )
+        },
+    );
+    let options = FileDialogOptions {
+        title: bi(app.lang, "导出当前工作表 CSV", "Export sheet as CSV").to_string(),
+        file_name: Some(format!("{stem}.csv")),
+        ..FileDialogOptions::default()
+    }
+    .filter("CSV", &["csv"]);
+    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+        let Ok(Some(path)) = result else {
+            return;
+        };
+        if let Err(error) = std::fs::write(&path, &text) {
+            app.notify_error(
+                bi(app.lang, "导出失败", "Export failed").to_string(),
+                error.to_string(),
+            );
+        } else {
+            app.notify(
+                bi(app.lang, "已导出", "Exported").to_string(),
+                path.display().to_string(),
+            );
+        }
+    });
+}
+
+/// 导出 Office 文档：Word → docx、工作表 → xlsx，其余 → txt。
 pub fn export_office(app: &mut QraftApp, tx: &mut Tx) {
     let Some(state) = app.tools.get("office_editor") else {
         return;
@@ -939,9 +985,26 @@ pub fn export_office(app: &mut QraftApp, tx: &mut Tx) {
     let Some(LoadedDocument::Office(doc)) = state.document.as_ref() else {
         return;
     };
-    let (extension, text) = match doc {
-        office::OfficeDoc::Sheet(_) => ("csv", office_text(doc, state.sheet_index)),
-        other => ("txt", office::plain_text(other)),
+    let (extension, bytes) = match doc {
+        office::OfficeDoc::Sheet(workbook) => {
+            match crate::logic::office_export::workbook_to_xlsx(workbook) {
+                Ok(bytes) => ("xlsx", bytes),
+                Err(error) => {
+                    app.notify_error(bi(app.lang, "导出失败", "Export failed").to_string(), error);
+                    return;
+                }
+            }
+        }
+        office::OfficeDoc::Word(word) => {
+            match crate::logic::office_export::word_to_docx(&word.blocks) {
+                Ok(bytes) => ("docx", bytes),
+                Err(error) => {
+                    app.notify_error(bi(app.lang, "导出失败", "Export failed").to_string(), error);
+                    return;
+                }
+            }
+        }
+        other => ("txt", office::plain_text(other).into_bytes()),
     };
     let stem = state.file.as_ref().map_or_else(
         || "document".to_string(),
@@ -952,17 +1015,24 @@ pub fn export_office(app: &mut QraftApp, tx: &mut Tx) {
             )
         },
     );
+    let filter = if extension == "xlsx" {
+        "Excel workbook"
+    } else if extension == "docx" {
+        "Word document"
+    } else {
+        "Text"
+    };
     let options = FileDialogOptions {
-        title: bi(app.lang, "导出文档内容", "Export document text").to_string(),
+        title: bi(app.lang, "导出文档内容", "Export document").to_string(),
         file_name: Some(format!("{stem}.{extension}")),
         ..FileDialogOptions::default()
     }
-    .filter(extension.to_uppercase(), &[extension]);
+    .filter(filter, &[extension]);
     tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
         let Ok(Some(path)) = result else {
             return;
         };
-        if let Err(error) = std::fs::write(&path, &text) {
+        if let Err(error) = std::fs::write(&path, &bytes) {
             app.notify_error(
                 bi(app.lang, "导出失败", "Export failed").to_string(),
                 error.to_string(),

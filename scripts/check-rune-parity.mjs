@@ -277,6 +277,17 @@ if (args.has('--release')) {
       () => /rune-static:/.test(read('.github/workflows/ci.yml')),
     ],
     [
+      '.github/workflows/rune-compile.yml 编译作业',
+      () => {
+        const workflow = readOrNull('.github/workflows/rune-compile.yml') ?? '';
+        return (
+          workflow.includes('[self-hosted, rune-dev]') &&
+          workflow.includes('bash scripts/check.sh') &&
+          workflow.includes('every_tool_opens_and_renders')
+        );
+      },
+    ],
+    [
       'docs/release-checklist.md rune 章节',
       () => {
         const doc = read('docs/release-checklist.md');

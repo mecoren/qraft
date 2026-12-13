@@ -240,6 +240,25 @@ fn slide_number(name: &str) -> Option<u32> {
     number.parse().ok()
 }
 
+/// 解析 XML 实体引用（`&amp;` / `&#38;` / `&#x26;`），未知引用原样保留。
+fn resolve_xml_reference(name: &str) -> String {
+    if let Some(hex) = name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) {
+        return u32::from_str_radix(hex, 16)
+            .ok()
+            .and_then(char::from_u32)
+            .map_or_else(|| format!("&{name};"), String::from);
+    }
+    if let Some(decimal) = name.strip_prefix('#') {
+        return decimal
+            .parse::<u32>()
+            .ok()
+            .and_then(char::from_u32)
+            .map_or_else(|| format!("&{name};"), String::from);
+    }
+    quick_xml::escape::resolve_predefined_entity(name)
+        .map_or_else(|| format!("&{name};"), ToString::to_string)
+}
+
 fn read_zip_entry(bytes: &[u8], name: &str) -> Result<Vec<u8>, String> {
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
     let mut file = archive.by_name(name).map_err(|error| error.to_string())?;
@@ -330,6 +349,11 @@ fn parse_docx(xml: &[u8]) -> WordDoc {
                     && let Ok(unescaped) = quick_xml::escape::unescape(&decoded)
                 {
                     paragraph.push_str(&unescaped);
+                }
+            }
+            Ok(Event::GeneralRef(reference)) => {
+                if in_text && let Ok(name) = reference.decode() {
+                    paragraph.push_str(&resolve_xml_reference(&name));
                 }
             }
             Ok(Event::Eof) | Err(_) => break,
@@ -423,6 +447,11 @@ fn parse_slide(xml: &[u8]) -> Slide {
                     && let Ok(unescaped) = quick_xml::escape::unescape(&decoded)
                 {
                     current.push_str(&unescaped);
+                }
+            }
+            Ok(Event::GeneralRef(reference)) => {
+                if in_text && let Ok(name) = reference.decode() {
+                    current.push_str(&resolve_xml_reference(&name));
                 }
             }
             Ok(Event::Eof) | Err(_) => break,
