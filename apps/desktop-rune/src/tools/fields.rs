@@ -421,6 +421,18 @@ const REGEX_MODES: &[Choice] = &[
     choice("replace", "替换", "Replace"),
 ];
 
+const REGEX_CODEGEN: &[Choice] = &[
+    choice("none", "不生成", "None"),
+    choice("rust", "Rust", "Rust"),
+    choice("javascript", "JavaScript", "JavaScript"),
+    choice("python", "Python", "Python"),
+];
+
+const JSON_VIEWS: &[Choice] = &[
+    choice("text", "文本", "Text"),
+    choice("tree", "树形", "Tree"),
+];
+
 const CSS_COLOR_FORMATS: &[Choice] = &[
     choice("hex", "HEX", "HEX"),
     choice("rgb", "RGB", "RGB"),
@@ -662,6 +674,16 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 },
                 FieldDefault::Text(""),
             ),
+            when(
+                field(
+                    "codegen",
+                    "生成代码",
+                    "Code snippet",
+                    FieldKind::Select(REGEX_CODEGEN),
+                    FieldDefault::Text("none"),
+                ),
+                |state| state.str_value("mode") == "match",
+            ),
             field(
                 "ignore_case",
                 "忽略大小写",
@@ -694,6 +716,13 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
         "xml_xsd_tester" => vec![],
         "json_formatter" => vec![
             field(
+                "view",
+                "视图",
+                "View",
+                FieldKind::Segmented(JSON_VIEWS),
+                FieldDefault::Text("text"),
+            ),
+            field(
                 "indent",
                 "缩进",
                 "Indent",
@@ -706,6 +735,17 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "Sort keys",
                 FieldKind::Toggle,
                 FieldDefault::Bool(false),
+            ),
+            field(
+                "jsonpath",
+                "JSONPath",
+                "JSONPath",
+                FieldKind::Text {
+                    placeholder_zh: "$.items[*].name",
+                    placeholder_en: "$.items[*].name",
+                    width: 260.0,
+                },
+                FieldDefault::Text(""),
             ),
         ],
         "json_minifier" => vec![field(

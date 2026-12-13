@@ -1241,6 +1241,259 @@ fn send_to_select(
     )
 }
 
+/// JSON 历史下拉：最近 10 条输入，点击载入并重新格式化。
+fn json_history_menu(
+    app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    layers: &mut Vec<El>,
+) -> El {
+    let mut menu = Menu::new("json-history")
+        .label(bi(lang, "JSON 历史", "JSON history"))
+        .open(state.json_history_open)
+        .min_width(320.0)
+        .on_close(|app: &mut QraftApp| {
+            app.tool_state("json_formatter").json_history_open = false;
+        });
+    for (index, entry) in app.prefs.json_history.iter().enumerate() {
+        let summary = entry
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .map_or_else(|| "{}".to_string(), |line| line.trim().to_string());
+        let summary = if summary.chars().count() > 64 {
+            summary.chars().take(64).collect::<String>() + "…"
+        } else {
+            summary
+        };
+        let text = entry.clone();
+        menu = menu.item(
+            MenuItem::new(summary)
+                .key(format!("json-history-{index}"))
+                .description(format!(
+                    "{} {}",
+                    entry.chars().count(),
+                    bi(lang, "字符", "chars")
+                ))
+                .on_select(move |app: &mut QraftApp| {
+                    let state = app.tool_state("json_formatter");
+                    state.input = rune::TextEdit::new(text.clone());
+                    state.json_history_open = false;
+                    tools::execute_current(app);
+                }),
+        );
+    }
+    let trigger = icon_action(&icons::Clock, bi(lang, "历史", "History"), theme, |app| {
+        let state = app.tool_state("json_formatter");
+        state.json_history_open = !state.json_history_open;
+    });
+    menu.trigger(trigger).build(kit, layers)
+}
+
+/// JSON 树形视图：可折叠节点 + 类型/长度标注；超过 2000 个节点截断。
+#[allow(clippy::unnecessary_wraps)]
+fn json_tree_card(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> Option<El> {
+    let value: serde_json::Value = serde_json::from_str(&state.output_text).ok()?;
+    let mut rows: Vec<El> = Vec::new();
+    let mut count = 0usize;
+    push_json_node(
+        "$",
+        "$",
+        &value,
+        0,
+        &state.json_tree_expanded,
+        &mut rows,
+        &mut count,
+        theme,
+        lang,
+    );
+    let header = card_header(
+        bi(lang, "JSON 树", "JSON tree").to_string(),
+        theme,
+        row().items_center().gap(2.0).child(
+            rune::text(format!("{count} {}", bi(lang, "节点", "nodes")))
+                .font(ui::small())
+                .color(theme.muted_foreground),
+        ),
+    );
+    Some(
+        col()
+            .key("output-card")
+            .h_full()
+            .min_h(0.0)
+            .w_full()
+            .child(header)
+            .child(
+                col()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .py(4.0)
+                    .scroll(ScrollSpec::default())
+                    .child(col().w_full().children(rows))
+                    .scroll_bar_styled(ui::scroll_style(kit, theme)),
+            )
+            .child(status_bar(stats(&state.output), theme, lang)),
+    )
+}
+
+/// 递归压入一个 JSON 节点；容器按 `expanded` 展开，根节点始终展开。
+#[allow(clippy::too_many_arguments)]
+fn push_json_node(
+    name: &str,
+    path: &str,
+    value: &serde_json::Value,
+    depth: usize,
+    expanded: &std::collections::BTreeSet<String>,
+    rows: &mut Vec<El>,
+    count: &mut usize,
+    theme: &Theme,
+    lang: Lang,
+) {
+    const LIMIT: usize = 2000;
+    if *count >= LIMIT {
+        return;
+    }
+    *count += 1;
+    let row_key = format!("json-node-{}", *count - 1);
+    let indent = (depth as f32).mul_add(14.0, 8.0);
+    let container_len = match value {
+        serde_json::Value::Object(map) => Some(map.len()),
+        serde_json::Value::Array(items) => Some(items.len()),
+        _ => None,
+    };
+    let is_container = container_len.is_some_and(|len| len > 0);
+    let open = depth == 0 || expanded.contains(path);
+    let mut row = rune::row()
+        .key(row_key)
+        .w_full()
+        .min_w(0.0)
+        .h(20.0)
+        .items_center()
+        .gap(2.0)
+        .pl(indent);
+    if is_container {
+        let toggle_path = path.to_string();
+        row = row
+            .cursor(rune::Cursor::Pointer)
+            .hover(theme.foreground.alpha(0.05))
+            .on_press(move |app: &mut QraftApp| {
+                let state = app.tool_state("json_formatter");
+                if !state.json_tree_expanded.remove(&toggle_path) {
+                    state.json_tree_expanded.insert(toggle_path.clone());
+                }
+            })
+            .child(glyph(
+                if open {
+                    &icons::ChevronDown
+                } else {
+                    &icons::ChevronRight
+                },
+                10.0,
+                theme.muted_foreground,
+            ));
+    } else {
+        row = row.child(rune::el().size(10.0, 10.0));
+    }
+    row = row
+        .child(
+            rune::text(name.to_string())
+                .font(TextStyle::new(11.5, 500.0).mono())
+                .color(theme.primary),
+        )
+        .child(
+            rune::text(if is_container {
+                match value {
+                    serde_json::Value::Object(map) => format!("{{{}}}", map.len()),
+                    serde_json::Value::Array(items) => format!("[{}]", items.len()),
+                    _ => String::new(),
+                }
+            } else {
+                json_scalar_preview(value, lang)
+            })
+            .font(TextStyle::new(11.5, 400.0).mono())
+            .color(match value {
+                serde_json::Value::String(_) => theme.success,
+                serde_json::Value::Number(_) => theme.warning,
+                serde_json::Value::Bool(_) => theme.info,
+                serde_json::Value::Null => theme.muted_foreground,
+                _ => theme.foreground,
+            })
+            .grow(1.0)
+            .truncate(),
+        );
+    rows.push(row);
+
+    if !is_container || !open {
+        return;
+    }
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, child) in map {
+                if *count >= LIMIT {
+                    rows.push(
+                        rune::text("…")
+                            .font(ui::small())
+                            .color(theme.muted_foreground),
+                    );
+                    return;
+                }
+                let child_path = format!("{path}.{key}");
+                push_json_node(
+                    &format!("\"{key}\""),
+                    &child_path,
+                    child,
+                    depth + 1,
+                    expanded,
+                    rows,
+                    count,
+                    theme,
+                    lang,
+                );
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (index, child) in items.iter().enumerate() {
+                if *count >= LIMIT {
+                    rows.push(
+                        rune::text("…")
+                            .font(ui::small())
+                            .color(theme.muted_foreground),
+                    );
+                    return;
+                }
+                let child_path = format!("{path}[{index}]");
+                push_json_node(
+                    &format!("[{index}]"),
+                    &child_path,
+                    child,
+                    depth + 1,
+                    expanded,
+                    rows,
+                    count,
+                    theme,
+                    lang,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn json_scalar_preview(value: &serde_json::Value, _lang: Lang) -> String {
+    match value {
+        serde_json::Value::String(text) => {
+            let mut flat = text.replace('\n', "\\n");
+            if flat.chars().count() > 80 {
+                flat = flat.chars().take(80).collect::<String>() + "…";
+            }
+            format!("\"{flat}\"")
+        }
+        other => other.to_string(),
+    }
+}
+
 /// 文本比较输出：等宽双栏行对齐视图（行号 + 变化底色 + 差异块导航/补丁导出）。
 fn compare_output_card(
     state: &ToolState,
@@ -1503,6 +1756,9 @@ fn output_card(
             tools::execute_current(app);
         }));
     }
+    if tool_id == "json_formatter" && !app.prefs.json_history.is_empty() {
+        actions = actions.child(json_history_menu(app, state, theme, kit, lang, layers));
+    }
     if let Preview::File {
         bytes,
         name,
@@ -1617,6 +1873,13 @@ fn output_card(
         && !compare.degraded
     {
         return compare_output_card(state, compare, theme, kit, lang);
+    }
+
+    if tool_id == "json_formatter"
+        && state.str_value("view") == "tree"
+        && let Some(tree) = json_tree_card(state, theme, kit, lang)
+    {
+        return tree;
     }
 
     let header = card_header(bi(lang, "输出", "Output").to_string(), theme, actions);

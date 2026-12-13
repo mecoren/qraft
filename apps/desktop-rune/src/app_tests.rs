@@ -230,6 +230,40 @@ fn titlebar_menus_and_tab_context_menu_render() {
 }
 
 #[test]
+fn json_tree_view_renders_nodes() {
+    let dir =
+        std::env::temp_dir().join(format!("qraft-rune-json-tree-tests-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.open_tool("json_formatter");
+        let json = state.tool_state("json_formatter");
+        json.set_value("view", serde_json::json!("tree"));
+        json.output_text = "{\"name\":\"qraft\",\"items\":[1,2]}".to_string();
+        json.output = rune::TextEdit::new(json.output_text.clone());
+    });
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("json-node-0").is_some(),
+        "JSON tree root did not render"
+    );
+    assert!(
+        runtime.find("json-node-1").is_some(),
+        "JSON tree children did not render"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn editor_tree_and_modals_render() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-editor-tests-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

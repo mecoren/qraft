@@ -103,6 +103,7 @@ pub struct DocumentTab {
 }
 
 /// 单个工具的会话状态。
+#[allow(clippy::struct_excessive_bools)]
 pub struct ToolState {
     pub id: &'static str,
     /// 文件类工具的输入路径（图片 / PDF / 视频 / 文件夹）。
@@ -154,6 +155,10 @@ pub struct ToolState {
     pub active_doc: usize,
     /// 文本比较的双栏视图数据。
     pub compare: Option<CompareOutput>,
+    /// JSON 树形视图已展开的节点路径（`$.a.b` / `$[0]`）。
+    pub json_tree_expanded: std::collections::BTreeSet<String>,
+    /// JSON 历史下拉是否展开。
+    pub json_history_open: bool,
 }
 
 impl ToolState {
@@ -231,6 +236,8 @@ impl ToolState {
             },
             active_doc: 0,
             compare: None,
+            json_tree_expanded: std::collections::BTreeSet::new(),
+            json_history_open: false,
         }
     }
 
@@ -524,6 +531,10 @@ fn apply_result(
                 state.preview = outcome.preview;
                 state.compare = compare;
                 state.error = None;
+                if tool_id == "json_formatter" && !state.input.text.trim().is_empty() {
+                    app.prefs.push_json_history(&state.input.text);
+                    app.prefs.save();
+                }
             }
             Err(error) if error == run::CANCELLED => {
                 state.status = None;

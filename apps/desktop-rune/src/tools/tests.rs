@@ -107,7 +107,13 @@ fn regex_match_and_replace() {
         "a1 b22 c333",
         &[("mode", json!("match")), ("pattern", json!("[a-z]\\d+"))],
     );
-    assert!(matched.text.contains('3'));
+    assert!(matched.text.contains("3 matches"));
+    assert!(matched.text.contains("1:1"), "match table needs line:col");
+    assert!(
+        matched.text.contains("0..2"),
+        "match table needs byte range: {}",
+        matched.text
+    );
     let replaced = run_tool(
         "regex_tester",
         "a1 b22",
@@ -121,6 +127,24 @@ fn regex_match_and_replace() {
 }
 
 #[test]
+fn regex_match_table_shows_groups_and_codegen() {
+    let out = run_tool(
+        "regex_tester",
+        "key=value other=two",
+        &[
+            ("mode", json!("match")),
+            ("pattern", json!("(?P<name>\\w+)=(?P<value>\\w+)")),
+            ("codegen", json!("rust")),
+        ],
+    );
+    assert!(out.text.contains("name=key"));
+    assert!(out.text.contains("value=value"));
+    assert!(out.text.contains("RegexBuilder::new"));
+    assert!(out.text.contains("captures_iter"));
+    assert!(out.text.contains("2 matches"));
+}
+
+#[test]
 fn json_formatter_and_minifier() {
     let formatted = run_tool(
         "json_formatter",
@@ -130,6 +154,25 @@ fn json_formatter_and_minifier() {
     assert!(formatted.text.contains("\n  \"a\": 1"));
     let minified = run_tool("json_minifier", &formatted.text, &[]);
     assert_eq!(minified.text, "{\"a\":1,\"b\":2}");
+}
+
+#[test]
+fn jsonpath_query_returns_matching_values() {
+    let out = run_tool(
+        "json_formatter",
+        r#"{"items":[{"name":"alpha"},{"name":"beta"}]}"#,
+        &[("jsonpath", json!("$.items[*].name"))],
+    );
+    assert!(out.text.contains("\"alpha\""));
+    assert!(out.text.contains("\"beta\""));
+    assert_eq!(out.status.as_deref(), Some("2 results"));
+    let invalid = run::execute(
+        "json_formatter",
+        "{\"a\":1}",
+        &values(&[("jsonpath", json!("$.["))]),
+        None,
+    );
+    assert!(invalid.is_err(), "invalid JSONPath must report an error");
 }
 
 #[test]

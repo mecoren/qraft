@@ -63,6 +63,8 @@ pub struct Prefs {
     /// 编辑器左栏文件夹根与展开目录（重启恢复）。
     pub editor_folders: Vec<String>,
     pub editor_expanded: Vec<String>,
+    /// JSON 格式化最近输入（最多 10 条，单条 ≤ 50k 字符）。
+    pub json_history: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -89,6 +91,7 @@ impl Default for Prefs {
             editor_active: 0,
             editor_folders: Vec::new(),
             editor_expanded: Vec::new(),
+            json_history: Vec::new(),
         }
     }
 }
@@ -271,6 +274,21 @@ impl Prefs {
         self.recents.retain(|id| id != tool_id);
         self.recents.insert(0, tool_id.to_string());
         self.recents.truncate(MAX_RECENTS);
+    }
+
+    /// 记一次 JSON 输入（去重置顶，最多 10 条，单条 50k 字符）。
+    pub fn push_json_history(&mut self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let mut text = text.to_string();
+        if text.chars().count() > 50_000 {
+            text = text.chars().take(50_000).collect();
+        }
+        self.json_history.retain(|entry| entry != &text);
+        self.json_history.insert(0, text);
+        self.json_history.truncate(10);
     }
 
     /// 在收藏列表中上移/下移一项（`delta` 为 -1 / 1），越界不动。
@@ -610,6 +628,21 @@ mod tests {
             prefs.shortcuts.get("about").map(String::as_str),
             Some("mod+shift+q")
         );
+    }
+
+    #[test]
+    fn json_history_dedupes_and_caps() {
+        let mut prefs = Prefs::default();
+        for index in 0..14 {
+            prefs.push_json_history(&format!("{{\"n\":{index}}}"));
+        }
+        assert_eq!(prefs.json_history.len(), 10);
+        assert_eq!(prefs.json_history[0], "{\"n\":13}");
+        prefs.push_json_history("{\"n\":5}");
+        assert_eq!(prefs.json_history.len(), 10);
+        assert_eq!(prefs.json_history[0], "{\"n\":5}");
+        prefs.push_json_history("   ");
+        assert_eq!(prefs.json_history[0], "{\"n\":5}");
     }
 
     #[test]
