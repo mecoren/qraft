@@ -60,14 +60,15 @@
 
 | 项 | 结果 |
 | -- | ---- |
-| `cargo test`（GPUI） | **543 passed / 0 failed** |
-| `cargo clippy` / `fmt`（GPUI + workspace + src-tauri） | 全部通过 |
-| `cargo test --workspace` | 通过 |
-| 46 工具真实进程冒烟 ×2 | `TOTAL 46 FAIL 0` ×2（release，20s 超时） |
-| 首帧 / 外部可见 | 377–404 ms / 330–433 ms（首帧阈值 ≤550ms） |
-| RSS / 空闲 CPU | 77.6–78.5 MB / 0.16–0.47%（阈值 ≤100MB / ≤1%） |
-| `pnpm test`（Tauri 前端全量） | 190/190 文件、2217/2217 用例通过（187.03s；首轮并发编译超时后复测） |
-| 便携包 | `dist/gpui-portable-v0.3.8.zip` 24.8MB；发布归档 `Qraft-GPUI-0.3.8-Windows-Amd64.zip` 24.8MB |
+| `cargo test`（GPUI） | **571 passed / 0 failed** |
+| `cargo clippy` / `fmt`（GPUI） | 全部通过 |
+| 46 工具真实进程冒烟 ×2 | `TOTAL 46 FAIL 0` ×2（release，12s 超时） |
+| 首帧 / 外部可见 | 325–346 ms / 269–428 ms（首帧阈值 ≤550ms） |
+| RSS / 空闲 CPU | 77.6–77.7 MB / 0–0.16%（阈值 ≤100MB / ≤1%） |
+| 悬停逐帧刷新 | 指针移入工具卡后 1s 内 Content 区域 +9 次重绘，其余区域不重绘 |
+| 真实进程悬停对照 | `r24-welcome-rest.png` / `r24-welcome-hover.png`（上浮、描边、阴影、光晕、图标缩放） |
+| `pnpm test`（Tauri 前端全量） | 190/190 文件、2217/2217 用例通过（第二十三轮实测；本轮未改前端） |
+| 便携包 | `Qraft-GPUI-0.3.8-Windows-Amd64.zip` 24.8MB（第二十三轮实测；本轮无打包产物变更） |
 
 ## 6. 未覆盖 / 已知边界
 
@@ -77,3 +78,4 @@
 - 发版工作流首次真实执行需下一次 tag 验证（六平台矩阵、`publish-extras`、校验和）；`windows-11-arm` runner 不可用时回退 windows-2022 交叉编译。
 - `gpui-kit` 0.13.0 已发布并锁定 `gpui-pre` 0.3.16；vendor 的 Argus 性能补丁基于 0.3.15，需整轮 rebase，本轮未升级。
 - PDF 页面渲染、Office 版式、Markdown WYSIWYG、编辑器 LSP 等按 CAP 决策保留为不做 / 降级。
+- 悬停过渡只覆盖工具卡；侧栏 / 历史 / 命令面板行沿用 Argus `hover_fills_in_place` 的就地底色，不逐帧重绘。Argus 的图标整体运动（`icon_motion`）未引入。
