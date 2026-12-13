@@ -91,6 +91,8 @@ rqrr = "0.7"
 jsonpath-rust = "1.0"
 jmespath = "0.5"
 regex = "1"
+# 编辑器词级 completion/hover：与 gpui-base 使用同一 LSP 类型版本。
+lsp-types = { version = "0.97", features = ["proposed"] }
 # Regex Lab 解释树 / 错误位置（与 Tauri 侧 regex_lab 同一解析器）。
 regex-syntax = "0.8"
 # 更新检查（GitHub Releases latest.json）；仅出网到更新源，符合本地优先白名单。

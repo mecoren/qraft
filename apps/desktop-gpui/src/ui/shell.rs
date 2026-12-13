@@ -377,14 +377,16 @@ pub enum AboutSection {
     Changelog,
     Licenses,
     Components,
+    Capabilities,
 }
 
 impl AboutSection {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Info,
         Self::Changelog,
         Self::Licenses,
         Self::Components,
+        Self::Capabilities,
     ];
 }
 
@@ -673,6 +675,7 @@ impl QraftShell {
         cx: &mut Context<Self>,
         initial_tool: Option<Entity<ToolView>>,
     ) -> Self {
+        crate::boot::startup::mark("shell:start");
         // 证据/开发覆盖：QRAFT_GPUI_THEME=light|dark 优先于 prefs.json；
         // 正式设置页写回 prefs.palette。
         let palette = std::env::var("QRAFT_GPUI_PALETTE").map_or_else(
@@ -695,6 +698,7 @@ impl QraftShell {
         }
         gpui::component::set_locale(lang.code());
         i18n::set_current(lang);
+        crate::boot::startup::mark("shell:theme");
 
         let config = load_user_config(&qraft_runtime::paths::config_path());
         crate::ui::tools::config::set_editor_font_size(config.editor.display.font_size);
@@ -706,6 +710,7 @@ impl QraftShell {
             apply_accent_tokens(Theme::global_mut(cx), value);
             Theme::sync_base(cx);
         }
+        crate::boot::startup::mark("shell:config");
         // 首帧不枚举系统字体：设置页第一次打开时才展开下拉候选。
         let saved_ui_font = prefs.data().font_ui.clone();
         let saved_mono_font = prefs.data().font_mono.clone();
@@ -871,6 +876,7 @@ impl QraftShell {
             &global_replace_input,
             |_this, _, _event: &InputEvent, _cx| {},
         );
+        crate::boot::startup::mark("shell:controls");
 
         let default_ui_font = i18n::t(lang, "settings.font_ui_default");
         let default_mono_font = i18n::t(lang, "settings.font_mono_default");
@@ -1082,6 +1088,7 @@ impl QraftShell {
                 Ok("changelog") => AboutSection::Changelog,
                 Ok("licenses") => AboutSection::Licenses,
                 Ok("components") => AboutSection::Components,
+                Ok("capabilities") => AboutSection::Capabilities,
                 _ => AboutSection::Info,
             },
             about_expanded: Some(0),
@@ -1134,7 +1141,9 @@ impl QraftShell {
             prefs,
             shared,
         };
+        crate::boot::startup::mark("shell:struct");
         shell.track_window(window, cx);
+        crate::boot::startup::mark("shell:track-window");
         // 与 Tauri 一致：窗口重新激活时重跑剪贴板智能检测并重显建议条。
         shell.activation_sub = Some(cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
@@ -1214,6 +1223,7 @@ impl QraftShell {
             }
             shell.overlay = overlay;
         }
+        crate::boot::startup::mark("shell:initial-view");
         // 证据/开发：启动即聚焦指定行（工具卡/主题卡等），用于截图核对焦点环。
         if let Ok(key) = std::env::var("QRAFT_GPUI_FOCUS") {
             let focus = shell.row_focus(key.clone(), cx);
@@ -1264,6 +1274,7 @@ impl QraftShell {
                 shell.focus_root(window, cx);
             }
         }
+        crate::boot::startup::mark("shell:ready");
         shell
     }
 
@@ -2861,6 +2872,7 @@ impl QraftShell {
                 AboutSection::Changelog => ("clock-arrow-down", "chrome.about.nav_changelog"),
                 AboutSection::Licenses => ("book-open", "chrome.about.nav_licenses"),
                 AboutSection::Components => ("code", "chrome.about.nav_components"),
+                AboutSection::Capabilities => ("list-checks", "chrome.about.nav_capabilities"),
             };
             let title = i18n::t(lang, key);
             if matches_query(title, &query) {
@@ -4627,24 +4639,45 @@ impl Render for QraftShell {
             cx,
         );
         // 浮层与 Toast 始终占位为独立区域：打开/关闭只刷新该区域，不重建壳层。
-        let overlay = self.region(
-            RegionKind::Overlay,
-            gpui::StyleRefinement::default()
+        // 无内容时不创建 cached view，避免首帧为两个空区域付创建/布局成本；
+        // 首次需要时再按需建立，之后保持复用。
+        let overlay =
+            if self.is_popout() || (self.overlay.is_none() && self.overlay_leaving.is_none()) {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .into_any_element()
+            } else {
+                self.region(
+                    RegionKind::Overlay,
+                    gpui::StyleRefinement::default()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    cx,
+                )
+            };
+        let toast = if self.toasts.is_empty() {
+            div()
                 .absolute()
                 .top_0()
                 .left_0()
-                .size_full(),
-            cx,
-        );
-        let toast = self.region(
-            RegionKind::Toast,
-            gpui::StyleRefinement::default()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            cx,
-        );
+                .size_full()
+                .into_any_element()
+        } else {
+            self.region(
+                RegionKind::Toast,
+                gpui::StyleRefinement::default()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                cx,
+            )
+        };
         // 侧栏是独立区域：搜索/展开分类只刷新它，不重建内容与工具视图。
         // 缓存视图不按内容测量，宽度必须显式给出（否则导航区域布局宽为 0，
         // 内容会压在侧栏上）。
@@ -5603,6 +5636,35 @@ mod tests {
     use crate::state::actions;
     use crate::state::prefs::PrefsStore;
 
+    /// 编辑器工作区路径是进程级环境变量；Rust 测试默认并行，四个编辑器用例必须串行。
+    static EDITOR_WORKSPACE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// 在测试期间设置 `QRAFT_GPUI_EDITOR_WORKSPACE`，Drop 时恢复并释放互斥锁。
+    ///
+    /// 用 RAII 而不是用例末尾手动 `remove_var`，保证断言 panic 时也不会把路径
+    /// 泄漏给后续用例。锁中毒时复用内层 guard，避免一个失败导致其余用例连锁 panic。
+    struct EditorWorkspaceEnv {
+        _guard: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl EditorWorkspaceEnv {
+        fn new(path: &std::path::Path) -> Self {
+            let guard = EDITOR_WORKSPACE_TEST_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // SAFETY: 变量只被编辑器读取；互斥锁保证本进程内四个用例串行。
+            unsafe { std::env::set_var("QRAFT_GPUI_EDITOR_WORKSPACE", path) };
+            Self { _guard: guard }
+        }
+    }
+
+    impl Drop for EditorWorkspaceEnv {
+        fn drop(&mut self) {
+            // SAFETY: 仍持有互斥锁，且变量只被编辑器读取。
+            unsafe { std::env::remove_var("QRAFT_GPUI_EDITOR_WORKSPACE") };
+        }
+    }
+
     #[test]
     fn overlay_rect_centers_in_viewport_and_respects_margins() {
         let rect = OverlayRect::centered((1200., 800.), (880., 620.), (520., 400.));
@@ -5907,8 +5969,7 @@ mod tests {
     fn editor_ctrl_f_opens_workspace_find_bar(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let workspace = dir.path().join("editor-workspace.json");
-        // SAFETY: 该变量仅编辑器读写；用例串行控制（无其它用例打开编辑器）。
-        unsafe { std::env::set_var("QRAFT_GPUI_EDITOR_WORKSPACE", &workspace) };
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
         let (handle, shell) = open_shell(cx, dir.path());
         let any: gpui::AnyWindowHandle = handle.into();
 
@@ -5941,7 +6002,29 @@ mod tests {
             assert!(!editor_test_state(&shell, cx).0, "Esc 应关闭查找栏");
         });
 
-        unsafe { std::env::remove_var("QRAFT_GPUI_EDITOR_WORKSPACE") };
+        // 同一编辑器用例内验证折叠候选：避免新增测试再次占用全局 workspace 环境变量。
+        let _ = cx.update_window(any, |_, window, cx| {
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_test_set_language("json");
+                view.editor_test_set_text_cursor(
+                    "{\n  \"outer\": {\n    \"inner\": [1, 2, 3]\n  }\n}",
+                    0,
+                    window,
+                    cx,
+                );
+            });
+            window.draw(cx).clear(cx);
+            tool.update(cx, |view, cx| {
+                view.editor_test_fold_all(cx);
+                let candidates = view.editor_test_fold_candidates(cx);
+                assert!(candidates > 0, "JSON 嵌套应产生折叠候选，实际 {candidates}");
+            });
+        });
     }
 
     /// 选中下一次 / 全部出现、行命令与多光标输入的主路径。
@@ -6008,8 +6091,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let workspace = dir.path().join("editor-workspace.json");
-        // SAFETY: 该变量仅编辑器读写；用例串行控制（无其它用例打开编辑器）。
-        unsafe { std::env::set_var("QRAFT_GPUI_EDITOR_WORKSPACE", &workspace) };
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
         let (handle, shell) = open_shell(cx, dir.path());
         let any: gpui::AnyWindowHandle = handle.into();
 
@@ -6071,16 +6153,13 @@ mod tests {
             "// fn main() {}\n// let x = 1;",
             "切换注释应按 rust 语言加行注释"
         );
-
-        unsafe { std::env::remove_var("QRAFT_GPUI_EDITOR_WORKSPACE") };
     }
 
     #[gpui::test]
     fn editor_indent_picker_supports_arrow_enter_and_escape(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let workspace = dir.path().join("editor-workspace.json");
-        // SAFETY: 该变量仅编辑器读写；用例串行控制（无其它用例打开编辑器）。
-        unsafe { std::env::set_var("QRAFT_GPUI_EDITOR_WORKSPACE", &workspace) };
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
         let (handle, shell) = open_shell(cx, dir.path());
         let any: gpui::AnyWindowHandle = handle.into();
 
@@ -6154,16 +6233,13 @@ mod tests {
                 .editor_test_indent();
             assert_eq!(indent, Some((true, 4)), "Esc 不应修改缩进");
         });
-
-        unsafe { std::env::remove_var("QRAFT_GPUI_EDITOR_WORKSPACE") };
     }
 
     #[gpui::test]
     fn editor_language_picker_navigates_while_filter_input_is_focused(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let workspace = dir.path().join("editor-workspace.json");
-        // SAFETY: 该变量仅编辑器读写；用例串行控制（无其它用例打开编辑器）。
-        unsafe { std::env::set_var("QRAFT_GPUI_EDITOR_WORKSPACE", &workspace) };
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
         let (handle, shell) = open_shell(cx, dir.path());
         let any: gpui::AnyWindowHandle = handle.into();
 
@@ -6194,8 +6270,6 @@ mod tests {
                 .editor_test_language();
             assert_eq!(language.as_deref(), Some("json"), "语言浮层应支持键盘选择");
         });
-
-        unsafe { std::env::remove_var("QRAFT_GPUI_EDITOR_WORKSPACE") };
     }
 
     #[gpui::test]
@@ -6769,6 +6843,21 @@ mod tests {
         });
         reachable(cx, &shell, "about-components-tab-rust", "components tab");
         reachable(cx, &shell, "about-component-0", "components row");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.set_about_section(AboutSection::Capabilities, cx);
+            });
+            window.draw(cx).clear(cx);
+            let row = window
+                .try_find("about-capability-0")
+                .expect("capability row")
+                .bounds();
+            assert!(
+                row.size.height.as_f32() > 20.,
+                "capability row must render visible content, got {row:?}"
+            );
+        });
     }
 
     #[gpui::test]

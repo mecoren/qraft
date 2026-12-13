@@ -1,4 +1,6 @@
 {
+  "tools.text_editor.completion_detail": "Word completion",
+  "tools.text_editor.hover_word": "Identifier (word-based hover; no LSP)",
   "tools.text_editor.save": "Save",
   "tools.text_editor.find_prev": "Previous",
   "tools.text_editor.find_next": "Next",

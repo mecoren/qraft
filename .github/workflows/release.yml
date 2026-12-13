@@ -394,6 +394,16 @@ jobs:
             --arch "${{ matrix.arch }}" \
             --out-dir extras/gpui
 
+      # 发布前硬门禁:exe/归档超过 scripts/gpui-budgets.json 的 budget 直接失败,
+      # 防止体积回退随 Release 发出去。
+      - name: GPUI budgets
+        run: |
+          ARCHIVE=$(ls extras/gpui/Qraft-GPUI-*.zip extras/gpui/Qraft-GPUI-*.tar.gz 2>/dev/null | head -1)
+          node scripts/check-gpui-budgets.mjs \
+            --exe "apps/desktop-gpui/target/${{ matrix.rust-target }}/release/${{ matrix.bin }}" \
+            --zip "$ARCHIVE" \
+            --strict
+
       - name: Upload GPUI artifact
         uses: actions/upload-artifact@v6
         with:

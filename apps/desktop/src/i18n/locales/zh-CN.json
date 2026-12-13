@@ -55,7 +55,11 @@
     },
     "common": {
       "cancel": "取消",
-      "confirm": "确定"
+      "confirm": "确定",
+      "item_count": {
+        "one": "{{count}} 项",
+        "other": "{{count}} 项"
+      }
     },
     "toast": {
       "copied": "已复制到剪贴板",
@@ -286,6 +290,22 @@
       "nav_changelog": "更新日志",
       "nav_licenses": "开源许可",
       "nav_components": "开源组件",
+      "nav_capabilities": "能力边界",
+      "capabilities_heading": "GPUI 能力边界",
+      "capabilities_desc": "原生壳与 Tauri 版的能力差异；未列出的功能以 Tauri 版为准。",
+      "cap_pdf_title": "PDF",
+      "cap_pdf_body": "只读文本阅读器：元数据、逐页文本、翻页与导出全文；不渲染页面位图，不支持表单、批注、合并拆分。",
+      "cap_office_title": "Office",
+      "cap_office_body": "只读数据视图：xlsx 表格、docx 段落/表格文本、pptx 文本大纲；不还原版式，不写回原文件。",
+      "cap_markdown_title": "Markdown",
+      "cap_markdown_body": "源码 + 受限预览：支持 GFM 表格、任务列表、行内/行间公式、Mermaid 与本地图片；不支持 WYSIWYG、内联 HTML、远程图片与图片粘贴。",
+      "cap_editor_title": "代码编辑器",
+      "cap_editor_body": "支持高亮、多光标、折叠、括号配对、词级补全/hover、查找替换、多标签/树、diff、大文件；暂缺 Minimap、吸顶滚动与 LSP 语义补全。",
+      "cap_release_title": "发布形态",
+      "cap_release_body": "仅便携归档（zip/tar.gz）；不提供安装器、代码签名与公证。Windows 更新复用 Tauri 的 latest.json + NSIS 验签链路。",
+      "cap_data_title": "数据互通",
+      "cap_data_body": "config.json / history.jsonl / .window-state.json 共享；prefs.json 与 config.json.tool_prefs.shell_ui 双向同步，最后写入者胜出。",
+      "cap_tauri_note": "需要完整 PDF、Office 版式或 Markdown WYSIWYG 时，请使用 Tauri 版；两壳可共用同一数据目录并随时回退。",
       "info_heading": "应用信息",
       "info_desc": "应用基本信息与运行状态",
       "item_name": "应用名称",

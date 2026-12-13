@@ -9,6 +9,7 @@
 
 #![allow(clippy::derive_partial_eq_without_eq)] // actions! 宏固定派生 PartialEq
 
+use gpui::component::input::ShowCompletions;
 use gpui::{App, KeyBinding, SharedString, actions};
 
 /// 根视图 key context；绑定带这个 context 才会在窗口内生效。
@@ -128,6 +129,10 @@ actions!(
         EditorMoveLineUp,
         EditorMoveLineDown,
         EditorToggleComment,
+        EditorFold,
+        EditorUnfold,
+        EditorFoldAll,
+        EditorUnfoldAll,
         ExecuteTool,
         ClearInput,
         CopyOutput,
@@ -187,6 +192,12 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-f", EditorFind, Some("Input && mode == editor")),
         KeyBinding::new("ctrl-h", EditorReplace, Some("Input && mode == editor")),
         KeyBinding::new("ctrl-g", EditorGoto, Some("Input && mode == editor")),
+        // 词级补全：Ctrl+Space 显式打开；输入标识符字符时由 provider 自动触发。
+        KeyBinding::new(
+            "ctrl-space",
+            ShowCompletions,
+            Some("Input && mode == editor"),
+        ),
         KeyBinding::new("alt-left", EditorNavBack, Some("Input && mode == editor")),
         KeyBinding::new(
             "alt-right",
@@ -293,6 +304,22 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(
             TOGGLE_COMMENT_KEY,
             EditorToggleComment,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new("ctrl-shift-[", EditorFold, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-]", EditorUnfold, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("ctrl-alt-[", EditorFoldAll, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("ctrl-alt-]", EditorUnfoldAll, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-[", EditorFold, Some("Input && mode == editor")),
+        KeyBinding::new(
+            "ctrl-shift-]",
+            EditorUnfold,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new("ctrl-alt-[", EditorFoldAll, Some("Input && mode == editor")),
+        KeyBinding::new(
+            "ctrl-alt-]",
+            EditorUnfoldAll,
             Some("Input && mode == editor"),
         ),
     ]);
@@ -440,6 +467,10 @@ pub fn apply_config(cx: &App, shortcuts: &qraft_runtime::store::config::Shortcut
         add(MOVE_LINE_UP_COMBO, Box::new(EditorMoveLineUp), context);
         add(MOVE_LINE_DOWN_COMBO, Box::new(EditorMoveLineDown), context);
         add(TOGGLE_COMMENT_COMBO, Box::new(EditorToggleComment), context);
+        add("Ctrl+Shift+[", Box::new(EditorFold), context);
+        add("Ctrl+Shift+]", Box::new(EditorUnfold), context);
+        add("Ctrl+Alt+[", Box::new(EditorFoldAll), context);
+        add("Ctrl+Alt+]", Box::new(EditorUnfoldAll), context);
     }
 
     let keymap = cx.key_bindings();
@@ -451,7 +482,7 @@ pub fn apply_config(cx: &App, shortcuts: &qraft_runtime::store::config::Shortcut
 
 /// 是否为本应用注册的动作（重绑定时整体替换）。
 fn is_qraft_action(action: &dyn gpui::Action) -> bool {
-    const NAMES: [&str; 38] = [
+    const NAMES: [&str; 42] = [
         "ToggleSidebar",
         "ToggleCommandPalette",
         "OpenSettings",
@@ -481,6 +512,10 @@ fn is_qraft_action(action: &dyn gpui::Action) -> bool {
         "EditorMoveLineUp",
         "EditorMoveLineDown",
         "EditorToggleComment",
+        "EditorFold",
+        "EditorUnfold",
+        "EditorFoldAll",
+        "EditorUnfoldAll",
         "ExecuteTool",
         "ClearInput",
         "CopyOutput",
@@ -532,10 +567,11 @@ mod tests {
 
     use super::{
         EditorCloseAll, EditorCloseTab, EditorDeleteLine, EditorDuplicateLine, EditorFind,
-        EditorMoveLineDown, EditorMoveLineUp, EditorNavBack, EditorNavForward, EditorNewTab,
-        EditorNextTab, EditorOpenFile, EditorPrevTab, EditorReopenClosed, EditorReplace,
-        EditorSaveAll, EditorSaveFile, EditorSelectAllOccurrences, EditorSelectNextOccurrence,
-        EditorToggleComment, EditorToggleSidebar, FocusSearch, OpenAbout, OpenHistory,
+        EditorFold, EditorFoldAll, EditorMoveLineDown, EditorMoveLineUp, EditorNavBack,
+        EditorNavForward, EditorNewTab, EditorNextTab, EditorOpenFile, EditorPrevTab,
+        EditorReopenClosed, EditorReplace, EditorSaveAll, EditorSaveFile,
+        EditorSelectAllOccurrences, EditorSelectNextOccurrence, EditorToggleComment,
+        EditorToggleSidebar, EditorUnfold, EditorUnfoldAll, FocusSearch, OpenAbout, OpenHistory,
         OpenSettings, ToggleCommandPalette, ToggleSidebar,
     };
 
@@ -619,8 +655,20 @@ mod tests {
                 EditorToggleComment,
                 Some(super::EDITOR_KEY_CONTEXT),
             ),
+            KeyBinding::new("ctrl-shift-[", EditorFold, Some(super::EDITOR_KEY_CONTEXT)),
+            KeyBinding::new(
+                "ctrl-shift-]",
+                EditorUnfold,
+                Some(super::EDITOR_KEY_CONTEXT),
+            ),
+            KeyBinding::new("ctrl-alt-[", EditorFoldAll, Some(super::EDITOR_KEY_CONTEXT)),
+            KeyBinding::new(
+                "ctrl-alt-]",
+                EditorUnfoldAll,
+                Some(super::EDITOR_KEY_CONTEXT),
+            ),
         ];
-        assert_eq!(bindings.len(), 28);
+        assert_eq!(bindings.len(), 32);
     }
 
     /// 各平台自己的编辑器命令键位必须能被 GPUI 解析（macOS CI 跑 Cmd 变体）。

@@ -135,6 +135,9 @@ jobs:
       - name: Cross-shell parity
         run: node scripts/check-gpui-parity.mjs
 
+      - name: Budget baseline is valid
+        run: node scripts/check-gpui-budgets.mjs
+
       - name: Format
         working-directory: ./apps/desktop-gpui
         run: cargo fmt --check
@@ -176,7 +179,8 @@ jobs:
             libxcb1-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-shape0-dev \
             libxcb-xkb-dev libxcb-composite0-dev libxcb-damage0-dev \
             libxcb-render0-dev libxcb-sync-dev libxcb-shm0-dev \
-            libfontconfig1-dev libfreetype6-dev libasound2-dev libssl-dev
+            libfontconfig1-dev libfreetype6-dev libasound2-dev libssl-dev \
+            xvfb
 
       - name: Format
         working-directory: ./apps/desktop-gpui
@@ -189,6 +193,16 @@ jobs:
       - name: Tests
         working-directory: ./apps/desktop-gpui
         run: cargo test --locked
+
+      # 诊断性图形冒烟：Xvfb 无窗口管理器，窗口创建路径与真机仍有差异，
+      # 因此不设为硬门禁；日志用于发现启动即崩的回归。
+      - name: Build binary for smoke
+        working-directory: ./apps/desktop-gpui
+        run: cargo build --locked
+
+      - name: Xvfb smoke (46 tools, diagnostic)
+        continue-on-error: true
+        run: xvfb-run -a bash scripts/gpui-smoke.sh apps/desktop-gpui/target/debug/qraft-gpui 3
 
   gpui-macos:
     name: GPUI (macOS)
@@ -220,6 +234,15 @@ jobs:
       - name: Tests
         working-directory: ./apps/desktop-gpui
         run: cargo test --locked
+
+      # macOS runner 有登录会话，但无真机外设矩阵；诊断性冒烟只证明启动不崩。
+      - name: Build binary for smoke
+        working-directory: ./apps/desktop-gpui
+        run: cargo build --locked
+
+      - name: macOS smoke (46 tools, diagnostic)
+        continue-on-error: true
+        run: bash scripts/gpui-smoke.sh apps/desktop-gpui/target/debug/qraft-gpui 3
 
   # Rune 壳依赖本机 rune-dev 快照，GitHub runner 无法解析 path 依赖，
   # 因此这里只跑不编译的静态对齐校验；完整构建门禁见 apps/desktop-rune/scripts/check.sh。

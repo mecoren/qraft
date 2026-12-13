@@ -2,8 +2,8 @@
 //!
 //! GPUI 没有 JS 运行时，不能复用 Tauri 的 TipTap/ProseMirror。这里把
 //! `pulldown-cmark` 的事件流整理成块模型，UI 只负责把块画成 GPUI 元素；
-//! 行间公式（`$$…$$`）与 Mermaid 围栏在 UI 层用原生引擎渲染，行内公式与
-//! 内联 HTML 仍按源码文本呈现。
+//! 行内/行间公式与 Mermaid 围栏在 UI 层用原生引擎渲染，本地图片按相对路径
+//! 加载，内联 HTML 仍按源码文本呈现。
 //!
 //! 支持的块：标题、段落、强调/删除线/行内代码/链接、围栏与缩进代码块、
 //! 引用、有序/无序/任务列表（可嵌套）、GFM 表格、分隔线、行间公式、HTML 块。
@@ -24,6 +24,10 @@ pub struct InlineRun {
     pub strike: bool,
     /// 行内代码。
     pub code: bool,
+    /// 行内公式 LaTeX 源码；普通文本为 `None`。
+    pub math: Option<String>,
+    /// 图片目标（本地路径或 `file://`）；普通文本为 `None`。
+    pub image: Option<String>,
     /// 链接目标；普通文本为 `None`。
     pub link: Option<String>,
 }
@@ -145,6 +149,7 @@ struct Builder {
     style: StyleState,
     code: Option<(String, String)>,
     html: Option<String>,
+    image: Option<(String, String)>,
     table: Option<TableBuilder>,
     pending_task: Option<bool>,
 }
@@ -159,6 +164,7 @@ impl Default for Builder {
             style: StyleState::default(),
             code: None,
             html: None,
+            image: None,
             table: None,
             pending_task: None,
         }
@@ -184,7 +190,18 @@ impl Builder {
                     ..InlineRun::default()
                 });
             }
-            Event::InlineMath(text) => self.text(&format!("${text}$")),
+            Event::InlineMath(text) => {
+                self.ensure_inline();
+                self.push_run(InlineRun {
+                    text: format!("${text}$"),
+                    math: Some(text.to_string()),
+                    bold: self.style.bold > 0,
+                    italic: self.style.italic > 0,
+                    strike: self.style.strike > 0,
+                    link: self.style.link.clone(),
+                    ..InlineRun::default()
+                });
+            }
             Event::DisplayMath(text) => {
                 self.flush_inline();
                 self.push_block(Block::Math {
@@ -272,7 +289,10 @@ impl Builder {
                     table.cell.clear();
                 }
             }
-            Tag::Emphasis | Tag::Image { .. } => self.style.italic += 1,
+            Tag::Emphasis => self.style.italic += 1,
+            Tag::Image { dest_url, .. } => {
+                self.image = Some((dest_url.to_string(), String::new()));
+            }
             Tag::Strong => self.style.bold += 1,
             Tag::Strikethrough => self.style.strike += 1,
             Tag::Link { dest_url, .. } => self.style.link = Some(dest_url.to_string()),
@@ -353,7 +373,17 @@ impl Builder {
                     table.row.push(cell);
                 }
             }
-            TagEnd::Emphasis | TagEnd::Image => {
+            TagEnd::Image => {
+                if let Some((dest, alt)) = self.image.take() {
+                    self.ensure_inline();
+                    self.push_run(InlineRun {
+                        text: alt,
+                        image: Some(dest),
+                        ..InlineRun::default()
+                    });
+                }
+            }
+            TagEnd::Emphasis => {
                 self.style.italic = self.style.italic.saturating_sub(1);
             }
             TagEnd::Strong => self.style.bold = self.style.bold.saturating_sub(1),
@@ -364,6 +394,10 @@ impl Builder {
     }
 
     fn text(&mut self, text: &str) {
+        if let Some((_, alt)) = self.image.as_mut() {
+            alt.push_str(text);
+            return;
+        }
         if let Some((_, code)) = self.code.as_mut() {
             code.push_str(text);
             return;
@@ -401,15 +435,21 @@ impl Builder {
             italic: self.style.italic > 0,
             strike: self.style.strike > 0,
             code: self.style.code > 0,
+            math: None,
+            image: None,
             link: self.style.link.clone(),
         });
     }
 
     fn push_run(&mut self, run: InlineRun) {
-        if run.text.is_empty() {
+        if run.text.is_empty() && run.image.is_none() {
             return;
         }
         if let Some(last) = self.runs.last_mut()
+            && last.math.is_none()
+            && run.math.is_none()
+            && last.image.is_none()
+            && run.image.is_none()
             && last.bold == run.bold
             && last.italic == run.italic
             && last.strike == run.strike
@@ -518,9 +558,18 @@ fn escape_html(text: &str) -> String {
     out
 }
 
+#[allow(clippy::format_push_string)]
 fn inline_html(runs: &[InlineRun]) -> String {
     let mut out = String::new();
     for run in runs {
+        if let Some(source) = run.image.as_ref() {
+            out.push_str(&format!(
+                "<img src=\"{}\" alt=\"{}\" style=\"max-width:100%\">",
+                escape_html(source),
+                escape_html(&run.text)
+            ));
+            continue;
+        }
         let mut text = escape_html(&run.text);
         if run.code {
             text = format!("<code>{text}</code>");
@@ -664,6 +713,28 @@ mod tests {
     }
 
     #[test]
+    fn parses_inline_image_as_run() {
+        let blocks = parse_markdown("前 ![图](img/demo.png) 后");
+        let Block::Paragraph(runs) = &blocks[0] else {
+            panic!("paragraph");
+        };
+        assert!(
+            runs.iter()
+                .any(|run| { run.image.as_deref() == Some("img/demo.png") && run.text == "图" })
+        );
+    }
+
+    #[test]
+    fn parses_inline_math_as_run() {
+        let blocks = parse_markdown("前 $x^2$ 后");
+        let Block::Paragraph(runs) = &blocks[0] else {
+            panic!("paragraph");
+        };
+        assert!(runs.iter().any(|run| run.math.as_deref() == Some("x^2")));
+        assert_eq!(runs.iter().filter(|run| run.math.is_none()).count(), 2);
+    }
+
+    #[test]
     fn parses_lists_and_nested_items() {
         let blocks = parse_markdown("1. 第一\n2. 第二\n   - 子项\n");
         let Block::List {
@@ -735,10 +806,12 @@ mod tests {
     }
 
     #[test]
-    fn parses_display_math_and_keeps_inline_math_as_source() {
+    fn parses_display_and_inline_math() {
         let blocks = parse_markdown("$$\n\\frac{1}{2}\n$$\n\n行内 $x^2$ 保留源码\n");
         assert!(matches!(&blocks[0], Block::Math { latex } if latex.contains("\\frac{1}{2}")));
-        assert!(matches!(&blocks[1], Block::Paragraph(runs) if runs[0].text.contains("$x^2$")));
+        assert!(
+            matches!(&blocks[1], Block::Paragraph(runs) if runs.iter().any(|run| run.text.contains("$x^2$") && run.math.as_deref() == Some("x^2")))
+        );
     }
 
     #[test]

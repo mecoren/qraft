@@ -16,8 +16,8 @@
 
 import { getCatalogEntry } from '@/lib/tool-catalog';
 
-/** 同时挂载的最大名额数(重工具占 2):覆盖一次典型多工具交叉比对会话,同时约束 Monaco 实例总量 */
-export const MAX_KEEPALIVE_SLOTS = 10;
+/** 同时挂载的最大名额数(重工具占 2):8 名额把内嵌 Monaco 的实例上限压到 4 个 */
+export const MAX_KEEPALIVE_SLOTS = 8;
 
 /** 单个工具占用的名额数 */
 export function toolSlots(toolId: string): number {

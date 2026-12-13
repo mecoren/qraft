@@ -288,6 +288,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                 AboutSection::Changelog => ("chrome.about.nav_changelog", "clock-arrow-down"),
                 AboutSection::Licenses => ("chrome.about.nav_licenses", "book-open"),
                 AboutSection::Components => ("chrome.about.nav_components", "code"),
+                AboutSection::Capabilities => ("chrome.about.nav_capabilities", "list-checks"),
             };
             menu_item(
                 shell,
@@ -306,6 +307,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         AboutSection::Changelog => changelog_section(shell, window, cx),
         AboutSection::Licenses => licenses_section(shell, cx),
         AboutSection::Components => components_section(shell, window, cx),
+        AboutSection::Capabilities => capabilities_section(shell, cx),
     };
 
     div()
@@ -747,6 +749,104 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
         )
         .child(table)
         .child(file_assoc_row(lang, cx))
+        .into_any_element()
+}
+
+/// 能力边界：显式列出 GPUI 原生壳与 Tauri 版的差异，避免静默降级。
+///
+/// 该分区只描述“本版交付形态”，不替代 `PORTABLE-README.md` 的详细台账；
+/// 新增降级能力时必须同时更新这里与 README，保持用户可见。
+fn capabilities_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
+    let theme = cx.theme();
+    let lang = shell.lang();
+    let rows = [
+        ("chrome.about.cap_pdf_title", "chrome.about.cap_pdf_body"),
+        (
+            "chrome.about.cap_office_title",
+            "chrome.about.cap_office_body",
+        ),
+        (
+            "chrome.about.cap_markdown_title",
+            "chrome.about.cap_markdown_body",
+        ),
+        (
+            "chrome.about.cap_editor_title",
+            "chrome.about.cap_editor_body",
+        ),
+        (
+            "chrome.about.cap_release_title",
+            "chrome.about.cap_release_body",
+        ),
+        ("chrome.about.cap_data_title", "chrome.about.cap_data_body"),
+    ];
+
+    let mut list = div().flex().flex_col().gap(px(8.));
+    for (index, (title_key, body_key)) in rows.into_iter().enumerate() {
+        list = list.child(
+            div()
+                .id(format!("about-capability-{index}"))
+                .test_support()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.background)
+                .px(px(16.))
+                .py(px(10.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.foreground)
+                        .child(i18n::t(lang, title_key)),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, body_key)),
+                ),
+        );
+    }
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.foreground)
+                        .child(i18n::t(lang, "chrome.about.capabilities_heading")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, "chrome.about.capabilities_desc")),
+                ),
+        )
+        .child(list)
+        .child(
+            div()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.muted.opacity(0.4))
+                .px(px(16.))
+                .py(px(10.))
+                .text_size(px(12.))
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, "chrome.about.cap_tauri_note")),
+        )
         .into_any_element()
 }
 
