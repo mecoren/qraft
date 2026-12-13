@@ -544,6 +544,8 @@ pub struct QraftShell {
     tool_view_order: Vec<&'static str>,
     /// 工具卡悬停进度（id → 200ms 过渡）；欢迎页 / 扩展页共用。
     card_hover: HashMap<&'static str, crate::ui::motion::HoverTransition>,
+    /// 是否已有悬停刷新任务在跑：快速扫过多张卡片时共用一个逐帧任务。
+    card_hover_refreshing: bool,
     /// 标题栏 / 内容 / 浮层 / Toast 的 cached view 槽位。
     pub(crate) regions: Regions,
     /// 历史页数据；打开页面时异步载入，清空后重新载入。
@@ -1046,6 +1048,7 @@ impl QraftShell {
             tool_views: HashMap::new(),
             tool_view_order: Vec::new(),
             card_hover: HashMap::new(),
+            card_hover_refreshing: false,
             regions: Regions::default(),
             history: Arc::new(Vec::new()),
             history_loading: false,
@@ -1913,6 +1916,8 @@ impl QraftShell {
         if catalog::is_cut(id) {
             return;
         }
+        // 卡片随页面切换卸载，不会补发 hover-out；清掉悬停进度，返回时从静止开始。
+        self.reset_card_hover();
         if let Some(previous) = self.tool_view.clone() {
             previous.update(cx, |view, cx| view.set_active(false, window, cx));
         }
@@ -1950,6 +1955,7 @@ impl QraftShell {
 
     pub fn show_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pause_current_tool(window, cx);
+        self.reset_card_hover();
         self.view = View::Welcome;
         self.overlay = None;
         self.focus_root(window, cx);
@@ -1962,6 +1968,7 @@ impl QraftShell {
 
     pub fn show_extensions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pause_current_tool(window, cx);
+        self.reset_card_hover();
         self.view = View::Extensions;
         self.overlay = None;
         self.focus_root(window, cx);
@@ -1975,6 +1982,7 @@ impl QraftShell {
     /// 打开历史页；数据从 `history.jsonl` 异步读取（不阻塞首帧）。
     pub fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pause_current_tool(window, cx);
+        self.reset_card_hover();
         self.view = View::History;
         self.overlay = None;
         self.history_selection = 0;
@@ -2333,6 +2341,12 @@ impl QraftShell {
         self.schedule_toast_dismiss(id, crate::ui::motion::TOAST_DWELL, window, cx);
     }
 
+    /// 清空工具卡悬停进度；页面切换后卡片已卸载，不会补发 hover-out。
+    fn reset_card_hover(&mut self) {
+        self.card_hover.clear();
+        self.card_hover_refreshing = false;
+    }
+
     /// 记录指针进入 / 离开某张工具卡，启动或反向 200ms 过渡。
     pub(crate) fn set_hovered_card(
         &mut self,
@@ -2379,30 +2393,39 @@ impl QraftShell {
         }
     }
 
-    /// 悬停动画帧：200ms 内每 16ms 刷新 Content 区域。过渡按绝对时间取值，
-    /// 多个刷新任务重叠不会加速。
+    /// 悬停动画帧：所有卡片共用一个任务，每 16ms 刷新 Content 区域，直到全部
+    /// 过渡落定。过渡按绝对时间取值，刷新频率不会随卡片数量增加。
     fn spawn_card_hover_frames(&mut self, cx: &mut Context<Self>) {
-        if cfg!(test) || cx.reduce_motion() {
+        if cfg!(test) || cx.reduce_motion() || self.card_hover_refreshing {
             return;
         }
+        self.card_hover_refreshing = true;
 
         let handle = self.window_handle;
         cx.spawn(async move |this, cx| {
             let frame = std::time::Duration::from_millis(16);
-            for _ in 0..=13 {
+            loop {
                 cx.background_executor().timer(frame).await;
+                let mut pending = true;
                 let ok = handle.update(cx, |_, _, cx| {
                     this.update(cx, |this, cx| {
                         let now = std::time::Instant::now();
                         this.card_hover.retain(|_, transition| {
                             !transition.settled(now) || transition.target() > 0.
                         });
+                        pending = this
+                            .card_hover
+                            .values()
+                            .any(|transition| !transition.settled(now));
                         this.refresh_region(RegionKind::Content, cx);
                         cx.notify();
+                        if !pending {
+                            this.card_hover_refreshing = false;
+                        }
                     })
                     .is_ok()
                 });
-                if ok.is_err() {
+                if ok.is_err() || !pending {
                     return;
                 }
             }
@@ -7329,7 +7352,7 @@ mod tests {
     fn tool_card_hover_transitions_do_not_cross_talk(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (handle, shell) = open_shell(cx, dir.path());
-        let _ = cx.update_window(handle.into(), |_, _window, cx| {
+        let _ = cx.update_window(handle.into(), |_, window, cx| {
             shell.update(cx, |this, cx| {
                 this.set_hovered_card("base64_codec", true, cx);
                 assert_eq!(this.card_hover_value("base64_codec"), 1.);
@@ -7345,6 +7368,12 @@ mod tests {
                 assert_eq!(this.card_hover_value("json_formatter"), 1.);
                 this.set_hovered_card("json_formatter", false, cx);
                 assert_eq!(this.card_hover_value("json_formatter"), 0.);
+                assert!(this.card_hover.is_empty());
+
+                // 页面切换卸载卡片，不补发 hover-out；返回欢迎页必须从静止开始。
+                this.set_hovered_card("base64_codec", true, cx);
+                this.show_welcome(window, cx);
+                assert_eq!(this.card_hover_value("base64_codec"), 0.);
                 assert!(this.card_hover.is_empty());
             });
         });

@@ -32,10 +32,10 @@
 
 | 节点 | 任务 | 交付标准 | 验证 |
 | ---- | ---- | -------- | ---- |
-| P1-1 | `ui/motion.rs` 增加 `HOVER = 200ms` 与 `EASE_STANDARD`（cubic-bezier 0.4,0,0.2,1 的 spring 等价参数） | 常量单一来源；文档说明与 Tauri token 的对应关系 | 单测：时长值、缓动端点 0→1 |
+| P1-1 | `ui/motion.rs` 增加 `HOVER = 200ms`、`ease_standard`（cubic-bezier 0.4,0,0.2,1 的精确实现）与 `HoverTransition`（绝对时间插值） | 常量单一来源；文档说明与 Tauri token 的对应关系 | 单测：时长值、缓动端点 0→1、单调性、中途反向连续 |
 | P1-2 | `theme` 增加 `card_shadow_at(background, t)`：在静止/悬停阴影之间逐层插值 | `t=0` 与 `card_shadow` 完全一致，`t=1` 与 `card_shadow_hover` 完全一致 | 单测：两端点逐字段相等 |
-| P1-3 | `QraftShell` 增加 `hovered_card` 状态；工具卡 `on_hover` 通知重绘 | 指针进出卡片只切换一次状态；A→B 移动不会误清 B | 单测：状态转移（A 入 / A 出 / A→B） |
-| P1-4 | `tool_card` 用 `with_spring` 驱动：整卡上浮 2px、描边转 primary/30、阴影渐变、光晕淡入、图标盒 1.05 缩放 | 悬停/离开均 200ms 级过渡，可中途反向不跳变；减少动效时直接终态 | 截图 + 代码核对；spring 由 vendor 保证 `reduce_motion` |
+| P1-3 | `QraftShell` 增加 `card_hover` 状态；工具卡 `on_hover` 通知重绘；全页共用一个逐帧刷新任务 | 指针进出卡片只切换一次状态；A→B 移动不会误清 B；快速扫过多卡不叠加刷新 | 单测：状态转移（A 入 / A 出 / A→B / 页面切换清空）；鼠标悬停无头测试 |
+| P1-4 | `tool_card` 按 `HoverTransition` 当前值驱动：整卡上浮 2px、描边转 primary/30、阴影渐变、光晕淡入、图标盒 1.05 缩放 | 悬停/离开均 200ms 过渡，可中途反向不跳变；减少动效时直接终态 | 截图 + 代码核对 |
 | P1-5 | 焦点环、Enter/Space、点击打开路径保持不变 | 键盘路径回归 | 既有 `tool_card_is_reachable_with_tab` 通过 |
 
 ### P2 对齐校验扩展（T+2h）
@@ -85,7 +85,7 @@
 
 | 风险 | 对策 |
 | ---- | ---- |
-| Spring 过渡时长与 Tauri 200ms 曲线不完全一致 | 以临界阻尼参数把稳定时间收敛到 ~200ms；端点与终态严格一致，只影响中间插值 |
-| 悬停重绘整页导致欢迎页卡顿 | 只在进出卡片时重绘一次；动画由 `SpringAnimationElement` 自驱动，不逐帧 notifying 整个 shell |
-| 指针 A→B 快速移动时状态串扰 | `set_hovered_card` 只清除匹配当前 id 的离开事件；单测覆盖 |
+| 插值曲线与 Tauri 200ms 曲线不完全一致 | `ease_standard` 精确解 cubic-bezier(0.4,0,0.2,1)；端点与终态严格一致，只影响中间插值 |
+| 悬停重绘整页导致欢迎页卡顿 | 只在进出卡片时更新状态；全部过渡共用一个逐帧任务，只刷新缓存的 Content 区域 |
+| 指针 A→B 快速移动时状态串扰 | 过渡以卡片 id + 绝对时间为键；单测覆盖 A 入 / A 出 / A→B / 页面切换清空 |
 | 阴影插值破坏主题切换 | 端点必须与现有 token 完全相等；单测锁死 |
