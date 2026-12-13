@@ -18,6 +18,7 @@ pub mod cron;
 pub mod gif_codec;
 #[path = "../../desktop-gpui/src/logic/hmac.rs"]
 pub mod hmac;
+pub mod html;
 #[path = "../../desktop-gpui/src/logic/html_codec.rs"]
 pub mod html_codec;
 #[path = "../../desktop-gpui/src/logic/image_meta.rs"]
@@ -44,6 +45,7 @@ pub mod office;
 pub mod password;
 #[path = "../../desktop-gpui/src/logic/pdf.rs"]
 pub mod pdf;
+pub mod pdf_edit;
 /// PNG 有损量化（本壳自研，与 Tauri 中位切分同算法）。
 pub mod png_quant;
 #[path = "../../desktop-gpui/src/logic/sql_fmt.rs"]

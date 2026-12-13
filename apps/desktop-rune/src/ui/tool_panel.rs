@@ -35,7 +35,7 @@ pub fn render(
     };
     let lang = app.lang;
     if crate::tools::documents::is_document_tool(tool_id) {
-        return crate::ui::documents::render(app, state, theme, kit, lang, height);
+        return crate::ui::documents::render(app, state, theme, kit, lang, cx, height);
     }
     let specs: Vec<fields::FieldSpec> = fields::fields(tool_id)
         .into_iter()
