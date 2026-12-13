@@ -2213,6 +2213,7 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
             app.set_file("pdf_editor", std::path::PathBuf::from(path));
         }
         app.tool_state("pdf_editor").pdf_side_tab = 2;
+        app.tool_state("pdf_editor").pdf_overlay_text = TextEdit::new("Reviewed");
         crate::tools::documents::add_pdf_overlay(
             app,
             crate::logic::pdf_edit::OverlayKind::Highlight,

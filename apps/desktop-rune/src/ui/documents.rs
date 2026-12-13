@@ -176,8 +176,8 @@ fn pdf_body(
     page.child(body).child(hint_bar(
         bi(
             lang,
-            "只读模式：渲染页面位图；表单与标注不编辑",
-            "Read-only: page bitmaps are rendered; forms and annotations are not editable",
+            "渲染页面位图；表单可填写保存，标注写盘后为页面内容（不可再编辑）",
+            "Page bitmaps; form fields can be filled and saved, marks are flattened into the page on save",
         ),
         theme,
     ))
@@ -1772,8 +1772,8 @@ fn markdown_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, la
     page.child(split).child(hint_bar(
         bi(
             lang,
-            "预览支持 Mermaid 图表与 KaTeX 公式；内联 HTML 按源码呈现",
-            "Preview renders Mermaid diagrams and KaTeX math; inline HTML shows as source",
+            "预览支持 Mermaid 图表与 KaTeX 公式；内联 HTML 按白名单转 Markdown（脚本丢弃）",
+            "Preview renders Mermaid and KaTeX; inline HTML is converted from a whitelist (scripts dropped)",
         ),
         theme,
     ))
