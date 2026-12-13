@@ -15,6 +15,8 @@ import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { collectReleaseMeta } from './release-meta.mjs';
+
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = resolve(APP, '../..');
 const out = resolve(process.argv[2] ?? join(ROOT, 'dist', 'qraft-rune-sbom.cdx.json'));
@@ -43,6 +45,8 @@ const components = packages.map((pkg) => ({
   ...(pkg.source ? { properties: [{ name: 'cargo:source', value: pkg.source }] } : {}),
 }));
 
+const meta = collectReleaseMeta();
+
 const bom = {
   bomFormat: 'CycloneDX',
   specVersion: '1.5',
@@ -58,10 +62,12 @@ const bom = {
       licenses: [{ license: { id: 'MIT' } }],
     },
     properties: [
-      {
-        name: 'qraft:rune-snapshot',
-        value: 'rune-dev path snapshot (commit per prd/rune-migration/01-acceptance.md)',
-      },
+      // 机器可校验的发版元数据：git HEAD + rune-dev 快照指纹 + 编译器版本。
+      // serial 只由「版本 + Cargo.lock」派生，不掺这些字段，保证同一源码可复现。
+      { name: 'qraft:git-commit', value: meta.commit },
+      { name: 'qraft:git-dirty', value: String(meta.dirty) },
+      { name: 'qraft:rustc', value: meta.rustc },
+      { name: 'qraft:rune-snapshot-sha256', value: meta.snapshotSha256 },
     ],
   },
   components,

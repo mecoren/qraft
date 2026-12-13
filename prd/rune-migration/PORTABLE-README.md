@@ -39,10 +39,14 @@
 
 ## 已知边界
 
-- PDF 表单/标注编辑、Office 版式还原与写回、Markdown 内联 HTML 渲染未实现（与 GPUI/Tauri 同口径保留）。
+- PDF 可填写表单并写入文本/便签/高亮/删除线标注；保存后标注成为页面内容（不可再编辑），
+  不新增或删除表单域，字段外观由阅读器按 `NeedAppearances` 重建。
+- Office 查看与 docx/xlsx 内容导出保留标题/段落/列表/表格/单元格，不还原原版式与样式细节。
+- Markdown 内联 HTML 按白名单转 Markdown（`script/style/iframe` 连内容丢弃，
+  `javascript:` 等危险 URL 拒绝），不是完整浏览器渲染。
+- popout 与主窗口同进程实时同步（400ms 节流，最后编辑胜出）；超过 1 MB 的文本仍走关闭时快照回写。
 - 视频转 GIF 依赖 Windows Media Foundation；非 Windows 返回明确错误。
-- popout 每个窗口持有独立工具状态（rune 无跨窗口状态同步层）。
-- 更新器安装的是官方发布版安装包，不替换本便携目录里的 `qraft-rune.exe`。
+- 更新器下载并 minisign 验签官方安装包（不替换本便携目录里的 `qraft-rune.exe`）。
 - 本包只发布 Windows x64；macOS / Linux 未做发布验证，不提供资产。
 
 ## 校验与回退

@@ -27,6 +27,8 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { collectReleaseMeta, gitDescription } from './release-meta.mjs';
+
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = resolve(APP, '../..');
 const version = JSON.parse(readFileSync(join(ROOT, 'apps/desktop/package.json'), 'utf8')).version;
@@ -85,9 +87,18 @@ if (sbom.status !== 0 || !existsSync(sbomPath)) {
 }
 copyFileSync(sbomPath, join(staging, 'qraft-rune-sbom.cdx.json'));
 
+const meta = collectReleaseMeta();
 writeFileSync(
   join(staging, 'VERSION.txt'),
-  `Qraft Rune ${version}\nexe FileVersion ${fileVersion}\nbuilt ${new Date().toISOString()}\n`,
+  [
+    `Qraft Rune ${version}`,
+    `exe FileVersion ${fileVersion}`,
+    `built ${new Date().toISOString()}`,
+    `git ${gitDescription(meta)}`,
+    `rustc ${meta.rustc}`,
+    `rune-snapshot-sha256 ${meta.snapshotSha256}`,
+    '',
+  ].join('\n'),
 );
 
 const delay = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
