@@ -1034,6 +1034,19 @@ fn input_card(
         ));
         actions = actions.child(json_timestamp_menu(state, theme, kit, lang, layers));
     }
+    if tool_id == "timestamp_converter" {
+        actions = actions.child(icon_action(
+            &icons::RotateCcwClock,
+            bi(lang, "现在", "Now"),
+            theme,
+            |app: &mut QraftApp| {
+                let millis = chrono::Utc::now().timestamp_millis();
+                app.tool_state("timestamp_converter").input =
+                    rune::TextEdit::new(millis.to_string());
+                tools::execute_current(app);
+            },
+        ));
+    }
     actions = actions.child(ghost_action(
         &icons::Trash2,
         bi(lang, "清空", "Clear"),

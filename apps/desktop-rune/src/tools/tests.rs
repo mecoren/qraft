@@ -277,6 +277,44 @@ fn json_formatter_queries_with_jmespath() {
 }
 
 #[test]
+fn timestamp_rows_follow_the_interface_language() {
+    let run_in = |lang| {
+        run::execute_controlled(
+            "timestamp_converter",
+            "1700000000",
+            &values(&[("unit", json!("s")), ("timezone", json!("Asia/Shanghai"))]),
+            None,
+            lang,
+            &run::RunControl::detached(),
+        )
+        .expect("timestamp conversion")
+    };
+    let zh = run_in(crate::i18n::Lang::ZhCn);
+    assert!(zh.text.contains("Unix 秒: 1700000000"), "{}", zh.text);
+    assert!(zh.text.contains("Unix 毫秒: 1700000000000"));
+    assert!(zh.text.contains("星期: 星期三"), "{}", zh.text);
+    assert!(zh.text.contains("相对时间: "), "{}", zh.text);
+    assert!(zh.text.contains('前'), "{}", zh.text);
+    assert!(!zh.text.contains("Unix (seconds)"));
+
+    let en = run_in(crate::i18n::Lang::EnUs);
+    assert!(
+        en.text.contains("Unix (seconds): 1700000000"),
+        "{}",
+        en.text
+    );
+    assert!(en.text.contains("Weekday: Wednesday"), "{}", en.text);
+    assert!(en.text.contains(" ago"), "{}", en.text);
+
+    let to_ts = run_tool(
+        "timestamp_converter",
+        "2023-11-15 06:13:20",
+        &[("direction", json!("to_ts"))],
+    );
+    assert!(to_ts.text.contains("Unix 秒:"), "{}", to_ts.text);
+}
+
+#[test]
 fn json_quick_actions_write_state() {
     use crate::app::QraftApp;
 
@@ -672,7 +710,7 @@ fn timestamps_convert_both_ways() {
         "1970-01-01 00:00:00",
         &[("direction", json!("to_ts")), ("timezone", json!("UTC"))],
     );
-    assert!(stamp.text.contains("Unix (seconds): 0"));
+    assert!(stamp.text.contains("Unix 秒: 0"));
 }
 
 #[test]

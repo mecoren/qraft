@@ -144,7 +144,7 @@ pub fn execute_controlled(
         "cron_parser" => cron(input, values, lang),
         "ipv4_subnet_calculator" => ipv4(input, values),
         "json_csv_converter" => json_csv(input, values),
-        "timestamp_converter" => timestamp(input, values),
+        "timestamp_converter" => timestamp(input, values, lang),
         "number_base_converter" => number_base(input, values, lang),
         "json_array_table" => json_array_table(input),
         "color_converter" => color(input, values),
@@ -1520,7 +1520,7 @@ fn json_csv(input: &str, values: &Values) -> Result<Outcome, String> {
     ok(convert_json_to_csv(input, delimiter, false)?)
 }
 
-fn timestamp(input: &str, values: &Values) -> Result<Outcome, String> {
+fn timestamp(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String> {
     use chrono::{Local, NaiveDateTime, TimeZone};
     use chrono_tz::Tz;
     if input.trim().is_empty() {
@@ -1545,7 +1545,9 @@ fn timestamp(input: &str, values: &Values) -> Result<Outcome, String> {
                 .map_or(0, |time| time.timestamp())
         };
         return ok(format!(
-            "Unix (seconds): {seconds}\nUnix (millis): {}",
+            "{}: {seconds}\n{}: {}",
+            bi(lang, "Unix 秒", "Unix (seconds)"),
+            bi(lang, "Unix 毫秒", "Unix (millis)"),
             seconds * 1000
         ));
     }
@@ -1559,17 +1561,173 @@ fn timestamp(input: &str, values: &Values) -> Result<Outcome, String> {
         "us" => raw / 1_000_000,
         _ => raw / 1_000,
     };
-    let mut params = vec![(
-        "timezone",
-        Value::String(if timezone.is_empty() {
-            "UTC".to_string()
-        } else {
-            timezone.to_string()
-        }),
-    )];
+    let timezone = if timezone.is_empty() {
+        "local".to_string()
+    } else {
+        timezone.to_string()
+    };
+    let params = vec![("timezone", Value::String(timezone.clone()))];
     let output = backend::run_text("timestamp_converter", &seconds.to_string(), &params)?;
-    params.clear();
-    ok(output.text)
+    let text = timestamp_rows(output.extra.as_ref(), &timezone, lang).unwrap_or(output.text);
+    Ok(Outcome {
+        text,
+        status: None,
+        preview: Preview::None,
+    })
+}
+
+/// 后端 `extra` → 本地化结果行；字段缺失时返回 `None` 回退后端英文汇总。
+fn timestamp_rows(extra: Option<&Value>, timezone: &str, lang: Lang) -> Option<String> {
+    let extra = extra?;
+    let number = |key: &str| extra.get(key).and_then(Value::as_i64);
+    let text = |key: &str| extra.get(key).and_then(Value::as_str).map(str::to_string);
+    let unix_seconds = number("unix_seconds")?;
+    let unix_millis = number("unix_millis")?;
+    let iso = text("iso8601")?;
+    let local = text("local")?;
+    let offset = text("utc_offset")?;
+    let local_label = if timezone.eq_ignore_ascii_case("local") {
+        bi(lang, "本地时间", "Local time").to_string()
+    } else {
+        format!("{} ({timezone})", bi(lang, "本地时间", "Local time"))
+    };
+    let mut lines = vec![
+        format!("{}: {unix_seconds}", bi(lang, "Unix 秒", "Unix (seconds)")),
+        format!("{}: {unix_millis}", bi(lang, "Unix 毫秒", "Unix (millis)")),
+        format!("{}: {iso}", bi(lang, "ISO 8601", "ISO 8601")),
+        format!("{local_label}: {local}"),
+        format!("{}: {offset}", bi(lang, "UTC 偏移", "UTC offset")),
+    ];
+    if let Some(index) = number("unix_millis")
+        .and_then(|millis| local_weekday_index(millis, timezone))
+        .or_else(|| number("weekday_index"))
+    {
+        lines.push(format!(
+            "{}: {}",
+            bi(lang, "星期", "Weekday"),
+            weekday_name(index, lang)
+        ));
+    }
+    if let Some(day) = number("day_of_year") {
+        lines.push(format!("{}: {day}", bi(lang, "年内第几天", "Day of year")));
+    }
+    if let Some(week) = number("iso_week") {
+        lines.push(format!("{}: {week}", bi(lang, "ISO 周号", "ISO week")));
+    }
+    if let Some(seconds) = number("relative_seconds") {
+        lines.push(format!(
+            "{}: {}",
+            bi(lang, "相对时间", "Relative"),
+            relative_time(-seconds, lang)
+        ));
+    }
+    Some(lines.join("\n"))
+}
+
+/// 选定时区下的 ISO 星期（1=周一 … 7=周日）；固定偏移等无法解析时区返回 `None`。
+fn local_weekday_index(millis: i64, timezone: &str) -> Option<i64> {
+    use chrono::{Datelike, Local, TimeZone};
+    let weekday = if timezone.eq_ignore_ascii_case("local") {
+        Local.timestamp_millis_opt(millis).single()?.weekday()
+    } else {
+        timezone
+            .parse::<chrono_tz::Tz>()
+            .ok()?
+            .timestamp_millis_opt(millis)
+            .single()?
+            .weekday()
+    };
+    Some(i64::from(weekday.num_days_from_monday()) + 1)
+}
+
+/// ISO 星期序号（1=周一 … 7=周日）→ 本地化名称。
+fn weekday_name(index: i64, lang: Lang) -> &'static str {
+    const ZH: [&str; 7] = [
+        "星期一",
+        "星期二",
+        "星期三",
+        "星期四",
+        "星期五",
+        "星期六",
+        "星期日",
+    ];
+    const EN: [&str; 7] = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+    let slot = usize::try_from(index - 1).unwrap_or(0).min(6);
+    if lang.is_zh() { ZH[slot] } else { EN[slot] }
+}
+
+/// 距当前秒差 → 本地化的相对时间（与 Tauri `Intl.RelativeTimeFormat` 同口径）。
+///
+/// `seconds` 为 `Intl` 语义（过去为负）；后端 `relative_seconds` 是
+/// `now - target`（过去为正），调用方先取反。
+fn relative_time(seconds: i64, lang: Lang) -> String {
+    const YEAR: u64 = 31_557_600; // 365.25 天
+    const MONTH: u64 = 2_592_000; // 30 天
+    const WEEK: u64 = 604_800;
+    if seconds == 0 {
+        return bi(lang, "现在", "now").to_string();
+    }
+    let abs = seconds.unsigned_abs();
+    let (unit_seconds, unit_zh, unit_en) = if abs >= YEAR {
+        (YEAR as f64, "年", "year")
+    } else if abs >= MONTH {
+        (MONTH as f64, "个月", "month")
+    } else if abs >= WEEK {
+        (WEEK as f64, "周", "week")
+    } else if abs >= 86_400 {
+        (86_400.0, "天", "day")
+    } else if abs >= 3_600 {
+        (3_600.0, "小时", "hour")
+    } else if abs >= 60 {
+        (60.0, "分钟", "minute")
+    } else {
+        (1.0, "秒", "second")
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    let value = (seconds as f64 / unit_seconds).round() as i64;
+    if value == 0 {
+        return bi(lang, "现在", "now").to_string();
+    }
+    let past = value < 0;
+    if value.unsigned_abs() == 1 {
+        let special = match (unit_en, past) {
+            ("day", true) => Some(("昨天", "yesterday")),
+            ("day", false) => Some(("明天", "tomorrow")),
+            ("week", true) => Some(("上周", "last week")),
+            ("week", false) => Some(("下周", "next week")),
+            ("month", true) => Some(("上个月", "last month")),
+            ("month", false) => Some(("下个月", "next month")),
+            ("year", true) => Some(("去年", "last year")),
+            ("year", false) => Some(("明年", "next year")),
+            _ => None,
+        };
+        if let Some((zh, en)) = special {
+            return bi(lang, zh, en).to_string();
+        }
+    }
+    let magnitude = value.unsigned_abs();
+    if lang.is_zh() {
+        if past {
+            format!("{magnitude}{unit_zh}前")
+        } else {
+            format!("{magnitude}{unit_zh}后")
+        }
+    } else {
+        let plural = if magnitude == 1 { "" } else { "s" };
+        if past {
+            format!("{magnitude} {unit_en}{plural} ago")
+        } else {
+            format!("in {magnitude} {unit_en}{plural}")
+        }
+    }
 }
 
 fn number_base(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String> {
