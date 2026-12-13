@@ -586,3 +586,40 @@ fn editor_tab_drag_reorders_tabs() {
     drop(names);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn image_batch_queue_renders_for_both_tools() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-batch-ui-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    for tool_id in ["image_converter", "png_compressor"] {
+        runtime.update(move |state, _| {
+            state.open_tool(tool_id);
+            crate::tools::batch::set_paths(
+                state,
+                tool_id,
+                vec![
+                    std::path::PathBuf::from("C:/tmp/one.png"),
+                    std::path::PathBuf::from("C:/tmp/two.png"),
+                ],
+            );
+        });
+        runtime.frame(0.0);
+        assert!(
+            runtime.find("batch-item-0").is_some(),
+            "{tool_id} did not render the batch queue"
+        );
+        assert!(
+            runtime.find("batch-item-1").is_some(),
+            "{tool_id} dropped the second queue item"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

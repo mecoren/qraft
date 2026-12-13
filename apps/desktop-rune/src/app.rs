@@ -1758,7 +1758,11 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             if let Some(tool_id) = app.current_tool
                 && crate::tools::fields::file_picker(tool_id).is_some()
             {
-                app.set_file(tool_id, path);
+                if files.len() > 1 && crate::tools::batch::is_batch_tool(tool_id) {
+                    crate::tools::batch::set_paths(app, tool_id, files.to_vec());
+                } else {
+                    app.set_file(tool_id, path);
+                }
             } else if let Some(tool_id) = crate::tools::documents::tool_for_path(&path) {
                 app.open_tool(tool_id);
                 app.set_file(tool_id, path);

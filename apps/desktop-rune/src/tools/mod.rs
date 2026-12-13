@@ -8,6 +8,7 @@
 mod tests;
 
 pub mod backend;
+pub mod batch;
 pub mod documents;
 pub mod editor;
 pub mod editor_tree;
@@ -171,6 +172,14 @@ pub struct ToolState {
     pub json_tree_expanded: std::collections::BTreeSet<String>,
     /// JSON 历史下拉是否展开。
     pub json_history_open: bool,
+    /// 图片工具批量队列（转换器 / PNG 压缩器）。
+    pub batch: Vec<batch::BatchItem>,
+    /// 批量任务是否运行中。
+    pub batch_running: bool,
+    /// 批量任务取消标志。
+    pub batch_cancel: Option<Arc<AtomicBool>>,
+    /// 队列代次：清空/重建后旧任务结果作废。
+    pub batch_token: u64,
 }
 
 impl ToolState {
@@ -256,6 +265,10 @@ impl ToolState {
             compare: None,
             json_tree_expanded: std::collections::BTreeSet::new(),
             json_history_open: false,
+            batch: Vec::new(),
+            batch_running: false,
+            batch_cancel: None,
+            batch_token: 0,
         }
     }
 
@@ -324,6 +337,12 @@ impl ToolState {
             doc.text.clear();
             doc.output.clear();
         }
+        if let Some(cancel) = self.batch_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.batch.clear();
+        self.batch_running = false;
+        self.batch_token = self.batch_token.wrapping_add(1);
     }
 
     /// 取消正在执行的任务；旧代次的结果会被丢弃。

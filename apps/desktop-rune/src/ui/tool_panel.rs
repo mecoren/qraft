@@ -893,7 +893,8 @@ fn input_card(
     picker: Option<fields::FilePicker>,
 ) -> El {
     let mut actions = row().items_center().gap(2.0);
-    if state.running {
+    let batch_tool = crate::tools::batch::is_batch_tool(tool_id);
+    if state.running || state.batch_running {
         let percent = state.progress.load(std::sync::atomic::Ordering::Relaxed);
         actions = actions.child(
             row()
@@ -902,7 +903,9 @@ fn input_card(
                 .px(6.0)
                 .child(glyph(&icons::LoaderCircle, 12.0, theme.muted_foreground))
                 .child(
-                    rune::text(if percent > 0 {
+                    rune::text(if state.batch_running {
+                        bi(lang, "批量执行中", "Batch running").to_string()
+                    } else if percent > 0 {
                         format!("{percent}%")
                     } else {
                         bi(lang, "执行中", "Running").to_string()
@@ -915,12 +918,53 @@ fn input_card(
             &icons::X,
             bi(lang, "取消", "Cancel"),
             theme,
-            |app: &mut QraftApp| tools::cancel_current(app),
+            move |app: &mut QraftApp| {
+                if crate::tools::batch::is_batch_tool(tool_id) {
+                    crate::tools::batch::cancel(app, tool_id);
+                } else {
+                    tools::cancel_current(app);
+                }
+            },
         ));
     } else {
-        actions = actions.child(action_button(run, theme, |app: &mut QraftApp| {
-            tools::execute_current(app);
+        actions = actions.child(action_button(run, theme, move |app: &mut QraftApp| {
+            if crate::tools::batch::is_batch_tool(tool_id) {
+                crate::tools::batch::execute_or_single(app, tool_id);
+            } else {
+                tools::execute_current(app);
+            }
         }));
+    }
+    if batch_tool && !state.batch.is_empty() {
+        actions = actions.child(icon_action_tx(
+            &icons::FileDown,
+            bi(lang, "保存全部", "Save all"),
+            theme,
+            move |app: &mut QraftApp, tx: &mut Tx| {
+                crate::tools::batch::save_all(app, tx, tool_id);
+            },
+        ));
+    }
+    if batch_tool && let Some(picker) = picker {
+        actions = actions.child(icon_action_tx(
+            &icons::ListFilter,
+            bi(lang, "批量选择", "Add files"),
+            theme,
+            move |_app: &mut QraftApp, tx: &mut Tx| {
+                let mut options = FileDialogOptions {
+                    title: bi(lang, "选择多个文件", "Choose files").to_string(),
+                    ..FileDialogOptions::default()
+                };
+                if !picker.extensions.is_empty() {
+                    options = options.filter("Supported files", picker.extensions);
+                }
+                tx.open_files(options, move |app: &mut QraftApp, result, _tx| {
+                    if let Ok(Some(paths)) = result {
+                        crate::tools::batch::set_paths(app, tool_id, paths);
+                    }
+                });
+            },
+        ));
     }
     if let Some(picker) = picker {
         actions = actions.child(icon_action_tx(
@@ -999,7 +1043,11 @@ fn input_card(
                 let Some(path) = files.first().cloned() else {
                     return;
                 };
-                app.set_file(tool_id, path);
+                if files.len() > 1 && crate::tools::batch::is_batch_tool(tool_id) {
+                    crate::tools::batch::set_paths(app, tool_id, files.to_vec());
+                } else {
+                    app.set_file(tool_id, path);
+                }
                 app.tool_state(tool_id).drop_hover = false;
             })
             .on_drop_hover(move |app: &mut QraftApp, over, _tx| {
@@ -1011,7 +1059,9 @@ fn input_card(
         card = card.fill(theme.primary.alpha(if theme.light { 0.04 } else { 0.08 }));
     }
 
-    if let Some(picker) = dropzone_picker {
+    if batch_tool && !state.batch.is_empty() {
+        card = card.child(batch_list(state, theme, kit, lang, tool_id));
+    } else if let Some(picker) = dropzone_picker {
         card = card.child(dropzone(state, picker, theme, lang, tool_id).padding(12.0));
     } else {
         let area = TextArea::new(&state.input)
@@ -1027,11 +1077,141 @@ fn input_card(
             card = card.child(drop_hint(state, theme, lang, tool_id));
         }
     }
-    if dropzone_picker.is_some() {
+    if batch_tool && !state.batch.is_empty() {
+        card.child(batch_status(state, theme, lang))
+    } else if dropzone_picker.is_some() {
         card
     } else {
         card.child(status_bar(stats(&state.input), theme, lang))
     }
+}
+
+/// 批量队列列表（文件名 / 输入体积 / 产物体积 / 状态 / 单项保存）。
+fn batch_list(
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    tool_id: &'static str,
+) -> El {
+    let mut list = col().w_full().gap(2.0).px(6.0).py(6.0);
+    let count = state.batch.len();
+    let done = crate::tools::batch::summary(state).0;
+    list = list.child(
+        row()
+            .w_full()
+            .h(22.0)
+            .items_center()
+            .gap(6.0)
+            .px(4.0)
+            .child(glyph(&icons::ListFilter, 12.0, theme.muted_foreground))
+            .child(
+                rune::text(format!(
+                    "{} {count} · {} {done}",
+                    bi(lang, "队列", "Queue"),
+                    bi(lang, "完成", "done")
+                ))
+                .font(ui::small())
+                .color(theme.muted_foreground),
+            ),
+    );
+    for (index, item) in state.batch.iter().enumerate() {
+        let mut line = row()
+            .key(format!("batch-item-{index}"))
+            .w_full()
+            .h(26.0)
+            .items_center()
+            .gap(8.0)
+            .px(6.0)
+            .radius(4.0)
+            .child(
+                rune::text(item.name.clone())
+                    .font(ui::small())
+                    .color(theme.foreground)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+            )
+            .child(
+                rune::text(crate::tools::media::format_bytes(item.input_bytes))
+                    .font(ui::small().mono())
+                    .color(theme.muted_foreground),
+            );
+        match item.status {
+            crate::tools::batch::BatchStatus::Done => {
+                line = line
+                    .child(
+                        rune::text(crate::tools::media::format_bytes(item.output_bytes))
+                            .font(ui::small().mono())
+                            .color(theme.primary),
+                    )
+                    .child(icon_action_tx(
+                        &icons::Download,
+                        bi(lang, "保存", "Save"),
+                        theme,
+                        move |app: &mut QraftApp, tx: &mut Tx| {
+                            crate::tools::batch::save_item(app, tx, tool_id, index);
+                        },
+                    ));
+            }
+            crate::tools::batch::BatchStatus::Error => {
+                line = line.child(
+                    rune::text(bi(lang, "失败", "Failed"))
+                        .font(ui::small())
+                        .color(theme.destructive),
+                );
+            }
+            crate::tools::batch::BatchStatus::Running => {
+                line = line.child(glyph(&icons::LoaderCircle, 12.0, theme.muted_foreground));
+            }
+            crate::tools::batch::BatchStatus::Pending => {
+                line = line.child(
+                    rune::text(bi(lang, "待处理", "Pending"))
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                );
+            }
+        }
+        list = list.child(line);
+    }
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(list)
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
+}
+
+/// 批量队列状态栏（完成/失败/累计节省）。
+fn batch_status(state: &ToolState, theme: &Theme, lang: Lang) -> El {
+    let (done, errors, saved) = crate::tools::batch::summary(state);
+    let saved_part = if saved > 0 {
+        format!(
+            " · {}{}",
+            bi(lang, "节省 ", "saved "),
+            crate::tools::media::format_bytes(saved.unsigned_abs())
+        )
+    } else {
+        String::new()
+    };
+    let text = format!(
+        "{} {done} · {} {errors}{saved_part}",
+        bi(lang, "完成", "done"),
+        bi(lang, "失败", "failed")
+    );
+    row()
+        .w_full()
+        .h(20.0)
+        .items_center()
+        .gap(6.0)
+        .px(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
+        .child(
+            rune::text(text)
+                .font(ui::small())
+                .color(theme.muted_foreground),
+        )
 }
 
 /// 文本输入类文件工具底部的拖放提示条。
