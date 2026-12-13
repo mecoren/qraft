@@ -146,7 +146,7 @@ pub fn execute_controlled(
         "image_metadata" => media::image_metadata(file, input),
         "image_converter" => media::image_convert(file, values),
         "png_compressor" => media::png_compress(file, values),
-        "folder_analyzer" => media::folder_analyze(file, values),
+        "folder_analyzer" => media::folder_analyze(file, values, control),
         "certificate_decoder" => media::certificate(file, input),
         "public_key_decoder" => media::public_key(file, input),
         "color_blindness_simulator" => media::color_blindness(file, values),

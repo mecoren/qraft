@@ -132,6 +132,8 @@ pub struct ToolState {
     pub page_index: usize,
     /// PDF 当前页的位图（PNG 字节）。
     pub pdf_page_png: Option<Vec<u8>>,
+    /// PDF 渲染缩放（0.75 / 1.0 / 1.5 / 2.0）。
+    pub pdf_zoom: f32,
     pub sheet_index: usize,
     pub slide_index: usize,
     /// Markdown 最近一次保存的正文（脏标记）。
@@ -216,6 +218,7 @@ impl ToolState {
             document_ext: String::new(),
             page_index: 0,
             pdf_page_png: None,
+            pdf_zoom: 1.5,
             sheet_index: 0,
             slide_index: 0,
             saved_text: String::new(),

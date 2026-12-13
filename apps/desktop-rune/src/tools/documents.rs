@@ -162,7 +162,7 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
                         if is_pdf
                             && let (Some(handle), Some(path)) = (app_handle, state.file.clone())
                         {
-                            render_pdf_page_async(&handle, &path, 0);
+                            render_pdf_page_async(&handle, &path, 0, state.pdf_zoom);
                         }
                     }
                     Err(error) => {
@@ -296,18 +296,76 @@ pub fn show_pdf_page(app: &mut QraftApp, index: usize) {
     state.pdf_page_png = None;
     refresh_derived_text(state);
     let path = state.file.clone();
+    let zoom = state.pdf_zoom;
     if let (Some(handle), Some(path)) = (handle, path) {
-        render_pdf_page_async(&handle, &path, index);
+        render_pdf_page_async(&handle, &path, index, zoom);
     }
 }
 
+/// 切换 PDF 渲染缩放并重绘当前页。
+pub fn set_pdf_zoom(app: &mut QraftApp, zoom: f32) {
+    let index = {
+        let Some(state) = app.tools.get_mut("pdf_editor") else {
+            return;
+        };
+        state.pdf_zoom = zoom.clamp(0.5, 4.0);
+        state.page_index
+    };
+    show_pdf_page(app, index);
+}
+
+/// 导出当前页位图为 PNG。
+pub fn export_pdf_page(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("pdf_editor") else {
+        return;
+    };
+    let Some(bytes) = state.pdf_page_png.clone() else {
+        app.notify_error(
+            bi(app.lang, "页面尚未渲染", "Page is not rendered yet").to_string(),
+            String::new(),
+        );
+        return;
+    };
+    let default_name = state.file.as_ref().map_or_else(
+        || format!("page-{}.png", state.page_index + 1),
+        |path| {
+            path.file_stem().map_or_else(
+                || format!("page-{}.png", state.page_index + 1),
+                |stem| format!("{}-p{}.png", stem.to_string_lossy(), state.page_index + 1),
+            )
+        },
+    );
+    let options = FileDialogOptions {
+        title: bi(app.lang, "导出页面图片", "Export page image").to_string(),
+        file_name: Some(default_name),
+        ..FileDialogOptions::default()
+    }
+    .filter("PNG", &["png"]);
+    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+        let Ok(Some(path)) = result else {
+            return;
+        };
+        if let Err(error) = std::fs::write(&path, &bytes) {
+            app.notify_error(
+                bi(app.lang, "导出失败", "Export failed").to_string(),
+                error.to_string(),
+            );
+        } else {
+            app.notify(
+                bi(app.lang, "已导出", "Exported").to_string(),
+                path.display().to_string(),
+            );
+        }
+    });
+}
+
 /// 后台栅格化 PDF 当前页（纯 Rust `hayro`，不引入 `PDFium`）。
-fn render_pdf_page_async(handle: &rune::AppHandle<QraftApp>, path: &Path, index: usize) {
+fn render_pdf_page_async(handle: &rune::AppHandle<QraftApp>, path: &Path, index: usize, zoom: f32) {
     let worker = handle.clone();
     let path = path.to_path_buf();
     let spawned = rune::task::spawn("qraft pdf page render", move || {
         let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            render_pdf_page(&path, index)
+            render_pdf_page(&path, index, zoom)
         }));
         worker.update(move |app, tx| {
             let Some(state) = app.tools.get_mut("pdf_editor") else {
@@ -342,7 +400,7 @@ fn render_pdf_page_async(handle: &rune::AppHandle<QraftApp>, path: &Path, index:
     }
 }
 
-fn render_pdf_page(path: &Path, index: usize) -> Result<Vec<u8>, String> {
+fn render_pdf_page(path: &Path, index: usize, zoom: f32) -> Result<Vec<u8>, String> {
     use hayro::hayro_interpret::InterpreterSettings;
     use hayro::vello_cpu::color::palette::css::WHITE;
     use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
@@ -366,8 +424,8 @@ fn render_pdf_page(path: &Path, index: usize) -> Result<Vec<u8>, String> {
         &settings,
         &RenderSettings::default(),
         &PixmapSettings {
-            x_scale: 1.5,
-            y_scale: 1.5,
+            x_scale: zoom,
+            y_scale: zoom,
             bg_color: WHITE,
         },
     );
@@ -906,7 +964,7 @@ mod tests {
                 .map_or(0, |duration| duration.as_nanos())
         ));
         std::fs::write(&path, &bytes).expect("write pdf");
-        let png = render_pdf_page(&path, 0).expect("render page");
+        let png = render_pdf_page(&path, 0, 1.5).expect("render page");
         assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
         let _ = std::fs::remove_file(path);
     }

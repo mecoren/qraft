@@ -387,6 +387,11 @@ const PNG_LEVELS: &[Choice] = &[
     choice("6", "6（最小）", "6 (smallest)"),
 ];
 
+const PNG_MODES: &[Choice] = &[
+    choice("lossless", "无损", "Lossless"),
+    choice("lossy", "有损", "Lossy"),
+];
+
 const LIST_MODES: &[Choice] = &[
     choice("intersection", "交集", "Intersection"),
     choice("union", "并集", "Union"),
@@ -398,6 +403,12 @@ const FOLDER_MODES: &[Choice] = &[
     choice("all", "全部", "All"),
     choice("code", "代码", "Code"),
     choice("data", "数据", "Data"),
+];
+
+const ANALYZER_MODES: &[Choice] = &[
+    choice("scan", "目录统计", "Scan"),
+    choice("search", "内容搜索", "Search"),
+    choice("file", "单文件", "File"),
 ];
 
 const JSON_CSV_DIRECTIONS: &[Choice] = &[
@@ -1167,14 +1178,83 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 },
                 FieldDefault::Number(85.0),
             ),
+            field(
+                "width",
+                "宽度 (px)",
+                "Width (px)",
+                FieldKind::Number {
+                    min: 0.0,
+                    max: 8192.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(0.0),
+            ),
+            field(
+                "height",
+                "高度 (px)",
+                "Height (px)",
+                FieldKind::Number {
+                    min: 0.0,
+                    max: 8192.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(0.0),
+            ),
+            field(
+                "background",
+                "背景色",
+                "Background",
+                FieldKind::Text {
+                    placeholder_zh: "#ffffff（透明扁平化）",
+                    placeholder_en: "#ffffff (flatten alpha)",
+                    width: 160.0,
+                },
+                FieldDefault::Text("#ffffff"),
+            ),
         ],
-        "png_compressor" => vec![field(
-            "level",
-            "压缩级别",
-            "Level",
-            FieldKind::Select(PNG_LEVELS),
-            FieldDefault::Text("3"),
-        )],
+        "png_compressor" => vec![
+            field(
+                "mode",
+                "模式",
+                "Mode",
+                FieldKind::Segmented(PNG_MODES),
+                FieldDefault::Text("lossless"),
+            ),
+            when(
+                field(
+                    "level",
+                    "压缩级别",
+                    "Level",
+                    FieldKind::Select(PNG_LEVELS),
+                    FieldDefault::Text("3"),
+                ),
+                |state| state.str_value("mode") == "lossless",
+            ),
+            when(
+                field(
+                    "colors",
+                    "颜色数",
+                    "Colors",
+                    FieldKind::Number {
+                        min: 2.0,
+                        max: 255.0,
+                        step: 1.0,
+                    },
+                    FieldDefault::Number(128.0),
+                ),
+                |state| state.str_value("mode") == "lossy",
+            ),
+            when(
+                field(
+                    "dither",
+                    "抖动",
+                    "Dither",
+                    FieldKind::Toggle,
+                    FieldDefault::Bool(false),
+                ),
+                |state| state.str_value("mode") == "lossy",
+            ),
+        ],
         "video_to_gif" => vec![
             field(
                 "fps",
@@ -1286,10 +1366,68 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
         "folder_analyzer" => vec![
             field(
                 "mode",
-                "分类",
-                "Categories",
-                FieldKind::Segmented(FOLDER_MODES),
-                FieldDefault::Text("all"),
+                "模式",
+                "Mode",
+                FieldKind::Segmented(ANALYZER_MODES),
+                FieldDefault::Text("scan"),
+            ),
+            when(
+                field(
+                    "categories",
+                    "分类",
+                    "Categories",
+                    FieldKind::Segmented(FOLDER_MODES),
+                    FieldDefault::Text("all"),
+                ),
+                |state| state.str_value("mode") == "scan",
+            ),
+            when(
+                field(
+                    "pattern",
+                    "搜索内容",
+                    "Search",
+                    FieldKind::Text {
+                        placeholder_zh: "要搜索的文本或正则",
+                        placeholder_en: "Text or regular expression",
+                        width: 240.0,
+                    },
+                    FieldDefault::Text(""),
+                ),
+                |state| state.str_value("mode") == "search",
+            ),
+            when(
+                field(
+                    "is_regex",
+                    "正则",
+                    "Regex",
+                    FieldKind::Toggle,
+                    FieldDefault::Bool(false),
+                ),
+                |state| state.str_value("mode") == "search",
+            ),
+            when(
+                field(
+                    "case_insensitive",
+                    "忽略大小写",
+                    "Ignore case",
+                    FieldKind::Toggle,
+                    FieldDefault::Bool(true),
+                ),
+                |state| state.str_value("mode") == "search",
+            ),
+            when(
+                field(
+                    "extensions",
+                    "扩展名",
+                    "Extensions",
+                    FieldKind::Text {
+                        placeholder_zh: "rs,ts,md（留空=文本文件）",
+                        placeholder_en: "rs,ts,md (empty = text files)",
+                        width: 200.0,
+                    },
+                    FieldDefault::Text(""),
+                ),
+                |state| state.str_value("mode") == "search",
             ),
             field(
                 "depth",

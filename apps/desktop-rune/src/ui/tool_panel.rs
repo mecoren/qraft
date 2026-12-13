@@ -364,28 +364,63 @@ fn dropzone(
                 .color(theme.muted_foreground),
         );
     }
-    body = body.child(
-        row()
-            .items_center()
-            .gap(8.0)
-            .child(choose_file_button(picker, theme, lang, tool_id))
-            .child(if current.is_some() {
-                icon_action(
-                    &icons::X,
-                    bi(lang, "清除文件", "Clear file"),
-                    theme,
-                    move |app: &mut QraftApp| {
-                        app.tool_state(tool_id).file = None;
-                        if tool_id == "hash_calculator" {
-                            app.tool_state(tool_id)
-                                .set_value("source", serde_json::Value::String("text".to_string()));
+    let analyzer_file_mode = tool_id == "folder_analyzer" && state.str_value("mode") == "file";
+    let mut actions = row()
+        .items_center()
+        .gap(8.0)
+        .child(choose_file_button(picker, theme, lang, tool_id));
+    if analyzer_file_mode {
+        actions = actions.child(
+            row()
+                .key("choose-single-file")
+                .role("button")
+                .label(bi(lang, "选择文件", "Choose file").to_string())
+                .focusable(true)
+                .h(26.0)
+                .items_center()
+                .gap(6.0)
+                .px(10.0)
+                .radius(6.0)
+                .fill(theme.muted)
+                .border(1.0, theme.border)
+                .cursor(rune::Cursor::Pointer)
+                .hover(theme.foreground.alpha(0.05))
+                .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
+                    let options = FileDialogOptions {
+                        title: bi(app.lang, "选择文件", "Choose file").to_string(),
+                        ..FileDialogOptions::default()
+                    };
+                    tx.open_file(options, |app: &mut QraftApp, result, _tx| {
+                        if let Ok(Some(path)) = result {
+                            app.set_file("folder_analyzer", path);
                         }
-                    },
-                )
-            } else {
-                rune::el()
-            }),
-    );
+                    });
+                })
+                .child(glyph(&icons::FileText, 13.0, theme.muted_foreground))
+                .child(
+                    rune::text(bi(lang, "选择文件", "Choose file"))
+                        .font(ui::small())
+                        .color(theme.foreground),
+                ),
+        );
+    }
+    actions = actions.child(if current.is_some() {
+        icon_action(
+            &icons::X,
+            bi(lang, "清除文件", "Clear file"),
+            theme,
+            move |app: &mut QraftApp| {
+                app.tool_state(tool_id).file = None;
+                if tool_id == "hash_calculator" {
+                    app.tool_state(tool_id)
+                        .set_value("source", serde_json::Value::String("text".to_string()));
+                }
+            },
+        )
+    } else {
+        rune::el()
+    });
+    body = body.child(actions);
     col()
         .key("dropzone")
         .grow(1.0)
