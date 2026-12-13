@@ -27,6 +27,8 @@ pub mod image_meta;
 pub mod ipv4;
 #[path = "../../desktop-gpui/src/logic/json_csv.rs"]
 pub mod json_csv;
+#[path = "../../desktop-gpui/src/logic/json_entity.rs"]
+pub mod json_entity;
 #[path = "../../desktop-gpui/src/logic/json_formats.rs"]
 pub mod json_formats;
 #[path = "../../desktop-gpui/src/logic/list_compare.rs"]
@@ -51,6 +53,8 @@ pub mod pdf_edit;
 pub mod png_quant;
 #[path = "../../desktop-gpui/src/logic/sql_fmt.rs"]
 pub mod sql_fmt;
+/// 文本处理工具纯函数（legacy toolId `json_minifier`）。
+pub mod text_ops;
 #[path = "../../desktop-gpui/src/logic/ulid.rs"]
 pub mod ulid;
 #[cfg(windows)]

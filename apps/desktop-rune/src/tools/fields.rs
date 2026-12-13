@@ -136,30 +136,56 @@ const INDENT: &[Choice] = &[
     choice("tab", "Tab", "Tab"),
 ];
 
-const HASH_ALGOS: &[Choice] = &[
-    choice("sha256", "SHA-256", "SHA-256"),
-    choice("sha1", "SHA-1", "SHA-1"),
-    choice("sha512", "SHA-512", "SHA-512"),
-    choice("md5", "MD5", "MD5"),
-    choice("blake3", "BLAKE3", "BLAKE3"),
-];
-
 const HASH_ENCODINGS: &[Choice] = &[
     choice("hex", "Hex", "Hex"),
     choice("base64", "Base64", "Base64"),
 ];
 
-const HASH_SOURCES: &[Choice] = &[
-    choice("text", "文本", "Text"),
-    choice("file", "文件", "File"),
+/// HMAC 算法（与 Tauri `hmac-utils.ts` 一致；不再提供未实现的 MD5/BLAKE3）。
+const HMAC_ALGOS: &[Choice] = &[
+    choice("sha1", "SHA-1", "SHA-1"),
+    choice("sha224", "SHA-224", "SHA-224"),
+    choice("sha256", "SHA-256", "SHA-256"),
+    choice("sha384", "SHA-384", "SHA-384"),
+    choice("sha512", "SHA-512", "SHA-512"),
 ];
 
-const BASES: &[Choice] = &[
+/// HMAC 输出编码（Tauri 支持 base64url）。
+const HMAC_ENCODINGS: &[Choice] = &[
+    choice("hex", "Hex", "Hex"),
+    choice("base64", "Base64", "Base64"),
+    choice("base64url", "Base64 URL", "Base64 URL"),
+];
+
+/// SQL 关键字大小写（保留 / 大写 / 小写）。
+const KEYWORD_CASES: &[Choice] = &[
+    choice("upper", "大写", "Uppercase"),
+    choice("lower", "小写", "Lowercase"),
+    choice("preserve", "保留原样", "Preserve"),
+];
+
+/// 位宽档位（0 = 不限）。
+const BIT_WIDTHS: &[Choice] = &[
+    choice("0", "不限", "None"),
+    choice("8", "8 bit", "8 bit"),
+    choice("16", "16 bit", "16 bit"),
+    choice("32", "32 bit", "32 bit"),
+    choice("64", "64 bit", "64 bit"),
+];
+
+/// 目标进制：常用档位 + 全部进制。
+const BASE_TARGETS: &[Choice] = &[
     choice("2", "2", "2"),
     choice("8", "8", "8"),
     choice("10", "10", "10"),
     choice("16", "16", "16"),
     choice("36", "36", "36"),
+    choice("all", "全部 2–36", "All 2–36"),
+];
+
+const HASH_SOURCES: &[Choice] = &[
+    choice("text", "文本", "Text"),
+    choice("file", "文件", "File"),
 ];
 
 const DELIMITERS: &[Choice] = &[
@@ -320,6 +346,10 @@ fn otp_hotp(state: &ToolState) -> bool {
     state.str_value("mode") == "hotp"
 }
 
+fn otp_verify(state: &ToolState) -> bool {
+    state.bool_value("verify")
+}
+
 fn basic_auth_encode(state: &ToolState) -> bool {
     state.str_value("direction") != "decode"
 }
@@ -442,6 +472,26 @@ const REGEX_CODEGEN: &[Choice] = &[
 const JSON_VIEWS: &[Choice] = &[
     choice("text", "文本", "Text"),
     choice("tree", "树形", "Tree"),
+];
+
+/// 文本处理工具的提取预设（与 Tauri `EXTRACT_PRESETS` 一致）。
+pub const EXTRACT_PRESETS: &[Choice] = &[
+    choice("url", "URL", "URLs"),
+    choice("email", "邮箱", "Emails"),
+    choice("ip", "IP 地址", "IP addresses"),
+    choice("date", "日期", "Dates"),
+    choice("quoted", "引号内文本", "Quoted text"),
+];
+
+/// JSON → 实体类目标语言（与 Tauri `JsonFormatter` 的「转换为」一致）。
+const ENTITY_LANGUAGES: &[Choice] = &[
+    choice("none", "不生成", "None"),
+    choice("typescript", "TypeScript", "TypeScript"),
+    choice("java", "Java", "Java"),
+    choice("go", "Go", "Go"),
+    choice("rust", "Rust", "Rust"),
+    choice("python", "Python", "Python"),
+    choice("csharp", "C#", "C#"),
 ];
 
 const CSS_COLOR_FORMATS: &[Choice] = &[
@@ -748,6 +798,20 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldDefault::Bool(false),
             ),
             field(
+                "minify",
+                "压缩",
+                "Minify",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "entity",
+                "生成实体",
+                "Entity",
+                FieldKind::Select(ENTITY_LANGUAGES),
+                FieldDefault::Text("none"),
+            ),
+            field(
                 "jsonpath",
                 "JSONPath",
                 "JSONPath",
@@ -759,13 +823,51 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldDefault::Text(""),
             ),
         ],
-        "json_minifier" => vec![field(
-            "sort_keys",
-            "键排序",
-            "Sort keys",
-            FieldKind::Toggle,
-            FieldDefault::Bool(false),
-        )],
+        "json_minifier" => vec![
+            field(
+                "find",
+                "查找",
+                "Find",
+                FieldKind::Text {
+                    placeholder_zh: "查找文本",
+                    placeholder_en: "Find text",
+                    width: 170.0,
+                },
+                FieldDefault::Text(""),
+            ),
+            field(
+                "replace",
+                "替换为",
+                "Replace",
+                FieldKind::Text {
+                    placeholder_zh: "替换文本（支持 $1）",
+                    placeholder_en: "Replacement ($1 groups)",
+                    width: 170.0,
+                },
+                FieldDefault::Text(""),
+            ),
+            field(
+                "regex",
+                "正则",
+                "Regex",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "case_sensitive",
+                "区分大小写",
+                "Case sensitive",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "extract",
+                "提取",
+                "Extract",
+                FieldKind::Select(EXTRACT_PRESETS),
+                FieldDefault::Text("url"),
+            ),
+        ],
         "sql_formatter" => vec![
             field(
                 "dialect",
@@ -782,11 +884,18 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldDefault::Text("2"),
             ),
             field(
-                "uppercase",
-                "大写关键字",
-                "Uppercase keywords",
+                "case",
+                "关键字大小写",
+                "Keyword case",
+                FieldKind::Select(KEYWORD_CASES),
+                FieldDefault::Text("upper"),
+            ),
+            field(
+                "minify",
+                "压缩",
+                "Minify",
                 FieldKind::Toggle,
-                FieldDefault::Bool(true),
+                FieldDefault::Bool(false),
             ),
         ],
         "xml_formatter" => vec![
@@ -801,6 +910,13 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "attributes",
                 "属性换行",
                 "Attributes on new lines",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "minify",
+                "压缩",
+                "Minify",
                 FieldKind::Toggle,
                 FieldDefault::Bool(false),
             ),
@@ -896,10 +1012,17 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "Count",
                 FieldKind::Number {
                     min: 1.0,
-                    max: 20.0,
+                    max: 1000.0,
                     step: 1.0,
                 },
                 FieldDefault::Number(1.0),
+            ),
+            field(
+                "lowercase",
+                "小写字母",
+                "Lowercase",
+                FieldKind::Toggle,
+                FieldDefault::Bool(true),
             ),
             field(
                 "symbols",
@@ -921,6 +1044,13 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "Uppercase",
                 FieldKind::Toggle,
                 FieldDefault::Bool(true),
+            ),
+            field(
+                "exclude_ambiguous",
+                "排除易混淆字符",
+                "Exclude ambiguous",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
             ),
         ],
         "qrcode_tool" => vec![
@@ -1038,20 +1168,33 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 },
                 FieldDefault::Number(1.0),
             ),
+            field(
+                "alphabet",
+                "字母表",
+                "Alphabet",
+                FieldKind::Text {
+                    placeholder_zh: "自定义字母表（2–255 个唯一字符）",
+                    placeholder_en: "Custom alphabet (2–255 unique chars)",
+                    width: 300.0,
+                },
+                FieldDefault::Text(
+                    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-",
+                ),
+            ),
         ],
         "hmac_generator" => vec![
             field(
                 "algorithm",
                 "算法",
                 "Algorithm",
-                FieldKind::Select(HASH_ALGOS),
+                FieldKind::Select(HMAC_ALGOS),
                 FieldDefault::Text("sha256"),
             ),
             field(
                 "encoding",
                 "输出编码",
                 "Encoding",
-                FieldKind::Select(HASH_ENCODINGS),
+                FieldKind::Select(HMAC_ENCODINGS),
                 FieldDefault::Text("hex"),
             ),
             field(
@@ -1123,6 +1266,27 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                     FieldDefault::Number(0.0),
                 ),
                 otp_hotp,
+            ),
+            field(
+                "verify",
+                "校验",
+                "Verify",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            when(
+                field(
+                    "code",
+                    "校验码",
+                    "Code",
+                    FieldKind::Text {
+                        placeholder_zh: "输入待校验的 6–8 位验证码",
+                        placeholder_en: "6–8 digit code to verify",
+                        width: 180.0,
+                    },
+                    FieldDefault::Text(""),
+                ),
+                otp_verify,
             ),
         ],
         "aes_crypto" => vec![
@@ -1540,15 +1704,26 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "from",
                 "源进制",
                 "From",
-                FieldKind::Select(BASES),
-                FieldDefault::Text("10"),
+                FieldKind::Number {
+                    min: 2.0,
+                    max: 36.0,
+                    step: 1.0,
+                },
+                FieldDefault::Number(10.0),
             ),
             field(
                 "to",
                 "目标进制",
                 "To",
-                FieldKind::Select(BASES),
+                FieldKind::Select(BASE_TARGETS),
                 FieldDefault::Text("16"),
+            ),
+            field(
+                "width",
+                "位宽",
+                "Bit width",
+                FieldKind::Select(BIT_WIDTHS),
+                FieldDefault::Text("0"),
             ),
             field(
                 "group",

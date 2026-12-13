@@ -152,8 +152,26 @@ fn json_formatter_and_minifier() {
         &[("indent", json!("2")), ("sort_keys", json!(true))],
     );
     assert!(formatted.text.contains("\n  \"a\": 1"));
-    let minified = run_tool("json_minifier", &formatted.text, &[]);
+    let minified = run_tool(
+        "json_formatter",
+        &formatted.text,
+        &[("minify", json!(true))],
+    );
     assert_eq!(minified.text, "{\"a\":1,\"b\":2}");
+}
+
+#[test]
+fn json_formatter_generates_entity_types() {
+    let input = r#"{"name":"qraft","owner":{"id":1,"admin":true},"tags":["a"]}"#;
+    let typescript = run_tool("json_formatter", input, &[("entity", json!("typescript"))]);
+    assert!(typescript.text.contains("export interface Root {"));
+    assert!(typescript.text.contains("export interface Owner {"));
+    assert!(typescript.text.contains("name: string"));
+
+    let rust = run_tool("json_formatter", input, &[("entity", json!("rust"))]);
+    assert!(rust.text.contains("pub struct Root {"));
+    assert!(rust.text.contains("pub struct Owner {"));
+    assert_eq!(rust.status.as_deref(), Some("generated rust"));
 }
 
 #[test]
@@ -202,9 +220,21 @@ fn sql_formatter_uppercases_keywords() {
     let out = run_tool(
         "sql_formatter",
         "select a from t where x = 1",
-        &[("dialect", json!("sql")), ("uppercase", json!(true))],
+        &[("dialect", json!("sql")), ("case", json!("upper"))],
     );
     assert!(out.text.contains("SELECT"));
+    let lower = run_tool(
+        "sql_formatter",
+        "SELECT a FROM t",
+        &[("dialect", json!("sql")), ("case", json!("lower"))],
+    );
+    assert!(lower.text.contains("select"));
+    let minified = run_tool(
+        "sql_formatter",
+        "SELECT a\nFROM t",
+        &[("dialect", json!("sql")), ("minify", json!(true))],
+    );
+    assert!(!minified.text.contains('\n'));
 }
 
 #[test]
@@ -215,6 +245,12 @@ fn xml_and_yaml_formatters() {
         &[("indent", json!("2"))],
     );
     assert!(xml.text.contains('\n'));
+    let minified = run_tool(
+        "xml_formatter",
+        "<a>\n  <b>1</b>\n</a>",
+        &[("minify", json!(true))],
+    );
+    assert_eq!(minified.text, "<a><b>1</b></a>");
     let yaml = run_tool(
         "yaml_formatter",
         "a: 1\nb:\n  c: 2",
@@ -294,6 +330,27 @@ fn hmac_matches_known_vector() {
         out.text,
         "5d5d139563c95b5967b9bd9a8c9b233a9dedb45072794cd232dc1b74832607d0"
     );
+    let sha224 = run_tool(
+        "hmac_generator",
+        "message",
+        &[
+            ("algorithm", json!("sha224")),
+            ("encoding", json!("hex")),
+            ("secret", json!("key")),
+        ],
+    );
+    assert_eq!(sha224.text.len(), 56);
+    let sha384 = run_tool(
+        "hmac_generator",
+        "message",
+        &[
+            ("algorithm", json!("sha384")),
+            ("encoding", json!("base64url")),
+            ("secret", json!("key")),
+        ],
+    );
+    assert_eq!(sha384.text.len(), 64);
+    assert!(!sha384.text.contains(['+', '/', '=']));
 }
 
 #[test]
@@ -309,6 +366,68 @@ fn otp_returns_six_digits() {
     );
     assert_eq!(out.text.len(), 6);
     assert!(out.text.chars().all(|character| character.is_ascii_digit()));
+
+    let verified = run_tool(
+        "otp_generator",
+        "JBSWY3DPEHPK3PXP",
+        &[
+            ("mode", json!("hotp")),
+            ("counter", json!(0)),
+            ("digits", json!(6)),
+            ("verify", json!(true)),
+            ("code", json!(out.text)),
+        ],
+    );
+    assert_eq!(verified.status.as_deref(), Some("verified"));
+    let mismatch = run_tool(
+        "otp_generator",
+        "JBSWY3DPEHPK3PXP",
+        &[
+            ("mode", json!("hotp")),
+            ("counter", json!(0)),
+            ("digits", json!(6)),
+            ("verify", json!(true)),
+            ("code", json!("000000")),
+        ],
+    );
+    assert_eq!(mismatch.status.as_deref(), Some("mismatch"));
+}
+
+#[test]
+fn password_and_nanoid_honour_options() {
+    let password = run_tool(
+        "password_generator",
+        "",
+        &[
+            ("length", json!(64)),
+            ("count", json!(1)),
+            ("lowercase", json!(true)),
+            ("uppercase", json!(false)),
+            ("digits", json!(false)),
+            ("symbols", json!(false)),
+            ("exclude_ambiguous", json!(true)),
+        ],
+    );
+    assert_eq!(password.text.len(), 64);
+    assert!(password.text.chars().all(|ch| ch.is_ascii_lowercase()));
+    assert!(!password.text.contains(['l', 'o']));
+
+    let nanoid = run_tool(
+        "nanoid_generator",
+        "",
+        &[
+            ("size", json!(12)),
+            ("count", json!(3)),
+            ("alphabet", json!("ab")),
+        ],
+    );
+    assert_eq!(nanoid.text.lines().count(), 3);
+    assert!(
+        nanoid
+            .text
+            .chars()
+            .all(|ch| ch == 'a' || ch == 'b' || ch == '\n')
+    );
 }
 
 #[test]
@@ -375,12 +494,30 @@ fn number_base_converts() {
         "number_base_converter",
         "255",
         &[
-            ("from", json!("10")),
+            ("from", json!(10)),
             ("to", json!("16")),
             ("uppercase", json!(true)),
         ],
     );
     assert_eq!(out.text, "FF");
+    let all = run_tool(
+        "number_base_converter",
+        "255",
+        &[("from", json!(10)), ("to", json!("all"))],
+    );
+    assert!(all.text.contains("2: 11111111"));
+    assert!(all.text.contains("16: FF"));
+    assert!(all.text.contains("36: 73"));
+    let overflow = run_tool(
+        "number_base_converter",
+        "300",
+        &[
+            ("from", json!(10)),
+            ("to", json!("16")),
+            ("width", json!(8)),
+        ],
+    );
+    assert_eq!(overflow.status.as_deref(), Some("value exceeds 8 bit"));
 }
 
 #[test]

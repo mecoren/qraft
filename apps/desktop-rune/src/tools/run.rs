@@ -123,7 +123,8 @@ pub fn execute_controlled(
         "basic_auth_generator" => basic_auth(input, values),
         "regex_tester" => regex(input, values, param_str(values, "mode") == "replace"),
         "json_formatter" => json_format(input, values, false),
-        "json_minifier" => json_format(input, values, true),
+        // 文本处理工具的转换按钮即时执行，通用执行入口保持输入不变（可被 send-to 预填后查看）。
+        "json_minifier" => ok(input),
         "sql_formatter" => sql(input, values),
         "xml_formatter" => xml(input, values),
         "yaml_formatter" => yaml(input, values),
@@ -671,6 +672,27 @@ fn json_format(input: &str, values: &Values, minify: bool) -> Result<Outcome, St
     if input.trim().is_empty() {
         return ok("");
     }
+    let entity = param_str(values, "entity");
+    if !entity.is_empty() && entity != "none" {
+        use crate::logic::json_entity::{EntityLanguage, generate_entity_code};
+        let language = match entity {
+            "typescript" => EntityLanguage::TypeScript,
+            "java" => EntityLanguage::Java,
+            "go" => EntityLanguage::Go,
+            "rust" => EntityLanguage::Rust,
+            "python" => EntityLanguage::Python,
+            "csharp" => EntityLanguage::CSharp,
+            other => return Err(format!("未知实体语言：{other}")),
+        };
+        let value: Value =
+            serde_json::from_str(input).map_err(|error| format!("JSON 解析失败: {error}"))?;
+        let code = generate_entity_code(&value, language, "Root", crate::i18n::Lang::ZhCn);
+        return Ok(Outcome {
+            status: Some(format!("generated {entity}")),
+            text: code,
+            preview: Preview::None,
+        });
+    }
     let query = param_str(values, "jsonpath").trim();
     if !query.is_empty() {
         use jsonpath_rust::JsonPath as _;
@@ -704,7 +726,7 @@ fn json_format(input: &str, values: &Values, minify: bool) -> Result<Outcome, St
         ("use_tabs", Value::Bool(use_tabs)),
         ("sort_keys", Value::Bool(param_bool(values, "sort_keys"))),
     ];
-    if minify {
+    if minify || param_bool(values, "minify") {
         params.push(("minify", Value::Bool(true)));
     }
     let output = backend::run_text("json_formatter", input, &params)?;
@@ -750,12 +772,12 @@ fn sql(input: &str, values: &Values) -> Result<Outcome, String> {
         "tab" => Indent::Tab,
         _ => Indent::Two,
     };
-    let case = if param_bool(values, "uppercase") {
-        KeywordCase::Upper
-    } else {
-        KeywordCase::Preserve
+    let case = match param_str(values, "case") {
+        "lower" => KeywordCase::Lower,
+        "preserve" => KeywordCase::Preserve,
+        _ => KeywordCase::Upper,
     };
-    let out = logic::sql_fmt::format(input, dialect, case, indent, false)?;
+    let out = logic::sql_fmt::format(input, dialect, case, indent, param_bool(values, "minify"))?;
     ok(out)
 }
 
@@ -765,6 +787,11 @@ fn xml(input: &str, values: &Values) -> Result<Outcome, String> {
         "4" => IndentMode::Four,
         "tab" => IndentMode::Tab,
         _ => IndentMode::Two,
+    };
+    let mode = if param_bool(values, "minify") {
+        IndentMode::Minify
+    } else {
+        mode
     };
     let out = logic::xml_fmt::format_with(input, mode, param_bool(values, "attributes"))?;
     ok(out)
@@ -947,16 +974,16 @@ fn password(values: &Values) -> Result<Outcome, String> {
     use logic::password::{PasswordOptions, generate};
     let mut options = PasswordOptions {
         length: param_usize(values, "length").clamp(4, 256),
-        lower: true,
+        lower: param_bool(values, "lowercase"),
         upper: param_bool(values, "uppercase"),
         digits: param_bool(values, "digits"),
         symbols: param_bool(values, "symbols"),
-        exclude_ambiguous: false,
+        exclude_ambiguous: param_bool(values, "exclude_ambiguous"),
     };
-    if !options.upper && !options.digits && !options.symbols {
+    if !options.lower && !options.upper && !options.digits && !options.symbols {
         options.lower = true;
     }
-    let count = param_usize(values, "count").clamp(1, 20);
+    let count = param_usize(values, "count").clamp(1, 1000);
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
         out.push(generate(options).map_err(str::to_string)?);
@@ -1124,7 +1151,12 @@ fn ulid(values: &Values) -> Result<Outcome, String> {
 fn nanoid(values: &Values) -> Result<Outcome, String> {
     let size = param_usize(values, "size").clamp(2, 255);
     let count = param_usize(values, "count").clamp(1, 1000);
-    let alphabet = logic::nanoid::DEFAULT_ALPHABET;
+    let custom = param_str(values, "alphabet");
+    let alphabet = if custom.is_empty() {
+        logic::nanoid::DEFAULT_ALPHABET
+    } else {
+        custom
+    };
     let out: Vec<String> = (0..count)
         .map(|_| logic::nanoid::generate(size, alphabet))
         .collect();
@@ -1172,6 +1204,15 @@ fn otp(input: &str, values: &Values) -> Result<Outcome, String> {
         now / period
     };
     let code = hotp(&key, counter, digits);
+    if param_bool(values, "verify") {
+        let candidate = param_str(values, "code").trim();
+        let matched = constant_time_eq(code.as_bytes(), candidate.as_bytes());
+        return Ok(Outcome {
+            text: code,
+            status: Some(if matched { "verified" } else { "mismatch" }.to_string()),
+            preview: Preview::None,
+        });
+    }
     let status = if mode == "hotp" {
         Some(format!("HOTP counter {counter}"))
     } else {
@@ -1185,6 +1226,17 @@ fn otp(input: &str, values: &Values) -> Result<Outcome, String> {
         status,
         preview: Preview::None,
     })
+}
+
+/// 常数时间比较（长度公开，逐字节 XOR 累积），避免按前缀提前返回。
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter()
+        .zip(right)
+        .fold(0_u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
 }
 
 fn hotp(key: &[u8], counter: u64, digits: usize) -> String {
@@ -1372,17 +1424,39 @@ fn timestamp(input: &str, values: &Values) -> Result<Outcome, String> {
 }
 
 fn number_base(input: &str, values: &Values) -> Result<Outcome, String> {
-    let from: u32 = param_str(values, "from").parse().unwrap_or(10);
-    let to: u32 = param_str(values, "to").parse().unwrap_or(16);
+    let from = u32::try_from(param_usize(values, "from").clamp(2, 36)).unwrap_or(10);
+    let grouped = param_bool(values, "group");
+    let uppercase = param_bool(values, "uppercase");
+    let width = u32::try_from(param_usize(values, "width").min(64)).unwrap_or(0);
     let value = logic::number_base::parse(input.trim(), from)
         .map_err(|error| format!("invalid input for base {} ({})", error.base, error.key))?;
-    let formatted = logic::number_base::format(&value, to, param_bool(values, "group"), 0);
-    let formatted = if param_bool(values, "uppercase") {
-        formatted.to_uppercase()
-    } else {
-        formatted
+    let render = |base: u32| {
+        let formatted = logic::number_base::format(&value, base, grouped, width);
+        if uppercase {
+            formatted.to_uppercase()
+        } else {
+            formatted
+        }
     };
-    ok(formatted)
+    let target = param_str(values, "to");
+    if target == "all" {
+        let lines: Vec<String> = (2..=36)
+            .map(|base| format!("{base:>2}: {}", render(base)))
+            .collect();
+        return Ok(Outcome {
+            text: lines.join("\n"),
+            status: Some("2–36".to_string()),
+            preview: Preview::None,
+        });
+    }
+    let to: u32 = target.parse().unwrap_or(16);
+    let status =
+        logic::number_base::overflow(&value, width).then(|| format!("value exceeds {width} bit"));
+    Ok(Outcome {
+        text: render(to),
+        status,
+        preview: Preview::None,
+    })
 }
 
 fn json_array_table(input: &str) -> Result<Outcome, String> {

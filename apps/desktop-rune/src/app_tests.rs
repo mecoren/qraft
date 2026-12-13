@@ -264,6 +264,46 @@ fn json_tree_view_renders_nodes() {
 }
 
 #[test]
+fn text_processor_renders_transform_groups_and_fields() {
+    let dir =
+        std::env::temp_dir().join(format!("qraft-rune-textproc-tests-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.open_tool("json_minifier");
+        assert_eq!(
+            state.tool_state("json_minifier").str_value("extract"),
+            "url"
+        );
+    });
+    runtime.frame(0.0);
+
+    for key in [
+        "textop-转义",
+        "textop-去空格",
+        "textop-URL 编码",
+        "textop-中文转 Unicode",
+        "textop-snake_case",
+        "textop-排序行",
+        "textop-反转",
+    ] {
+        assert!(
+            runtime.find(key).is_some(),
+            "text processor missing transform button {key}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn editor_tree_and_modals_render() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-editor-tests-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

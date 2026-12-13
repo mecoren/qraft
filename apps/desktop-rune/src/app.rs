@@ -2288,6 +2288,17 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
         app.overlay = Some(Overlay::Search);
         app.search_query = TextEdit::new("json");
     }),
+    ("textproc", |app| {
+        app.open_tool("json_minifier");
+        let state = app.tool_state("json_minifier");
+        let input = "  hello, 世界!  \nURL: https://example.com/a b\n";
+        state.input = TextEdit::new(input);
+        if let Ok(output) = crate::logic::text_ops::Transform::TrimLines.apply(input) {
+            state.status = Some(format!("{} B → {} B", input.len(), output.len()));
+            state.output_text.clone_from(&output);
+            state.output = TextEdit::new(output);
+        }
+    }),
     ("editor", |app| {
         app.open_tool("text_editor");
         app.editor.tabs[0].path = Some(std::path::PathBuf::from("main.rs"));

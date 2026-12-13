@@ -38,6 +38,32 @@ pub const fn bi(lang: Lang, zh: &'static str, en: &'static str) -> &'static str 
     if lang.is_zh() { zh } else { en }
 }
 
+/// 共享逻辑（`logic/json_entity.rs`）使用的模板占位替换。
+///
+/// 只覆盖实体类生成需要的两个键：根节点不是对象时的注释。未知键原样返回，
+/// 便于共享逻辑在缺失文案时仍给出可读输出而不是 panic。
+pub fn t_with(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
+    let template = match (lang.is_zh(), key) {
+        (true, "tools.json_formatter.entity_root_not_object_slash") => {
+            "// 根节点不是 JSON 对象,无法生成 {{lang}}\n// 推断的根类型:{{base}}"
+        }
+        (true, "tools.json_formatter.entity_root_not_object_hash") => {
+            "# 根节点不是 JSON 对象,无法生成 {{lang}}\n# 推断的根类型:{{base}}"
+        }
+        (false, "tools.json_formatter.entity_root_not_object_slash") => {
+            "// Root is not a JSON object; cannot generate {{lang}}\n// Inferred root type: {{base}}"
+        }
+        (false, "tools.json_formatter.entity_root_not_object_hash") => {
+            "# Root is not a JSON object; cannot generate {{lang}}\n# Inferred root type: {{base}}"
+        }
+        _ => return key.to_string(),
+    };
+    args.iter()
+        .fold(template.to_string(), |out, (name, value)| {
+            out.replace(&format!("{{{{{name}}}}}"), value)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
