@@ -38,19 +38,37 @@ impl EntityLanguage {
 
     /// 根不是对象时错误注释里使用的语言名（随界面语言）。
     const fn label(self, lang: Lang) -> &'static str {
-        match (lang.is_zh(), self) {
-            (true, Self::TypeScript) => "TypeScript",
-            (true, Self::Java) => "Java 类",
-            (true, Self::Go) => "Go 结构体",
-            (true, Self::Rust) => "Rust 结构体",
-            (true, Self::Python) => "Python dataclass",
-            (true, Self::CSharp) => "C# 类",
-            (false, Self::TypeScript) => "TypeScript",
-            (false, Self::Java) => "Java class",
-            (false, Self::Go) => "Go struct",
-            (false, Self::Rust) => "Rust struct",
-            (false, Self::Python) => "Python dataclass",
-            (false, Self::CSharp) => "C# class",
+        match self {
+            Self::TypeScript => "TypeScript",
+            Self::Python => "Python dataclass",
+            Self::Java => {
+                if lang.is_zh() {
+                    "Java 类"
+                } else {
+                    "Java class"
+                }
+            }
+            Self::Go => {
+                if lang.is_zh() {
+                    "Go 结构体"
+                } else {
+                    "Go struct"
+                }
+            }
+            Self::Rust => {
+                if lang.is_zh() {
+                    "Rust 结构体"
+                } else {
+                    "Rust struct"
+                }
+            }
+            Self::CSharp => {
+                if lang.is_zh() {
+                    "C# 类"
+                } else {
+                    "C# class"
+                }
+            }
         }
     }
 }
