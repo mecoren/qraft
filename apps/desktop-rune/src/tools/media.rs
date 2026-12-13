@@ -24,6 +24,53 @@ fn param_usize(values: &Values, key: &str) -> usize {
         .map_or(0, |value| value.max(0.0) as usize)
 }
 
+fn param_bool(values: &Values, key: &str) -> bool {
+    values.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// 解析 `#rrggbb` / `#rgb` 背景色；非法值回退白色。
+fn parse_background(value: &str) -> [u8; 3] {
+    let hex = value.trim().trim_start_matches('#');
+    let parse = |text: &str| u8::from_str_radix(text, 16).ok();
+    match hex.len() {
+        6 => [
+            parse(&hex[0..2]).unwrap_or(255),
+            parse(&hex[2..4]).unwrap_or(255),
+            parse(&hex[4..6]).unwrap_or(255),
+        ],
+        3 => {
+            let expand = |text: &str| {
+                let digit = parse(text).unwrap_or(15);
+                digit * 16 + digit
+            };
+            [expand(&hex[0..1]), expand(&hex[1..2]), expand(&hex[2..3])]
+        }
+        _ => [255, 255, 255],
+    }
+}
+
+/// 把透明像素按背景色扁平化（JPEG/BMP 无 alpha 通道）。
+fn flatten_to_rgb(image: &image::DynamicImage, background: [u8; 3]) -> image::RgbImage {
+    let rgba = image.to_rgba8();
+    let mut rgb = image::RgbImage::new(rgba.width(), rgba.height());
+    for (x, y, pixel) in rgba.enumerate_pixels() {
+        let alpha = u16::from(pixel[3]);
+        let blend = |channel: u8, bg: u8| -> u8 {
+            ((u16::from(channel) * alpha + u16::from(bg) * (255 - alpha)) / 255) as u8
+        };
+        rgb.put_pixel(
+            x,
+            y,
+            image::Rgb([
+                blend(pixel[0], background[0]),
+                blend(pixel[1], background[1]),
+                blend(pixel[2], background[2]),
+            ]),
+        );
+    }
+    rgb
+}
+
 #[allow(clippy::unnecessary_wraps)]
 fn ok(text: impl Into<String>) -> Result<Outcome, String> {
     Ok(Outcome {
@@ -82,13 +129,35 @@ pub fn image_metadata(file: Option<&Path>, input: &str) -> Result<Outcome, Strin
     })
 }
 
-/// 图片转码（PNG / JPEG / WebP / BMP）。
+/// 图片转码（PNG / JPEG / WebP / BMP），支持等比缩放与透明背景扁平化。
 pub fn image_convert(file: Option<&Path>, values: &Values) -> Result<Outcome, String> {
     let bytes = read_input(file, "")?;
-    let image = image::load_from_memory(&bytes).map_err(|error| error.to_string())?;
+    let mut image = image::load_from_memory(&bytes).map_err(|error| error.to_string())?;
+    let (source_width, source_height) = (image.width(), image.height());
+    let mut target_width = param_usize(values, "width");
+    let mut target_height = param_usize(values, "height");
+    if target_width > 0 || target_height > 0 {
+        if target_width == 0 {
+            target_width = ((f64::from(source_width) * target_height as f64
+                / f64::from(source_height))
+            .round() as usize)
+                .max(1);
+        } else if target_height == 0 {
+            target_height = ((f64::from(source_height) * target_width as f64
+                / f64::from(source_width))
+            .round() as usize)
+                .max(1);
+        }
+        image = image.resize_exact(
+            u32::try_from(target_width).unwrap_or(source_width),
+            u32::try_from(target_height).unwrap_or(source_height),
+            image::imageops::FilterType::Lanczos3,
+        );
+    }
     let (width, height) = (image.width(), image.height());
     let format = param_str(values, "format");
     let quality = param_usize(values, "quality").clamp(1, 100) as u8;
+    let background = parse_background(param_str(values, "background"));
     let (encoded, extension, filter, extensions): (
         Vec<u8>,
         &str,
@@ -96,7 +165,7 @@ pub fn image_convert(file: Option<&Path>, values: &Values) -> Result<Outcome, St
         &'static [&'static str],
     ) = match format {
         "jpeg" => {
-            let rgb = image.to_rgb8();
+            let rgb = flatten_to_rgb(&image, background);
             let mut cursor = Cursor::new(Vec::new());
             let mut encoder =
                 image::codecs::jpeg::JpegEncoder::new_with_quality(&mut cursor, quality);
@@ -119,9 +188,9 @@ pub fn image_convert(file: Option<&Path>, values: &Values) -> Result<Outcome, St
             (cursor.into_inner(), "webp", "WebP image", &["webp"])
         }
         "bmp" => {
+            let rgb = flatten_to_rgb(&image, background);
             let mut cursor = Cursor::new(Vec::new());
-            image
-                .write_to(&mut cursor, ImageFormat::Bmp)
+            rgb.write_to(&mut cursor, ImageFormat::Bmp)
                 .map_err(|error| error.to_string())?;
             (cursor.into_inner(), "bmp", "BMP image", &["bmp"])
         }
@@ -136,7 +205,9 @@ pub fn image_convert(file: Option<&Path>, values: &Values) -> Result<Outcome, St
     let name = format!("converted.{extension}");
     Ok(Outcome {
         text: format!(
-            "{} × {}\n{} B → {} B\nFormat: {extension}",
+            "{} × {} → {} × {}\n{} B → {} B\nFormat: {extension}",
+            source_width,
+            source_height,
             width,
             height,
             bytes.len(),
@@ -152,9 +223,35 @@ pub fn image_convert(file: Option<&Path>, values: &Values) -> Result<Outcome, St
     })
 }
 
-/// PNG 无损压缩（oxipng）。
+/// PNG 压缩：无损走 oxipng，有损走中位切分调色板量化。
 pub fn png_compress(file: Option<&Path>, values: &Values) -> Result<Outcome, String> {
     let bytes = read_input(file, "")?;
+    if param_str(values, "mode") == "lossy" {
+        let colors = param_usize(values, "colors").clamp(2, 255) as u8;
+        let dither = param_bool(values, "dither");
+        let (optimized, used) = logic::png_quant::compress_lossy(&bytes, colors, dither)?;
+        let saved = bytes.len().saturating_sub(optimized.len());
+        let percent = if bytes.is_empty() {
+            0.0
+        } else {
+            saved as f64 / bytes.len() as f64 * 100.0
+        };
+        return Ok(Outcome {
+            text: format!(
+                "Mode: lossy\nColors: {used}\nOriginal: {} B\nOptimized: {} B\nSaved: {} B ({percent:.1}%)",
+                bytes.len(),
+                optimized.len(),
+                saved
+            ),
+            status: Some(format!("-{percent:.1}%")),
+            preview: Preview::File {
+                bytes: optimized,
+                name: "optimized.png".to_string(),
+                filter: "PNG image",
+                extensions: &["png"],
+            },
+        });
+    }
     let level = param_usize(values, "level").clamp(1, 6) as u8;
     let optimized = oxipng::optimize_from_memory(&bytes, &oxipng::Options::from_preset(level))
         .map_err(|error| error.to_string())?;
@@ -166,7 +263,7 @@ pub fn png_compress(file: Option<&Path>, values: &Values) -> Result<Outcome, Str
     };
     Ok(Outcome {
         text: format!(
-            "Original: {} B\nOptimized: {} B\nSaved: {} B ({percent:.1}%)",
+            "Mode: lossless\nOriginal: {} B\nOptimized: {} B\nSaved: {} B ({percent:.1}%)",
             bytes.len(),
             optimized.len(),
             saved
@@ -181,11 +278,28 @@ pub fn png_compress(file: Option<&Path>, values: &Values) -> Result<Outcome, Str
     })
 }
 
-/// 文件夹分析：目录数、文件数、总大小、分类占比与最大文件。
-pub fn folder_analyze(file: Option<&Path>, values: &Values) -> Result<Outcome, String> {
+/// 文件夹/文件分析：scan（统计）/ search（内容搜索）/ file（单文件解析）。
+pub fn folder_analyze(
+    file: Option<&Path>,
+    values: &Values,
+    control: &crate::tools::run::RunControl,
+) -> Result<Outcome, String> {
     let root = file.ok_or_else(|| "choose a folder first / 请先选择文件夹".to_string())?;
+    match param_str(values, "mode") {
+        "file" => folder_inspect(root, values),
+        "search" => folder_search(root, values, control),
+        _ => folder_scan(root, values, control),
+    }
+}
+
+/// scan：目录数、文件数、总大小、分类占比与最大文件。
+fn folder_scan(
+    root: &Path,
+    values: &Values,
+    control: &crate::tools::run::RunControl,
+) -> Result<Outcome, String> {
     let depth = param_usize(values, "depth").clamp(1, 64);
-    let mode = param_str(values, "mode");
+    let mode = param_str(values, "categories");
     let mut files = 0_u64;
     let mut dirs = 0_u64;
     let mut total = 0_u64;
@@ -194,7 +308,13 @@ pub fn folder_analyze(file: Option<&Path>, values: &Values) -> Result<Outcome, S
     let walker = walkdir::WalkDir::new(root)
         .max_depth(depth)
         .follow_links(false);
-    for entry in walker.into_iter().filter_map(Result::ok) {
+    for (index, entry) in walker.into_iter().filter_map(Result::ok).enumerate() {
+        if index.is_multiple_of(256) {
+            if control.cancelled() {
+                return Err(crate::tools::run::CANCELLED.to_string());
+            }
+            control.set_progress(0);
+        }
         let is_dir = entry.file_type().is_dir();
         if is_dir {
             if entry.depth() > 0 {
@@ -256,6 +376,141 @@ pub fn folder_analyze(file: Option<&Path>, values: &Values) -> Result<Outcome, S
     Ok(Outcome {
         text: lines.join("\n"),
         status: Some(format!("{files} files · {}", format_bytes(total))),
+        preview: Preview::None,
+    })
+}
+
+/// search：跨文本文件内容搜索（普通串/正则，返回文件:行:列）。
+fn folder_search(
+    root: &Path,
+    values: &Values,
+    control: &crate::tools::run::RunControl,
+) -> Result<Outcome, String> {
+    let pattern = param_str(values, "pattern");
+    if pattern.trim().is_empty() {
+        return Err("search pattern must not be empty / 搜索内容不能为空".to_string());
+    }
+    let escaped;
+    let expression = if param_bool(values, "is_regex") {
+        pattern
+    } else {
+        escaped = regex::escape(pattern);
+        &escaped
+    };
+    let mut builder = regex::RegexBuilder::new(expression);
+    builder.case_insensitive(param_bool(values, "case_insensitive"));
+    let matcher = builder
+        .build()
+        .map_err(|error| format!("regex compile error: {error}"))?;
+    let extensions: Vec<String> = param_str(values, "extensions")
+        .split(',')
+        .map(|value| value.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .collect();
+    let depth = param_usize(values, "depth").clamp(1, 64);
+    let mut hits = Vec::new();
+    let mut files_with_matches = 0usize;
+    let mut scanned = 0usize;
+    'walker: for entry in walkdir::WalkDir::new(root)
+        .max_depth(depth)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(Result::ok)
+    {
+        if scanned.is_multiple_of(64) && control.cancelled() {
+            return Err(crate::tools::run::CANCELLED.to_string());
+        }
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        scanned += 1;
+        control.set_progress(0);
+        if !extensions.is_empty()
+            && !entry.path().extension().is_some_and(|extension| {
+                extensions
+                    .iter()
+                    .any(|allowed| extension.to_string_lossy().eq_ignore_ascii_case(allowed))
+            })
+        {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.len() > 2 * 1024 * 1024 {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let mut found_in_file = false;
+        for (line_index, line) in text.lines().enumerate() {
+            for found in matcher.find_iter(line) {
+                if !found_in_file {
+                    files_with_matches += 1;
+                    found_in_file = true;
+                }
+                let column = line[..found.start()].chars().count() + 1;
+                hits.push(format!(
+                    "{}:{}:{}: {}",
+                    entry
+                        .path()
+                        .strip_prefix(root)
+                        .unwrap_or_else(|_| entry.path())
+                        .display(),
+                    line_index + 1,
+                    column,
+                    line.trim()
+                ));
+                if hits.len() >= 200 {
+                    break 'walker;
+                }
+            }
+        }
+    }
+    let match_count = hits.len();
+    let mut lines = vec![
+        format!("Root: {}", root.display()),
+        format!("Pattern: {pattern}"),
+        format!("Matches: {match_count} in {files_with_matches} files ({scanned} scanned)"),
+        String::new(),
+    ];
+    lines.extend(hits);
+    Ok(Outcome {
+        status: Some(format!("{match_count} matches")),
+        text: lines.join("\n"),
+        preview: Preview::None,
+    })
+}
+
+/// file：单文件解析（魔数/编码/行字数/SHA-256，复用 qraft-core 实现）。
+fn folder_inspect(path: &Path, values: &Values) -> Result<Outcome, String> {
+    if !path.is_file() {
+        return Err("file mode requires a single file / 单文件模式需要选择文件".to_string());
+    }
+    let mut params = std::collections::HashMap::new();
+    params.insert("mode".to_string(), Value::String("file".to_string()));
+    params.insert(
+        "include_hidden".to_string(),
+        Value::Bool(param_bool(values, "include_hidden")),
+    );
+    let output = crate::tools::backend::run(
+        "folder_analyzer",
+        None,
+        Some(&path.display().to_string()),
+        params,
+    )?;
+    let mut text = output.text;
+    if let Some(extra) = output.extra {
+        text.push_str("\n\n");
+        text.push_str(&serde_json::to_string_pretty(&extra).unwrap_or_else(|_| extra.to_string()));
+    }
+    Ok(Outcome {
+        text,
+        status: Some(format!(
+            "{} B",
+            std::fs::metadata(path).map_or(0, |meta| meta.len())
+        )),
         preview: Preview::None,
     })
 }
@@ -634,4 +889,128 @@ pub fn video_to_gif(file: Option<&Path>, values: &Values) -> Result<Outcome, Str
 #[cfg(not(windows))]
 pub fn video_to_gif(_file: Option<&Path>, _values: &Values) -> Result<Outcome, String> {
     Err("video decoding uses Windows Media Foundation".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 4×2 PNG：左列红色不透明，右列绿色半透明。
+    fn tiny_png(path: &Path) {
+        let mut rgba = Vec::new();
+        for _ in 0..2 {
+            rgba.extend_from_slice(&[200, 10, 10, 255]);
+            rgba.extend_from_slice(&[10, 200, 10, 128]);
+            rgba.extend_from_slice(&[200, 10, 10, 255]);
+            rgba.extend_from_slice(&[10, 200, 10, 128]);
+        }
+        let mut out = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut out, 4, 2);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().expect("header");
+            writer.write_image_data(&rgba).expect("data");
+            writer.finish().expect("finish");
+        }
+        std::fs::write(path, out).expect("write png");
+    }
+
+    #[test]
+    fn image_convert_resizes_and_flattens_background() {
+        let dir =
+            std::env::temp_dir().join(format!("qraft-rune-image-convert-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("in.png");
+        tiny_png(&path);
+        let values = Values::from([
+            ("format", Value::from("jpeg")),
+            ("width", Value::from(2)),
+            ("height", Value::from(0)),
+            ("background", Value::from("#ff0000")),
+            ("quality", Value::from(90)),
+        ]);
+        let outcome = image_convert(Some(&path), &values).expect("convert");
+        assert!(outcome.text.contains("4 × 2 → 2 × 1"), "{}", outcome.text);
+        assert!(matches!(outcome.preview, Preview::File { .. }));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn folder_search_reports_matches() {
+        let dir =
+            std::env::temp_dir().join(format!("qraft-rune-folder-search-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(
+            dir.join("a.txt"),
+            "hello world
+second line
+",
+        )
+        .expect("a");
+        std::fs::write(
+            dir.join("b.rs"),
+            "// hello rust
+",
+        )
+        .expect("b");
+        let values = Values::from([
+            ("mode", Value::from("search")),
+            ("pattern", Value::from("hello")),
+            ("is_regex", Value::from(false)),
+            ("case_insensitive", Value::from(true)),
+            ("extensions", Value::from("")),
+            ("depth", Value::from(8)),
+        ]);
+        let outcome = folder_analyze(
+            Some(&dir),
+            &values,
+            &crate::tools::run::RunControl::detached(),
+        )
+        .expect("search");
+        assert!(outcome.text.contains("a.txt:1:1"), "{}", outcome.text);
+        assert!(outcome.text.contains("b.rs:1:4"), "{}", outcome.text);
+        assert_eq!(outcome.status.as_deref(), Some("2 matches"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn folder_file_mode_inspects_single_file() {
+        let dir =
+            std::env::temp_dir().join(format!("qraft-rune-folder-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("main.rs");
+        std::fs::write(
+            &path,
+            "fn main() {}
+",
+        )
+        .expect("write");
+        let values = Values::from([("mode", Value::from("file"))]);
+        let outcome = folder_analyze(
+            Some(&path),
+            &values,
+            &crate::tools::run::RunControl::detached(),
+        )
+        .expect("inspect");
+        assert!(outcome.text.contains("main.rs"), "{}", outcome.text);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn png_lossy_reports_colors() {
+        let dir = std::env::temp_dir().join(format!("qraft-rune-png-lossy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("in.png");
+        tiny_png(&path);
+        let values = Values::from([
+            ("mode", Value::from("lossy")),
+            ("colors", Value::from(16)),
+            ("dither", Value::from(false)),
+        ]);
+        let outcome = png_compress(Some(&path), &values).expect("compress");
+        assert!(outcome.text.contains("Mode: lossy"));
+        assert!(outcome.text.contains("Colors: 2"), "{}", outcome.text);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

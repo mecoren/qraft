@@ -44,6 +44,8 @@ pub mod office;
 pub mod password;
 #[path = "../../desktop-gpui/src/logic/pdf.rs"]
 pub mod pdf;
+/// PNG 有损量化（本壳自研，与 Tauri 中位切分同算法）。
+pub mod png_quant;
 #[path = "../../desktop-gpui/src/logic/sql_fmt.rs"]
 pub mod sql_fmt;
 #[path = "../../desktop-gpui/src/logic/ulid.rs"]

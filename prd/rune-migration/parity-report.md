@@ -1,7 +1,7 @@
 # desktop-rune 对齐度报告
 
 > 由 `node scripts/check-rune-parity.mjs --write` 生成，勿手改。
-> 版本 0.3.8 · 校验结果：**通过** · 生成于 2026-12-12T22:53:28.344Z
+> 版本 0.3.8 · 校验结果：**通过** · 生成于 2026-12-13T05:41:37.880Z
 
 ## 1. 工具覆盖
 
@@ -42,8 +42,18 @@
 | `Ctrl+O` | `o` | 有 |
 | `Ctrl+,` | `,` | 有 |
 | `Ctrl+S` | `s` | 有 |
+| `Ctrl+Shift+S` | `s` | 有 |
 | `Ctrl+W` | `w` | 有 |
+| `Ctrl+Shift+W` | `w` | 有 |
 | `Ctrl+N` | `n` | 有 |
+| `Ctrl+O` | `o` | 有 |
+| `Ctrl+Shift+T` | `t` | 有 |
+| `Ctrl+Tab` | `tab` | 有 |
+| `Ctrl+Shift+Tab` | `tab` | 有 |
+| `Alt+Left` | `left` | 有 |
+| `Alt+Right` | `right` | 有 |
+| `Shift+F7` | `f7` | 有 |
+| `Ctrl+Shift+U` | `u` | 有 |
 | `Ctrl+F` | `f` | 有 |
 | `Ctrl+D` | `d` | 有 |
 | `Ctrl+Shift+L` | `l` | 有 |

@@ -5,7 +5,7 @@
 
 use rune::{El, GrowthSpec, ScrollSpec, TextStyle, Tx, col, row};
 use rune_kit::shell::SplitPane;
-use rune_kit::{Kit, Markdown, ScrollBar as _, ScrollBarStyle, TextArea};
+use rune_kit::{Kit, Markdown, ScrollBar as _, ScrollBarStyle, SegmentedControl, TextArea};
 
 use crate::app::QraftApp;
 use crate::catalog::icons;
@@ -112,7 +112,16 @@ fn pdf_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang: L
                 doc.is_some(),
                 theme,
                 documents::export_pdf,
-            )),
+            ))
+            .child(header_button_tx(
+                "pdf-page-export",
+                bi(lang, "导出本页图片", "Export page image"),
+                &icons::Image,
+                doc.is_some() && state.pdf_page_png.is_some(),
+                theme,
+                documents::export_pdf_page,
+            ))
+            .child(pdf_zoom_control(state, kit)),
         Some(indicator),
     );
     let body = if let Some(doc) = doc {
@@ -162,6 +171,24 @@ fn pdf_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang: L
         ),
         theme,
     ))
+}
+
+/// PDF 缩放档位（75% / 100% / 150% / 200%）。
+fn pdf_zoom_control(state: &ToolState, kit: &Kit) -> El {
+    let zooms = [0.75_f32, 1.0, 1.5, 2.0];
+    let labels = ["75%", "100%", "150%", "200%"];
+    let current = zooms
+        .iter()
+        .position(|zoom| (*zoom - state.pdf_zoom).abs() < 0.01)
+        .unwrap_or(2);
+    SegmentedControl::new(&labels, Some(current))
+        .fit()
+        .on_pick(move |app: &mut QraftApp, index, _tx| {
+            if let Some(zoom) = zooms.get(index) {
+                documents::set_pdf_zoom(app, *zoom);
+            }
+        })
+        .build(kit)
 }
 
 fn pdf_pages_pane(
@@ -1341,7 +1368,7 @@ fn pick_office(app: &mut QraftApp, tx: &mut Tx) {
     );
 }
 
-fn pick_markdown(app: &mut QraftApp, tx: &mut Tx) {
+pub fn pick_markdown(app: &mut QraftApp, tx: &mut Tx) {
     pick_document(
         app,
         tx,

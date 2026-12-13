@@ -1,19 +1,26 @@
-//! 32px 自绘标题栏：品牌、当前工具标题与窗控留白。
+//! 32px 自绘标题栏：品牌、工具菜单（文本/Markdown 编辑器）、当前工具标题与窗控留白。
 //!
-//! 与 GPUI 版一致：标题栏只放品牌与居中工具名；侧栏开关与搜索框在侧栏
-//! 52px 头部（见 `ui/sidebar.rs`）。中段标题绝对居中；Windows 窗控由 rune
-//! 绘制，视图用 `chrome_insets` 让位。
+//! 与 GPUI/Tauri 版一致：品牌右侧仅在文本编辑器 / Markdown 编辑器显示
+//! 「文件 / 视图」菜单；中段标题绝对居中；Windows 窗控由 rune 绘制，
+//! 视图用 `chrome_insets` 让位。
 
-use rune::{Cx, El, TextStyle, col, row};
+use rune::{Cx, El, TextStyle, Tx, col, row};
+use rune_kit::{Kit, Menu, MenuItem};
 
-use crate::app::{Page, QraftApp};
+use crate::app::{Page, QraftApp, TitlebarMenu};
 use crate::catalog;
 use crate::catalog::icons;
+use crate::i18n::bi;
 use crate::theme::Theme;
 use crate::ui::{CAPTION_INSET, TITLEBAR_HEIGHT, glyph};
-use rune_kit::Kit;
 
-pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, cx: &Cx<QraftApp>) -> El {
+pub fn render(
+    app: &QraftApp,
+    theme: &Theme,
+    kit: &Kit,
+    cx: &Cx<QraftApp>,
+    layers: &mut Vec<El>,
+) -> El {
     let lang = app.lang;
     let insets = cx.chrome_insets();
     let trailing = insets
@@ -21,6 +28,7 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, cx: &Cx<QraftApp>) -> E
         .max(if cfg!(windows) { CAPTION_INSET } else { 0.0 });
 
     let brand = row()
+        .key("titlebar-brand")
         .h_full()
         .items_center()
         .gap(6.0)
@@ -81,6 +89,76 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, cx: &Cx<QraftApp>) -> E
         rune::el()
     };
 
+    let show_menus = !app.popout
+        && app.page == Page::Tool
+        && matches!(app.current_tool, Some("text_editor" | "markdown_editor"));
+
+    let mut left = row()
+        .key("titlebar-left")
+        .h_full()
+        .items_center()
+        .gap(6.0)
+        .pl(12.0)
+        .pr(8.0)
+        .child(brand);
+    if show_menus {
+        let trigger = |key: &'static str, label: &'static str, menu: TitlebarMenu| {
+            row()
+                .key(key)
+                .role("button")
+                .label(label)
+                .focusable(true)
+                .h(24.0)
+                .px(8.0)
+                .center()
+                .radius(4.0)
+                .cursor(rune::Cursor::Pointer)
+                .hover(theme.foreground.alpha(0.08))
+                .on_press(move |app: &mut QraftApp| {
+                    app.titlebar_menu = if app.titlebar_menu == Some(menu) {
+                        None
+                    } else {
+                        Some(menu)
+                    };
+                })
+                .child(
+                    rune::text(label.to_string())
+                        .font(TextStyle::new(12.0, 400.0))
+                        .color(theme.muted_foreground),
+                )
+        };
+        if app.current_tool == Some("markdown_editor") {
+            let menu = markdown_file_menu(app, lang);
+            left = left.child(
+                menu.trigger(trigger(
+                    "titlebar-menu-file",
+                    bi(lang, "文件", "File"),
+                    TitlebarMenu::File,
+                ))
+                .build(kit, layers),
+            );
+        } else {
+            let file = file_menu(app, lang);
+            left = left.child(
+                file.trigger(trigger(
+                    "titlebar-menu-file",
+                    bi(lang, "文件", "File"),
+                    TitlebarMenu::File,
+                ))
+                .build(kit, layers),
+            );
+            let view = view_menu(app, lang);
+            left = left.child(
+                view.trigger(trigger(
+                    "titlebar-menu-view",
+                    bi(lang, "视图", "View"),
+                    TitlebarMenu::View,
+                ))
+                .build(kit, layers),
+            );
+        }
+    }
+
     col()
         .key("titlebar")
         .w_full()
@@ -93,17 +171,228 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, cx: &Cx<QraftApp>) -> E
             row()
                 .h_full()
                 .items_center()
-                .child(
-                    row()
-                        .h_full()
-                        .items_center()
-                        .gap(6.0)
-                        .pl(12.0)
-                        .pr(8.0)
-                        .child(brand),
-                )
-                .child(rune::el().grow(1.0).h_full())
+                .child(left)
+                .child(rune::el().key("titlebar-spacer").grow(1.0).h_full())
                 .child(popout)
-                .child(rune::el().w(trailing).h_full()),
+                .child(rune::el().key("titlebar-inset").w(trailing).h_full()),
         )
+}
+
+/// 菜单项快捷键列；未绑定显示为空。
+fn chord(app: &QraftApp, action: &str) -> String {
+    let value = app.prefs.shortcut(action);
+    if value.is_empty() {
+        return String::new();
+    }
+    let canonical = value
+        .parse::<rune::Shortcut>()
+        .map_or_else(|_| value.clone(), |shortcut| shortcut.to_string());
+    // 菜单按 Tauri `MenubarShortcut` 习惯显示 Ctrl+Shift+S / Esc / F7。
+    canonical
+        .split('+')
+        .map(|part| match part {
+            "ctrl" => "Ctrl".to_string(),
+            "alt" => "Alt".to_string(),
+            "shift" => "Shift".to_string(),
+            "super" => "Super".to_string(),
+            "escape" => "Esc".to_string(),
+            "enter" => "Enter".to_string(),
+            "tab" => "Tab".to_string(),
+            "comma" => ",".to_string(),
+            "period" => ".".to_string(),
+            "slash" => "/".to_string(),
+            "backspace" => "Backspace".to_string(),
+            "delete" => "Delete".to_string(),
+            "up" => "Up".to_string(),
+            "down" => "Down".to_string(),
+            "left" => "Left".to_string(),
+            "right" => "Right".to_string(),
+            key if key.len() == 1 => key.to_uppercase(),
+            key if key.starts_with('f') && key.len() > 1 => key.to_uppercase(),
+            other => other.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+fn item(label: &str, action: &str, app: &QraftApp) -> MenuItem {
+    let item = MenuItem::new(label.to_string()).key(format!("titlebar-item-{action}"));
+    let combo = chord(app, action);
+    if combo.is_empty() {
+        item
+    } else {
+        item.shortcut(combo)
+    }
+}
+
+/// 文本编辑器「文件」菜单（与 GPUI/Tauri 可用项一致）。
+fn file_menu(app: &QraftApp, lang: crate::i18n::Lang) -> Menu {
+    let open = app.titlebar_menu == Some(TitlebarMenu::File);
+    Menu::new("titlebar-file")
+        .label(bi(lang, "文件", "File"))
+        .open(open)
+        .min_width(220.0)
+        .on_close(|app: &mut QraftApp| {
+            if app.titlebar_menu == Some(TitlebarMenu::File) {
+                app.titlebar_menu = None;
+            }
+        })
+        .item(
+            item(bi(lang, "新建", "New"), "new_file", app)
+                .icon(&icons::FilePlus)
+                .on_select(|app: &mut QraftApp| {
+                    app.titlebar_menu = None;
+                    crate::tools::editor::new_tab(app);
+                }),
+        )
+        .item(
+            item(bi(lang, "打开…", "Open…"), "open_file", app)
+                .icon(&icons::FolderOpen)
+                .on_select_tx(|app: &mut QraftApp, tx: &mut Tx| {
+                    app.titlebar_menu = None;
+                    app.open_file_dialog(tx);
+                }),
+        )
+        .item(
+            MenuItem::new(bi(lang, "打开文件夹…", "Open folder…"))
+                .key("titlebar-item-open-folder")
+                .icon(&icons::Folder)
+                .on_select_tx(|app: &mut QraftApp, tx: &mut Tx| {
+                    app.titlebar_menu = None;
+                    crate::tools::editor::open_folder(app, tx);
+                }),
+        )
+        .separator()
+        .item(
+            item(bi(lang, "保存", "Save"), "save_file", app).on_select_tx(
+                |app: &mut QraftApp, tx: &mut Tx| {
+                    app.titlebar_menu = None;
+                    crate::tools::editor::save_active(app, tx);
+                },
+            ),
+        )
+        .item(
+            item(bi(lang, "全部保存", "Save all"), "save_all", app).on_select_tx(
+                |app: &mut QraftApp, tx: &mut Tx| {
+                    app.titlebar_menu = None;
+                    crate::tools::editor::save_all(app, tx);
+                },
+            ),
+        )
+        .separator()
+        .item(
+            item(bi(lang, "关闭", "Close"), "close_editor", app).on_select(|app: &mut QraftApp| {
+                app.titlebar_menu = None;
+                let index = app.editor.active;
+                crate::tools::editor::request_close(app, index);
+            }),
+        )
+        .item(
+            item(bi(lang, "全部关闭", "Close all"), "close_all_editors", app).on_select(
+                |app: &mut QraftApp| {
+                    app.titlebar_menu = None;
+                    crate::tools::editor::close_all_editors(app);
+                },
+            ),
+        )
+}
+
+/// Markdown 编辑器「文件」菜单。
+fn markdown_file_menu(app: &QraftApp, lang: crate::i18n::Lang) -> Menu {
+    let open = app.titlebar_menu == Some(TitlebarMenu::File);
+    Menu::new("titlebar-markdown-file")
+        .label(bi(lang, "文件", "File"))
+        .open(open)
+        .min_width(220.0)
+        .on_close(|app: &mut QraftApp| {
+            if app.titlebar_menu == Some(TitlebarMenu::File) {
+                app.titlebar_menu = None;
+            }
+        })
+        .item(
+            MenuItem::new(bi(lang, "新建文档", "New document"))
+                .key("titlebar-md-new")
+                .icon(&icons::FilePlus)
+                .on_select(|app: &mut QraftApp| {
+                    app.titlebar_menu = None;
+                    crate::tools::documents::new_markdown(app);
+                }),
+        )
+        .item(
+            item(bi(lang, "打开…", "Open…"), "open_file", app)
+                .icon(&icons::FolderOpen)
+                .on_select_tx(|app: &mut QraftApp, tx: &mut Tx| {
+                    app.titlebar_menu = None;
+                    crate::ui::documents::pick_markdown(app, tx);
+                }),
+        )
+        .separator()
+        .item(
+            item(bi(lang, "保存", "Save"), "save_file", app)
+                .icon(&icons::Save)
+                .on_select_tx(|app: &mut QraftApp, tx: &mut Tx| {
+                    app.titlebar_menu = None;
+                    crate::tools::documents::save_markdown(app, tx, false);
+                }),
+        )
+        .item(
+            MenuItem::new(bi(lang, "另存为…", "Save as…"))
+                .key("titlebar-md-save-as")
+                .icon(&icons::SaveAll)
+                .on_select_tx(|app: &mut QraftApp, tx: &mut Tx| {
+                    app.titlebar_menu = None;
+                    crate::tools::documents::save_markdown(app, tx, true);
+                }),
+        )
+        .separator()
+        .item(
+            MenuItem::new(bi(lang, "导出 HTML…", "Export HTML…"))
+                .key("titlebar-md-export-html")
+                .icon(&icons::FileCode)
+                .on_select_tx(|app: &mut QraftApp, tx: &mut Tx| {
+                    app.titlebar_menu = None;
+                    crate::tools::documents::export_markdown_html(app, tx);
+                }),
+        )
+        .separator()
+        .item(
+            MenuItem::new(bi(lang, "关闭文档", "Close document"))
+                .key("titlebar-md-close")
+                .on_select(|app: &mut QraftApp| {
+                    app.titlebar_menu = None;
+                    crate::tools::documents::close_markdown(app);
+                }),
+        )
+}
+
+/// 文本编辑器「视图」菜单：左栏显示开关。
+fn view_menu(app: &QraftApp, lang: crate::i18n::Lang) -> Menu {
+    let open = app.titlebar_menu == Some(TitlebarMenu::View);
+    let visible = app.editor.sidebar_visible;
+    let label = if visible {
+        bi(lang, "隐藏侧栏", "Hide sidebar")
+    } else {
+        bi(lang, "显示侧栏", "Show sidebar")
+    };
+    let combo = chord(app, "toggle_editor_sidebar");
+    let mut entry = MenuItem::new(label.to_string())
+        .key("titlebar-view-sidebar")
+        .checked(visible)
+        .on_select(|app: &mut QraftApp| {
+            app.titlebar_menu = None;
+            crate::tools::editor::toggle_sidebar(app);
+        });
+    if !combo.is_empty() {
+        entry = entry.shortcut(combo);
+    }
+    Menu::new("titlebar-view")
+        .label(bi(lang, "视图", "View"))
+        .open(open)
+        .min_width(200.0)
+        .on_close(|app: &mut QraftApp| {
+            if app.titlebar_menu == Some(TitlebarMenu::View) {
+                app.titlebar_menu = None;
+            }
+        })
+        .item(entry)
 }

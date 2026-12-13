@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::logic;
 use crate::tools::backend;
 use crate::tools::media;
-use crate::tools::{Outcome, Preview};
+use crate::tools::{CompareBlock, CompareKind, CompareOutput, CompareRow, Outcome, Preview};
 
 type Values = std::collections::BTreeMap<&'static str, Value>;
 
@@ -146,7 +146,7 @@ pub fn execute_controlled(
         "image_metadata" => media::image_metadata(file, input),
         "image_converter" => media::image_convert(file, values),
         "png_compressor" => media::png_compress(file, values),
-        "folder_analyzer" => media::folder_analyze(file, values),
+        "folder_analyzer" => media::folder_analyze(file, values, control),
         "certificate_decoder" => media::certificate(file, input),
         "public_key_decoder" => media::public_key(file, input),
         "color_blindness_simulator" => media::color_blindness(file, values),
@@ -490,6 +490,7 @@ fn basic_auth(input: &str, values: &Values) -> Result<Outcome, String> {
     ok(logic::basic_auth::encode(user, password))
 }
 
+#[allow(clippy::format_push_string)]
 fn regex(input: &str, values: &Values, replace: bool) -> Result<Outcome, String> {
     let pattern = param_str(values, "pattern");
     let mut flags = String::new();
@@ -513,24 +514,140 @@ fn regex(input: &str, values: &Values, replace: bool) -> Result<Outcome, String>
         let regex = build_regex(pattern, &flags)?;
         return ok(regex.replace_all(input, replacement).to_string());
     }
-    let output = backend::run_text(
-        "regex_tester",
-        input,
-        &[
-            ("pattern", Value::String(pattern.to_string())),
-            ("flags", Value::String(flags)),
-        ],
-    )?;
-    let mut out = output.text;
-    if let Some(matches) = output
-        .extra
-        .as_ref()
-        .and_then(|extra| extra.get("matches"))
-        .and_then(Value::as_array)
-    {
-        out = format!("{} matches\n{}", matches.len(), out);
+    if input.len() > 1024 * 1024 {
+        return Err("input is larger than 1 MiB; narrow it before testing".to_string());
     }
-    ok(out)
+    let regex = build_regex(pattern, &flags)?;
+    let count = regex.find_iter(input).count();
+    let mut out = String::new();
+    out.push_str(&format!(
+        "Pattern: /{pattern}/{flags}   {count} {}\n\n",
+        if count == 1 { "match" } else { "matches" }
+    ));
+    if count > 0 {
+        out.push_str("#    position      line:col   match                          captures\n");
+        out.push_str(
+            "---  ------------  --------  -----------------------------  --------------\n",
+        );
+        for (index, caps) in regex.captures_iter(input).enumerate() {
+            if index >= 500 {
+                out.push_str(&format!("... {} more matches\n", count - 500));
+                break;
+            }
+            let Some(full) = caps.get(0) else {
+                continue;
+            };
+            let (line, column) = line_col(input, full.start());
+            let matched = one_line(full.as_str(), 60);
+            let mut groups = Vec::new();
+            for group_index in 1..caps.len() {
+                let Some(value) = caps.get(group_index) else {
+                    continue;
+                };
+                let name = regex
+                    .capture_names()
+                    .nth(group_index)
+                    .flatten()
+                    .map_or_else(|| group_index.to_string(), ToString::to_string);
+                groups.push(format!("{name}={}", one_line(value.as_str(), 24)));
+            }
+            out.push_str(&format!(
+                "{:<3}  {:<12}  {:<8}  {:<29}  {}\n",
+                index + 1,
+                format!("{}..{}", full.start(), full.end()),
+                format!("{line}:{column}"),
+                matched,
+                groups.join("; ")
+            ));
+        }
+    } else {
+        out.push_str("No matches.\n");
+    }
+    let codegen = param_str(values, "codegen");
+    if !codegen.is_empty() && codegen != "none" {
+        out.push_str("\n\n");
+        out.push_str(&regex_snippet(codegen, pattern, &flags));
+        out.push('\n');
+    }
+    Ok(Outcome {
+        text: out,
+        status: Some(format!("{count} matches")),
+        preview: Preview::None,
+    })
+}
+
+/// 1-based 行号与列号（列按字符计）。
+fn line_col(text: &str, offset: usize) -> (usize, usize) {
+    let before = &text[..offset.min(text.len())];
+    let line = before.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let column = before.rfind('\n').map_or_else(
+        || before.chars().count(),
+        |index| before[index + 1..].chars().count(),
+    ) + 1;
+    (line, column)
+}
+
+/// 单行展示：换行/制表转义并按字符截断。
+fn one_line(text: &str, limit: usize) -> String {
+    let mut flat = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\n' => flat.push_str("\\n"),
+            '\r' => flat.push_str("\\r"),
+            '\t' => flat.push_str("\\t"),
+            _ => flat.push(ch),
+        }
+    }
+    if flat.chars().count() > limit {
+        let mut truncated: String = flat.chars().take(limit).collect();
+        truncated.push('…');
+        return truncated;
+    }
+    flat
+}
+
+/// 生成 Rust / JavaScript / Python 的正则调用片段。
+fn regex_snippet(language: &str, pattern: &str, flags: &str) -> String {
+    let literal = serde_json::to_string(pattern).unwrap_or_else(|_| format!("\"{pattern}\""));
+    match language {
+        "rust" => format!(
+            "// Rust (regex crate)\nlet re = regex::RegexBuilder::new({literal})\n    .case_insensitive({})\n    .multi_line({})\n    .dot_matches_new_line({})\n    .ignore_whitespace({})\n    .build()?;\nfor caps in re.captures_iter(input) {{\n    println!(\"{{:?}}\", caps.get(0).map(|m| m.as_str()));\n}}",
+            flags.contains('i'),
+            flags.contains('m'),
+            flags.contains('s'),
+            flags.contains('x')
+        ),
+        "javascript" => format!(
+            "// JavaScript (x flag is not supported)\nconst re = new RegExp({literal}, \"{}{}{}\");\nfor (const match of input.matchAll(re)) {{\n  console.log(match[0]);\n}}",
+            if flags.contains('i') { "i" } else { "" },
+            if flags.contains('m') { "m" } else { "" },
+            if flags.contains('s') { "s" } else { "" }
+        ),
+        "python" => {
+            let mut py_flags = Vec::new();
+            if flags.contains('i') {
+                py_flags.push("re.IGNORECASE");
+            }
+            if flags.contains('m') {
+                py_flags.push("re.MULTILINE");
+            }
+            if flags.contains('s') {
+                py_flags.push("re.DOTALL");
+            }
+            if flags.contains('x') {
+                py_flags.push("re.VERBOSE");
+            }
+            let flags = if py_flags.is_empty() {
+                "0".to_string()
+            } else {
+                py_flags.join(" | ")
+            };
+            format!(
+                "# Python\nimport re\npattern = re.compile({literal}, {flags})\nfor match in pattern.finditer(text):\n    print(match.group(0))"
+            )
+        }
+        _ => String::new(),
+    }
 }
 
 fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
@@ -547,6 +664,27 @@ fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
 fn json_format(input: &str, values: &Values, minify: bool) -> Result<Outcome, String> {
     if input.trim().is_empty() {
         return ok("");
+    }
+    let query = param_str(values, "jsonpath").trim();
+    if !query.is_empty() {
+        use jsonpath_rust::JsonPath as _;
+        let value: Value =
+            serde_json::from_str(input).map_err(|error| format!("JSON 解析失败: {error}"))?;
+        let found = value
+            .query(query)
+            .map_err(|error| format!("JSONPath 表达式错误: {error}"))?;
+        let result = Value::Array(found.into_iter().cloned().collect());
+        let text = serde_json::to_string_pretty(&result)
+            .map_err(|error| format!("JSON 序列化失败: {error}"))?;
+        return Ok(Outcome {
+            status: Some(format!(
+                "{} {}",
+                result.as_array().map_or(0, Vec::len),
+                "results"
+            )),
+            text,
+            preview: Preview::None,
+        });
     }
     let indent = param_str(values, "indent");
     let use_tabs = indent == "tab";
@@ -1385,21 +1523,14 @@ fn duplicates(input: &str, values: &Values) -> Result<Outcome, String> {
     })
 }
 
+/// 双栏比较最大行数；超过后退回统一 diff 文本（避免每帧构建上万行元素）。
+const COMPARE_ROW_LIMIT: usize = 4000;
+
+/// 文本比较：输出带符号的统一 diff 文本；双栏数据由 `build_compare` 单独提供。
 fn text_compare(input: &str, values: &Values) -> Result<Outcome, String> {
     use similar::{ChangeTag, TextDiff};
-    let (a, b) = input
-        .split_once("\n---\n")
-        .ok_or_else(|| "separate the two texts with a line containing ---".to_string())?;
-    let (a, b) = if param_bool(values, "ignore_whitespace") {
-        (normalize_ws(a), normalize_ws(b))
-    } else {
-        (a.to_string(), b.to_string())
-    };
-    let (a, b) = if param_bool(values, "ignore_case") {
-        (a.to_lowercase(), b.to_lowercase())
-    } else {
-        (a, b)
-    };
+    let (a, b) = split_compare_input(input)?;
+    let (a, b) = normalize_compare(&a, &b, values);
     let diff = TextDiff::from_lines(&a, &b);
     let mut out = String::new();
     let mut added = 0;
@@ -1429,8 +1560,177 @@ fn text_compare(input: &str, values: &Values) -> Result<Outcome, String> {
     })
 }
 
+fn split_compare_input(input: &str) -> Result<(String, String), String> {
+    let (a, b) = input
+        .split_once("\n---\n")
+        .ok_or_else(|| "separate the two texts with a line containing ---".to_string())?;
+    Ok((a.to_string(), b.to_string()))
+}
+
+fn normalize_compare(a: &str, b: &str, values: &Values) -> (String, String) {
+    let (a, b) = if param_bool(values, "ignore_whitespace") {
+        (normalize_ws(a), normalize_ws(b))
+    } else {
+        (a.to_string(), b.to_string())
+    };
+    if param_bool(values, "ignore_case") {
+        (a.to_lowercase(), b.to_lowercase())
+    } else {
+        (a, b)
+    }
+}
+
+/// 为文本比较构建双栏行与差异块（执行线程调用，结果与输出一起回写）。
+pub fn build_compare(input: &str, values: &Values) -> Option<CompareOutput> {
+    use similar::TextDiff;
+    let (a, b) = split_compare_input(input).ok()?;
+    let (a_cmp, b_cmp) = normalize_compare(&a, &b, values);
+    let diff = TextDiff::from_lines(&a_cmp, &b_cmp);
+    let degraded = diff.old_slices().len() + diff.new_slices().len() > COMPARE_ROW_LIMIT;
+    let (rows, blocks) = if degraded {
+        (Vec::new(), Vec::new())
+    } else {
+        compare_rows(&diff)
+    };
+    Some(CompareOutput {
+        rows,
+        blocks,
+        current: 0,
+        degraded,
+        original: a,
+        modified: b,
+    })
+}
+
+/// 把 `similar` 的 diff ops 展开成左右对齐的行，并记录差异块。
+fn compare_rows(diff: &similar::TextDiff<'_, '_, '_, str>) -> (Vec<CompareRow>, Vec<CompareBlock>) {
+    use similar::DiffOp;
+    let old = diff.old_slices();
+    let new = diff.new_slices();
+    let clean = |line: &str| line.trim_end_matches(['\n', '\r']).to_string();
+    let mut rows = Vec::new();
+    let mut blocks: Vec<CompareBlock> = Vec::new();
+    let push_block = |first: usize, last: usize, blocks: &mut Vec<CompareBlock>| {
+        if first > last {
+            return;
+        }
+        if let Some(previous) = blocks.last_mut()
+            && first <= previous.last + 1
+        {
+            previous.last = last;
+            return;
+        }
+        blocks.push(CompareBlock { first, last });
+    };
+    for op in diff.ops() {
+        let block_start = rows.len();
+        match *op {
+            DiffOp::Equal {
+                old_index,
+                new_index,
+                len,
+            } => {
+                for offset in 0..len {
+                    rows.push(CompareRow {
+                        left_no: Some(old_index + offset + 1),
+                        left: clean(old[old_index + offset]),
+                        right_no: Some(new_index + offset + 1),
+                        right: clean(new[new_index + offset]),
+                        kind: CompareKind::Equal,
+                    });
+                }
+            }
+            DiffOp::Delete {
+                old_index, old_len, ..
+            } => {
+                for offset in 0..old_len {
+                    rows.push(CompareRow {
+                        left_no: Some(old_index + offset + 1),
+                        left: clean(old[old_index + offset]),
+                        right_no: None,
+                        right: String::new(),
+                        kind: CompareKind::Delete,
+                    });
+                }
+                push_block(block_start, rows.len().saturating_sub(1), &mut blocks);
+            }
+            DiffOp::Insert {
+                new_index, new_len, ..
+            } => {
+                for offset in 0..new_len {
+                    rows.push(CompareRow {
+                        left_no: None,
+                        left: String::new(),
+                        right_no: Some(new_index + offset + 1),
+                        right: clean(new[new_index + offset]),
+                        kind: CompareKind::Insert,
+                    });
+                }
+                push_block(block_start, rows.len().saturating_sub(1), &mut blocks);
+            }
+            DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => {
+                for offset in 0..old_len.max(new_len) {
+                    let left = (offset < old_len)
+                        .then(|| (Some(old_index + offset + 1), clean(old[old_index + offset])));
+                    let right = (offset < new_len)
+                        .then(|| (Some(new_index + offset + 1), clean(new[new_index + offset])));
+                    rows.push(CompareRow {
+                        left_no: left.as_ref().and_then(|(no, _)| *no),
+                        left: left.map_or_else(String::new, |(_, text)| text),
+                        right_no: right.as_ref().and_then(|(no, _)| *no),
+                        right: right.map_or_else(String::new, |(_, text)| text),
+                        kind: CompareKind::Replace,
+                    });
+                }
+                push_block(block_start, rows.len().saturating_sub(1), &mut blocks);
+            }
+        }
+    }
+    (rows, blocks)
+}
+
+/// F7 / Shift+F7：在不同块之间移动（不依赖 UI，滚动由调用方处理）。
+pub fn compare_step(app: &mut crate::app::QraftApp, forward: bool) -> Option<usize> {
+    let state = app.tools.get_mut("text_compare")?;
+    let compare = state.compare.as_mut()?;
+    if compare.blocks.is_empty() {
+        return None;
+    }
+    let count = compare.blocks.len();
+    compare.current = if forward {
+        (compare.current + 1) % count
+    } else {
+        (compare.current + count - 1) % count
+    };
+    Some(compare.blocks[compare.current].first)
+}
+
+/// 生成可保存的 unified patch（UI 另存为用）。
+pub fn compare_patch(app: &crate::app::QraftApp) -> String {
+    use similar::TextDiff;
+    let Some(state) = app.tools.get("text_compare") else {
+        return String::new();
+    };
+    let Some(compare) = state.compare.as_ref() else {
+        return state.output_text.clone();
+    };
+    let diff = TextDiff::from_lines(&compare.original, &compare.modified);
+    let mut patch = diff.unified_diff();
+    patch.header("original", "modified");
+    patch.to_string()
+}
+
+/// 忽略空白：按行折叠连续空格（保留换行，避免行级 diff 退化成一整行）。
 fn normalize_ws(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    text.lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn json_repair(input: &str) -> Result<Outcome, String> {

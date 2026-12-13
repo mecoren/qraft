@@ -364,28 +364,63 @@ fn dropzone(
                 .color(theme.muted_foreground),
         );
     }
-    body = body.child(
-        row()
-            .items_center()
-            .gap(8.0)
-            .child(choose_file_button(picker, theme, lang, tool_id))
-            .child(if current.is_some() {
-                icon_action(
-                    &icons::X,
-                    bi(lang, "清除文件", "Clear file"),
-                    theme,
-                    move |app: &mut QraftApp| {
-                        app.tool_state(tool_id).file = None;
-                        if tool_id == "hash_calculator" {
-                            app.tool_state(tool_id)
-                                .set_value("source", serde_json::Value::String("text".to_string()));
+    let analyzer_file_mode = tool_id == "folder_analyzer" && state.str_value("mode") == "file";
+    let mut actions = row()
+        .items_center()
+        .gap(8.0)
+        .child(choose_file_button(picker, theme, lang, tool_id));
+    if analyzer_file_mode {
+        actions = actions.child(
+            row()
+                .key("choose-single-file")
+                .role("button")
+                .label(bi(lang, "选择文件", "Choose file").to_string())
+                .focusable(true)
+                .h(26.0)
+                .items_center()
+                .gap(6.0)
+                .px(10.0)
+                .radius(6.0)
+                .fill(theme.muted)
+                .border(1.0, theme.border)
+                .cursor(rune::Cursor::Pointer)
+                .hover(theme.foreground.alpha(0.05))
+                .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
+                    let options = FileDialogOptions {
+                        title: bi(app.lang, "选择文件", "Choose file").to_string(),
+                        ..FileDialogOptions::default()
+                    };
+                    tx.open_file(options, |app: &mut QraftApp, result, _tx| {
+                        if let Ok(Some(path)) = result {
+                            app.set_file("folder_analyzer", path);
                         }
-                    },
-                )
-            } else {
-                rune::el()
-            }),
-    );
+                    });
+                })
+                .child(glyph(&icons::FileText, 13.0, theme.muted_foreground))
+                .child(
+                    rune::text(bi(lang, "选择文件", "Choose file"))
+                        .font(ui::small())
+                        .color(theme.foreground),
+                ),
+        );
+    }
+    actions = actions.child(if current.is_some() {
+        icon_action(
+            &icons::X,
+            bi(lang, "清除文件", "Clear file"),
+            theme,
+            move |app: &mut QraftApp| {
+                app.tool_state(tool_id).file = None;
+                if tool_id == "hash_calculator" {
+                    app.tool_state(tool_id)
+                        .set_value("source", serde_json::Value::String("text".to_string()));
+                }
+            },
+        )
+    } else {
+        rune::el()
+    });
+    body = body.child(actions);
     col()
         .key("dropzone")
         .grow(1.0)
@@ -1241,6 +1276,444 @@ fn send_to_select(
     )
 }
 
+/// JSON 历史下拉：最近 10 条输入，点击载入并重新格式化。
+fn json_history_menu(
+    app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    layers: &mut Vec<El>,
+) -> El {
+    let mut menu = Menu::new("json-history")
+        .label(bi(lang, "JSON 历史", "JSON history"))
+        .open(state.json_history_open)
+        .min_width(320.0)
+        .on_close(|app: &mut QraftApp| {
+            app.tool_state("json_formatter").json_history_open = false;
+        });
+    for (index, entry) in app.prefs.json_history.iter().enumerate() {
+        let summary = entry
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .map_or_else(|| "{}".to_string(), |line| line.trim().to_string());
+        let summary = if summary.chars().count() > 64 {
+            summary.chars().take(64).collect::<String>() + "…"
+        } else {
+            summary
+        };
+        let text = entry.clone();
+        menu = menu.item(
+            MenuItem::new(summary)
+                .key(format!("json-history-{index}"))
+                .description(format!(
+                    "{} {}",
+                    entry.chars().count(),
+                    bi(lang, "字符", "chars")
+                ))
+                .on_select(move |app: &mut QraftApp| {
+                    let state = app.tool_state("json_formatter");
+                    state.input = rune::TextEdit::new(text.clone());
+                    state.json_history_open = false;
+                    tools::execute_current(app);
+                }),
+        );
+    }
+    let trigger = icon_action(&icons::Clock, bi(lang, "历史", "History"), theme, |app| {
+        let state = app.tool_state("json_formatter");
+        state.json_history_open = !state.json_history_open;
+    });
+    menu.trigger(trigger).build(kit, layers)
+}
+
+/// JSON 树形视图：可折叠节点 + 类型/长度标注；超过 2000 个节点截断。
+#[allow(clippy::unnecessary_wraps)]
+fn json_tree_card(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> Option<El> {
+    let value: serde_json::Value = serde_json::from_str(&state.output_text).ok()?;
+    let mut rows: Vec<El> = Vec::new();
+    let mut count = 0usize;
+    push_json_node(
+        "$",
+        "$",
+        &value,
+        0,
+        &state.json_tree_expanded,
+        &mut rows,
+        &mut count,
+        theme,
+        lang,
+    );
+    let header = card_header(
+        bi(lang, "JSON 树", "JSON tree").to_string(),
+        theme,
+        row().items_center().gap(2.0).child(
+            rune::text(format!("{count} {}", bi(lang, "节点", "nodes")))
+                .font(ui::small())
+                .color(theme.muted_foreground),
+        ),
+    );
+    Some(
+        col()
+            .key("output-card")
+            .h_full()
+            .min_h(0.0)
+            .w_full()
+            .child(header)
+            .child(
+                col()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .py(4.0)
+                    .scroll(ScrollSpec::default())
+                    .child(col().w_full().children(rows))
+                    .scroll_bar_styled(ui::scroll_style(kit, theme)),
+            )
+            .child(status_bar(stats(&state.output), theme, lang)),
+    )
+}
+
+/// 递归压入一个 JSON 节点；容器按 `expanded` 展开，根节点始终展开。
+#[allow(clippy::too_many_arguments)]
+fn push_json_node(
+    name: &str,
+    path: &str,
+    value: &serde_json::Value,
+    depth: usize,
+    expanded: &std::collections::BTreeSet<String>,
+    rows: &mut Vec<El>,
+    count: &mut usize,
+    theme: &Theme,
+    lang: Lang,
+) {
+    const LIMIT: usize = 2000;
+    if *count >= LIMIT {
+        return;
+    }
+    *count += 1;
+    let row_key = format!("json-node-{}", *count - 1);
+    let indent = (depth as f32).mul_add(14.0, 8.0);
+    let container_len = match value {
+        serde_json::Value::Object(map) => Some(map.len()),
+        serde_json::Value::Array(items) => Some(items.len()),
+        _ => None,
+    };
+    let is_container = container_len.is_some_and(|len| len > 0);
+    let open = depth == 0 || expanded.contains(path);
+    let mut row = rune::row()
+        .key(row_key)
+        .w_full()
+        .min_w(0.0)
+        .h(20.0)
+        .items_center()
+        .gap(2.0)
+        .pl(indent);
+    if is_container {
+        let toggle_path = path.to_string();
+        row = row
+            .cursor(rune::Cursor::Pointer)
+            .hover(theme.foreground.alpha(0.05))
+            .on_press(move |app: &mut QraftApp| {
+                let state = app.tool_state("json_formatter");
+                if !state.json_tree_expanded.remove(&toggle_path) {
+                    state.json_tree_expanded.insert(toggle_path.clone());
+                }
+            })
+            .child(glyph(
+                if open {
+                    &icons::ChevronDown
+                } else {
+                    &icons::ChevronRight
+                },
+                10.0,
+                theme.muted_foreground,
+            ));
+    } else {
+        row = row.child(rune::el().size(10.0, 10.0));
+    }
+    row = row
+        .child(
+            rune::text(name.to_string())
+                .font(TextStyle::new(11.5, 500.0).mono())
+                .color(theme.primary),
+        )
+        .child(
+            rune::text(if is_container {
+                match value {
+                    serde_json::Value::Object(map) => format!("{{{}}}", map.len()),
+                    serde_json::Value::Array(items) => format!("[{}]", items.len()),
+                    _ => String::new(),
+                }
+            } else {
+                json_scalar_preview(value, lang)
+            })
+            .font(TextStyle::new(11.5, 400.0).mono())
+            .color(match value {
+                serde_json::Value::String(_) => theme.success,
+                serde_json::Value::Number(_) => theme.warning,
+                serde_json::Value::Bool(_) => theme.info,
+                serde_json::Value::Null => theme.muted_foreground,
+                _ => theme.foreground,
+            })
+            .grow(1.0)
+            .truncate(),
+        );
+    rows.push(row);
+
+    if !is_container || !open {
+        return;
+    }
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, child) in map {
+                if *count >= LIMIT {
+                    rows.push(
+                        rune::text("…")
+                            .font(ui::small())
+                            .color(theme.muted_foreground),
+                    );
+                    return;
+                }
+                let child_path = format!("{path}.{key}");
+                push_json_node(
+                    &format!("\"{key}\""),
+                    &child_path,
+                    child,
+                    depth + 1,
+                    expanded,
+                    rows,
+                    count,
+                    theme,
+                    lang,
+                );
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (index, child) in items.iter().enumerate() {
+                if *count >= LIMIT {
+                    rows.push(
+                        rune::text("…")
+                            .font(ui::small())
+                            .color(theme.muted_foreground),
+                    );
+                    return;
+                }
+                let child_path = format!("{path}[{index}]");
+                push_json_node(
+                    &format!("[{index}]"),
+                    &child_path,
+                    child,
+                    depth + 1,
+                    expanded,
+                    rows,
+                    count,
+                    theme,
+                    lang,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn json_scalar_preview(value: &serde_json::Value, _lang: Lang) -> String {
+    match value {
+        serde_json::Value::String(text) => {
+            let mut flat = text.replace('\n', "\\n");
+            if flat.chars().count() > 80 {
+                flat = flat.chars().take(80).collect::<String>() + "…";
+            }
+            format!("\"{flat}\"")
+        }
+        other => other.to_string(),
+    }
+}
+
+/// 文本比较输出：等宽双栏行对齐视图（行号 + 变化底色 + 差异块导航/补丁导出）。
+fn compare_output_card(
+    state: &ToolState,
+    compare: &crate::tools::CompareOutput,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+) -> El {
+    let block_count = compare.blocks.len();
+    let current = compare.blocks.get(compare.current);
+    let mut actions = row().items_center().gap(2.0);
+    actions = actions
+        .child(icon_action_tx(
+            &icons::ChevronUp,
+            bi(lang, "上一处差异", "Previous change"),
+            theme,
+            |app: &mut QraftApp, tx: &mut Tx| {
+                if let Some(row) = crate::tools::run::compare_step(app, false) {
+                    tx.scroll_into_view(format!("compare-row-{row}"));
+                }
+            },
+        ))
+        .child(icon_action_tx(
+            &icons::ChevronDown,
+            bi(lang, "下一处差异", "Next change"),
+            theme,
+            |app: &mut QraftApp, tx: &mut Tx| {
+                if let Some(row) = crate::tools::run::compare_step(app, true) {
+                    tx.scroll_into_view(format!("compare-row-{row}"));
+                }
+            },
+        ))
+        .child(ghost_action_tx(
+            &icons::Download,
+            bi(lang, "导出补丁", "Export patch"),
+            !state.output_text.is_empty(),
+            theme,
+            |app: &mut QraftApp, tx: &mut Tx| {
+                let patch = crate::tools::run::compare_patch(app);
+                if patch.is_empty() {
+                    return;
+                }
+                let options = FileDialogOptions {
+                    title: bi(app.lang, "导出补丁", "Export patch").to_string(),
+                    file_name: Some("changes.patch".to_string()),
+                    ..FileDialogOptions::default()
+                }
+                .filter("Patch", &["patch", "diff"]);
+                tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+                    if let Ok(Some(path)) = result {
+                        if let Err(error) = std::fs::write(&path, &patch) {
+                            app.notify_error(
+                                bi(app.lang, "导出失败", "Export failed").to_string(),
+                                error.to_string(),
+                            );
+                        } else {
+                            app.notify(
+                                bi(app.lang, "已导出补丁", "Patch exported").to_string(),
+                                path.display().to_string(),
+                            );
+                        }
+                    }
+                });
+            },
+        ))
+        .child(ghost_action_tx(
+            &icons::Copy,
+            bi(lang, "复制", "Copy"),
+            !state.output_text.is_empty(),
+            theme,
+            |app: &mut QraftApp, tx| tools::copy_output(app, tx),
+        ));
+    if block_count > 0 {
+        actions = actions.child(
+            rune::text(format!(
+                "{} {} / {}",
+                bi(lang, "差异", "Change"),
+                compare.current + 1,
+                block_count
+            ))
+            .font(ui::small())
+            .color(theme.muted_foreground),
+        );
+    }
+    if let Some(status) = &state.status {
+        actions = actions.child(
+            rune::text(status.clone())
+                .font(TextStyle::new(11.5, 400.0))
+                .color(theme.muted_foreground),
+        );
+    }
+    let header = card_header(
+        bi(lang, "双栏比较", "Side-by-side").to_string(),
+        theme,
+        actions,
+    );
+
+    let mut list = col().w_full();
+    for (index, line) in compare.rows.iter().enumerate() {
+        let in_current = current.is_some_and(|block| index >= block.first && index <= block.last);
+        let left_fill = match line.kind {
+            crate::tools::CompareKind::Delete | crate::tools::CompareKind::Replace => {
+                if in_current {
+                    theme.diff_remove_emph
+                } else {
+                    theme.diff_remove_line
+                }
+            }
+            _ => rune::Color::TRANSPARENT,
+        };
+        let right_fill = match line.kind {
+            crate::tools::CompareKind::Insert | crate::tools::CompareKind::Replace => {
+                if in_current {
+                    theme.diff_add_emph
+                } else {
+                    theme.diff_add_line
+                }
+            }
+            _ => rune::Color::TRANSPARENT,
+        };
+        let cell = |no: Option<usize>, text: &str, fill: rune::Color, border: bool| {
+            let mut item = row().h(18.0).min_w(0.0).grow(1.0).items_center().fill(fill);
+            if border {
+                item = item.border_sides([0.0, 1.0, 0.0, 0.0], theme.border);
+            }
+            item.child(
+                rune::text(no.map_or_else(String::new, |no| no.to_string()))
+                    .font(TextStyle::new(10.5, 400.0).mono())
+                    .color(theme.muted_foreground)
+                    .w(34.0)
+                    .pr(6.0),
+            )
+            .child(
+                rune::text(text.to_string())
+                    .font(TextStyle::new(11.5, 400.0).mono())
+                    .color(theme.foreground)
+                    .grow(1.0)
+                    .truncate(),
+            )
+            .pl(6.0)
+        };
+        list = list.child(
+            row()
+                .key(format!("compare-row-{index}"))
+                .w_full()
+                .min_w(0.0)
+                .items_center()
+                .child(cell(line.left_no, &line.left, left_fill, true))
+                .child(cell(line.right_no, &line.right, right_fill, false)),
+        );
+    }
+    let body = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(list)
+        .scroll_bar_styled(ui::scroll_style(kit, theme));
+    let stats_row = row()
+        .w_full()
+        .h(20.0)
+        .items_center()
+        .px(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
+        .child(
+            rune::text(format!(
+                "{} {} · {} {}",
+                compare.rows.len(),
+                bi(lang, "行", "rows"),
+                compare.blocks.len(),
+                bi(lang, "处差异", "changes")
+            ))
+            .font(TextStyle::new(10.5, 400.0))
+            .color(theme.muted_foreground),
+        );
+    col()
+        .key("output-card")
+        .h_full()
+        .min_h(0.0)
+        .w_full()
+        .child(header)
+        .child(body)
+        .child(stats_row)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn output_card(
     app: &QraftApp,
@@ -1293,6 +1766,9 @@ fn output_card(
         actions = actions.child(action_button(run, theme, |app: &mut QraftApp| {
             tools::execute_current(app);
         }));
+    }
+    if tool_id == "json_formatter" && !app.prefs.json_history.is_empty() {
+        actions = actions.child(json_history_menu(app, state, theme, kit, lang, layers));
     }
     if let Preview::File {
         bytes,
@@ -1402,6 +1878,21 @@ fn output_card(
                 .color(theme.muted_foreground),
         );
     }
+
+    if tool_id == "text_compare"
+        && let Some(compare) = &state.compare
+        && !compare.degraded
+    {
+        return compare_output_card(state, compare, theme, kit, lang);
+    }
+
+    if tool_id == "json_formatter"
+        && state.str_value("view") == "tree"
+        && let Some(tree) = json_tree_card(state, theme, kit, lang)
+    {
+        return tree;
+    }
+
     let header = card_header(bi(lang, "输出", "Output").to_string(), theme, actions);
 
     if let Preview::Color(color) = &state.preview {
@@ -1497,12 +1988,16 @@ fn text_editor_panel(
 ) -> El {
     let open_list = open_editors_card(app, theme, kit);
     let card = editor_card(app, state, theme, kit, lang, body_height, layers);
-    row()
-        .h_full()
-        .min_h(0.0)
-        .w_full()
-        .child(open_list)
-        .child(card.grow(1.0))
+    if app.editor.sidebar_visible {
+        row()
+            .h_full()
+            .min_h(0.0)
+            .w_full()
+            .child(open_list)
+            .child(card.grow(1.0))
+    } else {
+        row().h_full().min_h(0.0).w_full().child(card)
+    }
 }
 
 fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
@@ -1515,6 +2010,7 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
     for (index, tab) in app.editor.tabs.iter().enumerate() {
         let active = index == app.editor.active;
         let dirty = tab.dirty(if active { active_text } else { None });
+        let tab_id = tab.id;
         let mut list_row = row()
             .key(format!("editor-tab-list-{index}"))
             .role("button")
@@ -1528,7 +2024,22 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             .px(6.0)
             .radius(4.0)
             .cursor(rune::Cursor::Pointer)
-            .child(glyph(&icons::FileCode, 13.0, theme.muted_foreground))
+            .on_secondary_press(move |app: &mut QraftApp, press, _tx: &mut Tx| {
+                app.tab_menu = Some((tab_id, press));
+            })
+            .child(glyph(
+                if tab.pinned {
+                    &icons::Pin
+                } else {
+                    &icons::FileCode
+                },
+                13.0,
+                if tab.pinned {
+                    theme.primary
+                } else {
+                    theme.muted_foreground
+                },
+            ))
             .child(
                 rune::text(tab.name.clone())
                     .font(ui::small())
@@ -1742,6 +2253,7 @@ fn editor_card(
     for (index, tab) in app.editor.tabs.iter().enumerate() {
         let active = index == app.editor.active;
         let dirty = tab.dirty(if active { Some(&active_text) } else { None });
+        let tab_id = tab.id;
         let mut tab_row = row()
             .key(format!("editor-tab-{index}"))
             .role("button")
@@ -1755,6 +2267,14 @@ fn editor_card(
             .px(8.0)
             .radius(5.0)
             .cursor(rune::Cursor::Pointer)
+            .on_secondary_press(move |app: &mut QraftApp, press, _tx: &mut Tx| {
+                app.tab_menu = Some((tab_id, press));
+            })
+            .child(if tab.pinned {
+                glyph(&icons::Pin, 11.0, theme.primary)
+            } else {
+                rune::el().size(0.0, 0.0)
+            })
             .child(
                 rune::text(tab.name.clone())
                     .font(ui::small())
@@ -1862,10 +2382,24 @@ fn editor_card(
             |app: &mut QraftApp, tx: &mut Tx| crate::tools::editor::save_active(app, tx),
         ))
         .child(icon_action_tx(
+            &icons::SaveAll,
+            bi(lang, "全部保存", "Save all"),
+            theme,
+            |app: &mut QraftApp, tx: &mut Tx| crate::tools::editor::save_all(app, tx),
+        ))
+        .child(icon_action_tx(
             &icons::Download,
             bi(lang, "另存为", "Save as"),
             theme,
             |app: &mut QraftApp, tx: &mut Tx| crate::tools::editor::save_as(app, tx),
+        ))
+        .child(icon_action(
+            &icons::RotateCcwClock,
+            bi(lang, "重开已关闭", "Reopen closed"),
+            theme,
+            |app: &mut QraftApp| {
+                crate::tools::editor::reopen_closed(app);
+            },
         ));
 
     let tabs = row()
@@ -1958,6 +2492,15 @@ fn editor_card(
                 bi(lang, "下一个", "Next"),
                 theme,
                 |app: &mut QraftApp| crate::tools::editor::find_step(app, true),
+            ))
+            .child(icon_action(
+                &icons::ListChecks,
+                bi(lang, "选择全部匹配", "Select all matches"),
+                theme,
+                |app: &mut QraftApp| {
+                    app.editor.find.open = true;
+                    crate::tools::editor::select_all_matches(app);
+                },
             ));
         if app.editor.find.show_replace {
             find_row = find_row.child(

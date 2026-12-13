@@ -162,7 +162,7 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
                         if is_pdf
                             && let (Some(handle), Some(path)) = (app_handle, state.file.clone())
                         {
-                            render_pdf_page_async(&handle, &path, 0);
+                            render_pdf_page_async(&handle, &path, 0, state.pdf_zoom);
                         }
                     }
                     Err(error) => {
@@ -296,18 +296,76 @@ pub fn show_pdf_page(app: &mut QraftApp, index: usize) {
     state.pdf_page_png = None;
     refresh_derived_text(state);
     let path = state.file.clone();
+    let zoom = state.pdf_zoom;
     if let (Some(handle), Some(path)) = (handle, path) {
-        render_pdf_page_async(&handle, &path, index);
+        render_pdf_page_async(&handle, &path, index, zoom);
     }
 }
 
+/// 切换 PDF 渲染缩放并重绘当前页。
+pub fn set_pdf_zoom(app: &mut QraftApp, zoom: f32) {
+    let index = {
+        let Some(state) = app.tools.get_mut("pdf_editor") else {
+            return;
+        };
+        state.pdf_zoom = zoom.clamp(0.5, 4.0);
+        state.page_index
+    };
+    show_pdf_page(app, index);
+}
+
+/// 导出当前页位图为 PNG。
+pub fn export_pdf_page(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("pdf_editor") else {
+        return;
+    };
+    let Some(bytes) = state.pdf_page_png.clone() else {
+        app.notify_error(
+            bi(app.lang, "页面尚未渲染", "Page is not rendered yet").to_string(),
+            String::new(),
+        );
+        return;
+    };
+    let default_name = state.file.as_ref().map_or_else(
+        || format!("page-{}.png", state.page_index + 1),
+        |path| {
+            path.file_stem().map_or_else(
+                || format!("page-{}.png", state.page_index + 1),
+                |stem| format!("{}-p{}.png", stem.to_string_lossy(), state.page_index + 1),
+            )
+        },
+    );
+    let options = FileDialogOptions {
+        title: bi(app.lang, "导出页面图片", "Export page image").to_string(),
+        file_name: Some(default_name),
+        ..FileDialogOptions::default()
+    }
+    .filter("PNG", &["png"]);
+    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+        let Ok(Some(path)) = result else {
+            return;
+        };
+        if let Err(error) = std::fs::write(&path, &bytes) {
+            app.notify_error(
+                bi(app.lang, "导出失败", "Export failed").to_string(),
+                error.to_string(),
+            );
+        } else {
+            app.notify(
+                bi(app.lang, "已导出", "Exported").to_string(),
+                path.display().to_string(),
+            );
+        }
+    });
+}
+
 /// 后台栅格化 PDF 当前页（纯 Rust `hayro`，不引入 `PDFium`）。
-fn render_pdf_page_async(handle: &rune::AppHandle<QraftApp>, path: &Path, index: usize) {
+fn render_pdf_page_async(handle: &rune::AppHandle<QraftApp>, path: &Path, index: usize, zoom: f32) {
     let worker = handle.clone();
     let path = path.to_path_buf();
     let spawned = rune::task::spawn("qraft pdf page render", move || {
         let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            render_pdf_page(&path, index)
+            render_pdf_page(&path, index, zoom)
         }));
         worker.update(move |app, tx| {
             let Some(state) = app.tools.get_mut("pdf_editor") else {
@@ -342,7 +400,7 @@ fn render_pdf_page_async(handle: &rune::AppHandle<QraftApp>, path: &Path, index:
     }
 }
 
-fn render_pdf_page(path: &Path, index: usize) -> Result<Vec<u8>, String> {
+fn render_pdf_page(path: &Path, index: usize, zoom: f32) -> Result<Vec<u8>, String> {
     use hayro::hayro_interpret::InterpreterSettings;
     use hayro::vello_cpu::color::palette::css::WHITE;
     use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
@@ -366,8 +424,8 @@ fn render_pdf_page(path: &Path, index: usize) -> Result<Vec<u8>, String> {
         &settings,
         &RenderSettings::default(),
         &PixmapSettings {
-            x_scale: 1.5,
-            y_scale: 1.5,
+            x_scale: zoom,
+            y_scale: zoom,
             bg_color: WHITE,
         },
     );
@@ -612,6 +670,103 @@ fn write_markdown(app: &mut QraftApp, path: PathBuf, text: String) {
     }
 }
 
+/// 新建 Markdown 文档；有未保存修改时拒绝清空，避免静默丢稿。
+pub fn new_markdown(app: &mut QraftApp) {
+    if markdown_dirty(app) {
+        app.notify_error(
+            bi(app.lang, "有未保存的修改", "Unsaved changes").to_string(),
+            bi(
+                app.lang,
+                "请先保存或另存为，再新建文档",
+                "Save or Save As before creating a new document",
+            )
+            .to_string(),
+        );
+        return;
+    }
+    if let Some(state) = app.tools.get_mut("markdown_editor") {
+        state.input = TextEdit::new("");
+        state.output = TextEdit::new("");
+        state.output_text.clear();
+        state.file = None;
+        state.saved_text.clear();
+        state.saved_mtime = None;
+        state.error = None;
+        state.status = None;
+    }
+}
+
+/// 关闭 Markdown 文档：有未保存修改时拒绝，否则清空并回到欢迎页。
+pub fn close_markdown(app: &mut QraftApp) {
+    if markdown_dirty(app) {
+        app.notify_error(
+            bi(app.lang, "有未保存的修改", "Unsaved changes").to_string(),
+            bi(
+                app.lang,
+                "请先保存或另存为，再关闭文档",
+                "Save or Save As before closing the document",
+            )
+            .to_string(),
+        );
+        return;
+    }
+    new_markdown(app);
+    app.open_page(crate::app::Page::Welcome);
+}
+
+/// 导出 Markdown 为独立 HTML 文件（表格/删除线/任务列表/脚注开启）。
+#[allow(clippy::needless_pass_by_ref_mut)] // 与工具条 `on_press` 回调签名一致
+pub fn export_markdown_html(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("markdown_editor") else {
+        return;
+    };
+    let source = state.input.text.clone();
+    let default_name = state.file.as_ref().map_or_else(
+        || "untitled.html".to_string(),
+        |path| {
+            path.file_stem().map_or_else(
+                || "untitled".to_string(),
+                |stem| stem.to_string_lossy().into_owned(),
+            ) + ".html"
+        },
+    );
+    let mut options = pulldown_cmark::Options::empty();
+    options.insert(pulldown_cmark::Options::ENABLE_TABLES);
+    options.insert(pulldown_cmark::Options::ENABLE_STRIKETHROUGH);
+    options.insert(pulldown_cmark::Options::ENABLE_TASKLISTS);
+    options.insert(pulldown_cmark::Options::ENABLE_FOOTNOTES);
+    let parser = pulldown_cmark::Parser::new_ext(&source, options);
+    let mut body = String::with_capacity(source.len() + 256);
+    pulldown_cmark::html::push_html(&mut body, parser);
+    let html = format!(
+        "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>\nbody{{max-width:860px;margin:2rem auto;padding:0 1rem;font:16px/1.7 system-ui,sans-serif;color:#1f2328;}}\npre{{overflow:auto;padding:1rem;background:#f6f8fa;border-radius:6px;}}\ncode{{font-family:ui-monospace,Consolas,monospace;}}\ntable{{border-collapse:collapse;}}td,th{{border:1px solid #d0d7de;padding:.35rem .6rem;}}\nblockquote{{margin:0;padding-left:1rem;border-left:4px solid #d0d7de;color:#57606a;}}\n</style>\n</head>\n<body>\n{body}</body>\n</html>\n",
+        title = default_name.trim_end_matches(".html"),
+        body = body
+    );
+    let options = FileDialogOptions {
+        title: bi(app.lang, "导出 Markdown HTML", "Export Markdown HTML").to_string(),
+        file_name: Some(default_name),
+        ..FileDialogOptions::default()
+    }
+    .filter("HTML", &["html"]);
+    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+        let Ok(Some(path)) = result else {
+            return;
+        };
+        if let Err(error) = std::fs::write(&path, &html) {
+            app.notify_error(
+                bi(app.lang, "导出失败", "Export failed").to_string(),
+                error.to_string(),
+            );
+        } else {
+            app.notify(
+                bi(app.lang, "已导出", "Exported").to_string(),
+                path.display().to_string(),
+            );
+        }
+    });
+}
+
 /// 解析 Markdown 预览块（仅测试使用；视图改由 rune-kit Markdown 渲染）。
 #[cfg(test)]
 #[must_use]
@@ -809,7 +964,7 @@ mod tests {
                 .map_or(0, |duration| duration.as_nanos())
         ));
         std::fs::write(&path, &bytes).expect("write pdf");
-        let png = render_pdf_page(&path, 0).expect("render page");
+        let png = render_pdf_page(&path, 0, 1.5).expect("render page");
         assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
         let _ = std::fs::remove_file(path);
     }

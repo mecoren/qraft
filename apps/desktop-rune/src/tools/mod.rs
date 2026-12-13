@@ -54,6 +54,46 @@ pub struct Outcome {
     pub preview: Preview,
 }
 
+/// 双栏比较的一行；左侧/右侧为空表示该侧没有对应行。
+#[derive(Clone, Debug)]
+pub struct CompareRow {
+    pub left_no: Option<usize>,
+    pub left: String,
+    pub right_no: Option<usize>,
+    pub right: String,
+    pub kind: CompareKind,
+}
+
+/// 行变化类型（决定底色）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompareKind {
+    Equal,
+    Insert,
+    Delete,
+    Replace,
+}
+
+/// 一处差异块（F7 导航单位）：`first..=last` 行下标。
+#[derive(Clone, Debug)]
+pub struct CompareBlock {
+    pub first: usize,
+    pub last: usize,
+}
+
+/// 文本比较的双栏视图数据。
+#[derive(Clone, Debug, Default)]
+pub struct CompareOutput {
+    pub rows: Vec<CompareRow>,
+    pub blocks: Vec<CompareBlock>,
+    /// 当前差异块下标。
+    pub current: usize,
+    /// 行数超过阈值时为 true，UI 退回统一 diff 文本。
+    pub degraded: bool,
+    /// 生成补丁用的原始正文（A/B 归一化前的原文）。
+    pub original: String,
+    pub modified: String,
+}
+
 /// JSON 类工具的多文档标签快照。
 #[derive(Clone, Debug, Default)]
 pub struct DocumentTab {
@@ -63,6 +103,7 @@ pub struct DocumentTab {
 }
 
 /// 单个工具的会话状态。
+#[allow(clippy::struct_excessive_bools)]
 pub struct ToolState {
     pub id: &'static str,
     /// 文件类工具的输入路径（图片 / PDF / 视频 / 文件夹）。
@@ -91,6 +132,8 @@ pub struct ToolState {
     pub page_index: usize,
     /// PDF 当前页的位图（PNG 字节）。
     pub pdf_page_png: Option<Vec<u8>>,
+    /// PDF 渲染缩放（0.75 / 1.0 / 1.5 / 2.0）。
+    pub pdf_zoom: f32,
     pub sheet_index: usize,
     pub slide_index: usize,
     /// Markdown 最近一次保存的正文（脏标记）。
@@ -112,6 +155,12 @@ pub struct ToolState {
     /// JSON 类工具的多文档标签。
     pub docs: Vec<DocumentTab>,
     pub active_doc: usize,
+    /// 文本比较的双栏视图数据。
+    pub compare: Option<CompareOutput>,
+    /// JSON 树形视图已展开的节点路径（`$.a.b` / `$[0]`）。
+    pub json_tree_expanded: std::collections::BTreeSet<String>,
+    /// JSON 历史下拉是否展开。
+    pub json_history_open: bool,
 }
 
 impl ToolState {
@@ -169,6 +218,7 @@ impl ToolState {
             document_ext: String::new(),
             page_index: 0,
             pdf_page_png: None,
+            pdf_zoom: 1.5,
             sheet_index: 0,
             slide_index: 0,
             saved_text: String::new(),
@@ -188,6 +238,9 @@ impl ToolState {
                 Vec::new()
             },
             active_doc: 0,
+            compare: None,
+            json_tree_expanded: std::collections::BTreeSet::new(),
+            json_history_open: false,
         }
     }
 
@@ -433,12 +486,17 @@ pub fn execute_current(app: &mut QraftApp) {
         let started = Instant::now();
         let control = run::RunControl::new(Arc::clone(&cancel), Arc::clone(&progress));
         let result = run::execute_controlled(tool_id, &input, &values, file.as_deref(), &control);
+        let compare = if tool_id == "text_compare" && result.is_ok() {
+            run::build_compare(&input, &values)
+        } else {
+            None
+        };
         let duration_ms = started.elapsed().as_millis() as u64;
         if let Ok(outcome) = &result {
             prefs::append_history(tool_id, &input, &outcome.text, duration_ms);
         }
         if let Some(handle) = handle {
-            apply_result(&handle, tool_id, token, result);
+            apply_result(&handle, tool_id, token, result, compare);
         }
     });
     if spawned.is_err()
@@ -456,6 +514,7 @@ fn apply_result(
     tool_id: &'static str,
     token: u64,
     result: Result<Outcome, String>,
+    compare: Option<CompareOutput>,
 ) {
     handle.update(move |app, tx| {
         let Some(state) = app.tools.get_mut(tool_id) else {
@@ -473,7 +532,12 @@ fn apply_result(
                 state.output = TextEdit::new(outcome.text);
                 state.status = outcome.status;
                 state.preview = outcome.preview;
+                state.compare = compare;
                 state.error = None;
+                if tool_id == "json_formatter" && !state.input.text.trim().is_empty() {
+                    app.prefs.push_json_history(&state.input.text);
+                    app.prefs.save();
+                }
             }
             Err(error) if error == run::CANCELLED => {
                 state.status = None;
@@ -482,6 +546,7 @@ fn apply_result(
             Err(error) => {
                 state.error = Some(error);
                 state.status = None;
+                state.compare = None;
             }
         }
         if let Some(doc) = state.docs.get_mut(state.active_doc) {

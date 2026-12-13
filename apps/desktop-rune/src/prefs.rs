@@ -63,6 +63,8 @@ pub struct Prefs {
     /// 编辑器左栏文件夹根与展开目录（重启恢复）。
     pub editor_folders: Vec<String>,
     pub editor_expanded: Vec<String>,
+    /// JSON 格式化最近输入（最多 10 条，单条 ≤ 50k 字符）。
+    pub json_history: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -89,27 +91,85 @@ impl Default for Prefs {
             editor_active: 0,
             editor_folders: Vec::new(),
             editor_expanded: Vec::new(),
+            json_history: Vec::new(),
         }
     }
 }
 
 impl Prefs {
     /// 可录制动作及其内置快捷键（设置页按此顺序展示）。
-    pub const SHORTCUT_ACTIONS: [(&'static str, &'static str, &'static str); 14] = [
-        ("palette", "命令面板", "Command palette"),
-        ("search", "全局搜索", "Global search"),
-        ("history", "历史记录", "History"),
-        ("settings", "设置", "Settings"),
-        ("about", "关于", "About"),
-        ("clear", "清空当前工具", "Clear tool"),
+    ///
+    /// 键名与顺序对齐 Tauri `src/types/config.ts` 的 `DEFAULT_SHORTCUTS` /
+    /// GPUI `SHORTCUT_FIELDS`（27 项），保证三壳设置页逐行一致。
+    pub const SHORTCUT_ACTIONS: [(&'static str, &'static str, &'static str); 27] = [
+        (
+            "open_command_palette",
+            "打开命令面板",
+            "Open command palette",
+        ),
+        ("toggle_sidebar", "切换侧栏", "Toggle sidebar"),
+        ("execute_tool", "执行工具", "Run tool"),
+        ("clear_input", "清空输入", "Clear input"),
         ("copy_output", "复制输出", "Copy output"),
-        ("toggle_sidebar", "折叠侧栏", "Toggle sidebar"),
-        ("execute", "执行", "Run"),
+        ("toggle_settings", "切换设置", "Toggle settings"),
+        ("switch_tool", "切换工具", "Switch tool"),
+        ("open_history", "打开历史", "Open history"),
+        ("search", "搜索", "Search"),
+        ("close_panel", "关闭面板", "Close panel"),
+        ("save_file", "保存编辑器", "Save editor file"),
+        ("global_search", "全局搜索", "Global search"),
+        ("cycle_naming_case", "切换字符命名风格", "Cycle naming case"),
+        ("toggle_case", "切换大小写", "Toggle case"),
+        ("new_file", "新建文件", "New file"),
         ("open_file", "打开文件", "Open file"),
-        ("new_tab", "新建编辑器标签", "New editor tab"),
-        ("close_tab", "关闭编辑器标签", "Close editor tab"),
-        ("find", "编辑器查找", "Find in editor"),
-        ("save", "保存编辑器", "Save editor"),
+        ("save_all", "全部保存", "Save all"),
+        ("close_editor", "关闭编辑器", "Close editor"),
+        ("close_all_editors", "全部关闭编辑器", "Close all editors"),
+        (
+            "toggle_editor_sidebar",
+            "切换编辑器左栏",
+            "Toggle editor sidebar",
+        ),
+        ("next_tab", "下一个 Tab", "Next tab"),
+        ("previous_tab", "上一个 Tab", "Previous tab"),
+        ("reopen_closed_tab", "恢复关闭的 Tab", "Reopen closed tab"),
+        (
+            "navigate_edit_back",
+            "返回上一个编辑位置",
+            "Navigate back (editor location)",
+        ),
+        (
+            "navigate_edit_forward",
+            "前进到下一个编辑位置",
+            "Navigate forward (editor location)",
+        ),
+        (
+            "diff_prev_change",
+            "上一处差异(文本比较)",
+            "Previous change (text compare)",
+        ),
+        (
+            "diff_next_change",
+            "下一处差异(文本比较)",
+            "Next change (text compare)",
+        ),
+    ];
+
+    /// 旧版 rune 键名 → 统一键名（0.3.8 及更早写入的 `prefs.json` 迁移一次）。
+    const LEGACY_SHORTCUT_KEYS: [(&'static str, &'static str); 13] = [
+        ("palette", "open_command_palette"),
+        ("search", "global_search"),
+        ("history", "open_history"),
+        ("settings", "toggle_settings"),
+        ("clear", "clear_input"),
+        ("execute", "execute_tool"),
+        ("new_tab", "new_file"),
+        ("close_tab", "close_editor"),
+        ("find", "search"),
+        ("save", "save_file"),
+        ("copy_output", "copy_output"),
+        ("toggle_sidebar", "toggle_sidebar"),
+        ("open_file", "open_file"),
     ];
 
     /// 动作当前绑定；空串表示用户显式清除，不在表内才用内置默认值。
@@ -130,23 +190,35 @@ impl Prefs {
         self.shortcuts.remove(action);
     }
 
-    /// 内置默认绑定。
+    /// 内置默认绑定（与 Tauri `DEFAULT_SHORTCUTS` 同键同值；`mod` 按平台解析）。
     pub fn default_shortcut(action: &str) -> &'static str {
         match action {
-            "palette" => "mod+k",
-            "search" => "mod+shift+f",
-            "history" => "mod+h",
-            "settings" => "mod+comma",
-            "about" => "mod+shift+a",
-            "clear" => "mod+l",
+            "open_command_palette" => "mod+k",
+            "toggle_sidebar" | "toggle_editor_sidebar" => "mod+b",
+            "execute_tool" => "mod+enter",
+            "clear_input" => "mod+l",
             "copy_output" => "mod+shift+c",
-            "toggle_sidebar" => "mod+b",
-            "execute" => "mod+enter",
+            "toggle_settings" => "mod+comma",
+            "switch_tool" => "mod+p",
+            "open_history" => "mod+h",
+            "search" => "mod+f",
+            "close_panel" => "escape",
+            "save_file" => "mod+s",
+            "global_search" => "mod+shift+f",
+            "cycle_naming_case" => "mod+shift+u",
+            "toggle_case" => "mod+shift+l",
+            "new_file" => "mod+n",
             "open_file" => "mod+o",
-            "new_tab" => "mod+n",
-            "close_tab" => "mod+w",
-            "find" => "mod+f",
-            "save" => "mod+s",
+            "save_all" => "mod+shift+s",
+            "close_editor" => "mod+w",
+            "close_all_editors" => "mod+shift+w",
+            "next_tab" => "mod+tab",
+            "previous_tab" => "mod+shift+tab",
+            "reopen_closed_tab" => "mod+shift+t",
+            "navigate_edit_back" => "alt+left",
+            "navigate_edit_forward" => "alt+right",
+            "diff_prev_change" => "f7",
+            "diff_next_change" => "shift+f7",
             _ => "",
         }
     }
@@ -156,13 +228,28 @@ impl Prefs {
             .insert(action.to_string(), shortcut.unwrap_or_default().to_string());
     }
 
-    /// 读盘；任何错误/损坏都回退默认值。
+    /// 读盘；任何错误/损坏都回退默认值。旧版快捷键键名在此迁移。
     pub fn load() -> Self {
         let path = prefs_path();
         let Ok(text) = fs::read_to_string(&path) else {
             return Self::default();
         };
-        serde_json::from_str(&text).unwrap_or_default()
+        let mut prefs: Self = serde_json::from_str(&text).unwrap_or_default();
+        prefs.migrate_shortcut_keys();
+        prefs
+    }
+
+    /// 旧键名迁移到统一键名；新键已存在时保留新值，迁移后删除旧键。
+    fn migrate_shortcut_keys(&mut self) {
+        for (old, new) in Self::LEGACY_SHORTCUT_KEYS {
+            if old == new {
+                continue;
+            }
+            let Some(value) = self.shortcuts.remove(old) else {
+                continue;
+            };
+            self.shortcuts.entry(new.to_string()).or_insert(value);
+        }
     }
 
     /// 原子写盘（临时文件 + rename），失败静默（不因存储错误打断 UI）。
@@ -187,6 +274,21 @@ impl Prefs {
         self.recents.retain(|id| id != tool_id);
         self.recents.insert(0, tool_id.to_string());
         self.recents.truncate(MAX_RECENTS);
+    }
+
+    /// 记一次 JSON 输入（去重置顶，最多 10 条，单条 50k 字符）。
+    pub fn push_json_history(&mut self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let mut text = text.to_string();
+        if text.chars().count() > 50_000 {
+            text = text.chars().take(50_000).collect();
+        }
+        self.json_history.retain(|entry| entry != &text);
+        self.json_history.insert(0, text);
+        self.json_history.truncate(10);
     }
 
     /// 在收藏列表中上移/下移一项（`delta` 为 -1 / 1），越界不动。
@@ -440,19 +542,107 @@ mod tests {
     #[test]
     fn shortcuts_default_clear_and_reset() {
         let mut prefs = Prefs::default();
-        assert_eq!(prefs.shortcut("palette"), "mod+k");
-        assert!(prefs.shortcut_is_default("palette"));
-        prefs.set_shortcut("palette", Some("mod+shift+p"));
-        assert_eq!(prefs.shortcut("palette"), "mod+shift+p");
-        assert!(!prefs.shortcut_is_default("palette"));
-        prefs.set_shortcut("palette", None);
+        assert_eq!(prefs.shortcut("open_command_palette"), "mod+k");
+        assert!(prefs.shortcut_is_default("open_command_palette"));
+        prefs.set_shortcut("open_command_palette", Some("mod+shift+p"));
+        assert_eq!(prefs.shortcut("open_command_palette"), "mod+shift+p");
+        assert!(!prefs.shortcut_is_default("open_command_palette"));
+        prefs.set_shortcut("open_command_palette", None);
         assert_eq!(
-            prefs.shortcut("palette"),
+            prefs.shortcut("open_command_palette"),
             "",
             "Backspace clears the binding"
         );
-        prefs.reset_shortcut("palette");
-        assert_eq!(prefs.shortcut("palette"), "mod+k");
+        prefs.reset_shortcut("open_command_palette");
+        assert_eq!(prefs.shortcut("open_command_palette"), "mod+k");
+    }
+
+    #[test]
+    fn shortcut_table_matches_tauri_27_actions() {
+        assert_eq!(Prefs::SHORTCUT_ACTIONS.len(), 27);
+        let keys: Vec<&str> = Prefs::SHORTCUT_ACTIONS
+            .iter()
+            .map(|(action, _, _)| *action)
+            .collect();
+        for expected in [
+            "open_command_palette",
+            "toggle_sidebar",
+            "execute_tool",
+            "clear_input",
+            "copy_output",
+            "toggle_settings",
+            "switch_tool",
+            "open_history",
+            "search",
+            "close_panel",
+            "save_file",
+            "global_search",
+            "cycle_naming_case",
+            "toggle_case",
+            "new_file",
+            "open_file",
+            "save_all",
+            "close_editor",
+            "close_all_editors",
+            "toggle_editor_sidebar",
+            "next_tab",
+            "previous_tab",
+            "reopen_closed_tab",
+            "navigate_edit_back",
+            "navigate_edit_forward",
+            "diff_prev_change",
+            "diff_next_change",
+        ] {
+            assert!(
+                keys.contains(&expected),
+                "missing shortcut action {expected}"
+            );
+        }
+        assert_eq!(Prefs::default_shortcut("close_panel"), "escape");
+        assert_eq!(Prefs::default_shortcut("diff_prev_change"), "f7");
+    }
+
+    #[test]
+    fn legacy_shortcut_keys_migrate_once() {
+        let mut prefs = Prefs {
+            shortcuts: [
+                ("palette".to_string(), "mod+shift+k".to_string()),
+                ("search".to_string(), "mod+shift+g".to_string()),
+                ("find".to_string(), "mod+g".to_string()),
+                ("save".to_string(), "mod+alt+s".to_string()),
+                ("about".to_string(), "mod+shift+q".to_string()),
+            ]
+            .into_iter()
+            .collect(),
+            ..Prefs::default()
+        };
+        prefs.migrate_shortcut_keys();
+        assert_eq!(prefs.shortcut("open_command_palette"), "mod+shift+k");
+        assert_eq!(prefs.shortcut("global_search"), "mod+shift+g");
+        assert_eq!(prefs.shortcut("search"), "mod+g");
+        assert_eq!(prefs.shortcut("save_file"), "mod+alt+s");
+        assert!(!prefs.shortcuts.contains_key("palette"));
+        assert!(!prefs.shortcuts.contains_key("find"));
+        // 旧 about 不在 27 项表内，保留原键不误映射。
+        assert_eq!(
+            prefs.shortcuts.get("about").map(String::as_str),
+            Some("mod+shift+q")
+        );
+    }
+
+    #[test]
+    fn json_history_dedupes_and_caps() {
+        let mut prefs = Prefs::default();
+        for index in 0..14 {
+            prefs.push_json_history(&format!("{{\"n\":{index}}}"));
+        }
+        assert_eq!(prefs.json_history.len(), 10);
+        assert_eq!(prefs.json_history[0], "{\"n\":13}");
+        prefs.push_json_history("{\"n\":5}");
+        assert_eq!(prefs.json_history.len(), 10);
+        assert_eq!(prefs.json_history[0], "{\"n\":5}");
+        prefs.push_json_history("   ");
+        assert_eq!(prefs.json_history[0], "{\"n\":5}");
     }
 
     #[test]
