@@ -33,7 +33,7 @@ impl EditorTab {
         Self {
             id,
             path: None,
-            name: format!("{} {index}", bi(lang, "未命名", "Untitled")),
+            name: untitled_name(index, lang),
             text: String::new(),
             saved: String::new(),
             mtime: None,
@@ -44,6 +44,11 @@ impl EditorTab {
     pub fn dirty(&self, active_text: Option<&str>) -> bool {
         active_text.map_or(self.text.as_str(), |text| text) != self.saved
     }
+}
+
+/// 未命名标签的显示名；草稿恢复时按当前界面语言重新生成，避免切换语言后残留旧文案。
+fn untitled_name(index: usize, lang: crate::i18n::Lang) -> String {
+    format!("{} {index}", bi(lang, "未命名", "Untitled"))
 }
 
 /// 已关闭标签快照（`Ctrl+Shift+T` 重开，栈上限 20）。
@@ -270,10 +275,16 @@ pub fn ensure_restored(app: &mut QraftApp) {
                 (draft.text.clone(), draft.saved.clone(), None)
             };
             let id = app.editor.alloc_id();
+            let index = app.editor.tabs.len() + 1;
+            let name = if path.is_none() {
+                untitled_name(index, app.lang)
+            } else {
+                draft.name
+            };
             app.editor.tabs.push(EditorTab {
                 id,
                 path,
-                name: draft.name,
+                name,
                 text,
                 saved,
                 mtime,
@@ -2606,6 +2617,12 @@ mod tests {
             offset: 1,
         });
         assert!(nav.forward(current).is_none());
+    }
+
+    #[test]
+    fn untitled_tab_names_follow_language() {
+        assert_eq!(untitled_name(1, crate::i18n::Lang::ZhCn), "未命名 1");
+        assert_eq!(untitled_name(2, crate::i18n::Lang::EnUs), "Untitled 2");
     }
 
     #[test]
