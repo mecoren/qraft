@@ -24,6 +24,7 @@ pub fn render(
     kit: &Kit,
     width: f32,
     height: f32,
+    cx: &rune::Cx<QraftApp>,
     layers: &mut Vec<El>,
 ) -> El {
     let Some(tool_id) = app.current_tool else {
@@ -109,6 +110,7 @@ pub fn render(
             kit,
             lang,
             body_height,
+            cx,
             layers,
         ));
     }
@@ -1977,6 +1979,7 @@ fn output_card(
 }
 
 /// 文本编辑器：多标签工作区（左侧打开列表 + 标签条 + 语法高亮 + 查找替换）。
+#[allow(clippy::too_many_arguments)]
 fn text_editor_panel(
     app: &QraftApp,
     state: &ToolState,
@@ -1984,10 +1987,11 @@ fn text_editor_panel(
     kit: &Kit,
     lang: Lang,
     body_height: f32,
+    cx: &rune::Cx<QraftApp>,
     layers: &mut Vec<El>,
 ) -> El {
     let open_list = open_editors_card(app, theme, kit);
-    let card = editor_card(app, state, theme, kit, lang, body_height, layers);
+    let card = editor_card(app, state, theme, kit, lang, body_height, cx, layers);
     if app.editor.sidebar_visible {
         row()
             .h_full()
@@ -2239,6 +2243,7 @@ fn folder_section(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn editor_card(
     app: &QraftApp,
     state: &ToolState,
@@ -2246,14 +2251,68 @@ fn editor_card(
     kit: &Kit,
     lang: Lang,
     body_height: f32,
+    cx: &rune::Cx<QraftApp>,
     layers: &mut Vec<El>,
 ) -> El {
     let active_text = current_editor_text(app);
-    let mut tab_strip = row().items_center().gap(2.0).px(4.0);
+    // 上一帧各标签相对标签条左缘的矩形：拖拽命中测试（水平滚动后仍然准确）。
+    // `Drag::x` 是元素自身布局坐标，所以这里统一换算到标签条局部坐标。
+    let strip_x = cx
+        .window_layout("editor-tab-strip")
+        .map_or(0.0, |rect| rect[0]);
+    let tab_rects: std::rc::Rc<Vec<(usize, [f32; 4])>> = std::rc::Rc::new(
+        (0..app.editor.tabs.len())
+            .filter_map(|index| {
+                cx.window_layout(&format!("editor-tab-{index}"))
+                    .map(|rect| (index, [rect[0] - strip_x, rect[1], rect[2], rect[3]]))
+            })
+            .collect(),
+    );
+    let mut tab_strip = row()
+        .key("editor-tab-strip")
+        .items_center()
+        .gap(2.0)
+        .px(4.0)
+        // 横向拖拽优先于标签点击：超过阈值后接管，标签的 on_press 不再触发。
+        .claims_drag_axis(true)
+        .on_drag({
+            let rects = tab_rects;
+            move |app: &mut QraftApp, drag: &mut rune::Drag, tx: &mut Tx| {
+                match drag.phase {
+                    rune::Phase::Down => {
+                        let source = crate::tools::editor::tab_index_in(&rects, drag.start_x);
+                        app.editor.tab_drag = Some(source);
+                        app.editor.tab_drop = Some(source);
+                    }
+                    rune::Phase::Move => {
+                        if app.editor.tab_drag.is_some() {
+                            let target = crate::tools::editor::tab_index_in(&rects, drag.x);
+                            if app.editor.tab_drop != Some(target) {
+                                app.editor.tab_drop = Some(target);
+                                tx.animated();
+                            }
+                        }
+                    }
+                    rune::Phase::Up => {
+                        let source = app.editor.tab_drag.take();
+                        let target = app.editor.tab_drop.take();
+                        if !drag.cancelled()
+                            && let (Some(from), Some(to)) = (source, target)
+                            && from != to
+                        {
+                            crate::tools::editor::reorder_tab(app, from, to);
+                        }
+                        tx.instant();
+                    }
+                }
+            }
+        });
     for (index, tab) in app.editor.tabs.iter().enumerate() {
         let active = index == app.editor.active;
         let dirty = tab.dirty(if active { Some(&active_text) } else { None });
         let tab_id = tab.id;
+        let dropping =
+            app.editor.tab_drag.is_some() && app.editor.tab_drop == Some(index) && !active;
         let mut tab_row = row()
             .key(format!("editor-tab-{index}"))
             .role("button")
@@ -2287,6 +2346,9 @@ fn editor_card(
             );
         if dirty {
             tab_row = tab_row.child(rune::el().size(6.0, 6.0).radius(3.0).fill(theme.primary));
+        }
+        if dropping {
+            tab_row = tab_row.border_sides([0.0, 0.0, 0.0, 2.0], theme.accent);
         }
         tab_row = tab_row.child(
             rune::el()

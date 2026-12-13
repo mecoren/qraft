@@ -533,3 +533,56 @@ fn sidebar_toggle_settles_without_a_window() {
     assert_eq!(app.sidebar_width, crate::ui::SIDEBAR_WIDTH);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn editor_tab_drag_reorders_tabs() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-tab-drag-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.update(|state, _| {
+        state.open_tool("text_editor");
+        // ensure_restored 会新建 1 个空白标签，再补 2 个凑够 3 个可拖动标签。
+        crate::tools::editor::new_tab(state);
+        crate::tools::editor::new_tab(state);
+    });
+    runtime.frame(0.0);
+
+    let first = runtime.find("editor-tab-0").expect("tab 0 rendered");
+    let last = runtime.find("editor-tab-2").expect("tab 2 rendered");
+    runtime.pointer_move(first.0, first.1);
+    runtime.pointer_down(first.0, first.1);
+    runtime.frame(0.0);
+    // 第一次横向移动跨过阈值触发拖拽接管（交付 Down）；再移动一次才是 Move。
+    runtime.pointer_move(first.0 + 24.0, first.1);
+    runtime.frame(0.008);
+    runtime.pointer_move(last.0 + 40.0, last.1);
+    runtime.frame(0.016);
+    runtime.pointer_up(last.0 + 40.0, last.1);
+    runtime.frame(0.032);
+
+    let names = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = names.clone();
+    runtime.update(move |state, _| {
+        *sink.borrow_mut() = state
+            .editor
+            .tabs
+            .iter()
+            .map(|tab| tab.name.clone())
+            .collect();
+    });
+    let names = names.borrow();
+    assert_eq!(names.len(), 3);
+    assert!(
+        names[2].contains('1'),
+        "dragging the first tab to the end should move it last, got {names:?}"
+    );
+    drop(names);
+    let _ = std::fs::remove_dir_all(dir);
+}

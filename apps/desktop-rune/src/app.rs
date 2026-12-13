@@ -1671,7 +1671,7 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             } else {
                 width - sidebar_width
             };
-            ui::tool_panel::render(app, theme, kit, content_width, height, &mut layers)
+            ui::tool_panel::render(app, theme, kit, content_width, height, cx, &mut layers)
         }
         Page::History => ui::history::render_page(app, theme, kit),
         Page::Extensions => ui::extensions::render_page(app, theme, kit),
