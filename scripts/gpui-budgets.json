@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "source": "prd/gpui-migration/evidence/performance-gpui.md + 44-round23-verification.md",
+  "budget": {
+    "exeMb": 90,
+    "zipMb": 28,
+    "startupMs": 550,
+    "rssMb": 100,
+    "idleCpuPct": 1.0
+  },
+  "target": {
+    "exeMb": 60,
+    "zipMb": 22,
+    "startupMs": 250,
+    "rssMb": 80,
+    "idleCpuPct": 0.5
+  },
+  "regressionPct": 10
+}

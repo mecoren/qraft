@@ -23,12 +23,14 @@ const MIN_HEIGHT: f32 = 600.;
 ///
 /// 平台窗口创建失败时返回底层错误。
 pub fn open_main_window(cx: &mut App) -> Result<()> {
+    crate::boot::startup::mark("window:shared-start");
     let shared = ShellShared::load_default();
     // 上个进程遗留的 popout 均已不存在；先清掉，避免文件随使用无限膨胀。
     let pruned = shared.window_state.borrow_mut().prune_popouts(&[]);
     if pruned {
         shared.window_state.borrow_mut().save();
     }
+    crate::boot::startup::mark("window:shared");
 
     let fallback = Bounds::centered(
         None,
@@ -62,7 +64,9 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
         ..Default::default()
     };
 
+    crate::boot::startup::mark("window:options");
     gpui::open_window(options, cx, move |window, cx| {
+        crate::boot::startup::mark("window:closure");
         crate::boot::startup::window_geometry(window);
         let shell = cx.new(|cx| {
             QraftShell::with_prefs(
@@ -81,5 +85,6 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
         crate::ui::toast_bus::install(shell.downgrade(), cx);
         shell
     })?;
+    crate::boot::startup::mark("window:open-return");
     Ok(())
 }

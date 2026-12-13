@@ -3,7 +3,8 @@ param(
   [string]$ProcessName = "qraft-gpui",
   [string]$Arguments = "",
   [int]$Rounds = 3,
-  [int]$IdleSeconds = 10
+  [int]$IdleSeconds = 10,
+  [string]$JsonOut = ""
 )
 
 # GPUI release 性能口径（与 prd/gpui-migration/evidence/performance-gpui.md 一致）：
@@ -20,6 +21,18 @@ if (-not (Test-Path -LiteralPath $Exe)) {
 
 $prefs = Join-Path $env:TEMP "qraft-gpui-perf-prefs.json"
 $trace = Join-Path $env:TEMP "qraft-gpui-perf-trace.txt"
+$samples = @()
+
+function Get-Median([object[]]$Values) {
+  $numbers = @($Values | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
+  if ($numbers.Count -eq 0) { return $null }
+  $sorted = $numbers | Sort-Object
+  $middle = [math]::Floor($sorted.Count / 2)
+  if ($sorted.Count % 2 -eq 0) {
+    return [math]::Round((($sorted[$middle - 1] + $sorted[$middle]) / 2), 2)
+  }
+  return [math]::Round($sorted[$middle], 2)
+}
 
 for ($round = 1; $round -le $Rounds; $round++) {
   Get-Process -Name $ProcessName -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -58,16 +71,42 @@ for ($round = 1; $round -le $Rounds; $round++) {
 
   $first = "?"
   $windowOpen = "?"
+  $firstFrameMs = $null
   if (Test-Path -LiteralPath $trace) {
     $lines = Get-Content -LiteralPath $trace
     $firstLine = $lines | Where-Object { $_ -match "first-frame" } | Select-Object -Last 1
     $openLine = $lines | Where-Object { $_ -match "window-open" } | Select-Object -Last 1
     if ($firstLine) { $first = $firstLine }
     if ($openLine) { $windowOpen = $openLine }
+    if ($first -match "first-frame:\s*(\d+)\s*ms") { $firstFrameMs = [double]$Matches[1] }
   }
 
   Write-Output ("ROUND {0} external={1}ms rss={2}MB idleCpu={3}% firstFrame={4} windowOpen={5}" -f $round, $external, $rss, $cpu, $first, $windowOpen)
+  $samples += [pscustomobject]@{
+    round = $round
+    externalMs = [double]$external
+    firstFrameMs = $firstFrameMs
+    rssMb = [double]$rss
+    idleCpuPct = [double]$cpu
+  }
   Stop-Process -Id $process.Id -Force
   Remove-Item Env:QRAFT_GPUI_STARTUP_TRACE -ErrorAction SilentlyContinue
   Remove-Item Env:QRAFT_GPUI_STARTUP_TRACE_FILE -ErrorAction SilentlyContinue
+}
+
+if (-not [string]::IsNullOrWhiteSpace($JsonOut)) {
+  $summary = [pscustomobject]@{
+    rounds = $samples
+    medianStartupMs = Get-Median($samples | ForEach-Object { $_.externalMs })
+    medianFirstFrameMs = Get-Median($samples | ForEach-Object { $_.firstFrameMs })
+    medianRssMb = Get-Median($samples | ForEach-Object { $_.rssMb })
+    medianIdleCpuPct = Get-Median($samples | ForEach-Object { $_.idleCpuPct })
+  }
+  $outPath = if ([System.IO.Path]::IsPathRooted($JsonOut)) { $JsonOut } else { Join-Path $root $JsonOut }
+  $parent = Split-Path -Parent $outPath
+  if ($parent -and -not (Test-Path -LiteralPath $parent)) {
+    New-Item -ItemType Directory -Force -Path $parent | Out-Null
+  }
+  $summary | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $outPath -Encoding utf8
+  Write-Output ("JSON {0}" -f $outPath)
 }
