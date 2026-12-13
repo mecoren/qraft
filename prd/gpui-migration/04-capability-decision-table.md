@@ -173,6 +173,8 @@ Tauri 现状：Monaco Editor（`apps/desktop/src/components/ui/code-editor.tsx` 
 
 | ID | 能力 | 当前状态 |
 | -- | ---- | -------- |
-| CAP-08 | 文本编辑器 | 已补齐语法高亮、多光标、缩进折叠（Ctrl+Shift+[ / ]、Ctrl+Alt+[ / ]）与括号配对高亮；仍缺 Minimap、吸顶滚动、Monaco 内置补全/hover。 |
+| CAP-08 | 文本编辑器 | 已补齐语法高亮、多光标、缩进折叠（Ctrl+Shift+[ / ]、Ctrl+Alt+[ / ]）、括号配对高亮与词级补全/hover；仍缺 Minimap、吸顶滚动、Monaco 级语义补全。 |
+| CAP-12 | 编辑器词级补全/hover | 已在 `EditorState::lsp_mut()` 挂载 `WordCompletionProvider` / `WordHoverProvider`：当前文档词级补全（Ctrl+Space 或输入标识符自动触发）与标识符 hover；仍非 LSP 语义补全。 |
+| CAP-13 | Markdown 行内公式/本地图片 | `pulldown-cmark` 已保留 `InlineMath` run，用 RaTeX 栅格化；本地相对路径/`file://` 图片经 GPUI 图片管线加载，远程 URL 不联网并显示占位符。 |
 | CAP-10 | GPUI 发布形态 | **仅便携归档**（zip / tar.gz）；不提供 GPUI 专属安装器、代码签名与公证，三者不纳入双壳对齐目标。Windows 更新复用 Tauri `latest.json` + NSIS 验签链路。 |
 | CAP-11 | 双壳偏好 | `prefs.json` 与 `config.json.tool_prefs.shell_ui` 带 `updatedAt` / `source` 双向同步，最后写入者胜出。 |
