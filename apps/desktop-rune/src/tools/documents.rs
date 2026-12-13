@@ -133,7 +133,6 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
         state.document_ext.clone_from(&extension);
         state.page_index = 0;
         state.pdf_page_png = None;
-        state.pdf_continuous = false;
         state.pdf_page_images.clear();
         state.pdf_pending.clear();
         state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
@@ -163,13 +162,14 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
                         state.page_index = 0;
                         state.sheet_index = 0;
                         state.slide_index = 0;
-                        state.pdf_continuous = false;
+                        let continuous = state.pdf_continuous && is_pdf;
                         state.pdf_page_images.clear();
                         state.pdf_pending.clear();
                         state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
                         state.pdf_generation = state.pdf_generation.wrapping_add(1);
                         refresh_derived_text(state);
                         if is_pdf
+                            && !continuous
                             && let (Some(handle), Some(path)) = (app_handle, state.file.clone())
                         {
                             render_pdf_page_async(&handle, &path, 0, state.pdf_zoom);

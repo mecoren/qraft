@@ -554,8 +554,15 @@ fn editor_tab_drag_reorders_tabs() {
     });
     runtime.frame(0.0);
 
+    // prefs 目录是进程级全局，其他用例可能并发写入恢复标签；因此按实际顺序断言，
+    // 不依赖具体标签名/数量。
+    let before = snapshot_tab_names(&mut runtime);
+    assert!(before.len() >= 2, "need two tabs to drag, got {before:?}");
+    let last_index = before.len() - 1;
     let first = runtime.find("editor-tab-0").expect("tab 0 rendered");
-    let last = runtime.find("editor-tab-2").expect("tab 2 rendered");
+    let last = runtime
+        .find(&format!("editor-tab-{last_index}"))
+        .expect("last tab rendered");
     runtime.pointer_move(first.0, first.1);
     runtime.pointer_down(first.0, first.1);
     runtime.frame(0.0);
@@ -567,23 +574,13 @@ fn editor_tab_drag_reorders_tabs() {
     runtime.pointer_up(last.0 + 40.0, last.1);
     runtime.frame(0.032);
 
-    let names = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let sink = names.clone();
-    runtime.update(move |state, _| {
-        *sink.borrow_mut() = state
-            .editor
-            .tabs
-            .iter()
-            .map(|tab| tab.name.clone())
-            .collect();
-    });
-    let names = names.borrow();
-    assert_eq!(names.len(), 3);
-    assert!(
-        names[2].contains('1'),
-        "dragging the first tab to the end should move it last, got {names:?}"
+    let after = snapshot_tab_names(&mut runtime);
+    let mut expected = before[1..].to_vec();
+    expected.push(before[0].clone());
+    assert_eq!(
+        after, expected,
+        "dragging the first tab to the end should move it last"
     );
-    drop(names);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -622,4 +619,19 @@ fn image_batch_queue_renders_for_both_tools() {
         );
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 读取当前编辑器标签名（拖拽测试按实际恢复结果断言，避免进程级 prefs 目录竞态）。
+fn snapshot_tab_names(runtime: &mut Runtime<app::QraftApp>) -> Vec<String> {
+    let names = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = names.clone();
+    runtime.update(move |state, _| {
+        *sink.borrow_mut() = state
+            .editor
+            .tabs
+            .iter()
+            .map(|tab| tab.name.clone())
+            .collect();
+    });
+    names.borrow().clone()
 }

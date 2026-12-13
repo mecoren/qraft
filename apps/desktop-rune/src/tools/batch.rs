@@ -86,6 +86,19 @@ pub fn set_paths(app: &mut QraftApp, tool_id: &'static str, paths: Vec<PathBuf>)
     state.preview = Preview::None;
 }
 
+/// 清空队列并取消在途任务（单文件模式接管时调用）。
+pub fn reset(app: &mut QraftApp, tool_id: &str) {
+    let Some(state) = app.tools.get_mut(tool_id) else {
+        return;
+    };
+    if let Some(cancel) = state.batch_cancel.take() {
+        cancel.store(true, Ordering::Relaxed);
+    }
+    state.batch.clear();
+    state.batch_running = false;
+    state.batch_token = state.batch_token.wrapping_add(1);
+}
+
 /// 串行执行队列里的待处理/失败项；逐项回写状态。
 pub fn run(app: &mut QraftApp, tool_id: &'static str) {
     let handle = app.handle.clone();

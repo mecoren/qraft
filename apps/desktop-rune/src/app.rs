@@ -678,6 +678,10 @@ impl QraftApp {
 
     /// 把文件送入当前工具；文档工具与文本编辑器同时载入内容。
     pub fn set_file(&mut self, tool_id: &'static str, path: std::path::PathBuf) {
+        // 单文件接管时清空批量队列，避免两套结果并存。
+        if crate::tools::batch::is_batch_tool(tool_id) {
+            crate::tools::batch::reset(self, tool_id);
+        }
         if crate::tools::documents::is_document_tool(tool_id) {
             crate::tools::documents::open_path(self, tool_id, path);
             return;
@@ -2047,6 +2051,25 @@ pub const SCENES: &[Scene] = &[
         if let Ok(path) = std::env::var("QRAFT_RUNE_PDF_SAMPLE") {
             app.set_file("pdf_editor", std::path::PathBuf::from(path));
         }
+    }),
+    ("pdf-continuous", |app| {
+        app.open_tool("pdf_editor");
+        if let Ok(path) = std::env::var("QRAFT_RUNE_PDF_SAMPLE") {
+            app.set_file("pdf_editor", std::path::PathBuf::from(path));
+        }
+        app.tool_state("pdf_editor").pdf_continuous = true;
+    }),
+    ("image-batch", |app| {
+        app.open_tool("image_converter");
+        crate::tools::batch::set_paths(
+            app,
+            "image_converter",
+            vec![
+                std::path::PathBuf::from("sample-photo.png"),
+                std::path::PathBuf::from("screenshot.webp"),
+                std::path::PathBuf::from("diagram.jpg"),
+            ],
+        );
     }),
     ("office", |app| {
         app.open_tool("office_editor");
