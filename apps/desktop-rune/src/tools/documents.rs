@@ -679,6 +679,11 @@ fn write_pdf(app: &mut QraftApp, tx: &mut Tx, bytes: Vec<u8>, saved_label: &'sta
                         bi(app.lang, "已保存", "Saved").to_string(),
                         path.display().to_string(),
                     );
+                    let index = app
+                        .tools
+                        .get("pdf_editor")
+                        .map_or(0, |state| state.page_index);
+                    show_pdf_page(app, index);
                 }
                 Err(error) => app.notify_error(
                     bi(app.lang, "保存失败", "Save failed").to_string(),
@@ -697,6 +702,12 @@ fn write_pdf(app: &mut QraftApp, tx: &mut Tx, bytes: Vec<u8>, saved_label: &'sta
                 bi(app.lang, saved_label, "Saved").to_string(),
                 path.display().to_string(),
             );
+            // 写入内容流/表单后重渲染当前页，预览立刻反映落盘结果。
+            let index = app
+                .tools
+                .get("pdf_editor")
+                .map_or(0, |state| state.page_index);
+            show_pdf_page(app, index);
         }
         Err(error) => app.notify_error(
             bi(app.lang, "保存失败", "Save failed").to_string(),

@@ -2123,3 +2123,31 @@ fn human_bytes(bytes: usize) -> String {
         format!("{:.1} MB", bytes / (1024.0 * 1024.0))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::fit_display;
+
+    #[test]
+    fn fit_display_letterboxes_a_portrait_page() {
+        let (width, height, offset_x, offset_y) = fit_display(100.0, 100.0, 100.0, 200.0);
+        assert_eq!((width, height), (50.0, 100.0));
+        assert_eq!((offset_x, offset_y), (25.0, 0.0));
+    }
+
+    #[test]
+    fn fit_display_letterboxes_a_landscape_page() {
+        let (width, height, offset_x, offset_y) = fit_display(200.0, 100.0, 200.0, 100.0);
+        assert_eq!((width, height), (200.0, 100.0));
+        assert_eq!((offset_x, offset_y), (0.0, 0.0));
+        let (width, height, _, offset_y) = fit_display(100.0, 100.0, 200.0, 100.0);
+        assert_eq!((width, height), (100.0, 50.0));
+        assert_eq!(offset_y, 25.0);
+    }
+
+    #[test]
+    fn fit_display_rejects_empty_geometry() {
+        assert_eq!(fit_display(0.0, 100.0, 612.0, 792.0), (0.0, 0.0, 0.0, 0.0));
+        assert_eq!(fit_display(100.0, 100.0, 0.0, 792.0), (0.0, 0.0, 0.0, 0.0));
+    }
+}
