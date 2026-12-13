@@ -1,7 +1,7 @@
-# 双壳对齐度报告（2026-12-13 · 第二十四轮）
+# 双壳对齐度报告（2026-12-14 · 第二十五轮）
 
-> 生成方式：`node scripts/check-gpui-parity.mjs`（CI `gpui-windows` job 与 release `audit` job 同步执行）
-> 基线：`main` @ `62117fe` + 第二十四轮改动
+> 生成方式：`node scripts/check-gpui-parity.mjs`（CI `gpui-windows` job、release `audit` job 与每周 `gpui-parity.yml` 同步执行）
+> 基线：`main` @ `30db15b` + 第二十五轮改动
 > 环境：Windows 11 x64 · Rust 1.100 · Node 24 · pnpm 9
 
 ## 1. 自动校验结果
@@ -17,10 +17,24 @@
 | 7 | 发版标签契约 | ✓ v0.3.8：6 处版本 + 双更新日志 + tag 在 main；非法输入退出 1 |
 | 8 | 发版流水线 | ✓ GPUI 六平台矩阵 + 便携打包 + publish-extras + SHA256SUMS |
 | 9 | 交互动效契约 | ✓ 工具卡 200ms 过渡 + 阴影端点插值 + Content 按需刷新 |
+| 10 | 图标动效契约 | ✓ 工具卡图标播放 + 绝对时间姿态 + 减少动效静止 |
+| 11 | 定期对标报告 | ✓ 每周一 09:00 workflow + 同源报告脚本 + artifact 30 天 |
 
-结论：**9/9 通过**。
+结论：**11/11 通过**。
 
-## 2. 第二十四轮交互动效对齐（已交付）
+### 功能覆盖快照
+
+| 维度 | 数值 | 来源 |
+| ---- | ---- | ---- |
+| 工具注册（Tauri 目录 ↔ GPUI） | 46 / 46，0 cut | `check-gpui-tools.mjs` |
+| 能力台账行数 | 1267 | `check-gpui-ledger.mjs` |
+| 已实现 / 降级 / 砍掉 | 621 / 385 / 261 | 同上；降级与砍掉均有 CAP/DIFF 登记 |
+
+> 机器生成的完整报告由 `node scripts/gpui-parity-report.mjs` 产出（版本、commit、
+> 校验输出、台账分布、发版链路、已知边界），每周一随 workflow 写入 job summary 并保留
+> artifact 30 天；本文件保留人工核对后的结论与差异说明。
+
+## 2. 第二十四–二十五轮交互动效对齐（已交付）
 
 | 能力 | Tauri / Argus 基准 | GPUI 本轮结果 |
 | ---- | ------------------ | ------------- |
@@ -28,7 +42,10 @@
 | 阴影过渡 | `--shadow-card` → `--shadow-card-hover` | `card_shadow_at` 逐层插值；`t=0/1` 与两套 token 逐字段相等，单测锁死 |
 | 减少动效 | `reduce_motion` 直接终态 | `set_hovered_card` 在 `reduce_motion` 时直接落终态，不启动帧刷新 |
 | 区域刷新范围 | Argus 悬停不重绘整窗 | 只刷新缓存的 Content 区域；标题栏 / 侧栏 / 浮层不随悬停重绘 |
+| 工具卡图标动效 | Argus `icon_motion`：旋转 / 摆动 / 轻推 / 胀缩 / 眨眼 / 换图入场，播完回静止，减少动效不启动 | `ui/icon_motion.rs` 同构移植：绝对时间取姿态、每次 hover 递增播放序号、`reduce_motion` 直接返回静止图标；工具卡图标接入 |
+| 图标动效回归守护 | — | parity 第 10 项静态校验 + 8 个纯函数测试 + 鼠标悬停无头断言（播放序号 / 离开后继续走完） |
 | 回归守护 | — | parity 第 9 项静态校验 + 3 个纯函数测试 + 1 个鼠标悬停无头测试 |
+| 定期复核 | — | parity 第 11 项 + 每周一 `gpui-parity.yml`；报告含功能覆盖、发版链路与边界 |
 
 ## 3. 第二十二轮功能对齐（已交付）
 
@@ -55,17 +72,19 @@
 | 更新清单 | `latest.json` 含 Tauri 安装包 | GPUI 归档不进入 `latest.json`；自动更新继续复用 Tauri + NSIS 验签链路 |
 | 校验和 | Linux 用户自行校验 | `Qraft-GPUI-<ver>-SHA256SUMS.txt` 随 Release 发布；本地两项哈希与打包脚本输出一致 |
 | 灰度 / 回滚 | canary + stable manifest；旧 manifest 覆盖回滚 | 沿用同一文档口径；GPUI 归档随 Release 一起回退，README 写明步骤 |
+| 定期复核 | 无 | 每周一 01:00 UTC 生成功能 / 发版对标报告，写入 job summary 并保留 artifact 30 天 |
 
 ## 5. 运行验收
 
 | 项 | 结果 |
 | -- | ---- |
-| `cargo test`（GPUI） | **571 passed / 0 failed** |
+| `cargo test`（GPUI） | **581 passed / 0 failed**（第二十五轮新增 10 个动效测试） |
 | `cargo clippy` / `fmt`（GPUI） | 全部通过 |
-| 46 工具真实进程冒烟 ×2 | `TOTAL 46 FAIL 0` ×2（release，12s 超时） |
-| 首帧 / 外部可见 | 325–346 ms / 269–428 ms（首帧阈值 ≤550ms） |
-| RSS / 空闲 CPU | 77.6–77.7 MB / 0–0.16%（阈值 ≤100MB / ≤1%） |
-| 悬停逐帧刷新 | 指针移入工具卡后 1s 内 Content 区域 +9 次重绘，其余区域不重绘 |
+| 46 工具真实进程冒烟 ×2 | `TOTAL 46 FAIL 0` ×2（第二十四轮实测；本轮 P3 复验） |
+| 首帧 / 外部可见 | 325–346 ms / 269–428 ms（第二十四轮实测；首帧阈值 ≤550ms） |
+| RSS / 空闲 CPU | 77.6–77.7 MB / 0–0.16%（第二十四轮实测；阈值 ≤100MB / ≤1%） |
+| 悬停逐帧刷新 | 指针移入工具卡后 1s 内 Content 区域 +9 次重绘，其余区域不重绘（第二十四轮） |
+| 工具卡图标动效 | 悬停进入播放一次 `Motion::of(icon)`，播完回 `Pose::REST`；离开后按自己的时钟走完；减少动效直接静止 |
 | 真实进程悬停对照 | `r24-welcome-rest.png` / `r24-welcome-hover.png`（上浮、描边、阴影、光晕、图标缩放） |
 | `pnpm test`（Tauri 前端全量） | 190/190 文件、2217/2217 用例通过（第二十三轮实测；本轮未改前端） |
 | 便携包 | `Qraft-GPUI-0.3.8-Windows-Amd64.zip` 24.8MB（第二十三轮实测；本轮无打包产物变更） |
@@ -78,4 +97,5 @@
 - 发版工作流首次真实执行需下一次 tag 验证（六平台矩阵、`publish-extras`、校验和）；`windows-11-arm` runner 不可用时回退 windows-2022 交叉编译。
 - `gpui-kit` 0.13.0 已发布并锁定 `gpui-pre` 0.3.16；vendor 的 Argus 性能补丁基于 0.3.15，需整轮 rebase，本轮未升级。
 - PDF 页面渲染、Office 版式、Markdown WYSIWYG、编辑器 LSP 等按 CAP 决策保留为不做 / 降级。
-- 悬停过渡只覆盖工具卡；侧栏 / 历史 / 命令面板行沿用 Argus `hover_fills_in_place` 的就地底色，不逐帧重绘。Argus 的图标整体运动（`icon_motion`）未引入。
+- 悬停过渡与图标动效覆盖工具卡；侧栏 / 历史 / 命令面板行沿用 Argus `hover_fills_in_place` 的就地底色，不逐帧重绘。侧栏行图标动效需 Entity 级图标视图，避免每次 hover 重建缓存侧栏，单独立项。
+- 定期对标报告只跑 Node 侧静态/生成物校验，不替代 push/PR 的 Rust 编译、clippy 与测试门禁。

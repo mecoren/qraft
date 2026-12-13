@@ -72,6 +72,8 @@ vitest-check.json
 
 # Testing
 coverage/
+# 每周对标报告由 scripts/gpui-parity-report.mjs 生成，不提交
+gpui-parity-report.md
 
 # 测试 / 验证截图(会话性证据,可能含账号、本机路径、IP、令牌等隐私信息,不入库;
 # evidence/ 目录只提交 .md 文字记录,截图留本地)

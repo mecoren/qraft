@@ -1,0 +1,60 @@
+# 每周生成 GPUI 双壳对标报告：功能覆盖、发版流程与自动校验结果。
+#
+# 与 push/PR 的 CI 分开：这里只跑 Node 侧的静态/生成物校验，不编译 Rust，
+# 因此可以用 schedule 低成本地长期巡检。报告写入 job summary，并以 artifact
+# 保留 30 天；需要长期留档时把结论并入 prd/gpui-migration/42-parity-report.md。
+name: GPUI Parity Report
+
+on:
+  schedule:
+    # 每周一 01:00 UTC（北京时间 09:00）。
+    - cron: "0 1 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpui-parity-report
+  cancel-in-progress: true
+
+jobs:
+  report:
+    name: Generate parity report
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate parity report
+        run: node scripts/gpui-parity-report.mjs --out gpui-parity-report.md
+
+      - name: Publish to job summary
+        if: always()
+        run: |
+          if [ -f gpui-parity-report.md ]; then
+            cat gpui-parity-report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "GPUI 对标报告未生成，请查看上一个步骤的日志。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-parity-report
+          path: gpui-parity-report.md
+          if-no-files-found: warn
+          retention-days: 30

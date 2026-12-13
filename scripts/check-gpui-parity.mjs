@@ -266,6 +266,33 @@ check('图标动效契约', () => {
   return '工具卡图标播放 + 绝对时间姿态 + 减少动效静止';
 });
 
+check('定期对标报告', () => {
+  const workflow = read('.github/workflows/gpui-parity.yml');
+  const report = read('scripts/gpui-parity-report.mjs');
+
+  for (const marker of [
+    'cron: "0 1 * * 1"',
+    'workflow_dispatch:',
+    'node scripts/gpui-parity-report.mjs',
+    'actions/upload-artifact@v4',
+    'retention-days: 30',
+    '$GITHUB_STEP_SUMMARY',
+  ]) {
+    if (!workflow.includes(marker)) throw new Error(`gpui-parity.yml 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'check-gpui-parity.mjs',
+    'check-gpui-ledger.mjs',
+    '01-ui-parity-inventory.md',
+    '--out',
+  ]) {
+    if (!report.includes(marker)) throw new Error(`gpui-parity-report.mjs 缺少：${marker}`);
+  }
+
+  return '每周一 09:00 + 同源校验 + artifact 30 天';
+});
+
 for (const result of results) {
   console.log(`${result.ok ? '✓' : '✗'} ${result.name}：${result.detail}`);
 }
