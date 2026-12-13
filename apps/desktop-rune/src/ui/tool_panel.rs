@@ -139,7 +139,7 @@ pub fn render(
     );
 
     let body = if two_pane {
-        let input = input_card(app, state, theme, kit, lang, tool_id, &run, picker);
+        let input = input_card(app, state, theme, kit, lang, tool_id, &run, picker, layers);
         let left = if let Some((zh, en)) = fields::second_input(tool_id) {
             let second = second_card(app, state, theme, kit, lang, tool_id, zh, en, editor_body);
             col()
@@ -896,6 +896,7 @@ fn input_card(
     tool_id: &'static str,
     run: &ActionButton,
     picker: Option<fields::FilePicker>,
+    layers: &mut Vec<El>,
 ) -> El {
     let mut actions = row().items_center().gap(2.0);
     let batch_tool = crate::tools::batch::is_batch_tool(tool_id);
@@ -1011,6 +1012,43 @@ fn input_card(
                 }
             },
         ));
+    }
+    if tool_id == "json_formatter" {
+        actions = actions.child(icon_action(
+            &icons::TextQuote,
+            bi(lang, "转义", "Escape"),
+            theme,
+            |app: &mut QraftApp| tools::json_escape_current(app),
+        ));
+        actions = actions.child(icon_action(
+            &icons::Code,
+            bi(lang, "去除转义", "Unescape"),
+            theme,
+            |app: &mut QraftApp| tools::json_unescape_current(app),
+        ));
+        actions = actions.child(icon_action(
+            &icons::Braces,
+            bi(lang, "展开嵌套", "Expand nested"),
+            theme,
+            |app: &mut QraftApp| tools::json_expand_current(app),
+        ));
+        actions = actions.child(json_timestamp_menu(state, theme, kit, lang, layers));
+    }
+    if tool_id == "timestamp_converter" {
+        actions = actions.child(icon_action(
+            &icons::RotateCcwClock,
+            bi(lang, "现在", "Now"),
+            theme,
+            |app: &mut QraftApp| {
+                let millis = chrono::Utc::now().timestamp_millis();
+                app.tool_state("timestamp_converter").input =
+                    rune::TextEdit::new(millis.to_string());
+                tools::execute_current(app);
+            },
+        ));
+    }
+    if tool_id == "cron_parser" {
+        actions = actions.child(cron_presets_menu(state, theme, kit, lang, layers));
     }
     actions = actions.child(ghost_action(
         &icons::Trash2,
@@ -1515,6 +1553,101 @@ fn json_history_menu(
         let state = app.tool_state("json_formatter");
         state.json_history_open = !state.json_history_open;
     });
+    menu.trigger(trigger).build(kit, layers)
+}
+
+/// JSON 时间戳互转下拉：显式触发，结果写回输入并重新格式化。
+fn json_timestamp_menu(
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    layers: &mut Vec<El>,
+) -> El {
+    let mut menu = Menu::new("json-timestamp")
+        .label(bi(lang, "时间戳互转", "Timestamp conversion"))
+        .open(state.json_timestamp_open)
+        .min_width(220.0)
+        .on_close(|app: &mut QraftApp| {
+            app.tool_state("json_formatter").json_timestamp_open = false;
+        });
+    for (to_date, zh, en, key) in [
+        (true, "时间戳 → 日期", "Timestamp → date", "json-ts-to-date"),
+        (
+            false,
+            "日期 → 时间戳",
+            "Date → timestamp",
+            "json-ts-to-timestamp",
+        ),
+    ] {
+        menu = menu.item(
+            MenuItem::new(bi(lang, zh, en).to_string())
+                .key(key)
+                .on_select(move |app: &mut QraftApp| {
+                    tools::json_timestamps_current(app, to_date);
+                }),
+        );
+    }
+    let trigger = icon_action(
+        &icons::Clock,
+        bi(lang, "时间戳互转", "Timestamps"),
+        theme,
+        |app| {
+            let state = app.tool_state("json_formatter");
+            state.json_timestamp_open = !state.json_timestamp_open;
+        },
+    );
+    menu.trigger(trigger).build(kit, layers)
+}
+
+/// Cron 常用表达式下拉：选择后写入输入并执行。
+fn cron_presets_menu(
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    layers: &mut Vec<El>,
+) -> El {
+    const PRESETS: [(&str, &str, &str); 8] = [
+        ("* * * * *", "每分钟", "Every minute"),
+        ("*/5 * * * *", "每 5 分钟", "Every 5 minutes"),
+        ("0 * * * *", "每小时", "Hourly"),
+        ("0 0 * * *", "每天零点", "Daily at midnight"),
+        ("0 9 * * 1-5", "工作日 9 点", "Weekdays at 9:00"),
+        ("0 0 * * 0", "每周日零点", "Sundays at midnight"),
+        ("0 0 1 * *", "每月 1 号零点", "Monthly on the 1st"),
+        ("0 0 1 1 *", "每年 1 月 1 日", "Yearly on Jan 1"),
+    ];
+    let mut menu = Menu::new("cron-presets")
+        .label(bi(lang, "常用表达式", "Presets"))
+        .open(state.cron_presets_open)
+        .min_width(220.0)
+        .on_close(|app: &mut QraftApp| {
+            app.tool_state("cron_parser").cron_presets_open = false;
+        });
+    for (index, (expression, zh, en)) in PRESETS.iter().enumerate() {
+        let expression = *expression;
+        menu = menu.item(
+            MenuItem::new(bi(lang, zh, en).to_string())
+                .key(format!("cron-preset-{index}"))
+                .description(expression.to_string())
+                .on_select(move |app: &mut QraftApp| {
+                    let state = app.tool_state("cron_parser");
+                    state.cron_presets_open = false;
+                    state.input = rune::TextEdit::new(expression.to_string());
+                    tools::execute_current(app);
+                }),
+        );
+    }
+    let trigger = icon_action(
+        &icons::Calendar,
+        bi(lang, "常用表达式", "Presets"),
+        theme,
+        |app| {
+            let state = app.tool_state("cron_parser");
+            state.cron_presets_open = !state.cron_presets_open;
+        },
+    );
     menu.trigger(trigger).build(kit, layers)
 }
 

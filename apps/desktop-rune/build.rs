@@ -3,6 +3,11 @@
 #![allow(clippy::expect_used)] // 构建脚本：资源编译失败必须中止构建
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // Windows 链接器默认主线程栈只有 1 MiB；debug 构建在查找替换栏的深层布局递归下
+    // 会栈溢出（release 只是优化后每帧更小）。扩到 8 MiB，提交量仍按需增长。
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rustc-link-arg=/STACK:8388608");
+    }
     #[cfg(windows)]
     {
         let mut resource = winresource::WindowsResource::new();

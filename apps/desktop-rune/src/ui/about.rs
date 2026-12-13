@@ -308,7 +308,7 @@ fn kv(label: &str, value: impl Into<String>, theme: &Theme, _lang: crate::i18n::
         )
 }
 
-/// 关于页「更新」卡片：手动检查 GitHub Releases（只读版本号，不自动安装）。
+/// 关于页「文件关联」卡片：注册/移除当前用户 `HKCU` 的 `OpenWithProgids`。
 fn file_assoc_block(theme: &Theme, lang: crate::i18n::Lang) -> El {
     let registered = crate::file_assoc::is_registered();
     let label = if registered {
@@ -399,8 +399,8 @@ fn update_block(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
             bi(lang, "尚未检查更新", "Not checked yet").to_string(),
             bi(
                 lang,
-                "只读取 GitHub Releases 的版本号",
-                "Only reads the version from GitHub Releases",
+                "可下载更新包并在安装前做 minisign 验签",
+                "Downloads are verified with minisign before install",
             )
             .to_string(),
             theme.muted_foreground,

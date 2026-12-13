@@ -159,8 +159,8 @@ fn pdf_body(
     } else {
         let hint = bi(
             lang,
-            "打开或拖入 PDF 文件；只读提取元数据与逐页文本",
-            "Open or drop a PDF; metadata and page text are read-only",
+            "打开或拖入 PDF；可提取文本、填写表单并写入标注",
+            "Open or drop a PDF; extract text, fill forms and write marks",
         );
         empty_state(
             &icons::FileText,

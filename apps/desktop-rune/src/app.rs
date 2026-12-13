@@ -2288,6 +2288,14 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
         app.overlay = Some(Overlay::Search);
         app.search_query = TextEdit::new("json");
     }),
+    ("duplicates", |app| {
+        app.open_tool("duplicate_detector");
+        let state = app.tool_state("duplicate_detector");
+        state.input = TextEdit::new("alpha\nbeta\nalpha\ngamma\nbeta\n");
+        state.output_text = "alpha\nbeta\ngamma".to_string();
+        state.output = TextEdit::new(state.output_text.clone());
+        state.status = Some("5 lines · 4 duplicated · 2 removed".to_string());
+    }),
     ("textproc", |app| {
         app.open_tool("json_minifier");
         let state = app.tool_state("json_minifier");

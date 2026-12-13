@@ -62,8 +62,9 @@ flate2 = "1"
 sqlformat = "0.5"
 xsd-schema = { version = "0.4", features = ["xsd11"] }
 similar = "2.7"
-# JSONPath 查询（与 GPUI 壳同款引擎）。
+# JSONPath / JMESPath 查询（与 GPUI 壳同款引擎）。
 jsonpath-rust = "1.0"
+jmespath = "0.5"
 image = { version = "0.25", default-features = false, features = [
     "png",
     "jpeg",

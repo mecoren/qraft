@@ -149,7 +149,7 @@ fn json_formatter_and_minifier() {
     let formatted = run_tool(
         "json_formatter",
         "{\"b\":2,\"a\":1}",
-        &[("indent", json!("2")), ("sort_keys", json!(true))],
+        &[("indent", json!("2")), ("sort", json!("alpha_asc"))],
     );
     assert!(formatted.text.contains("\n  \"a\": 1"));
     let minified = run_tool(
@@ -158,6 +158,231 @@ fn json_formatter_and_minifier() {
         &[("minify", json!(true))],
     );
     assert_eq!(minified.text, "{\"a\":1,\"b\":2}");
+}
+
+#[test]
+fn json_formatter_sorts_keys_by_all_modes() {
+    let natural = run_tool(
+        "json_formatter",
+        r#"{"item10":1,"item2":2,"Item1":3}"#,
+        &[("sort", json!("natural_asc"))],
+    );
+    assert!(
+        natural.text.find("Item1").unwrap_or(1) < natural.text.find("item2").unwrap_or(0),
+        "{}",
+        natural.text
+    );
+    assert!(
+        natural.text.find("item2").unwrap_or(1) < natural.text.find("item10").unwrap_or(0),
+        "{}",
+        natural.text
+    );
+
+    let length = run_tool(
+        "json_formatter",
+        r#"{"aaaa":1,"b":2,"cc":3}"#,
+        &[("sort", json!("length_asc"))],
+    );
+    assert!(
+        length.text.find("\"b\"").unwrap_or(1) < length.text.find("\"cc\"").unwrap_or(0),
+        "{}",
+        length.text
+    );
+
+    let reverse = run_tool(
+        "json_formatter",
+        r#"{"a":1,"b":2}"#,
+        &[("sort", json!("reverse"))],
+    );
+    assert!(
+        reverse.text.find("\"b\"").unwrap_or(1) < reverse.text.find("\"a\"").unwrap_or(0),
+        "{}",
+        reverse.text
+    );
+    assert!(
+        reverse
+            .status
+            .as_deref()
+            .unwrap_or_default()
+            .contains("sort")
+    );
+}
+
+#[test]
+fn json_formatter_parses_non_json_formats() {
+    let xml = run_tool("json_formatter", "<root><name>qraft</name></root>", &[]);
+    assert!(xml.text.contains("\"root\""), "{}", xml.text);
+    assert!(xml.status.as_deref().unwrap_or_default().contains("XML"));
+
+    let json5 = run_tool(
+        "json_formatter",
+        "{name: 'qraft', // comment\n port: 1420}",
+        &[],
+    );
+    assert!(json5.text.contains("\"name\""), "{}", json5.text);
+    assert!(
+        json5
+            .status
+            .as_deref()
+            .unwrap_or_default()
+            .contains("JSON5")
+    );
+
+    let params = run_tool("json_formatter", "a=1&b=two", &[]);
+    assert!(params.text.contains("\"b\": \"two\""), "{}", params.text);
+
+    let escaped = run_tool("json_formatter", "\"{\\\"a\\\":1}\"", &[]);
+    assert!(
+        escaped
+            .status
+            .as_deref()
+            .unwrap_or_default()
+            .contains("escaped"),
+        "{:?}",
+        escaped.status
+    );
+}
+
+#[test]
+fn json_formatter_queries_with_jmespath() {
+    let input = r#"{"store":{"book":[{"price":10},{"price":20}]}}"#;
+    let out = run_tool(
+        "json_formatter",
+        input,
+        &[
+            ("engine", json!("jmespath")),
+            ("jsonpath", json!("store.book[?price > `15`].price")),
+        ],
+    );
+    assert!(out.text.contains("20"), "{}", out.text);
+    assert!(
+        out.status
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("JMESPath"),
+        "{:?}",
+        out.status
+    );
+
+    let invalid = run::execute(
+        "json_formatter",
+        input,
+        &values(&[
+            ("engine", json!("jmespath")),
+            ("jsonpath", json!("store..[")),
+        ]),
+        None,
+    );
+    assert!(invalid.is_err(), "invalid JMESPath must report an error");
+}
+
+#[test]
+fn timestamp_rows_follow_the_interface_language() {
+    let run_in = |lang| {
+        run::execute_controlled(
+            "timestamp_converter",
+            "1700000000",
+            &values(&[("unit", json!("s")), ("timezone", json!("Asia/Shanghai"))]),
+            None,
+            lang,
+            &run::RunControl::detached(),
+        )
+        .expect("timestamp conversion")
+    };
+    let zh = run_in(crate::i18n::Lang::ZhCn);
+    assert!(zh.text.contains("Unix 秒: 1700000000"), "{}", zh.text);
+    assert!(zh.text.contains("Unix 毫秒: 1700000000000"));
+    assert!(zh.text.contains("星期: 星期三"), "{}", zh.text);
+    assert!(zh.text.contains("相对时间: "), "{}", zh.text);
+    assert!(zh.text.contains('前'), "{}", zh.text);
+    assert!(!zh.text.contains("Unix (seconds)"));
+
+    let en = run_in(crate::i18n::Lang::EnUs);
+    assert!(
+        en.text.contains("Unix (seconds): 1700000000"),
+        "{}",
+        en.text
+    );
+    assert!(en.text.contains("Weekday: Wednesday"), "{}", en.text);
+    assert!(en.text.contains(" ago"), "{}", en.text);
+
+    let to_ts = run_tool(
+        "timestamp_converter",
+        "2023-11-15 06:13:20",
+        &[("direction", json!("to_ts"))],
+    );
+    assert!(to_ts.text.contains("Unix 秒:"), "{}", to_ts.text);
+}
+
+#[test]
+fn json_quick_actions_write_state() {
+    use crate::app::QraftApp;
+
+    let dir = temp_dir("json-actions");
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut app = QraftApp::default();
+    app.open_tool("json_formatter");
+
+    {
+        let state = app.tools.get_mut("json_formatter").expect("json tool");
+        state.input = rune::TextEdit::new("a\"b");
+        state.docs[0].text = "a\"b".to_string();
+    }
+    super::json_escape_current(&mut app);
+    let state = app.tools.get("json_formatter").expect("json tool");
+    assert_eq!(state.output_text, "\"a\\\"b\"");
+    assert_eq!(state.docs[0].output, "\"a\\\"b\"");
+
+    {
+        let state = app.tools.get_mut("json_formatter").expect("json tool");
+        state.input = rune::TextEdit::new("\"a\\\"b\"");
+    }
+    super::json_unescape_current(&mut app);
+    assert_eq!(
+        app.tools
+            .get("json_formatter")
+            .expect("json tool")
+            .output_text,
+        "a\"b"
+    );
+
+    {
+        let state = app.tools.get_mut("json_formatter").expect("json tool");
+        state.input = rune::TextEdit::new(r#""\q""#);
+    }
+    super::json_unescape_current(&mut app);
+    let state = app.tools.get("json_formatter").expect("json tool");
+    assert!(state.error.is_some());
+    assert_eq!(state.output_text, "");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn json_quick_actions_escape_unescape_expand_and_timestamps() {
+    assert_eq!(run::json_escape("a\"b"), "\"a\\\"b\"");
+    assert_eq!(run::json_unescape("\"a\\\"b\"").expect("unescape"), "a\"b");
+    assert!(run::json_unescape(r#""\q""#).is_err());
+
+    let (expanded, count) = run::json_expand_nested(r#"{"payload":"{\"a\":1}"}"#).expect("expand");
+    assert_eq!(count, 1);
+    assert!(expanded.contains("\"a\": 1"), "{expanded}");
+    assert_eq!(
+        run::json_expand_nested(r#"{"a":1}"#)
+            .expect("nothing to expand")
+            .1,
+        0
+    );
+
+    let (dates, count) = run::json_convert_timestamps(r#"{"ts":1700000000}"#, true).expect("dates");
+    assert_eq!(count, 1);
+    assert!(!dates.contains("1700000000"), "{dates}");
+    assert_eq!(
+        run::json_convert_timestamps(r#"{"a":1}"#, true)
+            .expect("no timestamps")
+            .1,
+        0
+    );
 }
 
 #[test]
@@ -183,7 +408,7 @@ fn jsonpath_query_returns_matching_values() {
     );
     assert!(out.text.contains("\"alpha\""));
     assert!(out.text.contains("\"beta\""));
-    assert_eq!(out.status.as_deref(), Some("2 results"));
+    assert_eq!(out.status.as_deref(), Some("JSONPath 2 results"));
     let invalid = run::execute(
         "json_formatter",
         "{\"a\":1}",
@@ -470,6 +695,45 @@ fn ipv4_subnet_and_ip_parser() {
     assert!(subnet.text.contains("254"));
     let ip = run_tool("ip_parser", "192.168.1.1", &[]);
     assert!(ip.text.contains("Private: true"));
+
+    let cidr = run_tool("ip_parser", "192.168.1.130/26", &[]);
+    assert!(
+        cidr.text.contains("CIDR: 192.168.1.128/26"),
+        "{}",
+        cidr.text
+    );
+    assert!(cidr.text.contains("Netmask: 255.255.255.192"));
+    assert!(cidr.text.contains("Broadcast: 192.168.1.191"));
+    assert!(
+        cidr.text
+            .contains("Host range: 192.168.1.129 - 192.168.1.190")
+    );
+    assert!(cidr.text.contains("Usable hosts: 62"));
+    assert!(cidr.text.contains("130.1.168.192.in-addr.arpa"));
+
+    let v6 = run_tool("ip_parser", "2001:db8::/48", &[]);
+    assert!(v6.text.contains("Network: 2001:db8::/48") || v6.text.contains("Network: 2001:db8::"));
+    assert!(
+        v6.text
+            .contains("Last address: 2001:db8:0:ffff:ffff:ffff:ffff:ffff"),
+        "{}",
+        v6.text
+    );
+    assert!(
+        v6.text
+            .contains("Total addresses: 1208925819614629174706176"),
+        "{}",
+        v6.text
+    );
+    assert!(v6.text.contains(".ip6.arpa"), "{}", v6.text);
+    assert!(
+        v6.text
+            .contains("Full: 2001:0db8:0000:0000:0000:0000:0000:0000"),
+        "{}",
+        v6.text
+    );
+
+    assert!(run::execute("ip_parser", "192.168.1.1/33", &values(&[]), None).is_err());
 }
 
 #[test]
@@ -485,7 +749,7 @@ fn timestamps_convert_both_ways() {
         "1970-01-01 00:00:00",
         &[("direction", json!("to_ts")), ("timezone", json!("UTC"))],
     );
-    assert!(stamp.text.contains("Unix (seconds): 0"));
+    assert!(stamp.text.contains("Unix 秒: 0"));
 }
 
 #[test]
@@ -933,4 +1197,113 @@ fn json_document_tabs_keep_independent_text_and_output() {
     state.close_doc(0);
     assert_eq!(state.docs.len(), 1);
     assert_eq!(state.input.text, "{\"b\":2}");
+}
+
+/// 46 个工具对空输入与垃圾输入都必须给出可读结果或错误：不 panic、不泄露原始 i18n 键。
+#[test]
+fn every_tool_survives_empty_and_garbage_input() {
+    for entry in crate::catalog::tools() {
+        let state = super::ToolState::new(entry.id);
+        let values = state.snapshot_values();
+        for input in ["", "\u{0}bad {{[ input \u{1F600}"] {
+            match run::execute(entry.id, input, &values, None) {
+                Ok(outcome) => {
+                    assert!(
+                        !outcome.text.contains("tools."),
+                        "{} output leaked an i18n key for {input:?}",
+                        entry.id
+                    );
+                    assert!(
+                        !outcome
+                            .status
+                            .as_deref()
+                            .is_some_and(|status| status.contains("tools.")),
+                        "{} status leaked an i18n key for {input:?}",
+                        entry.id
+                    );
+                }
+                Err(error) => {
+                    assert!(
+                        !error.trim().is_empty(),
+                        "{} returned an empty error for {input:?}",
+                        entry.id
+                    );
+                    assert!(
+                        !error.contains("tools."),
+                        "{} error leaked an i18n key for {input:?}: {error}",
+                        entry.id
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// 共享逻辑返回的 i18n 键必须在执行层翻译成当前界面语言（GPUI 在视图层翻译，
+/// rune 在这里补同一语义），避免用户看到 `tools.*` 原始键或英文界面里的中文。
+#[test]
+fn tool_errors_follow_the_interface_language() {
+    let run_in = |id: &str, input: &str, pairs: &[(&'static str, Value)], lang| {
+        run::execute_controlled(
+            id,
+            input,
+            &values(pairs),
+            None,
+            lang,
+            &run::RunControl::detached(),
+        )
+    };
+
+    let zh =
+        run_in("cron_parser", "a b", &[], crate::i18n::Lang::ZhCn).expect_err("two cron fields");
+    assert!(zh.contains("5 段"), "{zh}");
+    let en =
+        run_in("cron_parser", "a b", &[], crate::i18n::Lang::EnUs).expect_err("two cron fields");
+    assert!(en.contains("5 fields"), "{en}");
+
+    let zh = run_in("cron_parser", "a b c d e", &[], crate::i18n::Lang::ZhCn)
+        .expect_err("bad cron field");
+    assert_eq!(zh, "Cron 表达式无效");
+    let en = run_in("cron_parser", "a b c d e", &[], crate::i18n::Lang::EnUs)
+        .expect_err("bad cron field");
+    assert_eq!(en, "Invalid cron expression");
+
+    let base = [("from", json!(10))];
+    let zh = run_in(
+        "number_base_converter",
+        "@@",
+        &base,
+        crate::i18n::Lang::ZhCn,
+    )
+    .expect_err("invalid base-10 digit");
+    assert!(zh.contains("10 进制"), "{zh}");
+    let en = run_in(
+        "number_base_converter",
+        "@@",
+        &base,
+        crate::i18n::Lang::EnUs,
+    )
+    .expect_err("invalid base-10 digit");
+    assert!(en.contains("base-10"), "{en}");
+
+    let en = run_in(
+        "json_formatter",
+        "{",
+        &[("entity", json!("java"))],
+        crate::i18n::Lang::EnUs,
+    )
+    .expect_err("invalid JSON");
+    assert!(en.starts_with("JSON parse failed"), "{en}");
+    let entity = run_in(
+        "json_formatter",
+        "42",
+        &[("entity", json!("java"))],
+        crate::i18n::Lang::EnUs,
+    )
+    .expect("entity code");
+    assert!(
+        entity.text.contains("Root is not a JSON object"),
+        "{}",
+        entity.text
+    );
 }

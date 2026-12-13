@@ -4,7 +4,7 @@ Qraft 桌面版，使用 [Rune](https://github.com/anomalyco/rune) + rune-kit �
 
 ## 功能
 
-- **46 个工具**：Base64（编码 10 / 解码 9 模式，含文件/图片/音频/视频/PDF 与 Data URL）、GZip（文本 + 文件通道）、HTML、JWT、Basic Auth、证书/公钥解码、正则、XML/XSD、JSON 格式化/压缩/修复、SQL/XML/YAML/TOML、哈希、Lorem、密码、二维码（生成 + 图片读取）、UUID/ULID/NanoID、HMAC、OTP（TOTP/HOTP）、AES、色盲模拟、图片转换/PNG 压缩/元数据、视频转 GIF、文本比较、列表比较、重复检测、文件夹分析、文本编辑器、Markdown 编辑器、PDF 阅读器、Office 查看器、Cron、IPv4 子网、JSON↔CSV、IP 解析、时间戳、进制、JSON 数组表格、颜色转换。
+- **46 个工具**：Base64（编码 10 / 解码 9 模式，含文件/图片/音频/视频/PDF 与 Data URL）、GZip（文本 + 文件通道）、HTML、JWT、Basic Auth、证书/公钥解码、正则、XML/XSD、JSON 格式化/压缩/修复/实体类生成（TS/Java/Go/Rust/Python/C#）、SQL/XML/YAML/TOML、哈希、Lorem、密码（易混淆字符开关）、二维码（生成 + 图片读取）、UUID/ULID/NanoID（自定义字母表）、HMAC（SHA-1/224/256/384/512，hex/base64/base64url）、OTP（TOTP/HOTP，含校验码校验）、AES、色盲模拟、图片转换/PNG 压缩/元数据、视频转 GIF、文本处理（转义/URL/Unicode/大小写/行操作/查找提取/统计）、文本比较、列表比较、重复检测（按行/子串 + 保留策略）、文件夹分析、文本编辑器、Markdown 编辑器、PDF 阅读器、Office 查看器、Cron、IPv4 子网、JSON↔CSV、IP 解析、时间戳、进制（2–36 与位宽）、JSON 数组表格、颜色转换。
 - **文档阅读**：PDF 元数据/页面位图（单页与连续页，连续页只渲染可视窗口附近的页）/逐页文本与全文导出、**表单填写保存**与**高亮/删除线/便签/文本标注写入**；Office（docx/xlsx/pptx）查看与 **docx/xlsx 内容导出**、CSV/文本导出；Markdown 源码 + rune-kit 预览（Mermaid 图表、KaTeX 公式）、格式化、打开/保存/另存为。
 - **壳层**：32px 自绘标题栏（文本/Markdown 编辑器上下文提供「文件 / 视图」菜单，可 popout 到独立窗口；popout 打开时继承当前工具内容、关闭时把结果回写主窗口，窗口位置独立持久化）、224/56px 侧栏（52px 头部：折叠 + 实时搜索；折叠态 36px 图标轨；工具行右键收藏/上移/下移）、欢迎页 KPI/最近/收藏/分类网格 + 反馈栏、历史页键盘选择、扩展页内置/第三方说明。
 - **浮层**：设置（主题/字体字族与字重/通用/工具/27 项快捷键录制）、关于（信息/真实更新日志/许可表/前端+Rust 组件，含手动更新检查、下载进度与安装、文件关联）、命令面板（Ctrl+P，剪贴板/工具/操作分组）、全局搜索（Ctrl+Shift+F，功能分组 + 全部打开标签的逐行命中高亮与跨标签替换）；浮层 0.96→1 缩放入场、页面 24px 位移转场。

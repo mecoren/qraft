@@ -31,6 +31,8 @@ pub mod json_csv;
 pub mod json_entity;
 #[path = "../../desktop-gpui/src/logic/json_formats.rs"]
 pub mod json_formats;
+#[path = "../../desktop-gpui/src/ui/tools/json_ops.rs"]
+pub mod json_ops;
 #[path = "../../desktop-gpui/src/logic/list_compare.rs"]
 pub mod list_compare;
 #[path = "../../desktop-gpui/src/logic/lorem.rs"]

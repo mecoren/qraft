@@ -745,62 +745,152 @@ fn format_issue(issue: &logic::xsd::Issue) -> String {
     )
 }
 
-/// IP 地址解析与分类（离线）。
+/// IP 地址/子网解析与分类（离线）：支持 IPv4/IPv6 与 CIDR 前缀。
 pub fn ip_parser(input: &str) -> Result<Outcome, String> {
     use std::net::IpAddr;
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return ok("");
     }
-    let address: IpAddr = trimmed
+    let (address_text, prefix_text) = trimmed
+        .split_once('/')
+        .map_or((trimmed, None), |(address, prefix)| (address, Some(prefix)));
+    let address: IpAddr = address_text
         .parse()
         .map_err(|_| "not a valid IPv4/IPv6 address".to_string())?;
+    let max_prefix = if address.is_ipv4() { 32 } else { 128 };
+    let prefix: u8 = match prefix_text {
+        Some(text) => text
+            .parse::<u8>()
+            .map_err(|_| "invalid prefix length".to_string())?,
+        None => max_prefix,
+    };
+    if prefix > max_prefix {
+        return Err(format!("prefix length must be 0-{max_prefix}"));
+    }
     let mut lines = vec![
         format!("Address: {address}"),
         format!(
             "Version: {}",
             if address.is_ipv4() { "IPv4" } else { "IPv6" }
         ),
+        format!("Prefix: /{prefix}"),
     ];
     match address {
-        IpAddr::V4(v4) => {
-            let octets = v4.octets();
-            lines.push(format!("Integer: {}", u32::from(v4)));
-            lines.push(format!("Hex: 0x{:08X}", u32::from(v4)));
-            lines.push(format!(
-                "Binary: {:08b}.{:08b}.{:08b}.{:08b}",
-                octets[0], octets[1], octets[2], octets[3]
-            ));
-            lines.push(format!("Private: {}", v4.is_private()));
-            lines.push(format!("Loopback: {}", v4.is_loopback()));
-            lines.push(format!("Link-local: {}", v4.is_link_local()));
-            lines.push(format!("Multicast: {}", v4.is_multicast()));
-            lines.push(format!("Broadcast: {}", v4.is_broadcast()));
-            lines.push(format!("Documentation: {}", v4.is_documentation()));
-            let class = match octets[0] {
-                0..=127 => "A",
-                128..=191 => "B",
-                192..=223 => "C",
-                224..=239 => "D (multicast)",
-                _ => "E (reserved)",
-            };
-            lines.push(format!("Class: {class}"));
-        }
-        IpAddr::V6(v6) => {
-            lines.push(format!("Compressed: {v6}"));
-            lines.push(format!("Segments: {:?}", v6.segments()));
-            lines.push(format!("Loopback: {}", v6.is_loopback()));
-            lines.push(format!("Multicast: {}", v6.is_multicast()));
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                lines.push(format!("IPv4-mapped: {v4}"));
-            }
-        }
+        IpAddr::V4(v4) => ipv4_analysis(&mut lines, v4, prefix),
+        IpAddr::V6(v6) => ipv6_analysis(&mut lines, v6, prefix),
     }
     Ok(Outcome {
         text: lines.join("\n"),
         status: Some(trimmed.to_string()),
         preview: Preview::None,
     })
+}
+
+/// IPv4 地址 + 前缀 → 子网字段（网络/广播/可用主机/PTR/分类）。
+fn ipv4_analysis(lines: &mut Vec<String>, address: std::net::Ipv4Addr, prefix: u8) {
+    let octets = address.octets();
+    let bits = u32::from(address);
+    let shift = 32 - u32::from(prefix);
+    let mask = if shift == 32 { 0 } else { u32::MAX << shift };
+    let network = bits & mask;
+    let broadcast = network | !mask;
+    let total = 1u64 << shift;
+    let (first_host, last_host, usable) = match prefix {
+        32 => (network, network, 1),
+        31 => (network, broadcast, 2),
+        _ => (network + 1, broadcast - 1, total.saturating_sub(2)),
+    };
+    let network_addr = std::net::Ipv4Addr::from(network);
+    lines.push(format!("Integer: {bits}"));
+    lines.push(format!("Hex: 0x{bits:08X}"));
+    lines.push(format!(
+        "Binary: {:08b}.{:08b}.{:08b}.{:08b}",
+        octets[0], octets[1], octets[2], octets[3]
+    ));
+    lines.push(format!("CIDR: {network_addr}/{prefix}"));
+    lines.push(format!("Netmask: {}", std::net::Ipv4Addr::from(mask)));
+    lines.push(format!("Wildcard: {}", std::net::Ipv4Addr::from(!mask)));
+    lines.push(format!("Network: {network_addr}"));
+    lines.push(format!(
+        "Broadcast: {}",
+        std::net::Ipv4Addr::from(broadcast)
+    ));
+    lines.push(format!(
+        "Host range: {} - {}",
+        std::net::Ipv4Addr::from(first_host),
+        std::net::Ipv4Addr::from(last_host)
+    ));
+    lines.push(format!("Usable hosts: {usable}"));
+    lines.push(format!("Total addresses: {total}"));
+    lines.push(format!(
+        "PTR: {}.{}.{}.{}.in-addr.arpa",
+        octets[3], octets[2], octets[1], octets[0]
+    ));
+    lines.push(format!("Private: {}", address.is_private()));
+    lines.push(format!("Loopback: {}", address.is_loopback()));
+    lines.push(format!("Link-local: {}", address.is_link_local()));
+    lines.push(format!("Multicast: {}", address.is_multicast()));
+    lines.push(format!("Broadcast address: {}", address.is_broadcast()));
+    lines.push(format!("Documentation: {}", address.is_documentation()));
+    let class = match octets[0] {
+        0..=127 => "A",
+        128..=191 => "B",
+        192..=223 => "C",
+        224..=239 => "D (multicast)",
+        _ => "E (reserved)",
+    };
+    lines.push(format!("Class: {class}"));
+}
+
+/// IPv6 地址 + 前缀 → 网络/末地址/总数/PTR/完全展开/作用域。
+fn ipv6_analysis(lines: &mut Vec<String>, address: std::net::Ipv6Addr, prefix: u8) {
+    let bits = u128::from(address);
+    let shift = 128 - u32::from(prefix);
+    let mask = if shift == 128 { 0 } else { u128::MAX << shift };
+    let network = bits & mask;
+    let last = network | !mask;
+    let network_addr = std::net::Ipv6Addr::from(network);
+    let last_addr = std::net::Ipv6Addr::from(last);
+    // 2^128 无法装进 u128；/0 单独给出十进制文本（与 Tauri BigInt 一致）。
+    let total = if shift == 128 {
+        "340282366920938463463374607431768211456".to_string()
+    } else {
+        (1u128 << shift).to_string()
+    };
+    let segments = address.segments();
+    let full = segments
+        .iter()
+        .map(|segment| format!("{segment:04x}"))
+        .collect::<Vec<_>>()
+        .join(":");
+    let mut ptr = String::new();
+    for segment in segments.iter().rev() {
+        for nibble in (0..4).rev() {
+            ptr.push(
+                char::from_digit(u32::from((segment >> (nibble * 4)) & 0xF), 16).unwrap_or('0'),
+            );
+            ptr.push('.');
+        }
+    }
+    ptr.push_str("ip6.arpa");
+    lines.push(format!("Compressed: {address}"));
+    lines.push(format!("Full: {full}"));
+    lines.push(format!("CIDR: {network_addr}/{prefix}"));
+    lines.push(format!("Network: {network_addr}"));
+    lines.push(format!("Last address: {last_addr}"));
+    lines.push(format!("Total addresses: {total}"));
+    lines.push(format!("PTR: {ptr}"));
+    lines.push(format!("Segments: {segments:?}"));
+    lines.push(format!("Loopback: {}", address.is_loopback()));
+    lines.push(format!("Multicast: {}", address.is_multicast()));
+    lines.push(format!("Unspecified: {}", address.is_unspecified()));
+    let first = segments[0];
+    lines.push(format!("Link-local: {}", first & 0xffc0 == 0xfe80));
+    lines.push(format!("Unique local: {}", first & 0xfe00 == 0xfc00));
+    if let Some(v4) = address.to_ipv4_mapped() {
+        lines.push(format!("IPv4-mapped: {v4}"));
+    }
 }
 
 /// 色盲模拟：按类型应用 3×3 颜色矩阵并输出 PNG。

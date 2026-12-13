@@ -11,6 +11,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE};
 use serde_json::Value;
 
+use crate::i18n::{Lang, bi};
 use crate::logic;
 use crate::tools::backend;
 use crate::tools::media;
@@ -98,10 +99,10 @@ pub fn execute(
     values: &Values,
     file: Option<&std::path::Path>,
 ) -> Result<Outcome, String> {
-    execute_controlled(id, input, values, file, &RunControl::detached())
+    execute_controlled(id, input, values, file, Lang::ZhCn, &RunControl::detached())
 }
 
-/// 执行入口，支持取消与进度回写。
+/// 执行入口，支持取消与进度回写；`lang` 决定错误文案与实体注释的语言。
 ///
 /// # Errors
 ///
@@ -111,6 +112,7 @@ pub fn execute_controlled(
     input: &str,
     values: &Values,
     file: Option<&std::path::Path>,
+    lang: Lang,
     control: &RunControl,
 ) -> Result<Outcome, String> {
     control.ensure_running()?;
@@ -122,7 +124,7 @@ pub fn execute_controlled(
         "jwt_parser" => jwt(input),
         "basic_auth_generator" => basic_auth(input, values),
         "regex_tester" => regex(input, values, param_str(values, "mode") == "replace"),
-        "json_formatter" => json_format(input, values, false),
+        "json_formatter" => json_format(input, values, false, lang),
         // 文本处理工具的转换按钮即时执行，通用执行入口保持输入不变（可被 send-to 预填后查看）。
         "json_minifier" => ok(input),
         "sql_formatter" => sql(input, values),
@@ -139,11 +141,11 @@ pub fn execute_controlled(
         "hmac_generator" => hmac(input, values),
         "otp_generator" => otp(input, values),
         "aes_crypto" => aes(input, values),
-        "cron_parser" => cron(input, values),
+        "cron_parser" => cron(input, values, lang),
         "ipv4_subnet_calculator" => ipv4(input, values),
         "json_csv_converter" => json_csv(input, values),
-        "timestamp_converter" => timestamp(input, values),
-        "number_base_converter" => number_base(input, values),
+        "timestamp_converter" => timestamp(input, values, lang),
+        "number_base_converter" => number_base(input, values, lang),
         "json_array_table" => json_array_table(input),
         "color_converter" => color(input, values),
         "list_comparer" => list_compare(input, values),
@@ -668,10 +670,18 @@ fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
         .map_err(|error| format!("regex compile error: {error}"))
 }
 
-fn json_format(input: &str, values: &Values, minify: bool) -> Result<Outcome, String> {
+fn json_format(input: &str, values: &Values, minify: bool, lang: Lang) -> Result<Outcome, String> {
     if input.trim().is_empty() {
         return ok("");
     }
+    let parse = || {
+        crate::logic::json_ops::parse_smart(input).map_err(|error| {
+            format!(
+                "{}: {error}",
+                bi(lang, "JSON 解析失败", "JSON parse failed")
+            )
+        })
+    };
     let entity = param_str(values, "entity");
     if !entity.is_empty() && entity != "none" {
         use crate::logic::json_entity::{EntityLanguage, generate_entity_code};
@@ -682,11 +692,15 @@ fn json_format(input: &str, values: &Values, minify: bool) -> Result<Outcome, St
             "rust" => EntityLanguage::Rust,
             "python" => EntityLanguage::Python,
             "csharp" => EntityLanguage::CSharp,
-            other => return Err(format!("未知实体语言：{other}")),
+            other => {
+                return Err(format!(
+                    "{}: {other}",
+                    bi(lang, "未知实体语言", "Unknown entity language")
+                ));
+            }
         };
-        let value: Value =
-            serde_json::from_str(input).map_err(|error| format!("JSON 解析失败: {error}"))?;
-        let code = generate_entity_code(&value, language, "Root", crate::i18n::Lang::ZhCn);
+        let value = parse()?;
+        let code = generate_entity_code(&value, language, "Root", lang);
         return Ok(Outcome {
             status: Some(format!("generated {entity}")),
             text: code,
@@ -695,25 +709,75 @@ fn json_format(input: &str, values: &Values, minify: bool) -> Result<Outcome, St
     }
     let query = param_str(values, "jsonpath").trim();
     if !query.is_empty() {
-        use jsonpath_rust::JsonPath as _;
-        let value: Value =
-            serde_json::from_str(input).map_err(|error| format!("JSON 解析失败: {error}"))?;
-        let found = value
-            .query(query)
-            .map_err(|error| format!("JSONPath 表达式错误: {error}"))?;
-        let result = Value::Array(found.into_iter().cloned().collect());
-        let text = serde_json::to_string_pretty(&result)
-            .map_err(|error| format!("JSON 序列化失败: {error}"))?;
+        let value = parse()?;
+        let (result, status) = if param_str(values, "engine") == "jmespath" {
+            let compiled = jmespath::compile(query).map_err(|error| {
+                format!(
+                    "{}: {error}",
+                    bi(lang, "JMESPath 表达式错误", "Invalid JMESPath expression")
+                )
+            })?;
+            let found = compiled.search(&value).map_err(|error| {
+                format!(
+                    "{}: {error}",
+                    bi(lang, "JMESPath 表达式错误", "Invalid JMESPath expression")
+                )
+            })?;
+            let variable: &jmespath::Variable = &found;
+            let result = serde_json::to_value(variable).unwrap_or(Value::Null);
+            let count = result.as_array().map_or(1, Vec::len);
+            (result, format!("JMESPath {count} results"))
+        } else {
+            use jsonpath_rust::JsonPath as _;
+            let found = value.query(query).map_err(|error| {
+                format!(
+                    "{}: {error}",
+                    bi(lang, "JSONPath 表达式错误", "Invalid JSONPath expression")
+                )
+            })?;
+            let result = Value::Array(found.into_iter().cloned().collect());
+            let count = result.as_array().map_or(0, Vec::len);
+            (result, format!("JSONPath {count} results"))
+        };
+        let text = serde_json::to_string_pretty(&result).map_err(|error| {
+            format!(
+                "{}: {error}",
+                bi(lang, "JSON 序列化失败", "JSON serialization failed")
+            )
+        })?;
         return Ok(Outcome {
-            status: Some(format!(
-                "{} {}",
-                result.as_array().map_or(0, Vec::len),
-                "results"
-            )),
+            status: Some(status),
             text,
             preview: Preview::None,
         });
     }
+    // 与 Tauri `parseSmart` 同口径：非 JSON 输入（JSON5 / XML / URL / Properties /
+    // YAML / TOML）先转成 JSON，再交给格式化后端；键排序也在值上递归应用。
+    let sort = param_str(values, "sort");
+    let mut extras = Vec::new();
+    if let Some(label) = crate::logic::json_ops::detected_format_label(input) {
+        extras.push(label.to_string());
+    } else if crate::logic::json_ops::looks_like_escaped_json(input) {
+        extras.push("escaped".to_string());
+    }
+    let sort_mode = json_sort_mode(sort);
+    let strict = serde_json::from_str::<serde::de::IgnoredAny>(input).is_ok();
+    let prepared = if !strict || sort_mode.is_some() {
+        let mut value = parse()?;
+        if let Some((mode, descending)) = sort_mode {
+            value = crate::logic::json_ops::sort_json_keys_by(&value, mode, descending);
+            extras.push(format!("sort {sort}"));
+        }
+        Some(serde_json::to_string(&value).map_err(|error| {
+            format!(
+                "{}: {error}",
+                bi(lang, "JSON 序列化失败", "JSON serialization failed")
+            )
+        })?)
+    } else {
+        None
+    };
+    let format_input = prepared.as_deref().unwrap_or(input);
     let indent = param_str(values, "indent");
     let use_tabs = indent == "tab";
     let indent_value = if use_tabs {
@@ -724,12 +788,11 @@ fn json_format(input: &str, values: &Values, minify: bool) -> Result<Outcome, St
     let mut params = vec![
         ("indent", Value::from(indent_value)),
         ("use_tabs", Value::Bool(use_tabs)),
-        ("sort_keys", Value::Bool(param_bool(values, "sort_keys"))),
     ];
     if minify || param_bool(values, "minify") {
         params.push(("minify", Value::Bool(true)));
     }
-    let output = backend::run_text("json_formatter", input, &params)?;
+    let output = backend::run_text("json_formatter", format_input, &params)?;
     let mut status = output.meta.as_ref().map(|meta| {
         format!(
             "{} B → {} B · {} ms",
@@ -744,11 +807,82 @@ fn json_format(input: &str, values: &Values, minify: bool) -> Result<Outcome, St
             |status| format!("{status} · {keys} keys · depth {depth}"),
         ));
     }
+    if !extras.is_empty() {
+        let prefix = extras.join(" · ");
+        status =
+            Some(status.map_or_else(|| prefix.clone(), |status| format!("{prefix} · {status}")));
+    }
     Ok(Outcome {
         text: output.text,
         status,
         preview: Preview::None,
     })
+}
+
+/// JSON 键排序字段值 → (`json_ops` 排序模式, 是否降序)；`none` / 未知值不排序。
+fn json_sort_mode(value: &str) -> Option<(crate::logic::json_ops::SortMode, bool)> {
+    use crate::logic::json_ops::SortMode;
+    Some(match value {
+        "alpha_asc" => (SortMode::Alpha, false),
+        "alpha_desc" => (SortMode::Alpha, true),
+        "alpha_insensitive_asc" => (SortMode::AlphaInsensitive, false),
+        "alpha_insensitive_desc" => (SortMode::AlphaInsensitive, true),
+        "natural_asc" => (SortMode::Natural, false),
+        "natural_desc" => (SortMode::Natural, true),
+        "length_asc" => (SortMode::Length, false),
+        "length_desc" => (SortMode::Length, true),
+        "hex_asc" => (SortMode::Hex, false),
+        "hex_desc" => (SortMode::Hex, true),
+        "reverse" => (SortMode::Reverse, false),
+        "random" => (SortMode::Random, false),
+        _ => return None,
+    })
+}
+
+/// JSON 快捷动作：任意文本 → JSON 字符串字面量（写入输出框，输入不变）。
+pub fn json_escape(input: &str) -> String {
+    crate::logic::json_ops::escape_json_string(input)
+}
+
+/// JSON 快捷动作：转义字符串 → 原始文本（写入输出框，输入不变）。
+///
+/// # Errors
+///
+/// 输入不是合法的转义字符串时返回解析错误。
+pub fn json_unescape(input: &str) -> Result<String, String> {
+    crate::logic::json_ops::unescape_json_string(input)
+}
+
+/// JSON 快捷动作：展开字符串叶子里的 JSON 文本。
+///
+/// 返回 `(2 空格缩进的 JSON, 展开次数)`；次数为 0 时调用方不应改写输入。
+///
+/// # Errors
+///
+/// 输入无法按任意支持格式解析时返回错误。
+pub fn json_expand_nested(input: &str) -> Result<(String, usize), String> {
+    let value = crate::logic::json_ops::parse_smart(input)?;
+    let (value, count) = crate::logic::json_ops::expand_nested_json(&value);
+    let text = serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?;
+    Ok((text, count))
+}
+
+/// JSON 快捷动作：时间戳 ↔ 日期文本批量互转。
+///
+/// 返回 `(2 空格缩进的 JSON, 转换次数)`；次数为 0 时调用方不应改写输入。
+///
+/// # Errors
+///
+/// 输入无法按任意支持格式解析时返回错误。
+pub fn json_convert_timestamps(input: &str, to_date: bool) -> Result<(String, usize), String> {
+    let value = crate::logic::json_ops::parse_smart(input)?;
+    let (value, count) = if to_date {
+        crate::logic::json_ops::timestamps_to_dates(&value)
+    } else {
+        crate::logic::json_ops::dates_to_timestamps(&value)
+    };
+    let text = serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?;
+    Ok((text, count))
 }
 
 fn sql(input: &str, values: &Values) -> Result<Outcome, String> {
@@ -1290,7 +1424,7 @@ fn aes(input: &str, values: &Values) -> Result<Outcome, String> {
     ok(result)
 }
 
-fn cron(input: &str, values: &Values) -> Result<Outcome, String> {
+fn cron(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String> {
     use chrono::Local;
     use chrono_tz::Tz;
     let count = param_usize(values, "count").clamp(1, 50);
@@ -1299,8 +1433,23 @@ fn cron(input: &str, values: &Values) -> Result<Outcome, String> {
         return ok("");
     }
     let include_seconds = expression.split_whitespace().count() == 6;
-    let schedule = logic::cron::Schedule::parse(expression, include_seconds)
-        .map_err(|error| error.0.to_string())?;
+    let schedule = logic::cron::Schedule::parse(expression, include_seconds).map_err(|error| {
+        match error.0 {
+            "tools.cron_parser.error_five_parts_required" => bi(
+                lang,
+                "标准 Cron 表达式应为 5 段(分 时 日 月 周)",
+                "A standard cron expression must have 5 fields (minute hour day month weekday)",
+            )
+            .to_string(),
+            "tools.cron_parser.error_seconds_required" => bi(
+                lang,
+                "包含秒的 Cron 表达式应为 6 段",
+                "A cron expression with seconds must have 6 fields",
+            )
+            .to_string(),
+            _ => bi(lang, "Cron 表达式无效", "Invalid cron expression").to_string(),
+        }
+    })?;
     let timezone = param_str(values, "timezone").trim();
     let now = Local::now();
     let mut lines = vec![format!("Cron: {expression}")];
@@ -1371,7 +1520,7 @@ fn json_csv(input: &str, values: &Values) -> Result<Outcome, String> {
     ok(convert_json_to_csv(input, delimiter, false)?)
 }
 
-fn timestamp(input: &str, values: &Values) -> Result<Outcome, String> {
+fn timestamp(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String> {
     use chrono::{Local, NaiveDateTime, TimeZone};
     use chrono_tz::Tz;
     if input.trim().is_empty() {
@@ -1396,7 +1545,9 @@ fn timestamp(input: &str, values: &Values) -> Result<Outcome, String> {
                 .map_or(0, |time| time.timestamp())
         };
         return ok(format!(
-            "Unix (seconds): {seconds}\nUnix (millis): {}",
+            "{}: {seconds}\n{}: {}",
+            bi(lang, "Unix 秒", "Unix (seconds)"),
+            bi(lang, "Unix 毫秒", "Unix (millis)"),
             seconds * 1000
         ));
     }
@@ -1410,26 +1561,187 @@ fn timestamp(input: &str, values: &Values) -> Result<Outcome, String> {
         "us" => raw / 1_000_000,
         _ => raw / 1_000,
     };
-    let mut params = vec![(
-        "timezone",
-        Value::String(if timezone.is_empty() {
-            "UTC".to_string()
-        } else {
-            timezone.to_string()
-        }),
-    )];
+    let timezone = if timezone.is_empty() {
+        "local".to_string()
+    } else {
+        timezone.to_string()
+    };
+    let params = vec![("timezone", Value::String(timezone.clone()))];
     let output = backend::run_text("timestamp_converter", &seconds.to_string(), &params)?;
-    params.clear();
-    ok(output.text)
+    let text = timestamp_rows(output.extra.as_ref(), &timezone, lang).unwrap_or(output.text);
+    Ok(Outcome {
+        text,
+        status: None,
+        preview: Preview::None,
+    })
 }
 
-fn number_base(input: &str, values: &Values) -> Result<Outcome, String> {
+/// 后端 `extra` → 本地化结果行；字段缺失时返回 `None` 回退后端英文汇总。
+fn timestamp_rows(extra: Option<&Value>, timezone: &str, lang: Lang) -> Option<String> {
+    let extra = extra?;
+    let number = |key: &str| extra.get(key).and_then(Value::as_i64);
+    let text = |key: &str| extra.get(key).and_then(Value::as_str).map(str::to_string);
+    let unix_seconds = number("unix_seconds")?;
+    let unix_millis = number("unix_millis")?;
+    let iso = text("iso8601")?;
+    let local = text("local")?;
+    let offset = text("utc_offset")?;
+    let local_label = if timezone.eq_ignore_ascii_case("local") {
+        bi(lang, "本地时间", "Local time").to_string()
+    } else {
+        format!("{} ({timezone})", bi(lang, "本地时间", "Local time"))
+    };
+    let mut lines = vec![
+        format!("{}: {unix_seconds}", bi(lang, "Unix 秒", "Unix (seconds)")),
+        format!("{}: {unix_millis}", bi(lang, "Unix 毫秒", "Unix (millis)")),
+        format!("{}: {iso}", bi(lang, "ISO 8601", "ISO 8601")),
+        format!("{local_label}: {local}"),
+        format!("{}: {offset}", bi(lang, "UTC 偏移", "UTC offset")),
+    ];
+    if let Some(index) = number("unix_millis")
+        .and_then(|millis| local_weekday_index(millis, timezone))
+        .or_else(|| number("weekday_index"))
+    {
+        lines.push(format!(
+            "{}: {}",
+            bi(lang, "星期", "Weekday"),
+            weekday_name(index, lang)
+        ));
+    }
+    if let Some(day) = number("day_of_year") {
+        lines.push(format!("{}: {day}", bi(lang, "年内第几天", "Day of year")));
+    }
+    if let Some(week) = number("iso_week") {
+        lines.push(format!("{}: {week}", bi(lang, "ISO 周号", "ISO week")));
+    }
+    if let Some(seconds) = number("relative_seconds") {
+        lines.push(format!(
+            "{}: {}",
+            bi(lang, "相对时间", "Relative"),
+            relative_time(-seconds, lang)
+        ));
+    }
+    Some(lines.join("\n"))
+}
+
+/// 选定时区下的 ISO 星期（1=周一 … 7=周日）；固定偏移等无法解析时区返回 `None`。
+fn local_weekday_index(millis: i64, timezone: &str) -> Option<i64> {
+    use chrono::{Datelike, Local, TimeZone};
+    let weekday = if timezone.eq_ignore_ascii_case("local") {
+        Local.timestamp_millis_opt(millis).single()?.weekday()
+    } else {
+        timezone
+            .parse::<chrono_tz::Tz>()
+            .ok()?
+            .timestamp_millis_opt(millis)
+            .single()?
+            .weekday()
+    };
+    Some(i64::from(weekday.num_days_from_monday()) + 1)
+}
+
+/// ISO 星期序号（1=周一 … 7=周日）→ 本地化名称。
+fn weekday_name(index: i64, lang: Lang) -> &'static str {
+    const ZH: [&str; 7] = [
+        "星期一",
+        "星期二",
+        "星期三",
+        "星期四",
+        "星期五",
+        "星期六",
+        "星期日",
+    ];
+    const EN: [&str; 7] = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+    let slot = usize::try_from(index - 1).unwrap_or(0).min(6);
+    if lang.is_zh() { ZH[slot] } else { EN[slot] }
+}
+
+/// 距当前秒差 → 本地化的相对时间（与 Tauri `Intl.RelativeTimeFormat` 同口径）。
+///
+/// `seconds` 为 `Intl` 语义（过去为负）；后端 `relative_seconds` 是
+/// `now - target`（过去为正），调用方先取反。
+fn relative_time(seconds: i64, lang: Lang) -> String {
+    const YEAR: u64 = 31_557_600; // 365.25 天
+    const MONTH: u64 = 2_592_000; // 30 天
+    const WEEK: u64 = 604_800;
+    if seconds == 0 {
+        return bi(lang, "现在", "now").to_string();
+    }
+    let abs = seconds.unsigned_abs();
+    let (unit_seconds, unit_zh, unit_en) = if abs >= YEAR {
+        (YEAR as f64, "年", "year")
+    } else if abs >= MONTH {
+        (MONTH as f64, "个月", "month")
+    } else if abs >= WEEK {
+        (WEEK as f64, "周", "week")
+    } else if abs >= 86_400 {
+        (86_400.0, "天", "day")
+    } else if abs >= 3_600 {
+        (3_600.0, "小时", "hour")
+    } else if abs >= 60 {
+        (60.0, "分钟", "minute")
+    } else {
+        (1.0, "秒", "second")
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    let value = (seconds as f64 / unit_seconds).round() as i64;
+    if value == 0 {
+        return bi(lang, "现在", "now").to_string();
+    }
+    let past = value < 0;
+    if value.unsigned_abs() == 1 {
+        let special = match (unit_en, past) {
+            ("day", true) => Some(("昨天", "yesterday")),
+            ("day", false) => Some(("明天", "tomorrow")),
+            ("week", true) => Some(("上周", "last week")),
+            ("week", false) => Some(("下周", "next week")),
+            ("month", true) => Some(("上个月", "last month")),
+            ("month", false) => Some(("下个月", "next month")),
+            ("year", true) => Some(("去年", "last year")),
+            ("year", false) => Some(("明年", "next year")),
+            _ => None,
+        };
+        if let Some((zh, en)) = special {
+            return bi(lang, zh, en).to_string();
+        }
+    }
+    let magnitude = value.unsigned_abs();
+    if lang.is_zh() {
+        if past {
+            format!("{magnitude}{unit_zh}前")
+        } else {
+            format!("{magnitude}{unit_zh}后")
+        }
+    } else {
+        let plural = if magnitude == 1 { "" } else { "s" };
+        if past {
+            format!("{magnitude} {unit_en}{plural} ago")
+        } else {
+            format!("in {magnitude} {unit_en}{plural}")
+        }
+    }
+}
+
+fn number_base(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String> {
     let from = u32::try_from(param_usize(values, "from").clamp(2, 36)).unwrap_or(10);
     let grouped = param_bool(values, "group");
     let uppercase = param_bool(values, "uppercase");
     let width = u32::try_from(param_usize(values, "width").min(64)).unwrap_or(0);
-    let value = logic::number_base::parse(input.trim(), from)
-        .map_err(|error| format!("invalid input for base {} ({})", error.base, error.key))?;
+    let value = logic::number_base::parse(input.trim(), from).map_err(|error| match error.key {
+        "tools.number_base_converter.error_empty_input" => {
+            bi(lang, "空输入", "Empty input").to_string()
+        }
+        _ if lang.is_zh() => format!("不是有效的 {} 进制数", error.base),
+        _ => format!("Not a valid base-{} number", error.base),
+    })?;
     let render = |base: u32| {
         let formatted = logic::number_base::format(&value, base, grouped, width);
         if uppercase {

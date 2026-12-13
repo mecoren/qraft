@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { collectReleaseMeta } from './release-meta.mjs';
+import { collectReleaseMeta, requireSnapshot } from './release-meta.mjs';
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = resolve(APP, '../..');
@@ -94,7 +94,7 @@ function expectedSerial(lockText) {
 
 /** 复验单个便携包；返回报告字段供汇总。 */
 function verifyZip(zip, { requireClean }) {
-  const meta = collectReleaseMeta();
+  const meta = requireSnapshot(collectReleaseMeta());
   const label = zip.slice(DIST.length + 1);
 
   if (!existsSync(zip)) {

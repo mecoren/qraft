@@ -36,15 +36,40 @@ impl EntityLanguage {
         }
     }
 
-    /// 根不是对象时错误注释里使用的语言名。
-    const fn label(self) -> &'static str {
+    /// 根不是对象时错误注释里使用的语言名（随界面语言）。
+    const fn label(self, lang: Lang) -> &'static str {
+        let zh = matches!(lang, Lang::ZhCn);
         match self {
             Self::TypeScript => "TypeScript",
-            Self::Java => "Java 类",
-            Self::Go => "Go 结构体",
-            Self::Rust => "Rust 结构体",
             Self::Python => "Python dataclass",
-            Self::CSharp => "C# 类",
+            Self::Java => {
+                if zh {
+                    "Java 类"
+                } else {
+                    "Java class"
+                }
+            }
+            Self::Go => {
+                if zh {
+                    "Go 结构体"
+                } else {
+                    "Go struct"
+                }
+            }
+            Self::Rust => {
+                if zh {
+                    "Rust 结构体"
+                } else {
+                    "Rust struct"
+                }
+            }
+            Self::CSharp => {
+                if zh {
+                    "C# 类"
+                } else {
+                    "C# class"
+                }
+            }
         }
     }
 }
@@ -403,7 +428,7 @@ fn emit_java(root: &TypeNode, lang: Lang) -> String {
             lang,
             "tools.json_formatter.entity_root_not_object_slash",
             &[
-                ("lang", EntityLanguage::Java.label()),
+                ("lang", EntityLanguage::Java.label(lang)),
                 ("base", &java_base_type(root)),
             ],
         );
@@ -512,7 +537,7 @@ fn emit_go(root: &TypeNode, lang: Lang) -> String {
             lang,
             "tools.json_formatter.entity_root_not_object_slash",
             &[
-                ("lang", EntityLanguage::Go.label()),
+                ("lang", EntityLanguage::Go.label(lang)),
                 ("base", &go_base_type(root)),
             ],
         );
@@ -592,7 +617,7 @@ fn emit_rust(root: &TypeNode, lang: Lang) -> String {
             lang,
             "tools.json_formatter.entity_root_not_object_slash",
             &[
-                ("lang", EntityLanguage::Rust.label()),
+                ("lang", EntityLanguage::Rust.label(lang)),
                 ("base", &rust_base_type(root)),
             ],
         );
@@ -691,7 +716,7 @@ fn emit_python(root: &TypeNode, lang: Lang) -> String {
             lang,
             "tools.json_formatter.entity_root_not_object_hash",
             &[
-                ("lang", EntityLanguage::Python.label()),
+                ("lang", EntityLanguage::Python.label(lang)),
                 ("base", &py_base_type(root)),
             ],
         );
@@ -884,7 +909,7 @@ fn emit_csharp(root: &TypeNode, lang: Lang) -> String {
             lang,
             "tools.json_formatter.entity_root_not_object_slash",
             &[
-                ("lang", EntityLanguage::CSharp.label()),
+                ("lang", EntityLanguage::CSharp.label(lang)),
                 ("base", &cs_base_type(root)),
             ],
         );
@@ -983,8 +1008,18 @@ mod tests {
             EntityLanguage::Python,
             EntityLanguage::CSharp,
         ] {
-            assert_ne!(language.label(), "");
+            assert_ne!(language.label(Lang::ZhCn), "");
+            assert_ne!(language.label(Lang::EnUs), "");
         }
+    }
+
+    #[test]
+    fn root_not_object_comment_follows_language() {
+        let english = generate_entity_code(&json!(42), EntityLanguage::Java, "Root", Lang::EnUs);
+        assert!(english.contains("Java class"), "{english}");
+        assert!(!english.contains("Java 类"), "{english}");
+        let chinese = generate_entity_code(&json!(42), EntityLanguage::Java, "Root", Lang::ZhCn);
+        assert!(chinese.contains("Java 类"), "{chinese}");
     }
 
     #[test]
