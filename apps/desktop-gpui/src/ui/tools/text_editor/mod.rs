@@ -17,6 +17,7 @@
 
 
 mod compare;
+mod completion;
 mod large_file;
 mod model;
 
@@ -529,6 +530,7 @@ impl TextEditorView {
         let text = text.to_string();
         cx.new(|cx| {
             let mut state = EditorState::new(window, cx).line_number(true);
+            completion::install(&mut state);
             state.set_tab_size(
                 TabSize {
                     tab_size: indent.tab_size,

@@ -377,14 +377,16 @@ pub enum AboutSection {
     Changelog,
     Licenses,
     Components,
+    Capabilities,
 }
 
 impl AboutSection {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Info,
         Self::Changelog,
         Self::Licenses,
         Self::Components,
+        Self::Capabilities,
     ];
 }
 
@@ -1086,6 +1088,7 @@ impl QraftShell {
                 Ok("changelog") => AboutSection::Changelog,
                 Ok("licenses") => AboutSection::Licenses,
                 Ok("components") => AboutSection::Components,
+                Ok("capabilities") => AboutSection::Capabilities,
                 _ => AboutSection::Info,
             },
             about_expanded: Some(0),
@@ -2869,6 +2872,7 @@ impl QraftShell {
                 AboutSection::Changelog => ("clock-arrow-down", "chrome.about.nav_changelog"),
                 AboutSection::Licenses => ("book-open", "chrome.about.nav_licenses"),
                 AboutSection::Components => ("code", "chrome.about.nav_components"),
+                AboutSection::Capabilities => ("list-checks", "chrome.about.nav_capabilities"),
             };
             let title = i18n::t(lang, key);
             if matches_query(title, &query) {
@@ -6839,6 +6843,21 @@ mod tests {
         });
         reachable(cx, &shell, "about-components-tab-rust", "components tab");
         reachable(cx, &shell, "about-component-0", "components row");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| {
+                this.set_about_section(AboutSection::Capabilities, cx);
+            });
+            window.draw(cx).clear(cx);
+            let row = window
+                .try_find("about-capability-0")
+                .expect("capability row")
+                .bounds();
+            assert!(
+                row.size.height.as_f32() > 20.,
+                "capability row must render visible content, got {row:?}"
+            );
+        });
     }
 
     #[gpui::test]

@@ -9,6 +9,7 @@
 
 #![allow(clippy::derive_partial_eq_without_eq)] // actions! 宏固定派生 PartialEq
 
+use gpui::component::input::ShowCompletions;
 use gpui::{App, KeyBinding, SharedString, actions};
 
 /// 根视图 key context；绑定带这个 context 才会在窗口内生效。
@@ -191,6 +192,12 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-f", EditorFind, Some("Input && mode == editor")),
         KeyBinding::new("ctrl-h", EditorReplace, Some("Input && mode == editor")),
         KeyBinding::new("ctrl-g", EditorGoto, Some("Input && mode == editor")),
+        // 词级补全：Ctrl+Space 显式打开；输入标识符字符时由 provider 自动触发。
+        KeyBinding::new(
+            "ctrl-space",
+            ShowCompletions,
+            Some("Input && mode == editor"),
+        ),
         KeyBinding::new("alt-left", EditorNavBack, Some("Input && mode == editor")),
         KeyBinding::new(
             "alt-right",

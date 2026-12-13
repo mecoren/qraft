@@ -1,9 +1,10 @@
 //! Markdown 编辑器（GPUI）：源码编辑 + 受限实时预览 + 标记插入工具栏。
 //!
 //! Tauri 版是 `TipTap` 所见即所得；GPUI 没有 JS 运行时，按 CAP-04 的 CAP-B
-//! 档交付源码 + 预览。预览支持标题/列表/表格/代码/引用等块；行间公式用
-//! RaTeX（KaTeX 移植）栅格化，Mermaid 围栏用纯 Rust 渲染为 SVG 再栅格化。
-//! 行内公式、内联 HTML、TipTap 式所见即所得仍不在范围内。
+//! 档交付源码 + 预览。预览支持标题/列表/表格/代码/引用等块；行间/行内公式用
+//! RaTeX（KaTeX 移植）栅格化，Mermaid 围栏用纯 Rust 渲染为 SVG 再栅格化，
+//! 本地图片按相对 Markdown 文件的路径加载（远程 URL 不联网，显示占位符）。
+//! 内联 HTML、TipTap 式所见即所得仍不在范围内。
 //!
 //! 文件读写沿用文本编辑器的安全口径：打开记录 mtime，保存前发现磁盘变化
 //! 先拦截一次，再次保存才覆盖；所有读写在后台线程执行。
@@ -867,10 +868,10 @@ fn render_block(
                 5 => (14., FontWeight::SEMIBOLD),
                 _ => (13., FontWeight::SEMIBOLD),
             };
-            inline_element(runs, size, weight, foreground, &mono, cx)
+            inline_element(view, dpr, runs, size, weight, foreground, &mono, cx)
         }
         Block::Paragraph(runs) => {
-            inline_element(runs, 13., FontWeight::NORMAL, foreground, &mono, cx)
+            inline_element(view, dpr, runs, 13., FontWeight::NORMAL, foreground, &mono, cx)
         }
         Block::Code { language, text } => {
             if language.eq_ignore_ascii_case("mermaid")
@@ -1012,6 +1013,148 @@ fn render_block(
     }
 }
 
+/// 单个 run 的 StyledText（含行内公式的段落按 run 拆分渲染）。
+fn single_run_text(
+    run: &InlineRun,
+    color: gpui::Hsla,
+    theme: &gpui::component::Theme,
+    mono: &SharedString,
+) -> StyledText {
+    let len = run.text.len();
+    let mut styled = StyledText::new(run.text.clone());
+    if run.bold || run.italic || run.strike || run.code || run.link.is_some() {
+        let style = HighlightStyle {
+            color: run.link.as_ref().map(|_| theme.primary).or(Some(color)),
+            font_weight: run.bold.then_some(FontWeight::BOLD),
+            font_style: run.italic.then_some(FontStyle::Italic),
+            background_color: run.code.then_some(theme.accent),
+            strikethrough: run.strike.then_some(StrikethroughStyle {
+                thickness: px(1.),
+                color: Some(theme.muted_foreground),
+            }),
+            ..HighlightStyle::default()
+        };
+        styled = styled.with_highlights(vec![(0..len, style)]);
+    }
+    if run.code {
+        styled = styled.with_font_family_overrides(vec![(0..len, mono.clone())]);
+    }
+    styled
+}
+
+/// 行内图片：仅本地路径（相对 Markdown 文件）或 `file://`；远程 URL 不联网。
+fn image_element(
+    view: &MarkdownEditorView,
+    source: &str,
+    alt: &str,
+    size: f32,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let Some(path) = resolve_image_source(view.path.as_deref(), source) else {
+        return image_placeholder(source, alt, size, theme);
+    };
+    if !path.is_file() {
+        return image_placeholder(source, alt, size, theme);
+    }
+    div()
+        .flex()
+        .items_center()
+        .py(px(2.))
+        .child(
+            img(path)
+                .max_w(px(640.))
+                .max_h(px(360.))
+                .object_fit(gpui::ObjectFit::Contain)
+                .rounded(px(4.)),
+        )
+        .into_any_element()
+}
+
+fn image_placeholder(
+    source: &str,
+    alt: &str,
+    size: f32,
+    theme: &gpui::component::Theme,
+) -> AnyElement {
+    let label = if alt.is_empty() { source } else { alt };
+    div()
+        .rounded(px(4.))
+        .bg(theme.accent)
+        .px(px(6.))
+        .py(px(2.))
+        .text_size(px(size * 0.85))
+        .text_color(theme.muted_foreground)
+        .child(format!("[图片: {label}] {source}"))
+        .into_any_element()
+}
+
+/// 解析图片源：相对路径基于 Markdown 文件目录；远程/`data:` 一律拒绝。
+fn resolve_image_source(base: Option<&Path>, source: &str) -> Option<PathBuf> {
+    let source = source.trim();
+    if source.is_empty()
+        || source.starts_with("http://")
+        || source.starts_with("https://")
+        || source.starts_with("data:")
+    {
+        return None;
+    }
+    let raw = source.strip_prefix("file://").unwrap_or(source);
+    // Windows 的 file:///C:/... 去掉前导斜杠后再按绝对路径处理。
+    let raw = if cfg!(windows) {
+        raw.strip_prefix('/')
+            .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+            .unwrap_or(raw)
+    } else {
+        raw
+    };
+    let path = PathBuf::from(raw);
+    if path.is_absolute() {
+        return Some(path);
+    }
+    Some(base?.parent()?.join(path))
+}
+
+/// 行内公式栅格化：按（公式 / 字号 / DPI / 前景色）缓存，失败返回 `None`。
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn math_image(
+    view: &MarkdownEditorView,
+    latex: &str,
+    font_size: f32,
+    dpr: f32,
+    cx: &Context<ToolView>,
+) -> Option<MathImage> {
+    let color = cx.theme().foreground;
+    let rgba: gpui::Rgba = color.into();
+    let key = MathCacheKey {
+        latex: latex.to_string(),
+        font_bits: font_size.to_bits(),
+        dpr_bits: dpr.to_bits(),
+        color: [
+            (rgba.r * 255.0).round() as u8,
+            (rgba.g * 255.0).round() as u8,
+            (rgba.b * 255.0).round() as u8,
+            (rgba.a * 255.0).round() as u8,
+        ],
+    };
+    let mut cache = view.math_cache.borrow_mut();
+    if cache.len() >= MATH_CACHE_MAX && !cache.contains_key(&key) {
+        cache.clear();
+    }
+    cache
+        .entry(key)
+        .or_insert_with(|| {
+            ratex_gpui::render::render_latex(latex, font_size, dpr, color).map(|rendered| {
+                MathImage {
+                    image: rendered.image,
+                    width: rendered.width,
+                    height: rendered.height,
+                }
+            })
+        })
+        .clone()
+}
+
 /// 行间公式：按（公式 / 字号 / DPI / 前景色）缓存栅格化结果；失败回退源码。
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn render_math(
@@ -1021,39 +1164,8 @@ fn render_math(
     cx: &Context<ToolView>,
 ) -> AnyElement {
     let theme = cx.theme();
-    let color = theme.foreground;
-    let rgba: gpui::Rgba = color.into();
-    let key = MathCacheKey {
-        latex: latex.to_string(),
-        font_bits: MATH_FONT_SIZE.to_bits(),
-        dpr_bits: dpr.to_bits(),
-        color: [
-            (rgba.r * 255.0).round() as u8,
-            (rgba.g * 255.0).round() as u8,
-            (rgba.b * 255.0).round() as u8,
-            (rgba.a * 255.0).round() as u8,
-        ],
-    };
-    let cached = {
-        let mut cache = view.math_cache.borrow_mut();
-        if cache.len() >= MATH_CACHE_MAX && !cache.contains_key(&key) {
-            cache.clear();
-        }
-        cache
-            .entry(key)
-            .or_insert_with(|| {
-                ratex_gpui::render::render_latex(latex, MATH_FONT_SIZE, dpr, color).map(
-                    |rendered| MathImage {
-                        image: rendered.image,
-                        width: rendered.width,
-                        height: rendered.height,
-                    },
-                )
-            })
-            .clone()
-    };
 
-    cached.map_or_else(
+    math_image(view, latex, MATH_FONT_SIZE, dpr, cx).map_or_else(
         || {
             div()
                 .rounded(px(6.))
@@ -1167,7 +1279,10 @@ fn table_cell(text: &str, header: bool, cx: &Context<ToolView>) -> AnyElement {
 }
 
 /// 行内文本：用 `StyledText` 的 run 高亮表达加粗/斜体/删除线/行内代码/链接。
+#[allow(clippy::too_many_arguments)] // 文本样式沿调用点传入，拆结构体反而增加样板
 fn inline_element(
+    view: &MarkdownEditorView,
+    dpr: f32,
     runs: &[InlineRun],
     size: f32,
     weight: FontWeight,
@@ -1176,6 +1291,45 @@ fn inline_element(
     cx: &Context<ToolView>,
 ) -> AnyElement {
     let theme = cx.theme();
+
+    // 含行内公式时用 flex-wrap 行承载“文本 run + 公式图片”；普通段落仍走
+    // StyledText 单元素，避免改变原有换行与字距。
+    if runs.iter().any(|run| run.math.is_some() || run.image.is_some()) {
+        let mut row = div().flex().flex_wrap().items_center();
+        for run in runs {
+            if let Some(source) = run.image.as_deref() {
+                row = row.child(image_element(view, source, &run.text, size, cx));
+            } else if let Some(latex) = run.math.as_deref() {
+                if let Some(math) = math_image(view, latex, size, dpr, cx) {
+                    row = row.child(
+                        img(math.image)
+                            .flex_shrink_0()
+                            .w(px(math.width))
+                            .h(px(math.height)),
+                    );
+                } else {
+                    row = row.child(
+                        div()
+                            .font_family(mono.clone())
+                            .text_size(px(size * 0.95))
+                            .text_color(theme.muted_foreground)
+                            .child(format!("${latex}$")),
+                    );
+                }
+            } else {
+                row = row.child(
+                    div()
+                        .text_size(px(size))
+                        .font_weight(weight)
+                        .text_color(color)
+                        .line_height(px(size * 1.5))
+                        .child(single_run_text(run, color, theme, mono)),
+                );
+            }
+        }
+        return row.into_any_element();
+    }
+
     let text: String = runs.iter().map(|run| run.text.as_str()).collect();
     let mut highlights = Vec::new();
     let mut mono_overrides = Vec::new();
@@ -1316,7 +1470,20 @@ fn file_name(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{MATH_FONT_SIZE, prefix_lines_text, wrap_text};
+    use std::path::{Path, PathBuf};
+
+    use super::{MATH_FONT_SIZE, prefix_lines_text, resolve_image_source, wrap_text};
+
+    #[test]
+    fn resolves_local_image_and_rejects_remote() {
+        let base = Path::new("docs/readme.md");
+        assert_eq!(
+            resolve_image_source(Some(base), "img/a.png"),
+            Some(PathBuf::from("docs/img/a.png"))
+        );
+        assert_eq!(resolve_image_source(Some(base), "https://x/y.png"), None);
+        assert_eq!(resolve_image_source(None, "img/a.png"), None);
+    }
 
     #[test]
     fn display_math_rasterizes_and_invalid_latex_falls_back() {
