@@ -5,11 +5,12 @@
 
 use rune::{El, GrowthSpec, ScrollSpec, TextStyle, Tx, col, row};
 use rune_kit::shell::SplitPane;
-use rune_kit::{Kit, Markdown, ScrollBar as _, ScrollBarStyle, SegmentedControl, TextArea};
+use rune_kit::{Kit, Markdown, ScrollBar as _, ScrollBarStyle, SegmentedControl, Switch, TextArea};
 
 use crate::app::QraftApp;
 use crate::catalog::icons;
 use crate::i18n::{Lang, bi};
+use crate::logic::pdf_edit::OverlayKind;
 use crate::logic::{office, pdf};
 use crate::theme::Theme;
 use crate::tools::documents::{self, LoadedDocument};
@@ -23,6 +24,7 @@ pub fn render(
     theme: &Theme,
     kit: &Kit,
     lang: Lang,
+    cx: &rune::Cx<QraftApp>,
     _height: f32,
 ) -> El {
     let page = col()
@@ -36,7 +38,7 @@ pub fn render(
         .pb(12.0)
         .gap(8.0);
     let content = match state.id {
-        "pdf_editor" => pdf_body(app, state, theme, kit, lang),
+        "pdf_editor" => pdf_body(app, state, theme, kit, lang, cx),
         "office_editor" => office_body(app, state, theme, kit, lang),
         _ => markdown_body(app, state, theme, kit, lang),
     };
@@ -44,7 +46,14 @@ pub fn render(
 }
 
 #[allow(clippy::option_if_let_else)] // 三分支视图树比闭包链更直观
-fn pdf_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
+fn pdf_body(
+    app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    cx: &rune::Cx<QraftApp>,
+) -> El {
     let doc = match &state.document {
         Some(LoadedDocument::Pdf(doc)) => Some(doc),
         _ => None,
@@ -127,8 +136,8 @@ fn pdf_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang: L
     );
     let body = if let Some(doc) = doc {
         let meta = metadata_strip(doc, state, theme, lang);
-        let pages = pdf_pages_pane(state, doc, theme, kit, lang);
-        let text = pdf_text_pane(app, state, doc, theme, kit, lang);
+        let pages = pdf_side_pane(state, doc, theme, kit, lang);
+        let text = pdf_text_pane(app, state, doc, theme, kit, lang, cx);
         let split = SplitPane::horizontal(0.22, pages, text)
             .key("pdf-split")
             .min_sizes(180.0, 320.0)
@@ -167,8 +176,8 @@ fn pdf_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang: L
     page.child(body).child(hint_bar(
         bi(
             lang,
-            "只读模式：渲染页面位图；表单与标注不编辑",
-            "Read-only: page bitmaps are rendered; forms and annotations are not editable",
+            "渲染页面位图；表单可填写保存，标注写盘后为页面内容（不可再编辑）",
+            "Page bitmaps; form fields can be filled and saved, marks are flattened into the page on save",
         ),
         theme,
     ))
@@ -211,7 +220,79 @@ fn pdf_zoom_control(state: &ToolState, kit: &Kit) -> El {
         .build(kit)
 }
 
-fn pdf_pages_pane(
+fn pdf_side_pane(state: &ToolState, doc: &pdf::PdfDoc, theme: &Theme, kit: &Kit, lang: Lang) -> El {
+    let labels = [
+        bi(lang, "页面", "Pages"),
+        bi(lang, "表单", "Form"),
+        bi(lang, "标注", "Marks"),
+    ];
+    let tabs = SegmentedControl::new(&labels, Some(state.pdf_side_tab.min(2)))
+        .fit()
+        .on_pick(|app: &mut QraftApp, index, _tx| {
+            app.tool_state("pdf_editor").pdf_side_tab = index;
+        })
+        .build(kit);
+    let mut actions = row();
+    if state.pdf_side_tab == 1 && state.file.is_some() && !state.pdf_form_fields.is_empty() {
+        actions = actions.child(icon_button_tx(
+            "pdf-form-save",
+            bi(lang, "保存表单", "Save form"),
+            &icons::Save,
+            theme,
+            documents::save_pdf_form,
+        ));
+    }
+    if state.pdf_side_tab == 2 && !state.pdf_overlays.is_empty() {
+        actions = actions.child(icon_button_tx(
+            "pdf-overlay-save",
+            bi(lang, "写入标注", "Apply marks"),
+            &icons::Save,
+            theme,
+            documents::write_pdf_overlays,
+        ));
+    }
+    let body = match state.pdf_side_tab {
+        1 => pdf_form_pane(state, theme, kit, lang),
+        2 => pdf_overlay_pane(state, theme, kit, lang),
+        _ => pdf_pages_list(state, doc, theme, kit, lang),
+    };
+    let status = match state.pdf_side_tab {
+        1 => format!(
+            "{} {}",
+            state.pdf_form_fields.len(),
+            bi(lang, "个表单域", "fields")
+        ),
+        2 => format!(
+            "{} {}",
+            state.pdf_overlays.len(),
+            bi(lang, "条标注", "marks")
+        ),
+        _ => format!("{} {}", doc.page_count, bi(lang, "页", "pages")),
+    };
+    pane_card(theme)
+        .child(pane_header(
+            bi(lang, "PDF 导航", "PDF navigation").to_string(),
+            actions,
+            theme,
+        ))
+        .child(row().w_full().px(8.0).pt(6.0).child(tabs))
+        .child(body)
+        .child(
+            row()
+                .w_full()
+                .h(20.0)
+                .items_center()
+                .px(8.0)
+                .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
+                .child(
+                    rune::text(status)
+                        .font(TextStyle::new(10.5, 400.0))
+                        .color(theme.muted_foreground),
+                ),
+        )
+}
+
+fn pdf_pages_list(
     state: &ToolState,
     doc: &pdf::PdfDoc,
     theme: &Theme,
@@ -257,36 +338,323 @@ fn pdf_pages_pane(
             }
         }));
     }
-    pane_card(theme)
-        .child(pane_header(
-            bi(lang, "页面", "Pages").to_string(),
-            row(),
-            theme,
-        ))
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .child(list)
-                .scroll_bar(kit),
-        )
-        .child(
-            row()
-                .w_full()
-                .h(20.0)
-                .items_center()
-                .px(8.0)
-                .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
-                .child(
-                    rune::text(format!("{} {}", doc.page_count, bi(lang, "页", "pages")))
-                        .font(TextStyle::new(10.5, 400.0))
-                        .color(theme.muted_foreground),
-                ),
-        )
+    let _ = lang;
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(list)
+        .scroll_bar(kit)
 }
 
+/// 表单页签：文本输入 / 复选开关 / 单选与选择域的候选项。
+fn pdf_form_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
+    if state.pdf_form_fields.is_empty() {
+        return col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .center()
+            .padding(12.0)
+            .child(
+                rune::text(bi(
+                    lang,
+                    "此 PDF 没有可填写表单",
+                    "This PDF has no fillable form",
+                ))
+                .font(ui::small())
+                .color(theme.muted_foreground),
+            );
+    }
+    let mut list = col().w_full().gap(10.0).px(8.0).py(8.0);
+    for field in &state.pdf_form_fields {
+        let name = field.name.clone();
+        let mut block = col().w_full().gap(4.0).child(
+            rune::text(field.name.clone())
+                .font(ui::small())
+                .color(theme.muted_foreground)
+                .truncate(),
+        );
+        match field.kind {
+            crate::logic::pdf_edit::FieldKind::Text => {
+                if let Some(edit) = state.pdf_form_edits.get(&name) {
+                    let edit_name = name.clone();
+                    block = block.child(
+                        TextArea::new(edit)
+                            .plain()
+                            .rows(1)
+                            .width(None)
+                            .read_only(field.read_only)
+                            .scroll_bar(false)
+                            .on_edit_opt(move |app: &mut QraftApp| {
+                                app.tool_state("pdf_editor")
+                                    .pdf_form_edits
+                                    .get_mut(&edit_name)
+                            })
+                            .build(kit)
+                            .w_full(),
+                    );
+                }
+            }
+            crate::logic::pdf_edit::FieldKind::Checkbox => {
+                let checked = field.value != "Off";
+                let toggle_name = name.clone();
+                block = block.child(
+                    row()
+                        .items_center()
+                        .gap(6.0)
+                        .child(
+                            Switch::new(checked)
+                                .label(field.name.clone())
+                                .hide_label()
+                                .on_toggle(move |app: &mut QraftApp| {
+                                    let state = app.tool_state("pdf_editor");
+                                    let current = state
+                                        .pdf_form_values
+                                        .get(&toggle_name)
+                                        .cloned()
+                                        .unwrap_or_else(|| "Off".to_string());
+                                    let next = if current == "Off" { "Yes" } else { "Off" };
+                                    state
+                                        .pdf_form_values
+                                        .insert(toggle_name.clone(), next.to_string());
+                                })
+                                .build(kit),
+                        )
+                        .child(
+                            rune::text(bi(lang, "勾选", "Checked"))
+                                .font(ui::small())
+                                .color(theme.muted_foreground),
+                        ),
+                );
+            }
+            crate::logic::pdf_edit::FieldKind::Radio
+            | crate::logic::pdf_edit::FieldKind::Choice => {
+                let mut options = col().w_full().gap(2.0);
+                for option in &field.options {
+                    let selected = field.value == *option;
+                    let pick_name = name.clone();
+                    let pick_value = option.clone();
+                    let mut chip = row()
+                        .w_full()
+                        .h(24.0)
+                        .items_center()
+                        .px(6.0)
+                        .radius(4.0)
+                        .child(
+                            rune::text(option.clone())
+                                .font(ui::small())
+                                .color(if selected {
+                                    theme.primary_foreground
+                                } else {
+                                    theme.foreground
+                                })
+                                .truncate(),
+                        );
+                    chip = if selected {
+                        chip.fill(theme.primary)
+                    } else {
+                        ui::interactive_row(chip, theme, 4.0)
+                    };
+                    options = options.child(chip.on_press(move |app: &mut QraftApp| {
+                        let state = app.tool_state("pdf_editor");
+                        state
+                            .pdf_form_values
+                            .insert(pick_name.clone(), pick_value.clone());
+                        if let Some(edit) = state.pdf_form_edits.get_mut(&pick_name) {
+                            edit.text.clone_from(&pick_value);
+                            edit.focus = pick_value.len();
+                            edit.anchor = pick_value.len();
+                        }
+                    }));
+                }
+                block = block.child(options);
+            }
+        }
+        list = list.child(block);
+    }
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(list)
+        .scroll_bar(kit)
+}
+
+/// 标注页签：类型选择 / 文字 / 当前页已放置标注。
+fn pdf_overlay_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
+    let kinds = [
+        (OverlayKind::Text, "文本", "Text", &icons::Type),
+        (OverlayKind::Note, "便签", "Note", &icons::SquarePen),
+        (
+            OverlayKind::Highlight,
+            "高亮",
+            "Highlight",
+            &icons::Paintbrush,
+        ),
+        (
+            OverlayKind::Strike,
+            "删除线",
+            "Strike",
+            &icons::Strikethrough,
+        ),
+    ];
+    let mut list = col().w_full().gap(4.0).px(8.0).py(8.0);
+    for (kind, zh, en, icon) in kinds {
+        let selected = state.pdf_overlay_kind == kind;
+        let mut item = row()
+            .w_full()
+            .h(26.0)
+            .items_center()
+            .gap(6.0)
+            .px(6.0)
+            .radius(4.0)
+            .child(glyph(
+                icon,
+                13.0,
+                if selected {
+                    theme.primary_foreground
+                } else {
+                    theme.muted_foreground
+                },
+            ))
+            .child(
+                rune::text(bi(lang, zh, en))
+                    .font(ui::small())
+                    .color(if selected {
+                        theme.primary_foreground
+                    } else {
+                        theme.foreground
+                    }),
+            );
+        item = if selected {
+            item.fill(theme.primary)
+        } else {
+            ui::interactive_row(item, theme, 4.0)
+        };
+        list = list.child(item.on_press(move |app: &mut QraftApp| {
+            app.tool_state("pdf_editor").pdf_overlay_kind = kind;
+        }));
+    }
+    if matches!(
+        state.pdf_overlay_kind,
+        OverlayKind::Text | OverlayKind::Note
+    ) {
+        list = list.child(
+            col()
+                .w_full()
+                .gap(2.0)
+                .child(
+                    rune::text(bi(lang, "文字", "Text"))
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                )
+                .child(
+                    TextArea::new(&state.pdf_overlay_text)
+                        .plain()
+                        .rows(2)
+                        .width(None)
+                        .scroll_bar(false)
+                        .on_edit(|app: &mut QraftApp| {
+                            &mut app.tool_state("pdf_editor").pdf_overlay_text
+                        })
+                        .build(kit)
+                        .w_full(),
+                ),
+        );
+    }
+    list = list.child(
+        rune::text(bi(
+            lang,
+            "在右侧页面拖拽放置标注",
+            "Drag on the page to place a mark",
+        ))
+        .font(ui::small())
+        .color(theme.muted_foreground),
+    );
+    let mut marks = col().w_full().gap(2.0);
+    let overlays: Vec<(usize, &crate::logic::pdf_edit::Overlay)> = state
+        .pdf_overlays
+        .iter()
+        .enumerate()
+        .filter(|(_, overlay)| overlay.page == state.page_index)
+        .collect();
+    for (index, overlay) in overlays.iter().copied() {
+        let kind_label = match overlay.kind {
+            OverlayKind::Text => bi(lang, "文本", "Text"),
+            OverlayKind::Note => bi(lang, "便签", "Note"),
+            OverlayKind::Highlight => bi(lang, "高亮", "Highlight"),
+            OverlayKind::Strike => bi(lang, "删除线", "Strike"),
+        };
+        let label = if overlay.text.is_empty() {
+            format!("#{}", index + 1)
+        } else {
+            overlay.text.clone()
+        };
+        marks = marks.child(
+            row()
+                .w_full()
+                .h(22.0)
+                .items_center()
+                .gap(6.0)
+                .child(
+                    rune::text(kind_label)
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                )
+                .child(
+                    rune::text(label)
+                        .font(ui::small())
+                        .color(theme.foreground)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(
+                    rune::el()
+                        .key(format!("pdf-overlay-del-{index}"))
+                        .role("button")
+                        .label(bi(lang, "删除标注", "Delete mark"))
+                        .size(16.0, 16.0)
+                        .center()
+                        .radius(3.0)
+                        .hover(theme.foreground.alpha(0.08))
+                        .on_press(move |app: &mut QraftApp| {
+                            documents::remove_pdf_overlay(app, index);
+                        })
+                        .child(glyph(&icons::X, 10.0, theme.muted_foreground)),
+                ),
+        );
+    }
+    list = list.child(marks);
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(list)
+        .scroll_bar(kit)
+}
+
+/// Fit 布局下页面图像在容器内的实际绘制矩形：`(宽, 高, 偏移 x, 偏移 y)`。
+fn fit_display(width: f32, height: f32, page_w: f32, page_h: f32) -> (f32, f32, f32, f32) {
+    if width <= 1.0 || height <= 1.0 || page_w <= 0.0 || page_h <= 0.0 {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+    let scale = (width / page_w).min(height / page_h);
+    let draw_w = page_w * scale;
+    let draw_h = page_h * scale;
+    (
+        draw_w,
+        draw_h,
+        (width - draw_w) * 0.5,
+        (height - draw_h) * 0.5,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn pdf_text_pane(
     app: &QraftApp,
     state: &ToolState,
@@ -294,6 +662,7 @@ fn pdf_text_pane(
     theme: &Theme,
     kit: &Kit,
     lang: Lang,
+    cx: &rune::Cx<QraftApp>,
 ) -> El {
     let title = format!(
         "{} {} / {}",
@@ -351,16 +720,186 @@ fn pdf_text_pane(
                 .map(|cache| cache.load(bytes.clone()))
         });
         if let Some(image) = bitmap {
-            content = content.child(
-                rune::el()
-                    .w_full()
-                    .h(340.0)
-                    .shrink()
-                    .padding(10.0)
-                    .fill(theme.muted.alpha(0.25))
-                    .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
-                    .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
-            );
+            let rect = cx
+                .window_layout("pdf-preview-page")
+                .unwrap_or([0.0, 0.0, 0.0, 0.0]);
+            let (page_w, page_h) = state
+                .pdf_page_sizes
+                .get(state.page_index)
+                .copied()
+                .unwrap_or((612.0, 792.0));
+            let (disp_w, disp_h, off_x, off_y) = fit_display(rect[2], rect[3], page_w, page_h);
+            let kind = state.pdf_overlay_kind;
+            let page_index = state.page_index;
+            let mut stack = rune::el()
+                .key("pdf-preview-page")
+                .w_full()
+                .h(340.0)
+                .shrink()
+                .fill(theme.muted.alpha(0.25))
+                .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
+                .on_any_press(
+                    move |app: &mut QraftApp,
+                          button: rune::PointerButton,
+                          press: rune::PointerEvent,
+                          tx: &mut Tx| {
+                        if !matches!(button, rune::PointerButton::Primary)
+                            || !matches!(kind, OverlayKind::Text | OverlayKind::Note)
+                            || disp_w <= 1.0
+                            || disp_h <= 1.0
+                        {
+                            return;
+                        }
+                        let x = ((press.x - off_x) / disp_w).clamp(0.0, 1.0);
+                        let y = ((press.y - off_y) / disp_h).clamp(0.0, 1.0);
+                        let (width, height) = if matches!(kind, OverlayKind::Text) {
+                            (0.28_f32, 0.045_f32)
+                        } else {
+                            (0.2_f32, 0.06_f32)
+                        };
+                        documents::add_pdf_overlay(
+                            app,
+                            kind,
+                            x.min(1.0 - width),
+                            y.min(1.0 - height),
+                            width,
+                            height,
+                        );
+                        tx.instant();
+                    },
+                )
+                .on_drag(
+                    move |app: &mut QraftApp, drag: &mut rune::Drag, tx: &mut Tx| {
+                        if disp_w <= 1.0 || disp_h <= 1.0 {
+                            return;
+                        }
+                        let point = |x: f32, y: f32| {
+                            (
+                                ((x - off_x) / disp_w).clamp(0.0, 1.0),
+                                ((y - off_y) / disp_h).clamp(0.0, 1.0),
+                            )
+                        };
+                        let (nx, ny) = point(drag.x, drag.y);
+                        match drag.phase {
+                            rune::Phase::Down => {
+                                if matches!(kind, OverlayKind::Text | OverlayKind::Note) {
+                                    return;
+                                }
+                                let (width, height) = (0.02_f32, 0.02_f32);
+                                app.tool_state("pdf_editor").pdf_overlay_draft = Some((
+                                    nx.min(1.0 - width),
+                                    ny.min(1.0 - height),
+                                    width,
+                                    height,
+                                ));
+                            }
+                            rune::Phase::Move => {
+                                if !matches!(kind, OverlayKind::Text | OverlayKind::Note)
+                                    && let Some((sx, sy, _, _)) = app
+                                        .tools
+                                        .get("pdf_editor")
+                                        .and_then(|state| state.pdf_overlay_draft)
+                                {
+                                    let x = sx.min(nx);
+                                    let y = sy.min(ny);
+                                    let width = (sx - nx).abs().max(0.02);
+                                    let height = (sy - ny).abs().max(0.01);
+                                    app.tool_state("pdf_editor").pdf_overlay_draft =
+                                        Some((x, y, width, height.min(1.0 - y)));
+                                    tx.animated();
+                                }
+                            }
+                            rune::Phase::Up => {
+                                let draft = app.tool_state("pdf_editor").pdf_overlay_draft.take();
+                                if !drag.cancelled()
+                                    && let Some((x, y, width, height)) = draft
+                                {
+                                    let _ = page_index;
+                                    documents::add_pdf_overlay(app, kind, x, y, width, height);
+                                }
+                                tx.instant();
+                            }
+                        }
+                    },
+                )
+                .child(
+                    rune::el()
+                        .w_full()
+                        .h_full()
+                        .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+                );
+            if disp_w > 1.0 && disp_h > 1.0 {
+                let font_scale = (disp_w / page_w).clamp(0.1, 4.0);
+                for (index, overlay) in state
+                    .pdf_overlays
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, overlay)| overlay.page == page_index)
+                {
+                    let color = crate::theme::parse_accent(&overlay.color).unwrap_or(theme.primary);
+                    let left = overlay.x.mul_add(disp_w, off_x);
+                    let top = overlay.y.mul_add(disp_h, off_y);
+                    let width = (overlay.width * disp_w).max(2.0);
+                    let height = (overlay.height * disp_h).max(2.0);
+                    let element = match overlay.kind {
+                        OverlayKind::Highlight => rune::el()
+                            .key(format!("pdf-overlay-{index}"))
+                            .absolute(left, top)
+                            .w(width)
+                            .h(height)
+                            .radius(2.0)
+                            .fill(color.alpha(0.55)),
+                        OverlayKind::Strike => rune::el()
+                            .key(format!("pdf-overlay-{index}"))
+                            .absolute(left, height.mul_add(0.5, top))
+                            .w(width)
+                            .h(2.0)
+                            .fill(color),
+                        OverlayKind::Text => rune::text(overlay.text.clone())
+                            .key(format!("pdf-overlay-{index}"))
+                            .absolute(left, top)
+                            .w(width)
+                            .h(height)
+                            .font(TextStyle::new(
+                                (overlay.font_size * font_scale).clamp(6.0, 40.0),
+                                400.0,
+                            ))
+                            .color(color)
+                            .truncate(),
+                        OverlayKind::Note => col()
+                            .key(format!("pdf-overlay-{index}"))
+                            .absolute(left, top)
+                            .w(width)
+                            .h(height)
+                            .radius(2.0)
+                            .padding(2.0)
+                            .fill(color.alpha(0.85))
+                            .child(
+                                rune::text(overlay.text.clone())
+                                    .font(TextStyle::new(
+                                        (overlay.font_size * font_scale).clamp(6.0, 18.0),
+                                        400.0,
+                                    ))
+                                    .color(theme.foreground)
+                                    .truncate(),
+                            ),
+                    };
+                    stack = stack.child(element);
+                }
+                if let Some((x, y, width, height)) = state.pdf_overlay_draft {
+                    stack = stack.child(
+                        rune::el()
+                            .key("pdf-overlay-draft")
+                            .absolute(x.mul_add(disp_w, off_x), y.mul_add(disp_h, off_y))
+                            .w((width * disp_w).max(2.0))
+                            .h((height * disp_h).max(2.0))
+                            .radius(2.0)
+                            .fill(theme.primary.alpha(0.25))
+                            .border(1.0, theme.primary),
+                    );
+                }
+            }
+            content = content.child(stack);
         }
         content = content.child(area.w_full().grow(1.0).min_h(0.0));
     }
@@ -531,6 +1070,7 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
         Some(LoadedDocument::Office(doc)) => Some(doc),
         _ => None,
     };
+    let sheet = doc.is_some_and(|doc| matches!(doc, office::OfficeDoc::Sheet(_)));
     let toolbar = toolbar(
         theme,
         row()
@@ -557,6 +1097,14 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
                 doc.is_some(),
                 theme,
                 documents::export_office,
+            ))
+            .child(header_button_tx(
+                "office-export-csv",
+                bi(lang, "导出 CSV", "Export CSV"),
+                &icons::FileText,
+                sheet,
+                theme,
+                documents::export_office_csv,
             )),
         doc.map(|_| {
             format!(
@@ -597,8 +1145,8 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
     page.child(body).child(hint_bar(
         bi(
             lang,
-            "只读模式：不还原版式、不写回文件；xlsx 当前表可导出 CSV",
-            "Read-only: layout is simplified and files are never written; export the active sheet as CSV",
+            "只读查看，不还原版式；可导出 Word（docx）/ 工作表（xlsx），当前表也可导出 CSV",
+            "Read-only view, layout is simplified; export Word (docx) / sheets (xlsx), or the active sheet as CSV",
         ),
         theme,
     ))
@@ -1193,7 +1741,7 @@ fn markdown_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, la
             .scroll(ScrollSpec::default())
             .child(
                 col().w_full().padding(18.0).child(
-                    Markdown::new(markdown_text)
+                    Markdown::new(crate::logic::html::inline_html_to_markdown(&markdown_text))
                         .selectable(true)
                         .scroll_wide(true)
                         .build(kit),
@@ -1224,8 +1772,8 @@ fn markdown_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, la
     page.child(split).child(hint_bar(
         bi(
             lang,
-            "预览支持 Mermaid 图表与 KaTeX 公式；内联 HTML 按源码呈现",
-            "Preview renders Mermaid diagrams and KaTeX math; inline HTML shows as source",
+            "预览支持 Mermaid 图表与 KaTeX 公式；内联 HTML 按白名单转 Markdown（脚本丢弃）",
+            "Preview renders Mermaid and KaTeX; inline HTML is converted from a whitelist (scripts dropped)",
         ),
         theme,
     ))
@@ -1573,5 +2121,33 @@ fn human_bytes(bytes: usize) -> String {
         format!("{:.1} KB", bytes / 1024.0)
     } else {
         format!("{:.1} MB", bytes / (1024.0 * 1024.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_display;
+
+    #[test]
+    fn fit_display_letterboxes_a_portrait_page() {
+        let (width, height, offset_x, offset_y) = fit_display(100.0, 100.0, 100.0, 200.0);
+        assert_eq!((width, height), (50.0, 100.0));
+        assert_eq!((offset_x, offset_y), (25.0, 0.0));
+    }
+
+    #[test]
+    fn fit_display_letterboxes_a_landscape_page() {
+        let (width, height, offset_x, offset_y) = fit_display(200.0, 100.0, 200.0, 100.0);
+        assert_eq!((width, height), (200.0, 100.0));
+        assert_eq!((offset_x, offset_y), (0.0, 0.0));
+        let (width, height, _, offset_y) = fit_display(100.0, 100.0, 200.0, 100.0);
+        assert_eq!((width, height), (100.0, 50.0));
+        assert_eq!(offset_y, 25.0);
+    }
+
+    #[test]
+    fn fit_display_rejects_empty_geometry() {
+        assert_eq!(fit_display(0.0, 100.0, 612.0, 792.0), (0.0, 0.0, 0.0, 0.0));
+        assert_eq!(fit_display(100.0, 100.0, 0.0, 792.0), (0.0, 0.0, 0.0, 0.0));
     }
 }

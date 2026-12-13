@@ -72,7 +72,7 @@ pub fn set_paths(app: &mut QraftApp, tool_id: &'static str, paths: Vec<PathBuf>)
         return;
     }
     let state = app.tool_state(tool_id);
-    state.batch = paths.into_iter().map(BatchItem::new).collect();
+    state.batch = paths.iter().cloned().map(BatchItem::new).collect();
     state.batch_token = state.batch_token.wrapping_add(1);
     if let Some(cancel) = state.batch_cancel.take() {
         cancel.store(true, Ordering::Relaxed);
@@ -84,6 +84,43 @@ pub fn set_paths(app: &mut QraftApp, tool_id: &'static str, paths: Vec<PathBuf>)
     state.output_text.clear();
     state.output = rune::TextEdit::new("");
     state.preview = Preview::None;
+    app.prefs.batch_queues.insert(
+        tool_id.to_string(),
+        paths
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect(),
+    );
+    app.prefs.save();
+}
+
+/// 工具页打开时恢复上次队列（只恢复仍存在的文件，状态回到待处理）。
+pub fn restore(app: &mut QraftApp, tool_id: &'static str) {
+    let paths = app
+        .prefs
+        .batch_queues
+        .get(tool_id)
+        .cloned()
+        .unwrap_or_default();
+    if paths.is_empty() {
+        return;
+    }
+    let existing: Vec<PathBuf> = paths
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+        .collect();
+    if existing.is_empty() {
+        app.prefs.batch_queues.remove(tool_id);
+        app.prefs.save();
+        return;
+    }
+    let state = app.tool_state(tool_id);
+    if !state.batch.is_empty() || state.batch_running {
+        return;
+    }
+    state.batch = existing.into_iter().map(BatchItem::new).collect();
+    state.batch_token = state.batch_token.wrapping_add(1);
 }
 
 /// 清空队列并取消在途任务（单文件模式接管时调用）。
@@ -97,6 +134,8 @@ pub fn reset(app: &mut QraftApp, tool_id: &str) {
     state.batch.clear();
     state.batch_running = false;
     state.batch_token = state.batch_token.wrapping_add(1);
+    app.prefs.batch_queues.remove(tool_id);
+    app.prefs.save();
 }
 
 /// 串行执行队列里的待处理/失败项；逐项回写状态。
@@ -465,6 +504,67 @@ mod tests {
         let (bytes, name) = run_one("png_compressor", &path, &values).expect("batch item");
         assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
         assert_eq!(name, "photo.min.png");
+    }
+
+    #[test]
+    fn batch_queue_roundtrips_through_prefs() {
+        let first = temp_png("persist-a.png");
+        let second = temp_png("persist-b.png");
+        let mut app = crate::app::QraftApp::default();
+        app.open_tool("image_converter");
+        set_paths(
+            &mut app,
+            "image_converter",
+            vec![first.clone(), second.clone()],
+        );
+        assert_eq!(
+            app.prefs.batch_queues["image_converter"].len(),
+            2,
+            "paths persisted to prefs"
+        );
+
+        // 内存中传递偏好，避免进程级测试目录竞态。
+        let snapshot = app.prefs.clone();
+        let mut restored = crate::app::QraftApp {
+            prefs: snapshot,
+            ..crate::app::QraftApp::default()
+        };
+        restored.open_tool("image_converter");
+        let state = restored.tools.get("image_converter").expect("state");
+        assert_eq!(state.batch.len(), 2);
+        assert!(
+            state
+                .batch
+                .iter()
+                .all(|item| item.status == BatchStatus::Pending)
+        );
+
+        reset(&mut restored, "image_converter");
+        assert!(
+            !restored.prefs.batch_queues.contains_key("image_converter"),
+            "clearing the queue drops the persisted paths"
+        );
+
+        let _ = std::fs::remove_file(&first);
+        let _ = std::fs::remove_file(&second);
+    }
+
+    #[test]
+    fn batch_restore_prunes_missing_files() {
+        let kept = temp_png("kept.png");
+        let mut app = crate::app::QraftApp::default();
+        app.prefs.batch_queues.insert(
+            "image_converter".to_string(),
+            vec![
+                kept.display().to_string(),
+                "C:/definitely/missing.png".to_string(),
+            ],
+        );
+        restore(&mut app, "image_converter");
+        let state = app.tools.get("image_converter").expect("state");
+        assert_eq!(state.batch.len(), 1);
+        assert_eq!(state.batch[0].path, kept);
+        let _ = std::fs::remove_file(&kept);
     }
 
     #[test]

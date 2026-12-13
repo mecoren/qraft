@@ -82,6 +82,7 @@ pub enum TitlebarMenu {
 }
 
 /// popout 与主窗口之间交换的工具快照（同进程静态槽）。
+#[derive(Clone)]
 pub struct ToolHandoff {
     pub tool_id: &'static str,
     pub input: String,
@@ -95,6 +96,24 @@ pub struct ToolHandoff {
 
 static OPEN_HANDOFF: std::sync::Mutex<Option<ToolHandoff>> = std::sync::Mutex::new(None);
 static CLOSE_HANDOFF: std::sync::Mutex<Option<ToolHandoff>> = std::sync::Mutex::new(None);
+
+/// popout 实时同步槽：`epoch` 单调递增，`origin` 是发布窗口 id（防回环）。
+struct SyncSlot {
+    tool_id: &'static str,
+    epoch: u64,
+    origin: u64,
+    handoff: ToolHandoff,
+}
+
+static SYNC_SLOT: std::sync::Mutex<Option<SyncSlot>> = std::sync::Mutex::new(None);
+static SYNC_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static POPOUT_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static NEXT_WINDOW_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// 实时同步的文本上限（超出走关闭时快照回写，避免每 400ms 哈希大文件）。
+const SYNC_TEXT_LIMIT: usize = 1_000_000;
+/// 指纹检查间隔。
+const SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_millis(400);
 
 /// 设置分区。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -241,6 +260,14 @@ pub struct QraftApp {
         std::collections::BTreeMap<&'static str, rune_kit::ShortcutRecorderState>,
     /// 独立工具窗口（popout）；主窗口为 false。
     pub popout: bool,
+    /// 进程内窗口 id（实时同步 origin）。
+    pub window_id: u64,
+    /// 已应用/已发布的同步 epoch。
+    pub sync_seen: u64,
+    /// 上次发布时的工具状态指纹。
+    pub sync_fingerprint: u64,
+    /// 上次指纹检查时间（400ms 节流）。
+    pub sync_checked_at: Option<std::time::Instant>,
     /// 用户已请求关闭窗口，正在逐个确认脏标签。
     pub close_requested: bool,
     /// Markdown 有未保存更改，关闭前等待确认。
@@ -342,6 +369,10 @@ impl Default for QraftApp {
             settings_select: None,
             shortcut_recorders,
             popout: false,
+            window_id: NEXT_WINDOW_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            sync_seen: 0,
+            sync_fingerprint: 0,
+            sync_checked_at: None,
             close_requested: false,
             markdown_close_pending: false,
         }
@@ -499,6 +530,9 @@ impl QraftApp {
         self.tools.ensure(tool_id);
         if tool_id == "text_editor" {
             crate::tools::editor::ensure_restored(self);
+        }
+        if crate::tools::batch::is_batch_tool(tool_id) {
+            crate::tools::batch::restore(self, tool_id);
         }
     }
 
@@ -800,6 +834,94 @@ impl QraftApp {
         }
     }
 
+    /// 实时同步：本地指纹变化即发布，本地无改动时应用对方的较新快照。
+    ///
+    /// 只影响工具状态、不切换页面；大文本（> `SYNC_TEXT_LIMIT`）跳过轮询，
+    /// 依赖 popout 关闭时的快照回写。返回 `true` 表示可见状态被远端更新。
+    fn sync_tool_state(&mut self) -> bool {
+        let popout_active = self.popout || POPOUT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed);
+        if !popout_active {
+            return false;
+        }
+        let Some(tool_id) = self.current_tool else {
+            return false;
+        };
+        let now = std::time::Instant::now();
+        let due = self
+            .sync_checked_at
+            .is_none_or(|checked| now.duration_since(checked) >= SYNC_INTERVAL);
+        if due {
+            self.sync_checked_at = Some(now);
+            let size = self
+                .tools
+                .get(tool_id)
+                .map_or(0, |state| state.input.text.len() + state.second.text.len());
+            if size > SYNC_TEXT_LIMIT {
+                return false;
+            }
+            let fingerprint = self.tool_fingerprint(tool_id);
+            if fingerprint != self.sync_fingerprint {
+                let epoch = SYNC_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                let handoff = self.tool_handoff(tool_id);
+                {
+                    let mut slot = SYNC_SLOT
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    *slot = Some(SyncSlot {
+                        tool_id,
+                        epoch,
+                        origin: self.window_id,
+                        handoff,
+                    });
+                }
+                self.sync_fingerprint = fingerprint;
+                self.sync_seen = epoch;
+                return false;
+            }
+        }
+        let remote = {
+            let slot = SYNC_SLOT
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match slot.as_ref() {
+                Some(entry)
+                    if entry.tool_id == tool_id
+                        && entry.epoch > self.sync_seen
+                        && entry.origin != self.window_id =>
+                {
+                    Some((entry.epoch, entry.handoff.clone()))
+                }
+                _ => None,
+            }
+        };
+        let Some((epoch, handoff)) = remote else {
+            return false;
+        };
+        let visible = self.current_tool == Some(handoff.tool_id) && self.overlay.is_none();
+        self.apply_handoff(handoff);
+        self.sync_seen = epoch;
+        self.sync_fingerprint = self.tool_fingerprint(tool_id);
+        visible
+    }
+
+    /// 工具状态指纹（文本 + 输出状态 + 字段值）；仅在 400ms 节流点调用。
+    fn tool_fingerprint(&self, tool_id: &'static str) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        if let Some(state) = self.tools.get(tool_id) {
+            state.input.text.hash(&mut hasher);
+            state.second.text.hash(&mut hasher);
+            state.output_text.hash(&mut hasher);
+            state.status.hash(&mut hasher);
+            for (key, value) in state.snapshot_values() {
+                key.hash(&mut hasher);
+                value.to_string().hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
     /// 在独立窗口中打开当前工具。
     pub fn open_popout(&mut self, tool_id: &'static str) {
         if self.popout || !catalog::is_available(tool_id) {
@@ -813,6 +935,7 @@ impl QraftApp {
                 (width as f32, height as f32)
             });
         let title: &'static str = Box::leak(format!("Qraft — {name}").into_boxed_str());
+        POPOUT_ACTIVE.store(true, std::sync::atomic::Ordering::Relaxed);
         let handoff = self.tool_handoff(tool_id);
         {
             let mut slot = OPEN_HANDOFF
@@ -858,6 +981,10 @@ impl QraftApp {
             if let Some(state) = window {
                 app.prefs.popout_window = Some(state);
             }
+            POPOUT_ACTIVE.store(false, std::sync::atomic::Ordering::Relaxed);
+            *SYNC_SLOT
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             if let Some(handoff) = handoff {
                 let mut slot = CLOSE_HANDOFF
                     .lock()
@@ -2038,6 +2165,20 @@ pub const SCENES: &[Scene] = &[
         state.input = TextEdit::new(source);
         state.saved_text = source.to_string();
     }),
+    ("markdown-html", |app| {
+        app.open_tool("markdown_editor");
+        let source = "# Inline HTML
+
+A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<br>and <code>inline code</code>.
+
+<ul><li>first</li><li>second <strong>strong</strong></li></ul>
+
+<script>alert(1)</script>
+";
+        let state = app.tool_state("markdown_editor");
+        state.input = TextEdit::new(source);
+        state.saved_text = source.to_string();
+    }),
     ("markdown-math", |app| {
         app.open_tool("markdown_editor");
         let source =
@@ -2058,6 +2199,37 @@ pub const SCENES: &[Scene] = &[
             app.set_file("pdf_editor", std::path::PathBuf::from(path));
         }
         app.tool_state("pdf_editor").pdf_continuous = true;
+    }),
+    ("pdf-form", |app| {
+        app.open_tool("pdf_editor");
+        if let Ok(path) = std::env::var("QRAFT_RUNE_PDF_SAMPLE") {
+            app.set_file("pdf_editor", std::path::PathBuf::from(path));
+        }
+        app.tool_state("pdf_editor").pdf_side_tab = 1;
+    }),
+    ("pdf-mark", |app| {
+        app.open_tool("pdf_editor");
+        if let Ok(path) = std::env::var("QRAFT_RUNE_PDF_SAMPLE") {
+            app.set_file("pdf_editor", std::path::PathBuf::from(path));
+        }
+        app.tool_state("pdf_editor").pdf_side_tab = 2;
+        app.tool_state("pdf_editor").pdf_overlay_text = TextEdit::new("Reviewed");
+        crate::tools::documents::add_pdf_overlay(
+            app,
+            crate::logic::pdf_edit::OverlayKind::Highlight,
+            0.12,
+            0.16,
+            0.4,
+            0.05,
+        );
+        crate::tools::documents::add_pdf_overlay(
+            app,
+            crate::logic::pdf_edit::OverlayKind::Text,
+            0.12,
+            0.24,
+            0.3,
+            0.05,
+        );
     }),
     ("image-batch", |app| {
         app.open_tool("image_converter");
@@ -2351,6 +2523,7 @@ fn setup_images(app: &mut QraftApp, waker: Waker) {
 /// 每帧轮询：`KaTeX` 后台渲染、编辑器外部修改（2s 节流）与 popout 关闭回写。
 fn poll(app: &mut QraftApp, _seconds: f64, _tx: &mut Tx) -> bool {
     let mut changed = app.math_client.changed();
+    changed |= app.sync_tool_state();
     if app.current_tool == Some("text_editor") && app.overlay.is_none() {
         changed |= crate::tools::editor::poll_external(app);
     }
@@ -2510,6 +2683,97 @@ mod handoff_tests {
         assert_eq!(state.second.text, "second");
         assert_eq!(state.output_text, "aGVsbG8=");
         assert_eq!(state.status.as_deref(), Some("ok"));
+    }
+
+    static SYNC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn sync_guard() -> std::sync::MutexGuard<'static, ()> {
+        let guard = SYNC_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *SYNC_SLOT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        SYNC_EPOCH.store(0, std::sync::atomic::Ordering::Relaxed);
+        guard
+    }
+
+    fn popout_app(tool_id: &'static str, window_id: u64) -> QraftApp {
+        let mut app = isolated_app();
+        app.popout = true;
+        app.window_id = window_id;
+        app.open_tool(tool_id);
+        app.sync_checked_at = None;
+        app
+    }
+
+    #[test]
+    fn sync_publishes_and_pulls_between_windows() {
+        let _guard = sync_guard();
+        let mut main = popout_app("base64_codec", 1);
+        main.sync_tool_state();
+
+        let mut popout = popout_app("base64_codec", 2);
+        popout.sync_tool_state();
+
+        main.tool_state("base64_codec").input = TextEdit::new("from main");
+        main.sync_checked_at = None;
+        main.sync_tool_state();
+        popout.sync_checked_at = None;
+        popout.sync_tool_state();
+        assert_eq!(
+            popout.tools.get("base64_codec").expect("state").input.text,
+            "from main"
+        );
+
+        popout.tool_state("base64_codec").input = TextEdit::new("from popout");
+        popout.sync_checked_at = None;
+        popout.sync_tool_state();
+        main.sync_checked_at = None;
+        main.sync_tool_state();
+        assert_eq!(
+            main.tools.get("base64_codec").expect("state").input.text,
+            "from popout"
+        );
+    }
+
+    #[test]
+    fn sync_does_not_echo_back_to_publisher() {
+        let _guard = sync_guard();
+        let mut main = popout_app("base64_codec", 11);
+        main.sync_tool_state();
+        let mut popout = popout_app("base64_codec", 12);
+        popout.sync_tool_state();
+
+        main.tool_state("base64_codec").input = TextEdit::new("hello");
+        main.sync_checked_at = None;
+        main.sync_tool_state();
+        popout.sync_checked_at = None;
+        popout.sync_tool_state();
+        let epoch_after_pull = SYNC_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
+
+        // 拉取后本窗口指纹与快照一致：再次轮询不得回发。
+        popout.sync_checked_at = None;
+        popout.sync_tool_state();
+        assert_eq!(
+            SYNC_EPOCH.load(std::sync::atomic::Ordering::Relaxed),
+            epoch_after_pull
+        );
+    }
+
+    #[test]
+    fn sync_skips_oversized_text() {
+        let _guard = sync_guard();
+        let mut popout = popout_app("base64_codec", 21);
+        popout.tool_state("base64_codec").input = TextEdit::new("x".repeat(SYNC_TEXT_LIMIT + 1));
+        popout.sync_checked_at = None;
+        assert!(!popout.sync_tool_state());
+        assert!(
+            SYNC_SLOT
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_none()
+        );
     }
 
     #[test]

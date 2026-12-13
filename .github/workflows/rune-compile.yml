@@ -1,0 +1,49 @@
+# Rune 壳编译门禁（需要本机 rune-dev 快照的 runner）。
+#
+# rune 框架尚未发布到 crates.io，`apps/desktop-rune` 通过 path 依赖仓库外的
+# `rune-dev` 快照；GitHub 托管 runner 无法解析该依赖，因此完整编译/测试只在
+# 预置了快照的自托管 runner（标签 `rune-dev`）上运行。托管 runner 仍由
+# `ci.yml` 的 `rune-static` 作业做静态对齐校验。
+
+name: Rune compile
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: rune-compile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rune-compile:
+    name: Rune (compile + tests)
+    runs-on: [self-hosted, rune-dev]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Verify rune-dev snapshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          snapshot="$(cd apps/desktop-rune && cd ../../../rune-dev 2>/dev/null && pwd || true)"
+          if [ -z "$snapshot" ] || [ ! -f "$snapshot/crates/rune/Cargo.toml" ]; then
+            echo "::error::rune-dev snapshot missing next to the repository (expected ../../../rune-dev/crates/rune/Cargo.toml)"
+            exit 1
+          fi
+          echo "rune-dev snapshot: $snapshot"
+
+      - name: Format, clippy and tests
+        shell: bash
+        working-directory: apps/desktop-rune
+        run: bash scripts/check.sh
+
+      - name: Headless 46-tool smoke (twice)
+        shell: bash
+        working-directory: apps/desktop-rune
+        run: |
+          cargo test -- every_tool_opens_and_renders
+          cargo test -- every_tool_opens_and_renders

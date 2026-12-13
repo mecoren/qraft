@@ -67,6 +67,8 @@ pub struct Prefs {
     pub editor_expanded: Vec<String>,
     /// JSON 格式化最近输入（最多 10 条，单条 ≤ 50k 字符）。
     pub json_history: Vec<String>,
+    /// 图片批量队列（工具 id → 文件路径）；重启恢复为待处理。
+    pub batch_queues: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl Default for Prefs {
@@ -95,6 +97,7 @@ impl Default for Prefs {
             editor_folders: Vec::new(),
             editor_expanded: Vec::new(),
             json_history: Vec::new(),
+            batch_queues: std::collections::BTreeMap::new(),
         }
     }
 }

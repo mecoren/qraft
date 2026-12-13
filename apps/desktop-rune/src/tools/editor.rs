@@ -944,6 +944,57 @@ pub fn tab_index_in(rects: &[(usize, [f32; 4])], x: f32) -> usize {
     best
 }
 
+/// 查找匹配的底色 spans（当前匹配用强调色）；`cap` 限制绘制数量，超出降级。
+///
+/// spans 追加在语法 spans 之后：只带 `bg`，不影响着色与排版。
+pub fn match_highlight_spans(
+    ranges: &[(usize, usize)],
+    selection: Option<(usize, usize)>,
+    normal: rune::Color,
+    active: rune::Color,
+    cap: usize,
+) -> Vec<rune::Span> {
+    ranges
+        .iter()
+        .take(cap)
+        .map(|(start, end)| {
+            let color = if selection == Some((*start, *end)) {
+                active
+            } else {
+                normal
+            };
+            rune::Span::new(*start, *end).bg(color, 1.0)
+        })
+        .collect()
+}
+
+/// 文本编辑器的选区（anchor/focus 归一化）；无选区返回 `None`。
+pub fn selection_range(edit: &rune::TextEdit) -> Option<(usize, usize)> {
+    if edit.anchor == edit.focus {
+        return None;
+    }
+    Some(if edit.anchor <= edit.focus {
+        (edit.anchor, edit.focus)
+    } else {
+        (edit.focus, edit.anchor)
+    })
+}
+
+/// 命中测试：左栏列表纵坐标 `y` 对应的标签下标（取中心点最近者）。
+pub fn list_index_in(rects: &[(usize, [f32; 4])], y: f32) -> usize {
+    let mut best = rects.first().map_or(0, |(index, _)| *index);
+    let mut best_distance = f32::INFINITY;
+    for (index, rect) in rects {
+        let center = rect[3].mul_add(0.5, rect[1]);
+        let distance = (y - center).abs();
+        if distance < best_distance {
+            best_distance = distance;
+            best = *index;
+        }
+    }
+    best
+}
+
 /// 第一个有未保存修改的标签（窗口关闭流程逐个确认）。
 pub fn first_dirty_tab(app: &QraftApp) -> Option<usize> {
     let active_text = app
@@ -2238,6 +2289,42 @@ pub fn ignore_external(app: &mut QraftApp) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_index_in_picks_nearest_row_center() {
+        let rows = [
+            (0, [0.0, 100.0, 200.0, 28.0]),
+            (1, [0.0, 129.0, 200.0, 28.0]),
+            (2, [0.0, 158.0, 200.0, 28.0]),
+        ];
+        assert_eq!(list_index_in(&rows, 0.0), 0);
+        assert_eq!(list_index_in(&rows, 143.0), 1);
+        assert_eq!(list_index_in(&rows, 999.0), 2);
+        assert_eq!(list_index_in(&[], 50.0), 0);
+    }
+
+    #[test]
+    fn match_highlight_spans_marks_current_and_caps() {
+        let ranges = [(0, 5), (10, 15), (20, 25)];
+        let normal = rune::Color::WHITE;
+        let active = rune::Color::BLACK;
+        let spans = match_highlight_spans(&ranges, Some((10, 15)), normal, active, 2);
+        assert_eq!(spans.len(), 2, "cap limits painted matches");
+        assert_eq!((spans[0].start, spans[0].end), (0, 5));
+        assert_eq!(spans[0].bg, Some(normal));
+        assert_eq!((spans[1].start, spans[1].end), (10, 15));
+        assert_eq!(spans[1].bg, Some(active), "selection uses the active color");
+    }
+
+    #[test]
+    fn selection_range_normalizes_direction() {
+        let mut edit = rune::TextEdit::new("abcdef");
+        edit.anchor = 4;
+        edit.focus = 1;
+        assert_eq!(selection_range(&edit), Some((1, 4)));
+        edit.focus = 4;
+        assert_eq!(selection_range(&edit), None);
+    }
 
     #[test]
     fn reorder_tab_moves_unpinned_after_target_center() {

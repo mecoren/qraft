@@ -145,6 +145,22 @@ pub struct ToolState {
     pub pdf_images_version: u64,
     /// 连续页渲染代次（缩放/重载后旧任务作废）。
     pub pdf_generation: u64,
+    /// PDF 每页尺寸（pt，表单/标注坐标换算）。
+    pub pdf_page_sizes: Vec<(f32, f32)>,
+    /// PDF 表单域与编辑值（表单页签）。
+    pub pdf_form_fields: Vec<crate::logic::pdf_edit::FormField>,
+    pub pdf_form_values: BTreeMap<String, String>,
+    pub pdf_form_edits: BTreeMap<String, TextEdit>,
+    /// 左栏页签：0 页面 / 1 表单 / 2 标注。
+    pub pdf_side_tab: usize,
+    /// 标注工具与已放置标注。
+    pub pdf_overlay_kind: crate::logic::pdf_edit::OverlayKind,
+    pub pdf_overlay_text: TextEdit,
+    pub pdf_overlays: Vec<crate::logic::pdf_edit::Overlay>,
+    /// 拖拽中的标注草稿（归一化 x / y / w / h）。
+    pub pdf_overlay_draft: Option<(f32, f32, f32, f32)>,
+    /// 表单/标注写入状态（失败原因）。
+    pub pdf_edit_status: Option<String>,
     pub sheet_index: usize,
     pub slide_index: usize,
     /// Markdown 最近一次保存的正文（脏标记）。
@@ -243,6 +259,16 @@ impl ToolState {
             pdf_pending: std::collections::BTreeSet::new(),
             pdf_images_version: 0,
             pdf_generation: 0,
+            pdf_page_sizes: Vec::new(),
+            pdf_form_fields: Vec::new(),
+            pdf_form_values: BTreeMap::new(),
+            pdf_form_edits: BTreeMap::new(),
+            pdf_side_tab: 0,
+            pdf_overlay_kind: crate::logic::pdf_edit::OverlayKind::Highlight,
+            pdf_overlay_text: TextEdit::new(""),
+            pdf_overlays: Vec::new(),
+            pdf_overlay_draft: None,
+            pdf_edit_status: None,
             sheet_index: 0,
             slide_index: 0,
             saved_text: String::new(),
@@ -343,6 +369,13 @@ impl ToolState {
         self.batch.clear();
         self.batch_running = false;
         self.batch_token = self.batch_token.wrapping_add(1);
+        self.pdf_page_sizes.clear();
+        self.pdf_form_fields.clear();
+        self.pdf_form_values.clear();
+        self.pdf_form_edits.clear();
+        self.pdf_overlays.clear();
+        self.pdf_overlay_draft = None;
+        self.pdf_edit_status = None;
     }
 
     /// 取消正在执行的任务；旧代次的结果会被丢弃。

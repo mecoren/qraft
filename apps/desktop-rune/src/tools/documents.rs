@@ -137,6 +137,9 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
         state.pdf_pending.clear();
         state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
         state.pdf_generation = state.pdf_generation.wrapping_add(1);
+        state.pdf_overlays.clear();
+        state.pdf_overlay_draft = None;
+        state.pdf_edit_status = None;
         state.sheet_index = 0;
         state.slide_index = 0;
         state.error = None;
@@ -154,7 +157,7 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
                 };
                 state.running = false;
                 match result {
-                    Ok((document, bytes_len)) => {
+                    Ok((document, bytes_len, extras)) => {
                         let is_pdf = matches!(document, LoadedDocument::Pdf(_));
                         state.document = Some(document);
                         state.document_bytes = bytes_len;
@@ -162,6 +165,25 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
                         state.page_index = 0;
                         state.sheet_index = 0;
                         state.slide_index = 0;
+                        state.pdf_page_sizes = extras.page_sizes;
+                        state.pdf_form_fields = extras.form_fields;
+                        state.pdf_form_values = state
+                            .pdf_form_fields
+                            .iter()
+                            .map(|field| (field.name.clone(), field.value.clone()))
+                            .collect();
+                        state.pdf_form_edits = state
+                            .pdf_form_fields
+                            .iter()
+                            .filter(|field| {
+                                matches!(
+                                    field.kind,
+                                    crate::logic::pdf_edit::FieldKind::Text
+                                        | crate::logic::pdf_edit::FieldKind::Choice
+                                )
+                            })
+                            .map(|field| (field.name.clone(), TextEdit::new(field.value.clone())))
+                            .collect();
                         let continuous = state.pdf_continuous && is_pdf;
                         state.pdf_page_images.clear();
                         state.pdf_pending.clear();
@@ -193,12 +215,19 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
 }
 
 /// 后台线程里的读取与解析。
+/// 文档加载附带的 PDF 编辑元数据（页面尺寸 / 表单域）。
+#[derive(Default)]
+struct LoadedExtras {
+    page_sizes: Vec<(f32, f32)>,
+    form_fields: Vec<crate::logic::pdf_edit::FormField>,
+}
+
 fn load_for(
     tool_id: &str,
     lang: Lang,
     path: &Path,
     extension: &str,
-) -> Result<(LoadedDocument, usize), String> {
+) -> Result<(LoadedDocument, usize, LoadedExtras), String> {
     let bytes = std::fs::read(path).map_err(|error| {
         format!(
             "{}: {error}",
@@ -206,15 +235,20 @@ fn load_for(
         )
     })?;
     let bytes_len = bytes.len();
+    let mut extras = LoadedExtras::default();
     let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if tool_id == "pdf_editor" {
-            load_pdf(&bytes, lang).map(LoadedDocument::Pdf)
+            let parsed = load_pdf(&bytes, lang).map(LoadedDocument::Pdf)?;
+            extras.page_sizes = crate::logic::pdf_edit::page_sizes(&bytes).unwrap_or_default();
+            extras.form_fields =
+                crate::logic::pdf_edit::extract_form_fields(&bytes).unwrap_or_default();
+            Ok(parsed)
         } else {
             load_office(&bytes, extension, lang).map(LoadedDocument::Office)
         }
     }))
     .map_err(|_| bi(lang, "解析器异常", "Parser panicked").to_string())??;
-    Ok((parsed, bytes_len))
+    Ok((parsed, bytes_len, extras))
 }
 
 fn load_pdf(bytes: &[u8], lang: Lang) -> Result<pdf::PdfDoc, String> {
@@ -608,6 +642,208 @@ fn render_pdf_page(path: &Path, index: usize, zoom: f32) -> Result<Vec<u8>, Stri
         .map_err(|error| format!("pdf png: {error}"))
 }
 
+/// 当前表单值（文本输入优先，未编辑的用载入值）。
+fn pdf_form_values(app: &QraftApp) -> std::collections::BTreeMap<String, String> {
+    let Some(state) = app.tools.get("pdf_editor") else {
+        return std::collections::BTreeMap::new();
+    };
+    let mut values = state.pdf_form_values.clone();
+    for (name, edit) in &state.pdf_form_edits {
+        values.insert(name.clone(), edit.text.clone());
+    }
+    values
+}
+
+/// 保存 PDF：有路径直接覆盖，无路径弹另存为。
+fn write_pdf(app: &mut QraftApp, tx: &mut Tx, bytes: Vec<u8>, saved_label: &'static str) {
+    let Some(state) = app.tools.get("pdf_editor") else {
+        return;
+    };
+    let Some(path) = state.file.clone() else {
+        let lang = app.lang;
+        let options = rune::FileDialogOptions {
+            title: bi(lang, "另存为 PDF", "Save PDF as").to_string(),
+            file_name: Some("edited.pdf".to_string()),
+            ..rune::FileDialogOptions::default()
+        }
+        .filter("PDF document", &["pdf"]);
+        tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+            let Ok(Some(path)) = result else {
+                return;
+            };
+            match std::fs::write(&path, &bytes) {
+                Ok(()) => {
+                    app.tool_state("pdf_editor").file = Some(path.clone());
+                    app.tool_state("pdf_editor").pdf_edit_status = None;
+                    app.notify(
+                        bi(app.lang, "已保存", "Saved").to_string(),
+                        path.display().to_string(),
+                    );
+                    let index = app
+                        .tools
+                        .get("pdf_editor")
+                        .map_or(0, |state| state.page_index);
+                    show_pdf_page(app, index);
+                }
+                Err(error) => app.notify_error(
+                    bi(app.lang, "保存失败", "Save failed").to_string(),
+                    error.to_string(),
+                ),
+            }
+        });
+        return;
+    };
+    match std::fs::write(&path, &bytes) {
+        Ok(()) => {
+            let bytes_len = bytes.len();
+            app.tool_state("pdf_editor").document_bytes = bytes_len;
+            app.tool_state("pdf_editor").pdf_edit_status = None;
+            app.notify(
+                bi(app.lang, saved_label, "Saved").to_string(),
+                path.display().to_string(),
+            );
+            // 写入内容流/表单后重渲染当前页，预览立刻反映落盘结果。
+            let index = app
+                .tools
+                .get("pdf_editor")
+                .map_or(0, |state| state.page_index);
+            show_pdf_page(app, index);
+        }
+        Err(error) => app.notify_error(
+            bi(app.lang, "保存失败", "Save failed").to_string(),
+            error.to_string(),
+        ),
+    }
+}
+
+/// 保存 PDF 表单值（写 `/V` + `NeedAppearances`）。
+pub fn save_pdf_form(app: &mut QraftApp, tx: &mut Tx) {
+    let values = pdf_form_values(app);
+    let Some(state) = app.tools.get("pdf_editor") else {
+        return;
+    };
+    let Some(path) = state.file.clone() else {
+        app.notify_error(
+            bi(app.lang, "请先打开 PDF", "Open a PDF first").to_string(),
+            String::new(),
+        );
+        return;
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            app.notify_error(
+                bi(app.lang, "读取失败", "Read failed").to_string(),
+                error.to_string(),
+            );
+            return;
+        }
+    };
+    match crate::logic::pdf_edit::apply_form_values(&bytes, &values) {
+        Ok(updated) => {
+            if let Some(state) = app.tools.get_mut("pdf_editor") {
+                state.pdf_form_values = values;
+            }
+            write_pdf(app, tx, updated, "表单已保存");
+        }
+        Err(error) => {
+            if let Some(state) = app.tools.get_mut("pdf_editor") {
+                state.pdf_edit_status = Some(error.clone());
+            }
+            app.notify_error(
+                bi(app.lang, "表单写入失败", "Form save failed").to_string(),
+                error,
+            );
+        }
+    }
+}
+
+/// 把已放置标注写入 PDF 页面内容流。
+pub fn write_pdf_overlays(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("pdf_editor") else {
+        return;
+    };
+    if state.pdf_overlays.is_empty() {
+        return;
+    }
+    let overlays = state.pdf_overlays.clone();
+    let Some(path) = state.file.clone() else {
+        app.notify_error(
+            bi(app.lang, "请先打开 PDF", "Open a PDF first").to_string(),
+            String::new(),
+        );
+        return;
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            app.notify_error(
+                bi(app.lang, "读取失败", "Read failed").to_string(),
+                error.to_string(),
+            );
+            return;
+        }
+    };
+    match crate::logic::pdf_edit::apply_overlays(&bytes, &overlays) {
+        Ok(updated) => {
+            if let Some(state) = app.tools.get_mut("pdf_editor") {
+                state.pdf_overlays.clear();
+                state.pdf_overlay_draft = None;
+            }
+            write_pdf(app, tx, updated, "标注已写入");
+        }
+        Err(error) => {
+            if let Some(state) = app.tools.get_mut("pdf_editor") {
+                state.pdf_edit_status = Some(error.clone());
+            }
+            app.notify_error(
+                bi(app.lang, "标注写入失败", "Overlay save failed").to_string(),
+                error,
+            );
+        }
+    }
+}
+
+/// 在当前页放置一条标注（归一化坐标）。
+pub fn add_pdf_overlay(
+    app: &mut QraftApp,
+    kind: crate::logic::pdf_edit::OverlayKind,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+) {
+    let Some(state) = app.tools.get_mut("pdf_editor") else {
+        return;
+    };
+    let page = state.page_index;
+    let text = state.pdf_overlay_text.text.clone();
+    let clamped = |value: f32| value.clamp(0.0, 1.0);
+    let width = width.clamp(0.01, 1.0 - clamped(x));
+    let height = height.clamp(0.01, 1.0 - clamped(y));
+    state.pdf_overlays.push(crate::logic::pdf_edit::Overlay {
+        kind,
+        page,
+        x: clamped(x),
+        y: clamped(y),
+        width,
+        height,
+        text,
+        color: crate::logic::pdf_edit::default_color(kind).to_string(),
+        font_size: 14.0,
+    });
+    state.pdf_edit_status = None;
+}
+
+/// 删除一条标注。
+pub fn remove_pdf_overlay(app: &mut QraftApp, index: usize) {
+    if let Some(state) = app.tools.get_mut("pdf_editor")
+        && index < state.pdf_overlays.len()
+    {
+        state.pdf_overlays.remove(index);
+    }
+}
+
 /// 切换工作表。
 pub fn show_sheet(app: &mut QraftApp, index: usize) {
     let Some(state) = app.tools.get_mut("office_editor") else {
@@ -707,6 +943,52 @@ pub fn export_pdf(app: &mut QraftApp, tx: &mut Tx) {
 
 /// 导出 Office 当前工作表 CSV 或全文文本。
 #[allow(clippy::needless_pass_by_ref_mut)] // 与工具条 `on_press` 回调签名一致
+/// 仅导出当前工作表为 CSV（与 xlsx 导出并列）。
+pub fn export_office_csv(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("office_editor") else {
+        return;
+    };
+    let Some(LoadedDocument::Office(doc)) = state.document.as_ref() else {
+        return;
+    };
+    if !matches!(doc, office::OfficeDoc::Sheet(_)) {
+        return;
+    }
+    let text = office_text(doc, state.sheet_index);
+    let stem = state.file.as_ref().map_or_else(
+        || "sheet".to_string(),
+        |path| {
+            path.file_stem().map_or_else(
+                || "sheet".to_string(),
+                |stem| stem.to_string_lossy().into_owned(),
+            )
+        },
+    );
+    let options = FileDialogOptions {
+        title: bi(app.lang, "导出当前工作表 CSV", "Export sheet as CSV").to_string(),
+        file_name: Some(format!("{stem}.csv")),
+        ..FileDialogOptions::default()
+    }
+    .filter("CSV", &["csv"]);
+    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+        let Ok(Some(path)) = result else {
+            return;
+        };
+        if let Err(error) = std::fs::write(&path, &text) {
+            app.notify_error(
+                bi(app.lang, "导出失败", "Export failed").to_string(),
+                error.to_string(),
+            );
+        } else {
+            app.notify(
+                bi(app.lang, "已导出", "Exported").to_string(),
+                path.display().to_string(),
+            );
+        }
+    });
+}
+
+/// 导出 Office 文档：Word → docx、工作表 → xlsx，其余 → txt。
 pub fn export_office(app: &mut QraftApp, tx: &mut Tx) {
     let Some(state) = app.tools.get("office_editor") else {
         return;
@@ -714,9 +996,26 @@ pub fn export_office(app: &mut QraftApp, tx: &mut Tx) {
     let Some(LoadedDocument::Office(doc)) = state.document.as_ref() else {
         return;
     };
-    let (extension, text) = match doc {
-        office::OfficeDoc::Sheet(_) => ("csv", office_text(doc, state.sheet_index)),
-        other => ("txt", office::plain_text(other)),
+    let (extension, bytes) = match doc {
+        office::OfficeDoc::Sheet(workbook) => {
+            match crate::logic::office_export::workbook_to_xlsx(workbook) {
+                Ok(bytes) => ("xlsx", bytes),
+                Err(error) => {
+                    app.notify_error(bi(app.lang, "导出失败", "Export failed").to_string(), error);
+                    return;
+                }
+            }
+        }
+        office::OfficeDoc::Word(word) => {
+            match crate::logic::office_export::word_to_docx(&word.blocks) {
+                Ok(bytes) => ("docx", bytes),
+                Err(error) => {
+                    app.notify_error(bi(app.lang, "导出失败", "Export failed").to_string(), error);
+                    return;
+                }
+            }
+        }
+        other => ("txt", office::plain_text(other).into_bytes()),
     };
     let stem = state.file.as_ref().map_or_else(
         || "document".to_string(),
@@ -727,17 +1026,24 @@ pub fn export_office(app: &mut QraftApp, tx: &mut Tx) {
             )
         },
     );
+    let filter = if extension == "xlsx" {
+        "Excel workbook"
+    } else if extension == "docx" {
+        "Word document"
+    } else {
+        "Text"
+    };
     let options = FileDialogOptions {
-        title: bi(app.lang, "导出文档内容", "Export document text").to_string(),
+        title: bi(app.lang, "导出文档内容", "Export document").to_string(),
         file_name: Some(format!("{stem}.{extension}")),
         ..FileDialogOptions::default()
     }
-    .filter(extension.to_uppercase(), &[extension]);
+    .filter(filter, &[extension]);
     tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
         let Ok(Some(path)) = result else {
             return;
         };
-        if let Err(error) = std::fs::write(&path, &text) {
+        if let Err(error) = std::fs::write(&path, &bytes) {
             app.notify_error(
                 bi(app.lang, "导出失败", "Export failed").to_string(),
                 error.to_string(),
