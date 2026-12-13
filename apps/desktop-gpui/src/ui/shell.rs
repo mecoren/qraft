@@ -542,6 +542,8 @@ pub struct QraftShell {
     tool_views: HashMap<&'static str, Entity<ToolView>>,
     /// 工具视图 LRU 顺序（队尾最新）；超过容量时从队头淘汰。
     tool_view_order: Vec<&'static str>,
+    /// 工具卡悬停进度（id → 200ms 过渡）；欢迎页 / 扩展页共用。
+    card_hover: HashMap<&'static str, crate::ui::motion::HoverTransition>,
     /// 标题栏 / 内容 / 浮层 / Toast 的 cached view 槽位。
     pub(crate) regions: Regions,
     /// 历史页数据；打开页面时异步载入，清空后重新载入。
@@ -1043,6 +1045,7 @@ impl QraftShell {
             page_epoch: 0,
             tool_views: HashMap::new(),
             tool_view_order: Vec::new(),
+            card_hover: HashMap::new(),
             regions: Regions::default(),
             history: Arc::new(Vec::new()),
             history_loading: false,
@@ -1715,6 +1718,21 @@ impl QraftShell {
         &self.history_scroll
     }
 
+    /// 工具卡当前悬停进度（0 = 静止，1 = 悬停终态）。
+    pub(crate) fn card_hover_value(&self, id: &'static str) -> f32 {
+        let Some(transition) = self.card_hover.get(&id) else {
+            return 0.;
+        };
+        #[cfg(test)]
+        {
+            transition.target()
+        }
+        #[cfg(not(test))]
+        {
+            transition.current(std::time::Instant::now())
+        }
+    }
+
     /// 窗口是否使用 Mica 半透明表面。
     pub const fn surface_translucent(&self) -> bool {
         self.surface_translucent
@@ -2313,6 +2331,83 @@ impl QraftShell {
         });
         self.refresh_region(RegionKind::Toast, cx);
         self.schedule_toast_dismiss(id, crate::ui::motion::TOAST_DWELL, window, cx);
+    }
+
+    /// 记录指针进入 / 离开某张工具卡，启动或反向 200ms 过渡。
+    pub(crate) fn set_hovered_card(
+        &mut self,
+        id: &'static str,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let target = if hovered { 1. } else { 0. };
+        let existing = self
+            .card_hover
+            .get(&id)
+            .map(crate::ui::motion::HoverTransition::target);
+        if existing == Some(target) {
+            return;
+        }
+        if !hovered && existing.is_none() {
+            return;
+        }
+
+        let now = std::time::Instant::now();
+        let from = self.card_hover_value(id);
+        let reduced = cfg!(test) || cx.reduce_motion();
+        if reduced {
+            if target > 0. {
+                self.card_hover.insert(
+                    id,
+                    crate::ui::motion::HoverTransition::new(target, target, now),
+                );
+            } else {
+                self.card_hover.remove(&id);
+            }
+        } else {
+            self.card_hover.insert(
+                id,
+                crate::ui::motion::HoverTransition::new(from, target, now),
+            );
+        }
+
+        // 工具卡位于缓存的 Content 区域，必须显式刷新该区域才能看到过渡。
+        self.refresh_region(RegionKind::Content, cx);
+        cx.notify();
+        if !reduced {
+            self.spawn_card_hover_frames(cx);
+        }
+    }
+
+    /// 悬停动画帧：200ms 内每 16ms 刷新 Content 区域。过渡按绝对时间取值，
+    /// 多个刷新任务重叠不会加速。
+    fn spawn_card_hover_frames(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test) || cx.reduce_motion() {
+            return;
+        }
+
+        let handle = self.window_handle;
+        cx.spawn(async move |this, cx| {
+            let frame = std::time::Duration::from_millis(16);
+            for _ in 0..=13 {
+                cx.background_executor().timer(frame).await;
+                let ok = handle.update(cx, |_, _, cx| {
+                    this.update(cx, |this, cx| {
+                        let now = std::time::Instant::now();
+                        this.card_hover.retain(|_, transition| {
+                            !transition.settled(now) || transition.target() > 0.
+                        });
+                        this.refresh_region(RegionKind::Content, cx);
+                        cx.notify();
+                    })
+                    .is_ok()
+                });
+                if ok.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     /// 悬停 / 离开 Toast：冻结或恢复剩余停留时间，并重建计时任务。
@@ -5625,7 +5720,7 @@ mod tests {
     use gpui::test::TestWindowExt as _;
     use gpui::{
         AppContext as _, Bounds, Entity, Point, TestAppContext, WindowBackgroundAppearance,
-        WindowBounds, WindowHandle, WindowOptions, px, size,
+        WindowBounds, WindowHandle, WindowOptions, point, px, size,
     };
 
     use super::{
@@ -6884,6 +6979,38 @@ mod tests {
     }
 
     #[gpui::test]
+    fn mouse_over_tool_card_starts_and_ends_hover(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let card = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("tool-card-base64_codec")
+                .expect("base64 card")
+                .bounds()
+        });
+        let card = card.expect("window update");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.simulate_mouse_move(card.center(), cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|cx| {
+            assert_eq!(shell.read(cx).card_hover_value("base64_codec"), 1.);
+        });
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.simulate_mouse_move(point(px(2.), px(2.)), cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|cx| {
+            assert_eq!(shell.read(cx).card_hover_value("base64_codec"), 0.);
+        });
+    }
+
+    #[gpui::test]
     fn toast_dwells_then_leaves_and_is_removed(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (handle, shell) = open_shell(cx, dir.path());
@@ -7196,5 +7323,30 @@ mod tests {
         });
         let after = cx.update(|cx| shell.read(cx).page_epoch_value());
         assert_eq!(after, before + u64::from(!reduced));
+    }
+
+    #[gpui::test]
+    fn tool_card_hover_transitions_do_not_cross_talk(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let _ = cx.update_window(handle.into(), |_, _window, cx| {
+            shell.update(cx, |this, cx| {
+                this.set_hovered_card("base64_codec", true, cx);
+                assert_eq!(this.card_hover_value("base64_codec"), 1.);
+
+                // A→B：A 的离开不能清掉 B 的悬停态。
+                this.set_hovered_card("json_formatter", true, cx);
+                this.set_hovered_card("base64_codec", false, cx);
+                assert_eq!(this.card_hover_value("base64_codec"), 0.);
+                assert_eq!(this.card_hover_value("json_formatter"), 1.);
+
+                // 重复进入是幂等的；离开后回到静止。
+                this.set_hovered_card("json_formatter", true, cx);
+                assert_eq!(this.card_hover_value("json_formatter"), 1.);
+                this.set_hovered_card("json_formatter", false, cx);
+                assert_eq!(this.card_hover_value("json_formatter"), 0.);
+                assert!(this.card_hover.is_empty());
+            });
+        });
     }
 }

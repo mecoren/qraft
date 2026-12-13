@@ -164,6 +164,58 @@ pub fn card_shadow_hover(background: Hsla) -> Vec<gpui::BoxShadow> {
     ]
 }
 
+/// 在两种颜色之间插值（色相走最短弧），用于悬停过渡的描边与阴影色。
+///
+/// `t=0` / `t=1` 直接返回端点本身，避免浮点误差让过渡结束态与 token 不一致。
+pub fn mix_color(from: Hsla, to: Hsla, t: f32) -> Hsla {
+    let t = t.clamp(0., 1.);
+    if t <= 0. {
+        return from;
+    }
+    if t >= 1. {
+        return to;
+    }
+
+    let mut hue_delta = to.h - from.h;
+    if hue_delta.abs() > 0.5 {
+        hue_delta -= hue_delta.signum();
+    }
+
+    Hsla {
+        h: hue_delta.mul_add(t, from.h).rem_euclid(1.),
+        s: (to.s - from.s).mul_add(t, from.s),
+        l: (to.l - from.l).mul_add(t, from.l),
+        a: (to.a - from.a).mul_add(t, from.a),
+    }
+}
+
+fn lerp_pixels(from: gpui::Pixels, to: gpui::Pixels, t: f32) -> gpui::Pixels {
+    gpui::px((f32::from(to) - f32::from(from)).mul_add(t, f32::from(from)))
+}
+
+/// 卡片投影在静止态与悬停态之间逐层插值（工具卡 200ms 悬停过渡）。
+///
+/// 两套 token 在每个主题下层数相同；`t=0` / `t=1` 与
+/// [`card_shadow`] / [`card_shadow_hover`] 逐字段相等，过渡结束不跳变。
+pub fn card_shadow_at(background: Hsla, t: f32) -> Vec<gpui::BoxShadow> {
+    let t = t.clamp(0., 1.);
+    let from = card_shadow(background);
+    let to = card_shadow_hover(background);
+    from.iter()
+        .zip(&to)
+        .map(|(start, end)| gpui::BoxShadow {
+            color: mix_color(start.color, end.color, t),
+            offset: gpui::point(
+                lerp_pixels(start.offset.x, end.offset.x, t),
+                lerp_pixels(start.offset.y, end.offset.y, t),
+            ),
+            blur_radius: lerp_pixels(start.blur_radius, end.blur_radius, t),
+            spread_radius: lerp_pixels(start.spread_radius, end.spread_radius, t),
+            inset: start.inset,
+        })
+        .collect()
+}
+
 /// 浮层投影：`shadow-2xl` 的 GPUI 近似（设置 / 关于对话框）。
 pub fn overlay_shadow() -> Vec<gpui::BoxShadow> {
     vec![
@@ -274,5 +326,78 @@ mod tests {
     #[test]
     fn unknown_token_is_none() {
         assert!(token(PaletteId::Daylight, "not-a-token").is_none());
+    }
+
+    #[test]
+    fn color_mix_hits_both_endpoints() {
+        let from = token(PaletteId::Daylight, "border").expect("border");
+        let to = token(PaletteId::Obsidian, "primary").expect("primary");
+        assert_eq!(mix_color(from, to, 0.), from);
+        assert_eq!(mix_color(from, to, 1.), to);
+
+        let mid = mix_color(from, to, 0.5);
+        assert!((mid.a - f32::midpoint(from.a, to.a)).abs() < 1e-6);
+        assert!((mid.l - f32::midpoint(from.l, to.l)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn color_mix_takes_the_short_hue_arc() {
+        let from = Hsla {
+            h: 0.9,
+            s: 0.5,
+            l: 0.5,
+            a: 1.,
+        };
+        let to = Hsla {
+            h: 0.1,
+            s: 0.5,
+            l: 0.5,
+            a: 1.,
+        };
+        let mid = mix_color(from, to, 0.5);
+        assert!(
+            (mid.h - 0.0).abs() < 1e-6 || (mid.h - 1.0).abs() < 1e-6,
+            "hue must cross 0, got {}",
+            mid.h
+        );
+    }
+
+    #[test]
+    fn card_shadow_transition_matches_tokens_at_rest_and_hover() {
+        for background in [gpui::white(), gpui::black()] {
+            let rest = card_shadow(background);
+            let hover = card_shadow_hover(background);
+            let at_rest = card_shadow_at(background, 0.);
+            let at_hover = card_shadow_at(background, 1.);
+            assert_eq!(at_rest.len(), rest.len());
+            assert_eq!(at_hover.len(), hover.len());
+
+            for (actual, expected) in at_rest.iter().zip(&rest) {
+                assert_shadow_eq(actual, expected);
+            }
+            for (actual, expected) in at_hover.iter().zip(&hover) {
+                assert_shadow_eq(actual, expected);
+            }
+
+            let mid = card_shadow_at(background, 0.5);
+            for ((m, a), b) in mid.iter().zip(&rest).zip(&hover) {
+                assert!((m.color.a - f32::midpoint(a.color.a, b.color.a)).abs() < 1e-6);
+                assert!(
+                    (f32::from(m.blur_radius)
+                        - f32::midpoint(f32::from(a.blur_radius), f32::from(b.blur_radius)))
+                    .abs()
+                        < 1e-4
+                );
+            }
+        }
+    }
+
+    fn assert_shadow_eq(actual: &gpui::BoxShadow, expected: &gpui::BoxShadow) {
+        assert_eq!(actual.color, expected.color);
+        assert!((f32::from(actual.offset.x) - f32::from(expected.offset.x)).abs() < 1e-4);
+        assert!((f32::from(actual.offset.y) - f32::from(expected.offset.y)).abs() < 1e-4);
+        assert!((f32::from(actual.blur_radius) - f32::from(expected.blur_radius)).abs() < 1e-4);
+        assert!((f32::from(actual.spread_radius) - f32::from(expected.spread_radius)).abs() < 1e-4);
+        assert_eq!(actual.inset, expected.inset);
     }
 }

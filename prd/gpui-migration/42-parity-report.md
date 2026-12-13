@@ -1,7 +1,7 @@
-# 双壳对齐度报告（2026-12-13 · 第二十三轮）
+# 双壳对齐度报告（2026-12-13 · 第二十四轮）
 
 > 生成方式：`node scripts/check-gpui-parity.mjs`（CI `gpui-windows` job 与 release `audit` job 同步执行）
-> 基线：`main` @ `406862e` + 第二十三轮改动
+> 基线：`main` @ `62117fe` + 第二十四轮改动
 > 环境：Windows 11 x64 · Rust 1.100 · Node 24 · pnpm 9
 
 ## 1. 自动校验结果
@@ -10,16 +10,27 @@
 | - | ------ | ---- |
 | 1 | 版本单一来源（package.json / tauri.conf.json / 4 个 Cargo.toml） | ✓ 0.3.8，6 处一致 |
 | 2 | 工具注册表（Tauri 目录 ↔ GPUI `tool_views!`） | ✓ 46 registered / 46 expected，0 cut |
-| 3 | 生成物 theme / i18n / catalog | ✓ 与源一致（7 palettes / 2312 keys / 48 entries） |
+| 3 | 生成物 theme / i18n / catalog | ✓ 与源一致（7 palettes / 2332 keys / 48 entries） |
 | 4 | 能力台账 `01-ui-parity-inventory.md` | ✓ 46/46 覆盖，1267 行 ID 唯一 |
 | 5 | CI 三平台 GPUI job | ✓ Windows / Linux / macOS 均跑 fmt + clippy + test |
 | 6 | 便携版文档口径 | ✓ 46 个工具 + 发布资产命名 |
 | 7 | 发版标签契约 | ✓ v0.3.8：6 处版本 + 双更新日志 + tag 在 main；非法输入退出 1 |
 | 8 | 发版流水线 | ✓ GPUI 六平台矩阵 + 便携打包 + publish-extras + SHA256SUMS |
+| 9 | 交互动效契约 | ✓ 工具卡 200ms 过渡 + 阴影端点插值 + Content 按需刷新 |
 
-结论：**8/8 通过**。
+结论：**9/9 通过**。
 
-## 2. 第二十二轮功能对齐（已交付）
+## 2. 第二十四轮交互动效对齐（已交付）
+
+| 能力 | Tauri / Argus 基准 | GPUI 本轮结果 |
+| ---- | ------------------ | ------------- |
+| 工具卡 hover 过渡 | Tauri `transition-all 200ms cubic-bezier(0.4,0,0.2,1)` | 壳层按绝对时间插值，上浮 2px、描边、阴影、光晕、图标 1.05 缩放同步渐变；中途反向从当前值继续 |
+| 阴影过渡 | `--shadow-card` → `--shadow-card-hover` | `card_shadow_at` 逐层插值；`t=0/1` 与两套 token 逐字段相等，单测锁死 |
+| 减少动效 | `reduce_motion` 直接终态 | `set_hovered_card` 在 `reduce_motion` 时直接落终态，不启动帧刷新 |
+| 区域刷新范围 | Argus 悬停不重绘整窗 | 只刷新缓存的 Content 区域；标题栏 / 侧栏 / 浮层不随悬停重绘 |
+| 回归守护 | — | parity 第 9 项静态校验 + 3 个纯函数测试 + 1 个鼠标悬停无头测试 |
+
+## 3. 第二十二轮功能对齐（已交付）
 
 | 能力 | Tauri 现状 | GPUI 本轮结果 |
 | ---- | ---------- | ------------- |
@@ -33,7 +44,7 @@
 | 命令面板特殊页 | 键盘确认打开设置/扩展 | 修复为 `open_entry`，不再误建 Empty 工具视图 |
 | 更新包类型 | NSIS 自动安装 | 识别 NSIS / MSI / dmg / deb / AppImage；仅 Windows + NSIS 自动安装，其余回退下载页 |
 
-## 3. 发版流程对齐（第二十三轮）
+## 4. 发版流程对齐（第二十三轮）
 
 | 环节 | Tauri 现状 | GPUI 本轮结果 |
 | ---- | ---------- | ------------- |
@@ -45,7 +56,7 @@
 | 校验和 | Linux 用户自行校验 | `Qraft-GPUI-<ver>-SHA256SUMS.txt` 随 Release 发布；本地两项哈希与打包脚本输出一致 |
 | 灰度 / 回滚 | canary + stable manifest；旧 manifest 覆盖回滚 | 沿用同一文档口径；GPUI 归档随 Release 一起回退，README 写明步骤 |
 
-## 4. 运行验收
+## 5. 运行验收
 
 | 项 | 结果 |
 | -- | ---- |
@@ -58,7 +69,7 @@
 | `pnpm test`（Tauri 前端全量） | 190/190 文件、2217/2217 用例通过（187.03s；首轮并发编译超时后复测） |
 | 便携包 | `dist/gpui-portable-v0.3.8.zip` 24.8MB；发布归档 `Qraft-GPUI-0.3.8-Windows-Amd64.zip` 24.8MB |
 
-## 5. 未覆盖 / 已知边界
+## 6. 未覆盖 / 已知边界
 
 - macOS / Linux 仅由 CI 真编与 `cargo test` 验证，本机无真机运行证据；发布归档已标注该边界。
 - GPUI 侧偏好修改不回写 Tauri `localStorage`（单向导出，已写入 PORTABLE-README）。

@@ -3,15 +3,15 @@
 //! 左侧 44px 图标盒（primary/10 底 + primary 图标），右侧名称 + 两行描述。
 //! 与 Tauri 一致：卡片本身不显示收藏星标（收藏在侧栏右键菜单操作）。
 //! hover 工艺对齐 `tool-card.tsx`：整卡上浮 2px、边框转 primary/30、阴影加深、
-//! 左上角 card-glow 光晕淡入、图标盒放大 5%。GPUI 无 CSS transition，
-//! 用 paint transform + `group_hover` 表达同一终态。
+//! 左上角 card-glow 光晕淡入、图标盒放大 5%，200ms `cubic-bezier(0.4,0,0.2,1)`
+//! 过渡；壳层按绝对时间插值并只刷新缓存的 Content 区域。
 
 use gpui::TestSupportExt;
 use gpui::component::{ActiveTheme, Icon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Context, InteractiveElement, IntoElement, KeyDownEvent, LiveTransformValue, PaintTransform,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, point, px,
+    Context, InteractiveElement, IntoElement, KeyDownEvent, LiveTransformValue, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, point, px,
 };
 
 use crate::catalog::{self, Entry};
@@ -35,11 +35,15 @@ pub fn render(
     let primary = theme.primary;
     let id = entry.id;
     let focus = shell.row_focus(format!("tool-card-{id}"), cx);
-    let card_shadow = crate::theme::card_shadow(card);
-    let hover_shadow = crate::theme::card_shadow_hover(card);
+    // Tauri `transition-all 200ms cubic-bezier(0.4,0,0.2,1)` 的 GPUI 等价：
+    // 壳层按绝对时间插值，工具卡每次渲染取当前进度。
+    let hover = shell.card_hover_value(id);
     let hover_border = primary.opacity(0.3);
+    let border_color = crate::theme::mix_color(border, hover_border, hover);
+    let shadow = crate::theme::card_shadow_at(card, hover);
     // `--card-glow`:亮色 4% 黑、暗色 6% 白（foreground 即当前主题的前景色）。
     let glow = foreground.opacity(if theme.background.l < 0.5 { 0.06 } else { 0.04 });
+    let icon_scale = 0.05_f32.mul_add(hover, 1.);
 
     div()
         .id(SharedString::from(format!("tool-card-{id}")))
@@ -55,7 +59,9 @@ pub fn render(
                 this.open_tool(id, window, cx);
             }
         }))
-        .group("tool-card")
+        .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+            this.set_hovered_card(id, *hovered, cx);
+        }))
         .w(px(width))
         .h(px(72.))
         .flex_shrink_0()
@@ -65,22 +71,19 @@ pub fn render(
         .p(px(12.))
         .rounded(px(12.))
         .border_1()
-        .border_color(border)
+        .border_color(border_color)
         .bg(card.opacity(0.9))
-        .shadow(card_shadow)
+        .shadow(shadow)
         .relative()
         .overflow_hidden()
         .when(focus.is_focused(window), |this| {
             this.child(interaction::focus_ring_inside(primary.opacity(0.6), 12.))
         })
-        .hover(move |mut style| {
-            // Tauri 卡片 hover 上浮 2px；GPUI 用 paint transform 表达同一终态
-            //（无 CSS transition，悬停瞬间到位）。
-            style.paint_transform = Some(PaintTransform(LiveTransformValue {
-                offset: point(px(0.), px(-2.)),
+        .when(hover > 0., move |this| {
+            this.paint_transform(LiveTransformValue {
+                offset: point(px(0.), px(-2. * hover)),
                 ..Default::default()
-            }));
-            style.border_color(hover_border).shadow(hover_shadow)
+            })
         })
         .on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
         .child(
@@ -98,8 +101,7 @@ pub fn render(
                         .blur_radius(px(18.))
                         .spread_radius(px(6.)),
                 ])
-                .opacity(0.)
-                .group_hover("tool-card", |style| style.opacity(1.)),
+                .opacity(hover),
         )
         .child(
             div()
@@ -112,13 +114,12 @@ pub fn render(
                 .bg(primary.opacity(0.1))
                 .border_1()
                 .border_color(primary.opacity(0.16))
-                .group_hover("tool-card", move |mut style| {
-                    style.paint_transform = Some(PaintTransform(LiveTransformValue {
-                        scale_x: 1.05,
-                        scale_y: 1.05,
+                .when(hover > 0., move |this| {
+                    this.paint_transform(LiveTransformValue {
+                        scale_x: icon_scale,
+                        scale_y: icon_scale,
                         ..Default::default()
-                    }));
-                    style
+                    })
                 })
                 .child(
                     Icon::empty()

@@ -10,6 +10,7 @@
  * - CI：Windows / Linux / macOS 三个 GPUI job 都跑 fmt / clippy / test
  * - 发版标签：tag ↔ 6 处版本来源 ↔ 双更新日志（复用 verify-release-tag --skip-git）
  * - 发版流水线：release.yml 的 GPUI 六平台构建、打包命令、publish-extras 与校验和
+ * - 交互动效：工具卡 200ms 悬停过渡、阴影端点与壳层按需刷新 Content
  * - 文档口径：便携版说明的工具数与注册表一致
  *
  * 输出即对标检查报告；CI 与本地门禁共用。
@@ -177,6 +178,43 @@ check('便携版文档口径', () => {
     throw new Error('文档未写发布资产校验和');
   }
   return `${toolCount} 个工具 + 发布资产命名`;
+});
+
+check('交互动效契约', () => {
+  const motion = read('apps/desktop-gpui/src/ui/motion.rs');
+  const theme = read('apps/desktop-gpui/src/theme/mod.rs');
+  const card = read('apps/desktop-gpui/src/ui/tool_card.rs');
+  const shell = read('apps/desktop-gpui/src/ui/shell.rs');
+
+  for (const marker of [
+    'pub const HOVER: Duration = Duration::from_millis(200)',
+    'pub fn ease_standard(',
+    'pub struct HoverTransition',
+  ]) {
+    if (!motion.includes(marker)) throw new Error(`motion.rs 缺少：${marker}`);
+  }
+
+  for (const marker of ['pub fn card_shadow_at(', 'pub fn mix_color(']) {
+    if (!theme.includes(marker)) throw new Error(`theme 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'shell.card_hover_value(id)',
+    'set_hovered_card(id, *hovered, cx)',
+    'card_shadow_at(card, hover)',
+  ]) {
+    if (!card.includes(marker)) throw new Error(`tool_card.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'pub(crate) fn card_hover_value(',
+    'pub(crate) fn set_hovered_card(',
+    'fn spawn_card_hover_frames(',
+  ]) {
+    if (!shell.includes(marker)) throw new Error(`shell.rs 缺少：${marker}`);
+  }
+
+  return '工具卡 200ms 过渡 + 阴影端点插值 + Content 按需刷新';
 });
 
 for (const result of results) {
