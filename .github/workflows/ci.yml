@@ -221,6 +221,33 @@ jobs:
         working-directory: ./apps/desktop-gpui
         run: cargo test --locked
 
+  # Rune 壳依赖本机 rune-dev 快照，GitHub runner 无法解析 path 依赖，
+  # 因此这里只跑不编译的静态对齐校验；完整构建门禁见 apps/desktop-rune/scripts/check.sh。
+  rune-static:
+    name: Rune (static parity)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generated catalog is current
+        run: node scripts/gen-gpui-catalog.mjs --check
+
+      - name: Rune parity
+        run: node scripts/check-rune-parity.mjs --release
+
   audit:
     name: Security audit
     runs-on: ubuntu-22.04

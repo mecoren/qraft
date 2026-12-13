@@ -107,6 +107,7 @@ pub fn render(
             .role("button")
             .label(bi(lang, zh, en).to_string())
             .focusable(true)
+            .press_on_return()
             .on_press(move |app: &mut QraftApp| app.settings_section = section);
         nav = nav.child(item);
     }
@@ -169,6 +170,7 @@ pub fn render(
                 .role("button")
                 .label(bi(lang, "关闭", "Close"))
                 .focusable(true)
+                .press_on_return()
                 .size(26.0, 26.0)
                 .center()
                 .radius(4.0)
@@ -236,6 +238,11 @@ fn theme_section(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
             PaletteId::Custom => bi(lang, "自定义", "Custom"),
         };
         let mut card = col()
+            .key(format!("palette-{label}"))
+            .role("button")
+            .label(label.to_string())
+            .focusable(true)
+            .press_on_return()
             .w_full()
             .h(88.0)
             .items_center()
@@ -330,6 +337,7 @@ fn theme_section(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
                     .role("button")
                     .label(format!("{} {}", bi(lang, zh, en), hex))
                     .focusable(true)
+                    .press_on_return()
                     .size(28.0, 28.0)
                     .radius(14.0)
                     .fill(color)
@@ -761,6 +769,7 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                         .role("button")
                         .label(bi(lang, "取消收藏", "Remove favorite").to_string())
                         .focusable(true)
+                        .press_on_return()
                         .size(22.0, 22.0)
                         .center()
                         .radius(4.0)
@@ -797,6 +806,7 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                         .role("button")
                         .label(bi(lang, "收藏", "Favorite").to_string())
                         .focusable(true)
+                        .press_on_return()
                         .size(24.0, 24.0)
                         .center()
                         .radius(4.0)
@@ -995,6 +1005,7 @@ fn shortcuts_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El
                     .role("button")
                     .label(bi(lang, "恢复默认", "Reset").to_string())
                     .focusable(true)
+                    .press_on_return()
                     .h(24.0)
                     .px(8.0)
                     .center()

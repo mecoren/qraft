@@ -262,7 +262,7 @@ fn feedback_bar(lang: Lang, theme: &Theme) -> El {
                 .border(1.0, theme.border)
                 .cursor(rune::Cursor::Pointer)
                 .hover(theme.muted)
-                .on_press_tx(|_app: &mut QraftApp, tx| {
+                .on_press(|_app: &mut QraftApp, tx: &mut rune::Tx| {
                     let _ = tx.open_url("https://github.com/mecoren/qraft/issues/new");
                 })
                 .child(

@@ -10,6 +10,7 @@ mod tests;
 pub mod backend;
 pub mod documents;
 pub mod editor;
+pub mod editor_tree;
 pub mod fields;
 pub mod media;
 pub mod run;
@@ -94,6 +95,8 @@ pub struct ToolState {
     pub slide_index: usize,
     /// Markdown 最近一次保存的正文（脏标记）。
     pub saved_text: String,
+    /// Markdown 最近一次读/写磁盘的 mtime（保存前冲突校验）。
+    pub saved_mtime: Option<std::time::SystemTime>,
     /// 左右分栏比例（拖动后保留，双击分隔条复位 0.5）。
     pub split_ratio: f32,
     /// 文件拖入时输入区高亮。
@@ -113,8 +116,9 @@ pub struct ToolState {
 
 impl ToolState {
     pub fn new(id: &'static str) -> Self {
+        let specs = fields::flat_fields(&fields::fields(id));
         let mut values = BTreeMap::new();
-        for field in fields::fields(id) {
+        for field in &specs {
             let default = match field.default {
                 fields::FieldDefault::Bool(value) => Value::Bool(value),
                 fields::FieldDefault::Text(value) => Value::String(value.to_string()),
@@ -126,7 +130,7 @@ impl ToolState {
         }
         let mut numbers = BTreeMap::new();
         let mut texts = BTreeMap::new();
-        for field in fields::fields(id) {
+        for field in &specs {
             match field.kind {
                 fields::FieldKind::Number { .. } => {
                     let value = match field.default {
@@ -168,6 +172,7 @@ impl ToolState {
             sheet_index: 0,
             slide_index: 0,
             saved_text: String::new(),
+            saved_mtime: None,
             split_ratio: 0.5,
             drop_hover: false,
             progress: Arc::new(AtomicU8::new(0)),
@@ -202,6 +207,23 @@ impl ToolState {
 
     pub fn set_value(&mut self, key: &'static str, value: Value) {
         self.values.insert(key, value);
+        // 动态选项跟着依赖字段变化；旧取值不在新列表时退回第一项，
+        // 避免方向切换后下拉显示空白（Base64 编码/解码模式表）。
+        let specs = fields::flat_fields(&fields::fields(self.id));
+        for field in specs {
+            let fields::FieldKind::SelectDynamic(choices) = field.kind else {
+                continue;
+            };
+            let choices = choices(self);
+            let current = self.str_value(field.key);
+            if choices.iter().any(|choice| choice.value == current) {
+                continue;
+            }
+            if let Some(first) = choices.first() {
+                self.values
+                    .insert(field.key, Value::String(first.value.to_string()));
+            }
+        }
     }
 
     /// 清空输入与输出。
@@ -229,6 +251,7 @@ impl ToolState {
         self.sheet_index = 0;
         self.slide_index = 0;
         self.saved_text.clear();
+        self.saved_mtime = None;
         for doc in &mut self.docs {
             doc.text.clear();
             doc.output.clear();

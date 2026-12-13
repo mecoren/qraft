@@ -1,8 +1,11 @@
-//! 手动更新检查：只读 GitHub Releases 的 `latest.json`，不自动下载或安装。
+//! 手动更新检查：读取 GitHub Releases 的 `latest.json`，下载并验签后启动官方安装包。
 //!
-//! 与 Tauri/GPUI 版同源（同一 URL、只比较版本号），但本壳是独立可执行文件，
-//! 不使用发布版安装器，因此结果只展示版本与说明，并提供 Releases 页面入口。
+//! 与 Tauri/GPUI 版同源（同一 URL、同一 minisign 公钥），下载的安装包必须先通过
+//! `latest.json#platforms.*.signature` 的 minisign 校验与签名内版本比对，失败即删除
+//! 临时文件，绝不启动未经校验的可执行文件。
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 
 use crate::app::QraftApp;
@@ -11,6 +14,9 @@ use crate::app::QraftApp;
 pub const LATEST_URL: &str =
     "https://github.com/mecoren/qraft/releases/latest/download/latest.json";
 
+/// Tauri updater 的 minisign 公钥（`tauri.conf.json#plugins.updater.pubkey`，base64 包装）。
+const UPDATE_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZFOUZFMTdDMEQ0RDQ2NEUKUldST1JrME5mT0dmL2tObWhyMkY2TmVpemt5b3dSSVJlanpibHZ0VWtyMEd1bndCcUdleWpLVm4K";
+
 /// 远端版本信息。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateInfo {
@@ -18,6 +24,8 @@ pub struct UpdateInfo {
     pub notes: Option<String>,
     pub published: Option<String>,
     pub url: Option<String>,
+    /// minisign 签名（base64 包装的 .sig 文件内容）。
+    pub signature: Option<String>,
 }
 
 /// 更新检查状态。
@@ -48,14 +56,30 @@ pub enum UpdateDownload {
     Failed(String),
 }
 
-/// 后台下载更新包；进度写回 `QraftApp::update_download`。
-pub fn download(handle: Option<rune::AppHandle<QraftApp>>, url: String) {
+/// 后台下载并验签更新包；进度写回 `QraftApp::update_download`。
+pub fn download(
+    handle: Option<rune::AppHandle<QraftApp>>,
+    url: String,
+    signature: Option<String>,
+    version: String,
+) {
     let Some(handle) = handle else {
         return;
     };
     let worker = handle.clone();
     let spawned = rune::task::spawn("qraft update download", move || {
-        let result = download_to(&url, &worker);
+        let result = download_to(&url, &worker).and_then(|path| {
+            let Some(signature) = signature.as_deref() else {
+                let _ = std::fs::remove_file(&path);
+                return Err("update manifest has no signature; refusing to install".to_string());
+            };
+            let data = std::fs::read(&path).map_err(|error| error.to_string())?;
+            if let Err(error) = verify_package(&data, signature, &version) {
+                let _ = std::fs::remove_file(&path);
+                return Err(error);
+            }
+            Ok(path)
+        });
         worker.update(move |app: &mut QraftApp, _tx| {
             app.update_download = match result {
                 Ok(path) => UpdateDownload::Ready(path),
@@ -74,6 +98,46 @@ pub fn download(handle: Option<rune::AppHandle<QraftApp>>, url: String) {
     }
 }
 
+/// minisign 验签 + 签名内版本比对（与 Tauri updater 同口径）。
+///
+/// # Errors
+///
+/// 公钥/签名编码非法、签名不匹配、签名缺少 version 或与 `version` 不一致时返回可读错误。
+fn verify_package(data: &[u8], signature_b64: &str, version: &str) -> Result<(), String> {
+    let key_text = STANDARD
+        .decode(UPDATE_PUBKEY)
+        .map_err(|error| format!("invalid update public key: {error}"))?;
+    let key_text = String::from_utf8(key_text)
+        .map_err(|error| format!("update public key is not utf8: {error}"))?;
+    let public_key = minisign_verify::PublicKey::decode(&key_text)
+        .map_err(|error| format!("invalid update public key: {error}"))?;
+    let signature_text = STANDARD
+        .decode(signature_b64)
+        .map_err(|error| format!("invalid update signature: {error}"))?;
+    let signature_text = std::str::from_utf8(&signature_text)
+        .map_err(|error| format!("update signature is not utf8: {error}"))?;
+    let signature = minisign_verify::Signature::decode(signature_text)
+        .map_err(|error| format!("invalid update signature: {error}"))?;
+    public_key
+        .verify(data, &signature, true)
+        .map_err(|error| format!("update signature verification failed: {error}"))?;
+    let signed_version = signature
+        .trusted_comment()
+        .split('\t')
+        .find_map(|field| field.strip_prefix("version:"));
+    // Tauri 默认不强制签名携带 version（旧签名没有该字段）；带了就比对，
+    // 阻止「旧签名 + 抬高清单版本号」的降级替换。
+    if let Some(signed_version) = signed_version {
+        let normalize = |value: &str| value.trim_start_matches('v').to_string();
+        if normalize(signed_version) != normalize(version) {
+            return Err(format!(
+                "signed version {signed_version} does not match {version}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn download_to(
     url: &str,
     handle: &rune::AppHandle<QraftApp>,
@@ -87,9 +151,8 @@ fn download_to(
         .next()
         .filter(|name| !name.is_empty())
         .unwrap_or("qraft-update.exe");
-    if !name.to_ascii_lowercase().ends_with(".exe") && !name.to_ascii_lowercase().ends_with(".msi")
-    {
-        return Err("unsupported update package".to_string());
+    if !name.to_ascii_lowercase().ends_with(".exe") {
+        return Err("unsupported update package (expect .exe)".to_string());
     }
     let dir = crate::prefs::data_dir().join("updates");
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
@@ -142,11 +205,32 @@ fn download_to(
     Ok(path)
 }
 
-/// 启动已下载的安装包；成功后退出当前进程，让安装器接管。
-pub fn install(handle: Option<rune::AppHandle<QraftApp>>, path: &std::path::Path) {
+/// 校验并启动已下载的安装包；成功后退出当前进程，让安装器接管。
+pub fn install(
+    handle: Option<rune::AppHandle<QraftApp>>,
+    path: &std::path::Path,
+    signature: Option<&str>,
+    version: &str,
+) {
     let Some(handle) = handle else {
         return;
     };
+    // 启动前再验一次：下载到安装之间文件仍可能被替换。
+    let verified = signature.map_or_else(
+        || Err("update manifest has no signature; refusing to install".to_string()),
+        |signature| {
+            std::fs::read(path)
+                .map_err(|error| error.to_string())
+                .and_then(|data| verify_package(&data, signature, version))
+        },
+    );
+    if let Err(error) = verified {
+        let _ = std::fs::remove_file(path);
+        handle.update(move |app: &mut QraftApp, _tx| {
+            app.update_download = UpdateDownload::Failed(error);
+        });
+        return;
+    }
     handle.update(|app: &mut QraftApp, _tx| {
         app.update_download = UpdateDownload::Installing;
     });
@@ -218,6 +302,10 @@ pub fn parse(body: &str, current: &str) -> Result<UpdateStatus, String> {
             .and_then(|platform| platform.get("url"))
             .and_then(Value::as_str)
             .map(ToString::to_string),
+        signature: platform
+            .and_then(|platform| platform.get("signature"))
+            .and_then(Value::as_str)
+            .map(ToString::to_string),
     }))
 }
 
@@ -285,7 +373,7 @@ mod tests {
             "version": "9.9.9",
             "pub_date": "2026-12-11T00:00:00Z",
             "notes": "notes here",
-            "platforms": { "windows-x86_64": { "url": "https://example.test/app.exe" } }
+            "platforms": { "windows-x86_64": { "url": "https://example.test/app.exe", "signature": "sig" } }
         }"#;
         assert_eq!(
             parse(body, "0.3.8").unwrap(),
@@ -294,9 +382,16 @@ mod tests {
                 notes: Some("notes here".to_string()),
                 published: Some("2026-12-11T00:00:00Z".to_string()),
                 url: Some("https://example.test/app.exe".to_string()),
+                signature: Some("sig".to_string()),
             })
         );
         assert_eq!(parse(body, "9.9.9").unwrap(), UpdateStatus::Latest);
         assert!(parse("{}", "0.3.8").is_err());
+    }
+
+    #[test]
+    fn verification_rejects_malformed_signature() {
+        assert!(super::verify_package(b"payload", "not base64!", "0.3.9").is_err());
+        assert!(super::verify_package(b"payload", "c2ln", "0.3.9").is_err());
     }
 }

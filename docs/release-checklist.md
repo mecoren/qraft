@@ -105,3 +105,21 @@
 - [ ] 确认旧版本 latest.json 已备份(可用 GitHub Release 历史 tag 重新生成)
 - [ ] 若发现严重 bug:将新版本 Release 标记为 Pre-release,重新发布旧 tag 触发 CI 重建 latest.json
 - [ ] 在应用内通过「检查更新」可让用户回退到旧版本
+
+## 8. Rune 便携版(实验壳,Windows x64)
+
+完整流程见 `prd/rune-migration/04-release-process.md`;以下为发版前逐项勾选。
+
+- [ ] 版本五处一致:`node scripts/check-rune-parity.mjs` 退出码 0
+- [ ] 编译门禁:`cd apps/desktop-rune && bash scripts/check.sh`(fmt / clippy `-D warnings` / test)
+- [ ] 46 工具渲染连续两遍:`cargo test every_tool_opens_and_renders` FAIL 0 ×2
+- [ ] 对齐接线:`node scripts/check-rune-parity.mjs --release --write`(报告入库)
+- [ ] 发布构建:`cargo build --release`
+- [ ] 打包:`node scripts/package.mjs` → `dist/Qraft-<ver>-Windows-Amd64-Rune-Portable.zip` + `.sha256`
+- [ ] 依赖清单:`dist/qraft-rune-sbom.cdx.json`(`bomFormat=CycloneDX`,组件数 = Cargo.lock 包数)
+- [ ] 解压启动,执行 §1.1 的 10 个 P0 工具与编辑器/文档三件套冒烟
+- [ ] 数据隔离:确认写入 `%APPDATA%\cn.wait.qraft.rune`,不改写 Tauri/GPUI 目录
+- [ ] 关闭窗口后任务管理器无 `qraft-rune.exe` 残留
+- [ ] 性能读数回填 `prd/rune-migration/01-acceptance.md`(可见时间 / RSS / 空闲 CPU)
+- [ ] Release 附 zip、`.sha256` 与 `qraft-rune-sbom.cdx.json`;若为灰度,标记 Pre-release 并保留上一稳定版资产
+- [ ] 回滚演练:确认上一稳定版 zip 与校验和可下载,删除本版资产不影响用户数据

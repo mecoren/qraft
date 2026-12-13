@@ -3,7 +3,7 @@
 //! 布局对齐 GPUI 壳：顶部工具条 + 元数据/标签 + 左右分栏（页面列表 / 文本、
 //! 源码 / 预览）。视图只读状态并转发事件，解析与导出在 `tools::documents`。
 
-use rune::{El, ScrollSpec, TextStyle, Tx, col, row};
+use rune::{El, GrowthSpec, ScrollSpec, TextStyle, Tx, col, row};
 use rune_kit::shell::SplitPane;
 use rune_kit::{Kit, Markdown, ScrollBar as _, ScrollBarStyle, TextArea};
 
@@ -15,9 +15,6 @@ use crate::theme::Theme;
 use crate::tools::documents::{self, LoadedDocument};
 use crate::tools::{ToolState, stats};
 use crate::ui::{self, glyph};
-
-/// 表格视图最多渲染的行数；导出始终包含全部行。
-const SHEET_VIEW_ROWS: usize = 200;
 
 /// 文档工具页入口。
 pub fn render(
@@ -463,30 +460,74 @@ fn sheet_body(
             documents::show_sheet(app, tab_index);
         }));
     }
-    let visible_rows = sheet.rows.len().min(SHEET_VIEW_ROWS);
-    let mut table = col().w_full().gap(0.0);
-    for (row_index, cells) in sheet.rows.iter().take(visible_rows).enumerate() {
-        let mut line = row().w_full();
-        for cell in cells {
-            let mut cell_el = rune::el()
+    let row_count = sheet.rows.len();
+    let rows = sheet.rows.clone();
+    let theme_copy = *theme;
+    // 按内容估算列宽（有上限），避免固定 96px 把所有长内容都截断。
+    let column_count = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let widths: Vec<f32> = (0..column_count)
+        .map(|index| {
+            let chars = rows
+                .iter()
+                .take(2000)
+                .filter_map(|cells| cells.get(index))
+                .map(|cell| cell.chars().count())
+                .max()
+                .unwrap_or(0);
+            ((chars as f32).mul_add(7.2, 24.0)).clamp(96.0, 320.0)
+        })
+        .collect();
+    let mut header = row().w_full().h(24.0);
+    for (index, width) in widths.iter().enumerate() {
+        header = header.child(
+            rune::el()
+                .w(*width)
                 .h(24.0)
-                .min_w(96.0)
                 .px(8.0)
                 .items_center()
+                .fill(theme.muted)
                 .border_sides([0.0, 1.0, 1.0, 0.0], theme.border)
                 .child(
-                    rune::text(cell.clone())
-                        .font(ui::small().mono())
-                        .color(theme.foreground)
-                        .truncate(),
-                );
-            if row_index == 0 {
-                cell_el = cell_el.fill(theme.muted);
-            }
-            line = line.child(cell_el);
-        }
-        table = table.child(line);
+                    rune::text(column_letter(index))
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                ),
+        );
     }
+    let table = col()
+        .key("office-sheet-rows")
+        .w_full()
+        .growth(GrowthSpec::default())
+        .child(header)
+        .child(col().w_full().growth(GrowthSpec::default()).virtual_rows(
+            row_count,
+            24.0,
+            |_: &QraftApp, row_index| std::borrow::Cow::Owned(format!("office-row-{row_index}")),
+            move |_: &QraftApp, row_index| {
+                let cells = &rows[row_index];
+                let mut line = row().w_full().h(24.0);
+                for (index, cell) in cells.iter().enumerate() {
+                    let width = widths.get(index).copied().unwrap_or(96.0);
+                    let mut cell_el = rune::el()
+                        .w(width)
+                        .h(24.0)
+                        .px(8.0)
+                        .items_center()
+                        .border_sides([0.0, 1.0, 1.0, 0.0], theme_copy.border)
+                        .child(
+                            rune::text(cell.clone())
+                                .font(ui::small().mono())
+                                .color(theme_copy.foreground)
+                                .truncate(),
+                        );
+                    if row_index == 0 {
+                        cell_el = cell_el.fill(theme_copy.muted);
+                    }
+                    line = line.child(cell_el);
+                }
+                line
+            },
+        ));
     let mut stats_line = row().items_center().gap(10.0).px(8.0).py(4.0).child(
         rune::text(format!(
             "{} {} × {} {}",
@@ -498,12 +539,12 @@ fn sheet_body(
         .font(TextStyle::new(11.0, 400.0))
         .color(theme.muted_foreground),
     );
-    if sheet.truncated || sheet.rows.len() > visible_rows {
+    if sheet.truncated {
         stats_line = stats_line.child(
             rune::text(if lang.is_zh() {
-                format!("视图仅渲染前 {visible_rows} 行")
+                format!("仅解析前 {} 行", sheet.rows.len())
             } else {
-                format!("view shows first {visible_rows} rows")
+                format!("parsed first {} rows", sheet.rows.len())
             })
             .font(TextStyle::new(11.0, 400.0))
             .color(theme.warning),
@@ -1103,7 +1144,7 @@ fn header_button_tx(
     if enabled {
         button = button
             .hover(theme.foreground.alpha(0.06))
-            .on_press_tx(on_press);
+            .on_press(on_press);
     }
     button
 }
@@ -1147,7 +1188,7 @@ fn icon_button_tx(
         .radius(4.0)
         .hover(theme.foreground.alpha(0.06))
         .help(label.to_string())
-        .on_press_tx(on_press)
+        .on_press(on_press)
         .child(glyph(icon, 13.0, theme.muted_foreground))
 }
 
@@ -1249,6 +1290,18 @@ fn loading_state(theme: &Theme, lang: Lang) -> El {
     )
 }
 
+/// 列字母表头：0 → A，25 → Z，26 → AA（与 Excel 一致）。
+fn column_letter(index: usize) -> String {
+    let mut value = index + 1;
+    let mut letters = String::new();
+    while value > 0 {
+        let digit = (value - 1) % 26;
+        letters.insert(0, char::from(b'A' + u8::try_from(digit).unwrap_or(0)));
+        value = (value - 1) / 26;
+    }
+    letters
+}
+
 fn empty_state(icon: &'static rune::Icon, title: &str, hint: &str, theme: &Theme) -> El {
     let mut content = col()
         .grow(1.0)
@@ -1298,7 +1351,7 @@ fn pick_markdown(app: &mut QraftApp, tx: &mut Tx) {
     );
 }
 
-#[allow(clippy::needless_pass_by_ref_mut)] // 与工具条 `on_press_tx` 回调签名一致
+#[allow(clippy::needless_pass_by_ref_mut)] // 与工具条 `on_press` 回调签名一致
 fn pick_document(
     app: &mut QraftApp,
     tx: &mut Tx,

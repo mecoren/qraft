@@ -159,9 +159,8 @@ pub struct QraftApp {
     pub next_toast: u64,
     pub next_toast_timer: u64,
     pub handle: Option<AppHandle<QraftApp>>,
-    /// 剪贴板建议（工具 id + 原因），由窗口激活时刷新。
-    pub clipboard_tool: Option<&'static str>,
-    pub clipboard_reason: Option<String>,
+    /// 剪贴板建议（最多 3 条：工具 id + 原因），由窗口激活时刷新。
+    pub clipboard_detections: Vec<crate::logic::clipboard_detect::Detection>,
     /// 触发建议的剪贴板原文，打开建议工具时填入输入框。
     pub clipboard_text: String,
     /// 命令面板当前选中项。
@@ -203,6 +202,12 @@ pub struct QraftApp {
     pub hovered_card: Option<&'static str>,
     /// 侧栏工具行右键菜单：工具 id + 打开位置。
     pub sidebar_menu: Option<(&'static str, rune::PointerPress)>,
+    /// 编辑器文件夹树右键菜单：路径 + 是否目录 + 打开位置。
+    pub editor_tree_menu: Option<(std::path::PathBuf, bool, rune::PointerPress)>,
+    /// 树内新建 / 重命名的输入模态。
+    pub tree_prompt: crate::tools::editor::TreePrompt,
+    /// 树内删除确认：路径 + 是否目录。
+    pub tree_delete: Option<(std::path::PathBuf, bool)>,
     /// 设置页当前展开的下拉（字族选择）。
     pub settings_select: Option<&'static str>,
     /// 快捷键录制器状态（每个动作一个）。
@@ -210,6 +215,10 @@ pub struct QraftApp {
         std::collections::BTreeMap<&'static str, rune_kit::ShortcutRecorderState>,
     /// 独立工具窗口（popout）；主窗口为 false。
     pub popout: bool,
+    /// 用户已请求关闭窗口，正在逐个确认脏标签。
+    pub close_requested: bool,
+    /// Markdown 有未保存更改，关闭前等待确认。
+    pub markdown_close_pending: bool,
 }
 
 /// 全局搜索文本模式的选项与替换输入。
@@ -276,8 +285,7 @@ impl Default for QraftApp {
             next_toast: 1,
             next_toast_timer: 1,
             handle: None,
-            clipboard_tool: None,
-            clipboard_reason: None,
+            clipboard_detections: Vec::new(),
             clipboard_text: String::new(),
             palette_selected: None,
             search_feature_mode: true,
@@ -300,9 +308,14 @@ impl Default for QraftApp {
             sidebar_generation: 0,
             hovered_card: None,
             sidebar_menu: None,
+            editor_tree_menu: None,
+            tree_prompt: crate::tools::editor::TreePrompt::default(),
+            tree_delete: None,
             settings_select: None,
             shortcut_recorders,
             popout: false,
+            close_requested: false,
+            markdown_close_pending: false,
         }
     }
 }
@@ -599,6 +612,33 @@ impl QraftApp {
         self.tools.ensure(tool_id)
     }
 
+    /// 打开文件对话框：按扩展名路由到文本编辑器 / Markdown / PDF / Office。
+    pub fn open_file_dialog(&self, tx: &mut Tx) {
+        let options = rune::FileDialogOptions {
+            title: bi(self.lang, "打开文件", "Open file").to_string(),
+            ..rune::FileDialogOptions::default()
+        }
+        .filter(
+            "Supported files",
+            &[
+                "txt", "md", "markdown", "json", "yaml", "yml", "toml", "xml", "csv", "log", "rs",
+                "ts", "tsx", "js", "css", "html", "pdf", "docx", "xlsx", "pptx", "doc", "xls",
+                "ppt",
+            ],
+        );
+        tx.open_file(
+            options,
+            move |app: &mut Self, result: rune::FileDialogResult, _tx: &mut Tx| {
+                if let Ok(Some(path)) = result {
+                    let tool_id =
+                        crate::tools::documents::tool_for_path(&path).unwrap_or("text_editor");
+                    app.open_tool(tool_id);
+                    app.set_file(tool_id, path);
+                }
+            },
+        );
+    }
+
     /// 把文件送入当前工具；文档工具与文本编辑器同时载入内容。
     pub fn set_file(&mut self, tool_id: &'static str, path: std::path::PathBuf) {
         if crate::tools::documents::is_document_tool(tool_id) {
@@ -671,11 +711,12 @@ impl QraftApp {
         };
         let mut app = rune::App::new(spec)
             .titlebar(Titlebar::new(32.0))
-            .window_options(rune::WindowOptions {
-                transparent: std::env::var_os("QRAFT_RUNE_OPAQUE").is_none(),
-                ..rune::WindowOptions::default()
-            })
-            .color_scheme(color_scheme(self.palette));
+            .window_options(
+                rune::WindowOptions::default()
+                    .transparent(std::env::var_os("QRAFT_RUNE_OPAQUE").is_none()),
+            )
+            .color_scheme(color_scheme(self.palette))
+            .on_close_request(Self::on_close_request);
         if std::env::var_os("QRAFT_RUNE_OPAQUE").is_none() {
             app = app.window_backdrop(WindowBackdrop::Mica);
         }
@@ -704,12 +745,9 @@ impl QraftApp {
     }
 
     /// 打开剪贴板建议的工具并填入剪贴板文本。
-    pub fn open_clipboard_suggestion(&mut self) {
-        let Some(tool_id) = self.clipboard_tool.take() else {
-            return;
-        };
+    pub fn open_clipboard_suggestion(&mut self, tool_id: &'static str) {
         let text = std::mem::take(&mut self.clipboard_text);
-        self.clipboard_reason = None;
+        self.clipboard_detections.clear();
         self.open_tool(tool_id);
         if !text.is_empty() {
             let state = self.tool_state(tool_id);
@@ -814,13 +852,20 @@ impl QraftApp {
                 tx.focus_when_shown("input", true);
             }
             "history" => self.open_page(Page::History),
-            "settings" => self.open_overlay(Overlay::Settings),
-            "about" => self.open_overlay(Overlay::About),
+            "settings" => {
+                self.open_overlay(Overlay::Settings);
+                tx.focus_when_shown("settings-close", true);
+            }
+            "about" => {
+                self.open_overlay(Overlay::About);
+                tx.focus_when_shown("about-close", true);
+            }
             "clear" if self.overlay.is_none() => crate::tools::clear_current(self),
             "copy_output" if self.overlay.is_none() && self.page == Page::Tool => {
                 crate::tools::copy_output(self, tx);
             }
             "toggle_sidebar" => self.toggle_sidebar(),
+            "open_file" if self.overlay.is_none() => self.open_file_dialog(tx),
             "execute"
                 if !self
                     .current_tool
@@ -831,7 +876,7 @@ impl QraftApp {
             "new_tab" if editor_active => crate::tools::editor::new_tab(self),
             "close_tab" if editor_active => {
                 let index = self.editor.active;
-                crate::tools::editor::close_tab(self, index);
+                crate::tools::editor::request_close(self, index);
             }
             "find" if editor_active => self.editor.find.open = true,
             "save" if self.overlay.is_none() => {
@@ -846,6 +891,21 @@ impl QraftApp {
             _ => return false,
         }
         true
+    }
+
+    /// 窗口关闭请求：先确认 Markdown 草稿，再逐个确认文本编辑器脏标签。
+    fn on_close_request(app: &mut Self, _tx: &mut Tx) -> rune::CloseResponse {
+        if crate::tools::documents::markdown_dirty(app) {
+            app.close_requested = true;
+            app.markdown_close_pending = true;
+            return rune::CloseResponse::Defer;
+        }
+        if let Some(index) = crate::tools::editor::first_dirty_tab(app) {
+            app.close_requested = true;
+            app.editor.pending_close = Some(index);
+            return rune::CloseResponse::Defer;
+        }
+        rune::CloseResponse::Close
     }
 
     /// 全局快捷键；返回 true 表示消费。
@@ -891,6 +951,18 @@ impl QraftApp {
                 if let Some(entry) = crate::catalog::by_id(&tool_id) {
                     self.open_tool(entry.id);
                 }
+                true
+            }
+            Key::Escape if self.tree_prompt.open => {
+                crate::tools::editor::cancel_prompt(self);
+                true
+            }
+            Key::Escape if self.tree_delete.is_some() => {
+                crate::tools::editor::cancel_delete(self);
+                true
+            }
+            Key::Escape if self.editor.pending_close.is_some() => {
+                crate::tools::editor::cancel_close(self);
                 true
             }
             Key::Escape if self.update_modal => {
@@ -973,7 +1045,7 @@ impl QraftApp {
                     && self.current_tool == Some("text_editor") =>
             {
                 let index = self.editor.active;
-                crate::tools::editor::close_tab(self, index);
+                crate::tools::editor::request_close(self, index);
                 true
             }
             Key::Command('n')
@@ -998,6 +1070,7 @@ impl QraftApp {
             }
             Key::Command('a') if primary && shift && self.prefs.shortcut_is_default("about") => {
                 self.open_overlay(Overlay::About);
+                tx.focus_when_shown("about-close", true);
                 true
             }
             Key::Command('l')
@@ -1047,8 +1120,13 @@ impl QraftApp {
                 }
                 true
             }
+            Key::Command('o') if primary && self.prefs.shortcut_is_default("open_file") => {
+                self.open_file_dialog(tx);
+                true
+            }
             Key::Command(',') if primary && self.prefs.shortcut_is_default("settings") => {
                 self.open_overlay(Overlay::Settings);
+                tx.focus_when_shown("settings-close", true);
                 true
             }
             _ => false,
@@ -1056,54 +1134,53 @@ impl QraftApp {
     }
 }
 
+/// 检测原因 i18n 键 → 当前语言文案（剪贴板条与命令面板共用）。
+pub fn detection_reason(lang: crate::i18n::Lang, key: &str) -> String {
+    match key {
+        "chrome.detect.reason_pem" => bi(
+            lang,
+            "剪贴板是一张证书",
+            "The clipboard holds a certificate",
+        ),
+        "chrome.detect.reason_key_pem" => bi(
+            lang,
+            "剪贴板是一段 PEM 密钥",
+            "The clipboard holds a PEM key",
+        ),
+        "chrome.detect.reason_jwt" => bi(lang, "剪贴板是一个 JWT", "The clipboard holds a JWT"),
+        "chrome.detect.reason_timestamp" => bi(
+            lang,
+            "剪贴板像时间戳",
+            "The clipboard looks like a timestamp",
+        ),
+        "chrome.detect.reason_hash" => {
+            bi(lang, "剪贴板像哈希值", "The clipboard looks like a hash")
+        }
+        "chrome.detect.reason_url" => bi(lang, "剪贴板是一个 URL", "The clipboard holds a URL"),
+        "chrome.detect.reason_json" => bi(lang, "剪贴板是 JSON", "The clipboard holds JSON"),
+        "chrome.detect.reason_base64" => {
+            bi(lang, "剪贴板像 Base64", "The clipboard looks like Base64")
+        }
+        "chrome.detect.reason_url_encoded" => bi(
+            lang,
+            "剪贴板像 URL 编码文本",
+            "The clipboard looks URL-encoded",
+        ),
+        _ => bi(lang, "检测到可处理的内容", "Clipboard content detected"),
+    }
+    .to_string()
+}
+
 /// 剪贴板建议条。
-fn clipboard_bar(app: &QraftApp, theme: &Theme, tool_id: &'static str) -> El {
+fn clipboard_bar(
+    app: &QraftApp,
+    theme: &Theme,
+    detection: crate::logic::clipboard_detect::Detection,
+) -> El {
     let lang = app.lang;
+    let tool_id = detection.tool_id;
     let entry = crate::catalog::by_id(tool_id);
-    let reason = app.clipboard_reason.as_deref().map_or_else(
-        || bi(lang, "检测到可处理的内容", "Clipboard content detected").to_string(),
-        |key| {
-            match key {
-                "chrome.detect.reason_pem" => bi(
-                    lang,
-                    "剪贴板是一张证书",
-                    "The clipboard holds a certificate",
-                ),
-                "chrome.detect.reason_key_pem" => bi(
-                    lang,
-                    "剪贴板是一段 PEM 密钥",
-                    "The clipboard holds a PEM key",
-                ),
-                "chrome.detect.reason_jwt" => {
-                    bi(lang, "剪贴板是一个 JWT", "The clipboard holds a JWT")
-                }
-                "chrome.detect.reason_timestamp" => bi(
-                    lang,
-                    "剪贴板像时间戳",
-                    "The clipboard looks like a timestamp",
-                ),
-                "chrome.detect.reason_hash" => {
-                    bi(lang, "剪贴板像哈希值", "The clipboard looks like a hash")
-                }
-                "chrome.detect.reason_url" => {
-                    bi(lang, "剪贴板是一个 URL", "The clipboard holds a URL")
-                }
-                "chrome.detect.reason_json" => {
-                    bi(lang, "剪贴板是 JSON", "The clipboard holds JSON")
-                }
-                "chrome.detect.reason_base64" => {
-                    bi(lang, "剪贴板像 Base64", "The clipboard looks like Base64")
-                }
-                "chrome.detect.reason_url_encoded" => bi(
-                    lang,
-                    "剪贴板像 URL 编码文本",
-                    "The clipboard looks URL-encoded",
-                ),
-                _ => bi(lang, "检测到可处理的内容", "Clipboard content detected"),
-            }
-            .to_string()
-        },
-    );
+    let reason = detection_reason(lang, detection.reason);
     let name = entry.map_or(tool_id, |entry| crate::catalog::name(entry, lang));
     rune::row()
         .key("clipboard-bar")
@@ -1131,7 +1208,7 @@ fn clipboard_bar(app: &QraftApp, theme: &Theme, tool_id: &'static str) -> El {
                 .radius(4.0)
                 .fill(theme.primary)
                 .cursor(rune::Cursor::Pointer)
-                .on_press(|app: &mut QraftApp| app.open_clipboard_suggestion())
+                .on_press(move |app: &mut QraftApp| app.open_clipboard_suggestion(tool_id))
                 .child(
                     rune::text(bi(lang, "打开", "Open"))
                         .font(ui::small())
@@ -1149,8 +1226,7 @@ fn clipboard_bar(app: &QraftApp, theme: &Theme, tool_id: &'static str) -> El {
                 .radius(4.0)
                 .hover(theme.foreground.alpha(0.08))
                 .on_press(|app: &mut QraftApp| {
-                    app.clipboard_tool = None;
-                    app.clipboard_reason = None;
+                    app.clipboard_detections.clear();
                     app.clipboard_text.clear();
                 })
                 .child(glyph(
@@ -1245,13 +1321,13 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         .child(main);
 
     // 剪贴板建议条只在内容列上方，不横跨侧栏（对齐 GPUI RegionKind::Content）。
-    let main = if let Some(tool_id) = app.clipboard_tool {
+    let main = if let Some(detection) = app.clipboard_detections.first() {
         col()
             .grow(1.0)
             .min_h(0.0)
             .min_w(0.0)
             .w_full()
-            .child(clipboard_bar(app, theme, tool_id))
+            .child(clipboard_bar(app, theme, *detection))
             .child(page)
     } else {
         page
@@ -1286,15 +1362,13 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             if focused && app.prefs.smart_detection {
                 tx.read_clipboard(|app: &mut QraftApp, content, _tx| {
                     let text = content.text().to_string();
-                    let detection = crate::logic::clipboard_detect::detect(&text);
-                    if let Some(first) = detection.first() {
-                        app.clipboard_tool = Some(first.tool_id);
-                        app.clipboard_reason = Some(first.reason.to_string());
-                        app.clipboard_text = text;
-                    } else {
-                        app.clipboard_tool = None;
-                        app.clipboard_reason = None;
+                    let detections = crate::logic::clipboard_detect::detect(&text);
+                    if detections.is_empty() {
+                        app.clipboard_detections.clear();
                         app.clipboard_text.clear();
+                    } else {
+                        app.clipboard_detections = detections;
+                        app.clipboard_text = text;
                     }
                 });
             }
@@ -1327,6 +1401,12 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         overlays.push(element);
     }
     if let Some(modal) = ui::update_modal::render(app, theme, kit, app.lang, cx) {
+        overlays.push(modal);
+    }
+    if let Some(modal) = ui::editor_close::render(app, theme, kit, app.lang) {
+        overlays.push(modal);
+    }
+    if let Some(modal) = ui::tree_dialog::render(app, theme, kit, app.lang) {
         overlays.push(modal);
     }
     if let Some((tool_id, press)) = app.sidebar_menu
@@ -1374,6 +1454,75 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         let trigger = menu.build(kit, &mut overlays);
         overlays.push(trigger);
     }
+    if let Some((path, is_dir, press)) = app.editor_tree_menu.clone() {
+        let is_root = app.editor.tree.roots().iter().any(|root| root == &path);
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let new_file_parent = path.clone();
+        let new_folder_parent = path.clone();
+        let rename_path = path.clone();
+        let delete_path = path.clone();
+        let menu = rune_kit::context_menu("editor-tree-menu", rune::el(), Some(press))
+            .label(name)
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "新建文件", "New file"))
+                    .key("tree-new-file")
+                    .disabled(!is_dir)
+                    .on_select_tx(move |app: &mut QraftApp, tx| {
+                        app.editor_tree_menu = None;
+                        crate::tools::editor::begin_create(app, new_file_parent.clone(), false, tx);
+                    }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "新建文件夹", "New folder"))
+                    .key("tree-new-folder")
+                    .disabled(!is_dir)
+                    .on_select_tx(move |app: &mut QraftApp, tx| {
+                        app.editor_tree_menu = None;
+                        crate::tools::editor::begin_create(
+                            app,
+                            new_folder_parent.clone(),
+                            true,
+                            tx,
+                        );
+                    }),
+            )
+            .separator()
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "重命名", "Rename"))
+                    .key("tree-rename")
+                    .on_select_tx(move |app: &mut QraftApp, tx| {
+                        app.editor_tree_menu = None;
+                        crate::tools::editor::begin_rename(app, rename_path.clone(), tx);
+                    }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "删除", "Delete"))
+                    .key("tree-delete")
+                    .disabled(is_root)
+                    .on_select(move |app: &mut QraftApp| {
+                        app.editor_tree_menu = None;
+                        crate::tools::editor::request_delete(app, delete_path.clone(), is_dir);
+                    }),
+            );
+        let menu = if is_root {
+            menu.separator().item(
+                rune_kit::MenuItem::new(bi(app.lang, "关闭文件夹", "Close folder"))
+                    .key("tree-close-root")
+                    .on_select(move |app: &mut QraftApp| {
+                        app.editor_tree_menu = None;
+                        crate::tools::editor::close_root(app, &path);
+                    }),
+            )
+        } else {
+            menu
+        };
+        let menu = menu.on_close(|app: &mut QraftApp| app.editor_tree_menu = None);
+        let trigger = menu.build(kit, &mut overlays);
+        overlays.push(trigger);
+    }
     overlays.push(ui::toast::render(app, theme, kit));
 
     rune_kit::root(base, overlays)
@@ -1407,6 +1556,16 @@ pub const SCENES: &[Scene] = &[
         app.open_tool("qrcode_tool");
         let state = app.tool_state("qrcode_tool");
         state.input = TextEdit::new("https://qraft.dev");
+    }),
+    ("qr-scan", |app| {
+        app.open_tool("qrcode_tool");
+        app.tool_state("qrcode_tool")
+            .set_value("mode", serde_json::json!("scan"));
+    }),
+    ("base64-file", |app| {
+        app.open_tool("base64_codec");
+        app.tool_state("base64_codec")
+            .set_value("mode", serde_json::json!("file"));
     }),
     ("markdown", |app| {
         app.open_tool("markdown_editor");
@@ -1458,6 +1617,7 @@ pub const SCENES: &[Scene] = &[
             notes: Some("修复拖放与快捷键录制；新增编辑器行号与多光标。".to_string()),
             published: None,
             url: None,
+            signature: None,
         });
         app.update_modal = true;
     }),
@@ -1495,6 +1655,37 @@ pub const SCENES: &[Scene] = &[
         app.tool_state("text_editor").input = TextEdit::new("alpha beta\nalpha gamma\n");
         crate::tools::editor::switch(app, 0);
     }),
+    ("editor-tabs", |app| {
+        app.open_tool("text_editor");
+        let names = [
+            "main.rs",
+            "lib.rs",
+            "mod.rs",
+            "api.rs",
+            "config.rs",
+            "README.md",
+            "util.rs",
+        ];
+        for (index, name) in names.iter().enumerate() {
+            if index > 0 {
+                crate::tools::editor::new_tab(app);
+            }
+            app.editor.tabs[index].name = (*name).to_string();
+            app.editor.tabs[index].path = Some(std::path::PathBuf::from(name));
+            let stem = name.trim_end_matches(".rs");
+            app.tool_state("text_editor").input = TextEdit::new(format!(
+                "// {name}\nfn {stem}() {{\n    println!(\"{stem}\");\n}}\n"
+            ));
+        }
+        // 只有活动标签保持未保存状态，其余标签标记为已保存，避免演示场景满屏脏点。
+        crate::tools::editor::switch(app, 0);
+        for (index, tab) in app.editor.tabs.iter_mut().enumerate() {
+            if index != 0 {
+                tab.saved = tab.text.clone();
+            }
+        }
+        app.editor.tabs_menu_open = true;
+    }),
     ("editor-find", |app| {
         app.open_tool("text_editor");
         app.tool_state("text_editor").input = TextEdit::new(
@@ -1506,6 +1697,67 @@ alpha gamma
         app.editor.find.show_replace = true;
         app.editor.find.query = TextEdit::new("alpha");
         app.editor.find.replace = TextEdit::new("gamma");
+    }),
+    ("editor-tree", |app| {
+        app.open_tool("text_editor");
+        let root = std::env::temp_dir().join("qraft-rune-editor-tree-demo");
+        let _ = std::fs::create_dir_all(root.join("src"));
+        let _ = std::fs::write(root.join("README.md"), "# Qraft\n");
+        let _ = std::fs::write(
+            root.join("main.rs"),
+            "fn main() {\n    println!(\"hi\");\n}\n",
+        );
+        let _ = std::fs::write(
+            root.join("src").join("lib.rs"),
+            "pub fn add(left: i32, right: i32) -> i32 {\n    left + right\n}\n",
+        );
+        let _ = std::fs::write(root.join("src").join("util.rs"), "// utility\n");
+        app.editor.tree.add_root(&root);
+        app.editor.tree.expand(&root.join("src"));
+        app.tool_state("text_editor").input =
+            TextEdit::new("fn main() {\n    println!(\"hi\");\n}\n");
+        if let Some(tab) = app.editor.tabs.first_mut() {
+            tab.path = Some(root.join("main.rs"));
+            tab.name = "main.rs".to_string();
+            tab.text = "fn main() {\n    println!(\"hi\");\n}\n".to_string();
+            tab.saved = tab.text.clone();
+        }
+        app.editor.active = 0;
+    }),
+    ("editor-tree-menu", |app| {
+        app.open_tool("text_editor");
+        let root = std::env::temp_dir().join("qraft-rune-editor-tree-menu-demo");
+        let _ = std::fs::create_dir_all(root.join("src"));
+        let _ = std::fs::write(
+            root.join("main.rs"),
+            "fn main() {}
+",
+        );
+        app.editor.tree.add_root(&root);
+        app.editor_tree_menu = Some((root, true, rune::PointerPress { x: 420.0, y: 780.0 }));
+    }),
+    ("editor-dirty", |app| {
+        app.open_tool("text_editor");
+        let root = std::env::temp_dir().join("qraft-rune-editor-dirty-demo");
+        let _ = std::fs::create_dir_all(&root);
+        let path = root.join("main.rs");
+        let saved = "fn main() {\n    println!(\"hi\");\n}\n";
+        let _ = std::fs::write(&path, saved);
+        crate::tools::editor::open_path(app, path, saved.to_string());
+        app.tool_state("text_editor").input =
+            TextEdit::new("fn main() {\n    println!(\"hello\");\n}\n");
+        app.editor.pending_close = Some(app.editor.active);
+    }),
+    ("editor-external", |app| {
+        app.open_tool("text_editor");
+        let root = std::env::temp_dir().join("qraft-rune-editor-external-demo");
+        let _ = std::fs::create_dir_all(&root);
+        let path = root.join("config.rs");
+        let saved = "pub const NAME: &str = \"qraft\";\n";
+        let _ = std::fs::write(&path, saved);
+        crate::tools::editor::open_path(app, path.clone(), saved.to_string());
+        app.editor.tree.add_root(&root);
+        app.editor.external_change = Some(path);
     }),
     ("search-text", |app| {
         app.open_tool("text_editor");
@@ -1575,9 +1827,13 @@ fn setup_images(app: &mut QraftApp, waker: Waker) {
     app.image_cache = Some(ImageCache::new(waker));
 }
 
-/// 每帧轮询 `KaTeX` 后台渲染；完成后提交一帧。
+/// 每帧轮询：`KaTeX` 后台渲染与编辑器活动文件的外部修改（内部 2s 节流）。
 fn poll(app: &mut QraftApp, _seconds: f64, _tx: &mut Tx) -> bool {
-    app.math_client.changed()
+    let mut changed = app.math_client.changed();
+    if app.current_tool == Some("text_editor") && app.overlay.is_none() {
+        changed |= crate::tools::editor::poll_external(app);
+    }
+    changed
 }
 
 /// 运行入口参数（`main.rs` 只做装配）。
@@ -1593,15 +1849,14 @@ pub fn run(mut initial: QraftApp) {
     let saved_window = initial.prefs.window;
     // 无合成/Low-end 环境可用 QRAFT_RUNE_OPAQUE=1 回退不透明窗口（CPU-first 启动）。
     let opaque = std::env::var_os("QRAFT_RUNE_OPAQUE").is_some();
-    let window_options = rune::WindowOptions {
-        // Mica 需要透明表面；不支持系统材质时根视图仍按不透明结构层绘制。
-        transparent: !opaque,
-        position: saved_window.map(|state| (state.x, state.y)),
-        physical_size: saved_window
-            .filter(|state| state.width >= 400 && state.height >= 300)
-            .map(|state| (state.width, state.height)),
-        ..rune::WindowOptions::default()
-    };
+    // Mica 需要透明表面；不支持系统材质时根视图仍按不透明结构层绘制。
+    let mut window_options = rune::WindowOptions::default().transparent(!opaque);
+    if let Some(state) = saved_window {
+        window_options = window_options.position((state.x, state.y));
+        if state.width >= 400 && state.height >= 300 {
+            window_options = window_options.physical_size((state.width, state.height));
+        }
+    }
     let app = rune::App::new({
         let (sans, mono) = initial.font_families();
         let mut spec = spec();
@@ -1614,6 +1869,7 @@ pub fn run(mut initial: QraftApp) {
     .titlebar(Titlebar::new(32.0))
     .window_options(window_options)
     .maximized(saved_window.is_some_and(|state| state.maximized))
+    .on_close_request(QraftApp::on_close_request)
     .color_scheme(color_scheme(initial.palette));
     let app = if opaque {
         app

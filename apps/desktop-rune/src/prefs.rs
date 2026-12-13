@@ -60,6 +60,9 @@ pub struct Prefs {
     /// 文本编辑器上次打开的标签（路径）与活动下标。
     pub editor_tabs: Vec<String>,
     pub editor_active: usize,
+    /// 编辑器左栏文件夹根与展开目录（重启恢复）。
+    pub editor_folders: Vec<String>,
+    pub editor_expanded: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -84,13 +87,15 @@ impl Default for Prefs {
             window: None,
             editor_tabs: Vec::new(),
             editor_active: 0,
+            editor_folders: Vec::new(),
+            editor_expanded: Vec::new(),
         }
     }
 }
 
 impl Prefs {
     /// 可录制动作及其内置快捷键（设置页按此顺序展示）。
-    pub const SHORTCUT_ACTIONS: [(&'static str, &'static str, &'static str); 13] = [
+    pub const SHORTCUT_ACTIONS: [(&'static str, &'static str, &'static str); 14] = [
         ("palette", "命令面板", "Command palette"),
         ("search", "全局搜索", "Global search"),
         ("history", "历史记录", "History"),
@@ -100,6 +105,7 @@ impl Prefs {
         ("copy_output", "复制输出", "Copy output"),
         ("toggle_sidebar", "折叠侧栏", "Toggle sidebar"),
         ("execute", "执行", "Run"),
+        ("open_file", "打开文件", "Open file"),
         ("new_tab", "新建编辑器标签", "New editor tab"),
         ("close_tab", "关闭编辑器标签", "Close editor tab"),
         ("find", "编辑器查找", "Find in editor"),
@@ -136,6 +142,7 @@ impl Prefs {
             "copy_output" => "mod+shift+c",
             "toggle_sidebar" => "mod+b",
             "execute" => "mod+enter",
+            "open_file" => "mod+o",
             "new_tab" => "mod+n",
             "close_tab" => "mod+w",
             "find" => "mod+f",

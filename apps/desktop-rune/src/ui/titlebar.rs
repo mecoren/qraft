@@ -58,16 +58,15 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, cx: &Cx<QraftApp>) -> E
         rune::el().absolute(0.0, 0.0)
     };
 
+    let popout_label = crate::i18n::bi(app.lang, "在新窗口打开", "Open in new window");
     let popout = if app.page == Page::Tool && !app.popout {
         rune::el()
             .key("titlebar-popout")
             .role("button")
-            .label(crate::i18n::bi(
-                app.lang,
-                "在新窗口打开",
-                "Open in new window",
-            ))
+            .label(popout_label)
+            .help(popout_label.to_string())
             .focusable(true)
+            .press_on_return()
             .size(26.0, 24.0)
             .center()
             .radius(4.0)

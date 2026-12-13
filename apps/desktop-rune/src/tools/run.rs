@@ -111,7 +111,7 @@ pub fn execute_controlled(
     control.set_progress(0);
     let outcome = match id {
         "base64_codec" => base64(input, values, file),
-        "gzip_codec" => gzip(input, values),
+        "gzip_codec" => gzip(input, values, file),
         "html_codec" => html(input, values),
         "jwt_parser" => jwt(input),
         "basic_auth_generator" => basic_auth(input, values),
@@ -125,7 +125,7 @@ pub fn execute_controlled(
         "hash_calculator" => hash(input, values, file, control),
         "lorem_ipsum" => lorem(values),
         "password_generator" => password(values),
-        "qrcode_tool" => qrcode(input, values),
+        "qrcode_tool" => qrcode(input, values, file),
         "uuid_generator" => uuid(values),
         "ulid_generator" => ulid(values),
         "nanoid_generator" => nanoid(values),
@@ -162,9 +162,6 @@ pub fn execute_controlled(
 }
 
 fn base64(input: &str, values: &Values, file: Option<&std::path::Path>) -> Result<Outcome, String> {
-    if let Some(path) = file {
-        return base64_file(path, values);
-    }
     let direction = match param_str(values, "direction") {
         "decode" => "decode",
         _ => "encode",
@@ -173,14 +170,104 @@ fn base64(input: &str, values: &Values, file: Option<&std::path::Path>) -> Resul
         "" => "text",
         mode => mode,
     };
+    let file_mode = matches!(mode, "file" | "image" | "audio" | "video" | "pdf");
+    let engine = if param_bool(values, "url_safe") {
+        &URL_SAFE
+    } else {
+        &STANDARD
+    };
+
+    // 文件类编码：选择文件 → 标准 Base64 或 Data URL 前缀。
+    if direction == "encode" && file_mode {
+        let Some(path) = file else {
+            return Err("choose a file to encode".to_string());
+        };
+        let bytes =
+            std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+        let encoded = engine.encode(&bytes);
+        let text = if param_bool(values, "data_url_prefix") {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            format!("data:{};base64,{encoded}", mime_of(name))
+        } else {
+            encoded
+        };
+        return Ok(Outcome {
+            status: Some(format!("{} B → {} chars", bytes.len(), text.len())),
+            text,
+            preview: Preview::None,
+        });
+    }
+
+    // 文件类解码：输入是 Base64 文本，后端校验并嗅探 MIME，结果可预览/另存为。
+    if direction == "decode" && file_mode {
+        if input.trim().is_empty() {
+            return ok("");
+        }
+        let output = backend::run_text(
+            "base64_codec",
+            input,
+            &[
+                ("action", Value::String("decode".to_string())),
+                ("mode", Value::String("binary".to_string())),
+                ("url_safe", Value::Bool(param_bool(values, "url_safe"))),
+                ("strict", Value::Bool(param_bool(values, "strict"))),
+            ],
+        )?;
+        let extra = output
+            .extra
+            .as_ref()
+            .ok_or_else(|| "binary decode returned no payload".to_string())?;
+        let encoded = extra
+            .get("base64")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "binary decode payload is missing base64".to_string())?;
+        let mime = extra
+            .get("mime")
+            .and_then(Value::as_str)
+            .unwrap_or("application/octet-stream");
+        let bytes = STANDARD
+            .decode(encoded)
+            .or_else(|_| URL_SAFE.decode(encoded))
+            .map_err(|error| format!("invalid base64 payload: {error}"))?;
+        let extension = mime_extension(mime);
+        return Ok(Outcome {
+            text: format!("{} B Base64 → {} B file\n{mime}", input.len(), bytes.len()),
+            status: Some(format!("{} B · {mime}", bytes.len())),
+            preview: Preview::File {
+                bytes,
+                name: format!("decoded.{extension}"),
+                filter: "Decoded file",
+                extensions: extension_static(extension),
+            },
+        });
+    }
+
+    // 文本类：URL / CSS / HTML 与 Text 同语义（仅提示不同），Hex 走 hex 模式。
+    let rust_mode = match mode {
+        "hex" => "hex",
+        "ascii" => "ascii",
+        "basic_auth" => "basic_auth",
+        _ => "text",
+    };
     let output = backend::run_text(
         "base64_codec",
         input,
         &[
             ("action", Value::String(direction.to_string())),
-            ("mode", Value::String(mode.to_string())),
+            ("mode", Value::String(rust_mode.to_string())),
             ("url_safe", Value::Bool(param_bool(values, "url_safe"))),
             ("strict", Value::Bool(param_bool(values, "strict"))),
+            (
+                "hex_case",
+                Value::String(if param_bool(values, "hex_case_upper") {
+                    "upper".to_string()
+                } else {
+                    "lower".to_string()
+                }),
+            ),
         ],
     )?;
     let status = output.meta.as_ref().map(|meta| {
@@ -196,68 +283,136 @@ fn base64(input: &str, values: &Values, file: Option<&std::path::Path>) -> Resul
     })
 }
 
-/// 文件通道：任意文件 → Base64，或 Base64 → 文件字节。
-fn base64_file(path: &std::path::Path, values: &Values) -> Result<Outcome, String> {
-    let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
-    let direction = param_str(values, "direction");
-    let engine = if param_bool(values, "url_safe") {
-        &URL_SAFE
-    } else {
-        &STANDARD
-    };
-    if direction == "decode" {
-        let input = String::from_utf8_lossy(&bytes);
-        let cleaned: String = input
-            .chars()
-            .filter(|character| !character.is_whitespace())
-            .collect();
-        let decoded = engine
-            .decode(cleaned.as_bytes())
-            .or_else(|_| URL_SAFE.decode(cleaned.as_bytes()))
-            .map_err(|error| format!("invalid base64: {error}"))?;
-        let extension = guess_extension(&decoded);
-        return Ok(Outcome {
-            text: format!("{} B Base64 → {} B file", bytes.len(), decoded.len()),
-            status: Some(format!("{} B", decoded.len())),
-            preview: Preview::File {
-                bytes: decoded,
-                name: format!("decoded.{extension}"),
-                filter: "Decoded file",
-                extensions: &[],
-            },
-        });
-    }
-    let encoded = engine.encode(&bytes);
-    Ok(Outcome {
-        status: Some(format!("{} B → {} chars", bytes.len(), encoded.len())),
-        text: encoded,
-        preview: Preview::None,
-    })
-}
-
-/// 依据文件头猜测扩展名（Base64 解码结果的保存名）。
-fn guess_extension(bytes: &[u8]) -> &'static str {
-    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        "png"
-    } else if bytes.starts_with(&[0xff, 0xd8]) {
-        "jpg"
-    } else if bytes.starts_with(b"GIF8") {
-        "gif"
-    } else if bytes.starts_with(b"%PDF") {
-        "pdf"
-    } else if bytes.starts_with(&[b'P', b'K', 0x03, 0x04]) {
-        "zip"
-    } else if bytes.starts_with(&[0x1f, 0x8b]) {
-        "gz"
-    } else {
-        "bin"
+/// 扩展名对应的 MIME（文件类编码的 Data URL 前缀）。
+fn mime_of(name: &str) -> &'static str {
+    let extension = name
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "m4a" => "audio/mp4",
+        "flac" => "audio/flac",
+        "aac" => "audio/aac",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo",
+        "pdf" => "application/pdf",
+        "txt" | "log" => "text/plain",
+        "json" => "application/json",
+        "csv" => "text/csv",
+        "html" => "text/html",
+        "css" => "text/css",
+        "md" => "text/markdown",
+        _ => "application/octet-stream",
     }
 }
 
-fn gzip(input: &str, values: &Values) -> Result<Outcome, String> {
+/// MIME 对应的保存扩展名。
+fn mime_extension(mime: &str) -> &'static str {
+    match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        "image/svg+xml" => "svg",
+        "image/x-icon" => "ico",
+        "application/pdf" => "pdf",
+        "audio/mpeg" => "mp3",
+        "audio/wav" => "wav",
+        "audio/ogg" => "ogg",
+        "video/mp4" => "mp4",
+        "video/webm" => "webm",
+        _ => "bin",
+    }
+}
+
+fn extension_static(extension: &'static str) -> &'static [&'static str] {
+    match extension {
+        "png" => &["png"],
+        "jpg" => &["jpg", "jpeg"],
+        "gif" => &["gif"],
+        "webp" => &["webp"],
+        "bmp" => &["bmp"],
+        "svg" => &["svg"],
+        "ico" => &["ico"],
+        "pdf" => &["pdf"],
+        "mp3" => &["mp3"],
+        "wav" => &["wav"],
+        "ogg" => &["ogg"],
+        "mp4" => &["mp4"],
+        "webm" => &["webm"],
+        _ => &[],
+    }
+}
+
+fn gzip(input: &str, values: &Values, file: Option<&std::path::Path>) -> Result<Outcome, String> {
     use flate2::Compression;
     use flate2::read::GzDecoder;
     use flate2::write::GzEncoder;
+
+    // 文件通道：压缩 → .gz；解压 → 原始字节（文本可直接预览/另存）。
+    if let Some(path) = file {
+        let bytes =
+            std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+        if bytes.is_empty() {
+            return Err("file is empty".to_string());
+        }
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("file");
+        if param_str(values, "direction") == "decompress" {
+            let mut decoder = GzDecoder::new(bytes.as_slice());
+            let mut raw = Vec::new();
+            decoder
+                .read_to_end(&mut raw)
+                .map_err(|error| format!("gzip decode failed: {error}"))?;
+            let target = name
+                .strip_suffix(".gz")
+                .or_else(|| name.strip_suffix(".GZ"))
+                .unwrap_or(name);
+            return Ok(Outcome {
+                text: format!("{} B → {} B", bytes.len(), raw.len()),
+                status: Some(format!("{} → {}", bytes.len(), raw.len())),
+                preview: Preview::File {
+                    bytes: raw,
+                    name: target.to_string(),
+                    filter: "Decompressed file",
+                    extensions: &[],
+                },
+            });
+        }
+        let level = param_usize(values, "level").clamp(1, 9) as u32;
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::new(level));
+        encoder
+            .write_all(&bytes)
+            .map_err(|error| error.to_string())?;
+        let compressed = encoder.finish().map_err(|error| error.to_string())?;
+        return Ok(Outcome {
+            text: format!("{} B → {} B", bytes.len(), compressed.len()),
+            status: Some(format!("{} B → {} B", bytes.len(), compressed.len())),
+            preview: Preview::File {
+                bytes: compressed,
+                name: format!("{name}.gz"),
+                filter: "GZip archive",
+                extensions: &["gz"],
+            },
+        });
+    }
 
     if input.is_empty() {
         return ok("");
@@ -309,12 +464,29 @@ fn jwt(input: &str) -> Result<Outcome, String> {
 
 fn basic_auth(input: &str, values: &Values) -> Result<Outcome, String> {
     if param_str(values, "direction") == "decode" {
-        let decoded = logic::basic_auth::decode(input).map_err(str::to_string)?;
+        let source = {
+            let typed = input.trim();
+            if typed.is_empty() {
+                param_str(values, "encoded").trim()
+            } else {
+                typed
+            }
+        };
+        if source.is_empty() {
+            return ok("");
+        }
+        let decoded = logic::basic_auth::decode(source).map_err(str::to_string)?;
         return ok(format!("{}\n{}", decoded.user, decoded.password));
     }
-    let (user, password) = input
-        .split_once(':')
-        .ok_or_else(|| "input must be 'user:password'".to_string())?;
+    let username = param_str(values, "username");
+    let password = param_str(values, "password");
+    let (user, password) = if username.is_empty() && password.is_empty() {
+        input
+            .split_once(':')
+            .ok_or_else(|| "input must be 'user:password'".to_string())?
+    } else {
+        (username, password)
+    };
     ok(logic::basic_auth::encode(user, password))
 }
 
@@ -691,9 +863,31 @@ pub fn qr_svg(input: &str, values: &Values) -> Result<String, String> {
     ))
 }
 
-fn qrcode(input: &str, values: &Values) -> Result<Outcome, String> {
+fn qrcode(input: &str, values: &Values, file: Option<&std::path::Path>) -> Result<Outcome, String> {
     use qrcode::EcLevel;
     use qrcode::QrCode;
+
+    if param_str(values, "mode") == "scan" {
+        let Some(path) = file else {
+            return Err("choose a QR image to scan".to_string());
+        };
+        let image =
+            image::open(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+        let (width, height) = (image.width(), image.height());
+        let mut prepared = rqrr::PreparedImage::prepare(image.to_luma8());
+        let grids = prepared.detect_grids();
+        let Some(grid) = grids.first() else {
+            return Err("no QR code found in image".to_string());
+        };
+        let (_meta, content) = grid
+            .decode()
+            .map_err(|error| format!("QR decode failed: {error}"))?;
+        return Ok(Outcome {
+            text: content,
+            status: Some(format!("{width} × {height} px")),
+            preview: Preview::None,
+        });
+    }
 
     if input.is_empty() {
         return ok("");
@@ -761,6 +955,17 @@ fn uuid(values: &Values) -> Result<Outcome, String> {
         &[
             ("version", Value::String(version)),
             ("count", Value::from(count)),
+            ("uppercase", Value::Bool(param_bool(values, "uppercase"))),
+            // 连字符默认开启；缺省参数（旧调用）保持 36 字符格式。
+            (
+                "hyphens",
+                Value::Bool(
+                    values
+                        .get("hyphens")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true),
+                ),
+            ),
         ],
     )?;
     ok(output.text)
@@ -801,7 +1006,15 @@ fn hmac(input: &str, values: &Values) -> Result<Outcome, String> {
 }
 
 fn otp(input: &str, values: &Values) -> Result<Outcome, String> {
-    let secret = input.trim().replace(' ', "");
+    let secret = {
+        let typed = input.trim();
+        if typed.is_empty() {
+            param_str(values, "secret").trim()
+        } else {
+            typed
+        }
+    }
+    .replace(' ', "");
     let key = base32_decode(&secret)?;
     let digits = param_usize(values, "digits").clamp(6, 8);
     let period = param_usize(values, "period").clamp(10, 120) as u64;

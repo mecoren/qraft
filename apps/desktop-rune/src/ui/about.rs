@@ -82,6 +82,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             .role("tab")
             .label(bi(lang, zh, en).to_string())
             .focusable(true)
+            .press_on_return()
             .on_press(move |app: &mut QraftApp| app.about_tab = tab);
         nav = nav.child(item);
     }
@@ -119,6 +120,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .role("button")
                 .label(bi(lang, "关闭", "Close"))
                 .focusable(true)
+                .press_on_return()
                 .size(26.0, 26.0)
                 .center()
                 .radius(4.0)
@@ -523,7 +525,7 @@ fn update_block(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                                 .font(ui::small_medium())
                                 .color(theme.foreground),
                         )
-                        .on_press_tx(move |_app: &mut QraftApp, tx: &mut rune::Tx| {
+                        .on_press(move |_app: &mut QraftApp, tx: &mut rune::Tx| {
                             let _ = tx.open_url(&url);
                         }),
                 ),

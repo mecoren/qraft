@@ -52,15 +52,12 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
         category_rows = category_rows.child(item);
     }
 
-    let builtin = col()
+    let builtin = ui::card(theme, 8.0)
         .w_full()
         .mt(8.0)
         .px(16.0)
         .py(16.0)
         .gap(4.0)
-        .radius(8.0)
-        .fill(theme.card)
-        .border(1.0, theme.border)
         .child(
             rune::text(bi(lang, "内置扩展", "Built-in extensions"))
                 .font(TextStyle::new(14.0, 600.0))

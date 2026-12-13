@@ -42,46 +42,46 @@ cargo test live_endpoint -- --ignored  1 passed（GitHub latest.json 返回 0.3.
 
 ## 3. 视觉与交互验收（headless 截图，本地留存）
 
-| 场景 | 证据（本地） | 结论 |
-| --- | --- | --- |
-| 欢迎页（zh） | `rune-welcome3.png` | 46 卡、4 KPI、最近使用、分类网格、224px 侧栏 |
-| Markdown 编辑器 | `r19-markdown2.png` | 格式化工具条、源码高亮、右侧预览（标题/列表/表格/代码），内容顶部对齐 |
-| PDF 阅读器 | `r19-pdf.png` | 打开/翻页/复制/导出、元数据条、页面列表 + 页文本 |
-| Office 查看器 | `r19-office.png` | xlsx 工作表标签 + 网格、格式/大小状态、导出 |
-| 关于（左导航） | `r19-about-nav.png` | 左侧竖向导航、920×640、信息/更新卡 |
-| 命令面板 | `r19-palette.png` | 768×560、底部键帽 + 51 条结果 |
-| 全局搜索 | `r19-search.png` | 模式左置、右上关闭、底部键帽 + 4 个结果 |
-| 欢迎页（46 项） | `r19-welcome.png` | 46 KPI、Hero 图标盒、最近 3 项 |
-| 工具页单卡 | `r19-base64-card.png` | 配置区 + 无边框输入/输出分栏、状态栏贴底 |
-| 欢迎页（en） | `rune-en.png` | 全英文覆盖，无中文残留 |
-| Base64 工具 | `rune-base64.png`、`base64-run.png` | 配置栏 + 双栏编辑器 + 执行链路 |
-| 二维码 | `qr-run.png` | 输入 URL → PNG 预览 + PNG/SVG 保存 |
-| 图片元数据 | `image-meta.png` | 文件选择 → 执行 → 元数据输出 |
-| 设置（主题） | `rune-settings.png` | 7 套主题卡、选中态、遮罩、模态 |
-| 设置（工具） | `rune-settings-tools3.png` | 收藏 + 全部工具 + 最近使用（滚动裁剪正确） |
-| 关于 | `r18-about.png` | 信息页 4 页签、更新卡片（检查更新/状态/前往下载） |
-| 命令面板 | `r18-palette.png` | 分组标题、48px 行（名称/描述/分类徽标）、初始无选中 |
-| 全局搜索（功能） | `r18-search.png` | 「功能/文本」分段、按类别分组 |
-| 全局搜索（文本） | `r18-search-text.png` | 逐行命中、行号、半透明橙黄行内高亮、替换选项 |
-| 文本编辑器 | `r18-editor3.png` | 打开列表、标签条、面包屑、Rust 语法高亮、状态栏 |
-| 查找替换条 | `r18-editor-find.png` | 大小写/整词/正则/替换开关、命中数、上一个/下一个、替换全部 |
-| 工具卡悬停 | `r18-hover.png` | 上移 2px、光晕、图标 1.05、描边 |
-| 侧栏折叠动画 | `r18-sidebar-strip.png` | 224→56 逐帧过渡（167ms） |
-| 历史 | `rune-history.png` | 真实 `history.jsonl` 回读、清空确认 |
-| 侧栏展开 | `sidebar-expand.png` | 分类展开、工具缩进、选中态 |
+| 场景             | 证据（本地）                        | 结论                                                                  |
+| ---------------- | ----------------------------------- | --------------------------------------------------------------------- |
+| 欢迎页（zh）     | `rune-welcome3.png`                 | 46 卡、4 KPI、最近使用、分类网格、224px 侧栏                          |
+| Markdown 编辑器  | `r19-markdown2.png`                 | 格式化工具条、源码高亮、右侧预览（标题/列表/表格/代码），内容顶部对齐 |
+| PDF 阅读器       | `r19-pdf.png`                       | 打开/翻页/复制/导出、元数据条、页面列表 + 页文本                      |
+| Office 查看器    | `r19-office.png`                    | xlsx 工作表标签 + 网格、格式/大小状态、导出                           |
+| 关于（左导航）   | `r19-about-nav.png`                 | 左侧竖向导航、920×640、信息/更新卡                                    |
+| 命令面板         | `r19-palette.png`                   | 768×560、底部键帽 + 51 条结果                                         |
+| 全局搜索         | `r19-search.png`                    | 模式左置、右上关闭、底部键帽 + 4 个结果                               |
+| 欢迎页（46 项）  | `r19-welcome.png`                   | 46 KPI、Hero 图标盒、最近 3 项                                        |
+| 工具页单卡       | `r19-base64-card.png`               | 配置区 + 无边框输入/输出分栏、状态栏贴底                              |
+| 欢迎页（en）     | `rune-en.png`                       | 全英文覆盖，无中文残留                                                |
+| Base64 工具      | `rune-base64.png`、`base64-run.png` | 配置栏 + 双栏编辑器 + 执行链路                                        |
+| 二维码           | `qr-run.png`                        | 输入 URL → PNG 预览 + PNG/SVG 保存                                    |
+| 图片元数据       | `image-meta.png`                    | 文件选择 → 执行 → 元数据输出                                          |
+| 设置（主题）     | `rune-settings.png`                 | 7 套主题卡、选中态、遮罩、模态                                        |
+| 设置（工具）     | `rune-settings-tools3.png`          | 收藏 + 全部工具 + 最近使用（滚动裁剪正确）                            |
+| 关于             | `r18-about.png`                     | 信息页 4 页签、更新卡片（检查更新/状态/前往下载）                     |
+| 命令面板         | `r18-palette.png`                   | 分组标题、48px 行（名称/描述/分类徽标）、初始无选中                   |
+| 全局搜索（功能） | `r18-search.png`                    | 「功能/文本」分段、按类别分组                                         |
+| 全局搜索（文本） | `r18-search-text.png`               | 逐行命中、行号、半透明橙黄行内高亮、替换选项                          |
+| 文本编辑器       | `r18-editor3.png`                   | 打开列表、标签条、面包屑、Rust 语法高亮、状态栏                       |
+| 查找替换条       | `r18-editor-find.png`               | 大小写/整词/正则/替换开关、命中数、上一个/下一个、替换全部            |
+| 工具卡悬停       | `r18-hover.png`                     | 上移 2px、光晕、图标 1.05、描边                                       |
+| 侧栏折叠动画     | `r18-sidebar-strip.png`             | 224→56 逐帧过渡（167ms）                                              |
+| 历史             | `rune-history.png`                  | 真实 `history.jsonl` 回读、清空确认                                   |
+| 侧栏展开         | `sidebar-expand.png`                | 分类展开、工具缩进、选中态                                            |
 
 截图按仓库规则留在本地（`prd/rune-migration/evidence/*.png` 已忽略），仅提交本文字记录。
 
 ## 4. 性能（release 最终读数）
 
-| 指标 | 目标 | 实测 |
-| --- | --- | --- |
-| 应用内首帧（main → 首帧） | ≤ 550 ms | **291–477 ms**（热跑 290.8 / 300.3 ms；新链接首跑 476.5 ms，含 GPU 初始化 285–467 ms，`QRAFT_RUNE_TIMING=1`） |
-| 进程 → 窗口可见（Argus 口径） | Argus 同机 299 ms | **0.85–1.25 s**（848 / 925 / 1028 / 1160 / 1246 ms；排除新构建首轮 4032 ms） |
-| RSS | ≤ 128 MB（Argus 同机 128.3） | Mica **133–138 MB**；`QRAFT_RUNE_OPAQUE=1` 约 131 MB |
-| 空闲 CPU | ≤ 1% | **0–0.16%**（稳定轮次；新链接/Defender 扫描期间偶发 41.6% / 106.1% 尖峰，复测两轮均为 0%） |
-| 46 工具 headless 冒烟 | FAIL 0 ×2 | **FAIL 0 ×2**（`every_tool_opens_and_renders` 各 1 passed / 210 filtered） |
-| release 二进制 | — | **47.7 MB**（PDB 8.7 MB，未签名） |
+| 指标                          | 目标                         | 实测                                                                                                          |
+| ----------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| 应用内首帧（main → 首帧）     | ≤ 550 ms                     | **291–477 ms**（热跑 290.8 / 300.3 ms；新链接首跑 476.5 ms，含 GPU 初始化 285–467 ms，`QRAFT_RUNE_TIMING=1`） |
+| 进程 → 窗口可见（Argus 口径） | Argus 同机 299 ms            | **0.85–1.25 s**（848 / 925 / 1028 / 1160 / 1246 ms；排除新构建首轮 4032 ms）                                  |
+| RSS                           | ≤ 128 MB（Argus 同机 128.3） | Mica **133–138 MB**；`QRAFT_RUNE_OPAQUE=1` 约 131 MB                                                          |
+| 空闲 CPU                      | ≤ 1%                         | **0–0.16%**（稳定轮次；新链接/Defender 扫描期间偶发 41.6% / 106.1% 尖峰，复测两轮均为 0%）                    |
+| 46 工具 headless 冒烟         | FAIL 0 ×2                    | **FAIL 0 ×2**（`every_tool_opens_and_renders` 各 1 passed / 210 filtered）                                    |
+| release 二进制                | —                            | **47.7 MB**（PDB 8.7 MB，未签名）                                                                             |
 
 测量口径：`scripts/gpui-argus-perf.ps1`（external 可见窗口时间、8 s 后 WorkingSet、10 s 空闲 CPU），同机三轮；应用内阶段由 `QRAFT_RUNE_TIMING=1` 输出。
 
@@ -156,14 +156,14 @@ QRAFT_RUNE_OFFICE_SAMPLE=target/fixtures/sample.xlsx cargo run -- --snap office.
 
 release 实测（同机，`scripts/gpui-argus-perf.ps1` 三轮 + `QRAFT_RUNE_TIMING=1`）：
 
-| 指标 | 结果 |
-| --- | --- |
+| 指标            | 结果                                                                       |
+| --------------- | -------------------------------------------------------------------------- |
 | 进程 → 窗口可见 | **294 / 82 / 79 ms**（首轮含 Defender 冷扫描；GUI 子系统后不再等待控制台） |
-| 应用内阶段 | enter run 0.8ms / app created 1.7ms / first view 485.7ms（冷启动） |
-| RSS | **132.8 / 133.2 / 132.8 MB** |
-| 空闲 CPU | **0%** |
-| 二进制 | **48.1 MiB**（50,440,704 B），无 PDB；`Subsystem 00000002 (Windows GUI)` |
-| 46 工具冒烟 | **连续两遍 1 passed / 212 filtered（FAIL 0）** |
+| 应用内阶段      | enter run 0.8ms / app created 1.7ms / first view 485.7ms（冷启动）         |
+| RSS             | **132.8 / 133.2 / 132.8 MB**                                               |
+| 空闲 CPU        | **0%**                                                                     |
+| 二进制          | **48.1 MiB**（50,440,704 B），无 PDB；`Subsystem 00000002 (Windows GUI)`   |
+| 46 工具冒烟     | **连续两遍 1 passed / 212 filtered（FAIL 0）**                             |
 
 仍保留的书面边界：
 
@@ -214,11 +214,211 @@ headless 场景新增 `markdown-rich` / `markdown-math` / `update`；本地截�
 
 release 复测（同机，`scripts/gpui-argus-perf.ps1` 三轮，新增 hayro / math 依赖后）：
 
-| 指标 | 结果 |
-| --- | --- |
+| 指标            | 结果                                            |
+| --------------- | ----------------------------------------------- |
 | 进程 → 窗口可见 | **2646 ms（首轮 Defender 冷扫描）/ 79 / 78 ms** |
-| RSS | **132.0 / 128.3 / 128.1 MB** |
-| 空闲 CPU | **0% / 0% / 0%** |
-| 二进制 | **58.1 MiB**（60,902,912 B），无 PDB |
+| RSS             | **132.0 / 128.3 / 128.1 MB**                    |
+| 空闲 CPU        | **0% / 0% / 0%**                                |
+| 二进制          | **58.1 MiB**（60,902,912 B），无 PDB            |
 
 首轮冷扫描仍受未签名新二进制影响；扫描缓存后外部可见时间已降到 78–79 ms，RSS 回到 128 MB 附近，空闲 CPU 为 0%。RSS 与体积增长来自 hayro 页面栅格化与 KaTeX wasm/字体资产。
+
+## 10. 第二十二轮记录（2026-12-12：编辑器工作区 1:1 与 Office 虚拟化）
+
+本轮先修复环境缺口，再按 GPUI 第二十一轮口径补齐编辑器工作区；布局仍以 Qraft GPUI/Tauri 为准，工艺/性能以 Argus 为基准。
+
+环境与依赖：
+
+- `apps/desktop-rune/Cargo.toml` 指向的本地 rune 快照目录在开工时缺失；从 Cargo 缓存恢复 `3510090`（2026-12-10）到 `C:\Develop\project\00_AI\rune-dev`，并随快照更新 `Cargo.lock`。上游 dev HEAD（2026-12-12）两次 `git clone` 均被连接重置阻断，无法拉取；本轮使用本机可获取的最新完整快照（新增 rune-headless/justify/paint/preview/transfer、symphonia 等）。该快照已启用 `on_press` 统一回调、`WindowOptions` builder 与 `virtual_rows`；旧调用点已迁移，未修改 rune-dev。
+- 测试证书夹具缺失（`tests/fixtures/*.pem` 被仓库密钥忽略规则排除）；改为公开自签名测试证书 `cert.pem.txt` / `pub.pem.txt`（无私钥），测试路径同步。
+- 1.99.1 工具链补齐 `rust-std`/`clippy`/`rustfmt` 后，门禁改用与 `rust-toolchain.toml` 一致的 1.99.1。
+
+编辑器命令层（纯函数 + `text_input.on_key`）：
+
+- `Ctrl+D` 选中词 / 下一个匹配（改用 rune-edit 原生 `add_next_occurrence`）。
+- `Ctrl+Shift+L` 选中全部出现（上限 10_000）；`Ctrl+Shift+K` 删除行；`Ctrl+Shift+D` 复制行；`Alt+↑/↓` 上下移行；`Ctrl+/` 按语言 token 切换行注释。
+- `Alt+点击` 经 `on_input_press` + 偏移追加光标；`Ctrl+Alt+↑/↓` 保留。
+- 行操作全部经 `TextEdit` 选区替换，保留撤销栈；末行无换行时复制/移动补换行，避免粘连。
+
+编辑器文件夹工作区：
+
+- 移植 GPUI `tree.rs` 模型（多根、懒加载、单层 500 项、目录优先排序、沙箱校验）；模型单测覆盖展开/刷新/删除/越界/重命名重定向。
+- 打开文件夹、根关闭、目录展开、点击文件开标签、活动文件高亮；根与展开集合写入 `prefs.json` 并重启恢复。
+- 右键菜单：新建文件 / 新建文件夹 / 重命名 / 删除 / 关闭文件夹；新建与重命名共用输入模态（Enter 确认、Esc 取消），删除单独确认且不递归；重命名同步迁移已打开标签的路径。
+
+编辑器安全：
+
+- 关闭脏标签弹三选一（保存并关闭 / 不保存 / 取消）；`Ctrl+W` 与标签关闭按钮共用同一流程；无路径时先弹另存为。
+- 窗口关闭走 `on_close_request`：逐个确认脏标签，全部处理完再关闭窗口；取消则中止关闭。
+- 外部修改探测：编辑器激活时每 2s 检查活动文件 mtime，磁盘内容与上次保存不同时显示提示条（重新加载 / 忽略），切换标签时清除。
+
+Office 网格：
+
+- 表格视图改用 `virtual_rows` 虚拟化（共享解析上限 2000 行），不再只渲染前 200 行；滚动时只挂载可视行，状态栏仅在解析截断时提示。
+
+质量门禁（本机 1.99.1）：
+
+```text
+cargo fmt --check                       通过
+cargo clippy --all-targets -D warnings  通过
+cargo test                              240 passed / 0 failed / 1 ignored
+cargo test every_tool_opens_and_renders 连续两遍 1 passed / 0 failed
+```
+
+截图（本地留存，`QRAFT_RUNE_DATA_DIR` 隔离）：`editor-tree3.png`（文件夹树 + 打开列表 + 活动文件）、`editor-dirty.png`（脏关闭模态）、`editor-external.png`（外部修改提示条）、`office-virtual2.png`（300 行 xlsx 虚拟滚动、状态栏 300 行无截断）。
+
+仍保留的书面边界：
+
+- 标签溢出仍为横向滚动，无「全部标签」下拉；popout 每个窗口仍持有独立状态。
+- PDF 表单/标注编辑、Office 版式还原与写回、Markdown 内联 HTML 与 GPUI/Tauri 同口径保留；视频转 GIF 仍需 Windows Media Foundation 真机样本。
+- 更新器安装官方发布版，不替换本仓库 rune 开发二进制；macOS/Linux 未在本机验证。
+
+release 性能（同机，2026-12-12，前台激活后测量；新 rune 快照 + hayro/KaTeX）：
+
+| 指标                    | 结果                                            |
+| ----------------------- | ----------------------------------------------- |
+| 进程 → 窗口可见         | **1075 ms（首轮冷启动/Defender）/ 94 / 141 ms** |
+| WorkingSet（可见后 8s） | **94.1 / 98.5 / 85.9 MB**                       |
+| Private Bytes           | **80.8 / 63.7 / 58.4 MB**                       |
+| Peak WorkingSet         | **97.7 / 98.6 / 86.1 MB**                       |
+| 空闲 CPU（10s）         | **0% / 0% / 0%**                                |
+| release 二进制          | **68.4 MiB**（71,700,480 B），无 PDB            |
+
+测量口径沿用 `scripts/gpui-argus-perf.ps1`，并额外用 `AppActivate` 把窗口置于前台，避免 Windows 对后台进程的 working-set 修剪造成 RSS 假性偏低（未激活时曾读到 18–22 MB）。
+
+## 11. 第二十三轮记录（2026-12-12：发版流水线与对齐度校验机制）
+
+本轮把 rune 从「本机能跑」提升为「可重复验收、可发布交付」：静态对齐校验进 CI、便携包与发版流程
+对齐 Tauri 规范、关闭编辑器标签溢出边界。
+
+### 11.1 对齐度校验机制
+
+- 新增 `scripts/check-rune-parity.mjs`（`--write` / `--release`）：
+  - 工具覆盖：目录 46 项 = rune `run.rs` 分发 + `documents.rs` 三个文档工具；缺失即失败，
+    目录外分发（`json_repair` 死分支）只告警，留待后续清理；
+  - 版本同步：`package.json` / 根 `Cargo.toml` / rune / gpui / `tauri.conf.json` 五处一致；
+  - 快捷键文档：README 表格 29 个键位逐个能在 `prefs.rs` / `app.rs` / `tool_panel.rs` 找到处理点；
+  - 占位扫描：`src` 下 TODO / FIXME 为 0（`placeholder_*` 是字段规格，不计）；
+  - 发版接线（`--release`）：打包脚本、发版流程文档、CI 静态作业、发布清单章节、版本化命名、
+    README 接线 6 项齐全。
+- 报告 `prd/rune-migration/parity-report.md` 由 `--write` 生成，随发版刷新。
+- CI：`.github/workflows/ci.yml` 新增 `rune-static`（`gen-gpui-catalog --check` + parity）；
+  `.github/workflows/release.yml` 新增 `rune-parity` 并作为 `build` 前置门禁。
+- 负向测试：临时把 rune `Cargo.toml` 版本改为 9.9.9，校验器以退出码 1 报版本不一致；恢复后 0。
+
+### 11.2 发版流水线与制品
+
+- `apps/desktop-rune/scripts/package.mjs`：release exe + 便携 README + VERSION → 版本化 zip +
+  SHA256；Defender 占用时 4 轮重试；非 Windows 直接拒绝。
+- `prd/rune-migration/04-release-process.md`：与 Tauri 发版逐阶段映射（版本规则、预发布审计、
+  构建校验、打包、验收、灰度 rc → 稳定、正式发布、回滚）；标注 rune-dev 快照与 Windows-only 边界。
+- `docs/release-checklist.md` 新增 §8「Rune 便携版」逐项勾选。
+- 制品：`dist/Qraft-0.3.8-Windows-Amd64-Rune-Portable.zip`，含 `qraft-rune.exe` / `README.md` /
+  `VERSION.txt`；`sha256sum -c` 通过（dist 不入库）。
+- 依赖审计：`cargo audit --file Cargo.lock` 仅两条已知 quick-xml 告警，按与 Tauri release 同口径
+  豁免 `RUSTSEC-2026-0194/0195` 后退出码 0。
+
+### 11.3 编辑器「全部标签」下拉
+
+- 标签数 ≥6 时动作区出现「全部标签」按钮（`List` 图标）；下拉列出全部标签（脏点标记）、
+  点击切换、底部「关闭当前标签」；打开时菜单接管焦点，Esc/外部点击经 `on_close` 收起。
+- 阈值 6 是声明式布局读不到标签条宽度时的确定性判据；原横向滚动保留。
+- 测试：阈值单测 4 个取值 + `editor_all_tabs_menu_appears_with_six_tabs`（1 标签无入口、
+  7 标签入口与 7 行 + 关闭项全部挂载）。
+- 截图：`prd/rune-migration/evidence/r23-editor-tabs.png`（本地留存）。
+
+### 11.4 质量门禁
+
+```text
+cargo fmt --check                       通过
+cargo clippy --all-targets -D warnings  通过
+cargo test                              242 passed / 0 failed / 1 ignored
+cargo test every_tool_opens_and_renders 连续两遍 1 passed / FAIL 0
+node scripts/check-rune-parity.mjs --release
+  tools 46/46 · versions 0.3.8 · shortcuts 29/29 · todo 0 · release 6/6 — 通过
+node scripts/gen-gpui-catalog.mjs --check  catalog: 48 entries，生成物一致
+```
+
+### 11.5 release 性能（同机，新构建，前台激活）
+
+| 指标                    | 结果                                                                          |
+| ----------------------- | ----------------------------------------------------------------------------- |
+| 进程 → 窗口可见         | **2780 ms（新二进制 Defender 首扫）/ 64 / 81 ms**                             |
+| WorkingSet（可见后 8s） | **84.7 / 84.7 / 84.9 MB**                                                     |
+| Private Bytes           | **58.2 / 55.6 / 56.4 MB**                                                     |
+| Peak WorkingSet         | **84.7 / 84.7 / 85.0 MB**                                                     |
+| 空闲 CPU（10s）         | **0% / 0% / 0%**                                                              |
+| 应用内首帧              | **379.4 / 344.6 / 331.4 ms**（enter run 0.5–1.2 ms / app created 1.1–2.5 ms） |
+| release 二进制          | **68.4 MiB**（71,729,152 B），无 PDB                                          |
+
+口径：`scripts/gpui-argus-perf.ps1` 同一轮询逻辑，额外 `SetForegroundWindow` 避免后台
+working-set 修剪；应用内阶段由 `QRAFT_RUNE_TIMING=1` 写入 `%TEMP%\qraft-rune-start.log`。
+热启动 64–81 ms、RSS 84.7–84.9 MB，优于第二十二轮（94–141 ms / 85.9–98.5 MB）。
+
+### 11.6 仍保留的书面边界
+
+- GitHub CI 不能编译本壳（依赖仓库外 rune-dev 快照），只跑静态对齐；编译门禁由
+  `apps/desktop-rune/scripts/check.sh` 在本地/发版机器执行。
+- 便携包只发 Windows x64；macOS / Linux 未做发布验证。
+- 便携包不接自更新；关于页更新检查只读官方 `latest.json`，安装动作运行官方安装包。
+- `json_repair` 分发臂为目录外死代码，按仓库规则仅告警不删除。
+- PDF 表单/标注、Office 版式写回、Markdown 内联 HTML、视频转 GIF 的 MF 依赖等既有边界不变。
+
+## 12. 第二十四轮记录（2026-12-13：工具功能 1:1 与终态交付）
+
+本轮按五路只读审计（壳层 / 工具页 / 编辑器文档 / 功能契约 / 发版与性能）关闭 P0/P1 差距，
+详细清单与后续项见 `06-round24-verification.md`。
+
+### 12.1 工具功能
+
+- Base64 编码 10 / 解码 9 模式（含文件类与 Data URL、二进制解码预览/另存）；二维码恢复生成输入区
+  并新增读取模式（`rqrr`）；GZip 增加文件通道；OTP 增加 Base32 密钥输入；Basic Auth 凭据移入配置栏；
+  UUID 版本改 Select 并补大写/连字符开关。
+- 字段框架新增条件可见、动态选项、复合行三项通用能力，Base64 的「模式」行与 GPUI 同排。
+
+### 12.2 数据安全与壳层
+
+- 文本编辑器与 Markdown 保存前做 mtime 冲突校验；窗口关闭检查 Markdown 草稿并给出三选一确认。
+- 外部修改轮询覆盖全部标签，删除文件同样提示；Office 网格补列宽与列字母表头。
+- 设置/关于主题卡与自绘按钮 Enter 可达；浮层打开焦点落到面板、侧栏/标题栏图标补悬停提示；
+  剪贴板建议保留 3 条；Toast 右边距改 20px；扩展页内置卡补阴影。
+- 新增 `Ctrl+O` 打开文件，按扩展名路由到文本编辑器 / Markdown / PDF / Office。
+
+### 12.3 发版与供应链
+
+- rc/灰度 tag 自动保持 Pre-release，normalize 不再强制稳定版。
+- 更新包下载后与安装前各验一次 minisign 签名，签名携带版本时与清单比对，失败即删除并拒绝启动。
+- exe 写入 VERSIONINFO；打包脚本校验 exe 版本与 `package.json` 一致。
+- 新增 CycloneDX SBOM（734 组件），随 zip/Release 分发；对齐门禁扩到 13 项。
+
+### 12.4 质量门禁
+
+```text
+cargo fmt --check                       通过
+cargo clippy --all-targets -D warnings  通过
+cargo test                              248 passed / 0 failed / 1 ignored
+46 工具 headless 冒烟                    FAIL 0 ×2（1 passed / 248 filtered）
+node scripts/check-rune-parity.mjs --release
+  tools 46/46 · versions 0.3.8 · shortcuts 30/30 · todo 0 · release 13/13 — 通过
+```
+
+### 12.5 release 性能与制品（同机，2026-12-13）
+
+| 指标              | 结果                                                                      |
+| ----------------- | ------------------------------------------------------------------------- |
+| 进程 → 窗口可见   | **3195 ms（新二进制 Defender 首扫）/ 157 / 79 ms**                        |
+| WorkingSet        | **85.6 / 88.2 / 84.7 MB**                                                 |
+| 空闲 CPU          | **21.41%（首扫期）/ 0.16% / 0%**                                          |
+| 应用内 first view | **339.0 ms**（enter run 0.8 / app created 1.6）                           |
+| release 二进制    | **69.3 MiB**（72,697,856 B），`FileVersion 0.3.8`                         |
+| 便携包            | **27.8 MB** zip + SHA256 `78960fba…d30cc`；解压 exe 可启动；SBOM 734 组件 |
+
+第三轮 79 ms / 84.7 MB / 0% 与第二十三轮基线同档；first view 339 ms 优于上轮 331–379 ms
+区间上沿。制品 `dist/Qraft-0.3.8-Windows-Amd64-Rune-Portable.zip` 内容为 exe / README /
+VERSION / `qraft-rune-sbom.cdx.json`。
+
+### 12.6 仍保留的后续项
+
+标题栏 File/View 菜单、快捷键 14 项 vs GPUI 27 项、跨标签搜索、富文本比较/正则工作台、JSON 树/JSONPath、
+图片缩放/批量、PNG 有损、文件夹分析模式、popout 状态共享、PDF 缩放/页面导出、标签草稿恢复、
+首帧与帧级性能分解——详见 `06-round24-verification.md` §4。

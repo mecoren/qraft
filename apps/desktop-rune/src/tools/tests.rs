@@ -473,7 +473,8 @@ fn text_editor_passes_text_through() {
 
 #[test]
 fn certificate_decoder_reads_pem() {
-    let pem = include_str!("../../tests/fixtures/cert.pem");
+    // 公开自签名测试证书；`.txt` 后缀避开仓库对真实证书/密钥的忽略规则。
+    let pem = include_str!("../../tests/fixtures/cert.pem.txt");
     let out = run_tool("certificate_decoder", pem, &[]);
     assert!(out.text.contains("example.com"));
     assert!(out.text.contains("SHA-256:"));
@@ -482,7 +483,8 @@ fn certificate_decoder_reads_pem() {
 
 #[test]
 fn public_key_decoder_reads_pem() {
-    let pem = include_str!("../../tests/fixtures/pub.pem");
+    // 与上一条证书配套的公开测试公钥。
+    let pem = include_str!("../../tests/fixtures/pub.pem.txt");
     let out = run_tool("public_key_decoder", pem, &[]);
     assert!(out.text.contains("RSA: true"));
     assert!(out.text.contains("2048 bits"));
@@ -496,11 +498,27 @@ fn base64_file_encodes_bytes() {
     let out = run::execute(
         "base64_codec",
         "",
-        &values(&[("direction", json!("encode")), ("url_safe", json!(false))]),
+        &values(&[
+            ("direction", json!("encode")),
+            ("mode", json!("file")),
+            ("url_safe", json!(false)),
+        ]),
         Some(&path),
     )
     .expect("encode file");
     assert_eq!(out.text, "aGVsbG8=");
+    let data_url = run::execute(
+        "base64_codec",
+        "",
+        &values(&[
+            ("direction", json!("encode")),
+            ("mode", json!("file")),
+            ("data_url_prefix", json!(true)),
+        ]),
+        Some(&path),
+    )
+    .expect("data url");
+    assert_eq!(data_url.text, "data:text/plain;base64,aGVsbG8=");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -560,24 +578,116 @@ fn invalid_certificate_reports_an_error() {
 }
 
 #[test]
-fn base64_file_decodes_to_bytes() {
-    let dir = temp_dir("base64-decode");
-    let path = dir.join("payload.b64");
-    std::fs::write(&path, b"aGVsbG8=").expect("write");
+fn base64_binary_decode_previews_file() {
+    // PNG magic bytes 的 base64；后端嗅探 MIME 并返回二进制结果。
     let out = run::execute(
         "base64_codec",
-        "",
-        &values(&[("direction", json!("decode"))]),
-        Some(&path),
+        "iVBORw0KGgo=",
+        &values(&[("direction", json!("decode")), ("mode", json!("file"))]),
+        None,
     )
-    .expect("decode file");
+    .expect("decode binary");
     match out.preview {
-        Preview::File { bytes, name, .. } => {
-            assert_eq!(bytes, b"hello");
-            assert_eq!(name, "decoded.bin");
+        Preview::File {
+            bytes,
+            name,
+            extensions,
+            ..
+        } => {
+            assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+            assert_eq!(name, "decoded.png");
+            assert_eq!(extensions, &["png"]);
         }
         other => panic!("expected decoded file, got {other:?}"),
     }
+}
+
+#[test]
+fn base64_text_modes_share_text_semantics() {
+    for mode in ["text", "url", "css", "html"] {
+        let out = run_tool(
+            "base64_codec",
+            "hello",
+            &[("direction", json!("encode")), ("mode", json!(mode))],
+        );
+        assert_eq!(out.text, "aGVsbG8=", "mode {mode}");
+    }
+    let hex = run_tool(
+        "base64_codec",
+        "68656c6c6f",
+        &[("direction", json!("encode")), ("mode", json!("hex"))],
+    );
+    assert_eq!(hex.text, "aGVsbG8=");
+    let upper = run_tool(
+        "base64_codec",
+        "aGVsbG8=",
+        &[
+            ("direction", json!("decode")),
+            ("mode", json!("hex")),
+            ("hex_case_upper", json!(true)),
+        ],
+    );
+    assert_eq!(upper.text, "68656C6C6F");
+}
+
+#[test]
+fn gzip_file_channel_roundtrips() {
+    let dir = temp_dir("gzip-file");
+    let path = dir.join("hello.txt");
+    std::fs::write(&path, b"hello gzip file").expect("write");
+    let compressed = run::execute(
+        "gzip_codec",
+        "",
+        &values(&[("direction", json!("compress"))]),
+        Some(&path),
+    )
+    .expect("compress file");
+    let gz_path = dir.join("hello.txt.gz");
+    match &compressed.preview {
+        Preview::File { bytes, name, .. } => {
+            assert_eq!(name, "hello.txt.gz");
+            std::fs::write(&gz_path, bytes).expect("write gz");
+        }
+        other => panic!("expected gzip preview, got {other:?}"),
+    }
+    let plain = run::execute(
+        "gzip_codec",
+        "",
+        &values(&[("direction", json!("decompress"))]),
+        Some(&gz_path),
+    )
+    .expect("decompress file");
+    match plain.preview {
+        Preview::File { bytes, name, .. } => {
+            assert_eq!(bytes, b"hello gzip file");
+            assert_eq!(name, "hello.txt");
+        }
+        other => panic!("expected plain file, got {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn qr_scan_reads_generated_png() {
+    let dir = temp_dir("qr-scan");
+    let path = dir.join("qrcode.png");
+    let generated = run_tool(
+        "qrcode_tool",
+        "https://qraft.dev/scan",
+        &[("mode", json!("generate")), ("size", json!(256))],
+    );
+    match generated.preview {
+        Preview::File { bytes, .. } => std::fs::write(&path, bytes).expect("write png"),
+        other => panic!("expected QR png, got {other:?}"),
+    }
+    let scanned = run::execute(
+        "qrcode_tool",
+        "",
+        &values(&[("mode", json!("scan"))]),
+        Some(&path),
+    )
+    .expect("scan");
+    assert_eq!(scanned.text, "https://qraft.dev/scan");
     let _ = std::fs::remove_dir_all(dir);
 }
 

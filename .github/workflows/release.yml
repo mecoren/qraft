@@ -99,9 +99,36 @@ jobs:
         # --prod 只审计 dependencies;阈值 moderate 与 cargo audit 拦截口径对齐。
         run: pnpm audit --prod --audit-level moderate
 
+  # rune 壳不参与 CI 编译（依赖仓库外 rune-dev 快照），但发版前必须确认
+  # 工具目录 / 版本 / 快捷键 / 发版接线没有漂移；作为 build 的前置门禁。
+  rune-parity:
+    name: Rune release parity
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generated catalog is current
+        run: node scripts/gen-gpui-catalog.mjs --check
+
+      - name: Rune parity (release)
+        run: node scripts/check-rune-parity.mjs --release
+
   build:
     name: Build ${{ matrix.platform }} (${{ matrix.arch }})
-    needs: [audit]
+    needs: [audit, rune-parity]
     strategy:
       fail-fast: false
       matrix:
@@ -218,7 +245,9 @@ jobs:
           releaseName: 'Qraft ${{ github.ref_name }}'
           releaseBody: 'See the assets below to download and install this version.'
           releaseDraft: false
-          prerelease: false
+          # rc/灰度 tag（vX.Y.Z-rc.N）必须保持 Pre-release：GitHub 的
+          # /releases/latest 只指向非预发布，stable 用户的 latest.json 不会被灰度版改写。
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generateReleaseNotes: true
           includeUpdaterJson: false
 
@@ -662,8 +691,11 @@ jobs:
           done
 
           # 2) 兜底确保发布态(幂等):tauri-action 命中已存在的 draft 时只上传
-          #    资产不会反草稿化。失败不阻断(资产已就绪),但告警提示人工检查。
+          #    资产不会反草稿化。prerelease 必须沿用当前值:rc/灰度 tag 的
+          #    Release 不能在这里被强行改成稳定版(否则会顶上 /releases/latest)。
+          #    失败不阻断(资产已就绪),但告警提示人工检查。
+          PRERELEASE=$(gh api "$API/releases/$RELEASE_ID" | jq -r '.prerelease')
           if ! gh api -X PATCH "$API/releases/$RELEASE_ID" \
-               -f draft=false -f prerelease=false > /dev/null; then
+               -F draft=false -F prerelease="$PRERELEASE" > /dev/null; then
             echo "WARN: failed to enforce published state; check release visibility" >&2
           fi
