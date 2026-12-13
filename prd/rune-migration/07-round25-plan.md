@@ -100,3 +100,11 @@
 
 | 阶段 | 状态 | 证据 |
 | ---- | ---- | ---- |
+| P0 基线与计划 | 完成 | `check.sh` 249 passed；parity 13/13（修复 i18n 生成物哈希漂移）；`77ab742` |
+| P1 壳层菜单与快捷键 | 完成 | File/View/Markdown 菜单 + 27 项快捷键与旧键迁移；headless 断言 `titlebar_menus_and_tab_context_menu_render`；`32bfdd0` |
+| P2 编辑器生命周期 | 完成 | 全标签搜索/跨标签替换、固定/全部保存/关闭其他/重开、草稿 `drafts.json`、位置历史；`32bfdd0` |
+| P3 文本工具与 JSON | 完成 | 双栏比较/F7/补丁、正则匹配表 + 三语言代码、JSON 树/JSONPath/历史；`24304c4` |
+| P4 媒体与文件夹 | 完成 | PNG 有损、图片缩放/背景、文件夹 scan/search/file、PDF 缩放/页导出；265 passed；`13b38e0` |
+| P5 性能 | 完成（测量） | 启动阶段埋点补 `first frame presented` + theme/titlebar/sidebar/page 分解；Markdown 走 rune-kit memo 缓存 |
+| P6 终门禁 | 完成 | 265 passed；parity 13/13；46 冒烟 ×2；release 70.5 MiB/FileVersion 0.3.8；热启动 64/100ms、RSS 84.6–85.4MB、空闲 0%；zip 28.2MB + SHA256 + SBOM 741 |
+| P7 交付 | 进行中 | README / 验收 / 账本已回填；待提交并合并 `main` |

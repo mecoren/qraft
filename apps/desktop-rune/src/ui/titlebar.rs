@@ -184,9 +184,35 @@ fn chord(app: &QraftApp, action: &str) -> String {
     if value.is_empty() {
         return String::new();
     }
-    value
+    let canonical = value
         .parse::<rune::Shortcut>()
-        .map_or_else(|_| value.clone(), |shortcut| shortcut.to_string())
+        .map_or_else(|_| value.clone(), |shortcut| shortcut.to_string());
+    // 菜单按 Tauri `MenubarShortcut` 习惯显示 Ctrl+Shift+S / Esc / F7。
+    canonical
+        .split('+')
+        .map(|part| match part {
+            "ctrl" => "Ctrl".to_string(),
+            "alt" => "Alt".to_string(),
+            "shift" => "Shift".to_string(),
+            "super" => "Super".to_string(),
+            "escape" => "Esc".to_string(),
+            "enter" => "Enter".to_string(),
+            "tab" => "Tab".to_string(),
+            "comma" => ",".to_string(),
+            "period" => ".".to_string(),
+            "slash" => "/".to_string(),
+            "backspace" => "Backspace".to_string(),
+            "delete" => "Delete".to_string(),
+            "up" => "Up".to_string(),
+            "down" => "Down".to_string(),
+            "left" => "Left".to_string(),
+            "right" => "Right".to_string(),
+            key if key.len() == 1 => key.to_uppercase(),
+            key if key.starts_with('f') && key.len() > 1 => key.to_uppercase(),
+            other => other.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
 }
 
 fn item(label: &str, action: &str, app: &QraftApp) -> MenuItem {

@@ -321,32 +321,13 @@ fn load_drafts() -> DraftFile {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
-/// 草稿内容指纹：正文/保存点/固定态/路径任一变化都需要重写。
-fn drafts_fingerprint(app: &QraftApp, active: Option<&str>) -> u64 {
-    use std::hash::{Hash as _, Hasher as _};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    app.editor.active.hash(&mut hasher);
-    for (index, tab) in app.editor.tabs.iter().enumerate() {
-        tab.path.hash(&mut hasher);
-        tab.name.hash(&mut hasher);
-        tab.pinned.hash(&mut hasher);
-        tab.saved.hash(&mut hasher);
-        if index == app.editor.active {
-            active.unwrap_or_default().hash(&mut hasher);
-        } else {
-            tab.text.hash(&mut hasher);
-        }
-    }
-    hasher.finish()
-}
-
-/// 把当前标签与正文写入 `drafts.json`（每 2s 轮询与关闭前调用；内容未变不写盘）。
+/// 把当前标签与正文写入 `drafts.json`（每 2s 轮询、切工具与关闭前调用）。
+///
+/// 只持久化脏标签正文：干净的有路径标签启动时从磁盘重读，避免把整库正文写进草稿。
 pub fn persist_drafts(app: &mut QraftApp) {
+    use std::hash::{Hash as _, Hasher as _};
+
     let active_text = current_text(app);
-    let fingerprint = drafts_fingerprint(app, Some(&active_text));
-    if app.editor.drafts_fingerprint == Some(fingerprint) {
-        return;
-    }
     let tabs = app
         .editor
         .tabs
@@ -358,7 +339,12 @@ pub fn persist_drafts(app: &mut QraftApp) {
             } else {
                 tab.text.as_str()
             };
-            let text = truncate_chars(raw, DRAFT_TEXT_LIMIT);
+            let dirty = raw != tab.saved;
+            let text = if dirty {
+                truncate_chars(raw, DRAFT_TEXT_LIMIT)
+            } else {
+                String::new()
+            };
             DraftTab {
                 path: tab.path.as_ref().map(|path| path.display().to_string()),
                 name: tab.name.clone(),
@@ -373,17 +359,23 @@ pub fn persist_drafts(app: &mut QraftApp) {
         tabs,
         active: app.editor.active,
     };
+    let Ok(serialized) = serde_json::to_string(&payload) else {
+        return;
+    };
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    serialized.hash(&mut hasher);
+    let fingerprint = hasher.finish();
+    if app.editor.drafts_fingerprint == Some(fingerprint) {
+        return;
+    }
     let path = drafts_path();
     if let Some(parent) = path.parent()
         && std::fs::create_dir_all(parent).is_err()
     {
         return;
     }
-    let Ok(text) = serde_json::to_string(&payload) else {
-        return;
-    };
     let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+    if std::fs::write(&tmp, serialized).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
         app.editor.drafts_fingerprint = Some(fingerprint);
     }
 }

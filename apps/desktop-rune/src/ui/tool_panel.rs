@@ -1712,30 +1712,6 @@ fn compare_output_card(
         .child(header)
         .child(body)
         .child(stats_row)
-        .child(status_bar_custom(state, theme, lang))
-}
-
-/// 比较视图底部状态行：沿用文本编辑器统计（字符/行/列）。
-fn status_bar_custom(state: &ToolState, theme: &Theme, lang: Lang) -> El {
-    let summary = stats(&state.output);
-    rune::row()
-        .w_full()
-        .h(22.0)
-        .items_center()
-        .px(8.0)
-        .gap(10.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
-        .child(
-            rune::text(format!(
-                "{} {} · {} {}",
-                summary.chars,
-                bi(lang, "字符", "chars"),
-                summary.line,
-                bi(lang, "行", "lines")
-            ))
-            .font(TextStyle::new(10.5, 400.0))
-            .color(theme.muted_foreground),
-        )
 }
 
 #[allow(clippy::too_many_arguments)]

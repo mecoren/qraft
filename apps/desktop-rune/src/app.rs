@@ -472,9 +472,13 @@ impl QraftApp {
         if !catalog::is_available(tool_id) {
             return;
         }
+        if self.current_tool == Some("text_editor") && tool_id != "text_editor" {
+            crate::tools::editor::persist_drafts(self);
+        }
         self.current_tool = Some(tool_id);
         self.page = Page::Tool;
         self.overlay = None;
+        self.titlebar_menu = None;
         self.prefs.push_recent(tool_id);
         self.prefs.save();
         self.tools.ensure(tool_id);
@@ -484,8 +488,12 @@ impl QraftApp {
     }
 
     pub fn open_page(&mut self, page: Page) {
+        if self.current_tool == Some("text_editor") {
+            crate::tools::editor::persist_drafts(self);
+        }
         self.page = page;
         self.overlay = None;
+        self.titlebar_menu = None;
         if page == Page::History {
             self.refresh_history();
         }
@@ -500,6 +508,7 @@ impl QraftApp {
 
     pub fn open_overlay(&mut self, overlay: Overlay) {
         self.overlay = Some(overlay);
+        self.titlebar_menu = None;
         self.palette_selected = if overlay == Overlay::Search {
             Some(0)
         } else {
@@ -1458,13 +1467,31 @@ fn clipboard_bar(
 
 /// 根视图。
 pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
-    if timing() {
+    let first_frame = if timing() {
         static FIRST_VIEW: std::sync::atomic::AtomicBool =
             std::sync::atomic::AtomicBool::new(false);
-        if !FIRST_VIEW.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            timing_trace(&format!("rune-start: first view at {:.1} ms", elapsed_ms()));
+        static VIEW_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let count = VIEW_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if count == 1 {
+            timing_trace(&format!(
+                "rune-start: first frame presented at {:.1} ms",
+                elapsed_ms()
+            ));
         }
-    }
+        !FIRST_VIEW.swap(true, std::sync::atomic::Ordering::Relaxed)
+    } else {
+        false
+    };
+    let mut stage = std::time::Instant::now();
+    let stage_trace = |label: &str, stage: &mut std::time::Instant| {
+        if first_frame {
+            timing_trace(&format!(
+                "rune-start: view {label} {:.2} ms",
+                stage.elapsed().as_secs_f64() * 1000.0
+            ));
+            *stage = std::time::Instant::now();
+        }
+    };
     let system_dark = cx.system_dark();
     app.reduced_motion.set(cx.is_reduced_motion());
     crate::ui::set_font_weight(&app.prefs.font_weight);
@@ -1499,11 +1526,14 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     cx.focus_ring(2.0, 2.0, current.theme.ring);
     let (theme, kit) = (&current.theme, &current.kit);
     let (width, height) = cx.window_size();
+    stage_trace("theme", &mut stage);
 
     let mut layers: Vec<El> = Vec::new();
     let titlebar = ui::titlebar::render(app, theme, kit, cx, &mut layers);
+    stage_trace("titlebar", &mut stage);
     let sidebar_width = app.sidebar_width;
     let sidebar = ui::sidebar::render(app, theme, kit, sidebar_width);
+    stage_trace("sidebar", &mut stage);
 
     let main = match app.page {
         Page::Welcome => ui::welcome::render(app, theme, kit, width),
@@ -1518,6 +1548,7 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         Page::History => ui::history::render_page(app, theme, kit),
         Page::Extensions => ui::extensions::render_page(app, theme, kit),
     };
+    stage_trace("page", &mut stage);
 
     // 页面切换：250ms 淡入 + 24px 位移（WinUI 页面转场，GPUI 同口径）。
     let page_key = match app.page {
@@ -2065,6 +2096,51 @@ alpha gamma
     }),
     ("en", |app| {
         app.set_lang(Lang::EnUs);
+    }),
+    ("titlebar-menu", |app| {
+        app.open_tool("text_editor");
+        app.titlebar_menu = Some(TitlebarMenu::File);
+    }),
+    ("compare", |app| {
+        app.open_tool("text_compare");
+        let state = app.tool_state("text_compare");
+        state.input = TextEdit::new("alpha\nbeta\ngamma\ndelta\n");
+        state.second = TextEdit::new("alpha\nBETA\ngamma\ndelta\nepsilon\n");
+        let input = format!("{}\n---\n{}", state.input.text, state.second.text);
+        let values = state.snapshot_values();
+        if let Some(compare) = crate::tools::run::build_compare(&input, &values) {
+            state.compare = Some(compare);
+            state.status = Some("+2 -1".to_string());
+        }
+    }),
+    ("json-tree", |app| {
+        app.open_tool("json_formatter");
+        let state = app.tool_state("json_formatter");
+        state.set_value("view", serde_json::json!("tree"));
+        state.output_text =
+            r#"{"name":"qraft","version":"0.3.8","tools":46,"themes":["daylight","obsidian"],"nested":{"ok":true}}"#
+                .to_string();
+        state.output = TextEdit::new(state.output_text.clone());
+        state.json_tree_expanded.insert("$.themes".to_string());
+        state.json_tree_expanded.insert("$.nested".to_string());
+    }),
+    ("regex-table", |app| {
+        app.open_tool("regex_tester");
+        let state = app.tool_state("regex_tester");
+        state.input = TextEdit::new("key=value other=two\nthird=3\n");
+        state.set_value(
+            "pattern",
+            serde_json::json!("(?P<name>\\w+)=(?P<value>\\w+)"),
+        );
+        state.set_value("codegen", serde_json::json!("rust"));
+        state.output_text = r"Pattern: /(?P<name>\w+)=(?P<value>\w+)/   2 matches
+
+#   position  line:col  match       captures
+1   0..9      1:1       key=value   name=key; value=value
+2   10..19    1:11      other=two   name=other; value=two"
+            .to_string();
+        state.output = TextEdit::new(state.output_text.clone());
+        state.status = Some("2 matches".to_string());
     }),
     ("toast", |app| {
         app.notify_kind(
