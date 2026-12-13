@@ -21,9 +21,19 @@ jobs:
   rune-compile:
     name: Rune (compile + tests)
     runs-on: [self-hosted, rune-dev]
+    # tag 时本作业还负责打包并上传 rune 便携资产（仅 Windows x64）。
+    permissions:
+      contents: write
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+
+      - name: Setup Node (tag only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
 
       - name: Verify rune-dev snapshot
         shell: bash
@@ -47,3 +57,35 @@ jobs:
         run: |
           cargo test -- every_tool_opens_and_renders
           cargo test -- every_tool_opens_and_renders
+
+      # tag 发布：与 Tauri 的 tauri-action 同链路——release 构建、版本化便携包、
+      # 独立复验、上传到 tag 对应 Release。仅 Windows runner 产出资产；
+      # 非 Windows runner 只保留编译门禁并显式告警。
+      - name: Release build (tag only)
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Windows'
+        shell: bash
+        working-directory: apps/desktop-rune
+        run: cargo build --release --locked
+
+      - name: Package and verify portable (tag only)
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Windows'
+        shell: bash
+        working-directory: apps/desktop-rune
+        run: |
+          node scripts/package.mjs
+          node scripts/verify-portable.mjs --require-clean
+
+      - name: Upload rune assets to Release (tag only)
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Windows'
+        shell: bash
+        working-directory: apps/desktop-rune
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: node scripts/upload-release.mjs --wait-minutes 45
+
+      - name: Skip packaging on non-Windows runner
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os != 'Windows'
+        shell: bash
+        run: echo "::warning::rune 便携包只发布 Windows x64；当前 runner 非 Windows，已跳过打包与上传"

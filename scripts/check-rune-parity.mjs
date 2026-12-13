@@ -314,6 +314,73 @@ if (args.has('--release')) {
       () => /rune-sbom\.mjs/.test(readOrNull(`${RUNE}/scripts/package.mjs`) ?? ''),
     ],
     [
+      'verify-portable.mjs 独立复验',
+      () => {
+        const script = readOrNull(`${RUNE}/scripts/verify-portable.mjs`) ?? '';
+        return (
+          /FileVersion/.test(script) && /serialNumber/.test(script) && /--history/.test(script)
+        );
+      },
+    ],
+    [
+      'release.mjs 一键编排',
+      () => {
+        const script = readOrNull(`${RUNE}/scripts/release.mjs`) ?? '';
+        return (
+          /verify-portable\.mjs/.test(script) &&
+          /--locked/.test(script) &&
+          /--require-clean/.test(script)
+        );
+      },
+    ],
+    [
+      'upload-release.mjs 上传链路',
+      () => {
+        const script = readOrNull(`${RUNE}/scripts/upload-release.mjs`) ?? '';
+        return /uploads\.github\.com/.test(script) && /deleteExisting/.test(script);
+      },
+    ],
+    [
+      'rune-compile.yml tag 打包上传',
+      () => {
+        const workflow = readOrNull('.github/workflows/rune-compile.yml') ?? '';
+        return [
+          'contents: write',
+          'cargo build --release --locked',
+          'node scripts/package.mjs',
+          'verify-portable.mjs --require-clean',
+          'upload-release.mjs --wait-minutes',
+        ].every((anchor) => workflow.includes(anchor));
+      },
+    ],
+    [
+      '可复现元数据接线',
+      () => {
+        const sbom = readOrNull(`${RUNE}/scripts/rune-sbom.mjs`) ?? '';
+        const pkg = readOrNull(`${RUNE}/scripts/package.mjs`) ?? '';
+        const doc = readOrNull('prd/rune-migration/04-release-process.md') ?? '';
+        return (
+          /qraft:git-commit/.test(sbom) &&
+          /qraft:rune-snapshot-sha256/.test(sbom) &&
+          /rune-snapshot-sha256/.test(pkg) &&
+          /rune-snapshot-sha256/.test(doc) &&
+          /--locked/.test(doc)
+        );
+      },
+    ],
+    [
+      'PORTABLE-README 与实现一致',
+      () => {
+        const doc = readOrNull('prd/rune-migration/PORTABLE-README.md') ?? '';
+        // 第二十七轮已实现的能力不得再被写成「未实现」；四项能力各留一个锚点。
+        return (
+          ['表单', 'docx/xlsx', '内联 HTML', '实时同步'].every((anchor) => doc.includes(anchor)) &&
+          !/PDF 表单\/标注编辑.*未实现/.test(doc) &&
+          !/popout 每个窗口持有独立工具状态/.test(doc)
+        );
+      },
+    ],
+    [
       `${RUNE}/README.md 打包接线`,
       () => /package\.mjs/.test(read(`${RUNE}/README.md`)),
     ],
@@ -332,6 +399,10 @@ if (args.has('--release')) {
           `${RUNE}/scripts/package.mjs`,
           `${RUNE}/scripts/rune-sbom.mjs`,
           `${RUNE}/scripts/gen-icons.mjs`,
+          `${RUNE}/scripts/release-meta.mjs`,
+          `${RUNE}/scripts/verify-portable.mjs`,
+          `${RUNE}/scripts/release.mjs`,
+          `${RUNE}/scripts/upload-release.mjs`,
         ].every((script) => checkSyntax(script)),
     ],
     ['主题生成物一致', () => runNode('scripts/gen-gpui-theme.mjs', '--check')],
