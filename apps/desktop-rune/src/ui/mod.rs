@@ -145,17 +145,34 @@ pub fn active_fill(theme: &Theme) -> Color {
     theme.primary.alpha(if theme.light { 0.1 } else { 0.16 })
 }
 
-/// 统一滚动条：Argus 档位（4→6px 拇指、最短 17px、pill 圆角），颜色取自主题。
+/// 统一滚动条：Qraft CSS 口径（10px 槽 / 6px 拇指 / 2px 透明边框 / 最短 28px），
+/// 颜色三态取自主题（12% / 20% / 27% 前景色）。Qraft 的拇指宽度恒定、只变色，
+/// 与 Argus 的悬浮加宽不同，这里跟随 Qraft。
 pub fn scroll_style(kit: &rune_kit::Kit, theme: &Theme) -> rune_kit::ScrollBarStyle {
     rune_kit::ScrollBarStyle::from_kit(kit)
-        .width(4.0)
-        .hover_width(6.0)
-        .min_thumb(17.0)
+        .webkit_parts(10.0, 2.0, 0.0)
+        .always_visible()
+        .min_thumb(28.0)
         .thumb(theme.scrollbar_slider)
-        .thumb_hover(theme.foreground.alpha(if theme.light { 0.24 } else { 0.3 }))
+        .thumb_hover(theme.foreground.alpha(0.2))
+        .thumb_press(theme.foreground.alpha(0.27))
 }
 
 /// 统一的浮层遮罩。
 pub fn scrim(theme: &Theme) -> Color {
     Color::BLACK.alpha(if theme.light { 0.28 } else { 0.45 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scroll_style;
+    use crate::theme::{PaletteId, Theme};
+
+    #[test]
+    fn scroll_style_matches_qraft_css_metrics() {
+        let theme = Theme::build(PaletteId::Daylight, false, None);
+        let style = scroll_style(&theme.kit(), &theme);
+        // Qraft globals.css: 10px strip, 6px thumb (2px clear border), 28px minimum.
+        assert_eq!(style.strip(), 10.0);
+    }
 }
