@@ -612,6 +612,103 @@ fn write_markdown(app: &mut QraftApp, path: PathBuf, text: String) {
     }
 }
 
+/// 新建 Markdown 文档；有未保存修改时拒绝清空，避免静默丢稿。
+pub fn new_markdown(app: &mut QraftApp) {
+    if markdown_dirty(app) {
+        app.notify_error(
+            bi(app.lang, "有未保存的修改", "Unsaved changes").to_string(),
+            bi(
+                app.lang,
+                "请先保存或另存为，再新建文档",
+                "Save or Save As before creating a new document",
+            )
+            .to_string(),
+        );
+        return;
+    }
+    if let Some(state) = app.tools.get_mut("markdown_editor") {
+        state.input = TextEdit::new("");
+        state.output = TextEdit::new("");
+        state.output_text.clear();
+        state.file = None;
+        state.saved_text.clear();
+        state.saved_mtime = None;
+        state.error = None;
+        state.status = None;
+    }
+}
+
+/// 关闭 Markdown 文档：有未保存修改时拒绝，否则清空并回到欢迎页。
+pub fn close_markdown(app: &mut QraftApp) {
+    if markdown_dirty(app) {
+        app.notify_error(
+            bi(app.lang, "有未保存的修改", "Unsaved changes").to_string(),
+            bi(
+                app.lang,
+                "请先保存或另存为，再关闭文档",
+                "Save or Save As before closing the document",
+            )
+            .to_string(),
+        );
+        return;
+    }
+    new_markdown(app);
+    app.open_page(crate::app::Page::Welcome);
+}
+
+/// 导出 Markdown 为独立 HTML 文件（表格/删除线/任务列表/脚注开启）。
+#[allow(clippy::needless_pass_by_ref_mut)] // 与工具条 `on_press` 回调签名一致
+pub fn export_markdown_html(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("markdown_editor") else {
+        return;
+    };
+    let source = state.input.text.clone();
+    let default_name = state.file.as_ref().map_or_else(
+        || "untitled.html".to_string(),
+        |path| {
+            path.file_stem().map_or_else(
+                || "untitled".to_string(),
+                |stem| stem.to_string_lossy().into_owned(),
+            ) + ".html"
+        },
+    );
+    let mut options = pulldown_cmark::Options::empty();
+    options.insert(pulldown_cmark::Options::ENABLE_TABLES);
+    options.insert(pulldown_cmark::Options::ENABLE_STRIKETHROUGH);
+    options.insert(pulldown_cmark::Options::ENABLE_TASKLISTS);
+    options.insert(pulldown_cmark::Options::ENABLE_FOOTNOTES);
+    let parser = pulldown_cmark::Parser::new_ext(&source, options);
+    let mut body = String::with_capacity(source.len() + 256);
+    pulldown_cmark::html::push_html(&mut body, parser);
+    let html = format!(
+        "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>\nbody{{max-width:860px;margin:2rem auto;padding:0 1rem;font:16px/1.7 system-ui,sans-serif;color:#1f2328;}}\npre{{overflow:auto;padding:1rem;background:#f6f8fa;border-radius:6px;}}\ncode{{font-family:ui-monospace,Consolas,monospace;}}\ntable{{border-collapse:collapse;}}td,th{{border:1px solid #d0d7de;padding:.35rem .6rem;}}\nblockquote{{margin:0;padding-left:1rem;border-left:4px solid #d0d7de;color:#57606a;}}\n</style>\n</head>\n<body>\n{body}</body>\n</html>\n",
+        title = default_name.trim_end_matches(".html"),
+        body = body
+    );
+    let options = FileDialogOptions {
+        title: bi(app.lang, "导出 Markdown HTML", "Export Markdown HTML").to_string(),
+        file_name: Some(default_name),
+        ..FileDialogOptions::default()
+    }
+    .filter("HTML", &["html"]);
+    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+        let Ok(Some(path)) = result else {
+            return;
+        };
+        if let Err(error) = std::fs::write(&path, &html) {
+            app.notify_error(
+                bi(app.lang, "导出失败", "Export failed").to_string(),
+                error.to_string(),
+            );
+        } else {
+            app.notify(
+                bi(app.lang, "已导出", "Exported").to_string(),
+                path.display().to_string(),
+            );
+        }
+    });
+}
+
 /// 解析 Markdown 预览块（仅测试使用；视图改由 rune-kit Markdown 渲染）。
 #[cfg(test)]
 #[must_use]

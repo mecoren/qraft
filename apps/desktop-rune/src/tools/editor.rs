@@ -14,6 +14,8 @@ use crate::tools::editor_tree::FolderTree;
 
 /// 一个打开的文件标签。
 pub struct EditorTab {
+    /// 会话内稳定 id：重开/草稿/位置历史用它定位，避免下标漂移。
+    pub id: u64,
     pub path: Option<PathBuf>,
     pub name: String,
     /// 非活动标签的快照正文；活动标签以 `ToolState::input` 为准。
@@ -22,16 +24,20 @@ pub struct EditorTab {
     pub saved: String,
     /// 上次读/写磁盘时的 mtime（外部修改探测基准）。
     pub mtime: Option<std::time::SystemTime>,
+    /// 固定标签排在标签条/左栏最前，关闭其他时保留。
+    pub pinned: bool,
 }
 
 impl EditorTab {
-    fn untitled(index: usize, lang: crate::i18n::Lang) -> Self {
+    fn untitled(id: u64, index: usize, lang: crate::i18n::Lang) -> Self {
         Self {
+            id,
             path: None,
             name: format!("{} {index}", bi(lang, "未命名", "Untitled")),
             text: String::new(),
             saved: String::new(),
             mtime: None,
+            pinned: false,
         }
     }
 
@@ -39,6 +45,94 @@ impl EditorTab {
         active_text.map_or(self.text.as_str(), |text| text) != self.saved
     }
 }
+
+/// 已关闭标签快照（`Ctrl+Shift+T` 重开，栈上限 20）。
+#[derive(Clone, Debug)]
+pub struct ClosedTab {
+    pub path: Option<PathBuf>,
+    pub name: String,
+    pub text: String,
+    pub saved: String,
+    pub mtime: Option<std::time::SystemTime>,
+    pub pinned: bool,
+}
+
+/// 位置历史条目：标签 id + 光标字节偏移。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NavEntry {
+    pub tab_id: u64,
+    pub offset: usize,
+}
+
+/// 编辑器位置历史（Alt+← / Alt+→）。只保留「跳跃」语义：切标签、查找、
+/// 全局搜索跳转时记录；普通打字不产生条目。
+#[derive(Default)]
+pub struct NavHistory {
+    back: Vec<NavEntry>,
+    forward: Vec<NavEntry>,
+    last: Option<NavEntry>,
+}
+
+impl NavHistory {
+    const LIMIT: usize = 50;
+
+    /// 记录一个新位置；与上一条同标签且偏移接近时合并。
+    pub fn push(&mut self, entry: NavEntry) {
+        if let Some(last) = &self.last
+            && last.tab_id == entry.tab_id
+            && last.offset.abs_diff(entry.offset) < 10
+        {
+            self.last = Some(entry);
+            return;
+        }
+        if let Some(last) = self.last.replace(entry) {
+            self.back.push(last);
+            if self.back.len() > Self::LIMIT {
+                self.back.remove(0);
+            }
+        }
+        self.forward.clear();
+    }
+
+    /// 后退一步；返回目标位置。
+    pub fn back(&mut self, current: NavEntry) -> Option<NavEntry> {
+        let target = self.back.pop()?;
+        self.forward.push(current);
+        self.last = Some(target.clone());
+        Some(target)
+    }
+
+    /// 前进一步；返回目标位置。
+    pub fn forward(&mut self, current: NavEntry) -> Option<NavEntry> {
+        let target = self.forward.pop()?;
+        self.back.push(current);
+        self.last = Some(target.clone());
+        Some(target)
+    }
+}
+
+/// `drafts.json` 单个标签（未保存正文随标签恢复）。
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DraftTab {
+    pub path: Option<String>,
+    pub name: String,
+    pub text: String,
+    pub saved: String,
+    pub pinned: bool,
+}
+
+/// `drafts.json` 根结构；单标签正文上限 200k 字符（超出截断并标注）。
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DraftFile {
+    pub version: u32,
+    pub tabs: Vec<DraftTab>,
+    pub active: usize,
+}
+
+/// 草稿单条正文上限（与 Tauri 编辑器草稿 20 万字符边界一致）。
+pub const DRAFT_TEXT_LIMIT: usize = 200_000;
 
 /// 查找/替换选项。
 // 选项各自独立组合，拆枚举只会让状态切换更啰嗦。
@@ -71,14 +165,26 @@ impl Default for FindOptions {
 pub struct EditorWorkspace {
     pub tabs: Vec<EditorTab>,
     pub active: usize,
+    /// 标签 id 分配器（只增不减）。
+    pub next_id: u64,
     /// 启动时是否已从 prefs 恢复过标签。
     pub restored: bool,
     pub find: FindOptions,
     pub highlighter: Highlighter,
+    /// 左栏（打开的编辑器 / 文件夹）是否显示（View 菜单与 Ctrl+B）。
+    pub sidebar_visible: bool,
     /// 左栏文件夹树（多根、懒加载）。
     pub tree: FolderTree,
     /// 等待确认保存的关闭请求（标签下标）。
     pub pending_close: Option<usize>,
+    /// 「关闭其他 / 全部关闭」的待处理队列；逐个确认脏标签。
+    pub pending_close_queue: Vec<u64>,
+    /// 已关闭标签栈（重开）。
+    pub closed: Vec<ClosedTab>,
+    /// 位置历史（Alt+← / Alt+→）。
+    pub nav: NavHistory,
+    /// 最近一次草稿写盘的指纹（避免每 2s 重复写盘）。
+    pub drafts_fingerprint: Option<u64>,
     /// 活动文件在磁盘上被修改时待处理的路径。
     pub external_change: Option<PathBuf>,
     /// 上次 mtime 轮询时间（2s 节流）。
@@ -92,11 +198,17 @@ impl Default for EditorWorkspace {
         Self {
             tabs: Vec::new(),
             active: 0,
+            next_id: 1,
             restored: false,
             find: FindOptions::default(),
             highlighter: Highlighter::builtin(),
+            sidebar_visible: true,
             tree: FolderTree::default(),
             pending_close: None,
+            pending_close_queue: Vec::new(),
+            closed: Vec::new(),
+            nav: NavHistory::default(),
+            drafts_fingerprint: None,
             external_change: None,
             mtime_checked: None,
             tabs_menu_open: false,
@@ -115,15 +227,58 @@ impl EditorWorkspace {
             tab.text = text.to_string();
         }
     }
+
+    /// 分配一个稳定标签 id。
+    pub fn alloc_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
 }
 
-/// 首次进入工具时恢复上次打开的标签；没有则建一个未命名标签。
+/// 首次进入工具时恢复上次打开的标签；草稿文件优先于磁盘快照。
 pub fn ensure_restored(app: &mut QraftApp) {
     if app.editor.restored {
         return;
     }
     app.editor.restored = true;
     restore_tree(app);
+
+    let drafts = load_drafts();
+    if !drafts.tabs.is_empty() {
+        for draft in drafts.tabs {
+            let path = draft.path.as_ref().map(PathBuf::from);
+            let disk = path
+                .as_ref()
+                .and_then(|path| std::fs::read_to_string(path).ok());
+            let (text, saved, mtime) = if let Some(disk) = disk {
+                // 草稿与磁盘不同 = 未保存修改；恢复草稿，脏标记保持。
+                let text = if draft.text.is_empty() {
+                    disk.clone()
+                } else {
+                    draft.text.clone()
+                };
+                (text, disk, path.as_ref().and_then(|path| file_mtime(path)))
+            } else {
+                // 文件被移走/删除时仍保留草稿正文，避免静默丢失。
+                (draft.text.clone(), draft.saved.clone(), None)
+            };
+            let id = app.editor.alloc_id();
+            app.editor.tabs.push(EditorTab {
+                id,
+                path,
+                name: draft.name,
+                text,
+                saved,
+                mtime,
+                pinned: draft.pinned,
+            });
+        }
+        app.editor.active = drafts.active.min(app.editor.tabs.len() - 1);
+        load_active_into_state(app);
+        return;
+    }
+
     let paths = app.prefs.editor_tabs.clone();
     let mut restored = Vec::new();
     for path in &paths {
@@ -136,14 +291,109 @@ pub fn ensure_restored(app: &mut QraftApp) {
         return;
     }
     for (path, text) in restored {
-        app.editor.tabs.push(tab_for_path(path, text, app.lang));
+        let id = app.editor.alloc_id();
+        app.editor.tabs.push(tab_for_path(path, text, id));
     }
     app.editor.active = app.prefs.editor_active.min(app.editor.tabs.len() - 1);
-    let text = app.editor.tabs[app.editor.active].text.clone();
-    let path = app.editor.tabs[app.editor.active].path.clone();
+    load_active_into_state(app);
+}
+
+/// 把活动标签快照装入 `ToolState`（恢复/切换共用）。
+fn load_active_into_state(app: &mut QraftApp) {
+    let Some(tab) = app.editor.tabs.get(app.editor.active) else {
+        return;
+    };
+    let text = tab.text.clone();
+    let path = tab.path.clone();
     let state = app.tool_state("text_editor");
     state.input = TextEdit::new(text);
     state.file = path;
+}
+
+fn drafts_path() -> PathBuf {
+    crate::prefs::data_dir().join("drafts.json")
+}
+
+fn load_drafts() -> DraftFile {
+    let Ok(text) = std::fs::read_to_string(drafts_path()) else {
+        return DraftFile::default();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// 草稿内容指纹：正文/保存点/固定态/路径任一变化都需要重写。
+fn drafts_fingerprint(app: &QraftApp, active: Option<&str>) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    app.editor.active.hash(&mut hasher);
+    for (index, tab) in app.editor.tabs.iter().enumerate() {
+        tab.path.hash(&mut hasher);
+        tab.name.hash(&mut hasher);
+        tab.pinned.hash(&mut hasher);
+        tab.saved.hash(&mut hasher);
+        if index == app.editor.active {
+            active.unwrap_or_default().hash(&mut hasher);
+        } else {
+            tab.text.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+/// 把当前标签与正文写入 `drafts.json`（每 2s 轮询与关闭前调用；内容未变不写盘）。
+pub fn persist_drafts(app: &mut QraftApp) {
+    let active_text = current_text(app);
+    let fingerprint = drafts_fingerprint(app, Some(&active_text));
+    if app.editor.drafts_fingerprint == Some(fingerprint) {
+        return;
+    }
+    let tabs = app
+        .editor
+        .tabs
+        .iter()
+        .enumerate()
+        .map(|(index, tab)| {
+            let raw = if index == app.editor.active {
+                active_text.as_str()
+            } else {
+                tab.text.as_str()
+            };
+            let text = truncate_chars(raw, DRAFT_TEXT_LIMIT);
+            DraftTab {
+                path: tab.path.as_ref().map(|path| path.display().to_string()),
+                name: tab.name.clone(),
+                text,
+                saved: tab.saved.clone(),
+                pinned: tab.pinned,
+            }
+        })
+        .collect();
+    let payload = DraftFile {
+        version: 1,
+        tabs,
+        active: app.editor.active,
+    };
+    let path = drafts_path();
+    if let Some(parent) = path.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        return;
+    }
+    let Ok(text) = serde_json::to_string(&payload) else {
+        return;
+    };
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+        app.editor.drafts_fingerprint = Some(fingerprint);
+    }
+}
+
+/// 按字符截断（避免把多字节字符切坏）。
+fn truncate_chars(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    text.chars().take(limit).collect()
 }
 
 /// 从 prefs 恢复文件夹根与展开集合。
@@ -434,18 +684,20 @@ fn tree_error(lang: crate::i18n::Lang, error: &str) -> String {
     .to_string()
 }
 
-fn tab_for_path(path: PathBuf, text: String, _lang: crate::i18n::Lang) -> EditorTab {
+fn tab_for_path(path: PathBuf, text: String, id: u64) -> EditorTab {
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     );
     let mtime = file_mtime(&path);
     EditorTab {
+        id,
         saved: text.clone(),
         path: Some(path),
         name,
         text,
         mtime,
+        pinned: false,
     }
 }
 
@@ -465,6 +717,7 @@ pub fn open_path(app: &mut QraftApp, path: PathBuf, text: String) {
         .iter()
         .position(|tab| tab.path.as_deref() == Some(path.as_path()))
     {
+        record_nav(app);
         app.editor.active = index;
         app.editor.external_change = None;
         let text = app.editor.tabs[index].text.clone();
@@ -475,9 +728,9 @@ pub fn open_path(app: &mut QraftApp, path: PathBuf, text: String) {
         sync_prefs(app);
         return;
     }
-    app.editor
-        .tabs
-        .push(tab_for_path(path, text.clone(), app.lang));
+    record_nav(app);
+    let id = app.editor.alloc_id();
+    app.editor.tabs.push(tab_for_path(path, text.clone(), id));
     app.editor.active = app.editor.tabs.len() - 1;
     let path = app.editor.tabs[app.editor.active].path.clone();
     let state = app.tool_state("text_editor");
@@ -501,8 +754,12 @@ pub fn tab_overflow_visible(count: usize) -> bool {
 /// 新建空白标签。
 pub fn new_tab(app: &mut QraftApp) {
     stash_active(app);
+    record_nav(app);
     let index = app.editor.tabs.len() + 1;
-    app.editor.tabs.push(EditorTab::untitled(index, app.lang));
+    let id = app.editor.alloc_id();
+    app.editor
+        .tabs
+        .push(EditorTab::untitled(id, index, app.lang));
     app.editor.active = app.editor.tabs.len() - 1;
     let state = app.tool_state("text_editor");
     state.input = TextEdit::new("");
@@ -516,6 +773,7 @@ pub fn switch(app: &mut QraftApp, index: usize) {
         return;
     }
     stash_active(app);
+    record_nav(app);
     app.editor.active = index;
     app.editor.external_change = None;
     let text = app.editor.tabs[index].text.clone();
@@ -523,6 +781,123 @@ pub fn switch(app: &mut QraftApp, index: usize) {
     let state = app.tool_state("text_editor");
     state.input = TextEdit::new(text);
     state.file = path;
+    sync_prefs(app);
+}
+
+/// 当前活动标签与光标位置（位置历史用）。
+fn nav_entry(app: &QraftApp) -> Option<NavEntry> {
+    let tab = app.editor.active_tab()?;
+    let offset = app
+        .tools
+        .get("text_editor")
+        .map_or(0, |state| state.input.focus);
+    Some(NavEntry {
+        tab_id: tab.id,
+        offset,
+    })
+}
+
+/// 记录当前位置（切标签、查找跳转、全局搜索跳转时调用）。
+pub fn record_nav(app: &mut QraftApp) {
+    if let Some(entry) = nav_entry(app) {
+        app.editor.nav.push(entry);
+    }
+}
+
+/// 跳到指定标签与偏移；用于位置历史。
+fn goto_nav(app: &mut QraftApp, entry: &NavEntry) {
+    if let Some(index) = app
+        .editor
+        .tabs
+        .iter()
+        .position(|tab| tab.id == entry.tab_id)
+    {
+        if index != app.editor.active {
+            stash_active(app);
+            app.editor.active = index;
+            app.editor.external_change = None;
+            let text = app.editor.tabs[index].text.clone();
+            let path = app.editor.tabs[index].path.clone();
+            let state = app.tool_state("text_editor");
+            state.input = TextEdit::new(text);
+            state.file = path;
+        }
+        let state = app.tool_state("text_editor");
+        let offset = entry.offset.min(state.input.text.len());
+        state.input.set_caret(offset);
+        state.input.focused = true;
+        sync_prefs(app);
+    }
+}
+
+/// 位置历史后退（`Alt+←`）。
+pub fn nav_back(app: &mut QraftApp) -> bool {
+    let Some(current) = nav_entry(app) else {
+        return false;
+    };
+    let Some(target) = app.editor.nav.back(current) else {
+        return false;
+    };
+    goto_nav(app, &target);
+    true
+}
+
+/// 位置历史前进（`Alt+→`）。
+pub fn nav_forward(app: &mut QraftApp) -> bool {
+    let Some(current) = nav_entry(app) else {
+        return false;
+    };
+    let Some(target) = app.editor.nav.forward(current) else {
+        return false;
+    };
+    goto_nav(app, &target);
+    true
+}
+
+/// 下一个 / 上一个标签（Ctrl+Tab / Ctrl+Shift+Tab，循环）。
+pub fn cycle_tab(app: &mut QraftApp, forward: bool) {
+    let count = app.editor.tabs.len();
+    if count < 2 {
+        return;
+    }
+    let next = if forward {
+        (app.editor.active + 1) % count
+    } else {
+        (app.editor.active + count - 1) % count
+    };
+    switch(app, next);
+}
+
+/// 左栏显示开关（View 菜单 / Ctrl+B）。
+pub fn toggle_sidebar(app: &mut QraftApp) {
+    app.editor.sidebar_visible = !app.editor.sidebar_visible;
+}
+
+/// 固定 / 取消固定标签；固定标签稳定排在最前。
+pub fn toggle_pin(app: &mut QraftApp, index: usize) {
+    if index >= app.editor.tabs.len() {
+        return;
+    }
+    let active_id = app.editor.active_tab().map(|tab| tab.id);
+    let pin = !app.editor.tabs[index].pinned;
+    app.editor.tabs[index].pinned = pin;
+    // 稳定分区：固定 tab 保持相对顺序在前，其余保持相对顺序在后。
+    let mut pinned: Vec<EditorTab> = Vec::new();
+    let mut normal: Vec<EditorTab> = Vec::new();
+    for tab in app.editor.tabs.drain(..) {
+        if tab.pinned {
+            pinned.push(tab);
+        } else {
+            normal.push(tab);
+        }
+    }
+    pinned.extend(normal);
+    app.editor.tabs = pinned;
+    if let Some(active_id) = active_id
+        && let Some(position) = app.editor.tabs.iter().position(|tab| tab.id == active_id)
+    {
+        app.editor.active = position;
+    }
     sync_prefs(app);
 }
 
@@ -580,6 +955,187 @@ pub fn request_close(app: &mut QraftApp, index: usize) -> bool {
     }
     close_tab(app, index);
     advance_close_request(app);
+    advance_close_plan(app);
+    true
+}
+
+/// 「关闭其他」：保留 `keep`，其余标签走逐个确认流程。
+pub fn close_others(app: &mut QraftApp, keep: usize) {
+    if keep >= app.editor.tabs.len() {
+        return;
+    }
+    stash_active(app);
+    let ids: Vec<u64> = app
+        .editor
+        .tabs
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != keep)
+        .map(|(_, tab)| tab.id)
+        .collect();
+    start_close_plan(app, ids);
+}
+
+/// 「全部关闭」：所有标签走逐个确认流程。
+pub fn close_all_editors(app: &mut QraftApp) {
+    stash_active(app);
+    let ids: Vec<u64> = app.editor.tabs.iter().map(|tab| tab.id).collect();
+    start_close_plan(app, ids);
+}
+
+fn start_close_plan(app: &mut QraftApp, ids: Vec<u64>) {
+    app.editor.pending_close_queue = ids;
+    advance_close_plan(app);
+}
+
+fn advance_close_plan(app: &mut QraftApp) {
+    while let Some(id) = app.editor.pending_close_queue.first().copied() {
+        let Some(index) = app.editor.tabs.iter().position(|tab| tab.id == id) else {
+            app.editor.pending_close_queue.remove(0);
+            continue;
+        };
+        if request_close(app, index) {
+            continue;
+        }
+        return;
+    }
+}
+
+/// 保存指定标签（右键菜单）；活动标签走完整保存流程。
+pub fn save_tab(app: &mut QraftApp, tx: &mut Tx, tab_id: u64) -> bool {
+    let Some(index) = app.editor.tabs.iter().position(|tab| tab.id == tab_id) else {
+        return false;
+    };
+    if index == app.editor.active {
+        save_active(app, tx);
+        return true;
+    }
+    let Some(path) = app.editor.tabs[index].path.clone() else {
+        return false;
+    };
+    let text = app.editor.tabs[index].text.clone();
+    if save_conflict(app, index).is_some() {
+        app.notify_error(
+            bi(app.lang, "保存被阻止", "Save blocked").to_string(),
+            bi(
+                app.lang,
+                "文件已在磁盘上修改；请打开该标签后重新加载",
+                "File changed on disk; open the tab and reload first",
+            )
+            .to_string(),
+        );
+        return false;
+    }
+    if let Err(error) = std::fs::write(&path, &text) {
+        app.notify_error(
+            bi(app.lang, "保存失败", "Save failed").to_string(),
+            error.to_string(),
+        );
+        return false;
+    }
+    if let Some(tab) = app.editor.tabs.get_mut(index) {
+        tab.saved = text;
+        tab.mtime = file_mtime(&path);
+    }
+    app.notify(
+        bi(app.lang, "已保存", "Saved").to_string(),
+        path.display().to_string(),
+    );
+    true
+}
+
+/// 全部保存：有路径的脏标签直接写盘；活动未命名标签转「另存为」。
+pub fn save_all(app: &mut QraftApp, tx: &mut Tx) {
+    stash_active(app);
+    let active = app.editor.active;
+    let active_text = current_text(app);
+    let mut saved = 0usize;
+    let mut blocked = 0usize;
+    for index in 0..app.editor.tabs.len() {
+        let Some(path) = app.editor.tabs[index].path.clone() else {
+            if index == active {
+                save_active(app, tx);
+            }
+            continue;
+        };
+        let text = if index == active {
+            active_text.clone()
+        } else {
+            app.editor.tabs[index].text.clone()
+        };
+        if !app.editor.tabs[index].dirty(Some(&text)) {
+            continue;
+        }
+        if save_conflict(app, index).is_some() {
+            blocked += 1;
+            continue;
+        }
+        if let Err(error) = std::fs::write(&path, &text) {
+            app.notify_error(
+                bi(app.lang, "保存失败", "Save failed").to_string(),
+                format!("{}: {error}", path.display()),
+            );
+            continue;
+        }
+        if let Some(tab) = app.editor.tabs.get_mut(index) {
+            tab.saved = text;
+            tab.mtime = file_mtime(&path);
+        }
+        saved += 1;
+    }
+    if blocked > 0 {
+        app.notify_error(
+            bi(app.lang, "部分文件未保存", "Some files were not saved").to_string(),
+            format!(
+                "{blocked} {}",
+                bi(
+                    app.lang,
+                    "个文件已在磁盘上修改，请重新加载后再保存",
+                    "files changed on disk; reload before saving"
+                )
+            ),
+        );
+    } else if saved > 0 {
+        app.notify(
+            bi(app.lang, "已全部保存", "All saved").to_string(),
+            format!("{saved} {}", bi(app.lang, "个文件", "files")),
+        );
+    }
+    sync_prefs(app);
+}
+
+/// 重开最近关闭的标签（栈上限 20）；同一路径已打开时聚焦既有标签。
+pub fn reopen_closed(app: &mut QraftApp) -> bool {
+    let Some(closed) = app.editor.closed.pop() else {
+        return false;
+    };
+    stash_active(app);
+    if let Some(path) = &closed.path
+        && let Some(index) = app
+            .editor
+            .tabs
+            .iter()
+            .position(|tab| tab.path.as_deref() == Some(path.as_path()))
+    {
+        switch(app, index);
+        return true;
+    }
+    let id = app.editor.alloc_id();
+    app.editor.tabs.push(EditorTab {
+        id,
+        path: closed.path,
+        name: closed.name,
+        text: closed.text.clone(),
+        saved: closed.saved,
+        mtime: closed.mtime,
+        pinned: closed.pinned,
+    });
+    app.editor.active = app.editor.tabs.len() - 1;
+    let path = app.editor.tabs[app.editor.active].path.clone();
+    let state = app.tool_state("text_editor");
+    state.input = TextEdit::new(closed.text);
+    state.file = path;
+    sync_prefs(app);
     true
 }
 
@@ -626,6 +1182,7 @@ pub fn save_and_close(app: &mut QraftApp, tx: &mut Tx) {
         }
         close_tab(app, index);
         advance_close_request(app);
+        advance_close_plan(app);
         return;
     }
     let suggested = app.editor.tabs[index].name.clone();
@@ -664,6 +1221,7 @@ pub fn save_and_close(app: &mut QraftApp, tx: &mut Tx) {
             }
             close_tab(app, index);
             advance_close_request(app);
+            advance_close_plan(app);
         },
     );
 }
@@ -675,6 +1233,7 @@ pub fn discard_close(app: &mut QraftApp) {
     };
     close_tab(app, index);
     advance_close_request(app);
+    advance_close_plan(app);
 }
 
 /// 取消关闭（保留草稿）。
@@ -688,6 +1247,27 @@ pub fn close_tab(app: &mut QraftApp, index: usize) -> bool {
     if index >= app.editor.tabs.len() {
         return !app.editor.tabs.is_empty();
     }
+    // 活动标签以 ToolState 为准；关闭前把它并入已关闭快照，供 Ctrl+Shift+T 重开。
+    let active_text = if index == app.editor.active {
+        Some(current_text(app))
+    } else {
+        None
+    };
+    let closed = {
+        let tab = &app.editor.tabs[index];
+        ClosedTab {
+            path: tab.path.clone(),
+            name: tab.name.clone(),
+            text: active_text.unwrap_or_else(|| tab.text.clone()),
+            saved: tab.saved.clone(),
+            mtime: tab.mtime,
+            pinned: tab.pinned,
+        }
+    };
+    app.editor.closed.push(closed);
+    if app.editor.closed.len() > 20 {
+        app.editor.closed.remove(0);
+    }
     app.editor.tabs.remove(index);
     if app.editor.tabs.is_empty() {
         new_tab(app);
@@ -697,11 +1277,7 @@ pub fn close_tab(app: &mut QraftApp, index: usize) -> bool {
         app.editor.active = app.editor.active.saturating_sub(1);
     }
     app.editor.active = app.editor.active.min(app.editor.tabs.len() - 1);
-    let text = app.editor.tabs[app.editor.active].text.clone();
-    let path = app.editor.tabs[app.editor.active].path.clone();
-    let state = app.tool_state("text_editor");
-    state.input = TextEdit::new(text);
-    state.file = path;
+    load_active_into_state(app);
     sync_prefs(app);
     true
 }
@@ -711,6 +1287,11 @@ pub fn current_text(app: &QraftApp) -> String {
     app.tools
         .get("text_editor")
         .map_or_else(String::new, |state| state.input.text.clone())
+}
+
+/// 标记正文已变（跨标签替换后调用），仅让下一次 2s 轮询重写草稿。
+pub fn mark_dirty(app: &mut QraftApp) {
+    app.editor.drafts_fingerprint = None;
 }
 
 /// 保存前冲突校验：磁盘内容已被外部改写（或删除）时返回冲突路径。
@@ -846,6 +1427,7 @@ fn sync_prefs(app: &mut QraftApp) {
         .collect();
     app.prefs.editor_active = app.editor.active;
     app.prefs.save();
+    persist_drafts(app);
 }
 
 /// 当前查找匹配器；空查询返回 `None`，非法正则返回错误。
@@ -888,6 +1470,7 @@ pub fn find_step(app: &mut QraftApp, forward: bool) {
     if ranges.is_empty() {
         return;
     }
+    record_nav(app);
     let state = app.tool_state("text_editor");
     let caret = state.input.focus.min(state.input.text.len());
     let index = if forward {
@@ -905,6 +1488,28 @@ pub fn find_step(app: &mut QraftApp, forward: bool) {
     state.input.anchor = start;
     state.input.focus = end;
     state.input.focused = true;
+}
+
+/// 把全部查找命中变成多光标选区（等价于「高亮全部匹配」的可编辑表达）。
+///
+/// `rune-kit` 的 `TextArea` 没有匹配装饰 API；多选区能让所有命中可见并可
+/// 一次性编辑/替换，同时保留原有上一个/下一个导航。
+pub fn select_all_matches(app: &mut QraftApp) -> usize {
+    let Ok(ranges) = matches(app) else {
+        return 0;
+    };
+    if ranges.is_empty() {
+        return 0;
+    }
+    record_nav(app);
+    let state = app.tool_state("text_editor");
+    state.input.clear_extra_carets();
+    state.input.set_selection(ranges[0].0, ranges[0].1);
+    for &(start, end) in &ranges[1..] {
+        state.input.add_selection(start, end);
+    }
+    state.input.focused = true;
+    ranges.len()
 }
 
 /// 替换当前选中（不是匹配则先跳到下一个）；返回替换次数。
@@ -955,6 +1560,224 @@ pub fn replace_all(app: &mut QraftApp) -> usize {
 /// 按扩展名取语法高亮语言（rune-kit 的命名）。
 pub fn language_for(path: Option<&Path>) -> Option<&'static str> {
     rune_kit::syntax::lang_for_path(path?.to_str()?)
+}
+
+/// 命名风格（与 Tauri `naming-convention.ts` 的 7 种一致）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NamingCase {
+    Kebab,
+    ScreamingSnake,
+    CamelSpace,
+    Pascal,
+    Camel,
+    Snake,
+    Space,
+}
+
+/// 循环顺序（与 Tauri `DEFAULT_EDITOR_CONFIG.namingConvention.enabled/order`
+/// 一致：`snake_case` → `camelCase` → `SNAKE_CASE` → `CamelCase` → 回到 `snake_case`）。
+const NAMING_ORDER: [NamingCase; 4] = [
+    NamingCase::Snake,
+    NamingCase::Camel,
+    NamingCase::ScreamingSnake,
+    NamingCase::Pascal,
+];
+
+/// 拆词：显式分隔符（空格/下划线/连字符）+ 驼峰边界。
+pub fn split_words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    for segment in text.split([' ', '_', '-']) {
+        if segment.is_empty() {
+            continue;
+        }
+        let chars: Vec<char> = segment.chars().collect();
+        let mut current = String::new();
+        for (index, &ch) in chars.iter().enumerate() {
+            let prev = index.checked_sub(1).map(|i| chars[i]);
+            let next = chars.get(index + 1).copied();
+            let boundary = ch.is_uppercase()
+                && !current.is_empty()
+                && prev.is_some_and(|prev| {
+                    prev.is_lowercase()
+                        || prev.is_ascii_digit()
+                        || (prev.is_uppercase() && next.is_some_and(char::is_lowercase))
+                });
+            if boundary {
+                words.push(std::mem::take(&mut current));
+            }
+            current.push(ch);
+        }
+        if !current.is_empty() {
+            words.push(current);
+        }
+    }
+    words
+}
+
+fn capitalize(word: &str) -> String {
+    let mut chars = word.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    first
+        .to_uppercase()
+        .chain(chars.flat_map(char::to_lowercase))
+        .collect()
+}
+
+fn render_case(words: &[String], case: NamingCase) -> String {
+    match case {
+        NamingCase::Kebab => words
+            .iter()
+            .map(|word| word.to_lowercase())
+            .collect::<Vec<_>>()
+            .join("-"),
+        NamingCase::ScreamingSnake => words
+            .iter()
+            .map(|word| word.to_uppercase())
+            .collect::<Vec<_>>()
+            .join("_"),
+        NamingCase::CamelSpace => words
+            .iter()
+            .map(|word| capitalize(word))
+            .collect::<Vec<_>>()
+            .join(" "),
+        NamingCase::Pascal => words.iter().map(|word| capitalize(word)).collect(),
+        NamingCase::Camel => words
+            .iter()
+            .enumerate()
+            .map(|(index, word)| {
+                if index == 0 {
+                    word.to_lowercase()
+                } else {
+                    capitalize(word)
+                }
+            })
+            .collect(),
+        NamingCase::Snake => words
+            .iter()
+            .map(|word| word.to_lowercase())
+            .collect::<Vec<_>>()
+            .join("_"),
+        NamingCase::Space => words
+            .iter()
+            .map(|word| word.to_lowercase())
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+/// 检测文本当前风格；无法识别返回 `None`。
+pub fn detect_naming_case(text: &str) -> Option<NamingCase> {
+    let is_lower_alnum = |value: &str| {
+        value
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit())
+    };
+    let is_upper_alnum = |value: &str| {
+        value
+            .chars()
+            .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit())
+    };
+    let parts = text.split('-').collect::<Vec<_>>();
+    if parts.len() > 1 && parts.iter().all(|part| is_lower_alnum(part)) {
+        return Some(NamingCase::Kebab);
+    }
+    let parts = text.split('_').collect::<Vec<_>>();
+    if parts.len() > 1 {
+        if parts.iter().all(|part| is_upper_alnum(part)) {
+            return Some(NamingCase::ScreamingSnake);
+        }
+        if parts.iter().all(|part| is_lower_alnum(part)) {
+            return Some(NamingCase::Snake);
+        }
+    }
+    let parts = text.split(' ').collect::<Vec<_>>();
+    if parts.len() > 1 {
+        if parts
+            .iter()
+            .all(|part| part.chars().next().is_some_and(char::is_uppercase))
+        {
+            return Some(NamingCase::CamelSpace);
+        }
+        if parts.iter().all(|part| is_lower_alnum(part)) {
+            return Some(NamingCase::Space);
+        }
+    }
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    let rest = chars.as_str();
+    if first.is_ascii_uppercase()
+        && rest.chars().any(char::is_uppercase)
+        && text.chars().all(char::is_alphanumeric)
+    {
+        return Some(NamingCase::Pascal);
+    }
+    if first.is_ascii_lowercase()
+        && text.chars().any(char::is_uppercase)
+        && text.chars().all(char::is_alphanumeric)
+    {
+        return Some(NamingCase::Camel);
+    }
+    None
+}
+
+/// 循环到下一个命名风格；无法拆词时原样返回。
+pub fn cycle_naming_case(text: &str) -> String {
+    let words = split_words(text);
+    if words.is_empty() {
+        return text.to_string();
+    }
+    let start = detect_naming_case(text)
+        .and_then(|case| NAMING_ORDER.iter().position(|item| *item == case))
+        .map_or(0, |index| (index + 1) % NAMING_ORDER.len());
+    render_case(&words, NAMING_ORDER[start])
+}
+
+/// 大小写切换：全大写 → 全小写，否则全大写。
+pub fn toggle_case_text(text: &str) -> String {
+    let upper = text.to_uppercase();
+    if text == upper {
+        text.to_lowercase()
+    } else {
+        upper
+    }
+}
+
+/// 对选区（空选区取光标所在词）做命名风格循环；返回是否改动。
+fn transform_selection(app: &mut QraftApp, transform: fn(&str) -> String) -> bool {
+    let state = app.tool_state("text_editor");
+    let (start, end) = state.input.range();
+    let (start, end) = if start == end {
+        let word = word_range_at(&state.input.text, start);
+        (word.start, word.end)
+    } else {
+        (start, end)
+    };
+    if start == end {
+        return false;
+    }
+    let current = state.input.text[start..end].to_string();
+    let next = transform(&current);
+    if next == current {
+        return false;
+    }
+    state.input.clear_extra_carets();
+    state.input.set_selection(start, end);
+    state.input.insert(&next);
+    state.input.set_selection(start, start + next.len());
+    state.input.focused = true;
+    true
+}
+
+/// `Ctrl+Shift+U`：循环命名风格。
+pub fn cycle_naming_case_selection(app: &mut QraftApp) -> bool {
+    transform_selection(app, cycle_naming_case)
+}
+
+/// `Ctrl+Shift+L`：切换大小写。
+pub fn toggle_case_selection(app: &mut QraftApp) -> bool {
+    transform_selection(app, toggle_case_text)
 }
 
 /// 字节偏移对齐到字符边界（输入来自指针命中或外部调用时防御越界）。
@@ -1288,6 +2111,8 @@ pub fn poll_external(app: &mut QraftApp) -> bool {
         return false;
     }
     app.editor.mtime_checked = Some(now);
+    // 顺带冲刷草稿（2s 节流与 mtime 轮询共用一次 tick）。
+    persist_drafts(app);
     let mut changed = false;
     for index in 0..app.editor.tabs.len() {
         let Some(path) = app.editor.tabs[index].path.clone() else {
@@ -1439,12 +2264,15 @@ mod tests {
         let path = dir.join("main.rs");
         std::fs::write(&path, "original").expect("write");
         let mut app = crate::app::QraftApp::default();
+        let id = app.editor.alloc_id();
         app.editor.tabs.push(EditorTab {
+            id,
             path: Some(path.clone()),
             name: "main.rs".to_string(),
             text: "original".to_string(),
             saved: "original".to_string(),
             mtime: Some(std::time::UNIX_EPOCH),
+            pinned: false,
         });
         // 外部改写：内容与上次保存不同 → 冲突。
         std::fs::write(&path, "external").expect("rewrite");
@@ -1550,5 +2378,67 @@ mod tests {
         edit.set_caret(0);
         assert!(delete_line(&mut edit));
         assert!(edit.has_history());
+    }
+
+    #[test]
+    fn naming_case_cycles_like_tauri() {
+        assert_eq!(split_words("hello_world"), vec!["hello", "world"]);
+        assert_eq!(split_words("helloWorld"), vec!["hello", "World"]);
+        assert_eq!(split_words("HTTPServer"), vec!["HTTP", "Server"]);
+        assert_eq!(cycle_naming_case("hello_world"), "helloWorld");
+        assert_eq!(cycle_naming_case("helloWorld"), "HELLO_WORLD");
+        assert_eq!(cycle_naming_case("HELLO_WORLD"), "HelloWorld");
+        assert_eq!(cycle_naming_case("HelloWorld"), "hello_world");
+        // 不在启用集合内的风格回到循环起点。
+        assert_eq!(cycle_naming_case("hello-world"), "hello_world");
+        assert_eq!(toggle_case_text("Hello"), "HELLO");
+        assert_eq!(toggle_case_text("HELLO"), "hello");
+    }
+
+    #[test]
+    fn nav_history_back_and_forward() {
+        let mut nav = NavHistory::default();
+        nav.push(NavEntry {
+            tab_id: 1,
+            offset: 10,
+        });
+        nav.push(NavEntry {
+            tab_id: 1,
+            offset: 100,
+        });
+        nav.push(NavEntry {
+            tab_id: 2,
+            offset: 5,
+        });
+        let current = NavEntry {
+            tab_id: 2,
+            offset: 50,
+        };
+        let back = nav.back(current.clone()).expect("back");
+        assert_eq!(
+            back,
+            NavEntry {
+                tab_id: 1,
+                offset: 100
+            }
+        );
+        let forward = nav.forward(back).expect("forward");
+        assert_eq!(forward, current);
+        // 新位置清空前进栈。
+        nav.push(NavEntry {
+            tab_id: 3,
+            offset: 1,
+        });
+        assert!(nav.forward(current).is_none());
+    }
+
+    #[test]
+    fn draft_text_is_truncated_on_char_boundary() {
+        let text = "中".repeat(DRAFT_TEXT_LIMIT + 10);
+        let truncated = truncate_chars(&text, DRAFT_TEXT_LIMIT);
+        assert_eq!(truncated.chars().count(), DRAFT_TEXT_LIMIT);
+        assert!(truncated.chars().all(|ch| ch == '中'));
+        let short = "hello";
+        assert_eq!(truncate_chars(short, DRAFT_TEXT_LIMIT), short);
     }
 }

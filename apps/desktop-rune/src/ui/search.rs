@@ -75,8 +75,12 @@ pub enum HitAction {
     ToggleSidebar,
     ClearHistory,
     Clipboard(&'static str),
-    /// 打开文本编辑器并定位到字节偏移。
-    TextLine(usize),
+    /// 打开文本编辑器、切换到指定标签并选中匹配文本。
+    TextLine {
+        tab_id: Option<u64>,
+        offset: usize,
+        len: usize,
+    },
 }
 
 pub fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
@@ -340,45 +344,47 @@ pub fn text_matcher(app: &QraftApp) -> Result<Option<regex::Regex>, String> {
         .map_err(|error| error.to_string())
 }
 
-/// 文本模式：逐行匹配当前编辑器缓冲区。
+/// 文本模式：逐行匹配全部打开的编辑器标签（活动标签以 `ToolState` 为准）。
 pub fn text_hits(app: &QraftApp, matcher: &regex::Regex) -> Vec<Hit> {
     let Some(state) = app.tools.get("text_editor") else {
         return Vec::new();
     };
-    let file_name = state.file.as_ref().map_or_else(
-        || bi(app.lang, "未命名", "Untitled").to_string(),
-        |path| {
-            path.file_name().map_or_else(
-                || path.display().to_string(),
-                |name| name.to_string_lossy().into_owned(),
-            )
-        },
-    );
-    let text = &state.input.text;
+    let active_text = state.input.text.as_str();
     let mut hits = Vec::new();
-    let mut offset = 0usize;
-    for (index, line) in text.split('\n').enumerate() {
-        let label = line.trim_end();
-        let ranges: Vec<(usize, usize)> = matcher
-            .find_iter(label)
-            .filter(|found| found.start() < found.end())
-            .map(|found| (found.start(), found.end()))
-            .collect();
-        if !ranges.is_empty() {
-            hits.push(Hit {
-                icon: &icons::FileCode,
-                label: label.to_string(),
-                description: Some(file_name.clone()),
-                hint: format!("L{}", index + 1),
-                kind: HitKind::Text,
-                action: HitAction::TextLine(offset + ranges[0].0),
-                highlight: ranges,
-            });
-            if hits.len() >= 200 {
-                break;
+    for (index, tab) in app.editor.tabs.iter().enumerate() {
+        let text = if index == app.editor.active {
+            active_text
+        } else {
+            tab.text.as_str()
+        };
+        let mut offset = 0usize;
+        for (line_index, line) in text.split('\n').enumerate() {
+            let label = line.trim_end();
+            let ranges: Vec<(usize, usize)> = matcher
+                .find_iter(label)
+                .filter(|found| found.start() < found.end())
+                .map(|found| (found.start(), found.end()))
+                .collect();
+            if !ranges.is_empty() {
+                hits.push(Hit {
+                    icon: &icons::FileCode,
+                    label: label.to_string(),
+                    description: Some(tab.name.clone()),
+                    hint: format!("L{}", line_index + 1),
+                    kind: HitKind::Text,
+                    action: HitAction::TextLine {
+                        tab_id: Some(tab.id),
+                        offset: offset + ranges[0].0,
+                        len: ranges[0].1 - ranges[0].0,
+                    },
+                    highlight: ranges,
+                });
+                if hits.len() >= 200 {
+                    return hits;
+                }
             }
+            offset += line.len() + 1;
         }
-        offset += line.len() + 1;
     }
     hits
 }
@@ -416,12 +422,23 @@ pub fn run_hit(app: &mut QraftApp, action: HitAction) {
             );
         }
         HitAction::Clipboard(tool_id) => app.open_clipboard_suggestion(tool_id),
-        HitAction::TextLine(offset) => {
+        HitAction::TextLine {
+            tab_id,
+            offset,
+            len,
+        } => {
             app.open_tool("text_editor");
+            crate::tools::editor::record_nav(app);
+            if let Some(tab_id) = tab_id
+                && let Some(index) = app.editor.tabs.iter().position(|tab| tab.id == tab_id)
+            {
+                crate::tools::editor::switch(app, index);
+            }
             let state = app.tool_state("text_editor");
-            let offset = offset.min(state.input.text.len());
-            state.input.anchor = offset;
-            state.input.focus = offset;
+            let start = offset.min(state.input.text.len());
+            let end = (start + len).min(state.input.text.len());
+            state.input.anchor = start;
+            state.input.focus = end;
             state.input.focused = true;
         }
     }
@@ -593,7 +610,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             "Search tools, settings and pages",
         )
     } else {
-        bi(lang, "在当前文本中搜索", "Search the open text buffer")
+        bi(lang, "在所有打开的编辑器中搜索", "Search all open editors")
     };
     let input = TextInput::new(&app.search_query)
         .width(None)
@@ -903,25 +920,42 @@ fn toggle_chip(
         ))
 }
 
-/// 按当前文本搜索选项替换全部匹配，返回替换次数。
+/// 按当前文本搜索选项替换全部标签中的匹配，返回替换次数。
 pub fn replace_all(app: &mut QraftApp) -> usize {
     let Ok(Some(matcher)) = text_matcher(app) else {
         return 0;
     };
     let replacement = app.search_options.replace.text.clone();
-    let current = app
+    let mut total = 0usize;
+    let active = app.editor.active;
+    let active_text = app
         .tools
         .get("text_editor")
         .map_or_else(String::new, |state| state.input.text.clone());
-    let count = matcher.find_iter(&current).count();
-    if count == 0 {
-        return 0;
+    for index in 0..app.editor.tabs.len() {
+        let text = if index == active {
+            active_text.clone()
+        } else {
+            app.editor.tabs[index].text.clone()
+        };
+        let count = matcher.find_iter(&text).count();
+        if count == 0 {
+            continue;
+        }
+        let next = matcher
+            .replace_all(&text, regex::NoExpand(&replacement))
+            .into_owned();
+        if index == active {
+            app.tool_state("text_editor").input = rune::TextEdit::new(next);
+        } else if let Some(tab) = app.editor.tabs.get_mut(index) {
+            tab.text = next;
+        }
+        total += count;
     }
-    let next = matcher
-        .replace_all(&current, regex::NoExpand(&replacement))
-        .into_owned();
-    app.tool_state("text_editor").input = rune::TextEdit::new(next);
-    count
+    if total > 0 {
+        crate::tools::editor::mark_dirty(app);
+    }
+    total
 }
 
 /// 列表键盘处理（命令面板与全局搜索共用）。

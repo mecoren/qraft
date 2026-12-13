@@ -1241,6 +1241,215 @@ fn send_to_select(
     )
 }
 
+/// 文本比较输出：等宽双栏行对齐视图（行号 + 变化底色 + 差异块导航/补丁导出）。
+fn compare_output_card(
+    state: &ToolState,
+    compare: &crate::tools::CompareOutput,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+) -> El {
+    let block_count = compare.blocks.len();
+    let current = compare.blocks.get(compare.current);
+    let mut actions = row().items_center().gap(2.0);
+    actions = actions
+        .child(icon_action_tx(
+            &icons::ChevronUp,
+            bi(lang, "上一处差异", "Previous change"),
+            theme,
+            |app: &mut QraftApp, tx: &mut Tx| {
+                if let Some(row) = crate::tools::run::compare_step(app, false) {
+                    tx.scroll_into_view(format!("compare-row-{row}"));
+                }
+            },
+        ))
+        .child(icon_action_tx(
+            &icons::ChevronDown,
+            bi(lang, "下一处差异", "Next change"),
+            theme,
+            |app: &mut QraftApp, tx: &mut Tx| {
+                if let Some(row) = crate::tools::run::compare_step(app, true) {
+                    tx.scroll_into_view(format!("compare-row-{row}"));
+                }
+            },
+        ))
+        .child(ghost_action_tx(
+            &icons::Download,
+            bi(lang, "导出补丁", "Export patch"),
+            !state.output_text.is_empty(),
+            theme,
+            |app: &mut QraftApp, tx: &mut Tx| {
+                let patch = crate::tools::run::compare_patch(app);
+                if patch.is_empty() {
+                    return;
+                }
+                let options = FileDialogOptions {
+                    title: bi(app.lang, "导出补丁", "Export patch").to_string(),
+                    file_name: Some("changes.patch".to_string()),
+                    ..FileDialogOptions::default()
+                }
+                .filter("Patch", &["patch", "diff"]);
+                tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+                    if let Ok(Some(path)) = result {
+                        if let Err(error) = std::fs::write(&path, &patch) {
+                            app.notify_error(
+                                bi(app.lang, "导出失败", "Export failed").to_string(),
+                                error.to_string(),
+                            );
+                        } else {
+                            app.notify(
+                                bi(app.lang, "已导出补丁", "Patch exported").to_string(),
+                                path.display().to_string(),
+                            );
+                        }
+                    }
+                });
+            },
+        ))
+        .child(ghost_action_tx(
+            &icons::Copy,
+            bi(lang, "复制", "Copy"),
+            !state.output_text.is_empty(),
+            theme,
+            |app: &mut QraftApp, tx| tools::copy_output(app, tx),
+        ));
+    if block_count > 0 {
+        actions = actions.child(
+            rune::text(format!(
+                "{} {} / {}",
+                bi(lang, "差异", "Change"),
+                compare.current + 1,
+                block_count
+            ))
+            .font(ui::small())
+            .color(theme.muted_foreground),
+        );
+    }
+    if let Some(status) = &state.status {
+        actions = actions.child(
+            rune::text(status.clone())
+                .font(TextStyle::new(11.5, 400.0))
+                .color(theme.muted_foreground),
+        );
+    }
+    let header = card_header(
+        bi(lang, "双栏比较", "Side-by-side").to_string(),
+        theme,
+        actions,
+    );
+
+    let mut list = col().w_full();
+    for (index, line) in compare.rows.iter().enumerate() {
+        let in_current = current.is_some_and(|block| index >= block.first && index <= block.last);
+        let left_fill = match line.kind {
+            crate::tools::CompareKind::Delete | crate::tools::CompareKind::Replace => {
+                if in_current {
+                    theme.diff_remove_emph
+                } else {
+                    theme.diff_remove_line
+                }
+            }
+            _ => rune::Color::TRANSPARENT,
+        };
+        let right_fill = match line.kind {
+            crate::tools::CompareKind::Insert | crate::tools::CompareKind::Replace => {
+                if in_current {
+                    theme.diff_add_emph
+                } else {
+                    theme.diff_add_line
+                }
+            }
+            _ => rune::Color::TRANSPARENT,
+        };
+        let cell = |no: Option<usize>, text: &str, fill: rune::Color, border: bool| {
+            let mut item = row().h(18.0).min_w(0.0).grow(1.0).items_center().fill(fill);
+            if border {
+                item = item.border_sides([0.0, 1.0, 0.0, 0.0], theme.border);
+            }
+            item.child(
+                rune::text(no.map_or_else(String::new, |no| no.to_string()))
+                    .font(TextStyle::new(10.5, 400.0).mono())
+                    .color(theme.muted_foreground)
+                    .w(34.0)
+                    .pr(6.0),
+            )
+            .child(
+                rune::text(text.to_string())
+                    .font(TextStyle::new(11.5, 400.0).mono())
+                    .color(theme.foreground)
+                    .grow(1.0)
+                    .truncate(),
+            )
+            .pl(6.0)
+        };
+        list = list.child(
+            row()
+                .key(format!("compare-row-{index}"))
+                .w_full()
+                .min_w(0.0)
+                .items_center()
+                .child(cell(line.left_no, &line.left, left_fill, true))
+                .child(cell(line.right_no, &line.right, right_fill, false)),
+        );
+    }
+    let body = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(list)
+        .scroll_bar_styled(ui::scroll_style(kit, theme));
+    let stats_row = row()
+        .w_full()
+        .h(20.0)
+        .items_center()
+        .px(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
+        .child(
+            rune::text(format!(
+                "{} {} · {} {}",
+                compare.rows.len(),
+                bi(lang, "行", "rows"),
+                compare.blocks.len(),
+                bi(lang, "处差异", "changes")
+            ))
+            .font(TextStyle::new(10.5, 400.0))
+            .color(theme.muted_foreground),
+        );
+    col()
+        .key("output-card")
+        .h_full()
+        .min_h(0.0)
+        .w_full()
+        .child(header)
+        .child(body)
+        .child(stats_row)
+        .child(status_bar_custom(state, theme, lang))
+}
+
+/// 比较视图底部状态行：沿用文本编辑器统计（字符/行/列）。
+fn status_bar_custom(state: &ToolState, theme: &Theme, lang: Lang) -> El {
+    let summary = stats(&state.output);
+    rune::row()
+        .w_full()
+        .h(22.0)
+        .items_center()
+        .px(8.0)
+        .gap(10.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
+        .child(
+            rune::text(format!(
+                "{} {} · {} {}",
+                summary.chars,
+                bi(lang, "字符", "chars"),
+                summary.line,
+                bi(lang, "行", "lines")
+            ))
+            .font(TextStyle::new(10.5, 400.0))
+            .color(theme.muted_foreground),
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn output_card(
     app: &QraftApp,
@@ -1402,6 +1611,14 @@ fn output_card(
                 .color(theme.muted_foreground),
         );
     }
+
+    if tool_id == "text_compare"
+        && let Some(compare) = &state.compare
+        && !compare.degraded
+    {
+        return compare_output_card(state, compare, theme, kit, lang);
+    }
+
     let header = card_header(bi(lang, "输出", "Output").to_string(), theme, actions);
 
     if let Preview::Color(color) = &state.preview {
@@ -1497,12 +1714,16 @@ fn text_editor_panel(
 ) -> El {
     let open_list = open_editors_card(app, theme, kit);
     let card = editor_card(app, state, theme, kit, lang, body_height, layers);
-    row()
-        .h_full()
-        .min_h(0.0)
-        .w_full()
-        .child(open_list)
-        .child(card.grow(1.0))
+    if app.editor.sidebar_visible {
+        row()
+            .h_full()
+            .min_h(0.0)
+            .w_full()
+            .child(open_list)
+            .child(card.grow(1.0))
+    } else {
+        row().h_full().min_h(0.0).w_full().child(card)
+    }
 }
 
 fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
@@ -1515,6 +1736,7 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
     for (index, tab) in app.editor.tabs.iter().enumerate() {
         let active = index == app.editor.active;
         let dirty = tab.dirty(if active { active_text } else { None });
+        let tab_id = tab.id;
         let mut list_row = row()
             .key(format!("editor-tab-list-{index}"))
             .role("button")
@@ -1528,7 +1750,22 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             .px(6.0)
             .radius(4.0)
             .cursor(rune::Cursor::Pointer)
-            .child(glyph(&icons::FileCode, 13.0, theme.muted_foreground))
+            .on_secondary_press(move |app: &mut QraftApp, press, _tx: &mut Tx| {
+                app.tab_menu = Some((tab_id, press));
+            })
+            .child(glyph(
+                if tab.pinned {
+                    &icons::Pin
+                } else {
+                    &icons::FileCode
+                },
+                13.0,
+                if tab.pinned {
+                    theme.primary
+                } else {
+                    theme.muted_foreground
+                },
+            ))
             .child(
                 rune::text(tab.name.clone())
                     .font(ui::small())
@@ -1742,6 +1979,7 @@ fn editor_card(
     for (index, tab) in app.editor.tabs.iter().enumerate() {
         let active = index == app.editor.active;
         let dirty = tab.dirty(if active { Some(&active_text) } else { None });
+        let tab_id = tab.id;
         let mut tab_row = row()
             .key(format!("editor-tab-{index}"))
             .role("button")
@@ -1755,6 +1993,14 @@ fn editor_card(
             .px(8.0)
             .radius(5.0)
             .cursor(rune::Cursor::Pointer)
+            .on_secondary_press(move |app: &mut QraftApp, press, _tx: &mut Tx| {
+                app.tab_menu = Some((tab_id, press));
+            })
+            .child(if tab.pinned {
+                glyph(&icons::Pin, 11.0, theme.primary)
+            } else {
+                rune::el().size(0.0, 0.0)
+            })
             .child(
                 rune::text(tab.name.clone())
                     .font(ui::small())
@@ -1862,10 +2108,24 @@ fn editor_card(
             |app: &mut QraftApp, tx: &mut Tx| crate::tools::editor::save_active(app, tx),
         ))
         .child(icon_action_tx(
+            &icons::SaveAll,
+            bi(lang, "全部保存", "Save all"),
+            theme,
+            |app: &mut QraftApp, tx: &mut Tx| crate::tools::editor::save_all(app, tx),
+        ))
+        .child(icon_action_tx(
             &icons::Download,
             bi(lang, "另存为", "Save as"),
             theme,
             |app: &mut QraftApp, tx: &mut Tx| crate::tools::editor::save_as(app, tx),
+        ))
+        .child(icon_action(
+            &icons::RotateCcwClock,
+            bi(lang, "重开已关闭", "Reopen closed"),
+            theme,
+            |app: &mut QraftApp| {
+                crate::tools::editor::reopen_closed(app);
+            },
         ));
 
     let tabs = row()
@@ -1958,6 +2218,15 @@ fn editor_card(
                 bi(lang, "下一个", "Next"),
                 theme,
                 |app: &mut QraftApp| crate::tools::editor::find_step(app, true),
+            ))
+            .child(icon_action(
+                &icons::ListChecks,
+                bi(lang, "选择全部匹配", "Select all matches"),
+                theme,
+                |app: &mut QraftApp| {
+                    app.editor.find.open = true;
+                    crate::tools::editor::select_all_matches(app);
+                },
             ));
         if app.editor.find.show_replace {
             find_row = find_row.child(

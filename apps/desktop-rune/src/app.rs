@@ -74,6 +74,13 @@ pub enum Overlay {
     Search,
 }
 
+/// 标题栏工具菜单（文本编辑器 / Markdown 编辑器）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitlebarMenu {
+    File,
+    View,
+}
+
 /// 设置分区。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SettingsSection {
@@ -144,6 +151,8 @@ pub struct QraftApp {
     pub page: Page,
     pub current_tool: Option<&'static str>,
     pub overlay: Option<Overlay>,
+    /// 标题栏工具菜单展开状态（File / View）。
+    pub titlebar_menu: Option<TitlebarMenu>,
     pub settings_section: SettingsSection,
     pub about_tab: AboutTab,
     /// 关于 → 更新日志展开的版本（默认第一项）。
@@ -202,6 +211,8 @@ pub struct QraftApp {
     pub hovered_card: Option<&'static str>,
     /// 侧栏工具行右键菜单：工具 id + 打开位置。
     pub sidebar_menu: Option<(&'static str, rune::PointerPress)>,
+    /// 编辑器标签右键菜单（标签 id + 指针位置）。
+    pub tab_menu: Option<(u64, rune::PointerPress)>,
     /// 编辑器文件夹树右键菜单：路径 + 是否目录 + 打开位置。
     pub editor_tree_menu: Option<(std::path::PathBuf, bool, rune::PointerPress)>,
     /// 树内新建 / 重命名的输入模态。
@@ -273,6 +284,7 @@ impl Default for QraftApp {
             page: Page::Welcome,
             current_tool: None,
             overlay: None,
+            titlebar_menu: None,
             settings_section: SettingsSection::default(),
             about_tab: AboutTab::default(),
             about_version_open: Some(0),
@@ -308,6 +320,7 @@ impl Default for QraftApp {
             sidebar_generation: 0,
             hovered_card: None,
             sidebar_menu: None,
+            tab_menu: None,
             editor_tree_menu: None,
             tree_prompt: crate::tools::editor::TreePrompt::default(),
             tree_delete: None,
@@ -843,43 +856,82 @@ impl QraftApp {
     pub fn run_shortcut_action(&mut self, action: &str, tx: &mut Tx) -> bool {
         let editor_active = self.overlay.is_none() && self.current_tool == Some("text_editor");
         match action {
-            "palette" => {
+            "open_command_palette" | "switch_tool" => {
                 self.open_overlay(Overlay::Palette);
                 tx.focus_when_shown("input", true);
             }
-            "search" => {
+            "global_search" => {
                 self.open_overlay(Overlay::Search);
                 tx.focus_when_shown("input", true);
             }
-            "history" => self.open_page(Page::History),
-            "settings" => {
+            "open_history" => self.open_page(Page::History),
+            "toggle_settings" => {
                 self.open_overlay(Overlay::Settings);
                 tx.focus_when_shown("settings-close", true);
             }
-            "about" => {
-                self.open_overlay(Overlay::About);
-                tx.focus_when_shown("about-close", true);
-            }
-            "clear" if self.overlay.is_none() => crate::tools::clear_current(self),
+            "clear_input" if self.overlay.is_none() => crate::tools::clear_current(self),
             "copy_output" if self.overlay.is_none() && self.page == Page::Tool => {
                 crate::tools::copy_output(self, tx);
             }
-            "toggle_sidebar" => self.toggle_sidebar(),
+            "toggle_sidebar" => {
+                if editor_active {
+                    crate::tools::editor::toggle_sidebar(self);
+                } else {
+                    self.toggle_sidebar();
+                }
+            }
+            "toggle_editor_sidebar" if editor_active => {
+                crate::tools::editor::toggle_sidebar(self);
+            }
             "open_file" if self.overlay.is_none() => self.open_file_dialog(tx),
-            "execute"
+            "execute_tool"
                 if !self
                     .current_tool
                     .is_some_and(crate::tools::documents::is_document_tool) =>
             {
                 crate::tools::execute_current(self);
             }
-            "new_tab" if editor_active => crate::tools::editor::new_tab(self),
-            "close_tab" if editor_active => {
+            "new_file" if editor_active => crate::tools::editor::new_tab(self),
+            "save_all" if editor_active => crate::tools::editor::save_all(self, tx),
+            "close_editor" if editor_active => {
                 let index = self.editor.active;
                 crate::tools::editor::request_close(self, index);
             }
-            "find" if editor_active => self.editor.find.open = true,
-            "save" if self.overlay.is_none() => {
+            "close_all_editors" if editor_active => crate::tools::editor::close_all_editors(self),
+            "next_tab" if editor_active => crate::tools::editor::cycle_tab(self, true),
+            "previous_tab" if editor_active => crate::tools::editor::cycle_tab(self, false),
+            "reopen_closed_tab" if editor_active => {
+                crate::tools::editor::reopen_closed(self);
+            }
+            "navigate_edit_back" if editor_active => {
+                crate::tools::editor::nav_back(self);
+            }
+            "navigate_edit_forward" if editor_active => {
+                crate::tools::editor::nav_forward(self);
+            }
+            "cycle_naming_case" if editor_active => {
+                crate::tools::editor::cycle_naming_case_selection(self);
+            }
+            "toggle_case" if editor_active => {
+                crate::tools::editor::toggle_case_selection(self);
+            }
+            "diff_prev_change" if self.current_tool == Some("text_compare") => {
+                if let Some(row) = crate::tools::run::compare_step(self, false) {
+                    tx.scroll_into_view(format!("compare-row-{row}"));
+                }
+            }
+            "diff_next_change" if self.current_tool == Some("text_compare") => {
+                if let Some(row) = crate::tools::run::compare_step(self, true) {
+                    tx.scroll_into_view(format!("compare-row-{row}"));
+                }
+            }
+            "search" if editor_active => self.editor.find.open = true,
+            "close_panel" => {
+                if !self.close_top_panel() {
+                    return false;
+                }
+            }
+            "save_file" if self.overlay.is_none() => {
                 if self.current_tool == Some("markdown_editor") {
                     crate::tools::documents::save_markdown(self, tx, false);
                 } else if editor_active {
@@ -893,8 +945,46 @@ impl QraftApp {
         true
     }
 
+    /// 关闭最上层面板：确认框 → 更新模态 → 浮层 → 编辑器查找/标签菜单。
+    pub fn close_top_panel(&mut self) -> bool {
+        if self.titlebar_menu.is_some() {
+            self.titlebar_menu = None;
+            return true;
+        }
+        if self.tree_prompt.open {
+            crate::tools::editor::cancel_prompt(self);
+            return true;
+        }
+        if self.tree_delete.is_some() {
+            crate::tools::editor::cancel_delete(self);
+            return true;
+        }
+        if self.editor.pending_close.is_some() {
+            crate::tools::editor::cancel_close(self);
+            return true;
+        }
+        if self.update_modal {
+            self.update_modal = false;
+            return true;
+        }
+        if self.overlay.is_some() {
+            self.close_overlay();
+            return true;
+        }
+        if self.current_tool == Some("text_editor") && self.editor.find.open {
+            self.editor.find.open = false;
+            return true;
+        }
+        if self.editor.tabs_menu_open {
+            self.editor.tabs_menu_open = false;
+            return true;
+        }
+        false
+    }
+
     /// 窗口关闭请求：先确认 Markdown 草稿，再逐个确认文本编辑器脏标签。
     fn on_close_request(app: &mut Self, _tx: &mut Tx) -> rune::CloseResponse {
+        crate::tools::editor::persist_drafts(app);
         if crate::tools::documents::markdown_dirty(app) {
             app.close_requested = true;
             app.markdown_close_pending = true;
@@ -953,6 +1043,10 @@ impl QraftApp {
                 }
                 true
             }
+            Key::Escape if self.titlebar_menu.is_some() => {
+                self.titlebar_menu = None;
+                true
+            }
             Key::Escape if self.tree_prompt.open => {
                 crate::tools::editor::cancel_prompt(self);
                 true
@@ -984,7 +1078,7 @@ impl QraftApp {
             Key::Command('f')
                 if primary
                     && !shift
-                    && self.prefs.shortcut_is_default("find")
+                    && self.prefs.shortcut_is_default("search")
                     && self.overlay.is_none()
                     && self.current_tool == Some("text_editor") =>
             {
@@ -993,7 +1087,8 @@ impl QraftApp {
             }
             Key::Command('s')
                 if primary
-                    && self.prefs.shortcut_is_default("save")
+                    && !shift
+                    && self.prefs.shortcut_is_default("save_file")
                     && self.overlay.is_none()
                     && self.current_tool == Some("text_editor") =>
             {
@@ -1002,8 +1097,18 @@ impl QraftApp {
             }
             Key::Command('s')
                 if primary
+                    && shift
+                    && self.prefs.shortcut_is_default("save_all")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                crate::tools::editor::save_all(self, tx);
+                true
+            }
+            Key::Command('s')
+                if primary
                     && !shift
-                    && self.prefs.shortcut_is_default("save")
+                    && self.prefs.shortcut_is_default("save_file")
                     && self.overlay.is_none()
                     && self.current_tool == Some("markdown_editor") =>
             {
@@ -1040,7 +1145,8 @@ impl QraftApp {
             }
             Key::Command('w')
                 if primary
-                    && self.prefs.shortcut_is_default("close_tab")
+                    && !shift
+                    && self.prefs.shortcut_is_default("close_editor")
                     && self.overlay.is_none()
                     && self.current_tool == Some("text_editor") =>
             {
@@ -1048,9 +1154,107 @@ impl QraftApp {
                 crate::tools::editor::request_close(self, index);
                 true
             }
+            Key::Command('w')
+                if primary
+                    && shift
+                    && self.prefs.shortcut_is_default("close_all_editors")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                crate::tools::editor::close_all_editors(self);
+                true
+            }
+            Key::Command('t')
+                if primary
+                    && shift
+                    && self.prefs.shortcut_is_default("reopen_closed_tab")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                crate::tools::editor::reopen_closed(self);
+                true
+            }
+            Key::Tab
+                if primary
+                    && !shift
+                    && self.prefs.shortcut_is_default("next_tab")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                crate::tools::editor::cycle_tab(self, true);
+                true
+            }
+            Key::Tab
+                if primary
+                    && shift
+                    && self.prefs.shortcut_is_default("previous_tab")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                crate::tools::editor::cycle_tab(self, false);
+                true
+            }
+            Key::Left
+                if event.mods.alt
+                    && self.prefs.shortcut_is_default("navigate_edit_back")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                crate::tools::editor::nav_back(self);
+                true
+            }
+            Key::Right
+                if event.mods.alt
+                    && self.prefs.shortcut_is_default("navigate_edit_forward")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                crate::tools::editor::nav_forward(self);
+                true
+            }
+            Key::Command('u')
+                if primary
+                    && shift
+                    && self.prefs.shortcut_is_default("cycle_naming_case")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                crate::tools::editor::cycle_naming_case_selection(self);
+                true
+            }
+            Key::Command('l')
+                if primary
+                    && shift
+                    && self.prefs.shortcut_is_default("toggle_case")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("text_editor") =>
+            {
+                crate::tools::editor::toggle_case_selection(self);
+                true
+            }
+            Key::Function(7)
+                if self.prefs.shortcut_is_default("diff_prev_change")
+                    && self.current_tool == Some("text_compare") =>
+            {
+                if let Some(row) = crate::tools::run::compare_step(self, false) {
+                    tx.scroll_into_view(format!("compare-row-{row}"));
+                }
+                true
+            }
+            Key::Function(7)
+                if shift
+                    && self.prefs.shortcut_is_default("diff_next_change")
+                    && self.current_tool == Some("text_compare") =>
+            {
+                if let Some(row) = crate::tools::run::compare_step(self, true) {
+                    tx.scroll_into_view(format!("compare-row-{row}"));
+                }
+                true
+            }
             Key::Command('n')
                 if primary
-                    && self.prefs.shortcut_is_default("new_tab")
+                    && !shift
+                    && self.prefs.shortcut_is_default("new_file")
                     && self.overlay.is_none()
                     && self.current_tool == Some("text_editor") =>
             {
@@ -1058,23 +1262,31 @@ impl QraftApp {
                 true
             }
             Key::Command('k' | 'p')
-                if primary && !shift && self.prefs.shortcut_is_default("palette") =>
+                if primary
+                    && !shift
+                    && (self.prefs.shortcut_is_default("open_command_palette")
+                        || self.prefs.shortcut_is_default("switch_tool")) =>
             {
                 self.open_overlay(Overlay::Palette);
                 tx.focus_when_shown("input", true);
                 true
             }
-            Key::Command('h') if primary && !shift && self.prefs.shortcut_is_default("history") => {
+            Key::Command('h')
+                if primary && !shift && self.prefs.shortcut_is_default("open_history") =>
+            {
                 self.open_page(Page::History);
                 true
             }
-            Key::Command('a') if primary && shift && self.prefs.shortcut_is_default("about") => {
+            Key::Command('a') if primary && shift => {
                 self.open_overlay(Overlay::About);
                 tx.focus_when_shown("about-close", true);
                 true
             }
             Key::Command('l')
-                if primary && self.prefs.shortcut_is_default("clear") && self.overlay.is_none() =>
+                if primary
+                    && !shift
+                    && self.prefs.shortcut_is_default("clear_input")
+                    && self.overlay.is_none() =>
             {
                 crate::tools::clear_current(self);
                 true
@@ -1095,10 +1307,16 @@ impl QraftApp {
                     && self.prefs.shortcut_is_default("toggle_sidebar")
                     && self.overlay.is_none() =>
             {
-                self.toggle_sidebar();
+                if self.current_tool == Some("text_editor") {
+                    crate::tools::editor::toggle_sidebar(self);
+                } else {
+                    self.toggle_sidebar();
+                }
                 true
             }
-            Key::Command('f') if primary && shift && self.prefs.shortcut_is_default("search") => {
+            Key::Command('f')
+                if primary && shift && self.prefs.shortcut_is_default("global_search") =>
+            {
                 self.open_overlay(Overlay::Search);
                 tx.focus_when_shown("input", true);
                 true
@@ -1110,7 +1328,8 @@ impl QraftApp {
                 true
             }
             Key::Enter
-                if (event.mods.ctrl || primary) && self.prefs.shortcut_is_default("execute") =>
+                if (event.mods.ctrl || primary)
+                    && self.prefs.shortcut_is_default("execute_tool") =>
             {
                 if !self
                     .current_tool
@@ -1124,7 +1343,7 @@ impl QraftApp {
                 self.open_file_dialog(tx);
                 true
             }
-            Key::Command(',') if primary && self.prefs.shortcut_is_default("settings") => {
+            Key::Command(',') if primary && self.prefs.shortcut_is_default("toggle_settings") => {
                 self.open_overlay(Overlay::Settings);
                 tx.focus_when_shown("settings-close", true);
                 true
@@ -1281,11 +1500,11 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     let (theme, kit) = (&current.theme, &current.kit);
     let (width, height) = cx.window_size();
 
-    let titlebar = ui::titlebar::render(app, theme, kit, cx);
+    let mut layers: Vec<El> = Vec::new();
+    let titlebar = ui::titlebar::render(app, theme, kit, cx, &mut layers);
     let sidebar_width = app.sidebar_width;
     let sidebar = ui::sidebar::render(app, theme, kit, sidebar_width);
 
-    let mut layers: Vec<El> = Vec::new();
     let main = match app.page {
         Page::Welcome => ui::welcome::render(app, theme, kit, width),
         Page::Tool => {
@@ -1520,6 +1739,77 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             menu
         };
         let menu = menu.on_close(|app: &mut QraftApp| app.editor_tree_menu = None);
+        let trigger = menu.build(kit, &mut overlays);
+        overlays.push(trigger);
+    }
+    if let Some((tab_id, press)) = app.tab_menu
+        && let Some(tab) = app.editor.tabs.iter().find(|tab| tab.id == tab_id)
+    {
+        let pinned = tab.pinned;
+        let name = tab.name.clone();
+        let has_path = tab.path.is_some();
+        let close_id = tab_id;
+        let others_id = tab_id;
+        let pin_id = tab_id;
+        let save_id = tab_id;
+        let menu = rune_kit::context_menu("editor-tab-menu", rune::el(), Some(press))
+            .label(name)
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "关闭", "Close"))
+                    .key("tab-close")
+                    .on_select(move |app: &mut QraftApp| {
+                        app.tab_menu = None;
+                        if let Some(index) = app.editor.tabs.iter().position(|t| t.id == close_id) {
+                            crate::tools::editor::request_close(app, index);
+                        }
+                    }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "关闭其他", "Close others"))
+                    .key("tab-close-others")
+                    .on_select(move |app: &mut QraftApp| {
+                        app.tab_menu = None;
+                        if let Some(index) = app.editor.tabs.iter().position(|t| t.id == others_id)
+                        {
+                            crate::tools::editor::close_others(app, index);
+                        }
+                    }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "全部关闭", "Close all"))
+                    .key("tab-close-all")
+                    .on_select(|app: &mut QraftApp| {
+                        app.tab_menu = None;
+                        crate::tools::editor::close_all_editors(app);
+                    }),
+            )
+            .separator()
+            .item(
+                rune_kit::MenuItem::new(bi(
+                    app.lang,
+                    if pinned { "取消固定" } else { "固定" },
+                    if pinned { "Unpin" } else { "Pin" },
+                ))
+                .key("tab-pin")
+                .checked(pinned)
+                .on_select(move |app: &mut QraftApp| {
+                    app.tab_menu = None;
+                    if let Some(index) = app.editor.tabs.iter().position(|t| t.id == pin_id) {
+                        crate::tools::editor::toggle_pin(app, index);
+                    }
+                }),
+            )
+            .separator()
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "保存", "Save"))
+                    .key("tab-save")
+                    .disabled(!has_path)
+                    .on_select_tx(move |app: &mut QraftApp, tx| {
+                        app.tab_menu = None;
+                        crate::tools::editor::save_tab(app, tx, save_id);
+                    }),
+            )
+            .on_close(|app: &mut QraftApp| app.tab_menu = None);
         let trigger = menu.build(kit, &mut overlays);
         overlays.push(trigger);
     }

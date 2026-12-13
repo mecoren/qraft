@@ -1341,7 +1341,7 @@ fn pick_office(app: &mut QraftApp, tx: &mut Tx) {
     );
 }
 
-fn pick_markdown(app: &mut QraftApp, tx: &mut Tx) {
+pub fn pick_markdown(app: &mut QraftApp, tx: &mut Tx) {
     pick_document(
         app,
         tx,

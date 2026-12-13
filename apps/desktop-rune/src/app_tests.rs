@@ -138,6 +138,98 @@ fn editor_all_tabs_menu_appears_with_six_tabs() {
 }
 
 #[test]
+fn titlebar_menus_and_tab_context_menu_render() {
+    let dir =
+        std::env::temp_dir().join(format!("qraft-rune-titlebar-tests-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| state.open_tool("text_editor"));
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("titlebar").is_some(),
+        "titlebar itself must be drawn"
+    );
+    assert!(
+        runtime.find("titlebar-menu-file").is_some(),
+        "text editor must show the File menu"
+    );
+    assert!(
+        runtime.find("titlebar-menu-view").is_some(),
+        "text editor must show the View menu"
+    );
+    runtime.update(|state, _| state.titlebar_menu = Some(app::TitlebarMenu::File));
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("titlebar-file-menu").is_some(),
+        "open File menu did not mount"
+    );
+    for key in [
+        "titlebar-item-new_file",
+        "titlebar-item-open_file",
+        "titlebar-item-open-folder",
+        "titlebar-item-save_file",
+        "titlebar-item-save_all",
+        "titlebar-item-close_editor",
+        "titlebar-item-close_all_editors",
+    ] {
+        assert!(runtime.find(key).is_some(), "File menu missing {key}");
+    }
+    runtime.update(|state, _| state.titlebar_menu = Some(app::TitlebarMenu::View));
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("titlebar-view-sidebar").is_some(),
+        "View menu missing sidebar toggle"
+    );
+
+    runtime.update(|state, _| {
+        state.open_tool("markdown_editor");
+        state.titlebar_menu = None;
+    });
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("titlebar-menu-file").is_some(),
+        "Markdown editor must show the File menu"
+    );
+    assert!(
+        runtime.find("titlebar-menu-view").is_none(),
+        "Markdown editor has no View menu"
+    );
+
+    runtime.update(|state, _| state.open_tool("base64_codec"));
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("titlebar-menu-file").is_none(),
+        "other tools must not show editor menus"
+    );
+
+    runtime.update(|state, _| {
+        state.open_tool("text_editor");
+        let tab_id = state.editor.tabs[0].id;
+        state.tab_menu = Some((tab_id, rune::PointerPress { x: 200.0, y: 160.0 }));
+    });
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("editor-tab-menu-menu").is_some(),
+        "tab context menu did not mount"
+    );
+    assert!(runtime.find("tab-pin").is_some(), "tab menu missing pin");
+    assert!(
+        runtime.find("tab-close-others").is_some(),
+        "tab menu missing close-others"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn editor_tree_and_modals_render() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-editor-tests-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
