@@ -507,9 +507,10 @@ fn update_block(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                                 .font(ui::small_medium())
                                 .color(theme.primary_foreground),
                         )
-                        .on_press(|app: &mut QraftApp| {
+                        .on_press(|app: &mut QraftApp, tx: &mut rune::Tx| {
                             app.update_modal = true;
                             app.update_download = crate::update::UpdateDownload::Idle;
+                            tx.focus_when_shown("update-close", true);
                         }),
                 )
                 .child(

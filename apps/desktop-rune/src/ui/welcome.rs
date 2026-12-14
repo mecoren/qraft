@@ -350,6 +350,7 @@ fn tool_card(app: &QraftApp, theme: &Theme, entry: &'static catalog::Entry) -> E
         .offset_motion(rune::Spring::new(0.12, 0.0))
         .hover_border(theme.primary.alpha(0.3))
         .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.18, 0.0))
+        .press(theme.foreground.alpha(0.05))
         .on_hover_change(move |app: &mut QraftApp, enter, _tx| {
             if enter {
                 app.hovered_card = Some(entry.id);

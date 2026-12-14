@@ -547,7 +547,9 @@ impl QraftApp {
             let duration = Duration::from_millis(167);
             loop {
                 let t = (start.elapsed().as_secs_f32() / duration.as_secs_f32()).min(1.0);
-                let width = (target - from).mul_add(t, from);
+                // ease-out-quint：与 Argus 侧栏折叠节奏一致（末段收敛更慢）。
+                let eased = 1.0 - (1.0 - t).powi(5);
+                let width = (target - from).mul_add(eased, from);
                 handle.update_if(move |app: &mut Self, _tx| {
                     if app.sidebar_generation == generation {
                         app.sidebar_width = width;
@@ -1855,7 +1857,8 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             theme,
         }
     });
-    cx.focus_ring(2.0, 2.0, current.theme.ring);
+    // Argus 同口径：2px 环、50% 主题色、3px 外扩。
+    cx.focus_ring(2.0, 3.0, current.theme.ring.alpha(0.5));
     let (theme, kit) = (&current.theme, &current.kit);
     let (width, height) = cx.window_size();
     stage_trace("theme", &mut stage);

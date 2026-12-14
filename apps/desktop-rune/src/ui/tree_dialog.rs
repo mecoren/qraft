@@ -176,6 +176,11 @@ fn button(
     on_press: impl Fn(&mut QraftApp) + 'static,
 ) -> El {
     row()
+        .key(format!("tree-dialog-{label}"))
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
         .h(28.0)
         .px(12.0)
         .center()

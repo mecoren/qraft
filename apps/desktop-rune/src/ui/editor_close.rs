@@ -20,6 +20,11 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
     let name = tab.name.clone();
 
     let cancel = row()
+        .key("editor-close-cancel")
+        .role("button")
+        .label(bi(lang, "取消", "Cancel").to_string())
+        .focusable(true)
+        .press_on_return()
         .h(28.0)
         .px(12.0)
         .center()
@@ -33,6 +38,11 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
         )
         .on_press(|app: &mut QraftApp| crate::tools::editor::cancel_close(app));
     let discard = row()
+        .key("editor-close-discard")
+        .role("button")
+        .label(bi(lang, "不保存", "Don't save").to_string())
+        .focusable(true)
+        .press_on_return()
         .h(28.0)
         .px(12.0)
         .center()
@@ -46,6 +56,11 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
         )
         .on_press(|app: &mut QraftApp| crate::tools::editor::discard_close(app));
     let save = row()
+        .key("editor-close-save")
+        .role("button")
+        .label(bi(lang, "保存并关闭", "Save and close").to_string())
+        .focusable(true)
+        .press_on_return()
         .h(28.0)
         .px(12.0)
         .center()
@@ -178,6 +193,11 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
             |name| name.to_string_lossy().into_owned(),
         );
     let cancel = row()
+        .key("markdown-close-cancel")
+        .role("button")
+        .label(bi(lang, "取消", "Cancel").to_string())
+        .focusable(true)
+        .press_on_return()
         .h(28.0)
         .px(12.0)
         .center()
@@ -191,6 +211,11 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         )
         .on_press(|app: &mut QraftApp| crate::tools::documents::cancel_markdown_close(app));
     let discard = row()
+        .key("markdown-close-discard")
+        .role("button")
+        .label(bi(lang, "不保存", "Don't save").to_string())
+        .focusable(true)
+        .press_on_return()
         .h(28.0)
         .px(12.0)
         .center()
@@ -204,6 +229,11 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         )
         .on_press(|app: &mut QraftApp| crate::tools::documents::discard_markdown_close(app));
     let save = row()
+        .key("markdown-close-save")
+        .role("button")
+        .label(bi(lang, "保存并关闭", "Save and close").to_string())
+        .focusable(true)
+        .press_on_return()
         .h(28.0)
         .px(12.0)
         .center()

@@ -118,28 +118,20 @@ pub fn render(
                 );
             }
             if let Some(url) = url.filter(|_| signature.is_some()) {
-                actions = actions.child(
-                    row()
-                        .h(28.0)
-                        .px(12.0)
-                        .center()
-                        .radius(6.0)
-                        .fill(theme.primary)
-                        .cursor(rune::Cursor::Pointer)
-                        .child(
-                            rune::text(bi(lang, "下载并安装", "Download and install"))
-                                .font(ui::small_medium())
-                                .color(theme.primary_foreground),
-                        )
-                        .on_press(move |app: &mut QraftApp| {
-                            crate::update::download(
-                                app.handle.clone(),
-                                url.clone(),
-                                signature.clone(),
-                                version.clone(),
-                            );
-                        }),
-                );
+                actions = actions.child(modal_action(
+                    "update-download",
+                    bi(lang, "下载并安装", "Download and install"),
+                    theme.primary,
+                    theme.primary_foreground,
+                    move |app: &mut QraftApp, _tx: &mut rune::Tx| {
+                        crate::update::download(
+                            app.handle.clone(),
+                            url.clone(),
+                            signature.clone(),
+                            version.clone(),
+                        );
+                    },
+                ));
             }
             actions = actions.child(releases_action(lang, theme));
         }
@@ -178,28 +170,20 @@ pub fn render(
                 .color(theme.success)
                 .wrap(),
             );
-            actions = actions.child(
-                row()
-                    .h(28.0)
-                    .px(12.0)
-                    .center()
-                    .radius(6.0)
-                    .fill(theme.primary)
-                    .cursor(rune::Cursor::Pointer)
-                    .child(
-                        rune::text(bi(lang, "安装并重启", "Install and restart"))
-                            .font(ui::small_medium())
-                            .color(theme.primary_foreground),
-                    )
-                    .on_press(move |app: &mut QraftApp| {
-                        crate::update::install(
-                            app.handle.clone(),
-                            &path,
-                            signature.as_deref(),
-                            &version,
-                        );
-                    }),
-            );
+            actions = actions.child(modal_action(
+                "update-install",
+                bi(lang, "安装并重启", "Install and restart"),
+                theme.primary,
+                theme.primary_foreground,
+                move |app: &mut QraftApp, _tx: &mut rune::Tx| {
+                    crate::update::install(
+                        app.handle.clone(),
+                        &path,
+                        signature.as_deref(),
+                        &version,
+                    );
+                },
+            ));
         }
         UpdateDownload::Installing => {
             body = body.child(
@@ -219,47 +203,31 @@ pub fn render(
                 .wrap(),
             );
             if let Some(url) = url.filter(|_| signature.is_some()) {
-                actions = actions.child(
-                    row()
-                        .h(28.0)
-                        .px(12.0)
-                        .center()
-                        .radius(6.0)
-                        .fill(theme.primary)
-                        .cursor(rune::Cursor::Pointer)
-                        .child(
-                            rune::text(bi(lang, "重试", "Retry"))
-                                .font(ui::small_medium())
-                                .color(theme.primary_foreground),
-                        )
-                        .on_press(move |app: &mut QraftApp| {
-                            crate::update::download(
-                                app.handle.clone(),
-                                url.clone(),
-                                signature.clone(),
-                                version.clone(),
-                            );
-                        }),
-                );
+                actions = actions.child(modal_action(
+                    "update-retry",
+                    bi(lang, "重试", "Retry"),
+                    theme.primary,
+                    theme.primary_foreground,
+                    move |app: &mut QraftApp, _tx: &mut rune::Tx| {
+                        crate::update::download(
+                            app.handle.clone(),
+                            url.clone(),
+                            signature.clone(),
+                            version.clone(),
+                        );
+                    },
+                ));
             }
             actions = actions.child(releases_action(lang, theme));
         }
     }
-    actions = actions.child(
-        row()
-            .h(28.0)
-            .px(12.0)
-            .center()
-            .radius(6.0)
-            .fill(theme.muted)
-            .cursor(rune::Cursor::Pointer)
-            .child(
-                rune::text(bi(lang, "取消", "Cancel"))
-                    .font(ui::small_medium())
-                    .color(theme.foreground),
-            )
-            .on_press(|app: &mut QraftApp| app.update_modal = false),
-    );
+    actions = actions.child(modal_action(
+        "update-cancel",
+        bi(lang, "取消", "Cancel"),
+        theme.muted,
+        theme.foreground,
+        |app: &mut QraftApp, _tx: &mut rune::Tx| app.update_modal = false,
+    ));
     body = body.child(actions);
 
     let scrim = rune::el()
@@ -297,6 +265,7 @@ pub fn render(
                         .role("button")
                         .label(bi(lang, "关闭", "Close"))
                         .focusable(true)
+                        .press_on_return()
                         .size(24.0, 24.0)
                         .center()
                         .radius(4.0)
@@ -318,9 +287,42 @@ pub fn render(
     )
 }
 
+/// 模态动作按钮：可聚焦、Enter/Space 可激活，焦点环跟随主题。
+fn modal_action(
+    key: &'static str,
+    label: &'static str,
+    fill: rune::Color,
+    ink: rune::Color,
+    action: impl Fn(&mut QraftApp, &mut rune::Tx) + 'static,
+) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
+        .h(28.0)
+        .px(12.0)
+        .center()
+        .radius(6.0)
+        .fill(fill)
+        .cursor(rune::Cursor::Pointer)
+        .child(
+            rune::text(label.to_string())
+                .font(ui::small_medium())
+                .color(ink),
+        )
+        .on_press(action)
+}
+
 /// 更新失败/缺签名时的官方 Releases 回退入口（Tauri/GPUI 同口径）。
 fn releases_action(lang: Lang, theme: &Theme) -> El {
     row()
+        .key("update-releases")
+        .role("button")
+        .label(bi(lang, "打开 Releases", "Open Releases").to_string())
+        .focusable(true)
+        .press_on_return()
         .h(28.0)
         .px(12.0)
         .center()

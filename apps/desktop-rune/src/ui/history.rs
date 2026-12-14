@@ -143,7 +143,7 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
         if selected {
             item = item.fill(theme.primary.alpha(0.1));
         } else {
-            item = item.hover(theme.accent);
+            item = item.hover(theme.accent).press(theme.foreground.alpha(0.06));
         }
         list = list.child(item);
     }
