@@ -10,6 +10,7 @@
  * - CI：Windows / Linux / macOS 三个 GPUI job 都跑 fmt / clippy / test
  * - 发版标签：tag ↔ 6 处版本来源 ↔ 双更新日志（复用 verify-release-tag --skip-git）
  * - 发版流水线：release.yml 的 GPUI 六平台构建、打包命令、publish-extras 与校验和
+ * - Windows 安装器：NSI / 便携注册 / tauri.conf 的 40 个扩展名一致，流水线与预算已接线
  * - 交互动效：工具卡 200ms 悬停过渡、阴影端点与壳层按需刷新 Content
  * - 文档口径：便携版说明的工具数与注册表一致
  *
@@ -167,6 +168,8 @@ check('发版流水线 GPUI', () => {
 
   return 'tag 校验 + 6 平台矩阵 + 便携打包 + 发布资产 + SHA256SUMS';
 });
+
+check('Windows 安装器契约', () => runNode('check-gpui-installer.mjs'));
 
 check('便携版文档口径', () => {
   const readme = read('prd/gpui-migration/PORTABLE-README.md');
