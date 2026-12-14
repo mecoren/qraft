@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "source": "prd/gpui-migration/evidence/performance-gpui.md + 44-round23-verification.md + 50-round27-completion-plan.md",
+  "source": "prd/gpui-migration/evidence/performance-gpui.md + 44-round23-verification.md + 50-round27-completion-plan.md（第 26 轮 PDF 栅格化后 zip 实测 28.93MB）",
   "budget": {
     "exeMb": 90,
-    "zipMb": 28,
+    "zipMb": 32,
     "installerMb": 24,
     "startupMs": 550,
     "rssMb": 100,
@@ -11,7 +11,7 @@
   },
   "target": {
     "exeMb": 60,
-    "zipMb": 22,
+    "zipMb": 26,
     "installerMb": 20,
     "startupMs": 250,
     "rssMb": 80,
