@@ -394,14 +394,46 @@ jobs:
             --arch "${{ matrix.arch }}" \
             --out-dir extras/gpui
 
-      # 发布前硬门禁:exe/归档超过 scripts/gpui-budgets.json 的 budget 直接失败,
-      # 防止体积回退随 Release 发出去。
+      # Windows 追加未签名 NSIS 安装器;只写 HKCU,不抢默认打开方式。
+      - name: Install NSIS (Windows)
+        if: matrix.platform == 'windows'
+        shell: powershell
+        run: |
+          choco install nsis --no-progress -y
+
+      - name: Package GPUI Windows installer
+        if: matrix.platform == 'windows'
+        shell: powershell
+        run: |
+          $arch = if ('${{ matrix.arch }}' -eq 'x64') { 'Amd64' } else { 'Arm64' }
+          $candidates = @()
+          if (${env:ProgramFiles(x86)}) {
+            $candidates += Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          }
+          if ($env:ProgramFiles) {
+            $candidates += Join-Path $env:ProgramFiles 'NSIS\makensis.exe'
+          }
+          $makensis = $candidates | Where-Object { Test-Path -LiteralPath $_ } |
+            Select-Object -First 1
+          if (-not $makensis) {
+            $makensis = (Get-Command makensis -ErrorAction Stop).Source
+          }
+          & ./scripts/package-gpui-installer.ps1 -Arch $arch `
+            -Exe "apps/desktop-gpui/target/${{ matrix.rust-target }}/release/${{ matrix.bin }}" `
+            -Makensis $makensis -OutDir extras/gpui
+
+      # 发布前硬门禁:exe/归档/安装器超过 scripts/gpui-budgets.json 的 budget
+      # 直接失败,防止体积回退随 Release 发出去。
       - name: GPUI budgets
         run: |
           ARCHIVE=$(ls extras/gpui/Qraft-GPUI-*.zip extras/gpui/Qraft-GPUI-*.tar.gz 2>/dev/null | head -1)
+          INSTALLER=$(ls extras/gpui/Qraft-GPUI-*-Setup.exe 2>/dev/null | head -1)
+          EXTRA=()
+          if [ -n "$INSTALLER" ]; then EXTRA=(--installer "$INSTALLER"); fi
           node scripts/check-gpui-budgets.mjs \
             --exe "apps/desktop-gpui/target/${{ matrix.rust-target }}/release/${{ matrix.bin }}" \
             --zip "$ARCHIVE" \
+            "${EXTRA[@]}" \
             --strict
 
       - name: Upload GPUI artifact
@@ -555,7 +587,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          files=(extras/Qraft-GPUI-*.zip extras/Qraft-GPUI-*.tar.gz)
+          files=(extras/Qraft-GPUI-*.zip extras/Qraft-GPUI-*.tar.gz extras/Qraft-GPUI-*-Setup.exe)
           if [ ${#files[@]} -eq 0 ]; then
             echo "no GPUI assets to checksum"
             exit 0

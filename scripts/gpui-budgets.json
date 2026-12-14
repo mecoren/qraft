@@ -1,9 +1,10 @@
 {
   "version": 1,
-  "source": "prd/gpui-migration/evidence/performance-gpui.md + 44-round23-verification.md",
+  "source": "prd/gpui-migration/evidence/performance-gpui.md + 44-round23-verification.md + 50-round27-completion-plan.md",
   "budget": {
     "exeMb": 90,
     "zipMb": 28,
+    "installerMb": 24,
     "startupMs": 550,
     "rssMb": 100,
     "idleCpuPct": 1.0
@@ -11,6 +12,7 @@
   "target": {
     "exeMb": 60,
     "zipMb": 22,
+    "installerMb": 20,
     "startupMs": 250,
     "rssMb": 80,
     "idleCpuPct": 0.5

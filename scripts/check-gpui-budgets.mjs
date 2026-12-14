@@ -57,7 +57,7 @@ function check(name, actual, limit, unit) {
 if (!budget.budget || !budget.target) {
   throw new Error('gpui-budgets.json 缺少 budget / target');
 }
-for (const key of ['exeMb', 'zipMb', 'startupMs', 'rssMb', 'idleCpuPct']) {
+for (const key of ['exeMb', 'zipMb', 'installerMb', 'startupMs', 'rssMb', 'idleCpuPct']) {
   if (typeof budget.budget[key] !== 'number' || budget.budget[key] <= 0) {
     throw new Error(`gpui-budgets.json budget.${key} 非法`);
   }
@@ -85,6 +85,16 @@ if (zip) {
   }
 } else if (strict) {
   failures.push('--strict 需要 --zip');
+}
+
+const installer = arg('--installer');
+if (installer) {
+  const path = resolve(root, installer);
+  if (!existsSync(path)) {
+    if (strict) failures.push(`缺少 installer：${installer}`);
+  } else {
+    check('installer', mb(path), budget.budget.installerMb, 'MB');
+  }
 }
 
 const metricsPath = arg('--metrics');
@@ -122,10 +132,11 @@ for (const item of checks) {
 }
 console.log(
   `\n目标（非门禁）：exe ≤${budget.target.exeMb}MB · zip ≤${budget.target.zipMb}MB · ` +
-    `启动 ≤${budget.target.startupMs}ms · RSS ≤${budget.target.rssMb}MB · 空闲 CPU ≤${budget.target.idleCpuPct}%`,
+    `installer ≤${budget.target.installerMb}MB · 启动 ≤${budget.target.startupMs}ms · ` +
+    `RSS ≤${budget.target.rssMb}MB · 空闲 CPU ≤${budget.target.idleCpuPct}%`,
 );
 if (checks.length === 0) {
-  console.log('未提供 --exe / --zip / --metrics，仅校验预算文件。');
+  console.log('未提供 --exe / --zip / --installer / --metrics，仅校验预算文件。');
 }
 
 if (failures.length > 0) {
