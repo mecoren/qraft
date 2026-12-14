@@ -429,11 +429,10 @@ pub fn ensure_restored(app: &mut QraftApp) {
     if !drafts.tabs.is_empty() {
         for draft in drafts.tabs {
             let path = draft.path.as_ref().map(PathBuf::from);
-            // 草稿记录的是归一化后的 LF 正文；磁盘按草稿编码重读，避免编码漂移
-            // 让 saved 基准与草稿正文不可比。
-            let disk = path.as_ref().and_then(|path| {
-                read_text_file_with_encoding(path, draft.encoding.as_deref()).ok()
-            });
+            // 磁盘按实际编码重读（不强制草稿里的待保存编码）：只切了编码但
+            // 正文未改时，草稿 text 为空，必须拿到正确正文并把 saved_encoding
+            // 设为磁盘编码，待保存编码的差异由脏标记表达。
+            let disk = path.as_ref().and_then(|path| read_text_file(path).ok());
             let (text, saved, mtime, eol, encoding, saved_eol, saved_encoding) =
                 if let Some(disk) = disk {
                     // 草稿与磁盘不同 = 未保存修改；恢复草稿，脏标记保持。
