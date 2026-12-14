@@ -49,9 +49,26 @@ where
 {
     move |menu, window, cx| {
         context_menu_open_changed(true, cx);
-        // 菜单实体释放即关闭。订阅只在菜单生命周期内有效；泄漏一个小注册，
-        // 避免再引入一套按实体清理的全局表（菜单按用户手势打开，量级有限）。
-        std::mem::forget(cx.on_release(|_, cx| context_menu_open_changed(false, cx)));
+
+        // 菜单关闭以 `DismissEvent` 为准（Esc / 点击外部）；实体被替换或窗口关闭
+        // 时 `on_release` 兜底。两者用一次性标记去重：dismiss 后实体仍被
+        // `ContextMenu` 持有到下次打开，释放回调可能晚到。
+        let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let dismiss_closed = closed.clone();
+        let entity = cx.entity();
+        let dismiss_sub = window.subscribe(&entity, cx, move |_, _: &gpui::DismissEvent, _, cx| {
+            if !dismiss_closed.replace(true) {
+                context_menu_open_changed(false, cx);
+            }
+        });
+        let release_sub = cx.on_release(move |_, cx| {
+            if !closed.replace(true) {
+                context_menu_open_changed(false, cx);
+            }
+        });
+        // 订阅只覆盖菜单生命周期；泄漏一个小注册，避免新增全局实体清理表。
+        std::mem::forget(dismiss_sub);
+        std::mem::forget(release_sub);
         build(menu, window, cx)
     }
 }

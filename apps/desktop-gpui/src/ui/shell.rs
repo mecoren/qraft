@@ -6797,6 +6797,36 @@ mod tests {
                 .try_find("editor-menu-shortcut-hint")
                 .expect("保存菜单项应显示快捷键提示");
             assert_eq!(hint.label(), Some("Ctrl+S"));
+            // 菜单打开期间 Tooltip 延迟被拉长，避免提示盖在菜单上。
+            assert!(
+                gpui::component::tooltip::TooltipDefaults::global(cx).show_delay()
+                    > std::time::Duration::from_millis(500)
+            );
+        });
+
+        // 点击菜单外关闭：菜单实体释放后恢复默认 Tooltip 延迟。
+        visual.simulate_click(
+            gpui::point(gpui::px(600.), gpui::px(600.)),
+            gpui::Modifiers::default(),
+        );
+        visual.run_until_parked();
+        // 再画两帧，让上一帧持有点的菜单实体真正释放。
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("editor-menu-shortcut-hint").is_none(),
+                "点击菜单外应关闭菜单"
+            );
+        });
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            assert_eq!(
+                gpui::component::tooltip::TooltipDefaults::global(cx).show_delay(),
+                gpui::component::tooltip::TooltipDefaults::new().show_delay()
+            );
         });
     }
 
