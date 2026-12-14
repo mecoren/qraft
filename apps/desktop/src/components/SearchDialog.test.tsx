@@ -312,7 +312,7 @@ describe('SearchDialog 文本模式', () => {
 
 describe('SearchDialog 文本模式匹配选项(Aa/整词/正则)', () => {
   /** 打开面板并输入查询,等待防抖出结果 */
-  async function typeQuery(user: UserEvent, q: string) {
+  async function typeQuery(q: string) {
     typeInto(screen.getByPlaceholderText(/搜索编辑器文本/), q);
   }
 
@@ -338,7 +338,7 @@ describe('SearchDialog 文本模式匹配选项(Aa/整词/正则)', () => {
     setTabs([makeTab('tab-a', 'notes.txt', 'Hello world\nhello again')]);
     const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
-    await typeQuery(user, 'hello');
+    await typeQuery('hello');
     // 默认大小写不敏感:两行均命中
     expect(await screen.findByRole('option', { name: /hello again/ })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /Hello world/ })).toBeInTheDocument();
@@ -359,7 +359,7 @@ describe('SearchDialog 文本模式匹配选项(Aa/整词/正则)', () => {
     setTabs([makeTab('tab-a', 'notes.txt', 'foo bar\nfoobar\nfoo.')]);
     const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
-    await typeQuery(user, 'foo');
+    await typeQuery('foo');
     // 默认三行全命中
     expect((await screen.findAllByRole('option')).length).toBe(3);
 
@@ -376,7 +376,7 @@ describe('SearchDialog 文本模式匹配选项(Aa/整词/正则)', () => {
     setTabs([makeTab('tab-a', 'notes.txt', 'v1.2.3\nno match')]);
     const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
-    await typeQuery(user, 'v\\d+');
+    await typeQuery('v\\d+');
     // 默认子串模式:查询含反斜杠无命中；waitFor 必须等「持续为空」，
     // 否则会拿到输入中途 `v` 的瞬时命中（queryByRole 返回 null 也算完成）。
     await waitFor(() => {
@@ -416,7 +416,7 @@ describe('SearchDialog 文本模式匹配选项(Aa/整词/正则)', () => {
     setTabs([makeTab('tab-a', 'notes.txt', 'hello world\nHello there')]);
     const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
-    await typeQuery(user, 'hello');
+    await typeQuery('hello');
     // 默认不区分大小写:两行均命中
     expect(await screen.findByRole('option', { name: /hello world/ })).toBeInTheDocument();
 
