@@ -2,7 +2,7 @@
  * SearchDialog 交互测试 —— 打开/过滤/选择跳转/关闭。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { SearchDialog } from './SearchDialog';
 import { useSearchStore } from '@/store/searchStore';
@@ -10,6 +10,10 @@ import { useUiStore } from '@/store/uiStore';
 import { useEditorWorkspaceStore } from '@/tools/code-editor-workspace/useEditorWorkspaceStore';
 import { MATCH_BATCH_SIZE } from '@/lib/editor-text-search';
 import type { EditorTab } from '@/tools/code-editor-workspace/schema';
+
+// 全量索引 + 并发负载下，防抖后的过滤/渲染可能超过默认 1s 异步窗口；
+// 10s 只影响失败用例的等待时长，通过的用例仍立即返回。
+configure({ asyncUtilTimeout: 10000 });
 
 /** 构造最小合法 Tab */
 function makeTab(id: string, title: string, content: string): EditorTab {
@@ -54,6 +58,17 @@ async function switchToFeature(user: UserEvent) {
   await user.click(screen.getByRole('button', { name: '功能' }));
 }
 
+/**
+ * 一次性写入受控输入值。
+ *
+ * 全量索引下逐字 `userEvent.type` 会让每个字符触发一次全量过滤与重渲染，
+ * 慢机/并发运行时 20s 超时仍会被击穿；这里用单次 change 事件表达同一语义。
+ */
+function typeInto(target: HTMLElement, value: string) {
+  target.focus();
+  fireEvent.change(target, { target: { value } });
+}
+
 describe('SearchDialog', () => {
   it('打开时展示搜索输入框与分组结果', async () => {
     const user = userEvent.setup();
@@ -70,7 +85,7 @@ describe('SearchDialog', () => {
     const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
     await switchToFeature(user);
-    await user.type(screen.getByPlaceholderText(/搜索/), 'base64');
+    typeInto(screen.getByPlaceholderText(/搜索/), 'base64');
     // 防抖 80ms 后无关结果消失
     await waitFor(() => {
       expect(screen.queryByText('JSON 格式化器')).not.toBeInTheDocument();
@@ -83,7 +98,7 @@ describe('SearchDialog', () => {
     const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
     await switchToFeature(user);
-    await user.type(screen.getByPlaceholderText(/搜索/), '不存在的关键字zzzz');
+    typeInto(screen.getByPlaceholderText(/搜索/), '不存在的关键字zzzz');
     // 防抖 80ms + 全量测试并发下可能较慢,放宽等待超时避免 flaky
     expect(
       await screen.findByText(/未找到匹配/, undefined, { timeout: 10000 }),
@@ -95,7 +110,7 @@ describe('SearchDialog', () => {
     const onOpenChange = vi.fn();
     render(<SearchDialog open onOpenChange={onOpenChange} />);
     await switchToFeature(user);
-    await user.type(screen.getByPlaceholderText(/搜索/), 'base64');
+    typeInto(screen.getByPlaceholderText(/搜索/), 'base64');
     await user.click((await screen.findAllByText('Base64 转换器'))[0]);
     expect(useSearchStore.getState().target).toEqual({ view: 'tool', toolId: 'base64_codec' });
     expect(onOpenChange).toHaveBeenCalledWith(false);
@@ -107,7 +122,7 @@ describe('SearchDialog', () => {
     const onOpenChange = vi.fn();
     render(<SearchDialog open onOpenChange={onOpenChange} />);
     await switchToFeature(user);
-    await user.type(screen.getByPlaceholderText(/搜索/), '快捷键');
+    typeInto(screen.getByPlaceholderText(/搜索/), '快捷键');
     await waitFor(() => {
       expect(screen.getAllByText('快捷键').length).toBeGreaterThan(0);
     });
@@ -127,7 +142,7 @@ describe('SearchDialog', () => {
     render(<SearchDialog open onOpenChange={onOpenChange} />);
     await switchToFeature(user);
     const input = screen.getByPlaceholderText(/搜索/);
-    await user.type(input, 'json');
+    typeInto(input, 'json');
     // 等待防抖完成、列表过滤稳定:全量列表中的无关结果消失后 items 不再重排,
     // 避免 ArrowDown 选中后因防抖重渲染清空 cmdk 选中态
     await waitFor(() => {
@@ -151,7 +166,7 @@ describe('SearchDialog', () => {
     const input = screen.getByPlaceholderText(/搜索/);
     // 打开即有全量结果,但不应有任何项被高亮(焦点留在搜索框)
     expect(document.querySelector('[aria-selected="true"]')).toBeNull();
-    await user.type(input, 'json');
+    typeInto(input, 'json');
     await waitFor(() => {
       expect(screen.queryByText('Base64 转换器')).not.toBeInTheDocument();
     });
@@ -205,10 +220,9 @@ describe('SearchDialog 文本模式', () => {
       makeTab('tab-a', 'notes.txt', 'hello world\nfind me'),
       makeTab('tab-b', 'code.ts', 'x'),
     ]);
-    const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
     const input = screen.getByPlaceholderText(/搜索编辑器文本/);
-    await user.type(input, 'find');
+    typeInto(input, 'find');
     // 文件名分组出现(分组 heading)
     expect(await screen.findByText('notes.txt')).toBeInTheDocument();
     // 匹配行作为 option 出现(行内文本被高亮片段拆分,用 accessible name 聚合匹配)
@@ -224,7 +238,7 @@ describe('SearchDialog 文本模式', () => {
     const user = userEvent.setup();
     const onOpenChange = vi.fn();
     render(<SearchDialog open onOpenChange={onOpenChange} />);
-    await user.type(screen.getByPlaceholderText(/搜索编辑器文本/), 'find');
+    typeInto(screen.getByPlaceholderText(/搜索编辑器文本/), 'find');
     await user.click(await screen.findByRole('option', { name: /find me/ }));
     expect(useSearchStore.getState().target).toMatchObject({
       view: 'tool',
@@ -238,9 +252,8 @@ describe('SearchDialog 文本模式', () => {
   it('海量命中时截断展示并提示(徽标显示 前 X / Y 行)', async () => {
     const lines = Array.from({ length: MATCH_BATCH_SIZE + 10 }, (_, i) => `find line ${i}`);
     setTabs([makeTab('big', 'big.txt', lines.join('\n'))]);
-    const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
-    await user.type(screen.getByPlaceholderText(/搜索编辑器文本/), 'find');
+    typeInto(screen.getByPlaceholderText(/搜索编辑器文本/), 'find');
     // 分组徽标展示「前 上限 / 总数 行」
     expect(
       await screen.findByText(`前 ${MATCH_BATCH_SIZE} / ${lines.length} 行`),
@@ -256,7 +269,7 @@ describe('SearchDialog 文本模式', () => {
     setTabs([makeTab('big', 'big.txt', lines.join('\n'))]);
     const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
-    await user.type(screen.getByPlaceholderText(/搜索编辑器文本/), 'find');
+    typeInto(screen.getByPlaceholderText(/搜索编辑器文本/), 'find');
     expect(await screen.findByRole('option', { name: /find line 49/ })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /点击加载后续 50 行/ }));
@@ -272,7 +285,7 @@ describe('SearchDialog 文本模式', () => {
     setTabs([makeTab('big', 'big.txt', lines.join('\n'))]);
     const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
-    await user.type(screen.getByPlaceholderText(/搜索编辑器文本/), 'find');
+    typeInto(screen.getByPlaceholderText(/搜索编辑器文本/), 'find');
 
     await user.click(await screen.findByRole('button', { name: /点击加载后续 50 行/ }));
     expect(await screen.findByRole('option', { name: /find line 99/ })).toBeInTheDocument();
@@ -286,7 +299,7 @@ describe('SearchDialog 文本模式', () => {
     setTabs([makeTab('huge', 'huge.txt', lines.join('\n'))]);
     const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
-    await user.type(screen.getByPlaceholderText(/搜索编辑器文本/), 'find');
+    typeInto(screen.getByPlaceholderText(/搜索编辑器文本/), 'find');
 
     for (let i = 0; i < 3; i++) {
       await user.click(await screen.findByRole('button', { name: /点击加载后续 50 行/ }));
@@ -300,7 +313,7 @@ describe('SearchDialog 文本模式', () => {
 describe('SearchDialog 文本模式匹配选项(Aa/整词/正则)', () => {
   /** 打开面板并输入查询,等待防抖出结果 */
   async function typeQuery(user: UserEvent, q: string) {
-    await user.type(screen.getByPlaceholderText(/搜索编辑器文本/), q);
+    typeInto(screen.getByPlaceholderText(/搜索编辑器文本/), q);
   }
 
   it('默认关闭三枚切换钮,点击后进入激活态(aria-pressed)', async () => {
@@ -429,7 +442,7 @@ describe('SearchDialog 正则模式非法输入提示', () => {
     const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
     // [ 需以键盘描述符转义输入,避免 userEvent 把它当作修饰符标签解析
-    await user.type(screen.getByPlaceholderText(/搜索编辑器文本/), 'x{[}unclosed');
+    typeInto(screen.getByPlaceholderText(/搜索编辑器文本/), 'x{[}unclosed');
     // 子串模式下「[unclosed」就是普通文本,无命中 → 未找到提示
     expect(
       await screen.findByText(/未找到匹配/, undefined, { timeout: 10000 }),
@@ -447,13 +460,13 @@ describe('SearchDialog 正则模式非法输入提示', () => {
     render(<SearchDialog open onOpenChange={() => {}} />);
     const regexBtn = screen.getByRole('button', { name: '正则表达式' });
     await user.click(regexBtn);
-    await user.type(screen.getByPlaceholderText(/搜索编辑器文本/), '(');
+    typeInto(screen.getByPlaceholderText(/搜索编辑器文本/), '(');
     // 防抖后正则钮描红(text-destructive)
     await waitFor(() => {
       expect(regexBtn.className).toContain('text-destructive');
     });
     // 补全右括号 → 合法,描红消失且出现命中
-    await user.type(screen.getByPlaceholderText(/搜索编辑器文本/), ')');
+    typeInto(screen.getByPlaceholderText(/搜索编辑器文本/), '()');
     await waitFor(() => {
       expect(regexBtn.className).not.toContain('text-destructive');
     });
@@ -465,7 +478,7 @@ describe('SearchDialog 跨文件查找替换', () => {
     setTabs([makeTab('tab-a', 'notes.txt', 'foo bar foo')]);
     const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
-    await user.type(screen.getByPlaceholderText(/搜索编辑器文本/), 'foo');
+    typeInto(screen.getByPlaceholderText(/搜索编辑器文本/), 'foo');
     // 初始不渲染替换栏;展开替换栏(先展开,分组标题按钮随 replaceOpen 出现)
     expect(screen.queryByTestId('search-replace-bar')).not.toBeInTheDocument();
     await user.click(screen.getByTestId('search-toggle-replace'));
@@ -475,7 +488,7 @@ describe('SearchDialog 跨文件查找替换', () => {
       expect(screen.getByTestId('search-replace-file-tab-a')).toBeInTheDocument();
     });
     // 输入替换文本 → 全部替换
-    await user.type(screen.getByTestId('search-replace-input'), 'qux');
+    typeInto(screen.getByTestId('search-replace-input'), 'qux');
     await user.click(screen.getByTestId('search-replace-all'));
     // 内容写回 store(setTabContent,标 dirty)
     await waitFor(() => {
@@ -490,9 +503,9 @@ describe('SearchDialog 跨文件查找替换', () => {
     setTabs([makeTab('tab-a', 'a.txt', 'foo here'), makeTab('tab-b', 'b.txt', 'foo there')]);
     const user = userEvent.setup();
     render(<SearchDialog open onOpenChange={() => {}} />);
-    await user.type(screen.getByPlaceholderText(/搜索编辑器文本/), 'foo');
+    typeInto(screen.getByPlaceholderText(/搜索编辑器文本/), 'foo');
     await user.click(screen.getByTestId('search-toggle-replace'));
-    await user.type(screen.getByTestId('search-replace-input'), 'X');
+    typeInto(screen.getByTestId('search-replace-input'), 'X');
     await waitFor(() => {
       expect(screen.getByTestId('search-replace-file-tab-a')).toBeInTheDocument();
     });
