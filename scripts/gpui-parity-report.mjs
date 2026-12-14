@@ -100,9 +100,10 @@ ${parityOutput}
 | 版本单一来源 | \`package.json\` + 根 \`Cargo.toml\` + 2 个 app \`Cargo.toml\` + \`tauri.conf.json\` + \`desktop-rune/Cargo.toml\` 六处一致 |
 | tag 前置门禁 | \`verify-release-tag.mjs\`：tag 格式、六处版本、双更新日志、tag 在 \`origin/main\` 祖先 |
 | 多平台构建 | GPUI 六平台矩阵（Windows / Linux / macOS × x64 / arm64） |
-| 打包 | 便携归档 \`Qraft-GPUI-<ver>-<Platform>-<Arch>.zip|.tar.gz\`，含二进制 + README + VERSION |
-| 发布资产 | \`publish-extras\` 追加 \`qraft-gpui-*\`、\`Qraft-GPUI-<ver>-SHA256SUMS.txt\` |
-| 预算门禁 | \`check-gpui-budgets.mjs\` 在 release 构建后校验 exe / 归档体积 |
+| 打包 | 便携归档 \`Qraft-GPUI-<ver>-<Platform>-<Arch>.zip|.tar.gz\`（二进制 + README + VERSION）；Windows 追加未签名 \`Qraft-GPUI-<ver>-Windows-<Arch>-Setup.exe\` |
+| Windows 安装器 | NSIS：开始菜单/卸载快捷方式、HKCU \`OpenWithProgids\` 40 扩展名；\`check-gpui-installer.mjs\` 拒绝三处漂移 |
+| 发布资产 | \`publish-extras\` 追加 \`qraft-gpui-*\`、\`Qraft-GPUI-<ver>-SHA256SUMS.txt\`（含安装器） |
+| 预算门禁 | \`check-gpui-budgets.mjs\` 在 release 构建后校验 exe / 归档 / 安装器体积 |
 | 灰度 / 回滚 | 沿用 \`prd/14-build-and-distribution.md\`：canary / stable manifest；旧 manifest 覆盖回滚 |
 | 定期复核 | 本报告每周生成，job summary + artifact 保留 30 天 |
 
@@ -111,8 +112,8 @@ ${parityOutput}
 - 布局与信息架构以 Qraft Tauri+React 为基准；Argus 的任务管理器业务页面与顶部页签导航不复刻。
 - 组件工艺 / 动效 / 性能以 Argus 钉住的 \`gpui-kit = 0.12.0\` / \`gpui-pre = 0.3.15\` 为基准；未升级 0.13。
 - 图标悬停动效覆盖工具卡；侧栏行与工具页图标保持 hover 就地填色，避免重建缓存视图。
-- macOS / Linux 仅由 CI 真编与 \`cargo test\` 验证；GPUI 不提供独立安装器 / 签名 / 公证。
-- PDF 页面渲染、Office 版式、Markdown WYSIWYG、编辑器 LSP 等按 CAP 决策降级或砍掉。
+- macOS / Linux 仅由 CI 真编与 \`cargo test\` 验证；Windows 提供未签名 NSIS 安装器，代码签名与公证未进入。
+- PDF 已支持当前页位图预览与逐页文本，仍不支持表单/批注/合并拆分；Office 支持 docx 段落编辑另存，仍不还原版式；Markdown WYSIWYG、完整 HTML 块、行内公式与编辑器 LSP 按 CAP 决策降级或砍掉。
 
 ---
 

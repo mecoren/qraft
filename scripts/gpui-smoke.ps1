@@ -3,7 +3,7 @@ param(
   [int]$TimeoutSeconds = 12
 )
 
-# 43 工具 release 冒烟：逐个以 QRAFT_GPUI_TOOL=<id> 启动，等待主窗口句柄后退出。
+# 目录工具 release 冒烟：逐个以 QRAFT_GPUI_TOOL=<id> 启动，等待主窗口句柄后退出。
 # 单实例互斥：每个工具启动前先结束上一轮进程；prefs 指向临时文件，避免污染用户偏好。
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot

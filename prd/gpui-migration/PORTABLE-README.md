@@ -22,6 +22,13 @@ Windows 同时提供便携 zip 与未签名 NSIS 安装器；Linux / macOS 使�
    - `editor-workspace.json`：编辑器 Tab/文件夹/未保存草稿（单 Tab 最多 20 万字符）。
    - `.window-state.json`：窗口位置与尺寸（与 Tauri 共用读写格式）。
 
+## Windows 安装
+
+1. 运行 `Qraft-GPUI-<ver>-Windows-<Arch>-Setup.exe`（未签名，SmartScreen 可选择「更多信息 → 仍要运行」）。
+2. 默认安装到 `%LOCALAPPDATA%\Qraft GPUI`，创建开始菜单快捷方式与卸载项；文件关联只登记「打开方式」，不抢占系统默认程序。
+3. 升级：直接运行新版本 Setup.exe 覆盖安装；`config.json`、`history.jsonl` 与 GPUI 偏好保留。
+4. 卸载：设置 → 应用 → Qraft GPUI，或开始菜单卸载快捷方式；只删除程序与本次写入的注册表值，不删除用户数据。
+
 ## 发布资产（GitHub Releases）
 
 每个 tag 除 Tauri 安装包外，还附带 GPUI 原生壳归档（文件平铺，解压即用）与 Windows 安装器：

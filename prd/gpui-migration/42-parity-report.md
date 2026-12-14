@@ -90,16 +90,18 @@
 
 | 项 | 结果 |
 | -- | ---- |
-| `cargo test`（GPUI） | **581 passed / 0 failed**（第二十五轮新增 10 个动效测试） |
+| `cargo test`（GPUI） | **586 passed / 0 failed** ×2（第二十七轮终门禁） |
 | `cargo clippy` / `fmt`（GPUI） | 全部通过 |
-| 46 工具真实进程冒烟 ×2 | `TOTAL 46 FAIL 0` ×2（第二十五轮最终二进制） |
-| 首帧 / 外部可见 | **319 / 357 / 358 ms** / 415 / 312 / 326 ms（三轮；首帧阈值 ≤550ms） |
-| RSS / 空闲 CPU | **78.7 / 77.9 / 77.8 MB** / 0.31 / 0 / 0%（阈值 ≤100MB / ≤1%） |
-| 悬停逐帧刷新 | 指针移入工具卡后 Frame trace 记录 Content 区域 26 次重绘，其余区域不重绘 |
-| 工具卡图标动效 | 悬停进入播放一次 `Motion::of(icon)`，播完回 `Pose::REST`；离开后按自己的时钟走完；减少动效直接静止 |
-| 真实进程悬停对照 | `r25-welcome-rest.png` / `r25-welcome-hover-early.png` / `r25-welcome-hover.png`（图标 Pop + 上浮、描边、阴影、图标缩放） |
-| `pnpm test`（Tauri 前端全量） | 190/190 文件、2217/2217 用例通过（第二十三轮实测；本轮未改前端） |
-| 便携包 | `Qraft-GPUI-0.3.8-Windows-Amd64.zip` 24.8MB（第二十三轮实测；本轮无打包产物变更） |
+| 46 工具真实进程冒烟 ×2 | `TOTAL 46 FAIL 0` ×2（第二十七轮最终二进制） |
+| 首帧 / 外部可见 | 五轮中位 **376 ms** / **310 ms**（范围 363–470 / 282–388；首帧阈值 ≤550ms） |
+| RSS / 空闲 CPU | 中位 **77.8 MB** / **0.16%**（阈值 ≤100MB / ≤1%） |
+| Windows 安装器 | `Qraft-GPUI-0.3.8-Windows-Amd64-Setup.exe` **20.74MB**；`7z` 含 `qraft-gpui.exe` + `uninstall.exe` |
+| 安装器体积门禁 | `installerMb` 24MB 预算通过；exe 82.05MB ≤90MB；zip 28.93MB ≤32MB |
+| 悬停逐帧刷新 | 指针移入工具卡后 Frame trace 记录 Content 区域 26 次重绘，其余区域不重绘（第二十五轮） |
+| 工具卡图标动效 | 悬停进入播放一次 `Motion::of(icon)`，播完回 `Pose::REST`；离开后按自己的时钟走完；减少动效直接静止（第二十五轮） |
+| 真实进程悬停对照 | `r25-welcome-rest.png` / `r25-welcome-hover-early.png` / `r25-welcome-hover.png`（图标 Pop + 上浮、描边、阴影、图标缩放，第二十五轮） |
+| `pnpm test`（Tauri 前端全量） | **191/191 文件、2222/2222 用例通过**（默认并发空闲复跑，退出码 0） |
+| 便携包 | `Qraft-GPUI-0.3.8` zip **28.93MB**（SHA256 `19189fea…54ac97`） |
 
 ## 7. 未覆盖 / 已知边界
 
