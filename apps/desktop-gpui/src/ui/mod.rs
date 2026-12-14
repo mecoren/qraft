@@ -1,6 +1,8 @@
 //! 壳层视图与共享绘制件。
 
 use gpui::SharedString;
+use gpui::component::menu::PopupMenu;
+use gpui::component::tooltip::TooltipDefaults;
 
 pub mod about;
 pub mod extensions;
@@ -21,6 +23,74 @@ pub mod tool_card;
 pub mod tool_panel;
 pub mod tools;
 pub mod welcome;
+
+/// 菜单打开期间 Tooltip 的显示延迟。
+///
+/// Argus 在菜单打开时不让 hover 提示盖在菜单上（`frontend/menus.rs::in_the_way`）；
+/// gpui-component 的提示统一经 `TooltipOverlay` 的显示延迟调度，因此把全局
+/// `show_delay` 临时拉长即可，关闭后恢复默认 500ms。
+const MENU_TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// 当前打开的菜单（右键菜单按深度计数，下拉菜单只有一个）。
+#[derive(Default)]
+struct MenuPresence {
+    context_menus: usize,
+    dropdown_open: bool,
+}
+
+impl gpui::Global for MenuPresence {}
+
+/// 右键菜单构建闭包的包装：打开时抑制 Tooltip，菜单实体释放时恢复。
+pub fn gated_context_menu<F>(
+    build: F,
+) -> impl Fn(PopupMenu, &mut gpui::Window, &mut gpui::Context<PopupMenu>) -> PopupMenu + 'static
+where
+    F: Fn(PopupMenu, &mut gpui::Window, &mut gpui::Context<PopupMenu>) -> PopupMenu + 'static,
+{
+    move |menu, window, cx| {
+        context_menu_open_changed(true, cx);
+        // 菜单实体释放即关闭。订阅只在菜单生命周期内有效；泄漏一个小注册，
+        // 避免再引入一套按实体清理的全局表（菜单按用户手势打开，量级有限）。
+        std::mem::forget(cx.on_release(|_, cx| context_menu_open_changed(false, cx)));
+        build(menu, window, cx)
+    }
+}
+
+/// 右键菜单开合：按深度计数，嵌套菜单全部关闭后才恢复 Tooltip。
+pub fn context_menu_open_changed(open: bool, cx: &mut gpui::App) {
+    {
+        let presence = cx.default_global::<MenuPresence>();
+        presence.context_menus = if open {
+            presence.context_menus.saturating_add(1)
+        } else {
+            presence.context_menus.saturating_sub(1)
+        };
+    }
+    sync_tooltip_delay(cx);
+}
+
+/// 下拉菜单开合（同一时刻只有一个）。
+pub fn dropdown_menu_open_changed(open: bool, cx: &mut gpui::App) {
+    cx.default_global::<MenuPresence>().dropdown_open = open;
+    sync_tooltip_delay(cx);
+}
+
+/// 按「是否有菜单打开」切换全局 Tooltip 显示延迟。
+fn sync_tooltip_delay(cx: &mut gpui::App) {
+    let suppress = {
+        let presence = cx.default_global::<MenuPresence>();
+        presence.context_menus > 0 || presence.dropdown_open
+    };
+    let defaults = TooltipDefaults::global(cx);
+    let delay = if suppress {
+        MENU_TOOLTIP_DELAY
+    } else {
+        TooltipDefaults::new().show_delay()
+    };
+    if defaults.show_delay() != delay {
+        defaults.with_show_delay(delay).install(cx);
+    }
+}
 
 /// Lucide 图标路径（gpui-kit 内置资产，名字为 kebab-case）。
 pub fn icon_path(name: &str) -> SharedString {
@@ -54,4 +124,32 @@ pub fn kbd_chip(label: &'static str, theme: &gpui::component::Theme) -> gpui::An
         .text_size(px(10.))
         .child(label)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MENU_TOOLTIP_DELAY, context_menu_open_changed, dropdown_menu_open_changed};
+    use gpui::component::tooltip::TooltipDefaults;
+
+    #[gpui::test]
+    fn menus_suppress_tooltips_until_all_close(cx: &gpui::TestAppContext) {
+        cx.update(|cx| {
+            gpui::init(cx);
+            let base = TooltipDefaults::global(cx).show_delay();
+
+            dropdown_menu_open_changed(true, cx);
+            assert_eq!(TooltipDefaults::global(cx).show_delay(), MENU_TOOLTIP_DELAY);
+            dropdown_menu_open_changed(false, cx);
+            assert_eq!(TooltipDefaults::global(cx).show_delay(), base);
+
+            // 右键菜单按深度计数：嵌套菜单全部关闭才恢复。
+            context_menu_open_changed(true, cx);
+            context_menu_open_changed(true, cx);
+            assert_eq!(TooltipDefaults::global(cx).show_delay(), MENU_TOOLTIP_DELAY);
+            context_menu_open_changed(false, cx);
+            assert_eq!(TooltipDefaults::global(cx).show_delay(), MENU_TOOLTIP_DELAY);
+            context_menu_open_changed(false, cx);
+            assert_eq!(TooltipDefaults::global(cx).show_delay(), base);
+        });
+    }
 }

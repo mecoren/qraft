@@ -816,7 +816,8 @@ pub fn send_to_menu(
                 }
             }
             menu
-        });
+        })
+        .on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx));
 
     Some(trigger.into_any_element())
 }

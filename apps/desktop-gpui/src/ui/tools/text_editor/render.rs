@@ -15,7 +15,7 @@ use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt as _, Window, div, px,
 };
 
 use crate::i18n::{self, Lang};
@@ -445,9 +445,9 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
                         }
                     },
                 ))
-                .context_menu(move |menu, _window, _cx| {
+                .context_menu(crate::ui::gated_context_menu(move |menu, _window, _cx| {
                     sidebar_tab_menu(menu, entity.clone(), tab_id, selected_count)
-                })
+                }))
                 .child(div().flex_shrink_0().w(px(7.)).child(if tab.dirty {
                     div()
                         .size(px(6.))
@@ -613,7 +613,7 @@ fn folder_section(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> 
                         view.toggle_folder_row(click_path.clone(), is_dir, window, cx);
                     }
                 }))
-                .context_menu(move |menu, _window, _cx| {
+                .context_menu(crate::ui::gated_context_menu(move |menu, _window, _cx| {
                     tree_menu(
                         menu,
                         entity.clone(),
@@ -622,7 +622,7 @@ fn folder_section(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> 
                         is_dir,
                         is_root,
                     )
-                })
+                }))
                 .child(
                     Icon::empty()
                         .path(crate::ui::icon_path(if is_dir {
@@ -852,6 +852,7 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
         let title = tab.title.clone();
         let mut item = div()
             .id(SharedString::from(format!("editor-tab-{}", tab.id)))
+            .test_support()
             .relative()
             .flex_shrink_0()
             .h_full()
@@ -894,9 +895,9 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                     }
                 }),
             )
-            .context_menu(move |menu, _window, _cx| {
+            .context_menu(crate::ui::gated_context_menu(move |menu, _window, _cx| {
                 tab_context_menu(menu, entity.clone(), tab_id, index)
-            })
+            }))
             .child(
                 Icon::empty()
                     .path(crate::ui::icon_path(if tab.pinned {
@@ -1095,7 +1096,7 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                         ));
                     }
                     menu
-                }),
+                }).on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx)),
         );
     }
     bar.into_any_element()
@@ -1687,6 +1688,42 @@ fn menu_item(
     })
 }
 
+/// 带右对齐快捷键提示的菜单项（Tauri `ContextMenuShortcut` 同形）。
+fn menu_item_with_hint(
+    label: impl Into<SharedString>,
+    hint: &'static str,
+    entity: gpui::Entity<ToolView>,
+    action: impl Fn(&mut TextEditorView, &mut Window, &mut Context<ToolView>) + 'static,
+) -> PopupMenuItem {
+    let label = label.into();
+    PopupMenuItem::element(move |_, cx| {
+        let muted = cx.theme().muted_foreground;
+        div()
+            .flex()
+            .w_full()
+            .items_center()
+            .gap(px(12.))
+            .child(div().child(label.clone()))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("editor-menu-shortcut-hint")
+                    .test_support()
+                    .aria_label(hint)
+                    .text_size(px(11.))
+                    .text_color(muted)
+                    .child(hint),
+            )
+    })
+    .on_click(move |_, window, cx| {
+        entity.update(cx, |tool, cx| {
+            if let Some(view) = tool.text_editor_mut() {
+                action(view, window, cx);
+            }
+        });
+    })
+}
+
 fn tab_context_menu(
     mut menu: PopupMenu,
     entity: gpui::Entity<ToolView>,
@@ -1756,8 +1793,9 @@ fn tab_context_menu(
                 .disabled(true),
         )
         .separator()
-        .item(menu_item(
+        .item(menu_item_with_hint(
             i18n::t(lang, "tools.text_editor.save"),
+            "Ctrl+S",
             entity.clone(),
             move |view, window, cx| view.save_tab_by_id(tab_id, window, cx),
         ))
@@ -1800,8 +1838,9 @@ fn sidebar_tab_menu(
             entity.clone(),
             move |view, window, cx| view.request_close(tab_id, window, cx),
         ))
-        .item(menu_item(
+        .item(menu_item_with_hint(
             i18n::t(lang, "tools.text_editor.save"),
+            "Ctrl+S",
             entity,
             move |view, window, cx| view.save_tab_by_id(tab_id, window, cx),
         ));

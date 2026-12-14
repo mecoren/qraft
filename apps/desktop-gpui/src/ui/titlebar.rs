@@ -405,9 +405,11 @@ fn menu_button_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
                 !enabled,
             ))
         })
+        .on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
 }
 
 /// Markdown 编辑器「文件」菜单（对齐 Tauri `MarkdownEditor` 的 useToolMenus）。
+#[allow(clippy::too_many_lines)] // 单条菜单链：每个动作一个 item
 fn menu_button_markdown_file(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoElement {
     let lang = shell.lang();
     let muted = cx.theme().muted_foreground;
@@ -511,6 +513,7 @@ fn menu_button_markdown_file(shell: &QraftShell, cx: &Context<QraftShell>) -> im
                 ToolView::markdown_close,
             ))
         })
+        .on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
 }
 
 /// 文本编辑器「视图」菜单（Tauri 仅包含侧栏开关）。
@@ -602,6 +605,7 @@ fn menu_button_view(shell: &QraftShell, cx: &Context<QraftShell>) -> impl IntoEl
                 },
             ))
         })
+        .on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
 }
 
 /// 单个窗控按钮。命中区与图标都由平台负责，只有悬停/按下反馈是自绘的。

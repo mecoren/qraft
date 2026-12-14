@@ -493,6 +493,16 @@ pub enum WindowMode {
     Popout(&'static str),
 }
 
+/// 侧栏一行在方向键导航中的位置。
+///
+/// `list_index` 是侧栏滚动容器的直接子元素下标；底部入口与顶栏按钮不在
+/// 滚动容器内，为 `None`。
+#[derive(Clone)]
+pub struct SidebarNavItem {
+    pub focus_key: String,
+    pub list_index: Option<usize>,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct QraftShell {
     prefs: PrefsStore,
@@ -509,6 +519,8 @@ pub struct QraftShell {
     sidebar_transition: Option<(u64, f32)>,
     /// 侧栏/设置导航行的 Tab 焦点句柄（按稳定 key 缓存，避免每帧重建）。
     row_focus: std::cell::RefCell<HashMap<String, gpui::FocusHandle>>,
+    /// 侧栏可见行顺序（渲染期回填）：方向键导航与滚动定位。
+    sidebar_nav: std::cell::RefCell<Vec<SidebarNavItem>>,
     /// 侧栏搜索框；输入即过滤，Esc 清空（浮层关闭由 overlay 捕获）。
     search: Entity<InputState>,
     /// 命令面板搜索框；每次打开重置。
@@ -1031,6 +1043,7 @@ impl QraftShell {
             },
             sidebar_transition: None,
             row_focus: std::cell::RefCell::new(HashMap::new()),
+            sidebar_nav: std::cell::RefCell::new(Vec::new()),
             search,
             palette_input,
             search_query: String::new(),
@@ -1754,6 +1767,92 @@ impl QraftShell {
             .entry(key)
             .or_insert_with(|| cx.focus_handle().tab_stop(true))
             .clone()
+    }
+
+    /// 登记侧栏可见行顺序（每帧渲染期回填，方向键导航用）。
+    pub(crate) fn set_sidebar_nav(&self, items: Vec<SidebarNavItem>) {
+        *self.sidebar_nav.borrow_mut() = items;
+    }
+
+    /// 行内方向键（无修饰键）在侧栏可见行间移动焦点；返回是否已处理。
+    ///
+    /// 带 Ctrl/Alt/Shift 的组合留给行自身（如未来的批量选择），不参与导航。
+    pub(crate) fn row_navigates(
+        &self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.shift || modifiers.platform {
+            return false;
+        }
+        self.navigate_sidebar(&event.keystroke.key, window, cx)
+    }
+
+    /// 侧栏方向键导航：Up/Down/Home/End/PageUp/PageDown 在可见行间移动焦点。
+    ///
+    /// 语义对齐 Argus 列表：越界钳制不循环，移动后把行滚入可视区；返回
+    /// `false` 表示该键未处理，交给行的 Enter/Space/Tab 逻辑。
+    pub(crate) fn navigate_sidebar(
+        &self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !matches!(key, "up" | "down" | "home" | "end" | "pageup" | "pagedown") {
+            return false;
+        }
+        let items = self.sidebar_nav.borrow().clone();
+        if items.is_empty() {
+            return false;
+        }
+        let last = items.len() - 1;
+        let current = items.iter().position(|item| {
+            self.row_focus(item.focus_key.clone(), cx)
+                .is_focused(window)
+        });
+        // 焦点不在任何行上（例如刚点过空白处）：向下/翻页落在首行，向上落在末行。
+        let Some(index) = current else {
+            let index = match key {
+                "up" | "pageup" | "end" => last,
+                _ => 0,
+            };
+            self.focus_sidebar_row(&items[index], window, cx);
+            return true;
+        };
+        // 可视页步长：行高 32px + 2px 间距，留一行重叠便于上下文连续。
+        let page = {
+            let height = f32::from(self.sidebar_scroll.bounds().size.height);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            // 高度为非负像素，行数远小于 usize::MAX
+            let rows = (height / 34.).floor() as usize;
+            rows.saturating_sub(1).max(1)
+        };
+        let next = match key {
+            "up" => index.saturating_sub(1),
+            "down" => (index + 1).min(last),
+            "home" => 0,
+            "end" => last,
+            "pageup" => index.saturating_sub(page),
+            _ => (index + page).min(last),
+        };
+        self.focus_sidebar_row(&items[next], window, cx);
+        true
+    }
+
+    /// 聚焦侧栏行并把滚动容器内的行滚入可视区。
+    fn focus_sidebar_row(
+        &self,
+        item: &SidebarNavItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = self.row_focus(item.focus_key.clone(), cx);
+        window.focus(&handle, cx);
+        if let Some(index) = item.list_index {
+            self.sidebar_scroll.scroll_to_item(index);
+        }
     }
 
     /// 当前工具是否有独立窗口打开（主窗据此显示占位并让出实体渲染权）。
@@ -5723,9 +5822,18 @@ pub fn apply_theme(cx: &mut gpui::App, palette: PaletteId) {
     set!(title_bar, "sidebar");
     set!(title_bar_border, "border");
 
-    // 滚动条：Tauri `--scrollbar-slider-*`（12% / 20% / 27% 黑或白）；
-    // 尺寸/显隐对齐 Argus：10px 槽、4px 圆角滑块（hover/active 6px）、
-    // 最短 17px、常显无淡出。
+    if let Some(color) = theme::token(palette, "scrollbar-slider-bg") {
+        t.scrollbar = color;
+    }
+    gpui::base::Theme::global_mut(cx).scrollbar = scrollbar_theme(palette);
+    Theme::sync_base(cx);
+}
+
+/// 滚动条主题：Tauri `--scrollbar-slider-*` 颜色 + Argus 尺寸与常显。
+///
+/// 尺寸/显隐对齐 Argus：10px 槽、4px 圆角滑块（hover/active 6px）、最短
+/// 17px、常显无淡出；从 `apply_theme` 拆出以控制主题函数长度。
+fn scrollbar_theme(palette: PaletteId) -> gpui::base::ScrollbarTheme {
     let mut styles = gpui::base::ScrollbarStyles::default()
         .track(|track| track.width(px(10.)))
         .track_hover(|track| track.width(px(10.)))
@@ -5760,10 +5868,7 @@ pub fn apply_theme(cx: &mut gpui::App, palette: PaletteId) {
     if let Some(color) = theme::token(palette, "scrollbar-slider-active-bg") {
         styles = styles.thumb_active(move |thumb| thumb.bg(color));
     }
-    if let Some(color) = theme::token(palette, "scrollbar-slider-bg") {
-        t.scrollbar = color;
-    }
-    gpui::base::Theme::global_mut(cx).scrollbar = gpui::base::ScrollbarTheme::new()
+    gpui::base::ScrollbarTheme::new()
         .with_mode(gpui::base::ScrollbarMode::Always)
         .with_motion(
             gpui::base::ScrollbarMotion::default()
@@ -5771,8 +5876,7 @@ pub fn apply_theme(cx: &mut gpui::App, palette: PaletteId) {
                 .with_exit(Duration::ZERO)
                 .with_expand(Duration::ZERO),
         )
-        .with_styles(styles);
-    Theme::sync_base(cx);
+        .with_styles(styles)
 }
 
 /// 供视图读取当前语言；避免每个 view 重复传 Lang。
@@ -6567,6 +6671,132 @@ mod tests {
                 .read(cx)
                 .row_focus("sidebar-nav-sidebar-all-tools", cx);
             assert_eq!(focused, first_row, "first Tab stop should be 所有工具");
+        });
+    }
+
+    #[gpui::test]
+    fn sidebar_arrow_keys_move_focus_and_clamp(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let first = shell
+                .read(cx)
+                .row_focus("sidebar-nav-sidebar-all-tools", cx);
+            window.focus(&first, cx);
+        });
+
+        // Down：所有工具 → 固定文本编辑器。
+        cx.simulate_keystrokes(any, "down");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("down 应移动焦点");
+            assert_eq!(
+                focused,
+                shell
+                    .read(cx)
+                    .row_focus("sidebar-nav-sidebar-text-editor", cx)
+            );
+        });
+
+        // End：最后一行是底部「关于」。
+        cx.simulate_keystrokes(any, "end");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("end 应移动焦点");
+            assert_eq!(
+                focused,
+                shell.read(cx).row_focus("sidebar-footer-sidebar-about", cx)
+            );
+        });
+
+        // 末行继续 Down：钳制不越界。
+        cx.simulate_keystrokes(any, "down");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("焦点应保持在末行");
+            assert_eq!(
+                focused,
+                shell.read(cx).row_focus("sidebar-footer-sidebar-about", cx)
+            );
+        });
+
+        // Home：回到首行；PageDown 再落到末行（可视页步进后钳制）。
+        cx.simulate_keystrokes(any, "home");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("home 应移动焦点");
+            assert_eq!(
+                focused,
+                shell
+                    .read(cx)
+                    .row_focus("sidebar-nav-sidebar-all-tools", cx)
+            );
+        });
+        cx.simulate_keystrokes(any, "pagedown");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("pagedown 应移动焦点");
+            assert_eq!(
+                focused,
+                shell.read(cx).row_focus("sidebar-footer-sidebar-about", cx)
+            );
+        });
+        cx.simulate_keystrokes(any, "pageup");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("pageup 应移动焦点");
+            assert_eq!(
+                focused,
+                shell
+                    .read(cx)
+                    .row_focus("sidebar-nav-sidebar-all-tools", cx)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn editor_tab_menu_shows_save_shortcut_hint(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| view.editor_new_tab(window, cx));
+            window.draw(cx).clear(cx);
+        });
+
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+        let center = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("editor-tab-1")
+                .expect("editor tab")
+                .bounds()
+                .center()
+        });
+
+        // 右键在 Tab 上：菜单在 deferred 回调里构建，下一帧绘制出来。
+        visual.simulate_mouse_down(center, gpui::MouseButton::Right, gpui::Modifiers::default());
+        visual.simulate_mouse_up(center, gpui::MouseButton::Right, gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let hint = window
+                .try_find("editor-menu-shortcut-hint")
+                .expect("保存菜单项应显示快捷键提示");
+            assert_eq!(hint.label(), Some("Ctrl+S"));
         });
     }
 

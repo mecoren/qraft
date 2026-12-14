@@ -1876,7 +1876,7 @@ fn render_tab(
                 }
             }),
         )
-        .context_menu(move |menu, _window, _cx| {
+        .context_menu(crate::ui::gated_context_menu(move |menu, _window, _cx| {
             let rename_entity = menu_entity.clone();
             let rename_id = menu_id.clone();
             let pin_entity = menu_entity.clone();
@@ -1917,7 +1917,7 @@ fn render_tab(
                     },
                 ),
             )
-        })
+        }))
         .child(
             div()
                 .flex()
