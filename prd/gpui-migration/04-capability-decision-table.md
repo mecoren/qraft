@@ -12,8 +12,8 @@
 | ID | 能力 | Tauri 现状（证据） | 建议决策 | 替代工作量 | 用户选择 |
 | -- | ---- | ------------------ | -------- | ---------- | -------- |
 | CAP-01 | 代码编辑器（Monaco 全家桶） | `apps/desktop/src/components/ui/code-editor.tsx`(1266 行)、`apps/desktop/src/tools/code-editor-workspace/`(15,045 行生产码)、`apps/desktop/src/components/text-diff/` | **重建核心 + 降级高级特性**（见 §1 子矩阵） | 大（M4+M6，约 6–8 批） | ☑ 同意（2026-12-04） |
-| CAP-02 | PDF 编辑器 | `apps/desktop/src/tools/pdf/`(3,154 行) + `pdfjs-dist`/`pdf-lib`（`package.json:102-103`） | **降级**：首版只读信息/文本/页面导航；渲染与编辑进 M7 决策 | 中（降级 ~1 批；完整重建 +2–3 批 + pdfium 二进制） | ☑ 砍掉工具入口（2026-12-04） |
-| CAP-03 | Office 编辑器（docx/xlsx/pptx） | `apps/desktop/src/tools/office/`(1,610 行) + `docx-preview`/`@e965/xlsx`（`package.json:87,36`） | **降级为只读数据视图**：xlsx/csv→虚拟表格、docx→段落文本、pptx→大纲文本；不渲染版式 | 中（~1–2 批） | ☑ 砍掉工具入口（2026-12-04） |
+| CAP-02 | PDF 编辑器 | `apps/desktop/src/tools/pdf/`(3,154 行) + `pdfjs-dist`/`pdf-lib`（`package.json:102-103`） | **降级**：只读元数据/逐页文本/当前页位图；按范围提取页、合并多文件已恢复；表单/标注编辑未做 | 中（降级 ~1 批；完整重建 +2–3 批 + pdfium 二进制） | ☑ 恢复只读 + 提取/合并（2026-12-14 第 28 轮） |
+| CAP-03 | Office 编辑器（docx/xlsx/pptx） | `apps/desktop/src/tools/office/`(1,610 行) + `docx-preview`/`@e965/xlsx`（`package.json:87,36`） | **降级为只读数据视图**：xlsx/csv→虚拟表格、docx→段落文本、pptx→大纲文本；Word 段落写回 + xlsx 导出已恢复，不渲染版式 | 中（~1–2 批） | ☑ 恢复只读 + Word 写回 / xlsx 导出（2026-12-14 第 28 轮） |
 | CAP-04 | Markdown WYSIWYG | `apps/desktop/src/tools/markdown-editor/MarkdownEditor.tsx`(1770 行, TipTap/ProseMirror 14 个扩展) + `markdown-editor-pane.tsx`(465 行) | **降级**：源码编辑 + 受限预览（自研 Markdown 子集）；工具栏改为插入标记 | 中（~2 批） | ☑ 暂缓（先不做，2026-12-04） |
 | CAP-05 | Mermaid / KaTeX 渲染 | `markdown-editor-pane.tsx:32` `renderMermaidIn`、`MarkdownEditor.tsx:55` katex.css | **砍掉渲染**（显示源码 + 提示），不内嵌 WebView | 小（仅提示与高亮） | ☑ 随 CAP-04 暂缓（2026-12-04） |
 | CAP-06 | HTML 预览 | 现状无独立 HTML 渲染工具；`HtmlCodec` 仅编解码；Markdown 预览内联 HTML 由 TipTap 处理 | **砍掉渲染**：Markdown 预览中内联 HTML 按纯文本显示 | 小 | ☑ 随 CAP-04 暂缓（2026-12-04） |
@@ -148,9 +148,9 @@ Tauri 现状：Monaco Editor（`apps/desktop/src/components/ui/code-editor.tsx` 
 | 项 | 决定 | 对范围的影响 |
 | -- | ---- | ------------ |
 | CAP-01 代码编辑器 | 同意「重建核心 + 降级多光标/折叠/Minimap/补全」 | 按 §1 子矩阵执行 |
-| CAP-02 PDF | **砍掉工具入口** | GPUI 壳不实现 pdf_editor；代码保留在 Tauri 壳；台账 28 行状态=砍掉(CAP-02) |
-| CAP-03 Office | **砍掉工具入口** | GPUI 壳不实现 office_editor；台账 22 行状态=砍掉(CAP-03) |
-| CAP-04 Markdown | **暂缓（先不做）** | GPUI 壳本版不实现 markdown_editor；台账对应行状态=砍掉(CAP-04)，后续可恢复 |
+| CAP-02 PDF | **恢复只读入口 + 提取/合并** | 第 18 轮恢复 `pdf_editor`；第 28 轮补按范围提取页与合并多文件；表单/标注编辑仍按 CAP-02 保留 |
+| CAP-03 Office | **恢复只读入口 + Word 写回 + xlsx 导出** | 第 18 轮恢复 `office_editor`；第 26 轮补 DOCX 段落写回；第 28 轮补 xlsx 导出；版式渲染与单元格编辑仍按 CAP-03 保留 |
+| CAP-04 Markdown | **恢复源码 + 受限预览** | 第 18 轮恢复 `markdown_editor`；WYSIWYG 仍按 CAP-04 暂缓 |
 | CAP-05/06 | 随 CAP-04 暂缓 | 无 Markdown 编辑器则 Mermaid/KaTeX/HTML 渲染问题不存在；不再单列实现 |
 
 结论：GPUI 交付范围 = 43 个工具（46 − pdf/office/markdown）。`00-master-plan.md` 已同步：G2/G7/A4、§3 popout、§4.2/§4.7、M6/M7、§5 口径、§5.1、§9.1、§10。本表其余「建议」内容（如 CAP-01 子矩阵细节、CAP-02/03 的完整重建选项）保留作为将来恢复时的参考。
@@ -163,8 +163,8 @@ Tauri 现状：Monaco Editor（`apps/desktop/src/components/ui/code-editor.tsx` 
 
 | ID | 能力 | Tauri 现状 | GPUI 交付形态 | 影响 / 后续 |
 | -- | ---- | ---------- | ------------- | ----------- |
-| CAP-07 | 视频转 GIF 的解码侧 | 前端 `<video>` + canvas 逐帧抽取（WebView 原生解码 mp4/webm 等） | **GIF 编码管线完整保留**（GIF89a + 中位切分 + LZW，纯 Rust 可测）；输入支持 GIF 重编码/缩放与图片序列；**真实视频文件**显示「GPUI 版缺少视频解码器」的明确提示 | 不影响 GIF 编码质量；如需完整视频支持，后续引入 Windows Media Foundation 或 ffmpeg sidecar |
-| CAP-09 | 图片/视频工具的 Ctrl+V 粘贴 | 截图后直接 Ctrl+V 或拖放 | 已接入 OS 文件拖放（`on_drop::<ExternalPaths>`）与文件选择；**未接入剪贴板图片粘贴** | 截图粘贴需读取 arboard 图像并走同一 `load_path`；不影响拖放/选择主路径 |
+| CAP-07 | 视频转 GIF 的解码侧 | 前端 `<video>` + canvas 逐帧抽取（WebView 原生解码 mp4/webm 等） | **已接入 Windows Media Foundation 真实解码**（MTA COM、RGB32→RGBA、按帧率抽帧）；GIF 编码管线（GIF89a + 中位切分 + LZW）保留；非 Windows 仍显示解码器提示 | 不影响 GIF 编码质量；非 Windows 平台可后续接 ffmpeg sidecar |
+| CAP-09 | 图片/视频工具的 Ctrl+V 粘贴 | 截图后直接 Ctrl+V 或拖放 | 已接入 OS 文件拖放（`on_drop::<ExternalPaths>`）、文件选择与**剪贴板图片粘贴**（image_converter / png_compressor / qrcode_tool / image_metadata）；文本粘贴不拦截 | 主路径与 Tauri 一致；视频工具仍以文件输入为主 |
 | CAP-08 | 文本编辑器工作区 | Monaco + 多光标/折叠/Minimap/LSP/语法高亮 + 跨文件查找替换 + 文件监视 + 编码切换 | 多标签、新建/打开/保存/另存、查找计数与全部替换、状态栏、5MB 字节上限、二进制/非 UTF-8 拒绝；**无语法高亮/多光标/折叠/跨文件替换** | 属 CAP-01 已批准降级的落地范围；纯文本编辑主路径可用 |
 
 ---
@@ -176,5 +176,5 @@ Tauri 现状：Monaco Editor（`apps/desktop/src/components/ui/code-editor.tsx` 
 | CAP-08 | 文本编辑器 | 已补齐语法高亮、多光标、缩进折叠（Ctrl+Shift+[ / ]、Ctrl+Alt+[ / ]）、括号配对高亮与词级补全/hover；仍缺 Minimap、吸顶滚动、Monaco 级语义补全。 |
 | CAP-12 | 编辑器词级补全/hover | 已在 `EditorState::lsp_mut()` 挂载 `WordCompletionProvider` / `WordHoverProvider`：当前文档词级补全（Ctrl+Space 或输入标识符自动触发）与标识符 hover；仍非 LSP 语义补全。 |
 | CAP-13 | Markdown 行内公式/本地图片 | `pulldown-cmark` 已保留 `InlineMath` run，用 RaTeX 栅格化；本地相对路径/`file://` 图片经 GPUI 图片管线加载，远程 URL 不联网并显示占位符。 |
-| CAP-10 | GPUI 发布形态 | **仅便携归档**（zip / tar.gz）；不提供 GPUI 专属安装器、代码签名与公证，三者不纳入双壳对齐目标。Windows 更新复用 Tauri `latest.json` + NSIS 验签链路。 |
+| CAP-10 | GPUI 发布形态 | **便携归档 + Windows 未签名 NSIS 安装器**；仍不提供代码签名与公证，二者不纳入双壳对齐目标。Windows 更新复用 Tauri `latest.json` + NSIS 验签链路；发布物料含 SBOM 与 SHA256SUMS。 |
 | CAP-11 | 双壳偏好 | `prefs.json` 与 `config.json.tool_prefs.shell_ui` 带 `updatedAt` / `source` 双向同步，最后写入者胜出。 |

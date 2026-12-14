@@ -62,13 +62,15 @@
 | P2-2 | `pdf_editor.rs` 工具栏：页码范围输入（`1-3,5,8-`，空=全部）+「提取为新 PDF」；「合并 PDF…」多选文件，与当前文档按选择顺序合并；保存对话框与错误横幅 | 提取/合并成功后状态栏显示页数；无文档时按钮禁用 | 无头 UI 测试 + 手工产物核对 |
 | P2-3 | 提交 | `feat(gpui): PDF 提取页与合并写路径` | `git log -1` |
 
-### P3 Argus 窗口动效与按压态（T+2h）
+### P3 Argus 窗口动效与交互工艺（T+3h）
 
 | 节点 | 任务 | 交付标准 | 验证 |
 | ---- | ---- | -------- | ---- |
 | P3-1 | `platform/window_motion.rs`：Win32 显示淡入（临时 `WS_EX_LAYERED`、180ms 三次缓出、结束后移除样式）；`reduce_motion` 时直接终态；非 Windows 空实现 | 首次显示可见淡入；最大化/还原不受影响；结束后窗口仍保留 Mica | 单测（Fade 采样）+ release 截图/录屏目视 |
-| P3-2 | `config::header_action(_disabled)` 增加 `active` press 底色（`secondary_active`），全部工具工具栏生效 | hover 与 press 可区分；禁用态不响应 | 无头 hover/press 测试 |
-| P3-3 | 提交 | `feat(gpui): 窗口显示淡入与工具栏按压态对齐 Argus` | `git log -1` |
+| P3-2 | 滚动条主题对齐 Argus：`ScrollbarMode::Always`、enter/exit/expand 全 0、thumb 4px/inset 3/radius 2、hover 6px、最短 17px；历史页裸 `Scrollbar` 同步 | 滚动条常显、无淡出，尺寸与 Argus 一致 | 截图 + 主题单测 |
+| P3-3 | 侧栏 `tool_row` / `category_header` / `footer_row` 补 `active` 按压底色；右键菜单补图标、危险色（删除）与快捷键提示；工具栏 `header_action` 补 press 态 | hover / press / 选中三态可区分 | 无头 hover/press 测试 + 截图 |
+| P3-4 | Tooltip 对齐 Argus：`.shadow_none()`、行高 4/3、系统字体 fallback；菜单打开时隐藏的互斥守卫 | Tooltip 12px、无投影；菜单打开不弹 | 截图 + 单测 |
+| P3-5 | 提交 | `feat(gpui): 窗口显示淡入与交互工艺对齐 Argus` | `git log -1` |
 
 ### P4 发布物料与 parity 第 13 项（T+3h）
 
@@ -76,7 +78,7 @@
 | ---- | ---- | -------- | ---- |
 | P4-1 | `release.yml` GPUI job：`cargo-cyclonedx` 生成 `qraft-gpui-sbom-<platform>-<arch>.cdx.json` 并随 artifact 上传；`publish-extras` 校验和纳入 GPUI SBOM | 归档 + 安装器 + SBOM 同批发布 | YAML 解析 + 负向删除接线退出 1 |
 | P4-2 | 新增 `scripts/check-gpui-release-assets.mjs`：解析 `Qraft-GPUI-<ver>-SHA256SUMS.txt`，重算每个文件哈希、拒绝缺失/未登记文件/清单自身；接入 release.yml 校验和步骤与 parity | 本机临时目录产物正向 0；翻转一个字节负向 1 | 脚本实测 |
-| P4-3 | `ci.yml`：GPUI Windows job 增加阻断式 46 工具冒烟（debug 二进制，`gpui-smoke.ps1`）；生成物检查补 `gen-gpui-about --check`；`verify-release-tag` 追加 GPUI About 版本/日期与双日志一致 | CI YAML 解析 0；本机冒烟 `TOTAL 46 FAIL 0` | 脚本实测 |
+| P4-3 | `ci.yml` 生成物检查补 `gen-gpui-about --check`；`verify-release-tag` 追加 GPUI About 版本/日期与双日志一致；46 工具验收由已有无头用例 `restored_catalog_tools_open_and_render` 承担（CI Windows runner 无交互桌面，GUI 冒烟只留本地 release 门禁） | CI YAML 解析 0；`verify-release-tag --skip-git` 0；无头用例通过 | 脚本实测 |
 | P4-4 | 新增 `prd/gpui-migration/05-release-process.md`：rc 灰度 → soak → stable、近两稳定版资产保留、撤包与用户数据安全回滚；parity 增加文档锚点检查 | 文档覆盖六个环节；parity 检查能发现删除 | 文档 + 负向自测 |
 | P4-5 | `check-gpui-parity.mjs` 第 13 项「发布物料与 SBOM」；报告脚本与 `42-parity-report.md` 升为 13/13 | parity 13/13 | 实测输出 |
 | P4-6 | 提交 | `ci(gpui): 发布 SBOM、校验和与灰度文档纳入 parity` | `git log -1` |
