@@ -1,13 +1,19 @@
 ; Optional Qraft GPUI Windows installer (NSIS 3).
 ;
-; This is a manual/optional packaging path; the supported GPUI release shape is
-; still the portable zip/tar.gz. Build with:
+; The Windows release job builds this unsigned installer; portable zip/tar.gz
+; remains the default shape. Build with:
 ;   powershell -File scripts/package-gpui-installer.ps1 -Version 0.3.8
 ;
 ; Script arguments:
 ;   APP_VERSION  version (x.y.z)
 ;   APP_EXE      absolute path to qraft-gpui.exe
+;   APP_ICON     absolute path to icon.ico
 ;   OUT_FILE     absolute path to the setup.exe
+;
+; Writes HKCU only: ProgID / Applications / OpenWithProgids and the uninstall
+; entry belong to the current user; the default association and HKLM are never
+; touched. The extension list must match bundle.fileAssociations in
+; tauri.conf.json and boot/file_assoc.rs; check-gpui-installer.mjs rejects drift.
 
 Unicode true
 RequestExecutionLevel user
@@ -19,6 +25,8 @@ SetCompressor /SOLID lzma
 !define APP_NAME "Qraft GPUI"
 !define APP_PUBLISHER "Qraft"
 !define APP_ID "cn.wait.qraft.gpui"
+!define APP_EXE_NAME "qraft-gpui.exe"
+!define APP_PROGID "Qraft.Toolbox"
 
 Name "${APP_NAME} ${APP_VERSION}"
 OutFile "${OUT_FILE}"
@@ -33,6 +41,14 @@ VIAddVersionKey "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey "FileDescription" "${APP_NAME} installer"
 VIAddVersionKey "FileVersion" "${APP_VERSION}"
 VIAddVersionKey "ProductVersion" "${APP_VERSION}"
+VIAddVersionKey "LegalCopyright" "Copyright (c) Qraft"
+
+!ifdef APP_ICON
+  Icon "${APP_ICON}"
+  UninstallIcon "${APP_ICON}"
+  !define MUI_ICON "${APP_ICON}"
+  !define MUI_UNICON "${APP_ICON}"
+!endif
 
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\qraft-gpui.exe"
@@ -48,6 +64,16 @@ VIAddVersionKey "ProductVersion" "${APP_VERSION}"
 
 !insertmacro MUI_LANGUAGE "English"
 
+; Register "Open with" only; never claim the default program.
+!macro RegisterExtension EXT
+  WriteRegStr HKCU "Software\Classes\.${EXT}\OpenWithProgids" "${APP_PROGID}" ""
+  WriteRegStr HKCU "Software\Classes\Applications\${APP_EXE_NAME}\SupportedTypes" ".${EXT}" ""
+!macroend
+
+!macro UnregisterExtension EXT
+  DeleteRegValue HKCU "Software\Classes\.${EXT}\OpenWithProgids" "${APP_PROGID}"
+!macroend
+
 Section "Qraft GPUI" SecMain
   SetOutPath "$INSTDIR"
   File "${APP_EXE}"
@@ -61,6 +87,10 @@ Section "Qraft GPUI" SecMain
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" \
     "Publisher" "${APP_PUBLISHER}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" \
+    "DisplayIcon" "$INSTDIR\${APP_EXE_NAME},0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" \
+    "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" \
     "UninstallString" "$INSTDIR\uninstall.exe"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" \
     "NoModify" 1
@@ -70,6 +100,56 @@ Section "Qraft GPUI" SecMain
   CreateDirectory "$SMPROGRAMS\Qraft GPUI"
   CreateShortCut "$SMPROGRAMS\Qraft GPUI\Qraft GPUI.lnk" "$INSTDIR\qraft-gpui.exe"
   CreateShortCut "$SMPROGRAMS\Qraft GPUI\Uninstall Qraft GPUI.lnk" "$INSTDIR\uninstall.exe"
+
+  ; Same OpenWith identity as the portable manual registration; no default association.
+  WriteRegStr HKCU "Software\Classes\${APP_PROGID}" "" "Qraft Toolbox Document"
+  WriteRegStr HKCU "Software\Classes\${APP_PROGID}\DefaultIcon" "" \
+    "$INSTDIR\${APP_EXE_NAME},0"
+  WriteRegStr HKCU "Software\Classes\${APP_PROGID}\shell\open\command" "" \
+    '"$INSTDIR\${APP_EXE_NAME}" "%1"'
+  WriteRegStr HKCU "Software\Classes\Applications\${APP_EXE_NAME}\shell\open\command" "" \
+    '"$INSTDIR\${APP_EXE_NAME}" "%1"'
+
+  !insertmacro RegisterExtension txt
+  !insertmacro RegisterExtension json
+  !insertmacro RegisterExtension md
+  !insertmacro RegisterExtension markdown
+  !insertmacro RegisterExtension csv
+  !insertmacro RegisterExtension pdf
+  !insertmacro RegisterExtension docx
+  !insertmacro RegisterExtension docm
+  !insertmacro RegisterExtension doc
+  !insertmacro RegisterExtension xlsx
+  !insertmacro RegisterExtension xlsm
+  !insertmacro RegisterExtension xls
+  !insertmacro RegisterExtension pptx
+  !insertmacro RegisterExtension pptm
+  !insertmacro RegisterExtension ppt
+  !insertmacro RegisterExtension log
+  !insertmacro RegisterExtension xml
+  !insertmacro RegisterExtension yaml
+  !insertmacro RegisterExtension yml
+  !insertmacro RegisterExtension toml
+  !insertmacro RegisterExtension ini
+  !insertmacro RegisterExtension conf
+  !insertmacro RegisterExtension env
+  !insertmacro RegisterExtension js
+  !insertmacro RegisterExtension ts
+  !insertmacro RegisterExtension jsx
+  !insertmacro RegisterExtension tsx
+  !insertmacro RegisterExtension py
+  !insertmacro RegisterExtension rs
+  !insertmacro RegisterExtension go
+  !insertmacro RegisterExtension java
+  !insertmacro RegisterExtension c
+  !insertmacro RegisterExtension h
+  !insertmacro RegisterExtension cpp
+  !insertmacro RegisterExtension hpp
+  !insertmacro RegisterExtension sh
+  !insertmacro RegisterExtension bash
+  !insertmacro RegisterExtension sql
+  !insertmacro RegisterExtension vue
+  !insertmacro RegisterExtension svelte
 SectionEnd
 
 Section "Uninstall"
@@ -79,6 +159,50 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Qraft GPUI\Qraft GPUI.lnk"
   Delete "$SMPROGRAMS\Qraft GPUI\Uninstall Qraft GPUI.lnk"
   RMDir "$SMPROGRAMS\Qraft GPUI"
+
+  !insertmacro UnregisterExtension txt
+  !insertmacro UnregisterExtension json
+  !insertmacro UnregisterExtension md
+  !insertmacro UnregisterExtension markdown
+  !insertmacro UnregisterExtension csv
+  !insertmacro UnregisterExtension pdf
+  !insertmacro UnregisterExtension docx
+  !insertmacro UnregisterExtension docm
+  !insertmacro UnregisterExtension doc
+  !insertmacro UnregisterExtension xlsx
+  !insertmacro UnregisterExtension xlsm
+  !insertmacro UnregisterExtension xls
+  !insertmacro UnregisterExtension pptx
+  !insertmacro UnregisterExtension pptm
+  !insertmacro UnregisterExtension ppt
+  !insertmacro UnregisterExtension log
+  !insertmacro UnregisterExtension xml
+  !insertmacro UnregisterExtension yaml
+  !insertmacro UnregisterExtension yml
+  !insertmacro UnregisterExtension toml
+  !insertmacro UnregisterExtension ini
+  !insertmacro UnregisterExtension conf
+  !insertmacro UnregisterExtension env
+  !insertmacro UnregisterExtension js
+  !insertmacro UnregisterExtension ts
+  !insertmacro UnregisterExtension jsx
+  !insertmacro UnregisterExtension tsx
+  !insertmacro UnregisterExtension py
+  !insertmacro UnregisterExtension rs
+  !insertmacro UnregisterExtension go
+  !insertmacro UnregisterExtension java
+  !insertmacro UnregisterExtension c
+  !insertmacro UnregisterExtension h
+  !insertmacro UnregisterExtension cpp
+  !insertmacro UnregisterExtension hpp
+  !insertmacro UnregisterExtension sh
+  !insertmacro UnregisterExtension bash
+  !insertmacro UnregisterExtension sql
+  !insertmacro UnregisterExtension vue
+  !insertmacro UnregisterExtension svelte
+
+  DeleteRegKey HKCU "Software\Classes\Applications\${APP_EXE_NAME}"
+  DeleteRegKey HKCU "Software\Classes\${APP_PROGID}"
   DeleteRegKey HKCU "Software\${APP_ID}"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
 SectionEnd
