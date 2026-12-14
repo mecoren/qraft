@@ -1,7 +1,7 @@
 # desktop-rune 对齐度报告
 
 > 由 `node scripts/check-rune-parity.mjs --write` 生成，勿手改。
-> 版本 0.3.8 · 校验结果：**通过** · 生成于 2026-12-13T21:59:48.873Z
+> 版本 0.3.8 · 校验结果：**通过** · 生成于 2026-12-14T14:03:25.630Z
 
 ## 1. 工具覆盖
 
@@ -65,6 +65,8 @@
 | `Alt+↑↓` | `up` | 有 |
 | `Alt+↑↓` | `down` | 有 |
 | `Ctrl+/` | `/` | 有 |
+| `Ctrl+Shift+[` | `[` | 有 |
+| `Ctrl+Shift+]` | `]` | 有 |
 | `Ctrl+S` | `s` | 有 |
 | `Ctrl+B` | `b` | 有 |
 | `Ctrl+Alt+1` | `1` | 有 |
@@ -79,6 +81,7 @@ TODO / FIXME：0 处。
 | 检查项 | 结果 |
 | --- | --- |
 | apps/desktop-rune/scripts/package.mjs | 有 |
+| Rune Windows 安装器漂移 | 有 |
 | prd/rune-migration/04-release-process.md | 有 |
 | .github/workflows/ci.yml rune-static | 有 |
 | .github/workflows/rune-compile.yml 编译作业 | 有 |
