@@ -65,6 +65,8 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
     };
 
     crate::boot::startup::mark("window:options");
+    // 启动即读取系统「减少动画」，供首帧淡入与浮层动效共用同一状态。
+    gpui::base::apply_system_reduce_motion(cx);
     gpui::open_window(options, cx, move |window, cx| {
         crate::boot::startup::mark("window:closure");
         crate::boot::startup::window_geometry(window);
@@ -83,6 +85,10 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
         });
         // 工具实体经 App 级总线回投 Toast；仅主窗接收（popout 不覆盖）。
         crate::ui::toast_bus::install(shell.downgrade(), cx);
+        // 首帧前整窗淡入（Argus 180ms 三次缓出）；减少动效时直接呈现。
+        if !cx.reduce_motion() {
+            crate::platform::begin_show_fade(window);
+        }
         shell
     })?;
     crate::boot::startup::mark("window:open-return");

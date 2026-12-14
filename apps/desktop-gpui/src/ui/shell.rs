@@ -5723,8 +5723,34 @@ pub fn apply_theme(cx: &mut gpui::App, palette: PaletteId) {
     set!(title_bar, "sidebar");
     set!(title_bar_border, "border");
 
-    // 滚动条：Tauri `--scrollbar-slider-*`（12% / 20% / 27% 黑或白）。
-    let mut styles = gpui::base::ScrollbarStyles::default();
+    // 滚动条：Tauri `--scrollbar-slider-*`（12% / 20% / 27% 黑或白）；
+    // 尺寸/显隐对齐 Argus：10px 槽、4px 圆角滑块（hover/active 6px）、
+    // 最短 17px、常显无淡出。
+    let mut styles = gpui::base::ScrollbarStyles::default()
+        .track(|track| track.width(px(10.)))
+        .track_hover(|track| track.width(px(10.)))
+        .track_active(|track| track.width(px(10.)))
+        .thumb(|thumb| {
+            thumb
+                .width(px(4.))
+                .inset(px(3.))
+                .radius(px(2.))
+                .min_length(px(17.))
+        })
+        .thumb_hover(|thumb| {
+            thumb
+                .width(px(6.))
+                .inset(px(2.))
+                .radius(px(3.))
+                .min_length(px(17.))
+        })
+        .thumb_active(|thumb| {
+            thumb
+                .width(px(6.))
+                .inset(px(2.))
+                .radius(px(3.))
+                .min_length(px(17.))
+        });
     if let Some(color) = theme::token(palette, "scrollbar-slider-bg") {
         styles = styles.thumb(move |thumb| thumb.bg(color));
     }
@@ -5737,8 +5763,15 @@ pub fn apply_theme(cx: &mut gpui::App, palette: PaletteId) {
     if let Some(color) = theme::token(palette, "scrollbar-slider-bg") {
         t.scrollbar = color;
     }
-    gpui::base::Theme::global_mut(cx).scrollbar =
-        gpui::base::ScrollbarTheme::new().with_styles(styles);
+    gpui::base::Theme::global_mut(cx).scrollbar = gpui::base::ScrollbarTheme::new()
+        .with_mode(gpui::base::ScrollbarMode::Always)
+        .with_motion(
+            gpui::base::ScrollbarMotion::default()
+                .with_enter(Duration::ZERO)
+                .with_exit(Duration::ZERO)
+                .with_expand(Duration::ZERO),
+        )
+        .with_styles(styles);
     Theme::sync_base(cx);
 }
 

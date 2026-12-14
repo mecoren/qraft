@@ -665,6 +665,7 @@ fn category_header(
     let lang = shell.lang();
     let id = category.id();
     let focus = shell.row_focus(format!("sidebar-cat-{id}"), cx);
+    let press = cx.theme().secondary_active;
     div()
         .id(SharedString::from(format!("category-{id}")))
         .test_support()
@@ -695,6 +696,7 @@ fn category_header(
         .text_color(foreground)
         .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
+        .active(move |style| style.bg(press))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_category(id, cx)))
         .child(
             Icon::empty()
@@ -737,6 +739,7 @@ fn tool_row(
 ) -> impl IntoElement {
     let id = entry.id;
     let lang = shell.lang();
+    let press = cx.theme().secondary_active;
     let is_favorite = shell.is_favorite(id);
     let in_favorites = shell.favorites().iter().any(|item| item == id);
     let favorite_index = shell.favorites().iter().position(|item| item == id);
@@ -780,6 +783,7 @@ fn tool_row(
         .text_color(if active { item_foreground } else { foreground })
         .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
+        .active(move |style| style.bg(press))
         .on_click(cx.listener(move |this, _, window, cx| this.open_entry(id, window, cx)))
         .child(
             Icon::empty()
@@ -803,33 +807,50 @@ fn tool_row(
         return row.into_any_element();
     }
     row.context_menu(move |menu, _window, _cx| {
-        let popout = PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.popout")).on_click({
-            let this = menu_this.clone();
-            move |_, window, cx| {
-                if let Some(entry) = catalog::find(id) {
-                    this.update(cx, |shell, cx| shell.open_popout(entry, window, cx));
+        let popout = PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.popout"))
+            .icon(
+                Icon::empty()
+                    .path(crate::ui::icon_path("maximize-2"))
+                    .size(px(14.)),
+            )
+            .on_click({
+                let this = menu_this.clone();
+                move |_, window, cx| {
+                    if let Some(entry) = catalog::find(id) {
+                        this.update(cx, |shell, cx| shell.open_popout(entry, window, cx));
+                    }
                 }
-            }
-        });
+            });
         let favorite_label = if is_favorite {
             i18n::t(lang, "chrome.sidebar.unfavorite")
         } else {
             i18n::t(lang, "chrome.sidebar.favorite")
         };
-        let mut menu =
-            menu.item(popout)
-                .separator()
-                .item(PopupMenuItem::new(favorite_label).on_click({
+        let favorite_icon = if is_favorite { "star-off" } else { "star" };
+        let mut menu = menu.item(popout).separator().item(
+            PopupMenuItem::new(favorite_label)
+                .icon(
+                    Icon::empty()
+                        .path(crate::ui::icon_path(favorite_icon))
+                        .size(px(14.)),
+                )
+                .on_click({
                     let this = menu_this.clone();
                     move |_, _, cx| {
                         this.update(cx, |shell, cx| shell.toggle_favorite(id, cx));
                     }
-                }));
+                }),
+        );
 
         if in_favorites {
             menu = menu
                 .item(
                     PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.move_up"))
+                        .icon(
+                            Icon::empty()
+                                .path(crate::ui::icon_path("arrow-up"))
+                                .size(px(14.)),
+                        )
                         .disabled(favorite_index.is_none_or(|index| index == 0))
                         .on_click({
                             let this = menu_this.clone();
@@ -840,6 +861,11 @@ fn tool_row(
                 )
                 .item(
                     PopupMenuItem::new(i18n::t(lang, "chrome.sidebar.move_down"))
+                        .icon(
+                            Icon::empty()
+                                .path(crate::ui::icon_path("arrow-down"))
+                                .size(px(14.)),
+                        )
                         .disabled(favorite_index.is_none_or(|index| index + 1 >= favorite_count))
                         .on_click({
                             let this = menu_this.clone();
@@ -957,6 +983,7 @@ fn footer_row(
     let focus = shell.row_focus(format!("sidebar-footer-{id}"), cx);
     let activate = std::rc::Rc::new(on_click);
     let click_activate = activate.clone();
+    let press = cx.theme().secondary_active;
     div()
         .id(id)
         .test_support()
@@ -988,6 +1015,7 @@ fn footer_row(
         .text_color(if active { item_foreground } else { foreground })
         .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
+        .active(move |style| style.bg(press))
         .on_click(cx.listener(move |this, _, window, cx| {
             click_activate(this, window, cx);
         }))

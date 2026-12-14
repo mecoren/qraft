@@ -28,13 +28,16 @@ pub fn icon_path(name: &str) -> SharedString {
 }
 
 /// 标准悬浮提示：12px（Tauri `TooltipContent` 的 `text-xs`），长文本在
-/// 420px 处换行；背景/描边/阴影沿用组件主题，与 Tauri `--shadow-card-hover` 同档。
+/// 420px 处换行；无投影、行高 4/3（Argus 系统提示同档，避免 NVIDIA 合成
+/// 场景在 Mica 上出现光晕）。
 pub fn tooltip(text: impl Into<gpui::component::text::Text>) -> gpui::component::tooltip::Tooltip {
     use gpui::Styled as _;
 
     gpui::component::tooltip::Tooltip::new(text)
         .text_size(gpui::px(12.))
+        .line_height(gpui::relative(4. / 3.))
         .max_w(gpui::px(420.))
+        .shadow_none()
 }
 
 /// 键帽样式：命令面板 / 全局搜索底部提示与 Tauri `kbd` 同形。
