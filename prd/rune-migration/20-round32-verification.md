@@ -59,9 +59,7 @@
 
 ## 5. 启动性能
 
-## 5. 启动性能
-
-release 二进制 79,185,408 B（75.5 MiB），`FileVersion 0.3.8`。测量时同机仍有其它
+release 二进制约 75.5 MiB（首轮全量构建 79,185,408 B），`FileVersion 0.3.8`。测量时同机仍有其它
 Rust 构建收尾，外部 6–9 秒的读数已丢弃；下表为负载回落后重测。
 
 | 指标 | 结果 |
@@ -81,8 +79,6 @@ headless `gpu init` 409–1450 ms 属框架/平台初始化，与应用代码无
 
 ## 6. 发版制品与门禁
 
-## 6. 发版制品与门禁
-
 | 门禁 | 结果 |
 | --- | --- |
 | Rune `scripts/check.sh` | `cargo fmt --check` 0、`clippy -D warnings` 0、**408 passed / 0 failed / 2 ignored** |
@@ -93,7 +89,7 @@ headless `gpu init` 409–1450 ms 属框架/平台初始化，与应用代码无
 | 前端 | **191 文件 / 2222 用例通过**；lint 0 error、typecheck 0、改动文件 prettier 通过 |
 | 生成物与台账 | `gen-gpui-catalog --check`、`gen-gpui-i18n --check`、`check-gpui-ledger --strict` 均 0（637/409/221） |
 | 三壳报告 | 46/46 ×3；退出码 0；负向用例退出 1 |
-| release | `cargo build --release --locked` 0（62m54s，79,185,408 B）；`package.mjs` + `verify-portable --require-clean` + 解压启动冒烟 |
+| release | `cargo build --release --locked` 0（首轮全量 62m54s；最终 exe 以 zip 为准）；`package.mjs` + `verify-portable --require-clean` + 解压启动冒烟 |
 
 制品为 `dist/Qraft-0.3.8-Windows-Amd64-Rune-Portable.zip`、同名 `.sha256` 与
 `dist/qraft-rune-sbom.cdx.json`；大小与 SHA-256 以最终 `dist/*.sha256` 为准。
