@@ -1,7 +1,7 @@
 # desktop-rune 对齐度报告
 
 > 由 `node scripts/check-rune-parity.mjs --write` 生成，勿手改。
-> 版本 0.3.8 · 校验结果：**通过** · 生成于 2026-12-14T21:00:07.681Z
+> 版本 0.3.8 · 校验结果：**通过** · 生成于 2026-12-14T22:53:22.490Z
 
 ## 1. 工具覆盖
 
@@ -10,10 +10,10 @@
 | 类别 | 数量 | 明细 |
 | --- | --- | --- |
 | 目录工具 | 46 | `apps/desktop/src/lib/tool-catalog.ts` |
-| rune 分发 | 44 | run.rs `match id` 臂 |
+| rune 分发 | 43 | run.rs `match id` 臂 |
 | 文档工具 | 3 | pdf_editor / office_editor / markdown_editor |
 | 缺失 | 0 | 无 |
-| 目录外分发 | 1 | json_repair |
+| 目录外分发 | 0 | 无（告警级） |
 
 ## 2. 版本同步
 
