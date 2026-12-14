@@ -37,6 +37,8 @@ const uploads = 'https://uploads.github.com';
 const assets = [
   join(DIST, `Qraft-${version}-Windows-Amd64-Rune-Portable.zip`),
   join(DIST, `Qraft-${version}-Windows-Amd64-Rune-Portable.zip.sha256`),
+  join(DIST, `Qraft-${version}-Windows-Amd64-Rune-Setup.exe`),
+  join(DIST, `Qraft-${version}-Windows-Amd64-Rune-Setup.exe.sha256`),
   join(DIST, 'qraft-rune-sbom.cdx.json'),
 ];
 
@@ -140,7 +142,9 @@ async function main() {
     release = await findRelease();
     if (release) break;
     if (Date.now() > deadline) {
-      fail(`等待 ${waitMinutes} 分钟仍未找到 tag ${tag} 的 Release；确认 Tauri 发布作业已创建 Release`);
+      fail(
+        `等待 ${waitMinutes} 分钟仍未找到 tag ${tag} 的 Release；确认 Tauri 发布作业已创建 Release`,
+      );
     }
     console.log(`release ${tag} 尚未创建，20s 后重试…`);
     await sleep(20_000);

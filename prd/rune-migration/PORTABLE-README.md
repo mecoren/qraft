@@ -1,6 +1,6 @@
 # Qraft Rune 便携版（Windows x64）
 
-本目录是 Qraft 的 Rune + rune-kit 原生壳（`qraft-rune.exe`）：GPU 直接绘制、无 WebView、无遥测、无账号。它与 Tauri / GPUI 壳并行，数据目录独立，可随时删除回退。
+本目录是 Qraft 的 Rune + rune-kit 原生壳（`qraft-rune.exe`）：GPU 直接绘制、无 WebView、无遥测、无账号。它与 Tauri / GPUI 壳并行，数据目录独立，可随时删除回退。Release 同时提供 `Qraft-<ver>-Windows-Amd64-Rune-Setup.exe`（NSIS currentUser，带开始菜单/卸载/文件关联）；本便携版无需安装，二者共用同一数据目录。
 
 ## 运行要求
 

@@ -100,13 +100,19 @@ node ../../scripts/check-rune-parity.mjs --release     # 追加发版接线/日�
 ```bash
 cargo build --release
 node scripts/package.mjs
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-installer.ps1
 # dist/Qraft-<ver>-Windows-Amd64-Rune-Portable.zip
 # dist/Qraft-<ver>-Windows-Amd64-Rune-Portable.zip.sha256
+# dist/Qraft-<ver>-Windows-Amd64-Rune-Setup.exe
+# dist/Qraft-<ver>-Windows-Amd64-Rune-Setup.exe.sha256
 # dist/qraft-rune-sbom.cdx.json
 ```
 
 打包脚本读取 exe 的 `FileVersion`（`build.rs` 注入）并与 `package.json` 比对，
-不一致直接拒绝；zip 内含 exe / README / VERSION / SBOM。
+不一致直接拒绝；zip 内含 exe / README / VERSION / SBOM。安装器为 NSIS currentUser
+（与 Tauri/GPUI 同级形态，只写 HKCU），makensis 依次取 `-Makensis` / PATH /
+Tauri 自带路径；ProgID 与 40 个扩展名由 `scripts/check-rune-installer.mjs` 与
+`file_assoc.rs`、`tauri.conf.json` 三方对账，体积预算 24MB。
 
 便携包含 `qraft-rune.exe`、`README.md`、`VERSION.txt`；只发布 Windows x64。
 完整流程（版本规则、灰度、回滚）见 `prd/rune-migration/04-release-process.md`，

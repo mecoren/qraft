@@ -269,6 +269,10 @@ if (args.has('--release')) {
   const checks = [
     [`${RUNE}/scripts/package.mjs`, () => existsSync(join(ROOT, `${RUNE}/scripts/package.mjs`))],
     [
+      'Rune Windows 安装器漂移',
+      () => runNode(`${RUNE}/scripts/check-rune-installer.mjs`),
+    ],
+    [
       'prd/rune-migration/04-release-process.md',
       () => existsSync(join(ROOT, 'prd/rune-migration/04-release-process.md')),
     ],

@@ -70,6 +70,26 @@ jobs:
           node scripts/package.mjs
           node scripts/verify-portable.mjs --require-clean
 
+      # 安装器与便携包同批产出：Rune-Setup.exe + .sha256，体积预算 24MB。
+      # PS1 依次尝试 -Makensis / PATH makensis / Tauri 自带 makensis。
+      - name: Package installer and enforce budget (tag only)
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Windows'
+        shell: bash
+        working-directory: apps/desktop-rune
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-installer.ps1 -Arch Amd64
+          VERSION=$(node -p "require('../../apps/desktop/package.json').version")
+          SETUP="../../dist/Qraft-$VERSION-Windows-Amd64-Rune-Setup.exe"
+          test -f "$SETUP"
+          test -f "$SETUP.sha256"
+          SIZE=$(stat -c %s "$SETUP" 2>/dev/null || stat -f %z "$SETUP")
+          if [ "$SIZE" -gt 24000000 ]; then
+            echo "::error::installer ${SIZE}B exceeds installerMb budget 24MB"
+            exit 1
+          fi
+          echo "installer: $SETUP ($SIZE bytes)"
+          node scripts/check-rune-installer.mjs
+
       - name: Upload rune assets to Release (tag only)
         if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Windows'
         shell: bash

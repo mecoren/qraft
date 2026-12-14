@@ -16,7 +16,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -48,6 +48,9 @@ function check() {
     'scripts/release-meta.mjs',
     'scripts/verify-portable.mjs',
     'scripts/package.mjs',
+    'scripts/package-installer.ps1',
+    'scripts/installer.nsi',
+    'scripts/check-rune-installer.mjs',
     'scripts/rune-sbom.mjs',
     'scripts/upload-release.mjs',
     'scripts/fetch-rune-snapshot.sh',
@@ -68,6 +71,9 @@ function check() {
     'rune-snapshot-sha256',
     'upload-release.mjs',
     'verify-portable.mjs',
+    'package-installer.ps1',
+    'Rune-Setup.exe',
+    'installerMb',
     'fetch-rune-snapshot.sh',
   ]) {
     if (!processDoc.includes(anchor)) fail(`04-release-process.md 缺少发版口径：${anchor}`);
@@ -75,6 +81,8 @@ function check() {
   const workflow = readFileSync(join(ROOT, '.github/workflows/rune-compile.yml'), 'utf8');
   for (const anchor of [
     'verify-portable.mjs',
+    'package-installer.ps1',
+    'Rune-Setup.exe',
     'upload-release.mjs',
     'contents: write',
     'fetch-rune-snapshot.sh',
@@ -119,7 +127,12 @@ function manifest(assets) {
     version,
     tag: `v${version}`,
     builtAt: new Date().toISOString(),
-    git: { commit: meta.commit, short: meta.short, dirty: meta.dirty, description: gitDescription(meta) },
+    git: {
+      commit: meta.commit,
+      short: meta.short,
+      dirty: meta.dirty,
+      description: gitDescription(meta),
+    },
     rustc: meta.rustc,
     runeSnapshotSha256: meta.snapshotSha256,
     assets: assets.map(asset),
@@ -147,22 +160,18 @@ function full() {
   if (!run('quality gate (fmt/clippy/test)', 'bash', ['scripts/check.sh'])) return report();
   if (!skip('smoke')) {
     for (const round of ['1/2', '2/2']) {
-      if (
-        !run(`46-tool smoke ${round}`, 'cargo', [
-          'test',
-          '--',
-          'every_tool_opens_and_renders',
-        ])
-      ) {
+      if (!run(`46-tool smoke ${round}`, 'cargo', ['test', '--', 'every_tool_opens_and_renders'])) {
         return report();
       }
     }
   }
   if (
-    !run('rune parity (release)', process.execPath, [
-      join(ROOT, 'scripts/check-rune-parity.mjs'),
-      '--release',
-    ], ROOT)
+    !run(
+      'rune parity (release)',
+      process.execPath,
+      [join(ROOT, 'scripts/check-rune-parity.mjs'), '--release'],
+      ROOT,
+    )
   ) {
     return report();
   }
@@ -185,16 +194,55 @@ function full() {
     return report();
   }
   if (!run('package portable', process.execPath, ['scripts/package.mjs'])) return report();
-  if (!run('verify portable', process.execPath, ['scripts/verify-portable.mjs', '--require-clean'])) {
+  if (
+    !run('verify portable', process.execPath, ['scripts/verify-portable.mjs', '--require-clean'])
+  ) {
     return report();
   }
-  manifest([
+  if (!skip('installer')) {
+    // Tauri 自带的 makensis 在有 Tauri 开发环境的机器上自动命中；CI 显式传 -Makensis。
+    if (
+      !run('package installer', 'powershell', [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        'scripts/package-installer.ps1',
+        '-Arch',
+        'Amd64',
+      ])
+    ) {
+      return report();
+    }
+    const installerPath = join(DIST, `Qraft-${version}-Windows-Amd64-Rune-Setup.exe`);
+    // 安装器体积预算：与 GPUI 同档 24MB；超预算直接失败，防止回退随 Release 发出。
+    const installerMb = existsSync(installerPath) ? statSync(installerPath).size / 1_000_000 : 0;
+    if (installerMb === 0) {
+      fail(`安装器缺失或为空：${installerPath}`);
+      return report();
+    }
+    if (installerMb > 24) {
+      fail(`安装器 ${installerMb.toFixed(1)}MB 超出 installerMb 预算 24MB`);
+      return report();
+    }
+    console.log(`installer: ${installerMb.toFixed(1)} MB（预算 24MB）`);
+  }
+  const assets = [
     join(DIST, `Qraft-${version}-Windows-Amd64-Rune-Portable.zip`),
     join(DIST, `Qraft-${version}-Windows-Amd64-Rune-Portable.zip.sha256`),
     join(DIST, 'qraft-rune-sbom.cdx.json'),
-  ]);
+  ];
+  if (!skip('installer')) {
+    assets.push(
+      join(DIST, `Qraft-${version}-Windows-Amd64-Rune-Setup.exe`),
+      join(DIST, `Qraft-${version}-Windows-Amd64-Rune-Setup.exe.sha256`),
+    );
+  }
+  manifest(assets);
   report();
-  console.log('\nrelease: 全部步骤通过；下一步按 docs/release-checklist.md §8 解压启动冒烟并上传。');
+  console.log(
+    '\nrelease: 全部步骤通过；下一步按 docs/release-checklist.md §8 解压启动冒烟并上传。',
+  );
 }
 
 if (args.has('--check')) {

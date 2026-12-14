@@ -7,19 +7,19 @@
 
 ## 0. 与 Tauri 发版流程的映射
 
-| 阶段       | Tauri 实现                                                     | Rune 实现                                                                                                                              | 差异 / 边界                                |
-| ---------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| 版本号管理 | `scripts/bump-version.sh` 单一来源 `apps/desktop/package.json` | 同一脚本同步 `apps/desktop-rune/Cargo.toml`                                                                                            | 无差异                                     |
-| 提交与标签 | 单行 Conventional Commits；tag `vX.Y.Z`                        | 同一规则；灰度用 `vX.Y.Z-rc.N`                                                                                                         | 无差异                                     |
-| 预发布审计 | release.yml `audit`：cargo audit + pnpm audit                  | `scripts/release.mjs` 内跑 rune `Cargo.lock` 的 cargo audit；CI `rune-static` 跑对齐校验                                               | rune 依赖树独立，审计按 rune 的 lock       |
+| 阶段       | Tauri 实现                                                     | Rune 实现                                                                                                                                                         | 差异 / 边界                                      |
+| ---------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| 版本号管理 | `scripts/bump-version.sh` 单一来源 `apps/desktop/package.json` | 同一脚本同步 `apps/desktop-rune/Cargo.toml`                                                                                                                       | 无差异                                           |
+| 提交与标签 | 单行 Conventional Commits；tag `vX.Y.Z`                        | 同一规则；灰度用 `vX.Y.Z-rc.N`                                                                                                                                    | 无差异                                           |
+| 预发布审计 | release.yml `audit`：cargo audit + pnpm audit                  | `scripts/release.mjs` 内跑 rune `Cargo.lock` 的 cargo audit；CI `rune-static` 跑对齐校验                                                                          | rune 依赖树独立，审计按 rune 的 lock             |
 | 构建校验   | CI 矩阵 build + tauri-action                                   | `release.mjs`（本地）或 `rune-compile.yml` tag 作业（自托管 Windows runner）：`fetch-rune-snapshot.sh` → check.sh + 46 冒烟 ×2 + `cargo build --release --locked` | 托管 runner 默认无快照，诊断工作流用同一脚本拉取 |
-| 打包       | tauri-action：NSIS/dmg/deb/AppImage                            | `scripts/package.mjs`：版本化便携 zip + SHA256 + SBOM，`verify-portable.mjs` 独立复验                                                  | 仅 Windows x64；其它平台未做发布验证       |
-| 资产命名   | `scripts/release-asset-map.sh` 规范名                          | `Qraft-<ver>-Windows-Amd64-Rune-Portable.zip`（同构命名）                                                                              | 无差异                                     |
-| 更新清单   | `latest.json` + updater 签名                                   | 不适用：便携包不参与自更新；关于页只读检查 `latest.json`                                                                               | 无自动更新通道                             |
-| 测试验收   | `docs/release-checklist.md` §1–§5                              | 同一清单 §8「Rune 便携版」                                                                                                             | 无差异                                     |
-| 灰度       | tag → Release（可 Pre-release）→ 稳定                          | `vX.Y.Z-rc.N` → Pre-release → soak → 稳定                                                                                              | 无差异                                     |
-| 正式发布   | tag 触发 CI；资产规范化后发布                                  | tag 触发 `rune-compile`：release 构建 → 打包 → 复验 → `upload-release.mjs` 上传 zip/`.sha256`/SBOM                                     | 仅 Windows x64；需 `rune-dev` runner       |
-| 回滚       | 标记 Pre-release、重建旧 latest.json                           | 撤回/标记 Pre-release、恢复上一版 zip 与校验和；`verify-portable.mjs --history` 核验历史资产                                           | 便携版无需重建 manifest                    |
+| 打包       | tauri-action：NSIS/dmg/deb/AppImage                            | `scripts/package.mjs` 便携 zip + `package-installer.ps1` NSIS 安装器（均为版本化资产 + SHA256 + SBOM），`verify-portable.mjs` 独立复验                            | 仅 Windows x64；其它平台未做发布验证             |
+| 资产命名   | `scripts/release-asset-map.sh` 规范名                          | `Qraft-<ver>-Windows-Amd64-Rune-Portable.zip` / `Qraft-<ver>-Windows-Amd64-Rune-Setup.exe`（同构命名）                                                            | 无差异                                           |
+| 更新清单   | `latest.json` + updater 签名                                   | 不适用：便携包不参与自更新；关于页只读检查 `latest.json`                                                                                                          | 无自动更新通道                                   |
+| 测试验收   | `docs/release-checklist.md` §1–§5                              | 同一清单 §8「Rune 便携版」                                                                                                                                        | 无差异                                           |
+| 灰度       | tag → Release（可 Pre-release）→ 稳定                          | `vX.Y.Z-rc.N` → Pre-release → soak → 稳定                                                                                                                         | 无差异                                           |
+| 正式发布   | tag 触发 CI；资产规范化后发布                                  | tag 触发 `rune-compile`：release 构建 → 打包（zip + Setup.exe）→ 复验 → `upload-release.mjs` 上传 zip/Setup/`.sha256`/SBOM                                        | 仅 Windows x64；需 `rune-dev` runner             |
+| 回滚       | 标记 Pre-release、重建旧 latest.json                           | 撤回/标记 Pre-release、恢复上一版 zip/Setup 与校验和；`verify-portable.mjs --history` 核验历史资产                                                                | 便携版无需重建 manifest                          |
 
 ## 1. 版本号规则
 
@@ -72,8 +72,11 @@ node scripts/check-rune-parity.mjs --release --write   # 更新 prd/rune-migrati
 cd apps/desktop-rune
 node scripts/package.mjs          # 生成 zip + .sha256 + SBOM
 node scripts/verify-portable.mjs  # 独立复验（可选 --require-clean）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-installer.ps1  # NSIS 安装器
 # dist/Qraft-<ver>-Windows-Amd64-Rune-Portable.zip
 # dist/Qraft-<ver>-Windows-Amd64-Rune-Portable.zip.sha256
+# dist/Qraft-<ver>-Windows-Amd64-Rune-Setup.exe
+# dist/Qraft-<ver>-Windows-Amd64-Rune-Setup.exe.sha256
 # dist/qraft-rune-sbom.cdx.json（CycloneDX 1.5）
 # dist/rune-release-manifest-v<ver>.json（release.mjs 生成的资产清单）
 ```
@@ -98,6 +101,25 @@ exe `VERSIONINFO` / SBOM：条目恰好 4 个且无目录壳、SHA-256 复算一
   `Cargo.lock` 的 SHA-256（快照目录不一定是 git 仓库，lock 指纹是唯一稳定的依赖树标识）；
 - `rustc <version>` / `qraft:rustc`：编译器版本；SBOM serial 仍只由「版本 + Cargo.lock」派生，
   不掺时间戳，可据此比对新旧 SBOM。
+
+### 3.2 Windows 安装器
+
+与 Tauri 的 NSIS currentUser 安装形态同级；便携 zip 仍然保留。安装器只写 HKCU：开始菜单
+快捷方式、卸载项、`ProgID`（`Qraft.Rune`）/`Applications\qraft-rune.exe`/各扩展名
+`OpenWithProgids`；不写默认关联、不写 HKLM。扩展名集合（40 项）与
+`tauri.conf.json#bundle.fileAssociations`、`apps/desktop-rune/src/file_assoc.rs` 三处一致，
+由 `scripts/check-rune-installer.mjs` 硬校验（`check-rune-parity --release` 亦复用）。
+
+- makensis 来源顺序：`-Makensis` 显式路径 → PATH → Tauri 自带
+  `%LOCALAPPDATA%\tauri\NSIS\makensis.exe`；`-DryRun` 不要求 exe，可校验参数接线。
+- PS1 会读取 exe `VERSIONINFO` 与 `package.json` 比对，拒绝「旧 exe + 新版本号」；
+  产出同名 `.sha256`（小写 hex + 文件名，`sha256sum -c` 兼容）。
+- 体积预算 `installerMb` = 24MB（与 GPUI 同档）。`release.mjs` 在打包后实测，
+  超预算即失败；`rune-compile.yml` 的 tag 作业同样硬门禁。
+- 卸载器删除 exe/uninstaller、开始菜单目录、全部 HKCU 关联与卸载项；
+  用户数据目录 `%APPDATA%\cn.wait.qraft.rune` 不删除，升级/回滚数据可延续。
+- 安装器未签名；Authenticode 签名与 SmartScreen 验收见
+  `docs/three-shell-external-validation.md` §1。
 
 ## 4. 测试验收
 
