@@ -724,3 +724,90 @@ fn editor_open_list_drag_reorders_tabs() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn large_file_view_renders_rows_and_search_hits() {
+    use std::fmt::Write as _;
+    let dir = std::env::temp_dir().join(format!("qraft-rune-large-view-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let path = dir.join("server.log");
+    let mut text = String::new();
+    for line in 1..=300_u32 {
+        let _ = writeln!(
+            text,
+            "2026-12-15T09:{:02}:{:02}Z INFO worker-{} handled request in {}ms",
+            line % 60,
+            (line * 7) % 60,
+            line % 8,
+            (line * 13) % 240
+        );
+    }
+    std::fs::write(&path, text).expect("fixture");
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(move |state, _| {
+        state.open_tool("text_editor");
+        crate::tools::editor::open_large(state, path);
+        let active = state.editor.active;
+        if let Some(large) = state.editor.tabs[active].large.as_mut() {
+            large.search_open = true;
+            large.search = rune::TextEdit::new("worker-3");
+            large.selected_line = Some(42);
+        }
+        crate::tools::large_file::start_search(state);
+    });
+    runtime.frame(0.0);
+    runtime.frame(0.016);
+    for _ in 0..200 {
+        let ready = runtime.find("large-line-0").is_some();
+        if ready {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        runtime.frame(0.016);
+    }
+
+    assert!(runtime.find("large-file-view").is_some(), "view renders");
+    assert!(
+        runtime.find("large-line-0").is_some(),
+        "first virtual row mounted"
+    );
+    assert!(
+        runtime.find("large-search-input").is_some(),
+        "search input mounted"
+    );
+    assert!(
+        runtime.find("large-search-hits").is_some(),
+        "hits panel mounted after synchronous search"
+    );
+    runtime.update(|state, tx| {
+        let active = state.editor.active;
+        let hits = state.editor.tabs[active]
+            .large
+            .as_ref()
+            .map_or(0, |large| large.search_hits.len());
+        assert!(hits > 0, "search should match worker-3 lines, got {hits}");
+        crate::ui::editor_large::jump_to(state, tx, 120);
+        assert_eq!(
+            state.editor.tabs[active]
+                .large
+                .as_ref()
+                .and_then(|large| large.selected_line),
+            Some(120)
+        );
+    });
+    runtime.frame(0.016);
+    runtime.frame(0.016);
+    assert!(
+        runtime.find("large-line-119").is_some(),
+        "goto 120 should mount row 119"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

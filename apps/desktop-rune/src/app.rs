@@ -784,13 +784,7 @@ impl QraftApp {
             return;
         }
         if tool_id == "text_editor" {
-            match crate::tools::editor::read_text_file(&path) {
-                Ok(loaded) => crate::tools::editor::open_loaded(self, path.clone(), loaded),
-                Err(error) => self.notify_error(
-                    crate::i18n::bi(self.lang, "无法打开文件", "Cannot open file").to_string(),
-                    error.to_string(),
-                ),
-            }
+            crate::tools::editor::open_file(self, path.clone());
         }
         self.tool_state(tool_id).file = Some(path);
         if tool_id == "hash_calculator" {
@@ -1417,7 +1411,19 @@ impl QraftApp {
                     && self.overlay.is_none()
                     && self.current_tool == Some("text_editor") =>
             {
-                self.editor.find.open = true;
+                if self
+                    .editor
+                    .active_tab()
+                    .is_some_and(|tab| tab.large.is_some())
+                {
+                    let index = self.editor.active;
+                    if let Some(state) = self.editor.tabs[index].large.as_mut() {
+                        state.search_open = true;
+                    }
+                    tx.focus_when_shown("large-search-input", true);
+                } else {
+                    self.editor.find.open = true;
+                }
                 true
             }
             Key::Command('s')
@@ -2433,6 +2439,33 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
         }
         app.editor.tabs_menu_open = true;
     }),
+    ("editor-large", |app| {
+        use std::fmt::Write as _;
+        app.open_tool("text_editor");
+        let root = std::env::temp_dir().join("qraft-rune-editor-large-demo");
+        let _ = std::fs::create_dir_all(&root);
+        let path = root.join("server.log");
+        let mut text = String::new();
+        for line in 1..=300_u32 {
+            let _ = writeln!(
+                text,
+                "2026-12-15T09:{:02}:{:02}Z INFO worker-{} handled request in {}ms",
+                line % 60,
+                (line * 7) % 60,
+                line % 8,
+                (line * 13) % 240
+            );
+        }
+        let _ = std::fs::write(&path, text);
+        crate::tools::editor::open_large(app, path);
+        let active = app.editor.active;
+        if let Some(state) = app.editor.tabs[active].large.as_mut() {
+            state.search_open = true;
+            state.search = TextEdit::new("worker-3");
+            state.goto = TextEdit::new("120");
+            state.selected_line = Some(120);
+        }
+    }),
     ("editor-find", |app| {
         app.open_tool("text_editor");
         app.tool_state("text_editor").input = TextEdit::new(
@@ -2623,6 +2656,8 @@ fn setup_images(app: &mut QraftApp, waker: Waker) {
 fn poll(app: &mut QraftApp, _seconds: f64, _tx: &mut Tx) -> bool {
     let mut changed = app.math_client.changed();
     changed |= app.sync_tool_state();
+    // 启动期（文件关联/拖放）打开的大文件在窗口就绪后才启动行索引。
+    changed |= crate::tools::large_file::resume_pending(app);
     if app.current_tool == Some("text_editor") && app.overlay.is_none() {
         changed |= crate::tools::editor::poll_external(app);
     }

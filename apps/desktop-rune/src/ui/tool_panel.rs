@@ -3611,6 +3611,10 @@ fn editor_card(
         );
         actions = actions.child(menu.trigger(trigger).build(kit, layers));
     }
+    let is_large = app
+        .editor
+        .active_tab()
+        .is_some_and(|tab| tab.large.is_some());
     actions = actions
         .child(icon_action(
             &icons::Plus,
@@ -3618,38 +3622,56 @@ fn editor_card(
             theme,
             |app: &mut QraftApp| crate::tools::editor::new_tab(app),
         ))
-        .child(icon_action(
+        .child(icon_action_tx(
             &icons::Search,
             bi(lang, "查找", "Find"),
             theme,
-            |app: &mut QraftApp| app.editor.find.open = true,
-        ))
-        .child(icon_action_tx(
-            &icons::Save,
-            bi(lang, "保存", "Save"),
-            theme,
-            |app: &mut QraftApp, tx: &mut Tx| crate::tools::editor::save_active(app, tx),
-        ))
-        .child(icon_action_tx(
-            &icons::SaveAll,
-            bi(lang, "全部保存", "Save all"),
-            theme,
-            |app: &mut QraftApp, tx: &mut Tx| crate::tools::editor::save_all(app, tx),
-        ))
-        .child(icon_action_tx(
-            &icons::Download,
-            bi(lang, "另存为", "Save as"),
-            theme,
-            |app: &mut QraftApp, tx: &mut Tx| crate::tools::editor::save_as(app, tx),
-        ))
-        .child(icon_action(
-            &icons::RotateCcwClock,
-            bi(lang, "重开已关闭", "Reopen closed"),
-            theme,
-            |app: &mut QraftApp| {
-                crate::tools::editor::reopen_closed(app);
+            |app: &mut QraftApp, tx: &mut Tx| {
+                if app
+                    .editor
+                    .active_tab()
+                    .is_some_and(|tab| tab.large.is_some())
+                {
+                    let index = app.editor.active;
+                    if let Some(state) = app.editor.tabs[index].large.as_mut() {
+                        state.search_open = true;
+                    }
+                    tx.focus_when_shown("large-search-input", true);
+                    return;
+                }
+                app.editor.find.open = true;
             },
         ));
+    // 只读视图不提供保存 / 全部保存 / 另存为 / 重开入口（Tauri 同口径）。
+    if !is_large {
+        actions = actions
+            .child(icon_action_tx(
+                &icons::Save,
+                bi(lang, "保存", "Save"),
+                theme,
+                |app: &mut QraftApp, tx: &mut Tx| crate::tools::editor::save_active(app, tx),
+            ))
+            .child(icon_action_tx(
+                &icons::SaveAll,
+                bi(lang, "全部保存", "Save all"),
+                theme,
+                |app: &mut QraftApp, tx: &mut Tx| crate::tools::editor::save_all(app, tx),
+            ))
+            .child(icon_action_tx(
+                &icons::Download,
+                bi(lang, "另存为", "Save as"),
+                theme,
+                |app: &mut QraftApp, tx: &mut Tx| crate::tools::editor::save_as(app, tx),
+            ))
+            .child(icon_action(
+                &icons::RotateCcwClock,
+                bi(lang, "重开已关闭", "Reopen closed"),
+                theme,
+                |app: &mut QraftApp| {
+                    crate::tools::editor::reopen_closed(app);
+                },
+            ));
+    }
 
     let tabs = row()
         .w_full()
@@ -3666,6 +3688,40 @@ fn editor_card(
     let mut content_height = (body_height - 32.0 - 22.0 - 20.0).max(120.0);
     if app.editor.external_change.is_some() {
         content_height = (content_height - 30.0).max(100.0);
+    }
+    // 大文件只读视图：正文不在内存，隐藏查找/保存/替换，改走行窗口 + 流式搜索。
+    if let Some(large) = app.editor.active_tab().and_then(|tab| tab.large.as_ref()) {
+        return col()
+            .key("text-editor-card")
+            .h_full()
+            .min_h(0.0)
+            .w_full()
+            .radius(8.0)
+            .fill(theme.card)
+            .border(1.0, theme.border)
+            .child(tabs)
+            .child(
+                row()
+                    .w_full()
+                    .h(22.0)
+                    .items_center()
+                    .px(10.0)
+                    .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+                    .child(
+                        rune::text(breadcrumb)
+                            .font(ui::small().mono())
+                            .color(theme.muted_foreground)
+                            .truncate(),
+                    ),
+            )
+            .child(crate::ui::editor_large::render(
+                app,
+                large,
+                theme,
+                kit,
+                lang,
+                content_height,
+            ));
     }
     let mut find_area = None;
     if app.editor.find.open {

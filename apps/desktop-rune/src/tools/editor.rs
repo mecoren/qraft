@@ -161,6 +161,8 @@ pub struct EditorTab {
     pub indent: IndentSettings,
     /// 语言模式覆盖；`None` 表示按路径推断。
     pub language: Option<String>,
+    /// 大文件只读会话（>20MB）；`None` 表示普通可编辑标签。
+    pub large: Option<crate::tools::large_file::LargeFileState>,
 }
 
 impl EditorTab {
@@ -180,6 +182,7 @@ impl EditorTab {
             saved_eol: Eol::Lf,
             indent: IndentSettings::default(),
             language: None,
+            large: None,
         }
     }
 
@@ -370,6 +373,9 @@ pub struct EditorWorkspace {
     pub tab_drag: Option<usize>,
     /// 拖拽落点标签下标（高亮提示）。
     pub tab_drop: Option<usize>,
+    /// 大文件搜索/跳转输入的兜底模型：标签在编辑事件到达前被切走时承接输入，
+    /// 避免 `on_edit` 回调返回悬空引用。
+    pub large_input_fallback: TextEdit,
 }
 
 impl Default for EditorWorkspace {
@@ -393,6 +399,7 @@ impl Default for EditorWorkspace {
             tabs_menu_open: false,
             tab_drag: None,
             tab_drop: None,
+            large_input_fallback: TextEdit::new(""),
         }
     }
 }
@@ -429,6 +436,14 @@ pub fn ensure_restored(app: &mut QraftApp) {
     if !drafts.tabs.is_empty() {
         for draft in drafts.tabs {
             let path = draft.path.as_ref().map(PathBuf::from);
+            // 文件在两次会话之间越过整读上限：不按草稿恢复成可编辑标签，
+            // 避免保存时用草稿覆盖 GB 级文件；用户重新打开即进入只读视图。
+            if path
+                .as_ref()
+                .is_some_and(|path| crate::tools::large_file::is_large_file(path))
+            {
+                continue;
+            }
             // 磁盘按实际编码重读（不强制草稿里的待保存编码）：只切了编码但
             // 正文未改时，草稿 text 为空，必须拿到正确正文并把 saved_encoding
             // 设为磁盘编码，待保存编码的差异由脏标记表达。
@@ -497,6 +512,7 @@ pub fn ensure_restored(app: &mut QraftApp) {
                     tab_size: draft.indent_width.unwrap_or(app.prefs.editor_tab_size),
                 },
                 language: draft.language,
+                large: None,
             });
         }
         app.editor.active = drafts.active.min(app.editor.tabs.len() - 1);
@@ -507,6 +523,10 @@ pub fn ensure_restored(app: &mut QraftApp) {
     let paths = app.prefs.editor_tabs.clone();
     let mut restored = Vec::new();
     for path in &paths {
+        // 大文件不进入整读恢复；重新打开时走只读视图。
+        if crate::tools::large_file::is_large_file(Path::new(path)) {
+            continue;
+        }
         if let Ok(loaded) = read_text_file(Path::new(path)) {
             restored.push((PathBuf::from(path), loaded));
         }
@@ -554,11 +574,24 @@ pub fn persist_drafts(app: &mut QraftApp) {
     use std::hash::{Hash as _, Hasher as _};
 
     let active_text = current_text(app);
+    // 大文件只读标签不进入草稿：正文不在内存，恢复时也无法安全写回。
+    let mut active_index = 0usize;
+    let mut persisted = 0usize;
+    for (index, tab) in app.editor.tabs.iter().enumerate() {
+        if tab.large.is_some() {
+            continue;
+        }
+        if index == app.editor.active {
+            active_index = persisted;
+        }
+        persisted += 1;
+    }
     let tabs = app
         .editor
         .tabs
         .iter()
         .enumerate()
+        .filter(|(_, tab)| tab.large.is_none())
         .map(|(index, tab)| {
             let raw = if index == app.editor.active {
                 active_text.as_str()
@@ -588,7 +621,7 @@ pub fn persist_drafts(app: &mut QraftApp) {
     let payload = DraftFile {
         version: 1,
         tabs,
-        active: app.editor.active,
+        active: active_index,
     };
     let Ok(serialized) = serde_json::to_string(&payload) else {
         return;
@@ -663,13 +696,7 @@ pub fn toggle_row(app: &mut QraftApp, path: PathBuf, is_dir: bool) {
         sync_tree_prefs(app);
         return;
     }
-    match read_text_file(&path) {
-        Ok(loaded) => open_loaded(app, path, loaded),
-        Err(error) => app.notify_error(
-            bi(app.lang, "无法打开文件", "Cannot open file").to_string(),
-            error.to_string(),
-        ),
-    }
+    open_file(app, path);
 }
 
 /// 把文件夹根与展开集合写回 prefs。
@@ -929,6 +956,7 @@ fn tab_for_path(path: PathBuf, loaded: LoadedText, id: u64, indent: IndentSettin
         saved_eol: loaded.eol,
         indent,
         language: None,
+        large: None,
     }
 }
 
@@ -1103,6 +1131,19 @@ pub fn set_language(app: &mut QraftApp, language: &str) {
 /// 无磁盘路径、标签有未保存修改或读取失败时返回已本地化的提示。
 pub fn reopen_with_encoding(app: &mut QraftApp, encoding: &str) -> Result<(), String> {
     let index = app.editor.active;
+    if app
+        .editor
+        .tabs
+        .get(index)
+        .is_some_and(|tab| tab.large.is_some())
+    {
+        return Err(bi(
+            app.lang,
+            "只读大文件视图不支持切换编码",
+            "The read-only large-file view cannot change its encoding",
+        )
+        .to_string());
+    }
     let Some(path) = app.editor.tabs.get(index).and_then(|tab| tab.path.clone()) else {
         return Err(bi(
             app.lang,
@@ -1144,6 +1185,19 @@ pub fn reopen_with_encoding(app: &mut QraftApp, encoding: &str) -> Result<(), St
 /// 无磁盘路径或写盘失败时返回已本地化的提示。
 pub fn save_with_encoding(app: &mut QraftApp, encoding: &str) -> Result<(), String> {
     let index = app.editor.active;
+    if app
+        .editor
+        .tabs
+        .get(index)
+        .is_some_and(|tab| tab.large.is_some())
+    {
+        return Err(bi(
+            app.lang,
+            "只读大文件视图不支持保存",
+            "The read-only large-file view cannot save",
+        )
+        .to_string());
+    }
     let Some(path) = app.editor.tabs.get(index).and_then(|tab| tab.path.clone()) else {
         return Err(bi(
             app.lang,
@@ -1298,6 +1352,73 @@ pub fn open_path(app: &mut QraftApp, path: PathBuf, text: &str) {
             eol: Eol::Lf,
         },
     );
+}
+
+/// 打开文件：按大小路由到普通编辑标签或只读大文件视图。
+///
+/// 对话框、拖放、文件夹树、文件关联与外部重新加载共用此入口；
+/// 超过 [`crate::tools::large_file::MAX_EDIT_BYTES`] 的文件不整读进内存。
+pub fn open_file(app: &mut QraftApp, path: PathBuf) {
+    if crate::tools::large_file::is_large_file(&path) {
+        open_large(app, path);
+        return;
+    }
+    match read_text_file(&path) {
+        Ok(loaded) => open_loaded(app, path, loaded),
+        Err(error) => app.notify_error(
+            bi(app.lang, "无法打开文件", "Cannot open file").to_string(),
+            error.to_string(),
+        ),
+    }
+}
+
+/// 打开只读大文件标签并启动后台行索引扫描。
+pub fn open_large(app: &mut QraftApp, path: PathBuf) {
+    stash_active(app);
+    if let Some(index) = app
+        .editor
+        .tabs
+        .iter()
+        .position(|tab| tab.path.as_deref() == Some(path.as_path()))
+    {
+        app.editor.active = index;
+        app.editor.external_change = None;
+        let state = app.tool_state("text_editor");
+        state.input = TextEdit::new("");
+        state.file = Some(path);
+        sync_prefs(app);
+        return;
+    }
+    let id = app.editor.alloc_id();
+    let indent = default_indent(app);
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let mtime = file_mtime(&path);
+    app.editor.tabs.push(EditorTab {
+        id,
+        path: Some(path.clone()),
+        name,
+        text: String::new(),
+        saved: String::new(),
+        mtime,
+        pinned: false,
+        folded: std::collections::BTreeSet::new(),
+        encoding: "utf-8".to_string(),
+        saved_encoding: "utf-8".to_string(),
+        eol: Eol::Lf,
+        saved_eol: Eol::Lf,
+        indent,
+        language: None,
+        large: Some(crate::tools::large_file::LargeFileState::default()),
+    });
+    app.editor.active = app.editor.tabs.len() - 1;
+    let state = app.tool_state("text_editor");
+    state.input = TextEdit::new("");
+    state.file = Some(path.clone());
+    crate::tools::large_file::spawn_scan(app, id, &path);
+    sync_prefs(app);
 }
 
 /// 打开带编码 / 行尾元数据的文件标签（编码探测或指定编码读取后调用）。
@@ -1705,6 +1826,10 @@ pub fn save_tab(app: &mut QraftApp, tx: &mut Tx, tab_id: u64) -> bool {
     let Some(index) = app.editor.tabs.iter().position(|tab| tab.id == tab_id) else {
         return false;
     };
+    if app.editor.tabs[index].large.is_some() {
+        notify_read_only(app);
+        return false;
+    }
     if index == app.editor.active {
         save_active(app, tx);
         return true;
@@ -1753,6 +1878,9 @@ pub fn save_all(app: &mut QraftApp, tx: &mut Tx) {
     let mut saved = 0usize;
     let mut blocked = 0usize;
     for index in 0..app.editor.tabs.len() {
+        if app.editor.tabs[index].large.is_some() {
+            continue;
+        }
         let Some(path) = app.editor.tabs[index].path.clone() else {
             if index == active {
                 save_active(app, tx);
@@ -1839,6 +1967,7 @@ pub fn reopen_closed(app: &mut QraftApp) -> bool {
         saved_eol: closed.saved_eol,
         indent: closed.indent,
         language: closed.language,
+        large: None,
     });
     app.editor.active = app.editor.tabs.len() - 1;
     let path = app.editor.tabs[app.editor.active].path.clone();
@@ -1967,26 +2096,33 @@ pub fn close_tab(app: &mut QraftApp, index: usize) -> bool {
     } else {
         None
     };
-    let closed = {
-        let tab = &app.editor.tabs[index];
-        ClosedTab {
-            path: tab.path.clone(),
-            name: tab.name.clone(),
-            text: active_text.unwrap_or_else(|| tab.text.clone()),
-            saved: tab.saved.clone(),
-            mtime: tab.mtime,
-            pinned: tab.pinned,
-            encoding: tab.encoding.clone(),
-            saved_encoding: tab.saved_encoding.clone(),
-            eol: tab.eol,
-            saved_eol: tab.saved_eol,
-            indent: tab.indent,
-            language: tab.language.clone(),
+    let is_large = app.editor.tabs[index].large.is_some();
+    if let Some(state) = app.editor.tabs[index].large.as_ref() {
+        // 关闭即取消行索引与搜索，后台不再读盘。
+        state.cancel_jobs();
+    }
+    if !is_large {
+        let closed = {
+            let tab = &app.editor.tabs[index];
+            ClosedTab {
+                path: tab.path.clone(),
+                name: tab.name.clone(),
+                text: active_text.unwrap_or_else(|| tab.text.clone()),
+                saved: tab.saved.clone(),
+                mtime: tab.mtime,
+                pinned: tab.pinned,
+                encoding: tab.encoding.clone(),
+                saved_encoding: tab.saved_encoding.clone(),
+                eol: tab.eol,
+                saved_eol: tab.saved_eol,
+                indent: tab.indent,
+                language: tab.language.clone(),
+            }
+        };
+        app.editor.closed.push(closed);
+        if app.editor.closed.len() > 20 {
+            app.editor.closed.remove(0);
         }
-    };
-    app.editor.closed.push(closed);
-    if app.editor.closed.len() > 20 {
-        app.editor.closed.remove(0);
     }
     app.editor.tabs.remove(index);
     if app.editor.tabs.is_empty() {
@@ -2034,6 +2170,14 @@ fn save_conflict(app: &QraftApp, index: usize) -> Option<PathBuf> {
 
 /// 保存活动标签；无路径时弹出另存为。
 pub fn save_active(app: &mut QraftApp, tx: &mut Tx) {
+    if app
+        .editor
+        .active_tab()
+        .is_some_and(|tab| tab.large.is_some())
+    {
+        notify_read_only(app);
+        return;
+    }
     let text = current_text(app);
     let path = app.editor.active_tab().and_then(|tab| tab.path.clone());
     if let Some(path) = path {
@@ -2107,6 +2251,13 @@ pub fn save_active(app: &mut QraftApp, tx: &mut Tx) {
 
 /// 另存为：始终弹窗。
 pub fn save_as(app: &QraftApp, tx: &mut Tx) {
+    if app
+        .editor
+        .active_tab()
+        .is_some_and(|tab| tab.large.is_some())
+    {
+        return;
+    }
     let options = FileDialogOptions {
         title: bi(app.lang, "另存为", "Save as").to_string(),
         file_name: Some("untitled.txt".to_string()),
@@ -2137,6 +2288,19 @@ pub fn save_as(app: &QraftApp, tx: &mut Tx) {
             sync_prefs(app);
         }
     });
+}
+
+/// 大文件只读标签上的保存类动作统一提示，不写盘。
+fn notify_read_only(app: &mut QraftApp) {
+    app.notify(
+        bi(app.lang, "只读视图", "Read-only view").to_string(),
+        bi(
+            app.lang,
+            "超过 20MB 的文件以只读方式打开；保存已禁用",
+            "Files over 20MB open read-only; saving is disabled",
+        )
+        .to_string(),
+    );
 }
 
 fn stash_active(app: &mut QraftApp) {
@@ -2969,6 +3133,9 @@ pub fn poll_external(app: &mut QraftApp) -> bool {
     persist_drafts(app);
     let mut changed = false;
     for index in 0..app.editor.tabs.len() {
+        if app.editor.tabs[index].large.is_some() {
+            continue;
+        }
         let Some(path) = app.editor.tabs[index].path.clone() else {
             continue;
         };
@@ -3011,6 +3178,18 @@ pub fn reload_external(app: &mut QraftApp) {
     else {
         return;
     };
+    if app.editor.tabs[index].large.is_some() {
+        app.notify(
+            bi(app.lang, "只读视图", "Read-only view").to_string(),
+            bi(
+                app.lang,
+                "大文件不参与自动重载；关闭标签后重新打开即可刷新",
+                "Large files do not auto-reload; reopen the tab to refresh",
+            )
+            .to_string(),
+        );
+        return;
+    }
     if index != app.editor.active {
         switch(app, index);
     }
@@ -3065,6 +3244,58 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).expect("temp dir");
         dir
+    }
+
+    #[test]
+    fn open_file_routes_large_files_to_read_only_view() {
+        let dir = temp_dir("large-route");
+        let path = dir.join("huge.log");
+        let file = std::fs::File::create(&path).expect("create");
+        file.set_len(crate::tools::large_file::MAX_EDIT_BYTES + 1)
+            .expect("sparse");
+        drop(file);
+        let mut app = crate::app::QraftApp::default();
+        open_file(&mut app, path);
+        assert_eq!(app.editor.tabs.len(), 1);
+        let tab = &app.editor.tabs[0];
+        assert!(tab.large.is_some(), "large file must open read-only");
+        assert_eq!(tab.text, "");
+        assert!(!tab.dirty(Some("")), "large tab is never dirty");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn large_tab_rejects_save_and_skips_external_poll() {
+        let dir = temp_dir("large-save");
+        let path = dir.join("huge.log");
+        std::fs::write(&path, "original\n").expect("write");
+        let mut app = crate::app::QraftApp::default();
+        open_large(&mut app, path.clone());
+        let mut tx = Tx::default();
+        save_active(&mut app, &mut tx);
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "original\n");
+        assert!(!poll_external(&mut app));
+        assert!(app.editor.external_change.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn closing_large_tab_cancels_jobs_and_skips_recently_closed() {
+        let dir = temp_dir("large-close");
+        let path = dir.join("huge.log");
+        std::fs::write(&path, "alpha\n").expect("write");
+        let mut app = crate::app::QraftApp::default();
+        open_large(&mut app, path);
+        let cancel = app.editor.tabs[0]
+            .large
+            .as_ref()
+            .expect("large state")
+            .scan_cancel
+            .clone();
+        let _ = close_tab(&mut app, 0);
+        assert!(cancel.is_cancelled());
+        assert!(app.editor.closed.is_empty(), "large tab is not reopenable");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -3521,6 +3752,7 @@ mod tests {
             saved_eol: Eol::Lf,
             indent: IndentSettings::default(),
             language: None,
+            large: None,
         });
         // 外部改写：内容与上次保存不同 → 冲突。
         std::fs::write(&path, "external").expect("rewrite");

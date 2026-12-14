@@ -13,6 +13,7 @@ pub mod documents;
 pub mod editor;
 pub mod editor_tree;
 pub mod fields;
+pub mod large_file;
 pub mod media;
 pub mod run;
 
