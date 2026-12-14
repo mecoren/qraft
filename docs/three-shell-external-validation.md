@@ -1,0 +1,46 @@
+# 三壳外部验证阻塞清单（2026-12-14）
+
+> 本文件只登记**本地代码无法闭环**的验证项：签名/公证、macOS/Linux 发布、屏幕阅读器。
+> 每项给出当前状态、所需外部条件、可执行命令与验收口径，便于有证书/真机的环境直接接手。
+
+## 1. Windows 签名与更新验签
+
+| 项              | 当前状态                                                                                 | 外部条件                               | 验收                                                                 |
+| --------------- | ---------------------------------------------------------------------------------------- | -------------------------------------- | -------------------------------------------------------------------- |
+| Tauri NSIS 签名 | 流水线只要求 `TAURI_SIGNING_PRIVATE_KEY`（updater 签名）；exe/安装器 Authenticode 未签名 | 代码签名证书（EV/OV）+ `signtool.exe`  | `signtool verify /pa /v <exe>` 通过；SmartScreen 无未知发布者        |
+| Tauri 更新包    | `latest.json` + minisign 验签已接；发布需 secret                                         | `TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)` | 应用内更新：下载 → 验签 → 静默安装 → 重启成功                        |
+| GPUI 便携包     | 未签名；更新复用 Tauri `latest.json` + NSIS 验签                                         | 同上                                   | GPUI 更新流程走到 NSIS 安装成功；失败时拒绝执行                      |
+| Rune 便携包     | exe 内嵌 VERSIONINFO；包内 SBOM/SHA256；未签名                                           | 同上                                   | 解压 exe 可启动；`signtool` 通过；`latest.json` 验签失败即删除安装包 |
+
+## 2. macOS 签名/公证与 Rune 发布
+
+| 项                    | 当前状态                                                   | 外部条件                                                                            | 验收                                                                            |
+| --------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Tauri dmg 公证        | `tauri.conf.json` 配置 `signingIdentity: "-"`；CI 未跑公证 | Apple Developer ID 证书、`APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_SPECIFIC_PASSWORD` | `codesign --verify --deep --strict` 通过；`spctl --assess` accepted；dmg 可安装 |
+| GPUI macOS 归档       | 六平台矩阵产出 tar.gz；未签名/公证                         | 同上                                                                                | 解压后 `xattr -dr com.apple.quarantine` 可启动；Gatekeeper 说明                 |
+| Rune macOS/Linux 发布 | 当前只发 Windows x64；`package.mjs` 非 Windows 直接拒绝    | macOS/Linux runner + 跨平台 rune 快照（`.refs/rune` 或团队快照）                    | `cargo build --release` 三平台通过；归档命名/校验和/SBOM 与 Windows 同口径      |
+
+## 3. 屏幕阅读器与无障碍验收
+
+| 壳    | 当前能力                                                       | 外部条件                      | 验收                                                                                      |
+| ----- | -------------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------- |
+| Tauri | DOM/ARIA；WebView 原生可读                                     | NVDA 2024.4+ / Windows 讲述人 | 侧栏、工具页、设置/关于、命令面板可读；焦点顺序合理                                       |
+| GPUI  | gpui-kit AccessKit；侧栏 aria 与 UIAutomation 全树仍登记为差异 | NVDA + Accessibility Insights | 逐项走查 `prd/gpui-migration/evidence/a11y-ime-checklist.md`；关闭 DIFF-BEH-01/DIFF-11-04 |
+| Rune  | `rune` 默认 accessibility feature；应用 140 处 role/label      | NVDA + Accessibility Insights | 工具栏/侧栏/设置/PDF 工具条可读；角色/名称/状态正确；键盘可达                             |
+
+### NVDA 快速走查脚本（三壳通用）
+
+1. 启动应用，`Insert+Q` 确认焦点在窗口；`Tab` 遍历标题栏/侧栏/主区。
+2. 侧栏：读到的名称应为「所有工具 / 文本编辑器 / 设置 / 关于」，折叠态图标有 `aria-label`。
+3. 工具页：配置区每个控件可读名称与当前值；执行/复制/清空按钮可读。
+4. PDF 工具条：打开/上一页/下一页/提取本页/合并 PDF/导出全文/导出本页图片逐个可读。
+5. 设置/关于：分区导航、开关、下拉、快捷键录制器可操作。
+6. 记录问题到对应 `evidence/a11y-ime-checklist.md`，附 NVDA 版本与构建号。
+
+## 4. GPUI 台账 PDF/Office/Markdown 收口状态
+
+- 本轮已落地 **PDF 页面位图**（`logic/pdf_render.rs` + `pdf_editor.rs`）与 **Markdown 内联 HTML 白名单**（`logic/markdown.rs`）。
+- 台账仍按 CAP-02/CAP-04 的整工具口径登记，逐行状态未重排；下一批需要把
+  `TOOL-pdf_editor-*` / `TOOL-markdown_editor-*` 中已被新实现覆盖的行使为
+  `已实现` 或收窄 `降级` 范围，并同步 `01-ui-parity-inventory.md` 的 621/385/261 统计。
+- 验收命令：`node scripts/check-gpui-ledger.mjs --strict` + `node scripts/check-gpui-parity.mjs`。

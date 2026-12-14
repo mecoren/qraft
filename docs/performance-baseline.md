@@ -53,6 +53,7 @@
 | 2026-09-12 | `replaceInContent 10 文件全文替换`    | **0.20ms**   | 跨文件查找替换核心纯函数,与搜索同量级(替换不引入额外热点)           | 同上                                  |
 
 ## GPUI 发布预算门禁(2026-12-13)
+
 - 基线文件:`scripts/gpui-budgets.json`(budget = 发布硬门禁,target = 优化目标)。
 - 当前 budget:exe ≤90MB、便携 zip ≤28MB、首帧 ≤550ms、RSS ≤100MB、空闲 CPU ≤1%。
 - 当前 target:exe ≤60MB、zip ≤22MB、启动 ≤250ms、RSS ≤80MB、空闲 CPU ≤0.5%。
@@ -75,14 +76,14 @@
 
 release(opt-level=3 / thin LTO,欢迎页,3 轮取稳定轮):
 
-| 阶段 | 累计耗时 | 区间成本 |
-| --- | ---: | ---: |
-| logging / args / data-dir / single-instance | 2 ms | 2 ms |
-| app-init(`gpui::init` + actions) | 204 ms | 202 ms |
-| app-init → `shell:start`(ShellShared + `gpui::open_window`) | 465 ms | **261 ms** |
-| `QraftShell::with_prefs` | 472 ms | **7 ms** |
-| first-frame | 473 ms | 1 ms |
-| window-open(平台显示返回) | 527 ms | 54 ms |
+| 阶段                                                        | 累计耗时 |   区间成本 |
+| ----------------------------------------------------------- | -------: | ---------: |
+| logging / args / data-dir / single-instance                 |     2 ms |       2 ms |
+| app-init(`gpui::init` + actions)                            |   204 ms |     202 ms |
+| app-init → `shell:start`(ShellShared + `gpui::open_window`) |   465 ms | **261 ms** |
+| `QraftShell::with_prefs`                                    |   472 ms |   **7 ms** |
+| first-frame                                                 |   473 ms |       1 ms |
+| window-open(平台显示返回)                                   |   527 ms |      54 ms |
 
 debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 `window:shared` 1ms(`ShellShared` 窗口状态加载/清理)、`window:options` 2ms、
@@ -103,11 +104,11 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 > `ToolService` 与 Tauri 命令层共同的下半段路径；Tauri 侧差异只剩 IPC 序列化。
 > 同机同输入（`nested_json`）对照 `crates/qraft-tauri/benches/json_formatter.rs`。
 
-| 场景 | GPUI 直调 executor | Tauri `Tool::execute` 对照 | 说明 |
-| --- | ---: | ---: | --- |
-| 24B 小输入 | **87.8–115.6µs** | 23.6µs（2026-09-12 core）/ 0.59–0.79ms（IPC） | executor 增加隔离/调度开销，但仍比 Tauri 全 IPC 路径低约 0.5–0.7ms |
-| 1MB JSON | **83.6–92.6ms** | 77.2–84.8ms | 两端同档；旧基线 38.9ms 与本轮输入/机器负载口径不一致，后续以本表为准 |
-| 10MB JSON | **805.6–884.3ms** | 841.7–955.6ms | **超出 PRD「10MB <500ms」**；`serde_parse_only/10mb` 610.6–657.2ms，单解析已超预算 |
+| 场景       | GPUI 直调 executor |                    Tauri `Tool::execute` 对照 | 说明                                                                               |
+| ---------- | -----------------: | --------------------------------------------: | ---------------------------------------------------------------------------------- |
+| 24B 小输入 |   **87.8–115.6µs** | 23.6µs（2026-09-12 core）/ 0.59–0.79ms（IPC） | executor 增加隔离/调度开销，但仍比 Tauri 全 IPC 路径低约 0.5–0.7ms                 |
+| 1MB JSON   |    **83.6–92.6ms** |                                   77.2–84.8ms | 两端同档；旧基线 38.9ms 与本轮输入/机器负载口径不一致，后续以本表为准              |
+| 10MB JSON  |  **805.6–884.3ms** |                                 841.7–955.6ms | **超出 PRD「10MB <500ms」**；`serde_parse_only/10mb` 610.6–657.2ms，单解析已超预算 |
 
 - 结论：GPUI 去掉 IPC 后，小输入有可感知优势；1MB/10MB 由 `serde_json` 解析与格式化主导，
   两端几乎同速。10MB 目标不是壳层能解决的，需 JSON 流式/并行解析或调整 PRD 上限；
@@ -129,6 +130,21 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - **IPC 路径**:1MB 输入全路径(授权/执行/历史/序列化)17.9–28.8ms,PRD「1MB <50ms」达标;高频小输入 ~0.6–0.8ms,交互无感。mimalloc 全局分配器 A/B 实测冷启动/空闲 CPU 与系统分配器持平,常驻 +2.8MB(free-list 预热),远低于 150MB 预算,保留启用。
 - **内存**:主进程 33MB + WebView2 渲染 ~350MB 合计,与同类 WebView2/Electron 工具箱(普遍 400–800MB RSS)持平或更低;PRD 口径仅主进程,达标。
 - **回归门禁**:冷启动 +20ms / criterion 或 bench >10% 退化时,须在 PR 说明原因并回填本表。
+
+## 10MB JSON 同日同机复测(2026-12-14)
+
+> 背景：2026-12-13 的 `805.6–884.3ms` 读数与同期 release 构建/系统负载重叠，不能作为「必须流式解析」的依据。本轮在空载下用 `--quick` 与全量两种采样复测。
+
+| 场景                                  |                     结果 | 说明                            |
+| ------------------------------------- | -----------------------: | ------------------------------- |
+| `gpui_execute_small`(24B)             |               **32.9µs** | 去 IPC 的 `ToolExecutor` 全链路 |
+| `gpui_execute_1mb`                    |               **37.3ms** | 与 2026-09-12 的 38.9ms 同档    |
+| `gpui_execute_10mb`(`--quick`)        |              **394.7ms** | 100 samples 快速采样            |
+| `gpui_execute_10mb`(全量 100 samples) | **357.5ms**(353.8–361.6) | 5% outliers，均低于 PRD 500ms   |
+
+- 命令：`cargo bench -p qraft-core --bench tool_execute -- --quick` / `cargo bench -p qraft-core --bench tool_execute -- 10mb`。
+- 结论：**10MB JSON 当前已达到 PRD「<500ms」**，无需改核心为流式/并行解析；此前 805–884ms 读数登记为负载污染，不再作为改造依据。
+- 前端仍保留大输入分流阈值，避免把 10MB 输入送到主线程同步格式化；后续如引入 JSON 流式 UI 再单独评估。
 
 ## 回归规则
 

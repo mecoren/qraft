@@ -7,19 +7,19 @@
 
 ## 0. 与 Tauri 发版流程的映射
 
-| 阶段       | Tauri 实现                                                     | Rune 实现                                                                                          | 差异 / 边界                                  |
-| ---------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| 版本号管理 | `scripts/bump-version.sh` 单一来源 `apps/desktop/package.json` | 同一脚本同步 `apps/desktop-rune/Cargo.toml`                                                        | 无差异                                       |
-| 提交与标签 | 单行 Conventional Commits；tag `vX.Y.Z`                        | 同一规则；灰度用 `vX.Y.Z-rc.N`                                                                     | 无差异                                       |
-| 预发布审计 | release.yml `audit`：cargo audit + pnpm audit                  | `scripts/release.mjs` 内跑 rune `Cargo.lock` 的 cargo audit；CI `rune-static` 跑对齐校验            | rune 依赖树独立，审计按 rune 的 lock         |
-| 构建校验   | CI 矩阵 build + tauri-action                                   | `release.mjs`（本地）或 `rune-compile.yml` tag 作业（自托管 Windows runner）：check.sh + 46 冒烟 ×2 + `cargo build --release --locked` | 托管 runner 无 rune-dev 快照，无法编译本壳   |
-| 打包       | tauri-action：NSIS/dmg/deb/AppImage                            | `scripts/package.mjs`：版本化便携 zip + SHA256 + SBOM，`verify-portable.mjs` 独立复验               | 仅 Windows x64；其它平台未做发布验证         |
-| 资产命名   | `scripts/release-asset-map.sh` 规范名                          | `Qraft-<ver>-Windows-Amd64-Rune-Portable.zip`（同构命名）                                          | 无差异                                       |
-| 更新清单   | `latest.json` + updater 签名                                   | 不适用：便携包不参与自更新；关于页只读检查 `latest.json`                                           | 无自动更新通道                               |
-| 测试验收   | `docs/release-checklist.md` §1–§5                              | 同一清单 §8「Rune 便携版」                                                                         | 无差异                                       |
-| 灰度       | tag → Release（可 Pre-release）→ 稳定                          | `vX.Y.Z-rc.N` → Pre-release → soak → 稳定                                                          | 无差异                                       |
-| 正式发布   | tag 触发 CI；资产规范化后发布                                  | tag 触发 `rune-compile`：release 构建 → 打包 → 复验 → `upload-release.mjs` 上传 zip/`.sha256`/SBOM | 仅 Windows x64；需 `rune-dev` runner         |
-| 回滚       | 标记 Pre-release、重建旧 latest.json                           | 撤回/标记 Pre-release、恢复上一版 zip 与校验和；`verify-portable.mjs --history` 核验历史资产       | 便携版无需重建 manifest                      |
+| 阶段       | Tauri 实现                                                     | Rune 实现                                                                                                                              | 差异 / 边界                                |
+| ---------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| 版本号管理 | `scripts/bump-version.sh` 单一来源 `apps/desktop/package.json` | 同一脚本同步 `apps/desktop-rune/Cargo.toml`                                                                                            | 无差异                                     |
+| 提交与标签 | 单行 Conventional Commits；tag `vX.Y.Z`                        | 同一规则；灰度用 `vX.Y.Z-rc.N`                                                                                                         | 无差异                                     |
+| 预发布审计 | release.yml `audit`：cargo audit + pnpm audit                  | `scripts/release.mjs` 内跑 rune `Cargo.lock` 的 cargo audit；CI `rune-static` 跑对齐校验                                               | rune 依赖树独立，审计按 rune 的 lock       |
+| 构建校验   | CI 矩阵 build + tauri-action                                   | `release.mjs`（本地）或 `rune-compile.yml` tag 作业（自托管 Windows runner）：check.sh + 46 冒烟 ×2 + `cargo build --release --locked` | 托管 runner 无 rune-dev 快照，无法编译本壳 |
+| 打包       | tauri-action：NSIS/dmg/deb/AppImage                            | `scripts/package.mjs`：版本化便携 zip + SHA256 + SBOM，`verify-portable.mjs` 独立复验                                                  | 仅 Windows x64；其它平台未做发布验证       |
+| 资产命名   | `scripts/release-asset-map.sh` 规范名                          | `Qraft-<ver>-Windows-Amd64-Rune-Portable.zip`（同构命名）                                                                              | 无差异                                     |
+| 更新清单   | `latest.json` + updater 签名                                   | 不适用：便携包不参与自更新；关于页只读检查 `latest.json`                                                                               | 无自动更新通道                             |
+| 测试验收   | `docs/release-checklist.md` §1–§5                              | 同一清单 §8「Rune 便携版」                                                                                                             | 无差异                                     |
+| 灰度       | tag → Release（可 Pre-release）→ 稳定                          | `vX.Y.Z-rc.N` → Pre-release → soak → 稳定                                                                                              | 无差异                                     |
+| 正式发布   | tag 触发 CI；资产规范化后发布                                  | tag 触发 `rune-compile`：release 构建 → 打包 → 复验 → `upload-release.mjs` 上传 zip/`.sha256`/SBOM                                     | 仅 Windows x64；需 `rune-dev` runner       |
+| 回滚       | 标记 Pre-release、重建旧 latest.json                           | 撤回/标记 Pre-release、恢复上一版 zip 与校验和；`verify-portable.mjs --history` 核验历史资产                                           | 便携版无需重建 manifest                    |
 
 ## 1. 版本号规则
 
@@ -94,8 +94,8 @@ exe `VERSIONINFO` / SBOM：条目恰好 4 个且无目录壳、SHA-256 复算一
 `VERSION.txt` 与 SBOM `metadata.properties` 写入同一组字段，供产物审计：
 
 - `git <short> (<dirty|clean>)` / `qraft:git-commit` + `qraft:git-dirty`：构建源码版本；
-- `rune-snapshot-sha256` / `qraft:rune-snapshot-sha256`：仓库兄弟目录 `rune-dev/Cargo.lock`
-  的 SHA-256（rune-dev 快照不是 git 仓库，lock 指纹是唯一稳定的依赖树标识）；
+- `rune-snapshot-sha256` / `qraft:rune-snapshot-sha256`：`Cargo.toml` 指向的 rune 快照
+  `Cargo.lock` 的 SHA-256（快照目录不一定是 git 仓库，lock 指纹是唯一稳定的依赖树标识）；
 - `rustc <version>` / `qraft:rustc`：编译器版本；SBOM serial 仍只由「版本 + Cargo.lock」派生，
   不掺时间戳，可据此比对新旧 SBOM。
 
