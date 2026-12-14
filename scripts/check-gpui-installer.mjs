@@ -134,7 +134,8 @@ for (const marker of [
 ]) {
   if (!workflow.includes(marker)) throw new Error(`release.yml 缺少安装器接线：${marker}`);
 }
-if (!workflow.includes('files=(extras/Qraft-GPUI-*.zip extras/Qraft-GPUI-*.tar.gz extras/Qraft-GPUI-*-Setup.exe)')) {
+const checksumFiles = workflow.match(/files=\(([^)]*)\)/);
+if (!checksumFiles || !checksumFiles[1].includes('Qraft-GPUI-*-Setup.exe')) {
   throw new Error('release.yml 校验和未覆盖 Setup.exe');
 }
 

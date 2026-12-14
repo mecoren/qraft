@@ -422,6 +422,16 @@ jobs:
             -Exe "apps/desktop-gpui/target/${{ matrix.rust-target }}/release/${{ matrix.bin }}" `
             -Makensis $makensis -OutDir extras/gpui
 
+      # 与 Tauri build 同口径生成 CycloneDX SBOM；随归档一起上传，并由
+      # publish-extras 的校验和清单覆盖。生成失败只告警，不阻断发布。
+      - name: Generate GPUI SBOM
+        continue-on-error: true
+        working-directory: ./apps/desktop-gpui
+        run: |
+          cargo install cargo-cyclonedx --locked || true
+          cargo cyclonedx --all --format json \
+            --override-filename "$GITHUB_WORKSPACE/extras/gpui/qraft-gpui-sbom-${{ matrix.platform }}-${{ matrix.arch }}.cdx.json" || true
+
       # 发布前硬门禁:exe/归档/安装器超过 scripts/gpui-budgets.json 的 budget
       # 直接失败,防止体积回退随 Release 发出去。
       - name: GPUI budgets
@@ -587,7 +597,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          files=(extras/Qraft-GPUI-*.zip extras/Qraft-GPUI-*.tar.gz extras/Qraft-GPUI-*-Setup.exe)
+          files=(extras/Qraft-GPUI-*.zip extras/Qraft-GPUI-*.tar.gz extras/Qraft-GPUI-*-Setup.exe extras/qraft-gpui-sbom-*.cdx.json)
           if [ ${#files[@]} -eq 0 ]; then
             echo "no GPUI assets to checksum"
             exit 0
@@ -597,6 +607,13 @@ jobs:
           for f in "${files[@]}"; do names+=("$(basename "$f")"); done
           (cd extras && sha256sum "${names[@]}" > "Qraft-GPUI-$VER-SHA256SUMS.txt")
           cat "extras/Qraft-GPUI-$VER-SHA256SUMS.txt"
+
+      # 清单必须覆盖全部归档/安装器/SBOM，且每个哈希可重算。
+      - name: Verify GPUI release assets
+        run: |
+          set -euo pipefail
+          VER=$(jq -r '.version' apps/desktop/src-tauri/tauri.conf.json)
+          node scripts/check-gpui-release-assets.mjs --dir extras --version "$VER"
 
       # 不用 action-gh-release——GitHub 同一 tag 只允许一个非草稿 Release,该
       # Action 在 tag 被强移后(与 Release.target_commitish 脱节)会走

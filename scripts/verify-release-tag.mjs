@@ -85,6 +85,28 @@ if (!read('apps/desktop/src/lib/changelog.ts').includes(`version: '${version}'`)
   process.exit(1);
 }
 
+// GPUI「关于 → 更新日志」来自生成物；版本或日期漂移说明没重跑
+// `node scripts/gen-gpui-about.mjs`。
+const about = read('apps/desktop-gpui/src/about/generated.rs');
+const aboutStart = about.indexOf(`version: "${version}"`);
+if (aboutStart === -1) {
+  console.error(`✗ apps/desktop-gpui/src/about/generated.rs 缺少 ${version} 条目`);
+  process.exit(1);
+}
+const changelogDate = read('CHANGELOG.md').match(
+  new RegExp(`## \\[${version.replaceAll('.', '\\.')}\\] - (\\d{4}-\\d{2}-\\d{2})`),
+);
+if (!changelogDate) {
+  console.error(`✗ CHANGELOG.md 的 [${version}] 段缺少日期`);
+  process.exit(1);
+}
+if (!about.slice(aboutStart, aboutStart + 200).includes(`date: "${changelogDate[1]}"`)) {
+  console.error(
+    `✗ GPUI About 的 ${version} 日期与 CHANGELOG 不一致（期望 ${changelogDate[1]}），请重跑 gen-gpui-about`,
+  );
+  process.exit(1);
+}
+
 if (!skipGit) {
   const commit = git(['rev-parse', `refs/tags/${tag}^{commit}`]);
   if (commit.status !== 0) {

@@ -91,11 +91,16 @@ check('工具注册表', () => {
   return output;
 });
 
-check('生成物 theme/i18n/catalog', () => {
-  for (const script of ['gen-gpui-theme.mjs', 'gen-gpui-i18n.mjs', 'gen-gpui-catalog.mjs']) {
+check('生成物 theme/i18n/catalog/about', () => {
+  for (const script of [
+    'gen-gpui-theme.mjs',
+    'gen-gpui-i18n.mjs',
+    'gen-gpui-catalog.mjs',
+    'gen-gpui-about.mjs',
+  ]) {
     runNode(script, ['--check']);
   }
-  return 'theme / i18n / catalog 与源一致';
+  return 'theme / i18n / catalog / about 与源一致';
 });
 
 check('能力台账', () => {
@@ -170,6 +175,35 @@ check('发版流水线 GPUI', () => {
 });
 
 check('Windows 安装器契约', () => runNode('check-gpui-installer.mjs'));
+
+check('发布物料与灰度契约', () => {
+  const release = read('.github/workflows/release.yml');
+  const ci = read('.github/workflows/ci.yml');
+  const process = read('prd/gpui-migration/05-release-process.md');
+  const checker = read('scripts/check-gpui-release-assets.mjs');
+
+  for (const marker of [
+    'Generate GPUI SBOM',
+    'cargo-cyclonedx',
+    'qraft-gpui-sbom-',
+    'check-gpui-release-assets.mjs',
+  ]) {
+    if (!release.includes(marker)) throw new Error(`release.yml 缺少：${marker}`);
+  }
+  if (!release.includes('extras/qraft-gpui-sbom-*.cdx.json')) {
+    throw new Error('release.yml 校验和未覆盖 GPUI SBOM');
+  }
+  if (!ci.includes('gen-gpui-about.mjs --check')) {
+    throw new Error('ci.yml 缺少 GPUI About 生成物检查');
+  }
+  if (!checker.includes('createHash') || !checker.includes('SHA256SUMS')) {
+    throw new Error('check-gpui-release-assets.mjs 缺少哈希重算');
+  }
+  for (const anchor of ['rc', 'Pre-release', 'soak', '回滚', 'SHA256SUMS']) {
+    if (!process.includes(anchor)) throw new Error(`05-release-process.md 缺少：${anchor}`);
+  }
+  return 'SBOM + 校验和重算 + About 门禁 + 灰度/回滚文档';
+});
 
 check('便携版文档口径', () => {
   const readme = read('prd/gpui-migration/PORTABLE-README.md');
