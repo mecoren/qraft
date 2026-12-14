@@ -1186,7 +1186,9 @@ impl JsonFormatterView {
             return;
         }
         self.cancel_auto_format();
-        if serde_json::from_str::<serde_json::Value>(&text).is_ok() {
+        // 非 JSON 输入（XML / URL / Properties / TOML）没有「修复 JSON」语义；
+        // 合法 JSON 交给 repair_json 原样返回，不产生报告（与 Tauri 同口径）。
+        if !json_ops::is_json_like(&text) {
             self.repair_report =
                 Some(i18n::t(lang, "tools.json_formatter.repair_not_json").to_string());
             cx.notify();

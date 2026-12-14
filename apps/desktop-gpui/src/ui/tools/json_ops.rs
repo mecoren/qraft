@@ -49,6 +49,16 @@ pub fn detected_format_label(input: &str) -> Option<&'static str> {
     }
 }
 
+/// 是否为「JSON 输入」：XML / URL 参数 / Properties / TOML 视为其他格式，
+/// 其余（含含 `{}` 的待修复 JSON5 形态）一律按 JSON 处理。
+///
+/// 与 Tauri `sniffInputFormat`（`isJsonLike = null | 'json'`）同口径：JSON 修复
+/// 只对 JSON 语义的输入成立，其他格式的语法错误不归修复管。
+#[must_use]
+pub fn is_json_like(input: &str) -> bool {
+    sniff_input_format(input).is_none()
+}
+
 /// 智能解析：任意支持格式（XML / YAML / TOML / JSON5 / Properties / URL 参数）
 /// 自动转为 JSON 值；无法嗅探的按 JSON 解析，失败后回退 YAML / JSON5。
 ///
