@@ -700,6 +700,12 @@ pub static ShieldCheck: Icon = Icon {
     body: r#"<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
+pub static Wrench: Icon = Icon {
+    name: "wrench",
+    view: 24.0,
+    body: r#"<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 pub static Bold: Icon = Icon {
     name: "bold",
     view: 24.0,
@@ -904,6 +910,7 @@ pub fn by_name(name: &str) -> Option<&'static Icon> {
         "shuffle" => Some(&Shuffle),
         "sparkles" => Some(&Sparkles),
         "shield-check" => Some(&ShieldCheck),
+        "wrench" => Some(&Wrench),
         "bold" => Some(&Bold),
         "italic" => Some(&Italic),
         "strikethrough" => Some(&Strikethrough),

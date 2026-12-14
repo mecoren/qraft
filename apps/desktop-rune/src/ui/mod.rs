@@ -64,6 +64,25 @@ fn text_style(size: f32, weight: f32, line_height: f32) -> TextStyle {
     TextStyle::new(size, weighted(weight)).lh(line_height)
 }
 
+/// 全局悬浮提示外观：与 Tauri `TooltipContent`（实心 `bg-popover` / `border` /
+/// 6px 圆角 / 12×6 内边距 / 12px 字号）及 GPUI `tooltip()`（420px 换行、
+/// 6px 间距）同口径；阴影与动画维持 Argus 的「hover 面无阴影、无动画」。
+///
+/// `max_width` 约束文本内容宽，外框再加左右各 12px 内边距，所以取 396 让
+/// 可见提示框整体在 420px 处换行（GPUI `max_w` 是含内边距的外框口径）。
+pub fn help_look(theme: &Theme) -> rune::HelpLook {
+    rune::HelpLook::system(!theme.light)
+        .fill(theme.popover)
+        .ink(theme.foreground)
+        .ring(1.0, theme.border)
+        .radius(6.0)
+        .padding(12.0, 6.0)
+        .font(TextStyle::new(12.0, 400.0).lh(16.0))
+        .max_width(Some(396.0))
+        .gap(6.0)
+        .on_focus(true)
+}
+
 /// 常用字号/字重（与 Tauri Tailwind 档位对齐）；字重跟随设置偏移。
 pub fn hero() -> TextStyle {
     text_style(26.0, 700.0, 36.4)

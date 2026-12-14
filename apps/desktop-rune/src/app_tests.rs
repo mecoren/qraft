@@ -811,3 +811,59 @@ fn large_file_view_renders_rows_and_search_hits() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn json_repair_report_bar_renders_and_closes() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-repair-ui-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut rt = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    rt.update(|state, _| {
+        state.open_tool("json_formatter");
+        let state = state.tool_state("json_formatter");
+        state.input = rune::TextEdit::new(r#"{"a":1,}"#);
+        state.repair_report = Some("已修复 1 处并写回输入".to_string());
+    });
+    rt.frame(0.0);
+    assert!(rt.find("json-repair-report").is_some(), "报告条应渲染");
+    rt.click("json-repair-close");
+    rt.frame(0.0);
+    assert!(
+        rt.find("json-repair-report").is_none(),
+        "关闭后报告条应消失"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn tooltip_wraps_at_420() {
+    // `Runtime::new` 要求 `fn(&S, ...)`，状态用 `()` 仍是引用参数（lint 不适用）。
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    fn view(_: &(), cx: &mut rune::Cx<()>) -> rune::El {
+        let theme = crate::theme::Theme::build(crate::theme::PaletteId::Obsidian, true, None);
+        cx.help_look(crate::ui::help_look(&theme));
+        let long = "这是一段用于验证换行宽度的长文案，覆盖多行渲染路径。".repeat(12);
+        rune::el().w_full().h_full().child(
+            rune::el()
+                .key("tip-btn")
+                .size(60.0, 24.0)
+                .pin(Some(20.0), Some(20.0), None, None)
+                .help(long),
+        )
+    }
+    let mut rt = Runtime::new((), view, (800.0, 600.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.pointer_move(30.0, 30.0);
+    rt.frame(1.0 / 60.0);
+    rt.frame(rt.help_delay + 0.1);
+    let (text, rect) = rt.help_tooltip().expect("tooltip visible");
+    assert!(text.starts_with("这是一段"), "{text}");
+    assert!(rect[2] > 300.0, "应超过 rune 默认 300px 上限: {rect:?}");
+    assert!(rect[2] <= 421.0, "应在 420px 处换行: {rect:?}");
+    assert!(rect[3] > 22.0, "长文案应折行: {rect:?}");
+}

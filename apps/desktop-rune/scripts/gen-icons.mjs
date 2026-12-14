@@ -1,13 +1,22 @@
 // Generates src/catalog/icons.rs from lucide-react (the same icon set the Tauri UI uses).
 // Run from apps/desktop-rune: node scripts/gen-icons.mjs
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..', '..');
-// pnpm 把桌面端依赖放在 apps/desktop/node_modules；根 node_modules 只装工具链。
-const lucide = join(root, 'apps', 'desktop', 'node_modules', 'lucide-react', 'dist', 'esm', 'icons');
+// pnpm 提升安装时 lucide-react 在根 node_modules；独立安装时在桌面端自己的
+// node_modules。两处都探测，避免换 layout 后生成器直接失败。
+const candidates = [
+  join(root, 'apps', 'desktop', 'node_modules', 'lucide-react', 'dist', 'esm', 'icons'),
+  join(root, 'node_modules', 'lucide-react', 'dist', 'esm', 'icons'),
+];
+const lucide = candidates.find((path) => existsSync(path));
+if (!lucide) {
+  console.error('lucide-react 未安装：先 pnpm install');
+  process.exit(1);
+}
 
 // Catalog icons + shell/tool chrome. Keep names identical to lucide's.
 const names = [
@@ -27,7 +36,7 @@ const names = [
   'pin', 'pin-off', 'file-plus', 'save', 'replace', 'case-sensitive', 'whole-word', 'regex', 'arrow-right-left',
   'columns-2', 'maximize-2', 'minimize-2', 'panel-left', 'panel-left-close', 'panel-left-open', 'list-filter',
   'arrow-down', 'arrow-up', 'corner-down-left', 'command', 'ellipsis', 'ellipsis', 'file-search',
-  'image-plus', 'film', 'scan-line', 'pipette', 'shuffle', 'sparkles', 'shield-check',
+  'image-plus', 'film', 'scan-line', 'pipette', 'shuffle', 'sparkles', 'shield-check', 'wrench',
   // markdown toolbar and PDF/Office readers
   'bold', 'italic', 'strikethrough', 'code', 'heading-1', 'heading-2', 'text-quote', 'list',
   'list-ordered', 'link', 'save-all', 'chevron-left', 'presentation', 'file-type',

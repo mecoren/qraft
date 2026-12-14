@@ -421,6 +421,49 @@ fn json_quick_actions_escape_unescape_expand_and_timestamps() {
 }
 
 #[test]
+fn json_repair_action_writes_back_and_reports() {
+    use crate::i18n::Lang;
+
+    // 待修复 JSON：写回合法文本，报告处数。
+    let (write_back, report) = super::repair_json_text(Lang::ZhCn, r#"{"a":1,}"#);
+    let text = write_back.expect("invalid JSON should be repaired");
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&text).is_ok(),
+        "{text}"
+    );
+    assert_eq!(report.as_deref(), Some("已修复 1 处并写回输入"));
+
+    // 合法 JSON：无需修复，也不产生报告。
+    let (write_back, report) = super::repair_json_text(Lang::ZhCn, r#"{"a":1}"#);
+    assert_eq!(write_back, None);
+    assert_eq!(report, None);
+
+    // 非 JSON 格式：如实报告，不修复。
+    let (write_back, report) =
+        super::repair_json_text(Lang::ZhCn, r#"<?xml version="1.0"?><a>1</a>"#);
+    assert_eq!(write_back, None);
+    assert_eq!(
+        report.as_deref(),
+        Some("当前输入已识别为其他格式，无需修复 JSON")
+    );
+
+    // 修不动（未闭合字符串）：输入不变，报告失败。
+    let (write_back, report) = super::repair_json_text(Lang::ZhCn, "{\"a\": \"oops");
+    assert_eq!(write_back, None);
+    assert_eq!(
+        report.as_deref(),
+        Some("未能修复：错误原因不明确，请参照错误位置手动处理")
+    );
+
+    // 英文报告与 Tauri 文案同义。
+    let (_, report) = super::repair_json_text(Lang::EnUs, r#"{"a":1,}"#);
+    assert_eq!(
+        report.as_deref(),
+        Some("Repaired 1 issue(s), written back to input")
+    );
+}
+
+#[test]
 fn json_formatter_generates_entity_types() {
     let input = r#"{"name":"qraft","owner":{"id":1,"admin":true},"tags":["a"]}"#;
     let typescript = run_tool("json_formatter", input, &[("entity", json!("typescript"))]);

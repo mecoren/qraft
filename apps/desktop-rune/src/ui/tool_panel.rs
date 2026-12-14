@@ -1406,6 +1406,12 @@ fn input_card(
     }
     if tool_id == "json_formatter" {
         actions = actions.child(icon_action(
+            &icons::Wrench,
+            bi(lang, "修复", "Repair"),
+            theme,
+            |app: &mut QraftApp| tools::json_repair_current(app),
+        ));
+        actions = actions.child(icon_action(
             &icons::TextQuote,
             bi(lang, "转义", "Escape"),
             theme,
@@ -1509,12 +1515,23 @@ fn input_card(
             .width(None)
             .rows(200)
             .scroll_bar_styled(ui::scroll_style(kit, theme))
-            .on_edit(move |app: &mut QraftApp| app.tool_input_mut(tool_id))
+            .on_edit(move |app: &mut QraftApp| {
+                // 用户再次输入即清掉上一次修复报告（程序性写回不走本回调）。
+                if tool_id == "json_formatter" {
+                    app.tool_state(tool_id).repair_report = None;
+                }
+                app.tool_input_mut(tool_id)
+            })
             .build(kit);
         card = card.child(area.w_full().grow(1.0).min_h(0.0));
         if picker.is_some() {
             card = card.child(drop_hint(state, theme, lang, tool_id));
         }
+    }
+    if tool_id == "json_formatter"
+        && let Some(report) = state.repair_report.as_deref()
+    {
+        card = card.child(repair_report_bar(report, theme, lang));
     }
     if batch_tool && !state.batch.is_empty() {
         card.child(batch_status(state, theme, lang))
@@ -1523,6 +1540,45 @@ fn input_card(
     } else {
         card.child(status_bar(stats(&state.input), theme, lang))
     }
+}
+
+/// 修复报告条：仅显式「修复」后出现，如实说明修了什么 / 修不动；用户输入即消失。
+fn repair_report_bar(report: &str, theme: &Theme, lang: Lang) -> El {
+    row()
+        .key("json-repair-report")
+        .w_full()
+        .h(24.0)
+        .items_center()
+        .gap(6.0)
+        .px(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
+        .fill(theme.muted)
+        .child(glyph(&icons::Wrench, 13.0, theme.muted_foreground))
+        .child(
+            rune::text(report.to_string())
+                .font(TextStyle::new(11.0, 400.0))
+                .color(theme.muted_foreground)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(
+            rune::el()
+                .key("json-repair-close")
+                .role("button")
+                .label(bi(lang, "关闭修复报告", "Close repair report").to_string())
+                .focusable(true)
+                .press_on_return()
+                .size(18.0, 18.0)
+                .center()
+                .radius(3.0)
+                .hover(theme.foreground.alpha(0.08))
+                .press(theme.foreground.alpha(0.12))
+                .on_press(|app: &mut QraftApp| {
+                    app.tool_state("json_formatter").repair_report = None;
+                })
+                .child(glyph(&icons::X, 12.0, theme.muted_foreground)),
+        )
 }
 
 /// 批量队列列表（文件名 / 输入体积 / 产物体积 / 状态 / 单项保存）。

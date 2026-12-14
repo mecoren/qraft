@@ -151,7 +151,6 @@ pub fn execute_controlled(
         "list_comparer" => list_compare(input, values),
         "duplicate_detector" => duplicates(input, values),
         "text_compare" => text_compare(input, values),
-        "json_repair" => json_repair(input),
         "image_metadata" => media::image_metadata(file, input),
         "image_converter" => media::image_convert(file, values),
         "png_compressor" => media::png_compress(file, values),
@@ -2310,64 +2309,4 @@ fn normalize_ws(text: &str) -> String {
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn json_repair(input: &str) -> Result<Outcome, String> {
-    if input.trim().is_empty() {
-        return ok("");
-    }
-    if serde_json::from_str::<Value>(input).is_ok() {
-        return ok(input.to_string());
-    }
-    let mut repaired = input.to_string();
-    // Conservative repairs: strip // and /* */ comments, trailing commas, and BOM.
-    repaired = repaired.trim_start_matches('\u{feff}').to_string();
-    let mut without_comments = String::with_capacity(repaired.len());
-    let bytes = repaired.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'"' {
-            without_comments.push('"');
-            index += 1;
-            while index < bytes.len() {
-                let byte = bytes[index];
-                without_comments.push(byte as char);
-                index += 1;
-                if byte == b'\\' && index < bytes.len() {
-                    without_comments.push(bytes[index] as char);
-                    index += 1;
-                } else if byte == b'"' {
-                    break;
-                }
-            }
-        } else if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'/') {
-            while index < bytes.len() && bytes[index] != b'\n' {
-                index += 1;
-            }
-        } else if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'*') {
-            index += 2;
-            while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/') {
-                index += 1;
-            }
-            index = (index + 2).min(bytes.len());
-        } else {
-            without_comments.push(bytes[index] as char);
-            index += 1;
-        }
-    }
-    let mut trimmed = String::with_capacity(without_comments.len());
-    let chars: Vec<char> = without_comments.chars().collect();
-    for (index, ch) in chars.iter().enumerate() {
-        if *ch == ',' {
-            let next = chars[index + 1..].iter().find(|c| !c.is_whitespace());
-            if matches!(next, Some('}' | ']')) {
-                continue;
-            }
-        }
-        trimmed.push(*ch);
-    }
-    let value: Value =
-        serde_json::from_str(&trimmed).map_err(|error| format!("repair failed: {error}"))?;
-    let repaired = serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?;
-    ok(repaired)
 }

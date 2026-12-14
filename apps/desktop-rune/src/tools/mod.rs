@@ -193,6 +193,8 @@ pub struct ToolState {
     pub json_history_open: bool,
     /// JSON 时间戳互转下拉是否展开。
     pub json_timestamp_open: bool,
+    /// JSON 修复报告（仅显式修复后出现；用户再次输入即清空）。
+    pub repair_report: Option<String>,
     /// Cron 常用表达式下拉是否展开。
     pub cron_presets_open: bool,
     /// 图片工具批量队列（转换器 / PNG 压缩器）。
@@ -300,6 +302,7 @@ impl ToolState {
             json_tree_expanded: std::collections::BTreeSet::new(),
             json_history_open: false,
             json_timestamp_open: false,
+            repair_report: None,
             cron_presets_open: false,
             batch: Vec::new(),
             batch_running: false,
@@ -686,6 +689,77 @@ pub fn json_escape_current(app: &mut QraftApp) {
     state.status = Some(crate::i18n::bi(lang, "已转义", "Escaped").to_string());
     state.error = None;
     sync_json_doc(state);
+}
+
+/// 显式「修复 JSON」：只做语法确定的变换，修不动时如实报告。
+///
+/// 与 Tauri `handleRepair` / GPUI `repair` 同语义：非 JSON 输入不修；修复
+/// 成功后写回输入并重新格式化（既有防抖/执行流程接管）；写到报告的只有
+/// 「已修复 N 处」，合法 JSON 不产生报告。
+pub fn json_repair_current(app: &mut QraftApp) {
+    let lang = app.lang;
+    let text = app.tool_state("json_formatter").input.text.clone();
+    if text.trim().is_empty() {
+        return;
+    }
+    let (write_back, report) = repair_json_text(lang, &text);
+    let changed = write_back.is_some();
+    {
+        let state = app.tool_state("json_formatter");
+        state.repair_report = report;
+        if let Some(text) = write_back {
+            state.input = TextEdit::new(text);
+        }
+    }
+    // 只有写回才重新格式化；修不动 / 非 JSON 时输入没变，不追加历史。
+    if changed {
+        execute_current(app);
+    }
+}
+
+/// 「修复 JSON」的纯逻辑：返回（写回文本，报告文案）。
+///
+/// 写回文本仅当修复成功且内容有变化时存在；报告在非 JSON 输入、修不动或
+/// 有动作时存在。与 Tauri 的 `isJsonLike` 判定、`repair_applied` /
+/// `repair_failed` / `repair_not_json` 文案一一对应。
+fn repair_json_text(lang: crate::i18n::Lang, text: &str) -> (Option<String>, Option<String>) {
+    if !crate::logic::json_ops::is_json_like(text) {
+        return (
+            None,
+            Some(
+                crate::i18n::bi(
+                    lang,
+                    "当前输入已识别为其他格式，无需修复 JSON",
+                    "Input detected as another format, no JSON repair needed",
+                )
+                .to_string(),
+            ),
+        );
+    }
+    let result = crate::logic::json_repair::repair_json(text);
+    if !result.fixed {
+        return (
+            None,
+            Some(
+                crate::i18n::bi(
+                    lang,
+                    "未能修复：错误原因不明确，请参照错误位置手动处理",
+                    "Not repaired: the error is ambiguous, please fix it manually",
+                )
+                .to_string(),
+            ),
+        );
+    }
+    let write_back = (result.text != text).then(|| result.text.clone());
+    let count: usize = result.actions.iter().map(|action| action.count).sum();
+    let report = (count > 0).then(|| {
+        format!(
+            "{} {count} {}",
+            crate::i18n::bi(lang, "已修复", "Repaired"),
+            crate::i18n::bi(lang, "处并写回输入", "issue(s), written back to input")
+        )
+    });
+    (write_back, report)
 }
 
 /// JSON 去转义：输入不变，结果写入输出；失败时输出错误（与 Tauri 同语义）。

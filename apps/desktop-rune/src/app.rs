@@ -1859,6 +1859,8 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     });
     // Argus 同口径：2px 环、50% 主题色、3px 外扩。
     cx.focus_ring(2.0, 3.0, current.theme.ring.alpha(0.5));
+    // 悬浮提示：Tauri TooltipContent / GPUI tooltip() 同口径（420px 换行）。
+    cx.help_look(crate::ui::help_look(&current.theme));
     let (theme, kit) = (&current.theme, &current.kit);
     let (width, height) = cx.window_size();
     stage_trace("theme", &mut stage);
@@ -2625,6 +2627,22 @@ alpha gamma
         app.page = Page::Welcome;
         app.overlay = Some(Overlay::Settings);
         app.settings_section = SettingsSection::Tools;
+    }),
+    ("json-repair", |app| {
+        let lang = app.lang;
+        app.open_tool("json_formatter");
+        let state = app.tool_state("json_formatter");
+        state.input = TextEdit::new("{\"a\": 1,}");
+        state.repair_report = Some(
+            bi(
+                lang,
+                "已修复 1 处并写回输入",
+                "Repaired 1 issue(s), written back to input",
+            )
+            .to_string(),
+        );
+        state.output_text = "{\n  \"a\": 1\n}".to_string();
+        state.output = TextEdit::new(state.output_text.clone());
     }),
 ];
 
