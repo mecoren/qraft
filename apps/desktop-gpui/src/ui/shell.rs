@@ -8190,6 +8190,7 @@ mod tests {
     }
 
     #[gpui::test]
+    #[allow(clippy::too_many_lines)] // 一个用例覆盖点击、输入、回车与导出全链路
     fn office_xlsx_cell_edit_and_export(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sample.xlsx");
@@ -8232,6 +8233,18 @@ mod tests {
             assert!(
                 window.try_find("office-cell-editor").is_some(),
                 "点击单元格应出现内联输入框"
+            );
+            let editor = window
+                .try_find("office-cell-editor")
+                .expect("cell editor")
+                .bounds();
+            assert!(
+                editor.size.height.as_f32() <= 30.0,
+                "内联输入框不得撑高 24px 数据行: {editor:?}"
+            );
+            assert!(
+                editor.size.width.as_f32() >= 80.0,
+                "内联输入框应铺满单元格: {editor:?}"
             );
             view.update(cx, |this, _| {
                 let office = this.office_mut().expect("office view");

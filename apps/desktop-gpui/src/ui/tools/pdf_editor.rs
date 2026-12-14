@@ -1781,6 +1781,8 @@ impl PdfEditorView {
                         } else {
                             item.text.clone()
                         };
+                        // 字号随预览宽等比（Tauri `cqw` 口径），zoom 后标注不至于缩成小点。
+                        let font = (item.font_size.unwrap_or(0.02) * width).clamp(8.0, 32.0);
                         div()
                             .id(gpui::SharedString::from(format!("pdf-chip-{id}")))
                             .test_support()
@@ -1790,9 +1792,9 @@ impl PdfEditorView {
                             .max_w(px(f32::mul_add(item.x, -width, width).max(48.0)))
                             .truncate()
                             .rounded_sm()
-                            .px(px(4.))
-                            .py(px(1.))
-                            .text_size(px(10.))
+                            .px(px((font * 0.35).clamp(2.0, 6.0)))
+                            .py(px((font * 0.1).clamp(1.0, 2.0)))
+                            .text_size(px(font))
                             .text_color(gpui::white())
                             .bg(color.opacity(0.92))
                             .when(selected, |this| {

@@ -409,6 +409,7 @@ check('PDF 缩放与 xlsx 编辑契约', () => {
     'fn scroll_zoom_direction(',
     'fn adjust_zoom(',
     'fn zoom_controls(',
+    'item.font_size.unwrap_or(0.02) * width',
     'pdf-preview-scroll',
     'pdf-zoom-in',
   ]) {
