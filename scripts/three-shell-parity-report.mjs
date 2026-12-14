@@ -127,10 +127,10 @@ const releaseFacts = [
   ],
   [
     'Rune 打包 / 复验 / 上传',
-    ['package.mjs', 'verify-portable.mjs', 'upload-release.mjs'].every((name) =>
-      runeWorkflow.includes(name),
+    ['package.mjs', 'package-installer.ps1', 'verify-portable.mjs', 'upload-release.mjs'].every(
+      (name) => runeWorkflow.includes(name),
     ),
-    'zip + SHA256 + SBOM，独立复验后上传 Release',
+    'zip + NSIS Setup.exe + SHA256 + SBOM（安装器 ≤ 24MB 预算），独立复验后上传 Release',
   ],
   [
     '灰度 / 回滚',
@@ -147,7 +147,7 @@ const releaseFacts = [
 const shellRows = [
   ['Tauri', 'React 19 + Rust；46 工具；NSIS/dmg/deb/AppImage；latest.json + minisign'],
   ['GPUI', 'gpui-kit 0.12；46 工具；六平台便携归档；预算门禁'],
-  ['Rune', 'rune + rune-kit；46 工具；Windows x64 便携归档；tag 自托管打包'],
+  ['Rune', 'rune + rune-kit；46 工具；Windows x64 便携归档 + NSIS 安装器；tag 自托管打包'],
 ];
 
 const commit = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8' })
