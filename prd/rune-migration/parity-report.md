@@ -1,7 +1,7 @@
 # desktop-rune 对齐度报告
 
 > 由 `node scripts/check-rune-parity.mjs --write` 生成，勿手改。
-> 版本 0.3.8 · 校验结果：**通过** · 生成于 2026-12-14T14:03:25.630Z
+> 版本 0.3.8 · 校验结果：**通过** · 生成于 2026-12-14T17:46:18.683Z
 
 ## 1. 工具覆盖
 
@@ -96,6 +96,7 @@ TODO / FIXME：0 处。
 | 可复现元数据接线 | 有 |
 | PORTABLE-README 与实现一致 | 有 |
 | apps/desktop-rune/README.md 打包接线 | 有 |
+| README 编辑器文件语义锚点 | 有 |
 | CHANGELOG.md 含 0.3.8 | 有 |
 | changelog.ts 含 0.3.8 | 有 |
 | rune 脚本语法 | 有 |
