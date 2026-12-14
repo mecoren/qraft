@@ -33,7 +33,7 @@
   "tools.office_editor.legacy_step1": "用 Microsoft Office 或 WPS 打开该文件",
   "tools.office_editor.legacy_step2": "另存为对应的新版格式(docx / xlsx / pptx)",
   "tools.office_editor.legacy_step3": "回到 Qraft 重新打开转换后的文件",
-  "tools.office_editor.readonly_title": "GPUI 版：xlsx 表格、docx 段落文本（可编辑并另存 DOCX）、pptx 文本大纲；不还原版式。",
+  "tools.office_editor.readonly_title": "GPUI 版：xlsx 表格可点击单元格编辑并导出、docx 段落文本（可编辑并另存 DOCX）、pptx 文本大纲；不还原版式。",
   "tools.office_editor.copy_text": "复制文本",
   "tools.office_editor.export_text": "导出文本",
   "tools.office_editor.title_word": "文档",

@@ -1,8 +1,8 @@
 //! Office 写回：把解析后的工作表导出为最小 OOXML（xlsx）。
 //!
-//! Tauri 版 xlsx 走 `xlsxModel` 导出；GPUI 壳没有单元格编辑器，这里导出
-//! 「当前解析模型」：工作表名 + 逐行单元格文本。手写 zip + XML，不引入额外
-//! 格式库；Excel 可直接打开，`calamine` 可回读。
+//! Tauri 版 xlsx 走 `xlsxModel` 导出；GPUI 壳把单元格编辑合入工作簿副本后
+//! 导出：工作表名 + 逐行单元格文本。手写 zip + XML，不引入额外格式库；
+//! Excel 可直接打开，`calamine` 可回读。
 
 // XML 由定长片段拼接，`write!` 与 `format!` 分配次数相同，保留可读的 `format!` 追加。
 #![allow(clippy::format_push_string)]

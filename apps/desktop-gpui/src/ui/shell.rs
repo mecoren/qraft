@@ -8155,4 +8155,184 @@ mod tests {
             );
         });
     }
+
+    /// 两表 xlsx 样本：Sheet1 可编辑，Sheet2 用于验证导出保留其它表。
+    /// `truncated` 生成超过解析上限的大表，用于验证只读分支。
+    fn office_xlsx_sample_bytes(truncated: bool) -> Vec<u8> {
+        use crate::logic::office::{SheetData, Workbook};
+        use crate::logic::office_export;
+
+        let row_count = if truncated { 2100 } else { 2 };
+        let mut rows = vec![vec!["Name".to_string(), "Value".to_string()]];
+        for index in 1..row_count {
+            rows.push(vec![format!("A{index}"), index.to_string()]);
+        }
+        let workbook = Workbook {
+            sheets: vec![
+                SheetData {
+                    name: "Data".to_string(),
+                    total_rows: rows.len(),
+                    total_cols: 2,
+                    rows,
+                    truncated: false,
+                },
+                SheetData {
+                    name: "Other".to_string(),
+                    rows: vec![vec!["keep".to_string()]],
+                    total_rows: 1,
+                    total_cols: 1,
+                    truncated: false,
+                },
+            ],
+            truncated: false,
+        };
+        office_export::workbook_to_xlsx(&workbook).expect("build xlsx sample")
+    }
+
+    #[gpui::test]
+    fn office_xlsx_cell_edit_and_export(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.xlsx");
+        std::fs::write(&path, office_xlsx_sample_bytes(false)).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("office_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                this.office_mut()
+                    .expect("office view")
+                    .test_load_path(&path, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("office-cell-1-1").is_some(),
+                "单元格 testid"
+            );
+            view
+        });
+
+        let cell = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("office-cell-1-1")
+                .expect("cell")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(cell, gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("office-cell-editor").is_some(),
+                "点击单元格应出现内联输入框"
+            );
+            view.update(cx, |this, _| {
+                let office = this.office_mut().expect("office view");
+                assert_eq!(office.test_editing_cell(), Some((1, 1)));
+            });
+        });
+
+        visual.simulate_keystrokes("ctrl-a");
+        visual.simulate_input("9");
+        visual.run_until_parked();
+        let value = visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                this.office_mut()
+                    .expect("office view")
+                    .test_cell_value(1, 1)
+            })
+        });
+        assert_eq!(value.as_deref(), Some("9"), "单元格应即时写入编辑矩阵");
+
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        let editing = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("office-cell-editor").is_none(),
+                "回车结束编辑"
+            );
+            view.update(cx, |this, _| {
+                this.office_mut().expect("office view").test_editing_cell()
+            })
+        });
+        assert!(editing.is_none(), "editing={editing:?}");
+
+        let exported = dir.path().join("exported.xlsx");
+        visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                this.office_mut()
+                    .expect("office view")
+                    .test_export_xlsx_to(&exported);
+            });
+        });
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            original,
+            "导出不得改写原文件"
+        );
+        let bytes = std::fs::read(&exported).unwrap();
+        let crate::logic::office::OfficeDoc::Sheet(roundtrip) =
+            crate::logic::office::load_office(&bytes, "xlsx").expect("reload exported xlsx")
+        else {
+            panic!("xlsx should parse as a workbook");
+        };
+        assert_eq!(roundtrip.sheets[0].rows[1][1], "9", "编辑值应写入导出文件");
+        assert_eq!(roundtrip.sheets[1].rows[0][0], "keep", "其它工作表保留");
+    }
+
+    #[gpui::test]
+    fn office_xlsx_truncated_sheet_stays_readonly(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.xlsx");
+        std::fs::write(&path, office_xlsx_sample_bytes(true)).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("office_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                this.office_mut()
+                    .expect("office view")
+                    .test_load_path(&path, cx);
+            });
+            window.draw(cx).clear(cx);
+            view
+        });
+        let cell = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("office-cell-1-1")
+                .expect("cell")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(cell, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("office-cell-editor").is_none(),
+                "截断表格不得进入编辑"
+            );
+            view.update(cx, |this, _| {
+                assert!(
+                    this.office_mut()
+                        .expect("office view")
+                        .test_editing_cell()
+                        .is_none()
+                );
+            });
+        });
+    }
 }
