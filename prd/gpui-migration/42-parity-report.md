@@ -53,11 +53,11 @@
 | ---- | ------------------ | ------------- |
 | PDF 页面重组 | `pdfPages.ts` 按范围提取、合并多文档 | `logic/pdf_edit.rs`（lopdf 页面对象图复制）+ 工具栏页码范围输入、提取、合并多文件；加密/越界返回可读错误 |
 | Office 导出 | `xlsxModel.ts` 编辑后导出 xlsx | `logic/office_export.rs` 生成最小 OOXML；工作表工具栏「导出为 xlsx」，calamine 回读往返测试 |
-| 窗口显示动效 | Argus 180ms 三次缓出整窗淡入 | `platform::begin_show_fade`：首帧前临时 `WS_EX_LAYERED`，结束恢复不透明并移除样式；`reduce_motion` 直接终态 |
+| 窗口显示动效 | Argus 180ms 三次缓出整窗淡入 | 已实现并验证 alpha 曲线，但 A/B 显示 layered 路径首帧 +1.34s（462→1805ms），按性能预算移除；证据 `evidence/r28-fade-probe.md` |
 | 滚动条 | Argus 常显、10px 槽、4px/6px 圆角滑块、最短 17px | `ScrollbarTheme` 接入 `Always` + 零 enter/exit/expand；track/thumb 尺寸与 Argus 同参 |
 | 行与菜单态 | Argus hover / press / 菜单锚点三态可区分 | 侧栏工具行/分类/底部行补 press 底色；右键菜单补图标；工具栏动作补 press 态 |
 | Tooltip | Argus 无投影、行高 4/3 | 统一 12px、行高 4/3、`shadow_none`，长文本 420px 换行 |
-| 台账 | — | 13 行按实际代码复核：10 行降级/砍掉→已实现，2 行纠正为降级，1 行砍掉→降级；状态分布 647/403/217 |
+| 台账 | — | 13 行按实际代码复核：11 行降级/砍掉→已实现，2 行调整为降级；状态分布 647/403/217 |
 
 ## 3. 第二十四–二十五轮交互动效对齐（已交付）
 

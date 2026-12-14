@@ -215,9 +215,9 @@ ${releaseRows}
   只对齐其组件工艺、动效与性能。
 - Rune 仅发布 Windows x64；macOS / Linux 真机、安装器签名 / 公证、屏幕阅读器验收
   见 \`docs/three-shell-external-validation.md\`。
-- PDF 页面渲染、Office 版式还原、Markdown WYSIWYG、编辑器 LSP / Minimap 等按
+- PDF 表单/批注编辑、Office 版式还原、Markdown WYSIWYG、编辑器 LSP / Minimap 等按
   \`prd/gpui-migration/04-capability-decision-table.md\` 与
-  \`prd/rune-migration/18-round31-verification.md\` 的登记保持边界。
+  \`prd/rune-migration/18-round31-verification.md\` 的登记保持边界（GPUI/Rune 已有页面位图、提取合并与 Office 文本写回）。
 - 本报告由脚本生成；需要长期留档时把结论并入验收记录，报告本身不入库。
 
 ---

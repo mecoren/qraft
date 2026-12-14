@@ -54,8 +54,10 @@
 
 ## 5. 灰度发布（rc）
 
-1. 打 `v<x.y.z>-rc.N` tag（pre-release 通道）；`release.yml` 将 Release 标记为
-   Pre-release，`latest.json` 不把 rc 推送给稳定用户。
+1. 打 `v<x.y.z>-rc.N` tag（pre-release 通道）；打 tag 前先用
+   `bash scripts/bump-version.sh <x.y.z>-rc.N` 把六处版本同步为预发布号
+   （脚本接受 SemVer 预发布段），`verify-release-tag` 才能通过。`release.yml`
+   将 Release 标记为 Pre-release，`latest.json` 不把 rc 推送给稳定用户。
 2. soak 至少 24 小时：收集启动失败、工具崩溃、安装/卸载与文件关联反馈。
 3. 仅在 rc 期间修复阻断问题并递增 `N`；不做功能追加。
 4. rc 通过后打正式 `v<x.y.z>`；正式 Release 才进入 updater manifest。

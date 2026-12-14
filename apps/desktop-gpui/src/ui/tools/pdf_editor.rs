@@ -1,7 +1,9 @@
-//! PDF 阅读器（GPUI，CAP-02 的 CAP-B 档）：元数据 + 页数 + 逐页文本。
+//! PDF 阅读器（GPUI，CAP-02 的 CAP-B 档）：元数据 + 页数 + 逐页文本 +
+//! 当前页位图 + 按范围提取页/合并多文件。
 //!
-//! 不渲染页面位图、不编辑表单/标注；工具栏提供打开、翻页、复制本页与导出
-//! 全文。解析走 `logic::pdf`（纯 Rust `lopdf`），全部在后台线程执行。
+//! 不编辑表单/标注；工具栏提供打开、翻页、复制本页、导出全文、提取与合并。
+//! 解析/重组走 `logic::pdf` / `logic::pdf_edit`（纯 Rust `lopdf`），写路径在
+//! 后台线程执行。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -246,14 +248,11 @@ impl PdfEditorView {
         };
         let page_count = doc.doc.page_count;
         let input = self.page_range.read(cx).value().to_string();
-        let pages = match pdf_edit::parse_page_range(&input, page_count) {
-            Ok(pages) => pages,
-            Err(_) => {
-                self.error =
-                    Some(i18n::t(self.lang, "tools.pdf_editor.pages_range_invalid").to_string());
-                cx.notify();
-                return;
-            }
+        let Ok(pages) = pdf_edit::parse_page_range(&input, page_count) else {
+            self.error =
+                Some(i18n::t(self.lang, "tools.pdf_editor.pages_range_invalid").to_string());
+            cx.notify();
+            return;
         };
         let source = doc.path.clone();
         let stem = doc.path.file_stem().map_or_else(

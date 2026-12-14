@@ -8,22 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 
-/// 每页尺寸（pt，MediaBox 宽高）。
-///
-/// # Errors
-///
-/// 文档无法解析、加密或页面缺少有效 MediaBox 时返回错误。
-pub fn page_sizes(bytes: &[u8]) -> Result<Vec<(f32, f32)>, String> {
-    let doc = Document::load_mem(bytes).map_err(|error| error.to_string())?;
-    if doc.is_encrypted() {
-        return Err("encrypted".to_string());
-    }
-    doc.get_pages()
-        .values()
-        .map(|id| page_box(&doc, *id))
-        .collect()
-}
-
 /// 提取指定 1-based 页为新 PDF；重复页号只保留首次出现。
 ///
 /// # Errors
@@ -64,6 +48,7 @@ pub fn merge_documents(documents: &[Vec<u8>]) -> Result<Vec<u8>, String> {
     finish_document(out, pages_root, &kids)
 }
 
+#[allow(clippy::cast_possible_wrap)] // 页面数远小于 i64::MAX
 fn finish_document(
     mut out: Document,
     pages_root: ObjectId,
@@ -182,36 +167,6 @@ fn copy_dictionary(
     copied
 }
 
-fn page_box(doc: &Document, page_id: ObjectId) -> Result<(f32, f32), String> {
-    let object = inherited(doc, page_id, b"MediaBox").ok_or_else(|| "no MediaBox".to_string())?;
-    let array = object.as_array().map_err(|error| error.to_string())?;
-    if array.len() < 4 {
-        return Err("bad MediaBox".to_string());
-    }
-    let value = |index: usize| -> Result<f32, String> {
-        let number = array[index]
-            .as_float()
-            .or_else(|_| array[index].as_i64().map(|v| v as f32));
-        number.map_err(|error| error.to_string())
-    };
-    let (x0, y0, x1, y1) = (value(0)?, value(1)?, value(2)?, value(3)?);
-    Ok(((x1 - x0).abs().max(1.0), (y1 - y0).abs().max(1.0)))
-}
-
-/// 沿 /Parent 链查找页面继承属性。
-fn inherited(doc: &Document, id: ObjectId, key: &[u8]) -> Option<Object> {
-    let mut current = id;
-    for _ in 0..32 {
-        let dict = doc.get_object(current).ok()?.as_dict().ok()?;
-        if let Ok(object) = dict.get(key) {
-            return Some(object.clone());
-        }
-        let parent = dict.get(b"Parent").ok()?.as_reference().ok()?;
-        current = parent;
-    }
-    None
-}
-
 /// 解析页码范围文本（1-based），支持 `1-3,5,8-`。
 ///
 /// 空文本表示全部页；开放区间 `8-` 表示到末页。
@@ -308,7 +263,7 @@ mod tests {
             Object::Dictionary(dictionary! {
                 "Type" => "Pages",
                 "Kids" => kids,
-                "Count" => pages as i64,
+                "Count" => i64::try_from(pages).unwrap_or(i64::MAX),
             }),
         );
         let catalog = doc.add_object(dictionary! {
@@ -344,14 +299,6 @@ mod tests {
         assert!(extract_pages(&fixture, &[]).is_err());
         assert!(extract_pages(&fixture, &[3]).is_err());
         assert!(merge_documents(&[]).is_err());
-    }
-
-    #[test]
-    fn page_sizes_follow_mediabox() {
-        let sizes = page_sizes(&fixture(1)).expect("sizes");
-        assert_eq!(sizes.len(), 1);
-        assert!((sizes[0].0 - 612.0).abs() < 0.5);
-        assert!((sizes[0].1 - 792.0).abs() < 0.5);
     }
 
     #[test]

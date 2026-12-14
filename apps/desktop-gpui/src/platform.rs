@@ -210,87 +210,9 @@ fn os_build() -> Option<u32> {
     None
 }
 
-/// 显示淡入的 alpha 采样：三次缓出（Argus `show` 的 180ms 节奏）。
-///
-/// `progress` 落在 0..=1；端点严格返回 0 / 255。
-#[must_use]
-pub fn show_fade_alpha(progress: f32) -> u8 {
-    let progress = progress.clamp(0., 1.);
-    let eased = 1. - (1. - progress).powi(3);
-    (eased * 255.).round() as u8
-}
-
-/// 主窗首次显示时做整窗淡入（Argus `window_motion` 的应用层精简版）。
-///
-/// 只在新窗口首帧前调用一次：临时加 `WS_EX_LAYERED` 并把 alpha 设为 0，
-/// 动画结束后恢复 alpha 255 并移除该样式，Mica 不受影响。只在 Windows
-/// 生效；调用方负责在「减少动效」时跳过。
-#[cfg(windows)]
-pub fn begin_show_fade(window: &gpui::Window) {
-    use std::time::{Duration, Instant};
-
-    use raw_window_handle::RawWindowHandle;
-    use windows_sys::Win32::Foundation::{COLORREF, HWND};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, WS_EX_LAYERED,
-    };
-
-    let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window) else {
-        return;
-    };
-    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
-        return;
-    };
-    let raw = win32.hwnd.get() as usize;
-    let hwnd = raw as HWND;
-    // 首帧前先把窗口置为全透明，避免出现一帧不淡入的完整画面。
-    unsafe {
-        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED as isize);
-        SetLayeredWindowAttributes(hwnd, COLORREF::default(), 0, LWA_ALPHA);
-    }
-
-    std::thread::spawn(move || {
-        let start = Instant::now();
-        let duration = Duration::from_millis(180);
-        loop {
-            let progress = start.elapsed().as_secs_f32() / duration.as_secs_f32();
-            let alpha = show_fade_alpha(progress);
-            let hwnd = raw as HWND;
-            // SAFETY: hwnd 属于本进程创建的窗口；该 API 可跨线程调用。
-            let applied =
-                unsafe { SetLayeredWindowAttributes(hwnd, COLORREF::default(), alpha, LWA_ALPHA) };
-            if applied == 0 || progress >= 1. {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(16));
-        }
-        let hwnd = raw as HWND;
-        // 终态：恢复不透明并去掉临时 layered 样式，让 Mica 重新接管。
-        unsafe {
-            SetLayeredWindowAttributes(hwnd, COLORREF::default(), 255, LWA_ALPHA);
-            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & !(WS_EX_LAYERED as isize));
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
-            );
-        }
-    });
-}
-
-#[cfg(not(windows))]
-pub fn begin_show_fade(_window: &gpui::Window) {}
-
 #[cfg(test)]
 mod tests {
-    use super::{composition_length_is_active, show_fade_alpha, supports_system_backdrop};
+    use super::{composition_length_is_active, supports_system_backdrop};
 
     #[test]
     fn mica_requires_windows_11_22h2() {
@@ -306,16 +228,5 @@ mod tests {
         assert!(!composition_length_is_active(0));
         assert!(!composition_length_is_active(-1));
         assert!(composition_length_is_active(2));
-    }
-
-    #[test]
-    fn show_fade_ends_fully_opaque() {
-        assert_eq!(show_fade_alpha(0.), 0);
-        assert_eq!(show_fade_alpha(1.), 255);
-        assert_eq!(show_fade_alpha(-1.), 0);
-        assert_eq!(show_fade_alpha(2.), 255);
-        // 三次缓出：前 1/4 进度已经过半。
-        assert!(show_fade_alpha(0.25) > 127);
-        assert!(show_fade_alpha(0.5) < show_fade_alpha(0.75));
     }
 }

@@ -1,8 +1,9 @@
 //! Office 阅读器（GPUI，CAP-03 的 CAP-B 档）。
 //!
-//! xlsx 以只读表格展示，docx 提取段落/表格文本并可逐段编辑后另存 DOCX，
-//! pptx 提取文本大纲；旧格式（doc/xls/ppt）显示转换指引。不还原版式；
-//! 解析走 `logic::office`，DOCX 写回走共享 `logic::office_edit`。
+//! xlsx 以只读表格展示并可导出 xlsx，docx 提取段落/表格文本并可逐段编辑后
+//! 另存 DOCX，pptx 提取文本大纲；旧格式（doc/xls/ppt）显示转换指引。不还原
+//! 版式；解析走 `logic::office`，DOCX 写回走 `logic::office_edit`，xlsx 导出
+//! 走 `logic::office_export`。
 
 use std::path::{Path, PathBuf};
 
@@ -452,7 +453,7 @@ impl OfficeEditorView {
                     word_body(word, lang, cx)
                 }
             }
-            Some(OfficeDoc::Sheet(workbook)) => self.sheet_body(workbook, lang, cx),
+            Some(OfficeDoc::Sheet(workbook)) => self.sheet_body(workbook, lang, window, cx),
             Some(OfficeDoc::Slides(slides)) => self.slides_body(slides, lang, window, cx),
             Some(OfficeDoc::Legacy(extension)) => legacy_body(extension, lang, cx),
             None => config::empty_state(
@@ -504,6 +505,7 @@ impl OfficeEditorView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_lines)] // 单行工具栏：每个动作一个 child
     fn toolbar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let has_doc = self.doc.is_some();
@@ -624,6 +626,7 @@ impl OfficeEditorView {
         &self,
         workbook: &office::Workbook,
         lang: Lang,
+        window: &Window,
         cx: &Context<ToolView>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -689,7 +692,7 @@ impl OfficeEditorView {
                 ],
             )
         });
-        let table = sheet_table(sheet, lang, cx);
+        let table = sheet_table(sheet, lang, window, cx);
         let mut info = div()
             .flex()
             .items_center()
@@ -876,7 +879,12 @@ impl OfficeEditorView {
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn sheet_table(sheet: &SheetData, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+fn sheet_table(
+    sheet: &SheetData,
+    lang: Lang,
+    window: &Window,
+    cx: &Context<ToolView>,
+) -> AnyElement {
     let theme = cx.theme();
     if sheet.rows.is_empty() {
         return config::empty_state(
@@ -889,6 +897,9 @@ fn sheet_table(sheet: &SheetData, lang: Lang, cx: &Context<ToolView>) -> AnyElem
     let muted = theme.muted_foreground;
     let cols = sheet.rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
     let content_width = (cols as f32).mul_add(110.0, 48.0);
+    // `Scrollable` 的内容高度是 auto；给内部一个确定高度，uniform_list 的
+    // `h_full` 才有底可依，否则数据行会整片空白（表头仍在）。
+    let table_height = (config::viewport_size(window).1 - 250.0).max(160.0);
     let header = div()
         .flex()
         .h(px(24.))
@@ -960,7 +971,7 @@ fn sheet_table(sheet: &SheetData, lang: Lang, cx: &Context<ToolView>) -> AnyElem
             div()
                 .flex()
                 .flex_col()
-                .h_full()
+                .h(px(table_height))
                 .w(px(content_width))
                 .child(header)
                 .child(div().flex_1().min_h_0().child(list)),

@@ -66,11 +66,11 @@
 
 | 节点 | 任务 | 交付标准 | 验证 |
 | ---- | ---- | -------- | ---- |
-| P3-1 | `platform/window_motion.rs`：Win32 显示淡入（临时 `WS_EX_LAYERED`、180ms 三次缓出、结束后移除样式）；`reduce_motion` 时直接终态；非 Windows 空实现 | 首次显示可见淡入；最大化/还原不受影响；结束后窗口仍保留 Mica | 单测（Fade 采样）+ release 截图/录屏目视 |
+| P3-1 | `platform` 窗口显示淡入（临时 `WS_EX_LAYERED`、180ms 三次缓出、结束后移除样式）实现并做 A/B：有淡入首帧中位 1805ms、无淡入 462ms，按 550ms 预算**移除**，证据 `evidence/r28-fade-probe.md` | 运行时 alpha 采样；A/B 性能对照；移除后首帧恢复 | API 采样 + 两次 perf |
 | P3-2 | 滚动条主题对齐 Argus：`ScrollbarMode::Always`、enter/exit/expand 全 0、thumb 4px/inset 3/radius 2、hover 6px、最短 17px；历史页裸 `Scrollbar` 同步 | 滚动条常显、无淡出，尺寸与 Argus 一致 | 截图 + 主题单测 |
 | P3-3 | 侧栏 `tool_row` / `category_header` / `footer_row` 补 `active` 按压底色；右键菜单补图标、危险色（删除）与快捷键提示；工具栏 `header_action` 补 press 态 | hover / press / 选中三态可区分 | 无头 hover/press 测试 + 截图 |
 | P3-4 | Tooltip 对齐 Argus：`.shadow_none()`、行高 4/3、系统字体 fallback；菜单打开时隐藏的互斥守卫 | Tooltip 12px、无投影；菜单打开不弹 | 截图 + 单测 |
-| P3-5 | 提交 | `feat(gpui): 窗口显示淡入与交互工艺对齐 Argus` | `git log -1` |
+| P3-5 | 提交 | `feat(gpui): 交互工艺对齐 Argus（窗口淡入经 A/B 移除）` | `git log -1` |
 
 ### P4 发布物料与 parity 第 13 项（T+3h）
 
@@ -108,7 +108,7 @@
 2. `cargo fmt --check` / `cargo clippy --all-targets -- -D warnings` 退出码 0。
 3. PDF：提取单页/范围、合并两份文档的产物页数正确；加密/损坏输入不 panic。
 4. Office：xlsx 导出后可被重新解析，工作表名/单元格文本与视图一致。
-5. 窗口淡入在 release 真机上可见，`reduce_motion` 下直接终态；最大/还原正常。
+5. 窗口淡入完成运行时 alpha 采样与 A/B（有淡入 1805ms / 无淡入 462ms），按 550ms 首帧预算移除并记录证据；其余 Argus 工艺保留。
 6. parity **13/13**；删除 GPUI SBOM 接线或校验和条目可复现退出 1。
 7. 46 工具 release 冒烟连续两轮 `TOTAL 46 FAIL 0`；性能三轮均达预算。
 8. 每阶段独立提交；截图/录屏/产物留在本地，不进入版本库。
