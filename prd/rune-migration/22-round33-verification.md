@@ -34,15 +34,23 @@
   `%LOCALAPPDATA%\tauri\NSIS\makensis.exe`；读取 exe `FileVersion` 拒绝陈旧二进制；
   产出同名小写 `.sha256`。
 
-本机构建（Tauri 自带 makensis，两次独立构建）：
+本机构建（Tauri 自带 makensis；最终制品用 HEAD 重建的 binary，两次构建一致）：
 
-| 项          | 结果                                                                                           |
-| ----------- | ---------------------------------------------------------------------------------------------- |
-| 产物        | `dist/Qraft-0.3.8-Windows-Amd64-Rune-Setup.exe`（22,061,704 B / 21.0 MB）                      |
-| SHA-256     | `94879ad209c9f64110d7cffdc8746c92d18b2b57bc56f22e97ce8128746c14e8`（两次构建一致，压缩确定性） |
-| 7z 条目     | `qraft-rune.exe`（75,812,352 B）+ `uninstall.exe`                                              |
-| 解包校验    | 提取 exe SHA-256 `90893f1e…c44bd1` 与 `target/release/qraft-rune.exe` 一致                     |
-| VERSIONINFO | `FileVersion 0.3.8` · `ProductName Qraft Rune` · `CompanyName Qraft`                           |
+| 项          | 结果                                                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------------------ |
+| 产物        | `dist/Qraft-0.3.8-Windows-Amd64-Rune-Setup.exe`（22,962,803 B / 21.9 MB）                                    |
+| SHA-256     | `5328e0653f9fa2e17f4db9f959f8e2043fb43ab66b03937b2e7ed1705db27dae`（两次构建一致，压缩确定性）               |
+| 7z 条目     | `qraft-rune.exe`（79,070,208 B）+ `uninstall.exe`                                                            |
+| 解包校验    | 安装后 exe SHA-256 `d0642517…c7b` 与 `target/release/qraft-rune.exe` 一致                                    |
+| 启动冒烟    | 从安装目录启动成功；`QRAFT_RUNE_TIMING=1`：app created 1.7 ms，view theme/titlebar/sidebar/page 0.12–0.81 ms |
+| VERSIONINFO | `FileVersion 0.3.8` · `ProductName Qraft Rune` · `CompanyName Qraft`                                         |
+
+### 2.1 陈旧二进制修正
+
+会话开始时 `target/release/qraft-rune.exe` 的时间戳为 05:53，早于当天 13:24 / 13:51 / 15:02
+的三次 Rust 提交（第三十一轮第三批、编辑器折叠与后续修复）——若直接打包会把旧行为装进新版本。
+本轮以 `cargo build --release --locked` 重建（**24m 38s**，75.4 MiB / 79,070,208 B），
+再用新 binary 重打安装器与便携包；上表与下方冒烟均为重建后的读数。
 
 安装 / 卸载实机冒烟（静默安装到临时目录，完成后已还原环境）：
 
@@ -97,14 +105,16 @@ rune parity: tools 46/46 · versions 0.3.8 · shortcuts 42/42 · todo 0 · relea
 
 ## 5. 门禁与读数
 
-| 门禁                                  | 结果                                                                        |
-| ------------------------------------- | --------------------------------------------------------------------------- |
-| `bash scripts/check.sh`（两遍）       | `fmt` 0 / `clippy -D warnings` 0 / **408 passed / 0 failed / 2 ignored** ×2 |
-| 46 工具 headless 冒烟（两遍）         | `every_tool_opens_and_renders` 1 passed ×2（FAIL 0）                        |
-| `check-rune-parity --release`（两遍） | release **21/21**，tools 46/46、shortcuts 42/42、todo 0                     |
-| `release.mjs --check`                 | 退出 0（静态接线通过）                                                      |
-| 安装器重建                            | 两次 SHA-256 一致（确定性压缩）                                             |
-| `gen-gpui-i18n --check`               | 2338 keys（zh 缺 0 / en 缺 0），生成物一致                                  |
+| 门禁                                  | 结果                                                                                                 |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `bash scripts/check.sh`（两遍）       | `fmt` 0 / `clippy -D warnings` 0 / **408 passed / 0 failed / 2 ignored** ×2                          |
+| 46 工具 headless 冒烟（两遍）         | `every_tool_opens_and_renders` 1 passed ×2（FAIL 0）                                                 |
+| `check-rune-parity --release`（两遍） | release **21/21**，tools 46/46、shortcuts 42/42、todo 0                                              |
+| `release.mjs --check`                 | 退出 0（静态接线通过）                                                                               |
+| release 构建                          | `cargo build --release --locked` 退出 0（24m 38s，75.4 MiB）                                         |
+| 便携包                                | 30.0 MB，SHA-256 `99438efc…e3558`；`verify-portable --require-clean` 通过（4/4 条目、SBOM 734 组件） |
+| 安装器重建                            | 两次 SHA-256 一致（确定性压缩）                                                                      |
+| `gen-gpui-i18n --check`               | 2338 keys（zh 缺 0 / en 缺 0），生成物一致                                                           |
 
 附带修复：`gen-gpui-i18n --check` 在干净 HEAD worktree 同样报「生成物过期」，
 差异仅 `source-sha256` 头行（生成表内容逐字节一致）；本轮重新生成并提交
