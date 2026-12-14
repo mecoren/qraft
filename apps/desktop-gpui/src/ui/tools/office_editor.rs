@@ -21,6 +21,7 @@ use crate::logic::office::{
     self, MAX_OFFICE_BYTES, OfficeDoc, OfficeFormat, SheetData, SlidesDoc, WordBlock, WordDoc,
 };
 use crate::logic::office_edit;
+use crate::logic::office_export;
 use crate::logic::units::human_bytes;
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
@@ -235,6 +236,83 @@ impl OfficeEditorView {
         )
     }
 
+    fn is_sheet(&self) -> bool {
+        matches!(
+            self.doc.as_ref().map(|doc| &doc.doc),
+            Some(OfficeDoc::Sheet(_))
+        )
+    }
+
+    /// 把当前工作表导出为 xlsx 新文件（不覆盖原文件）。
+    ///
+    /// Tauri 版在表格内编辑后导出；GPUI 当前是只读表格，导出的是解析后的
+    /// 模型内容，单元格文本、工作表名与列数保持一致。
+    fn export_xlsx(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(doc) = self.doc.as_ref() else {
+            self.error = Some(i18n::t(self.lang, "tools.office_editor.no_doc").to_string());
+            cx.notify();
+            return;
+        };
+        let OfficeDoc::Sheet(workbook) = &doc.doc else {
+            return;
+        };
+        let bytes = match office_export::workbook_to_xlsx(workbook) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(format!(
+                    "{}: {error}",
+                    i18n::t(self.lang, "tools.office_editor.export_failed")
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        let stem = doc.path.file_stem().map_or_else(
+            || "document".to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
+        let picked = rfd::FileDialog::new()
+            .add_filter("Excel", &["xlsx"])
+            .set_file_name(format!("{stem}.xlsx"))
+            .save_file();
+        let Some(path) = picked else {
+            return;
+        };
+        let display = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        self.export_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let write_path = path.clone();
+            let result = async_cx
+                .background_executor()
+                .spawn(async move { std::fs::write(&write_path, bytes) })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.office_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(()) => {
+                        view.status = Some(i18n::t_with(
+                            view.lang,
+                            "tools.office_editor.export_done",
+                            &[("name", &display)],
+                        ));
+                        view.error = None;
+                    }
+                    Err(error) => {
+                        view.error = Some(format!(
+                            "{}: {error}",
+                            i18n::t(view.lang, "tools.office_editor.export_failed")
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     /// 进入 Word 文本编辑：从原 docx 提取真实段落，每行一个段落。
     fn toggle_word_edit(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         if self.word_editing {
@@ -435,6 +513,7 @@ impl OfficeEditorView {
             .map_or_else(String::new, |doc| doc.extension.to_uppercase());
         let size = self.doc.as_ref().map_or(0, |doc| doc.bytes_len);
         let is_word = self.is_word();
+        let is_sheet = self.is_sheet();
         let edit_label = if self.word_editing {
             i18n::t(lang, "tools.office_editor.exit_edit")
         } else {
@@ -484,6 +563,20 @@ impl OfficeEditorView {
                     }
                 }),
             ))
+            .when(is_sheet, |this| {
+                this.child(config::header_action_disabled(
+                    "office-export-xlsx",
+                    i18n::t(lang, "tools.office_editor.export_xlsx"),
+                    Some("file-spreadsheet"),
+                    !has_doc,
+                    cx,
+                    cx.listener(|this: &mut ToolView, _, window, cx| {
+                        if let Some(view) = this.office_mut() {
+                            view.export_xlsx(window, cx);
+                        }
+                    }),
+                ))
+            })
             .when(is_word, |this| {
                 this.child(config::header_action(
                     "office-edit-text",

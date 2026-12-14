@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::component::ActiveTheme;
-use gpui::component::input::EditorState;
+use gpui::component::input::{EditorState, Input, InputState};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
@@ -17,6 +17,7 @@ use gpui::{
 
 use crate::i18n::{self, Lang};
 use crate::logic::pdf::{self, PdfDoc};
+use crate::logic::pdf_edit;
 use crate::logic::pdf_render;
 use crate::logic::units::human_bytes;
 use crate::ui::tools::ToolView;
@@ -35,6 +36,8 @@ pub struct PdfEditorView {
     doc: Option<LoadedPdf>,
     page_index: usize,
     page_text: gpui::Entity<EditorState>,
+    /// 提取页的页码范围（`1-3,5,8-`，空表示全部）。
+    page_range: gpui::Entity<InputState>,
     /// 当前页位图（纯 Rust hayro 栅格化）；渲染失败时为 None，仅保留文本。
     page_image: Option<Arc<RenderImage>>,
     error: Option<String>,
@@ -53,11 +56,16 @@ impl PdfEditorView {
                 .line_number(false)
                 .language("text")
         });
+        let page_range = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(i18n::t(lang, "tools.pdf_editor.pages_extract_hint"))
+        });
         let mut view = Self {
             lang,
             doc: None,
             page_index: 0,
             page_text,
+            page_range,
             page_image: None,
             error: None,
             status: None,
@@ -181,6 +189,180 @@ impl PdfEditorView {
                     }
                 }
                 cx.notify();
+            });
+        }));
+    }
+
+    /// 保存生成的 PDF：弹另存为对话框，后台写盘后回填状态条。
+    fn save_generated_pdf(
+        &mut self,
+        bytes: Vec<u8>,
+        default_name: String,
+        status: String,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let picked = rfd::FileDialog::new()
+            .add_filter("PDF", &["pdf"])
+            .set_file_name(default_name)
+            .save_file();
+        let Some(path) = picked else {
+            return;
+        };
+        self.export_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let write_path = path.clone();
+            let result = async_cx
+                .background_executor()
+                .spawn(async move { std::fs::write(&write_path, bytes) })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.pdf_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(()) => {
+                        view.status = Some(status);
+                        view.error = None;
+                    }
+                    Err(error) => {
+                        view.error = Some(i18n::t_with(
+                            view.lang,
+                            "tools.pdf_editor.pages_op_failed",
+                            &[("message", &error.to_string())],
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// 按页码范围提取页为新 PDF。
+    fn extract_range(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(doc) = self.doc.as_ref() else {
+            self.status = Some(i18n::t(self.lang, "tools.pdf_editor.pages_empty_doc").to_string());
+            cx.notify();
+            return;
+        };
+        let page_count = doc.doc.page_count;
+        let input = self.page_range.read(cx).value().to_string();
+        let pages = match pdf_edit::parse_page_range(&input, page_count) {
+            Ok(pages) => pages,
+            Err(_) => {
+                self.error =
+                    Some(i18n::t(self.lang, "tools.pdf_editor.pages_range_invalid").to_string());
+                cx.notify();
+                return;
+            }
+        };
+        let source = doc.path.clone();
+        let stem = doc.path.file_stem().map_or_else(
+            || "document".to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
+        let selected = pages.clone();
+        self.export_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = std::fs::read(&source).map_err(|error| error.to_string())?;
+                    pdf_edit::extract_pages(&bytes, &selected)
+                })
+                .await;
+            let _ = this.update_in(async_cx, |this, window, cx| {
+                let Some(view) = this.pdf_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(bytes) => {
+                        let status = i18n::t_with(
+                            view.lang,
+                            "tools.pdf_editor.pages_extract_done",
+                            &[("pages", &pages.len().to_string())],
+                        );
+                        view.save_generated_pdf(
+                            bytes,
+                            format!("{stem}-pages.pdf"),
+                            status,
+                            window,
+                            cx,
+                        );
+                    }
+                    Err(error) => {
+                        view.error = Some(i18n::t_with(
+                            view.lang,
+                            "tools.pdf_editor.pages_op_failed",
+                            &[("message", &error)],
+                        ));
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+    }
+
+    /// 选择多份 PDF，与当前文档按选择顺序合并。
+    fn merge_files(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(doc) = self.doc.as_ref() else {
+            self.status = Some(i18n::t(self.lang, "tools.pdf_editor.pages_empty_doc").to_string());
+            cx.notify();
+            return;
+        };
+        let current = doc.path.clone();
+        let stem = doc.path.file_stem().map_or_else(
+            || "document".to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
+        let picked = rfd::FileDialog::new()
+            .add_filter("PDF", &["pdf"])
+            .pick_files();
+        let Some(paths) = picked else {
+            return;
+        };
+        if paths.is_empty() {
+            return;
+        }
+        let count = paths.len() + 1;
+        self.export_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async move {
+                    let mut documents = Vec::with_capacity(paths.len() + 1);
+                    documents.push(std::fs::read(&current).map_err(|error| error.to_string())?);
+                    for path in &paths {
+                        documents.push(std::fs::read(path).map_err(|error| error.to_string())?);
+                    }
+                    pdf_edit::merge_documents(&documents)
+                })
+                .await;
+            let _ = this.update_in(async_cx, |this, window, cx| {
+                let Some(view) = this.pdf_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(bytes) => {
+                        let status = i18n::t_with(
+                            view.lang,
+                            "tools.pdf_editor.merge_done",
+                            &[("count", &count.to_string())],
+                        );
+                        view.save_generated_pdf(
+                            bytes,
+                            format!("{stem}-merged.pdf"),
+                            status,
+                            window,
+                            cx,
+                        );
+                    }
+                    Err(error) => {
+                        view.error = Some(i18n::t_with(
+                            view.lang,
+                            "tools.pdf_editor.merge_failed",
+                            &[("message", &error)],
+                        ));
+                        cx.notify();
+                    }
+                }
             });
         }));
     }
@@ -346,6 +528,48 @@ impl PdfEditorView {
             )
         };
 
+        let page_ops = self.doc.is_some().then(|| {
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(6.))
+                .h(px(38.))
+                .px(px(8.))
+                .border_b_1()
+                .border_color(theme.border)
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, "tools.pdf_editor.pages_section")),
+                )
+                .child(div().w(px(180.)).child(Input::new(&self.page_range)))
+                .child(config::header_action(
+                    "pdf-extract",
+                    i18n::t(lang, "tools.pdf_editor.pages_extract"),
+                    None,
+                    cx,
+                    cx.listener(|this: &mut ToolView, _, window, cx| {
+                        if let Some(view) = this.pdf_mut() {
+                            view.extract_range(window, cx);
+                        }
+                    }),
+                ))
+                .child(config::header_action(
+                    "pdf-merge",
+                    i18n::t(lang, "tools.pdf_editor.merge_files"),
+                    None,
+                    cx,
+                    cx.listener(|this: &mut ToolView, _, window, cx| {
+                        if let Some(view) = this.pdf_mut() {
+                            view.merge_files(window, cx);
+                        }
+                    }),
+                ))
+                .into_any_element()
+        });
+
         let mut root = div()
             .id("pdf-editor")
             .test_support()
@@ -359,6 +583,9 @@ impl PdfEditorView {
             .flex_1()
             .min_h_0()
             .child(toolbar);
+        if let Some(page_ops) = page_ops {
+            root = root.child(page_ops);
+        }
         if let Some(error) = self.error.as_deref() {
             root = root.child(div().flex_shrink_0().child(config::error_banner(error, cx)));
         }
