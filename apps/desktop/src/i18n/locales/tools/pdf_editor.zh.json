@@ -56,7 +56,7 @@
   "tools.pdf_editor.merge_done": "已合并 {{count}} 份文档为新文档",
   "tools.pdf_editor.merge_failed": "合并失败:{{message}}",
   "tools.pdf_editor.merge_title": "merged.pdf",
-  "tools.pdf_editor.readonly_title": "GPUI 版为只读阅读器：页面可预览并提取/合并，不支持表单与标注编辑。",
+  "tools.pdf_editor.readonly_title": "GPUI 版：页面预览、提取/合并、表单填写与标注保存；不渲染版式。",
   "tools.pdf_editor.copy_page": "复制本页文本",
   "tools.pdf_editor.export_text": "导出全文",
   "tools.pdf_editor.page_empty": "本页没有可提取文本（可能是扫描件）。",
@@ -71,5 +71,6 @@
   "tools.pdf_editor.export_failed": "导出失败",
   "tools.pdf_editor.encrypted": "该 PDF 受密码保护，GPUI 版暂不支持解密。",
   "tools.pdf_editor.too_large": "PDF 过大（{{size}}），上限 20 MB。",
-  "tools.pdf_editor.load_error": "PDF 加载失败（文件可能损坏或受密码保护）：{{message}}"
+  "tools.pdf_editor.load_error": "PDF 加载失败（文件可能损坏或受密码保护）：{{message}}",
+  "tools.pdf_editor.editor_hint": "表单与标注在保存时写入 PDF 数据流；文本标注仅支持 WinAnsi 拉丁字符，中文等会逐项跳过。"
 }

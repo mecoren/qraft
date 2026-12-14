@@ -26,6 +26,7 @@ pub mod office_export;
 pub mod password;
 pub mod pdf;
 pub mod pdf_edit;
+pub mod pdf_overlay;
 pub mod pdf_render;
 pub mod regex_data_generated;
 pub mod regex_lab;

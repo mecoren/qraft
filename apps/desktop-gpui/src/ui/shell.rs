@@ -7749,4 +7749,188 @@ mod tests {
             });
         });
     }
+
+    /// 一页最小 PDF（Helvetica，正文 `text`），供标注/保存用例复用。
+    fn pdf_sample_bytes(text: &str) -> Vec<u8> {
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let resources_id = doc.add_object(dictionary! {
+            "Font" => dictionary! { "F1" => font_id },
+        });
+        let content = format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET");
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+        let leaf_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Contents" => content_id,
+            "Resources" => resources_id,
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![leaf_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).expect("save sample pdf");
+        bytes
+    }
+
+    #[gpui::test]
+    fn pdf_annotation_click_places_chip_and_list_row(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf_path = dir.path().join("sample.pdf");
+        std::fs::write(&pdf_path, pdf_sample_bytes("Hello")).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("pdf_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_load_path(&pdf_path, window, cx);
+                pdf.test_arm_text("Review", window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("pdf-preview").is_some(), "预览区必须渲染");
+            view
+        });
+
+        let center = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-preview")
+                .expect("preview")
+                .bounds()
+                .center()
+        });
+        visual.update(|_, cx| {
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                let bounds = pdf.test_preview_bounds();
+                let (text_mode, pending, status) = pdf.test_ready(cx);
+                assert!(
+                    bounds.is_some_and(|(_, _, w, h)| w > 1. && h > 1.),
+                    "canvas 必须捕获非零预览 bounds: {bounds:?}"
+                );
+                assert!(text_mode, "模式应为文本");
+                assert_eq!(pending, "Review", "待放置文本");
+                assert!(status.is_none(), "status={status:?}");
+            });
+        });
+        visual.simulate_click(center, gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        let (count, first, clicks) = visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                (
+                    pdf.test_overlay_count(),
+                    pdf.test_first_overlay(),
+                    pdf.test_clicks(),
+                )
+            })
+        });
+        assert_eq!(clicks, 1, "预览应收到一次鼠标按下");
+        assert_eq!(count, 1, "点击预览应创建一条标注");
+        let (page, x, y, text) = first.expect("overlay");
+        assert_eq!(page, 1);
+        assert_eq!(text, "Review");
+        assert!((x - 0.5).abs() < 0.05, "x={x}");
+        assert!((y - 0.5).abs() < 0.05, "y={y}");
+
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("pdf-overlay-ov1").is_some(), "列表行");
+            assert!(window.try_find("pdf-chip-ov1").is_some(), "预览 chip");
+        });
+    }
+
+    #[gpui::test]
+    fn pdf_annotation_save_writes_stream_and_resets(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf_path = dir.path().join("sample.pdf");
+        std::fs::write(&pdf_path, pdf_sample_bytes("Hello")).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("pdf_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_load_path(&pdf_path, window, cx);
+                pdf.test_arm_text("Saved note", window, cx);
+            });
+            view
+        });
+        let center = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-preview")
+                .expect("preview")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(center, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                assert_eq!(
+                    this.pdf_mut().expect("pdf view").test_overlay_count(),
+                    1,
+                    "保存前应有一条标注"
+                );
+            });
+        });
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.pdf_mut().expect("pdf view").test_save_sync(window, cx);
+            });
+        });
+
+        let bytes = std::fs::read(&pdf_path).expect("saved pdf");
+        assert!(
+            bytes.windows(10).any(|window| window == b"/QraftHelv"),
+            "保存后的 PDF 应包含标注资源"
+        );
+        let raw = lopdf::Document::load_mem(&bytes).expect("raw reload");
+        let page_id = *raw.get_pages().values().next().expect("page id");
+        let content = String::from_utf8_lossy(&raw.get_page_content(page_id)).into_owned();
+        assert!(content.contains("Saved note"), "content={content}");
+        let doc = crate::logic::pdf::load_pdf(&bytes).expect("reload saved pdf");
+        let text = doc.pages[0].as_ref().expect("page text");
+        assert!(text.contains("Hello"), "{text}");
+        assert!(
+            text.contains("Saved note"),
+            "pages={} text={text}",
+            doc.pages.len()
+        );
+        let count = visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                this.pdf_mut().expect("pdf view").test_overlay_count()
+            })
+        });
+        assert_eq!(count, 0, "保存成功后应清空待写标注");
+    }
 }

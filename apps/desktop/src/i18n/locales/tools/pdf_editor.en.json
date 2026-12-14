@@ -56,7 +56,7 @@
   "tools.pdf_editor.merge_done": "Merged {{count}} document(s) into a new one",
   "tools.pdf_editor.merge_failed": "Merge failed: {{message}}",
   "tools.pdf_editor.merge_title": "merged.pdf",
-  "tools.pdf_editor.readonly_title": "The GPUI build is a read-only reader: pages can be previewed, extracted and merged; forms and annotations cannot be edited.",
+  "tools.pdf_editor.readonly_title": "GPUI build: page preview, extract/merge, form filling and annotation save; layout rendering is not supported.",
   "tools.pdf_editor.copy_page": "Copy page text",
   "tools.pdf_editor.export_text": "Export text",
   "tools.pdf_editor.page_empty": "No extractable text on this page (it may be a scan).",
@@ -71,5 +71,6 @@
   "tools.pdf_editor.export_failed": "Export failed",
   "tools.pdf_editor.encrypted": "This PDF is password-protected; the GPUI build cannot decrypt it.",
   "tools.pdf_editor.too_large": "PDF is too large ({{size}}); the limit is 20 MB.",
-  "tools.pdf_editor.load_error": "Failed to load PDF (corrupted or password-protected): {{message}}"
+  "tools.pdf_editor.load_error": "Failed to load PDF (corrupted or password-protected): {{message}}",
+  "tools.pdf_editor.editor_hint": "Forms and annotations are written into the PDF data stream on save; text annotations only support WinAnsi Latin characters, others are skipped per item."
 }
