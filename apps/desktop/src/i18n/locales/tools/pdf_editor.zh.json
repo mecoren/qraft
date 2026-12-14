@@ -72,5 +72,7 @@
   "tools.pdf_editor.encrypted": "该 PDF 受密码保护，GPUI 版暂不支持解密。",
   "tools.pdf_editor.too_large": "PDF 过大（{{size}}），上限 20 MB。",
   "tools.pdf_editor.load_error": "PDF 加载失败（文件可能损坏或受密码保护）：{{message}}",
-  "tools.pdf_editor.editor_hint": "表单与标注在保存时写入 PDF 数据流；文本标注仅支持 WinAnsi 拉丁字符，中文等会逐项跳过。"
+  "tools.pdf_editor.editor_hint": "表单与标注在保存时写入 PDF 数据流；文本标注仅支持 WinAnsi 拉丁字符，中文等会逐项跳过。",
+  "tools.pdf_editor.side_panel": "标注与表单",
+  "tools.pdf_editor.form_edit_hint": "只读域不可编辑"
 }

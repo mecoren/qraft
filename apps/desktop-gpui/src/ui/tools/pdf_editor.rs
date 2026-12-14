@@ -5,14 +5,18 @@
 //! 的增量内容流。解析/重组/保存均在后台线程执行。
 
 use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::component::ActiveTheme;
+use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{EditorState, Input, InputEvent, InputState};
+use gpui::component::searchable_list::SearchableVec;
+use gpui::component::select::{Select, SelectState};
 use gpui::component::tab::{Tab, TabBar};
-use gpui::component::{Icon, Sizable as _};
+use gpui::component::{Icon, IndexPath, Sizable as _};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Bounds, Context, Hsla, InteractiveElement, IntoElement,
@@ -24,6 +28,7 @@ use gpui::{
 use crate::i18n::{self, Lang};
 use crate::logic::pdf::{self, PdfDoc};
 use crate::logic::pdf_edit;
+use crate::logic::pdf_form::{self, FieldKind, FormField};
 use crate::logic::pdf_overlay::{self, OverlayItem, OverlayKind};
 use crate::logic::pdf_render;
 use crate::logic::units::human_bytes;
@@ -110,6 +115,17 @@ struct LoadedPdf {
     path: PathBuf,
     bytes_len: usize,
     doc: PdfDoc,
+    /// `AcroForm` 域（无表单为空）。
+    fields: Vec<FormField>,
+}
+
+/// 左栏底部面板：标注 / 表单。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SideTab {
+    /// 标注对象。
+    Overlays,
+    /// 表单字段。
+    Form,
 }
 
 /// PDF 阅读器视图。
@@ -142,6 +158,18 @@ pub struct PdfEditorView {
     export_task: Option<Task<()>>,
     render_task: Option<Task<()>>,
     save_task: Option<Task<()>>,
+    /// 左栏底部当前面板。
+    side_tab: SideTab,
+    /// 表单域描述。
+    form_fields: Vec<FormField>,
+    /// 表单初始值（dirty 判定）。
+    form_initial: BTreeMap<String, String>,
+    /// 文本域输入框。
+    form_inputs: HashMap<String, gpui::Entity<InputState>>,
+    /// 单选 / 下拉 / 选项列表。
+    form_selects: HashMap<String, gpui::Entity<SelectState<SearchableVec<String>>>>,
+    /// 复选框状态。
+    form_checks: HashMap<String, bool>,
     test_clicks: u32,
     _subs: Vec<Subscription>,
 }
@@ -205,6 +233,12 @@ impl PdfEditorView {
             page_image: None,
             render_task: None,
             save_task: None,
+            side_tab: SideTab::Overlays,
+            form_fields: Vec::new(),
+            form_initial: BTreeMap::new(),
+            form_inputs: HashMap::new(),
+            form_selects: HashMap::new(),
+            form_checks: HashMap::new(),
             test_clicks: 0,
             _subs: vec![edit_sub],
         };
@@ -224,11 +258,13 @@ impl PdfEditorView {
     ) {
         let bytes = std::fs::read(path).expect("read sample pdf");
         let doc = pdf::load_pdf(&bytes).expect("parse sample pdf");
+        let fields = pdf_form::extract_fields(&bytes).unwrap_or_default();
         self.apply_doc(
             LoadedPdf {
                 path: path.to_path_buf(),
                 bytes_len: bytes.len(),
                 doc,
+                fields,
             },
             window,
             cx,
@@ -291,6 +327,38 @@ impl PdfEditorView {
         self.test_clicks
     }
 
+    /// 测试：表单域数量。
+    #[cfg(test)]
+    pub(crate) const fn test_form_count(&self) -> usize {
+        self.form_fields.len()
+    }
+
+    /// 测试：切到表单页签。
+    #[cfg(test)]
+    pub(crate) const fn test_show_form(&mut self) {
+        self.side_tab = SideTab::Form;
+    }
+
+    /// 测试：改写文本域。
+    #[cfg(test)]
+    pub(crate) fn test_set_form_text(
+        &mut self,
+        name: &str,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if let Some(input) = self.form_inputs.get(name).cloned() {
+            input.update(cx, |state, cx| state.set_value(value, window, cx));
+        }
+    }
+
+    /// 测试：改写复选框。
+    #[cfg(test)]
+    pub(crate) fn test_set_form_check(&mut self, name: &str, checked: bool) {
+        self.form_checks.insert(name.to_string(), checked);
+    }
+
     /// 测试：同步保存（绕过后台任务，验证写盘 + 状态重置）。
     #[cfg(test)]
     pub(crate) fn test_save_sync(
@@ -300,18 +368,32 @@ impl PdfEditorView {
     ) {
         let path = self.doc.as_ref().expect("doc").path.clone();
         let bytes = std::fs::read(&path).expect("read pdf");
+        let values = self.form_values(cx);
+        let bytes = if pdf_form::has_changed(&self.form_fields, &values) {
+            pdf_form::apply_values(&bytes, &values)
+                .expect("apply forms")
+                .bytes
+        } else {
+            bytes
+        };
         let outcome = pdf_overlay::apply_overlays(&bytes, &self.overlays).expect("apply overlays");
         std::fs::write(&path, &outcome.bytes).expect("write pdf");
         let doc = pdf::load_pdf(&outcome.bytes).expect("reload pdf");
+        let fields = pdf_form::extract_fields(&outcome.bytes).unwrap_or_default();
+        self.form_fields = fields.clone();
+        self.rebuild_form_widgets(window, cx);
         self.doc = Some(LoadedPdf {
             path,
             bytes_len: outcome.bytes.len(),
             doc,
+            fields,
         });
         self.overlays.clear();
         self.selected_overlay = None;
         self.status = Some(i18n::t(self.lang, "tools.pdf_editor.saved").to_string());
-        let page = self.page_index.min(self.doc.as_ref().map_or(0, |doc| doc.doc.page_count.saturating_sub(1)));
+        let page = self
+            .page_index
+            .min(self.doc.as_ref().map_or(0, |doc| doc.doc.page_count.saturating_sub(1)));
         self.show_page(page, window, cx);
         cx.notify();
     }
@@ -345,10 +427,12 @@ impl PdfEditorView {
                     let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
                     let doc = std::panic::catch_unwind(|| pdf::load_pdf(&bytes))
                         .map_err(|_| "PDF parser panicked".to_string())??;
+                    let fields = pdf_form::extract_fields(&bytes).unwrap_or_default();
                     Ok::<_, String>(LoadedPdf {
                         path,
                         bytes_len: bytes.len(),
                         doc,
+                        fields,
                     })
                 })
                 .await;
@@ -368,12 +452,90 @@ impl PdfEditorView {
     }
 
     fn apply_doc(&mut self, loaded: LoadedPdf, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.form_fields.clone_from(&loaded.fields);
+        self.rebuild_form_widgets(window, cx);
         self.doc = Some(loaded);
         self.page_index = 0;
         self.error = None;
         self.status = None;
         self.show_page(0, window, cx);
         cx.notify();
+    }
+
+    /// 按当前表单域重建输入控件与初始值。
+    fn rebuild_form_widgets(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.form_inputs.clear();
+        self.form_selects.clear();
+        self.form_checks.clear();
+        self.form_initial = pdf_form::initial_values(&self.form_fields);
+        for field in &self.form_fields {
+            match field.kind {
+                FieldKind::Text => {
+                    let input = cx.new(|cx| InputState::new(window, cx));
+                    input.update(cx, |state, cx| {
+                        state.set_value(field.value.clone(), window, cx);
+                    });
+                    self.form_inputs.insert(field.name.clone(), input);
+                }
+                FieldKind::Checkbox => {
+                    self.form_checks
+                        .insert(field.name.clone(), field.checked == Some(true));
+                }
+                FieldKind::Radio | FieldKind::Dropdown | FieldKind::OptionList
+                    if !field.options.is_empty() =>
+                {
+                    let selected = field
+                        .options
+                        .iter()
+                        .position(|option| *option == field.value)
+                        .map(|row| IndexPath::default().row(row));
+                    let options = field.options.clone();
+                    let select = cx.new(|cx| {
+                        SelectState::new(SearchableVec::new(options), selected, window, cx)
+                    });
+                    self.form_selects.insert(field.name.clone(), select);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// 当前表单面板值（复选 `true`/`false`，按钮域不参与）。
+    fn form_values(&self, cx: &gpui::App) -> BTreeMap<String, String> {
+        let mut values = BTreeMap::new();
+        for field in &self.form_fields {
+            let value = match field.kind {
+                FieldKind::Button => continue,
+                FieldKind::Checkbox => {
+                    if self.form_checks.get(&field.name).copied().unwrap_or(false) {
+                        "true".to_string()
+                    } else {
+                        "false".to_string()
+                    }
+                }
+                FieldKind::Text => self
+                    .form_inputs
+                    .get(&field.name)
+                    .map_or_else(|| field.value.clone(), |input| input.read(cx).value().to_string()),
+                FieldKind::Radio | FieldKind::Dropdown | FieldKind::OptionList => self
+                    .form_selects
+                    .get(&field.name)
+                    .and_then(|select| select.read(cx).selected_index(cx))
+                    .and_then(|index| field.options.get(index.row).cloned())
+                    .unwrap_or_default(),
+            };
+            values.insert(field.name.clone(), value);
+        }
+        values
+    }
+
+    /// 表单是否有未保存修改。
+    fn form_dirty(&self, cx: &gpui::App) -> bool {
+        let values = self.form_values(cx);
+        let initial = self.form_initial.clone();
+        initial
+            .iter()
+            .any(|(key, value)| values.get(key).is_some_and(|current| current != value))
     }
 
     fn show_page(&mut self, index: usize, window: &mut Window, cx: &mut Context<ToolView>) {
@@ -712,13 +874,15 @@ impl PdfEditorView {
     }
 
     /// 把标注写入原文件：后台叠加内容流 → 写盘 → 重新解析并清空列表。
-    fn save_overlays(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+    fn save_edits(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let Some(doc) = self.doc.as_ref() else {
             self.error = Some(i18n::t(self.lang, "tools.pdf_editor.no_doc").to_string());
             cx.notify();
             return;
         };
-        if self.overlays.is_empty() {
+        let values = self.form_values(cx);
+        let form_dirty = pdf_form::has_changed(&self.form_fields, &values);
+        if self.overlays.is_empty() && !form_dirty {
             self.status = Some(i18n::t(self.lang, "tools.pdf_editor.no_overlays").to_string());
             cx.notify();
             return;
@@ -732,11 +896,22 @@ impl PdfEditorView {
                 .background_executor()
                 .spawn(async move {
                     let bytes = std::fs::read(&read_path).map_err(|error| error.to_string())?;
-                    let outcome = pdf_overlay::apply_overlays(&bytes, &items)?;
-                    std::fs::write(&read_path, &outcome.bytes)
-                        .map_err(|error| error.to_string())?;
-                    let doc = pdf::load_pdf(&outcome.bytes)?;
-                    Ok::<_, String>((doc, outcome.errors.len(), outcome.bytes.len()))
+                    let (bytes, form_errors) = if form_dirty {
+                        let outcome = pdf_form::apply_values(&bytes, &values)?;
+                        (outcome.bytes, outcome.errors)
+                    } else {
+                        (bytes, Vec::new())
+                    };
+                    let (bytes, overlay_errors) = if items.is_empty() {
+                        (bytes, Vec::new())
+                    } else {
+                        let outcome = pdf_overlay::apply_overlays(&bytes, &items)?;
+                        (outcome.bytes, outcome.errors)
+                    };
+                    std::fs::write(&read_path, &bytes).map_err(|error| error.to_string())?;
+                    let doc = pdf::load_pdf(&bytes)?;
+                    let fields = pdf_form::extract_fields(&bytes).unwrap_or_default();
+                    Ok::<_, String>((doc, fields, bytes.len(), form_errors, overlay_errors))
                 })
                 .await;
             let _ = this.update_in(async_cx, |this, window, cx| {
@@ -744,28 +919,41 @@ impl PdfEditorView {
                     return;
                 };
                 match result {
-                    Ok((doc, error_count, bytes_len)) => {
+                    Ok((doc, fields, bytes_len, form_errors, overlay_errors)) => {
+                        view.form_fields.clone_from(&fields);
+                        view.rebuild_form_widgets(window, cx);
                         view.doc = Some(LoadedPdf {
                             path,
                             bytes_len,
                             doc,
+                            fields,
                         });
                         view.overlays.clear();
                         view.selected_overlay = None;
                         view.overlay_edit
                             .update(cx, |state, cx| state.set_value("", window, cx));
-                        let page_count =
-                            view.doc.as_ref().map_or(0, |doc| doc.doc.page_count);
+                        let page_count = view.doc.as_ref().map_or(0, |doc| doc.doc.page_count);
                         let page = view.page_index.min(page_count.saturating_sub(1));
                         view.show_page(page, window, cx);
-                        view.status = Some(if error_count == 0 {
-                            i18n::t(view.lang, "tools.pdf_editor.saved").to_string()
-                        } else {
-                            i18n::t_with(
+                        let mut messages = Vec::new();
+                        if !form_errors.is_empty() {
+                            messages.push(i18n::t_with(
+                                view.lang,
+                                "tools.pdf_editor.partial_form_save",
+                                &[("errors", &form_errors.len().to_string())],
+                            ));
+                        }
+                        if !overlay_errors.is_empty() {
+                            messages.push(i18n::t_with(
                                 view.lang,
                                 "tools.pdf_editor.partial_overlay_save",
-                                &[("errors", &error_count.to_string())],
-                            )
+                                &[("errors", &overlay_errors.len().to_string())],
+                            ));
+                        }
+                        view.status = Some(if messages.is_empty() {
+                            i18n::t(view.lang, "tools.pdf_editor.saved").to_string()
+                        } else {
+                            messages.join(" · ")
                         });
                         view.error = None;
                     }
@@ -850,16 +1038,7 @@ impl PdfEditorView {
                 page_list,
                 cx,
             );
-            let overlay_pane = config::text_pane(
-                format!(
-                    "{} ({})",
-                    i18n::t(lang, "tools.pdf_editor.overlay_section"),
-                    self.overlays.len()
-                ),
-                Vec::new(),
-                self.overlay_list(lang, cx),
-                cx,
-            );
+            let side_pane = self.side_panel(lang, cx);
             let left_pane = div()
                 .flex()
                 .flex_col()
@@ -870,10 +1049,10 @@ impl PdfEditorView {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .h(px(190.))
+                        .h(px(230.))
                         .border_t_1()
                         .border_color(theme.border)
-                        .child(overlay_pane),
+                        .child(side_pane),
                 )
                 .into_any_element();
             let text_pane = config::text_pane(
@@ -1448,6 +1627,168 @@ impl PdfEditorView {
         body.into_any_element()
     }
 
+    /// 左栏底部面板：标注 / 表单两个页签。
+    fn side_panel(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let overlay_tab = format!(
+            "{} ({})",
+            i18n::t(lang, "tools.pdf_editor.overlay_section"),
+            self.overlays.len()
+        );
+        let form_tab = format!(
+            "{} ({})",
+            i18n::t(lang, "tools.pdf_editor.form_section"),
+            self.form_fields.len()
+        );
+        let tabs = TabBar::new("pdf-side-tab")
+            .small()
+            .segmented()
+            .selected_index(usize::from(self.side_tab == SideTab::Form))
+            .on_click(cx.listener(
+                |this: &mut ToolView, index: &usize, _, cx| {
+                    if let Some(view) = this.pdf_mut() {
+                        view.side_tab = if *index == 0 {
+                            SideTab::Overlays
+                        } else {
+                            SideTab::Form
+                        };
+                    }
+                    cx.notify();
+                },
+            ))
+            .child(Tab::new().label(overlay_tab))
+            .child(Tab::new().label(form_tab));
+        let body = match self.side_tab {
+            SideTab::Overlays => self.overlay_list(lang, cx),
+            SideTab::Form => self.form_list(lang, cx),
+        };
+        config::text_pane(
+            i18n::t(lang, "tools.pdf_editor.side_panel").to_string(),
+            vec![tabs.into_any_element()],
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .h(px(1.))
+                        .bg(theme.border),
+                )
+                .child(body)
+                .into_any_element(),
+            cx,
+        )
+    }
+
+    /// 表单字段面板：文本 / 复选 / 单选 / 下拉 / 选项列表；只读域仅展示值。
+    #[allow(clippy::too_many_lines)] // 单一列表视图
+    fn form_list(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        if self.form_fields.is_empty() {
+            return div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .px(px(10.))
+                .text_size(px(11.))
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, "tools.pdf_editor.no_form"))
+                .into_any_element();
+        }
+        let mut rows = Vec::new();
+        for field in &self.form_fields {
+            let control: AnyElement = if field.read_only {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .px(px(6.))
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(if field.value.is_empty() {
+                        i18n::t(lang, "tools.pdf_editor.form_edit_hint").to_string()
+                    } else {
+                        field.value.clone()
+                    })
+                    .into_any_element()
+            } else {
+                match field.kind {
+                    FieldKind::Button => div()
+                        .text_size(px(11.))
+                        .text_color(theme.muted_foreground)
+                        .child("—")
+                        .into_any_element(),
+                    FieldKind::Text => self.form_inputs.get(&field.name).map_or_else(
+                        || div().into_any_element(),
+                        |input| Input::new(input).into_any_element(),
+                    ),
+                    FieldKind::Checkbox => {
+                        let name = field.name.clone();
+                        let checked = self.form_checks.get(&field.name).copied().unwrap_or(false);
+                        Checkbox::new(gpui::SharedString::from(format!("pdf-form-{name}")))
+                            .checked(checked)
+                            .on_click(cx.listener(
+                                move |this: &mut ToolView, checked: &bool, _, cx| {
+                                    if let Some(view) = this.pdf_mut() {
+                                        view.form_checks.insert(name.clone(), *checked);
+                                    }
+                                    cx.notify();
+                                },
+                            ))
+                            .into_any_element()
+                    }
+                    FieldKind::Radio | FieldKind::Dropdown | FieldKind::OptionList => self
+                        .form_selects
+                        .get(&field.name)
+                        .map_or_else(
+                            || div().into_any_element(),
+                            |select| Select::new(select).small().into_any_element(),
+                        ),
+                }
+            };
+            rows.push(
+                div()
+                    .id(gpui::SharedString::from(format!(
+                        "pdf-form-row-{}",
+                        field.name
+                    )))
+                    .test_support()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .min_h(px(28.))
+                    .w_full()
+                    .px(px(8.))
+                    .child(
+                        div()
+                            .w(px(84.))
+                            .flex_shrink_0()
+                            .truncate()
+                            .text_size(px(11.))
+                            .text_color(theme.muted_foreground)
+                            .child(field.label.clone()),
+                    )
+                    .child(div().flex_1().min_w_0().child(control))
+                    .into_any_element(),
+            );
+        }
+        div()
+            .id("pdf-form-list")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .children(rows)
+            .into_any_element()
+    }
+
     /// 标注工具条：模式分段、文本输入、计数与保存。
     fn annotation_bar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
@@ -1508,11 +1849,11 @@ impl PdfEditorView {
                 "pdf-save-overlays",
                 i18n::t(lang, "tools.pdf_editor.save"),
                 Some("save"),
-                self.overlays.is_empty(),
+                self.overlays.is_empty() && !self.form_dirty(cx),
                 cx,
                 cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.pdf_mut() {
-                        view.save_overlays(window, cx);
+                        view.save_edits(window, cx);
                     }
                 }),
             ))

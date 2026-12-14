@@ -7933,4 +7933,110 @@ mod tests {
         });
         assert_eq!(count, 0, "保存成功后应清空待写标注");
     }
+
+    /// 含文本 / 复选 / 下拉三个域的 `AcroForm` PDF。
+    fn pdf_form_sample_bytes() -> Vec<u8> {
+        use lopdf::{Document, Object, dictionary};
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let text_id = doc.add_object(dictionary! {
+            "FT" => "Tx",
+            "T" => lopdf::text_string("name"),
+            "V" => lopdf::text_string("Alice"),
+        });
+        let on_id = doc.add_object(dictionary! { "Type" => "XObject" });
+        let off_id = doc.add_object(dictionary! { "Type" => "XObject" });
+        let check_id = doc.add_object(dictionary! {
+            "FT" => "Btn",
+            "T" => lopdf::text_string("agree"),
+            "V" => "Yes",
+            "AP" => dictionary! {
+                "N" => dictionary! { "Yes" => on_id, "Off" => off_id },
+            },
+        });
+        let drop_id = doc.add_object(dictionary! {
+            "FT" => "Ch",
+            "Ff" => 131_072,
+            "T" => lopdf::text_string("city"),
+            "V" => lopdf::text_string("Paris"),
+            "Opt" => vec![lopdf::text_string("Paris"), lopdf::text_string("Berlin")],
+        });
+        let acro_id = doc.add_object(dictionary! {
+            "Fields" => vec![text_id.into(), check_id.into(), drop_id.into()],
+        });
+        let leaf_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![leaf_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+            "AcroForm" => acro_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).expect("save form pdf");
+        bytes
+    }
+
+    #[gpui::test]
+    fn pdf_form_panel_edits_and_saves(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf_path = dir.path().join("form.pdf");
+        std::fs::write(&pdf_path, pdf_form_sample_bytes()).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let view = cx
+            .update_window(any, |_, window, cx| {
+                shell.update(cx, |this, cx| this.open_tool("pdf_editor", window, cx));
+                window.draw(cx).clear(cx);
+                let view = shell.read(cx).tool_view().expect("tool view").clone();
+                view.update(cx, |this, cx| {
+                    let pdf = this.pdf_mut().expect("pdf view");
+                    pdf.test_load_path(&pdf_path, window, cx);
+                    assert_eq!(pdf.test_form_count(), 3, "应解析出三个表单域");
+                    pdf.test_show_form();
+                });
+                window.draw(cx).clear(cx);
+                assert!(window.try_find("pdf-form-row-name").is_some(), "文本域行");
+                assert!(window.try_find("pdf-form-row-agree").is_some(), "复选行");
+                assert!(window.try_find("pdf-form-row-city").is_some(), "下拉行");
+                view
+            })
+            .expect("window update");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_set_form_text("name", "Bob", window, cx);
+                pdf.test_set_form_check("agree", false);
+                pdf.test_save_sync(window, cx);
+            });
+        });
+
+        let bytes = std::fs::read(&pdf_path).expect("saved form pdf");
+        let fields = crate::logic::pdf_form::extract_fields(&bytes).expect("re-extract fields");
+        let by_name = |name: &str| fields.iter().find(|field| field.name == name).expect(name);
+        assert_eq!(by_name("name").value, "Bob");
+        assert_eq!(by_name("agree").checked, Some(false));
+        assert_eq!(by_name("city").value, "Paris");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("pdf-form-row-name").is_some(),
+                "保存后应重建表单面板"
+            );
+        });
+    }
 }
