@@ -63,6 +63,10 @@
 - Office 版式还原、编辑器 LSP、Minimap / 吸顶 / 缩进参考线（rune-kit 无绘制钩子）、
   macOS/Linux 发布、Authenticode 签名、NVDA 真机验收：维持既有决策。
 
+> 执行调整：审计追加了 Argus 交互可达性缺口（图标/模态 Enter、工具提示、
+> 焦点环 50%/3px、侧栏缓动），作为独立阶段在 S3 与文档之间落地，
+> 验收记录见 `26-round35-verification.md` §4。
+
 ## 4. 验证命令
 
 ```bash

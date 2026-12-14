@@ -396,6 +396,15 @@ if (args.has('--release')) {
         ),
     ],
     [
+      'README 大文件只读视图锚点',
+      () => {
+        const readme = read(`${RUNE}/README.md`);
+        return ['只读大文件视图', '20MB', '行窗口', '转到行', 'editor-large'].every((anchor) =>
+          readme.includes(anchor),
+        );
+      },
+    ],
+    [
       `CHANGELOG.md 含 ${version}`,
       () => (readOrNull('CHANGELOG.md') ?? '').includes(version),
     ],

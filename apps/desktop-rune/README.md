@@ -8,11 +8,11 @@ Qraft 桌面版，使用 [Rune](https://github.com/anomalyco/rune) + rune-kit �
 - **文档阅读**：PDF 元数据/页面位图（单页与连续页，连续页只渲染可视窗口附近的页）/逐页文本与全文导出、**表单填写保存**与**高亮/删除线/便签/文本标注写入**、**提取当前页为新 PDF / 合并多份 PDF**；Office（docx/xlsx/pptx）查看、**Word 段落编辑并另存 DOCX**、docx/xlsx 内容导出、CSV/文本导出；Markdown 源码 + rune-kit 预览（Mermaid 图表、KaTeX 公式）、格式化、打开/保存/另存为。
 - **壳层**：32px 自绘标题栏（文本/Markdown 编辑器上下文提供「文件 / 视图」菜单，可 popout 到独立窗口；popout 打开时继承当前工具内容、关闭时把结果回写主窗口，窗口位置独立持久化）、224/56px 侧栏（52px 头部：折叠 + 实时搜索；折叠态 36px 图标轨；工具行右键收藏/上移/下移）、欢迎页 KPI/最近/收藏/分类网格 + 反馈栏、历史页键盘选择、扩展页内置/第三方说明。
 - **浮层**：设置（主题/字体字族与字重/通用/工具/27 项快捷键录制/从 Tauri·GPUI 只读导入收藏与最近使用）、关于（信息/真实更新日志/许可表/前端+Rust 组件，含手动更新检查、下载进度与安装、文件关联）、命令面板（Ctrl+P，剪贴板/工具/操作分组）、全局搜索（Ctrl+Shift+F，功能分组 + 全部打开标签的逐行命中高亮与跨标签替换）；浮层 0.96→1 缩放入场、页面 24px 位移转场。
-- **文本编辑器**：多标签工作区、打开的编辑器 + 文件夹树侧栏（打开文件夹、树内新建/重命名/删除、根与展开状态持久化）、行号槽、当前行高亮、括号配对高亮、按缩进折叠（行号槽箭头 + `Ctrl+Shift+[` / `Ctrl+Shift+]` 折叠/展开当前块，视图菜单折叠/展开全部）、多光标（Alt+点击、Ctrl+Alt+↑/↓、Ctrl+D、Ctrl+Shift+L）、行操作（Ctrl+Shift+K/D、Alt+↑/↓、Ctrl+/ 注释）、语法高亮、**状态栏文件编码（UTF-8/BOM、GB18030、Big5、Shift-JIS、EUC-KR、Windows-1252、UTF-16 LE/BE，支持按编码重新打开与保存）、LF/CRLF 行尾、缩进（空格/Tab、宽度、检测/转换/裁剪行尾空白）、语言模式**、自动换行、查找/替换（大小写/整词/正则）、外部修改提示（全标签轮询 + 删除提示）、保存前 mtime 冲突拦截、脏关闭确认（标签/窗口/Markdown 草稿）、标签跨启动恢复、标签固定/全部保存/关闭其他/重开已关闭、标签条横向拖拽重排、左栏列表纵向拖拽重排、查找匹配全文底色、未保存正文写入 `drafts.json` 并随标签恢复（含编码/行尾/缩进/语言）、位置历史（Alt+←/→）、Ctrl+S/W/N/F。
+- **文本编辑器**：多标签工作区、打开的编辑器 + 文件夹树侧栏（打开文件夹、树内新建/重命名/删除、根与展开状态持久化）、行号槽、当前行高亮、括号配对高亮、按缩进折叠（行号槽箭头 + `Ctrl+Shift+[` / `Ctrl+Shift+]` 折叠/展开当前块，视图菜单折叠/展开全部）、多光标（Alt+点击、Ctrl+Alt+↑/↓、Ctrl+D、Ctrl+Shift+L）、行操作（Ctrl+Shift+K/D、Alt+↑/↓、Ctrl+/ 注释）、语法高亮、**状态栏文件编码（UTF-8/BOM、GB18030、Big5、Shift-JIS、EUC-KR、Windows-1252、UTF-16 LE/BE，支持按编码重新打开与保存）、LF/CRLF 行尾、缩进（空格/Tab、宽度、检测/转换/裁剪行尾空白）、语言模式**、自动换行、查找/替换（大小写/整词/正则）、**超过 20MB 的文件进入只读大文件视图**（后台行索引 + 锚点式行窗口 + 虚拟滚动、流式搜索与命中跳转、转到行、复制当前行、关闭取消；不整读进内存、不参与保存与草稿）、外部修改提示（全标签轮询 + 删除提示）、保存前 mtime 冲突拦截、脏关闭确认（标签/窗口/Markdown 草稿）、标签跨启动恢复、标签固定/全部保存/关闭其他/重开已关闭、标签条横向拖拽重排、左栏列表纵向拖拽重排、查找匹配全文底色、未保存正文写入 `drafts.json` 并随标签恢复（含编码/行尾/缩进/语言）、位置历史（Alt+←/→）、Ctrl+S/W/N/F。
 - **工作流**：图片转换 / PNG 压缩批量队列（多选或多文件拖放、逐项状态、批量保存全部、路径随偏好重启恢复）、文件夹分析/搜索真实进度（预扫描估算、逐项可取消）、收藏与最近使用、剪贴板智能检测建议条、完整文件拖放区、执行进度/取消、JSON 多文档标签 + 树形视图 + JSONPath + 最近输入历史、文本比较双栏行对齐 + F7 差异导航 + 补丁导出、正则工作台（匹配表/捕获组、解释树、按行单测、快速参考、Rust/JS/Python 代码生成）、哈希 Text/File 模式、输出 send-to、图片与二维码预览（PNG/SVG 导出）、结果另存为、类型化 Toast（成功/信息/失败，悬停暂停）、单实例。
 - **窗口**：Windows GUI 子系统（不闪控制台）、Windows 11 Mica 材质、窗口位置/尺寸/最大化跨启动还原、侧栏 167ms 折叠动画、Argus 档滚动条。
 - **7 套主题**（跟随系统/黑曜石/深海/暮光/翡翠夜/日光/自定义强调色）与 zh-CN / en-US 双语。
-- **更新与发版**：关于页手动检查 `latest.json`；安装包下载后与启动前各做一次 minisign 验签（与 Tauri 同一公钥）并比对签名版本，失败即删除；便携包附 SHA256 与 CycloneDX SBOM，exe 内嵌 VERSIONINFO（打包脚本校验版本一致）。
+- **更新与发版**：关于页手动检查 `latest.json`（优先 `windows-x86_64-nsis`、其次 `windows-x86_64`，缺失即报错且不回退其他平台）；清单缺签名时在下载前拒绝；安装包下载后与启动前各做一次 minisign 验签（与 Tauri 同一公钥）并按 semver 比对签名版本，失败即删除；失败或缺签名可跳转官方 Releases；NSIS 安装以 `/P /UPDATE` 启动（与 Tauri updater 同口径）；便携包附 SHA256 与 CycloneDX SBOM，exe 内嵌 VERSIONINFO（打包脚本校验版本一致）。
 - **数据隔离**：`%APPDATA%\cn.wait.qraft.rune\`，不改写 Tauri/GPUI 的已发布文件。
 
 ## 快捷键
@@ -77,7 +77,7 @@ cargo run -- --tree tree.json --frames 1
 可用场景：`welcome` `light` `dark` `base64` `json` `qr` `image` `markdown`
 `markdown-rich` `markdown-math` `markdown-html` `pdf` `pdf-continuous` `pdf-form` `pdf-mark` `image-batch` `office` `settings` `settings-tools` `about`
 `update` `palette` `search` `history` `extensions` `editor` `editor-tabs` `editor-find`
-`editor-tree` `editor-tree-menu` `editor-dirty` `editor-external` `titlebar-menu` `compare` `json-tree` `regex-table` `en`。
+`editor-tree` `editor-tree-menu` `editor-dirty` `editor-external` `editor-large` `titlebar-menu` `compare` `json-tree` `regex-table` `en`。
 `pdf` / `office` 场景分别读取
 `QRAFT_RUNE_PDF_SAMPLE` / `QRAFT_RUNE_OFFICE_SAMPLE` 指向的样例文件。
 `markdown-math` 的 KaTeX 在位图/真实窗口中由后台线程渲染，截图需加 `--realtime`。
