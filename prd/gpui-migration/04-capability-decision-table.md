@@ -12,8 +12,8 @@
 | ID | 能力 | Tauri 现状（证据） | 建议决策 | 替代工作量 | 用户选择 |
 | -- | ---- | ------------------ | -------- | ---------- | -------- |
 | CAP-01 | 代码编辑器（Monaco 全家桶） | `apps/desktop/src/components/ui/code-editor.tsx`(1266 行)、`apps/desktop/src/tools/code-editor-workspace/`(15,045 行生产码)、`apps/desktop/src/components/text-diff/` | **重建核心 + 降级高级特性**（见 §1 子矩阵） | 大（M4+M6，约 6–8 批） | ☑ 同意（2026-12-04） |
-| CAP-02 | PDF 编辑器 | `apps/desktop/src/tools/pdf/`(3,154 行) + `pdfjs-dist`/`pdf-lib`（`package.json:102-103`） | **降级**：只读元数据/逐页文本/当前页位图；按范围提取页、合并多文件、AcroForm 表单填写、叠加标注与页面转图片已恢复；签名域/外观流重建未做 | 中（降级 ~1 批；完整重建 +2–3 批 + pdfium 二进制） | ☑ 恢复只读 + 提取/合并（第 28 轮）+ 表单/标注/页转图片（2026-12-15 第 30 轮） |
-| CAP-03 | Office 编辑器（docx/xlsx/pptx） | `apps/desktop/src/tools/office/`(1,610 行) + `docx-preview`/`@e965/xlsx`（`package.json:87,36`） | **降级为只读数据视图**：xlsx/csv→虚拟表格、docx→段落文本、pptx→大纲文本；Word 段落写回 + xlsx 导出已恢复，不渲染版式 | 中（~1–2 批） | ☑ 恢复只读 + Word 写回 / xlsx 导出（2026-12-14 第 28 轮） |
+| CAP-02 | PDF 编辑器 | `apps/desktop/src/tools/pdf/`(3,154 行) + `pdfjs-dist`/`pdf-lib`（`package.json:102-103`） | **降级**：只读元数据/逐页文本/当前页位图；按范围提取页、合并多文件、AcroForm 表单填写、叠加标注、页面转图片与 50%–300% 缩放已恢复；签名域/外观流重建/多文档未做 | 中（降级 ~1 批；完整重建 +2–3 批 + pdfium 二进制） | ☑ 恢复只读 + 提取/合并（第 28 轮）+ 表单/标注/页转图片（第 30 轮）+ 缩放（第 31 轮） |
+| CAP-03 | Office 编辑器（docx/xlsx/pptx） | `apps/desktop/src/tools/office/`(1,610 行) + `docx-preview`/`@e965/xlsx`（`package.json:87,36`） | **降级为数据视图**：xlsx 虚拟表格（可编辑单元格）、docx 段落文本、pptx 大纲文本；Word 段落写回 + xlsx 导出/单元格编辑已恢复，不渲染版式 | 中（~1–2 批） | ☑ 恢复只读 + Word 写回 / xlsx 导出（第 28 轮）+ 单元格编辑（第 31 轮） |
 | CAP-04 | Markdown WYSIWYG | `apps/desktop/src/tools/markdown-editor/MarkdownEditor.tsx`(1770 行, TipTap/ProseMirror 14 个扩展) + `markdown-editor-pane.tsx`(465 行) | **降级**：源码编辑 + 受限预览（自研 Markdown 子集）；工具栏改为插入标记 | 中（~2 批） | ☑ 暂缓（先不做，2026-12-04） |
 | CAP-05 | Mermaid / KaTeX 渲染 | `markdown-editor-pane.tsx:32` `renderMermaidIn`、`MarkdownEditor.tsx:55` katex.css | **砍掉渲染**（显示源码 + 提示），不内嵌 WebView | 小（仅提示与高亮） | ☑ 随 CAP-04 暂缓（2026-12-04） |
 | CAP-06 | HTML 预览 | 现状无独立 HTML 渲染工具；`HtmlCodec` 仅编解码；Markdown 预览内联 HTML 由 TipTap 处理 | **砍掉渲染**：Markdown 预览中内联 HTML 按纯文本显示 | 小 | ☑ 随 CAP-04 暂缓（2026-12-04） |
@@ -74,6 +74,7 @@ Tauri 现状：Monaco Editor（`apps/desktop/src/components/ui/code-editor.tsx` 
 | C 砍掉 | 隐藏工具 | 不推荐 |
 
 **建议**：B。另注：`docxEdit`/`xlsxModel` 的「编辑后保存」能力在 B 下不保留，登记 `DIFF-CAP-03`。
+**2026-12-15 第 31 轮修订**：`xlsxModel` 的单元格编辑已恢复（编辑矩阵 + 导出 xlsx，截断大表只读），`DIFF-CAP-03` 范围缩小为「版式渲染与公式计算」；Word 段落写回见第 26 轮。
 
 ---
 
@@ -148,8 +149,8 @@ Tauri 现状：Monaco Editor（`apps/desktop/src/components/ui/code-editor.tsx` 
 | 项 | 决定 | 对范围的影响 |
 | -- | ---- | ------------ |
 | CAP-01 代码编辑器 | 同意「重建核心 + 降级多光标/折叠/Minimap/补全」 | 按 §1 子矩阵执行 |
-| CAP-02 PDF | **恢复只读入口 + 提取/合并** | 第 18 轮恢复 `pdf_editor`；第 28 轮补按范围提取页与合并多文件；表单/标注编辑仍按 CAP-02 保留 |
-| CAP-03 Office | **恢复只读入口 + Word 写回 + xlsx 导出** | 第 18 轮恢复 `office_editor`；第 26 轮补 DOCX 段落写回；第 28 轮补 xlsx 导出；版式渲染与单元格编辑仍按 CAP-03 保留 |
+| CAP-02 PDF | **恢复只读入口 + 提取/合并 + 轻编辑** | 第 18 轮恢复 `pdf_editor`；第 28 轮补按范围提取页与合并多文件；第 30 轮补表单/标注/页转图片；第 31 轮补缩放；多文档与版式渲染仍按 CAP-02 保留 |
+| CAP-03 Office | **恢复只读入口 + Word 写回 + xlsx 编辑/导出** | 第 18 轮恢复 `office_editor`；第 26 轮补 DOCX 段落写回；第 28 轮补 xlsx 导出；第 31 轮补单元格编辑；版式渲染仍按 CAP-03 保留 |
 | CAP-04 Markdown | **恢复源码 + 受限预览** | 第 18 轮恢复 `markdown_editor`；WYSIWYG 仍按 CAP-04 暂缓 |
 | CAP-05/06 | 随 CAP-04 暂缓 | 无 Markdown 编辑器则 Mermaid/KaTeX/HTML 渲染问题不存在；不再单列实现 |
 

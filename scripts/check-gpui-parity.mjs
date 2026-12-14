@@ -395,6 +395,52 @@ check('PDF 编辑契约', () => {
   return '标注写入/放置 + 表单读写/面板 + 页面转图片';
 });
 
+check('PDF 缩放与 xlsx 编辑契约', () => {
+  const pdf = read('apps/desktop-gpui/src/ui/tools/pdf_editor.rs');
+  const office = read('apps/desktop-gpui/src/ui/tools/office_editor.rs');
+  const officeExport = read('apps/desktop-gpui/src/logic/office_export.rs');
+  const shell = read('apps/desktop-gpui/src/ui/shell.rs');
+
+  for (const marker of [
+    'const ZOOM_MIN: f32 = 0.5;',
+    'const ZOOM_MAX: f32 = 3.0;',
+    'const ZOOM_STEP: f32 = 0.25;',
+    'fn zoom_by_step(',
+    'fn scroll_zoom_direction(',
+    'fn adjust_zoom(',
+    'fn zoom_controls(',
+    'pdf-preview-scroll',
+    'pdf-zoom-in',
+  ]) {
+    if (!pdf.includes(marker)) throw new Error(`pdf_editor.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'edit_sheets: HashMap<usize, Vec<Vec<String>>>',
+    'fn begin_cell_edit(',
+    'fn effective_rows',
+    'fn merge_edits(',
+    'office-cell-editor',
+    'fn test_export_xlsx_to(',
+  ]) {
+    if (!office.includes(marker)) throw new Error(`office_editor.rs 缺少：${marker}`);
+  }
+
+  for (const marker of ['pub fn workbook_to_xlsx']) {
+    if (!officeExport.includes(marker)) throw new Error(`office_export.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'pdf_zoom_buttons_step_and_scale_preview',
+    'office_xlsx_cell_edit_and_export',
+    'office_xlsx_truncated_sheet_stays_readonly',
+  ]) {
+    if (!shell.includes(marker)) throw new Error(`缩放/xlsx 用例缺少：${marker}`);
+  }
+
+  return 'PDF 50–300% 步进/滚轮 + xlsx 内联编辑/导出';
+});
+
 check('定期对标报告', () => {
   const workflow = read('.github/workflows/gpui-parity.yml');
   const report = read('scripts/gpui-parity-report.mjs');
