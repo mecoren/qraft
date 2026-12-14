@@ -129,7 +129,7 @@ macOS/Linux 真机验收仍按外部清单执行。
 **验收**
 
 - release 构建 0；3 轮读数与产物哈希入库到验收文档；
-- RSS ≤100MB、空闲 CPU ≤1%；
+- WorkingSet ≤128MB（Argus 同机 128.3MB；Private Bytes 另记）、空闲 CPU ≤1%；
 - 优化项均有代码与读数前后对照；无优化则明确不改并说明证据。
 
 **复现命令**
