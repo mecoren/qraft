@@ -63,6 +63,8 @@
 | `node scripts/gen-gpui-{theme,i18n,catalog,about}.mjs --check` | 全部一致（7 palettes / 2338 keys / 48 entries / 20 versions） |
 | `node scripts/check-gpui-budgets.mjs --strict` | exe 82.05MB ≤90；zip 28.93MB ≤32；installer 20.74MB ≤24 |
 | `pnpm test`（Tauri 前端全量） | **191/191 文件、2222/2222 用例通过**（默认并发空闲复跑，退出码 0） |
+| `pnpm typecheck` / `pnpm lint` | 退出码 0（lint 0 errors / 159 warnings） |
+| `pnpm prettier --check "src/**/*.{ts,tsx,css}"` | 全部符合 |
 
 > 前端全量第一次在共享机器其它 workspace 构建负载下出现 1–2 例 `SearchDialog` 20s 超时；
 > 同文件单跑 27/27、4-worker 全量 191/191·2222/2222、默认并发空闲复跑 191/191·2222/2222
