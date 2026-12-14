@@ -161,10 +161,21 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     .flex_1()
                     .min_w_0()
                     .capture_key_down(cx.listener(
-                        |_this, event: &gpui::KeyDownEvent, window, cx| {
+                        |this, event: &gpui::KeyDownEvent, window, cx| {
+                            let modifiers = event.keystroke.modifiers;
+                            if event.keystroke.key == "down"
+                                && !modifiers.control
+                                && !modifiers.alt
+                                && !modifiers.shift
+                                && !modifiers.platform
+                                && this.focus_first_sidebar_row(window, cx)
+                            {
+                                cx.stop_propagation();
+                                return;
+                            }
                             if event.keystroke.key == "tab" {
                                 cx.stop_propagation();
-                                if event.keystroke.modifiers.shift {
+                                if modifiers.shift {
                                     window.focus_prev(cx);
                                 } else {
                                     window.focus_next(cx);

@@ -1855,6 +1855,20 @@ impl QraftShell {
         }
     }
 
+    /// 从侧栏搜索框把焦点移到列表首行（Argus：↓ 离开搜索框进入列表）。
+    pub(crate) fn focus_first_sidebar_row(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let items = self.sidebar_nav.borrow().clone();
+        let Some(item) = items.iter().find(|item| item.list_index.is_some()) else {
+            return false;
+        };
+        self.focus_sidebar_row(item, window, cx);
+        true
+    }
+
     /// 当前工具是否有独立窗口打开（主窗据此显示占位并让出实体渲染权）。
     pub fn current_tool_popout_open(&self) -> bool {
         self.current_tool
@@ -6748,6 +6762,31 @@ mod tests {
         let _ = cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
             let focused = window.focused(cx).expect("pageup 应移动焦点");
+            assert_eq!(
+                focused,
+                shell
+                    .read(cx)
+                    .row_focus("sidebar-nav-sidebar-all-tools", cx)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn sidebar_search_down_enters_list(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let search = shell.read(cx).search_handle(cx);
+            window.focus(&search, cx);
+        });
+        cx.simulate_keystrokes(any, "down");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("down 应离开搜索框");
             assert_eq!(
                 focused,
                 shell
