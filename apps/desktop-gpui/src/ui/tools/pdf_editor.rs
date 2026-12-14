@@ -35,6 +35,28 @@ use crate::logic::units::human_bytes;
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
 
+/// 缩放范围与步长：与 Tauri `PdfEditor.tsx` 的按钮 / Ctrl+滚轮共用同一契约。
+const ZOOM_MIN: f32 = 0.5;
+const ZOOM_MAX: f32 = 3.0;
+const ZOOM_STEP: f32 = 0.25;
+
+/// 步进缩放：±一个步长并夹在 [`ZOOM_MIN`, `ZOOM_MAX`]，两位小数取整防浮点漂移。
+fn zoom_by_step(zoom: f32, direction: i8) -> f32 {
+    let next = f32::mul_add(f32::from(direction), ZOOM_STEP, zoom);
+    let clamped = next.clamp(ZOOM_MIN, ZOOM_MAX);
+    (clamped * 100.0).round() / 100.0
+}
+
+/// 滚轮方向 → 缩放步进方向（向上放大，向下缩小）。
+fn scroll_zoom_direction(delta: &gpui::ScrollDelta) -> i8 {
+    let y = match delta {
+        gpui::ScrollDelta::Pixels(point) => point.y.as_f32(),
+        gpui::ScrollDelta::Lines(point) | gpui::ScrollDelta::Pages(point) => point.y,
+    };
+    if y < 0.0 { 1 } else { -1 }
+}
+
+
 /// 标注模式：选择或四类叠加对象。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OverlayMode {
@@ -142,6 +164,10 @@ pub struct PdfEditorView {
     page_image_scale: gpui::Entity<SelectState<SearchableVec<String>>>,
     /// 当前页位图（纯 Rust hayro 栅格化）；渲染失败时为 None，仅保留文本。
     page_image: Option<Arc<RenderImage>>,
+    /// 预览缩放比例（0.5–3.0，25% 步进；标注坐标始终为页内归一化比例）。
+    zoom: f32,
+    /// 位图渲染序号：缩放/翻页连续触发时只采纳最后一次结果。
+    render_seq: u64,
     /// 标注对象（跨页，按创建顺序）。
     overlays: Vec<OverlayItem>,
     /// 标注 id 序号。
@@ -257,6 +283,8 @@ impl PdfEditorView {
             load_task: None,
             export_task: None,
             page_image: None,
+            zoom: 1.0,
+            render_seq: 0,
             render_task: None,
             save_task: None,
             side_tab: SideTab::Overlays,
@@ -322,6 +350,23 @@ impl PdfEditorView {
         self.overlays
             .first()
             .map(|item| (item.page, item.x, item.y, item.text.clone()))
+    }
+
+    /// 测试：预览缩放比例。
+    #[cfg(test)]
+    pub(crate) const fn test_zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    /// 测试：按步进调整缩放（绕开按钮点击）。
+    #[cfg(test)]
+    pub(crate) fn test_adjust_zoom(
+        &mut self,
+        direction: i8,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.adjust_zoom(direction, window, cx);
     }
 
     /// 测试：预览 bounds（x, y, w, h），用于断言 canvas 已捕获布局。
@@ -482,6 +527,9 @@ impl PdfEditorView {
         self.rebuild_form_widgets(window, cx);
         self.doc = Some(loaded);
         self.page_index = 0;
+        self.zoom = 1.0;
+        self.page_image = None;
+        self.render_seq = self.render_seq.wrapping_add(1);
         self.error = None;
         self.status = None;
         self.show_page(0, window, cx);
@@ -580,6 +628,7 @@ impl PdfEditorView {
             return;
         }
         self.page_index = index;
+        self.page_image = None;
         let text = self.page_text(index);
         self.page_text
             .update(cx, |state, cx| state.set_value(text, window, cx));
@@ -587,7 +636,18 @@ impl PdfEditorView {
         cx.notify();
     }
 
-    /// 后台栅格化当前页；页号切换后旧任务结果按页号丢弃。
+    /// 调整缩放并重渲染位图；按钮与 Ctrl/Cmd+滚轮共用。
+    fn adjust_zoom(&mut self, direction: i8, window: &mut Window, cx: &mut Context<ToolView>) {
+        let next = zoom_by_step(self.zoom, direction);
+        if (next - self.zoom).abs() < f32::EPSILON {
+            return;
+        }
+        self.zoom = next;
+        self.render_page(window, cx);
+        cx.notify();
+    }
+
+    /// 后台栅格化当前页；页号或缩放变化后旧任务结果按序号丢弃。
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let Some(doc) = self.doc.as_ref() else {
             self.page_image = None;
@@ -595,20 +655,23 @@ impl PdfEditorView {
         };
         let index = self.page_index;
         let path = doc.path.clone();
-        self.page_image = None;
+        // 放大后提高栅格化倍率，但夹在上限，避免 3× 预览生成超大位图。
+        let scale = f32::mul_add(self.zoom, 1.5, 0.0).clamp(0.75, 3.0);
+        self.render_seq = self.render_seq.wrapping_add(1);
+        let seq = self.render_seq;
         self.render_task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let result = async_cx
                 .background_executor()
                 .spawn(async move {
                     let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
-                    pdf_render::render_page_png(&bytes, index, 1.5)
+                    pdf_render::render_page_png(&bytes, index, scale)
                 })
                 .await;
             let _ = this.update_in(async_cx, |this, _window, cx| {
                 let Some(view) = this.pdf_mut() else {
                     return;
                 };
-                if view.page_index != index {
+                if view.page_index != index || view.render_seq != seq {
                     return;
                 }
                 match result {
@@ -1459,6 +1522,55 @@ impl PdfEditorView {
                     .text_color(theme.muted_foreground)
                     .child(indicator),
             )
+            .child(div().w(px(8.)))
+            .child(self.zoom_controls(lang, cx))
+            .into_any_element()
+    }
+
+    /// 缩放控件：缩小 / 百分比 / 放大（26px 图标按钮，与 Tauri 同序）。
+    fn zoom_controls(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let has_doc = self.doc.is_some();
+        div()
+            .flex()
+            .items_center()
+            .child(zoom_button(
+                "pdf-zoom-out",
+                "minus",
+                i18n::t(lang, "tools.pdf_editor.zoom_out_aria"),
+                !has_doc || self.zoom <= ZOOM_MIN + f32::EPSILON,
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.pdf_mut() {
+                        view.adjust_zoom(-1, window, cx);
+                    }
+                }),
+            ))
+            .child(
+                div()
+                    .id("pdf-zoom-value")
+                    .test_support()
+                    .flex()
+                    .h(px(26.))
+                    .w(px(44.))
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground)
+                    .child(format!("{:.0}%", (self.zoom * 100.0).round())),
+            )
+            .child(zoom_button(
+                "pdf-zoom-in",
+                "plus",
+                i18n::t(lang, "tools.pdf_editor.zoom_in_aria"),
+                !has_doc || self.zoom >= ZOOM_MAX - f32::EPSILON,
+                cx,
+                cx.listener(|this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.pdf_mut() {
+                        view.adjust_zoom(1, window, cx);
+                    }
+                }),
+            ))
             .into_any_element()
     }
 
@@ -1509,7 +1621,7 @@ impl PdfEditorView {
             .into_any_element()
     }
 
-    /// 当前页预览：固定按比例缩放，点击放置标注，chip 覆盖层显示标注位置。
+    /// 当前页预览：按 zoom 缩放，点击放置标注，chip 覆盖层显示标注位置。
     fn preview(&self, doc: &LoadedPdf, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let (page_width, page_height) = doc
@@ -1524,20 +1636,45 @@ impl PdfEditorView {
             width = 560.0;
             height = width * (page_height / page_width);
         }
-        let width = width.max(80.0);
-        let height = height.max(80.0);
+        let width = (width * self.zoom).max(80.0);
+        let height = (height * self.zoom).max(80.0);
         let bounds_cell = self.preview_bounds.clone();
         let chips = self.overlay_chips(width, height, lang, cx);
         let image = self.page_image.clone();
+        let weak = cx.entity().downgrade();
+        let zoomed = self.zoom > 1.0;
         div()
+            .id("pdf-preview-scroll")
+            .test_support()
             .flex()
-            .items_center()
-            .justify_center()
             .w_full()
             .h(px(332.))
             .border_b_1()
             .border_color(theme.border)
+            .overflow_scroll()
+            .on_scroll(move |event, window, cx| {
+                if !(event.modifiers.control || event.modifiers.platform) {
+                    return;
+                }
+                let direction = scroll_zoom_direction(&event.delta);
+                let _ = weak.update(cx, |this, cx| {
+                    if let Some(view) = this.pdf_mut() {
+                        view.adjust_zoom(direction, window, cx);
+                    }
+                });
+            })
             .child(
+                div()
+                    .flex()
+                    .min_w_full()
+                    .min_h_full()
+                    .when(!zoomed, |this| {
+                        this.items_center().justify_center()
+                    })
+                    .when(zoomed, |this| {
+                        this.items_start().justify_start().p(px(8.))
+                    })
+                    .child(
                 div()
                     .id("pdf-preview")
                     .test_support()
@@ -1577,6 +1714,7 @@ impl PdfEditorView {
                         .size_full(),
                     )
                     .children(chips),
+                )
             )
             .into_any_element()
     }
@@ -2029,6 +2167,53 @@ impl PdfEditorView {
     }
 }
 
+/// 缩放工具条的图标按钮（26px 方形，与 Tauri `size-6` 同档）。
+fn zoom_button(
+    id: &'static str,
+    icon: &'static str,
+    label: impl Into<gpui::SharedString>,
+    disabled: bool,
+    cx: &gpui::App,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let hover_bg = theme.accent;
+    let press_bg = theme.secondary_active;
+    let label = label.into();
+
+    let mut button = div()
+        .id(id)
+        .test_support()
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .flex()
+        .size(px(26.))
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .text_color(muted)
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(icon))
+                .size(px(14.))
+                .text_color(muted),
+        );
+
+    if disabled {
+        button = button.opacity(0.5);
+    } else {
+        button = button
+            .cursor_pointer()
+            .hover_fills_in_place()
+            .hover(move |style| style.bg(hover_bg))
+            .active(move |style| style.bg(press_bg))
+            .on_click(on_click);
+    }
+
+    button.into_any_element()
+}
+
 /// 标注颜色 → gpui `Hsla`（缺省按类型默认色）。
 fn overlay_color(item: &OverlayItem) -> Hsla {
     let hex = item
@@ -2106,4 +2291,51 @@ fn load_error_text(lang: Lang, error: &str) -> String {
         return i18n::t(lang, "tools.pdf_editor.encrypted").to_string();
     }
     i18n::t_with(lang, "tools.pdf_editor.load_error", &[("message", error)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ZOOM_MAX, ZOOM_MIN, scroll_zoom_direction, zoom_by_step};
+    use gpui::{Point, ScrollDelta, px};
+
+    #[test]
+    fn zoom_steps_clamp_and_round() {
+        assert!((zoom_by_step(1.0, 1) - 1.25).abs() < f32::EPSILON);
+        assert!((zoom_by_step(1.25, -1) - 1.0).abs() < f32::EPSILON);
+        // 上界与下界：连续步进不越界，也不出现 2.9999998 之类的浮点尾巴。
+        let mut zoom = 1.0;
+        for _ in 0..20 {
+            zoom = zoom_by_step(zoom, 1);
+        }
+        assert!((zoom - ZOOM_MAX).abs() < f32::EPSILON, "zoom={zoom}");
+        for _ in 0..20 {
+            zoom = zoom_by_step(zoom, -1);
+        }
+        assert!((zoom - ZOOM_MIN).abs() < f32::EPSILON, "zoom={zoom}");
+        assert!((zoom_by_step(ZOOM_MIN, -1) - ZOOM_MIN).abs() < f32::EPSILON);
+        assert!((zoom_by_step(ZOOM_MAX, 1) - ZOOM_MAX).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn wheel_direction_and_precision_are_stable() {
+        assert_eq!(
+            scroll_zoom_direction(&ScrollDelta::Lines(Point::new(0.0, -1.0))),
+            1
+        );
+        assert_eq!(
+            scroll_zoom_direction(&ScrollDelta::Lines(Point::new(0.0, 1.0))),
+            -1
+        );
+        assert_eq!(
+            scroll_zoom_direction(&ScrollDelta::Pixels(Point::new(px(0.), px(-12.)))),
+            1
+        );
+        assert_eq!(
+            scroll_zoom_direction(&ScrollDelta::Pages(Point::new(0.0, 1.0))),
+            -1
+        );
+        // 20 次 1.25 步进后回到上界/下界，数值是精确两位小数。
+        let zoom = (0..5).fold(1.0, |zoom, _| zoom_by_step(zoom, 1));
+        assert!((zoom - 2.25).abs() < f32::EPSILON, "zoom={zoom}");
+    }
 }

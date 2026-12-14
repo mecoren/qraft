@@ -7938,6 +7938,118 @@ mod tests {
         assert_eq!(count, 0, "保存成功后应清空待写标注");
     }
 
+    #[gpui::test]
+    fn pdf_zoom_buttons_step_and_scale_preview(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf_path = dir.path().join("sample.pdf");
+        std::fs::write(&pdf_path, pdf_sample_bytes("Hello")).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("pdf_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_load_path(&pdf_path, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("pdf-zoom-in").is_some(), "放大按钮");
+            assert!(window.try_find("pdf-zoom-out").is_some(), "缩小按钮");
+            assert!(window.try_find("pdf-zoom-value").is_some(), "百分比");
+            assert!(
+                window.try_find("pdf-preview-scroll").is_some(),
+                "预览滚动容器"
+            );
+            view
+        });
+
+        let (center, base) = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let center = window
+                .try_find("pdf-zoom-in")
+                .expect("zoom in")
+                .bounds()
+                .center();
+            let (zoom, bounds) = view.update(cx, |this, _| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                (pdf.test_zoom(), pdf.test_preview_bounds())
+            });
+            assert!((zoom - 1.0).abs() < f32::EPSILON, "zoom={zoom}");
+            (center, bounds.expect("preview bounds"))
+        });
+
+        visual.simulate_click(center, gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        let (zoom, wide) = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, _| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                (pdf.test_zoom(), pdf.test_preview_bounds())
+            })
+        });
+        assert!((zoom - 1.25).abs() < f32::EPSILON, "zoom={zoom}");
+        let wide = wide.expect("preview bounds after zoom");
+        assert!(wide.2 > base.2, "放大后预览应更宽: {base:?} -> {wide:?}");
+
+        // Ctrl + 滚轮向上再放大一档；普通滚轮不改变缩放。
+        let (scroll_at, page_center) = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            (
+                window
+                    .try_find("pdf-preview-scroll")
+                    .expect("preview scroll")
+                    .bounds()
+                    .center(),
+                window
+                    .try_find("pdf-preview")
+                    .expect("preview")
+                    .bounds()
+                    .center(),
+            )
+        });
+        let event = |position, delta, control| gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Lines(gpui::Point::new(0.0, delta)),
+            modifiers: gpui::Modifiers {
+                control,
+                ..gpui::Modifiers::default()
+            },
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        };
+        visual.simulate_event(event(scroll_at, -1.0, false));
+        visual.run_until_parked();
+        let plain = visual.update(|_, cx| {
+            view.update(cx, |this, _| this.pdf_mut().expect("pdf view").test_zoom())
+        });
+        assert!((plain - 1.25).abs() < f32::EPSILON, "普通滚轮不改缩放");
+        visual.simulate_event(event(page_center, -1.0, true));
+        visual.run_until_parked();
+        let wheeled = visual.update(|_, cx| {
+            view.update(cx, |this, _| this.pdf_mut().expect("pdf view").test_zoom())
+        });
+        assert!((wheeled - 1.5).abs() < f32::EPSILON, "zoom={wheeled}");
+
+        // 连续步进夹在上界；缩小夹在下界。
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                for _ in 0..12 {
+                    pdf.test_adjust_zoom(1, window, cx);
+                }
+                assert!((pdf.test_zoom() - 3.0).abs() < f32::EPSILON);
+                for _ in 0..20 {
+                    pdf.test_adjust_zoom(-1, window, cx);
+                }
+                assert!((pdf.test_zoom() - 0.5).abs() < f32::EPSILON);
+            });
+        });
+    }
+
     /// 含文本 / 复选 / 下拉三个域的 `AcroForm` PDF。
     fn pdf_form_sample_bytes() -> Vec<u8> {
         use lopdf::{Document, Object, dictionary};
