@@ -40,7 +40,14 @@
 ## 4. GPUI 台账 PDF/Office/Markdown 收口状态
 
 - 本轮已落地 **PDF 页面位图**（`logic/pdf_render.rs` + `pdf_editor.rs`）与 **Markdown 内联 HTML 白名单**（`logic/markdown.rs`）。
-- 台账仍按 CAP-02/CAP-04 的整工具口径登记，逐行状态未重排；下一批需要把
-  `TOOL-pdf_editor-*` / `TOOL-markdown_editor-*` 中已被新实现覆盖的行使为
-  `已实现` 或收窄 `降级` 范围，并同步 `01-ui-parity-inventory.md` 的 621/385/261 统计。
+- 台账已按 CAP-02/CAP-04 的整工具口径与新增能力重排 PDF/Office/Markdown 三组 72 行：
+  16 已实现 / 24 降级(DIFF-BEH-01) / 32 砍掉(CAP-02/03/04)；总状态分布 **637 / 409 / 221**。
 - 验收命令：`node scripts/check-gpui-ledger.mjs --strict` + `node scripts/check-gpui-parity.mjs`。
+
+## 5. Rune 托管编译诊断
+
+`rune` 未发布到 crates.io，应用通过 path 依赖固定快照。`.github/workflows/rune-hosted-compile.yml`
+每周一在托管 runner 上用 `apps/desktop-rune/scripts/fetch-rune-snapshot.sh` 浅克隆
+`82bf8554…` 后编译：Windows 跑完整 `check.sh`，Linux/macOS 跑 `cargo check`。
+作业标记 `continue-on-error`，只用于发现托管环境差异；正式发版门禁仍是自托管 `rune-dev` runner。
+首次真实运行后按日志补齐 Linux/macOS 系统依赖，再评估是否升级为阻塞门禁。

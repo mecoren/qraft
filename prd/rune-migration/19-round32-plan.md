@@ -99,17 +99,17 @@ commit 拉取到仓库同级的 `.refs/rune`，从而让托管 runner 也能编�
 **交付**
 
 1. `apps/desktop-rune/scripts/fetch-rune-snapshot.sh`：按 `Cargo.toml` 解析快照
-   路径与 `rune` 版本，克隆指定 commit（已存在则校验），输出快照 `Cargo.lock` 指纹；
-2. `rune-compile.yml` 增加 `rune-hosted` 诊断作业（`windows-latest`，可选
-   `ubuntu-latest` 编译检查），使用该脚本；失败标记为诊断而非发布门禁，并保留
-   自托管作业为正式门禁；
+   路径，按固定 commit 浅克隆（已存在则校验），输出快照 commit 与 `Cargo.lock` 指纹；
+2. 新增 `.github/workflows/rune-hosted-compile.yml`：托管 Windows 跑 `check.sh`，
+   Linux / macOS 跑 `cargo check`，均标记 `continue-on-error` 作为诊断；保留
+   `rune-compile.yml` 自托管作业为正式发版门禁；
 3. 文档记录托管作业的适用范围与首次失败排查路径。
 
 **验收**
 
 - 本地执行 `bash scripts/fetch-rune-snapshot.sh --check` 0（使用已有快照）；
-- 在临时目录模拟克隆路径解析通过；
-- `node --check` / workflow YAML 解析通过；
+- 临时目录真实浅克隆固定 commit 成功，输出 commit 与 lock 指纹；
+- workflow YAML 解析通过；
 - 不改变现有 `rune-static` 与自托管 release 作业。
 
 **边界**：托管 runner 的首次真实运行需推送后观察，本轮只保证脚本与接线可复现；

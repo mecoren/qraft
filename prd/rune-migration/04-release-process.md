@@ -152,9 +152,12 @@ exe `VERSIONINFO` / SBOM：条目恰好 4 个且无目录壳、SHA-256 复算一
 
 ## 9. 书面边界
 
-- GitHub 托管 runner 不能编译本壳：`apps/desktop-rune/Cargo.toml` 依赖仓库兄弟目录的 rune-dev 快照
-  （约 185 MB），干净 checkout 无法解析 path 依赖。完整编译/打包/上传只在 `rune-dev` 自托管 runner 执行；
-  托管 runner 的 `rune-static` 仍做静态对齐校验。
+- GitHub 托管 runner 默认不编译本壳：`apps/desktop-rune/Cargo.toml` 依赖仓库兄弟目录的 rune 快照
+  （约 185 MB），干净 checkout 无法解析 path 依赖。`scripts/fetch-rune-snapshot.sh` 按固定 commit
+  浅克隆到该目录；`.github/workflows/rune-hosted-compile.yml` 每周一在托管 Windows 跑 `check.sh`、
+  在 Linux/macOS 跑 `cargo check`，标注为诊断（`continue-on-error`）。完整编译/打包/上传仍只在
+  `rune-dev` 自托管 runner 执行；托管 `rune-static` 继续做静态对齐校验。托管编译连续稳定后再评估
+  是否升级为正式门禁。
 - 只发布 Windows x64：Mica、Windows Media Foundation、HKCU 文件关联均为 Windows 优先实现；
   macOS / Linux 未做发布验证，不产出未经验证的资产。tag 作业在非 Windows runner 上显式告警并跳过打包。
 - 便携包不接自更新：关于页的更新检查读取官方 `latest.json` 并下载、验签、启动官方安装包，

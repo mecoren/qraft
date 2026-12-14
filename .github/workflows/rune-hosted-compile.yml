@@ -1,0 +1,85 @@
+# 托管 runner 的 rune 编译诊断。
+#
+# rune 未发布到 crates.io，`apps/desktop-rune` 通过 path 依赖固定快照。自托管
+# `rune-dev` runner 预置快照并承担正式发版门禁；本工作流用
+# `scripts/fetch-rune-snapshot.sh` 按 commit 浅克隆到仓库兄弟目录，验证干净
+# checkout 能否编译。首次运行可能存在平台依赖差异，因此标记为诊断
+# （continue-on-error），不阻塞发布；结果用于决定是否把托管 runner 升级为正式门禁。
+name: Rune hosted compile (diagnostic)
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 每周一 01:30 UTC（北京时间 09:30），排在静态对标报告之后。
+    - cron: "30 1 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rune-hosted-compile
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows hosted (fmt + clippy + test)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Fetch rune snapshot
+        shell: bash
+        working-directory: apps/desktop-rune
+        run: bash scripts/fetch-rune-snapshot.sh
+
+      - name: Format, clippy and tests
+        shell: bash
+        working-directory: apps/desktop-rune
+        run: bash scripts/check.sh
+
+  linux:
+    name: Linux hosted (cargo check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install rune system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
+            libxrandr-dev libxi-dev libxcursor-dev libfontconfig1-dev \
+            libfreetype-dev libgl1-mesa-dev pkg-config
+
+      - name: Fetch rune snapshot
+        shell: bash
+        working-directory: apps/desktop-rune
+        run: bash scripts/fetch-rune-snapshot.sh
+
+      - name: Cargo check
+        working-directory: apps/desktop-rune
+        run: cargo check --all-targets
+
+  macos:
+    name: macOS hosted (cargo check)
+    runs-on: macos-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Fetch rune snapshot
+        shell: bash
+        working-directory: apps/desktop-rune
+        run: bash scripts/fetch-rune-snapshot.sh
+
+      - name: Cargo check
+        working-directory: apps/desktop-rune
+        run: cargo check --all-targets

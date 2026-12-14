@@ -90,9 +90,10 @@ node ../../scripts/check-rune-parity.mjs               # 工具/版本/快捷键
 node ../../scripts/check-rune-parity.mjs --release     # 追加发版接线/日志/脚本/SBOM/生成物/编译作业校验（14 项）
 ```
 
-`check-rune-parity` 同时是 CI 的 `rune-static` 作业；完整编译/测试另由 `.github/workflows/rune-compile.yml` 在预置 rune-dev 快照的自托管 runner（标签 `rune-dev`）上执行，托管 runner 无法解析仓库外 path 依赖。报告写入
-`prd/rune-migration/parity-report.md`（`--write` 刷新）。完整编译门禁因 rune-dev
-本机快照无法在 GitHub runner 解析，由本地/发版机器强制执行。
+`check-rune-parity` 同时是 CI 的 `rune-static` 作业；完整编译/测试另由 `.github/workflows/rune-compile.yml` 在预置 rune 快照的自托管 runner（标签 `rune-dev`）上执行。托管 runner 由
+`.github/workflows/rune-hosted-compile.yml` 用 `scripts/fetch-rune-snapshot.sh` 按固定 commit 浅克隆后做诊断编译（Windows 跑 `check.sh`，Linux/macOS 跑 `cargo check`，`continue-on-error`）。报告写入
+`prd/rune-migration/parity-report.md`（`--write` 刷新）；三壳统一报告见
+`node ../../scripts/three-shell-parity-report.mjs`。正式发版仍由本地/`rune-dev` 机器强制执行。
 
 ## 打包与发版
 
