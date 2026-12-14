@@ -1,24 +1,26 @@
 //! Office 阅读器（GPUI，CAP-03 的 CAP-B 档）。
 //!
-//! xlsx 以只读表格展示，docx 提取段落/表格文本，pptx 提取文本大纲；
-//! 旧格式（doc/xls/ppt）显示转换指引。不还原版式、不写回文件；解析走
-//! `logic::office`，全部在后台线程执行。
+//! xlsx 以只读表格展示，docx 提取段落/表格文本并可逐段编辑后另存 DOCX，
+//! pptx 提取文本大纲；旧格式（doc/xls/ppt）显示转换指引。不还原版式；
+//! 解析走 `logic::office`，DOCX 写回走共享 `logic::office_edit`。
 
 use std::path::{Path, PathBuf};
 
 use gpui::component::ActiveTheme;
+use gpui::component::input::EditorState;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    TestSupportExt as _,
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Task, Window, div, px, uniform_list,
+    AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt as _, Window, div, px,
+    uniform_list,
 };
 
 use crate::i18n::{self, Lang};
 use crate::logic::office::{
     self, MAX_OFFICE_BYTES, OfficeDoc, OfficeFormat, SheetData, SlidesDoc, WordBlock, WordDoc,
 };
+use crate::logic::office_edit;
 use crate::logic::units::human_bytes;
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
@@ -46,6 +48,9 @@ pub struct OfficeEditorView {
     doc: Option<LoadedOffice>,
     sheet_index: usize,
     slide_index: usize,
+    /// Word 文本编辑模式：每行一个段落，保存时保留原段落样式。
+    word_editing: bool,
+    word_editor: Option<gpui::Entity<EditorState>>,
     error: Option<String>,
     status: Option<String>,
     load_task: Option<Task<()>>,
@@ -61,6 +66,8 @@ impl OfficeEditorView {
             doc: None,
             sheet_index: 0,
             slide_index: 0,
+            word_editing: false,
+            word_editor: None,
             error: None,
             status: None,
             load_task: None,
@@ -101,15 +108,14 @@ impl OfficeEditorView {
             let result = async_cx
                 .background_executor()
                 .spawn(async move {
-                    let bytes = std::fs::read(&path).map_err(|error| {
-                        OfficeError::Parse(error.to_string())
-                    })?;
+                    let bytes = std::fs::read(&path)
+                        .map_err(|error| OfficeError::Parse(error.to_string()))?;
                     if bytes.len() as u64 > MAX_OFFICE_BYTES {
                         return Err(OfficeError::TooLarge(bytes.len() as u64));
                     }
-                    let extension = path
-                        .extension()
-                        .map_or_else(String::new, |ext| ext.to_string_lossy().to_ascii_lowercase());
+                    let extension = path.extension().map_or_else(String::new, |ext| {
+                        ext.to_string_lossy().to_ascii_lowercase()
+                    });
                     if OfficeFormat::from_extension(&extension).is_none() {
                         return Err(OfficeError::Unsupported(extension));
                     }
@@ -143,6 +149,8 @@ impl OfficeEditorView {
         self.doc = Some(loaded);
         self.sheet_index = 0;
         self.slide_index = 0;
+        self.word_editing = false;
+        self.word_editor = None;
         self.error = None;
         self.status = None;
         cx.notify();
@@ -174,10 +182,10 @@ impl OfficeEditorView {
             ),
             other => ("txt", office::plain_text(other)),
         };
-        let stem = doc
-            .path
-            .file_stem()
-            .map_or_else(|| "document".to_string(), |stem| stem.to_string_lossy().into_owned());
+        let stem = doc.path.file_stem().map_or_else(
+            || "document".to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
         let picked = rfd::FileDialog::new()
             .add_filter(extension.to_uppercase(), &[extension])
             .set_file_name(format!("{stem}.{extension}"))
@@ -185,9 +193,10 @@ impl OfficeEditorView {
         let Some(path) = picked else {
             return;
         };
-        let display = path
-            .file_name()
-            .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+        let display = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
         self.export_task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let write_path = path.clone();
             let result = async_cx
@@ -219,19 +228,154 @@ impl OfficeEditorView {
         }));
     }
 
+    fn is_word(&self) -> bool {
+        matches!(
+            self.doc.as_ref().map(|doc| &doc.doc),
+            Some(OfficeDoc::Word(_))
+        )
+    }
+
+    /// 进入 Word 文本编辑：从原 docx 提取真实段落，每行一个段落。
+    fn toggle_word_edit(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        if self.word_editing {
+            self.word_editing = false;
+            self.status = None;
+            cx.notify();
+            return;
+        }
+        let Some(doc) = self.doc.as_ref() else {
+            return;
+        };
+        if !matches!(&doc.doc, OfficeDoc::Word(_)) {
+            return;
+        }
+        if self.word_editor.is_some() {
+            self.word_editing = true;
+            self.status =
+                Some(i18n::t(self.lang, "tools.office_editor.edit_paragraphs_hint").to_string());
+            cx.notify();
+            return;
+        }
+        let path = doc.path.clone();
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(format!(
+                    "{}: {error}",
+                    i18n::t(self.lang, "tools.office_editor.docx_edit_failed")
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        let paragraphs = match office_edit::extract_docx_paragraphs(&bytes) {
+            Ok(paragraphs) => paragraphs,
+            Err(error) => {
+                self.error = Some(format!(
+                    "{}: {error}",
+                    i18n::t(self.lang, "tools.office_editor.docx_edit_failed")
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        let text = paragraphs.join("\n");
+        let editor = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx)
+                .line_number(false)
+                .language("text");
+            state.set_value(text, window, cx);
+            state
+        });
+        self.word_editor = Some(editor);
+        self.word_editing = true;
+        self.error = None;
+        self.status =
+            Some(i18n::t(self.lang, "tools.office_editor.edit_paragraphs_hint").to_string());
+        cx.notify();
+    }
+
+    /// 保存为新的 docx；保留原段落 pPr/首个 rPr，只替换文本。
+    fn save_word_docx(&mut self, cx: &mut Context<ToolView>) {
+        let (Some(editor), Some(doc)) = (self.word_editor.as_ref(), self.doc.as_ref()) else {
+            return;
+        };
+        let text = editor.read(cx).value().to_string();
+        let path = doc.path.clone();
+        let stem = path.file_stem().map_or_else(
+            || "document".to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
+        let picked = rfd::FileDialog::new()
+            .add_filter("Word", &["docx"])
+            .set_file_name(format!("{stem}-edited.docx"))
+            .save_file();
+        let Some(out_path) = picked else {
+            return;
+        };
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(format!(
+                    "{}: {error}",
+                    i18n::t(self.lang, "tools.office_editor.docx_edit_failed")
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        let paragraphs = text.lines().map(ToString::to_string).collect::<Vec<_>>();
+        match office_edit::rewrite_docx_paragraphs(&bytes, &paragraphs) {
+            Ok(rewritten) => match std::fs::write(&out_path, rewritten) {
+                Ok(()) => {
+                    self.status = Some(format!(
+                        "{}: {}",
+                        i18n::t(self.lang, "tools.office_editor.docx_saved"),
+                        out_path.display()
+                    ));
+                    self.error = None;
+                }
+                Err(error) => {
+                    self.error = Some(format!(
+                        "{}: {error}",
+                        i18n::t(self.lang, "tools.office_editor.docx_edit_failed")
+                    ));
+                }
+            },
+            Err(error) => {
+                self.error = Some(format!(
+                    "{}: {error}",
+                    i18n::t(self.lang, "tools.office_editor.docx_edit_failed")
+                ));
+            }
+        }
+        cx.notify();
+    }
+
     /// 渲染工具页。
     #[allow(clippy::too_many_lines, clippy::option_if_let_else)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let toolbar = self.toolbar(lang, cx);
         let body = match self.doc.as_ref().map(|doc| &doc.doc) {
-            Some(OfficeDoc::Word(word)) => word_body(word, lang, cx),
-            Some(OfficeDoc::Sheet(workbook)) => {
-                self.sheet_body(workbook, lang, cx)
+            Some(OfficeDoc::Word(word)) => {
+                if self.word_editing {
+                    if let Some(editor) = self.word_editor.as_ref() {
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(config::editor(editor, true))
+                            .into_any_element()
+                    } else {
+                        word_body(word, lang, cx)
+                    }
+                } else {
+                    word_body(word, lang, cx)
+                }
             }
-            Some(OfficeDoc::Slides(slides)) => {
-                self.slides_body(slides, lang, window, cx)
-            }
+            Some(OfficeDoc::Sheet(workbook)) => self.sheet_body(workbook, lang, cx),
+            Some(OfficeDoc::Slides(slides)) => self.slides_body(slides, lang, window, cx),
             Some(OfficeDoc::Legacy(extension)) => legacy_body(extension, lang, cx),
             None => config::empty_state(
                 "file-spreadsheet",
@@ -254,11 +398,7 @@ impl OfficeEditorView {
             .min_h_0()
             .child(toolbar);
         if let Some(error) = self.error.as_deref() {
-            root = root.child(
-                div()
-                    .flex_shrink_0()
-                    .child(config::error_banner(error, cx)),
-            );
+            root = root.child(div().flex_shrink_0().child(config::error_banner(error, cx)));
         }
         if let Some(status) = self.status.as_deref() {
             root = root.child(
@@ -294,6 +434,12 @@ impl OfficeEditorView {
             .as_ref()
             .map_or_else(String::new, |doc| doc.extension.to_uppercase());
         let size = self.doc.as_ref().map_or(0, |doc| doc.bytes_len);
+        let is_word = self.is_word();
+        let edit_label = if self.word_editing {
+            i18n::t(lang, "tools.office_editor.exit_edit")
+        } else {
+            i18n::t(lang, "tools.office_editor.edit_text")
+        };
         div()
             .flex()
             .flex_shrink_0()
@@ -338,6 +484,32 @@ impl OfficeEditorView {
                     }
                 }),
             ))
+            .when(is_word, |this| {
+                this.child(config::header_action(
+                    "office-edit-text",
+                    edit_label,
+                    None,
+                    cx,
+                    cx.listener(|this: &mut ToolView, _, window, cx| {
+                        if let Some(view) = this.office_mut() {
+                            view.toggle_word_edit(window, cx);
+                        }
+                    }),
+                ))
+            })
+            .when(is_word && self.word_editing, |this| {
+                this.child(config::header_action(
+                    "office-save-docx",
+                    i18n::t(lang, "tools.office_editor.save_docx"),
+                    Some("save"),
+                    cx,
+                    cx.listener(|this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.office_mut() {
+                            view.save_word_docx(cx);
+                        }
+                    }),
+                ))
+            })
             .child(div().flex_1())
             .when(has_doc, |this| {
                 this.child(
@@ -354,6 +526,7 @@ impl OfficeEditorView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_lines)] // 单一工作表视图树
     fn sheet_body(
         &self,
         workbook: &office::Workbook,
@@ -371,11 +544,14 @@ impl OfficeEditorView {
         let index = self.sheet_index.min(workbook.sheets.len() - 1);
         let sheet = &workbook.sheets[index];
         let accent = theme.accent;
-        let tabs = workbook
-            .sheets
-            .iter()
-            .enumerate()
-            .fold(div().flex().items_center().gap(px(4.)).px(px(8.)).py(px(6.)), |row, (i, sheet)| {
+        let tabs = workbook.sheets.iter().enumerate().fold(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .px(px(8.))
+                .py(px(6.)),
+            |row, (i, sheet)| {
                 row.child(
                     div()
                         .id(SharedString::from(format!("office-sheet-{i}")))
@@ -400,7 +576,8 @@ impl OfficeEditorView {
                         }))
                         .child(sheet.name.clone()),
                 )
-            });
+            },
+        );
         let stats = i18n::t_with(
             lang,
             "tools.office_editor.sheet_stats",
@@ -437,7 +614,13 @@ impl OfficeEditorView {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(div().flex_shrink_0().border_b_1().border_color(theme.border).child(tabs))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(tabs),
+            )
             .child(info)
             .child(div().flex_1().min_h_0().child(table));
         if workbook.truncated {
@@ -480,41 +663,51 @@ impl OfficeEditorView {
         let accent_foreground = theme.accent_foreground;
         let muted = theme.muted_foreground;
         let entity = cx.entity().downgrade();
-        let list = uniform_list("office-slide-list", slides.slides.len(), move |range, _, _| {
-            range
-                .map(|i| {
-                    let weak = entity.clone();
-                    let active = i == index;
-                    div()
-                        .id(SharedString::from(format!("office-slide-{i}")))
-                        .flex()
-                        .items_center()
-                        .h(px(28.))
-                        .w_full()
-                        .px(px(10.))
-                        .text_size(px(12.))
-                        .text_color(if active { accent_foreground } else { muted })
-                        .when(active, |this| this.bg(accent))
-                        .hover(move |style| style.bg(accent))
-                        .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |this, cx| {
-                                if let Some(view) = this.office_mut() {
-                                    view.slide_index = i;
-                                    cx.notify();
-                                }
-                            });
-                        })
-                        .child(format!("{}", i + 1))
-                        .into_any_element()
-                })
-                .collect::<Vec<_>>()
-        })
+        let list = uniform_list(
+            "office-slide-list",
+            slides.slides.len(),
+            move |range, _, _| {
+                range
+                    .map(|i| {
+                        let weak = entity.clone();
+                        let active = i == index;
+                        div()
+                            .id(SharedString::from(format!("office-slide-{i}")))
+                            .flex()
+                            .items_center()
+                            .h(px(28.))
+                            .w_full()
+                            .px(px(10.))
+                            .text_size(px(12.))
+                            .text_color(if active { accent_foreground } else { muted })
+                            .when(active, |this| this.bg(accent))
+                            .hover(move |style| style.bg(accent))
+                            .on_click(move |_, _, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    if let Some(view) = this.office_mut() {
+                                        view.slide_index = i;
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                            .child(format!("{}", i + 1))
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>()
+            },
+        )
         .h_full()
         .w_full();
         let left = config::text_pane(
             i18n::t(lang, "tools.office_editor.title_slides").to_string(),
             Vec::new(),
-            div().flex().flex_1().min_h_0().w_full().child(list).into_any_element(),
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(list)
+                .into_any_element(),
             cx,
         );
         let mut right_body = div()
@@ -533,7 +726,14 @@ impl OfficeEditorView {
             );
         }
         for line in &slide.lines {
-            right_body = right_body.child(div().flex().items_start().gap(px(6.)).child("•").child(line.clone()));
+            right_body = right_body.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(6.))
+                    .child("•")
+                    .child(line.clone()),
+            );
         }
         let right = config::text_pane(
             i18n::t_with(
@@ -594,13 +794,7 @@ fn sheet_table(sheet: &SheetData, lang: Lang, cx: &Context<ToolView>) -> AnyElem
     }
     let border = theme.border;
     let muted = theme.muted_foreground;
-    let cols = sheet
-        .rows
-        .iter()
-        .map(Vec::len)
-        .max()
-        .unwrap_or(0)
-        .max(1);
+    let cols = sheet.rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
     let content_width = (cols as f32).mul_add(110.0, 48.0);
     let header = div()
         .flex()

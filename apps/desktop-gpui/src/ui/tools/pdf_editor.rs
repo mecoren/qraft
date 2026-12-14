@@ -4,18 +4,20 @@
 //! 全文。解析走 `logic::pdf`（纯 Rust `lopdf`），全部在后台线程执行。
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use gpui::component::input::{EditorState};
 use gpui::component::ActiveTheme;
+use gpui::component::input::EditorState;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    TestSupportExt as _,
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Task, Window, div, px, uniform_list,
+    RenderImage, StatefulInteractiveElement, Styled, StyledImage, Task, TestSupportExt as _,
+    Window, div, px, uniform_list,
 };
 
 use crate::i18n::{self, Lang};
 use crate::logic::pdf::{self, PdfDoc};
+use crate::logic::pdf_render;
 use crate::logic::units::human_bytes;
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
@@ -33,10 +35,13 @@ pub struct PdfEditorView {
     doc: Option<LoadedPdf>,
     page_index: usize,
     page_text: gpui::Entity<EditorState>,
+    /// 当前页位图（纯 Rust hayro 栅格化）；渲染失败时为 None，仅保留文本。
+    page_image: Option<Arc<RenderImage>>,
     error: Option<String>,
     status: Option<String>,
     load_task: Option<Task<()>>,
     export_task: Option<Task<()>>,
+    render_task: Option<Task<()>>,
 }
 
 #[allow(clippy::needless_pass_by_ref_mut)]
@@ -53,10 +58,12 @@ impl PdfEditorView {
             doc: None,
             page_index: 0,
             page_text,
+            page_image: None,
             error: None,
             status: None,
             load_task: None,
             export_task: None,
+            render_task: None,
         };
         if let Ok(path) = std::env::var("QRAFT_GPUI_PDF_SAMPLE") {
             view.load_path(Path::new(&path), window, cx);
@@ -135,7 +142,47 @@ impl PdfEditorView {
         let text = self.page_text(index);
         self.page_text
             .update(cx, |state, cx| state.set_value(text, window, cx));
+        self.render_page(window, cx);
         cx.notify();
+    }
+
+    /// 后台栅格化当前页；页号切换后旧任务结果按页号丢弃。
+    fn render_page(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(doc) = self.doc.as_ref() else {
+            self.page_image = None;
+            return;
+        };
+        let index = self.page_index;
+        let path = doc.path.clone();
+        self.page_image = None;
+        self.render_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+                    pdf_render::render_page_png(&bytes, index, 1.5)
+                })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.pdf_mut() else {
+                    return;
+                };
+                if view.page_index != index {
+                    return;
+                }
+                match result {
+                    Ok(png) => {
+                        view.page_image = render_image(&png);
+                        view.status = None;
+                    }
+                    Err(error) => {
+                        view.page_image = None;
+                        view.status = Some(error);
+                    }
+                }
+                cx.notify();
+            });
+        }));
     }
 
     fn page_text(&self, index: usize) -> String {
@@ -171,10 +218,10 @@ impl PdfEditorView {
             return;
         };
         let text = pdf::export_text(&doc.doc);
-        let default_name = doc
-            .path
-            .file_stem()
-            .map_or_else(|| "document".to_string(), |stem| stem.to_string_lossy().into_owned());
+        let default_name = doc.path.file_stem().map_or_else(
+            || "document".to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
         let picked = rfd::FileDialog::new()
             .add_filter("Text", &["txt"])
             .set_file_name(format!("{default_name}.txt"))
@@ -182,9 +229,10 @@ impl PdfEditorView {
         let Some(path) = picked else {
             return;
         };
-        let display = path
-            .file_name()
-            .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+        let display = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
         self.export_task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let write_path = path.clone();
             let result = async_cx
@@ -197,13 +245,11 @@ impl PdfEditorView {
                 };
                 match result {
                     Ok(()) => {
-                        view.status = Some(
-                            i18n::t_with(
-                                view.lang,
-                                "tools.pdf_editor.export_done",
-                                &[("name", &display)],
-                            ),
-                        );
+                        view.status = Some(i18n::t_with(
+                            view.lang,
+                            "tools.pdf_editor.export_done",
+                            &[("name", &display)],
+                        ));
                         view.error = None;
                     }
                     Err(error) => {
@@ -243,12 +289,36 @@ impl PdfEditorView {
                     ],
                 ),
                 Vec::new(),
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(config::editor(&self.page_text, true))
-                    .into_any_element(),
+                {
+                    let mut content = div().flex().flex_col().flex_1().min_h_0().w_full();
+                    if let Some(image) = self.page_image.clone() {
+                        content = content.child(
+                            div()
+                                .h(px(320.))
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .border_b_1()
+                                .border_color(theme.border)
+                                .child(
+                                    gpui::img(image)
+                                        .max_w_full()
+                                        .max_h_full()
+                                        .object_fit(gpui::ObjectFit::Contain),
+                                ),
+                        );
+                    }
+                    content
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .child(config::editor(&self.page_text, true)),
+                        )
+                        .into_any_element()
+                },
                 cx,
             );
             let split = config::split_ratio(
@@ -290,11 +360,7 @@ impl PdfEditorView {
             .min_h_0()
             .child(toolbar);
         if let Some(error) = self.error.as_deref() {
-            root = root.child(
-                div()
-                    .flex_shrink_0()
-                    .child(config::error_banner(error, cx)),
-            );
+            root = root.child(div().flex_shrink_0().child(config::error_banner(error, cx)));
         }
         if let Some(status) = self.status.as_deref() {
             root = root.child(
@@ -469,6 +535,15 @@ impl PdfEditorView {
     }
 }
 
+/// PNG 字节 → gpui `RenderImage`（BGRA 字节序；与 Base64/图片工具同口径）。
+fn render_image(png: &[u8]) -> Option<Arc<RenderImage>> {
+    let mut buffer = image::load_from_memory(png).ok()?.to_rgba8();
+    for pixel in buffer.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
+}
+
 fn metadata_strip(doc: &LoadedPdf, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     let theme = cx.theme();
     let mut items = vec![
@@ -502,11 +577,13 @@ fn metadata_strip(doc: &LoadedPdf, lang: Lang, cx: &Context<ToolView>) -> AnyEle
         .border_color(theme.border)
         .text_size(px(11.))
         .text_color(theme.muted_foreground)
-        .children(
-            items
-                .into_iter()
-                .map(|item| div().max_w(px(360.)).truncate().child(item).into_any_element()),
-        )
+        .children(items.into_iter().map(|item| {
+            div()
+                .max_w(px(360.))
+                .truncate()
+                .child(item)
+                .into_any_element()
+        }))
         .into_any_element()
 }
 
@@ -516,4 +593,3 @@ fn load_error_text(lang: Lang, error: &str) -> String {
     }
     i18n::t_with(lang, "tools.pdf_editor.load_error", &[("message", error)])
 }
-

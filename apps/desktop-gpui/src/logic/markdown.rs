@@ -3,7 +3,8 @@
 //! GPUI 没有 JS 运行时，不能复用 Tauri 的 TipTap/ProseMirror。这里把
 //! `pulldown-cmark` 的事件流整理成块模型，UI 只负责把块画成 GPUI 元素；
 //! 行内/行间公式与 Mermaid 围栏在 UI 层用原生引擎渲染，本地图片按相对路径
-//! 加载，内联 HTML 仍按源码文本呈现。
+//! 加载；行内 HTML 只认白名单标签（加粗/斜体/删除线/代码/链接/换行），
+//! 脚本、样式与未知标签一律丢弃，不执行也不渲染原始 HTML。
 //!
 //! 支持的块：标题、段落、强调/删除线/行内代码/链接、围栏与缩进代码块、
 //! 引用、有序/无序/任务列表（可嵌套）、GFM 表格、分隔线、行间公式、HTML 块。
@@ -149,6 +150,8 @@ struct Builder {
     style: StyleState,
     code: Option<(String, String)>,
     html: Option<String>,
+    /// 处于 `<script>` / `<style>` 内时丢弃其中的文本。
+    html_skip: Option<String>,
     image: Option<(String, String)>,
     table: Option<TableBuilder>,
     pending_task: Option<bool>,
@@ -164,6 +167,7 @@ impl Default for Builder {
             style: StyleState::default(),
             code: None,
             html: None,
+            html_skip: None,
             image: None,
             table: None,
             pending_task: None,
@@ -208,7 +212,7 @@ impl Builder {
                     latex: text.to_string(),
                 });
             }
-            Event::Html(text) | Event::InlineHtml(text) => {
+            Event::Html(text) => {
                 if let Some(html) = self.html.as_mut() {
                     html.push_str(&text);
                 } else {
@@ -216,6 +220,7 @@ impl Builder {
                     self.push_plain(&text);
                 }
             }
+            Event::InlineHtml(text) => self.inline_html(&text),
             Event::SoftBreak => {
                 self.ensure_inline();
                 self.push_plain(" ");
@@ -393,7 +398,96 @@ impl Builder {
         }
     }
 
+    /// 行内 HTML 白名单：只把安全标签映射为原生文本样式，其余标签丢弃。
+    ///
+    /// 不追求完整 HTML 解析：`pulldown-cmark` 已把行内标签拆成独立事件，
+    /// 这里只处理标签边界与 `href` 白名单，避免引入 DOM/HTML 渲染器。
+    fn inline_html(&mut self, html: &str) {
+        if self.html_skip.is_some() {
+            if let Some(tag) = html_tag_name(html)
+                && html.trim_start().starts_with("</")
+                && self
+                    .html_skip
+                    .as_deref()
+                    .is_some_and(|skip| skip.eq_ignore_ascii_case(&tag))
+            {
+                self.html_skip = None;
+            }
+            return;
+        }
+
+        let mut rest = html;
+        while let Some(start) = rest.find('<') {
+            if start > 0 && self.html_skip.is_none() {
+                self.ensure_inline();
+                self.push_plain(&rest[..start]);
+            }
+            let Some(offset) = rest[start..].find('>') else {
+                break;
+            };
+            let tag = &rest[start + 1..start + offset];
+            self.apply_html_tag(tag);
+            rest = &rest[start + offset + 1..];
+        }
+        if !rest.is_empty() && self.html_skip.is_none() {
+            self.ensure_inline();
+            self.push_plain(rest);
+        }
+    }
+
+    fn apply_html_tag(&mut self, raw: &str) {
+        let raw = raw.trim();
+        if raw.is_empty() || raw.starts_with('!') || raw.starts_with('?') {
+            return;
+        }
+        let closing = raw.starts_with('/');
+        let body = raw.trim_start_matches('/').trim_start();
+        let Some(tag) = html_tag_name(body) else {
+            return;
+        };
+        let tag = tag.to_ascii_lowercase();
+        if closing {
+            match tag.as_str() {
+                "b" | "strong" => self.style.bold = self.style.bold.saturating_sub(1),
+                "i" | "em" => self.style.italic = self.style.italic.saturating_sub(1),
+                "s" | "del" | "strike" => {
+                    self.style.strike = self.style.strike.saturating_sub(1);
+                }
+                "code" => self.style.code = self.style.code.saturating_sub(1),
+                "a" => self.style.link = None,
+                "script" | "style" => self.html_skip = None,
+                _ => {}
+            }
+            return;
+        }
+
+        match tag.as_str() {
+            "b" | "strong" => self.style.bold += 1,
+            "i" | "em" => self.style.italic += 1,
+            "s" | "del" | "strike" => self.style.strike += 1,
+            "code" => self.style.code += 1,
+            "a" => {
+                self.style.link = html_attr(body, "href").and_then(|href| safe_href(&href));
+            }
+            "br" => {
+                self.ensure_inline();
+                self.push_plain("\n");
+            }
+            "script" | "style" => self.html_skip = Some(tag),
+            // 透明容器只丢标签；其余未知标签按源码文本保留，既不执行也不吞内容。
+            "span" | "p" | "div" | "u" | "mark" | "sup" | "sub" | "small" | "big" | "font"
+            | "center" | "section" | "article" | "header" | "footer" => {}
+            _ => {
+                self.ensure_inline();
+                self.push_plain(&format!("<{raw}>"));
+            }
+        }
+    }
+
     fn text(&mut self, text: &str) {
+        if self.html_skip.is_some() {
+            return;
+        }
         if let Some((_, alt)) = self.image.as_mut() {
             alt.push_str(text);
             return;
@@ -498,6 +592,43 @@ impl Builder {
         }
         self.dests.pop().unwrap_or_default()
     }
+}
+
+/// 从标签体（可能带属性）取标签名；只接受 ASCII 字母数字。
+fn html_tag_name(raw: &str) -> Option<String> {
+    let name: String = raw
+        .trim_start()
+        .chars()
+        .take_while(|c: &char| c.is_ascii_alphanumeric())
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// 取标签属性值，支持单/双引号与无引号形式；属性名大小写不敏感。
+fn html_attr(tag: &str, name: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let index = lower.find(&format!("{name}="))?;
+    let rest = tag[index + name.len() + 1..].trim_start();
+    let quote = rest.chars().next()?;
+    if quote == '"' || quote == '\'' {
+        let end = rest[1..].find(quote)?;
+        return Some(rest[1..=end].to_string());
+    }
+    let end = rest
+        .find(|c: char| c.is_whitespace() || c == '>')
+        .unwrap_or(rest.len());
+    Some(rest[..end].to_string())
+}
+
+/// 链接协议白名单：只放行 http(s)、mailto 与页内锚点。
+fn safe_href(raw: &str) -> Option<String> {
+    let href = raw.trim();
+    let lower = href.to_ascii_lowercase();
+    (lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with('#'))
+    .then(|| href.to_string())
 }
 
 const fn heading_level(level: HeadingLevel) -> u8 {
@@ -800,9 +931,59 @@ mod tests {
     }
 
     #[test]
-    fn keeps_html_as_text() {
-        let blocks = parse_markdown("<span>原文</span>\n");
-        assert!(matches!(&blocks[0], Block::Paragraph(runs) if runs[0].text.contains("<span>")));
+    fn renders_whitelisted_inline_html_and_drops_scripts() {
+        let blocks = parse_markdown(
+            "普通 <b>粗体</b> <i>斜体</i> <code>x</code> <a href=\"https://example.com\">链接</a>",
+        );
+        let Block::Paragraph(runs) = &blocks[0] else {
+            panic!("paragraph");
+        };
+        let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+        assert!(text.contains("粗体"));
+        assert!(text.contains("斜体"));
+        assert!(!text.contains("<b>"), "{text}");
+        assert!(runs.iter().any(|run| run.bold && run.text.contains("粗体")));
+        assert!(
+            runs.iter()
+                .any(|run| run.italic && run.text.contains("斜体"))
+        );
+        assert!(runs.iter().any(|run| run.code && run.text.contains('x')));
+        assert!(
+            runs.iter()
+                .any(|run| run.link.as_deref() == Some("https://example.com"))
+        );
+
+        let blocks = parse_markdown("上一行<br>下一行");
+        let Block::Paragraph(runs) = &blocks[0] else {
+            panic!("paragraph");
+        };
+        let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+        assert!(text.contains('\n'), "{text}");
+        assert!(text.contains("下一行"), "{text}");
+    }
+
+    #[test]
+    fn script_block_stays_inert_source_text() {
+        let blocks = parse_markdown("<script>alert(1)</script>");
+        assert!(
+            matches!(&blocks[0], Block::Html(html) if html.contains("alert(1)")),
+            "{blocks:#?}"
+        );
+    }
+
+    #[test]
+    fn rejects_javascript_and_unknown_tags() {
+        let blocks = parse_markdown(
+            "<a href=\"javascript:alert(1)\">危险</a><iframe src=\"https://evil\">框</iframe>",
+        );
+        let Block::Paragraph(runs) = &blocks[0] else {
+            panic!("paragraph");
+        };
+        assert!(runs.iter().all(|run| run.link.is_none()));
+        let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+        assert!(text.contains("危险"));
+        assert!(text.contains("框"));
+        assert!(!text.contains("javascript"));
     }
 
     #[test]

@@ -53,6 +53,8 @@ ratex-gpui = { version = "0.4", default-features = false }
 # Markdown Mermaid 围栏：纯 Rust → SVG（23 种图）；再经 gpui SvgRenderer 栅格化。
 mermaid-svg = "0.8"
 lopdf = "0.48"
+# 纯 Rust PDF 页面栅格化（与 desktop-rune 同版本；不引入 PDFium 原生 DLL）。
+hayro = "0.10"
 calamine = "0.40"
 # docx/pptx 只需要 deflate：不启用 bzip2/zstd/lzma/aes，避免无谓的体积与攻击面。
 zip = { version = "9", default-features = false, features = ["deflate"] }
