@@ -394,13 +394,13 @@ impl PdfEditorView {
     ) {
         let path = self.doc.as_ref().expect("doc").path.clone();
         let bytes = std::fs::read(&path).expect("read pdf");
-        let values = self.form_values(cx);
-        let bytes = if pdf_form::has_changed(&self.form_fields, &values) {
+        let values = self.changed_form_values(cx);
+        let bytes = if values.is_empty() {
+            bytes
+        } else {
             pdf_form::apply_values(&bytes, &values)
                 .expect("apply forms")
                 .bytes
-        } else {
-            bytes
         };
         let outcome = pdf_overlay::apply_overlays(&bytes, &self.overlays).expect("apply overlays");
         std::fs::write(&path, &outcome.bytes).expect("write pdf");
@@ -557,11 +557,19 @@ impl PdfEditorView {
 
     /// 表单是否有未保存修改。
     fn form_dirty(&self, cx: &gpui::App) -> bool {
-        let values = self.form_values(cx);
-        let initial = self.form_initial.clone();
-        initial
-            .iter()
-            .any(|(key, value)| values.get(key).is_some_and(|current| current != value))
+        pdf_form::has_changed(&self.form_fields, &self.form_values(cx))
+    }
+
+    /// 只保留相对初始值发生变化的域；未触碰的下拉/单选不写回，避免清空原值。
+    fn changed_form_values(&self, cx: &gpui::App) -> BTreeMap<String, String> {
+        self.form_values(cx)
+            .into_iter()
+            .filter(|(key, value)| {
+                self.form_initial
+                    .get(key)
+                    .is_some_and(|initial| initial != value)
+            })
+            .collect()
     }
 
     fn show_page(&mut self, index: usize, window: &mut Window, cx: &mut Context<ToolView>) {
@@ -1002,8 +1010,8 @@ impl PdfEditorView {
             cx.notify();
             return;
         };
-        let values = self.form_values(cx);
-        let form_dirty = pdf_form::has_changed(&self.form_fields, &values);
+        let values = self.changed_form_values(cx);
+        let form_dirty = !values.is_empty();
         if self.overlays.is_empty() && !form_dirty {
             self.status = Some(i18n::t(self.lang, "tools.pdf_editor.no_overlays").to_string());
             cx.notify();
