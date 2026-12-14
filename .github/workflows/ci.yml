@@ -244,7 +244,7 @@ jobs:
         continue-on-error: true
         run: bash scripts/gpui-smoke.sh apps/desktop-gpui/target/debug/qraft-gpui 3
 
-  # Rune 壳依赖本机 rune-dev 快照，GitHub runner 无法解析 path 依赖，
+  # Rune 壳依赖仓库外 rune 快照，GitHub runner 无法解析 path 依赖，
   # 因此这里只跑不编译的静态对齐校验；完整构建门禁见 apps/desktop-rune/scripts/check.sh。
   rune-static:
     name: Rune (static parity)

@@ -50,6 +50,7 @@ function check() {
     'scripts/package.mjs',
     'scripts/rune-sbom.mjs',
     'scripts/upload-release.mjs',
+    'scripts/fetch-rune-snapshot.sh',
   ];
   for (const file of required) {
     if (!existsSync(join(APP, file))) fail(`缺少 ${file}`);
@@ -62,11 +63,22 @@ function check() {
   }
   // 发版文档必须写清 --locked、快照指纹与上传作业，防止文档漂移。
   const processDoc = readFileSync(join(ROOT, 'prd/rune-migration/04-release-process.md'), 'utf8');
-  for (const anchor of ['--locked', 'rune-snapshot-sha256', 'upload-release.mjs', 'verify-portable.mjs']) {
+  for (const anchor of [
+    '--locked',
+    'rune-snapshot-sha256',
+    'upload-release.mjs',
+    'verify-portable.mjs',
+    'fetch-rune-snapshot.sh',
+  ]) {
     if (!processDoc.includes(anchor)) fail(`04-release-process.md 缺少发版口径：${anchor}`);
   }
   const workflow = readFileSync(join(ROOT, '.github/workflows/rune-compile.yml'), 'utf8');
-  for (const anchor of ['verify-portable.mjs', 'upload-release.mjs', 'contents: write']) {
+  for (const anchor of [
+    'verify-portable.mjs',
+    'upload-release.mjs',
+    'contents: write',
+    'fetch-rune-snapshot.sh',
+  ]) {
     if (!workflow.includes(anchor)) fail(`rune-compile.yml 缺少发版接线：${anchor}`);
   }
   // 静态对齐门禁本身也跑一遍（版本/工具/快捷键/发版接线）。

@@ -99,7 +99,7 @@ jobs:
         # --prod 只审计 dependencies;阈值 moderate 与 cargo audit 拦截口径对齐。
         run: pnpm audit --prod --audit-level moderate
 
-  # rune 壳不参与 CI 编译（依赖仓库外 rune-dev 快照），但发版前必须确认
+  # rune 壳不参与 CI 编译（依赖仓库外 rune 快照），但发版前必须确认
   # 工具目录 / 版本 / 快捷键 / 发版接线没有漂移；作为 build 的前置门禁。
   rune-parity:
     name: Rune release parity

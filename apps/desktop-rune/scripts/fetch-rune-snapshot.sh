@@ -24,10 +24,10 @@ if [ -z "$snapshot_rel" ]; then
   exit 1
 fi
 snapshot="${QRAFT_RUNE_SNAPSHOT:-$snapshot_rel}"
-case "$snapshot" in
-  /*) ;;
-  *) snapshot="$(cd "$(dirname "$snapshot")" 2>/dev/null && pwd)/$(basename "$snapshot")" ;;
-esac
+# 只做展示用的绝对化；目录不存在也必须成功（CI 首次拉取前 .refs 父目录可能不存在）。
+if command -v realpath >/dev/null 2>&1; then
+  snapshot="$(realpath -m "$snapshot")"
+fi
 
 lock_sha() {
   node -e "const c=require('node:crypto'),f=require('node:fs');console.log(c.createHash('sha256').update(f.readFileSync(process.argv[1])).digest('hex'))" "$1"

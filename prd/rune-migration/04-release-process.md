@@ -2,8 +2,8 @@
 
 > 2026-12-13 · 适配 desktop-rune 0.3.8（第二十八轮：发版链路闭环）
 > 口径：流程阶段与 `.github/workflows/release.yml`、`docs/release-checklist.md` 一一映射；
-> 受 Rune 预发布框架的本机快照约束，CI 编译/打包在预置快照的自托管 runner
-> （标签 `rune-dev`）执行；托管 runner 只做静态对齐校验。
+> 受 Rune 预发布框架的仓库外快照约束，CI 编译/打包在预置或可拉取快照的自托管 runner
+> （标签 `rune-dev`）执行；托管 runner 默认只做静态对齐，另由诊断工作流验证托管编译。
 
 ## 0. 与 Tauri 发版流程的映射
 
@@ -12,7 +12,7 @@
 | 版本号管理 | `scripts/bump-version.sh` 单一来源 `apps/desktop/package.json` | 同一脚本同步 `apps/desktop-rune/Cargo.toml`                                                                                            | 无差异                                     |
 | 提交与标签 | 单行 Conventional Commits；tag `vX.Y.Z`                        | 同一规则；灰度用 `vX.Y.Z-rc.N`                                                                                                         | 无差异                                     |
 | 预发布审计 | release.yml `audit`：cargo audit + pnpm audit                  | `scripts/release.mjs` 内跑 rune `Cargo.lock` 的 cargo audit；CI `rune-static` 跑对齐校验                                               | rune 依赖树独立，审计按 rune 的 lock       |
-| 构建校验   | CI 矩阵 build + tauri-action                                   | `release.mjs`（本地）或 `rune-compile.yml` tag 作业（自托管 Windows runner）：check.sh + 46 冒烟 ×2 + `cargo build --release --locked` | 托管 runner 无 rune-dev 快照，无法编译本壳 |
+| 构建校验   | CI 矩阵 build + tauri-action                                   | `release.mjs`（本地）或 `rune-compile.yml` tag 作业（自托管 Windows runner）：`fetch-rune-snapshot.sh` → check.sh + 46 冒烟 ×2 + `cargo build --release --locked` | 托管 runner 默认无快照，诊断工作流用同一脚本拉取 |
 | 打包       | tauri-action：NSIS/dmg/deb/AppImage                            | `scripts/package.mjs`：版本化便携 zip + SHA256 + SBOM，`verify-portable.mjs` 独立复验                                                  | 仅 Windows x64；其它平台未做发布验证       |
 | 资产命名   | `scripts/release-asset-map.sh` 规范名                          | `Qraft-<ver>-Windows-Amd64-Rune-Portable.zip`（同构命名）                                                                              | 无差异                                     |
 | 更新清单   | `latest.json` + updater 签名                                   | 不适用：便携包不参与自更新；关于页只读检查 `latest.json`                                                                               | 无自动更新通道                             |
@@ -82,7 +82,7 @@ zip 内容：`qraft-rune.exe`、`README.md`（`prd/rune-migration/PORTABLE-READM
 `qraft-rune-sbom.cdx.json`。脚本内置 4 轮重试，规避 Defender 扫描锁文件导致的空 zip；
 打包前用 exe 的 `VERSIONINFO` 校验版本（`build.rs` 注入），拒绝「旧 exe + 新版本号」的错配产物。
 `rune-sbom.mjs` 直接读 `apps/desktop-rune/Cargo.lock` 生成应用 + 全部依赖组件，
-覆盖 rune-dev 路径依赖；Tauri 壳的 SBOM 仍由 CI 的 cargo-cyclonedx 生成。
+覆盖 rune 快照路径依赖；Tauri 壳的 SBOM 仍由 CI 的 cargo-cyclonedx 生成。
 
 `verify-portable.mjs` 不复用打包脚本的内存状态，而是重新读取 zip / `.sha256` / `VERSION.txt` /
 exe `VERSIONINFO` / SBOM：条目恰好 4 个且无目录壳、SHA-256 复算一致、FileVersion 与

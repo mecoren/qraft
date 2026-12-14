@@ -1,9 +1,10 @@
-# Rune 壳编译门禁（需要本机 rune-dev 快照的 runner）。
+# Rune 壳编译门禁（自托管 runner）。
 #
 # rune 框架尚未发布到 crates.io，`apps/desktop-rune` 通过 path 依赖仓库外的
-# `rune-dev` 快照；GitHub 托管 runner 无法解析该依赖，因此完整编译/测试只在
-# 预置了快照的自托管 runner（标签 `rune-dev`）上运行。托管 runner 仍由
-# `ci.yml` 的 `rune-static` 作业做静态对齐校验。
+# `.refs/rune` 快照。完整编译/测试只在预置或可拉取该快照的自托管 runner
+# （标签 `rune-dev`）上运行；`fetch-rune-snapshot.sh` 负责校验/按 commit 拉取。
+# 托管 runner 由 `ci.yml` 的 `rune-static` 做静态对齐，另见诊断工作流
+# `rune-hosted-compile.yml`。
 
 name: Rune compile
 
@@ -35,16 +36,10 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Verify rune-dev snapshot
+      - name: Verify or fetch rune snapshot
         shell: bash
-        run: |
-          set -euo pipefail
-          snapshot="$(cd apps/desktop-rune && cd ../../../rune-dev 2>/dev/null && pwd || true)"
-          if [ -z "$snapshot" ] || [ ! -f "$snapshot/crates/rune/Cargo.toml" ]; then
-            echo "::error::rune-dev snapshot missing next to the repository (expected ../../../rune-dev/crates/rune/Cargo.toml)"
-            exit 1
-          fi
-          echo "rune-dev snapshot: $snapshot"
+        working-directory: apps/desktop-rune
+        run: bash scripts/fetch-rune-snapshot.sh
 
       - name: Format, clippy and tests
         shell: bash
