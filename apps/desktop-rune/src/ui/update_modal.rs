@@ -98,14 +98,26 @@ pub fn render(
             body = body.child(
                 rune::text(bi(
                     lang,
-                    "更新包仅从 qraft 官方 Releases 下载，不读取其他地址。",
-                    "The update package is downloaded only from Qraft's official Releases.",
+                    "更新包仅从 qraft 官方 Releases 下载，不读取其他地址；清单必须带签名。",
+                    "The update package is downloaded only from Qraft's official Releases, and the manifest must be signed.",
                 ))
                 .font(ui::small())
                 .color(theme.muted_foreground)
                 .wrap(),
             );
-            if let Some(url) = url {
+            if signature.is_none() {
+                body = body.child(
+                    rune::text(bi(
+                        lang,
+                        "更新清单缺少签名，已拒绝下载。可打开 Releases 手动下载。",
+                        "The update manifest has no signature, so the download is refused. Open Releases to download manually.",
+                    ))
+                    .font(ui::small())
+                    .color(theme.destructive)
+                    .wrap(),
+                );
+            }
+            if let Some(url) = url.filter(|_| signature.is_some()) {
                 actions = actions.child(
                     row()
                         .h(28.0)
@@ -129,6 +141,7 @@ pub fn render(
                         }),
                 );
             }
+            actions = actions.child(releases_action(lang, theme));
         }
         UpdateDownload::Downloading(percent) => {
             body = body.child(
@@ -199,13 +212,13 @@ pub fn render(
             body = body.child(
                 rune::text(format!(
                     "{}: {error}",
-                    bi(lang, "下载失败", "Download failed")
+                    bi(lang, "更新失败", "Update failed")
                 ))
                 .font(ui::small())
                 .color(theme.destructive)
                 .wrap(),
             );
-            if let Some(url) = url {
+            if let Some(url) = url.filter(|_| signature.is_some()) {
                 actions = actions.child(
                     row()
                         .h(28.0)
@@ -229,6 +242,7 @@ pub fn render(
                         }),
                 );
             }
+            actions = actions.child(releases_action(lang, theme));
         }
     }
     actions = actions.child(
@@ -302,4 +316,23 @@ pub fn render(
             .child(scrim)
             .child(surface),
     )
+}
+
+/// 更新失败/缺签名时的官方 Releases 回退入口（Tauri/GPUI 同口径）。
+fn releases_action(lang: Lang, theme: &Theme) -> El {
+    row()
+        .h(28.0)
+        .px(12.0)
+        .center()
+        .radius(6.0)
+        .fill(theme.muted)
+        .cursor(rune::Cursor::Pointer)
+        .child(
+            rune::text(bi(lang, "打开 Releases", "Open Releases"))
+                .font(ui::small_medium())
+                .color(theme.foreground),
+        )
+        .on_press(|_app: &mut QraftApp, tx: &mut rune::Tx| {
+            let _ = tx.open_url(crate::update::RELEASES_URL);
+        })
 }
