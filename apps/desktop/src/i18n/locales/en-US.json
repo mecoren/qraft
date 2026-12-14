@@ -294,7 +294,7 @@
       "capabilities_heading": "GPUI capability boundaries",
       "capabilities_desc": "How the native shell differs from the Tauri build; anything not listed follows the Tauri build.",
       "cap_pdf_title": "PDF",
-      "cap_pdf_body": "Read-only reader: metadata, per-page text, page bitmap (pure-Rust raster), paging, full-text export, range extraction and multi-file merge; forms and annotation editing are not available.",
+      "cap_pdf_body": "Reader with light editing: metadata, per-page text, page bitmap (pure-Rust raster), paging, full-text export, range extraction and multi-file merge; fill AcroForm fields, add text/note/highlight/strike annotations, and export pages to PNG/JPEG. Layout rendering, signature fields and appearance-stream rebuilds are not included.",
       "cap_office_title": "Office",
       "cap_office_body": "Data view: xlsx grids with xlsx export, editable docx paragraph/table text saved as a new file, pptx text outline; no layout rendering and the original file is never modified.",
       "cap_markdown_title": "Markdown",

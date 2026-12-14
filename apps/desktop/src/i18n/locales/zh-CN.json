@@ -294,7 +294,7 @@
       "capabilities_heading": "GPUI 能力边界",
       "capabilities_desc": "原生壳与 Tauri 版的能力差异；未列出的功能以 Tauri 版为准。",
       "cap_pdf_title": "PDF",
-      "cap_pdf_body": "只读阅读器：元数据、逐页文本、页面位图（纯 Rust 栅格化）、翻页、导出全文、按范围提取页与合并多文件；不支持表单与批注编辑。",
+      "cap_pdf_body": "阅读器与轻编辑：元数据、逐页文本、页面位图（纯 Rust 栅格化）、翻页、导出全文、按范围提取页/合并多文件；支持填写 AcroForm 表单、添加文本/便签/高亮/删除线标注，并把页面导出为 PNG/JPEG。不重排版式，不支持签名域与批注外观流重建。",
       "cap_office_title": "Office",
       "cap_office_body": "数据视图：xlsx 表格并可导出 xlsx、docx 段落/表格文本可编辑另存、pptx 文本大纲；不还原版式，不改原文件。",
       "cap_markdown_title": "Markdown",

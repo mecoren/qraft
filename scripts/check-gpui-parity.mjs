@@ -345,6 +345,56 @@ check('侧栏键盘与菜单提示契约', () => {
   return '方向键导航 + 搜索框 Down + 菜单快捷键提示 + 菜单期间 Tooltip 抑制';
 });
 
+check('PDF 编辑契约', () => {
+  const overlay = read('apps/desktop-gpui/src/logic/pdf_overlay.rs');
+  const form = read('apps/desktop-gpui/src/logic/pdf_form.rs');
+  const render = read('apps/desktop-gpui/src/logic/pdf_render.rs');
+  const editor = read('apps/desktop-gpui/src/ui/tools/pdf_editor.rs');
+  const shell = read('apps/desktop-gpui/src/ui/shell.rs');
+
+  for (const marker of [
+    'pub fn apply_overlays',
+    'QraftHelv',
+    'QraftGS35',
+    'rejects_unencodable_text_per_item',
+  ]) {
+    if (!overlay.includes(marker)) throw new Error(`pdf_overlay.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'pub fn extract_fields',
+    'pub fn apply_values',
+    'NeedAppearances',
+    'applies_values_and_reloads_them',
+  ]) {
+    if (!form.includes(marker)) throw new Error(`pdf_form.rs 缺少：${marker}`);
+  }
+
+  for (const marker of ['pub fn render_pages', 'export_file_name', 'ImageFormat']) {
+    if (!render.includes(marker)) throw new Error(`pdf_render.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'fn place_overlay(',
+    'fn save_edits(',
+    'fn form_values(',
+    'fn form_list(',
+    'pdf-export-images',
+  ]) {
+    if (!editor.includes(marker)) throw new Error(`pdf_editor.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'pdf_annotation_click_places_chip_and_list_row',
+    'pdf_annotation_save_writes_stream_and_resets',
+    'pdf_form_panel_edits_and_saves',
+  ]) {
+    if (!shell.includes(marker)) throw new Error(`PDF 编辑用例缺少：${marker}`);
+  }
+
+  return '标注写入/放置 + 表单读写/面板 + 页面转图片';
+});
+
 check('定期对标报告', () => {
   const workflow = read('.github/workflows/gpui-parity.yml');
   const report = read('scripts/gpui-parity-report.mjs');
