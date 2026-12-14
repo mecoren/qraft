@@ -3255,6 +3255,30 @@ mod tests {
     }
 
     #[test]
+    fn reopen_with_encoding_reads_file_and_rejects_dirty_tabs() {
+        let dir = temp_dir("reopen-encoding");
+        let path = dir.join("gb.txt");
+        let bytes = encode_text("中文内容", "gb18030").expect("encode");
+        std::fs::write(&path, bytes).expect("write");
+        let loaded = read_text_file_with_encoding(&path, Some("utf-8")).expect("read as utf-8");
+        let initial_text = loaded.text.clone();
+        let mut app = crate::app::QraftApp::default();
+        let indent = default_indent(&app);
+        app.editor.tabs.push(tab_for_path(path, loaded, 1, indent));
+        app.editor.active = 0;
+        app.tool_state("text_editor").input = TextEdit::new(initial_text);
+
+        reopen_with_encoding(&mut app, "gb18030").expect("reopen");
+        assert_eq!(app.editor.tabs[0].text, "中文内容");
+        assert_eq!(app.editor.tabs[0].encoding, "gb18030");
+        assert_eq!(app.editor.tabs[0].saved_encoding, "gb18030");
+
+        app.tool_state("text_editor").input = TextEdit::new("草稿".to_string());
+        assert!(reopen_with_encoding(&mut app, "utf-8").is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn language_and_encoding_options_are_unique() {
         let mut ids = std::collections::BTreeSet::new();
         for (_, _, options) in LANGUAGE_GROUPS {
