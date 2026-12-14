@@ -421,6 +421,7 @@ scripts/
 > 2026-12-14（第 26 轮）：PDF 增加当前页 320px 位图预览（`hayro`）、Office Word 段落编辑并另存、Markdown 白名单内联 HTML（`b/i/s/code/a/br`）；行内公式、完整 HTML 块与 WYSIWYG 仍未做。
 > 2026-12-14（第 27 轮）：Windows GPUI 未签名 NSIS 安装器进入 release 流水线（图标、开始菜单/卸载快捷方式、HKCU `OpenWithProgids` 40 扩展名）；`check-gpui-installer.mjs` 成为 parity 第 12 项，安装器体积纳入预算，PORTABLE-README 对齐实际能力（`50-round27-completion-plan.md`）。
 > 2026-12-14（第 28 轮）：PDF 补按范围提取页与合并多文件（`logic/pdf_edit.rs`），Office 补 xlsx 导出（`logic/office_export.rs`）；窗口显示淡入、滚动条常显/尺寸、侧栏行 press、菜单图标与 Tooltip 对齐 Argus；GPUI SBOM 进入 release，`check-gpui-release-assets.mjs` 重算校验和，`05-release-process.md` 固化灰度/回滚，parity 升为 13/13（`52-round28-completion-plan.md`）。
+> 2026-12-15（第 29 轮）：侧栏方向键导航（Up/Down/Home/End/PageUp/PageDown + 搜索框 Down）、标签菜单 `Ctrl+S` 提示、菜单期间 Tooltip 抑制落地；窗口淡入经 A/B 后按首帧预算移除；parity 升为 14/14（`54-round29-completion-plan.md`）。
 
 ## 11. M0 立即可执行清单（文件级）
 

@@ -12,6 +12,7 @@
  * - 发版流水线：release.yml 的 GPUI 六平台构建、打包命令、publish-extras 与校验和
  * - Windows 安装器：NSI / 便携注册 / tauri.conf 的 40 个扩展名一致，流水线与预算已接线
  * - 交互动效：工具卡 200ms 悬停过渡、阴影端点与壳层按需刷新 Content
+ * - 侧栏键盘/菜单提示：方向键导航、搜索框 Down、菜单快捷键提示、菜单期间 Tooltip 抑制
  * - 文档口径：便携版说明的工具数与注册表一致
  *
  * 输出即对标检查报告；CI 与本地门禁共用。
@@ -304,6 +305,44 @@ check('图标动效契约', () => {
   }
 
   return '工具卡图标播放 + 绝对时间姿态 + 减少动效静止';
+});
+
+check('侧栏键盘与菜单提示契约', () => {
+  const shell = read('apps/desktop-gpui/src/ui/shell.rs');
+  const sidebar = read('apps/desktop-gpui/src/ui/sidebar.rs');
+  const ui = read('apps/desktop-gpui/src/ui/mod.rs');
+  const editor = read('apps/desktop-gpui/src/ui/tools/text_editor/render.rs');
+
+  for (const marker of [
+    'fn navigate_sidebar(',
+    'fn focus_first_sidebar_row(',
+    'fn row_navigates(',
+    'sidebar_arrow_keys_move_focus_and_clamp',
+    'sidebar_search_down_enters_list',
+    'editor_tab_menu_shows_save_shortcut_hint',
+  ]) {
+    if (!shell.includes(marker)) throw new Error(`shell.rs 缺少：${marker}`);
+  }
+
+  for (const marker of ['fn push_list(', 'fn push_chrome(', 'row_navigates(event, window, cx)']) {
+    if (!sidebar.includes(marker)) throw new Error(`sidebar.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'MENU_TOOLTIP_DELAY',
+    'pub fn gated_context_menu<F>',
+    'pub fn dropdown_menu_open_changed(',
+    'DismissEvent',
+    'menus_suppress_tooltips_until_all_close',
+  ]) {
+    if (!ui.includes(marker)) throw new Error(`ui/mod.rs 缺少：${marker}`);
+  }
+
+  for (const marker of ['fn menu_item_with_hint(', '"Ctrl+S"']) {
+    if (!editor.includes(marker)) throw new Error(`文本编辑器缺少：${marker}`);
+  }
+
+  return '方向键导航 + 搜索框 Down + 菜单快捷键提示 + 菜单期间 Tooltip 抑制';
 });
 
 check('定期对标报告', () => {

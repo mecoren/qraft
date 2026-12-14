@@ -22,7 +22,7 @@
 | 12 | Windows 安装器契约 | ✓ 40 个扩展名三处一致 + 安装/卸载对称 + 流水线与预算接线 |
 | 13 | 发布物料与灰度契约 | ✓ GPUI SBOM + 校验和重算 + About 生成物门禁 + 灰度/回滚文档 |
 
-结论：**13/13 通过**。
+结论：**14/14 通过**（第二十九轮新增「侧栏键盘与菜单提示契约」）。
 
 ### 功能覆盖快照
 
@@ -96,7 +96,7 @@
 | 发布资产 | `publish-extras` 追加 Portable / SBOM | pattern 扩为 `qraft-{portable,sbom,gpui}-*`，GPUI 归档、Windows 安装器、CycloneDX SBOM 与 `SHA256SUMS` 追加到同一 Release |
 | 更新清单 | `latest.json` 含 Tauri 安装包 | GPUI 归档与安装器不进入 `latest.json`；自动更新继续复用 Tauri + NSIS 验签链路 |
 | 校验和 | Linux 用户自行校验 | `Qraft-GPUI-<ver>-SHA256SUMS.txt` 覆盖归档、`*-Setup.exe` 与 SBOM；`check-gpui-release-assets.mjs` 在发布步骤重算全部哈希并校验覆盖 |
-| 灰度 / 回滚 | canary + stable manifest；旧 manifest 覆盖回滚 | `prd/gpui-migration/05-release-process.md` 固化 rc → soak → stable、近两稳定版保留、撤包与数据安全回滚，parity 第 13 项守护 |
+| 灰度 / 回滚 | canary + stable manifest；旧 manifest 覆盖回滚 | `prd/gpui-migration/05-release-process.md` 固化 rc → soak → stable、近两稳定版保留、撤包与数据安全回滚，parity 第 13 项守护；第 14 项固定侧栏方向键/搜索框 Down/菜单快捷键提示/菜单期间 Tooltip 抑制 |
 | 定期复核 | 无 | 每周一 01:00 UTC 生成功能 / 发版对标报告，写入 job summary 并保留 artifact 30 天 |
 
 ## 6. 运行验收
