@@ -1,6 +1,7 @@
-# Qraft GPUI 便携版
+# Qraft GPUI 便携版 / Windows 安装版
 
 本目录是 Qraft 的原生 GPUI 壳（`qraft-gpui` / `qraft-gpui.exe`），与 Tauri 壳并行、数据互通，可随时回退。
+Windows 同时提供便携 zip 与未签名 NSIS 安装器；Linux / macOS 使用便携归档。
 
 ## 运行要求
 
@@ -14,8 +15,8 @@
 
 ## 使用
 
-1. 运行 `qraft-gpui.exe`（Windows）或 `qraft-gpui`（Linux/macOS）。
-2. 命令行/文件关联：`qraft-gpui <文件路径>` 打开文本编辑器并载入该文件。
+1. 运行 `qraft-gpui.exe`（Windows）或 `qraft-gpui`（Linux/macOS）；Windows 安装版从开始菜单启动。
+2. 命令行/文件关联：`qraft-gpui <文件路径>` 按扩展名路由——`.md` 进 Markdown 编辑器，`.pdf` 进 PDF 阅读器，docx/xlsx/pptx 进 Office 阅读器，其余进文本编辑器（>20MB 为只读大文件视图）。
 3. GPUI 专属状态在数据目录：
    - `prefs.json`：调色板、字体、收藏、最近使用、侧栏状态。
    - `editor-workspace.json`：编辑器 Tab/文件夹/未保存草稿（单 Tab 最多 20 万字符）。
@@ -23,14 +24,15 @@
 
 ## 发布资产（GitHub Releases）
 
-每个 tag 除 Tauri 安装包外，还附带 GPUI 原生壳归档（文件平铺，解压即用）：
+每个 tag 除 Tauri 安装包外，还附带 GPUI 原生壳归档（文件平铺，解压即用）与 Windows 安装器：
 
 | 平台 | 资产名 |
 | ---- | ------ |
 | Windows x64 / arm64 | `Qraft-GPUI-<ver>-Windows-Amd64.zip` / `Qraft-GPUI-<ver>-Windows-Arm64.zip` |
+| Windows 安装器 | `Qraft-GPUI-<ver>-Windows-Amd64-Setup.exe` / `Qraft-GPUI-<ver>-Windows-Arm64-Setup.exe`（未签名） |
 | Linux x64 / arm64 | `Qraft-GPUI-<ver>-Linux-x86_64.tar.gz` / `Qraft-GPUI-<ver>-Linux-aarch64.tar.gz` |
 | macOS arm64 / x64 | `Qraft-GPUI-<ver>-macOS-arm64.zip` / `Qraft-GPUI-<ver>-macOS-x64.zip` |
-| 校验和 | `Qraft-GPUI-<ver>-SHA256SUMS.txt` |
+| 校验和 | `Qraft-GPUI-<ver>-SHA256SUMS.txt`（覆盖归档与安装器） |
 
 - GPUI 归档由 `release.yml` 的 `gpui` job 构建，`publish-extras` 追加到同一 Release；不进入 `latest.json` 自动更新清单。
 - Linux / macOS 归档由 CI 真编与 `cargo test`，本机仅验证 Windows；非 Windows 运行问题请附系统信息反馈。
@@ -44,25 +46,27 @@
 
 ## 发布形态
 
-GPUI 壳的正式发布形态**只有便携归档**（zip / tar.gz，解压即用）：
+GPUI 壳的默认发布形态是**便携归档**（zip / tar.gz，解压即用）；Windows 追加**未签名 NSIS 安装器**：
 
-- 不新增 GPUI 专属安装器、代码签名与公证；这三项不纳入双壳对齐目标。可选：`scripts/package-gpui-installer.ps1` 可手动生成**未签名** NSIS 安装器，不进入默认 release，也不改变上述发布承诺。
-- Windows 自动更新继续复用 Tauri 的 `latest.json` + NSIS 验签链路；便携版文件关联需在关于页手动注册/撤销。
-- 若未来产品要求 GPUI 独立安装包，需单独立项（签名证书、公证、安装/升级/回滚矩阵），不作为当前维护承诺。
+- 安装器由 `release.yml` 的 Windows `gpui` job 在 release 构建后用 `scripts/package-gpui-installer.ps1` 生成，只写 `HKCU`：开始菜单快捷方式、卸载项、`Qraft.Toolbox` ProgID 与 40 个扩展名的 `OpenWithProgids`；不写 `HKLM`，不抢系统默认打开方式。
+- 便携版文件关联仍需在「关于 → 信息」手动注册/撤销；安装版由安装器自动登记，卸载时只删除本应用写入的值。
+- 安装器与 GPUI 归档都不进入 `latest.json` 自动更新清单；Windows 自动更新继续复用 Tauri 的 `latest.json` + NSIS 验签链路。
+- 代码签名与公证仍未进入：安装器与归档均为未签名产物，首次运行可能触发 SmartScreen。若产品要求签名/公证，需单独立项（证书、公证环境、安装/升级/回滚矩阵）。
+- `scripts/package-gpui-installer.ps1` 也可本地手动构建（`-Makensis <path>` 可复用 Tauri 自带的 NSIS）。
 
 ## 本版已实现
 
-46 个工具；标题栏（含文件/视图菜单快捷键提示、Markdown 文件菜单与 HTML 导出）/侧栏/欢迎页/扩展页/历史页；设置 5 分区（主题含 Custom 实时取色器、字体、通用、工具设置含字号/缩进参考线/命名风格启用与排序、快捷键）；关于 5 分区（含能力边界）与更新说明卡片；命令面板（工具图标、动作过滤）；全局搜索（功能 + 文本双模式：默认文本、按文件分组、逐文件替换、加载更多、大小写/整词/正则/替换）；功能索引覆盖工具区块/设置字段/页面（设置字段命中滚动并短暂高亮）；剪贴板智能检测；popout 窗口；文本编辑器（左右卡片/多标签/固定/重开/多根文件树新建重命名删除/语法高亮/编码与 EOL/缩进/逐 Tab 换行/语言选择器/查找替换/历史快照（清空二次确认）/位置历史/>20MB 大文件只读视图/文件对比/F7 差异导航/多光标（Ctrl+D、Ctrl+Shift+L、Alt+点击、Ctrl+Alt+↑↓、行命令）/Tab 拖拽排序/工作区恢复/缩进折叠（Ctrl+Shift+[ / Ctrl+Shift+] / Ctrl+Alt+[ / Ctrl+Alt+]）/词级补全与 hover（Ctrl+Space 或输入标识符自动触发））；命名风格循环与大小写快捷键；JSON 工作区（智能解析 XML/YAML/TOML/JSON5/Properties/URL）；正则工作区（快速参考 85 条 + 模板 24 条）；视频转 GIF 解码（Windows Media Foundation）；图片工具 Ctrl+V 粘贴；WebP 有损质量参数；YAML 注释保留；XSD 校验；GZip 文件通道；工具级快捷键（Ctrl+Enter / Ctrl+L / Ctrl+Shift+C）；Windows 自动更新（下载 + minisign 验签 + 仅 NSIS 静默安装）与 HKCU 用户级文件关联。
+46 个工具；标题栏（含文件/视图菜单快捷键提示、Markdown 文件菜单与 HTML 导出）/侧栏/欢迎页/扩展页/历史页；设置 5 分区（主题含 Custom 实时取色器、字体、通用、工具设置含字号/缩进参考线/命名风格启用与排序、快捷键）；关于 5 分区（含能力边界）与更新说明卡片；命令面板（工具图标、动作过滤）；全局搜索（功能 + 文本双模式：默认文本、按文件分组、逐文件替换、加载更多、大小写/整词/正则/替换）；功能索引覆盖工具区块/设置字段/页面（设置字段命中滚动并短暂高亮）；剪贴板智能检测；popout 窗口；文本编辑器（左右卡片/多标签/固定/重开/多根文件树新建重命名删除/语法高亮/编码与 EOL/缩进/逐 Tab 换行/语言选择器/查找替换/历史快照（清空二次确认）/位置历史/>20MB 大文件只读视图/文件对比/F7 差异导航/多光标（Ctrl+D、Ctrl+Shift+L、Alt+点击、Ctrl+Alt+↑↓、行命令）/Tab 拖拽排序/工作区恢复/缩进折叠（Ctrl+Shift+[ / Ctrl+Shift+] / Ctrl+Alt+[ / Ctrl+Alt+]）/词级补全与 hover（Ctrl+Space 或输入标识符自动触发））；命名风格循环与大小写快捷键；JSON 工作区（智能解析 XML/YAML/TOML/JSON5/Properties/URL）；正则工作区（快速参考 85 条 + 模板 24 条）；视频转 GIF 解码（Windows Media Foundation）；图片工具 Ctrl+V 粘贴；WebP 有损质量参数；YAML 注释保留；XSD 校验；GZip 文件通道；工具级快捷键（Ctrl+Enter / Ctrl+L / Ctrl+Shift+C）；Windows 自动更新（下载 + minisign 验签 + 仅 NSIS 静默安装）与 HKCU 用户级文件关联；PDF 阅读器（元数据、逐页文本、320px 页面位图预览、翻页与导出全文）；Office 阅读器（xlsx 表格、docx 段落/表格文本与段落编辑另存、pptx 文本大纲）；Markdown 白名单内联 HTML（b/i/s/code/a/br）。
 
 ## 已知限制（与 Tauri 版差异）
 
-- PDF 为只读文本阅读器：仅元数据、逐页文本、翻页与导出全文；不渲染页面位图、不支持表单/批注/合并拆分/页面编辑，单文档。
-- Office 为只读数据视图：xlsx 表格、docx 段落/表格文本、pptx 文本大纲；不还原版式、不写回原文件，单文档。
-- Markdown 为源码 + 受限预览：支持 GFM 表格、任务列表、行内/行间公式、Mermaid、本地图片与导出独立 HTML；不支持 WYSIWYG、内联 HTML、远程图片、图片粘贴、脚注、PDF 导出、多文档。
+- PDF 为只读阅读器：元数据、逐页文本、当前页 320px 位图预览、翻页与导出全文；不支持表单、批注、合并拆分与页面编辑，单文档。
+- Office 为数据视图：xlsx 表格只读；docx 段落/表格文本可编辑并另存为 `<原文件名>-edited.docx`（只改段落文本，不还原版式）；pptx 为文本大纲；单文档。
+- Markdown 为源码 + 受限预览：支持 GFM 表格、任务列表、行间公式（`$$…$$`）、Mermaid、本地图片、白名单内联 HTML（`b/strong/i/em/s/del/code/a[href]/br`）与导出独立 HTML；不支持 WYSIWYG、完整 HTML 块渲染、行内公式、远程图片、图片粘贴、脚注、PDF 导出、多文档。
 - 代码编辑器已支持缩进折叠、括号配对高亮与当前文档词级补全/hover（Ctrl+Space 或输入标识符自动触发）；Minimap、吸顶滚动与 Monaco 级语义补全仍未实现，设置页对应开关已禁用并标注「暂未生效」。
 - 文件对比为只读 diff（编辑请切回各自 Tab）。
 - 设置字段搜索命中会滚动并短暂高亮；工具内区块锚点仍只打开对应工具，不滚动到具体位置。
-- 「检查更新」在 Windows 安装版走静默安装；非 Windows 仅提示前往 Releases 手动下载；便携版文件关联需在关于页手动注册/撤销。
+- 「检查更新」在 Windows 安装版走静默安装；非 Windows 仅提示前往 Releases 手动下载；安装版文件关联由 NSIS 自动登记，便携版需在关于页手动注册/撤销。
 - 工具卡 hover 已实现 2px 上浮、阴影、左上光晕与图标 1.05 缩放；光晕用大模糊阴影近似 CSS `radial-gradient`。`backdrop-filter` 类背景模糊仍未实现（Windows 由 Mica 承担）。
 - Tooltip 与菜单的互斥仍受 gpui-kit 组件库限制；本次未 fork 上游，避免维护整份 5MB 源码。
 - 收藏/最近使用/调色板/字体存 `prefs.json`，并与 `config.json` 的 `tool_prefs.shell_ui` 带时间戳双向同步（最后写入者胜出）；`config.json`、`history.jsonl`、`.window-state.json` 共享。
@@ -79,7 +83,10 @@ cd ../..
 node scripts/check-gpui-tools.mjs
 node scripts/check-gpui-ledger.mjs
 node scripts/check-gpui-parity.mjs
+node scripts/check-gpui-installer.mjs
 node scripts/check-gpui-budgets.mjs --exe apps/desktop-gpui/target/release/qraft-gpui.exe
+# Windows 安装器（本地先用 package-gpui-installer.ps1 -Makensis <path> 生成）：
+# node scripts/check-gpui-budgets.mjs --exe ... --installer dist/Qraft-GPUI-<ver>-Windows-Amd64-Setup.exe
 
 # Linux：xvfb-run -a bash scripts/gpui-smoke.sh apps/desktop-gpui/target/debug/qraft-gpui 3
 # macOS：bash scripts/gpui-smoke.sh apps/desktop-gpui/target/debug/qraft-gpui 3

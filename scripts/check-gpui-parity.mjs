@@ -180,7 +180,10 @@ check('便携版文档口径', () => {
   if (!readme.includes('Qraft-GPUI-<ver>-SHA256SUMS.txt')) {
     throw new Error('文档未写发布资产校验和');
   }
-  return `${toolCount} 个工具 + 发布资产命名`;
+  if (!readme.includes('Setup.exe')) {
+    throw new Error('文档未写 Windows 安装器资产');
+  }
+  return `${toolCount} 个工具 + 发布资产命名（含安装器）`;
 });
 
 check('交互动效契约', () => {

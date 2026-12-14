@@ -418,6 +418,8 @@ scripts/
 > 2026-12-12（第 21 轮）：编辑器命令层对齐 Zed（多光标/选中下次出现/选中全部/行命令，538 GPUI 测试）；macOS/Linux 从 stub 切到真编（Cargo 三平台共用、`main.rs` 去门控、单实例文件锁、`open`/`xdg-open`、gpui 字体表、Media Foundation 之外的视频解码明确降级），CI 增加 `gpui-linux` / `gpui-macos` job。Markdown 预览补行间 KaTeX（`ratex-gpui`）与 Mermaid（`mermaid-svg` → gpui `SvgRenderer`），不引入 WebView；行内公式/内联 HTML/WYSIWYG 未做。PDF 渲染/Office 版式（用户确认砍掉）、LSP 与安装签名仍未动（`38-round21-completion-plan.md` §2）。
 > 2026-12-05：43 个纳入范围工具全部有 GPUI 视图（`node scripts/check-gpui-tools.mjs` 输出 43 registered / 43 expected）；`cargo test -p qraft-gpui` 250 passed；`cargo clippy -p qraft-gpui --all-targets -D warnings` 与 `cargo fmt --check` 全绿；7 个代表工具真实进程启动冒烟（5s 存活、无 stderr）。
 > 台账仍保留大量 `待实现` 行（逐行验收证据未回填）；`check-gpui-ledger.mjs` 非 strict 模式通过，不声称零悬空。
+> 2026-12-14（第 26 轮）：PDF 增加当前页 320px 位图预览（`hayro`）、Office Word 段落编辑并另存、Markdown 白名单内联 HTML（`b/i/s/code/a/br`）；行内公式、完整 HTML 块与 WYSIWYG 仍未做。
+> 2026-12-14（第 27 轮）：Windows GPUI 未签名 NSIS 安装器进入 release 流水线（图标、开始菜单/卸载快捷方式、HKCU `OpenWithProgids` 40 扩展名）；`check-gpui-installer.mjs` 成为 parity 第 12 项，安装器体积纳入预算，PORTABLE-README 对齐实际能力（`50-round27-completion-plan.md`）。
 
 ## 11. M0 立即可执行清单（文件级）
 
