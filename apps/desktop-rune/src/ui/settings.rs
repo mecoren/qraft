@@ -116,7 +116,7 @@ pub fn render(
         SettingsSection::Theme => theme_section(app, theme, lang),
         SettingsSection::Font => font_section(app, theme, kit, lang, layers),
         SettingsSection::General => general_section(app, theme, kit, lang),
-        SettingsSection::Tools => tools_section(app, theme, kit, lang),
+        SettingsSection::Tools => tools_section(app, theme, kit, lang, layers),
         SettingsSection::Shortcuts => shortcuts_section(app, theme, kit, lang),
     };
 
@@ -729,7 +729,7 @@ fn setting_row(
         })
 }
 
-fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
+fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &mut Vec<El>) -> El {
     let mut favorites = col().w_full().gap(4.0);
     if app.prefs.favorites.is_empty() {
         favorites = favorites.child(
@@ -989,6 +989,75 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                             app.prefs.save();
                         })
                         .build(kit),
+                ))
+                .child(setting_row(
+                    bi(lang, "自动换行", "Word wrap"),
+                    "超长行折行显示，关闭后横向滚动",
+                    "Wrap long lines; turn off to scroll horizontally",
+                    lang,
+                    theme,
+                    Switch::new(app.prefs.editor_word_wrap)
+                        .label(bi(lang, "自动换行", "Word wrap").to_string())
+                        .hide_label()
+                        .on_toggle(|app: &mut QraftApp| {
+                            app.prefs.editor_word_wrap = !app.prefs.editor_word_wrap;
+                            app.prefs.save();
+                        })
+                        .build(kit),
+                ))
+                .child(setting_row(
+                    bi(lang, "空格缩进", "Indent using spaces"),
+                    "新建标签用空格缩进；关闭后用制表符",
+                    "New tabs indent with spaces; turn off for tabs",
+                    lang,
+                    theme,
+                    Switch::new(app.prefs.editor_insert_spaces)
+                        .label(bi(lang, "空格缩进", "Indent using spaces").to_string())
+                        .hide_label()
+                        .on_toggle(|app: &mut QraftApp| {
+                            app.prefs.editor_insert_spaces = !app.prefs.editor_insert_spaces;
+                            app.prefs.save();
+                        })
+                        .build(kit),
+                ))
+                .child(setting_row(
+                    bi(lang, "缩进宽度", "Indent width"),
+                    "新建标签的缩进列数（1/2/4/8）",
+                    "Indent columns for new tabs (1/2/4/8)",
+                    lang,
+                    theme,
+                    {
+                        let widths = ["1", "2", "4", "8"];
+                        let current = widths
+                            .iter()
+                            .position(|width| {
+                                width
+                                    .parse::<u8>()
+                                    .is_ok_and(|size| size == app.prefs.editor_tab_size)
+                            })
+                            .unwrap_or(1);
+                        Select::new("editor-tab-size", &widths)
+                            .current(Some(widths[current]))
+                            .width(120.0)
+                            .open(app.settings_select == Some("editor-tab-size"))
+                            .on_toggle(|app: &mut QraftApp| {
+                                app.settings_select =
+                                    if app.settings_select == Some("editor-tab-size") {
+                                        None
+                                    } else {
+                                        Some("editor-tab-size")
+                                    };
+                            })
+                            .on_close(|app: &mut QraftApp| app.settings_select = None)
+                            .on_choose(|app: &mut QraftApp, label: &str, _tx: &mut rune::Tx| {
+                                if let Ok(size) = label.parse::<u8>() {
+                                    app.prefs.editor_tab_size = size.clamp(1, 8);
+                                    app.prefs.save();
+                                }
+                                app.settings_select = None;
+                            })
+                            .build(kit, layers)
+                    },
                 )),
         )
 }

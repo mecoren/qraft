@@ -175,6 +175,15 @@ impl Toast {
     pub const DWELL: Duration = Duration::from_secs(4);
 }
 
+/// 编辑器状态栏当前展开的菜单（同一时间只开一个）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorMenu {
+    Encoding,
+    Eol,
+    Indent,
+    Language,
+}
+
 /// 根状态。
 #[allow(clippy::use_self, clippy::struct_excessive_bools)]
 pub struct QraftApp {
@@ -257,6 +266,12 @@ pub struct QraftApp {
     pub tree_delete: Option<(std::path::PathBuf, bool)>,
     /// 设置页当前展开的下拉（字族选择）。
     pub settings_select: Option<&'static str>,
+    /// 编辑器状态栏菜单与子菜单展开状态。
+    pub editor_menu: Option<EditorMenu>,
+    pub editor_encoding_reopen_open: bool,
+    pub editor_encoding_save_open: bool,
+    pub editor_indent_width_open: bool,
+    pub editor_language_group: Option<usize>,
     /// 快捷键录制器状态（每个动作一个）。
     pub shortcut_recorders:
         std::collections::BTreeMap<&'static str, rune_kit::ShortcutRecorderState>,
@@ -370,6 +385,11 @@ impl Default for QraftApp {
             tree_prompt: crate::tools::editor::TreePrompt::default(),
             tree_delete: None,
             settings_select: None,
+            editor_menu: None,
+            editor_encoding_reopen_open: false,
+            editor_encoding_save_open: false,
+            editor_indent_width_open: false,
+            editor_language_group: None,
             shortcut_recorders,
             popout: false,
             window_id: NEXT_WINDOW_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -763,10 +783,14 @@ impl QraftApp {
             crate::tools::documents::open_path(self, tool_id, path);
             return;
         }
-        if tool_id == "text_editor"
-            && let Ok(text) = std::fs::read_to_string(&path)
-        {
-            crate::tools::editor::open_path(self, path.clone(), text);
+        if tool_id == "text_editor" {
+            match crate::tools::editor::read_text_file(&path) {
+                Ok(loaded) => crate::tools::editor::open_loaded(self, path.clone(), loaded),
+                Err(error) => self.notify_error(
+                    crate::i18n::bi(self.lang, "无法打开文件", "Cannot open file").to_string(),
+                    error.to_string(),
+                ),
+            }
         }
         self.tool_state(tool_id).file = Some(path);
         if tool_id == "hash_calculator" {
@@ -2466,7 +2490,7 @@ alpha gamma
         let path = root.join("main.rs");
         let saved = "fn main() {\n    println!(\"hi\");\n}\n";
         let _ = std::fs::write(&path, saved);
-        crate::tools::editor::open_path(app, path, saved.to_string());
+        crate::tools::editor::open_path(app, path, saved);
         app.tool_state("text_editor").input =
             TextEdit::new("fn main() {\n    println!(\"hello\");\n}\n");
         app.editor.pending_close = Some(app.editor.active);
@@ -2478,7 +2502,7 @@ alpha gamma
         let path = root.join("config.rs");
         let saved = "pub const NAME: &str = \"qraft\";\n";
         let _ = std::fs::write(&path, saved);
-        crate::tools::editor::open_path(app, path.clone(), saved.to_string());
+        crate::tools::editor::open_path(app, path.clone(), saved);
         app.editor.tree.add_root(&root);
         app.editor.external_change = Some(path);
     }),

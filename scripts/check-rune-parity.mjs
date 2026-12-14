@@ -389,6 +389,13 @@ if (args.has('--release')) {
       () => /package\.mjs/.test(read(`${RUNE}/README.md`)),
     ],
     [
+      'README 编辑器文件语义锚点',
+      () =>
+        ['文件编码', 'LF/CRLF', '语言模式', '自动换行'].every((anchor) =>
+          read(`${RUNE}/README.md`).includes(anchor),
+        ),
+    ],
+    [
       `CHANGELOG.md 含 ${version}`,
       () => (readOrNull('CHANGELOG.md') ?? '').includes(version),
     ],

@@ -5,12 +5,133 @@
 
 use std::path::{Path, PathBuf};
 
+use qraft_runtime::media::text_encoding::{
+    decode_text, detect_encoding, encode_text, is_supported_encoding,
+};
 use rune::{FileDialogOptions, TextEdit, Tx};
 use rune_kit::syntax::Highlighter;
 
 use crate::app::QraftApp;
 use crate::i18n::bi;
 use crate::tools::editor_tree::FolderTree;
+
+/// 文件行尾序列。正文在内存里统一为 LF，保存时按标签设置写回。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Eol {
+    #[default]
+    Lf,
+    Crlf,
+}
+
+impl Eol {
+    /// `drafts.json` 与状态栏使用的稳定标识。
+    #[must_use]
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Lf => "lf",
+            Self::Crlf => "crlf",
+        }
+    }
+
+    /// 从持久化标识解析；未知值回退 LF。
+    #[must_use]
+    pub fn from_id(id: &str) -> Self {
+        if id.eq_ignore_ascii_case("crlf") {
+            Self::Crlf
+        } else {
+            Self::Lf
+        }
+    }
+
+    /// 把内部的 LF 正文转换成该行尾序列。
+    #[must_use]
+    pub fn encode(self, text: &str) -> String {
+        match self {
+            Self::Lf => text.to_string(),
+            Self::Crlf => text.replace('\n', "\r\n"),
+        }
+    }
+}
+
+/// 缩进方式（与 Tauri `IndentStyle` 的子集对齐）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IndentSettings {
+    pub insert_spaces: bool,
+    pub tab_size: u8,
+}
+
+impl Default for IndentSettings {
+    fn default() -> Self {
+        Self {
+            insert_spaces: true,
+            tab_size: 2,
+        }
+    }
+}
+
+/// 从磁盘读出的文本与元数据。
+#[derive(Clone, Debug)]
+pub struct LoadedText {
+    pub text: String,
+    pub encoding: String,
+    pub eol: Eol,
+}
+
+/// CRLF / 孤立 CR 统一为 LF，编辑器内部只处理一种换行。
+#[must_use]
+pub fn normalize_newlines(text: &str) -> String {
+    if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text.to_string()
+    }
+}
+
+/// 探测编码并解码，正文归一化为 LF。
+///
+/// # Errors
+///
+/// 读取文件失败时返回底层 I/O 错误。
+pub fn read_text_file(path: &Path) -> std::io::Result<LoadedText> {
+    read_text_file_with_encoding(path, None)
+}
+
+/// 按指定（或探测）编码读取文件；`forced` 为 `None` 时走自动探测。
+///
+/// # Errors
+///
+/// 读取文件失败时返回底层 I/O 错误。
+pub fn read_text_file_with_encoding(
+    path: &Path,
+    forced: Option<&str>,
+) -> std::io::Result<LoadedText> {
+    let bytes = std::fs::read(path)?;
+    let encoding = forced
+        .filter(|id| is_supported_encoding(id))
+        .map_or_else(|| detect_encoding(&bytes).to_string(), str::to_string);
+    let raw = decode_text(&bytes, &encoding);
+    let eol = if raw.contains("\r\n") {
+        Eol::Crlf
+    } else {
+        Eol::Lf
+    };
+    Ok(LoadedText {
+        text: normalize_newlines(&raw),
+        encoding,
+        eol,
+    })
+}
+
+/// 按指定编码与行尾写回，正文先按 LF 归一化再转换行尾。
+///
+/// # Errors
+///
+/// 编码不可用或写盘失败时返回 I/O 错误（编码错误映射为 `InvalidData`）。
+pub fn write_text_file(path: &Path, text: &str, encoding: &str, eol: Eol) -> std::io::Result<()> {
+    let payload = eol.encode(&normalize_newlines(text));
+    let bytes = encode_text(&payload, encoding).map_err(std::io::Error::other)?;
+    std::fs::write(path, bytes)
+}
 
 /// 一个打开的文件标签。
 pub struct EditorTab {
@@ -28,6 +149,18 @@ pub struct EditorTab {
     pub pinned: bool,
     /// 已折叠块的 0-based 头行。只在会话内保存；正文变化后失效的项会被忽略。
     pub folded: std::collections::BTreeSet<usize>,
+    /// 文件编码标识（`qraft_runtime::media::text_encoding` 的 9 项之一）。
+    pub encoding: String,
+    /// 上次保存/读取时的编码；与 `encoding` 不同表示待按新编码写回。
+    pub saved_encoding: String,
+    /// 保存时使用的行尾序列。
+    pub eol: Eol,
+    /// 上次保存/读取时的行尾；与 `eol` 不同表示待按新行尾写回。
+    pub saved_eol: Eol,
+    /// 当前标签的缩进方式（Tab / Enter 与状态栏展示共用）。
+    pub indent: IndentSettings,
+    /// 语言模式覆盖；`None` 表示按路径推断。
+    pub language: Option<String>,
 }
 
 impl EditorTab {
@@ -41,11 +174,29 @@ impl EditorTab {
             mtime: None,
             pinned: false,
             folded: std::collections::BTreeSet::new(),
+            encoding: "utf-8".to_string(),
+            saved_encoding: "utf-8".to_string(),
+            eol: Eol::Lf,
+            saved_eol: Eol::Lf,
+            indent: IndentSettings::default(),
+            language: None,
         }
     }
 
+    /// 正文、编码或行尾与上次保存不同即视为脏。
     pub fn dirty(&self, active_text: Option<&str>) -> bool {
-        active_text.map_or(self.text.as_str(), |text| text) != self.saved
+        let text = active_text.map_or(self.text.as_str(), |text| text);
+        text != self.saved || self.encoding != self.saved_encoding || self.eol != self.saved_eol
+    }
+
+    /// 当前标签实际生效的语法语言（覆盖优先，否则按路径推断）。
+    #[must_use]
+    pub fn effective_language(&self) -> Option<&str> {
+        match self.language.as_deref() {
+            Some("plaintext") => None,
+            Some(id) => Some(id),
+            None => language_for(self.path.as_deref()),
+        }
     }
 }
 
@@ -63,6 +214,12 @@ pub struct ClosedTab {
     pub saved: String,
     pub mtime: Option<std::time::SystemTime>,
     pub pinned: bool,
+    pub encoding: String,
+    pub saved_encoding: String,
+    pub eol: Eol,
+    pub saved_eol: Eol,
+    pub indent: IndentSettings,
+    pub language: Option<String>,
 }
 
 /// 位置历史条目：标签 id + 光标字节偏移。
@@ -120,6 +277,9 @@ impl NavHistory {
 }
 
 /// `drafts.json` 单个标签（未保存正文随标签恢复）。
+///
+/// 第三十四轮新增编码 / 行尾 / 缩进 / 语言字段；旧文件缺这些字段时按
+/// `utf-8` / `lf` / 跟随设置 / 按扩展名回退（`Option` 避免覆盖用户显式选择）。
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DraftTab {
@@ -128,6 +288,13 @@ pub struct DraftTab {
     pub text: String,
     pub saved: String,
     pub pinned: bool,
+    pub encoding: Option<String>,
+    pub eol: Option<String>,
+    #[serde(rename = "indentSpaces")]
+    pub indent_spaces: Option<bool>,
+    #[serde(rename = "indentWidth")]
+    pub indent_width: Option<u8>,
+    pub language: Option<String>,
 }
 
 /// `drafts.json` 根结构；单标签正文上限 200k 字符（超出截断并标注）。
@@ -262,21 +429,48 @@ pub fn ensure_restored(app: &mut QraftApp) {
     if !drafts.tabs.is_empty() {
         for draft in drafts.tabs {
             let path = draft.path.as_ref().map(PathBuf::from);
-            let disk = path
-                .as_ref()
-                .and_then(|path| std::fs::read_to_string(path).ok());
-            let (text, saved, mtime) = if let Some(disk) = disk {
-                // 草稿与磁盘不同 = 未保存修改；恢复草稿，脏标记保持。
-                let text = if draft.text.is_empty() {
-                    disk.clone()
+            // 草稿记录的是归一化后的 LF 正文；磁盘按草稿编码重读，避免编码漂移
+            // 让 saved 基准与草稿正文不可比。
+            let disk = path.as_ref().and_then(|path| {
+                read_text_file_with_encoding(path, draft.encoding.as_deref()).ok()
+            });
+            let (text, saved, mtime, eol, encoding, saved_eol, saved_encoding) =
+                if let Some(disk) = disk {
+                    // 草稿与磁盘不同 = 未保存修改；恢复草稿，脏标记保持。
+                    let text = if draft.text.is_empty() {
+                        disk.text.clone()
+                    } else {
+                        draft.text.clone()
+                    };
+                    (
+                        text,
+                        disk.text.clone(),
+                        path.as_ref().and_then(|path| file_mtime(path)),
+                        draft.eol.as_deref().map_or(disk.eol, Eol::from_id),
+                        draft
+                            .encoding
+                            .clone()
+                            .unwrap_or_else(|| disk.encoding.clone()),
+                        disk.eol,
+                        disk.encoding,
+                    )
                 } else {
-                    draft.text.clone()
+                    // 文件被移走/删除时仍保留草稿正文，避免静默丢失。
+                    let encoding = draft
+                        .encoding
+                        .clone()
+                        .unwrap_or_else(|| "utf-8".to_string());
+                    let eol = draft.eol.as_deref().map_or(Eol::Lf, Eol::from_id);
+                    (
+                        draft.text.clone(),
+                        draft.saved.clone(),
+                        None,
+                        eol,
+                        encoding.clone(),
+                        eol,
+                        encoding,
+                    )
                 };
-                (text, disk, path.as_ref().and_then(|path| file_mtime(path)))
-            } else {
-                // 文件被移走/删除时仍保留草稿正文，避免静默丢失。
-                (draft.text.clone(), draft.saved.clone(), None)
-            };
             let id = app.editor.alloc_id();
             let index = app.editor.tabs.len() + 1;
             let name = if path.is_none() {
@@ -293,6 +487,17 @@ pub fn ensure_restored(app: &mut QraftApp) {
                 mtime,
                 pinned: draft.pinned,
                 folded: std::collections::BTreeSet::new(),
+                encoding,
+                saved_encoding,
+                eol,
+                saved_eol,
+                indent: IndentSettings {
+                    insert_spaces: draft
+                        .indent_spaces
+                        .unwrap_or(app.prefs.editor_insert_spaces),
+                    tab_size: draft.indent_width.unwrap_or(app.prefs.editor_tab_size),
+                },
+                language: draft.language,
             });
         }
         app.editor.active = drafts.active.min(app.editor.tabs.len() - 1);
@@ -303,17 +508,18 @@ pub fn ensure_restored(app: &mut QraftApp) {
     let paths = app.prefs.editor_tabs.clone();
     let mut restored = Vec::new();
     for path in &paths {
-        if let Ok(text) = std::fs::read_to_string(path) {
-            restored.push((PathBuf::from(path), text));
+        if let Ok(loaded) = read_text_file(Path::new(path)) {
+            restored.push((PathBuf::from(path), loaded));
         }
     }
     if restored.is_empty() {
         new_tab(app);
         return;
     }
-    for (path, text) in restored {
+    for (path, loaded) in restored {
         let id = app.editor.alloc_id();
-        app.editor.tabs.push(tab_for_path(path, text, id));
+        let indent = default_indent(app);
+        app.editor.tabs.push(tab_for_path(path, loaded, id, indent));
     }
     app.editor.active = app.prefs.editor_active.min(app.editor.tabs.len() - 1);
     load_active_into_state(app);
@@ -372,6 +578,11 @@ pub fn persist_drafts(app: &mut QraftApp) {
                 text,
                 saved: tab.saved.clone(),
                 pinned: tab.pinned,
+                encoding: Some(tab.encoding.clone()),
+                eol: Some(tab.eol.id().to_string()),
+                indent_spaces: Some(tab.indent.insert_spaces),
+                indent_width: Some(tab.indent.tab_size),
+                language: tab.language.clone(),
             }
         })
         .collect();
@@ -453,8 +664,8 @@ pub fn toggle_row(app: &mut QraftApp, path: PathBuf, is_dir: bool) {
         sync_tree_prefs(app);
         return;
     }
-    match std::fs::read_to_string(&path) {
-        Ok(text) => open_path(app, path, text),
+    match read_text_file(&path) {
+        Ok(loaded) => open_loaded(app, path, loaded),
         Err(error) => app.notify_error(
             bi(app.lang, "无法打开文件", "Cannot open file").to_string(),
             error.to_string(),
@@ -574,7 +785,7 @@ pub fn confirm_prompt(app: &mut QraftApp) {
                 |path| {
                     app.editor.tree.expand(&parent);
                     if !is_dir {
-                        open_path(app, path, String::new());
+                        open_path(app, path, "");
                     }
                 },
             )
@@ -697,7 +908,8 @@ fn tree_error(lang: crate::i18n::Lang, error: &str) -> String {
     .to_string()
 }
 
-fn tab_for_path(path: PathBuf, text: String, id: u64) -> EditorTab {
+/// 按标签默认值构造一个已读入的文件标签。
+fn tab_for_path(path: PathBuf, loaded: LoadedText, id: u64, indent: IndentSettings) -> EditorTab {
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
@@ -705,13 +917,19 @@ fn tab_for_path(path: PathBuf, text: String, id: u64) -> EditorTab {
     let mtime = file_mtime(&path);
     EditorTab {
         id,
-        saved: text.clone(),
+        saved: loaded.text.clone(),
         path: Some(path),
         name,
-        text,
+        text: loaded.text,
         mtime,
         pinned: false,
         folded: std::collections::BTreeSet::new(),
+        encoding: loaded.encoding.clone(),
+        saved_encoding: loaded.encoding,
+        eol: loaded.eol,
+        saved_eol: loaded.eol,
+        indent,
+        language: None,
     }
 }
 
@@ -722,8 +940,369 @@ fn file_mtime(path: &Path) -> Option<std::time::SystemTime> {
         .ok()
 }
 
-/// 打开（或聚焦已打开的）文件标签。
-pub fn open_path(app: &mut QraftApp, path: PathBuf, text: String) {
+/// 新建标签使用的默认缩进（设置页可改，标签内菜单可覆盖）。
+#[must_use]
+pub fn default_indent(app: &QraftApp) -> IndentSettings {
+    IndentSettings {
+        insert_spaces: app.prefs.editor_insert_spaces,
+        tab_size: app.prefs.editor_tab_size.clamp(1, 8),
+    }
+}
+
+/// 一个语言选项：(id, 中文名, 英文名)。
+pub type LanguageOption = (&'static str, &'static str, &'static str);
+
+/// 一个语言分组：(中文名, 英文名, 选项列表)。
+pub type LanguageGroup = (&'static str, &'static str, &'static [LanguageOption]);
+
+/// 状态栏「语言模式」分组（只保留 rune-kit 有词法分析器的语言）。
+///
+/// 平铺 40 项会超出 800px 窗口高度，按用途分三组走二级菜单；根菜单只留
+/// 「跟随扩展名」+ 三个分组。
+pub const LANGUAGE_GROUPS: &[LanguageGroup] = &[
+    (
+        "常用",
+        "Common",
+        &[
+            ("plaintext", "纯文本", "Plain text"),
+            ("json", "JSON", "JSON"),
+            ("yaml", "YAML", "YAML"),
+            ("sql", "SQL", "SQL"),
+            ("html", "HTML", "HTML"),
+            ("css", "CSS", "CSS"),
+            ("javascript", "JavaScript", "JavaScript"),
+            ("typescript", "TypeScript", "TypeScript"),
+            ("markdown", "Markdown", "Markdown"),
+            ("xml", "XML", "XML"),
+        ],
+    ),
+    (
+        "编程语言",
+        "Programming",
+        &[
+            ("rust", "Rust", "Rust"),
+            ("go", "Go", "Go"),
+            ("python", "Python", "Python"),
+            ("java", "Java", "Java"),
+            ("c", "C", "C"),
+            ("cpp", "C++", "C++"),
+            ("csharp", "C#", "C#"),
+            ("php", "PHP", "PHP"),
+            ("swift", "Swift", "Swift"),
+            ("kotlin", "Kotlin", "Kotlin"),
+            ("dart", "Dart", "Dart"),
+            ("ruby", "Ruby", "Ruby"),
+            ("lua", "Lua", "Lua"),
+            ("r", "R", "R"),
+            ("perl", "Perl", "Perl"),
+            ("scala", "Scala", "Scala"),
+            ("fsharp", "F#", "F#"),
+            ("julia", "Julia", "Julia"),
+            ("clojure", "Clojure", "Clojure"),
+            ("elixir", "Elixir", "Elixir"),
+        ],
+    ),
+    (
+        "配置与脚本",
+        "Config & scripts",
+        &[
+            ("shell", "Shell", "Shell"),
+            ("powershell", "PowerShell", "PowerShell"),
+            ("cmd", "Batch", "Batch"),
+            ("dockerfile", "Dockerfile", "Dockerfile"),
+            ("graphql", "GraphQL", "GraphQL"),
+            ("hcl", "Terraform", "Terraform"),
+            ("protobuf", "Protocol Buffers", "Protocol Buffers"),
+            ("pascal", "Pascal", "Pascal"),
+            ("diff", "Diff", "Diff"),
+        ],
+    ),
+];
+
+/// 状态栏「文件编码」列表（与 `text_encoding::ENCODING_IDS` 同序）。
+pub const ENCODING_OPTIONS: &[(&str, &str, &str)] = &[
+    ("utf-8", "UTF-8", "UTF-8"),
+    ("utf-8-bom", "UTF-8 BOM", "UTF-8 BOM"),
+    ("gb18030", "GB18030 (GBK)", "GB18030 (GBK)"),
+    ("big5", "Big5 (繁体中文)", "Big5 (Traditional Chinese)"),
+    ("shift_jis", "Shift-JIS (日语)", "Shift-JIS (Japanese)"),
+    ("euc-kr", "EUC-KR (韩语)", "EUC-KR (Korean)"),
+    (
+        "windows-1252",
+        "Windows-1252 (Latin-1)",
+        "Windows-1252 (Latin-1)",
+    ),
+    ("utf-16le", "UTF-16 LE", "UTF-16 LE"),
+    ("utf-16be", "UTF-16 BE", "UTF-16 BE"),
+];
+
+/// 活动标签实际生效的语法语言（覆盖优先，否则按路径推断）。
+#[must_use]
+pub fn active_language(app: &QraftApp) -> Option<&str> {
+    app.editor
+        .active_tab()
+        .and_then(EditorTab::effective_language)
+}
+
+/// 状态栏「语言」文案：覆盖值优先，否则按路径推断，未知显示「纯文本」。
+#[must_use]
+pub fn active_language_label(app: &QraftApp, lang: crate::i18n::Lang) -> String {
+    let id = app
+        .editor
+        .active_tab()
+        .and_then(EditorTab::effective_language)
+        .unwrap_or("plaintext");
+    let id = match id {
+        "zsh" => "shell",
+        other => other,
+    };
+    LANGUAGE_GROUPS
+        .iter()
+        .flat_map(|(_, _, items)| items.iter())
+        .find(|(value, _, _)| *value == id)
+        .map_or_else(
+            || id.to_string(),
+            |(_, zh, en)| bi(lang, zh, en).to_string(),
+        )
+}
+
+/// 修改活动标签的保存编码（不立即写盘）。
+pub fn set_encoding(app: &mut QraftApp, encoding: &str) {
+    if let Some(tab) = app.editor.tabs.get_mut(app.editor.active) {
+        tab.encoding = encoding.to_string();
+    }
+}
+
+/// 修改活动标签的保存行尾（正文保持 LF，保存时转换）。
+pub fn set_eol(app: &mut QraftApp, eol: Eol) {
+    if let Some(tab) = app.editor.tabs.get_mut(app.editor.active) {
+        tab.eol = eol;
+    }
+}
+
+/// 修改活动标签的缩进方式。
+pub fn set_indent(app: &mut QraftApp, indent: IndentSettings) {
+    if let Some(tab) = app.editor.tabs.get_mut(app.editor.active) {
+        tab.indent = indent;
+    }
+}
+
+/// 设置活动标签的语言覆盖；`"plaintext"` 表示显式纯文本，`"auto"` 清除覆盖。
+pub fn set_language(app: &mut QraftApp, language: &str) {
+    if let Some(tab) = app.editor.tabs.get_mut(app.editor.active) {
+        tab.language = match language {
+            "auto" => None,
+            id => Some(id.to_string()),
+        };
+    }
+}
+
+/// 用指定编码重新读取活动文件；有未保存修改时拒绝，避免静默丢弃。
+///
+/// # Errors
+///
+/// 无磁盘路径、标签有未保存修改或读取失败时返回已本地化的提示。
+pub fn reopen_with_encoding(app: &mut QraftApp, encoding: &str) -> Result<(), String> {
+    let index = app.editor.active;
+    let Some(path) = app.editor.tabs.get(index).and_then(|tab| tab.path.clone()) else {
+        return Err(bi(
+            app.lang,
+            "未保存到磁盘，无法通过编码重新打开",
+            "Not saved to disk; cannot reopen with an encoding",
+        )
+        .to_string());
+    };
+    let text = current_text(app);
+    if app.editor.tabs[index].saved != text {
+        return Err(bi(
+            app.lang,
+            "标签有未保存修改，请先保存或放弃修改",
+            "The tab has unsaved changes; save or discard them first",
+        )
+        .to_string());
+    }
+    let loaded =
+        read_text_file_with_encoding(&path, Some(encoding)).map_err(|error| error.to_string())?;
+    if let Some(tab) = app.editor.tabs.get_mut(index) {
+        tab.text.clone_from(&loaded.text);
+        tab.saved.clone_from(&loaded.text);
+        tab.encoding.clone_from(&loaded.encoding);
+        tab.saved_encoding.clone_from(&loaded.encoding);
+        tab.eol = loaded.eol;
+        tab.saved_eol = loaded.eol;
+        tab.mtime = file_mtime(&path);
+    }
+    let state = app.tool_state("text_editor");
+    state.input = TextEdit::new(loaded.text);
+    state.file = Some(path);
+    Ok(())
+}
+
+/// 按指定编码立即保存活动文件（未落在磁盘上的标签拒绝）。
+///
+/// # Errors
+///
+/// 无磁盘路径或写盘失败时返回已本地化的提示。
+pub fn save_with_encoding(app: &mut QraftApp, encoding: &str) -> Result<(), String> {
+    let index = app.editor.active;
+    let Some(path) = app.editor.tabs.get(index).and_then(|tab| tab.path.clone()) else {
+        return Err(bi(
+            app.lang,
+            "未保存到磁盘，无法通过编码保存",
+            "Not saved to disk; cannot save with an encoding",
+        )
+        .to_string());
+    };
+    if let Some(tab) = app.editor.tabs.get_mut(index) {
+        tab.encoding = encoding.to_string();
+    }
+    let text = current_text(app);
+    write_tab_text(app, index, &path, &text).map_err(|error| error.to_string())?;
+    if let Some(tab) = app.editor.tabs.get_mut(index) {
+        tab.saved.clone_from(&text);
+        tab.saved_encoding.clone_from(&tab.encoding);
+        tab.saved_eol = tab.eol;
+        tab.mtime = file_mtime(&path);
+    }
+    Ok(())
+}
+
+/// 从正文前 1000 行推断缩进：Tab 行更多则用 Tab，否则取最常见的空格宽度。
+#[must_use]
+pub fn detect_indentation(text: &str) -> IndentSettings {
+    const SAMPLE_LINES: usize = 1_000;
+    let mut tabs = 0usize;
+    let mut widths = [0usize; 9];
+    for line in text.lines().take(SAMPLE_LINES) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let prefix_len = line.len() - line.trim_start_matches([' ', '\t']).len();
+        if prefix_len == 0 {
+            continue;
+        }
+        let prefix = &line[..prefix_len];
+        if prefix.contains('\t') {
+            tabs += 1;
+        } else if (1..=8).contains(&prefix_len) {
+            widths[prefix_len] += 1;
+        }
+    }
+    let spaces: usize = widths.iter().sum();
+    if tabs > spaces {
+        return IndentSettings {
+            insert_spaces: false,
+            tab_size: 4,
+        };
+    }
+    let tab_size = widths
+        .iter()
+        .enumerate()
+        .skip(1)
+        .max_by_key(|(_, count)| **count)
+        .filter(|(_, count)| **count > 0)
+        .map_or(4, |(width, _)| width as u8);
+    IndentSettings {
+        insert_spaces: true,
+        tab_size,
+    }
+}
+
+/// 把每行前导空白转换成目标缩进方式；行内空白不动。
+#[must_use]
+pub fn convert_indentation(text: &str, indent: IndentSettings) -> String {
+    let tab_size = usize::from(indent.tab_size.max(1));
+    text.split('\n')
+        .map(|line| {
+            let prefix_len = line.len() - line.trim_start_matches([' ', '\t']).len();
+            if prefix_len == 0 {
+                return line.to_string();
+            }
+            let columns: usize = line[..prefix_len]
+                .chars()
+                .map(|ch| if ch == '\t' { tab_size } else { 1 })
+                .sum();
+            let replacement = if indent.insert_spaces {
+                " ".repeat(columns)
+            } else {
+                format!(
+                    "{}{}",
+                    "\t".repeat(columns / tab_size),
+                    " ".repeat(columns % tab_size)
+                )
+            };
+            format!("{replacement}{}", &line[prefix_len..])
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 去掉每行行尾空格与 Tab。
+#[must_use]
+pub fn trim_trailing_whitespace(text: &str) -> String {
+    text.split('\n')
+        .map(|line| line.trim_end_matches([' ', '\t']))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 用新正文替换活动标签内容（缩进转换 / 裁剪行尾共用）。
+fn replace_active_text(app: &mut QraftApp, text: String) {
+    let state = app.tool_state("text_editor");
+    state.input = TextEdit::new(text);
+    mark_dirty(app);
+}
+
+/// 从正文检测缩进并应用到活动标签。
+pub fn detect_indent_from_content(app: &mut QraftApp) {
+    let indent = detect_indentation(&current_text(app));
+    set_indent(app, indent);
+}
+
+/// 把活动标签前导空白转换成空格 / Tab。
+pub fn convert_active_indent(app: &mut QraftApp, to_spaces: bool) {
+    let indent = app
+        .editor
+        .active_tab()
+        .map_or_else(IndentSettings::default, |tab| tab.indent);
+    let text = convert_indentation(
+        &current_text(app),
+        IndentSettings {
+            insert_spaces: to_spaces,
+            ..indent
+        },
+    );
+    replace_active_text(app, text);
+    set_indent(
+        app,
+        IndentSettings {
+            insert_spaces: to_spaces,
+            ..indent
+        },
+    );
+}
+
+/// 裁剪活动标签每行行尾空白。
+pub fn trim_active_trailing(app: &mut QraftApp) {
+    let text = trim_trailing_whitespace(&current_text(app));
+    replace_active_text(app, text);
+}
+
+/// 打开（或聚焦已打开的）文件标签；正文按 UTF-8 / LF 处理。
+pub fn open_path(app: &mut QraftApp, path: PathBuf, text: &str) {
+    open_loaded(
+        app,
+        path,
+        LoadedText {
+            text: normalize_newlines(text),
+            encoding: "utf-8".to_string(),
+            eol: Eol::Lf,
+        },
+    );
+}
+
+/// 打开带编码 / 行尾元数据的文件标签（编码探测或指定编码读取后调用）。
+pub fn open_loaded(app: &mut QraftApp, path: PathBuf, loaded: LoadedText) {
     stash_active(app);
     if let Some(index) = app
         .editor
@@ -744,7 +1323,9 @@ pub fn open_path(app: &mut QraftApp, path: PathBuf, text: String) {
     }
     record_nav(app);
     let id = app.editor.alloc_id();
-    app.editor.tabs.push(tab_for_path(path, text.clone(), id));
+    let indent = default_indent(app);
+    let text = loaded.text.clone();
+    app.editor.tabs.push(tab_for_path(path, loaded, id, indent));
     app.editor.active = app.editor.tabs.len() - 1;
     let path = app.editor.tabs[app.editor.active].path.clone();
     let state = app.tool_state("text_editor");
@@ -771,9 +1352,10 @@ pub fn new_tab(app: &mut QraftApp) {
     record_nav(app);
     let index = app.editor.tabs.len() + 1;
     let id = app.editor.alloc_id();
-    app.editor
-        .tabs
-        .push(EditorTab::untitled(id, index, app.lang));
+    let indent = default_indent(app);
+    let mut tab = EditorTab::untitled(id, index, app.lang);
+    tab.indent = indent;
+    app.editor.tabs.push(tab);
     app.editor.active = app.editor.tabs.len() - 1;
     let state = app.tool_state("text_editor");
     state.input = TextEdit::new("");
@@ -1111,6 +1693,14 @@ fn advance_close_plan(app: &mut QraftApp) {
     }
 }
 
+/// 按标签的编码与行尾写回正文。
+fn write_tab_text(app: &QraftApp, index: usize, path: &Path, text: &str) -> std::io::Result<()> {
+    let Some(tab) = app.editor.tabs.get(index) else {
+        return Err(std::io::Error::other("editor tab is missing"));
+    };
+    write_text_file(path, text, &tab.encoding, tab.eol)
+}
+
 /// 保存指定标签（右键菜单）；活动标签走完整保存流程。
 pub fn save_tab(app: &mut QraftApp, tx: &mut Tx, tab_id: u64) -> bool {
     let Some(index) = app.editor.tabs.iter().position(|tab| tab.id == tab_id) else {
@@ -1136,7 +1726,7 @@ pub fn save_tab(app: &mut QraftApp, tx: &mut Tx, tab_id: u64) -> bool {
         );
         return false;
     }
-    if let Err(error) = std::fs::write(&path, &text) {
+    if let Err(error) = write_tab_text(app, index, &path, &text) {
         app.notify_error(
             bi(app.lang, "保存失败", "Save failed").to_string(),
             error.to_string(),
@@ -1145,6 +1735,8 @@ pub fn save_tab(app: &mut QraftApp, tx: &mut Tx, tab_id: u64) -> bool {
     }
     if let Some(tab) = app.editor.tabs.get_mut(index) {
         tab.saved = text;
+        tab.saved_encoding.clone_from(&tab.encoding);
+        tab.saved_eol = tab.eol;
         tab.mtime = file_mtime(&path);
     }
     app.notify(
@@ -1180,7 +1772,7 @@ pub fn save_all(app: &mut QraftApp, tx: &mut Tx) {
             blocked += 1;
             continue;
         }
-        if let Err(error) = std::fs::write(&path, &text) {
+        if let Err(error) = write_tab_text(app, index, &path, &text) {
             app.notify_error(
                 bi(app.lang, "保存失败", "Save failed").to_string(),
                 format!("{}: {error}", path.display()),
@@ -1189,6 +1781,8 @@ pub fn save_all(app: &mut QraftApp, tx: &mut Tx) {
         }
         if let Some(tab) = app.editor.tabs.get_mut(index) {
             tab.saved = text;
+            tab.saved_encoding.clone_from(&tab.encoding);
+            tab.saved_eol = tab.eol;
             tab.mtime = file_mtime(&path);
         }
         saved += 1;
@@ -1240,6 +1834,12 @@ pub fn reopen_closed(app: &mut QraftApp) -> bool {
         mtime: closed.mtime,
         pinned: closed.pinned,
         folded: std::collections::BTreeSet::new(),
+        encoding: closed.encoding,
+        saved_encoding: closed.saved_encoding,
+        eol: closed.eol,
+        saved_eol: closed.saved_eol,
+        indent: closed.indent,
+        language: closed.language,
     });
     app.editor.active = app.editor.tabs.len() - 1;
     let path = app.editor.tabs[app.editor.active].path.clone();
@@ -1279,7 +1879,7 @@ pub fn save_and_close(app: &mut QraftApp, tx: &mut Tx) {
             );
             return;
         }
-        if let Err(error) = std::fs::write(&path, &text) {
+        if let Err(error) = write_tab_text(app, index, &path, &text) {
             app.editor.pending_close = Some(index);
             app.notify_error(
                 bi(app.lang, "保存失败", "Save failed").to_string(),
@@ -1289,6 +1889,8 @@ pub fn save_and_close(app: &mut QraftApp, tx: &mut Tx) {
         }
         if let Some(tab) = app.editor.tabs.get_mut(index) {
             tab.saved = text;
+            tab.saved_encoding.clone_from(&tab.encoding);
+            tab.saved_eol = tab.eol;
             tab.mtime = file_mtime(&path);
         }
         close_tab(app, index);
@@ -1313,7 +1915,7 @@ pub fn save_and_close(app: &mut QraftApp, tx: &mut Tx) {
             if index >= app.editor.tabs.len() {
                 return;
             }
-            if let Err(error) = std::fs::write(&path, &text) {
+            if let Err(error) = write_tab_text(app, index, &path, &text) {
                 app.editor.pending_close = Some(index);
                 app.notify_error(
                     bi(app.lang, "保存失败", "Save failed").to_string(),
@@ -1328,6 +1930,8 @@ pub fn save_and_close(app: &mut QraftApp, tx: &mut Tx) {
                     |name| name.to_string_lossy().into_owned(),
                 );
                 tab.saved = text;
+                tab.saved_encoding.clone_from(&tab.encoding);
+                tab.saved_eol = tab.eol;
                 tab.mtime = file_mtime(&path);
             }
             close_tab(app, index);
@@ -1373,6 +1977,12 @@ pub fn close_tab(app: &mut QraftApp, index: usize) -> bool {
             saved: tab.saved.clone(),
             mtime: tab.mtime,
             pinned: tab.pinned,
+            encoding: tab.encoding.clone(),
+            saved_encoding: tab.saved_encoding.clone(),
+            eol: tab.eol,
+            saved_eol: tab.saved_eol,
+            indent: tab.indent,
+            language: tab.language.clone(),
         }
     };
     app.editor.closed.push(closed);
@@ -1416,8 +2026,8 @@ fn save_conflict(app: &QraftApp, index: usize) -> Option<PathBuf> {
     if current == Some(expected) {
         return None;
     }
-    match std::fs::read_to_string(&path) {
-        Ok(disk) if disk != tab.saved => Some(path),
+    match read_text_file_with_encoding(&path, Some(&tab.saved_encoding)) {
+        Ok(disk) if disk.text != tab.saved => Some(path),
         Ok(_) => None,
         Err(_) => Some(path),
     }
@@ -1441,7 +2051,7 @@ pub fn save_active(app: &mut QraftApp, tx: &mut Tx) {
             );
             return;
         }
-        if let Err(error) = std::fs::write(&path, &text) {
+        if let Err(error) = write_tab_text(app, app.editor.active, &path, &text) {
             app.notify_error(
                 bi(app.lang, "保存失败", "Save failed").to_string(),
                 error.to_string(),
@@ -1450,6 +2060,8 @@ pub fn save_active(app: &mut QraftApp, tx: &mut Tx) {
         }
         if let Some(tab) = app.editor.tabs.get_mut(app.editor.active) {
             tab.saved.clone_from(&text);
+            tab.saved_encoding.clone_from(&tab.encoding);
+            tab.saved_eol = tab.eol;
             tab.mtime = file_mtime(&path);
         }
         app.notify(
@@ -1467,7 +2079,7 @@ pub fn save_active(app: &mut QraftApp, tx: &mut Tx) {
     tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
         if let Ok(Some(path)) = result {
             let text = current_text(app);
-            if let Err(error) = std::fs::write(&path, &text) {
+            if let Err(error) = write_tab_text(app, app.editor.active, &path, &text) {
                 app.notify_error(
                     bi(app.lang, "保存失败", "Save failed").to_string(),
                     error.to_string(),
@@ -1481,6 +2093,8 @@ pub fn save_active(app: &mut QraftApp, tx: &mut Tx) {
                     |name| name.to_string_lossy().into_owned(),
                 );
                 tab.saved = text;
+                tab.saved_encoding.clone_from(&tab.encoding);
+                tab.saved_eol = tab.eol;
                 tab.mtime = file_mtime(&path);
             }
             sync_prefs(app);
@@ -1503,7 +2117,7 @@ pub fn save_as(app: &QraftApp, tx: &mut Tx) {
     tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
         if let Ok(Some(path)) = result {
             let text = current_text(app);
-            if let Err(error) = std::fs::write(&path, &text) {
+            if let Err(error) = write_tab_text(app, app.editor.active, &path, &text) {
                 app.notify_error(
                     bi(app.lang, "保存失败", "Save failed").to_string(),
                     error.to_string(),
@@ -1517,6 +2131,8 @@ pub fn save_as(app: &QraftApp, tx: &mut Tx) {
                     |name| name.to_string_lossy().into_owned(),
                 );
                 tab.saved = text;
+                tab.saved_encoding.clone_from(&tab.encoding);
+                tab.saved_eol = tab.eol;
                 tab.mtime = file_mtime(&path);
             }
             sync_prefs(app);
@@ -2365,8 +2981,9 @@ pub fn poll_external(app: &mut QraftApp) -> bool {
             continue;
         }
         let saved = app.editor.tabs[index].saved.clone();
-        match std::fs::read_to_string(&path) {
-            Ok(disk) if disk == saved => {
+        let saved_encoding = app.editor.tabs[index].saved_encoding.clone();
+        match read_text_file_with_encoding(&path, Some(&saved_encoding)) {
+            Ok(disk) if disk.text == saved => {
                 // 只有时间戳变化（touch / 保存事件）：接受新 mtime，不打扰用户。
                 app.editor.tabs[index].mtime = mtime;
             }
@@ -2398,15 +3015,19 @@ pub fn reload_external(app: &mut QraftApp) {
     if index != app.editor.active {
         switch(app, index);
     }
-    match std::fs::read_to_string(&path) {
-        Ok(text) => {
+    match read_text_file(&path) {
+        Ok(loaded) => {
             if let Some(tab) = app.editor.tabs.get_mut(index) {
-                tab.text.clone_from(&text);
-                tab.saved.clone_from(&text);
+                tab.text.clone_from(&loaded.text);
+                tab.saved.clone_from(&loaded.text);
+                tab.encoding.clone_from(&loaded.encoding);
+                tab.saved_encoding.clone_from(&loaded.encoding);
+                tab.eol = loaded.eol;
+                tab.saved_eol = loaded.eol;
                 tab.mtime = file_mtime(&path);
             }
             let state = app.tool_state("text_editor");
-            state.input = TextEdit::new(text);
+            state.input = TextEdit::new(loaded.text);
             state.file = Some(path);
         }
         Err(error) => app.notify_error(
@@ -2434,6 +3055,220 @@ pub fn ignore_external(app: &mut QraftApp) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "qraft-rune-editor-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn newline_normalization_keeps_lf_and_folds_crlf() {
+        assert_eq!(normalize_newlines("a\nb"), "a\nb");
+        assert_eq!(normalize_newlines("a\r\nb"), "a\nb");
+        assert_eq!(normalize_newlines("a\rb"), "a\nb");
+        assert_eq!(Eol::Crlf.encode("a\nb"), "a\r\nb");
+        assert_eq!(Eol::Lf.encode("a\nb"), "a\nb");
+        assert_eq!(Eol::from_id("CRLF"), Eol::Crlf);
+        assert_eq!(Eol::from_id("unknown"), Eol::Lf);
+        assert_eq!(Eol::Crlf.id(), "crlf");
+    }
+
+    #[test]
+    fn read_text_file_detects_gb18030_and_crlf() {
+        let dir = temp_dir("gb18030");
+        let path = dir.join("gb.txt");
+        let bytes = encode_text("第一行\r\n第二行", "gb18030").expect("encode");
+        std::fs::write(&path, bytes).expect("write");
+
+        let loaded = read_text_file(&path).expect("read");
+        assert_eq!(loaded.text, "第一行\n第二行");
+        assert_eq!(loaded.encoding, "gb18030");
+        assert_eq!(loaded.eol, Eol::Crlf);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn read_text_file_detects_utf16_bom_and_strips_bom() {
+        let dir = temp_dir("utf16");
+        let path = dir.join("utf16.txt");
+        let bytes = encode_text("hello\nworld", "utf-16le").expect("encode");
+        assert_eq!(&bytes[..2], &[0xFF, 0xFE], "utf-16le writes a BOM");
+        std::fs::write(&path, bytes).expect("write");
+
+        let loaded = read_text_file(&path).expect("read");
+        assert_eq!(loaded.text, "hello\nworld");
+        assert_eq!(loaded.encoding, "utf-16le");
+        assert_eq!(loaded.eol, Eol::Lf);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn write_text_file_round_trips_encoding_and_eol() {
+        let dir = temp_dir("roundtrip");
+        let path = dir.join("bom-crlf.txt");
+        write_text_file(&path, "a\nb", "utf-8-bom", Eol::Crlf).expect("write");
+        let bytes = std::fs::read(&path).expect("read bytes");
+        assert_eq!(&bytes[..3], &[0xEF, 0xBB, 0xBF], "utf-8-bom prefix");
+        assert!(
+            bytes
+                .windows(2)
+                .any(|pair| pair[0] == b'\r' && pair[1] == b'\n')
+        );
+
+        let loaded = read_text_file(&path).expect("read");
+        assert_eq!(loaded.text, "a\nb");
+        assert_eq!(loaded.encoding, "utf-8-bom");
+        assert_eq!(loaded.eol, Eol::Crlf);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn old_drafts_without_encoding_fields_parse_with_defaults() {
+        let draft: DraftTab = serde_json::from_str(
+            r#"{"path":null,"name":"x","text":"a","saved":"a","pinned":false}"#,
+        )
+        .expect("parse old draft");
+        assert!(draft.encoding.is_none());
+        assert!(draft.eol.is_none());
+        assert!(draft.indent_spaces.is_none());
+        assert!(draft.indent_width.is_none());
+        assert!(draft.language.is_none());
+    }
+
+    #[test]
+    fn indentation_detection_and_conversion_follow_content() {
+        let spaces = detect_indentation("fn main() {\n    let x = 1;\n    let y = 2;\n}");
+        assert_eq!(
+            spaces,
+            IndentSettings {
+                insert_spaces: true,
+                tab_size: 4
+            }
+        );
+        let tabs = detect_indentation("fn main() {\n\tlet x = 1;\n\tlet y = 2;\n}");
+        assert!(!tabs.insert_spaces);
+
+        let converted = convert_indentation(
+            "a\n    b\n\tc",
+            IndentSettings {
+                insert_spaces: false,
+                tab_size: 4,
+            },
+        );
+        assert_eq!(converted, "a\n\tb\n\tc");
+        let back = convert_indentation(
+            &converted,
+            IndentSettings {
+                insert_spaces: true,
+                tab_size: 4,
+            },
+        );
+        assert_eq!(back, "a\n    b\n    c");
+        assert_eq!(trim_trailing_whitespace("a  \nb\t\nc \t"), "a\nb\nc");
+    }
+
+    #[test]
+    fn dirty_tracks_encoding_and_eol_changes() {
+        let dir = temp_dir("dirty-meta");
+        let path = dir.join("a.txt");
+        std::fs::write(&path, "a").expect("write");
+        let loaded = LoadedText {
+            text: "a".to_string(),
+            encoding: "utf-8".to_string(),
+            eol: Eol::Lf,
+        };
+        let mut tab = tab_for_path(
+            path,
+            loaded,
+            1,
+            IndentSettings {
+                insert_spaces: true,
+                tab_size: 2,
+            },
+        );
+        assert!(!tab.dirty(Some("a")));
+        tab.encoding = "utf-8-bom".to_string();
+        assert!(tab.dirty(Some("a")), "encoding change is dirty");
+        tab.encoding = "utf-8".to_string();
+        tab.eol = Eol::Crlf;
+        assert!(tab.dirty(Some("a")), "eol change is dirty");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn language_override_plaintext_wins_over_extension() {
+        let dir = temp_dir("language");
+        let path = dir.join("main.rs");
+        std::fs::write(&path, "fn main() {}").expect("write");
+        let loaded = LoadedText {
+            text: "fn main() {}".to_string(),
+            encoding: "utf-8".to_string(),
+            eol: Eol::Lf,
+        };
+        let mut tab = tab_for_path(
+            path,
+            loaded,
+            1,
+            IndentSettings {
+                insert_spaces: true,
+                tab_size: 2,
+            },
+        );
+        assert_eq!(tab.effective_language(), Some("rust"));
+        tab.language = Some("plaintext".to_string());
+        assert_eq!(tab.effective_language(), None);
+        tab.language = Some("python".to_string());
+        assert_eq!(tab.effective_language(), Some("python"));
+        tab.language = None;
+        assert_eq!(tab.effective_language(), Some("rust"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn save_with_encoding_writes_selected_codec() {
+        let dir = temp_dir("save-encoding");
+        let path = dir.join("gb.txt");
+        std::fs::write(&path, "hello").expect("write");
+        let loaded = read_text_file(&path).expect("read");
+        let mut app = crate::app::QraftApp::default();
+        let indent = default_indent(&app);
+        app.editor
+            .tabs
+            .push(tab_for_path(path.clone(), loaded, 1, indent));
+        app.editor.active = 0;
+        app.tool_state("text_editor").input = TextEdit::new("hello 世界".to_string());
+
+        save_with_encoding(&mut app, "gb18030").expect("save gb18030");
+        let bytes = std::fs::read(&path).expect("read bytes");
+        assert_eq!(detect_encoding(&bytes), "gb18030");
+        assert_eq!(decode_text(&bytes, "gb18030"), "hello 世界");
+        assert!(!app.editor.tabs[0].dirty(Some("hello 世界")));
+        assert_eq!(app.editor.tabs[0].saved_encoding, "gb18030");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn language_and_encoding_options_are_unique() {
+        let mut ids = std::collections::BTreeSet::new();
+        for (_, _, options) in LANGUAGE_GROUPS {
+            for (id, _, _) in *options {
+                assert!(ids.insert(*id), "duplicate language id: {id}");
+            }
+        }
+        assert!(ids.contains("plaintext"));
+        let mut encodings = std::collections::BTreeSet::new();
+        for (id, _, _) in ENCODING_OPTIONS {
+            assert!(encodings.insert(*id), "duplicate encoding id: {id}");
+            assert!(is_supported_encoding(id));
+        }
+    }
 
     #[test]
     fn list_index_in_picks_nearest_row_center() {
@@ -2657,6 +3492,12 @@ mod tests {
             mtime: Some(std::time::UNIX_EPOCH),
             pinned: false,
             folded: std::collections::BTreeSet::new(),
+            encoding: "utf-8".to_string(),
+            saved_encoding: "utf-8".to_string(),
+            eol: Eol::Lf,
+            saved_eol: Eol::Lf,
+            indent: IndentSettings::default(),
+            language: None,
         });
         // 外部改写：内容与上次保存不同 → 冲突。
         std::fs::write(&path, "external").expect("rewrite");

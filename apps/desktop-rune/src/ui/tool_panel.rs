@@ -6,15 +6,16 @@
 use rune::{El, FileDialogOptions, Key, KeyEvent, LineFill, ScrollSpec, TextStyle, Tx, col, row};
 use rune_kit::shell::SplitPane;
 use rune_kit::{
-    Kit, Menu, MenuItem, NumberField, Progress, ScrollBar as _, SegmentedControl, Select, Switch,
-    TextArea, TextInput,
+    Kit, Menu, MenuEntry, MenuItem, NumberField, Progress, ScrollBar as _, SegmentedControl,
+    Select, Switch, TextArea, TextInput,
 };
 
-use crate::app::QraftApp;
+use crate::app::{EditorMenu, QraftApp};
 use crate::catalog::icons;
 use crate::i18n::{Lang, bi};
 use crate::logic::text_ops;
 use crate::theme::Theme;
+use crate::tools::editor::{ENCODING_OPTIONS, Eol, IndentSettings, LANGUAGE_GROUPS};
 use crate::tools::{self, Preview, ToolState, fields, stats};
 use crate::ui::{self, glyph};
 
@@ -881,6 +882,384 @@ fn status_bar(stats: tools::EditorStats, theme: &Theme, lang: Lang) -> El {
         .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
         .child(
             rune::text(text)
+                .font(TextStyle::new(12.0, 400.0))
+                .color(theme.muted_foreground),
+        )
+}
+
+/// 关闭编辑器状态栏的全部菜单与子菜单。
+fn close_editor_menus(app: &mut QraftApp) {
+    app.editor_menu = None;
+    app.editor_encoding_reopen_open = false;
+    app.editor_encoding_save_open = false;
+    app.editor_indent_width_open = false;
+    app.editor_language_group = None;
+}
+
+/// 打开 / 收起指定状态栏菜单（同一时间只开一个）。
+fn toggle_editor_menu(app: &mut QraftApp, menu: crate::app::EditorMenu) {
+    let same = app.editor_menu == Some(menu);
+    close_editor_menus(app);
+    if !same {
+        app.editor_menu = Some(menu);
+    }
+}
+
+/// 状态栏文本徽标（Menu 触发器）；样式与 Monaco 状态栏条目一致。
+fn status_badge(label: String, theme: &Theme) -> El {
+    row()
+        .h(20.0)
+        .px(6.0)
+        .center()
+        .radius(3.0)
+        .hover(theme.foreground.alpha(0.06))
+        .cursor(rune::Cursor::Pointer)
+        .child(
+            rune::text(label)
+                .font(TextStyle::new(11.5, 400.0))
+                .color(theme.muted_foreground),
+        )
+}
+
+/// 编码菜单条目（直接切换 / 重新打开 / 保存共用）。
+fn encoding_entries(
+    lang: Lang,
+    current: &str,
+    action: fn(&mut QraftApp, &'static str),
+) -> Vec<MenuEntry> {
+    ENCODING_OPTIONS
+        .iter()
+        .map(|(id, zh, en)| {
+            let id = *id;
+            MenuEntry::item(
+                MenuItem::new(bi(lang, zh, en))
+                    .checked(id == current)
+                    .on_select(move |app: &mut QraftApp| {
+                        action(app, id);
+                        close_editor_menus(app);
+                    }),
+            )
+        })
+        .collect()
+}
+
+/// 「通过编码重新打开」的落地与错误提示。
+fn reopen_encoding(app: &mut QraftApp, encoding: &'static str) {
+    match crate::tools::editor::reopen_with_encoding(app, encoding) {
+        Ok(()) => app.notify(
+            bi(app.lang, "已重新打开", "Reopened").to_string(),
+            bi(
+                app.lang,
+                "按所选编码重新读取文件",
+                "File re-read with the selected encoding",
+            )
+            .to_string(),
+        ),
+        Err(message) => app.notify_error(
+            bi(app.lang, "重新打开失败", "Reopen failed").to_string(),
+            message,
+        ),
+    }
+}
+
+/// 「通过编码保存」的落地与错误提示。
+fn save_encoding(app: &mut QraftApp, encoding: &'static str) {
+    match crate::tools::editor::save_with_encoding(app, encoding) {
+        Ok(()) => app.notify(
+            bi(app.lang, "已保存", "Saved").to_string(),
+            bi(
+                app.lang,
+                "已按所选编码写回",
+                "Saved with the selected encoding",
+            )
+            .to_string(),
+        ),
+        Err(message) => {
+            app.notify_error(bi(app.lang, "保存失败", "Save failed").to_string(), message);
+        }
+    }
+}
+
+/// 编辑器状态栏：左侧编码 / 行尾 / 缩进 / 语言菜单，右侧光标与字符统计。
+fn editor_status_bar(
+    app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    layers: &mut Vec<El>,
+) -> El {
+    let Some(tab) = app.editor.active_tab() else {
+        return status_bar(stats(&state.input), theme, lang);
+    };
+    let encoding = tab.encoding.clone();
+    let eol = tab.eol;
+    let indent = tab.indent;
+    let language = tab.language.clone();
+    let has_path = tab.path.is_some();
+    let encoding_label = ENCODING_OPTIONS
+        .iter()
+        .find(|(id, _, _)| *id == encoding.as_str())
+        .map_or_else(
+            || encoding.clone(),
+            |(_, zh, en)| bi(lang, zh, en).to_string(),
+        );
+
+    let mut encoding_menu = Menu::new("editor-encoding-menu")
+        .label(bi(lang, "文件编码", "File encoding"))
+        .open(app.editor_menu == Some(crate::app::EditorMenu::Encoding))
+        .min_width(220.0)
+        .on_close(close_editor_menus);
+    if has_path {
+        encoding_menu = encoding_menu
+            .item(
+                MenuItem::new(bi(lang, "通过编码重新打开", "Reopen with encoding"))
+                    .submenu(
+                        encoding_entries(lang, &encoding, reopen_encoding),
+                        app.editor_encoding_reopen_open,
+                    )
+                    .on_submenu(|app: &mut QraftApp, open| {
+                        app.editor_encoding_reopen_open = open;
+                    }),
+            )
+            .item(
+                MenuItem::new(bi(lang, "通过编码保存", "Save with encoding"))
+                    .submenu(
+                        encoding_entries(lang, &encoding, save_encoding),
+                        app.editor_encoding_save_open,
+                    )
+                    .on_submenu(|app: &mut QraftApp, open| {
+                        app.editor_encoding_save_open = open;
+                    }),
+            )
+            .separator();
+    }
+    for (id, zh, en) in ENCODING_OPTIONS {
+        let id = *id;
+        encoding_menu = encoding_menu.item(
+            MenuItem::new(bi(lang, zh, en))
+                .checked(id == encoding.as_str())
+                .on_select(move |app: &mut QraftApp| {
+                    crate::tools::editor::set_encoding(app, id);
+                    close_editor_menus(app);
+                }),
+        );
+    }
+    let encoding_trigger = encoding_menu
+        .trigger(
+            status_badge(encoding_label, theme).on_press(|app: &mut QraftApp| {
+                toggle_editor_menu(app, EditorMenu::Encoding);
+            }),
+        )
+        .build(kit, layers);
+
+    let mut eol_menu = Menu::new("editor-eol-menu")
+        .label(bi(lang, "行尾序列", "Line ending"))
+        .open(app.editor_menu == Some(crate::app::EditorMenu::Eol))
+        .min_width(180.0)
+        .on_close(close_editor_menus);
+    for (value, label) in [(Eol::Lf, "LF"), (Eol::Crlf, "CRLF")] {
+        eol_menu = eol_menu.item(MenuItem::new(label).checked(eol == value).on_select(
+            move |app: &mut QraftApp| {
+                crate::tools::editor::set_eol(app, value);
+                close_editor_menus(app);
+            },
+        ));
+    }
+    let eol_trigger = eol_menu
+        .trigger(
+            status_badge(eol.id().to_uppercase(), theme).on_press(|app: &mut QraftApp| {
+                toggle_editor_menu(app, EditorMenu::Eol);
+            }),
+        )
+        .build(kit, layers);
+
+    let indent_label = if indent.insert_spaces {
+        format!("{}:{}", bi(lang, "空格", "Spaces"), indent.tab_size)
+    } else {
+        format!("Tab:{}", indent.tab_size)
+    };
+    let width_entries: Vec<MenuEntry> = [1u8, 2, 4, 8]
+        .into_iter()
+        .map(|width| {
+            MenuEntry::item(
+                MenuItem::new(width.to_string())
+                    .checked(indent.tab_size == width)
+                    .on_select(move |app: &mut QraftApp| {
+                        crate::tools::editor::set_indent(
+                            app,
+                            IndentSettings {
+                                tab_size: width,
+                                ..indent
+                            },
+                        );
+                        close_editor_menus(app);
+                    }),
+            )
+        })
+        .collect();
+    let indent_menu = Menu::new("editor-indent-menu")
+        .label(bi(lang, "缩进", "Indentation"))
+        .open(app.editor_menu == Some(crate::app::EditorMenu::Indent))
+        .min_width(220.0)
+        .on_close(close_editor_menus)
+        .item(
+            MenuItem::new(bi(lang, "使用空格缩进", "Indent using spaces"))
+                .checked(indent.insert_spaces)
+                .on_select(move |app: &mut QraftApp| {
+                    crate::tools::editor::set_indent(
+                        app,
+                        IndentSettings {
+                            insert_spaces: true,
+                            ..indent
+                        },
+                    );
+                    close_editor_menus(app);
+                }),
+        )
+        .item(
+            MenuItem::new(bi(lang, "使用制表符缩进", "Indent using tabs"))
+                .checked(!indent.insert_spaces)
+                .on_select(move |app: &mut QraftApp| {
+                    crate::tools::editor::set_indent(
+                        app,
+                        IndentSettings {
+                            insert_spaces: false,
+                            ..indent
+                        },
+                    );
+                    close_editor_menus(app);
+                }),
+        )
+        .item(
+            MenuItem::new(bi(lang, "缩进宽度", "Indent width"))
+                .submenu(width_entries, app.editor_indent_width_open)
+                .on_submenu(|app: &mut QraftApp, open| {
+                    app.editor_indent_width_open = open;
+                }),
+        )
+        .separator()
+        .item(
+            MenuItem::new(bi(lang, "从内容检测", "Detect from content")).on_select(
+                |app: &mut QraftApp| {
+                    crate::tools::editor::detect_indent_from_content(app);
+                    close_editor_menus(app);
+                },
+            ),
+        )
+        .item(
+            MenuItem::new(bi(lang, "转换为空格", "Convert to spaces")).on_select(
+                |app: &mut QraftApp| {
+                    crate::tools::editor::convert_active_indent(app, true);
+                    close_editor_menus(app);
+                },
+            ),
+        )
+        .item(
+            MenuItem::new(bi(lang, "转换为制表符", "Convert to tabs")).on_select(
+                |app: &mut QraftApp| {
+                    crate::tools::editor::convert_active_indent(app, false);
+                    close_editor_menus(app);
+                },
+            ),
+        )
+        .item(
+            MenuItem::new(bi(lang, "裁剪行尾空白", "Trim trailing whitespace")).on_select(
+                |app: &mut QraftApp| {
+                    crate::tools::editor::trim_active_trailing(app);
+                    close_editor_menus(app);
+                },
+            ),
+        );
+    let indent_trigger = indent_menu
+        .trigger(
+            status_badge(indent_label, theme).on_press(|app: &mut QraftApp| {
+                toggle_editor_menu(app, EditorMenu::Indent);
+            }),
+        )
+        .build(kit, layers);
+
+    let mut language_menu = Menu::new("editor-language-menu")
+        .label(bi(lang, "语言模式", "Language mode"))
+        .open(app.editor_menu == Some(crate::app::EditorMenu::Language))
+        .min_width(200.0)
+        .on_close(close_editor_menus)
+        .item(
+            MenuItem::new(bi(lang, "跟随文件扩展名", "Follow file extension"))
+                .checked(language.is_none())
+                .on_select(|app: &mut QraftApp| {
+                    crate::tools::editor::set_language(app, "auto");
+                    close_editor_menus(app);
+                }),
+        )
+        .separator();
+    for (group_index, (zh, en, options)) in LANGUAGE_GROUPS.iter().enumerate() {
+        let entries: Vec<MenuEntry> = options
+            .iter()
+            .map(|(id, zh, en)| {
+                let id = *id;
+                MenuEntry::item(
+                    MenuItem::new(bi(lang, zh, en))
+                        .checked(language.as_deref() == Some(id))
+                        .on_select(move |app: &mut QraftApp| {
+                            crate::tools::editor::set_language(app, id);
+                            close_editor_menus(app);
+                        }),
+                )
+            })
+            .collect();
+        language_menu = language_menu.item(
+            MenuItem::new(bi(lang, zh, en))
+                .submenu(entries, app.editor_language_group == Some(group_index))
+                .on_submenu(move |app: &mut QraftApp, open| {
+                    app.editor_language_group = if open { Some(group_index) } else { None };
+                }),
+        );
+    }
+    let language_trigger = language_menu
+        .trigger(
+            status_badge(
+                crate::tools::editor::active_language_label(app, lang),
+                theme,
+            )
+            .on_press(|app: &mut QraftApp| {
+                toggle_editor_menu(app, EditorMenu::Language);
+            }),
+        )
+        .build(kit, layers);
+
+    let editor_stats = stats(&state.input);
+    let summary = if lang.is_zh() {
+        format!(
+            "{} 字符  行 {}, 列 {}",
+            editor_stats.chars, editor_stats.line, editor_stats.column
+        )
+    } else {
+        format!(
+            "{} chars  Ln {}, Col {}",
+            editor_stats.chars, editor_stats.line, editor_stats.column
+        )
+    };
+
+    row()
+        .w_full()
+        .h(22.0)
+        .items_center()
+        .justify_between()
+        .px(4.0)
+        .gap(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
+        .child(
+            row()
+                .items_center()
+                .gap(1.0)
+                .child(encoding_trigger)
+                .child(eol_trigger)
+                .child(indent_trigger)
+                .child(language_trigger),
+        )
+        .child(
+            rune::text(summary)
                 .font(TextStyle::new(12.0, 400.0))
                 .color(theme.muted_foreground),
         )
@@ -3426,7 +3805,7 @@ fn editor_card(
     }
 
     let text = &state.input.text;
-    let language = crate::tools::editor::language_for(active_tab_path(app));
+    let language = crate::tools::editor::active_language(app);
     let mut spans = if text.len() <= 1_500_000 {
         rune_kit::syntax::SyntaxTheme::from_kit(kit)
             .spans(&app.editor.highlighter.highlight(language, text), 0)
@@ -3460,6 +3839,10 @@ fn editor_card(
         .editor
         .active_tab()
         .map_or_else(std::collections::BTreeSet::new, |tab| tab.folded.clone());
+    let indent = app.editor.active_tab().map_or_else(
+        || crate::tools::editor::default_indent(app),
+        |tab| tab.indent,
+    );
     let folds: Vec<rune_kit::FoldRange> = if line_count <= crate::tools::editor::FOLD_LINE_LIMIT
         && text.len() <= crate::tools::editor::FOLD_SCAN_MAX_BYTES
     {
@@ -3481,6 +3864,9 @@ fn editor_card(
         .highlight_matching_brackets(true)
         .auto_indent(true)
         .auto_close_pairs(true)
+        .wrap(app.prefs.editor_word_wrap)
+        .tab_width(usize::from(indent.tab_size))
+        .use_tabs(!indent.insert_spaces)
         .scroll_bar_styled(ui::scroll_style(kit, theme))
         .spans(spans)
         .line_fills(fills)
@@ -3584,7 +3970,7 @@ fn editor_card(
         card = card.child(finder);
     }
     card.child(area.w_full().h(content_height.max(160.0)))
-        .child(status_bar(stats(&state.input), theme, lang))
+        .child(editor_status_bar(app, state, theme, kit, lang, layers))
 }
 
 /// 当前光标所在行的字节范围（用于行高亮）。
@@ -3624,7 +4010,7 @@ fn editor_key(app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx) -> bool {
     let primary = event.mods.cmd || event.mods.ctrl;
     let shift = event.mods.shift;
     let alt = event.mods.alt;
-    let language = crate::tools::editor::language_for(active_tab_path(app))
+    let language = crate::tools::editor::active_language(app)
         .unwrap_or("txt")
         .to_string();
 

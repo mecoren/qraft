@@ -54,6 +54,12 @@ pub struct Prefs {
     pub editor_line_numbers: bool,
     /// 文本编辑器高亮当前行。
     pub editor_current_line: bool,
+    /// 文本编辑器自动换行（对齐 Tauri `editor.display.wordWrap` 默认开）。
+    pub editor_word_wrap: bool,
+    /// 新建标签使用空格缩进（`false` = Tab）；标签内菜单可覆盖。
+    pub editor_insert_spaces: bool,
+    /// 新建标签的缩进宽度（1–8，默认 2，对齐 Tauri）。
+    pub editor_tab_size: u8,
     /// 可录制快捷键（动作 → Shortcut 字符串）；缺省走内置表。
     pub shortcuts: std::collections::BTreeMap<String, String>,
     pub window: Option<WindowState>,
@@ -89,6 +95,9 @@ impl Default for Prefs {
             font_weight: "regular".to_string(),
             editor_line_numbers: true,
             editor_current_line: false,
+            editor_word_wrap: true,
+            editor_insert_spaces: true,
+            editor_tab_size: 2,
             shortcuts: std::collections::BTreeMap::new(),
             window: None,
             popout_window: None,
@@ -751,6 +760,9 @@ mod tests {
         assert_eq!(prefs.font_family, "");
         assert!(prefs.editor_line_numbers);
         assert!(!prefs.editor_current_line);
+        assert!(prefs.editor_word_wrap);
+        assert!(prefs.editor_insert_spaces);
+        assert_eq!(prefs.editor_tab_size, 2);
         assert!(prefs.shortcuts.is_empty());
     }
 
