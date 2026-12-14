@@ -1972,6 +1972,9 @@ pub fn line_block_range(text: &str, start: usize, end: usize) -> std::ops::Range
 /// 折叠扫描的行数上限；超过该值不计算折叠，避免大文件每帧线性构建行号槽。
 pub const FOLD_LINE_LIMIT: usize = 20_000;
 
+/// 折叠 / 括号高亮的正文上限（与语法高亮同一阈值）；超过后保留纯文本编辑。
+pub const FOLD_SCAN_MAX_BYTES: usize = 1_500_000;
+
 /// 按缩进生成 0-based 行折叠区间：`(header, last_body)`，两者都包含在区间语义里，
 /// 但折叠时只隐藏 `header + 1..=last_body`，闭合行保持可见。
 ///
@@ -2048,6 +2051,9 @@ pub fn fold_at_caret(app: &mut QraftApp, collapse: bool) -> bool {
         .tools
         .get("text_editor")
         .map_or_else(String::new, |state| state.input.text.clone());
+    if text.len() > FOLD_SCAN_MAX_BYTES {
+        return false;
+    }
     let caret = app
         .tools
         .get("text_editor")
@@ -2074,6 +2080,9 @@ pub fn set_all_folds(app: &mut QraftApp, collapse: bool) {
         .tools
         .get("text_editor")
         .map_or_else(String::new, |state| state.input.text.clone());
+    if text.len() > FOLD_SCAN_MAX_BYTES {
+        return;
+    }
     let active = app.editor.active;
     let Some(tab) = app.editor.tabs.get_mut(active) else {
         return;

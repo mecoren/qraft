@@ -3461,7 +3461,7 @@ fn editor_card(
         .active_tab()
         .map_or_else(std::collections::BTreeSet::new, |tab| tab.folded.clone());
     let folds: Vec<rune_kit::FoldRange> = if line_count <= crate::tools::editor::FOLD_LINE_LIMIT
-        && text.len() <= 1_500_000
+        && text.len() <= crate::tools::editor::FOLD_SCAN_MAX_BYTES
     {
         crate::tools::editor::fold_ranges(text)
             .into_iter()

@@ -94,7 +94,7 @@ const runeTools = new Set([
   ...parseRuneDispatch(read('apps/desktop-rune/src/tools/run.rs')),
   ...parseDocumentTools(read('apps/desktop-rune/src/tools/documents.rs')),
 ]);
-const gpuiTools = new Set(generated.map((entry) => entry.id));
+const gpuiTools = new Set(generated.filter((entry) => !entry.special).map((entry) => entry.id));
 const tools = catalog.filter((entry) => !entry.special);
 const renderTest = /fn every_tool_opens_and_renders\s*\(/.test(
   read('apps/desktop-rune/src/app_tests.rs'),

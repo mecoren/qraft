@@ -132,6 +132,17 @@ macOS/Linux 真机验收仍按外部清单执行。
 - RSS ≤100MB、空闲 CPU ≤1%；
 - 优化项均有代码与读数前后对照；无优化则明确不改并说明证据。
 
+**复现命令**
+
+```bash
+cd apps/desktop-rune
+QRAFT_RUNE_TIMING=1 QRAFT_RUNE_TIMING_FILE=%TEMP%/rune-timing.log \
+  ./target/release/qraft-rune.exe --snap %TEMP%/rune-perf.png --scene welcome --frames 1
+# 外部可见 / RSS / 空闲 CPU（同机三轮）
+powershell -ExecutionPolicy Bypass -File ../../scripts/gpui-argus-perf.ps1 \
+  -Exe ./target/release/qraft-rune.exe -ProcessName qraft-rune -Rounds 3 -IdleSeconds 10
+```
+
 ### S5 终门禁、发版制品与文档（预计 3h）
 
 **交付**
