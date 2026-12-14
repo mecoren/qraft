@@ -3455,23 +3455,49 @@ fn editor_card(
     } else {
         Vec::new()
     };
-    let area = if app.prefs.editor_line_numbers && state.input.text.lines().count() <= 20_000 {
-        line_numbered_editor(state, theme, kit, content_height.max(160.0), spans, fills)
+    let line_count = text.split('\n').count();
+    let folded = app
+        .editor
+        .active_tab()
+        .map_or_else(std::collections::BTreeSet::new, |tab| tab.folded.clone());
+    let folds: Vec<rune_kit::FoldRange> = if line_count <= crate::tools::editor::FOLD_LINE_LIMIT
+        && text.len() <= 1_500_000
+    {
+        crate::tools::editor::fold_ranges(text)
+            .into_iter()
+            .map(|(header, last)| rune_kit::FoldRange::new(header, last, folded.contains(&header)))
+            .collect()
     } else {
-        TextArea::new(&state.input)
-            .plain()
-            .label("Text")
-            .width(None)
-            .rows(400)
-            .max_height(content_height.max(160.0))
-            .scroll_bar_styled(ui::scroll_style(kit, theme))
-            .spans(spans)
-            .line_fills(fills)
-            .on_key(editor_key)
-            .on_input_press(editor_press)
-            .on_edit(|app: &mut QraftApp| &mut app.tool_state("text_editor").input)
-            .build(kit)
+        Vec::new()
     };
+    let area = rune_kit::CodeEditor::new(&state.input)
+        .plain()
+        .label("Text")
+        .style(ui::body().mono())
+        .width(None)
+        .height(content_height.max(160.0))
+        .line_numbers(app.prefs.editor_line_numbers && line_count <= 20_000)
+        .highlight_active_line(false)
+        .highlight_matching_brackets(true)
+        .auto_indent(true)
+        .auto_close_pairs(true)
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
+        .spans(spans)
+        .line_fills(fills)
+        .folds(&folds)
+        .on_fold_toggle(|app: &mut QraftApp, line: usize, tx: &mut Tx| {
+            let active = app.editor.active;
+            if let Some(tab) = app.editor.tabs.get_mut(active)
+                && !tab.folded.insert(line)
+            {
+                tab.folded.remove(&line);
+            }
+            tx.instant();
+        })
+        .on_key(editor_key)
+        .on_input_press(editor_press)
+        .on_edit(|app: &mut QraftApp| &mut app.tool_state("text_editor").input)
+        .build(kit);
 
     let mut card = col()
         .key("text-editor-card")
@@ -3572,64 +3598,6 @@ fn current_line_range(edit: &rune::TextEdit) -> (usize, usize) {
     (start, end)
 }
 
-/// 行号槽 + 无换行代码编辑器的共享滚动区。
-///
-/// `TextArea` 没有 gutter API，因此这里用底层 `text_input` 关闭自动换行，
-/// 让行号与源码处在同一个纵向滚动视口里；`caret_follow` 仍由运行时负责。
-fn line_numbered_editor(
-    state: &ToolState,
-    theme: &Theme,
-    kit: &Kit,
-    height: f32,
-    spans: Vec<rune::Span>,
-    fills: Vec<LineFill>,
-) -> El {
-    let code_style = ui::body().mono();
-    let line_height = 18.2;
-    let line_count = state.input.text.split('\n').count().max(1);
-    let digits = line_count.to_string().len().max(3);
-    let mut gutter = col().w((digits as f32).mul_add(8.0, 18.0)).shrink();
-    for line in 1..=line_count {
-        gutter = gutter.child(
-            row()
-                .h(line_height)
-                .items_center()
-                .justify_end()
-                .pr(8.0)
-                .child(
-                    rune::text(format!("{line:>digits$}"))
-                        .font(code_style)
-                        .color(theme.muted_foreground),
-                ),
-        );
-    }
-    let code = rune::text_input(&state.input, code_style)
-        .key("code-editor")
-        .role("textbox")
-        .label("Text")
-        .nowrap()
-        .pl(8.0)
-        .spans(spans)
-        .line_fills(fills)
-        .caret(theme.foreground, theme.primary.alpha(0.22))
-        .reveal_caret_on_focus(true)
-        .on_key(editor_key)
-        .on_input_press(editor_press)
-        .on_edit(|app: &mut QraftApp| &mut app.tool_state("text_editor").input);
-    let content = row()
-        .items_start()
-        .padding(8.0)
-        .child(gutter.sticky_left(0.0))
-        .child(code);
-    col()
-        .key("code-scroll")
-        .w_full()
-        .h(height)
-        .scroll_xy()
-        .child(content)
-        .scroll_bar_styled(ui::scroll_style(kit, theme))
-}
-
 /// Alt+点击：在指针落点追加一个光标（命中不到字符时放行普通点击）。
 fn editor_press(app: &mut QraftApp, press: &rune::InputPress, _tx: &mut Tx) -> bool {
     if !press.mods().alt {
@@ -3673,6 +3641,13 @@ fn editor_key(app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx) -> bool {
     }
     if !primary {
         return false;
+    }
+    if shift {
+        match event.key {
+            Key::Command('[') => return crate::tools::editor::fold_at_caret(app, true),
+            Key::Command(']') => return crate::tools::editor::fold_at_caret(app, false),
+            _ => {}
+        }
     }
 
     let edit = &mut app.tool_state("text_editor").input;

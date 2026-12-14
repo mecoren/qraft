@@ -2365,6 +2365,19 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
         app.tool_state("text_editor").input = TextEdit::new("alpha beta\nalpha gamma\n");
         crate::tools::editor::switch(app, 0);
     }),
+    ("editor-fold", |app| {
+        app.open_tool("text_editor");
+        app.editor.tabs[0].path = Some(std::path::PathBuf::from("main.rs"));
+        app.editor.tabs[0].name = "main.rs".to_string();
+        app.tool_state("text_editor").input = TextEdit::new(
+            "fn main() {
+    let greeting = \"hello\";
+    println!(\"{greeting}\");
+}
+",
+        );
+        app.editor.tabs[0].folded.insert(0);
+    }),
     ("editor-tabs", |app| {
         app.open_tool("text_editor");
         let names = [

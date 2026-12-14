@@ -365,7 +365,7 @@ fn markdown_file_menu(app: &QraftApp, lang: crate::i18n::Lang) -> Menu {
         )
 }
 
-/// 文本编辑器「视图」菜单：左栏显示开关。
+/// 文本编辑器「视图」菜单：左栏显示开关与代码折叠。
 fn view_menu(app: &QraftApp, lang: crate::i18n::Lang) -> Menu {
     let open = app.titlebar_menu == Some(TitlebarMenu::View);
     let visible = app.editor.sidebar_visible;
@@ -385,6 +385,18 @@ fn view_menu(app: &QraftApp, lang: crate::i18n::Lang) -> Menu {
     if !combo.is_empty() {
         entry = entry.shortcut(combo);
     }
+    let fold_all = MenuItem::new(bi(lang, "折叠全部", "Fold all").to_string())
+        .key("titlebar-view-fold-all")
+        .on_select(|app: &mut QraftApp| {
+            app.titlebar_menu = None;
+            crate::tools::editor::set_all_folds(app, true);
+        });
+    let unfold_all = MenuItem::new(bi(lang, "展开全部", "Unfold all").to_string())
+        .key("titlebar-view-unfold-all")
+        .on_select(|app: &mut QraftApp| {
+            app.titlebar_menu = None;
+            crate::tools::editor::set_all_folds(app, false);
+        });
     Menu::new("titlebar-view")
         .label(bi(lang, "视图", "View"))
         .open(open)
@@ -395,4 +407,6 @@ fn view_menu(app: &QraftApp, lang: crate::i18n::Lang) -> Menu {
             }
         })
         .item(entry)
+        .item(fold_all)
+        .item(unfold_all)
 }

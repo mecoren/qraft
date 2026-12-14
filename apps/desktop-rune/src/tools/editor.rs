@@ -26,6 +26,8 @@ pub struct EditorTab {
     pub mtime: Option<std::time::SystemTime>,
     /// 固定标签排在标签条/左栏最前，关闭其他时保留。
     pub pinned: bool,
+    /// 已折叠块的 0-based 头行。只在会话内保存；正文变化后失效的项会被忽略。
+    pub folded: std::collections::BTreeSet<usize>,
 }
 
 impl EditorTab {
@@ -38,6 +40,7 @@ impl EditorTab {
             saved: String::new(),
             mtime: None,
             pinned: false,
+            folded: std::collections::BTreeSet::new(),
         }
     }
 
@@ -289,6 +292,7 @@ pub fn ensure_restored(app: &mut QraftApp) {
                 saved,
                 mtime,
                 pinned: draft.pinned,
+                folded: std::collections::BTreeSet::new(),
             });
         }
         app.editor.active = drafts.active.min(app.editor.tabs.len() - 1);
@@ -707,6 +711,7 @@ fn tab_for_path(path: PathBuf, text: String, id: u64) -> EditorTab {
         text,
         mtime,
         pinned: false,
+        folded: std::collections::BTreeSet::new(),
     }
 }
 
@@ -1234,6 +1239,7 @@ pub fn reopen_closed(app: &mut QraftApp) -> bool {
         saved: closed.saved,
         mtime: closed.mtime,
         pinned: closed.pinned,
+        folded: std::collections::BTreeSet::new(),
     });
     app.editor.active = app.editor.tabs.len() - 1;
     let path = app.editor.tabs[app.editor.active].path.clone();
@@ -1963,6 +1969,125 @@ pub fn line_block_range(text: &str, start: usize, end: usize) -> std::ops::Range
     block_start..block_end
 }
 
+/// 折叠扫描的行数上限；超过该值不计算折叠，避免大文件每帧线性构建行号槽。
+pub const FOLD_LINE_LIMIT: usize = 20_000;
+
+/// 按缩进生成 0-based 行折叠区间：`(header, last_body)`，两者都包含在区间语义里，
+/// 但折叠时只隐藏 `header + 1..=last_body`，闭合行保持可见。
+///
+/// 空行不参与缩进比较，但会被计入所在块；与 GPUI/Tauri 的缩进折叠口径一致。
+/// 单次线性扫描：每个缩进层级只在栈顶结算一次，20k 行不会退化成 O(n²)。
+#[must_use]
+pub fn fold_ranges(text: &str) -> Vec<(usize, usize)> {
+    const MAX_RANGES: usize = 20_000;
+
+    struct Open {
+        indent: usize,
+        header: usize,
+        last_body: usize,
+    }
+
+    let mut ranges = Vec::new();
+    let mut stack: Vec<Open> = Vec::new();
+    for (line_index, line) in text.split('\n').enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.trim().is_empty() {
+            continue;
+        }
+        let indent = line[..line.len() - trimmed.len()]
+            .chars()
+            .map(|ch| if ch == '\t' { 4 } else { 1 })
+            .sum();
+        while let Some(open) = stack.pop() {
+            if open.indent < indent {
+                stack.push(open);
+                break;
+            }
+            if open.last_body > open.header && ranges.len() < MAX_RANGES {
+                ranges.push((open.header, open.last_body));
+            }
+        }
+        if let Some(open) = stack.last_mut() {
+            open.last_body = line_index;
+        }
+        stack.push(Open {
+            indent,
+            header: line_index,
+            last_body: line_index,
+        });
+    }
+    while let Some(open) = stack.pop() {
+        if open.last_body > open.header && ranges.len() < MAX_RANGES {
+            ranges.push((open.header, open.last_body));
+        }
+    }
+    ranges.sort_unstable();
+    ranges
+}
+
+/// 光标所在行（0-based）。
+#[must_use]
+pub fn line_of_offset(text: &str, offset: usize) -> usize {
+    let offset = char_boundary(text, offset);
+    text[..offset].bytes().filter(|byte| *byte == b'\n').count()
+}
+
+/// `line` 所属的最内层折叠块头；`line` 本身是头行时返回自身。
+#[must_use]
+pub fn fold_header_at(ranges: &[(usize, usize)], line: usize) -> Option<usize> {
+    ranges
+        .iter()
+        .filter(|(header, last)| *header <= line && line <= *last)
+        .min_by_key(|(header, last)| (last - header, usize::MAX - header))
+        .map(|(header, _)| *header)
+}
+
+/// 折叠 / 展开光标所在块；返回是否改变了标签的折叠集合。
+pub fn fold_at_caret(app: &mut QraftApp, collapse: bool) -> bool {
+    let text = app
+        .tools
+        .get("text_editor")
+        .map_or_else(String::new, |state| state.input.text.clone());
+    let caret = app
+        .tools
+        .get("text_editor")
+        .map_or(0, |state| state.input.focus);
+    let ranges = fold_ranges(&text);
+    let line = line_of_offset(&text, caret);
+    let Some(header) = fold_header_at(&ranges, line) else {
+        return false;
+    };
+    let active = app.editor.active;
+    let Some(tab) = app.editor.tabs.get_mut(active) else {
+        return false;
+    };
+    if collapse {
+        tab.folded.insert(header)
+    } else {
+        tab.folded.remove(&header)
+    }
+}
+
+/// 折叠全部 / 展开全部（只影响当前标签）。
+pub fn set_all_folds(app: &mut QraftApp, collapse: bool) {
+    let text = app
+        .tools
+        .get("text_editor")
+        .map_or_else(String::new, |state| state.input.text.clone());
+    let active = app.editor.active;
+    let Some(tab) = app.editor.tabs.get_mut(active) else {
+        return;
+    };
+    if collapse {
+        tab.folded = fold_ranges(&text)
+            .into_iter()
+            .map(|(header, _)| header)
+            .collect();
+    } else {
+        tab.folded.clear();
+    }
+}
+
 /// 把活动行块与上一行 / 下一行交换。
 ///
 /// 返回 `(被替换区间, 替换文本, 交换后光标在替换文本内的偏移)`。最后一行
@@ -2338,6 +2463,68 @@ mod tests {
     }
 
     #[test]
+    fn fold_ranges_follow_indentation_and_skip_closing_line() {
+        let json = "{\n  \"outer\": {\n    \"inner\": [1, 2, 3]\n\n  }\n}";
+        let ranges = fold_ranges(json);
+        assert!(
+            ranges.contains(&(0, 4)),
+            "外层对象折叠到最后一个更深行: {ranges:?}"
+        );
+        assert!(
+            ranges.contains(&(1, 2)),
+            "内层对象折叠到最后一个更深行: {ranges:?}"
+        );
+        assert!(!ranges.contains(&(2, 3)), "叶子行不应成为折叠候选");
+        assert_eq!(fold_ranges("one\ntwo\nthree"), Vec::new());
+        assert_eq!(fold_ranges(""), Vec::new());
+    }
+
+    #[test]
+    fn fold_ranges_count_tabs_as_four_columns() {
+        let text = "if x {\n\tif y {\n\t\tz\n\t}\n}";
+        let ranges = fold_ranges(text);
+        assert_eq!(ranges, vec![(0, 3), (1, 2)]);
+    }
+
+    #[test]
+    fn fold_header_at_prefers_innermost_block() {
+        let ranges = [(0, 4), (1, 2)];
+        assert_eq!(fold_header_at(&ranges, 0), Some(0));
+        assert_eq!(fold_header_at(&ranges, 1), Some(1));
+        assert_eq!(fold_header_at(&ranges, 2), Some(1));
+        assert_eq!(fold_header_at(&ranges, 3), Some(0));
+        assert_eq!(fold_header_at(&ranges, 5), None);
+    }
+
+    #[test]
+    fn fold_actions_update_active_tab_state() {
+        let mut app = crate::app::QraftApp::default();
+        app.editor.tabs.push(EditorTab::untitled(1, 1, app.lang));
+        app.editor.active = 0;
+        app.tool_state("text_editor").input =
+            rune::TextEdit::new("{\n  \"a\": {\n    \"b\": 1\n  }\n}");
+        app.tool_state("text_editor").input.focus = 2;
+
+        assert!(fold_at_caret(&mut app, true));
+        assert!(app.editor.tabs[0].folded.contains(&1));
+        assert!(fold_at_caret(&mut app, false));
+        assert!(!app.editor.tabs[0].folded.contains(&1));
+
+        set_all_folds(&mut app, true);
+        assert_eq!(app.editor.tabs[0].folded.len(), 2);
+        set_all_folds(&mut app, false);
+        assert!(app.editor.tabs[0].folded.is_empty());
+    }
+
+    #[test]
+    fn line_of_offset_counts_newlines() {
+        assert_eq!(line_of_offset("a\nb\nc", 0), 0);
+        assert_eq!(line_of_offset("a\nb\nc", 2), 1);
+        assert_eq!(line_of_offset("a\nb\nc", 4), 2);
+        assert_eq!(line_of_offset("a\nb\nc", 99), 2);
+    }
+
+    #[test]
     fn reorder_tab_moves_unpinned_after_target_center() {
         let dir = std::env::temp_dir().join(format!(
             "qraft-rune-reorder-{}-{}",
@@ -2460,6 +2647,7 @@ mod tests {
             saved: "original".to_string(),
             mtime: Some(std::time::UNIX_EPOCH),
             pinned: false,
+            folded: std::collections::BTreeSet::new(),
         });
         // 外部改写：内容与上次保存不同 → 冲突。
         std::fs::write(&path, "external").expect("rewrite");
