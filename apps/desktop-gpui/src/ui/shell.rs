@@ -7811,6 +7811,10 @@ mod tests {
             });
             window.draw(cx).clear(cx);
             assert!(window.try_find("pdf-preview").is_some(), "预览区必须渲染");
+            assert!(
+                window.try_find("pdf-export-images").is_some(),
+                "页面转图片按钮"
+            );
             view
         });
 

@@ -30,7 +30,7 @@ use crate::logic::pdf::{self, PdfDoc};
 use crate::logic::pdf_edit;
 use crate::logic::pdf_form::{self, FieldKind, FormField};
 use crate::logic::pdf_overlay::{self, OverlayItem, OverlayKind};
-use crate::logic::pdf_render;
+use crate::logic::pdf_render::{self, ImageFormat};
 use crate::logic::units::human_bytes;
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
@@ -134,8 +134,12 @@ pub struct PdfEditorView {
     doc: Option<LoadedPdf>,
     page_index: usize,
     page_text: gpui::Entity<EditorState>,
-    /// 提取页的页码范围（`1-3,5,8-`，空表示全部）。
+    /// 提取页/导出图片的页码范围（`1-3,5,8-`，空表示全部）。
     page_range: gpui::Entity<InputState>,
+    /// 页面导出格式（PNG/JPEG）。
+    page_image_format: gpui::Entity<SelectState<SearchableVec<String>>>,
+    /// 页面导出倍率（1×/2×/3×）。
+    page_image_scale: gpui::Entity<SelectState<SearchableVec<String>>>,
     /// 当前页位图（纯 Rust hayro 栅格化）；渲染失败时为 None，仅保留文本。
     page_image: Option<Arc<RenderImage>>,
     /// 标注对象（跨页，按创建顺序）。
@@ -187,6 +191,26 @@ impl PdfEditorView {
             InputState::new(window, cx)
                 .placeholder(i18n::t(lang, "tools.pdf_editor.pages_extract_hint"))
         });
+        let page_image_format = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(vec!["PNG".to_string(), "JPEG".to_string()]),
+                Some(IndexPath::default().row(0)),
+                window,
+                cx,
+            )
+        });
+        let page_image_scale = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(vec![
+                    "1×".to_string(),
+                    "2×".to_string(),
+                    "3×".to_string(),
+                ]),
+                Some(IndexPath::default().row(0)),
+                window,
+                cx,
+            )
+        });
         let overlay_text = cx.new(|cx| {
             InputState::new(window, cx).placeholder(i18n::t(lang, "tools.pdf_editor.text_placeholder"))
         });
@@ -219,6 +243,8 @@ impl PdfEditorView {
             page_index: 0,
             page_text,
             page_range,
+            page_image_format,
+            page_image_scale,
             overlay_text,
             overlay_edit,
             overlays: Vec::new(),
@@ -628,6 +654,102 @@ impl PdfEditorView {
                             view.lang,
                             "tools.pdf_editor.pages_op_failed",
                             &[("message", &error.to_string())],
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+
+    /// 按页码范围把页面导出为 PNG/JPEG，写入用户选择的目录。
+    fn export_pages_as_images(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(doc) = self.doc.as_ref() else {
+            self.error = Some(i18n::t(self.lang, "tools.pdf_editor.no_doc").to_string());
+            cx.notify();
+            return;
+        };
+        let page_count = doc.doc.page_count;
+        let input = self.page_range.read(cx).value().to_string();
+        let pages = if input.trim().is_empty() {
+            (1..=u32::try_from(page_count).unwrap_or(0)).collect::<Vec<_>>()
+        } else {
+            let Ok(pages) = pdf_edit::parse_page_range(&input, page_count) else {
+                self.error = Some(
+                    i18n::t(self.lang, "tools.pdf_editor.pages_range_invalid").to_string(),
+                );
+                cx.notify();
+                return;
+            };
+            pages
+        };
+        if pages.is_empty() {
+            self.status = Some(i18n::t(self.lang, "tools.pdf_editor.pages_export_none").to_string());
+            cx.notify();
+            return;
+        }
+        let format = match self
+            .page_image_format
+            .read(cx)
+            .selected_index(cx)
+            .map_or(0, |index| index.row)
+        {
+            0 => ImageFormat::Png,
+            _ => ImageFormat::Jpeg,
+        };
+        let scale = match self
+            .page_image_scale
+            .read(cx)
+            .selected_index(cx)
+            .map_or(0, |index| index.row)
+        {
+            0 => 1.0,
+            1 => 2.0,
+            _ => 3.0,
+        };
+        let stem = doc.path.file_stem().map_or_else(
+            || "document".to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
+        let folder = rfd::FileDialog::new().pick_folder();
+        let Some(folder) = folder else {
+            return;
+        };
+        let path = doc.path.clone();
+        self.error = None;
+        self.export_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+                    let rendered = pdf_render::render_pages(&bytes, &pages, scale, format)?;
+                    for page in &rendered {
+                        let name = pdf_render::export_file_name(&stem, page.page, format);
+                        std::fs::write(folder.join(name), &page.bytes)
+                            .map_err(|error| error.to_string())?;
+                    }
+                    Ok::<_, String>(rendered.len())
+                })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.pdf_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(count) => {
+                        view.status = Some(i18n::t_with(
+                            view.lang,
+                            "tools.pdf_editor.pages_export_done",
+                            &[("count", &count.to_string())],
+                        ));
+                        view.error = None;
+                    }
+                    Err(error) => {
+                        view.error = Some(i18n::t_with(
+                            view.lang,
+                            "tools.pdf_editor.pages_op_failed",
+                            &[("message", &error)],
                         ));
                     }
                 }
@@ -1144,6 +1266,44 @@ impl PdfEditorView {
                         }
                     }),
                 ))
+                .child(
+                    div()
+                        .w(px(1.))
+                        .h(px(18.))
+                        .bg(theme.border),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, "tools.pdf_editor.pages_to_images")),
+                )
+                .child(
+                    div()
+                        .w(px(76.))
+                        .child(Select::new(&self.page_image_format).small()),
+                )
+                .child(
+                    div()
+                        .w(px(60.))
+                        .child(Select::new(&self.page_image_scale).small()),
+                )
+                .child(
+                    div()
+                        .id("pdf-export-images")
+                        .test_support()
+                        .child(config::header_action(
+                            "pdf-export-images-button",
+                            i18n::t(lang, "tools.pdf_editor.pages_export_images"),
+                            Some("image-down"),
+                            cx,
+                            cx.listener(|this: &mut ToolView, _, window, cx| {
+                                if let Some(view) = this.pdf_mut() {
+                                    view.export_pages_as_images(window, cx);
+                                }
+                            }),
+                        )),
+                )
                 .into_any_element()
         });
 
