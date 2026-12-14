@@ -384,6 +384,7 @@ fn nav_row(
     nested: bool,
     theme: &Theme,
 ) -> El {
+    let key: String = key.into();
     let mut content = row()
         .w_full()
         .h(ROW_HEIGHT)
@@ -510,6 +511,7 @@ fn rail_icon(
     theme: &Theme,
     action: impl Fn(&mut QraftApp) + 'static,
 ) -> El {
+    let key: String = key.into();
     let mut button = rune::el()
         .key(key)
         .role("button")

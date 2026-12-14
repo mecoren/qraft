@@ -81,6 +81,159 @@ pub fn page_sizes(bytes: &[u8]) -> Result<Vec<(f32, f32)>, String> {
         .collect()
 }
 
+/// 提取指定 1-based 页为新 PDF；重复页号只保留首次出现。
+///
+/// 只复制页面对象图（跳过 `/Parent`，重建 Pages/Catalog），不保留原文档的
+/// 书签、表单与全局命名树；适合「导出选中页」与「拆分」。
+pub fn extract_pages(bytes: &[u8], pages: &[u32]) -> Result<Vec<u8>, String> {
+    let mut out = Document::with_version("1.5");
+    let pages_root = out.add_object(Object::Null);
+    let mut kids = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let selected: Vec<u32> = pages
+        .iter()
+        .copied()
+        .filter(|page| seen.insert(*page))
+        .collect();
+    if selected.is_empty() {
+        return Err("no pages selected".to_string());
+    }
+    append_pages(bytes, &selected, &mut out, pages_root, &mut kids)?;
+    finish_document(out, pages_root, &kids)
+}
+
+/// 按给定顺序合并多份 PDF；空列表报错。
+pub fn merge_documents(documents: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+    if documents.is_empty() {
+        return Err("no documents to merge".to_string());
+    }
+    let mut out = Document::with_version("1.5");
+    let pages_root = out.add_object(Object::Null);
+    let mut kids = Vec::new();
+    for bytes in documents {
+        append_pages(bytes, &[], &mut out, pages_root, &mut kids)?;
+    }
+    finish_document(out, pages_root, &kids)
+}
+
+fn finish_document(
+    mut out: Document,
+    pages_root: ObjectId,
+    kids: &[Object],
+) -> Result<Vec<u8>, String> {
+    out.set_object(
+        pages_root,
+        dictionary! {
+            "Type" => "Pages",
+            "Kids" => Object::Array(kids.to_vec()),
+            "Count" => kids.len() as i64,
+        },
+    );
+    let catalog = out.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_root,
+    });
+    out.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    out.save_to(&mut bytes).map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
+fn append_pages(
+    bytes: &[u8],
+    selected: &[u32],
+    out: &mut Document,
+    pages_root: ObjectId,
+    kids: &mut Vec<Object>,
+) -> Result<(), String> {
+    let src = Document::load_mem(bytes).map_err(|error| error.to_string())?;
+    if src.is_encrypted() {
+        return Err("encrypted".to_string());
+    }
+    let pages = src.get_pages();
+    let ids: Vec<ObjectId> = if selected.is_empty() {
+        pages.values().copied().collect()
+    } else {
+        selected
+            .iter()
+            .map(|page| {
+                pages
+                    .get(page)
+                    .copied()
+                    .ok_or_else(|| format!("page {page} out of range"))
+            })
+            .collect::<Result<_, _>>()?
+    };
+    let mut map = std::collections::BTreeMap::new();
+    for id in ids {
+        let new_id = copy_reference(&src, out, id, &mut map);
+        if let Ok(dict) = out.get_dictionary_mut(new_id) {
+            dict.set("Type", Object::Name(b"Page".to_vec()));
+            dict.set("Parent", Object::Reference(pages_root));
+        }
+        kids.push(Object::Reference(new_id));
+    }
+    Ok(())
+}
+
+fn copy_reference(
+    src: &Document,
+    out: &mut Document,
+    id: ObjectId,
+    map: &mut std::collections::BTreeMap<ObjectId, ObjectId>,
+) -> ObjectId {
+    if let Some(new_id) = map.get(&id) {
+        return *new_id;
+    }
+    let new_id = out.add_object(Object::Null);
+    map.insert(id, new_id);
+    let copied = src
+        .get_object(id)
+        .map_or(Object::Null, |object| copy_object(src, out, object, map));
+    out.set_object(new_id, copied);
+    new_id
+}
+
+fn copy_object(
+    src: &Document,
+    out: &mut Document,
+    object: &Object,
+    map: &mut std::collections::BTreeMap<ObjectId, ObjectId>,
+) -> Object {
+    match object {
+        Object::Reference(id) => Object::Reference(copy_reference(src, out, *id, map)),
+        Object::Dictionary(dict) => Object::Dictionary(copy_dictionary(src, out, dict, map)),
+        Object::Array(items) => Object::Array(
+            items
+                .iter()
+                .map(|item| copy_object(src, out, item, map))
+                .collect(),
+        ),
+        Object::Stream(stream) => Object::Stream(Stream::new(
+            copy_dictionary(src, out, &stream.dict, map),
+            stream.content.clone(),
+        )),
+        other => other.clone(),
+    }
+}
+
+fn copy_dictionary(
+    src: &Document,
+    out: &mut Document,
+    dict: &Dictionary,
+    map: &mut std::collections::BTreeMap<ObjectId, ObjectId>,
+) -> Dictionary {
+    let mut copied = Dictionary::new();
+    for (key, value) in dict {
+        // 页面树由输出文档重建；跳过 Parent 避免把整棵原页面树复制进来。
+        if key.as_slice() == b"Parent" {
+            continue;
+        }
+        copied.set(key.clone(), copy_object(src, out, value, map));
+    }
+    copied
+}
+
 /// 读取全部表单域（无表单返回空表）。
 pub fn extract_form_fields(bytes: &[u8]) -> Result<Vec<FormField>, String> {
     let doc = Document::load_mem(bytes).map_err(|error| error.to_string())?;
@@ -761,6 +914,22 @@ mod tests {
             .and_then(Object::as_dict)
             .expect("font resources");
         assert!(font.get(b"QraftF1").is_ok());
+    }
+
+    #[test]
+    fn merge_and_split_preserve_page_counts() {
+        let merged = merge_documents(&[fixture(false), fixture(false)]).expect("merge");
+        assert_eq!(page_sizes(&merged).expect("sizes").len(), 2);
+
+        let split = extract_pages(&merged, &[2]).expect("split page 2");
+        assert_eq!(page_sizes(&split).expect("sizes").len(), 1);
+
+        let remerged = merge_documents(&[split.clone(), split]).expect("remerge");
+        assert_eq!(page_sizes(&remerged).expect("sizes").len(), 2);
+
+        assert!(extract_pages(&merged, &[3]).is_err());
+        assert!(extract_pages(&merged, &[]).is_err());
+        assert!(merge_documents(&[]).is_err());
     }
 
     #[test]

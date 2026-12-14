@@ -130,6 +130,22 @@ fn pdf_body(
                 theme,
                 documents::export_pdf_page,
             ))
+            .child(header_button_tx(
+                "pdf-split-page",
+                bi(lang, "提取本页", "Extract page"),
+                &icons::FileDown,
+                doc.is_some(),
+                theme,
+                documents::split_pdf_current_page,
+            ))
+            .child(header_button_tx(
+                "pdf-merge",
+                bi(lang, "合并 PDF", "Merge PDFs"),
+                &icons::FilePlus,
+                true,
+                theme,
+                documents::merge_pdf_files,
+            ))
             .child(pdf_view_control(state, kit, lang))
             .child(pdf_zoom_control(state, kit)),
         Some(indicator),
@@ -1071,41 +1087,67 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
         _ => None,
     };
     let sheet = doc.is_some_and(|doc| matches!(doc, office::OfficeDoc::Sheet(_)));
+    let word = doc.is_some_and(|doc| matches!(doc, office::OfficeDoc::Word(_)));
+    let mut actions = row()
+        .child(header_button_tx(
+            "office-open",
+            bi(lang, "打开", "Open"),
+            &icons::FolderOpen,
+            true,
+            theme,
+            pick_office,
+        ))
+        .child(header_button_tx(
+            "office-copy",
+            bi(lang, "复制文本", "Copy text"),
+            &icons::Copy,
+            doc.is_some(),
+            theme,
+            documents::copy_office,
+        ))
+        .child(header_button_tx(
+            "office-export",
+            bi(lang, "导出", "Export"),
+            &icons::Download,
+            doc.is_some(),
+            theme,
+            documents::export_office,
+        ))
+        .child(header_button_tx(
+            "office-export-csv",
+            bi(lang, "导出 CSV", "Export CSV"),
+            &icons::FileText,
+            sheet,
+            theme,
+            documents::export_office_csv,
+        ));
+    if word {
+        actions = actions.child(header_button(
+            "office-edit-toggle",
+            if state.office_edit_mode {
+                bi(lang, "退出编辑", "Exit editing")
+            } else {
+                bi(lang, "编辑文本", "Edit text")
+            },
+            &icons::SquarePen,
+            true,
+            theme,
+            documents::toggle_office_edit,
+        ));
+    }
+    if word && state.office_edit_mode {
+        actions = actions.child(header_button_tx(
+            "office-save-docx",
+            bi(lang, "保存 DOCX", "Save DOCX"),
+            &icons::Save,
+            true,
+            theme,
+            documents::save_office_docx,
+        ));
+    }
     let toolbar = toolbar(
         theme,
-        row()
-            .child(header_button_tx(
-                "office-open",
-                bi(lang, "打开", "Open"),
-                &icons::FolderOpen,
-                true,
-                theme,
-                pick_office,
-            ))
-            .child(header_button_tx(
-                "office-copy",
-                bi(lang, "复制文本", "Copy text"),
-                &icons::Copy,
-                doc.is_some(),
-                theme,
-                documents::copy_office,
-            ))
-            .child(header_button_tx(
-                "office-export",
-                bi(lang, "导出", "Export"),
-                &icons::Download,
-                doc.is_some(),
-                theme,
-                documents::export_office,
-            ))
-            .child(header_button_tx(
-                "office-export-csv",
-                bi(lang, "导出 CSV", "Export CSV"),
-                &icons::FileText,
-                sheet,
-                theme,
-                documents::export_office_csv,
-            )),
+        actions,
         doc.map(|_| {
             format!(
                 "{}  {}",
@@ -1116,7 +1158,34 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
     );
     let body = if let Some(doc) = doc {
         match doc {
-            office::OfficeDoc::Word(word) => word_body(word, theme, lang),
+            office::OfficeDoc::Word(word) => {
+                if state.office_edit_mode {
+                    col()
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .gap(6.0)
+                        .child(hint_bar(
+                            bi(
+                                lang,
+                                "每行一个段落；保存时保留原段落样式",
+                                "One paragraph per line; original paragraph styles are preserved",
+                            ),
+                            theme,
+                        ))
+                        .child(
+                            TextArea::new(&state.input)
+                                .plain()
+                                .width(None)
+                                .rows(200)
+                                .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
+                                .on_edit(|app: &mut QraftApp| app.tool_input_mut("office_editor"))
+                                .build(kit),
+                        )
+                } else {
+                    word_body(word, theme, lang)
+                }
+            }
             office::OfficeDoc::Sheet(workbook) => {
                 sheet_body(app, state, workbook, theme, kit, lang)
             }
@@ -1145,8 +1214,8 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
     page.child(body).child(hint_bar(
         bi(
             lang,
-            "只读查看，不还原版式；可导出 Word（docx）/ 工作表（xlsx），当前表也可导出 CSV",
-            "Read-only view, layout is simplified; export Word (docx) / sheets (xlsx), or the active sheet as CSV",
+            "不还原版式；Word 段落可编辑并另存 DOCX，工作表可导出 xlsx/CSV",
+            "Layout is simplified; Word paragraphs can be edited and saved as DOCX, sheets exported as xlsx/CSV",
         ),
         theme,
     ))

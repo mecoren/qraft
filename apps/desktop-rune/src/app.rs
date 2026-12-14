@@ -212,6 +212,8 @@ pub struct QraftApp {
     pub search_feature_mode: bool,
     /// 历史页清空确认。
     pub history_confirm: bool,
+    /// 设置页「从 Tauri/GPUI 导入」二次确认。
+    pub import_confirm: bool,
     /// 历史页缓存（进入页面时读取一次，渲染不再读盘）。
     pub history_rows: Vec<crate::prefs::HistoryRow>,
     pub history_loaded: bool,
@@ -344,6 +346,7 @@ impl Default for QraftApp {
             palette_selected: None,
             search_feature_mode: true,
             history_confirm: false,
+            import_confirm: false,
             history_rows: Vec::new(),
             history_loaded: false,
             history_selected: 0,
@@ -394,6 +397,46 @@ impl QraftApp {
             "xxlarge" => 1.375,
             _ => 1.0,
         }
+    }
+
+    /// 从 Tauri/GPUI 只读导入收藏、最近使用与主题；二次确认由设置页按钮控制。
+    pub fn import_shell_prefs(&mut self) {
+        let lang = self.lang;
+        match crate::prefs::import_from_shells() {
+            Ok(summary) => {
+                let mut added_favorites = 0;
+                for tool_id in summary.favorites {
+                    if !self.prefs.favorites.contains(&tool_id) {
+                        self.prefs.favorites.push(tool_id);
+                        added_favorites += 1;
+                    }
+                }
+                let mut added_recents = 0;
+                for tool_id in summary.recents {
+                    if !self.prefs.recents.contains(&tool_id) {
+                        self.prefs.recents.push(tool_id);
+                        added_recents += 1;
+                    }
+                }
+                self.prefs.recents.truncate(crate::prefs::MAX_RECENTS);
+                if let Some(palette) = summary.palette {
+                    self.set_palette(PaletteId::from_str(&palette));
+                }
+                self.prefs.save();
+                self.notify(
+                    bi(lang, "已导入", "Imported").to_string(),
+                    format!(
+                        "{added_favorites} {} / {added_recents} {}",
+                        bi(lang, "收藏", "favorites"),
+                        bi(lang, "最近使用", "recents")
+                    ),
+                );
+            }
+            Err(error) => {
+                self.notify_error(bi(lang, "导入失败", "Import failed").to_string(), error);
+            }
+        }
+        self.import_confirm = false;
     }
 
     /// 切主题并持久化。

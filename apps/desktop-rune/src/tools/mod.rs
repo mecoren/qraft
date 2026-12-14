@@ -163,6 +163,8 @@ pub struct ToolState {
     pub pdf_edit_status: Option<String>,
     pub sheet_index: usize,
     pub slide_index: usize,
+    /// Word 文本编辑模式（`input` 中每行一个段落）。
+    pub office_edit_mode: bool,
     /// Markdown 最近一次保存的正文（脏标记）。
     pub saved_text: String,
     /// Markdown 最近一次读/写磁盘的 mtime（保存前冲突校验）。
@@ -275,6 +277,7 @@ impl ToolState {
             pdf_edit_status: None,
             sheet_index: 0,
             slide_index: 0,
+            office_edit_mode: false,
             saved_text: String::new(),
             saved_mtime: None,
             split_ratio: 0.5,
@@ -363,6 +366,7 @@ impl ToolState {
         self.pdf_page_png = None;
         self.sheet_index = 0;
         self.slide_index = 0;
+        self.office_edit_mode = false;
         self.saved_text.clear();
         self.saved_mtime = None;
         for doc in &mut self.docs {

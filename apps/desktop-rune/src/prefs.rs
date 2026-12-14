@@ -437,6 +437,100 @@ pub fn append_history(tool_id: &str, input: &str, output: &str, duration_ms: u64
     }
 }
 
+/// 一次跨壳导入的结果；只含用户确认后要合并的字段。
+#[derive(Clone, Debug, Default)]
+pub struct ImportSummary {
+    pub favorites: Vec<String>,
+    pub recents: Vec<String>,
+    pub palette: Option<String>,
+    pub sources: Vec<String>,
+}
+
+/// 从 Tauri / GPUI 的共享数据目录只读导入收藏、最近使用与主题。
+///
+/// 只读 `%APPDATA%\cn.wait.qraft\prefs.json` 与 `config.json`，不写回旧目录；
+/// 导入项按 `catalog::by_id` 过滤，未知工具 id 直接丢弃。找不到任何文件时
+/// 返回可读错误，由设置页提示用户。
+pub fn import_from_shells() -> Result<ImportSummary, String> {
+    let appdata = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .ok_or_else(|| "APPDATA is not set".to_string())?;
+    let dir = appdata.join("cn.wait.qraft");
+    let mut summary = ImportSummary::default();
+
+    if let Ok(text) = fs::read_to_string(dir.join("prefs.json"))
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+    {
+        absorb_prefs_json(&mut summary, &value, "GPUI");
+    }
+    if let Ok(text) = fs::read_to_string(dir.join("config.json"))
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+    {
+        absorb_tauri_config(&mut summary, &value);
+    }
+
+    if summary.sources.is_empty() {
+        return Err(format!(
+            "no Tauri/GPUI preferences found in {}",
+            dir.display()
+        ));
+    }
+    Ok(summary)
+}
+
+fn absorb_tauri_config(summary: &mut ImportSummary, value: &serde_json::Value) {
+    if let Some(favorites) = value.get("favorites").and_then(serde_json::Value::as_array) {
+        for favorite in favorites {
+            if let Some(tool_id) = favorite.get("toolId").and_then(serde_json::Value::as_str) {
+                push_tool_id(&mut summary.favorites, tool_id);
+            }
+        }
+    }
+    if let Some(shell) = value
+        .get("tool_prefs")
+        .and_then(|prefs| prefs.get("shell_ui"))
+    {
+        absorb_prefs_json(summary, shell, "Tauri snapshot");
+    }
+    if !summary.sources.iter().any(|source| source == "Tauri") {
+        summary.sources.push("Tauri".to_string());
+    }
+}
+
+fn absorb_prefs_json(summary: &mut ImportSummary, value: &serde_json::Value, source: &str) {
+    if let Some(favorites) = value.get("favorites").and_then(serde_json::Value::as_array) {
+        for favorite in favorites {
+            if let Some(tool_id) = favorite.as_str() {
+                push_tool_id(&mut summary.favorites, tool_id);
+            }
+        }
+    }
+    if let Some(recents) = value.get("recents").and_then(serde_json::Value::as_array) {
+        for recent in recents {
+            if let Some(tool_id) = recent.as_str() {
+                push_tool_id(&mut summary.recents, tool_id);
+            }
+        }
+    }
+    if summary.palette.is_none()
+        && let Some(palette) = value
+            .get("palette")
+            .and_then(serde_json::Value::as_str)
+            .filter(|palette| !palette.is_empty())
+    {
+        summary.palette = Some(palette.to_string());
+    }
+    if !summary.sources.iter().any(|existing| existing == source) {
+        summary.sources.push(source.to_string());
+    }
+}
+
+fn push_tool_id(list: &mut Vec<String>, tool_id: &str) {
+    if crate::catalog::by_id(tool_id).is_some() && !list.iter().any(|item| item == tool_id) {
+        list.push(tool_id.to_string());
+    }
+}
+
 /// 摘要：首行、去掉多余空白、最多 120 个字符。
 pub fn summarize(text: &str) -> String {
     let first = text.trim().lines().next().unwrap_or_default().trim();
@@ -658,5 +752,45 @@ mod tests {
         assert!(prefs.editor_line_numbers);
         assert!(!prefs.editor_current_line);
         assert!(prefs.shortcuts.is_empty());
+    }
+
+    #[test]
+    fn import_merges_known_tool_ids_and_keeps_first_palette() {
+        let mut summary = ImportSummary::default();
+        absorb_prefs_json(
+            &mut summary,
+            &serde_json::json!({
+                "favorites": ["base64_codec", "unknown_tool", "base64_codec"],
+                "recents": ["json_formatter", "unknown_tool"],
+                "palette": "obsidian"
+            }),
+            "GPUI",
+        );
+        absorb_tauri_config(
+            &mut summary,
+            &serde_json::json!({
+                "favorites": [{"toolId": "base64_codec"}, {"toolId": "certificate_decoder"}],
+                "tool_prefs": {
+                    "shell_ui": {
+                        "recents": ["json_formatter", "base64_codec"],
+                        "palette": "daylight"
+                    }
+                }
+            }),
+        );
+        assert_eq!(
+            summary.favorites,
+            vec![
+                "base64_codec".to_string(),
+                "certificate_decoder".to_string()
+            ]
+        );
+        assert_eq!(
+            summary.recents,
+            vec!["json_formatter".to_string(), "base64_codec".to_string()]
+        );
+        assert_eq!(summary.palette.as_deref(), Some("obsidian"));
+        assert!(summary.sources.contains(&"GPUI".to_string()));
+        assert!(summary.sources.contains(&"Tauri".to_string()));
     }
 }

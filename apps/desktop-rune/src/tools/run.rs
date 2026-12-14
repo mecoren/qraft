@@ -123,7 +123,7 @@ pub fn execute_controlled(
         "html_codec" => html(input, values),
         "jwt_parser" => jwt(input),
         "basic_auth_generator" => basic_auth(input, values),
-        "regex_tester" => regex(input, values, param_str(values, "mode") == "replace"),
+        "regex_tester" => regex(input, values, param_str(values, "mode"), lang),
         "json_formatter" => json_format(input, values, false, lang),
         // 文本处理工具的转换按钮即时执行，通用执行入口保持输入不变（可被 send-to 预填后查看）。
         "json_minifier" => ok(input),
@@ -160,7 +160,7 @@ pub fn execute_controlled(
         "public_key_decoder" => media::public_key(file, input),
         "color_blindness_simulator" => media::color_blindness(file, values),
         "xml_xsd_tester" => media::xsd(input),
-        "ip_parser" => media::ip_parser(input),
+        "ip_parser" => media::ip_parser(input, param_bool(values, "geo"), lang),
         "video_to_gif" => media::video_to_gif(file, values),
         "text_editor" => ok(input.to_string()),
         other => Err(format!("unknown tool '{other}'")),
@@ -500,25 +500,26 @@ fn basic_auth(input: &str, values: &Values) -> Result<Outcome, String> {
 }
 
 #[allow(clippy::format_push_string)]
-fn regex(input: &str, values: &Values, replace: bool) -> Result<Outcome, String> {
+fn regex(input: &str, values: &Values, mode: &str, lang: Lang) -> Result<Outcome, String> {
     let pattern = param_str(values, "pattern");
-    let mut flags = String::new();
-    if param_bool(values, "ignore_case") {
-        flags.push('i');
-    }
-    if param_bool(values, "multiline") {
-        flags.push('m');
-    }
-    if param_bool(values, "dotall") {
-        flags.push('s');
-    }
-    if param_bool(values, "extended") {
-        flags.push('x');
+    let flags = regex_flags(values);
+    if mode == "reference" {
+        return Ok(Outcome {
+            text: logic::regex_reference::render(input, lang),
+            status: Some(bi(lang, "快速参考", "Quick reference").to_string()),
+            preview: Preview::None,
+        });
     }
     if pattern.is_empty() {
         return Err("pattern must not be empty".to_string());
     }
-    if replace {
+    if mode == "explain" {
+        return regex_explain(pattern, &flags, lang);
+    }
+    if mode == "tests" {
+        return regex_tests(input, pattern, &flags, lang);
+    }
+    if mode == "replace" {
         let replacement = param_str(values, "replacement");
         let regex = build_regex(pattern, &flags)?;
         return ok(regex.replace_all(input, replacement).to_string());
@@ -583,6 +584,147 @@ fn regex(input: &str, values: &Values, replace: bool) -> Result<Outcome, String>
         status: Some(format!("{count} matches")),
         preview: Preview::None,
     })
+}
+
+fn regex_flags(values: &Values) -> String {
+    let mut flags = String::new();
+    if param_bool(values, "ignore_case") {
+        flags.push('i');
+    }
+    if param_bool(values, "multiline") {
+        flags.push('m');
+    }
+    if param_bool(values, "dotall") {
+        flags.push('s');
+    }
+    if param_bool(values, "extended") {
+        flags.push('x');
+    }
+    flags
+}
+
+/// 解释模式：逐 token 树，缩进展示嵌套分组/重复体。
+#[allow(clippy::format_push_string)]
+fn regex_explain(pattern: &str, flags: &str, lang: Lang) -> Result<Outcome, String> {
+    let live = logic::regex_lab::regex_live_inner(&logic::regex_lab::RegexLiveInput {
+        pattern: pattern.to_string(),
+        flags: flags.to_string(),
+        test_text: String::new(),
+        substitution: String::new(),
+    });
+    if !live.ok {
+        return Err(live.compile_error.map_or_else(
+            || "invalid regex".to_string(),
+            |error| format!("{}: {}", error.title, error.message),
+        ));
+    }
+    let mut out = format!(
+        "Pattern: /{pattern}/{flags}\n{}:\n\n",
+        bi(lang, "解释", "Explanation")
+    );
+    for node in &live.explain {
+        push_explain(&mut out, node, 0);
+    }
+    Ok(Outcome {
+        text: out,
+        status: Some(format!("{} tokens", live.explain.len())),
+        preview: Preview::None,
+    })
+}
+
+#[allow(clippy::format_push_string)]
+fn push_explain(out: &mut String, node: &logic::regex_lab::RegexExplainNode, depth: usize) {
+    out.push_str(&format!(
+        "{}{}  {}\n",
+        "  ".repeat(depth),
+        node.token,
+        node.title
+    ));
+    if !node.description.is_empty() {
+        out.push_str(&format!("{}  {}\n", "  ".repeat(depth), node.description));
+    }
+    for child in &node.children {
+        push_explain(out, child, depth + 1);
+    }
+}
+
+/// 单测模式：输入每行一个用例。
+///
+/// - `text`：期望匹配；
+/// - `!text`：期望不匹配；
+/// - `text => expected`：期望整体匹配文本严格等于 `expected`。
+#[allow(clippy::format_push_string)]
+fn regex_tests(input: &str, pattern: &str, flags: &str, lang: Lang) -> Result<Outcome, String> {
+    let cases = parse_regex_cases(input)?;
+    if cases.is_empty() {
+        return Err(bi(
+            lang,
+            "单测模式需要每行一个用例：文本 / !文本 / 文本 => 期望",
+            "Tests mode expects one case per line: text / !text / text => expected",
+        )
+        .to_string());
+    }
+    let result = logic::regex_lab::regex_tests_inner(pattern, flags, &cases);
+    if !result.ok {
+        return Err(result.compile_error.map_or_else(
+            || "invalid regex".to_string(),
+            |error| format!("{}: {}", error.title, error.message),
+        ));
+    }
+    let mut out = format!(
+        "Pattern: /{pattern}/{flags}\n{}: {} passed / {} failed\n\n",
+        bi(lang, "单元测试", "Unit tests"),
+        result.passed,
+        result.failed
+    );
+    for case in &result.results {
+        out.push_str(&format!(
+            "[{}] {}",
+            if case.passed { "PASS" } else { "FAIL" },
+            case.description
+        ));
+        if !case.reason.is_empty() {
+            out.push_str(&format!(" — {}", case.reason));
+        }
+        out.push('\n');
+    }
+    Ok(Outcome {
+        text: out,
+        status: Some(format!(
+            "{} passed / {} failed",
+            result.passed, result.failed
+        )),
+        preview: Preview::None,
+    })
+}
+
+fn parse_regex_cases(input: &str) -> Result<Vec<logic::regex_lab::RegexTestCase>, String> {
+    let mut cases = Vec::new();
+    for (index, line) in input.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (negated, rest) = line
+            .strip_prefix('!')
+            .map_or((false, line), |rest| (true, rest.trim_start()));
+        let (text, expected) = rest
+            .split_once("=>")
+            .map_or((rest, None), |(text, expected)| {
+                (text.trim(), Some(expected.trim().to_string()))
+            });
+        if text.is_empty() {
+            return Err(format!("case {}: empty test text", index + 1));
+        }
+        cases.push(logic::regex_lab::RegexTestCase {
+            description: line.to_string(),
+            text: text.to_string(),
+            should_match: !negated,
+            expected_match: expected,
+            expected_groups: Vec::new(),
+        });
+    }
+    Ok(cases)
 }
 
 /// 1-based 行号与列号（列按字符计）。
@@ -1452,7 +1594,11 @@ fn cron(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String> {
     })?;
     let timezone = param_str(values, "timezone").trim();
     let now = Local::now();
-    let mut lines = vec![format!("Cron: {expression}")];
+    let description = logic::cron_describe::describe(expression, include_seconds, lang);
+    let mut lines = vec![
+        format!("Cron: {expression}"),
+        format!("{}: {description}", bi(lang, "自然语言描述", "Description")),
+    ];
     if timezone.is_empty() {
         for time in schedule.upcoming(now, count) {
             lines.push(time.format("%Y-%m-%d %H:%M:%S %:z").to_string());

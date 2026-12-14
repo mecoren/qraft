@@ -8,8 +8,10 @@ use image::ImageFormat;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
+use crate::i18n::{Lang, bi};
 use crate::logic;
 use crate::tools::{Outcome, Preview};
+use qraft_runtime::net::ip_lookup;
 
 type Values = std::collections::BTreeMap<&'static str, Value>;
 
@@ -746,7 +748,10 @@ fn format_issue(issue: &logic::xsd::Issue) -> String {
 }
 
 /// IP 地址/子网解析与分类（离线）：支持 IPv4/IPv6 与 CIDR 前缀。
-pub fn ip_parser(input: &str) -> Result<Outcome, String> {
+///
+/// `geo` 为 true 时在离线结果后追加 ip-api.com 归属地查询（显式开关，
+/// 只在用户勾选后触发；失败保留离线结果并显示错误行）。
+pub fn ip_parser(input: &str, geo: bool, lang: Lang) -> Result<Outcome, String> {
     use std::net::IpAddr;
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -780,11 +785,85 @@ pub fn ip_parser(input: &str) -> Result<Outcome, String> {
         IpAddr::V4(v4) => ipv4_analysis(&mut lines, v4, prefix),
         IpAddr::V6(v6) => ipv6_analysis(&mut lines, v6, prefix),
     }
+    if geo {
+        append_geolocation(&mut lines, address_text, lang);
+    }
     Ok(Outcome {
         text: lines.join("\n"),
         status: Some(trimmed.to_string()),
         preview: Preview::None,
     })
+}
+
+/// 追加归属地查询；网络失败只增加一行错误，不影响离线解析结果。
+fn append_geolocation(lines: &mut Vec<String>, ip: &str, lang: Lang) {
+    lines.push(String::new());
+    lines.push(
+        bi(
+            lang,
+            "归属地（ip-api.com，仅发送待查 IP）",
+            "Geolocation (ip-api.com, queried IP only)",
+        )
+        .to_string(),
+    );
+    let data = match ip_lookup::lookup(Some(ip)) {
+        Ok(data) => data,
+        Err(error) => {
+            lines.push(format!(
+                "{}: {error}",
+                bi(lang, "查询失败", "Lookup failed")
+            ));
+            return;
+        }
+    };
+    push_field(lines, "IP", data.query_ip.as_deref());
+    let country = data.country.as_deref().map(|country| {
+        data.country_code
+            .as_deref()
+            .map_or_else(|| country.to_string(), |code| format!("{country} ({code})"))
+    });
+    push_field(lines, bi(lang, "国家/地区", "Country"), country.as_deref());
+    push_field(lines, bi(lang, "区域", "Region"), data.region.as_deref());
+    push_field(lines, bi(lang, "城市", "City"), data.city.as_deref());
+    push_field(
+        lines,
+        bi(lang, "运营商", "Organization"),
+        data.org_isp.as_deref(),
+    );
+    if let Some(asn) = data.asn_number {
+        let org = data.asn_org.as_deref().unwrap_or_default();
+        lines.push(format!("ASN: AS{asn} {org}").trim_end().to_string());
+    }
+    push_field(
+        lines,
+        bi(lang, "网络类型", "Network type"),
+        Some(data.network_type.as_str()),
+    );
+    push_field(
+        lines,
+        bi(lang, "时区", "Time zone"),
+        data.timezone_display.as_deref(),
+    );
+    push_field(
+        lines,
+        bi(lang, "邮编", "Postal code"),
+        data.postal_code.as_deref(),
+    );
+    if let (Some(lat), Some(lon)) = (data.latitude, data.longitude) {
+        lines.push(format!("Latitude/Longitude: {lat:.4}, {lon:.4}"));
+    }
+    if data.mobile || data.proxy || data.hosting {
+        lines.push(format!(
+            "Mobile: {} | Proxy: {} | Hosting: {}",
+            data.mobile, data.proxy, data.hosting
+        ));
+    }
+}
+
+fn push_field(lines: &mut Vec<String>, label: &str, value: Option<&str>) {
+    if let Some(value) = value.filter(|value| !value.is_empty()) {
+        lines.push(format!("{label}: {value}"));
+    }
 }
 
 /// IPv4 地址 + 前缀 → 子网字段（网络/广播/可用主机/PTR/分类）。

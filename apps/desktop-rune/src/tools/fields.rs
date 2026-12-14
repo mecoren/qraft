@@ -477,6 +477,9 @@ const TIMESTAMP_UNITS: &[Choice] = &[
 const REGEX_MODES: &[Choice] = &[
     choice("match", "匹配", "Match"),
     choice("replace", "替换", "Replace"),
+    choice("explain", "解释", "Explain"),
+    choice("tests", "单测", "Tests"),
+    choice("reference", "快速参考", "Quick reference"),
 ];
 
 const REGEX_CODEGEN: &[Choice] = &[
@@ -757,30 +760,36 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "mode",
                 "模式",
                 "Mode",
-                FieldKind::Segmented(REGEX_MODES),
+                FieldKind::Select(REGEX_MODES),
                 FieldDefault::Text("match"),
             ),
-            field(
-                "pattern",
-                "表达式",
-                "Pattern",
-                FieldKind::Text {
-                    placeholder_zh: "输入正则表达式",
-                    placeholder_en: "Enter a regular expression",
-                    width: 240.0,
-                },
-                FieldDefault::Text(""),
+            when(
+                field(
+                    "pattern",
+                    "表达式",
+                    "Pattern",
+                    FieldKind::Text {
+                        placeholder_zh: "输入正则表达式",
+                        placeholder_en: "Enter a regular expression",
+                        width: 240.0,
+                    },
+                    FieldDefault::Text(""),
+                ),
+                |state| state.str_value("mode") != "reference",
             ),
-            field(
-                "replacement",
-                "替换为",
-                "Replace with",
-                FieldKind::Text {
-                    placeholder_zh: "支持 $1 / $name",
-                    placeholder_en: "Supports $1 / $name",
-                    width: 240.0,
-                },
-                FieldDefault::Text(""),
+            when(
+                field(
+                    "replacement",
+                    "替换为",
+                    "Replace with",
+                    FieldKind::Text {
+                        placeholder_zh: "支持 $1 / $name",
+                        placeholder_en: "Supports $1 / $name",
+                        width: 240.0,
+                    },
+                    FieldDefault::Text(""),
+                ),
+                |state| state.str_value("mode") == "replace",
             ),
             when(
                 field(
@@ -1701,6 +1710,13 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldDefault::Number(32.0),
             ),
         ],
+        "ip_parser" => vec![field(
+            "geo",
+            "查询归属地",
+            "Look up geolocation",
+            FieldKind::Toggle,
+            FieldDefault::Bool(false),
+        )],
         "cron_parser" => vec![
             field(
                 "count",

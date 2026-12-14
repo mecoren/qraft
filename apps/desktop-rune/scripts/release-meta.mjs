@@ -3,10 +3,11 @@
  * 发版元数据采集：git HEAD、工作区脏标记、rustc 版本、rune-dev 快照指纹。
  *
  * 打包（package.mjs）与 SBOM（rune-sbom.mjs）共用同一份口径，避免 VERSION.txt
- * 与 SBOM 各写一套。快照指纹取 rune-dev/Cargo.lock 的 SHA-256：rune 框架尚未
- * 发布 crates.io，仓库同级目录的 rune-dev 快照不是 git 仓库，没有 commit 可读，
- * 但 lock 文件能唯一定位依赖树。打包与复验必须调用 requireSnapshot：缺失时
- * `missing` 不是可发布的元数据，不能静默写进 VERSION.txt/SBOM。
+ * 与 SBOM 各写一套。快照指纹取 Cargo.toml 指向的 rune 快照 Cargo.lock 的
+ * SHA-256：rune 框架尚未发布 crates.io，本机快照目录不一定是 git 仓库，
+ * 没有 commit 可读，但 lock 文件能唯一定位依赖树。打包与复验必须调用
+ * requireSnapshot：缺失时 `missing` 不是可发布的元数据，不能静默写进
+ * VERSION.txt/SBOM。
  *
  * 用法：
  *   import { collectReleaseMeta } from './release-meta.mjs';
@@ -19,7 +20,26 @@ import { fileURLToPath } from 'node:url';
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = resolve(APP, '../..');
-const RUNE_DEV = resolve(ROOT, '..', 'rune-dev');
+
+/**
+ * 从 `Cargo.toml` 的 `rune = { path = "…/crates/rune" }` 解析快照根目录。
+ *
+ * 优先跟随实际构建依赖，避免换快照（如 `rune-dev` → `.refs/rune`）后
+ * VERSION.txt / SBOM 仍读取旧目录；缺失时回退仓库同级的 `rune-dev`。
+ */
+function resolveSnapshotRoot() {
+  const cargoPath = join(APP, 'Cargo.toml');
+  if (existsSync(cargoPath)) {
+    const cargo = readFileSync(cargoPath, 'utf8');
+    const match = cargo.match(/^rune\s*=\s*\{\s*path\s*=\s*"([^"]+)\/crates\/rune"/m);
+    if (match) {
+      return resolve(APP, match[1]);
+    }
+  }
+  return resolve(ROOT, '..', 'rune-dev');
+}
+
+const RUNE_DEV = resolveSnapshotRoot();
 
 /** 读取子进程标准输出；失败/缺失时返回空串，由调用方决定是否致命。 */
 function stdout(command, args, cwd) {

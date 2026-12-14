@@ -4,12 +4,12 @@ Qraft 桌面版，使用 [Rune](https://github.com/anomalyco/rune) + rune-kit �
 
 ## 功能
 
-- **46 个工具**：Base64（编码 10 / 解码 9 模式，含文件/图片/音频/视频/PDF 与 Data URL）、GZip（文本 + 文件通道）、HTML、JWT、Basic Auth、证书/公钥解码、正则、XML/XSD、JSON 格式化/压缩/修复/实体类生成（TS/Java/Go/Rust/Python/C#）、SQL/XML/YAML/TOML、哈希、Lorem、密码（易混淆字符开关）、二维码（生成 + 图片读取）、UUID/ULID/NanoID（自定义字母表）、HMAC（SHA-1/224/256/384/512，hex/base64/base64url）、OTP（TOTP/HOTP，含校验码校验）、AES、色盲模拟、图片转换/PNG 压缩/元数据、视频转 GIF、文本处理（转义/URL/Unicode/大小写/行操作/查找提取/统计）、文本比较、列表比较、重复检测（按行/子串 + 保留策略）、文件夹分析、文本编辑器、Markdown 编辑器、PDF 阅读器、Office 查看器、Cron、IPv4 子网、JSON↔CSV、IP 解析、时间戳、进制（2–36 与位宽）、JSON 数组表格、颜色转换。
-- **文档阅读**：PDF 元数据/页面位图（单页与连续页，连续页只渲染可视窗口附近的页）/逐页文本与全文导出、**表单填写保存**与**高亮/删除线/便签/文本标注写入**；Office（docx/xlsx/pptx）查看与 **docx/xlsx 内容导出**、CSV/文本导出；Markdown 源码 + rune-kit 预览（Mermaid 图表、KaTeX 公式）、格式化、打开/保存/另存为。
+- **46 个工具**：Base64（编码 10 / 解码 9 模式，含文件/图片/音频/视频/PDF 与 Data URL）、GZip（文本 + 文件通道）、HTML、JWT、Basic Auth、证书/公钥解码、正则、XML/XSD、JSON 格式化/压缩/修复/实体类生成（TS/Java/Go/Rust/Python/C#）、SQL/XML/YAML/TOML、哈希、Lorem、密码（易混淆字符开关）、二维码（生成 + 图片读取）、UUID/ULID/NanoID（自定义字母表）、HMAC（SHA-1/224/256/384/512，hex/base64/base64url）、OTP（TOTP/HOTP，含校验码校验）、AES、色盲模拟、图片转换/PNG 压缩/元数据、视频转 GIF、文本处理（转义/URL/Unicode/大小写/行操作/查找提取/统计）、文本比较、列表比较、重复检测（按行/子串 + 保留策略）、文件夹分析、文本编辑器、Markdown 编辑器、PDF 阅读器、Office 查看器、Cron（常用预设 + 自然语言描述）、IPv4 子网、JSON↔CSV、IP 解析（离线 CIDR + 可选 ip-api.com 归属地）、时间戳、进制（2–36 与位宽）、JSON 数组表格、颜色转换。
+- **文档阅读**：PDF 元数据/页面位图（单页与连续页，连续页只渲染可视窗口附近的页）/逐页文本与全文导出、**表单填写保存**与**高亮/删除线/便签/文本标注写入**、**提取当前页为新 PDF / 合并多份 PDF**；Office（docx/xlsx/pptx）查看、**Word 段落编辑并另存 DOCX**、docx/xlsx 内容导出、CSV/文本导出；Markdown 源码 + rune-kit 预览（Mermaid 图表、KaTeX 公式）、格式化、打开/保存/另存为。
 - **壳层**：32px 自绘标题栏（文本/Markdown 编辑器上下文提供「文件 / 视图」菜单，可 popout 到独立窗口；popout 打开时继承当前工具内容、关闭时把结果回写主窗口，窗口位置独立持久化）、224/56px 侧栏（52px 头部：折叠 + 实时搜索；折叠态 36px 图标轨；工具行右键收藏/上移/下移）、欢迎页 KPI/最近/收藏/分类网格 + 反馈栏、历史页键盘选择、扩展页内置/第三方说明。
-- **浮层**：设置（主题/字体字族与字重/通用/工具/27 项快捷键录制）、关于（信息/真实更新日志/许可表/前端+Rust 组件，含手动更新检查、下载进度与安装、文件关联）、命令面板（Ctrl+P，剪贴板/工具/操作分组）、全局搜索（Ctrl+Shift+F，功能分组 + 全部打开标签的逐行命中高亮与跨标签替换）；浮层 0.96→1 缩放入场、页面 24px 位移转场。
+- **浮层**：设置（主题/字体字族与字重/通用/工具/27 项快捷键录制/从 Tauri·GPUI 只读导入收藏与最近使用）、关于（信息/真实更新日志/许可表/前端+Rust 组件，含手动更新检查、下载进度与安装、文件关联）、命令面板（Ctrl+P，剪贴板/工具/操作分组）、全局搜索（Ctrl+Shift+F，功能分组 + 全部打开标签的逐行命中高亮与跨标签替换）；浮层 0.96→1 缩放入场、页面 24px 位移转场。
 - **文本编辑器**：多标签工作区、打开的编辑器 + 文件夹树侧栏（打开文件夹、树内新建/重命名/删除、根与展开状态持久化）、行号槽、当前行高亮、多光标（Alt+点击、Ctrl+Alt+↑/↓、Ctrl+D、Ctrl+Shift+L）、行操作（Ctrl+Shift+K/D、Alt+↑/↓、Ctrl+/ 注释）、语法高亮、查找/替换（大小写/整词/正则）、外部修改提示（全标签轮询 + 删除提示）、保存前 mtime 冲突拦截、脏关闭确认（标签/窗口/Markdown 草稿）、标签跨启动恢复、标签固定/全部保存/关闭其他/重开已关闭、标签条横向拖拽重排、左栏列表纵向拖拽重排、查找匹配全文底色、未保存正文写入 `drafts.json` 并随标签恢复、位置历史（Alt+←/→）、Ctrl+S/W/N/F。
-- **工作流**：图片转换 / PNG 压缩批量队列（多选或多文件拖放、逐项状态、批量保存全部、路径随偏好重启恢复）、文件夹分析/搜索真实进度（预扫描估算、逐项可取消）、收藏与最近使用、剪贴板智能检测建议条、完整文件拖放区、执行进度/取消、JSON 多文档标签 + 树形视图 + JSONPath + 最近输入历史、文本比较双栏行对齐 + F7 差异导航 + 补丁导出、正则匹配表（行列/捕获组）+ Rust/JS/Python 代码生成、哈希 Text/File 模式、输出 send-to、图片与二维码预览（PNG/SVG 导出）、结果另存为、类型化 Toast（成功/信息/失败，悬停暂停）、单实例。
+- **工作流**：图片转换 / PNG 压缩批量队列（多选或多文件拖放、逐项状态、批量保存全部、路径随偏好重启恢复）、文件夹分析/搜索真实进度（预扫描估算、逐项可取消）、收藏与最近使用、剪贴板智能检测建议条、完整文件拖放区、执行进度/取消、JSON 多文档标签 + 树形视图 + JSONPath + 最近输入历史、文本比较双栏行对齐 + F7 差异导航 + 补丁导出、正则工作台（匹配表/捕获组、解释树、按行单测、快速参考、Rust/JS/Python 代码生成）、哈希 Text/File 模式、输出 send-to、图片与二维码预览（PNG/SVG 导出）、结果另存为、类型化 Toast（成功/信息/失败，悬停暂停）、单实例。
 - **窗口**：Windows GUI 子系统（不闪控制台）、Windows 11 Mica 材质、窗口位置/尺寸/最大化跨启动还原、侧栏 167ms 折叠动画、Argus 档滚动条。
 - **7 套主题**（跟随系统/黑曜石/深海/暮光/翡翠夜/日光/自定义强调色）与 zh-CN / en-US 双语。
 - **更新与发版**：关于页手动检查 `latest.json`；安装包下载后与启动前各做一次 minisign 验签（与 Tauri 同一公钥）并比对签名版本，失败即删除；便携包附 SHA256 与 CycloneDX SBOM，exe 内嵌 VERSIONINFO（打包脚本校验版本一致）。
@@ -17,38 +17,39 @@ Qraft 桌面版，使用 [Rune](https://github.com/anomalyco/rune) + rune-kit �
 
 ## 快捷键
 
-| 快捷键                                 | 动作                                                   |
-| -------------------------------------- | ------------------------------------------------------ |
-| `Ctrl+P` / `Ctrl+K`                    | 命令面板                                               |
-| `Ctrl+H`                               | 历史页                                                 |
-| `Ctrl+Shift+A`                         | 关于                                                   |
-| `Ctrl+L` / `Ctrl+Shift+C`              | 清空输入 / 复制输出                                    |
-| `Ctrl+Shift+F`                         | 全局搜索                                               |
-| `Ctrl+B` / `Ctrl+Shift+B`              | 折叠 / 展开侧栏                                        |
-| `Ctrl+Enter`                           | 执行当前工具                                           |
-| `Ctrl+O`                               | 打开文件（按扩展名路由到编辑器 / 文档工具）            |
-| `Ctrl+,`                               | 设置                                                   |
-| `Ctrl+S` / `Ctrl+Shift+S`              | 文本编辑器保存 / 全部保存                              |
-| `Ctrl+W` / `Ctrl+Shift+W`              | 关闭标签 / 关闭全部标签                                |
-| `Ctrl+N` / `Ctrl+O`                    | 新建标签 / 打开文件                                    |
-| `Ctrl+Shift+T`                         | 重开已关闭的标签                                       |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab`          | 下一个 / 上一个标签                                    |
-| `Alt+Left` / `Alt+Right`              | 位置历史后退 / 前进                                    |
-| `F7` / `Shift+F7`                      | 文本比较上一处 / 下一处差异                            |
-| `Ctrl+Shift+U`                         | 循环字符命名风格                                       |
-| `Ctrl+F`                               | 文本编辑器查找替换                                     |
-| `Ctrl+D` / `Ctrl+Shift+L`              | 选择下一个匹配 / 选中全部出现                          |
-| `Alt+点击` / `Ctrl+Alt+↑↓`             | 追加光标 / 上下增加光标                                |
-| `Ctrl+Shift+K` / `Ctrl+Shift+D`        | 删除行 / 复制行                                        |
-| `Alt+↑↓` / `Ctrl+/`                    | 上移下移行 / 切换行注释                                |
-| `Ctrl+S`                               | Markdown 保存（另存为在工具栏/文件菜单）               |
-| `Ctrl+B` / `Ctrl+Alt+1` / `Ctrl+Alt+2` | Markdown 加粗 / 一、二级标题                           |
-| `Esc`                                  | 关闭浮层                                               |
+| 快捷键                                 | 动作                                        |
+| -------------------------------------- | ------------------------------------------- |
+| `Ctrl+P` / `Ctrl+K`                    | 命令面板                                    |
+| `Ctrl+H`                               | 历史页                                      |
+| `Ctrl+Shift+A`                         | 关于                                        |
+| `Ctrl+L` / `Ctrl+Shift+C`              | 清空输入 / 复制输出                         |
+| `Ctrl+Shift+F`                         | 全局搜索                                    |
+| `Ctrl+B` / `Ctrl+Shift+B`              | 折叠 / 展开侧栏                             |
+| `Ctrl+Enter`                           | 执行当前工具                                |
+| `Ctrl+O`                               | 打开文件（按扩展名路由到编辑器 / 文档工具） |
+| `Ctrl+,`                               | 设置                                        |
+| `Ctrl+S` / `Ctrl+Shift+S`              | 文本编辑器保存 / 全部保存                   |
+| `Ctrl+W` / `Ctrl+Shift+W`              | 关闭标签 / 关闭全部标签                     |
+| `Ctrl+N` / `Ctrl+O`                    | 新建标签 / 打开文件                         |
+| `Ctrl+Shift+T`                         | 重开已关闭的标签                            |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab`          | 下一个 / 上一个标签                         |
+| `Alt+Left` / `Alt+Right`               | 位置历史后退 / 前进                         |
+| `F7` / `Shift+F7`                      | 文本比较上一处 / 下一处差异                 |
+| `Ctrl+Shift+U`                         | 循环字符命名风格                            |
+| `Ctrl+F`                               | 文本编辑器查找替换                          |
+| `Ctrl+D` / `Ctrl+Shift+L`              | 选择下一个匹配 / 选中全部出现               |
+| `Alt+点击` / `Ctrl+Alt+↑↓`             | 追加光标 / 上下增加光标                     |
+| `Ctrl+Shift+K` / `Ctrl+Shift+D`        | 删除行 / 复制行                             |
+| `Alt+↑↓` / `Ctrl+/`                    | 上移下移行 / 切换行注释                     |
+| `Ctrl+S`                               | Markdown 保存（另存为在工具栏/文件菜单）    |
+| `Ctrl+B` / `Ctrl+Alt+1` / `Ctrl+Alt+2` | Markdown 加粗 / 一、二级标题                |
+| `Esc`                                  | 关闭浮层                                    |
 
 ## 构建
 
-Rune 为预发布框架，本包固定到与仓库并列的 `../../../rune-dev` 本机快照（与其
-`[patch.crates-io]` 一致，路径见 `Cargo.toml`）。`Cargo.lock` 入库保证可复现。
+Rune 为预发布框架，本包固定到 `Cargo.toml` 指向的本机快照（当前为仓库同级的
+`.refs/rune`，与其 `[patch.crates-io]` 一致）。`Cargo.lock` 入库保证可复现；
+发版元数据从 `Cargo.toml` 解析快照目录，不再硬编码 `rune-dev`。
 
 ```bash
 cd apps/desktop-rune

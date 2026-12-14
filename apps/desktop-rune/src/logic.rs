@@ -13,6 +13,7 @@ pub mod basic_auth;
 pub mod clipboard_detect;
 #[path = "../../desktop-gpui/src/logic/cron.rs"]
 pub mod cron;
+pub mod cron_describe;
 #[rustfmt::skip]
 #[path = "../../desktop-gpui/src/ui/tools/video_to_gif_gif.rs"]
 pub mod gif_codec;
@@ -45,6 +46,8 @@ pub mod nanoid;
 pub mod number_base;
 #[path = "../../desktop-gpui/src/logic/office.rs"]
 pub mod office;
+#[path = "../../desktop-gpui/src/logic/office_edit.rs"]
+pub mod office_edit;
 pub mod office_export;
 #[path = "../../desktop-gpui/src/logic/password.rs"]
 pub mod password;
@@ -53,6 +56,9 @@ pub mod pdf;
 pub mod pdf_edit;
 /// PNG 有损量化（本壳自研，与 Tauri 中位切分同算法）。
 pub mod png_quant;
+#[path = "../../desktop-gpui/src/logic/regex_lab.rs"]
+pub mod regex_lab;
+pub mod regex_reference;
 #[path = "../../desktop-gpui/src/logic/sql_fmt.rs"]
 pub mod sql_fmt;
 /// 文本处理工具纯函数（legacy toolId `json_minifier`）。

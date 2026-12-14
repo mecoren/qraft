@@ -142,6 +142,8 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
         state.pdf_edit_status = None;
         state.sheet_index = 0;
         state.slide_index = 0;
+        state.office_edit_mode = false;
+        state.input = TextEdit::new("");
         state.error = None;
         state.status = None;
         state.running = true;
@@ -654,6 +656,127 @@ fn pdf_form_values(app: &QraftApp) -> std::collections::BTreeMap<String, String>
     values
 }
 
+/// 提取当前页为新 PDF（拆分）。
+pub fn split_pdf_current_page(app: &mut QraftApp, tx: &mut Tx) {
+    let lang = app.lang;
+    let Some(state) = app.tools.get("pdf_editor") else {
+        return;
+    };
+    let Some(path) = state.file.clone() else {
+        app.notify_error(
+            bi(lang, "拆分失败", "Split failed").to_string(),
+            bi(lang, "请先打开 PDF", "Open a PDF first").to_string(),
+        );
+        return;
+    };
+    let page = u32::try_from(state.page_index + 1).unwrap_or(1);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            app.notify_error(
+                bi(lang, "拆分失败", "Split failed").to_string(),
+                error.to_string(),
+            );
+            return;
+        }
+    };
+    let split = match crate::logic::pdf_edit::extract_pages(&bytes, &[page]) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            app.notify_error(bi(lang, "拆分失败", "Split failed").to_string(), error);
+            return;
+        }
+    };
+    let stem = path.file_stem().map_or_else(
+        || "document".to_string(),
+        |stem| stem.to_string_lossy().to_string(),
+    );
+    let options = FileDialogOptions {
+        title: bi(lang, "提取页为新 PDF", "Extract page as PDF").to_string(),
+        file_name: Some(format!("{stem}-p{page}.pdf")),
+        ..FileDialogOptions::default()
+    }
+    .filter("PDF document", &["pdf"]);
+    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+        let Ok(Some(out_path)) = result else {
+            return;
+        };
+        match std::fs::write(&out_path, &split) {
+            Ok(()) => app.notify(
+                bi(lang, "已提取", "Extracted").to_string(),
+                out_path.display().to_string(),
+            ),
+            Err(error) => app.notify_error(
+                bi(lang, "写入失败", "Write failed").to_string(),
+                error.to_string(),
+            ),
+        }
+    });
+}
+
+/// 选择多份 PDF 并按顺序合并为一份。
+pub fn merge_pdf_files(app: &mut QraftApp, tx: &mut Tx) {
+    let lang = app.lang;
+    let options = FileDialogOptions {
+        title: bi(lang, "选择要合并的 PDF", "Choose PDFs to merge").to_string(),
+        ..FileDialogOptions::default()
+    }
+    .filter("PDF document", &["pdf"]);
+    tx.open_files(options, move |app: &mut QraftApp, result, tx| {
+        let Ok(Some(paths)) = result else {
+            return;
+        };
+        if paths.len() < 2 {
+            app.notify_error(
+                bi(lang, "合并失败", "Merge failed").to_string(),
+                bi(lang, "至少选择两份 PDF", "Choose at least two PDFs").to_string(),
+            );
+            return;
+        }
+        let mut documents = Vec::with_capacity(paths.len());
+        for path in &paths {
+            match std::fs::read(path) {
+                Ok(bytes) => documents.push(bytes),
+                Err(error) => {
+                    app.notify_error(
+                        bi(lang, "合并失败", "Merge failed").to_string(),
+                        format!("{}: {error}", path.display()),
+                    );
+                    return;
+                }
+            }
+        }
+        let merged = match crate::logic::pdf_edit::merge_documents(&documents) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                app.notify_error(bi(lang, "合并失败", "Merge failed").to_string(), error);
+                return;
+            }
+        };
+        let options = FileDialogOptions {
+            title: bi(lang, "保存合并结果", "Save merged PDF").to_string(),
+            file_name: Some("merged.pdf".to_string()),
+            ..FileDialogOptions::default()
+        }
+        .filter("PDF document", &["pdf"]);
+        tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+            let Ok(Some(out_path)) = result else {
+                return;
+            };
+            match std::fs::write(&out_path, &merged) {
+                Ok(()) => app.notify(
+                    bi(lang, "已合并", "Merged").to_string(),
+                    out_path.display().to_string(),
+                ),
+                Err(error) => app.notify_error(
+                    bi(lang, "写入失败", "Write failed").to_string(),
+                    error.to_string(),
+                ),
+            }
+        });
+    });
+}
+
 /// 保存 PDF：有路径直接覆盖，无路径弹另存为。
 fn write_pdf(app: &mut QraftApp, tx: &mut Tx, bytes: Vec<u8>, saved_label: &'static str) {
     let Some(state) = app.tools.get("pdf_editor") else {
@@ -984,6 +1107,124 @@ pub fn export_office_csv(app: &mut QraftApp, tx: &mut Tx) {
                 bi(app.lang, "已导出", "Exported").to_string(),
                 path.display().to_string(),
             );
+        }
+    });
+}
+
+/// 切换 Word 文本编辑：从原 docx 提取真实段落，写入 `state.input`（每行一段）。
+pub fn toggle_office_edit(app: &mut QraftApp) {
+    let Some(state) = app.tools.get_mut("office_editor") else {
+        return;
+    };
+    if state.office_edit_mode {
+        state.office_edit_mode = false;
+        state.status = None;
+        return;
+    }
+    let Some(LoadedDocument::Office(office::OfficeDoc::Word(_))) = state.document.as_ref() else {
+        return;
+    };
+    if !state.input.text.is_empty() {
+        state.office_edit_mode = true;
+        state.status = Some(
+            bi(
+                app.lang,
+                "每行一个段落；保存时保留原段落样式",
+                "One paragraph per line; original paragraph styles are preserved",
+            )
+            .to_string(),
+        );
+        return;
+    }
+    let Some(path) = state.file.clone() else {
+        return;
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            state.error = Some(format!(
+                "{}: {error}",
+                bi(app.lang, "DOCX 编辑失败", "DOCX edit failed")
+            ));
+            return;
+        }
+    };
+    match crate::logic::office_edit::extract_docx_paragraphs(&bytes) {
+        Ok(paragraphs) => {
+            state.input = TextEdit::new(paragraphs.join("\n"));
+            state.office_edit_mode = true;
+            state.error = None;
+            state.status = Some(
+                bi(
+                    app.lang,
+                    "每行一个段落；保存时保留原段落样式",
+                    "One paragraph per line; original paragraph styles are preserved",
+                )
+                .to_string(),
+            );
+        }
+        Err(error) => {
+            state.error = Some(format!(
+                "{}: {error}",
+                bi(app.lang, "DOCX 编辑失败", "DOCX edit failed")
+            ));
+        }
+    }
+}
+
+/// 把 `state.input` 的段落文本写回为新的 docx（保留 pPr/首个 rPr）。
+pub fn save_office_docx(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("office_editor") else {
+        return;
+    };
+    let Some(path) = state.file.clone() else {
+        return;
+    };
+    let text = state.input.text.clone();
+    let stem = path.file_stem().map_or_else(
+        || "document".to_string(),
+        |stem| stem.to_string_lossy().into_owned(),
+    );
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            app.notify_error(
+                bi(app.lang, "保存失败", "Save failed").to_string(),
+                error.to_string(),
+            );
+            return;
+        }
+    };
+    let paragraphs = text.lines().map(ToString::to_string).collect::<Vec<_>>();
+    let rewritten = match crate::logic::office_edit::rewrite_docx_paragraphs(&bytes, &paragraphs) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            app.notify_error(bi(app.lang, "保存失败", "Save failed").to_string(), error);
+            return;
+        }
+    };
+    let options = FileDialogOptions {
+        title: bi(app.lang, "保存 DOCX", "Save DOCX").to_string(),
+        file_name: Some(format!("{stem}-edited.docx")),
+        ..FileDialogOptions::default()
+    }
+    .filter("Word document", &["docx"]);
+    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+        let Ok(Some(out_path)) = result else {
+            return;
+        };
+        match std::fs::write(&out_path, &rewritten) {
+            Ok(()) => {
+                app.tool_state("office_editor").office_edit_mode = false;
+                app.notify(
+                    bi(app.lang, "已保存 DOCX", "DOCX saved").to_string(),
+                    out_path.display().to_string(),
+                );
+            }
+            Err(error) => app.notify_error(
+                bi(app.lang, "保存失败", "Save failed").to_string(),
+                error.to_string(),
+            ),
         }
     });
 }

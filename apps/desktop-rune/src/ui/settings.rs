@@ -907,6 +907,55 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                 .w_full()
                 .gap(8.0)
                 .child(
+                    rune::text(bi(lang, "跨壳导入", "Cross-shell import"))
+                        .font(ui::label())
+                        .color(theme.foreground),
+                )
+                .child(setting_row(
+                    bi(lang, "从 Tauri/GPUI 导入", "Import from Tauri/GPUI"),
+                    "只读旧数据，合并收藏、最近使用与主题；不改写 Tauri/GPUI 文件",
+                    "Read-only import of favorites, recents and theme; never writes the old files",
+                    lang,
+                    theme,
+                    row()
+                        .h(26.0)
+                        .items_center()
+                        .px(8.0)
+                        .radius(6.0)
+                        .fill(if app.import_confirm {
+                            theme.primary.alpha(0.14)
+                        } else {
+                            theme.muted
+                        })
+                        .border(1.0, theme.border)
+                        .cursor(rune::Cursor::Pointer)
+                        .on_press(|app: &mut QraftApp| {
+                            if app.import_confirm {
+                                app.import_shell_prefs();
+                            } else {
+                                app.import_confirm = true;
+                            }
+                        })
+                        .child(
+                            rune::text(if app.import_confirm {
+                                bi(lang, "再次点击确认导入", "Click again to import")
+                            } else {
+                                bi(lang, "导入偏好", "Import preferences")
+                            })
+                            .font(ui::small())
+                            .color(if app.import_confirm {
+                                theme.primary
+                            } else {
+                                theme.foreground
+                            }),
+                        ),
+                )),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(
                     rune::text(bi(lang, "文本编辑器", "Text editor"))
                         .font(ui::label())
                         .color(theme.foreground),

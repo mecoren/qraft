@@ -144,6 +144,41 @@ fn regex_match_table_shows_groups_and_codegen() {
     assert!(out.text.contains("2 matches"));
 }
 
+/// 正则工作台三种新模式：解释树、按行用例单测、可过滤快速参考。
+#[test]
+fn regex_explain_tests_and_reference_modes() {
+    let explain = run_tool(
+        "regex_tester",
+        "",
+        &[
+            ("mode", json!("explain")),
+            ("pattern", json!("(?P<year>\\d{4})")),
+        ],
+    );
+    assert!(
+        explain.text.contains("Named capturing group"),
+        "{}",
+        explain.text
+    );
+    assert!(explain.text.contains("digit"), "{}", explain.text);
+
+    let tests = run_tool(
+        "regex_tester",
+        "2024\n!abc\n2024 => 2024",
+        &[("mode", json!("tests")), ("pattern", json!("\\d{4}"))],
+    );
+    assert!(tests.text.contains("3 passed / 0 failed"), "{}", tests.text);
+    assert!(tests.text.contains("[PASS] 2024"), "{}", tests.text);
+
+    let reference = run_tool(
+        "regex_tester",
+        "数字",
+        &[("mode", json!("reference")), ("pattern", json!(""))],
+    );
+    assert!(reference.text.contains("\\d"), "{}", reference.text);
+    assert!(reference.text.contains("数字"), "{}", reference.text);
+}
+
 #[test]
 fn json_formatter_and_minifier() {
     let formatted = run_tool(
@@ -681,7 +716,33 @@ fn aes_roundtrip() {
 #[test]
 fn cron_previews_runs() {
     let out = run_tool("cron_parser", "*/5 * * * *", &[("count", json!(3))]);
-    assert!(out.text.lines().count() >= 4);
+    assert!(out.text.lines().count() >= 5);
+}
+
+/// Cron 输出首行附近必须带当前界面语言的语义描述，而不是只给表达式与时间。
+#[test]
+fn cron_describes_common_expressions_in_both_languages() {
+    let zh = run::execute_controlled(
+        "cron_parser",
+        "0 9 * * 1-5",
+        &values(&[]),
+        None,
+        crate::i18n::Lang::ZhCn,
+        &run::RunControl::detached(),
+    )
+    .expect("zh cron");
+    assert!(zh.text.contains("工作日 09:00"), "{}", zh.text);
+
+    let en = run::execute_controlled(
+        "cron_parser",
+        "*/5 * * * *",
+        &values(&[]),
+        None,
+        crate::i18n::Lang::EnUs,
+        &run::RunControl::detached(),
+    )
+    .expect("en cron");
+    assert!(en.text.contains("Every 5 minutes"), "{}", en.text);
 }
 
 #[test]
@@ -695,6 +756,7 @@ fn ipv4_subnet_and_ip_parser() {
     assert!(subnet.text.contains("254"));
     let ip = run_tool("ip_parser", "192.168.1.1", &[]);
     assert!(ip.text.contains("Private: true"));
+    assert!(!ip.text.contains("归属地"), "{}", ip.text);
 
     let cidr = run_tool("ip_parser", "192.168.1.130/26", &[]);
     assert!(
@@ -734,6 +796,19 @@ fn ipv4_subnet_and_ip_parser() {
     );
 
     assert!(run::execute("ip_parser", "192.168.1.1/33", &values(&[]), None).is_err());
+}
+
+/// 联网用例默认忽略；发布前手动跑一次确认 ip-api.com 白名单链路可用。
+#[test]
+#[ignore = "network: ip-api.com"]
+fn ip_parser_online_geolocation_returns_country() {
+    let out = run_tool("ip_parser", "8.8.8.8", &[("geo", json!(true))]);
+    assert!(out.text.contains("国家/地区"), "{}", out.text);
+    assert!(
+        out.text.contains("United States") || out.text.contains("美国"),
+        "{}",
+        out.text
+    );
 }
 
 #[test]
