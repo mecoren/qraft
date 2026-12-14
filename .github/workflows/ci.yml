@@ -271,6 +271,9 @@ jobs:
       - name: Rune parity
         run: node scripts/check-rune-parity.mjs --release
 
+      - name: Three-shell parity report
+        run: node scripts/three-shell-parity-report.mjs --out three-shell-parity-report.md
+
   audit:
     name: Security audit
     runs-on: ubuntu-22.04

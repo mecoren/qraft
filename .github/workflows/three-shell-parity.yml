@@ -1,0 +1,59 @@
+# 每周生成三壳（Tauri / GPUI / Rune）功能与发版对标报告。
+#
+# 只跑 Node 侧的静态/生成物校验，不编译 Rust，因此可以用 schedule 低成本长期巡检。
+# 报告写入 job summary 并以 artifact 保留 30 天；任一对齐校验失败时作业失败。
+name: Three-shell Parity Report
+
+on:
+  schedule:
+    # 每周一 01:00 UTC（北京时间 09:00）。
+    - cron: "0 1 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: three-shell-parity-report
+  cancel-in-progress: true
+
+jobs:
+  report:
+    name: Generate three-shell parity report
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate parity report
+        run: node scripts/three-shell-parity-report.mjs --out three-shell-parity-report.md
+
+      - name: Publish to job summary
+        if: always()
+        run: |
+          if [ -f three-shell-parity-report.md ]; then
+            cat three-shell-parity-report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "三壳对标报告未生成，请查看上一个步骤的日志。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: three-shell-parity-report
+          path: three-shell-parity-report.md
+          if-no-files-found: warn
+          retention-days: 30

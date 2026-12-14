@@ -145,6 +145,10 @@ exe `VERSIONINFO` / SBOM：条目恰好 4 个且无目录壳、SHA-256 复算一
 - 文档一致性：`PORTABLE-README.md` 的「已知边界」不得回退到已实现能力（PDF 表单/标注、Office 导出、
   Markdown 内联 HTML、popout 实时同步）；`release.mjs --check` 对发版文档与 CI 接线做锚点断言。
 - 报告是机器生成的当前快照；人工审计结论仍写在 `01-acceptance.md`，两者不一致时以校验器为准并修代码或脚本。
+- 三壳报告：`node scripts/three-shell-parity-report.mjs` 聚合 GPUI 双壳对齐、GPUI 台账、Rune 对齐与
+  tag 前置校验，输出 46 工具 × Tauri/GPUI/Rune 存在性矩阵与发版接线状态。CI `rune-static` 每次运行；
+  `.github/workflows/three-shell-parity.yml` 每周一 01:00 UTC 生成并上传 artifact，
+  报告不入库（长期结论并入验收记录）。
 
 ## 9. 书面边界
 
