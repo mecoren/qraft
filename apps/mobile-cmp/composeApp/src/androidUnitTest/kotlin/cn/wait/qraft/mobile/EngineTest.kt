@@ -265,3 +265,53 @@ class EngineTest {
 
 private fun hex(bytes: ByteArray): String =
     bytes.joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+
+class ImageMetadataTest {
+    @Test
+    fun pngHeaderAndChunks() {
+        val png = buildPng(320, 240)
+        val meta = cn.wait.qraft.mobile.core.engines.ImageMetadataEngine.inspect(png)
+        assertEquals("PNG", meta.format)
+        assertEquals(320, meta.width)
+        assertEquals(240, meta.height)
+        assertTrue(meta.details.any { it.first == "Chunks" })
+    }
+
+    @Test
+    fun gifAndBmpHeaders() {
+        val gif = ByteArray(32).also {
+            "GIF89a".encodeToByteArray().copyInto(it, 0)
+            it[6] = 0x40.toByte(); it[7] = 0x01.toByte() // 320
+            it[8] = 0xF0.toByte(); it[9] = 0x00.toByte() // 240
+        }
+        val gifMeta = cn.wait.qraft.mobile.core.engines.ImageMetadataEngine.inspect(gif)
+        assertEquals(320, gifMeta.width)
+        assertEquals(240, gifMeta.height)
+
+        val bmp = ByteArray(54).also {
+            it[0] = 'B'.code.toByte(); it[1] = 'M'.code.toByte()
+            it[18] = 100.toByte(); it[22] = 50.toByte()
+            it[28] = 32.toByte()
+        }
+        val bmpMeta = cn.wait.qraft.mobile.core.engines.ImageMetadataEngine.inspect(bmp)
+        assertEquals("BMP", bmpMeta.format)
+        assertEquals(100, bmpMeta.width)
+        assertEquals(50, bmpMeta.height)
+    }
+
+    private fun buildPng(width: Int, height: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        out.write(byteArrayOf(0x89.toByte(), 0x50.toByte(), 0x4E.toByte(), 0x47.toByte(), 0x0D.toByte(), 0x0A.toByte(), 0x1A.toByte(), 0x0A.toByte()))
+        val ihdr = java.nio.ByteBuffer.allocate(13)
+            .putInt(width).putInt(height).put(8).put(6).put(0).put(0).put(0).array()
+        fun chunk(type: String, data: ByteArray) {
+            val length = java.nio.ByteBuffer.allocate(4).putInt(data.size).array()
+            out.write(length); out.write(type.encodeToByteArray()); out.write(data)
+            out.write(ByteArray(4))
+        }
+        chunk("IHDR", ihdr)
+        chunk("IDAT", ByteArray(8))
+        chunk("IEND", ByteArray(0))
+        return out.toByteArray()
+    }
+}

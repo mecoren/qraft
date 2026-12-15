@@ -1,0 +1,468 @@
+package cn.wait.qraft.mobile.ui.tools
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.documentfile.provider.DocumentFile
+import cn.wait.qraft.mobile.core.Strings
+import cn.wait.qraft.mobile.ui.components.OptionChips
+import cn.wait.qraft.mobile.ui.components.QIcon
+import cn.wait.qraft.mobile.ui.components.QIconKind
+import cn.wait.qraft.mobile.ui.components.QraftCard
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Serializable
+private data class DraftTab(val title: String, val content: String, val uri: String? = null)
+
+private val draftsJson = Json
+
+private fun loadDrafts(context: Context): List<DraftTab> {
+    val raw = context.getSharedPreferences("qraft_mobile", Context.MODE_PRIVATE)
+        .getString("editor.drafts", null) ?: return emptyList()
+    return runCatching { draftsJson.decodeFromString(ListSerializer(DraftTab.serializer()), raw) }
+        .getOrDefault(emptyList())
+}
+
+private fun saveDrafts(context: Context, tabs: List<DraftTab>) {
+    val raw = draftsJson.encodeToString(ListSerializer(DraftTab.serializer()), tabs)
+    context.getSharedPreferences("qraft_mobile", Context.MODE_PRIVATE).edit()
+        .putString("editor.drafts", raw).apply()
+}
+
+private data class EditorTab(
+    val title: String,
+    val content: String,
+    val uri: String? = null,
+)
+
+@Composable
+fun TextEditorToolScreenImpl(strings: Strings) {
+    val context = LocalContext.current
+    val initial = remember { loadDrafts(context).ifEmpty { listOf(DraftTab(strings.t("未命名", "Untitled"), "")) } }
+    val tabs = remember { mutableStateListOf<EditorTab>().apply { addAll(initial.map { EditorTab(it.title, it.content, it.uri) }) } }
+    var active by remember { mutableStateOf(0) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val open = rememberOpenFile { file ->
+        if (file != null) {
+            val text = file.bytes.decodeToString(throwOnInvalidSequence = false)
+            tabs.add(EditorTab(file.name, text))
+            active = tabs.lastIndex
+        }
+    }
+    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) {
+            val index = active
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use {
+                    it.write(tabs[index].content.encodeToByteArray())
+                } ?: error("无法写入")
+            }.onSuccess {
+                tabs[index] = tabs[index].copy(uri = uri.toString())
+                message = strings.t("已保存", "Saved")
+            }.onFailure { message = it.message }
+        }
+    }
+
+    LaunchedEffect(tabs.toList()) {
+        delay(500)
+        saveDrafts(context, tabs.map { DraftTab(it.title, it.content, it.uri) })
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            tabs.forEachIndexed { index, tab ->
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (index == active) MiuixTheme.colorScheme.primary
+                            else MiuixTheme.colorScheme.surface,
+                        )
+                        .clickable { active = index }
+                        .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = tab.title,
+                        fontSize = 12.sp,
+                        color = if (index == active) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.width(96.dp),
+                    )
+                    if (tabs.size > 1) {
+                        QIcon(
+                            kind = QIconKind.Close,
+                            tint = if (index == active) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onBackgroundVariant,
+                            size = 14.dp,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    tabs.removeAt(index)
+                                    active = active.coerceAtMost(tabs.lastIndex)
+                                }
+                                .padding(4.dp),
+                        )
+                    }
+                }
+            }
+            Text(
+                text = "+",
+                fontSize = 18.sp,
+                color = MiuixTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MiuixTheme.colorScheme.surface)
+                    .clickable {
+                        tabs.add(EditorTab(strings.t("未命名", "Untitled"), ""))
+                        active = tabs.lastIndex
+                    }
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+            SmallAction(strings.t("打开", "Open")) { open() }
+            SmallAction(strings.t("保存", "Save")) {
+                val tab = tabs[active]
+                if (tab.uri != null) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(Uri.parse(tab.uri))?.use {
+                            it.write(tab.content.encodeToByteArray())
+                        } ?: error("无法写入")
+                    }.onSuccess { message = strings.t("已保存", "Saved") }
+                        .onFailure { message = it.message }
+                } else {
+                    saveLauncher.launch("qraft-note.txt")
+                }
+            }
+            SmallAction(strings.t("新建", "New")) {
+                tabs.add(EditorTab(strings.t("未命名", "Untitled"), ""))
+                active = tabs.lastIndex
+            }
+        }
+        TextField(
+            value = tabs[active].content,
+            onValueChange = { value -> tabs[active] = tabs[active].copy(content = value) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp),
+            label = strings.t("开始输入…", "Start typing…"),
+            useLabelAsPlaceholder = true,
+            textStyle = MiuixTheme.textStyles.main.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 20.sp),
+            minLines = 14,
+            maxLines = 22,
+            insideMargin = androidx.compose.ui.unit.DpSize(14.dp, 14.dp),
+            cornerRadius = 16.dp,
+        )
+        val text = tabs[active].content
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("${text.length} ${strings.t("字符", "chars")}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
+            Text("${text.lines().size} ${strings.t("行", "lines")}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
+            message?.let { Text(it, fontSize = 11.sp, color = MiuixTheme.colorScheme.primary) }
+        }
+    }
+}
+
+@Composable
+private fun SmallAction(label: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        colors = ButtonDefaults.buttonColors(),
+        insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Text(label, fontSize = 12.sp)
+    }
+}
+
+private data class FolderReport(
+    val files: Int,
+    val folders: Int,
+    val totalBytes: Long,
+    val textLines: Long,
+    val textWords: Long,
+    val extensions: List<Pair<String, Long>>,
+    val searchHits: List<String>,
+    val truncated: Boolean,
+    val error: String? = null,
+)
+
+@Composable
+fun FolderAnalyzerToolScreenImpl(strings: Strings) {
+    val context = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    var report by remember { mutableStateOf<FolderReport?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var treeUri by remember { mutableStateOf<Uri?>(null) }
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            treeUri = uri
+            loading = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) { analyzeFolder(context, uri, query) }
+                report = result
+                loading = false
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            PrimaryButton(strings.t("选择文件夹", "Pick folder"), { picker.launch(null) })
+        }
+        Spacer(Modifier.height(10.dp))
+        LabeledField(
+            label = strings.t("文件名搜索", "File name search"),
+            value = query,
+            onValueChange = { query = it },
+            placeholder = strings.t("例如 config", "e.g. config"),
+        )
+        if (loading) {
+            Text(strings.t("分析中…", "Analyzing…"), fontSize = 12.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
+        }
+        report?.let { data ->
+            Spacer(Modifier.height(12.dp))
+            ResultCard(
+                strings.t("分析结果", "Report"),
+                listOf(
+                    strings.t("文件", "Files") to data.files.toString(),
+                    strings.t("文件夹", "Folders") to data.folders.toString(),
+                    strings.t("总大小", "Total size") to "%.2f MB".format(data.totalBytes / 1024.0 / 1024.0),
+                    strings.t("文本行数", "Text lines") to data.textLines.toString(),
+                    strings.t("文本词数", "Text words") to data.textWords.toString(),
+                    strings.t("截断", "Truncated") to if (data.truncated) strings.t("是", "Yes") else strings.t("否", "No"),
+                ) + data.extensions.map { (ext, size) -> ext to "%.2f MB".format(size / 1024.0 / 1024.0) },
+            )
+            if (data.searchHits.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                ResultCard(strings.t("搜索命中", "Search hits"), data.searchHits.take(100).map { strings.t("文件", "File") to it })
+            }
+            data.error?.let { ErrorCard(it) }
+        }
+    }
+}
+
+private fun analyzeFolder(context: Context, uri: Uri, query: String): FolderReport {
+    val root = DocumentFile.fromTreeUri(context, uri) ?: return FolderReport(0, 0, 0, 0, 0, emptyList(), emptyList(), false, "无法打开文件夹")
+    var files = 0
+    var folders = 0
+    var totalBytes = 0L
+    var lines = 0L
+    var words = 0L
+    var truncated = false
+    val extensionSizes = mutableMapOf<String, Long>()
+    val hits = mutableListOf<String>()
+    var textFiles = 0
+    val stack = ArrayDeque<Pair<DocumentFile, String>>().apply { add(root to "") }
+    while (stack.isNotEmpty()) {
+        if (files > 20_000) {
+            truncated = true
+            break
+        }
+        val (dir, prefix) = stack.removeLast()
+        val children = runCatching { dir.listFiles() }.getOrElse {
+            continue
+        }
+        for (child in children) {
+            val name = child.name ?: continue
+            val path = if (prefix.isEmpty()) name else "$prefix/$name"
+            if (child.isDirectory) {
+                folders++
+                stack.add(child to path)
+            } else {
+                files++
+                val size = child.length()
+                totalBytes += size
+                val ext = name.substringAfterLast('.', "").lowercase().ifEmpty { "(无扩展名)" }
+                extensionSizes[ext] = (extensionSizes[ext] ?: 0) + size
+                if (query.isNotBlank() && name.contains(query, ignoreCase = true) && hits.size < 100) hits.add(path)
+                if (textFiles < 500 && size in 1..1_048_576 && isTextExtension(ext)) {
+                    textFiles++
+                    runCatching {
+                        val text = context.contentResolver.openInputStream(child.uri)?.use { it.readBytes() }
+                            ?.decodeToString(throwOnInvalidSequence = false) ?: return@runCatching
+                        lines += text.lines().size
+                        words += Regex("\\S+").findAll(text).count()
+                    }
+                }
+            }
+        }
+    }
+    return FolderReport(
+        files = files,
+        folders = folders,
+        totalBytes = totalBytes,
+        textLines = lines,
+        textWords = words,
+        extensions = extensionSizes.entries.sortedByDescending { it.value }.take(12).map { it.key to it.value },
+        searchHits = hits,
+        truncated = truncated,
+    )
+}
+
+private fun isTextExtension(ext: String): Boolean = ext in setOf(
+    "txt", "md", "json", "xml", "yaml", "yml", "toml", "ini", "conf", "csv", "tsv",
+    "kt", "kts", "java", "rs", "ts", "tsx", "js", "jsx", "html", "css", "sql", "sh", "py", "go", "c", "h", "cpp",
+)
+
+@Composable
+fun PdfViewerToolScreenImpl(strings: Strings) {
+    val context = LocalContext.current
+    var uri by remember { mutableStateOf<Uri?>(null) }
+    var name by remember { mutableStateOf("") }
+    var size by remember { mutableStateOf(0) }
+    var pageCount by remember { mutableStateOf(0) }
+    var page by remember { mutableStateOf(0) }
+    var zoom by remember { mutableStateOf(1) }
+    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+        if (picked != null) {
+            uri = picked
+            page = 0
+            runCatching {
+                context.contentResolver.openFileDescriptor(picked, "r")?.use { pfd ->
+                    PdfRenderer(pfd).use { renderer ->
+                        pageCount = renderer.pageCount
+                    }
+                }
+                context.contentResolver.query(picked, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) name = it.getString(0)
+                }
+                size = context.contentResolver.openInputStream(picked)?.use { it.readBytes().size } ?: 0
+            }.onFailure { error = it.message }
+        }
+    }
+    val saver = rememberSaveFile()
+    LaunchedEffect(uri, page, zoom) {
+        val current = uri ?: return@LaunchedEffect
+        runCatching {
+            withContext(Dispatchers.IO) {
+                context.contentResolver.openFileDescriptor(current, "r")?.use { pfd ->
+                    PdfRenderer(pfd).use { renderer ->
+                        val safePage = page.coerceIn(0, renderer.pageCount - 1)
+                        renderer.openPage(safePage).use { pdfPage ->
+                            val scale = listOf(1f, 1.5f, 2f)[zoom]
+                            val width = (pdfPage.width * scale).toInt().coerceAtLeast(1)
+                            val height = (pdfPage.height * scale).toInt().coerceAtLeast(1)
+                            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                            android.graphics.Canvas(bmp).drawColor(Color.WHITE)
+                            pdfPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            bmp
+                        }
+                    }
+                }
+            }
+        }.onSuccess { bitmap = it; error = null }.onFailure { error = it.message }
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            PrimaryButton(strings.t("打开 PDF", "Open PDF"), { picker.launch(arrayOf("application/pdf")) })
+        }
+        if (uri != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SmallAction("−") { page = (page - 1).coerceAtLeast(0) }
+                Text("${page + 1} / $pageCount", fontSize = 12.sp)
+                SmallAction("+") { page = (page + 1).coerceAtMost((pageCount - 1).coerceAtLeast(0)) }
+                Spacer(Modifier.size(6.dp))
+                OptionChips(listOf("100%", "150%", "200%"), zoom, onSelect = { zoom = it })
+                Spacer(Modifier.size(6.dp))
+                SmallAction(strings.t("导出副本", "Export")) {
+                    context.contentResolver.openInputStream(uri!!)?.use { input ->
+                        saver.save(name.ifEmpty { "document.pdf" }, "application/pdf", input.readBytes())
+                    }
+                }
+            }
+            Text(
+                "${name.ifEmpty { "PDF" }} · %.1f KB".format(size / 1024.0),
+                fontSize = 11.sp,
+                color = MiuixTheme.colorScheme.onBackgroundVariant,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+            Box(
+                modifier = Modifier.fillMaxWidth().weight(1f).padding(bottom = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bmp = bitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "PDF page",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(strings.t("渲染中…", "Rendering…"), fontSize = 12.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
+                }
+            }
+        } else {
+            Spacer(Modifier.height(24.dp))
+            InfoCard(strings.t("移动端首版提供阅读、翻页、缩放与副本导出；表单填写与批注编辑在后续版本补齐。", "This mobile version supports reading, page navigation, zoom and copy export; form filling and annotations follow in a later release."))
+        }
+        error?.let { ErrorCard(it) }
+    }
+}

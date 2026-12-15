@@ -1,0 +1,160 @@
+package cn.wait.qraft.mobile.ui.tools
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cn.wait.qraft.mobile.core.Strings
+import cn.wait.qraft.mobile.core.engines.QRDecodeResult
+import cn.wait.qraft.mobile.ui.components.OptionChips
+import cn.wait.qraft.mobile.ui.components.QraftCard
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Composable
+fun QrToolScreenImpl(strings: Strings) {
+    var mode by remember { mutableStateOf(0) }
+    var content by remember { mutableStateOf("https://qraft.app") }
+    var sizeIndex by remember { mutableStateOf(1) }
+    var bitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var decoded by remember { mutableStateOf<QRDecodeResult?>(null) }
+    val openFile = rememberOpenFile { file ->
+        if (file != null) {
+            val result = runCatching { decodeQr(file.bytes) }
+            result.onSuccess { decoded = it; error = null }
+                .onFailure { error = it.message ?: "未识别到二维码" }
+        }
+    }
+    val saver = rememberSaveFile()
+    val generate: () -> Unit = {
+        runCatching { generateQrBitmap(content, listOf(384, 512, 768)[sizeIndex]) }
+            .onSuccess { bitmap = it; error = null }
+            .onFailure { error = it.message ?: "生成失败" }
+    }
+
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+        ToolConfig {
+            ConfigLine(strings.t("模式", "Mode")) {
+                OptionChips(listOf(strings.t("生成", "Generate"), strings.t("识别", "Read")), mode, onSelect = { mode = it })
+            }
+            if (mode == 0) {
+                ConfigLine(strings.t("尺寸", "Size")) {
+                    OptionChips(listOf("384", "512", "768"), sizeIndex, onSelect = { sizeIndex = it })
+                }
+            }
+        }
+        if (mode == 0) {
+            LabeledField(strings.t("内容", "Content"), content, { content = it }, "https://qraft.app")
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.Center) {
+                Button(
+                    onClick = generate,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                    insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                ) { Text(strings.t("生成二维码", "Generate"), fontSize = 14.sp) }
+            }
+            Spacer(Modifier.height(14.dp))
+            val qr = bitmap
+            if (qr != null) {
+                QraftCard(Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Image(
+                            bitmap = qr.asImageBitmap(),
+                            contentDescription = "QR",
+                            modifier = Modifier.size(280.dp).clip(RoundedCornerShape(12.dp)),
+                        )
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        PrimaryButton(strings.t("导出 PNG", "Export PNG"), {
+                            qrBitmapToPng(qr)?.let { bytes ->
+                                saver.save("qraft-qr.png", "image/png", bytes)
+                            }
+                        })
+                    }
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                PrimaryButton(strings.t("选择图片", "Pick image"), { openFile() })
+            }
+            Spacer(Modifier.height(12.dp))
+            decoded?.let { result ->
+                QraftCard(Modifier.fillMaxWidth()) {
+                    Text(strings.t("识别结果", "Decoded"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(result.text, fontSize = 13.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 6.dp))
+                    Text("${result.format} · ${result.width}×${result.height}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
+                    CopyAction(result.text)
+                }
+            }
+        }
+        error?.let { ErrorCard(it) }
+    }
+}
+
+
+private fun generateQrBitmap(content: String, size: Int): android.graphics.Bitmap {
+    require(content.isNotBlank()) { "请输入二维码内容" }
+    val hints = mapOf(com.google.zxing.EncodeHintType.MARGIN to 1)
+    val matrix = com.google.zxing.qrcode.QRCodeWriter()
+        .encode(content, com.google.zxing.BarcodeFormat.QR_CODE, size, size, hints)
+    val pixels = IntArray(size * size)
+    for (y in 0 until size) {
+        for (x in 0 until size) {
+            pixels[y * size + x] = if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        }
+    }
+    return android.graphics.Bitmap.createBitmap(pixels, size, size, android.graphics.Bitmap.Config.ARGB_8888)
+}
+
+private fun qrBitmapToPng(bitmap: android.graphics.Bitmap): ByteArray? {
+    val out = java.io.ByteArrayOutputStream()
+    return if (bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)) out.toByteArray() else null
+}
+
+private fun decodeQr(bytes: ByteArray): QRDecodeResult {
+    val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    var scale = 1
+    while (options.outWidth / scale > 1600 || options.outHeight / scale > 1600) scale *= 2
+    val bitmap = android.graphics.BitmapFactory.decodeByteArray(
+        bytes, 0, bytes.size,
+        android.graphics.BitmapFactory.Options().apply { inSampleSize = scale },
+    ) ?: error("无法解码图片")
+    val width = bitmap.width
+    val height = bitmap.height
+    val pixels = IntArray(width * height)
+    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+    val source = com.google.zxing.RGBLuminanceSource(width, height, pixels)
+    val binary = com.google.zxing.common.HybridBinarizer(source)
+    val result = com.google.zxing.MultiFormatReader().decode(com.google.zxing.BinaryBitmap(binary))
+    return QRDecodeResult(result.text, result.barcodeFormat.name, width, height)
+}

@@ -34,6 +34,9 @@ kotlin {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.core.ktx)
             implementation(libs.bouncycastle)
+            implementation(libs.zxing.core)
+            implementation(libs.documentfile)
+            implementation(libs.kotlinx.coroutines.android)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

@@ -64,6 +64,7 @@ fun ToolScreen(state: QraftState, strings: Strings, toolId: String) {
 
 @Composable
 fun ToolHost(state: QraftState, strings: Strings, tool: ToolSpec) {
+    if (PlatformToolHost(tool.id, strings)) return
     Column(
         modifier = Modifier
             .fillMaxSize()
