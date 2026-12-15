@@ -1,6 +1,6 @@
 # Qraft 三壳对比报告：Tauri / GPUI / Rune
 
-> 版本 **0.3.8** · Tauri 参考基线 · GPUI 第 31 轮 · Rune 第 37 轮 · 2026-12-16 刷新
+> 版本 **0.3.8** · Tauri 参考基线 · GPUI 第 31 轮 · Rune 第 38 轮 · 2026-12-16 刷新
 >
 > 评分对象是 **Qraft 三壳的当前交付状态**，不是 Tauri / GPUI / Rune 三个框架的理论上限。Tauri 是参考基线，但基线项也可能低于 10 分；所有分数都对应第 2 节的锚点与第 5 节的证据。
 >
@@ -9,6 +9,11 @@
 > 工作表 2000 行虚拟化、版本文档口径校正），因此 Rune 的 U2/U3/F3 与总分上调，过期的旧描述已删除。
 >
 > 本报告是评分快照；§7 计划的执行状态见 [`docs/three-shell-delivery-status.md`](./three-shell-delivery-status.md)，三壳同协议性能读数见 `docs/performance-baseline.md` 的「三壳同协议」节。
+>
+> **第 38 轮追加**：Rune 发布构建排除 `tooling` 后 exe 73,591,296 B（70.18 MiB）、便携 zip 28,306,870 B（27.0 MiB）、
+> NSIS 安装器 20,923,763 B（19.95 MiB），首次同时进入 ≤28MB / ≤20MB 预算；P4 5→7，运行时性能 7.60→8.00，
+> 总分 7.35→7.47。Argus 工艺首批（模态焦点陷阱与归还、动效时序、选择态、内建文案本地化、历史/侧栏键盘、
+> 危险菜单项、Tooltip/按压补全）已落地，测试 465→471。
 
 ## 0. 结论先行
 
@@ -16,13 +21,13 @@
 | --- | ---: | ---: | ---: | --- |
 | UI 表现力（6 项） | **9.50** | 7.33 | 6.83 | GPUI 的壳层/主题/保真已达到或局部超越 Tauri；富内容、编辑器、可访问性仍**明显落后**。Rune 壳层接近对齐，富内容与编辑器仍有结构差距。 |
 | 功能覆盖度（6 项） | **10.00** | 8.17 | 7.67 | 三壳都是 46/46 工具注册；GPUI **基本对齐、局部落后**；Rune **覆盖对齐，文档深度仍落后**。 |
-| 运行时性能（5 项） | 7.40 | **8.20** | 7.60 | GPUI 在内存/空闲 CPU/执行路径上**超越**，但启动与包体落后；Rune 内存/CPU 超越，首帧/包体/平台落后。两者都是**互有胜负，不是全面超越**。 |
-| **总分（17 项）** | **9.06** | **7.88** | **7.35** | Tauri 仍是默认发布壳与参考实现；GPUI 是最接近的替代壳；Rune 是 Windows 专用的轻量原生壳。 |
+| 运行时性能（5 项） | 7.40 | **8.20** | 8.00 | GPUI 在内存/空闲 CPU/执行路径上**超越**，但启动与包体落后；Rune 内存/CPU/包体达标，首帧仍待空载复测、平台单一。两者都是**互有胜负，不是全面超越**。 |
+| **总分（17 项）** | **9.06** | **7.88** | **7.47** | Tauri 仍是默认发布壳与参考实现；GPUI 是最接近的替代壳；Rune 是 Windows 专用的轻量原生壳。 |
 
 一句话结论：
 
 - **GPUI 没有全面对齐/超越 Tauri。** 它赢在原生 GPU、内存、空闲 CPU 与直接执行路径；输在富文档、Markdown WYSIWYG、编辑器语言服务、可访问性、安装包体积与多平台实机验证。
-- **Rune 也没有全面对齐/超越 Tauri。** 它的窗口出现很快、空闲 CPU 为 0，PDF 表单/标注/签名域识别与页码范围提取已与 GPUI 共享真源；但 Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap、包体与多平台仍是硬边界。
+- **Rune 也没有全面对齐/超越 Tauri。** 它的窗口出现很快、空闲 CPU 为 0，PDF 表单/标注/签名域识别与页码范围提取已与 GPUI 共享真源，发布包已进入 zip ≤28MB / Setup ≤20MB 预算；但 Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap、多平台仍是硬边界。
 - **Tauri 仍是默认的多平台发布壳与文档工作流参考。** GPUI 也有六平台便携归档，但 macOS/Linux 只有 CI 编译/测试；Rune 只发 Windows x64。
 
 ### 0.1 第 37 轮校正的事实
@@ -118,7 +123,7 @@
 | P1 | 冷启动可用 | **10** | 7 | 5 | Tauri 164ms（热缓存，进程→主窗口）；GPUI 298ms 外部可见/249ms 首帧；Rune 331–379ms 应用内首帧，64–81ms 只是进程→窗口。 | B |
 | P2 | 空闲内存（全进程树） | **3** | 9 | 9 | Tauri 主进程 33.2MB + WebView2 约 350MB ≈ 383MB；GPUI 64.4MB 单进程；Rune 83.1–84.3MB（第 30 轮，中位 83.4；第 36 轮未复测）。 | B |
 | P3 | 空闲 CPU | **6** | 10 | 10 | Tauri 0.5–1.4%；GPUI 0%；Rune 0%。 | B |
-| P4 | 安装包/平台矩阵 | **10** | 6 | 5 | Tauri Windows x64 Setup 13.80MB / zip 15.80MB，6 平台/架构资产；GPUI Setup 20.93MB / zip 29.21MB，Windows 发布，macOS/Linux 仅 CI；Rune Setup 22.0MB / zip 30.2MB，仅 Windows x64。 | A/B |
+| P4 | 安装包/平台矩阵 | **10** | 6 | 7 | Tauri Windows x64 Setup 13.80MB / zip 15.80MB，6 平台/架构资产；GPUI Setup 20.93MB / zip 29.21MB，Windows 发布，macOS/Linux 仅 CI；Rune Setup 19.95MB / zip 27.0MB（第 38 轮，exe 70.18MB），仅 Windows x64。 | A/B |
 | P5 | 执行/数据路径 | **8** | 9 | 9 | Tauri 小输入 0.59–0.79ms 端到端、1MB IPC 17.9–28.8ms；GPUI 小输入 0.09–0.12ms、1MB 37.3ms（直连 executor）；Rune 与 GPUI 共用 `qraft-core`，无 IPC。 | A/B |
 | | **总分/均分** | **154 / 9.06** | **134 / 7.88** | **122 / 7.18** | 17 项等权平均；分数是锚点判断，不是脚本生成。 | |
 
@@ -135,7 +140,7 @@
 **Rune：壳层/主题“接近对齐”，富内容/编辑器/可访问性仍有结构差距。**
 
 - 对齐：7 套主题卡 + 8 色自定义强调色、Mica、字体字重、五页壳层、命令面板、全局搜索、popout（80ms 状态槽）、167ms 侧栏动画、共享 PDF 表单/标注（含签名域只读、页码范围提取）、Markdown Mermaid/KaTeX 与白名单内联 HTML 转换、Office 2000 行 × 100 列虚拟化网格。
-- 落后：Office 不还原版式；Markdown 无 WYSIWYG；编辑器无 LSP/Minimap/缩进参考线，查找条非 Monaco 级；Accessibility 有 role/label 但未 NVDA/IME 实测；浮层尚无模态焦点陷阱与退出焦点归还（第 37 轮已列为 C2 阶段）。
+- 落后：Office 不还原版式；Markdown 无 WYSIWYG；编辑器无 LSP/Minimap/缩进参考线，查找条非 Monaco 级；Accessibility 有 role/label 但未 NVDA/IME 实测；浮层已补模态焦点陷阱、Esc 关闭与焦点归还（第 38 轮），Toast 退场生命周期与拖拽反馈等剩余工艺项仍在收口。
 - 结论：**壳层视觉接近 Tauri，但“UI 表现力”不能只看壳层；富内容与编辑器仍是明显短板。**
 
 ### 4.2 功能覆盖度：GPUI 8.17，Rune 7.67，Tauri 10.00
@@ -152,7 +157,7 @@
 - 但 Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap、macOS/Linux 发布仍是硬边界；Rune 的强项是 Windows 单平台轻量原生，而不是全功能文档工作流。
 - 结论：**“覆盖对齐”成立；功能深度已向 GPUI 看齐，但“全面能力对齐”仍不成立。**
 
-### 4.3 运行时性能：GPUI 8.20，Rune 7.60，Tauri 7.40
+### 4.3 运行时性能：GPUI 8.20，Rune 8.00，Tauri 7.40
 
 **GPUI：内存/CPU/执行路径超越，启动/包体/平台落后。**
 
@@ -163,8 +168,9 @@
 **Rune：空闲 CPU/全树内存超越，首帧/包体/平台落后。**
 
 - 超越：空闲 CPU 0%；RSS 83.1–84.3MB（中位 83.4）；窗口出现 64–81ms（但内容未就绪）；与 GPUI 共用 `qraft-core`，无 IPC。
-- 落后：应用内首帧 331–379ms；Setup 22.0MB / zip 30.2MB；仅 Windows x64；未签名；第 36 轮未复测 RSS。
-- 结论：**性能互有胜负；Rune 的“快”主要体现在窗口出现与空闲占用，不是首屏内容。**
+- 落后：应用内首帧仍需空载复测（第 38 轮受污染采样中位 479.5ms）；仅 Windows x64；未签名；RSS 第 38 轮污染采样 85.7MB（区间 84.6–96.5）。
+- 包体：第 38 轮发布构建排除 `tooling`（headless 开关约 3.5 MB）+ 裁 `embedded-fonts` + 7-Zip/NSIS 压缩调优后，Setup 19.95MB / zip 27.0MB，首次进入 ≤20/≤28MB 预算。
+- 结论：**性能互有胜负；Rune 的“快”主要体现在窗口出现、空闲占用与包体达标，首屏首帧仍需空载定稿。**
 
 ## 5. 证据与测量
 
@@ -175,10 +181,10 @@
 | 冷启动 | **164ms** | 298ms 外部可见 / 249ms 首帧 | 64–81ms 进程→窗口 / 331–379ms 应用内首帧 | `docs/performance-baseline.md`；`prd/gpui-migration/59-round31-verification.md`；`prd/rune-migration/01-acceptance.md` |
 | 空闲内存 | 主进程 33.2MB；全树约 383MB | **64.4MB** | **83.4MB（区间 83.1–84.3）** | Tauri `performance-baseline.md`；GPUI 第 31 轮；Rune 第 30 轮 |
 | 空闲 CPU | 0.5–1.4% | **0%** | **0%** | 同上 |
-| Windows 安装器 | **13.80MB** | 20.93MB | 22.0MB | GitHub v0.3.8 assets；GPUI 第 31 轮；Rune 第 36 轮 |
-| 便携 zip | **15.80MB** | 29.21MB | 30.2MB | 同上 |
+| Windows 安装器 | **13.80MB** | 20.93MB | **19.95MB** | GitHub v0.3.8 assets；GPUI 第 31 轮；Rune 第 38 轮 |
+| 便携 zip | **15.80MB** | 29.21MB | **27.0MB** | 同上 |
 | 执行路径 | 小输入 0.59–0.79ms；1MB IPC 17.9–28.8ms | 小输入 0.09–0.12ms；1MB 37.3ms | 与 GPUI 共用 `qraft-core`，无 IPC | `docs/performance-baseline.md`；`crates/qraft-core/benches/tool_execute.rs` |
-| 测试 | 191 文件 / 2222 用例 | 622 | 465（+2 ignored） | `42-parity-report.md`；`59-round31-verification.md`；第 37 轮 `check.sh` |
+| 测试 | 191 文件 / 2222 用例 | 622 | 471（+2 ignored） | `42-parity-report.md`；`59-round31-verification.md`；第 38 轮 `check.sh` |
 | 平台资产 | Windows x64/arm64、macOS x64/arm64、Linux x64/arm64 | 六平台便携归档；macOS/Linux 仅 CI 编译/测试 | Windows x64 | GitHub assets；`42-parity-report.md`；`28-round36-verification.md` |
 
 ### 5.2 功能边界
@@ -310,5 +316,5 @@
 **最终判定：**
 
 - **GPUI vs Tauri**：UI **未全面对齐（壳层/主题对齐，富内容/编辑器/可访问性明显落后）**；功能 **基本对齐、局部落后**；性能 **部分超越（内存/CPU/执行路径），启动/包体/平台落后**。总分 **7.88 vs 9.06**。
-- **Rune vs Tauri**：UI **未全面对齐（壳层接近，富内容/编辑器/可访问性仍有结构差距）**；功能 **覆盖对齐，文档深度仍落后**；性能 **部分超越（内存/CPU/执行路径），首帧/包体/平台落后**。总分 **7.35 vs 9.06**（第 37 轮刷新）。
+- **Rune vs Tauri**：UI **未全面对齐（壳层接近，富内容/编辑器/可访问性仍有结构差距）**；功能 **覆盖对齐，文档深度仍落后**；性能 **部分超越（内存/CPU/执行路径/包体达标），首帧待空载定稿、平台单一**。总分 **7.47 vs 9.06**（第 38 轮刷新）。
 - **没有任何一壳在当前版本“全面超越 Tauri”。** Tauri 仍是默认发布壳；GPUI 是最接近的原生性能替代；Rune 是 Windows 专用的轻量原生壳。
