@@ -8918,4 +8918,214 @@ mod tests {
             });
         });
     }
+
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)] // 键盘切换 + 中键关闭 + 脏关闭确认全链路
+    fn pdf_tab_keyboard_activation_and_middle_click_close(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let alpha = dir.path().join("alpha.pdf");
+        let beta = dir.path().join("beta.pdf");
+        std::fs::write(&alpha, pdf_sample_bytes("Alpha")).unwrap();
+        std::fs::write(&beta, pdf_sample_bytes("Beta")).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("pdf_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_open_path(&alpha, window, cx);
+                pdf.test_open_path(&beta, window, cx);
+                pdf.test_focus_tab(0, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            view
+        });
+
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                assert_eq!(
+                    this.pdf_mut().expect("pdf view").test_active_tab(),
+                    Some(0),
+                    "Enter 激活聚焦标签"
+                );
+            });
+        });
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.pdf_mut()
+                    .expect("pdf view")
+                    .test_focus_tab(1, window, cx);
+            });
+        });
+        visual.simulate_keystrokes("space");
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                assert_eq!(
+                    this.pdf_mut().expect("pdf view").test_active_tab(),
+                    Some(1),
+                    "Space 激活聚焦标签"
+                );
+            });
+        });
+
+        // 中键关闭干净的标签（tab 0 = alpha），激活相邻的 beta。
+        let tab0 = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-doc-tab-0")
+                .expect("tab 0")
+                .bounds()
+                .center()
+        });
+        visual.simulate_mouse_down(tab0, gpui::MouseButton::Middle, gpui::Modifiers::default());
+        visual.simulate_mouse_up(tab0, gpui::MouseButton::Middle, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                assert_eq!(pdf.test_tabs().len(), 1);
+                assert_eq!(pdf.test_active_tab(), Some(0));
+                assert!(pdf.test_page_text(cx).contains("Beta"));
+            });
+        });
+
+        // 脏标签中键关闭 -> 弹确认条（不直接丢弃）。
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.pdf_mut()
+                    .expect("pdf view")
+                    .test_arm_text("MidNote", window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        let center = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-preview")
+                .expect("preview")
+                .bounds()
+                .center()
+        });
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                let (text_mode, pending, status) = pdf.test_ready(cx);
+                assert!(text_mode, "应处于文本标注模式");
+                assert_eq!(pending, "MidNote");
+                assert!(status.is_none(), "status={status:?}");
+                assert!(
+                    pdf.test_preview_bounds()
+                        .is_some_and(|(_, _, w, h)| w > 1.0 && h > 1.0),
+                    "预览必须有非零 bounds"
+                );
+                let element = window.try_find("pdf-preview").expect("preview").bounds();
+                let (x, y, w, h) = pdf.test_preview_bounds().expect("bounds");
+                assert!(
+                    (element.origin.x.as_f32() - x).abs() <= 1.5
+                        && (element.origin.y.as_f32() - y).abs() <= 1.5
+                        && (element.size.width.as_f32() - w).abs() <= 2.5
+                        && (element.size.height.as_f32() - h).abs() <= 2.5,
+                    "canvas bounds=({x},{y},{w},{h}) element={element:?}"
+                );
+            });
+        });
+        visual.simulate_click(center, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                assert_eq!(
+                    pdf.test_overlay_count(),
+                    1,
+                    "中键关闭前应有未保存标注（clicks={}）",
+                    pdf.test_clicks()
+                );
+            });
+        });
+        let tab0 = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-doc-tab-0")
+                .expect("tab 0")
+                .bounds()
+                .center()
+        });
+        visual.simulate_mouse_down(tab0, gpui::MouseButton::Middle, gpui::Modifiers::default());
+        visual.simulate_mouse_up(tab0, gpui::MouseButton::Middle, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("pdf-doc-close-dialog").is_some(),
+                "脏标签中键关闭也要确认"
+            );
+            view.update(cx, |this, _| {
+                assert_eq!(this.pdf_mut().expect("pdf view").test_tabs().len(), 1);
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn office_tab_keyboard_activation(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("sample.xlsx");
+        let second = dir.path().join("other.xlsx");
+        std::fs::write(&first, office_xlsx_sample_bytes(false)).unwrap();
+        std::fs::write(&second, office_xlsx_sample_bytes(false)).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("office_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                let office = this.office_mut().expect("office view");
+                office.test_load_path(&first, cx);
+                office.test_load_path(&second, cx);
+                office.test_focus_tab(0, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            view
+        });
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                assert_eq!(
+                    this.office_mut().expect("office view").test_active_tab(),
+                    Some(0),
+                    "Enter 激活聚焦标签"
+                );
+            });
+        });
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.office_mut()
+                    .expect("office view")
+                    .test_focus_tab(1, window, cx);
+            });
+        });
+        visual.simulate_keystrokes("space");
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                assert_eq!(
+                    this.office_mut().expect("office view").test_active_tab(),
+                    Some(1),
+                    "Space 激活聚焦标签"
+                );
+            });
+        });
+    }
 }

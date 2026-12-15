@@ -6,7 +6,7 @@
 //! 的增量内容流。标签会话只存内存，不跨进程持久化；解析/重组/保存均在后台
 //! 线程执行。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -287,6 +287,8 @@ pub struct PdfEditorView {
     merge_busy: bool,
     /// 保存进行中（防止并发保存/切换竞态）。
     saving: bool,
+    /// 标签与关闭按钮的焦点句柄（key: `(tab_id, is_close)`；实现 Tab 遍历与键盘激活）。
+    tab_focus: RefCell<HashMap<(u64, bool), gpui::FocusHandle>>,
     test_clicks: u32,
     _subs: Vec<Subscription>,
 }
@@ -387,6 +389,7 @@ impl PdfEditorView {
             pending_close_after_save: None,
             merge_busy: false,
             saving: false,
+            tab_focus: RefCell::new(HashMap::new()),
             test_clicks: 0,
             _subs: vec![edit_sub],
         };
@@ -638,6 +641,20 @@ impl PdfEditorView {
             .is_some_and(|id| self.tab_dirty(id, cx))
     }
 
+    /// 测试：把键盘焦点放到指定标签的标题区。
+    #[cfg(test)]
+    pub(crate) fn test_focus_tab(
+        &self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if let Some(id) = self.tabs.get(index).map(|tab| tab.id) {
+            let focus = self.tab_focus_handle(id, false, cx);
+            window.focus(&focus, cx);
+        }
+    }
+
     fn pick_file(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let picked = rfd::FileDialog::new()
             .add_filter(i18n::t(self.lang, "tools.pdf_editor.open"), &["pdf"])
@@ -885,6 +902,19 @@ impl PdfEditorView {
         }
     }
 
+    fn tab_focus_handle(
+        &self,
+        id: u64,
+        is_close: bool,
+        cx: &Context<ToolView>,
+    ) -> gpui::FocusHandle {
+        self.tab_focus
+            .borrow_mut()
+            .entry((id, is_close))
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
     fn close_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<ToolView>) {
         if self.saving {
             return;
@@ -896,6 +926,9 @@ impl PdfEditorView {
         if self.close_confirm == Some(id) {
             self.close_confirm = None;
         }
+        self.tab_focus
+            .borrow_mut()
+            .retain(|(tab_id, _), _| *tab_id != id);
         if was_active {
             self.active_tab = None;
             self.clear_workspace(window, cx);
@@ -1877,7 +1910,7 @@ impl PdfEditorView {
 
     /// 多文档标签栏（28px）：文件图标、标题、dirty 圆点/关闭、合并全部、打开。
     #[allow(clippy::too_many_lines)] // 单一标签栏视图树
-    fn tab_bar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    fn tab_bar(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let mut scroll = div()
             .id("pdf-doc-tabs-scroll")
@@ -1895,6 +1928,10 @@ impl PdfEditorView {
             let title = tab.title.clone();
             let close_label =
                 i18n::t_with(lang, "tools.pdf_editor.close_tab_aria", &[("title", &title)]);
+            let focus = self.tab_focus_handle(tab.id, false, cx);
+            let close_focus = self.tab_focus_handle(tab.id, true, cx);
+            let click_focus = focus.clone();
+            let tooltip_title = title.clone();
             let group = gpui::SharedString::from(format!("pdf-tab-{}", tab.id));
             let dot_group = group.clone();
             let close_group = group.clone();
@@ -1925,11 +1962,38 @@ impl PdfEditorView {
                         .hover(move |style| style.bg(theme.accent))
                 })
                 .cursor_pointer()
+                .track_focus(&focus)
+                .on_key_down(cx.listener(
+                    move |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
+                        if crate::ui::interaction::handle_tab(event, window, cx) {
+                            return;
+                        }
+                        if crate::ui::interaction::is_activate_key(event) {
+                            cx.stop_propagation();
+                            if let Some(view) = this.pdf_mut() {
+                                view.activate_tab(tab_id, window, cx);
+                            }
+                        }
+                    },
+                ))
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this: &mut ToolView, _, window, cx| {
+                        cx.stop_propagation();
+                        if let Some(view) = this.pdf_mut() {
+                            view.request_close_tab(close_id, window, cx);
+                        }
+                    }),
+                )
                 .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    window.focus(&click_focus, cx);
                     if let Some(view) = this.pdf_mut() {
                         view.activate_tab(tab_id, window, cx);
                     }
                 }))
+                .tooltip(move |window, cx| {
+                    crate::ui::tooltip(tooltip_title.clone()).build(window, cx)
+                })
                 .child(
                     Icon::empty()
                         .path(crate::ui::icon_path("file-text"))
@@ -1979,6 +2043,26 @@ impl PdfEditorView {
                                 .text_color(theme.muted_foreground)
                                 .opacity(0.0)
                                 .group_hover(close_group, |style| style.opacity(1.0))
+                                .track_focus(&close_focus)
+                                .when(close_focus.is_focused(window), |this| {
+                                    this.opacity(1.0).border_1().border_color(theme.primary)
+                                })
+                                .on_key_down(cx.listener(
+                                    move |this: &mut ToolView,
+                                          event: &gpui::KeyDownEvent,
+                                          window,
+                                          cx| {
+                                        if crate::ui::interaction::handle_tab(event, window, cx) {
+                                            return;
+                                        }
+                                        if crate::ui::interaction::is_activate_key(event) {
+                                            cx.stop_propagation();
+                                            if let Some(view) = this.pdf_mut() {
+                                                view.request_close_tab(close_id, window, cx);
+                                            }
+                                        }
+                                    },
+                                ))
                                 .hover(move |style| {
                                     style.bg(theme.danger).text_color(theme.danger_foreground)
                                 })
@@ -2008,6 +2092,12 @@ impl PdfEditorView {
                         .bg(theme.primary),
                 );
             }
+            item = item.when(focus.is_focused(window), |this| {
+                this.child(crate::ui::interaction::focus_ring_inside(
+                    theme.primary.opacity(0.6),
+                    0.0,
+                ))
+            });
             scroll = scroll.child(item);
         }
         let merge_disabled = self.tabs.len() < 2 || self.merge_busy;
@@ -2227,7 +2317,7 @@ impl PdfEditorView {
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let toolbar = self.toolbar(lang, cx);
-        let tab_bar = self.tab_bar(lang, cx);
+        let tab_bar = self.tab_bar(lang, window, cx);
 
         let body = if let Some(doc) = self.doc.as_ref() {
             let page_list = self.page_list(cx);
@@ -2721,6 +2811,8 @@ impl PdfEditorView {
                             |_, (), _, _| {},
                         )
                         .absolute()
+                        .top_0()
+                        .left_0()
                         .size_full(),
                     )
                     .children(chips),

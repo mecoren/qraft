@@ -6,6 +6,7 @@
 //! （doc/xls/ppt）显示转换指引。不还原版式；解析走 `logic::office`，DOCX
 //! 写回走 `logic::office_edit`，xlsx 导出走 `logic::office_export`。
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -147,6 +148,8 @@ pub struct OfficeEditorView {
     tabs: Vec<OfficeTab>,
     active_tab: Option<u64>,
     next_tab_id: u64,
+    /// 标签与关闭按钮的焦点句柄（key: `(tab_id, is_close)`）。
+    tab_focus: RefCell<HashMap<(u64, bool), gpui::FocusHandle>>,
     error: Option<String>,
     status: Option<String>,
     load_task: Option<Task<()>>,
@@ -191,6 +194,7 @@ impl OfficeEditorView {
             tabs: Vec::new(),
             active_tab: None,
             next_tab_id: 1,
+            tab_focus: RefCell::new(HashMap::new()),
             error: None,
             status: None,
             load_task: None,
@@ -384,6 +388,9 @@ impl OfficeEditorView {
             self.active_tab = None;
             self.clear_workspace();
         }
+        self.tab_focus
+            .borrow_mut()
+            .retain(|(tab_id, _), _| *tab_id != id);
         self.tabs.remove(index);
         if was_active && !self.tabs.is_empty() {
             let next = index.min(self.tabs.len() - 1);
@@ -391,6 +398,19 @@ impl OfficeEditorView {
             self.restore_tab(next_id, cx);
         }
         cx.notify();
+    }
+
+    fn tab_focus_handle(
+        &self,
+        id: u64,
+        is_close: bool,
+        cx: &Context<ToolView>,
+    ) -> gpui::FocusHandle {
+        self.tab_focus
+            .borrow_mut()
+            .entry((id, is_close))
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
     }
 
     fn clear_workspace(&mut self) {
@@ -768,7 +788,7 @@ impl OfficeEditorView {
 
     /// 多文档标签栏（28px）：kind 图标、标题、关闭、打开。
     #[allow(clippy::too_many_lines)] // 单一标签栏视图树
-    fn tab_bar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    fn tab_bar(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let mut scroll = div()
             .id("office-doc-tabs-scroll")
@@ -785,6 +805,14 @@ impl OfficeEditorView {
             let title = tab.title.clone();
             let close_label =
                 i18n::t_with(lang, "tools.office_editor.close_tab_aria", &[("title", &title)]);
+            let focus = self.tab_focus_handle(tab.id, false, cx);
+            let close_focus = self.tab_focus_handle(tab.id, true, cx);
+            let click_focus = focus.clone();
+            let tooltip_title = format!(
+                "{} · {}",
+                title,
+                human_bytes(u64::try_from(tab.size).unwrap_or(u64::MAX))
+            );
             let group = gpui::SharedString::from(format!("office-tab-{}", tab.id));
             let close_group = group.clone();
             let mut item = div()
@@ -814,11 +842,29 @@ impl OfficeEditorView {
                         .hover(move |style| style.bg(theme.accent))
                 })
                 .cursor_pointer()
-                .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                .track_focus(&focus)
+                .on_key_down(cx.listener(
+                    move |this: &mut ToolView, event: &gpui::KeyDownEvent, window, cx| {
+                        if crate::ui::interaction::handle_tab(event, window, cx) {
+                            return;
+                        }
+                        if crate::ui::interaction::is_activate_key(event) {
+                            cx.stop_propagation();
+                            if let Some(view) = this.office_mut() {
+                                view.activate_tab(tab_id, cx);
+                            }
+                        }
+                    },
+                ))
+                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    window.focus(&click_focus, cx);
                     if let Some(view) = this.office_mut() {
                         view.activate_tab(tab_id, cx);
                     }
                 }))
+                .tooltip(move |window, cx| {
+                    crate::ui::tooltip(tooltip_title.clone()).build(window, cx)
+                })
                 .child(
                     Icon::empty()
                         .path(crate::ui::icon_path(tab.icon))
@@ -854,6 +900,26 @@ impl OfficeEditorView {
                                 .text_color(theme.muted_foreground)
                                 .opacity(0.0)
                                 .group_hover(close_group, |style| style.opacity(1.0))
+                                .track_focus(&close_focus)
+                                .when(close_focus.is_focused(window), |this| {
+                                    this.opacity(1.0).border_1().border_color(theme.primary)
+                                })
+                                .on_key_down(cx.listener(
+                                    move |this: &mut ToolView,
+                                          event: &gpui::KeyDownEvent,
+                                          window,
+                                          cx| {
+                                        if crate::ui::interaction::handle_tab(event, window, cx) {
+                                            return;
+                                        }
+                                        if crate::ui::interaction::is_activate_key(event) {
+                                            cx.stop_propagation();
+                                            if let Some(view) = this.office_mut() {
+                                                view.close_tab(close_id, cx);
+                                            }
+                                        }
+                                    },
+                                ))
                                 .hover(move |style| {
                                     style.bg(theme.danger).text_color(theme.danger_foreground)
                                 })
@@ -883,6 +949,12 @@ impl OfficeEditorView {
                         .bg(theme.primary),
                 );
             }
+            item = item.when(focus.is_focused(window), |this| {
+                this.child(crate::ui::interaction::focus_ring_inside(
+                    theme.primary.opacity(0.6),
+                    0.0,
+                ))
+            });
             scroll = scroll.child(item);
         }
         let open_button = office_tab_open_button(lang, cx);
@@ -906,7 +978,7 @@ impl OfficeEditorView {
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let toolbar = self.toolbar(lang, cx);
-        let tab_bar = self.tab_bar(lang, cx);
+        let tab_bar = self.tab_bar(lang, window, cx);
         let body = match self.doc.as_ref().map(|doc| &doc.doc) {
             Some(OfficeDoc::Word(word)) => {
                 if self.word_editing {
@@ -1397,6 +1469,20 @@ impl OfficeEditorView {
     pub(crate) fn test_active_tab(&self) -> Option<usize> {
         let active = self.active_tab?;
         self.tabs.iter().position(|tab| tab.id == active)
+    }
+
+    /// 测试：把键盘焦点放到指定标签的标题区。
+    #[cfg(test)]
+    pub(crate) fn test_focus_tab(
+        &self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if let Some(id) = self.tabs.get(index).map(|tab| tab.id) {
+            let focus = self.tab_focus_handle(id, false, cx);
+            window.focus(&focus, cx);
+        }
     }
 
     /// 测试：当前表指定单元格的展示值（含编辑矩阵）。
