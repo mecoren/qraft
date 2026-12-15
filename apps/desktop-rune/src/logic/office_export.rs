@@ -7,12 +7,47 @@
 // XML 由定长片段拼接，`write!` 与 `format!` 分配次数相同，保留可读的 `format!` 追加。
 #![allow(clippy::format_push_string)]
 
+use std::collections::BTreeMap;
 use std::io::{Cursor, Write as _};
 
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use super::office::{WordBlock, Workbook};
+use super::office::{SheetData, WordBlock, Workbook};
+
+/// 把单元格编辑覆盖层合并进工作簿副本；未编辑的工作表保持原样。
+#[must_use]
+pub fn merged_workbook(workbook: &Workbook, edits: &BTreeMap<usize, Vec<Vec<String>>>) -> Workbook {
+    let mut merged = workbook.clone();
+    for (index, rows) in edits {
+        if let Some(sheet) = merged.sheets.get_mut(*index) {
+            sheet.rows.clone_from(rows);
+        }
+    }
+    merged
+}
+
+/// 写入一个单元格：首次编辑时从原表复制行，短行按需补空串。
+pub fn set_sheet_cell(
+    edits: &mut BTreeMap<usize, Vec<Vec<String>>>,
+    sheet: &SheetData,
+    sheet_index: usize,
+    row: usize,
+    column: usize,
+    value: String,
+) {
+    let rows = edits
+        .entry(sheet_index)
+        .or_insert_with(|| sheet.rows.clone());
+    if rows.len() <= row {
+        rows.resize(row + 1, Vec::new());
+    }
+    let cells = &mut rows[row];
+    if cells.len() <= column {
+        cells.resize(column + 1, String::new());
+    }
+    cells[column] = value;
+}
 
 fn zip_files(files: &[(&str, String)]) -> Result<Vec<u8>, String> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
@@ -279,6 +314,60 @@ mod tests {
         assert_eq!(restored.sheets[0].name, "Data");
         assert_eq!(restored.sheets[0].rows[0], vec!["name", "value"]);
         assert_eq!(restored.sheets[0].rows[1], vec!["Qraft", "42"]);
+    }
+
+    fn two_sheet_workbook() -> Workbook {
+        Workbook {
+            sheets: vec![
+                SheetData {
+                    name: "Data".to_string(),
+                    rows: vec![vec!["a".to_string(), "b".to_string()]],
+                    total_rows: 1,
+                    total_cols: 2,
+                    truncated: false,
+                },
+                SheetData {
+                    name: "Keep".to_string(),
+                    rows: vec![vec!["keep".to_string()]],
+                    total_rows: 1,
+                    total_cols: 1,
+                    truncated: false,
+                },
+            ],
+            truncated: false,
+        }
+    }
+
+    #[test]
+    fn sheet_edits_merge_only_touched_sheet_and_roundtrip() {
+        let original = two_sheet_workbook();
+        let mut edits = BTreeMap::new();
+        edits.insert(0, vec![vec!["edited".to_string(), "2".to_string()]]);
+
+        let merged = merged_workbook(&original, &edits);
+        assert_eq!(merged.sheets[0].rows[0], vec!["edited", "2"]);
+        assert_eq!(merged.sheets[1].rows[0], vec!["keep"]);
+        assert_eq!(original.sheets[0].rows[0], vec!["a", "b"]);
+
+        let bytes = workbook_to_xlsx(&merged).expect("xlsx");
+        let OfficeDoc::Sheet(restored) = load_office(&bytes, "xlsx").expect("reload xlsx") else {
+            panic!("not a sheet");
+        };
+        assert_eq!(restored.sheets.len(), 2, "导出保留全部工作表");
+        assert_eq!(restored.sheets[0].rows[0], vec!["edited", "2"]);
+        assert_eq!(restored.sheets[1].rows[0], vec!["keep"]);
+    }
+
+    #[test]
+    fn set_sheet_cell_extends_short_rows_without_losing_neighbors() {
+        let workbook = two_sheet_workbook();
+        let sheet = &workbook.sheets[0];
+        let mut edits = BTreeMap::new();
+        set_sheet_cell(&mut edits, sheet, 0, 0, 1, "changed".to_string());
+        assert_eq!(edits[&0][0], vec!["a", "changed"]);
+
+        set_sheet_cell(&mut edits, sheet, 0, 0, 3, "tail".to_string());
+        assert_eq!(edits[&0][0], vec!["a", "changed", "", "tail"]);
     }
 
     #[test]

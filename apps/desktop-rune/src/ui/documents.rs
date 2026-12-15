@@ -5,7 +5,9 @@
 
 use rune::{El, GrowthSpec, ScrollSpec, TextStyle, Tx, col, row};
 use rune_kit::shell::SplitPane;
-use rune_kit::{Kit, Markdown, ScrollBar as _, ScrollBarStyle, SegmentedControl, Switch, TextArea};
+use rune_kit::{
+    Kit, Markdown, ScrollBar as _, ScrollBarStyle, SegmentedControl, Switch, TextArea, TextInput,
+};
 
 use crate::app::QraftApp;
 use crate::catalog::icons;
@@ -1121,6 +1123,16 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
             theme,
             documents::export_office_csv,
         ));
+    if sheet && !state.edit_sheets.is_empty() {
+        actions = actions.child(header_button_tx(
+            "office-save-xlsx",
+            bi(lang, "保存 XLSX", "Save XLSX"),
+            &icons::Save,
+            true,
+            theme,
+            documents::save_office_xlsx,
+        ));
+    }
     if word {
         actions = actions.child(header_button(
             "office-edit-toggle",
@@ -1271,7 +1283,12 @@ fn sheet_body(
         }));
     }
     let row_count = sheet.rows.len();
-    let rows = sheet.rows.clone();
+    let rows = state
+        .edit_sheets
+        .get(&index)
+        .cloned()
+        .unwrap_or_else(|| sheet.rows.clone());
+    let editing_cell = state.cell_edit;
     let theme_copy = *theme;
     // 按内容估算列宽（有上限），避免固定 96px 把所有长内容都截断。
     let column_count = rows.iter().map(Vec::len).max().unwrap_or(0);
@@ -1318,20 +1335,28 @@ fn sheet_body(
                 let mut line = row().w_full().h(24.0);
                 for (index, cell) in cells.iter().enumerate() {
                     let width = widths.get(index).copied().unwrap_or(96.0);
+                    let value = cell.clone();
                     let mut cell_el = rune::el()
                         .w(width)
                         .h(24.0)
                         .px(8.0)
                         .items_center()
                         .border_sides([0.0, 1.0, 1.0, 0.0], theme_copy.border)
+                        .cursor(rune::Cursor::Pointer)
                         .child(
                             rune::text(cell.clone())
                                 .font(ui::small().mono())
                                 .color(theme_copy.foreground)
                                 .truncate(),
-                        );
+                        )
+                        .on_press(move |app: &mut QraftApp| {
+                            documents::begin_sheet_cell_edit(app, row_index, index, value.clone());
+                        });
                     if row_index == 0 {
                         cell_el = cell_el.fill(theme_copy.muted);
+                    }
+                    if editing_cell == Some((row_index, index)) {
+                        cell_el = cell_el.fill(theme_copy.accent.alpha(0.18));
                     }
                     line = line.child(cell_el);
                 }
@@ -1360,7 +1385,7 @@ fn sheet_body(
             .color(theme.warning),
         );
     }
-    col()
+    let mut container = col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -1373,16 +1398,60 @@ fn sheet_body(
                 .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
                 .child(tabs),
         )
-        .child(stats_line)
-        .child(
-            col()
+        .child(stats_line);
+    if let Some((row_index, column)) = editing_cell
+        && let Some(model) = state.texts.get("cell_edit")
+    {
+        container = container.child(
+            row()
+                .key("office-cell-edit")
                 .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .child(table)
-                .scroll_bar(kit),
-        )
+                .items_center()
+                .gap(6.0)
+                .px(8.0)
+                .py(4.0)
+                .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
+                .child(
+                    rune::text(format!("{}{}", column_letter(column), row_index + 1))
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                )
+                .child(
+                    TextInput::new(model)
+                        .width(Some(240.0))
+                        .label(bi(lang, "单元格内容", "Cell value").to_string())
+                        .on_edit(|app: &mut QraftApp| {
+                            app.tool_text_mut("office_editor", "cell_edit")
+                        })
+                        .build(kit),
+                )
+                .child(header_button_tx(
+                    "office-cell-apply",
+                    bi(lang, "应用", "Apply"),
+                    &icons::Check,
+                    true,
+                    theme,
+                    documents::commit_sheet_cell_edit,
+                ))
+                .child(header_button_tx(
+                    "office-cell-cancel",
+                    bi(lang, "取消", "Cancel"),
+                    &icons::X,
+                    true,
+                    theme,
+                    documents::cancel_sheet_cell_edit,
+                )),
+        );
+    }
+    container.child(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(table)
+            .scroll_bar(kit),
+    )
 }
 
 fn slides_body(
