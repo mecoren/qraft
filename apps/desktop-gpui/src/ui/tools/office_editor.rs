@@ -1,19 +1,22 @@
 //! Office 阅读器（GPUI，CAP-03 的 CAP-B 档）。
 //!
-//! xlsx 以只读表格展示，docx 提取段落/表格文本并可逐段编辑后另存 DOCX，
-//! pptx 提取文本大纲；旧格式（doc/xls/ppt）显示转换指引。不还原版式；
-//! 解析走 `logic::office`，DOCX 写回走共享 `logic::office_edit`。
+//! xlsx 以表格展示，单元格可编辑并导出为 xlsx（截断的大表保持只读），docx
+//! 提取段落/表格文本并可逐段编辑后另存 DOCX，pptx 提取文本大纲；旧格式
+//! （doc/xls/ppt）显示转换指引。不还原版式；解析走 `logic::office`，DOCX
+//! 写回走 `logic::office_edit`，xlsx 导出走 `logic::office_export`。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gpui::component::ActiveTheme;
-use gpui::component::input::EditorState;
+use gpui::component::input::{EditorState, Input, InputEvent, InputState};
 use gpui::component::scroll::ScrollableElement as _;
+use gpui::component::Sizable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt as _, Window, div, px,
-    uniform_list,
+    AnyElement, AppContext as _, Context, Focusable as _, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    TestSupportExt as _, Window, div, px, uniform_list,
 };
 
 use crate::i18n::{self, Lang};
@@ -21,6 +24,7 @@ use crate::logic::office::{
     self, MAX_OFFICE_BYTES, OfficeDoc, OfficeFormat, SheetData, SlidesDoc, WordBlock, WordDoc,
 };
 use crate::logic::office_edit;
+use crate::logic::office_export;
 use crate::logic::units::human_bytes;
 use crate::ui::tools::ToolView;
 use crate::ui::tools::config;
@@ -51,16 +55,43 @@ pub struct OfficeEditorView {
     /// Word 文本编辑模式：每行一个段落，保存时保留原段落样式。
     word_editing: bool,
     word_editor: Option<gpui::Entity<EditorState>>,
+    /// xlsx 可编辑矩阵（按工作表索引）；首格落格时才克隆原表。
+    edit_sheets: HashMap<usize, Vec<Vec<String>>>,
+    /// 正在编辑的单元格（行、列）；None 表示不在编辑。
+    editing_cell: Option<(usize, usize)>,
+    /// 单元格内联编辑框（单个实体复用，随编辑位置移动）。
+    cell_input: gpui::Entity<InputState>,
     error: Option<String>,
     status: Option<String>,
     load_task: Option<Task<()>>,
     export_task: Option<Task<()>>,
+    _subs: Vec<Subscription>,
 }
 
 #[allow(clippy::needless_pass_by_ref_mut)]
 impl OfficeEditorView {
     /// 创建视图。
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
+        let cell_input = cx.new(|cx| InputState::new(window, cx));
+        let cell_sub = cx.subscribe_in(
+            &cell_input,
+            window,
+            |this: &mut ToolView, _, event: &InputEvent, _window, cx| {
+                let Some(view) = this.office_mut() else {
+                    return;
+                };
+                if matches!(event, InputEvent::Change) {
+                    let value = view.cell_input.read(cx).value().to_string();
+                    if let Some((row, col)) = view.editing_cell {
+                        view.set_cell(row, col, value);
+                    }
+                    cx.notify();
+                } else if matches!(event, InputEvent::PressEnter { .. }) {
+                    view.editing_cell = None;
+                    cx.notify();
+                }
+            },
+        );
         let mut view = Self {
             lang,
             doc: None,
@@ -68,10 +99,14 @@ impl OfficeEditorView {
             slide_index: 0,
             word_editing: false,
             word_editor: None,
+            edit_sheets: HashMap::new(),
+            editing_cell: None,
+            cell_input,
             error: None,
             status: None,
             load_task: None,
             export_task: None,
+            _subs: vec![cell_sub],
         };
         if let Ok(path) = std::env::var("QRAFT_GPUI_OFFICE_SAMPLE") {
             view.load_path(Path::new(&path), window, cx);
@@ -151,8 +186,72 @@ impl OfficeEditorView {
         self.slide_index = 0;
         self.word_editing = false;
         self.word_editor = None;
+        self.edit_sheets.clear();
+        self.editing_cell = None;
         self.error = None;
         self.status = None;
+        cx.notify();
+    }
+
+    /// 当前工作表展示/导出的行数据：优先使用编辑矩阵。
+    fn effective_rows<'a>(&'a self, sheet_index: usize, sheet: &'a SheetData) -> &'a [Vec<String>] {
+        self.edit_sheets
+            .get(&sheet_index)
+            .map_or_else(|| sheet.rows.as_slice(), Vec::as_slice)
+    }
+
+    /// 写入单元格：首次编辑时克隆整表，短行按需补空列。
+    fn set_cell(&mut self, row: usize, col: usize, value: String) {
+        let Some(sheet) = self.doc.as_ref().and_then(|doc| match &doc.doc {
+            OfficeDoc::Sheet(workbook) => workbook.sheets.get(self.sheet_index),
+            _ => None,
+        }) else {
+            return;
+        };
+        let rows = self
+            .edit_sheets
+            .entry(self.sheet_index)
+            .or_insert_with(|| sheet.rows.clone());
+        let Some(target) = rows.get_mut(row) else {
+            return;
+        };
+        if col >= target.len() {
+            target.resize(col + 1, String::new());
+        }
+        if target[col] != value {
+            target[col] = value;
+        }
+    }
+
+    /// 点击单元格：把复用输入框移到该格并获得焦点。
+    fn begin_cell_edit(
+        &mut self,
+        row: usize,
+        col: usize,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let value = self
+            .doc
+            .as_ref()
+            .and_then(|doc| match &doc.doc {
+                OfficeDoc::Sheet(workbook) => workbook.sheets.get(self.sheet_index),
+                _ => None,
+            })
+            .and_then(|sheet| {
+                self.effective_rows(self.sheet_index, sheet)
+                    .get(row)
+                    .and_then(|cells| cells.get(col))
+                    .cloned()
+            })
+            .unwrap_or_default();
+        self.editing_cell = Some((row, col));
+        self.cell_input.update(cx, |state, cx| {
+            state.set_value(value, window, cx);
+            state.select_all(window, cx);
+        });
+        let handle = self.cell_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
         cx.notify();
     }
 
@@ -178,7 +277,13 @@ impl OfficeEditorView {
                 workbook
                     .sheets
                     .get(self.sheet_index)
-                    .map_or_else(String::new, office::sheet_csv),
+                    .map_or_else(String::new, |sheet| {
+                        let mut sheet = sheet.clone();
+                        if let Some(rows) = self.edit_sheets.get(&self.sheet_index) {
+                            sheet.rows.clone_from(rows);
+                        }
+                        office::sheet_csv(&sheet)
+                    }),
             ),
             other => ("txt", office::plain_text(other)),
         };
@@ -233,6 +338,81 @@ impl OfficeEditorView {
             self.doc.as_ref().map(|doc| &doc.doc),
             Some(OfficeDoc::Word(_))
         )
+    }
+
+    fn is_sheet(&self) -> bool {
+        matches!(
+            self.doc.as_ref().map(|doc| &doc.doc),
+            Some(OfficeDoc::Sheet(_))
+        )
+    }
+
+    /// 把当前工作簿（含单元格编辑）导出为 xlsx 新文件（不覆盖原文件）。
+    fn export_xlsx(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(doc) = self.doc.as_ref() else {
+            self.error = Some(i18n::t(self.lang, "tools.office_editor.no_doc").to_string());
+            cx.notify();
+            return;
+        };
+        let OfficeDoc::Sheet(workbook) = &doc.doc else {
+            return;
+        };
+        let workbook = merge_edits(workbook, &self.edit_sheets);
+        let bytes = match office_export::workbook_to_xlsx(&workbook) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(format!(
+                    "{}: {error}",
+                    i18n::t(self.lang, "tools.office_editor.export_failed")
+                ));
+                cx.notify();
+                return;
+            }
+        };
+        let stem = doc.path.file_stem().map_or_else(
+            || "document".to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
+        let picked = rfd::FileDialog::new()
+            .add_filter("Excel", &["xlsx"])
+            .set_file_name(format!("{stem}.xlsx"))
+            .save_file();
+        let Some(path) = picked else {
+            return;
+        };
+        let display = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        self.export_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let write_path = path.clone();
+            let result = async_cx
+                .background_executor()
+                .spawn(async move { std::fs::write(&write_path, bytes) })
+                .await;
+            let _ = this.update_in(async_cx, |this, _window, cx| {
+                let Some(view) = this.office_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(()) => {
+                        view.status = Some(i18n::t_with(
+                            view.lang,
+                            "tools.office_editor.export_done",
+                            &[("name", &display)],
+                        ));
+                        view.error = None;
+                    }
+                    Err(error) => {
+                        view.error = Some(format!(
+                            "{}: {error}",
+                            i18n::t(view.lang, "tools.office_editor.export_failed")
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        }));
     }
 
     /// 进入 Word 文本编辑：从原 docx 提取真实段落，每行一个段落。
@@ -374,7 +554,7 @@ impl OfficeEditorView {
                     word_body(word, lang, cx)
                 }
             }
-            Some(OfficeDoc::Sheet(workbook)) => self.sheet_body(workbook, lang, cx),
+            Some(OfficeDoc::Sheet(workbook)) => self.sheet_body(workbook, lang, window, cx),
             Some(OfficeDoc::Slides(slides)) => self.slides_body(slides, lang, window, cx),
             Some(OfficeDoc::Legacy(extension)) => legacy_body(extension, lang, cx),
             None => config::empty_state(
@@ -426,6 +606,7 @@ impl OfficeEditorView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_lines)] // 单行工具栏：每个动作一个 child
     fn toolbar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let has_doc = self.doc.is_some();
@@ -435,6 +616,7 @@ impl OfficeEditorView {
             .map_or_else(String::new, |doc| doc.extension.to_uppercase());
         let size = self.doc.as_ref().map_or(0, |doc| doc.bytes_len);
         let is_word = self.is_word();
+        let is_sheet = self.is_sheet();
         let edit_label = if self.word_editing {
             i18n::t(lang, "tools.office_editor.exit_edit")
         } else {
@@ -484,6 +666,20 @@ impl OfficeEditorView {
                     }
                 }),
             ))
+            .when(is_sheet, |this| {
+                this.child(config::header_action_disabled(
+                    "office-export-xlsx",
+                    i18n::t(lang, "tools.office_editor.export_xlsx"),
+                    Some("file-spreadsheet"),
+                    !has_doc,
+                    cx,
+                    cx.listener(|this: &mut ToolView, _, window, cx| {
+                        if let Some(view) = this.office_mut() {
+                            view.export_xlsx(window, cx);
+                        }
+                    }),
+                ))
+            })
             .when(is_word, |this| {
                 this.child(config::header_action(
                     "office-edit-text",
@@ -531,6 +727,7 @@ impl OfficeEditorView {
         &self,
         workbook: &office::Workbook,
         lang: Lang,
+        window: &Window,
         cx: &Context<ToolView>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -571,6 +768,7 @@ impl OfficeEditorView {
                         .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                             if let Some(view) = this.office_mut() {
                                 view.sheet_index = i;
+                                view.editing_cell = None;
                                 cx.notify();
                             }
                         }))
@@ -596,7 +794,21 @@ impl OfficeEditorView {
                 ],
             )
         });
-        let table = sheet_table(sheet, lang, cx);
+        let edited = self
+            .edit_sheets
+            .contains_key(&index)
+            .then(|| i18n::t(lang, "tools.office_editor.edited_hint").to_string());
+        let editable = !sheet.truncated;
+        let rows = self.effective_rows(index, sheet).to_vec();
+        let table = sheet_table(
+            rows,
+            editable,
+            self.editing_cell,
+            &self.cell_input,
+            lang,
+            window,
+            cx,
+        );
         let mut info = div()
             .flex()
             .items_center()
@@ -608,6 +820,9 @@ impl OfficeEditorView {
             .child(stats);
         if let Some(truncated) = truncated {
             info = info.child(truncated);
+        }
+        if let Some(edited) = edited {
+            info = info.child(edited);
         }
         let mut column = div()
             .flex()
@@ -780,12 +995,86 @@ impl OfficeEditorView {
         }
         body.into_any_element()
     }
+
+    /// 测试：同步载入 Office 文件（跳过文件对话框与后台任务）。
+    #[cfg(test)]
+    pub(crate) fn test_load_path(&mut self, path: &Path, cx: &mut Context<ToolView>) {
+        let bytes = std::fs::read(path).expect("read office sample");
+        let extension = path.extension().map_or_else(String::new, |ext| {
+            ext.to_string_lossy().to_ascii_lowercase()
+        });
+        let doc = office::load_office(&bytes, &extension).expect("parse office sample");
+        self.apply_doc(
+            LoadedOffice {
+                path: path.to_path_buf(),
+                extension,
+                bytes_len: bytes.len(),
+                doc,
+            },
+            cx,
+        );
+    }
+
+    /// 测试：当前表指定单元格的展示值（含编辑矩阵）。
+    #[cfg(test)]
+    pub(crate) fn test_cell_value(&self, row: usize, col: usize) -> Option<String> {
+        let sheet = self.doc.as_ref().and_then(|doc| match &doc.doc {
+            OfficeDoc::Sheet(workbook) => workbook.sheets.get(self.sheet_index),
+            _ => None,
+        })?;
+        self.effective_rows(self.sheet_index, sheet)
+            .get(row)
+            .and_then(|cells| cells.get(col))
+            .cloned()
+    }
+
+    /// 测试：当前编辑单元格。
+    #[cfg(test)]
+    pub(crate) const fn test_editing_cell(&self) -> Option<(usize, usize)> {
+        self.editing_cell
+    }
+
+    /// 测试：把含编辑的工作簿导出到指定路径（绕开另存为对话框）。
+    #[cfg(test)]
+    pub(crate) fn test_export_xlsx_to(&self, path: &Path) {
+        let Some(doc) = self.doc.as_ref() else {
+            panic!("office doc");
+        };
+        let OfficeDoc::Sheet(workbook) = &doc.doc else {
+            panic!("sheet doc");
+        };
+        let workbook = merge_edits(workbook, &self.edit_sheets);
+        let bytes = office_export::workbook_to_xlsx(&workbook).expect("export xlsx");
+        std::fs::write(path, bytes).expect("write xlsx");
+    }
 }
 
-#[allow(clippy::cast_precision_loss)]
-fn sheet_table(sheet: &SheetData, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+/// 把单元格编辑矩阵合并进工作簿副本（未编辑的表保持原样）。
+fn merge_edits(
+    workbook: &office::Workbook,
+    edits: &HashMap<usize, Vec<Vec<String>>>,
+) -> office::Workbook {
+    let mut merged = workbook.clone();
+    for (index, rows) in edits {
+        if let Some(sheet) = merged.sheets.get_mut(*index) {
+            sheet.rows.clone_from(rows);
+        }
+    }
+    merged
+}
+
+#[allow(clippy::cast_precision_loss, clippy::too_many_lines)] // 单一表格视图树
+fn sheet_table(
+    rows: Vec<Vec<String>>,
+    editable: bool,
+    editing_cell: Option<(usize, usize)>,
+    cell_input: &gpui::Entity<InputState>,
+    lang: Lang,
+    window: &Window,
+    cx: &Context<ToolView>,
+) -> AnyElement {
     let theme = cx.theme();
-    if sheet.rows.is_empty() {
+    if rows.is_empty() {
         return config::empty_state(
             "file-spreadsheet",
             i18n::t(lang, "tools.office_editor.sheet_empty"),
@@ -794,8 +1083,12 @@ fn sheet_table(sheet: &SheetData, lang: Lang, cx: &Context<ToolView>) -> AnyElem
     }
     let border = theme.border;
     let muted = theme.muted_foreground;
-    let cols = sheet.rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
+    let active = theme.accent;
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
     let content_width = (cols as f32).mul_add(110.0, 48.0);
+    // `Scrollable` 的内容高度是 auto；给内部一个确定高度，uniform_list 的
+    // `h_full` 才有底可依，否则数据行会整片空白（表头仍在）。
+    let table_height = (config::viewport_size(window).1 - 250.0).max(160.0);
     let header = div()
         .flex()
         .h(px(24.))
@@ -821,8 +1114,9 @@ fn sheet_table(sheet: &SheetData, lang: Lang, cx: &Context<ToolView>) -> AnyElem
                 .child(column_letter(col))
                 .into_any_element()
         }));
-    let rows = sheet.rows.clone();
     let row_count = rows.len();
+    let entity = cx.entity().downgrade();
+    let input = cell_input.clone();
     let list = uniform_list("office-sheet-rows", row_count, move |range, _, _| {
         range
             .map(|index| {
@@ -843,14 +1137,56 @@ fn sheet_table(sheet: &SheetData, lang: Lang, cx: &Context<ToolView>) -> AnyElem
                             .child((index + 1).to_string()),
                     );
                 for col in 0..cols {
-                    element = element.child(
-                        div()
-                            .w(px(110.))
-                            .flex_shrink_0()
-                            .px(px(6.))
-                            .truncate()
-                            .child(row.get(col).cloned().unwrap_or_default()),
-                    );
+                    let value = row.get(col).cloned().unwrap_or_default();
+                    if editing_cell == Some((index, col)) {
+                        element = element.child(
+                            div()
+                                .id(SharedString::from(format!("office-cell-{index}-{col}")))
+                                .test_support()
+                                .flex()
+                                .h(px(24.))
+                                .w(px(110.))
+                                .flex_shrink_0()
+                                .items_center()
+                                .px(px(2.))
+                                .child(
+                                    div()
+                                        .id("office-cell-editor")
+                                        .test_support()
+                                        .w_full()
+                                        .child(
+                                            Input::new(&input)
+                                                .small()
+                                                .appearance(false)
+                                                .cleanable(false)
+                                                .h(px(22.)),
+                                        ),
+                                ),
+                        );
+                    } else {
+                        let weak = entity.clone();
+                        element = element.child(
+                            div()
+                                .id(SharedString::from(format!("office-cell-{index}-{col}")))
+                                .test_support()
+                                .w(px(110.))
+                                .flex_shrink_0()
+                                .px(px(6.))
+                                .truncate()
+                                .when(editable, |this| {
+                                    this.cursor(gpui::CursorStyle::IBeam)
+                                        .hover(move |style| style.bg(active))
+                                        .on_click(move |_, window, cx| {
+                                            let _ = weak.update(cx, |this, cx| {
+                                                if let Some(view) = this.office_mut() {
+                                                    view.begin_cell_edit(index, col, window, cx);
+                                                }
+                                            });
+                                        })
+                                })
+                                .child(value),
+                        );
+                    }
                 }
                 element.into_any_element()
             })
@@ -867,7 +1203,7 @@ fn sheet_table(sheet: &SheetData, lang: Lang, cx: &Context<ToolView>) -> AnyElem
             div()
                 .flex()
                 .flex_col()
-                .h_full()
+                .h(px(table_height))
                 .w(px(content_width))
                 .child(header)
                 .child(div().flex_1().min_h_0().child(list)),
@@ -1054,5 +1390,70 @@ fn error_text(lang: Lang, error: &OfficeError) -> String {
             "tools.office_editor.load_error",
             &[("message", message)],
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::merge_edits;
+    use crate::logic::office::{self, OfficeDoc, SheetData, Workbook};
+    use crate::logic::office_export;
+
+    fn workbook() -> Workbook {
+        Workbook {
+            sheets: vec![
+                SheetData {
+                    name: "One".to_string(),
+                    rows: vec![vec!["a".to_string(), "b".to_string()]],
+                    total_rows: 1,
+                    total_cols: 2,
+                    truncated: false,
+                },
+                SheetData {
+                    name: "Two".to_string(),
+                    rows: vec![vec!["keep".to_string()]],
+                    total_rows: 1,
+                    total_cols: 1,
+                    truncated: false,
+                },
+            ],
+            truncated: false,
+        }
+    }
+
+    #[test]
+    fn merged_edits_only_touch_edited_sheet() {
+        let original = workbook();
+        let mut edits = HashMap::new();
+        edits.insert(0, vec![vec!["edited".to_string(), "2".to_string()]]);
+        let merged = merge_edits(&original, &edits);
+        assert_eq!(merged.sheets[0].rows[0], vec!["edited", "2"]);
+        assert_eq!(merged.sheets[1].rows[0], vec!["keep"]);
+        // 原工作簿不被就地改写。
+        assert_eq!(original.sheets[0].rows[0], vec!["a", "b"]);
+
+        let bytes = office_export::workbook_to_xlsx(&merged).expect("export");
+        let OfficeDoc::Sheet(roundtrip) = office::load_office(&bytes, "xlsx").expect("reload")
+        else {
+            panic!("xlsx should parse as a workbook");
+        };
+        assert_eq!(roundtrip.sheets.len(), 2, "导出保留全部工作表");
+        assert_eq!(roundtrip.sheets[0].rows[0], vec!["edited", "2"]);
+        assert_eq!(roundtrip.sheets[1].rows[0], vec!["keep"]);
+    }
+
+    #[test]
+    fn short_rows_keep_edited_columns() {
+        let mut edit = vec![vec!["a".to_string()]];
+        if let Some(row) = edit.first_mut() {
+            row.resize(3, String::new());
+            row[2] = "c".to_string();
+        }
+        let mut edits = HashMap::new();
+        edits.insert(0, edit);
+        let merged = merge_edits(&workbook(), &edits);
+        assert_eq!(merged.sheets[0].rows[0], vec!["a", "", "c"]);
     }
 }

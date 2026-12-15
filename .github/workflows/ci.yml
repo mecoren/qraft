@@ -130,6 +130,7 @@ jobs:
           node scripts/gen-gpui-theme.mjs --check
           node scripts/gen-gpui-i18n.mjs --check
           node scripts/gen-gpui-catalog.mjs --check
+          node scripts/gen-gpui-about.mjs --check
           node scripts/check-gpui-ledger.mjs
 
       - name: Cross-shell parity

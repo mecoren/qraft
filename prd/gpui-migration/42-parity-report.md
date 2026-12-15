@@ -1,7 +1,7 @@
-# 双壳对齐度报告（2026-12-14 · 第二十七轮）
+# 双壳对齐度报告（2026-12-15 · 第三十一轮）
 
 > 生成方式：`node scripts/check-gpui-parity.mjs`（CI `gpui-windows` job、release `audit` job 与每周 `gpui-parity.yml` 同步执行）
-> 基线：`main` @ `29502c9` + 第二十七轮改动
+> 基线：`main` @ `42a6074` + 第三十一轮改动
 > 环境：Windows 11 x64 · Rust 1.100 · Node 24 · pnpm 9
 
 ## 1. 自动校验结果
@@ -10,18 +10,22 @@
 | - | ------ | ---- |
 | 1 | 版本单一来源（package.json / tauri.conf.json / 4 个 Cargo.toml） | ✓ 0.3.8，6 处一致 |
 | 2 | 工具注册表（Tauri 目录 ↔ GPUI `tool_views!`） | ✓ 46 registered / 46 expected，0 cut |
-| 3 | 生成物 theme / i18n / catalog | ✓ 与源一致（7 palettes / 2332 keys / 48 entries） |
+| 3 | 生成物 theme / i18n / catalog / about | ✓ 与源一致（7 palettes / 2342 keys / 48 entries） |
 | 4 | 能力台账 `01-ui-parity-inventory.md` | ✓ 46/46 覆盖，1267 行 ID 唯一 |
 | 5 | CI 三平台 GPUI job | ✓ Windows / Linux / macOS 均跑 fmt + clippy + test |
 | 6 | 便携版文档口径 | ✓ 46 个工具 + 发布资产命名（含安装器） |
-| 7 | 发版标签契约 | ✓ v0.3.8：6 处版本 + 双更新日志 + tag 在 main；非法输入退出 1 |
+| 7 | 发版标签契约 | ✓ v0.3.8：6 处版本 + 双更新日志 + About 日期 + tag 在 main |
 | 8 | 发版流水线 | ✓ GPUI 六平台矩阵 + 便携打包 + publish-extras + SHA256SUMS |
 | 9 | 交互动效契约 | ✓ 工具卡 200ms 过渡 + 阴影端点插值 + Content 按需刷新 |
 | 10 | 图标动效契约 | ✓ 工具卡图标播放 + 绝对时间姿态 + 减少动效静止 |
 | 11 | 定期对标报告 | ✓ 每周一 09:00 workflow + 同源报告脚本 + artifact 30 天 |
 | 12 | Windows 安装器契约 | ✓ 40 个扩展名三处一致 + 安装/卸载对称 + 流水线与预算接线 |
+| 13 | 发布物料与灰度契约 | ✓ GPUI SBOM + 校验和重算 + About 生成物门禁 + 灰度/回滚文档 |
+| 14 | 侧栏键盘与菜单提示契约 | ✓ 方向键导航 + 搜索框 Down + 菜单快捷键提示 + 菜单期间 Tooltip 抑制 |
+| 15 | PDF 编辑契约 | ✓ 标注写入/放置 + 表单读写/面板 + 页面转图片 |
+| 16 | PDF 缩放与 xlsx 编辑契约 | ✓ 50–300% 步进/滚轮 + xlsx 内联编辑/导出 |
 
-结论：**12/12 通过**。
+结论：**16/16 通过**（第三十一轮新增「PDF 缩放与 xlsx 编辑契约」）。
 
 ### 功能覆盖快照
 
@@ -29,7 +33,7 @@
 | ---- | ---- | ---- |
 | 工具注册（Tauri 目录 ↔ GPUI） | 46 / 46，0 cut | `check-gpui-tools.mjs` |
 | 能力台账行数 | 1267 | `check-gpui-ledger.mjs` |
-| 已实现 / 降级 / 砍掉 | 637 / 409 / 221 | 同上；降级与砍掉均有 CAP/DIFF 登记 |
+| 已实现 / 降级 / 砍掉 | 664 / 402 / 201 | 同上；降级与砍掉均有 CAP/DIFF 登记 |
 
 > 机器生成的完整报告由 `node scripts/gpui-parity-report.mjs` 产出（版本、commit、
 > 校验输出、台账分布、发版链路、已知边界），每周一随 workflow 写入 job summary 并保留
@@ -45,6 +49,38 @@
 | 校验和 / 预算 | bundler 产出 | `*-Setup.exe` 纳入 `Qraft-GPUI-<ver>-SHA256SUMS.txt`；`installerMb` 体积门禁 |
 | 漂移守护 | — | `check-gpui-installer.mjs` 由 parity 第 12 项执行：tauri.conf ↔ file_assoc.rs ↔ NSI 宏集合一致，卸载对称，流水线接线 |
 | 文档口径 | — | PORTABLE-README 增补安装器资产/卸载/文件关联差异，并修正 PDF/Office/Markdown 能力描述 |
+
+## 2.2 第三十轮 PDF 编辑闭环（已交付）
+
+| 能力 | Tauri 基准 | GPUI 本轮结果 |
+| ---- | ---------- | ------------- |
+| 叠加标注 | `pdfOverlay.ts`：文本/便签/高亮/删除线按归一化坐标追加页内容流，Helvetica/WinAnsi，逐项错误不阻断保存 | `logic/pdf_overlay.rs`：追加内容流 + Font/ExtGState 资源，透明度 0.35/0.85，CJK 逐项跳过；预览点击放置、chip 覆盖、列表选中/编辑/删除 |
+| 表单填写 | `pdfForm.ts`：枚举 AcroForm 文本/复选/单选/下拉/选项列表并写回 | `logic/pdf_form.rs`：递归继承 `/FT` `/Ff`、radio AP 导出值、`/Opt`；写 `/V` + `NeedAppearances`；侧栏表单面板（Input/Checkbox/Select） |
+| 页面转图片 | `pdfPages.ts::extractPagesAsImages`：范围 + 倍率 + PNG/JPEG | `pdf_render.rs::render_pages`：单次解析批量栅格化，PNG/JPEG（质量 90），1×/2×/3×；工具条格式/倍率选择与目录导出 |
+| 合并保存 | 表单 → 标注 → 覆盖/另存 | `save_edits` 同序叠加，逐域/逐条错误计数，保存后重载并重置面板 |
+| 回归 | — | 8 个标注逻辑用例 + 5 个表单逻辑用例 + 3 个渲染用例 + 3 个无头 UI 用例；parity 第 15 项 |
+
+## 2.3 第三十一轮 PDF 缩放与 xlsx 单元格编辑（已交付）
+
+| 能力 | Tauri 基准 | GPUI 本轮结果 |
+| ---- | ---------- | ------------- |
+| PDF 缩放 | `PdfEditor.tsx`：50%–300%、25% 步进；工具条 −/%/+ 与 Ctrl/Cmd+滚轮共用比例契约 | `pdf_editor.rs`：同一常量与步进函数；26px 图标按钮 + 百分比；`on_scroll` 判修饰键；放大后预览可滚动，标注仍用归一化坐标 |
+| 渲染质量 | 缩放后按新 slot 宽重算 dpr | 按 `zoom × 1.5`（夹 0.75–3.0）重新栅格化，渲染序号丢弃旧任务；放大保留旧图直到新图就绪 |
+| xlsx 单元格编辑 | `OfficeEditor.tsx`：单元格 input、首格落格克隆编辑矩阵、2000 行/100 列上限 | `office_editor.rs`：点击单元格复用单个 `Input` 原位编辑；`edit_sheets` 按表惰性克隆；截断表只读；切换工作表保留编辑 |
+| xlsx 导出 | 编辑矩阵导出新 xlsx | `merge_edits` 覆盖工作簿副本后导出全部工作表；原文件不动；CSV 导出同样采用编辑值；calamine 回读断言 |
+| 回归 | — | 2 个缩放纯函数用例 + 1 个缩放无头用例（按钮/滚轮/上下界/预览变宽）+ 2 个 xlsx 无头用例 + 2 个合并单测；parity 第 16 项 |
+
+## 2.1 第二十八轮写路径与 Argus 工艺（已交付）
+
+| 能力 | Tauri / Argus 基准 | GPUI 本轮结果 |
+| ---- | ------------------ | ------------- |
+| PDF 页面重组 | `pdfPages.ts` 按范围提取、合并多文档 | `logic/pdf_edit.rs`（lopdf 页面对象图复制）+ 工具栏页码范围输入、提取、合并多文件；加密/越界返回可读错误 |
+| Office 导出 | `xlsxModel.ts` 编辑后导出 xlsx | `logic/office_export.rs` 生成最小 OOXML；工作表工具栏「导出为 xlsx」，calamine 回读往返测试 |
+| 窗口显示动效 | Argus 180ms 三次缓出整窗淡入 | 已实现并验证 alpha 曲线，但 A/B 显示 layered 路径首帧 +1.34s（462→1805ms），按性能预算移除；证据 `evidence/r28-fade-probe.md` |
+| 滚动条 | Argus 常显、10px 槽、4px/6px 圆角滑块、最短 17px | `ScrollbarTheme` 接入 `Always` + 零 enter/exit/expand；track/thumb 尺寸与 Argus 同参 |
+| 行与菜单态 | Argus hover / press / 菜单锚点三态可区分 | 侧栏工具行/分类/底部行补 press 底色；右键菜单补图标；工具栏动作补 press 态 |
+| Tooltip | Argus 无投影、行高 4/3 | 统一 12px、行高 4/3、`shadow_none`，长文本 420px 换行 |
+| 台账 | — | 13 行按实际代码复核：11 行降级/砍掉→已实现，2 行调整为降级；状态分布 647/403/217 |
 
 ## 3. 第二十四–二十五轮交互动效对齐（已交付）
 
@@ -80,10 +116,10 @@
 | tag 前置校验 | 原流水线无版本/日志一致性门禁 | `audit` job 新增 `verify-release-tag.mjs`：tag 格式、6 处版本、双更新日志、`origin/main` 祖先；两壳共用 |
 | 多平台构建 | 6 平台矩阵（Win/macOS/Linux × x64/arm64） | `gpui` job 同矩阵；Windows arm64 与 Linux arm64 走原生 runner，Linux 依赖与 CI 同清单 |
 | 打包 | NSIS / dmg / AppImage + Windows Portable | 便携归档 `Qraft-GPUI-<ver>-<Platform>-<Arch>.zip|.tar.gz`（含二进制 + README + VERSION）；Windows 追加未签名 `Qraft-GPUI-<ver>-Windows-<Arch>-Setup.exe` |
-| 发布资产 | `publish-extras` 追加 Portable / SBOM | pattern 扩为 `qraft-{portable,sbom,gpui}-*`，GPUI 归档、Windows 安装器与 `SHA256SUMS` 追加到同一 Release |
+| 发布资产 | `publish-extras` 追加 Portable / SBOM | pattern 扩为 `qraft-{portable,sbom,gpui}-*`，GPUI 归档、Windows 安装器、CycloneDX SBOM 与 `SHA256SUMS` 追加到同一 Release |
 | 更新清单 | `latest.json` 含 Tauri 安装包 | GPUI 归档与安装器不进入 `latest.json`；自动更新继续复用 Tauri + NSIS 验签链路 |
-| 校验和 | Linux 用户自行校验 | `Qraft-GPUI-<ver>-SHA256SUMS.txt` 覆盖归档与 `*-Setup.exe`；本地两项哈希与打包脚本输出一致 |
-| 灰度 / 回滚 | canary + stable manifest；旧 manifest 覆盖回滚 | 沿用同一文档口径；GPUI 归档随 Release 一起回退，README 写明步骤 |
+| 校验和 | Linux 用户自行校验 | `Qraft-GPUI-<ver>-SHA256SUMS.txt` 覆盖归档、`*-Setup.exe` 与 SBOM；`check-gpui-release-assets.mjs` 在发布步骤重算全部哈希并校验覆盖 |
+| 灰度 / 回滚 | canary + stable manifest；旧 manifest 覆盖回滚 | `prd/gpui-migration/05-release-process.md` 固化 rc → soak → stable、近两稳定版保留、撤包与数据安全回滚，parity 第 13 项守护；第 14 项固定侧栏方向键/搜索框 Down/菜单快捷键提示/菜单期间 Tooltip 抑制 |
 | 定期复核 | 无 | 每周一 01:00 UTC 生成功能 / 发版对标报告，写入 job summary 并保留 artifact 30 天 |
 
 ## 6. 运行验收
@@ -109,7 +145,7 @@
 - GPUI 侧偏好修改不回写 Tauri `localStorage`（单向导出，已写入 PORTABLE-README）。
 - GPUI 便携归档与未签名 Windows 安装器已进入 release 流水线；代码签名与公证仍未进入，Windows 自动更新复用 Tauri 的 `latest.json` 与 NSIS 验签链路。
 - 发版工作流首次真实执行需下一次 tag 验证（六平台矩阵、Windows NSIS 安装器、`publish-extras`、校验和）；`windows-11-arm` runner 不可用时回退 windows-2022 交叉编译。
-- `gpui-kit` 0.13.0 已发布并锁定 `gpui-pre` 0.3.16；vendor 的 Argus 性能补丁基于 0.3.15，需整轮 rebase，本轮未升级。
-- PDF 已支持当前页位图预览与逐页文本，仍不支持表单/批注/合并拆分；Office 支持 docx 段落编辑另存，仍不还原版式；Markdown WYSIWYG、完整 HTML 块、行内公式与编辑器 LSP 按 CAP 决策保留为不做 / 降级。
+- `gpui-kit` 1.0.0 与 0.13.0 已发布；1.0.0 切换到官方 GPUI 0.3.0 crate，Argus 仍钉 0.12.0 + vendor `gpui-pre` 0.3.15 补丁，升级会脱离 1:1 工艺参照，本轮保持 0.12.0。
+- PDF 支持当前页位图、逐页文本、50%–300% 缩放、按范围提取页、合并多文件、AcroForm 表单填写、叠加标注与页面转图片；仍不重排版式、不支持签名域与批注外观流重建，且保持单文档。Office 支持 docx 段落编辑另存、xlsx 单元格编辑与导出，仍不还原版式；Markdown WYSIWYG、完整 HTML 块与编辑器 LSP 按 CAP 决策保留为不做 / 降级。
 - 悬停过渡与图标动效覆盖工具卡；侧栏 / 历史 / 命令面板行沿用 Argus `hover_fills_in_place` 的就地底色，不逐帧重绘。侧栏行图标动效需 Entity 级图标视图，避免每次 hover 重建缓存侧栏，单独立项。
 - 定期对标报告只跑 Node 侧静态/生成物校验，不替代 push/PR 的 Rust 编译、clippy 与测试门禁。

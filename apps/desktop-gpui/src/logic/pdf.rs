@@ -1,12 +1,11 @@
-//! PDF 只读解析（CAP-02 的 CAP-B 档）。
+//! PDF 解析（CAP-02）：页数、Info 元数据、逐页文本与页面尺寸。
 //!
-//! GPUI 不内嵌 pdfium/Chromium，无法渲染页面位图。这里用纯 Rust `lopdf`
-//! 提取页数、Info 元数据与逐页文本；页面渲染、表单与标注编辑不提供，
-//! 工具 UI 可见说明。
+//! GPUI 不内嵌 pdfium/Chromium；页面位图由 `pdf_render` 的纯 Rust `hayro`
+//! 栅格化，标注/表单写回在 `pdf_overlay` / `pdf_form`。
 //!
 //! 解析在后台线程执行；损坏、加密或内容炸弹返回结构化错误，不 panic。
 
-use lopdf::{Document, Object, decode_text_string};
+use lopdf::{Document, Object, ObjectId, decode_text_string};
 
 /// 单文件读取上限（与 Tauri PDF 工具同量级）。
 pub const MAX_PDF_BYTES: u64 = 20 * 1024 * 1024;
@@ -39,6 +38,8 @@ pub struct PdfDoc {
     pub info: PdfInfo,
     /// 逐页文本；解析失败的页保留错误文案。
     pub pages: Vec<Result<String, String>>,
+    /// 逐页 `MediaBox` 尺寸（宽, 高，单位 pt）；缺失时用 A4 兜底。
+    pub page_sizes: Vec<(f32, f32)>,
 }
 
 /// 打开 PDF 字节。
@@ -56,11 +57,21 @@ pub fn load_pdf(bytes: &[u8]) -> Result<PdfDoc, String> {
     }
     let page_ids = doc.get_pages();
     let numbers: Vec<u32> = page_ids.keys().copied().collect();
-    let pages = doc
-        .extract_text_chunks(&numbers)
-        .into_iter()
-        .map(|chunk| {
-            chunk
+    let page_sizes = numbers
+        .iter()
+        .map(|number| {
+            page_ids
+                .get(number)
+                .and_then(|id| page_media_box(&doc, *id))
+                .unwrap_or((595.0, 842.0))
+        })
+        .collect();
+    // 按页抽取：`extract_text_chunks` 会把同页不同字体的文本拆成多个 chunk，
+    // 直接当页用会让 `pages` 长度超过 `page_count`；这里逐页合并。
+    let pages = numbers
+        .iter()
+        .map(|number| {
+            doc.extract_text(&[*number])
                 .map(|text| text.replace("\r\n", "\n").trim().to_string())
                 .map_err(|error| error.to_string())
         })
@@ -69,7 +80,46 @@ pub fn load_pdf(bytes: &[u8]) -> Result<PdfDoc, String> {
         page_count: numbers.len(),
         info: read_info(&doc),
         pages,
+        page_sizes,
     })
+}
+
+/// 解析页面的 `MediaBox` 尺寸；沿 `/Parent` 链继承，宽高取正。
+#[must_use]
+pub fn page_media_box(doc: &Document, mut page_id: ObjectId) -> Option<(f32, f32)> {
+    let mut visited = Vec::new();
+    for _ in 0..32 {
+        if visited.contains(&page_id) {
+            return None;
+        }
+        visited.push(page_id);
+        let dict = doc.get_object(page_id).ok()?.as_dict().ok()?;
+        if let Ok(media_box) = dict.get(b"MediaBox") {
+            let array = match media_box {
+                Object::Reference(id) => doc.get_object(*id).ok()?.as_array().ok()?,
+                other => other.as_array().ok()?,
+            };
+            if array.len() < 4 {
+                return None;
+            }
+            let values: Vec<f32> = array
+                .iter()
+                .take(4)
+                .filter_map(|entry| entry.as_float().ok())
+                .collect();
+            if values.len() < 4 {
+                return None;
+            }
+            let width = (values[2] - values[0]).abs();
+            let height = (values[3] - values[1]).abs();
+            if width > 0.0 && height > 0.0 {
+                return Some((width, height));
+            }
+            return None;
+        }
+        page_id = dict.get(b"Parent").ok()?.as_reference().ok()?;
+    }
+    None
 }
 
 fn read_info(doc: &Document) -> PdfInfo {

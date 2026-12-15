@@ -1,8 +1,9 @@
-//! IP 解析（GPUI 视图）：IPv4 / IPv6 与 CIDR，全部离线计算。
+//! IP 解析（GPUI 视图）：IPv4 / IPv6 与 CIDR，离线计算为主。
 //!
 //! IPv4 复用 `logic::ipv4` 的点分十进制解析与格式化；IPv6 用标准库
 //! `Ipv6Addr`（RFC 5952 压缩形式现成可用），作用域分类按 Tauri 版同序匹配。
-//! 无网络能力：归属地查询不在此实现，界面只提示离线说明。
+//! 归属地经 `qraft-runtime` 的域名白名单在线查询（ip-api.com），失败或离线
+//! 时只显示离线说明，不影响解析主路径。
 
 use std::net::Ipv6Addr;
 

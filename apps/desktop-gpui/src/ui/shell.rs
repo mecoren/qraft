@@ -493,6 +493,16 @@ pub enum WindowMode {
     Popout(&'static str),
 }
 
+/// 侧栏一行在方向键导航中的位置。
+///
+/// `list_index` 是侧栏滚动容器的直接子元素下标；底部入口与顶栏按钮不在
+/// 滚动容器内，为 `None`。
+#[derive(Clone)]
+pub struct SidebarNavItem {
+    pub focus_key: String,
+    pub list_index: Option<usize>,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct QraftShell {
     prefs: PrefsStore,
@@ -509,6 +519,8 @@ pub struct QraftShell {
     sidebar_transition: Option<(u64, f32)>,
     /// 侧栏/设置导航行的 Tab 焦点句柄（按稳定 key 缓存，避免每帧重建）。
     row_focus: std::cell::RefCell<HashMap<String, gpui::FocusHandle>>,
+    /// 侧栏可见行顺序（渲染期回填）：方向键导航与滚动定位。
+    sidebar_nav: std::cell::RefCell<Vec<SidebarNavItem>>,
     /// 侧栏搜索框；输入即过滤，Esc 清空（浮层关闭由 overlay 捕获）。
     search: Entity<InputState>,
     /// 命令面板搜索框；每次打开重置。
@@ -1031,6 +1043,7 @@ impl QraftShell {
             },
             sidebar_transition: None,
             row_focus: std::cell::RefCell::new(HashMap::new()),
+            sidebar_nav: std::cell::RefCell::new(Vec::new()),
             search,
             palette_input,
             search_query: String::new(),
@@ -1754,6 +1767,106 @@ impl QraftShell {
             .entry(key)
             .or_insert_with(|| cx.focus_handle().tab_stop(true))
             .clone()
+    }
+
+    /// 登记侧栏可见行顺序（每帧渲染期回填，方向键导航用）。
+    pub(crate) fn set_sidebar_nav(&self, items: Vec<SidebarNavItem>) {
+        *self.sidebar_nav.borrow_mut() = items;
+    }
+
+    /// 行内方向键（无修饰键）在侧栏可见行间移动焦点；返回是否已处理。
+    ///
+    /// 带 Ctrl/Alt/Shift 的组合留给行自身（如未来的批量选择），不参与导航。
+    pub(crate) fn row_navigates(
+        &self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.shift || modifiers.platform {
+            return false;
+        }
+        self.navigate_sidebar(&event.keystroke.key, window, cx)
+    }
+
+    /// 侧栏方向键导航：Up/Down/Home/End/PageUp/PageDown 在可见行间移动焦点。
+    ///
+    /// 语义对齐 Argus 列表：越界钳制不循环，移动后把行滚入可视区；返回
+    /// `false` 表示该键未处理，交给行的 Enter/Space/Tab 逻辑。
+    pub(crate) fn navigate_sidebar(
+        &self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !matches!(key, "up" | "down" | "home" | "end" | "pageup" | "pagedown") {
+            return false;
+        }
+        let items = self.sidebar_nav.borrow().clone();
+        if items.is_empty() {
+            return false;
+        }
+        let last = items.len() - 1;
+        let current = items.iter().position(|item| {
+            self.row_focus(item.focus_key.clone(), cx)
+                .is_focused(window)
+        });
+        // 焦点不在任何行上（例如刚点过空白处）：向下/翻页落在首行，向上落在末行。
+        let Some(index) = current else {
+            let index = match key {
+                "up" | "pageup" | "end" => last,
+                _ => 0,
+            };
+            self.focus_sidebar_row(&items[index], window, cx);
+            return true;
+        };
+        // 可视页步长：行高 32px + 2px 间距，留一行重叠便于上下文连续。
+        let page = {
+            let height = f32::from(self.sidebar_scroll.bounds().size.height);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            // 高度为非负像素，行数远小于 usize::MAX
+            let rows = (height / 34.).floor() as usize;
+            rows.saturating_sub(1).max(1)
+        };
+        let next = match key {
+            "up" => index.saturating_sub(1),
+            "down" => (index + 1).min(last),
+            "home" => 0,
+            "end" => last,
+            "pageup" => index.saturating_sub(page),
+            _ => (index + page).min(last),
+        };
+        self.focus_sidebar_row(&items[next], window, cx);
+        true
+    }
+
+    /// 聚焦侧栏行并把滚动容器内的行滚入可视区。
+    fn focus_sidebar_row(
+        &self,
+        item: &SidebarNavItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = self.row_focus(item.focus_key.clone(), cx);
+        window.focus(&handle, cx);
+        if let Some(index) = item.list_index {
+            self.sidebar_scroll.scroll_to_item(index);
+        }
+    }
+
+    /// 从侧栏搜索框把焦点移到列表首行（Argus：↓ 离开搜索框进入列表）。
+    pub(crate) fn focus_first_sidebar_row(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let items = self.sidebar_nav.borrow().clone();
+        let Some(item) = items.iter().find(|item| item.list_index.is_some()) else {
+            return false;
+        };
+        self.focus_sidebar_row(item, window, cx);
+        true
     }
 
     /// 当前工具是否有独立窗口打开（主窗据此显示占位并让出实体渲染权）。
@@ -5723,8 +5836,43 @@ pub fn apply_theme(cx: &mut gpui::App, palette: PaletteId) {
     set!(title_bar, "sidebar");
     set!(title_bar_border, "border");
 
-    // 滚动条：Tauri `--scrollbar-slider-*`（12% / 20% / 27% 黑或白）。
-    let mut styles = gpui::base::ScrollbarStyles::default();
+    if let Some(color) = theme::token(palette, "scrollbar-slider-bg") {
+        t.scrollbar = color;
+    }
+    gpui::base::Theme::global_mut(cx).scrollbar = scrollbar_theme(palette);
+    Theme::sync_base(cx);
+}
+
+/// 滚动条主题：Tauri `--scrollbar-slider-*` 颜色 + Argus 尺寸与常显。
+///
+/// 尺寸/显隐对齐 Argus：10px 槽、4px 圆角滑块（hover/active 6px）、最短
+/// 17px、常显无淡出；从 `apply_theme` 拆出以控制主题函数长度。
+fn scrollbar_theme(palette: PaletteId) -> gpui::base::ScrollbarTheme {
+    let mut styles = gpui::base::ScrollbarStyles::default()
+        .track(|track| track.width(px(10.)))
+        .track_hover(|track| track.width(px(10.)))
+        .track_active(|track| track.width(px(10.)))
+        .thumb(|thumb| {
+            thumb
+                .width(px(4.))
+                .inset(px(3.))
+                .radius(px(2.))
+                .min_length(px(17.))
+        })
+        .thumb_hover(|thumb| {
+            thumb
+                .width(px(6.))
+                .inset(px(2.))
+                .radius(px(3.))
+                .min_length(px(17.))
+        })
+        .thumb_active(|thumb| {
+            thumb
+                .width(px(6.))
+                .inset(px(2.))
+                .radius(px(3.))
+                .min_length(px(17.))
+        });
     if let Some(color) = theme::token(palette, "scrollbar-slider-bg") {
         styles = styles.thumb(move |thumb| thumb.bg(color));
     }
@@ -5734,12 +5882,15 @@ pub fn apply_theme(cx: &mut gpui::App, palette: PaletteId) {
     if let Some(color) = theme::token(palette, "scrollbar-slider-active-bg") {
         styles = styles.thumb_active(move |thumb| thumb.bg(color));
     }
-    if let Some(color) = theme::token(palette, "scrollbar-slider-bg") {
-        t.scrollbar = color;
-    }
-    gpui::base::Theme::global_mut(cx).scrollbar =
-        gpui::base::ScrollbarTheme::new().with_styles(styles);
-    Theme::sync_base(cx);
+    gpui::base::ScrollbarTheme::new()
+        .with_mode(gpui::base::ScrollbarMode::Always)
+        .with_motion(
+            gpui::base::ScrollbarMotion::default()
+                .with_enter(Duration::ZERO)
+                .with_exit(Duration::ZERO)
+                .with_expand(Duration::ZERO),
+        )
+        .with_styles(styles)
 }
 
 /// 供视图读取当前语言；避免每个 view 重复传 Lang。
@@ -6534,6 +6685,187 @@ mod tests {
                 .read(cx)
                 .row_focus("sidebar-nav-sidebar-all-tools", cx);
             assert_eq!(focused, first_row, "first Tab stop should be 所有工具");
+        });
+    }
+
+    #[gpui::test]
+    fn sidebar_arrow_keys_move_focus_and_clamp(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let first = shell
+                .read(cx)
+                .row_focus("sidebar-nav-sidebar-all-tools", cx);
+            window.focus(&first, cx);
+        });
+
+        // Down：所有工具 → 固定文本编辑器。
+        cx.simulate_keystrokes(any, "down");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("down 应移动焦点");
+            assert_eq!(
+                focused,
+                shell
+                    .read(cx)
+                    .row_focus("sidebar-nav-sidebar-text-editor", cx)
+            );
+        });
+
+        // End：最后一行是底部「关于」。
+        cx.simulate_keystrokes(any, "end");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("end 应移动焦点");
+            assert_eq!(
+                focused,
+                shell.read(cx).row_focus("sidebar-footer-sidebar-about", cx)
+            );
+        });
+
+        // 末行继续 Down：钳制不越界。
+        cx.simulate_keystrokes(any, "down");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("焦点应保持在末行");
+            assert_eq!(
+                focused,
+                shell.read(cx).row_focus("sidebar-footer-sidebar-about", cx)
+            );
+        });
+
+        // Home：回到首行；PageDown 再落到末行（可视页步进后钳制）。
+        cx.simulate_keystrokes(any, "home");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("home 应移动焦点");
+            assert_eq!(
+                focused,
+                shell
+                    .read(cx)
+                    .row_focus("sidebar-nav-sidebar-all-tools", cx)
+            );
+        });
+        cx.simulate_keystrokes(any, "pagedown");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("pagedown 应移动焦点");
+            assert_eq!(
+                focused,
+                shell.read(cx).row_focus("sidebar-footer-sidebar-about", cx)
+            );
+        });
+        cx.simulate_keystrokes(any, "pageup");
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("pageup 应移动焦点");
+            assert_eq!(
+                focused,
+                shell
+                    .read(cx)
+                    .row_focus("sidebar-nav-sidebar-all-tools", cx)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn sidebar_search_down_enters_list(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let search = shell.read(cx).search_handle(cx);
+            window.focus(&search, cx);
+        });
+        cx.simulate_keystrokes(any, "down");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let focused = window.focused(cx).expect("down 应离开搜索框");
+            assert_eq!(
+                focused,
+                shell
+                    .read(cx)
+                    .row_focus("sidebar-nav-sidebar-all-tools", cx)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn editor_tab_menu_shows_save_shortcut_hint(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| view.editor_new_tab(window, cx));
+            window.draw(cx).clear(cx);
+        });
+
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+        let center = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("editor-tab-1")
+                .expect("editor tab")
+                .bounds()
+                .center()
+        });
+
+        // 右键在 Tab 上：菜单在 deferred 回调里构建，下一帧绘制出来。
+        visual.simulate_mouse_down(center, gpui::MouseButton::Right, gpui::Modifiers::default());
+        visual.simulate_mouse_up(center, gpui::MouseButton::Right, gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let hint = window
+                .try_find("editor-menu-shortcut-hint")
+                .expect("保存菜单项应显示快捷键提示");
+            assert_eq!(hint.label(), Some("Ctrl+S"));
+            // 菜单打开期间 Tooltip 延迟被拉长，避免提示盖在菜单上。
+            assert!(
+                gpui::component::tooltip::TooltipDefaults::global(cx).show_delay()
+                    > std::time::Duration::from_millis(500)
+            );
+        });
+
+        // 点击菜单外关闭：菜单实体释放后恢复默认 Tooltip 延迟。
+        visual.simulate_click(
+            gpui::point(gpui::px(600.), gpui::px(600.)),
+            gpui::Modifiers::default(),
+        );
+        visual.run_until_parked();
+        // 再画两帧，让上一帧持有点的菜单实体真正释放。
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("editor-menu-shortcut-hint").is_none(),
+                "点击菜单外应关闭菜单"
+            );
+        });
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            assert_eq!(
+                gpui::component::tooltip::TooltipDefaults::global(cx).show_delay(),
+                gpui::component::tooltip::TooltipDefaults::new().show_delay()
+            );
         });
     }
 
@@ -7414,6 +7746,605 @@ mod tests {
                 assert_eq!(this.card_hover_value("base64_codec"), 0.);
                 assert!(this.card_hover.is_empty());
                 assert!(this.card_icon_plays.is_empty());
+            });
+        });
+    }
+
+    /// 一页最小 PDF（Helvetica，正文 `text`），供标注/保存用例复用。
+    fn pdf_sample_bytes(text: &str) -> Vec<u8> {
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let resources_id = doc.add_object(dictionary! {
+            "Font" => dictionary! { "F1" => font_id },
+        });
+        let content = format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET");
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+        let leaf_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Contents" => content_id,
+            "Resources" => resources_id,
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![leaf_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).expect("save sample pdf");
+        bytes
+    }
+
+    #[gpui::test]
+    fn pdf_annotation_click_places_chip_and_list_row(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf_path = dir.path().join("sample.pdf");
+        std::fs::write(&pdf_path, pdf_sample_bytes("Hello")).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("pdf_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_load_path(&pdf_path, window, cx);
+                pdf.test_arm_text("Review", window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("pdf-preview").is_some(), "预览区必须渲染");
+            assert!(
+                window.try_find("pdf-export-images").is_some(),
+                "页面转图片按钮"
+            );
+            view
+        });
+
+        let center = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-preview")
+                .expect("preview")
+                .bounds()
+                .center()
+        });
+        visual.update(|_, cx| {
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                let bounds = pdf.test_preview_bounds();
+                let (text_mode, pending, status) = pdf.test_ready(cx);
+                assert!(
+                    bounds.is_some_and(|(_, _, w, h)| w > 1. && h > 1.),
+                    "canvas 必须捕获非零预览 bounds: {bounds:?}"
+                );
+                assert!(text_mode, "模式应为文本");
+                assert_eq!(pending, "Review", "待放置文本");
+                assert!(status.is_none(), "status={status:?}");
+            });
+        });
+        visual.simulate_click(center, gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        let (count, first, clicks) = visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                (
+                    pdf.test_overlay_count(),
+                    pdf.test_first_overlay(),
+                    pdf.test_clicks(),
+                )
+            })
+        });
+        assert_eq!(clicks, 1, "预览应收到一次鼠标按下");
+        assert_eq!(count, 1, "点击预览应创建一条标注");
+        let (page, x, y, text) = first.expect("overlay");
+        assert_eq!(page, 1);
+        assert_eq!(text, "Review");
+        assert!((x - 0.5).abs() < 0.05, "x={x}");
+        assert!((y - 0.5).abs() < 0.05, "y={y}");
+
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("pdf-overlay-ov1").is_some(), "列表行");
+            assert!(window.try_find("pdf-chip-ov1").is_some(), "预览 chip");
+        });
+    }
+
+    #[gpui::test]
+    fn pdf_annotation_save_writes_stream_and_resets(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf_path = dir.path().join("sample.pdf");
+        std::fs::write(&pdf_path, pdf_sample_bytes("Hello")).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("pdf_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_load_path(&pdf_path, window, cx);
+                pdf.test_arm_text("Saved note", window, cx);
+            });
+            view
+        });
+        let center = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-preview")
+                .expect("preview")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(center, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                assert_eq!(
+                    this.pdf_mut().expect("pdf view").test_overlay_count(),
+                    1,
+                    "保存前应有一条标注"
+                );
+            });
+        });
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.pdf_mut().expect("pdf view").test_save_sync(window, cx);
+            });
+        });
+
+        let bytes = std::fs::read(&pdf_path).expect("saved pdf");
+        assert!(
+            bytes.windows(10).any(|window| window == b"/QraftHelv"),
+            "保存后的 PDF 应包含标注资源"
+        );
+        let raw = lopdf::Document::load_mem(&bytes).expect("raw reload");
+        let page_id = *raw.get_pages().values().next().expect("page id");
+        let content = String::from_utf8_lossy(&raw.get_page_content(page_id)).into_owned();
+        assert!(content.contains("Saved note"), "content={content}");
+        let doc = crate::logic::pdf::load_pdf(&bytes).expect("reload saved pdf");
+        let text = doc.pages[0].as_ref().expect("page text");
+        assert!(text.contains("Hello"), "{text}");
+        assert!(
+            text.contains("Saved note"),
+            "pages={} text={text}",
+            doc.pages.len()
+        );
+        let count = visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                this.pdf_mut().expect("pdf view").test_overlay_count()
+            })
+        });
+        assert_eq!(count, 0, "保存成功后应清空待写标注");
+    }
+
+    #[gpui::test]
+    fn pdf_zoom_buttons_step_and_scale_preview(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf_path = dir.path().join("sample.pdf");
+        std::fs::write(&pdf_path, pdf_sample_bytes("Hello")).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("pdf_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_load_path(&pdf_path, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("pdf-zoom-in").is_some(), "放大按钮");
+            assert!(window.try_find("pdf-zoom-out").is_some(), "缩小按钮");
+            assert!(window.try_find("pdf-zoom-value").is_some(), "百分比");
+            assert!(
+                window.try_find("pdf-preview-scroll").is_some(),
+                "预览滚动容器"
+            );
+            view
+        });
+
+        let (center, base) = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let center = window
+                .try_find("pdf-zoom-in")
+                .expect("zoom in")
+                .bounds()
+                .center();
+            let (zoom, bounds) = view.update(cx, |this, _| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                (pdf.test_zoom(), pdf.test_preview_bounds())
+            });
+            assert!((zoom - 1.0).abs() < f32::EPSILON, "zoom={zoom}");
+            (center, bounds.expect("preview bounds"))
+        });
+
+        visual.simulate_click(center, gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        let (zoom, wide) = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, _| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                (pdf.test_zoom(), pdf.test_preview_bounds())
+            })
+        });
+        assert!((zoom - 1.25).abs() < f32::EPSILON, "zoom={zoom}");
+        let wide = wide.expect("preview bounds after zoom");
+        assert!(wide.2 > base.2, "放大后预览应更宽: {base:?} -> {wide:?}");
+
+        // Ctrl + 滚轮向上再放大一档；普通滚轮不改变缩放。
+        let (scroll_at, page_center) = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            (
+                window
+                    .try_find("pdf-preview-scroll")
+                    .expect("preview scroll")
+                    .bounds()
+                    .center(),
+                window
+                    .try_find("pdf-preview")
+                    .expect("preview")
+                    .bounds()
+                    .center(),
+            )
+        });
+        let event = |position, delta, control| gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Lines(gpui::Point::new(0.0, delta)),
+            modifiers: gpui::Modifiers {
+                control,
+                ..gpui::Modifiers::default()
+            },
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        };
+        visual.simulate_event(event(scroll_at, -1.0, false));
+        visual.run_until_parked();
+        let plain = visual.update(|_, cx| {
+            view.update(cx, |this, _| this.pdf_mut().expect("pdf view").test_zoom())
+        });
+        assert!((plain - 1.25).abs() < f32::EPSILON, "普通滚轮不改缩放");
+        visual.simulate_event(event(page_center, -1.0, true));
+        visual.run_until_parked();
+        let wheeled = visual.update(|_, cx| {
+            view.update(cx, |this, _| this.pdf_mut().expect("pdf view").test_zoom())
+        });
+        assert!((wheeled - 1.5).abs() < f32::EPSILON, "zoom={wheeled}");
+
+        // 连续步进夹在上界；缩小夹在下界。
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                for _ in 0..12 {
+                    pdf.test_adjust_zoom(1, window, cx);
+                }
+                assert!((pdf.test_zoom() - 3.0).abs() < f32::EPSILON);
+                for _ in 0..20 {
+                    pdf.test_adjust_zoom(-1, window, cx);
+                }
+                assert!((pdf.test_zoom() - 0.5).abs() < f32::EPSILON);
+            });
+        });
+    }
+
+    /// 含文本 / 复选 / 下拉三个域的 `AcroForm` PDF。
+    fn pdf_form_sample_bytes() -> Vec<u8> {
+        use lopdf::{Document, Object, dictionary};
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let text_id = doc.add_object(dictionary! {
+            "FT" => "Tx",
+            "T" => lopdf::text_string("name"),
+            "V" => lopdf::text_string("Alice"),
+        });
+        let on_id = doc.add_object(dictionary! { "Type" => "XObject" });
+        let off_id = doc.add_object(dictionary! { "Type" => "XObject" });
+        let check_id = doc.add_object(dictionary! {
+            "FT" => "Btn",
+            "T" => lopdf::text_string("agree"),
+            "V" => "Yes",
+            "AP" => dictionary! {
+                "N" => dictionary! { "Yes" => on_id, "Off" => off_id },
+            },
+        });
+        let drop_id = doc.add_object(dictionary! {
+            "FT" => "Ch",
+            "Ff" => 131_072,
+            "T" => lopdf::text_string("city"),
+            "V" => lopdf::text_string("Paris"),
+            "Opt" => vec![lopdf::text_string("Paris"), lopdf::text_string("Berlin")],
+        });
+        let acro_id = doc.add_object(dictionary! {
+            "Fields" => vec![text_id.into(), check_id.into(), drop_id.into()],
+        });
+        let leaf_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![leaf_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+            "AcroForm" => acro_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).expect("save form pdf");
+        bytes
+    }
+
+    #[gpui::test]
+    fn pdf_form_panel_edits_and_saves(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf_path = dir.path().join("form.pdf");
+        std::fs::write(&pdf_path, pdf_form_sample_bytes()).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let view = cx
+            .update_window(any, |_, window, cx| {
+                shell.update(cx, |this, cx| this.open_tool("pdf_editor", window, cx));
+                window.draw(cx).clear(cx);
+                let view = shell.read(cx).tool_view().expect("tool view").clone();
+                view.update(cx, |this, cx| {
+                    let pdf = this.pdf_mut().expect("pdf view");
+                    pdf.test_load_path(&pdf_path, window, cx);
+                    assert_eq!(pdf.test_form_count(), 3, "应解析出三个表单域");
+                    pdf.test_show_form();
+                });
+                window.draw(cx).clear(cx);
+                assert!(window.try_find("pdf-form-row-name").is_some(), "文本域行");
+                assert!(window.try_find("pdf-form-row-agree").is_some(), "复选行");
+                assert!(window.try_find("pdf-form-row-city").is_some(), "下拉行");
+                view
+            })
+            .expect("window update");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_set_form_text("name", "Bob", window, cx);
+                pdf.test_set_form_check("agree", false);
+                pdf.test_save_sync(window, cx);
+            });
+        });
+
+        let bytes = std::fs::read(&pdf_path).expect("saved form pdf");
+        let fields = crate::logic::pdf_form::extract_fields(&bytes).expect("re-extract fields");
+        let by_name = |name: &str| fields.iter().find(|field| field.name == name).expect(name);
+        assert_eq!(by_name("name").value, "Bob");
+        assert_eq!(by_name("agree").checked, Some(false));
+        assert_eq!(by_name("city").value, "Paris");
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("pdf-form-row-name").is_some(),
+                "保存后应重建表单面板"
+            );
+        });
+    }
+
+    /// 两表 xlsx 样本：Sheet1 可编辑，Sheet2 用于验证导出保留其它表。
+    /// `truncated` 生成超过解析上限的大表，用于验证只读分支。
+    fn office_xlsx_sample_bytes(truncated: bool) -> Vec<u8> {
+        use crate::logic::office::{SheetData, Workbook};
+        use crate::logic::office_export;
+
+        let row_count = if truncated { 2100 } else { 2 };
+        let mut rows = vec![vec!["Name".to_string(), "Value".to_string()]];
+        for index in 1..row_count {
+            rows.push(vec![format!("A{index}"), index.to_string()]);
+        }
+        let workbook = Workbook {
+            sheets: vec![
+                SheetData {
+                    name: "Data".to_string(),
+                    total_rows: rows.len(),
+                    total_cols: 2,
+                    rows,
+                    truncated: false,
+                },
+                SheetData {
+                    name: "Other".to_string(),
+                    rows: vec![vec!["keep".to_string()]],
+                    total_rows: 1,
+                    total_cols: 1,
+                    truncated: false,
+                },
+            ],
+            truncated: false,
+        };
+        office_export::workbook_to_xlsx(&workbook).expect("build xlsx sample")
+    }
+
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)] // 一个用例覆盖点击、输入、回车与导出全链路
+    fn office_xlsx_cell_edit_and_export(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.xlsx");
+        std::fs::write(&path, office_xlsx_sample_bytes(false)).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("office_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                this.office_mut()
+                    .expect("office view")
+                    .test_load_path(&path, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("office-cell-1-1").is_some(),
+                "单元格 testid"
+            );
+            view
+        });
+
+        let cell = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("office-cell-1-1")
+                .expect("cell")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(cell, gpui::Modifiers::default());
+        visual.run_until_parked();
+
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("office-cell-editor").is_some(),
+                "点击单元格应出现内联输入框"
+            );
+            let editor = window
+                .try_find("office-cell-editor")
+                .expect("cell editor")
+                .bounds();
+            assert!(
+                editor.size.height.as_f32() <= 30.0,
+                "内联输入框不得撑高 24px 数据行: {editor:?}"
+            );
+            assert!(
+                editor.size.width.as_f32() >= 80.0,
+                "内联输入框应铺满单元格: {editor:?}"
+            );
+            view.update(cx, |this, _| {
+                let office = this.office_mut().expect("office view");
+                assert_eq!(office.test_editing_cell(), Some((1, 1)));
+            });
+        });
+
+        visual.simulate_keystrokes("ctrl-a");
+        visual.simulate_input("9");
+        visual.run_until_parked();
+        let value = visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                this.office_mut()
+                    .expect("office view")
+                    .test_cell_value(1, 1)
+            })
+        });
+        assert_eq!(value.as_deref(), Some("9"), "单元格应即时写入编辑矩阵");
+
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        let editing = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("office-cell-editor").is_none(),
+                "回车结束编辑"
+            );
+            view.update(cx, |this, _| {
+                this.office_mut().expect("office view").test_editing_cell()
+            })
+        });
+        assert!(editing.is_none(), "editing={editing:?}");
+
+        let exported = dir.path().join("exported.xlsx");
+        visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                this.office_mut()
+                    .expect("office view")
+                    .test_export_xlsx_to(&exported);
+            });
+        });
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            original,
+            "导出不得改写原文件"
+        );
+        let bytes = std::fs::read(&exported).unwrap();
+        let crate::logic::office::OfficeDoc::Sheet(roundtrip) =
+            crate::logic::office::load_office(&bytes, "xlsx").expect("reload exported xlsx")
+        else {
+            panic!("xlsx should parse as a workbook");
+        };
+        assert_eq!(roundtrip.sheets[0].rows[1][1], "9", "编辑值应写入导出文件");
+        assert_eq!(roundtrip.sheets[1].rows[0][0], "keep", "其它工作表保留");
+    }
+
+    #[gpui::test]
+    fn office_xlsx_truncated_sheet_stays_readonly(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.xlsx");
+        std::fs::write(&path, office_xlsx_sample_bytes(true)).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("office_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                this.office_mut()
+                    .expect("office view")
+                    .test_load_path(&path, cx);
+            });
+            window.draw(cx).clear(cx);
+            view
+        });
+        let cell = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("office-cell-1-1")
+                .expect("cell")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(cell, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("office-cell-editor").is_none(),
+                "截断表格不得进入编辑"
+            );
+            view.update(cx, |this, _| {
+                assert!(
+                    this.office_mut()
+                        .expect("office view")
+                        .test_editing_cell()
+                        .is_none()
+                );
             });
         });
     }

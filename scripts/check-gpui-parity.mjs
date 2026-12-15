@@ -12,6 +12,7 @@
  * - 发版流水线：release.yml 的 GPUI 六平台构建、打包命令、publish-extras 与校验和
  * - Windows 安装器：NSI / 便携注册 / tauri.conf 的 40 个扩展名一致，流水线与预算已接线
  * - 交互动效：工具卡 200ms 悬停过渡、阴影端点与壳层按需刷新 Content
+ * - 侧栏键盘/菜单提示：方向键导航、搜索框 Down、菜单快捷键提示、菜单期间 Tooltip 抑制
  * - 文档口径：便携版说明的工具数与注册表一致
  *
  * 输出即对标检查报告；CI 与本地门禁共用。
@@ -91,11 +92,16 @@ check('工具注册表', () => {
   return output;
 });
 
-check('生成物 theme/i18n/catalog', () => {
-  for (const script of ['gen-gpui-theme.mjs', 'gen-gpui-i18n.mjs', 'gen-gpui-catalog.mjs']) {
+check('生成物 theme/i18n/catalog/about', () => {
+  for (const script of [
+    'gen-gpui-theme.mjs',
+    'gen-gpui-i18n.mjs',
+    'gen-gpui-catalog.mjs',
+    'gen-gpui-about.mjs',
+  ]) {
     runNode(script, ['--check']);
   }
-  return 'theme / i18n / catalog 与源一致';
+  return 'theme / i18n / catalog / about 与源一致';
 });
 
 check('能力台账', () => {
@@ -170,6 +176,35 @@ check('发版流水线 GPUI', () => {
 });
 
 check('Windows 安装器契约', () => runNode('check-gpui-installer.mjs'));
+
+check('发布物料与灰度契约', () => {
+  const release = read('.github/workflows/release.yml');
+  const ci = read('.github/workflows/ci.yml');
+  const process = read('prd/gpui-migration/05-release-process.md');
+  const checker = read('scripts/check-gpui-release-assets.mjs');
+
+  for (const marker of [
+    'Generate GPUI SBOM',
+    'cargo-cyclonedx',
+    'qraft-gpui-sbom-',
+    'check-gpui-release-assets.mjs',
+  ]) {
+    if (!release.includes(marker)) throw new Error(`release.yml 缺少：${marker}`);
+  }
+  if (!release.includes('extras/qraft-gpui-sbom-*.cdx.json')) {
+    throw new Error('release.yml 校验和未覆盖 GPUI SBOM');
+  }
+  if (!ci.includes('gen-gpui-about.mjs --check')) {
+    throw new Error('ci.yml 缺少 GPUI About 生成物检查');
+  }
+  if (!checker.includes('createHash') || !checker.includes('SHA256SUMS')) {
+    throw new Error('check-gpui-release-assets.mjs 缺少哈希重算');
+  }
+  for (const anchor of ['rc', 'Pre-release', 'soak', '回滚', 'SHA256SUMS']) {
+    if (!process.includes(anchor)) throw new Error(`05-release-process.md 缺少：${anchor}`);
+  }
+  return 'SBOM + 校验和重算 + About 门禁 + 灰度/回滚文档';
+});
 
 check('便携版文档口径', () => {
   const readme = read('prd/gpui-migration/PORTABLE-README.md');
@@ -270,6 +305,141 @@ check('图标动效契约', () => {
   }
 
   return '工具卡图标播放 + 绝对时间姿态 + 减少动效静止';
+});
+
+check('侧栏键盘与菜单提示契约', () => {
+  const shell = read('apps/desktop-gpui/src/ui/shell.rs');
+  const sidebar = read('apps/desktop-gpui/src/ui/sidebar.rs');
+  const ui = read('apps/desktop-gpui/src/ui/mod.rs');
+  const editor = read('apps/desktop-gpui/src/ui/tools/text_editor/render.rs');
+
+  for (const marker of [
+    'fn navigate_sidebar(',
+    'fn focus_first_sidebar_row(',
+    'fn row_navigates(',
+    'sidebar_arrow_keys_move_focus_and_clamp',
+    'sidebar_search_down_enters_list',
+    'editor_tab_menu_shows_save_shortcut_hint',
+  ]) {
+    if (!shell.includes(marker)) throw new Error(`shell.rs 缺少：${marker}`);
+  }
+
+  for (const marker of ['fn push_list(', 'fn push_chrome(', 'row_navigates(event, window, cx)']) {
+    if (!sidebar.includes(marker)) throw new Error(`sidebar.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'MENU_TOOLTIP_DELAY',
+    'pub fn gated_context_menu<F>',
+    'pub fn dropdown_menu_open_changed(',
+    'DismissEvent',
+    'menus_suppress_tooltips_until_all_close',
+  ]) {
+    if (!ui.includes(marker)) throw new Error(`ui/mod.rs 缺少：${marker}`);
+  }
+
+  for (const marker of ['fn menu_item_with_hint(', '"Ctrl+S"']) {
+    if (!editor.includes(marker)) throw new Error(`文本编辑器缺少：${marker}`);
+  }
+
+  return '方向键导航 + 搜索框 Down + 菜单快捷键提示 + 菜单期间 Tooltip 抑制';
+});
+
+check('PDF 编辑契约', () => {
+  const overlay = read('apps/desktop-gpui/src/logic/pdf_overlay.rs');
+  const form = read('apps/desktop-gpui/src/logic/pdf_form.rs');
+  const render = read('apps/desktop-gpui/src/logic/pdf_render.rs');
+  const editor = read('apps/desktop-gpui/src/ui/tools/pdf_editor.rs');
+  const shell = read('apps/desktop-gpui/src/ui/shell.rs');
+
+  for (const marker of [
+    'pub fn apply_overlays',
+    'QraftHelv',
+    'QraftGS35',
+    'rejects_unencodable_text_per_item',
+  ]) {
+    if (!overlay.includes(marker)) throw new Error(`pdf_overlay.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'pub fn extract_fields',
+    'pub fn apply_values',
+    'NeedAppearances',
+    'applies_values_and_reloads_them',
+  ]) {
+    if (!form.includes(marker)) throw new Error(`pdf_form.rs 缺少：${marker}`);
+  }
+
+  for (const marker of ['pub fn render_pages', 'export_file_name', 'ImageFormat']) {
+    if (!render.includes(marker)) throw new Error(`pdf_render.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'fn place_overlay(',
+    'fn save_edits(',
+    'fn form_values(',
+    'fn form_list(',
+    'pdf-export-images',
+  ]) {
+    if (!editor.includes(marker)) throw new Error(`pdf_editor.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'pdf_annotation_click_places_chip_and_list_row',
+    'pdf_annotation_save_writes_stream_and_resets',
+    'pdf_form_panel_edits_and_saves',
+  ]) {
+    if (!shell.includes(marker)) throw new Error(`PDF 编辑用例缺少：${marker}`);
+  }
+
+  return '标注写入/放置 + 表单读写/面板 + 页面转图片';
+});
+
+check('PDF 缩放与 xlsx 编辑契约', () => {
+  const pdf = read('apps/desktop-gpui/src/ui/tools/pdf_editor.rs');
+  const office = read('apps/desktop-gpui/src/ui/tools/office_editor.rs');
+  const officeExport = read('apps/desktop-gpui/src/logic/office_export.rs');
+  const shell = read('apps/desktop-gpui/src/ui/shell.rs');
+
+  for (const marker of [
+    'const ZOOM_MIN: f32 = 0.5;',
+    'const ZOOM_MAX: f32 = 3.0;',
+    'const ZOOM_STEP: f32 = 0.25;',
+    'fn zoom_by_step(',
+    'fn scroll_zoom_direction(',
+    'fn adjust_zoom(',
+    'fn zoom_controls(',
+    'item.font_size.unwrap_or(0.02) * width',
+    'pdf-preview-scroll',
+    'pdf-zoom-in',
+  ]) {
+    if (!pdf.includes(marker)) throw new Error(`pdf_editor.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'edit_sheets: HashMap<usize, Vec<Vec<String>>>',
+    'fn begin_cell_edit(',
+    'fn effective_rows',
+    'fn merge_edits(',
+    'office-cell-editor',
+    'fn test_export_xlsx_to(',
+  ]) {
+    if (!office.includes(marker)) throw new Error(`office_editor.rs 缺少：${marker}`);
+  }
+
+  for (const marker of ['pub fn workbook_to_xlsx']) {
+    if (!officeExport.includes(marker)) throw new Error(`office_export.rs 缺少：${marker}`);
+  }
+
+  for (const marker of [
+    'pdf_zoom_buttons_step_and_scale_preview',
+    'office_xlsx_cell_edit_and_export',
+    'office_xlsx_truncated_sheet_stays_readonly',
+  ]) {
+    if (!shell.includes(marker)) throw new Error(`缩放/xlsx 用例缺少：${marker}`);
+  }
+
+  return 'PDF 50–300% 步进/滚轮 + xlsx 内联编辑/导出';
 });
 
 check('定期对标报告', () => {

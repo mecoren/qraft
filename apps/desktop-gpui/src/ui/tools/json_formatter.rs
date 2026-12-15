@@ -1964,7 +1964,7 @@ impl JsonFormatterView {
                     ));
                 }
                 menu
-            })
+            }).on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
             .into_any_element()
     }
 
@@ -2003,7 +2003,7 @@ impl JsonFormatterView {
                     }
                 }
                 menu
-            })
+            }).on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
             .into_any_element()
     }
 
@@ -2039,7 +2039,7 @@ impl JsonFormatterView {
                     ));
                 }
                 menu
-            })
+            }).on_open_change(|open, _window, cx| crate::ui::dropdown_menu_open_changed(*open, cx))
             .into_any_element()
     }
 
@@ -3618,7 +3618,8 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                         }
                     }),
                 )
-                .context_menu(move |mut menu, _window, _cx| {
+                .context_menu(crate::ui::gated_context_menu(
+                    move |mut menu, _window, _cx| {
                     let rename_id = rename_id.clone();
                     let pin_id = pin_id.clone();
                     let close_id = close_id.clone();
@@ -3645,7 +3646,7 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                             }
                         }));
                     menu
-                })
+                }))
                 .child(
                     div()
                         .flex()
