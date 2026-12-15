@@ -1,36 +1,74 @@
 package cn.wait.qraft.mobile
 
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import com.moriafly.salt.ui.SaltConfigs
-import com.moriafly.salt.ui.SaltTheme
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import cn.wait.qraft.mobile.core.LocalStrings
+import cn.wait.qraft.mobile.core.QraftState
+import cn.wait.qraft.mobile.core.Screen
+import cn.wait.qraft.mobile.core.Strings
+import cn.wait.qraft.mobile.core.platformStore
+import cn.wait.qraft.mobile.ui.home.HomeScreen
+import cn.wait.qraft.mobile.ui.settings.AboutScreen
+import cn.wait.qraft.mobile.ui.settings.ExtensionsScreen
+import cn.wait.qraft.mobile.ui.settings.SettingsScreen
+import cn.wait.qraft.mobile.ui.theme.QraftTheme
+import cn.wait.qraft.mobile.ui.tools.ToolScreen
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.ThemeController
 
 @Composable
 fun App() {
-    val isDark = isSystemInDarkTheme()
-    val controller = remember(isDark) {
-        ThemeController(ColorSchemeMode.System, isDark = isDark)
-    }
+    val state = remember { QraftState(platformStore()) }
+    val strings = remember(state.settings.language) { Strings(state.settings.language) }
 
-    SaltTheme(configs = SaltConfigs.default(isDarkTheme = isDark)) {
-        MiuixTheme(controller = controller) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+    QraftTheme(state.settings) {
+        CompositionLocalProvider(LocalStrings provides strings) {
+            cn.wait.qraft.mobile.core.PlatformBackHandler(enabled = state.screens.size > 1) {
+                state.back()
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MiuixTheme.colorScheme.background)
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
             ) {
-                Text("Qraft Mobile")
-                Text("Compose Multiplatform + Miuix + SaltUI")
+                AnimatedContent(
+                    targetState = state.current,
+                    transitionSpec = {
+                        (slideInHorizontally { it / 5 } + fadeIn()) togetherWith
+                            (slideOutHorizontally { -it / 8 } + fadeOut())
+                    },
+                    label = "screen",
+                ) { screen ->
+                    when (screen) {
+                        Screen.Home -> HomeScreen(
+                            state = state,
+                            strings = strings,
+                            onOpenTool = state::openTool,
+                        )
+                        is Screen.Tool -> ToolScreen(
+                            state = state,
+                            strings = strings,
+                            toolId = screen.id,
+                        )
+                        Screen.Settings -> SettingsScreen(state, strings)
+                        Screen.About -> AboutScreen(state, strings)
+                        Screen.Extensions -> ExtensionsScreen(state, strings)
+                    }
+                }
             }
         }
     }

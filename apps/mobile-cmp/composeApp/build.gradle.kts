@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -19,6 +20,7 @@ kotlin {
         commonMain.dependencies {
             implementation(compose.runtime)
             implementation(compose.foundation)
+            implementation(compose.animation)
             implementation(compose.ui)
             implementation(libs.miuix.ui)
             implementation(libs.miuix.icons.symbol)
@@ -44,12 +46,16 @@ android {
     namespace = "cn.wait.qraft.mobile"
     compileSdkVersion("android-37.2")
 
+    val versionProps = Properties().apply {
+        rootProject.file("version.properties").inputStream().use { load(it) }
+    }
+
     defaultConfig {
         applicationId = "cn.wait.qraft.mobile"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = versionProps.getProperty("versionCode").toInt()
+        versionName = versionProps.getProperty("versionName")
     }
 
     buildTypes {
