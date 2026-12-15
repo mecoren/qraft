@@ -668,7 +668,6 @@ pub fn header_action(
         .text_color(muted)
         .cursor_pointer()
         // 仅底色变化：hover 原地填充，不重绘整个 ToolView（工具栏有多处动作）。
-        .hover_fills_in_place()
         .hover(move |style| style.bg(hover_bg))
         .active(move |style| style.bg(press_bg))
         .children(icon.map(|name| {
@@ -722,7 +721,6 @@ pub fn header_action_disabled(
     } else {
         action = action
             .cursor_pointer()
-            .hover_fills_in_place()
             .hover(move |style| style.bg(hover_bg))
             .active(move |style| style.bg(press_bg))
             .on_click(on_click);

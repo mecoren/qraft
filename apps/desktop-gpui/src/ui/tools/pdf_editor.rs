@@ -52,7 +52,7 @@ fn zoom_by_step(zoom: f32, direction: i8) -> f32 {
 fn scroll_zoom_direction(delta: &gpui::ScrollDelta) -> i8 {
     let y = match delta {
         gpui::ScrollDelta::Pixels(point) => point.y.as_f32(),
-        gpui::ScrollDelta::Lines(point) | gpui::ScrollDelta::Pages(point) => point.y,
+        gpui::ScrollDelta::Lines(point) => point.y,
     };
     if y < 0.0 { 1 } else { -1 }
 }
@@ -2208,7 +2208,6 @@ fn zoom_button(
     } else {
         button = button
             .cursor_pointer()
-            .hover_fills_in_place()
             .hover(move |style| style.bg(hover_bg))
             .active(move |style| style.bg(press_bg))
             .on_click(on_click);
@@ -2332,10 +2331,6 @@ mod tests {
         assert_eq!(
             scroll_zoom_direction(&ScrollDelta::Pixels(Point::new(px(0.), px(-12.)))),
             1
-        );
-        assert_eq!(
-            scroll_zoom_direction(&ScrollDelta::Pages(Point::new(0.0, 1.0))),
-            -1
         );
         // 20 次 1.25 步进后回到上界/下界，数值是精确两位小数。
         let zoom = (0..5).fold(1.0, |zoom, _| zoom_by_step(zoom, 1));

@@ -154,6 +154,20 @@ fn read_first_family_name(
     String::from_utf16_lossy(&buffer[..usize::try_from(length).unwrap_or(0)])
 }
 
+/// Windows 是否通过 `--opaque-window` / 环境变量要求不透明窗（Mica 不可用的回退）。
+#[cfg(windows)]
+fn windows_opaque_window_requested() -> bool {
+    std::env::args_os()
+        .skip(1)
+        .any(|arg| arg == "--opaque-window")
+        || [
+            "ARGUS_GPUI_OPAQUE_WINDOW",
+            "GPUI_DISABLE_DIRECT_COMPOSITION",
+        ]
+        .iter()
+        .any(|key| std::env::var(key).is_ok_and(|value| value == "1" || value == "true"))
+}
+
 /// 主窗与 popout 统一的窗口背景。
 ///
 /// Windows 在 `--opaque-window`（`windows_opaque_window_requested`）或系统不支持
@@ -162,7 +176,7 @@ fn read_first_family_name(
 pub fn window_background() -> WindowBackgroundAppearance {
     #[cfg(windows)]
     {
-        if gpui::windows_opaque_window_requested() {
+        if windows_opaque_window_requested() {
             return WindowBackgroundAppearance::Opaque;
         }
         if !supports_system_backdrop(os_build()) {

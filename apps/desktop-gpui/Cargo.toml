@@ -18,9 +18,9 @@ path = "src/main.rs"
 # 三平台共用依赖。Windows / macOS / Linux 都编译完整 GPUI 壳；平台专有 API
 # 在源码里用 cfg 分支隔离，Windows 专有 crate 放在文件末尾的 target 段。
 [dependencies]
-# 唯一直接依赖：gpui-kit 把 gpui-pre / gpui-base / gpui-component 钉在同一组版本上。
-# 不要直接依赖 gpui-pre：升级时三者必须一起动。
-gpui = { package = "gpui-kit", version = "=0.12.0", features = ["syntect"] }
+# 唯一直接依赖：gpui-kit 把官方 gpui / gpui-base / gpui-component 钉在同一组版本上。
+# 不要直接依赖 gpui：升级时三者必须一起动。
+gpui = { package = "gpui-kit", version = "=1.0.0", features = ["syntect"] }
 qraft-core = { path = "../../crates/qraft-core" }
 qraft-runtime = { path = "../../crates/qraft-runtime" }
 anyhow = "1"
@@ -135,7 +135,7 @@ windows-sys = { version = "0.59", features = [
 
 [dev-dependencies]
 # 同一包在测试构建里启用 test-support；正常二进制不受影响。
-gpui = { package = "gpui-kit", version = "=0.12.0", features = ["test-support", "syntect"] }
+gpui = { package = "gpui-kit", version = "=1.0.0", features = ["test-support", "syntect"] }
 tempfile = "3.10"
 
 [lints.clippy]
@@ -160,11 +160,9 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 
-# GPUI 0.3.15 的本地补丁快照（来源见 vendor/gpui-pre/ARGUS-PATCHES.md）：
-# Windows 按需帧时钟（空闲不再每 vblank 重绘）与绘制期 paint_transform。
-# gpui-kit 0.12 锁定 gpui-pre 0.3.15；独立 workspace 必须自带 patch。
+# gpui-kit 1.0 换用官方 gpui 0.3.0，vendor/gpui-pre 的 Argus 补丁已不在依赖图中。
+# ratex-gpui 0.4.2 仍依赖 gpui-pre；本地 fork 改接官方 gpui，避免同时链接两套 GPUI。
 [patch.crates-io]
-gpui-pre = { path = "../../vendor/gpui-pre" }
-gpui-pre-windows = { path = "../../vendor/gpui-pre-windows" }
+ratex-gpui = { path = "../../vendor/ratex-gpui" }
 # SQL 方言词法数据（npm sql-formatter 15.x 的 clause 集），排版仍由 0.5.1 完成。
 sqlformat = { path = "../../vendor/sqlformat" }

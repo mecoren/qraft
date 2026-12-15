@@ -256,7 +256,7 @@
 ## 8. 风险与不可比项
 
 1. **Rune 的构建依赖是本地/固定快照，不在 crates.io。** `apps/desktop-rune/Cargo.toml` 指向 `../../../.refs/rune`；仓库内 vendoring 约 185MB；GitHub CI 只能静态检查，正式编译依赖 rune-dev runner。跨平台发布前必须先解决可复现构建。
-2. **GPUI 钉在 `gpui-kit 0.12.0`，而上游已有 1.0.0/0.13.0。** 1:1 Argus 视觉保真与 0.12.0 绑定；升级会带来视觉/行为回归风险，需要专门的升级批次。
+2. **GPUI 已升级到 `gpui-kit 1.0.0`（官方 gpui 0.3.0）。** Argus 的 `gpui-pre 0.3.15` 补丁未迁移：绘制期缩放、滚动隔离、悬停就地填充与空闲帧时钟暂缺；视觉/性能评分仍按 0.12.0 基线记录。
 3. **签名/公证是三者共同的外部阻塞。** Tauri 的 updater 有 minisign，但 exe/安装器 Authenticode 未签；GPUI/Rune 同样未签。NVDA/IME、macOS/Linux 实机也未完成。任何“全面对齐”结论都必须等 P0-3。
 4. **性能数字的时段/协议不一致。** 本报告已标注每个读数的口径；在 P0-2 完成前，不应把 164ms、298ms、331–379ms 直接排序成“谁快 2 倍”。
 5. **46/46 注册与测试数量不是能力平价。** GPUI 402 降级/201 砍掉、Rune 的 Office/编辑器边界、Tauri 的 WebView2 内存，都是注册数看不到的差异。
@@ -268,7 +268,7 @@
 - Tauri 系统托盘：<https://v2.tauri.app/learn/system-tray/>
 - Tauri 配置参考（文件关联等）：<https://v2.tauri.app/reference/config/>
 - GPUI（Zed 的 GPU 加速 UI 框架）：<https://docs.rs/gpui/latest/gpui/>
-- gpui-kit（Qraft 使用的封装，0.12.0）：<https://docs.rs/gpui-kit/latest/gpui_kit/>
+- gpui-kit（Qraft 使用的封装，1.0.0）：<https://docs.rs/gpui-kit/latest/gpui_kit/>
 - Rune（原生 GPU 渲染、自有 renderer/text/layout/springs、headless）：<https://github.com/anomalyco/rune>
 - Rune Kit：<https://github.com/anomalyco/rune/tree/dev/crates/rune-kit>
 
@@ -289,7 +289,7 @@
 | 性能基线 | `docs/performance-baseline.md`、`scripts/gpui-budgets.json`、`scripts/gpui-argus-perf.ps1` |
 | 外部验证 | `docs/three-shell-external-validation.md` |
 | 发布资产 | GitHub `v0.3.8` release assets；`apps/desktop/src-tauri/tauri.conf.json` |
-| 依赖/版本 | `apps/desktop-gpui/Cargo.toml`（gpui-kit 0.12.0）、`apps/desktop-rune/Cargo.toml`（rune 快照） |
+| 依赖/版本 | `apps/desktop-gpui/Cargo.toml`（gpui-kit 1.0.0）、`apps/desktop-rune/Cargo.toml`（rune 快照） |
 
 ---
 

@@ -184,7 +184,6 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                         .rounded(px(5.))
                         .text_color(theme.muted_foreground)
                         .aria_label(i18n::t(lang, "chrome.settings_dialog.close_aria"))
-                        .hover_fills_in_place()
                         .hover(move |style| style.bg(theme.secondary_hover))
                         .active(move |style| style.bg(theme.secondary_active))
                         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {

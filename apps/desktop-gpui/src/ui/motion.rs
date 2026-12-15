@@ -1,13 +1,13 @@
 //! 全局动效时长与节奏常量。
 //!
 //! 时长取自 Windows 11 动效规格：遮罩 167ms、Toast 250ms 入场 / 4s 停留
-//! （Tauri `showAlert` / sonner 默认）/ 167ms 退场、浮层面板 250ms 缩放入场
-//! （前 83ms 淡入）/ 167ms 缩放 + 100ms 淡出、菜单 167ms、Tooltip 500ms
+//! （Tauri `showAlert` / sonner 默认）/ 167ms 退场、浮层面板 83ms 淡入 /
+//! 100ms 淡出、菜单 167ms、Tooltip 500ms
 //! （gpui-base 默认值）。所有动画入口都必须先判 `cx.reduce_motion()`，减少
 //! 动效时直接落在终态。
 //!
-//! 浮层缩放与页面切换都用 vendored gpui-pre 的 `LiveTransformValue` 绘制期
-//! 变换，不触发布局回流；面板尺寸与命中区始终是终态。
+//! 浮层缩放与页面切换曾用 vendored gpui-pre 的绘制期变换；gpui-kit 1.0
+//! 换用官方 GPUI 后该补丁未迁移，浮层改为淡入淡出，页面切换用相对定位偏移。
 
 use std::time::Duration;
 
@@ -17,13 +17,10 @@ pub const SCRIM_FADE: Duration = Duration::from_millis(167);
 /// 浮层面板入场淡入（WinUI 对话框先淡入、再在 250ms 内长到目标尺寸）。
 pub const PANEL_ENTER_FADE: Duration = Duration::from_millis(83);
 
-/// 浮层面板入场 96%→100% 缩放。
-pub const PANEL_ENTER_SCALE: Duration = Duration::from_millis(250);
-
 /// 浮层面板退场淡出。
 pub const PANEL_EXIT_FADE: Duration = Duration::from_millis(100);
 
-/// 浮层面板退场 100%→96% 缩放，也是退场槽位的保留时长。
+/// 浮层面板退场槽位的保留时长（原 100%→96% 缩放动画）。
 pub const PANEL_EXIT_SCALE: Duration = Duration::from_millis(167);
 
 /// Toast 入场滑入 + 淡入。

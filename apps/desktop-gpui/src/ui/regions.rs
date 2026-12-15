@@ -127,9 +127,9 @@ impl QraftShell {
     }
 
     /// 重绘该区域自身，内部 cached 区域继续重放；用于浮层动画帧。
-    pub(crate) fn redraw_region(&self, kind: RegionKind, window: &Window) {
+    pub(crate) fn redraw_region(&self, kind: RegionKind, cx: &mut App) {
         if let Some(view) = self.regions.views.get(&kind) {
-            window.request_view_redraw(view.entity_id());
+            cx.notify(view.entity_id());
         }
     }
 }

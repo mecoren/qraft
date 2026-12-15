@@ -21,9 +21,9 @@ use gpui::component::select::{SelectEvent, SelectState};
 use gpui::component::{ActiveTheme, Icon, IndexPath, Theme, ThemeMode};
 use gpui::{
     Animation, AnimationExt as _, AnyWindowHandle, AppContext as _, Bounds, Context, Entity,
-    Focusable, Hsla, InteractiveElement, IntoElement, LiveTransformValue, ParentElement, Point,
-    Render, Rgba, StatefulInteractiveElement, Styled, Subscription, Window, WindowBounds,
-    WindowOptions, div, point, px, size,
+    Focusable, Hsla, InteractiveElement, IntoElement, ParentElement, Point, Render, Rgba,
+    StatefulInteractiveElement, Styled, Subscription, Window, WindowBounds, WindowOptions, div, px,
+    size,
 };
 
 use crate::catalog::{self, Entry};
@@ -713,9 +713,7 @@ impl QraftShell {
         crate::platform::apply_window_dark_mode(window, resolved_palette.is_dark());
         apply_typography(&prefs, cx);
         let scale = font_scale_factor(&prefs);
-        if (scale - 1.0).abs() > f32::EPSILON {
-            window.set_content_zoom(scale, cx);
-        }
+        window.set_rem_size(px(16.0 * scale));
         gpui::component::set_locale(lang.code());
         i18n::set_current(lang);
         crate::boot::startup::mark("shell:theme");
@@ -2703,7 +2701,7 @@ impl QraftShell {
         apply_typography(&self.prefs, cx);
         let scale = font_scale_factor(&self.prefs);
         let handle = self.window_handle;
-        let _ = handle.update(cx, |_, window, cx| window.set_content_zoom(scale, cx));
+        let _ = handle.update(cx, |_, window, _| window.set_rem_size(px(16.0 * scale)));
         self.refresh_all_regions(cx);
         cx.notify();
     }
@@ -4308,7 +4306,7 @@ impl QraftShell {
         }
         let handle = self.overlay_focus.clone();
         window.focus(&handle, cx);
-        self.redraw_region(RegionKind::Overlay, window);
+        self.redraw_region(RegionKind::Overlay, cx);
         // 浮层区域不缓存渲染树：同时通知壳层，确保首次打开就按新状态重建。
         cx.notify();
     }
@@ -4403,13 +4401,13 @@ impl QraftShell {
         self.overlay_exit_epoch += 1;
         if cx.reduce_motion() {
             self.overlay_leaving = None;
-            self.redraw_region(RegionKind::Overlay, window);
+            self.redraw_region(RegionKind::Overlay, cx);
             cx.notify();
             return;
         }
         self.overlay_leaving = Some(overlay);
         let epoch = self.overlay_exit_epoch;
-        self.redraw_region(RegionKind::Overlay, window);
+        self.redraw_region(RegionKind::Overlay, cx);
         cx.notify();
         cx.spawn_in(window, async move |this, async_cx| {
             async_cx
@@ -4467,7 +4465,7 @@ impl QraftShell {
         });
         let handle = self.palette_input.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
-        self.redraw_region(RegionKind::Overlay, window);
+        self.redraw_region(RegionKind::Overlay, cx);
     }
 
     /// 命令面板固定操作；与 Tauri 一致排序：弹出当前工具 → 主页 → 设置 → 历史 → 清空历史。
@@ -4605,7 +4603,7 @@ impl QraftShell {
             PaletteAction::Settings => self.open_overlay(Overlay::Settings, window, cx),
             PaletteAction::Popout => self.open_popout_current(window, cx),
             PaletteAction::ClearHistory => {
-                self.redraw_region(RegionKind::Overlay, window);
+                self.redraw_region(RegionKind::Overlay, cx);
                 self.clear_history(window, cx);
             }
         }
@@ -4683,7 +4681,7 @@ impl QraftShell {
         let shared = self.shared.clone();
         let prefs_path = prefs_path();
         let mode = WindowMode::Popout(entry.id);
-        let result = gpui::open_window(options, cx, move |window, cx| {
+        let task = gpui::open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
                 Self::with_prefs(
                     PrefsStore::load(&prefs_path),
@@ -4695,21 +4693,28 @@ impl QraftShell {
                 )
             })
         });
-
-        match result {
+        let entry_id = entry.id;
+        cx.spawn(async move |this, cx| match task.await {
             Ok((handle, _view)) => {
-                self.shared.popouts.borrow_mut().insert(entry.id, handle);
-                if self
-                    .current_tool
-                    .is_some_and(|current| current.id == entry.id)
-                {
-                    self.tool_view = None;
+                let updated = this.update(cx, |this, cx| {
+                    this.shared.popouts.borrow_mut().insert(entry_id, handle);
+                    if this
+                        .current_tool
+                        .is_some_and(|current| current.id == entry_id)
+                    {
+                        this.tool_view = None;
+                    }
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    tracing::warn!(tool_id = entry_id, "shell dropped before popout opened");
                 }
             }
             Err(error) => {
-                tracing::error!(?error, tool_id = entry.id, "failed to open popout");
+                tracing::error!(?error, tool_id = entry_id, "failed to open popout");
             }
-        }
+        })
+        .detach();
     }
 
     /// popout 关闭后重新对账：清掉失效句柄，并在当前工具不再有弹窗时恢复视图。
@@ -4822,8 +4827,8 @@ impl QraftShell {
                 if self.page_epoch == 0 || cx.reduce_motion() {
                     page
                 } else {
-                    // WinUI 页面切换：250ms 24px 水平位移，布局始终在终态，
-                    // 只偏移绘制（不触发布局回流）。只包 View 页面，
+                    // WinUI 页面切换：250ms 24px 水平位移。绘制期变换补丁未随
+                    // gpui-kit 1.0 迁移，这里改用相对定位偏移。只包 View 页面，
                     // Settings/About 已有自己的浮层动效。
                     div()
                         .size_full()
@@ -4833,12 +4838,7 @@ impl QraftShell {
                             gpui::SharedString::from(format!("qraft-page-{}", self.page_epoch)),
                             Animation::new(crate::ui::motion::PAGE_TRANSITION)
                                 .with_easing(gpui::ease_out_quint()),
-                            |this, progress| {
-                                this.paint_transform(LiveTransformValue {
-                                    offset: point(px(24.0 * (1.0 - progress)), px(0.)),
-                                    ..Default::default()
-                                })
-                            },
+                            |this, progress| this.relative().left(px(24.0 * (1.0 - progress))),
                         )
                         .into_any_element()
                 }
@@ -5176,7 +5176,6 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
                 .border_color(theme.border)
                 .bg(theme.background)
                 .text_size(px(12.))
-                .hover_fills_in_place()
                 .hover(move |style| style.bg(hover))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     // 与 Tauri 一致：先写 handoff 原文再切工具，目标工具激活时预填。
@@ -5234,7 +5233,6 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
                     .justify_center()
                     .rounded(px(6.))
                     .aria_label(i18n::t(lang, "chrome.detect.bar_dismiss"))
-                    .hover_fills_in_place()
                     .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(|this, _, _, cx| this.dismiss_clipboard(cx)))
                     .child(
@@ -5480,7 +5478,7 @@ pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
     };
 
     let theme = Theme::global_mut(cx);
-    theme.font_size = px(16.);
+    theme.font_size = px(16.0 * font_scale_factor(prefs));
     if !data.font_ui.is_empty() {
         theme.font_family = data.font_ui.clone().into();
     }
@@ -5917,10 +5915,7 @@ mod tests {
     //! 壳层路由/侧栏宽度/快捷键/设置浮层的无头断言；prefs 与窗口态都注入临时目录。
 
     use gpui::test::TestWindowExt as _;
-    use gpui::{
-        AppContext as _, Bounds, Entity, Point, TestAppContext, WindowBackgroundAppearance,
-        WindowBounds, WindowHandle, WindowOptions, point, px, size,
-    };
+    use gpui::{AppContext as _, Entity, TestAppContext, WindowHandle, point, px, size};
 
     use super::{
         AboutSection, HistoryRow, OVERLAY_MARGIN, Overlay, OverlayCorner, OverlayRect, QraftShell,
@@ -6159,44 +6154,36 @@ mod tests {
     }
 
     fn open_shell(
-        cx: &TestAppContext,
+        cx: &mut TestAppContext,
         dir: &std::path::Path,
     ) -> (WindowHandle<gpui::base::Root>, Entity<QraftShell>) {
         cx.update(|cx| {
             gpui::init(cx);
             actions::init(cx);
-            let bounds = Bounds {
-                origin: Point::default(),
-                size: size(px(1600.), px(1200.)),
-            };
-            let prefs_path = dir.join("prefs.json");
-            let shared = super::test_shared(dir);
-            let (window, content) = gpui::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_background: WindowBackgroundAppearance::Opaque,
-                    ..Default::default()
-                },
-                cx,
-                move |window, cx| {
-                    cx.new(|cx| {
-                        QraftShell::with_prefs(
-                            PrefsStore::load(prefs_path),
-                            shared,
-                            super::WindowMode::Main,
-                            window,
-                            cx,
-                            None,
-                        )
-                    })
-                },
-            )
-            .expect("open headless window");
-            (
-                window.downcast::<gpui::base::Root>().expect("base root"),
-                content,
-            )
-        })
+        });
+        let prefs_path = dir.join("prefs.json");
+        let shared = super::test_shared(dir);
+        let shell_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let content_slot = shell_slot.clone();
+        let handle = cx.open_window(size(px(1600.), px(1200.)), move |window, cx| {
+            let content = cx.new(|cx| {
+                QraftShell::with_prefs(
+                    PrefsStore::load(prefs_path),
+                    shared,
+                    super::WindowMode::Main,
+                    window,
+                    cx,
+                    None,
+                )
+            });
+            *content_slot.borrow_mut() = Some(content.clone());
+            gpui::base::Root::new(content, window, cx)
+        });
+        let content = shell_slot
+            .borrow()
+            .clone()
+            .expect("open_shell built content");
+        (handle, content)
     }
 
     #[gpui::test]
@@ -7183,22 +7170,28 @@ mod tests {
     }
 
     #[gpui::test]
-    fn popout_opens_once_and_reuses_existing_window(cx: &mut TestAppContext) {
+    fn popout_reuses_existing_window(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (handle, shell) = open_shell(cx, dir.path());
 
+        // 生产路径的 popout 由异步 gpui::open_window 创建；无头测试用同步窗口
+        // 替身覆盖单实例复用分支，创建本身由真实事件循环冒烟验证。
+        let popout = cx.open_window(size(px(480.), px(360.)), |_, _| gpui::EmptyView);
         let _ = cx.update_window(handle.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
             shell.update(cx, |this, cx| {
                 this.open_tool("base64_codec", window, cx);
-                this.open_popout_current(window, cx);
+                this.shared
+                    .popouts
+                    .borrow_mut()
+                    .insert("base64_codec", popout.into());
             });
-            assert_eq!(shell.read(cx).shared.popouts.borrow().len(), 1);
-
-            // 再点一次 popout：命中已打开窗口，不创建第二个。
             shell.update(cx, |this, cx| this.open_popout_current(window, cx));
-            assert_eq!(shell.read(cx).shared.popouts.borrow().len(), 1);
+            shell.update(cx, |this, cx| this.open_popout_current(window, cx));
         });
+        assert_eq!(
+            cx.read(|cx| shell.read(cx).shared.popouts.borrow().len()),
+            1
+        );
     }
 
     #[gpui::test]

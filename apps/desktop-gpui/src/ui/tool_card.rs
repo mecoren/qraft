@@ -10,8 +10,8 @@ use gpui::TestSupportExt;
 use gpui::component::ActiveTheme;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Context, InteractiveElement, IntoElement, KeyDownEvent, LiveTransformValue, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, point, px,
+    Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::catalog::{self, Entry};
@@ -79,12 +79,7 @@ pub fn render(
         .when(focus.is_focused(window), |this| {
             this.child(interaction::focus_ring_inside(primary.opacity(0.6), 12.))
         })
-        .when(hover > 0., move |this| {
-            this.paint_transform(LiveTransformValue {
-                offset: point(px(0.), px(-2. * hover)),
-                ..Default::default()
-            })
-        })
+        .when(hover > 0., move |this| this.top(px(-2. * hover)))
         .on_click(cx.listener(move |this, _, window, cx| this.open_tool(id, window, cx)))
         .child(
             // `radial-gradient(120px 80px at 10% 0%)` 的椭圆近似：一块 120×80 的
@@ -114,17 +109,10 @@ pub fn render(
                 .bg(primary.opacity(0.1))
                 .border_1()
                 .border_color(primary.opacity(0.16))
-                .when(hover > 0., move |this| {
-                    this.paint_transform(LiveTransformValue {
-                        scale_x: icon_scale,
-                        scale_y: icon_scale,
-                        ..Default::default()
-                    })
-                })
                 .child(crate::ui::icon_motion::moving_icon(
                     shell.card_icon_play(id),
                     entry.icon,
-                    20.,
+                    20.0 * icon_scale,
                     primary,
                     cfg!(test) || cx.reduce_motion(),
                     id,

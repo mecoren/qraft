@@ -133,7 +133,6 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         .items_center()
                         .justify_center()
                         .text_color(muted)
-                        .hover_fills_in_place()
                         .hover(move |style| style.text_color(foreground))
                         .tooltip(move |window, cx| {
                             crate::ui::tooltip(i18n::t(lang, "chrome.titlebar.popout"))
@@ -641,10 +640,7 @@ mod tests {
     //! 门禁；这里用 `try_find` 读真实布局 bounds，等价于 omnipass 的 D12 守卫。
 
     use gpui::test::TestWindowExt as _;
-    use gpui::{
-        AppContext as _, Bounds, Point, TestAppContext, WindowBackgroundAppearance, WindowBounds,
-        WindowHandle, WindowOptions, px, size,
-    };
+    use gpui::{AppContext as _, TestAppContext, WindowHandle, px, size};
 
     use super::{CONTROL_HEIGHT, CONTROL_WIDTH, TITLEBAR_HEIGHT};
     use crate::state::prefs::PrefsStore;
@@ -652,41 +648,24 @@ mod tests {
     use crate::ui::shell::WindowMode;
 
     /// 打开离屏主窗口，返回 `Root` 句柄。
-    fn open_shell(cx: &TestAppContext) -> WindowHandle<gpui::base::Root> {
+    fn open_shell(cx: &mut TestAppContext) -> WindowHandle<gpui::base::Root> {
         let dir = tempfile::tempdir().expect("tempdir");
         let prefs_path = dir.path().join("prefs.json");
         let shared = crate::ui::shell::test_shared(dir.path());
-        let (window, _) = cx.update(|cx| {
-            gpui::init(cx);
-            let bounds = Bounds {
-                origin: Point::default(),
-                size: size(px(1200.), px(800.)),
-            };
-            gpui::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_background: WindowBackgroundAppearance::Opaque,
-                    ..Default::default()
-                },
-                cx,
-                move |window, cx| {
-                    cx.new(|cx| {
-                        QraftShell::with_prefs(
-                            PrefsStore::load(&prefs_path),
-                            shared,
-                            WindowMode::Main,
-                            window,
-                            cx,
-                            None,
-                        )
-                    })
-                },
-            )
-            .expect("open headless window")
-        });
-        window
-            .downcast::<gpui::base::Root>()
-            .expect("open_window wraps content in base::Root")
+        cx.update(gpui::init);
+        cx.open_window(size(px(1200.), px(800.)), move |window, cx| {
+            let content = cx.new(|cx| {
+                QraftShell::with_prefs(
+                    PrefsStore::load(&prefs_path),
+                    shared,
+                    WindowMode::Main,
+                    window,
+                    cx,
+                    None,
+                )
+            });
+            gpui::base::Root::new(content, window, cx)
+        })
     }
 
     #[gpui::test]

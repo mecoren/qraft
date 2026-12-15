@@ -458,8 +458,7 @@ fn mode_button(
             ])
         })
         .when(!selected, |this| {
-            this.hover_fills_in_place()
-                .hover(move |style| style.text_color(theme.foreground))
+            this.hover(move |style| style.text_color(theme.foreground))
         })
         .on_key_down(
             cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
@@ -504,7 +503,6 @@ fn toggle_button(
         } else {
             theme.muted_foreground
         })
-        .hover_fills_in_place()
         .hover(move |style| style.bg(theme.secondary))
         .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))
         .child(Icon::empty().path(crate::ui::icon_path(icon)).size(px(14.)))
@@ -631,7 +629,6 @@ fn text_match_row(
         .h(px(32.))
         .px(px(12.))
         .when(selected, |this| this.bg(theme.primary.opacity(0.1)))
-        .hover_fills_in_place()
         .hover(move |style| style.bg(theme.secondary))
         .active(move |style| style.bg(theme.list_active))
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -796,7 +793,6 @@ fn result_row(
         .h(px(48.))
         .px(px(12.))
         .when(selected, |this| this.bg(theme.primary.opacity(0.1)))
-        .hover_fills_in_place()
         .hover(move |style| style.bg(theme.secondary))
         .active(move |style| style.bg(theme.list_active))
         .on_click(cx.listener(move |this, _, window, cx| {

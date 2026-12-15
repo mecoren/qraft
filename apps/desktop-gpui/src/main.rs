@@ -66,10 +66,7 @@ fn main() {
             });
             boot::startup::mark("app-init");
 
-            if let Err(error) = boot::window::open_main_window(cx) {
-                tracing::error!(?error, "failed to open main window");
-                cx.quit();
-            }
+            boot::window::open_main_window(cx);
             boot::startup::mark("window-open");
         });
 }

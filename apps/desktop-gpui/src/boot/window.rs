@@ -4,7 +4,6 @@
 //! Windows 11 上使用 Mica 背景，其余平台回退不透明背景（GPUI 平台层自动处理）。
 //! 位置/尺寸从与 Tauri 共用的 `.window-state.json` 还原。
 
-use anyhow::Result;
 use gpui::{
     App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowKind, WindowOptions, px, size,
 };
@@ -17,12 +16,8 @@ use crate::ui::shell::{DEFAULT_WINDOW_SIZE, QraftShell, WindowMode, prefs_path};
 const MIN_WIDTH: f32 = 800.;
 const MIN_HEIGHT: f32 = 600.;
 
-/// 打开主窗口；失败时由调用方记录并退出。
-///
-/// # Errors
-///
-/// 平台窗口创建失败时返回底层错误。
-pub fn open_main_window(cx: &mut App) -> Result<()> {
+/// 打开主窗口；平台窗口创建失败时记录日志并退出应用。
+pub fn open_main_window(cx: &mut App) {
     crate::boot::startup::mark("window:shared-start");
     let shared = ShellShared::load_default();
     // 上个进程遗留的 popout 均已不存在；先清掉，避免文件随使用无限膨胀。
@@ -65,7 +60,7 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
     };
 
     crate::boot::startup::mark("window:options");
-    gpui::open_window(options, cx, move |window, cx| {
+    let task = gpui::open_window(options, cx, move |window, cx| {
         crate::boot::startup::mark("window:closure");
         crate::boot::startup::window_geometry(window);
         let shell = cx.new(|cx| {
@@ -84,7 +79,13 @@ pub fn open_main_window(cx: &mut App) -> Result<()> {
         // 工具实体经 App 级总线回投 Toast；仅主窗接收（popout 不覆盖）。
         crate::ui::toast_bus::install(shell.downgrade(), cx);
         shell
-    })?;
+    });
+    cx.spawn(async move |cx| {
+        if let Err(error) = task.await {
+            tracing::error!(?error, "failed to open main window");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
     crate::boot::startup::mark("window:open-return");
-    Ok(())
 }

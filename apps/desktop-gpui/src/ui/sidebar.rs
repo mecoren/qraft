@@ -142,7 +142,6 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                     .size(px(32.))
                     .rounded(px(6.))
                     .aria_label(i18n::t(lang, "chrome.sidebar.collapse"))
-                    .hover_fills_in_place()
                     .hover(move |style| style.bg(hover))
                     .tooltip(move |window, cx| {
                         crate::ui::tooltip(i18n::t(lang, "chrome.sidebar.collapse"))
@@ -464,7 +463,6 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                         .size(px(32.))
                         .rounded(px(6.))
                         .aria_label(i18n::t(lang, "chrome.sidebar.expand"))
-                        .hover_fills_in_place()
                         .hover(move |style| style.bg(hover))
                         .tooltip(move |window, cx| {
                             crate::ui::tooltip(i18n::t(lang, "chrome.sidebar.expand"))
@@ -554,7 +552,6 @@ fn render_rail<E: ParentElement + Styled + IntoElement>(
                         .justify_center()
                         .size(px(36.))
                         .rounded(px(6.))
-                        .hover_fills_in_place()
                         .hover(move |style| style.bg(hover))
                         .tooltip(move |window, cx| crate::ui::tooltip(label).build(window, cx))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -676,7 +673,6 @@ fn nav_row(
             ])
         })
         .text_color(if active { item_foreground } else { foreground })
-        .hover_fills_in_place()
         // 仅底色变化，hover 原地填充；改文字色会让整行重绘（缓存视图）。
         .hover(move |style| style.bg(hover.opacity(0.5)))
         .active(move |style| style.bg(hover))
@@ -771,7 +767,6 @@ fn category_header(
         .px(px(8.))
         .rounded(px(6.))
         .text_color(foreground)
-        .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(press))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_category(id, cx)))
@@ -863,7 +858,6 @@ fn tool_row(
             this.child(active_indicator(cx.theme().sidebar_primary))
         })
         .text_color(if active { item_foreground } else { foreground })
-        .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(press))
         .on_click(cx.listener(move |this, _, window, cx| this.open_entry(id, window, cx)))
@@ -1021,7 +1015,6 @@ fn rail_icon(
                     .inset(),
             ])
         })
-        .hover_fills_in_place()
         .hover(move |style| style.bg(hover.opacity(0.5)))
         .active(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -1105,7 +1098,6 @@ fn footer_row(
         .rounded(px(6.))
         .when(active, |this| this.bg(item_background))
         .text_color(if active { item_foreground } else { foreground })
-        .hover_fills_in_place()
         .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(press))
         .on_click(cx.listener(move |this, _, window, cx| {

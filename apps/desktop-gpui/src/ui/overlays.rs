@@ -12,8 +12,8 @@ use gpui::component::{ActiveTheme, Icon, Sizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, InteractiveElement, IntoElement,
-    KeyDownEvent, LiveTransformValue, MouseButton, ParentElement, StatefulInteractiveElement,
-    Styled, TestSupportExt, Window, div, hsla, px,
+    KeyDownEvent, MouseButton, ParentElement, StatefulInteractiveElement, Styled, TestSupportExt,
+    Window, div, hsla, px,
 };
 
 use crate::i18n;
@@ -22,19 +22,6 @@ use crate::ui::shell::{Overlay, PaletteAction, QraftShell};
 
 const COMMAND_PALETTE_WIDTH: f32 = 768.;
 const COMMAND_PALETTE_HEIGHT: f32 = 560.;
-
-/// 对话框入场起始尺寸（WinUI 96%→100%）。
-const PANEL_SCALE_FLOOR: f32 = 0.96;
-
-/// `WinUI` `ControlFastOutSlowInKeySpline`（0,0,0,1）：前期变化快、精确落在 1。
-/// 曲线参数化为 x = s³、y = 3s² - 2s³，故 y = 3x^(2/3) - 2x。
-fn settle(t: f32) -> f32 {
-    if t >= 1.0 {
-        1.0
-    } else {
-        3.0_f32.mul_add(t.powf(2.0 / 3.0), -2.0 * t)
-    }
-}
 
 /// 渲染当前浮层（含遮罩）。`leaving` 为真时只播退场画面，不再响应拖动。
 #[allow(clippy::too_many_lines)] // 单一浮层骨架
@@ -72,36 +59,18 @@ pub fn render(
         panel.into_any_element()
     } else if leaving {
         panel
-            .with_animations(
+            .with_animation(
                 "qraft-panel-out",
-                vec![
-                    Animation::new(motion::PANEL_EXIT_SCALE).with_easing(settle),
-                    Animation::new(motion::PANEL_EXIT_FADE),
-                ],
-                |this, index, progress| match index {
-                    0 => this.paint_transform(LiveTransformValue::zoom(
-                        (1.0 - PANEL_SCALE_FLOOR).mul_add(-progress, 1.0),
-                        1.0,
-                    )),
-                    _ => this.opacity(1.0 - progress),
-                },
+                Animation::new(motion::PANEL_EXIT_FADE),
+                |this, progress| this.opacity(1.0 - progress),
             )
             .into_any_element()
     } else {
         panel
-            .with_animations(
+            .with_animation(
                 "qraft-panel-in",
-                vec![
-                    Animation::new(motion::PANEL_ENTER_SCALE).with_easing(settle),
-                    Animation::new(motion::PANEL_ENTER_FADE),
-                ],
-                |this, index, progress| match index {
-                    0 => this.paint_transform(LiveTransformValue::zoom(
-                        (1.0 - PANEL_SCALE_FLOOR).mul_add(progress, PANEL_SCALE_FLOOR),
-                        1.0,
-                    )),
-                    _ => this.opacity(progress),
-                },
+                Animation::new(motion::PANEL_ENTER_FADE),
+                Styled::opacity,
             )
             .into_any_element()
     };
@@ -144,19 +113,10 @@ pub fn render(
         } else {
             div()
                 .child(dialog)
-                .with_animations(
+                .with_animation(
                     "qraft-update-dialog-in",
-                    vec![
-                        Animation::new(motion::PANEL_ENTER_SCALE).with_easing(settle),
-                        Animation::new(motion::PANEL_ENTER_FADE),
-                    ],
-                    |this, index, progress| match index {
-                        0 => this.paint_transform(LiveTransformValue::zoom(
-                            (1.0 - PANEL_SCALE_FLOOR).mul_add(progress, PANEL_SCALE_FLOOR),
-                            1.0,
-                        )),
-                        _ => this.opacity(progress),
-                    },
+                    Animation::new(motion::PANEL_ENTER_FADE),
+                    Styled::opacity,
                 )
                 .into_any_element()
         };
@@ -348,7 +308,6 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .h(px(48.))
                 .px(px(12.))
                 .bg(background)
-                .hover_fills_in_place()
                 .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let text = this.detected_text().to_string();
@@ -461,7 +420,6 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                     .h(px(48.))
                     .px(px(12.))
                     .bg(background)
-                    .hover_fills_in_place()
                     .hover(move |style| style.bg(theme.accent))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.open_entry(id, window, cx)),
@@ -547,7 +505,6 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .h(px(32.))
                 .px(px(12.))
                 .when(selected, |this| this.bg(theme.accent))
-                .hover_fills_in_place()
                 .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.run_palette_action(index, window, cx);
