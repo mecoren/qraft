@@ -1,8 +1,12 @@
 # Qraft 三壳对比报告：Tauri / GPUI / Rune
 
-> 版本 **0.3.8** · 基线 commit `87d17dd` · GPUI 第 31 轮 · Rune 第 36 轮 · 2026-12-15
+> 版本 **0.3.8** · Tauri 参考基线 · GPUI 第 31 轮 · Rune 第 37 轮 · 2026-12-16 刷新
 >
 > 评分对象是 **Qraft 三壳的当前交付状态**，不是 Tauri / GPUI / Rune 三个框架的理论上限。Tauri 是参考基线，但基线项也可能低于 10 分；所有分数都对应第 2 节的锚点与第 5 节的证据。
+>
+> **第 37 轮刷新口径**：Tauri 与 GPUI 列沿用 2026-12-15 快照；Rune 列按第 37 轮代码与实测重新校对
+> （PDF 改用 GPUI 共享真源并补签名域/页码范围、Markdown 白名单内联 HTML 已接线、popout 80ms 状态槽、
+> 工作表 2000 行虚拟化、版本文档口径校正），因此 Rune 的 U2/U3/F3 与总分上调，过期的旧描述已删除。
 >
 > 本报告是评分快照；§7 计划的执行状态见 [`docs/three-shell-delivery-status.md`](./three-shell-delivery-status.md)，三壳同协议性能读数见 `docs/performance-baseline.md` 的「三壳同协议」节。
 
@@ -10,24 +14,34 @@
 
 | 维度 | Tauri | GPUI | Rune | 判定 |
 | --- | ---: | ---: | ---: | --- |
-| UI 表现力（6 项） | **9.50** | 7.33 | 6.50 | GPUI 的壳层/主题/保真已达到或局部超越 Tauri；富内容、编辑器、可访问性仍**明显落后**。Rune 壳层接近对齐，其余落后更多。 |
-| 功能覆盖度（6 项） | **10.00** | 8.17 | 7.50 | 三壳都是 46/46 工具注册；GPUI **基本对齐、局部落后**；Rune **覆盖对齐、深度落后**。 |
+| UI 表现力（6 项） | **9.50** | 7.33 | 6.83 | GPUI 的壳层/主题/保真已达到或局部超越 Tauri；富内容、编辑器、可访问性仍**明显落后**。Rune 壳层接近对齐，富内容与编辑器仍有结构差距。 |
+| 功能覆盖度（6 项） | **10.00** | 8.17 | 7.67 | 三壳都是 46/46 工具注册；GPUI **基本对齐、局部落后**；Rune **覆盖对齐，文档深度仍落后**。 |
 | 运行时性能（5 项） | 7.40 | **8.20** | 7.60 | GPUI 在内存/空闲 CPU/执行路径上**超越**，但启动与包体落后；Rune 内存/CPU 超越，首帧/包体/平台落后。两者都是**互有胜负，不是全面超越**。 |
-| **总分（17 项）** | **9.06** | **7.88** | **7.18** | Tauri 仍是默认发布壳与参考实现；GPUI 是最接近的替代壳；Rune 是 Windows 专用的轻量原生壳。 |
+| **总分（17 项）** | **9.06** | **7.88** | **7.35** | Tauri 仍是默认发布壳与参考实现；GPUI 是最接近的替代壳；Rune 是 Windows 专用的轻量原生壳。 |
 
 一句话结论：
 
 - **GPUI 没有全面对齐/超越 Tauri。** 它赢在原生 GPU、内存、空闲 CPU 与直接执行路径；输在富文档、Markdown WYSIWYG、编辑器语言服务、可访问性、安装包体积与多平台实机验证。
-- **Rune 也没有全面对齐/超越 Tauri。** 它的窗口出现很快、空闲 CPU 为 0、PDF 表单/标注已具备，但 Office 版式、Markdown 内联 HTML/WYSIWYG、编辑器 LSP/Minimap、跨窗共享状态、包体与多平台仍是硬边界。
+- **Rune 也没有全面对齐/超越 Tauri。** 它的窗口出现很快、空闲 CPU 为 0，PDF 表单/标注/签名域识别与页码范围提取已与 GPUI 共享真源；但 Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap、包体与多平台仍是硬边界。
 - **Tauri 仍是默认的多平台发布壳与文档工作流参考。** GPUI 也有六平台便携归档，但 macOS/Linux 只有 CI 编译/测试；Rune 只发 Windows x64。
 
-### 0.1 两个必须先校正的事实
+### 0.1 第 37 轮校正的事实
 
-1. **“Rune 没有 PDF 表单/标注”是旧结论，不成立。** 当前 HEAD 的 `apps/desktop-rune/src/logic/pdf_edit.rs` 已实现 `extract_form_fields`、`apply_form_values`（写 `/V` + `NeedAppearances`）与 `apply_overlays`（文本/便签/高亮/删除线写入页面内容流）；`apps/desktop-rune/README.md` 列出 `pdf-form`、`pdf-mark` 场景；`prd/rune-migration/20-round32-verification.md:102` 也记录“PDF 已支持页面位图、表单/标注与提取/合并”。本报告按代码与最新验收证据评分，Rune 的 UI/功能分因此高于旧摘要口径。
-2. **“parity 16/16、23/23”与当前 HEAD 复跑不一致。** 在干净工作区 `87d17dd` 上：
-   - `node scripts/check-gpui-parity.mjs` → **15/16**，失败项是生成物过期：`apps/desktop-gpui/src/i18n/generated/zh_cn.rs`、`en_us.rs`。
-   - `node scripts/check-rune-parity.mjs --release` → **22/23**，失败项是“发版接线缺失：i18n 生成物一致”。Rune 的 release 检查复用了 GPUI 的 `gen-gpui-i18n.mjs --check`（`scripts/check-rune-parity.mjs:428-429`），所以两个失败共享同一根因。
-   - 这不是评分扣分项，而是 **P0 交付门禁**：报告里的 16/16、23/23 是生成报告时的状态，当前 HEAD 需要先重新生成并复跑。
+1. **Rune 的 PDF 表单/标注不只是“已有”，而是与 GPUI 同一实现。** 第 37 轮起 Rune 以 `#[path]` 复用
+   `apps/desktop-gpui/src/logic/{pdf_form,pdf_overlay,pdf_edit}.rs`，删除自研 940 行
+   `apps/desktop-rune/src/logic/pdf_edit.rs`；新增 `FieldKind::Signature`/`Button` 只读识别、
+   单选/按钮标志位修正（`1<<15`/`1<<16`）、`/Ff` 继承、fully-qualified 域名、只写变更域、逐域错误
+   与页码范围提取（`1-3,5,8-`）。GPUI 共享模块的 13 个单测随 Rune 运行，Rune 另加
+   `pdf_form_state_uses_shared_model_and_signature_is_read_only` 与
+   `truncated_sheet_rejects_cell_edit`；`cargo test` **465 passed / 2 ignored**。
+2. **旧版发现的过期描述已在本轮删除。** Markdown 内联 HTML 自第 27 轮起按白名单转换
+   （`apps/desktop-rune/src/logic/html.rs:11`，接线于 `ui/documents.rs:1882`）；popout 自 P1-2 起用
+   `SYNC_SLOT` 80ms 同步并回写关闭态（`app.rs:108,116,927-965`）；工作表上限是
+   `MAX_SHEET_ROWS=2000` / `MAX_SHEET_COLS=100` 且虚拟滚动（`logic/office.rs:20`），不是 200 行；
+   自定义强调色为 8 色预设（`ui/settings.rs:318-370`），不是“无证据”。
+3. **交付门禁当前为绿。** 第 37 轮复跑：`node scripts/check-gpui-parity.mjs` → **16/16**，
+   `node scripts/check-rune-parity.mjs --release` → **23/23**，`git status` 干净；旧
+   `87d17dd` 上的 i18n 生成物过期已在 P0-1 生成后修复。
 
 ## 1. 口径与限制
 
@@ -89,18 +103,18 @@
 
 | # | 子项 | Tauri | GPUI | Rune | 评分依据（项目证据 + 官方文档） | 证据 |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| U1 | 主题与视觉 token | **10** | 9 | 8 | Tauri：7 套 OKLCH palettes + `data-palette` + Custom 主题；GPUI：生成 7 palettes、2342 keys、Custom accent/字体；Rune：7 套主题卡 + Mica + 字体字重，但无自定义实时取色的证据。 | A/B |
-| U2 | 壳层交互 | **10** | 9 | 8 | Tauri：五页 + 命令面板 + 全局搜索 + popout + 快捷键 + 剪贴板检测；GPUI：同五页与 popout，`state/shared.rs` 有 popout 关闭回写钩子；Rune：五页/面板/搜索/popout 齐全，但 popout 是 400ms 快照同步而非共享实体。 | A/B |
-| U3 | 富内容渲染 | **10** | 7 | 6 | Tauri：TipTap WYSIWYG + pdf.js 表单/标注 + Office 版式 + Mermaid/KaTeX；GPUI：PDF 表单/标注/提取/合并、Mermaid/KaTeX、白名单内联 HTML，但 Office 不还原版式、无 WYSIWYG；Rune：PDF 表单/标注/提取/合并、Mermaid/KaTeX，但内联 HTML 按源码、Office 网格最多 200 行、无版式。 | A/B |
+| U1 | 主题与视觉 token | **10** | 9 | 8 | Tauri：7 套 OKLCH palettes + `data-palette` + Custom 主题；GPUI：生成 7 palettes、2342 keys、Custom accent/字体；Rune：7 套主题卡 + Mica + 字体字重 + Custom 8 色强调色预设（实时生效并持久化，无自由取色）。 | A/B |
+| U2 | 壳层交互 | **10** | 9 | 9 | Tauri：五页 + 命令面板 + 全局搜索 + popout + 快捷键 + 剪贴板检测；GPUI：同五页与 popout，`state/shared.rs` 有 popout 关闭回写钩子；Rune：五页/面板/搜索/popout 齐全，popout 用 `SYNC_SLOT` 80ms 状态槽实时同步并回写关闭态（P1-2 DONE），菜单键盘/快捷键走 rune-kit。 | A/B |
+| U3 | 富内容渲染 | **10** | 7 | 7 | Tauri：TipTap WYSIWYG + pdf.js 表单/标注 + Office 版式 + Mermaid/KaTeX；GPUI：PDF 表单/标注/提取/合并、Mermaid/KaTeX、白名单内联 HTML，但 Office 不还原版式、无 WYSIWYG；Rune：PDF 页面位图/共享表单与标注（含签名域只读、页码范围提取/合并）、Mermaid/KaTeX、白名单内联 HTML 转换；Office 网格 2000 行 × 100 列虚拟化、可编辑但不还原版式，无 WYSIWYG。 | A/B |
 | U4 | 编辑器体验 | **10** | 7 | 6 | Tauri：Monaco + ts/css/html 语言 worker + Minimap + 吸顶 + 折叠 + 多光标；GPUI：语法高亮/多光标/折叠/查找替换/词级补全/hover/>20MB 只读，无 LSP/Minimap/吸顶；Rune：多标签/语法高亮/多光标/查找替换/编码/大文件，无 LSP/Minimap/缩进参考线，查找条非 Monaco 级。 | A/B |
 | U5 | 可访问性与输入 | **7** | 4 | 4 | Tauri：DOM/ARIA + Radix 原语，NVDA 未执行；GPUI：AccessKit/aria/UIAutomation 已接线，`evidence/a11y-ime-checklist.md` 未执行；Rune：`rune` accessibility feature 约 140 role/label，NVDA/IME 未执行。三者都没有 9–10 的实测证据。 | B/C |
 | U6 | 视觉/交互保真证据 | **10** | 8 | 7 | Tauri 是参考基线；GPUI 有多宽度（1216×808/900×600）截图、工具页/浮层/popout 核对与静态 parity；Rune 有 headless 截图与常量对齐，但自动化门禁少于 GPUI。两者都不是像素等价。 | B |
 | F1 | 工具注册/目录一致 | **10** | 10 | 10 | 三壳均 46/46；`check-gpui-parity`、`check-rune-parity`、`tool-catalog.ts` 一致。F1 是门槛项，不构成差异。 | A |
-| F2 | 工具能力深度 | **10** | 7 | 6 | Tauri 为完整参考；GPUI 台账 1267 行：已实现 664 / 降级 402 / 砍掉 201，其中工具行 619：已实现 311 / 降级 258 / 砍掉 50（约 49.8% 子能力降级/砍掉）；Rune 46 工具可用，但 Office 版式、Markdown 内联 HTML/WYSIWYG、编辑器 LSP/Minimap 等仍为边界。 | A/B |
-| F3 | 文件/文档工作流 | **10** | 8 | 7 | Tauri：PDF 表单/标注/提取/合并 + Office 版式 + >20MB 大文件 + 40 扩展名关联；GPUI：同 PDF 能力 + docx 段落编辑/xlsx 单元格编辑导出，缺版式/签名域/多文档；Rune：同 PDF 能力 + Office 网格/段落写回，缺版式/签名域/多文档。 | A/B |
+| F2 | 工具能力深度 | **10** | 7 | 6 | Tauri 为完整参考；GPUI 台账 1267 行：已实现 664 / 降级 402 / 砍掉 201，其中工具行 619：已实现 311 / 降级 258 / 砍掉 50（约 49.8% 子能力降级/砍掉）；Rune 46 工具可用，PDF/JSON/正则等已与 GPUI 共享真源，但 Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap 等仍为边界。 | A/B |
+| F3 | 文件/文档工作流 | **10** | 8 | 8 | Tauri：PDF 表单/标注/提取/合并 + Office 版式 + >20MB 大文件 + 40 扩展名关联；GPUI：同 PDF 能力（含签名域只读）+ docx 段落编辑/xlsx 单元格编辑导出，缺版式/多文档标签；Rune：与 GPUI 共享 PDF 表单/标注/提取/合并/页码范围实现（含签名域只读、只写变更域、逐域错误）+ Office 网格/段落写回 + 工作表截断只读 + >20MB 大文件只读视图 + 40 扩展名关联，缺版式/多文档标签。 | A/B |
 | F4 | 系统集成 | **10** | 8 | 7 | Tauri：更新器 + minisign + 40 HKCU 关联 + 单实例 + 窗口态；GPUI：复用 Tauri `latest.json` + NSIS 验签、40 关联、单实例、窗口态，未签名；Rune：下载/验签/安装官方包、40 关联、Mica、窗口态，未签名、仅 Windows。签名/公证是三者共同外部阻塞，不计相对分差。 | A/B |
 | F5 | 持久化/数据兼容 | **10** | 8 | 7 | Tauri：`config.json` + `history.jsonl` + localStorage 已发布契约；GPUI：首次从 Tauri localStorage/config 导入，之后 `prefs.json`；Rune：独立 `%APPDATA%\cn.wait.qraft.rune`，支持跨壳只读导入，history 同字段，但不双向。 | A/B |
-| F6 | i18n/文档覆盖 | **10** | 8 | 8 | Tauri：2342 keys + en sweep + 双更新日志；GPUI：2342 keys/生成目录/关于，但当前 i18n 生成物过期；Rune：46 工具双语 + 生成物，但 release i18n 检查当前失败。 | A/B |
+| F6 | i18n/文档覆盖 | **10** | 8 | 8 | Tauri：2342 keys + en sweep + 双更新日志；GPUI：2342 keys/生成目录/关于（第 37 轮复跑生成物一致 16/16）；Rune：46 工具双语 + 生成物一致（第 37 轮 release 23/23）+ 双更新日志。 | A/B |
 | P1 | 冷启动可用 | **10** | 7 | 5 | Tauri 164ms（热缓存，进程→主窗口）；GPUI 298ms 外部可见/249ms 首帧；Rune 331–379ms 应用内首帧，64–81ms 只是进程→窗口。 | B |
 | P2 | 空闲内存（全进程树） | **3** | 9 | 9 | Tauri 主进程 33.2MB + WebView2 约 350MB ≈ 383MB；GPUI 64.4MB 单进程；Rune 83.1–84.3MB（第 30 轮，中位 83.4；第 36 轮未复测）。 | B |
 | P3 | 空闲 CPU | **6** | 10 | 10 | Tauri 0.5–1.4%；GPUI 0%；Rune 0%。 | B |
@@ -110,7 +124,7 @@
 
 ## 4. 分维度结论
 
-### 4.1 UI 表现力：GPUI 7.33，Rune 6.50，Tauri 9.50
+### 4.1 UI 表现力：GPUI 7.33，Rune 6.83，Tauri 9.50
 
 **GPUI：壳层/主题/保真“对齐 + 局部超越”，富内容/编辑器/可访问性“明显落后”。**
 
@@ -118,13 +132,13 @@
 - 明显落后：没有 TipTap 级 WYSIWYG；Markdown 只有源码 + 受限预览（Mermaid/KaTeX 已补，内联 HTML 仅白名单）；Office 不还原版式；编辑器没有 LSP/Minimap/吸顶；AccessKit 虽接线但 NVDA/IME 未实测。
 - 结论：**不能写“UI 全面对齐”，只能写“壳层与主题对齐，富内容/编辑器/可访问性仍有结构性差距”。**
 
-**Rune：壳层/主题“接近对齐”，富内容/编辑器/可访问性“明显落后”。**
+**Rune：壳层/主题“接近对齐”，富内容/编辑器/可访问性仍有结构差距。**
 
-- 对齐：7 套主题卡、Mica、字体字重、五页壳层、命令面板、全局搜索、popout、167ms 侧栏动画、PDF 表单/标注、Markdown Mermaid/KaTeX。
-- 落后：Markdown 内联 HTML 仍按源码；Office 网格最多 200 行且不还原版式；编辑器无 LSP/Minimap/缩进参考线，查找条非 Monaco 级；popout 是 400ms 快照同步；Accessibility 有 role/label 但未 NVDA/IME 实测。
+- 对齐：7 套主题卡 + 8 色自定义强调色、Mica、字体字重、五页壳层、命令面板、全局搜索、popout（80ms 状态槽）、167ms 侧栏动画、共享 PDF 表单/标注（含签名域只读、页码范围提取）、Markdown Mermaid/KaTeX 与白名单内联 HTML 转换、Office 2000 行 × 100 列虚拟化网格。
+- 落后：Office 不还原版式；Markdown 无 WYSIWYG；编辑器无 LSP/Minimap/缩进参考线，查找条非 Monaco 级；Accessibility 有 role/label 但未 NVDA/IME 实测；浮层尚无模态焦点陷阱与退出焦点归还（第 37 轮已列为 C2 阶段）。
 - 结论：**壳层视觉接近 Tauri，但“UI 表现力”不能只看壳层；富内容与编辑器仍是明显短板。**
 
-### 4.2 功能覆盖度：GPUI 8.17，Rune 7.50，Tauri 10.00
+### 4.2 功能覆盖度：GPUI 8.17，Rune 7.67，Tauri 10.00
 
 **GPUI：覆盖完全对齐，能力深度基本对齐、局部落后。**
 
@@ -132,11 +146,11 @@
 - 落后项集中在文档保真（Office 版式、PDF 签名域/多文档）、Markdown WYSIWYG/完整 HTML、编辑器 LSP/Minimap/吸顶、macOS/Linux 实机与签名。
 - 台账仍有 402 降级 + 201 砍掉，说明“46/46”不等于“46 个工具都达到 Tauri 深度”。
 
-**Rune：覆盖完全对齐，能力深度明显落后。**
+**Rune：覆盖完全对齐，文档深度仍落后。**
 
-- 46/46、42/42 快捷键、447 测试、PDF 表单/标注/提取/合并都已具备；这是本轮必须纠正的旧结论。
-- 但 Office 版式、Markdown 内联 HTML/WYSIWYG、编辑器 LSP/Minimap、popout 共享状态、macOS/Linux 发布仍是硬边界；Rune 的强项是 Windows 单平台轻量原生，而不是全功能文档工作流。
-- 结论：**“覆盖对齐”成立，“能力对齐”不成立。**
+- 46/46、42/42 快捷键、465 测试（+2 ignored）、PDF 表单/标注/提取/合并/页码范围/签名域只读都已具备，且与 GPUI 共用同一 PDF 纯逻辑模块；Markdown 内联 HTML 白名单转换、popout 80ms 同步、工作表截断只读均已对齐。
+- 但 Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap、macOS/Linux 发布仍是硬边界；Rune 的强项是 Windows 单平台轻量原生，而不是全功能文档工作流。
+- 结论：**“覆盖对齐”成立；功能深度已向 GPUI 看齐，但“全面能力对齐”仍不成立。**
 
 ### 4.3 运行时性能：GPUI 8.20，Rune 7.60，Tauri 7.40
 
@@ -164,7 +178,7 @@
 | Windows 安装器 | **13.80MB** | 20.93MB | 22.0MB | GitHub v0.3.8 assets；GPUI 第 31 轮；Rune 第 36 轮 |
 | 便携 zip | **15.80MB** | 29.21MB | 30.2MB | 同上 |
 | 执行路径 | 小输入 0.59–0.79ms；1MB IPC 17.9–28.8ms | 小输入 0.09–0.12ms；1MB 37.3ms | 与 GPUI 共用 `qraft-core`，无 IPC | `docs/performance-baseline.md`；`crates/qraft-core/benches/tool_execute.rs` |
-| 测试 | 191 文件 / 2222 用例 | 622 | 447 | `42-parity-report.md`；`59-round31-verification.md`；`28-round36-verification.md` |
+| 测试 | 191 文件 / 2222 用例 | 622 | 465（+2 ignored） | `42-parity-report.md`；`59-round31-verification.md`；第 37 轮 `check.sh` |
 | 平台资产 | Windows x64/arm64、macOS x64/arm64、Linux x64/arm64 | 六平台便携归档；macOS/Linux 仅 CI 编译/测试 | Windows x64 | GitHub assets；`42-parity-report.md`；`28-round36-verification.md` |
 
 ### 5.2 功能边界
@@ -172,11 +186,11 @@
 | 能力 | Tauri | GPUI | Rune |
 | --- | --- | --- | --- |
 | 工具注册 | 46/46 | 46/46 | 46/46 |
-| PDF 表单/标注 | 有 | 有（`pdf_form.rs`/`pdf_overlay.rs`） | 有（`pdf_edit.rs`，第 32 轮） |
-| PDF 签名域/多文档 | 未作为当前交付声明 | 无签名域；单文档 | 无签名域；单文档 |
-| Office 版式还原 | 有（docx-preview/SheetJS） | 无；docx 段落编辑、xlsx 单元格编辑导出 | 无；网格最多 200 行，段落写回/导出 |
-| Markdown WYSIWYG | 有（TipTap） | 无；源码 + 受限预览（Mermaid/KaTeX/白名单 HTML） | 无；源码 + 预览（Mermaid/KaTeX，内联 HTML 按源码） |
-| 编辑器 LSP/Minimap/吸顶 | Monaco 语言 worker / Minimap / 吸顶 | 无 LSP/Minimap/吸顶；有折叠/补全/hover | 无 LSP/Minimap/缩进参考线；查找条自绘 |
+| PDF 表单/标注 | 有 | 有（`pdf_form.rs`/`pdf_overlay.rs`） | 有（与 GPUI 共享 `pdf_form.rs`/`pdf_overlay.rs`，第 37 轮） |
+| PDF 签名域/多文档 | 未作为当前交付声明 | 签名域只读识别；单文档 | 签名域只读识别；单文档（第 37 轮对齐） |
+| Office 版式还原 | 有（docx-preview/SheetJS） | 无；docx 段落编辑、xlsx 单元格编辑导出 | 无；2000 行 × 100 列虚拟化网格、截断表只读、段落/单元格写回导出 |
+| Markdown WYSIWYG | 有（TipTap） | 无；源码 + 受限预览（Mermaid/KaTeX/白名单 HTML） | 无；源码 + 受限预览（Mermaid/KaTeX/白名单 HTML 转换） |
+| 编辑器 LSP/Minimap/吸顶 | Monaco 语言 worker / Minimap / 吸顶 | 无 LSP/Minimap/吸顶；有折叠/补全/hover | 无 LSP/Minimap/缩进参考线/补全；有折叠/多光标/编码/大文件只读；查找条自绘 |
 | 文件关联 | 40 扩展名 | 40 扩展名 | 40 扩展名 |
 | 更新器 | latest.json + minisign + NSIS | 复用 Tauri manifest + NSIS 验签 | 下载 + 验签 + 安装官方包 |
 | 签名/公证 | Authenticode/公证未完成 | 未签名/未公证 | 未签名/仅 Windows |
@@ -185,10 +199,10 @@
 
 | 检查 | 当前结果 | 说明 |
 | --- | --- | --- |
-| `node scripts/check-gpui-parity.mjs` | **15/16** | 生成物过期：`apps/desktop-gpui/src/i18n/generated/zh_cn.rs`、`en_us.rs`；运行 `node scripts/gen-gpui-i18n.mjs` 后复跑 |
+| `node scripts/check-gpui-parity.mjs` | **通过 16/16** | 第 37 轮复跑；i18n 生成物一致 |
 | `node scripts/check-gpui-ledger.mjs --strict` | 通过 | 1267 行；664 已实现 / 402 降级 / 201 砍掉 |
-| `node scripts/check-rune-parity.mjs --release` | **22/23** | “发版接线缺失：i18n 生成物一致”；复用 GPUI i18n 检查，根因同上 |
-| `git status` | 干净 | HEAD `87d17dd`；上述失败可在干净工作区复现 |
+| `node scripts/check-rune-parity.mjs --release` | **通过 23/23** | 第 37 轮复跑；工具 46/46、快捷键 42/42、占位 0 |
+| `git status` | 干净 | 第 37 轮各阶段提交后工作树干净 |
 
 ## 6. 最佳适用场景
 
@@ -211,8 +225,8 @@
 
 - Windows 10/11 x64 上需要 **极快窗口出现（64–81ms）、84MB RSS、0% 空闲 CPU、无 WebView** 的轻量场景。
 - 需要 **PDF 表单/标注、Markdown Mermaid/KaTeX、多标签编辑器**，但不需要 Office 版式/WYSIWYG/LSP 的用户。
-- 适合作为 **原生 UI 试验田/轻量发行版**：代码量约 36.6k 行（GPUI 约 101k 行），迭代成本低。
-- 不适合：macOS/Linux 用户、Office 版式/签名域需求、NVDA/IME 关键场景、需要 popout 实时共享编辑的用户。
+- 适合作为 **原生 UI 试验田/轻量发行版**：代码量约 36k 行（GPUI 约 101k 行），迭代成本低。
+- 不适合：macOS/Linux 用户、Office 版式/多文档标签需求、NVDA/IME 关键场景、需要自由取色强调色或完整 WYSIWYG 的用户。
 
 ## 7. 改进计划（P0–P3）
 
@@ -229,7 +243,7 @@
 | 项 | 改动 | 验收 |
 | --- | --- | --- |
 | **P1-1 GPUI popout 回写回归** | `apps/desktop-gpui/src/state/shared.rs` 已有 `PopoutClosedHook`；补“popout 编辑 → 关闭 → 主窗保留”的无头测试 | 无头测试 + 手工；主窗不丢输入 |
-| **P1-2 Rune popout 共享状态** | 把 400ms 快照同步改为共享实体/状态槽（`apps/desktop-rune/src/app.rs`、`prefs.rs`） | 双窗编辑同一字段，≤100ms 同步，last-writer-wins 不丢更新 |
+| **P1-2 Rune popout 共享状态** | 把 400ms 快照同步改为共享实体/状态槽（`apps/desktop-rune/src/app.rs`、`prefs.rs`） | **已落地**：`SYNC_SLOT` + epoch/origin，80ms 同步，关闭回写；`cargo test sync_` 4 passed（交付状态 DONE） |
 | **P1-3 编辑器小缺口** | GPUI：`ui/tools/text_editor/` 增加 Minimap/吸顶/缩进参考线；Rune：`tools/editor.rs` 增加折叠/缩进参考线/Minimap | 开关可用；600k 行大文件不回归；测试覆盖 |
 | **P1-4 Rune Office 写回补齐** | `apps/desktop-rune/src/logic/office_export.rs` 补齐 xlsx 单元格编辑/导出、docx 表格/段落写回 | 3 个 golden 文件往返；不破坏原文件 |
 | **P1-5 视觉回归 RMSE 门禁** | `scripts/gpui-capture.ps1` + 基线；GPUI/Rune 各 3 个页面 × 2 个宽度 | 非文本区域 RMSE ≤2.5%；超阈值 CI 失败 |
@@ -296,5 +310,5 @@
 **最终判定：**
 
 - **GPUI vs Tauri**：UI **未全面对齐（壳层/主题对齐，富内容/编辑器/可访问性明显落后）**；功能 **基本对齐、局部落后**；性能 **部分超越（内存/CPU/执行路径），启动/包体/平台落后**。总分 **7.88 vs 9.06**。
-- **Rune vs Tauri**：UI **未全面对齐（壳层接近，富内容/编辑器/可访问性明显落后）**；功能 **覆盖对齐、深度明显落后**；性能 **部分超越（内存/CPU/执行路径），首帧/包体/平台落后**。总分 **7.18 vs 9.06**。
+- **Rune vs Tauri**：UI **未全面对齐（壳层接近，富内容/编辑器/可访问性仍有结构差距）**；功能 **覆盖对齐，文档深度仍落后**；性能 **部分超越（内存/CPU/执行路径），首帧/包体/平台落后**。总分 **7.35 vs 9.06**（第 37 轮刷新）。
 - **没有任何一壳在当前版本“全面超越 Tauri”。** Tauri 仍是默认发布壳；GPUI 是最接近的原生性能替代；Rune 是 Windows 专用的轻量原生壳。
