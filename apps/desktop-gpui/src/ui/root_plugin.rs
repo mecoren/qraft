@@ -15,9 +15,17 @@ use gpui::{
 /// 全局字体权重；`0` 表示尚未设置（使用 GPUI 默认 NORMAL）。
 static UI_FONT_WEIGHT: AtomicU32 = AtomicU32::new(0);
 
+/// 全局 rem 基准（`16 × font_scale_factor`）；`0` 表示尚未设置（使用 16px）。
+static UI_REM_SIZE: AtomicU32 = AtomicU32::new(0);
+
 /// 设置全局 UI 字体权重（`apply_typography` 调用）。
 pub fn set_ui_font_weight(weight: FontWeight) {
     UI_FONT_WEIGHT.store(weight.0.to_bits(), Ordering::Relaxed);
+}
+
+/// 设置全局 rem 基准；设置页字号档位变化时由 `apply_typography` 写入。
+pub fn set_ui_rem_size(rem: f32) {
+    UI_REM_SIZE.store(rem.to_bits(), Ordering::Relaxed);
 }
 
 fn ui_font_weight() -> FontWeight {
@@ -26,6 +34,15 @@ fn ui_font_weight() -> FontWeight {
         FontWeight::NORMAL
     } else {
         FontWeight(f32::from_bits(bits))
+    }
+}
+
+fn ui_rem_size() -> gpui::Pixels {
+    let bits = UI_REM_SIZE.load(Ordering::Relaxed);
+    if bits == 0 {
+        px(16.)
+    } else {
+        px(f32::from_bits(bits))
     }
 }
 
@@ -44,9 +61,11 @@ impl Render for ProductSurface {
 
 impl RootPlugin for ProductSurface {
     fn prepare(&mut self, window: &mut Window, _: &mut Context<Self>) {
-        // 已是 16px 时不重复设置，避免首帧多一次布局失效。
-        if window.rem_size() != px(16.) {
-            window.set_rem_size(px(16.));
+        // gpui-kit 1.0 去掉了 content zoom，字号档位改走 rem 基准；
+        // 保持一致值时不重复设置，避免首帧多一次布局失效。
+        let rem = ui_rem_size();
+        if window.rem_size() != rem {
+            window.set_rem_size(rem);
         }
     }
 
