@@ -1,0 +1,48 @@
+# 三壳计划交付状态（P0–P3）
+
+> 对应 `docs/three-shell-comparison.md` §7 改进计划。状态只认可复跑证据；
+> 外部阻塞项见 `docs/three-shell-external-validation.md`，不写成“已验证”。
+
+## P0：交付门禁与口径统一
+
+| 项                  | 状态                | 证据 / 说明                                                                                                                              |
+| ------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| P0-1 生成物一致性   | **DONE**            | `check-gpui-parity` 16/16；`check-rune-parity --release` 23/23；`gen-gpui-i18n --check` 连跑两次一致；生成器改为内容哈希，格式化不再误报 |
+| P0-2 三壳同协议性能 | **PARTIAL**         | `scripts/three-shell-perf.ps1` 已交付，首轮有效采样写回 `docs/performance-baseline.md` §三壳同协议；采样时同机 17 个 rustc/空闲内存 7.7MB，Rune 首帧因旧构建埋点缺陷未取，Tauri 安装器 NSIS 下载超时；需空载复跑定稿 |
+| P0-3 外部验证 gate  | **BLOCKED（外部）** | `scripts/check-three-shell-external.mjs` 10 项均为 `BLOCKED` 且有原因；`--require-pass` 退出 1；签名/公证/NVDA/IME 需证书与真机          |
+
+## P1：高影响平价缺口
+
+| 项                    | 状态                | 证据 / 说明                                                                                                                                                                                                                                         |
+| --------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P1-1 GPUI popout 回写 | **DONE**            | `cargo test popout_edit_survives_close_and_restores_main_view` 1 passed；共享 `ToolView` 实体，关闭后内容与实体 ID 保持                                                                                                                             |
+| P1-2 Rune popout 同步 | **DONE**            | `SYNC_SLOT` 共享状态槽 + epoch/origin 防回环；节流 400ms→80ms；`cargo test sync_` 4 passed                                                                                                                                                          |
+| P1-3 编辑器小缺口     | **BLOCKED（上游）** | GPUI 缩进参考线/折叠已有，Minimap/吸顶被 `gpui-component` 无滚动/绘制 API 阻断（设置项标注“暂未生效”）；Rune `rune-kit CodeEditor` 无绘制钩子，Minimap/参考线无法在壳内实现                                                                         |
+| P1-4 Rune Office 写回 | **PARTIAL**         | xlsx 单元格点击编辑、覆盖层合并、另存 `<stem>-edited.xlsx`、导出含编辑；docx 段落写回沿用；`cargo test office_export` 5 passed（含 xlsx 往返、短行补列、只改目标表）。**docx 表格单元格写回未做**；无真实 golden 样本入库，用 export→parse 往返替代 |
+| P1-5 视觉回归 RMSE    | **PARTIAL**         | `scripts/check-visual-rmse.ps1` + `-SelfTest`（same=0% / diff=6.25% / masked=0%）+ CI self-test；真实基线矩阵未生成：截图按 AGENTS 不入库，需固定机器/缩放本地或自托管 runner 执行                                                                  |
+
+## P2：文档保真与平台
+
+| 项                              | 状态                 | 证据 / 说明                                                                                                                                                                                     |
+| ------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P2-1 Office 版式还原            | **NON-GOAL（书面）** | GPUI 已经用户确认不做（`prd/gpui-migration/38-round21-completion-plan.md:56`）；Rune 在 `prd/rune-migration/19-round32-plan.md:170` 登记为独立立项。两壳保留“简化网格/段落”口径，不声称版式对齐 |
+| P2-2 Markdown WYSIWYG/完整 HTML | **NON-GOAL（书面）** | GPUI `04-capability-decision-table.md:17`、`07-editor-parity-plan.md:38`；Rune `01-acceptance.md:109,273`。现状为源码 + 受限预览，明确不使用“已对齐”描述                                        |
+| P2-3 PDF 签名域/多文档          | **PARTIAL**          | GPUI 新增 `FieldKind::Signature`：只读识别、不参与写回；`cargo test pdf_form` 6 passed。Rune 表单尚无签名域识别；两壳仍为单文档，未做多文档标签/合并                                            |
+| P2-4 平台矩阵                   | **BLOCKED（外部）**  | GPUI macOS/Linux 仅 CI 编译（`cross-platform-checklist.md` 未执行）；Rune 只发 Windows x64（`package.mjs` 非 Windows 拒绝）；签名/公证缺证书                                                    |
+
+## P3：性能与产品化
+
+| 项                  | 状态                | 证据 / 说明                                                                                                                                                                          |
+| ------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| P3-1 冷启动收口     | **PARTIAL**         | GPUI 同协议外部可见中位 373ms（目标 ≤250ms），首帧 346ms；瓶颈在 `gpui::init`/平台建窗（`performance-baseline.md` 已有分解）。Rune 首帧埋点已修正为第一次 `view()`，复测读数见性能表 |
+| P3-2 包体收口       | **PARTIAL**         | GPUI 安装器 19.96MB（目标 ≤20 达标）、便携 zip 27.86MB（目标 ≤26 未达）；Rune zip 30.04MB（目标 ≤28 未达）；GPUI 已有 60MB/550ms 权衡实验，未用 `opt-level=s` 换启动                 |
+| P3-3 可访问性       | **BLOCKED（外部）** | `a11y-ime-checklist.md` 状态“未执行”；NVDA/IME 清单需真机；gate 禁止写成“已通过”                                                                                                     |
+| P3-4 发布通道       | **DONE**            | `release.yml:250` rc/灰度 tag 自动 `prerelease`，normalize 保留；GPUI/Rune 资产追加同一 Release、不进 `latest.json`；`docs/release-checklist.md` 已写通道口径与核对命令              |
+| P3-5 Tauri 内存策略 | **DONE**            | `docs/tauri-webview-memory.md`：保留 Tauri 默认壳、不 kill WebView2、GPUI/Rune 定位性能版、全树口径与重新评估触发条件                                                                |
+
+## 汇总
+
+- **DONE**：P0-1、P1-1、P1-2、P3-4、P3-5。
+- **PARTIAL**：P0-2、P1-4、P1-5、P2-3、P3-1、P3-2。
+- **BLOCKED（外部/上游）**：P0-3、P1-3、P2-4、P3-3。
+- **NON-GOAL（书面）**：P2-1、P2-2。
