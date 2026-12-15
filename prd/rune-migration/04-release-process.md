@@ -12,7 +12,7 @@
 | 版本号管理 | `scripts/bump-version.sh` 单一来源 `apps/desktop/package.json` | 同一脚本同步 `apps/desktop-rune/Cargo.toml`                                                                                                                       | 无差异                                           |
 | 提交与标签 | 单行 Conventional Commits；tag `vX.Y.Z`                        | 同一规则；灰度用 `vX.Y.Z-rc.N`                                                                                                                                    | 无差异                                           |
 | 预发布审计 | release.yml `audit`：cargo audit + pnpm audit                  | `scripts/release.mjs` 内跑 rune `Cargo.lock` 的 cargo audit；CI `rune-static` 跑对齐校验                                                                          | rune 依赖树独立，审计按 rune 的 lock             |
-| 构建校验   | CI 矩阵 build + tauri-action                                   | `release.mjs`（本地）或 `rune-compile.yml` tag 作业（自托管 Windows runner）：`fetch-rune-snapshot.sh` → check.sh + 46 冒烟 ×2 + `cargo build --release --locked` | 托管 runner 默认无快照，诊断工作流用同一脚本拉取 |
+| 构建校验   | CI 矩阵 build + tauri-action                                   | `release.mjs`（本地）或 `rune-compile.yml` tag 作业（自托管 Windows runner）：`fetch-rune-snapshot.sh` → check.sh + 46 冒烟 ×2 + `cargo build --release --locked --no-default-features` | 发布构建排除 `tooling`（headless 开关约 3.5 MB）；托管 runner 默认无快照，诊断工作流用同一脚本拉取 |
 | 打包       | tauri-action：NSIS/dmg/deb/AppImage                            | `scripts/package.mjs` 便携 zip + `package-installer.ps1` NSIS 安装器（均为版本化资产 + SHA256 + SBOM），`verify-portable.mjs` 独立复验                            | 仅 Windows x64；其它平台未做发布验证             |
 | 资产命名   | `scripts/release-asset-map.sh` 规范名                          | `Qraft-<ver>-Windows-Amd64-Rune-Portable.zip` / `Qraft-<ver>-Windows-Amd64-Rune-Setup.exe`（同构命名）                                                            | 无差异                                           |
 | 更新清单   | `latest.json` + updater 签名                                   | 不适用：便携包不参与自更新；关于页只读检查 `latest.json`                                                                                                          | 无自动更新通道                                   |
@@ -56,8 +56,12 @@ node ../../scripts/check-rune-parity.mjs --release      # 工具/版本/快捷�
 cargo audit --file Cargo.lock --ignore RUSTSEC-2026-0194 --ignore RUSTSEC-2026-0195
 # 两条豁免与根 release.yml 同口径（quick-xml 0.38 的 CVSS 7.5 告警；
 # 升级到 0.41 需等 rune 快照升级，届时删除豁免）。
-cargo build --release --locked                          # 发布构建（lock 必须与仓库一致）
+cargo build --release --locked --no-default-features    # 发布构建（lock 一致；不编入 headless tooling）
 ```
+
+`--no-default-features` 只排除本包的 `tooling` 特性（rune `--snap`/`--scene`/`--tree`/`--script`，
+约 3.5 MB exe）；`cargo test`/`check.sh` 与 debug 构建仍带该特性。发布包不再支持 headless 开关，
+启动/冒烟验证改用 GUI 启动或测试构建。
 
 `release.mjs` 要求工作区干净（本地演练可加 `--allow-dirty`），避免「未提交源码 + 已打包产物」
 错配。对齐报告同时刷新并入库：

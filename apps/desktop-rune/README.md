@@ -64,6 +64,16 @@ libdeflater 设置了 `CFLAGS=/std:c11`（VS 2026 必需）。
 启动时注入系统字体栈（Segoe UI Variable Text / Microsoft YaHei UI / Cascadia Code），不携带约 1.25 MB
 的内嵌 Inter 回退字体；去字体后的 headless welcome 仍为 608 布局节点 / 1125 字形。
 
+本包的 `tooling` 特性（默认开启）把 rune 的 `--snap` / `--scene` / `--tree` / `--script` 编进二进制
+（约 3.5 MB）；`cargo test`、`check.sh` 与 `cargo run` 默认带它。**发布构建显式排除**：
+
+```bash
+cargo build --release --locked --no-default-features
+```
+
+打包产物（便携包/安装器）因此不含 headless 工具，体积更小；debug 构建始终带 tooling，无头验证命令
+不受影响。
+
 环境变量：
 
 - `QRAFT_RUNE_OPAQUE=1`：不透明窗口回退（无合成/低端环境；跳过 Mica 与透明表面）。
@@ -71,6 +81,8 @@ libdeflater 设置了 `CFLAGS=/std:c11`（VS 2026 必需）。
 - `QRAFT_RUNE_DATA_DIR=<dir>`：覆盖数据目录（测试/无头验证）。
 
 ## 无头验证
+
+以下命令走默认特性（含 `tooling`）；发布打包产物用 `--no-default-features` 构建，不包含这些开关。
 
 ```bash
 cargo run -- --snap welcome.png --scene welcome
@@ -102,7 +114,7 @@ node ../../scripts/check-rune-parity.mjs --release     # 追加发版接线/日�
 ## 打包与发版
 
 ```bash
-cargo build --release
+cargo build --release --locked --no-default-features
 node scripts/package.mjs
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-installer.ps1
 # dist/Qraft-<ver>-Windows-Amd64-Rune-Portable.zip

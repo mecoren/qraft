@@ -4,7 +4,7 @@
  * 单命令，任一步非零退出即中止，不产出半成品清单。
  *
  * 默认顺序：干净工作区 → check.sh → 46 冒烟 ×2 → 对齐校验 → cargo audit →
- * `cargo build --release --locked` → 打包 → 独立复验 → 上传清单。
+ * `cargo build --release --locked --no-default-features` → 打包 → 独立复验 → 上传清单。
  * 只做本地构建与校验；上传仍由人执行（脚本打印 gh 命令），避免误发。
  *
  * 用法：
@@ -190,7 +190,14 @@ function full() {
       return report();
     }
   }
-  if (!run('release build (--locked)', 'cargo', ['build', '--release', '--locked'])) {
+  if (
+    !run('release build (--locked, no tooling)', 'cargo', [
+      'build',
+      '--release',
+      '--locked',
+      '--no-default-features',
+    ])
+  ) {
     return report();
   }
   if (!run('package portable', process.execPath, ['scripts/package.mjs'])) return report();

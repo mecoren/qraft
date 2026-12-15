@@ -11,6 +11,12 @@ publish = false
 name = "qraft-rune"
 path = "src/main.rs"
 
+[features]
+default = ["tooling"]
+# Rune 的 headless 工具（--snap / --scene / --tree / --script，约 3.5 MB exe）：测试与开发构建默认启用；
+# 发布构建用 `--no-default-features`（debug 构建始终带 tooling，不受此开关影响）。
+tooling = ["rune/tooling"]
+
 [workspace]
 members = ["."]
 
@@ -33,7 +39,6 @@ rune = { path = "../../../.refs/rune/crates/rune", default-features = false, fea
     "wayland-csd-title",
     "web-video",
     "x11",
-    "tooling",
 ] }
 rune-kit = { path = "../../../.refs/rune/crates/rune-kit", features = [
     "markdown",
