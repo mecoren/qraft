@@ -139,6 +139,9 @@ jobs:
       - name: External validation gate
         run: node scripts/check-three-shell-external.mjs
 
+      - name: Visual regression gate self-test
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-visual-rmse.ps1 -SelfTest
+
       - name: Budget baseline is valid
         run: node scripts/check-gpui-budgets.mjs
 
