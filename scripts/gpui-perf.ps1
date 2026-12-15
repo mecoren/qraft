@@ -36,6 +36,11 @@ function Get-Median([object[]]$Values) {
 
 for ($round = 1; $round -le $Rounds; $round++) {
   Get-Process -Name $ProcessName -ErrorAction SilentlyContinue | Stop-Process -Force
+  # 单实例 mutex 释放有延迟；等上一轮进程完全退出，避免下一轮误判已在运行而立即退出。
+  $exitWait = (Get-Date).AddSeconds(5)
+  while ((Get-Process -Name $ProcessName -ErrorAction SilentlyContinue) -and (Get-Date) -lt $exitWait) {
+    Start-Sleep -Milliseconds 100
+  }
   Start-Sleep -Milliseconds 400
   Remove-Item -LiteralPath $trace -ErrorAction SilentlyContinue
 
