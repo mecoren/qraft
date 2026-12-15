@@ -170,6 +170,9 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
   空载复跑前不据此调整 550ms 预算门禁。
 - Rune 外部可见 225ms、全树 130.9MB、空闲 CPU 0%；旧读数 83–84MB 为更早构建/更短采样，
   本次统一脚本下以 130.9MB 为准，空载复测后再定稿。
+- Rune 首帧埋点已修（`VIEW_COUNT == 0`）；新 release 二进制复测 external 126–339ms、
+  firstFrame 464.7–1067ms、RSS 138.5MB，但同期空闲 CPU 59–78%，证明仍被外部编译污染，
+  首帧不复用，待空载复跑。
 - Tauri 安装器本机未产出：`pnpm tauri build` 两次均在 NSIS 下载阶段超时，记 n/a；
   CI 发布资产仍按 release workflow 产出。GPUI/Rune zip 为 `dist/` 现有归档体积。
 - **空载复跑**：`powershell -File scripts/three-shell-perf.ps1 -Shell all -Rounds 3`，
