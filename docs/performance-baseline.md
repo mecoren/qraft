@@ -146,6 +146,35 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - 结论：**10MB JSON 当前已达到 PRD「<500ms」**，无需改核心为流式/并行解析；此前 805–884ms 读数登记为负载污染，不再作为改造依据。
 - 前端仍保留大输入分流阈值，避免把 10MB 输入送到主线程同步格式化；后续如引入 JSON 流式 UI 再单独评估。
 
+## 三壳同协议（2026-12-15，P0-2）
+
+> 口径：`scripts/three-shell-perf.ps1 -Shell all -Rounds 3 -IdleSeconds 10`。
+> `externalMs` = 进程 Start → `MainWindowHandle` 非零；`firstFrameMs` = 应用自报首帧
+> （Tauri 无埋点记 n/a）；`rssTreeMb` = 主窗可见 8s 后根进程 + 全部后代 WorkingSet；
+> `idleCpuPct` = 随后 10s 整树 CPU 增量 / 墙钟（单核口径）。
+>
+> **采样环境不干净**：同机有其它项目 17 个 `rustc` 并发、空闲物理内存 7.7MB。
+> 表中取本轮自建负载开始前的有效采样；期间第三次全量复测出现 Tauri WebView2 未起全
+> （3 进程/127MB、CPU 44%）与 GPUI 1.6s 启动，已整组丢弃。Rune 首帧因 0.3.8 构建埋点
+> 计数缺陷（`count == 1`）未取，源码已修但仍需 release 重建后空载复测。
+
+| 壳    | externalMs | firstFrameMs | rssTreeMb | idleCpuPct | exeMb | installerMb | zipMb |
+| ----- | ---------: | -----------: | --------: | ---------: | ----: | ----------: | ----: |
+| Tauri |        142 |          n/a |    555.43 |       2.19 | 30.71 |         n/a |   n/a |
+| GPUI  |        373 |          346 |     68.30 |          0 | 79.16 |       19.96 | 27.86 |
+| Rune  |        225 |          n/a |    130.90 |          0 | 83.58 |         n/a | 30.04 |
+
+- Tauri 全树 555MB（7 进程）比旧表 383MB 高，主要来自当前 WebView2 版本的浏览器/GPU/Utility
+  进程；旧表只按启动时间抓 `msedgewebview2`，不是完整父子树，不能再与主进程 33MB 单口径混用。
+- GPUI 外部可见 373ms / 首帧 346ms，高于旧读数 298/249ms；本次采样受同机并发构建影响，
+  空载复跑前不据此调整 550ms 预算门禁。
+- Rune 外部可见 225ms、全树 130.9MB、空闲 CPU 0%；旧读数 83–84MB 为更早构建/更短采样，
+  本次统一脚本下以 130.9MB 为准，空载复测后再定稿。
+- Tauri 安装器本机未产出：`pnpm tauri build` 两次均在 NSIS 下载阶段超时，记 n/a；
+  CI 发布资产仍按 release workflow 产出。GPUI/Rune zip 为 `dist/` 现有归档体积。
+- **空载复跑**：`powershell -File scripts/three-shell-perf.ps1 -Shell all -Rounds 3`，
+  结果覆盖 `dist/three-shell-perf.json`；在无并发编译的机器上重跑后再更新本表。
+
 ## 回归规则
 
 - PR 不允许冷启动增加 >20ms(prd/17-dev-workflow.md:580)。

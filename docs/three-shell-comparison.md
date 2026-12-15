@@ -3,6 +3,8 @@
 > 版本 **0.3.8** · 基线 commit `87d17dd` · GPUI 第 31 轮 · Rune 第 36 轮 · 2026-12-15
 >
 > 评分对象是 **Qraft 三壳的当前交付状态**，不是 Tauri / GPUI / Rune 三个框架的理论上限。Tauri 是参考基线，但基线项也可能低于 10 分；所有分数都对应第 2 节的锚点与第 5 节的证据。
+>
+> 本报告是评分快照；§7 计划的执行状态见 [`docs/three-shell-delivery-status.md`](./three-shell-delivery-status.md)，三壳同协议性能读数见 `docs/performance-baseline.md` 的「三壳同协议」节。
 
 ## 0. 结论先行
 
