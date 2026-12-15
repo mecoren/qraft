@@ -122,8 +122,8 @@ object AesEngine {
     data class Payload(val iv: ByteArray, val cipher: ByteArray)
 
     fun encrypt(passphrase: String, plain: String, keyMode: Boolean = false): String {
-        val salt = ByteArray(16) { (0..255).random().toByte() }
-        val iv = ByteArray(12) { (0..255).random().toByte() }
+        val salt = PlatformCrypto.randomBytes(16)
+        val iv = PlatformCrypto.randomBytes(12)
         val key = if (keyMode) {
             val raw = Base64Codec.decode(passphrase)
             require(raw.size == 16 || raw.size == 24 || raw.size == 32) { "原始密钥需为 16/24/32 字节 Base64" }

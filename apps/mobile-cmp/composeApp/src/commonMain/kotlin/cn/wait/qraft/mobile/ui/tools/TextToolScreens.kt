@@ -50,10 +50,11 @@ fun TextProcessorToolScreen() {
         runCatching { applyTextOp(input, ops[op], spaceAsPlus) }
     }
     val stats = remember(input) { textStats(input) }
+    val language = cn.wait.qraft.mobile.core.LocalStrings.current.language
     ToolConfig {
         ConfigLine(tr("操作", "Operation")) {
             OptionChips(
-                options = ops.map { if (tr("中", "en") == "中") it.zh else it.en },
+                options = ops.map { if (language == cn.wait.qraft.mobile.core.AppLanguage.En) it.en else it.zh },
                 selectedIndex = op,
                 onSelect = { op = it },
             )

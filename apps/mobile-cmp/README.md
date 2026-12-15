@@ -11,7 +11,12 @@ cd apps/mobile-cmp
 
 ./gradlew :composeApp:testDebugUnitTest
 ./gradlew :composeApp:assembleRelease   # 需本地签名配置，见 docs/RELEASE.md
+bash scripts/check.sh                   # CI 等价门禁
+bash scripts/release.sh                 # 签名 APK + AAB + SHA256SUMS
 ```
+
+当前版本 **1.0.0**：46 个工具、21 项引擎单测；能力矩阵见 `docs/PARITY.md`，
+发布/灰度/回滚见 `docs/RELEASE.md`，性能采样见 `docs/PERF.md`。
 
 要求：JDK 21、Android SDK（compileSdk 37.2）、Gradle wrapper 9.6.1。
 

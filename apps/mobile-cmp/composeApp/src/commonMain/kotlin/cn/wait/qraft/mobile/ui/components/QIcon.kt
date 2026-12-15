@@ -62,13 +62,10 @@ fun QIcon(
                 line(12f, 12f, 16f, 14f)
             }
             QIconKind.Settings -> {
-                drawCircle(tint, 3f * s, p(12f, 12f), style = stroke)
-                drawCircle(tint, 7.5f * s, p(12f, 12f), style = stroke)
-                repeat(8) {
-                    rotate(it * 45f, p(12f, 12f)) {
-                        line(12f, 2.5f, 12f, 5f)
-                    }
-                }
+                line(4f, 7f, 20f, 7f)
+                line(4f, 17f, 20f, 17f)
+                drawCircle(tint, 2.6f * s, p(9f, 7f), style = Stroke(2f * s))
+                drawCircle(tint, 2.6f * s, p(15f, 17f), style = Stroke(2f * s))
             }
             QIconKind.Info -> {
                 drawCircle(tint, 8.5f * s, p(12f, 12f), style = stroke)

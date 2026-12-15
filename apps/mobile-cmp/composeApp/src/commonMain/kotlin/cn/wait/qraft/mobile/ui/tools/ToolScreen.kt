@@ -58,6 +58,13 @@ fun ToolScreen(state: QraftState, strings: Strings, toolId: String) {
                 )
             },
         )
+        Text(
+            text = tool.description(state.settings.language),
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            color = MiuixTheme.colorScheme.onBackgroundVariant,
+            modifier = Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 8.dp),
+        )
         ToolHost(state, strings, tool)
     }
 }
@@ -72,14 +79,6 @@ fun ToolHost(state: QraftState, strings: Strings, tool: ToolSpec) {
             .imePadding()
             .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 28.dp),
     ) {
-        Text(
-            text = tool.description(state.settings.language),
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-            color = MiuixTheme.colorScheme.onBackgroundVariant,
-            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 10.dp),
-        )
-        Spacer(Modifier.height(2.dp))
         when (tool.id) {
             "base64_codec" -> Base64ToolScreen()
             "gzip_codec" -> GzipToolScreen()

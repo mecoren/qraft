@@ -79,6 +79,7 @@ apps/
     scripts/             # tauri.mjs(dev 配置注入)、copy-monaco、copy-pdf-assets、图标生成
   desktop-gpui/          # GPUI + GPUI Kit 原生壳(Windows 优先;非 Windows stub),独立 workspace
   desktop-rune/          # Rune + rune-kit 原生壳,独立 workspace
+  mobile-cmp/            # Compose Multiplatform 移动端壳(Miuix + SaltUI),独立 Gradle workspace
 vendor/                  # gpui-pre / gpui-pre-windows / sqlformat 本地补丁
 scripts/                 # 根级 codegen / 校验 / 发版脚本
 prd/                     # 编号架构文档(01~19),权威架构参考;代码注释可能引用 PRD 编号
@@ -110,6 +111,10 @@ cargo check --locked
 # GPUI / Rune 原生壳
 cd apps/desktop-gpui && cargo run   # Windows;首编译较慢
 cd apps/desktop-rune && bash scripts/check.sh
+
+# 移动端(Compose Multiplatform,独立 Gradle workspace)
+cd apps/mobile-cmp && ./gradlew :composeApp:testDebugUnitTest :composeApp:assembleDebug
+cd apps/mobile-cmp && bash scripts/release.sh   # 需 keystore.properties
 ```
 
 - dev 端口为 **14200** 而非 Tauri 惯例的 1420(规避 Windows Hyper-V 保留端口段);改端口需同步 `tauri.conf.json` 的 `devUrl` 与 `devCsp`。

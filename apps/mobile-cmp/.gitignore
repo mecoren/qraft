@@ -7,4 +7,5 @@ local.properties
 captures/
 *.jks
 *.keystore
+keystore.properties
 release/

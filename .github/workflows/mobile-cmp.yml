@@ -1,0 +1,92 @@
+name: mobile-cmp
+
+on:
+  push:
+    paths:
+      - 'apps/mobile-cmp/**'
+      - '.github/workflows/mobile-cmp.yml'
+  pull_request:
+    paths:
+      - 'apps/mobile-cmp/**'
+      - '.github/workflows/mobile-cmp.yml'
+
+concurrency:
+  group: mobile-cmp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile-cmp
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK platform
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" "platform-tools"
+
+      - name: Unit tests
+        run: ./gradlew :composeApp:testDebugUnitTest --no-daemon --console=plain
+
+      - name: Debug APK
+        run: ./gradlew :composeApp:assembleDebug --no-daemon --console=plain
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qraft-mobile-debug
+          path: apps/mobile-cmp/composeApp/build/outputs/apk/debug/*.apk
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile-cmp
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK platform
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" "platform-tools"
+
+      - name: Decode signing material
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+        run: |
+          mkdir -p keystore
+          echo "$KEYSTORE_BASE64" | base64 -d > keystore/qraft-release.jks
+          cat > keystore.properties <<EOF
+          storeFile=keystore/qraft-release.jks
+          storePassword=$KEYSTORE_STORE_PASSWORD
+          keyAlias=qraft
+          keyPassword=$KEYSTORE_KEY_PASSWORD
+          EOF
+
+      - name: Release gate
+        run: bash scripts/release.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qraft-mobile-release
+          path: apps/mobile-cmp/release/**

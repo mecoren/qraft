@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# CI 等价门禁：本地提交前跑这一条。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+GRADLE="${GRADLE_CMD:-./gradlew}"
+
+"$GRADLE" :composeApp:testDebugUnitTest :composeApp:assembleDebug --console=plain
+
+if grep -R "TODO\|FIXME" composeApp/src/commonMain composeApp/src/androidMain --include='*.kt' >/dev/null; then
+  echo "发现 TODO/FIXME/占位标记，请清理后再提交：" >&2
+  grep -R "TODO\|FIXME" composeApp/src/commonMain composeApp/src/androidMain --include='*.kt' >&2
+  exit 1
+fi
+
+echo "check 通过"

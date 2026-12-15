@@ -51,6 +51,20 @@
 
 应用内置自动更新（基于 GitHub Releases）。发布早期版本可能未启用更新签名，届时请手动下载新版覆盖安装。
 
+## 移动端（Qraft Mobile）
+
+`apps/mobile-cmp` 是独立的 Compose Multiplatform 移动端壳：Kotlin 2.5 + Compose MP 1.13 +
+Miuix 0.9.5 + SaltUI 3.1，覆盖同一套 46 个工具目录，无遥测、文件经 SAF 本地读写。
+首个版本 1.0.0 的构建、签名、灰度与回滚流程见
+[mobile-cmp/docs/RELEASE.md](apps/mobile-cmp/docs/RELEASE.md)，能力矩阵见
+[mobile-cmp/docs/PARITY.md](apps/mobile-cmp/docs/PARITY.md)。
+
+```bash
+cd apps/mobile-cmp
+./gradlew :composeApp:testDebugUnitTest
+bash scripts/release.sh
+```
+
 ## 隐私
 
 Qraft 不收集任何数据。唯一的对外请求发生在你主动使用 **IP 归属查询**工具（ip-api.com）与应用**检查更新**（GitHub）时，详见 [PRIVACY.md](PRIVACY.md)。
@@ -111,7 +125,8 @@ qraft/
 ├── apps/
 │   ├── desktop/      # React frontend + src-tauri shell
 │   ├── desktop-gpui/ # GPUI native shell
-│   └── desktop-rune/ # Rune native shell
+│   ├── desktop-rune/ # Rune native shell
+│   └── mobile-cmp/   # Compose Multiplatform mobile shell (Miuix + SaltUI)
 ├── .github/          # CI/CD workflows
 ├── prd/              # Product requirement documents & architecture specs
 └── docs/             # Release checklist & readiness assessments

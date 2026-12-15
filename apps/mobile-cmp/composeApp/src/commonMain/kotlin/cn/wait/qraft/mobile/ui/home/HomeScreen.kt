@@ -85,9 +85,11 @@ fun HomeScreen(
 
 @Composable
 private fun BrowseTab(state: QraftState, strings: Strings, onOpenTool: (String) -> Unit) {
+    val showFavorites = state.favorites.isNotEmpty() && state.query.isBlank()
     val filtered = searchTools(state.query, state.settings.language)
         .filter { !it.isSpecial }
         .filter { state.selectedCategory == null || it.category == state.selectedCategory }
+        .filter { !showFavorites || it.id !in state.favorites }
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
@@ -107,7 +109,7 @@ private fun BrowseTab(state: QraftState, strings: Strings, onOpenTool: (String) 
         }
 
         val favorites = state.favorites.mapNotNull(::toolById).filter { !it.isSpecial }
-        if (favorites.isNotEmpty() && state.query.isBlank()) {
+        if (showFavorites) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 SectionHeader(
                     title = strings.t("收藏", "Favorites"),
