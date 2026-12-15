@@ -1,4 +1,5 @@
-//! Office 阅读器（GPUI，CAP-03 的 CAP-B 档）。
+//! Office 阅读器（GPUI，CAP-03 的 CAP-B 档）：多文档标签（同路径复用刷新、
+//! 关闭激活相邻、每文档编辑态）+ 解析视图。
 //!
 //! xlsx 以表格展示，单元格可编辑并导出为 xlsx（截断的大表保持只读），docx
 //! 提取段落/表格文本并可逐段编辑后另存 DOCX，pptx 提取文本大纲；旧格式
@@ -8,7 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use gpui::component::ActiveTheme;
+use gpui::component::{ActiveTheme, Icon};
 use gpui::component::input::{EditorState, Input, InputEvent, InputState};
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::Sizable as _;
@@ -40,10 +41,91 @@ struct LoadedOffice {
     doc: OfficeDoc,
 }
 
+/// 非激活标签的完整工作区快照（文档、编辑矩阵、Word 编辑文本实体）。
+struct OfficeSnapshot {
+    doc: LoadedOffice,
+    sheet_index: usize,
+    slide_index: usize,
+    word_editing: bool,
+    word_editor: Option<gpui::Entity<EditorState>>,
+    edit_sheets: HashMap<usize, Vec<Vec<String>>>,
+}
+
+/// 会话内的 Office 标签。
+struct OfficeTab {
+    id: u64,
+    title: String,
+    path: PathBuf,
+    size: usize,
+    icon: &'static str,
+    /// 激活标签的 `state` 为 `None`；非激活标签持有快照。
+    state: Option<OfficeSnapshot>,
+}
+
 enum OfficeError {
     TooLarge(u64),
     Unsupported(String),
     Parse(String),
+}
+
+/// 路径比较：分隔符与大小写不敏感（Windows 同一文件可能两种写法）。
+fn same_office_path(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().replace('/', "\\").to_lowercase()
+        == b.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+/// 由路径派生标签标题：文件名超过 40 字符截断。
+fn title_from_office_path(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+    let mut chars = name.chars();
+    let head: String = chars.by_ref().take(40).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+const fn office_icon(doc: &OfficeDoc) -> &'static str {
+    match doc {
+        OfficeDoc::Word(_) | OfficeDoc::Legacy(_) => "file-text",
+        OfficeDoc::Sheet(_) => "file-spreadsheet",
+        OfficeDoc::Slides(_) => "presentation",
+    }
+}
+
+/// 标签栏右端的 28px「打开」按钮。
+fn office_tab_open_button(lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let hover_bg = theme.accent;
+    div()
+        .id("office-open-more")
+        .test_support()
+        .role(gpui::Role::Button)
+        .aria_label(i18n::t(lang, "tools.office_editor.open"))
+        .flex()
+        .size(px(28.))
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .text_color(muted)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg))
+        .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+            if let Some(view) = this.office_mut() {
+                view.pick_file(window, cx);
+            }
+        }))
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path("folder-open"))
+                .size(px(14.))
+                .text_color(muted),
+        )
+        .into_any_element()
 }
 
 /// Office 阅读器视图。
@@ -61,6 +143,10 @@ pub struct OfficeEditorView {
     editing_cell: Option<(usize, usize)>,
     /// 单元格内联编辑框（单个实体复用，随编辑位置移动）。
     cell_input: gpui::Entity<InputState>,
+    /// 会话内标签；`active_tab` 指向当前工作区。
+    tabs: Vec<OfficeTab>,
+    active_tab: Option<u64>,
+    next_tab_id: u64,
     error: Option<String>,
     status: Option<String>,
     load_task: Option<Task<()>>,
@@ -102,6 +188,9 @@ impl OfficeEditorView {
             edit_sheets: HashMap::new(),
             editing_cell: None,
             cell_input,
+            tabs: Vec::new(),
+            active_tab: None,
+            next_tab_id: 1,
             error: None,
             status: None,
             load_task: None,
@@ -170,7 +259,7 @@ impl OfficeEditorView {
                     return;
                 };
                 match result {
-                    Ok(loaded) => view.apply_doc(loaded, cx),
+                    Ok(loaded) => view.open_loaded(loaded, cx),
                     Err(error) => {
                         view.error = Some(error_text(view.lang, &error));
                         cx.notify();
@@ -178,6 +267,142 @@ impl OfficeEditorView {
                 }
             });
         }));
+    }
+
+    /// 同步打开已解析文档：同路径复用并刷新字节，否则追加并激活新标签。
+    fn open_loaded(&mut self, loaded: LoadedOffice, cx: &mut Context<ToolView>) {
+        if let Some(existing_id) = self
+            .tabs
+            .iter()
+            .find(|tab| same_office_path(&tab.path, &loaded.path))
+            .map(|tab| tab.id)
+        {
+            if self.active_tab != Some(existing_id) {
+                self.snapshot_active();
+                self.active_tab = Some(existing_id);
+            }
+            if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == existing_id) {
+                tab.state = None;
+                tab.path.clone_from(&loaded.path);
+                tab.size = loaded.bytes_len;
+                tab.icon = office_icon(&loaded.doc);
+            }
+            self.apply_doc(loaded, cx);
+            return;
+        }
+        self.snapshot_active();
+        let id = self.next_tab_id;
+        self.next_tab_id = self.next_tab_id.wrapping_add(1);
+        let title = title_from_office_path(&loaded.path);
+        let size = loaded.bytes_len;
+        let icon = office_icon(&loaded.doc);
+        let path = loaded.path.clone();
+        self.tabs.push(OfficeTab {
+            id,
+            title,
+            path,
+            size,
+            icon,
+            state: None,
+        });
+        self.active_tab = Some(id);
+        self.apply_doc(loaded, cx);
+    }
+
+    /// 把当前工作区存入激活标签快照并清空活动字段。
+    fn snapshot_active(&mut self) {
+        let Some(id) = self.active_tab else {
+            return;
+        };
+        let Some(doc) = self.doc.take() else {
+            return;
+        };
+        let path = doc.path.clone();
+        let size = doc.bytes_len;
+        let icon = office_icon(&doc.doc);
+        let snapshot = OfficeSnapshot {
+            doc,
+            sheet_index: self.sheet_index,
+            slide_index: self.slide_index,
+            word_editing: self.word_editing,
+            word_editor: self.word_editor.take(),
+            edit_sheets: std::mem::take(&mut self.edit_sheets),
+        };
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.state = Some(snapshot);
+            tab.path = path;
+            tab.size = size;
+            tab.icon = icon;
+        }
+        self.sheet_index = 0;
+        self.slide_index = 0;
+        self.word_editing = false;
+        self.editing_cell = None;
+        self.status = None;
+        self.error = None;
+    }
+
+    /// 切换到指定标签（切换前保存当前标签的编辑态）。
+    fn activate_tab(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        if self.active_tab == Some(id) || !self.tabs.iter().any(|tab| tab.id == id) {
+            return;
+        }
+        self.snapshot_active();
+        self.restore_tab(id, cx);
+        cx.notify();
+    }
+
+    fn restore_tab(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        let Some(snapshot) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == id)
+            .and_then(|tab| tab.state.take())
+        else {
+            return;
+        };
+        self.active_tab = Some(id);
+        self.doc = Some(snapshot.doc);
+        self.sheet_index = snapshot.sheet_index;
+        self.slide_index = snapshot.slide_index;
+        self.word_editing = snapshot.word_editing;
+        self.word_editor = snapshot.word_editor;
+        self.edit_sheets = snapshot.edit_sheets;
+        self.editing_cell = None;
+        self.error = None;
+        self.status = None;
+        cx.notify();
+    }
+
+    /// 关闭标签；关闭激活标签后激活相邻标签。
+    fn close_tab(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return;
+        };
+        let was_active = self.active_tab == Some(id);
+        if was_active {
+            self.active_tab = None;
+            self.clear_workspace();
+        }
+        self.tabs.remove(index);
+        if was_active && !self.tabs.is_empty() {
+            let next = index.min(self.tabs.len() - 1);
+            let next_id = self.tabs[next].id;
+            self.restore_tab(next_id, cx);
+        }
+        cx.notify();
+    }
+
+    fn clear_workspace(&mut self) {
+        self.doc = None;
+        self.sheet_index = 0;
+        self.slide_index = 0;
+        self.word_editing = false;
+        self.word_editor = None;
+        self.edit_sheets.clear();
+        self.editing_cell = None;
+        self.error = None;
+        self.status = None;
     }
 
     fn apply_doc(&mut self, loaded: LoadedOffice, cx: &mut Context<ToolView>) {
@@ -190,6 +415,15 @@ impl OfficeEditorView {
         self.editing_cell = None;
         self.error = None;
         self.status = None;
+        if let Some(id) = self.active_tab
+            && let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id)
+            && let Some(doc) = self.doc.as_ref()
+        {
+            tab.state = None;
+            tab.path.clone_from(&doc.path);
+            tab.size = doc.bytes_len;
+            tab.icon = office_icon(&doc.doc);
+        }
         cx.notify();
     }
 
@@ -532,11 +766,147 @@ impl OfficeEditorView {
         cx.notify();
     }
 
+    /// 多文档标签栏（28px）：kind 图标、标题、关闭、打开。
+    #[allow(clippy::too_many_lines)] // 单一标签栏视图树
+    fn tab_bar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let mut scroll = div()
+            .id("office-doc-tabs-scroll")
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .items_stretch()
+            .overflow_x_scroll();
+        for (index, tab) in self.tabs.iter().enumerate() {
+            let active = self.active_tab == Some(tab.id);
+            let tab_id = tab.id;
+            let close_id = tab.id;
+            let title = tab.title.clone();
+            let close_label =
+                i18n::t_with(lang, "tools.office_editor.close_tab_aria", &[("title", &title)]);
+            let group = gpui::SharedString::from(format!("office-tab-{}", tab.id));
+            let close_group = group.clone();
+            let mut item = div()
+                .id(gpui::SharedString::from(format!("office-doc-tab-{index}")))
+                .test_support()
+                .group(group)
+                .relative()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(6.))
+                .min_w(px(120.))
+                .max_w(px(208.))
+                .h_full()
+                .px(px(12.))
+                .border_r_1()
+                .border_color(theme.border)
+                .text_size(px(12.))
+                .text_color(if active {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
+                .when(active, |this| this.bg(theme.popover))
+                .when(!active, |this| {
+                    this.bg(theme.background)
+                        .hover(move |style| style.bg(theme.accent))
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                    if let Some(view) = this.office_mut() {
+                        view.activate_tab(tab_id, cx);
+                    }
+                }))
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path(tab.icon))
+                        .size(px(14.))
+                        .text_color(if active {
+                            theme.primary
+                        } else {
+                            theme.muted_foreground.opacity(0.7)
+                        }),
+                )
+                .child(div().min_w_0().flex_1().truncate().child(title))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .size(px(16.))
+                        .child(
+                            div()
+                                .id(gpui::SharedString::from(format!(
+                                    "office-doc-tab-close-{index}"
+                                )))
+                                .test_support()
+                                .role(gpui::Role::Button)
+                                .aria_label(close_label)
+                                .size(px(16.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(3.))
+                                .text_color(theme.muted_foreground)
+                                .opacity(0.0)
+                                .group_hover(close_group, |style| style.opacity(1.0))
+                                .hover(move |style| {
+                                    style.bg(theme.danger).text_color(theme.danger_foreground)
+                                })
+                                .on_click(cx.listener(
+                                    move |this: &mut ToolView, _, _, cx| {
+                                        cx.stop_propagation();
+                                        if let Some(view) = this.office_mut() {
+                                            view.close_tab(close_id, cx);
+                                        }
+                                    },
+                                ))
+                                .child(
+                                    Icon::empty()
+                                        .path(crate::ui::icon_path("x"))
+                                        .size(px(12.)),
+                                ),
+                        ),
+                );
+            if active {
+                item = item.child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(3.))
+                        .bg(theme.primary),
+                );
+            }
+            scroll = scroll.child(item);
+        }
+        let open_button = office_tab_open_button(lang, cx);
+        div()
+            .id("office-doc-tabs")
+            .test_support()
+            .flex()
+            .flex_shrink_0()
+            .h(px(28.))
+            .items_stretch()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .child(scroll)
+            .child(open_button)
+            .into_any_element()
+    }
+
     /// 渲染工具页。
     #[allow(clippy::too_many_lines, clippy::option_if_let_else)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let toolbar = self.toolbar(lang, cx);
+        let tab_bar = self.tab_bar(lang, cx);
         let body = match self.doc.as_ref().map(|doc| &doc.doc) {
             Some(OfficeDoc::Word(word)) => {
                 if self.word_editing {
@@ -576,6 +946,7 @@ impl OfficeEditorView {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .child(tab_bar)
             .child(toolbar);
         if let Some(error) = self.error.as_deref() {
             root = root.child(div().flex_shrink_0().child(config::error_banner(error, cx)));
@@ -1004,7 +1375,7 @@ impl OfficeEditorView {
             ext.to_string_lossy().to_ascii_lowercase()
         });
         let doc = office::load_office(&bytes, &extension).expect("parse office sample");
-        self.apply_doc(
+        self.open_loaded(
             LoadedOffice {
                 path: path.to_path_buf(),
                 extension,
@@ -1013,6 +1384,19 @@ impl OfficeEditorView {
             },
             cx,
         );
+    }
+
+    /// 测试：当前标签列表标题。
+    #[cfg(test)]
+    pub(crate) fn test_tabs(&self) -> Vec<String> {
+        self.tabs.iter().map(|tab| tab.title.clone()).collect()
+    }
+
+    /// 测试：当前激活标签下标。
+    #[cfg(test)]
+    pub(crate) fn test_active_tab(&self) -> Option<usize> {
+        let active = self.active_tab?;
+        self.tabs.iter().position(|tab| tab.id == active)
     }
 
     /// 测试：当前表指定单元格的展示值（含编辑矩阵）。

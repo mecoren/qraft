@@ -5455,7 +5455,7 @@ fn normalize_user_config(
     config
 }
 
-/// 字号档位对应的 content zoom 比例（Tauri 侧 rem 14–22px 的同一口径）。
+/// 字号档位对应的缩放比例（Tauri 侧 rem 14–22px 的同一口径）。
 pub fn font_scale_factor(prefs: &PrefsStore) -> f32 {
     match prefs.data().font_scale.as_str() {
         "small" => 0.875,
@@ -5478,7 +5478,8 @@ pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
     };
 
     let theme = Theme::global_mut(cx);
-    theme.font_size = px(16.0 * font_scale_factor(prefs));
+    let rem = 16.0 * font_scale_factor(prefs);
+    theme.font_size = px(rem);
     if !data.font_ui.is_empty() {
         theme.font_family = data.font_ui.clone().into();
     }
@@ -5486,6 +5487,7 @@ pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
         theme.mono_font_family = data.font_mono.clone().into();
     }
     crate::ui::root_plugin::set_ui_font_weight(weight);
+    crate::ui::root_plugin::set_ui_rem_size(rem);
     Theme::sync_base(cx);
 }
 
@@ -6060,6 +6062,43 @@ mod tests {
                 this.end_overlay_drag(cx);
                 assert!(!this.is_overlay_dragging());
             });
+        });
+    }
+
+    #[gpui::test]
+    fn font_scale_rem_base_survives_frame_prepare(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        cx.update(|cx| {
+            shell.update(cx, |this, cx| {
+                this.set_fonts(None, None, Some("large".to_string()), None, cx);
+                assert_eq!(this.font_scale(), "large");
+            });
+        });
+        let rem = cx.update_window(any, |_, window, _| window.rem_size());
+        assert_eq!(
+            rem.expect("window update"),
+            px(18.),
+            "large 档位应把 rem 基准设为 18px"
+        );
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                window.rem_size(),
+                px(18.),
+                "根插件不得在帧准备阶段把 rem 重置回 16px"
+            );
+        });
+        cx.update(|cx| {
+            shell.update(cx, |this, cx| {
+                this.set_fonts(None, None, Some("standard".to_string()), None, cx);
+            });
+        });
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(window.rem_size(), px(16.), "恢复 standard");
         });
     }
 
@@ -8392,6 +8431,490 @@ mod tests {
                         .test_editing_cell()
                         .is_none()
                 );
+            });
+        });
+    }
+
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)] // 一个用例覆盖多标签主路径
+    fn pdf_tabs_reuse_switch_preserve_edits_and_close_confirm(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let alpha = dir.path().join("alpha.pdf");
+        let beta = dir.path().join("beta.pdf");
+        std::fs::write(&alpha, pdf_sample_bytes("Alpha")).unwrap();
+        std::fs::write(&beta, pdf_sample_bytes("Beta")).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("pdf_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                this.pdf_mut()
+                    .expect("pdf view")
+                    .test_open_path(&alpha, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("pdf-doc-tabs").is_some(), "标签栏");
+            assert!(window.try_find("pdf-doc-tab-0").is_some(), "首个标签");
+            view
+        });
+
+        // 在第一个文档放一条标注，制造未保存修改。
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.pdf_mut()
+                    .expect("pdf view")
+                    .test_arm_text("NoteA", window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        let center = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-preview")
+                .expect("preview")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(center, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                assert_eq!(pdf.test_tabs().len(), 1);
+                assert_eq!(pdf.test_active_tab(), Some(0));
+                assert!(pdf.test_page_text(cx).contains("Alpha"));
+                assert_eq!(pdf.test_overlay_count(), 1);
+                assert!(pdf.test_active_dirty(cx));
+            });
+        });
+
+        // 打开第二份 PDF：新增标签并激活，各自保留文档内容。
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_open_path(&beta, window, cx);
+                assert_eq!(pdf.test_tabs().len(), 2);
+                assert_eq!(pdf.test_active_tab(), Some(1));
+                assert!(pdf.test_page_text(cx).contains("Beta"));
+                assert!(!pdf.test_active_dirty(cx));
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        // 点击标签切回第一个：标注与文档内容都保留。
+        let tab0 = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-doc-tab-0")
+                .expect("tab 0")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(tab0, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                assert_eq!(pdf.test_active_tab(), Some(0));
+                assert!(pdf.test_page_text(cx).contains("Alpha"));
+                assert_eq!(pdf.test_overlay_count(), 1, "切回后标注仍在");
+                assert!(pdf.test_active_dirty(cx));
+            });
+        });
+
+        // 同路径重开：复用标签并刷新字节，不重复开、编辑态重置。
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_open_path(&alpha, window, cx);
+                assert_eq!(pdf.test_tabs().len(), 2, "同路径复用");
+                assert_eq!(pdf.test_active_tab(), Some(0));
+                assert_eq!(pdf.test_overlay_count(), 0, "刷新后清空未保存标注");
+                assert!(!pdf.test_active_dirty(cx));
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        // 再放一条标注，点关闭：脏标签弹出确认条。
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.pdf_mut()
+                    .expect("pdf view")
+                    .test_arm_text("CloseMe", window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        let center = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-preview")
+                .expect("preview")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(center, gpui::Modifiers::default());
+        visual.run_until_parked();
+        let close0 = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-doc-tab-close-0")
+                .expect("close 0")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(close0, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("pdf-doc-close-dialog").is_some(),
+                "脏标签关闭必须弹出确认"
+            );
+        });
+
+        // 取消：确认条关闭，标签仍在。
+        let cancel = visual.update(|window, _cx| {
+            window
+                .try_find("pdf-doc-close-dialog-cancel")
+                .expect("cancel")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(cancel, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("pdf-doc-close-dialog").is_none());
+            view.update(cx, |this, _| {
+                assert_eq!(this.pdf_mut().expect("pdf view").test_tabs().len(), 2);
+            });
+        });
+
+        // 再次关闭并「不保存关闭」：移除当前标签，激活相邻标签。
+        let close0 = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-doc-tab-close-0")
+                .expect("close 0")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(close0, gpui::Modifiers::default());
+        visual.run_until_parked();
+        let discard = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-doc-close-dialog-discard")
+                .expect("discard")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(discard, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                assert_eq!(pdf.test_tabs().len(), 1);
+                assert_eq!(pdf.test_active_tab(), Some(0));
+                assert!(pdf.test_page_text(cx).contains("Beta"), "激活相邻标签");
+            });
+        });
+
+        // 干净标签直接关闭，不留确认条；标签栏仍保留打开入口。
+        let close0 = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-doc-tab-close-0")
+                .expect("close 0")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(close0, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("pdf-doc-close-dialog").is_none());
+            assert!(window.try_find("pdf-doc-tabs").is_some());
+            view.update(cx, |this, _| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                assert_eq!(pdf.test_tabs().len(), 0);
+                assert_eq!(pdf.test_active_tab(), None);
+            });
+        });
+    }
+
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)] // 保存并关闭 + 提取 + 合并全链路
+    fn pdf_dirty_close_save_and_extract_merge_open_tabs(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let alpha = dir.path().join("alpha.pdf");
+        let beta = dir.path().join("beta.pdf");
+        std::fs::write(&alpha, pdf_sample_bytes("Alpha")).unwrap();
+        std::fs::write(&beta, pdf_sample_bytes("Beta")).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("pdf_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                this.pdf_mut()
+                    .expect("pdf view")
+                    .test_open_path(&alpha, window, cx);
+                this.pdf_mut()
+                    .expect("pdf view")
+                    .test_arm_text("SaveClose", window, cx);
+            });
+            window.draw(cx).clear(cx);
+            view
+        });
+        let center = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-preview")
+                .expect("preview")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(center, gpui::Modifiers::default());
+        visual.run_until_parked();
+        let close0 = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-doc-tab-close-0")
+                .expect("close 0")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(close0, gpui::Modifiers::default());
+        visual.run_until_parked();
+        let save = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-doc-close-dialog-save")
+                .expect("save and close")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(save, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, _| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                assert_eq!(pdf.test_tabs().len(), 0, "保存成功后关闭标签");
+                assert_eq!(pdf.test_active_tab(), None);
+            });
+        });
+        let saved = std::fs::read(&alpha).expect("saved pdf");
+        assert!(
+            saved.windows(10).any(|window| window == b"/QraftHelv"),
+            "保存并关闭应把标注写入 PDF 数据流"
+        );
+        assert!(
+            crate::logic::pdf::load_pdf(&saved).expect("reload").pages[0]
+                .as_ref()
+                .expect("page text")
+                .contains("SaveClose")
+        );
+
+        // 重新打开两份文档；提取产物是新标签，合并在标签栏触发。
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_open_path(&alpha, window, cx);
+                pdf.test_open_path(&beta, window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_extract(window, cx);
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                assert_eq!(pdf.test_tabs().len(), 3, "提取产物进入新标签");
+                assert_eq!(pdf.test_active_tab(), Some(2));
+                let tabs = pdf.test_tabs();
+                assert_eq!(tabs[2].0, "beta-1.pdf");
+                assert!(!tabs[2].1, "提取产物是无路径内存文档");
+                assert_eq!(pdf.test_active_page_count(), 1);
+                assert!(pdf.test_page_text(cx).contains("Beta"));
+            });
+        });
+        let merge_button = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-merge-all")
+                .expect("merge all")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(merge_button, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                assert_eq!(pdf.test_tabs().len(), 4, "合并产物进入新标签");
+                assert_eq!(pdf.test_active_tab(), Some(3));
+                let tabs = pdf.test_tabs();
+                assert_eq!(tabs[3].0, "merged.pdf");
+                assert!(!tabs[3].1);
+                assert_eq!(pdf.test_active_page_count(), 3);
+                assert!(pdf.test_page_text(cx).contains("Alpha"), "按 Tab 顺序合并");
+            });
+        });
+    }
+
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)] // 一个用例覆盖 Office 多标签主路径
+    fn office_tabs_reuse_switch_preserve_edits_and_close_neighbor(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("sample.xlsx");
+        let second = dir.path().join("other.xlsx");
+        std::fs::write(&first, office_xlsx_sample_bytes(false)).unwrap();
+        std::fs::write(&second, office_xlsx_sample_bytes(false)).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("office_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                this.office_mut()
+                    .expect("office view")
+                    .test_load_path(&first, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("office-doc-tabs").is_some());
+            assert!(window.try_find("office-doc-tab-0").is_some());
+            view
+        });
+
+        // 第一个文档改单元格 B2 -> 9。
+        let cell = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("office-cell-1-1")
+                .expect("cell")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(cell, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_keystrokes("ctrl-a");
+        visual.simulate_input("9");
+        visual.run_until_parked();
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            view.update(cx, |this, _| {
+                let office = this.office_mut().expect("office view");
+                assert_eq!(office.test_cell_value(1, 1).as_deref(), Some("9"));
+                assert_eq!(office.test_tabs().len(), 1);
+            });
+        });
+
+        // 打开第二份：新增并激活；第一个标签的编辑矩阵仍保留。
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let office = this.office_mut().expect("office view");
+                office.test_load_path(&second, cx);
+                assert_eq!(office.test_tabs().len(), 2);
+                assert_eq!(office.test_active_tab(), Some(1));
+                assert_eq!(office.test_cell_value(1, 1).as_deref(), Some("1"));
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        // 点击第一个标签切回：编辑值 9 仍在。
+        let tab0 = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("office-doc-tab-0")
+                .expect("tab 0")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(tab0, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, _| {
+                let office = this.office_mut().expect("office view");
+                assert_eq!(office.test_active_tab(), Some(0));
+                assert_eq!(office.test_cell_value(1, 1).as_deref(), Some("9"));
+            });
+        });
+
+        // 同路径重开：复用并刷新字节（编辑态重置），不新增标签。
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let office = this.office_mut().expect("office view");
+                office.test_load_path(&first, cx);
+                assert_eq!(office.test_tabs().len(), 2);
+                assert_eq!(office.test_active_tab(), Some(0));
+                assert_eq!(office.test_cell_value(1, 1).as_deref(), Some("1"));
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        // 关闭第一个标签：激活相邻标签。
+        let close0 = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("office-doc-tab-close-0")
+                .expect("close 0")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(close0, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, _| {
+                let office = this.office_mut().expect("office view");
+                assert_eq!(office.test_tabs(), vec!["other.xlsx".to_string()]);
+                assert_eq!(office.test_active_tab(), Some(0));
+                assert_eq!(office.test_cell_value(1, 1).as_deref(), Some("1"));
+            });
+        });
+
+        // 关闭最后一个标签：空态，标签栏保留。
+        let close0 = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("office-doc-tab-close-0")
+                .expect("close 0")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(close0, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("office-doc-tabs").is_some());
+            view.update(cx, |this, _| {
+                let office = this.office_mut().expect("office view");
+                assert_eq!(office.test_tabs(), Vec::<String>::new());
+                assert_eq!(office.test_active_tab(), None);
             });
         });
     }

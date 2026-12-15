@@ -1,9 +1,10 @@
-//! PDF 阅读/编辑（GPUI，CAP-02）：元数据 + 页数 + 逐页文本 + 当前页位图 +
-//! 缩放（50%–300%，工具条与 Ctrl/Cmd+滚轮）+ 叠加标注（文本/便签/高亮/删除线）
-//! + 按范围提取页/合并多文件。
+//! PDF 阅读/编辑（GPUI，CAP-02）：多文档标签（同路径复用、关闭确认、合并全部、
+//! 提取为新标签、每文档编辑态）+ 元数据/页数/逐页文本/当前页位图 + 缩放
+//! （50%–300%，工具条与 Ctrl/Cmd+滚轮）+ 叠加标注（文本/便签/高亮/删除线）。
 //!
 //! 标注坐标用页内归一化比例，点击预览图放置；写回走 `logic::pdf_overlay`
-//! 的增量内容流。解析/重组/保存均在后台线程执行。
+//! 的增量内容流。标签会话只存内存，不跨进程持久化；解析/重组/保存均在后台
+//! 线程执行。
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -55,6 +56,51 @@ fn scroll_zoom_direction(delta: &gpui::ScrollDelta) -> i8 {
         gpui::ScrollDelta::Lines(point) => point.y,
     };
     if y < 0.0 { 1 } else { -1 }
+}
+
+/// 路径比较：分隔符与大小写不敏感（Windows 同一文件可能两种写法）。
+fn same_pdf_path(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().replace('/', "\\").to_lowercase()
+        == b.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+/// 由路径派生标签标题：文件名超过 40 字符截断。
+fn title_from_pdf_path(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+    truncate_title(&name)
+}
+
+fn truncate_title(name: &str) -> String {
+    let mut chars = name.chars();
+    let head: String = chars.by_ref().take(40).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+/// 页码范围展示（1-3,5 形式），用于提取产物标签标题。
+fn format_page_list(pages: &[u32]) -> String {
+    let mut parts = Vec::new();
+    let mut index = 0;
+    while index < pages.len() {
+        let start = pages[index];
+        let mut end = start;
+        while index + 1 < pages.len() && pages[index + 1] == end + 1 {
+            index += 1;
+            end = pages[index];
+        }
+        parts.push(if start == end {
+            start.to_string()
+        } else {
+            format!("{start}-{end}")
+        });
+        index += 1;
+    }
+    parts.join(",")
 }
 
 
@@ -133,13 +179,41 @@ impl OverlayMode {
     }
 }
 
-/// 打开后的 PDF 与其来源信息。
+/// 打开后的 PDF 与其来源信息（`path == None` 表示提取/合并生成的内存文档）。
+#[derive(Clone)]
 struct LoadedPdf {
-    path: PathBuf,
+    path: Option<PathBuf>,
+    bytes: Arc<Vec<u8>>,
     bytes_len: usize,
     doc: PdfDoc,
     /// `AcroForm` 域（无表单为空）。
     fields: Vec<FormField>,
+}
+
+/// 非激活标签的完整工作区快照：切换标签再回来时恢复编辑态与输入值。
+struct PdfWorkspaceState {
+    doc: LoadedPdf,
+    page_index: usize,
+    zoom: f32,
+    overlays: Vec<OverlayItem>,
+    overlay_seq: u64,
+    side_tab: SideTab,
+    overlay_mode: OverlayMode,
+    overlay_text: String,
+    selected_overlay: Option<String>,
+    form_values: BTreeMap<String, String>,
+    status: Option<String>,
+    error: Option<String>,
+}
+
+/// 会话内的 PDF 标签。
+struct PdfTab {
+    id: u64,
+    title: String,
+    path: Option<PathBuf>,
+    dirty: bool,
+    /// 激活标签的 `state` 为 `None`，工作区由视图字段承载；非激活标签持有快照。
+    state: Option<PdfWorkspaceState>,
 }
 
 /// 左栏底部面板：标注 / 表单。
@@ -201,6 +275,18 @@ pub struct PdfEditorView {
     form_selects: HashMap<String, gpui::Entity<SelectState<SearchableVec<String>>>>,
     /// 复选框状态。
     form_checks: HashMap<String, bool>,
+    /// 会话内标签；`active_tab` 指向当前工作区对应的标签。
+    tabs: Vec<PdfTab>,
+    active_tab: Option<u64>,
+    next_tab_id: u64,
+    /// 待确认关闭的脏标签。
+    close_confirm: Option<u64>,
+    /// 「保存并关闭」在保存成功后要关闭的标签。
+    pending_close_after_save: Option<u64>,
+    /// 合并全部标签进行中（防重复触发）。
+    merge_busy: bool,
+    /// 保存进行中（防止并发保存/切换竞态）。
+    saving: bool,
     test_clicks: u32,
     _subs: Vec<Subscription>,
 }
@@ -294,6 +380,13 @@ impl PdfEditorView {
             form_inputs: HashMap::new(),
             form_selects: HashMap::new(),
             form_checks: HashMap::new(),
+            tabs: Vec::new(),
+            active_tab: None,
+            next_tab_id: 1,
+            close_confirm: None,
+            pending_close_after_save: None,
+            merge_busy: false,
+            saving: false,
             test_clicks: 0,
             _subs: vec![edit_sub],
         };
@@ -314,9 +407,10 @@ impl PdfEditorView {
         let bytes = std::fs::read(path).expect("read sample pdf");
         let doc = pdf::load_pdf(&bytes).expect("parse sample pdf");
         let fields = pdf_form::extract_fields(&bytes).unwrap_or_default();
-        self.apply_doc(
+        self.open_loaded(
             LoadedPdf {
-                path: path.to_path_buf(),
+                path: Some(path.to_path_buf()),
+                bytes: Arc::new(bytes.clone()),
                 bytes_len: bytes.len(),
                 doc,
                 fields,
@@ -438,8 +532,9 @@ impl PdfEditorView {
         window: &mut Window,
         cx: &mut Context<ToolView>,
     ) {
-        let path = self.doc.as_ref().expect("doc").path.clone();
-        let bytes = std::fs::read(&path).expect("read pdf");
+        let doc = self.doc.as_ref().expect("doc");
+        let path = doc.path.clone();
+        let bytes = doc.bytes.as_ref().clone();
         let values = self.changed_form_values(cx);
         let bytes = if values.is_empty() {
             bytes
@@ -449,13 +544,18 @@ impl PdfEditorView {
                 .bytes
         };
         let outcome = pdf_overlay::apply_overlays(&bytes, &self.overlays).expect("apply overlays");
-        std::fs::write(&path, &outcome.bytes).expect("write pdf");
+        if let Some(path) = path.as_ref() {
+            std::fs::write(path, &outcome.bytes).expect("write pdf");
+        }
         let doc = pdf::load_pdf(&outcome.bytes).expect("reload pdf");
         let fields = pdf_form::extract_fields(&outcome.bytes).unwrap_or_default();
         self.form_fields = fields.clone();
         self.rebuild_form_widgets(window, cx);
+        self.overlay_edit
+            .update(cx, |state, cx| state.set_value("", window, cx));
         self.doc = Some(LoadedPdf {
             path,
+            bytes: Arc::new(outcome.bytes.clone()),
             bytes_len: outcome.bytes.len(),
             doc,
             fields,
@@ -468,6 +568,74 @@ impl PdfEditorView {
             .min(self.doc.as_ref().map_or(0, |doc| doc.doc.page_count.saturating_sub(1)));
         self.show_page(page, window, cx);
         cx.notify();
+    }
+
+    /// 测试：当前活动文档页面的文本（验证切换标签后内容跟随）。
+    #[cfg(test)]
+    pub(crate) fn test_page_text(&self, cx: &gpui::App) -> String {
+        self.page_text.read(cx).value().to_string()
+    }
+
+    /// 测试：当前标签列表（标题、是否有路径）。
+    #[cfg(test)]
+    pub(crate) fn test_tabs(&self) -> Vec<(String, bool)> {
+        self.tabs
+            .iter()
+            .map(|tab| (tab.title.clone(), tab.path.is_some()))
+            .collect()
+    }
+
+    /// 测试：当前激活文档页数。
+    #[cfg(test)]
+    pub(crate) fn test_active_page_count(&self) -> usize {
+        self.doc.as_ref().map_or(0, |doc| doc.doc.page_count)
+    }
+
+    /// 测试：执行提取（绕开页面操作栏按钮）。
+    #[cfg(test)]
+    pub(crate) fn test_extract(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.page_range
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.extract_range(window, cx);
+    }
+
+    /// 测试：当前激活标签下标。
+    #[cfg(test)]
+    pub(crate) fn test_active_tab(&self) -> Option<usize> {
+        let active = self.active_tab?;
+        self.tabs.iter().position(|tab| tab.id == active)
+    }
+
+    /// 测试：同步打开文件为新标签/复用已有标签。
+    #[cfg(test)]
+    pub(crate) fn test_open_path(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let bytes = std::fs::read(path).expect("read sample pdf");
+        let doc = pdf::load_pdf(&bytes).expect("parse sample pdf");
+        let fields = pdf_form::extract_fields(&bytes).unwrap_or_default();
+        let bytes_len = bytes.len();
+        self.open_loaded(
+            LoadedPdf {
+                path: Some(path.to_path_buf()),
+                bytes: Arc::new(bytes),
+                bytes_len,
+                doc,
+                fields,
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// 测试：当前标签是否存在未保存修改（不依赖 UI 焦点）。
+    #[cfg(test)]
+    pub(crate) fn test_active_dirty(&self, cx: &gpui::App) -> bool {
+        self.active_tab
+            .is_some_and(|id| self.tab_dirty(id, cx))
     }
 
     fn pick_file(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
@@ -490,6 +658,9 @@ impl PdfEditorView {
     }
 
     fn load_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<ToolView>) {
+        if self.saving {
+            return;
+        }
         self.error = None;
         let path = path.to_path_buf();
         self.load_task = Some(cx.spawn_in(window, async move |this, async_cx| {
@@ -500,9 +671,11 @@ impl PdfEditorView {
                     let doc = std::panic::catch_unwind(|| pdf::load_pdf(&bytes))
                         .map_err(|_| "PDF parser panicked".to_string())??;
                     let fields = pdf_form::extract_fields(&bytes).unwrap_or_default();
+                    let bytes_len = bytes.len();
                     Ok::<_, String>(LoadedPdf {
-                        path,
-                        bytes_len: bytes.len(),
+                        path: Some(path),
+                        bytes: Arc::new(bytes),
+                        bytes_len,
                         doc,
                         fields,
                     })
@@ -513,7 +686,7 @@ impl PdfEditorView {
                     return;
                 };
                 match result {
-                    Ok(loaded) => view.apply_doc(loaded, window, cx),
+                    Ok(loaded) => view.open_loaded(loaded, window, cx),
                     Err(error) => {
                         view.error = Some(load_error_text(view.lang, &error));
                         cx.notify();
@@ -523,38 +696,451 @@ impl PdfEditorView {
         }));
     }
 
+    /// 同步打开已解析文档：同路径复用标签并刷新字节，否则追加并激活。
+    fn open_loaded(
+        &mut self,
+        loaded: LoadedPdf,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if self.saving {
+            return;
+        }
+        if let Some(path) = loaded.path.clone()
+            && let Some(existing_id) = self
+                .tabs
+                .iter()
+                .find(|tab| {
+                    tab.path
+                        .as_deref()
+                        .is_some_and(|open| same_pdf_path(open, &path))
+                })
+                .map(|tab| tab.id)
+        {
+            if self.active_tab != Some(existing_id) {
+                self.snapshot_active(cx);
+                self.active_tab = Some(existing_id);
+            }
+            if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == existing_id) {
+                tab.state = None;
+                tab.dirty = false;
+                tab.path.clone_from(&loaded.path);
+            }
+            self.apply_doc(loaded, window, cx);
+            return;
+        }
+        let title = loaded
+            .path
+            .as_deref()
+            .map_or_else(|| "document.pdf".to_string(), title_from_pdf_path);
+        self.add_loaded_tab(title, loaded, window, cx);
+    }
+
+    fn add_loaded_tab(
+        &mut self,
+        title: String,
+        loaded: LoadedPdf,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        self.snapshot_active(cx);
+        let id = self.next_tab_id;
+        self.next_tab_id = self.next_tab_id.wrapping_add(1);
+        self.tabs.push(PdfTab {
+            id,
+            title,
+            path: loaded.path.clone(),
+            dirty: false,
+            state: None,
+        });
+        self.active_tab = Some(id);
+        self.apply_doc(loaded, window, cx);
+    }
+
+    /// 把当前激活工作区存入标签快照并清空活动字段。
+    fn snapshot_active(&mut self, cx: &gpui::App) {
+        let Some(id) = self.active_tab.take() else {
+            return;
+        };
+        let Some(doc) = self.doc.take() else {
+            return;
+        };
+        let form_values = self.form_values(cx);
+        let dirty =
+            !self.overlays.is_empty() || pdf_form::has_changed(&self.form_fields, &form_values);
+        let path = doc.path.clone();
+        let state = PdfWorkspaceState {
+            doc,
+            page_index: self.page_index,
+            zoom: self.zoom,
+            overlays: std::mem::take(&mut self.overlays),
+            overlay_seq: self.overlay_seq,
+            side_tab: self.side_tab,
+            overlay_mode: self.overlay_mode,
+            overlay_text: self.overlay_text.read(cx).value().to_string(),
+            selected_overlay: self.selected_overlay.take(),
+            form_values,
+            status: self.status.take(),
+            error: self.error.take(),
+        };
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.state = Some(state);
+            tab.dirty = dirty;
+            tab.path = path;
+        }
+        self.form_fields.clear();
+        self.form_inputs.clear();
+        self.form_selects.clear();
+        self.form_checks.clear();
+        self.form_initial.clear();
+        self.page_image = None;
+        self.page_index = 0;
+        self.zoom = 1.0;
+        self.overlay_seq = 0;
+        self.overlay_mode = OverlayMode::Select;
+        self.side_tab = SideTab::Overlays;
+        self.render_seq = self.render_seq.wrapping_add(1);
+    }
+
+    /// 切换到指定标签；保存/合并进行中忽略。
+    fn activate_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<ToolView>) {
+        if self.active_tab == Some(id) || self.saving {
+            return;
+        }
+        if !self.tabs.iter().any(|tab| tab.id == id) {
+            return;
+        }
+        self.close_confirm = None;
+        self.snapshot_active(cx);
+        self.restore_tab_by_id(id, window, cx);
+        cx.notify();
+    }
+
+    fn restore_tab_by_id(&mut self, id: u64, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(state) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == id)
+            .and_then(|tab| tab.state.take())
+        else {
+            return;
+        };
+        self.active_tab = Some(id);
+        self.doc = Some(state.doc);
+        if let Some(doc) = self.doc.as_ref() {
+            self.form_fields.clone_from(&doc.fields);
+        }
+        self.rebuild_form_widgets_with_values(window, cx, Some(&state.form_values));
+        self.page_index = state.page_index;
+        self.zoom = state.zoom;
+        self.overlays = state.overlays;
+        self.overlay_seq = state.overlay_seq;
+        self.side_tab = state.side_tab;
+        self.overlay_mode = state.overlay_mode;
+        self.selected_overlay = state.selected_overlay;
+        self.status = state.status;
+        self.error = state.error;
+        self.page_image = None;
+        self.render_seq = self.render_seq.wrapping_add(1);
+        self.overlay_text
+            .update(cx, |input, cx| input.set_value(state.overlay_text, window, cx));
+        let edit_text = self
+            .selected_overlay
+            .as_deref()
+            .and_then(|id| {
+                self.overlays
+                    .iter()
+                    .find(|item| item.id == id)
+                    .filter(|item| matches!(item.kind, OverlayKind::Text | OverlayKind::Note))
+            })
+            .map_or_else(String::new, |item| item.text.clone());
+        self.overlay_edit
+            .update(cx, |input, cx| input.set_value(edit_text, window, cx));
+        let page = self.page_index;
+        self.show_page(page, window, cx);
+    }
+
+    /// 请求关闭标签：脏标签先弹确认条，干净标签直接关闭。
+    fn request_close_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<ToolView>) {
+        if self.saving {
+            return;
+        }
+        if self.tab_dirty(id, cx) {
+            self.close_confirm = Some(id);
+            cx.notify();
+        } else {
+            self.close_tab(id, window, cx);
+        }
+    }
+
+    fn tab_dirty(&self, id: u64, cx: &gpui::App) -> bool {
+        if self.active_tab == Some(id) {
+            !self.overlays.is_empty()
+                || pdf_form::has_changed(&self.form_fields, &self.form_values(cx))
+        } else {
+            self.tabs
+                .iter()
+                .find(|tab| tab.id == id)
+                .is_some_and(|tab| tab.dirty)
+        }
+    }
+
+    fn close_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<ToolView>) {
+        if self.saving {
+            return;
+        }
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return;
+        };
+        let was_active = self.active_tab == Some(id);
+        if self.close_confirm == Some(id) {
+            self.close_confirm = None;
+        }
+        if was_active {
+            self.active_tab = None;
+            self.clear_workspace(window, cx);
+        }
+        self.tabs.remove(index);
+        if was_active && !self.tabs.is_empty() {
+            let next = index.min(self.tabs.len() - 1);
+            let next_id = self.tabs[next].id;
+            self.restore_tab_by_id(next_id, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn cancel_close_confirm(&mut self, cx: &mut Context<ToolView>) {
+        self.close_confirm = None;
+        cx.notify();
+    }
+
+    fn discard_close_confirm(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(id) = self.close_confirm else {
+            return;
+        };
+        self.close_tab(id, window, cx);
+    }
+
+    /// 「保存并关闭」：先切到目标标签（非激活也保留其编辑态），保存成功后关闭。
+    fn save_and_close_confirm(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(id) = self.close_confirm else {
+            return;
+        };
+        if self.saving {
+            return;
+        }
+        if self.active_tab != Some(id) {
+            self.activate_tab(id, window, cx);
+        }
+        if self.active_tab != Some(id) {
+            self.close_confirm = None;
+            cx.notify();
+            return;
+        }
+        self.save_edits_then(window, cx, Some(id));
+    }
+
+    fn clear_workspace(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.doc = None;
+        self.form_fields.clear();
+        self.form_inputs.clear();
+        self.form_selects.clear();
+        self.form_checks.clear();
+        self.form_initial.clear();
+        self.overlays.clear();
+        self.selected_overlay = None;
+        self.overlay_seq = 0;
+        self.overlay_mode = OverlayMode::Select;
+        self.side_tab = SideTab::Overlays;
+        self.page_index = 0;
+        self.zoom = 1.0;
+        self.page_image = None;
+        self.error = None;
+        self.status = None;
+        self.render_seq = self.render_seq.wrapping_add(1);
+        self.overlay_text
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.overlay_edit
+            .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
+    /// 打开内存字节生成的新标签（提取/合并产物；无路径，保存走另存为）。
+    fn open_bytes_tab(
+        &mut self,
+        title: String,
+        bytes: Vec<u8>,
+        success_status: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        let parse_bytes = Arc::new(bytes);
+        self.export_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async move {
+                    let doc = std::panic::catch_unwind(|| pdf::load_pdf(&parse_bytes))
+                        .map_err(|_| "PDF parser panicked".to_string())??;
+                    let fields = pdf_form::extract_fields(&parse_bytes).unwrap_or_default();
+                    let bytes_len = parse_bytes.len();
+                    Ok::<_, String>(LoadedPdf {
+                        path: None,
+                        bytes: parse_bytes,
+                        bytes_len,
+                        doc,
+                        fields,
+                    })
+                })
+                .await;
+            let _ = this.update_in(async_cx, |this, window, cx| {
+                let Some(view) = this.pdf_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(loaded) => {
+                        view.add_loaded_tab(title, loaded, window, cx);
+                        if let Some(status) = success_status {
+                            view.status = Some(status);
+                        }
+                    }
+                    Err(error) => {
+                        view.error = Some(i18n::t_with(
+                            view.lang,
+                            "tools.pdf_editor.pages_op_failed",
+                            &[("message", &error)],
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// 合并全部标签（按 Tab 顺序）为新内存标签。
+    fn merge_all_tabs(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        if self.saving || self.merge_busy {
+            return;
+        }
+        if self.tabs.len() < 2 {
+            self.status = Some(i18n::t(self.lang, "tools.pdf_editor.merge_need_two").to_string());
+            cx.notify();
+            return;
+        }
+        let mut documents = Vec::with_capacity(self.tabs.len());
+        for tab in &self.tabs {
+            if self.active_tab == Some(tab.id) {
+                if let Some(doc) = self.doc.as_ref() {
+                    documents.push(doc.bytes.as_ref().clone());
+                }
+            } else if let Some(state) = tab.state.as_ref() {
+                documents.push(state.doc.bytes.as_ref().clone());
+            }
+        }
+        let count = documents.len();
+        if count < 2 {
+            self.status = Some(i18n::t(self.lang, "tools.pdf_editor.merge_need_two").to_string());
+            cx.notify();
+            return;
+        }
+        self.merge_busy = true;
+        self.error = None;
+        self.export_task = Some(cx.spawn_in(window, async move |this, async_cx| {
+            let result = async_cx
+                .background_executor()
+                .spawn(async move { pdf_edit::merge_documents(&documents) })
+                .await;
+            let _ = this.update_in(async_cx, |this, window, cx| {
+                let Some(view) = this.pdf_mut() else {
+                    return;
+                };
+                view.merge_busy = false;
+                match result {
+                    Ok(bytes) => {
+                        let title = i18n::t(view.lang, "tools.pdf_editor.merge_title").to_string();
+                        let status = i18n::t_with(
+                            view.lang,
+                            "tools.pdf_editor.merge_done",
+                            &[("count", &count.to_string())],
+                        );
+                        view.open_bytes_tab(title, bytes, Some(status), window, cx);
+                    }
+                    Err(error) => {
+                        view.error = Some(i18n::t_with(
+                            view.lang,
+                            "tools.pdf_editor.merge_failed",
+                            &[("message", &error)],
+                        ));
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+        cx.notify();
+    }
+
     fn apply_doc(&mut self, loaded: LoadedPdf, window: &mut Window, cx: &mut Context<ToolView>) {
-        self.form_fields.clone_from(&loaded.fields);
-        self.rebuild_form_widgets(window, cx);
         self.doc = Some(loaded);
+        if let Some(doc) = self.doc.as_ref() {
+            self.form_fields.clone_from(&doc.fields);
+        }
+        self.rebuild_form_widgets_with_values(window, cx, None);
         self.page_index = 0;
         self.zoom = 1.0;
         self.page_image = None;
         self.render_seq = self.render_seq.wrapping_add(1);
+        self.overlays.clear();
+        self.overlay_seq = 0;
+        self.overlay_mode = OverlayMode::Select;
+        self.selected_overlay = None;
+        self.side_tab = SideTab::Overlays;
         self.error = None;
         self.status = None;
+        self.overlay_text
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.overlay_edit
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        if let Some(id) = self.active_tab
+            && let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id)
+        {
+            tab.state = None;
+            tab.dirty = false;
+            tab.path = self.doc.as_ref().and_then(|doc| doc.path.clone());
+        }
         self.show_page(0, window, cx);
         cx.notify();
     }
 
     /// 按当前表单域重建输入控件与初始值。
+    #[cfg(test)]
     fn rebuild_form_widgets(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.rebuild_form_widgets_with_values(window, cx, None);
+    }
+
+    /// 按当前表单域重建输入控件；`saved` 给出时恢复标签切换前的值。
+    fn rebuild_form_widgets_with_values(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+        saved: Option<&BTreeMap<String, String>>,
+    ) {
         self.form_inputs.clear();
         self.form_selects.clear();
         self.form_checks.clear();
         self.form_initial = pdf_form::initial_values(&self.form_fields);
         for field in &self.form_fields {
+            let value = saved
+                .and_then(|values| values.get(&field.name).cloned())
+                .or_else(|| self.form_initial.get(&field.name).cloned())
+                .unwrap_or_else(|| field.value.clone());
             match field.kind {
                 FieldKind::Text => {
                     let input = cx.new(|cx| InputState::new(window, cx));
                     input.update(cx, |state, cx| {
-                        state.set_value(field.value.clone(), window, cx);
+                        state.set_value(value.clone(), window, cx);
                     });
                     self.form_inputs.insert(field.name.clone(), input);
                 }
                 FieldKind::Checkbox => {
-                    self.form_checks
-                        .insert(field.name.clone(), field.checked == Some(true));
+                    self.form_checks.insert(field.name.clone(), value == "true");
                 }
                 FieldKind::Radio | FieldKind::Dropdown | FieldKind::OptionList
                     if !field.options.is_empty() =>
@@ -562,7 +1148,8 @@ impl PdfEditorView {
                     let selected = field
                         .options
                         .iter()
-                        .position(|option| *option == field.value)
+                        .position(|option| *option == value)
+                        .or_else(|| field.options.iter().position(|option| *option == field.value))
                         .map(|row| IndexPath::default().row(row));
                     let options = field.options.clone();
                     let select = cx.new(|cx| {
@@ -655,7 +1242,7 @@ impl PdfEditorView {
             return;
         };
         let index = self.page_index;
-        let path = doc.path.clone();
+        let bytes = doc.bytes.clone();
         // 放大后提高栅格化倍率，但夹在上限，避免 3× 预览生成超大位图。
         let scale = f32::mul_add(self.zoom, 1.5, 0.0).clamp(0.75, 3.0);
         self.render_seq = self.render_seq.wrapping_add(1);
@@ -664,8 +1251,7 @@ impl PdfEditorView {
             let result = async_cx
                 .background_executor()
                 .spawn(async move {
-                    let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
-                    pdf_render::render_page_png(&bytes, index, scale)
+                    pdf_render::render_page_png(bytes.as_ref(), index, scale)
                 })
                 .await;
             let _ = this.update_in(async_cx, |this, _window, cx| {
@@ -780,22 +1366,26 @@ impl PdfEditorView {
             1 => 2.0,
             _ => 3.0,
         };
-        let stem = doc.path.file_stem().map_or_else(
-            || "document".to_string(),
-            |stem| stem.to_string_lossy().into_owned(),
-        );
+        let stem = doc
+            .path
+            .as_deref()
+            .and_then(Path::file_stem)
+            .map_or_else(
+                || "document".to_string(),
+                |stem| stem.to_string_lossy().into_owned(),
+            );
         let folder = rfd::FileDialog::new().pick_folder();
         let Some(folder) = folder else {
             return;
         };
-        let path = doc.path.clone();
+        let bytes = doc.bytes.clone();
         self.error = None;
         self.export_task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let result = async_cx
                 .background_executor()
                 .spawn(async move {
-                    let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
-                    let rendered = pdf_render::render_pages(&bytes, &pages, scale, format)?;
+                    let rendered =
+                        pdf_render::render_pages(bytes.as_ref(), &pages, scale, format)?;
                     for page in &rendered {
                         let name = pdf_render::export_file_name(&stem, page.page, format);
                         std::fs::write(folder.join(name), &page.bytes)
@@ -830,7 +1420,7 @@ impl PdfEditorView {
         }));
     }
 
-    /// 按页码范围提取页为新 PDF。
+    /// 按页码范围提取页为新 PDF，产物以无路径新标签承载（原标签不动）。
     fn extract_range(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
         let Some(doc) = self.doc.as_ref() else {
             self.status = Some(i18n::t(self.lang, "tools.pdf_editor.pages_empty_doc").to_string());
@@ -845,18 +1435,22 @@ impl PdfEditorView {
             cx.notify();
             return;
         };
-        let source = doc.path.clone();
-        let stem = doc.path.file_stem().map_or_else(
-            || "document".to_string(),
-            |stem| stem.to_string_lossy().into_owned(),
-        );
-        let selected = pages.clone();
+        let source = doc.bytes.clone();
+        let stem = doc
+            .path
+            .as_deref()
+            .and_then(Path::file_stem)
+            .map_or_else(
+                || "document".to_string(),
+                |stem| stem.to_string_lossy().into_owned(),
+            );
+        let title = format!("{stem}-{}.pdf", format_page_list(&pages));
+        let selected_count = pages.len();
         self.export_task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let result = async_cx
                 .background_executor()
                 .spawn(async move {
-                    let bytes = std::fs::read(&source).map_err(|error| error.to_string())?;
-                    pdf_edit::extract_pages(&bytes, &selected)
+                    pdf_edit::extract_pages(source.as_ref(), &pages)
                 })
                 .await;
             let _ = this.update_in(async_cx, |this, window, cx| {
@@ -868,15 +1462,9 @@ impl PdfEditorView {
                         let status = i18n::t_with(
                             view.lang,
                             "tools.pdf_editor.pages_extract_done",
-                            &[("pages", &pages.len().to_string())],
+                            &[("pages", &selected_count.to_string())],
                         );
-                        view.save_generated_pdf(
-                            bytes,
-                            format!("{stem}-pages.pdf"),
-                            status,
-                            window,
-                            cx,
-                        );
+                        view.open_bytes_tab(title, bytes, Some(status), window, cx);
                     }
                     Err(error) => {
                         view.error = Some(i18n::t_with(
@@ -898,11 +1486,15 @@ impl PdfEditorView {
             cx.notify();
             return;
         };
-        let current = doc.path.clone();
-        let stem = doc.path.file_stem().map_or_else(
-            || "document".to_string(),
-            |stem| stem.to_string_lossy().into_owned(),
-        );
+        let current = doc.bytes.clone();
+        let stem = doc
+            .path
+            .as_deref()
+            .and_then(Path::file_stem)
+            .map_or_else(
+                || "document".to_string(),
+                |stem| stem.to_string_lossy().into_owned(),
+            );
         let picked = rfd::FileDialog::new()
             .add_filter("PDF", &["pdf"])
             .pick_files();
@@ -918,7 +1510,7 @@ impl PdfEditorView {
                 .background_executor()
                 .spawn(async move {
                     let mut documents = Vec::with_capacity(paths.len() + 1);
-                    documents.push(std::fs::read(&current).map_err(|error| error.to_string())?);
+                    documents.push(current.as_ref().clone());
                     for path in &paths {
                         documents.push(std::fs::read(path).map_err(|error| error.to_string())?);
                     }
@@ -1067,8 +1659,22 @@ impl PdfEditorView {
         cx.notify();
     }
 
-    /// 把标注写入原文件：后台叠加内容流 → 写盘 → 重新解析并清空列表。
+    /// 保存当前标签的标注与表单：有路径覆盖写回，无路径走另存为。
     fn save_edits(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        self.save_edits_then(window, cx, None);
+    }
+
+    /// 保存；`close_after` 给出时保存成功后关闭该标签（「保存并关闭」）。
+    #[allow(clippy::too_many_lines)] // 单条保存链路，拆分会割裂错误/状态回填顺序
+    fn save_edits_then(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+        close_after: Option<u64>,
+    ) {
+        if self.saving || self.merge_busy {
+            return;
+        }
         let Some(doc) = self.doc.as_ref() else {
             self.error = Some(i18n::t(self.lang, "tools.pdf_editor.no_doc").to_string());
             cx.notify();
@@ -1077,19 +1683,41 @@ impl PdfEditorView {
         let values = self.changed_form_values(cx);
         let form_dirty = !values.is_empty();
         if self.overlays.is_empty() && !form_dirty {
+            self.pending_close_after_save = None;
             self.status = Some(i18n::t(self.lang, "tools.pdf_editor.no_overlays").to_string());
             cx.notify();
             return;
         }
-        let path = doc.path.clone();
-        let read_path = path.clone();
+        let source_path = doc.path.clone();
+        let source = doc.bytes.clone();
+        let tab_title = self
+            .tabs
+            .iter()
+            .find(|tab| Some(tab.id) == self.active_tab)
+            .map_or_else(|| "document.pdf".to_string(), |tab| tab.title.clone());
         let items = self.overlays.clone();
+        let target_path = if let Some(path) = source_path {
+            path
+        } else {
+            let Some(picked) = rfd::FileDialog::new()
+                .add_filter("PDF", &["pdf"])
+                .set_file_name(tab_title)
+                .save_file()
+            else {
+                self.pending_close_after_save = None;
+                return;
+            };
+            picked
+        };
+        let write_path = target_path.clone();
+        self.saving = true;
+        self.pending_close_after_save = close_after;
         self.error = None;
         self.save_task = Some(cx.spawn_in(window, async move |this, async_cx| {
             let result = async_cx
                 .background_executor()
                 .spawn(async move {
-                    let bytes = std::fs::read(&read_path).map_err(|error| error.to_string())?;
+                    let bytes = source.as_ref().clone();
                     let (bytes, form_errors) = if form_dirty {
                         let outcome = pdf_form::apply_values(&bytes, &values)?;
                         (outcome.bytes, outcome.errors)
@@ -1102,27 +1730,46 @@ impl PdfEditorView {
                         let outcome = pdf_overlay::apply_overlays(&bytes, &items)?;
                         (outcome.bytes, outcome.errors)
                     };
-                    std::fs::write(&read_path, &bytes).map_err(|error| error.to_string())?;
+                    std::fs::write(&write_path, &bytes).map_err(|error| error.to_string())?;
                     let doc = pdf::load_pdf(&bytes)?;
                     let fields = pdf_form::extract_fields(&bytes).unwrap_or_default();
-                    Ok::<_, String>((doc, fields, bytes.len(), form_errors, overlay_errors))
+                    Ok::<_, String>((
+                        Arc::new(bytes),
+                        doc,
+                        fields,
+                        form_errors,
+                        overlay_errors,
+                    ))
                 })
                 .await;
             let _ = this.update_in(async_cx, |this, window, cx| {
                 let Some(view) = this.pdf_mut() else {
                     return;
                 };
+                view.saving = false;
+                let pending_close = view.pending_close_after_save.take();
                 match result {
-                    Ok((doc, fields, bytes_len, form_errors, overlay_errors)) => {
-                        view.form_fields.clone_from(&fields);
-                        view.rebuild_form_widgets(window, cx);
+                    Ok((bytes, doc, fields, form_errors, overlay_errors)) => {
+                        let bytes_len = bytes.len();
                         view.doc = Some(LoadedPdf {
-                            path,
+                            path: Some(target_path.clone()),
+                            bytes,
                             bytes_len,
                             doc,
                             fields,
                         });
+                        if let Some(doc) = view.doc.as_ref() {
+                            view.form_fields.clone_from(&doc.fields);
+                        }
+                        view.rebuild_form_widgets_with_values(window, cx, None);
+                        if let Some(id) = view.active_tab
+                            && let Some(tab) = view.tabs.iter_mut().find(|tab| tab.id == id)
+                        {
+                            tab.path = Some(target_path);
+                            tab.dirty = false;
+                        }
                         view.overlays.clear();
+                        view.overlay_seq = 0;
                         view.selected_overlay = None;
                         view.overlay_edit
                             .update(cx, |state, cx| state.set_value("", window, cx));
@@ -1150,6 +1797,11 @@ impl PdfEditorView {
                             messages.join(" · ")
                         });
                         view.error = None;
+                        if let Some(id) = pending_close
+                            && view.active_tab == Some(id)
+                        {
+                            view.close_tab(id, window, cx);
+                        }
                     }
                     Err(error) => {
                         view.error = Some(i18n::t_with(
@@ -1162,6 +1814,7 @@ impl PdfEditorView {
                 cx.notify();
             });
         }));
+        cx.notify();
     }
 
     fn export_text(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
@@ -1171,10 +1824,14 @@ impl PdfEditorView {
             return;
         };
         let text = pdf::export_text(&doc.doc);
-        let default_name = doc.path.file_stem().map_or_else(
-            || "document".to_string(),
-            |stem| stem.to_string_lossy().into_owned(),
-        );
+        let default_name = doc
+            .path
+            .as_deref()
+            .and_then(Path::file_stem)
+            .map_or_else(
+                || "document".to_string(),
+                |stem| stem.to_string_lossy().into_owned(),
+            );
         let picked = rfd::FileDialog::new()
             .add_filter("Text", &["txt"])
             .set_file_name(format!("{default_name}.txt"))
@@ -1218,11 +1875,359 @@ impl PdfEditorView {
         }));
     }
 
+    /// 多文档标签栏（28px）：文件图标、标题、dirty 圆点/关闭、合并全部、打开。
+    #[allow(clippy::too_many_lines)] // 单一标签栏视图树
+    fn tab_bar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let mut scroll = div()
+            .id("pdf-doc-tabs-scroll")
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .items_stretch()
+            .overflow_x_scroll();
+        for (index, tab) in self.tabs.iter().enumerate() {
+            let active = self.active_tab == Some(tab.id);
+            let dirty = self.tab_dirty(tab.id, cx);
+            let tab_id = tab.id;
+            let close_id = tab.id;
+            let title = tab.title.clone();
+            let close_label =
+                i18n::t_with(lang, "tools.pdf_editor.close_tab_aria", &[("title", &title)]);
+            let group = gpui::SharedString::from(format!("pdf-tab-{}", tab.id));
+            let dot_group = group.clone();
+            let close_group = group.clone();
+            let mut item = div()
+                .id(gpui::SharedString::from(format!("pdf-doc-tab-{index}")))
+                .test_support()
+                .group(group)
+                .relative()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(6.))
+                .min_w(px(120.))
+                .max_w(px(208.))
+                .h_full()
+                .px(px(12.))
+                .border_r_1()
+                .border_color(theme.border)
+                .text_size(px(12.))
+                .text_color(if active {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
+                .when(active, |this| this.bg(theme.popover))
+                .when(!active, |this| {
+                    this.bg(theme.background)
+                        .hover(move |style| style.bg(theme.accent))
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                    if let Some(view) = this.pdf_mut() {
+                        view.activate_tab(tab_id, window, cx);
+                    }
+                }))
+                .child(
+                    Icon::empty()
+                        .path(crate::ui::icon_path("file-text"))
+                        .size(px(14.))
+                        .text_color(if active {
+                            theme.primary
+                        } else {
+                            theme.muted_foreground.opacity(0.7)
+                        }),
+                )
+                .child(div().min_w_0().flex_1().truncate().child(title))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .size(px(16.))
+                        .when(dirty, |this| {
+                            this.child(
+                                div()
+                                    .id(gpui::SharedString::from(format!(
+                                        "pdf-doc-tab-dirty-{index}"
+                                    )))
+                                    .test_support()
+                                    .size(px(8.))
+                                    .rounded_full()
+                                    .bg(theme.primary)
+                                    .group_hover(dot_group, |style| style.opacity(0.0)),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id(gpui::SharedString::from(format!(
+                                    "pdf-doc-tab-close-{index}"
+                                )))
+                                .test_support()
+                                .role(gpui::Role::Button)
+                                .aria_label(close_label)
+                                .absolute()
+                                .size(px(16.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(3.))
+                                .text_color(theme.muted_foreground)
+                                .opacity(0.0)
+                                .group_hover(close_group, |style| style.opacity(1.0))
+                                .hover(move |style| {
+                                    style.bg(theme.danger).text_color(theme.danger_foreground)
+                                })
+                                .on_click(cx.listener(
+                                    move |this: &mut ToolView, _, window, cx| {
+                                        cx.stop_propagation();
+                                        if let Some(view) = this.pdf_mut() {
+                                            view.request_close_tab(close_id, window, cx);
+                                        }
+                                    },
+                                ))
+                                .child(
+                                    Icon::empty()
+                                        .path(crate::ui::icon_path("x"))
+                                        .size(px(12.)),
+                                ),
+                        ),
+                );
+            if active {
+                item = item.child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(3.))
+                        .bg(theme.primary),
+                );
+            }
+            scroll = scroll.child(item);
+        }
+        let merge_disabled = self.tabs.len() < 2 || self.merge_busy;
+        let merge_button = tab_icon_button(
+            "pdf-merge-all",
+            "combine",
+            i18n::t(lang, "tools.pdf_editor.merge"),
+            merge_disabled,
+            cx,
+            cx.listener(|this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.pdf_mut() {
+                    view.merge_all_tabs(window, cx);
+                }
+            }),
+        );
+        let open_button = tab_icon_button(
+            "pdf-open-more",
+            "folder-open",
+            i18n::t(lang, "tools.pdf_editor.open"),
+            false,
+            cx,
+            cx.listener(|this: &mut ToolView, _, window, cx| {
+                if let Some(view) = this.pdf_mut() {
+                    view.pick_file(window, cx);
+                }
+            }),
+        );
+        div()
+            .id("pdf-doc-tabs")
+            .test_support()
+            .flex()
+            .flex_shrink_0()
+            .h(px(28.))
+            .items_stretch()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .child(scroll)
+            .child(merge_button)
+            .child(open_button)
+            .into_any_element()
+    }
+
+    /// 脏标签关闭确认浮层：取消 / 不保存关闭 / 保存并关闭。
+    #[allow(clippy::too_many_lines)] // 单一浮层视图树
+    fn close_confirm_overlay(&self, lang: Lang, cx: &Context<ToolView>) -> Option<AnyElement> {
+        let id = self.close_confirm?;
+        let tab = self.tabs.iter().find(|tab| tab.id == id)?;
+        let theme = cx.theme();
+        let title = i18n::t_with(
+            lang,
+            "tools.pdf_editor.close_confirm_title",
+            &[("title", &tab.title)],
+        );
+        let saving = self.saving;
+        let hover_bg = theme.accent;
+        let tint_del = theme.danger.opacity(0.1);
+        let ink_del = theme.danger;
+        let fill_ok = theme.primary;
+        let ink_ok = theme.primary_foreground;
+        Some(
+            div()
+                .id("pdf-close-confirm-layer")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(
+                    div()
+                        .id("pdf-close-confirm-backdrop")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this: &mut ToolView, _, _, cx| {
+                                if let Some(view) = this.pdf_mut() {
+                                    view.cancel_close_confirm(cx);
+                                }
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("pdf-doc-close-dialog")
+                        .test_support()
+                        .absolute()
+                        .top(px(30.))
+                        .right(px(8.))
+                        .w(px(240.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.popover)
+                        .shadow(crate::theme::palette_shadow())
+                        .p(px(12.))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme.foreground)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(theme.muted_foreground)
+                                .child(i18n::t(lang, "tools.pdf_editor.close_confirm_desc")),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap(px(4.))
+                                .pt(px(6.))
+                                .child(
+                                    div()
+                                        .id("pdf-doc-close-dialog-cancel")
+                                        .test_support()
+                                        .role(gpui::Role::Button)
+                                        .flex()
+                                        .h(px(28.))
+                                        .items_center()
+                                        .rounded(px(6.))
+                                        .border_1()
+                                        .border_color(theme.border)
+                                        .px(px(10.))
+                                        .text_size(px(12.))
+                                        .text_color(theme.foreground)
+                                        .cursor_pointer()
+                                        .hover(move |style| style.bg(hover_bg))
+                                        .on_click(cx.listener(
+                                            |this: &mut ToolView, _, _, cx| {
+                                                if let Some(view) = this.pdf_mut() {
+                                                    view.cancel_close_confirm(cx);
+                                                }
+                                            },
+                                        ))
+                                        .child(i18n::t(lang, "tools.pdf_editor.cancel")),
+                                )
+                                .child(
+                                    div()
+                                        .id("pdf-doc-close-dialog-discard")
+                                        .test_support()
+                                        .role(gpui::Role::Button)
+                                        .flex()
+                                        .h(px(28.))
+                                        .items_center()
+                                        .rounded(px(6.))
+                                        .px(px(10.))
+                                        .text_size(px(12.))
+                                        .text_color(ink_del)
+                                        .when(!saving, |this| {
+                                            this.cursor_pointer().hover(move |style| {
+                                                style
+                                                    .bg(tint_del)
+                                                    .text_color(ink_del)
+                                            })
+                                        })
+                                        .when(saving, |this| this.opacity(0.5))
+                                        .on_click(cx.listener(
+                                            move |this: &mut ToolView, _, window, cx| {
+                                                if let Some(view) = this.pdf_mut() {
+                                                    view.discard_close_confirm(window, cx);
+                                                }
+                                            },
+                                        ))
+                                        .child(i18n::t(
+                                            lang,
+                                            "tools.pdf_editor.unsaved_discard",
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .id("pdf-doc-close-dialog-save")
+                                        .test_support()
+                                        .role(gpui::Role::Button)
+                                        .flex()
+                                        .h(px(28.))
+                                        .items_center()
+                                        .rounded(px(6.))
+                                        .bg(fill_ok)
+                                        .px(px(10.))
+                                        .text_size(px(12.))
+                                        .text_color(ink_ok)
+                                        .when(!saving, |this| {
+                                            this.cursor_pointer().hover(move |style| {
+                                                style.bg(fill_ok.opacity(0.9))
+                                            })
+                                        })
+                                        .when(saving, |this| this.opacity(0.5))
+                                        .on_click(cx.listener(
+                                            move |this: &mut ToolView, _, window, cx| {
+                                                if let Some(view) = this.pdf_mut() {
+                                                    view.save_and_close_confirm(window, cx);
+                                                }
+                                            },
+                                        ))
+                                        .child(i18n::t(
+                                            lang,
+                                            "tools.pdf_editor.unsaved_save_close",
+                                        )),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// 渲染工具页。
     #[allow(clippy::too_many_lines, clippy::option_if_let_else)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
         let toolbar = self.toolbar(lang, cx);
+        let tab_bar = self.tab_bar(lang, cx);
 
         let body = if let Some(doc) = self.doc.as_ref() {
             let page_list = self.page_list(cx);
@@ -1391,6 +2396,8 @@ impl PdfEditorView {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .relative()
+            .child(tab_bar)
             .child(toolbar);
         if let Some(page_ops) = page_ops {
             root = root.child(page_ops);
@@ -1412,19 +2419,21 @@ impl PdfEditorView {
                     .child(status.to_string()),
             );
         }
-        root.child(body)
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .px(px(12.))
-                    .py(px(4.))
-                    .text_size(px(11.))
-                    .text_color(theme.muted_foreground)
-                    .child(i18n::t(lang, "tools.pdf_editor.editor_hint")),
-            )
-            .into_any_element()
+        root = root.child(body).child(
+            div()
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(theme.border)
+                .px(px(12.))
+                .py(px(4.))
+                .text_size(px(11.))
+                .text_color(theme.muted_foreground)
+                .child(i18n::t(lang, "tools.pdf_editor.editor_hint")),
+        );
+        if let Some(overlay) = self.close_confirm_overlay(lang, cx) {
+            root = root.child(overlay);
+        }
+        root.into_any_element()
     }
 
     fn toolbar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
@@ -2158,7 +3167,7 @@ impl PdfEditorView {
                 "pdf-save-overlays",
                 i18n::t(lang, "tools.pdf_editor.save"),
                 Some("save"),
-                self.overlays.is_empty() && !self.form_dirty(cx),
+                self.saving || (self.overlays.is_empty() && !self.form_dirty(cx)),
                 cx,
                 cx.listener(|this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.pdf_mut() {
@@ -2213,6 +3222,47 @@ fn zoom_button(
             .on_click(on_click);
     }
 
+    button.into_any_element()
+}
+
+/// 标签栏右端的 28px 图标按钮（合并全部 / 打开）。
+fn tab_icon_button(
+    id: &'static str,
+    icon: &'static str,
+    label: impl Into<gpui::SharedString>,
+    disabled: bool,
+    cx: &gpui::App,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let hover_bg = theme.accent;
+    let label = label.into();
+    let mut button = div()
+        .id(id)
+        .test_support()
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .flex()
+        .size(px(28.))
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .text_color(muted)
+        .child(
+            Icon::empty()
+                .path(crate::ui::icon_path(icon))
+                .size(px(14.))
+                .text_color(muted),
+        );
+    if disabled {
+        button = button.opacity(0.5);
+    } else {
+        button = button
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .on_click(on_click);
+    }
     button.into_any_element()
 }
 
