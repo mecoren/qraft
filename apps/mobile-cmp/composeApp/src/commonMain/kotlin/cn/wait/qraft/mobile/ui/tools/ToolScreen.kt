@@ -79,21 +79,64 @@ fun ToolHost(state: QraftState, strings: Strings, tool: ToolSpec) {
             modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 10.dp),
         )
         Spacer(Modifier.height(2.dp))
-        QraftCard {
-            Text(
-                text = strings.t("该工具正在迁移中", "This tool is being ported"),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = strings.t(
-                    "移动端将逐步对齐桌面端功能，当前版本先完成框架与目录。",
-                    "Mobile parity is being implemented incrementally; this build ships the shell and catalog first.",
-                ),
-                fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onBackgroundVariant,
-            )
+        when (tool.id) {
+            "base64_codec" -> Base64ToolScreen()
+            "gzip_codec" -> GzipToolScreen()
+            "html_codec" -> HtmlToolScreen()
+            "jwt_parser" -> JwtToolScreen()
+            "basic_auth_generator" -> BasicAuthToolScreen()
+            "certificate_decoder" -> CertificateToolScreen()
+            "public_key_decoder" -> PublicKeyToolScreen()
+            "aes_crypto" -> AesToolScreen()
+            "cron_parser" -> CronToolScreen()
+            "ipv4_subnet_calculator" -> Ipv4ToolScreen()
+            "ip_parser" -> IpParserToolScreen()
+            "json_csv_converter" -> JsonCsvToolScreen()
+            "timestamp_converter" -> TimestampToolScreen()
+            "number_base_converter" -> NumberBaseToolScreen()
+            "json_array_table" -> JsonArrayTableToolScreen()
+            "color_converter" -> ColorToolScreen()
+            "json_formatter" -> JsonFormatterToolScreen()
+            "sql_formatter" -> SqlFormatterToolScreen()
+            "xml_formatter" -> XmlFormatterToolScreen()
+            "yaml_formatter" -> YamlFormatterToolScreen()
+            "toml_formatter" -> TomlFormatterToolScreen()
+            "json_minifier" -> TextProcessorToolScreen()
+            "text_compare" -> TextCompareToolScreen()
+            "list_comparer" -> ListComparerToolScreen()
+            "duplicate_detector" -> DuplicateDetectorToolScreen()
+            "markdown_editor" -> MarkdownToolScreen()
+            "hash_calculator" -> HashToolScreen()
+            "hmac_generator" -> HmacToolScreen()
+            "lorem_ipsum" -> LoremToolScreen()
+            "password_generator" -> PasswordToolScreen()
+            "uuid_generator" -> UuidToolScreen()
+            "ulid_generator" -> UlidToolScreen()
+            "nanoid_generator" -> NanoIdToolScreen()
+            "otp_generator" -> OtpToolScreen()
+            "regex_tester" -> RegexToolScreen()
+            "xml_xsd_tester" -> XmlXsdToolScreen()
+            else -> PlaceholderTool(strings)
         }
+    }
+}
+
+@Composable
+private fun PlaceholderTool(strings: Strings) {
+    QraftCard {
+        Text(
+            text = strings.t("该工具正在迁移中", "This tool is being ported"),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Text(
+            text = strings.t(
+                "移动端将逐步对齐桌面端功能，当前版本先完成框架与目录。",
+                "Mobile parity is being implemented incrementally; this build ships the shell and catalog first.",
+            ),
+            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onBackgroundVariant,
+        )
     }
 }
 

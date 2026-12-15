@@ -494,7 +494,7 @@ object CronParser {
                 true
             }
             if (monthMatches && dateMatches && local.hour in hours && local.minute in minutes) {
-                runs.add(local.toString().replace('T', ' ').take(19))
+                runs.add(TimestampEngine.format(local))
             }
             iterations++
         }
