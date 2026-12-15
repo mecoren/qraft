@@ -580,7 +580,7 @@ impl PdfEditorView {
         let mut values = BTreeMap::new();
         for field in &self.form_fields {
             let value = match field.kind {
-                FieldKind::Button => continue,
+                FieldKind::Button | FieldKind::Signature => continue,
                 FieldKind::Checkbox => {
                     if self.form_checks.get(&field.name).copied().unwrap_or(false) {
                         "true".to_string()
@@ -2027,7 +2027,7 @@ impl PdfEditorView {
                     .into_any_element()
             } else {
                 match field.kind {
-                    FieldKind::Button => div()
+                    FieldKind::Button | FieldKind::Signature => div()
                         .text_size(px(11.))
                         .text_color(theme.muted_foreground)
                         .child("—")
