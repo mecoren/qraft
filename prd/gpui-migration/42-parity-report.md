@@ -1,7 +1,7 @@
-# 双壳对齐度报告（2026-12-15 · 第三十一轮）
+# 双壳对齐度报告（2026-12-15 · 第三十二轮）
 
 > 生成方式：`node scripts/check-gpui-parity.mjs`（CI `gpui-windows` job、release `audit` job 与每周 `gpui-parity.yml` 同步执行）
-> 基线：`main` @ `42a6074` + 第三十一轮改动
+> 基线：`main` @ `b4ca00d`（gpui-kit 1.0.0 / 官方 gpui 0.3.0）+ 第三十二轮改动
 > 环境：Windows 11 x64 · Rust 1.100 · Node 24 · pnpm 9
 
 ## 1. 自动校验结果
@@ -24,8 +24,10 @@
 | 14 | 侧栏键盘与菜单提示契约 | ✓ 方向键导航 + 搜索框 Down + 菜单快捷键提示 + 菜单期间 Tooltip 抑制 |
 | 15 | PDF 编辑契约 | ✓ 标注写入/放置 + 表单读写/面板 + 页面转图片 |
 | 16 | PDF 缩放与 xlsx 编辑契约 | ✓ 50–300% 步进/滚轮 + xlsx 内联编辑/导出 |
+| 17 | GPUI Kit 1.0 锁版契约 | ✓ `=1.0.0` / 官方 gpui 0.3.0 / ratex-gpui 本地补丁 / rem 字号档位 / `CAP-UPSTREAM-01` 登记 |
+| 18 | PDF / Office 多文档契约 | ✓ 标签栏 + 关闭确认 + 提取/合并新标签 + 每文档编辑态 |
 
-结论：**16/16 通过**（第三十一轮新增「PDF 缩放与 xlsx 编辑契约」）。
+结论：**18/18 通过**（第三十二轮新增「GPUI Kit 1.0 锁版契约」「PDF / Office 多文档契约」）。
 
 ### 功能覆盖快照
 
@@ -33,7 +35,7 @@
 | ---- | ---- | ---- |
 | 工具注册（Tauri 目录 ↔ GPUI） | 46 / 46，0 cut | `check-gpui-tools.mjs` |
 | 能力台账行数 | 1267 | `check-gpui-ledger.mjs` |
-| 已实现 / 降级 / 砍掉 | 664 / 402 / 201 | 同上；降级与砍掉均有 CAP/DIFF 登记 |
+| 已实现 / 降级 / 砍掉 | 667 / 403 / 197 | 同上；降级与砍掉均有 CAP/DIFF 登记 |
 
 > 机器生成的完整报告由 `node scripts/gpui-parity-report.mjs` 产出（版本、commit、
 > 校验输出、台账分布、发版链路、已知边界），每周一随 workflow 写入 job summary 并保留
@@ -69,6 +71,17 @@
 | xlsx 单元格编辑 | `OfficeEditor.tsx`：单元格 input、首格落格克隆编辑矩阵、2000 行/100 列上限 | `office_editor.rs`：点击单元格复用单个 `Input` 原位编辑；`edit_sheets` 按表惰性克隆；截断表只读；切换工作表保留编辑 |
 | xlsx 导出 | 编辑矩阵导出新 xlsx | `merge_edits` 覆盖工作簿副本后导出全部工作表；原文件不动；CSV 导出同样采用编辑值；calamine 回读断言 |
 | 回归 | — | 2 个缩放纯函数用例 + 1 个缩放无头用例（按钮/滚轮/上下界/预览变宽）+ 2 个 xlsx 无头用例 + 2 个合并单测；parity 第 16 项 |
+
+## 2.4 第三十二轮 GPUI Kit 1.0 收口与 PDF / Office 多文档（已交付）
+
+| 能力 | Tauri / Argus 基准 | GPUI 本轮结果 |
+| ---- | ------------------ | ------------- |
+| 框架版本 | Argus 钉 `gpui-kit 0.12.0` + `gpui-pre 0.3.15` 本地补丁 | 保持上一提交的 `gpui-kit = =1.0.0`（官方 `gpui 0.3.0`）；`ratex-gpui 0.4.2` 改接官方 gpui 的本地补丁；`CAP-UPSTREAM-01` 登记未迁移的 Argus 私有补丁（悬停原地填充、`LiveTransform` 绘制期变换、content zoom） |
+| 字号档位 | Tauri rem 14–22px / Argus content zoom | 根插件 rem 基准改读 `font_scale_factor`（`16 × scale`），`set_fonts` 后帧准备阶段不再重置为 16；theme.font_size 同步；无头用例锁定 |
+| PDF 多文档 | `pdfDocsStore` + `PdfEditor.tsx`：Tab 栏、同路径复用刷新、关闭确认三选、合并全部、提取新标签 | `pdf_editor.rs`：`PdfTab`/`PdfWorkspaceState` 会话快照；`pdf-doc-tabs` 28px 标签栏（文件图标/标题/dirty 圆点/关闭/合并全部/打开）；`pdf-doc-close-dialog` 三选确认；提取/合并进入无路径新标签；写路径全改内存字节；保存并关闭成功后才移除 |
+| Office 多文档 | `officeDocsStore` + `OfficeEditor.tsx`：Tab 栏、同路径复用刷新、关闭跳相邻、每文档编辑 | `office_editor.rs`：`OfficeTab`/`OfficeSnapshot`；`office-doc-tabs` 标签栏（kind 图标/标题/关闭/打开）；同路径（分隔符/大小写不敏感）复用刷新；切标签保留 xlsx 编辑矩阵与 Word 编辑实体；关闭激活相邻 |
+| About / 能力口径 | Tauri About 能力边界 | `GPUI (gpui-kit 1.0)`；中英能力文案补充多文档；PORTABLE-README/00/04/three-shell 口径同步 |
+| 回归 | — | 字号档位无头 1 例；PDF 多标签 UI 2 例（含关闭确认/保存并关闭/提取/合并）；Office 多标签 UI 1 例；parity 第 17/18 项 |
 
 ## 2.1 第二十八轮写路径与 Argus 工艺（已交付）
 
@@ -145,7 +158,7 @@
 - GPUI 侧偏好修改不回写 Tauri `localStorage`（单向导出，已写入 PORTABLE-README）。
 - GPUI 便携归档与未签名 Windows 安装器已进入 release 流水线；代码签名与公证仍未进入，Windows 自动更新复用 Tauri 的 `latest.json` 与 NSIS 验签链路。
 - 发版工作流首次真实执行需下一次 tag 验证（六平台矩阵、Windows NSIS 安装器、`publish-extras`、校验和）；`windows-11-arm` runner 不可用时回退 windows-2022 交叉编译。
-- `gpui-kit` 1.0.0 与 0.13.0 已发布；1.0.0 切换到官方 GPUI 0.3.0 crate，Argus 仍钉 0.12.0 + vendor `gpui-pre` 0.3.15 补丁，升级会脱离 1:1 工艺参照，本轮保持 0.12.0。
-- PDF 支持当前页位图、逐页文本、50%–300% 缩放、按范围提取页、合并多文件、AcroForm 表单填写、叠加标注与页面转图片；仍不重排版式、不支持签名域与批注外观流重建，且保持单文档。Office 支持 docx 段落编辑另存、xlsx 单元格编辑与导出，仍不还原版式；Markdown WYSIWYG、完整 HTML 块与编辑器 LSP 按 CAP 决策保留为不做 / 降级。
-- 悬停过渡与图标动效覆盖工具卡；侧栏 / 历史 / 命令面板行沿用 Argus `hover_fills_in_place` 的就地底色，不逐帧重绘。侧栏行图标动效需 Entity 级图标视图，避免每次 hover 重建缓存侧栏，单独立项。
+- 框架口径：`gpui-kit = =1.0.0`（官方 `gpui 0.3.0`），Argus 仍钉 0.12.0 + vendor `gpui-pre 0.3.15` 补丁；两套补丁能力不等价，登记为 `CAP-UPSTREAM-01`：悬停原地填充（改为在缓存 region 内重绘）、绘制期 `LiveTransform`（浮层改淡入淡出、页面/卡片改相对偏移）、content zoom（字号档位改 rem 基准）。`gpui-kit 0.13.0` 未采用。
+- PDF 支持多文档标签（同路径复用、关闭确认、合并全部、提取/合并生成无路径新标签、每标签编辑态）、当前页位图、逐页文本、50%–300% 缩放、按范围提取页、合并多文件、AcroForm 表单填写、叠加标注与页面转图片；仍不重排版式、不支持签名域与批注外观流重建、连续多页虚拟化与 Tab 中键关闭/键盘切换。Office 支持多文档标签（同路径复用刷新、每文档编辑态）、docx 段落编辑另存、xlsx 单元格编辑与导出，仍不还原版式；Markdown WYSIWYG、完整 HTML 块与编辑器 LSP 按 CAP 决策保留为不做 / 降级。
+- 悬停过渡与图标动效覆盖工具卡；工具卡位置/图标缩放因 `LiveTransform` 未迁移改用相对偏移与图标尺寸缩放（布局会随动，登记 `CAP-UPSTREAM-01`）。侧栏 / 历史 / 命令面板行沿用缓存 region 内 hover 重绘，不再原地改 quad。
 - 定期对标报告只跑 Node 侧静态/生成物校验，不替代 push/PR 的 Rust 编译、clippy 与测试门禁。

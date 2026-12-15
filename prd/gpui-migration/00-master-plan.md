@@ -1,5 +1,7 @@
 # Qraft GPUI 迁移总计划
 
+> **当前口径（2026-12-15 第三十二轮）**：框架已升级到 `gpui-kit = =1.0.0`（官方 `gpui 0.3.0`），Argus 私有补丁缺口登记为 `CAP-UPSTREAM-01`；PDF 与 Office 均已补齐多文档标签（同路径复用、关闭激活相邻、每文档编辑态、PDF 关闭确认/合并全部/提取新标签）。下文历史章节中的 `0.11.0` / `0.12.0` 仅作当时记录，以 `apps/desktop-gpui/Cargo.toml`、`42-parity-report.md` 与 `60-round32-completion-plan.md` 为准。
+
 > 文档：`prd/gpui-migration/00-master-plan.md`
 > 版本：v1.1（2026-12-04，用户已确认能力决策，进入 M0 编码）
 > 基线：`main` @ `8395859` + 未提交的 `qraft-runtime` / `qraft-gpui` M0 工作（开工时已确认，不覆盖，只在其上继续）

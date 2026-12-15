@@ -27,7 +27,7 @@
 | ------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | P2-1 Office 版式还原            | **NON-GOAL（书面）** | GPUI 已经用户确认不做（`prd/gpui-migration/38-round21-completion-plan.md:56`）；Rune 在 `prd/rune-migration/19-round32-plan.md:170` 登记为独立立项。两壳保留“简化网格/段落”口径，不声称版式对齐 |
 | P2-2 Markdown WYSIWYG/完整 HTML | **NON-GOAL（书面）** | GPUI `04-capability-decision-table.md:17`、`07-editor-parity-plan.md:38`；Rune `01-acceptance.md:109,273`。现状为源码 + 受限预览，明确不使用“已对齐”描述                                        |
-| P2-3 PDF 签名域/多文档          | **PARTIAL**          | GPUI 新增 `FieldKind::Signature`：只读识别、不参与写回；`cargo test pdf_form` 6 passed。Rune 表单尚无签名域识别；两壳仍为单文档，未做多文档标签/合并                                            |
+| P2-3 PDF 签名域/多文档          | **PARTIAL**          | GPUI：`FieldKind::Signature` 只读识别（不参与写回，`cargo test pdf_form` 6 passed）；多文档标签/关闭确认/合并全部/提取新标签已落地（`pdf_editor.rs`，第 32 轮，中键关闭/键盘切换未做）。Rune 表单尚无签名域识别、仍为单文档。 |
 | P2-4 平台矩阵                   | **BLOCKED（外部）**  | GPUI macOS/Linux 仅 CI 编译（`cross-platform-checklist.md` 未执行）；Rune 只发 Windows x64（`package.mjs` 非 Windows 拒绝）；签名/公证缺证书                                                    |
 
 ## P3：性能与产品化

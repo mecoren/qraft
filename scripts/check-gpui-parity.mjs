@@ -442,6 +442,98 @@ check('PDF 缩放与 xlsx 编辑契约', () => {
   return 'PDF 50–300% 步进/滚轮 + xlsx 内联编辑/导出';
 });
 
+check('GPUI Kit 1.0 锁版契约', () => {
+  const manifest = read('apps/desktop-gpui/Cargo.toml');
+  const lock = read('apps/desktop-gpui/Cargo.lock');
+  const ratex = read('vendor/ratex-gpui/Cargo.toml');
+  const rootPlugin = read('apps/desktop-gpui/src/ui/root_plugin.rs');
+  const about = read('apps/desktop-gpui/src/ui/about.rs');
+  const report = read('prd/gpui-migration/42-parity-report.md');
+  const capability = read('prd/gpui-migration/04-capability-decision-table.md');
+  const comparison = read('docs/three-shell-comparison.md');
+  const portable = read('prd/gpui-migration/PORTABLE-README.md');
+
+  for (const marker of [
+    'package = "gpui-kit", version = "=1.0.0"',
+    'ratex-gpui = { path = "../../vendor/ratex-gpui" }',
+  ]) {
+    if (!manifest.includes(marker)) throw new Error(`desktop-gpui/Cargo.toml 缺少：${marker}`);
+  }
+  if (manifest.includes('gpui-pre = { path')) {
+    throw new Error('desktop-gpui/Cargo.toml 仍把 gpui-pre 本地补丁接回依赖图');
+  }
+  if (!/name = "gpui-kit"\r?\nversion = "1\.0\.0"/.test(lock)) {
+    throw new Error('Cargo.lock 未锁定 gpui-kit 1.0.0');
+  }
+  if (!/name = "gpui"\r?\nversion = "0\.3\.0"/.test(lock)) {
+    throw new Error('Cargo.lock 未使用官方 gpui 0.3.0');
+  }
+  if (/name = "gpui-pre"\r?\n/.test(lock)) {
+    throw new Error('Cargo.lock 仍链接 gpui-pre');
+  }
+  if (!ratex.includes('version = "=0.3.0"')) {
+    throw new Error('vendor/ratex-gpui 未改接官方 gpui 0.3.0');
+  }
+  for (const marker of ['set_ui_rem_size', 'UI_REM_SIZE', 'ui_rem_size()']) {
+    if (!rootPlugin.includes(marker)) throw new Error(`root_plugin.rs 缺少：${marker}`);
+  }
+  if (!about.includes('GPUI (gpui-kit 1.0)')) {
+    throw new Error('About 未显示 gpui-kit 1.0');
+  }
+  for (const doc of [report, capability, comparison, portable]) {
+    if (!doc.includes('CAP-UPSTREAM-01')) {
+      throw new Error('文档缺少 CAP-UPSTREAM-01 登记');
+    }
+  }
+  return 'gpui-kit 1.0.0 / 官方 gpui 0.3.0 / ratex-gpui 本地补丁 / rem 字号档位 / CAP-UPSTREAM-01';
+});
+
+check('PDF / Office 多文档契约', () => {
+  const pdf = read('apps/desktop-gpui/src/ui/tools/pdf_editor.rs');
+  const office = read('apps/desktop-gpui/src/ui/tools/office_editor.rs');
+  const shell = read('apps/desktop-gpui/src/ui/shell.rs');
+
+  for (const marker of [
+    'struct PdfTab',
+    'struct PdfWorkspaceState',
+    'fn snapshot_active(',
+    'fn close_confirm_overlay(',
+    'fn save_and_close_confirm(',
+    'fn merge_all_tabs(',
+    'fn open_bytes_tab(',
+    'fn save_edits_then(',
+    '"pdf-doc-tabs"',
+    '"pdf-doc-tab-close-{index}"',
+    '"pdf-merge-all"',
+    '"pdf-doc-close-dialog-cancel"',
+    '"pdf-doc-close-dialog-discard"',
+    '"pdf-doc-close-dialog-save"',
+  ]) {
+    if (!pdf.includes(marker)) throw new Error(`pdf_editor.rs 缺少：${marker}`);
+  }
+  for (const marker of [
+    'struct OfficeTab',
+    'struct OfficeSnapshot',
+    'fn snapshot_active(',
+    'fn activate_tab(',
+    'fn close_tab(',
+    '"office-doc-tabs"',
+    '"office-doc-tab-close-{index}"',
+    '"office-open-more"',
+    'fn office_icon(',
+  ]) {
+    if (!office.includes(marker)) throw new Error(`office_editor.rs 缺少：${marker}`);
+  }
+  for (const marker of [
+    'pdf_tabs_reuse_switch_preserve_edits_and_close_confirm',
+    'pdf_dirty_close_save_and_extract_merge_open_tabs',
+    'office_tabs_reuse_switch_preserve_edits_and_close_neighbor',
+  ]) {
+    if (!shell.includes(marker)) throw new Error(`多文档用例缺少：${marker}`);
+  }
+  return 'PDF/Office 多文档标签 + 关闭确认 + 提取/合并新标签 + 每文档编辑态';
+});
+
 check('定期对标报告', () => {
   const workflow = read('.github/workflows/gpui-parity.yml');
   const report = read('scripts/gpui-parity-report.mjs');
