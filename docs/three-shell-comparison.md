@@ -256,7 +256,7 @@
 ## 8. 风险与不可比项
 
 1. **Rune 的构建依赖是本地/固定快照，不在 crates.io。** `apps/desktop-rune/Cargo.toml` 指向 `../../../.refs/rune`；仓库内 vendoring 约 185MB；GitHub CI 只能静态检查，正式编译依赖 rune-dev runner。跨平台发布前必须先解决可复现构建。
-2. **GPUI 已升级到 `gpui-kit 1.0.0`（官方 gpui 0.3.0）。** Argus 的 `gpui-pre 0.3.15` 私有补丁未迁移，登记为 `CAP-UPSTREAM-01`：绘制期缩放改为淡入淡出/相对偏移、`hover_fills_in_place` 改为缓存 region 内重绘、content zoom 改为 rem 字号基准；空闲 CPU 已由 gpui 0.3 的按需帧源收敛，本轮复测。性能/视觉终态仍以实测为准，不沿用 0.12.0 读数。
+2. **GPUI 已升级到 `gpui-kit 1.0.0`（官方 gpui 0.3.0）。** Argus 的其余 `gpui-pre 0.3.15` 私有补丁未迁移，登记为 `CAP-UPSTREAM-01`：绘制期缩放改为淡入淡出/相对偏移、`hover_fills_in_place` 改为缓存 region 内重绘、content zoom 改为 rem 字号基准；空闲帧时钟由 `vendor/gpui_platform_windows` 按需帧补丁补齐（不再每 vsync 无条件重绘）。性能/视觉终态以 61 验收实测为准，不沿用 0.12.0 读数。
 3. **签名/公证是三者共同的外部阻塞。** Tauri 的 updater 有 minisign，但 exe/安装器 Authenticode 未签；GPUI/Rune 同样未签。NVDA/IME、macOS/Linux 实机也未完成。任何“全面对齐”结论都必须等 P0-3。
 4. **性能数字的时段/协议不一致。** 本报告已标注每个读数的口径；在 P0-2 完成前，不应把 164ms、298ms、331–379ms 直接排序成“谁快 2 倍”。
 5. **46/46 注册与测试数量不是能力平价。** GPUI 403 降级/197 砍掉、Rune 的 Office/编辑器边界、Tauri 的 WebView2 内存，都是注册数看不到的差异。

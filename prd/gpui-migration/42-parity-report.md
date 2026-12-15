@@ -76,12 +76,12 @@
 
 | 能力 | Tauri / Argus 基准 | GPUI 本轮结果 |
 | ---- | ------------------ | ------------- |
-| 框架版本 | Argus 钉 `gpui-kit 0.12.0` + `gpui-pre 0.3.15` 本地补丁 | 保持上一提交的 `gpui-kit = =1.0.0`（官方 `gpui 0.3.0`）；`ratex-gpui 0.4.2` 改接官方 gpui 的本地补丁；`CAP-UPSTREAM-01` 登记未迁移的 Argus 私有补丁（悬停原地填充、`LiveTransform` 绘制期变换、content zoom） |
+| 框架版本 | Argus 钉 `gpui-kit 0.12.0` + `gpui-pre 0.3.15` 本地补丁 | 保持 `gpui-kit = =1.0.0`（官方 `gpui 0.3.0`）；`ratex-gpui 0.4.2` 改接官方 gpui 的本地补丁；`vendor/gpui_platform_windows` 补丁实现按需帧唤醒（`frame_waker`/`schedule_frame`，替代每 vsync 无条件重绘；Argus 空闲帧时钟的等价实现）；`CAP-UPSTREAM-01` 登记未迁移的其余 Argus 私有补丁（悬停原地填充、`LiveTransform` 绘制期变换、content zoom） |
 | 字号档位 | Tauri rem 14–22px / Argus content zoom | 根插件 rem 基准改读 `font_scale_factor`（`16 × scale`），`set_fonts` 后帧准备阶段不再重置为 16；theme.font_size 同步；无头用例锁定 |
 | PDF 多文档 | `pdfDocsStore` + `PdfEditor.tsx`：Tab 栏、同路径复用刷新、关闭确认三选、合并全部、提取新标签 | `pdf_editor.rs`：`PdfTab`/`PdfWorkspaceState` 会话快照；`pdf-doc-tabs` 28px 标签栏（文件图标/标题/dirty 圆点/关闭/合并全部/打开）；`pdf-doc-close-dialog` 三选确认；提取/合并进入无路径新标签；写路径全改内存字节；保存并关闭成功后才移除 |
 | Office 多文档 | `officeDocsStore` + `OfficeEditor.tsx`：Tab 栏、同路径复用刷新、关闭跳相邻、每文档编辑 | `office_editor.rs`：`OfficeTab`/`OfficeSnapshot`；`office-doc-tabs` 标签栏（kind 图标/标题/关闭/打开）；同路径（分隔符/大小写不敏感）复用刷新；切标签保留 xlsx 编辑矩阵与 Word 编辑实体；关闭激活相邻 |
 | About / 能力口径 | Tauri About 能力边界 | `GPUI (gpui-kit 1.0)`；中英能力文案补充多文档；PORTABLE-README/00/04/three-shell 口径同步 |
-| 回归 | — | 字号档位无头 1 例；PDF 多标签 UI 2 例（含关闭确认/保存并关闭/提取/合并）；Office 多标签 UI 1 例；parity 第 17/18 项 |
+| 回归 | — | 字号档位无头 1 例；PDF 多标签 UI 3 例（含关闭确认/保存并关闭/提取/合并/键盘切换/中键关闭）；Office 多标签 UI 2 例（含 Enter/Space 切换）；标签焦点环/关闭按钮键盘激活；PDF canvas bounds 修复断言；parity 第 17/18 项 |
 
 ## 2.1 第二十八轮写路径与 Argus 工艺（已交付）
 
@@ -158,7 +158,7 @@
 - GPUI 侧偏好修改不回写 Tauri `localStorage`（单向导出，已写入 PORTABLE-README）。
 - GPUI 便携归档与未签名 Windows 安装器已进入 release 流水线；代码签名与公证仍未进入，Windows 自动更新复用 Tauri 的 `latest.json` 与 NSIS 验签链路。
 - 发版工作流首次真实执行需下一次 tag 验证（六平台矩阵、Windows NSIS 安装器、`publish-extras`、校验和）；`windows-11-arm` runner 不可用时回退 windows-2022 交叉编译。
-- 框架口径：`gpui-kit = =1.0.0`（官方 `gpui 0.3.0`），Argus 仍钉 0.12.0 + vendor `gpui-pre 0.3.15` 补丁；两套补丁能力不等价，登记为 `CAP-UPSTREAM-01`：悬停原地填充（改为在缓存 region 内重绘）、绘制期 `LiveTransform`（浮层改淡入淡出、页面/卡片改相对偏移）、content zoom（字号档位改 rem 基准）。`gpui-kit 0.13.0` 未采用。
+- 框架口径：`gpui-kit = =1.0.0`（官方 `gpui 0.3.0`），Argus 仍钉 0.12.0 + vendor `gpui-pre 0.3.15` 补丁；两套补丁能力不等价，登记为 `CAP-UPSTREAM-01`：悬停原地填充（改为在缓存 region 内重绘）、绘制期 `LiveTransform`（浮层改淡入淡出、页面/卡片改相对偏移）、content zoom（字号档位改 rem 基准）。空闲帧时钟已由 `vendor/gpui_platform_windows` 本地补丁补齐（需求标志驱动 vsync 失效，仅在有帧需求时 `RedrawWindow`）。`gpui-kit 0.13.0` 未采用。
 - PDF 支持多文档标签（同路径复用、关闭确认、合并全部、提取/合并生成无路径新标签、每标签编辑态）、当前页位图、逐页文本、50%–300% 缩放、按范围提取页、合并多文件、AcroForm 表单填写、叠加标注与页面转图片；仍不重排版式、不支持签名域与批注外观流重建、连续多页虚拟化与 Tab 中键关闭/键盘切换。Office 支持多文档标签（同路径复用刷新、每文档编辑态）、docx 段落编辑另存、xlsx 单元格编辑与导出，仍不还原版式；Markdown WYSIWYG、完整 HTML 块与编辑器 LSP 按 CAP 决策保留为不做 / 降级。
 - 悬停过渡与图标动效覆盖工具卡；工具卡位置/图标缩放因 `LiveTransform` 未迁移改用相对偏移与图标尺寸缩放（布局会随动，登记 `CAP-UPSTREAM-01`）。侧栏 / 历史 / 命令面板行沿用缓存 region 内 hover 重绘，不再原地改 quad。
 - 定期对标报告只跑 Node 侧静态/生成物校验，不替代 push/PR 的 Rust 编译、clippy 与测试门禁。
