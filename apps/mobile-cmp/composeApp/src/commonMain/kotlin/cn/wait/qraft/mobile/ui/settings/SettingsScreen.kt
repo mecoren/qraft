@@ -150,10 +150,13 @@ fun SettingsContent(state: QraftState, strings: Strings, embedded: Boolean) {
                     title = strings.t("恢复默认收藏", "Restore default favorites"),
                     subtitle = strings.t("重置为 Base64、JSON、哈希、二维码", "Reset to Base64, JSON, Hash, QR"),
                     icon = QIconKind.Refresh,
-                ) {
-                    listOf("base64_codec", "json_formatter", "hash_calculator", "qrcode_tool")
-                        .forEach { id -> if (id !in state.favorites) state.toggleFavorite(id) }
-                }
+                ) { state.resetFavorites() }
+                DividerLine()
+                SettingActionRow(
+                    title = strings.t("管理扩展", "Manage extensions"),
+                    subtitle = strings.t("查看扩展能力与移动端支持状态", "Inspect extension capabilities and mobile support"),
+                    icon = QIconKind.More,
+                ) { state.open(Screen.Extensions) }
             }
         }
 

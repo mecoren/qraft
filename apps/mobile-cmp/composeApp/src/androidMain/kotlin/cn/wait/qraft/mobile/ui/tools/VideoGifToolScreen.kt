@@ -212,67 +212,71 @@ private fun encodeGif(
             timeUs += frameDurationUs
         }
         if (frames.isEmpty()) error("未提取到视频帧")
-        val palette = ByteArray(256 * 3)
-        for (i in 0 until 256) {
-            val r = ((i shr 5) and 0x07) * 255 / 7
-            val g = ((i shr 2) and 0x07) * 255 / 7
-            val b = (i and 0x03) * 255 / 3
-            palette[i * 3] = r.toByte()
-            palette[i * 3 + 1] = g.toByte()
-            palette[i * 3 + 2] = b.toByte()
+        val pixelFrames = frames.map { bitmap ->
+            IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
         }
-        val out = ByteArrayOutputStream()
-        out.write("GIF89a".encodeToByteArray())
-        writeShort(out, width)
-        writeShort(out, height)
-        out.write(0xF7) // global color table, 256 colors, 8-bit
-        out.write(0)
-        out.write(0)
-        out.write(palette)
-        // NETSCAPE loop forever
-        out.write(0x21); out.write(0xFF); out.write(0x0B)
-        out.write("NETSCAPE2.0".encodeToByteArray())
-        out.write(0x03); out.write(0x01); out.write(0x00); out.write(0x00); out.write(0x00)
-        val delay = (100 / fps).coerceAtLeast(2)
-        frames.forEach { bitmap ->
-            val pixels = IntArray(width * height)
-            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-            val indexed = ByteArray(width * height)
-            for (i in pixels.indices) {
-                val c = pixels[i]
-                val r = (c shr 16) and 0xFF
-                val g = (c shr 8) and 0xFF
-                val b = c and 0xFF
-                val ri = (r * 7 / 255) shl 5
-                val gi = (g * 7 / 255) shl 2
-                val bi = b * 3 / 255
-                indexed[i] = (ri or gi or bi).toByte()
-            }
-            // Graphic control extension
-            out.write(0x21); out.write(0xF9); out.write(0x04); out.write(0x04)
-            writeShort(out, delay)
-            out.write(0); out.write(0)
-            // Image descriptor
-            out.write(0x2C)
-            writeShort(out, 0); writeShort(out, 0)
-            writeShort(out, width); writeShort(out, height)
-            out.write(0)
-            out.write(8)
-            val data = lzwEncode(indexed, 8)
-            var offset = 0
-            while (offset < data.size) {
-                val chunk = minOf(255, data.size - offset)
-                out.write(chunk)
-                out.write(data, offset, chunk)
-                offset += chunk
-            }
-            out.write(0)
-        }
-        out.write(0x3B)
-        return out.toByteArray() to frames.size
+        return buildGif(width, height, pixelFrames, fps) to frames.size
     } finally {
         retriever.release()
     }
+}
+
+/** 生成 GIF89a：全局 256 色 3-3-2 调色板 + NETSCAPE 循环。 */
+internal fun buildGif(width: Int, height: Int, frames: List<IntArray>, fps: Int): ByteArray {
+    require(frames.isNotEmpty()) { "GIF 至少需要一帧" }
+    val palette = ByteArray(256 * 3)
+    for (i in 0 until 256) {
+        val r = ((i shr 5) and 0x07) * 255 / 7
+        val g = ((i shr 2) and 0x07) * 255 / 7
+        val b = (i and 0x03) * 255 / 3
+        palette[i * 3] = r.toByte()
+        palette[i * 3 + 1] = g.toByte()
+        palette[i * 3 + 2] = b.toByte()
+    }
+    val out = ByteArrayOutputStream()
+    out.write("GIF89a".encodeToByteArray())
+    writeShort(out, width)
+    writeShort(out, height)
+    out.write(0xF7)
+    out.write(0)
+    out.write(0)
+    out.write(palette)
+    out.write(0x21); out.write(0xFF); out.write(0x0B)
+    out.write("NETSCAPE2.0".encodeToByteArray())
+    out.write(0x03); out.write(0x01); out.write(0x00); out.write(0x00); out.write(0x00)
+    val delay = (100 / fps.coerceAtLeast(1)).coerceAtLeast(2)
+    frames.forEach { pixels ->
+        val indexed = ByteArray(width * height)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val r = (c shr 16) and 0xFF
+            val g = (c shr 8) and 0xFF
+            val b = c and 0xFF
+            val ri = (r * 7 / 255) shl 5
+            val gi = (g * 7 / 255) shl 2
+            val bi = b * 3 / 255
+            indexed[i] = (ri or gi or bi).toByte()
+        }
+        out.write(0x21); out.write(0xF9); out.write(0x04); out.write(0x04)
+        writeShort(out, delay)
+        out.write(0); out.write(0)
+        out.write(0x2C)
+        writeShort(out, 0); writeShort(out, 0)
+        writeShort(out, width); writeShort(out, height)
+        out.write(0)
+        out.write(8)
+        val data = lzwEncode(indexed, 8)
+        var offset = 0
+        while (offset < data.size) {
+            val chunk = minOf(255, data.size - offset)
+            out.write(chunk)
+            out.write(data, offset, chunk)
+            offset += chunk
+        }
+        out.write(0)
+    }
+    out.write(0x3B)
+    return out.toByteArray()
 }
 
 private fun writeShort(out: ByteArrayOutputStream, value: Int) {

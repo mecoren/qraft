@@ -388,7 +388,7 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
                 context.contentResolver.query(picked, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                     if (it.moveToFirst()) name = it.getString(0)
                 }
-                size = context.contentResolver.openInputStream(picked)?.use { it.readBytes().size } ?: 0
+                size = context.contentResolver.openFileDescriptor(picked, "r")?.use { it.statSize.toInt() } ?: 0
             }.onFailure { error = it.message }
         }
     }

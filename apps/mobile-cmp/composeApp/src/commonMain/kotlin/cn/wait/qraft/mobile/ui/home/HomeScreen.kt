@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -74,12 +75,14 @@ fun HomeScreen(
             HomeTab.Recent -> RecentTab(state, strings, onOpenTool)
             HomeTab.Settings -> SettingsContent(state = state, strings = strings, embedded = true)
         }
-        BottomBar(
-            selected = state.activeTab,
-            strings = strings,
-            onSelect = { state.activeTab = it },
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        if (state.query.isBlank()) {
+            BottomBar(
+                selected = state.activeTab,
+                strings = strings,
+                onSelect = { state.activeTab = it },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
 }
 
@@ -93,7 +96,7 @@ private fun BrowseTab(state: QraftState, strings: Strings, onOpenTool: (String) 
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().imePadding(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 108.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -104,8 +107,10 @@ private fun BrowseTab(state: QraftState, strings: Strings, onOpenTool: (String) 
         item(span = { GridItemSpan(maxLineSpan) }) {
             SearchField(state)
         }
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            QuickPicks(state, strings, onOpenTool)
+        if (state.query.isBlank()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                QuickPicks(state, strings, onOpenTool)
+            }
         }
 
         val favorites = state.favorites.mapNotNull(::toolById).filter { !it.isSpecial }

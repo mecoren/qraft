@@ -315,3 +315,18 @@ class ImageMetadataTest {
         return out.toByteArray()
     }
 }
+
+class CatalogSearchTest {
+    @Test
+    fun nameMatchesRankFirst() {
+        val results = cn.wait.qraft.mobile.core.searchTools("png", cn.wait.qraft.mobile.core.AppLanguage.Zh)
+        assertEquals("png_compressor", results.first().id)
+        assertTrue(results.size >= 3)
+    }
+
+    @Test
+    fun shortQueriesDoNotNoiseMatch() {
+        assertTrue(cn.wait.qraft.mobile.core.searchTools("imim", cn.wait.qraft.mobile.core.AppLanguage.Zh).isEmpty())
+        assertEquals("base64_codec", cn.wait.qraft.mobile.core.searchTools("base64", cn.wait.qraft.mobile.core.AppLanguage.Zh).first().id)
+    }
+}

@@ -453,14 +453,27 @@ fun toolById(id: String): ToolSpec? = byId[id]
 fun searchTools(query: String, language: AppLanguage): List<ToolSpec> {
     val q = query.trim().lowercase()
     if (q.isEmpty()) return TOOL_CATALOG
-    return TOOL_CATALOG.filter { tool ->
+    return TOOL_CATALOG.mapNotNull { tool ->
+        val name = (if (language == AppLanguage.En) tool.name.en else tool.name.zh).lowercase()
+        val otherName = (if (language == AppLanguage.En) tool.name.zh else tool.name.en).lowercase()
+        val description = (if (language == AppLanguage.En) tool.description.en else tool.description.zh).lowercase()
         val haystack = buildString {
             append(tool.name.zh).append(' ').append(tool.name.en).append(' ')
             append(tool.description.zh).append(' ').append(tool.description.en)
             if (tool.keywords.isNotEmpty()) append(' ').append(tool.keywords.joinToString(" "))
         }.lowercase()
-        haystack.contains(q) || fuzzySubsequence(q, haystack)
-    }
+        val score = when {
+            name == q || otherName == q -> 100
+            name.startsWith(q) -> 80
+            name.contains(q) -> 60
+            tool.keywords.any { it.lowercase().contains(q) } -> 45
+            description.contains(q) -> 30
+            haystack.contains(q) -> 20
+            q.length >= 5 && fuzzySubsequence(q, haystack) -> 10
+            else -> 0
+        }
+        if (score > 0) tool to score else null
+    }.sortedByDescending { it.second }.map { it.first }
 }
 
 private fun fuzzySubsequence(query: String, target: String): Boolean {

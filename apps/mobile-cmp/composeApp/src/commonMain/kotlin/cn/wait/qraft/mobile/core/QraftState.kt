@@ -80,6 +80,11 @@ class QraftState(private val store: KeyValueStore) {
         store.putString(KEY_RECENTS, "")
     }
 
+    fun resetFavorites() {
+        favorites = DEFAULT_FAVORITES
+        store.putString(KEY_FAVORITES, favorites.joinToString(","))
+    }
+
     private fun loadSet(key: String, fallback: Set<String>): Set<String> {
         val raw = store.getString(key) ?: return fallback
         return raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()

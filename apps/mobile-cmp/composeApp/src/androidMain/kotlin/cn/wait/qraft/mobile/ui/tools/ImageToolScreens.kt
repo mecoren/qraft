@@ -83,6 +83,10 @@ fun ImageConverterToolScreenImpl(strings: Strings) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             PrimaryButton(strings.t("选择图片", "Pick image"), { open() })
         }
+        if (bitmap == null) {
+            Spacer(Modifier.height(10.dp))
+            InfoCard(strings.t("图片只在本机解码与编码，不上传。支持 PNG / JPEG / WebP。", "Images are decoded and encoded locally. PNG / JPEG / WebP are supported."))
+        }
         bitmap?.let { image ->
             Spacer(Modifier.height(12.dp))
             QraftCard(Modifier.fillMaxWidth()) {
@@ -169,6 +173,10 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             PrimaryButton(strings.t("选择 PNG", "Pick PNG"), { open() })
+        }
+        if (bitmap == null) {
+            Spacer(Modifier.height(10.dp))
+            InfoCard(strings.t("无损重编码或 3-3-2 调色板量化，展示压缩前后体积。", "Lossless re-encode or 3-3-2 palette quantization with before/after sizes."))
         }
         bitmap?.let { image ->
             Spacer(Modifier.height(12.dp))
@@ -258,6 +266,10 @@ fun ImageMetadataToolScreenImpl(strings: Strings) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             PrimaryButton(strings.t("选择图片", "Pick image"), { open() })
+        }
+        if (metadata == null) {
+            Spacer(Modifier.height(10.dp))
+            InfoCard(strings.t("解析 PNG chunk、JPEG EXIF、GIF / WebP / BMP 头，全部本地完成。", "Parses PNG chunks, JPEG EXIF, GIF / WebP / BMP headers locally."))
         }
         metadata?.let { meta ->
             Spacer(Modifier.height(12.dp))

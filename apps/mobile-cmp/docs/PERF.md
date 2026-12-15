@@ -18,7 +18,7 @@
 | Release APK | 3.1 MB | R8 + 资源压缩，签名 |
 | Release AAB | 5.7 MB | 上架包 |
 | Debug APK | 约 25.9 MB | 未压缩，仅开发用 |
-| 引擎单测 | 21 项通过 | `testDebugUnitTest` |
+| 引擎单测 | 25 项通过 | `testDebugUnitTest` |
 
 ## 复跑命令
 

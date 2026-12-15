@@ -190,10 +190,11 @@ fun OfficeToolScreenImpl(strings: Strings) {
 private fun XlsxTable(document: OfficeDocument, onEdit: (Int, Int, String) -> Unit) {
     val table = document.table
     val columns = (table.maxOfOrNull { it.size } ?: 0).coerceAtMost(30)
+    val horizontal = rememberScrollState()
     Column(
         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.surface),
     ) {
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+        Row(Modifier.horizontalScroll(horizontal)) {
             Box(Modifier.width(40.dp).padding(6.dp)) { Text("#", fontSize = 10.sp) }
             repeat(columns) { column ->
                 Box(Modifier.width(110.dp).padding(6.dp)) {
@@ -203,7 +204,7 @@ private fun XlsxTable(document: OfficeDocument, onEdit: (Int, Int, String) -> Un
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             table.take(200).forEachIndexed { rowIndex, row ->
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                Row(Modifier.horizontalScroll(horizontal)) {
                     Box(Modifier.width(40.dp).padding(6.dp)) {
                         Text("${rowIndex + 1}", fontSize = 10.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
                     }
@@ -281,7 +282,7 @@ private fun extractPptx(bytes: ByteArray): List<Pair<String, String>> {
         }
 }
 
-private fun extractXlsx(bytes: ByteArray): List<List<String>> {
+internal fun extractXlsx(bytes: ByteArray): List<List<String>> {
     val files = unzip(bytes)
     val shared = files["xl/sharedStrings.xml"]?.decodeToString()?.let { xml ->
         Regex("<si>(.*?)</si>", RegexOption.DOT_MATCHES_ALL).findAll(xml).map { si ->
@@ -324,7 +325,7 @@ private fun columnIndex(name: String): Int {
     return value - 1
 }
 
-private fun buildXlsx(table: List<List<String>>): ByteArray {
+internal fun buildXlsx(table: List<List<String>>): ByteArray {
     fun escape(text: String) = text
         .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         .replace("\"", "&quot;")
