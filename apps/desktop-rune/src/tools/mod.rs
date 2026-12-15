@@ -149,17 +149,21 @@ pub struct ToolState {
     /// PDF 每页尺寸（pt，表单/标注坐标换算）。
     pub pdf_page_sizes: Vec<(f32, f32)>,
     /// PDF 表单域与编辑值（表单页签）。
-    pub pdf_form_fields: Vec<crate::logic::pdf_edit::FormField>,
+    pub pdf_form_fields: Vec<crate::logic::pdf_form::FormField>,
     pub pdf_form_values: BTreeMap<String, String>,
     pub pdf_form_edits: BTreeMap<String, TextEdit>,
     /// 左栏页签：0 页面 / 1 表单 / 2 标注。
     pub pdf_side_tab: usize,
     /// 标注工具与已放置标注。
-    pub pdf_overlay_kind: crate::logic::pdf_edit::OverlayKind,
+    pub pdf_overlay_kind: crate::logic::pdf_overlay::OverlayKind,
     pub pdf_overlay_text: TextEdit,
-    pub pdf_overlays: Vec<crate::logic::pdf_edit::Overlay>,
+    pub pdf_overlays: Vec<crate::logic::pdf_overlay::OverlayItem>,
     /// 拖拽中的标注草稿（归一化 x / y / w / h）。
     pub pdf_overlay_draft: Option<(f32, f32, f32, f32)>,
+    /// 标注 id 序号（`OverlayItem.id` 稳定唯一）。
+    pub pdf_overlay_seq: u64,
+    /// 页面提取的页码范围输入（`1-3,5,8-`，空表示全部页）。
+    pub pdf_range: TextEdit,
     /// 表单/标注写入状态（失败原因）。
     pub pdf_edit_status: Option<String>,
     pub sheet_index: usize,
@@ -277,10 +281,12 @@ impl ToolState {
             pdf_form_values: BTreeMap::new(),
             pdf_form_edits: BTreeMap::new(),
             pdf_side_tab: 0,
-            pdf_overlay_kind: crate::logic::pdf_edit::OverlayKind::Highlight,
+            pdf_overlay_kind: crate::logic::pdf_overlay::OverlayKind::Highlight,
             pdf_overlay_text: TextEdit::new(""),
             pdf_overlays: Vec::new(),
             pdf_overlay_draft: None,
+            pdf_overlay_seq: 0,
+            pdf_range: TextEdit::new(""),
             pdf_edit_status: None,
             sheet_index: 0,
             edit_sheets: BTreeMap::new(),
@@ -397,6 +403,8 @@ impl ToolState {
         self.pdf_form_edits.clear();
         self.pdf_overlays.clear();
         self.pdf_overlay_draft = None;
+        self.pdf_overlay_seq = 0;
+        self.pdf_range = TextEdit::new("");
         self.pdf_edit_status = None;
     }
 

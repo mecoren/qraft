@@ -2294,7 +2294,7 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
         app.tool_state("pdf_editor").pdf_overlay_text = TextEdit::new("Reviewed");
         crate::tools::documents::add_pdf_overlay(
             app,
-            crate::logic::pdf_edit::OverlayKind::Highlight,
+            crate::logic::pdf_overlay::OverlayKind::Highlight,
             0.12,
             0.16,
             0.4,
@@ -2302,7 +2302,7 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
         );
         crate::tools::documents::add_pdf_overlay(
             app,
-            crate::logic::pdf_edit::OverlayKind::Text,
+            crate::logic::pdf_overlay::OverlayKind::Text,
             0.12,
             0.24,
             0.3,
