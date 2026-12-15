@@ -1325,9 +1325,7 @@ pub fn save_office_xlsx(app: &mut QraftApp, tx: &mut Tx) {
         match std::fs::write(&out_path, &bytes) {
             Ok(()) => {
                 let state = app.tools.ensure("office_editor");
-                state.document = Some(LoadedDocument::Office(office::OfficeDoc::Sheet(
-                    merged.clone(),
-                )));
+                state.document = Some(LoadedDocument::Office(office::OfficeDoc::Sheet(merged)));
                 state.edit_sheets.clear();
                 state.cell_edit = None;
                 app.notify(

@@ -2935,8 +2935,7 @@ mod handoff_tests {
     fn sync_interval_fits_100ms_budget() {
         assert!(
             SYNC_INTERVAL <= std::time::Duration::from_millis(100),
-            "双窗同步要求 ≤100ms，当前 {:?}",
-            SYNC_INTERVAL
+            "双窗同步要求 ≤100ms，当前 {SYNC_INTERVAL:?}"
         );
     }
 
