@@ -1,7 +1,26 @@
-# 三壳外部验证阻塞清单（2026-12-14）
+# 三壳外部验证阻塞清单（2026-12-15）
 
 > 本文件只登记**本地代码无法闭环**的验证项：签名/公证、macOS/Linux 发布、屏幕阅读器。
 > 每项给出当前状态、所需外部条件、可执行命令与验收口径，便于有证书/真机的环境直接接手。
+> 机器可读状态由 `node scripts/check-three-shell-external.mjs` 校验；`--require-pass` 用于发版前强门禁。
+
+## 0. 机器可读状态
+
+> 状态只允许 `PASS` / `FAIL` / `BLOCKED`。`PASS` 必须给出存在的证据文件；`FAIL` / `BLOCKED`
+> 必须写明原因。任何一项非 `PASS` 时，README / 对比报告不得出现“已全面对齐”“三平台已验证”等结论。
+
+| id               | 范围                           | 状态    | 证据                                                      | 原因 / 外部条件                                                        |
+| ---------------- | ------------------------------ | ------- | --------------------------------------------------------- | ---------------------------------------------------------------------- |
+| win-authenticode | Tauri/GPUI/Rune Windows 安装器 | BLOCKED | —                                                         | 无代码签名证书与 `signtool.exe`；三壳 exe/安装器均未 Authenticode 签名 |
+| win-updater      | 三壳更新验签                   | BLOCKED | `docs/release-checklist.md`                               | 本机无 `TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)`，未跑下载→验签→安装闭环  |
+| mac-notarize     | Tauri dmg / GPUI 归档          | BLOCKED | —                                                         | 无 Apple Developer ID、`APPLE_ID`/`APPLE_TEAM_ID`/专用密码             |
+| gpui-mac-linux   | GPUI 真机                      | BLOCKED | `prd/gpui-migration/evidence/cross-platform-checklist.md` | 本机只有 Windows；Linux/macOS 仅 CI 编译与诊断冒烟                     |
+| rune-mac-linux   | Rune 平台矩阵                  | BLOCKED | `apps/desktop-rune/scripts/package.mjs`                   | 只发 Windows x64；缺 macOS/Linux runner 与跨平台 rune 快照             |
+| nvda-tauri       | Tauri 屏幕阅读器               | BLOCKED | `prd/gpui-migration/evidence/a11y-ime-checklist.md`       | 无 NVDA 2024.4+ / 讲述人真机走查                                       |
+| nvda-gpui        | GPUI 屏幕阅读器                | BLOCKED | `prd/gpui-migration/evidence/a11y-ime-checklist.md`       | 清单状态仍为“未执行”；AccessKit 全树未验收                             |
+| ime-gpui         | GPUI 中文 IME                  | BLOCKED | `prd/gpui-migration/evidence/a11y-ime-checklist.md`       | 无 Microsoft 拼音真机组合输入走查                                      |
+| nvda-rune        | Rune 屏幕阅读器                | BLOCKED | —                                                         | 无 NVDA + Accessibility Insights 走查；140 处 role/label 仅静态审计    |
+| ime-rune         | Rune 中文 IME                  | BLOCKED | —                                                         | 无中文输入法真机验证                                                   |
 
 ## 1. Windows 签名与更新验签
 

@@ -136,6 +136,9 @@ jobs:
       - name: Cross-shell parity
         run: node scripts/check-gpui-parity.mjs
 
+      - name: External validation gate
+        run: node scripts/check-three-shell-external.mjs
+
       - name: Budget baseline is valid
         run: node scripts/check-gpui-budgets.mjs
 
