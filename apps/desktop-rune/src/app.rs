@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use rune::{
-    AppHandle, ColorScheme, Cx, El, ImageCache, Key, KeyEvent, TextEdit, Titlebar, Tx, Waker,
-    WindowBackdrop, col,
+    AppHandle, ColorScheme, Curve, Cx, Easing, El, ImageCache, Key, KeyEvent, TextEdit, Titlebar,
+    Tx, Waker, WindowBackdrop, col,
 };
 
 use crate::catalog;
@@ -511,6 +511,7 @@ impl QraftApp {
 
     pub fn set_lang(&mut self, lang: Lang) {
         self.lang = lang;
+        crate::i18n::install_rune_labels(lang);
         self.prefs.language = lang.code().to_string();
         self.prefs.save();
     }
@@ -610,6 +611,16 @@ impl QraftApp {
         self.titlebar_menu = None;
         if page == Page::History {
             self.refresh_history();
+        }
+    }
+
+    /// 打开历史页并聚焦选中行：方向键 / Home / End / Page 键走历史页的 `on_key`，
+    /// Enter 由聚焦行的 `press_on_return` 激活。
+    pub fn open_history_page(&mut self, tx: &mut Tx) {
+        self.open_page(Page::History);
+        if let Some(record) = self.history_rows.first() {
+            let key = format!("history-row-{}", record.timestamp);
+            tx.focus_when_shown(key, true);
         }
     }
 
@@ -1195,7 +1206,7 @@ impl QraftApp {
                 self.open_overlay(Overlay::Search);
                 tx.focus_when_shown("input", true);
             }
-            "open_history" => self.open_page(Page::History),
+            "open_history" => self.open_history_page(tx),
             "toggle_settings" => {
                 self.open_overlay(Overlay::Settings);
                 tx.focus_when_shown("settings-close", true);
@@ -1358,6 +1369,51 @@ impl QraftApp {
                     && !self.history_rows.is_empty() =>
             {
                 self.history_selected = self.history_selected.saturating_sub(1);
+                if let Some(record) = self.history_rows.get(self.history_selected) {
+                    tx.scroll_into_view(format!("history-row-{}", record.timestamp));
+                }
+                true
+            }
+            Key::Home
+                if self.overlay.is_none()
+                    && self.page == Page::History
+                    && !self.history_rows.is_empty() =>
+            {
+                self.history_selected = 0;
+                if let Some(record) = self.history_rows.first() {
+                    tx.scroll_into_view(format!("history-row-{}", record.timestamp));
+                }
+                true
+            }
+            Key::End
+                if self.overlay.is_none()
+                    && self.page == Page::History
+                    && !self.history_rows.is_empty() =>
+            {
+                self.history_selected = self.history_rows.len() - 1;
+                if let Some(record) = self.history_rows.get(self.history_selected) {
+                    tx.scroll_into_view(format!("history-row-{}", record.timestamp));
+                }
+                true
+            }
+            Key::PageDown
+                if self.overlay.is_none()
+                    && self.page == Page::History
+                    && !self.history_rows.is_empty() =>
+            {
+                self.history_selected =
+                    (self.history_selected + 10).min(self.history_rows.len() - 1);
+                if let Some(record) = self.history_rows.get(self.history_selected) {
+                    tx.scroll_into_view(format!("history-row-{}", record.timestamp));
+                }
+                true
+            }
+            Key::PageUp
+                if self.overlay.is_none()
+                    && self.page == Page::History
+                    && !self.history_rows.is_empty() =>
+            {
+                self.history_selected = self.history_selected.saturating_sub(10);
                 if let Some(record) = self.history_rows.get(self.history_selected) {
                     tx.scroll_into_view(format!("history-row-{}", record.timestamp));
                 }
@@ -1617,7 +1673,7 @@ impl QraftApp {
             Key::Command('h')
                 if primary && !shift && self.prefs.shortcut_is_default("open_history") =>
             {
-                self.open_page(Page::History);
+                self.open_history_page(tx);
                 true
             }
             Key::Command('a') if primary && shift => {
@@ -2092,6 +2148,7 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             .item(
                 rune_kit::MenuItem::new(bi(app.lang, "删除", "Delete"))
                     .key("tree-delete")
+                    .danger(true)
                     .disabled(is_root)
                     .on_select(move |app: &mut QraftApp| {
                         app.editor_tree_menu = None;
@@ -2129,6 +2186,7 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             .item(
                 rune_kit::MenuItem::new(bi(app.lang, "关闭", "Close"))
                     .key("tab-close")
+                    .danger(true)
                     .on_select(move |app: &mut QraftApp| {
                         app.tab_menu = None;
                         if let Some(index) = app.editor.tabs.iter().position(|t| t.id == close_id) {
@@ -2139,6 +2197,7 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             .item(
                 rune_kit::MenuItem::new(bi(app.lang, "关闭其他", "Close others"))
                     .key("tab-close-others")
+                    .danger(true)
                     .on_select(move |app: &mut QraftApp| {
                         app.tab_menu = None;
                         if let Some(index) = app.editor.tabs.iter().position(|t| t.id == others_id)
@@ -2150,6 +2209,7 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             .item(
                 rune_kit::MenuItem::new(bi(app.lang, "全部关闭", "Close all"))
                     .key("tab-close-all")
+                    .danger(true)
                     .on_select(|app: &mut QraftApp| {
                         app.tab_menu = None;
                         crate::tools::editor::close_all_editors(app);
@@ -2187,7 +2247,15 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     }
     overlays.push(ui::toast::render(app, theme, kit));
 
-    rune_kit::root(base, overlays)
+    // 悬停节拍统一为 Argus 规格（进入 167ms 减速、离开 100ms 减速）；元素自带的
+    // hover_motion 优先，其余 hover 站点与 rune-kit 控件继承这里。
+    rune_kit::root(
+        base.hover_motion_within(
+            Curve::tween(0.167, Easing::EASE_OUT),
+            Curve::tween(0.1, Easing::EASE_OUT),
+        ),
+        overlays,
+    )
 }
 
 /// 主窗口入口所需的最小 spec 场景（无头截图用）。
@@ -2700,6 +2768,7 @@ fn poll(app: &mut QraftApp, _seconds: f64, _tx: &mut Tx) -> bool {
 
 /// 运行入口参数（`main.rs` 只做装配）。
 pub fn run(mut initial: QraftApp) {
+    crate::i18n::install_rune_labels(initial.lang);
     if let Some(path) = launch_file() {
         let tool_id = crate::tools::documents::tool_for_path(&path).unwrap_or("text_editor");
         initial.open_tool(tool_id);

@@ -1,6 +1,6 @@
 //! 更新模态：展示版本、下载进度并启动官方安装包。
 
-use rune::{Cx, El, col, row};
+use rune::{Curve, Cx, Easing, El, Transition, col, row};
 use rune_kit::{Kit, Progress};
 
 use crate::app::QraftApp;
@@ -236,6 +236,11 @@ pub fn render(
         .w_full()
         .h_full()
         .fill(ui::scrim(theme))
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.167, Easing::LINEAR),
+            Curve::tween(0.167, Easing::LINEAR),
+        )
         .on_press(|app: &mut QraftApp| app.update_modal = false);
     let surface = col()
         .key("update-modal")
@@ -245,6 +250,15 @@ pub fn render(
         .fill(theme.background)
         .border(1.0, theme.border)
         .box_shadow(Theme::overlay_shadow())
+        .transition(Transition::scale(0.96).combined(Transition::opacity()))
+        .transition_motion(
+            Curve::tween(0.25, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+            Curve::tween(0.167, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+        )
+        .transition_opacity_motion(
+            Curve::tween(0.083, Easing::LINEAR),
+            Curve::tween(0.1, Easing::LINEAR),
+        )
         .on_press(|_: &mut QraftApp| {})
         .child(
             row()
@@ -265,11 +279,14 @@ pub fn render(
                         .role("button")
                         .label(bi(lang, "关闭", "Close"))
                         .focusable(true)
+                        .autofocus()
                         .press_on_return()
                         .size(24.0, 24.0)
                         .center()
                         .radius(4.0)
                         .hover(theme.foreground.alpha(0.08))
+                        .press(theme.foreground.alpha(0.14))
+                        .help(bi(lang, "关闭", "Close"))
                         .on_press(|app: &mut QraftApp| app.update_modal = false)
                         .child(glyph(&icons::X, 13.0, theme.muted_foreground)),
                 ),
@@ -278,6 +295,9 @@ pub fn render(
     Some(
         col()
             .key("update-overlay")
+            .role("dialog")
+            .label(bi(lang, "应用更新", "App update").to_string())
+            .modal(false, |app: &mut QraftApp| app.update_modal = false)
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
@@ -306,6 +326,8 @@ fn modal_action(
         .center()
         .radius(6.0)
         .fill(fill)
+        .hover(fill.alpha(0.88))
+        .press(fill.alpha(0.78))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(label.to_string())

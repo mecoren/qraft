@@ -867,3 +867,252 @@ fn tooltip_wraps_at_420() {
     assert!(rect[2] <= 421.0, "应在 420px 处换行: {rect:?}");
     assert!(rect[3] > 22.0, "长文案应折行: {rect:?}");
 }
+
+#[test]
+fn settings_overlay_is_modal_traps_focus_and_escape_closes() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-modal-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    let (x, y) = runtime.find("nav-settings").expect("nav-settings");
+    runtime.pointer_move(x, y);
+    runtime.pointer_down(x, y);
+    runtime.pointer_up(x, y);
+    runtime.frame(0.0);
+    runtime.update(|app, _| assert_eq!(app.overlay, Some(app::Overlay::Settings)));
+    assert_eq!(
+        runtime.presented_focus_key(),
+        Some("settings-close"),
+        "模态打开后焦点应落到 autofocus 控件"
+    );
+    // 焦点被陷阱限制在浮层内：连续 Tab 不会落到背景侧栏。
+    for _ in 0..24 {
+        runtime.key(rune::KeyEvent {
+            key: rune::Key::Tab,
+            mods: rune::Mods::default(),
+        });
+        runtime.frame(0.0);
+        let focus = runtime
+            .presented_focus_key()
+            .expect("模态打开期间焦点不应丢失");
+        assert!(
+            !matches!(
+                focus,
+                "nav-settings" | "nav-about" | "nav-extensions" | "sidebar-search"
+            ),
+            "焦点逃出模态落到背景控件: {focus}"
+        );
+    }
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|app, _| assert!(app.overlay.is_none(), "Escape 应关闭浮层"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn update_modal_is_modal_and_restores_focus_on_escape() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-update-modal-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|_, tx| tx.focus("nav-settings", true));
+    runtime.frame(0.0);
+    assert_eq!(runtime.presented_focus_key(), Some("nav-settings"));
+
+    runtime.update(|app, _| {
+        app.update = crate::update::UpdateStatus::Available(crate::update::UpdateInfo {
+            version: "9.9.9".to_string(),
+            notes: None,
+            published: None,
+            url: None,
+            signature: None,
+        });
+        app.update_modal = true;
+    });
+    runtime.frame(0.0);
+    assert_eq!(
+        runtime.presented_focus_key(),
+        Some("update-close"),
+        "更新模态应聚焦 autofocus 控件"
+    );
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|app, _| assert!(!app.update_modal, "Escape 应关闭更新模态"));
+    assert_eq!(
+        runtime.presented_focus_key(),
+        Some("nav-settings"),
+        "模态关闭后焦点应归还触发控件"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn sidebar_search_escape_clears_and_down_focuses_first_hit() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-sidebar-keys-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    let (x, y) = runtime.find("input").expect("sidebar search input");
+    runtime.pointer_move(x, y);
+    runtime.pointer_down(x, y);
+    runtime.pointer_up(x, y);
+    runtime.frame(0.0);
+    assert_eq!(
+        runtime.presented_focus_key(),
+        Some("input"),
+        "点击侧栏搜索框后应聚焦输入框"
+    );
+    runtime.paste("base64");
+    runtime.frame(0.0);
+    assert_eq!(
+        runtime.presented_focus_key(),
+        Some("input"),
+        "更新查询后输入框应保持焦点"
+    );
+    assert!(runtime.find("base64_codec").is_some(), "搜索命中行应渲染");
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Down,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    assert_eq!(
+        runtime.presented_focus_key(),
+        Some("base64_codec"),
+        "Down 应把焦点交给首个模糊命中工具行"
+    );
+    runtime.update(|_, tx| tx.focus("input", true));
+    runtime.frame(0.0);
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|app, _| assert!(app.sidebar_query.text.is_empty(), "Esc 应清空搜索"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn history_list_supports_home_end_page_keys() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-history-keys-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.update(app::QraftApp::open_history_page);
+    runtime.update(|app, _| {
+        app.history_rows = (0..15_u64)
+            .map(|index| crate::prefs::HistoryRow {
+                tool_id: "base64_codec".to_string(),
+                input_summary: format!("in-{index}"),
+                output_summary: "out".to_string(),
+                timestamp: 1_700_000_000_000 + index,
+                duration_ms: index,
+            })
+            .collect();
+        app.history_selected = 0;
+    });
+    runtime.update(|_, tx| tx.focus("history-row-1700000000000", true));
+    runtime.frame(0.0);
+    runtime.update(|app, _| {
+        assert_eq!(app.history_rows.len(), 15);
+        assert_eq!(app.history_selected, 0);
+    });
+    assert_eq!(
+        runtime.presented_focus_key(),
+        Some("history-row-1700000000000"),
+        "进入历史页应聚焦选中行"
+    );
+    let press = |runtime: &mut Runtime<app::QraftApp>, key: rune::Key| {
+        runtime.key(rune::KeyEvent {
+            key,
+            mods: rune::Mods::default(),
+        });
+        runtime.frame(0.0);
+    };
+    press(&mut runtime, rune::Key::End);
+    runtime.update(|app, _| assert_eq!(app.history_selected, 14));
+    assert_eq!(
+        runtime.presented_focus_key(),
+        Some("history-row-1700000000014")
+    );
+    press(&mut runtime, rune::Key::Home);
+    runtime.update(|app, _| assert_eq!(app.history_selected, 0));
+    press(&mut runtime, rune::Key::PageDown);
+    runtime.update(|app, _| assert_eq!(app.history_selected, 10));
+    assert_eq!(
+        runtime.presented_focus_key(),
+        Some("history-row-1700000000010")
+    );
+    press(&mut runtime, rune::Key::PageUp);
+    runtime.update(|app, _| assert_eq!(app.history_selected, 0));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn palette_shortcut_opens_modal_focuses_input_and_escape_closes() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-palette-modal-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.on_key = Some(app::QraftApp::on_key);
+    runtime.frame(0.0);
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Command('p'),
+        mods: rune::Mods {
+            cmd: true,
+            ctrl: true,
+            ..rune::Mods::default()
+        },
+    });
+    runtime.frame(0.0);
+    runtime.update(|app, _| assert_eq!(app.overlay, Some(app::Overlay::Palette)));
+    assert_eq!(
+        runtime.presented_focus_key(),
+        Some("input"),
+        "命令面板打开后应聚焦搜索输入框"
+    );
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|app, _| assert!(app.overlay.is_none(), "Esc 应关闭命令面板"));
+    let _ = std::fs::remove_dir_all(dir);
+}

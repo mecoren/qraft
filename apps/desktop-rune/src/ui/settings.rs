@@ -36,8 +36,8 @@ pub fn render(
         .fill(ui::scrim(theme))
         .transition(Transition::opacity())
         .transition_motion(
-            Curve::tween(0.167, Easing::EASE_OUT),
-            Curve::tween(0.167, Easing::EASE_IN),
+            Curve::tween(0.167, Easing::LINEAR),
+            Curve::tween(0.167, Easing::LINEAR),
         )
         .on_press(|app: &mut QraftApp| app.close_overlay());
 
@@ -170,11 +170,14 @@ pub fn render(
                 .role("button")
                 .label(bi(lang, "关闭", "Close"))
                 .focusable(true)
+                .autofocus()
                 .press_on_return()
                 .size(26.0, 26.0)
                 .center()
                 .radius(4.0)
                 .hover(theme.foreground.alpha(0.08))
+                .press(theme.foreground.alpha(0.14))
+                .help(bi(lang, "关闭", "Close"))
                 .on_press(|app: &mut QraftApp| app.close_overlay())
                 .child(glyph(&icons::X, 14.0, theme.muted_foreground)),
         );
@@ -189,8 +192,12 @@ pub fn render(
         .box_shadow(Theme::overlay_shadow())
         .transition(Transition::scale(0.96).combined(Transition::opacity()))
         .transition_motion(
-            Curve::tween(0.25, Easing::cubic(0.33, 1.0, 0.68, 1.0)),
-            Curve::tween(0.167, Easing::cubic(0.7, 0.0, 1.0, 0.5)),
+            Curve::tween(0.25, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+            Curve::tween(0.167, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+        )
+        .transition_opacity_motion(
+            Curve::tween(0.083, Easing::LINEAR),
+            Curve::tween(0.1, Easing::LINEAR),
         )
         .on_press(|_: &mut QraftApp| {})
         .child(header)
@@ -198,6 +205,9 @@ pub fn render(
 
     col()
         .key("settings-overlay")
+        .role("dialog")
+        .label(bi(lang, "设置", "Settings").to_string())
+        .modal(false, |app: &mut QraftApp| app.close_overlay())
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
@@ -774,6 +784,8 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                         .center()
                         .radius(4.0)
                         .hover(theme.foreground.alpha(0.08))
+                        .press(theme.foreground.alpha(0.14))
+                        .help(bi(lang, "取消收藏", "Remove favorite"))
                         .on_press(move |app: &mut QraftApp| app.toggle_favorite(entry.id))
                         .child(glyph(&icons::X, 12.0, theme.muted_foreground)),
                 ),
@@ -804,13 +816,29 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                     rune::el()
                         .key(format!("fav-{}", entry.id))
                         .role("button")
-                        .label(bi(lang, "收藏", "Favorite").to_string())
+                        .label(
+                            if favorite {
+                                bi(lang, "取消收藏", "Remove favorite")
+                            } else {
+                                bi(lang, "收藏", "Favorite")
+                            }
+                            .to_string(),
+                        )
+                        .help(
+                            if favorite {
+                                bi(lang, "取消收藏", "Remove favorite")
+                            } else {
+                                bi(lang, "收藏", "Favorite")
+                            }
+                            .to_string(),
+                        )
                         .focusable(true)
                         .press_on_return()
                         .size(24.0, 24.0)
                         .center()
                         .radius(4.0)
                         .hover(theme.foreground.alpha(0.08))
+                        .press(theme.foreground.alpha(0.14))
                         .on_press(move |app: &mut QraftApp| app.toggle_favorite(entry.id))
                         .child(glyph(
                             &icons::Star,

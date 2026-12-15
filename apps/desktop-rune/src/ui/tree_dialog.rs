@@ -2,7 +2,7 @@
 //!
 //! 新建文件、新建文件夹与重命名共用一个输入框；删除单独确认，不做递归删除。
 
-use rune::{El, Key, col, row};
+use rune::{Curve, Easing, El, Key, Transition, col, row};
 use rune_kit::{Kit, TextInput};
 
 use crate::app::QraftApp;
@@ -196,12 +196,18 @@ fn button(
 }
 
 fn modal_surface(theme: &Theme, title: String, body: El, lang: Lang) -> El {
+    let label = title.clone();
     let scrim = rune::el()
         .key("tree-dialog-scrim")
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .fill(ui::scrim(theme))
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.167, Easing::LINEAR),
+            Curve::tween(0.167, Easing::LINEAR),
+        )
         .on_press(|app: &mut QraftApp| {
             crate::tools::editor::cancel_prompt(app);
             crate::tools::editor::cancel_delete(app);
@@ -213,6 +219,15 @@ fn modal_surface(theme: &Theme, title: String, body: El, lang: Lang) -> El {
         .fill(theme.background)
         .border(1.0, theme.border)
         .box_shadow(Theme::overlay_shadow())
+        .transition(Transition::scale(0.96).combined(Transition::opacity()))
+        .transition_motion(
+            Curve::tween(0.25, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+            Curve::tween(0.167, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+        )
+        .transition_opacity_motion(
+            Curve::tween(0.083, Easing::LINEAR),
+            Curve::tween(0.1, Easing::LINEAR),
+        )
         .on_press(|_: &mut QraftApp| {})
         .child(
             row()
@@ -233,6 +248,8 @@ fn modal_surface(theme: &Theme, title: String, body: El, lang: Lang) -> El {
                         .role("button")
                         .label(bi(lang, "取消", "Cancel"))
                         .focusable(true)
+                        .press_on_return()
+                        .help(bi(lang, "取消", "Cancel"))
                         .size(24.0, 24.0)
                         .center()
                         .radius(4.0)
@@ -247,6 +264,12 @@ fn modal_surface(theme: &Theme, title: String, body: El, lang: Lang) -> El {
         .child(col().w_full().padding(16.0).child(body));
     col()
         .key("tree-dialog-overlay")
+        .role("dialog")
+        .label(label)
+        .modal(false, |app: &mut QraftApp| {
+            crate::tools::editor::cancel_prompt(app);
+            crate::tools::editor::cancel_delete(app);
+        })
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()

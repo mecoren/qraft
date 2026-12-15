@@ -3609,7 +3609,10 @@ fn editor_card(
             rune::el()
                 .key(format!("editor-tab-close-{index}"))
                 .role("button")
-                .label("close")
+                .label(bi(lang, "关闭标签", "Close tab").to_string())
+                .focusable(true)
+                .press_on_return()
+                .help(bi(lang, "关闭标签", "Close tab"))
                 .size(16.0, 16.0)
                 .center()
                 .radius(3.0)
@@ -3666,6 +3669,7 @@ fn editor_card(
         menu = menu.separator().item(
             MenuItem::new(bi(lang, "关闭当前标签", "Close current tab"))
                 .key("editor-all-tabs-close")
+                .danger(true)
                 .on_select(move |app: &mut QraftApp| {
                     app.editor.tabs_menu_open = false;
                     crate::tools::editor::request_close(app, active);

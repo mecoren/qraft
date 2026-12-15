@@ -25,8 +25,8 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .fill(ui::scrim(theme))
         .transition(Transition::opacity())
         .transition_motion(
-            Curve::tween(0.167, Easing::EASE_OUT),
-            Curve::tween(0.167, Easing::EASE_IN),
+            Curve::tween(0.167, Easing::LINEAR),
+            Curve::tween(0.167, Easing::LINEAR),
         )
         .on_press(|app: &mut QraftApp| app.close_overlay());
 
@@ -120,11 +120,14 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .role("button")
                 .label(bi(lang, "关闭", "Close"))
                 .focusable(true)
+                .autofocus()
                 .press_on_return()
                 .size(26.0, 26.0)
                 .center()
                 .radius(4.0)
                 .hover(theme.foreground.alpha(0.08))
+                .press(theme.foreground.alpha(0.14))
+                .help(bi(lang, "关闭", "Close"))
                 .on_press(|app: &mut QraftApp| app.close_overlay())
                 .child(glyph(&icons::X, 14.0, theme.muted_foreground)),
         );
@@ -139,8 +142,12 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .box_shadow(Theme::overlay_shadow())
         .transition(Transition::scale(0.96).combined(Transition::opacity()))
         .transition_motion(
-            Curve::tween(0.25, Easing::cubic(0.33, 1.0, 0.68, 1.0)),
-            Curve::tween(0.167, Easing::cubic(0.7, 0.0, 1.0, 0.5)),
+            Curve::tween(0.25, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+            Curve::tween(0.167, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+        )
+        .transition_opacity_motion(
+            Curve::tween(0.083, Easing::LINEAR),
+            Curve::tween(0.1, Easing::LINEAR),
         )
         .on_press(|_: &mut QraftApp| {})
         .child(header)
@@ -163,6 +170,9 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
 
     col()
         .key("about-overlay")
+        .role("dialog")
+        .label(bi(lang, "关于", "About").to_string())
+        .modal(false, |app: &mut QraftApp| app.close_overlay())
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
@@ -332,6 +342,11 @@ fn file_assoc_block(theme: &Theme, lang: crate::i18n::Lang) -> El {
                 )
                 .child(
                     row()
+                        .key("about-file-assoc")
+                        .role("button")
+                        .label(label.to_string())
+                        .focusable(true)
+                        .press_on_return()
                         .h(26.0)
                         .px(10.0)
                         .center()
@@ -340,6 +355,16 @@ fn file_assoc_block(theme: &Theme, lang: crate::i18n::Lang) -> El {
                             theme.muted
                         } else {
                             theme.primary
+                        })
+                        .hover(if registered {
+                            theme.muted.alpha(0.8)
+                        } else {
+                            theme.primary.alpha(0.88)
+                        })
+                        .press(if registered {
+                            theme.muted.alpha(0.65)
+                        } else {
+                            theme.primary.alpha(0.78)
                         })
                         .cursor(rune::Cursor::Pointer)
                         .child(
@@ -435,25 +460,37 @@ fn update_block(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
         ),
     };
     let checking = app.update.checking();
+    let check_label = if checking {
+        bi(lang, "检查中…", "Checking…")
+    } else {
+        bi(lang, "检查更新", "Check for updates")
+    };
     let mut check_button = row()
+        .key("about-check-update")
+        .role("button")
+        .label(check_label.to_string())
+        .focusable(true)
+        .press_on_return()
         .h(26.0)
         .px(10.0)
         .center()
         .radius(6.0)
         .fill(if checking { theme.muted } else { theme.primary })
+        .hover(if checking {
+            theme.muted.alpha(0.8)
+        } else {
+            theme.primary.alpha(0.88)
+        })
+        .press(theme.primary.alpha(0.78))
         .cursor(rune::Cursor::Pointer)
         .child(
-            rune::text(if checking {
-                bi(lang, "检查中…", "Checking…")
-            } else {
-                bi(lang, "检查更新", "Check for updates")
-            })
-            .font(ui::small_medium())
-            .color(if checking {
-                theme.muted_foreground
-            } else {
-                theme.primary_foreground
-            }),
+            rune::text(check_label)
+                .font(ui::small_medium())
+                .color(if checking {
+                    theme.muted_foreground
+                } else {
+                    theme.primary_foreground
+                }),
         );
     if !checking {
         check_button = check_button.on_press(|app: &mut QraftApp| {
@@ -496,11 +533,18 @@ fn update_block(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                 .gap(8.0)
                 .child(
                     row()
+                        .key("about-update-install")
+                        .role("button")
+                        .label(bi(lang, "下载并安装", "Download and install").to_string())
+                        .focusable(true)
+                        .press_on_return()
                         .h(26.0)
                         .px(10.0)
                         .center()
                         .radius(6.0)
                         .fill(theme.primary)
+                        .hover(theme.primary.alpha(0.88))
+                        .press(theme.primary.alpha(0.78))
                         .cursor(rune::Cursor::Pointer)
                         .child(
                             rune::text(bi(lang, "下载并安装", "Download and install"))
@@ -515,11 +559,18 @@ fn update_block(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                 )
                 .child(
                     row()
+                        .key("about-update-open")
+                        .role("button")
+                        .label(bi(lang, "前往下载", "Open download").to_string())
+                        .focusable(true)
+                        .press_on_return()
                         .h(26.0)
                         .px(10.0)
                         .center()
                         .radius(6.0)
                         .fill(theme.muted)
+                        .hover(theme.muted.alpha(0.8))
+                        .press(theme.muted.alpha(0.65))
                         .cursor(rune::Cursor::Pointer)
                         .child(
                             rune::text(bi(lang, "前往下载", "Open download"))
