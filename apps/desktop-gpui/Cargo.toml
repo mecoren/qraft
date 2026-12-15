@@ -164,5 +164,9 @@ strip = "symbols"
 # ratex-gpui 0.4.2 仍依赖 gpui-pre；本地 fork 改接官方 gpui，避免同时链接两套 GPUI。
 [patch.crates-io]
 ratex-gpui = { path = "../../vendor/ratex-gpui" }
+# gpui 0.3 官方 Windows 后端每个 vsync 无条件下发 RedrawWindow，空闲窗口
+# 仍持续 WM_PAINT（实测空闲 CPU 1.3–2.5%）。本地补丁改为按 GPUI 的
+# frame_waker / schedule_frame 需求标志唤醒，仅在需要帧时失效窗口。
+gpui_platform_windows = { path = "../../vendor/gpui_platform_windows" }
 # SQL 方言词法数据（npm sql-formatter 15.x 的 clause 集），排版仍由 0.5.1 完成。
 sqlformat = { path = "../../vendor/sqlformat" }

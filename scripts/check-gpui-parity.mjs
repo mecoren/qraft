@@ -452,10 +452,13 @@ check('GPUI Kit 1.0 锁版契约', () => {
   const capability = read('prd/gpui-migration/04-capability-decision-table.md');
   const comparison = read('docs/three-shell-comparison.md');
   const portable = read('prd/gpui-migration/PORTABLE-README.md');
+  const platformWindow = read('vendor/gpui_platform_windows/src/window.rs');
+  const platformMain = read('vendor/gpui_platform_windows/src/platform.rs');
 
   for (const marker of [
     'package = "gpui-kit", version = "=1.0.0"',
     'ratex-gpui = { path = "../../vendor/ratex-gpui" }',
+    'gpui_platform_windows = { path = "../../vendor/gpui_platform_windows" }',
   ]) {
     if (!manifest.includes(marker)) throw new Error(`desktop-gpui/Cargo.toml 缺少：${marker}`);
   }
@@ -474,6 +477,14 @@ check('GPUI Kit 1.0 锁版契约', () => {
   if (!ratex.includes('version = "=0.3.0"')) {
     throw new Error('vendor/ratex-gpui 未改接官方 gpui 0.3.0');
   }
+  for (const marker of ['frame_requested', 'fn frame_waker', 'fn schedule_frame']) {
+    if (!platformWindow.includes(marker)) {
+      throw new Error(`vendor/gpui_platform_windows/src/window.rs 缺少：${marker}`);
+    }
+  }
+  if (!platformMain.includes('frame_requested.swap(false')) {
+    throw new Error('vendor/gpui_platform_windows 未按需求标志驱动 vsync 失效');
+  }
   for (const marker of ['set_ui_rem_size', 'UI_REM_SIZE', 'ui_rem_size()']) {
     if (!rootPlugin.includes(marker)) throw new Error(`root_plugin.rs 缺少：${marker}`);
   }
@@ -485,7 +496,7 @@ check('GPUI Kit 1.0 锁版契约', () => {
       throw new Error('文档缺少 CAP-UPSTREAM-01 登记');
     }
   }
-  return 'gpui-kit 1.0.0 / 官方 gpui 0.3.0 / ratex-gpui 本地补丁 / rem 字号档位 / CAP-UPSTREAM-01';
+  return 'gpui-kit 1.0.0 / 官方 gpui 0.3.0 / Windows 按需帧补丁 / ratex-gpui 本体补丁 / rem 字号档位 / CAP-UPSTREAM-01';
 });
 
 check('PDF / Office 多文档契约', () => {
@@ -508,6 +519,9 @@ check('PDF / Office 多文档契约', () => {
     '"pdf-doc-close-dialog-cancel"',
     '"pdf-doc-close-dialog-discard"',
     '"pdf-doc-close-dialog-save"',
+    'fn tab_focus_handle(',
+    'MouseButton::Middle',
+    'test_focus_tab',
   ]) {
     if (!pdf.includes(marker)) throw new Error(`pdf_editor.rs 缺少：${marker}`);
   }
@@ -521,13 +535,17 @@ check('PDF / Office 多文档契约', () => {
     '"office-doc-tab-close-{index}"',
     '"office-open-more"',
     'fn office_icon(',
+    'fn tab_focus_handle(',
+    'test_focus_tab',
   ]) {
     if (!office.includes(marker)) throw new Error(`office_editor.rs 缺少：${marker}`);
   }
   for (const marker of [
     'pdf_tabs_reuse_switch_preserve_edits_and_close_confirm',
     'pdf_dirty_close_save_and_extract_merge_open_tabs',
+    'pdf_tab_keyboard_activation_and_middle_click_close',
     'office_tabs_reuse_switch_preserve_edits_and_close_neighbor',
+    'office_tab_keyboard_activation',
   ]) {
     if (!shell.includes(marker)) throw new Error(`多文档用例缺少：${marker}`);
   }
