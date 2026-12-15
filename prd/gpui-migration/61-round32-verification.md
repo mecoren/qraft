@@ -78,7 +78,18 @@
   区域重绘）；perf 三轮空闲 CPU 中位 **0.94%**（预算 ≤1%），RSS 中位 **76.0MB**（预算 ≤100MB）。
   `QRAFT_GPUI_FRAME_TRACE=1` 下启动后只有初始 2 次/区域重绘，无空闲重绘。46 工具冒烟 ×2 与 629 单测通过。
 
-### 1.6 对齐校验与口径
+### 1.6 标签 ARIA 语义与激活自动滚入（第三轮补记）
+
+- 标签滚动容器接入 `gpui::ScrollHandle`（`.track_scroll`）并标记 `Role::TabList` + `aria_label(tabs_aria)`；
+  每个标签标记 `Role::Tab`、`aria_selected(active)`、`aria_label(title)`；关闭按钮保持 `Role::Button`。
+- 激活标签变化时调用 `scroll_to_item(active_index)` 把标签滚入视野（记录 `tab_scroll_target` 避免用户手动
+  滚动后被反复拉回）；PDF 行走通过 Tauri 语义的标签滚动容器同一 `ScrollHandle`。
+- 新增无头用例：`pdf_tab_bar_auto_scrolls_active_tab`、`office_tab_bar_auto_scrolls_active_tab`
+  （各打开 12 个文档，断言末尾激活标签自动滚入 offset x < -50px；键盘切回首个标签后滚回 x > -5px）。
+- 残余差异（`TOOL-pdf_editor-002` / `TOOL-office_editor-002` 保留 `降级(DIFF-BEH-01)`）：GPUI 全局滚动条
+  常显（Tauri Tab 栏为 hover 细滚动条）；自动滚入为即时定位、无 8px 边距与 smooth 动画。
+
+### 1.7 对齐校验与口径
 
 - `check-gpui-parity.mjs` 新增第 17、18 项，parity **18/18**。
 - 台账复核 5 行：`TOOL-pdf_editor-002` 转降级（标签栏可用，中键关闭/键盘切换未做）、`-003`/`-005` 转已实现；
@@ -92,7 +103,7 @@
 | -- | ---- |
 | `cargo fmt --all -- --check`（GPUI） | 退出码 0 |
 | `cargo clippy --all-targets -- -D warnings`（GPUI） | 退出码 0 |
-| `cargo test --locked`（GPUI） | **629 passed / 0 failed** |
+| `cargo test --locked`（GPUI） | **631 passed / 0 failed** |
 | 根 workspace `cargo fmt --all --check` / `cargo clippy --workspace --all-targets` | 退出码 0 |
 | 根 workspace `cargo test --workspace --locked` | **458 passed / 0 failed / 1 ignored** |
 | Tauri 薄壳 fmt / clippy / check | 全部退出码 0 |
@@ -108,15 +119,15 @@
 
 | 项 | 实测 | 预算 |
 | -- | ---- | ---- |
-| release 构建 | **9m23s**（最终包：按需帧补丁后增量；此前 1.0 首次全量 release 31m29s、标签交互增量 11m51s，均受同机编译负载影响） | — |
-| exe | **84.00MB**（83,997,696 B） | ≤90MB |
-| 便携 zip | **29.44MB**（29,441,778 B） | ≤32MB |
-| Windows 安装器 | **21.06MB**（21,057,728 B） | ≤24MB |
+| release 构建 | **9m53s**（最终包：ARIA/自动滚入增量；此前按需帧补丁增量 9m23s、标签交互增量 11m51s、1.0 首次全量 31m29s，均受同机编译负载影响） | — |
+| exe | **84.01MB**（84,008,448 B） | ≤90MB |
+| 便携 zip | **29.44MB**（29,443,924 B） | ≤32MB |
+| Windows 安装器 | **21.06MB**（21,058,161 B） | ≤24MB |
 | 便携包内容 | `qraft-gpui.exe` + `README.md` + `VERSION.txt` 平铺 | exe + README + VERSION |
-| exe SHA-256 | `cf4ad579ab2f19b22a2066c6abb07e5a695950931cbc8057593d271087b16706` | — |
-| 便携包 SHA-256 | `e828dc0c59a2c39e05ed3ee0ec1e66124c60e9788eb5a7fa0415de41b5a768e7` | — |
-| 安装器 SHA-256 | `a2ad103feb9cc2787a5f959a2ad7b56f7009876f0a3fd7815e7b33174c1abeec` | — |
-| 预算门禁 | `check-gpui-budgets --strict`：exe 84.00 / zip 29.44 / installer 21.06，全部通过 | 3 项体积预算 |
+| exe SHA-256 | `5c099940b99b46f8ad7e509dd9fd47d201dd0ae5d8f45692ac2738d2f8d6d247` | — |
+| 便携包 SHA-256 | `7b13ab6149217d00787a1a3201feeadebbff42f8ab997dfd3e866bb53e0a99af` | — |
+| 安装器 SHA-256 | `0e8b157e42552f12080bb961b2829838cb322ccd227ac2d0e93a77d944fbb823` | — |
+| 预算门禁 | `check-gpui-budgets --strict`：exe 84.01 / zip 29.44 / installer 21.06，全部通过 | 3 项体积预算 |
 | 校验和 | `dist/gpui-release-r32` 清单 2 项与实际一致（正向退出 0）；追加一个字节后 `check-gpui-release-assets` 退出 1 | 哈希重算 + 负向可复现 |
 | 安装器工具 | 本机无系统 NSIS / 管理员权限；从 SourceForge 下载 NSIS 3.10 便携包到 `D:/DevTools/tmp/nsis-portable` 生成，未入库 | — |
 
@@ -127,29 +138,31 @@ TOTAL 46 FAIL 0
 TOTAL 46 FAIL 0
 ```
 
-两轮均基于本轮最终 release 二进制（83,997,696 B），失败数 0。补记：在系统负载尖峰时曾有一轮冒烟
+两轮均基于本轮最终 release 二进制（84,008,448 B），失败数 0。补记：在系统负载尖峰时曾有一轮冒烟
 `color_converter` 单次 12s 超时，随后连续两轮复跑均为 `TOTAL 46 FAIL 0`，未复现。
 
 ### 3.3 性能（release，三轮）— **空闲 CPU / RSS 达标；启动读数受同机负载影响，PARTIAL**
 
 | 轮次 | 外部可见 | 首帧 | RSS | 空闲 CPU |
 | ---- | -------- | ---- | --- | -------- |
-| 1 | 759ms | 697ms | 76.0MB | 0.94% |
-| 2 | 4264ms | 3504ms | 76.0MB | 0% |
-| 3 | 1133ms | 1075ms | 75.9MB | 9.53% |
-| 中位 | **1133ms** | **1075ms** | **76.0MB** | **0.94%** |
+| 1 | 2374ms | 2269ms | 64.6MB | 11.88% |
+| 2 | 1337ms | 1299ms | 64.7MB | 1.25% |
+| 3 | 1127ms | 1081ms | 64.6MB | 0.62% |
+| 中位 | **1337ms** | **1299ms** | **64.6MB** | **1.25%** |
 
-- **空闲 CPU / RSS**：按需帧补丁后三轮中位 **0.94% / 76.0MB**，均在预算内（≤1% / ≤100MB）；空闲探针
-  `0.063s/10s`（0.63%）、frame trace 6 → 6 无额外区域重绘。补丁前同机同口径空闲 CPU 为 1.26–2.5%。
-- **启动读数仍不可用作门禁结论**：采样期间同机其它项目的 `cargo`/`rustc` 编译持续存在（omnipass / orbit），
-  系统 CPU 实测 42–96%；同一最终二进制三轮外部可见 759 / 4264 / 1133ms、首帧 697 / 3504 / 1075ms。
+- **空闲 CPU / RSS**：最终包 RSS 中位 **64.6MB** 在 ≤100MB 预算内；空闲 CPU 第 3 轮 **0.62%** 在预算内，
+  但第 1 轮在系统 93% 负载下为 11.88%、中位 1.25%。按需帧补丁的独立空闲探针为 `0.063s/10s`（0.63%，
+  8s 预热后 10s），frame trace 行数 6 → 6 无额外区域重绘；补丁前同口径 1.26–2.5%。
+- **启动读数不可用作门禁结论**：采样期间同机其它项目 `cargo`/`rustc` 与后台应用占用 CPU，系统 CPU
+  实测 88–94%；最终包三轮外部可见 2374 / 1337 / 1127ms、首帧 2269 / 1299 / 1081ms。
   启动 trace 在较空闲窗口为 `app-init: 409ms`、`window-open: 412ms`、`shell:ready: 492ms`（未加载任何工具
   页面时应用侧 shell 段仅 8ms）；高负载时 `app-init` 被拉长到 2–13s，单次探针进程 CPU 仅 891ms 而 wall
   16.8s（调度饥饿），说明慢在外部占用/建窗前初始化等待而不是新引入的重绘循环。
 - 第一次性能脚本运行（修复前）在第二轮因上一实例单实例互斥未及时释放报 `process exited early: 0`；
   已修复 `scripts/gpui-perf.ps1` 每轮结束后最多等 5s 确认旧进程退出。
-- 结论：三项体积预算 + 空闲 CPU + RSS 通过；**启动门禁在污染环境下无法定论**，整体性能项按三壳 P0-2
-  口径记 **PARTIAL**，待机器空载复跑 `powershell -File scripts/gpui-perf.ps1 -Rounds 3 -IdleSeconds 10 -JsonOut dist/gpui-perf-r32.json`
+- 结论：三项体积预算 + RSS 通过；**启动门禁与空闲 CPU 中位在污染环境下无法定论**（第 3 轮空闲 CPU 0.62%
+  与独立探针 0.63% 支持补丁有效），整体性能项按三壳 P0-2 口径记 **PARTIAL**，待机器空载复跑
+  `powershell -File scripts/gpui-perf.ps1 -Rounds 3 -IdleSeconds 10 -JsonOut dist/gpui-perf-r32.json`
   并以 `check-gpui-budgets.mjs --metrics` 判定。
 
 ## 4. 未覆盖 / 已知边界
@@ -157,12 +170,12 @@ TOTAL 46 FAIL 0
 - `CAP-UPSTREAM-01`：`gpui-kit 1.0` / 官方 gpui 0.3 未迁移 Argus 私有补丁（hover 原地填充、`LiveTransform`
   绘制期变换、content zoom）；动效路径与字号缩放范围与 Argus 0.12 不等价，视觉终态/功能可用性保持。
   空闲帧时钟已由 `vendor/gpui_platform_windows` 按需帧补丁等效补齐，不在缺口内。
-- PDF：标签 Enter/Space 键盘切换、中键关闭、焦点环、关闭按钮键盘激活均已完成；尚未做 ARIA
-  `tab/tablist/aria-selected` 语义与激活标签自动滚入视野，台账 `TOOL-pdf_editor-002` 继续记降级；
-  连续多页虚拟化仍按 `CAP-02` 砍掉；签名域与批注外观流重建保持 CAP-02 边界。
-- Office：标签 Enter/Space 键盘切换、焦点环、关闭按钮键盘激活与 `标题 · 大小` tooltip 已完成；尚未做
-  ARIA tab 语义与自动滚入视野，`TOOL-office_editor-002` 继续记降级；不还原版式、不做公式计算与单元格样式；
-  docx/xlsx/pptx 均支持多标签但解析模型各自独立。
+- PDF：标签 Enter/Space 键盘切换、中键关闭、焦点环、关闭按钮键盘激活、ARIA `tablist/tab/aria-selected`
+  与激活自动滚入均已完成；`TOOL-pdf_editor-002` 仅因滚动条常显/滚动无平滑动画保留降级；连续多页
+  虚拟化仍按 `CAP-02` 砍掉；签名域与批注外观流重建保持 CAP-02 边界。
+- Office：标签 Enter/Space 键盘切换、焦点环、关闭按钮键盘激活、`标题 · 大小` tooltip、ARIA tab 语义与
+  自动滚入均已完成；`TOOL-office_editor-002` 仅因滚动条常显/滚动无平滑动画保留降级；不还原版式、
+  不做公式计算与单元格样式；docx/xlsx/pptx 均支持多标签但解析模型各自独立。
 - 提取页/合并全部产物为内存标签；保存走另存为并回填路径，但标签标题保持生成时名称（对齐 Tauri `commitSaved`
   只更新 path 的语义）。
 - 启动性能复跑为唯一未关闭的门禁项（外部编译负载；空闲 CPU/RSS 已达标）；macOS/Linux 真机、NVDA/IME、
@@ -173,9 +186,11 @@ TOTAL 46 FAIL 0
 1. **升级收口**：GPUI Kit 1.0 的锁版、About/文档口径、字号档位回归修复与 `CAP-UPSTREAM-01` 登记完成，
    parity 第 17 项锁定，不再有「0.12 当前态」残留。
 2. **功能与交互**：PDF/Office 多文档标签、同路径复用、每文档编辑态、PDF 关闭确认/保存并关闭/提取与合并
-   新标签、标签 Enter/Space 键盘切换与中键关闭（PDF）、焦点环与关闭按钮键盘激活落地；修复 PDF 预览
-   canvas 偏移导致标注坐标失真的真实缺陷；18/18 parity、629 GPUI 测试与 458 根 workspace 测试全绿。
-3. **发版物料**：release 84.00MB / 便携 zip 29.44MB / 安装器 21.06MB，三项体积预算通过；46 工具冒烟两轮
+   新标签、标签 Enter/Space 键盘切换与中键关闭（PDF）、焦点环与关闭按钮键盘激活、ARIA tab 语义与
+   激活自动滚入落地；修复 PDF 预览 canvas 偏移导致标注坐标失真的真实缺陷；18/18 parity、631 GPUI
+   测试与 458 根 workspace 测试全绿。
+3. **发版物料**：release 84.01MB / 便携 zip 29.44MB / 安装器 21.06MB，三项体积预算通过；46 工具冒烟两轮
    FAIL 0；哈希校验正向通过、负向退出 1。
-4. **性能**：`vendor/gpui_platform_windows` 按需帧补丁把空闲 CPU 从 1.26–2.5% 降到中位 0.94% / 探针 0.63%，
-   RSS 76.0MB 在预算内；启动读数仍受同机其它项目编译负载污染（42–96% 系统 CPU）记 PARTIAL，待空载复跑。
+4. **性能**：`vendor/gpui_platform_windows` 按需帧补丁把独立空闲探针降到 0.63%（补丁前 1.26–2.5%），
+   最终包 RSS 中位 64.6MB 在预算内；启动与空闲 CPU 采样受同机负载（88–94% 系统 CPU）污染记 PARTIAL，
+   待空载复跑。
