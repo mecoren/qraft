@@ -9128,4 +9128,119 @@ mod tests {
             });
         });
     }
+
+    #[gpui::test]
+    fn pdf_tab_bar_auto_scrolls_active_tab(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut paths = Vec::new();
+        for index in 0..12 {
+            let path = dir.path().join(format!("doc-{index:02}.pdf"));
+            std::fs::write(&path, pdf_sample_bytes(&format!("Doc {index}"))).unwrap();
+            paths.push(path);
+        }
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("pdf_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                for path in &paths {
+                    pdf.test_open_path(path, window, cx);
+                }
+            });
+            window.draw(cx).clear(cx);
+            view
+        });
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, _| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                assert_eq!(pdf.test_tabs().len(), 12);
+                assert_eq!(pdf.test_active_tab(), Some(11));
+                let x = pdf.test_tabs_scroll_x();
+                assert!(x < -50.0, "新激活的末尾标签应滚入视野，offset x={x}");
+            });
+        });
+
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.pdf_mut()
+                    .expect("pdf view")
+                    .test_focus_tab(0, window, cx);
+            });
+        });
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, _| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                assert_eq!(pdf.test_active_tab(), Some(0));
+                let x = pdf.test_tabs_scroll_x();
+                assert!(x > -5.0, "切回首个标签后应滚回左端，offset x={x}");
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn office_tab_bar_auto_scrolls_active_tab(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = office_xlsx_sample_bytes(false);
+        let mut paths = Vec::new();
+        for index in 0..12 {
+            let path = dir.path().join(format!("book-{index:02}.xlsx"));
+            std::fs::write(&path, &bytes).unwrap();
+            paths.push(path);
+        }
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("office_editor", window, cx));
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                let office = this.office_mut().expect("office view");
+                for path in &paths {
+                    office.test_load_path(path, cx);
+                }
+            });
+            window.draw(cx).clear(cx);
+            view
+        });
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, _| {
+                let office = this.office_mut().expect("office view");
+                assert_eq!(office.test_tabs().len(), 12);
+                assert_eq!(office.test_active_tab(), Some(11));
+                let x = office.test_tabs_scroll_x();
+                assert!(x < -50.0, "新激活的末尾标签应滚入视野，offset x={x}");
+            });
+        });
+
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.office_mut()
+                    .expect("office view")
+                    .test_focus_tab(0, window, cx);
+            });
+        });
+        visual.simulate_keystrokes("space");
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, _| {
+                let office = this.office_mut().expect("office view");
+                assert_eq!(office.test_active_tab(), Some(0));
+                let x = office.test_tabs_scroll_x();
+                assert!(x > -5.0, "切回首个标签后应滚回左端，offset x={x}");
+            });
+        });
+    }
 }

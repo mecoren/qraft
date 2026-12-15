@@ -522,6 +522,10 @@ check('PDF / Office 多文档契约', () => {
     'fn tab_focus_handle(',
     'MouseButton::Middle',
     'test_focus_tab',
+    'scroll_to_item(index)',
+    'Role::TabList',
+    'Role::Tab',
+    'aria_selected(active)',
   ]) {
     if (!pdf.includes(marker)) throw new Error(`pdf_editor.rs 缺少：${marker}`);
   }
@@ -537,6 +541,9 @@ check('PDF / Office 多文档契约', () => {
     'fn office_icon(',
     'fn tab_focus_handle(',
     'test_focus_tab',
+    'scroll_to_item(index)',
+    'Role::TabList',
+    'aria_selected(active)',
   ]) {
     if (!office.includes(marker)) throw new Error(`office_editor.rs 缺少：${marker}`);
   }
@@ -544,8 +551,10 @@ check('PDF / Office 多文档契约', () => {
     'pdf_tabs_reuse_switch_preserve_edits_and_close_confirm',
     'pdf_dirty_close_save_and_extract_merge_open_tabs',
     'pdf_tab_keyboard_activation_and_middle_click_close',
+    'pdf_tab_bar_auto_scrolls_active_tab',
     'office_tabs_reuse_switch_preserve_edits_and_close_neighbor',
     'office_tab_keyboard_activation',
+    'office_tab_bar_auto_scrolls_active_tab',
   ]) {
     if (!shell.includes(marker)) throw new Error(`多文档用例缺少：${marker}`);
   }

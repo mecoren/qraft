@@ -289,6 +289,9 @@ pub struct PdfEditorView {
     saving: bool,
     /// 标签与关闭按钮的焦点句柄（key: `(tab_id, is_close)`；实现 Tab 遍历与键盘激活）。
     tab_focus: RefCell<HashMap<(u64, bool), gpui::FocusHandle>>,
+    /// 标签栏横向滚动句柄与上次自动滚入的激活标签。
+    tabs_scroll: gpui::ScrollHandle,
+    tab_scroll_target: Cell<Option<u64>>,
     test_clicks: u32,
     _subs: Vec<Subscription>,
 }
@@ -296,6 +299,7 @@ pub struct PdfEditorView {
 #[allow(clippy::needless_pass_by_ref_mut)]
 impl PdfEditorView {
     /// 创建视图。
+    #[allow(clippy::too_many_lines)]
     pub fn new(lang: Lang, window: &mut Window, cx: &mut Context<ToolView>) -> Self {
         let page_text = cx.new(|cx| {
             EditorState::new(window, cx)
@@ -390,6 +394,8 @@ impl PdfEditorView {
             merge_busy: false,
             saving: false,
             tab_focus: RefCell::new(HashMap::new()),
+            tabs_scroll: gpui::ScrollHandle::new(),
+            tab_scroll_target: Cell::new(None),
             test_clicks: 0,
             _subs: vec![edit_sub],
         };
@@ -639,6 +645,12 @@ impl PdfEditorView {
     pub(crate) fn test_active_dirty(&self, cx: &gpui::App) -> bool {
         self.active_tab
             .is_some_and(|id| self.tab_dirty(id, cx))
+    }
+
+    /// 测试：标签栏当前横向滚动偏移（负值表示向右滚动）。
+    #[cfg(test)]
+    pub(crate) fn test_tabs_scroll_x(&self) -> f32 {
+        self.tabs_scroll.offset().x.as_f32()
     }
 
     /// 测试：把键盘焦点放到指定标签的标题区。
@@ -1914,12 +1926,27 @@ impl PdfEditorView {
         let theme = cx.theme();
         let mut scroll = div()
             .id("pdf-doc-tabs-scroll")
+            .track_scroll(&self.tabs_scroll)
+            .role(gpui::Role::TabList)
+            .aria_label(i18n::t(lang, "tools.pdf_editor.tabs_aria"))
             .flex()
             .flex_1()
             .min_w_0()
             .h_full()
             .items_stretch()
             .overflow_x_scroll();
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| Some(tab.id) == self.active_tab)
+        {
+            if self.tab_scroll_target.get() != self.active_tab {
+                self.tabs_scroll.scroll_to_item(index);
+                self.tab_scroll_target.set(self.active_tab);
+            }
+        } else {
+            self.tab_scroll_target.set(None);
+        }
         for (index, tab) in self.tabs.iter().enumerate() {
             let active = self.active_tab == Some(tab.id);
             let dirty = self.tab_dirty(tab.id, cx);
@@ -1938,6 +1965,9 @@ impl PdfEditorView {
             let mut item = div()
                 .id(gpui::SharedString::from(format!("pdf-doc-tab-{index}")))
                 .test_support()
+                .role(gpui::Role::Tab)
+                .aria_selected(active)
+                .aria_label(title.clone())
                 .group(group)
                 .relative()
                 .flex()

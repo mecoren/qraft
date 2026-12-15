@@ -6,7 +6,7 @@
 //! （doc/xls/ppt）显示转换指引。不还原版式；解析走 `logic::office`，DOCX
 //! 写回走 `logic::office_edit`，xlsx 导出走 `logic::office_export`。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -150,6 +150,9 @@ pub struct OfficeEditorView {
     next_tab_id: u64,
     /// 标签与关闭按钮的焦点句柄（key: `(tab_id, is_close)`）。
     tab_focus: RefCell<HashMap<(u64, bool), gpui::FocusHandle>>,
+    /// 标签栏横向滚动句柄与上次自动滚入的激活标签。
+    tabs_scroll: gpui::ScrollHandle,
+    tab_scroll_target: Cell<Option<u64>>,
     error: Option<String>,
     status: Option<String>,
     load_task: Option<Task<()>>,
@@ -195,6 +198,8 @@ impl OfficeEditorView {
             active_tab: None,
             next_tab_id: 1,
             tab_focus: RefCell::new(HashMap::new()),
+            tabs_scroll: gpui::ScrollHandle::new(),
+            tab_scroll_target: Cell::new(None),
             error: None,
             status: None,
             load_task: None,
@@ -792,12 +797,27 @@ impl OfficeEditorView {
         let theme = cx.theme();
         let mut scroll = div()
             .id("office-doc-tabs-scroll")
+            .track_scroll(&self.tabs_scroll)
+            .role(gpui::Role::TabList)
+            .aria_label(i18n::t(lang, "tools.office_editor.tabs_aria"))
             .flex()
             .flex_1()
             .min_w_0()
             .h_full()
             .items_stretch()
             .overflow_x_scroll();
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| Some(tab.id) == self.active_tab)
+        {
+            if self.tab_scroll_target.get() != self.active_tab {
+                self.tabs_scroll.scroll_to_item(index);
+                self.tab_scroll_target.set(self.active_tab);
+            }
+        } else {
+            self.tab_scroll_target.set(None);
+        }
         for (index, tab) in self.tabs.iter().enumerate() {
             let active = self.active_tab == Some(tab.id);
             let tab_id = tab.id;
@@ -818,6 +838,9 @@ impl OfficeEditorView {
             let mut item = div()
                 .id(gpui::SharedString::from(format!("office-doc-tab-{index}")))
                 .test_support()
+                .role(gpui::Role::Tab)
+                .aria_selected(active)
+                .aria_label(title.clone())
                 .group(group)
                 .relative()
                 .flex()
@@ -1469,6 +1492,12 @@ impl OfficeEditorView {
     pub(crate) fn test_active_tab(&self) -> Option<usize> {
         let active = self.active_tab?;
         self.tabs.iter().position(|tab| tab.id == active)
+    }
+
+    /// 测试：标签栏当前横向滚动偏移（负值表示向右滚动）。
+    #[cfg(test)]
+    pub(crate) fn test_tabs_scroll_x(&self) -> f32 {
+        self.tabs_scroll.offset().x.as_f32()
     }
 
     /// 测试：把键盘焦点放到指定标签的标题区。
