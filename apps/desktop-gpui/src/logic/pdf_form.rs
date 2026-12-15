@@ -26,6 +26,8 @@ pub enum FieldKind {
     OptionList,
     /// 按钮（无值，仅展示）。
     Button,
+    /// 签名域（只读识别，不写入）。
+    Signature,
 }
 
 /// 单个表单域的 UI 描述。
@@ -62,7 +64,7 @@ pub fn initial_values(fields: &[FormField]) -> BTreeMap<String, String> {
     let mut values = BTreeMap::new();
     for field in fields {
         match field.kind {
-            FieldKind::Button => {}
+            FieldKind::Button | FieldKind::Signature => {}
             FieldKind::Checkbox => {
                 values.insert(
                     field.name.clone(),
@@ -143,6 +145,9 @@ pub fn apply_values(
         let Some(value) = values.get(&entry.name) else {
             continue;
         };
+        if entry.kind == FieldKind::Signature {
+            continue;
+        }
         match apply_entry(&mut doc, &entry, value) {
             Ok(changed) => wrote |= changed,
             Err(error) => errors.push(format!("{}: {error}", entry.name)),
@@ -284,7 +289,7 @@ fn walk_field(
         short_label: name.rsplit('.').next().unwrap_or(&name).to_string(),
         name,
         kind,
-        read_only: ff & 1 != 0,
+        read_only: ff & 1 != 0 || kind == FieldKind::Signature,
         value,
         checked,
         options,
@@ -309,6 +314,7 @@ const fn field_kind(ft: &[u8], ff: i64) -> Option<FieldKind> {
                 Some(FieldKind::Checkbox)
             }
         }
+        b"Sig" => Some(FieldKind::Signature),
         _ => None,
     }
 }
@@ -410,7 +416,7 @@ fn apply_entry(doc: &mut Document, entry: &Entry, value: &str) -> Result<bool, S
         .and_then(Object::as_dict_mut)
         .map_err(|error| error.to_string())?;
     match entry.kind {
-        FieldKind::Button => Ok(false),
+        FieldKind::Button | FieldKind::Signature => Ok(false),
         FieldKind::Text => {
             dict.set("V", text_object(value));
             Ok(true)
@@ -570,6 +576,10 @@ mod tests {
             "Ff" => 65536,
             "T" => lopdf::text_string("submit"),
         });
+        let signature_id = doc.add_object(dictionary! {
+            "FT" => "Sig",
+            "T" => lopdf::text_string("signature"),
+        });
 
         let acro_id = doc.add_object(dictionary! {
             "Fields" => vec![
@@ -580,6 +590,7 @@ mod tests {
                 dropdown_id.into(),
                 list_id.into(),
                 button_id.into(),
+                signature_id.into(),
             ],
         });
         let leaf_id = doc.add_object(dictionary! {
@@ -609,7 +620,7 @@ mod tests {
     #[test]
     fn extracts_fields_with_inheritance_and_options() {
         let fields = extract_fields(&form_pdf()).expect("extract");
-        assert_eq!(fields.len(), 7);
+        assert_eq!(fields.len(), 8);
         let by_name = |name: &str| fields.iter().find(|field| field.name == name).expect(name);
         assert_eq!(by_name("name").kind, FieldKind::Text);
         assert_eq!(by_name("name").value, "Alice");
@@ -622,6 +633,9 @@ mod tests {
         assert_eq!(by_name("tags").kind, FieldKind::OptionList);
         assert_eq!(by_name("tags").options, vec!["a", "b"]);
         assert_eq!(by_name("submit").kind, FieldKind::Button);
+        assert_eq!(by_name("signature").kind, FieldKind::Signature);
+        assert!(by_name("signature").read_only, "签名域必须只读");
+        assert!(!initial_values(&fields).contains_key("signature"));
         assert!(!has_changed(&fields, &initial_values(&fields)));
     }
 
@@ -634,6 +648,7 @@ mod tests {
         values.insert("color".to_string(), "Blue".to_string());
         values.insert("city".to_string(), "Berlin".to_string());
         values.insert("tags".to_string(), "b".to_string());
+        values.insert("signature".to_string(), "forged".to_string());
         let outcome = apply_values(&bytes, &values).expect("apply");
         assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
 
@@ -644,8 +659,9 @@ mod tests {
         assert_eq!(by_name("color").value, "Blue");
         assert_eq!(by_name("city").value, "Berlin");
         assert_eq!(by_name("tags").value, "b");
-        // 未修改的域保持原值。
+        // 未修改的域保持原值；签名域不参与写回。
         assert_eq!(by_name("serial").value, "ABC");
+        assert_eq!(by_name("signature").value, "");
     }
 
     #[test]
