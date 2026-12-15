@@ -127,3 +127,15 @@
 - [ ] Release 附 zip、Setup.exe、各自 `.sha256`、`qraft-rune-sbom.cdx.json` 与 `rune-release-manifest-v<ver>.json`;若为灰度,标记 Pre-release 并保留上一稳定版资产
 - [ ] 安装/卸载冒烟:Setup.exe 安装 → 开始菜单启动 →「打开方式」出现 Qraft Rune(非默认) → 卸载后快捷方式/关联/卸载项清空,用户数据保留
 - [ ] 回滚演练:`node scripts/verify-portable.mjs --history` 核验历史 zip + `.sha256`,删除本版资产不影响用户数据
+
+## 多壳发布通道（P3-4）
+
+- **默认通道**：Tauri 的 `vX.Y.Z` tag 创建 GitHub Release，`/releases/latest` 指向它；
+  `latest.json` 只由 Tauri 矩阵任务生成，GPUI / Rune 资产**不进入**更新清单。
+- **灰度通道**：tag 含 `-`（如 `v0.3.9-rc.1`）时 `tauri-action` 自动 `prerelease: true`，
+  normalize 任务读取并保留该值，避免把灰度版顶到 `latest`。
+- **GPUI / Rune 资产**：追加到同一个 Release（便携 zip / Setup / SBOM / 校验和），
+  不单独创建 Release；这样版本号、校验和与回滚记录同源。若将来拆独立通道，
+  需要新的 tag 命名空间与独立 `latest.json`，不在当前版本范围。
+- **核对**：`grep -n "prerelease: \${{\\s*contains" .github/workflows/release.yml`；
+  `grep -n "PRERELEASE=" .github/workflows/release.yml`；两项同时存在才允许发灰度。
