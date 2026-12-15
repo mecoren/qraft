@@ -163,6 +163,10 @@ pub struct ToolState {
     /// 表单/标注写入状态（失败原因）。
     pub pdf_edit_status: Option<String>,
     pub sheet_index: usize,
+    /// 工作表单元格编辑覆盖层：sheet 下标 → 行矩阵（未编辑的表不出现）。
+    pub edit_sheets: BTreeMap<usize, Vec<Vec<String>>>,
+    /// 正在编辑的单元格（行、列）；编辑文本在 `texts["cell_edit"]`。
+    pub cell_edit: Option<(usize, usize)>,
     pub slide_index: usize,
     /// Word 文本编辑模式（`input` 中每行一个段落）。
     pub office_edit_mode: bool,
@@ -279,6 +283,8 @@ impl ToolState {
             pdf_overlay_draft: None,
             pdf_edit_status: None,
             sheet_index: 0,
+            edit_sheets: BTreeMap::new(),
+            cell_edit: None,
             slide_index: 0,
             office_edit_mode: false,
             saved_text: String::new(),
@@ -369,6 +375,8 @@ impl ToolState {
         self.page_index = 0;
         self.pdf_page_png = None;
         self.sheet_index = 0;
+        self.edit_sheets.clear();
+        self.cell_edit = None;
         self.slide_index = 0;
         self.office_edit_mode = false;
         self.saved_text.clear();

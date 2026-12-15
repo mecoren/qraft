@@ -1229,6 +1229,120 @@ pub fn save_office_docx(app: &mut QraftApp, tx: &mut Tx) {
     });
 }
 
+/// 进入单元格编辑：选中行列并把当前值放进 `texts["cell_edit"]`。
+pub fn begin_sheet_cell_edit(app: &mut QraftApp, row: usize, column: usize, value: String) {
+    let state = app.tools.ensure("office_editor");
+    state.cell_edit = Some((row, column));
+    state.texts.insert("cell_edit", TextEdit::new(value));
+    state.status = Some(
+        bi(
+            app.lang,
+            "修改后点「应用」；保存 XLSX 时写入新文件",
+            "Edit, then Apply; Save XLSX writes a new file",
+        )
+        .to_string(),
+    );
+}
+
+/// 把编辑框内容写进覆盖层（不立即落盘）。
+pub fn commit_sheet_cell_edit(app: &mut QraftApp, _tx: &mut Tx) {
+    let state = app.tools.ensure("office_editor");
+    let Some((row, column)) = state.cell_edit else {
+        return;
+    };
+    let value = state
+        .texts
+        .get("cell_edit")
+        .map_or_else(String::new, |edit| edit.text.clone());
+    let Some(LoadedDocument::Office(office::OfficeDoc::Sheet(workbook))) = state.document.as_ref()
+    else {
+        state.cell_edit = None;
+        return;
+    };
+    let Some(sheet) = workbook.sheets.get(state.sheet_index).cloned() else {
+        state.cell_edit = None;
+        return;
+    };
+    let sheet_index = state.sheet_index;
+    crate::logic::office_export::set_sheet_cell(
+        &mut state.edit_sheets,
+        &sheet,
+        sheet_index,
+        row,
+        column,
+        value,
+    );
+    state.cell_edit = None;
+    state.status = Some(
+        bi(
+            app.lang,
+            "单元格已修改（未保存）",
+            "Cell edited (not saved)",
+        )
+        .to_string(),
+    );
+}
+
+/// 放弃当前单元格编辑。
+pub fn cancel_sheet_cell_edit(app: &mut QraftApp, _tx: &mut Tx) {
+    app.tools.ensure("office_editor").cell_edit = None;
+}
+
+/// 把编辑后的工作簿另存为 `<stem>-edited.xlsx`，成功后更新当前文档并清空覆盖层。
+pub fn save_office_xlsx(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("office_editor") else {
+        return;
+    };
+    let Some(path) = state.file.clone() else {
+        return;
+    };
+    let Some(LoadedDocument::Office(office::OfficeDoc::Sheet(workbook))) = state.document.as_ref()
+    else {
+        return;
+    };
+    let merged = crate::logic::office_export::merged_workbook(workbook, &state.edit_sheets);
+    let bytes = match crate::logic::office_export::workbook_to_xlsx(&merged) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            app.notify_error(bi(app.lang, "保存失败", "Save failed").to_string(), error);
+            return;
+        }
+    };
+    let stem = path.file_stem().map_or_else(
+        || "workbook".to_string(),
+        |stem| stem.to_string_lossy().into_owned(),
+    );
+    let options = FileDialogOptions {
+        title: bi(app.lang, "保存 XLSX", "Save XLSX").to_string(),
+        file_name: Some(format!("{stem}-edited.xlsx")),
+        ..FileDialogOptions::default()
+    }
+    .filter("Excel workbook", &["xlsx"]);
+    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+        let Ok(Some(out_path)) = result else {
+            return;
+        };
+        match std::fs::write(&out_path, &bytes) {
+            Ok(()) => {
+                let state = app.tools.ensure("office_editor");
+                state.document = Some(LoadedDocument::Office(office::OfficeDoc::Sheet(
+                    merged.clone(),
+                )));
+                state.edit_sheets.clear();
+                state.cell_edit = None;
+                app.notify(
+                    bi(app.lang, "已保存 XLSX", "XLSX saved").to_string(),
+                    out_path.display().to_string(),
+                );
+            }
+            Err(error) => app.notify_error(
+                bi(app.lang, "保存失败", "Save failed").to_string(),
+                error.to_string(),
+            ),
+        }
+    });
+}
+
 /// 导出 Office 文档：Word → docx、工作表 → xlsx，其余 → txt。
 pub fn export_office(app: &mut QraftApp, tx: &mut Tx) {
     let Some(state) = app.tools.get("office_editor") else {
@@ -1239,7 +1353,8 @@ pub fn export_office(app: &mut QraftApp, tx: &mut Tx) {
     };
     let (extension, bytes) = match doc {
         office::OfficeDoc::Sheet(workbook) => {
-            match crate::logic::office_export::workbook_to_xlsx(workbook) {
+            let merged = crate::logic::office_export::merged_workbook(workbook, &state.edit_sheets);
+            match crate::logic::office_export::workbook_to_xlsx(&merged) {
                 Ok(bytes) => ("xlsx", bytes),
                 Err(error) => {
                     app.notify_error(bi(app.lang, "导出失败", "Export failed").to_string(), error);
