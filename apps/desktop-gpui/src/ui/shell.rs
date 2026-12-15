@@ -7219,6 +7219,60 @@ mod tests {
     }
 
     #[gpui::test]
+    fn popout_edit_survives_close_and_restores_main_view(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            shell.update(cx, |this, cx| {
+                this.open_tool("json_formatter", window, cx);
+                let view = this.tool_view().expect("json view").clone();
+                view.update(cx, |view, cx| {
+                    view.json_formatter_mut()
+                        .expect("json formatter")
+                        .set_handoff_text("a: 1\nb: [2, 3]\n".to_string(), window, cx);
+                });
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        cx.simulate_keystrokes(any, "ctrl-enter");
+
+        let _ = cx.update_window(any, |_, _, cx| {
+            let before = shell.read(cx).tool_view().expect("json view").clone();
+            let view_id = before.entity_id();
+            let output = before.read(cx).test_shortcut_output(cx).unwrap_or_default();
+            assert!(output.contains("\"a\": 1"), "编辑结果应先生效：{output}");
+
+            shell.update(cx, |this, cx| {
+                // 走真实 open_popout 的状态路径：popout 登记后主窗让出 tool_view。
+                // 不在此处真正开窗（无头测试会让第二个窗口的事件循环挂住）。
+                this.shared
+                    .popouts
+                    .borrow_mut()
+                    .insert("json_formatter", any);
+                this.tool_view = None;
+                this.reconcile_popouts(cx);
+                assert!(this.tool_view.is_none(), "popout 期间主窗不渲染该工具");
+
+                // 模拟弹窗关闭：popout 清表后主窗对账，必须拿回同一个 ToolView 实体与内容。
+                this.shared.popouts.borrow_mut().clear();
+                this.reconcile_popouts(cx);
+
+                let after = this.tool_view().expect("restored json view").clone();
+                assert_eq!(after.entity_id(), view_id, "关闭 popout 后应恢复同一实体");
+                assert_eq!(
+                    after.read(cx).test_shortcut_output(cx).unwrap_or_default(),
+                    output,
+                    "关闭 popout 不得丢失编辑结果"
+                );
+            });
+        });
+    }
+
+    #[gpui::test]
     fn sidebar_toggle_action_works(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (handle, shell) = open_shell(cx, dir.path());

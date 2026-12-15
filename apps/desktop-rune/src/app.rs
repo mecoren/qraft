@@ -110,10 +110,10 @@ static SYNC_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 static POPOUT_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static NEXT_WINDOW_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// 实时同步的文本上限（超出走关闭时快照回写，避免每 400ms 哈希大文件）。
+/// 实时同步的文本上限（超出走关闭时快照回写，避免高频哈希大文件）。
 const SYNC_TEXT_LIMIT: usize = 1_000_000;
-/// 指纹检查间隔。
-const SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_millis(400);
+/// 指纹检查间隔：双窗同步验收 ≤100ms，留一帧余量取 80ms。
+const SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_millis(80);
 
 /// 设置分区。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -967,7 +967,7 @@ impl QraftApp {
         visible
     }
 
-    /// 工具状态指纹（文本 + 输出状态 + 字段值）；仅在 400ms 节流点调用。
+    /// 工具状态指纹（文本 + 输出状态 + 字段值）；仅在同步节流点调用。
     fn tool_fingerprint(&self, tool_id: &'static str) -> u64 {
         use std::hash::{Hash as _, Hasher as _};
 
@@ -1806,7 +1806,7 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
             std::sync::atomic::AtomicBool::new(false);
         static VIEW_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let count = VIEW_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if count == 1 {
+        if count == 0 {
             timing_trace(&format!(
                 "rune-start: first frame presented at {:.1} ms",
                 elapsed_ms()
@@ -2928,6 +2928,15 @@ mod handoff_tests {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn sync_interval_fits_100ms_budget() {
+        assert!(
+            SYNC_INTERVAL <= std::time::Duration::from_millis(100),
+            "双窗同步要求 ≤100ms，当前 {:?}",
+            SYNC_INTERVAL
         );
     }
 
