@@ -4467,12 +4467,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77bb4b284cf8a5c8ae721594af53387fb755d2196fddb32b2acfb4fa9251fa0c"
 dependencies = [
  "bytemuck",
+ "gif 0.14.2",
+ "image-webp",
  "log",
  "pico-args",
  "rgb",
  "svgtypes",
  "tiny-skia 0.12.0",
  "usvg",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -4711,6 +4714,7 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "parking_lot",
  "pollster",
+ "procwatch",
  "raw-window-metal",
  "rune-core",
  "rune-staging",
@@ -4733,8 +4737,14 @@ dependencies = [
 name = "rune-highlights"
 version = "0.0.1"
 dependencies = [
+ "js-sys",
+ "procwatch",
+ "rustc-hash 2.1.4",
  "unicode-ident",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasmparser 0.245.1",
+ "web-sys",
 ]
 
 [[package]]
@@ -4828,8 +4838,12 @@ dependencies = [
 name = "rune-mermaid"
 version = "0.0.1"
 dependencies = [
+ "js-sys",
  "procwatch",
  "rune",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -4841,7 +4855,6 @@ name = "rune-paint"
 version = "0.0.1"
 dependencies = [
  "bytemuck",
- "half",
  "rune-core",
  "rune-motion",
 ]
@@ -4896,9 +4909,12 @@ dependencies = [
 name = "rune-spell"
 version = "0.0.1"
 dependencies = [
+ "block2 0.6.2",
  "js-sys",
+ "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "procwatch",
  "rune-core",
  "rustc-hash 2.1.4",
  "spellbook",
@@ -4922,6 +4938,7 @@ dependencies = [
 name = "rune-taffy"
 version = "0.0.1"
 dependencies = [
+ "procwatch",
  "stacker",
  "taffy",
 ]
@@ -4935,6 +4952,7 @@ dependencies = [
  "fontique",
  "icu_properties",
  "icu_segmenter",
+ "js-sys",
  "libc",
  "objc2-core-foundation",
  "objc2-core-graphics",
@@ -4951,6 +4969,7 @@ dependencies = [
  "skrifa 0.44.0",
  "unicode-segmentation",
  "wasm-bindgen",
+ "web-sys",
  "windows 0.62.2",
  "windows-core 0.62.2",
  "windows-sys 0.61.2",
