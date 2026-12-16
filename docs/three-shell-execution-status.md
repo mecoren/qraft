@@ -11,11 +11,11 @@
 | **P0-2 报告口径统一** | **DONE** | 生成器更新 GPUI 栈/实时台账快照/边界文档；对比文档台账 700/405/162、工具行 343/262/14、Rune 总分 127/7.47、GPUI 第 32 轮资产与测试、PDF/Office 边界同步 | `three-shell-parity-report --check`、`check-gpui-parity` 18/18、`check-rune-parity --release` 23/23、ledger strict、外部声明门禁 | `397656a` |
 | **P1-1 Rune PDF 多文档标签** | **DONE** | `PdfTab` 工作区快照、标签栏/合并标签/脏关闭确认/保存并关闭、同路径复用刷新、提取与合并新标签；渲染/表单/标注保存改走内存字节 | `cargo test` 475 passed / 2 ignored（+4 用例）、46 工具 headless 冒烟、fmt/clippy 0；`32-round39-verification.md` | `0256fbb` |
 | **P1-2 可访问性与中文 IME 真机** | **BLOCKED（外部）** | 责任/条件/验收矩阵见 `docs/three-shell-external-validation.md` §6 | 无 NVDA 2024.4+/Microsoft 拼音真机；`check-three-shell-external` 仍 PASS 0 / BLOCKED 10 | 未提交（外部） |
-| **P1-3 视觉回归 RMSE 矩阵** | **本地完成 / CI 已接线（待首次 runner 执行）** | 新增 `run-visual-matrix.ps1`；GPUI/Rune 各 3 页面 × 2 宽度（12 张），GPUI/Rune 尺寸覆盖环境变量与数据/偏好隔离；RMSE 像素循环改 C#；新增 `.github/workflows/visual-regression.yml`（自托管 `rune-dev` + Actions cache 基线 + 仅上传 rmse.json） | 固定本机基线复跑：GPUI 6 张 0%，Rune welcome/pdf 0%，editor 1.2593%/1.4517%，全部 ≤2.5%；`check-visual-rmse -SelfTest` 通过；workflow YAML 解析通过；`64-visual-matrix.md` | `e5a2a82` |
+| **P1-3 视觉回归 RMSE 矩阵** | **本地完成 / CI 已接线（待首次 runner 执行）** | 新增 `run-visual-matrix.ps1`；GPUI/Rune 各 3 页面 × 2 宽度（12 张），GPUI/Rune 尺寸覆盖环境变量与数据/偏好隔离；RMSE 像素循环改 C#；新增 `.github/workflows/visual-regression.yml`（自托管 `rune-dev` + Actions cache 基线 + 仅上传 rmse.json） | 固定本机基线复跑：GPUI 6 张 0%，Rune welcome/pdf 0%，editor 1.2593%/1.4517%，全部 ≤2.5%；`check-visual-rmse -SelfTest` 通过；workflow YAML 解析通过；`64-visual-matrix.md` | `e5a2a82` + `fcb1d83` |
 | **P1-4 编辑器上游缺口** | **BLOCKED（上游）** | 登记上游 API 需求（`gpui-component` 滚动/绘制钩子、`rune-kit CodeEditor` 绘制钩子）与二选一验收 | 保持设置项“暂未生效”；无上游 API 无法在壳内落地 | 未提交（上游） |
 | **P2-1 Office 版式/Markdown WYSIWYG** | **NON-GOAL（书面）** | 保持既有书面非目标；不投入开发 | 对比/README 不再声称追平；`04-capability-decision-table.md` | 既有 |
-| **P2-2 启动收口** | **PARTIAL（同 P0-1）** | 保留启动阶段 trace；GPUI 入口 90% 在 `gpui::init`/平台建窗；Rune 空载复测见 §2 | GPUI 623–877ms / Rune 首帧 342.8–733.7ms（负载 15–100% 波动，非定稿）；未改 550ms/250ms 预算 | `f61a568` |
-| **P2-3 包体收口** | **DONE（zip/Setup target 达成；exe target ≤60MB 未达）** | GPUI 壳 `opt-level="s"` + 依赖 `2` + fat LTO：exe 70.01MB / zip **24.88MB ≤26** / Setup **18.03MB ≤20**（`65-size-profile.md`）；Rune 第 39 轮 pinned release：exe 70.43MiB / zip 27.05MiB / Setup 19.996MiB 均预算内 | `check-gpui-budgets`（exe 70.01/zip 24.88/installer 18.03MB）通过；`check-gpui-installer` OK；`verify-portable` 4/4；同机 A/B 首帧 676 vs 715ms 无回归（绝对 ≤550ms 待空载） | `212ca3d` + 本分支 |
+| **P2-2 启动收口** | **PARTIAL（同 P0-1）** | 保留启动阶段 trace；GPUI 入口 90% 在 `gpui::init`/平台建窗；Rune 空载复测见 §2 | GPUI 623–877ms / Rune 首帧 342.8–733.7ms（负载 15–100% 波动，非定稿）；新体积档同机 A/B 676 vs 715ms；未改 550ms/250ms 预算 | `f61a568` + `fcb1d83` |
+| **P2-3 包体收口** | **DONE（zip/Setup target 达成；exe target ≤60MB 未达）** | GPUI 壳 `opt-level="s"` + 依赖 `2` + fat LTO：exe 70.01MB / zip **24.88MB ≤26** / Setup **18.03MB ≤20**（`65-size-profile.md`）；Rune 第 39 轮 pinned release：exe 70.43MiB / zip 27.05MiB / Setup 19.996MiB 均预算内 | `check-gpui-budgets`（exe 70.01/zip 24.88/installer 18.03MB）通过；`check-gpui-installer` OK；`verify-portable` 4/4；同机 A/B 首帧 676 vs 715ms 无回归（绝对 ≤550ms 待空载） | `212ca3d` + `fcb1d83` |
 | **P2-4 Tauri 长会话 RSS** | **DONE** | 新增 `tauri-long-session.mjs`（CDP 驱动 12 工具 × 3 轮）；3 轮 36 次切换：启动空闲 564.39MB → 824.18/742.21/766.82MB，进程恒 7，挂载工具 DOM 恒 5 | 输出 `dist/tauri-long-session.json`；写入 `performance-baseline.md` / `tauri-webview-memory.md` | `f5a54a4` |
 | **P0-3/P2-1 外部验证、平台/签名** | **BLOCKED（外部）** | `docs/three-shell-external-validation.md` §6 明确责任角色、外部条件与验收命令 | `check-three-shell-external` 结构/声明通过，PASS 0 / BLOCKED 10 | `154185b` |
 
@@ -49,6 +49,7 @@ Rune: cargo test --locked (pinned 82bf8554) 475 passed / 0 failed / 2 ignored（
           check-three-shell-external 结构/声明通过（PASS 0 / BLOCKED 10）
 视觉矩阵: 12 张 100%/80%，RMSE 全部 ≤2.5%（GPUI 6 张 0%；Rune editor 1.2593%/1.4517%）
 Rune 发布物: pinned release 24m26s；verify-portable 4/4；installer 契约 OK；预算内
+GPUI 体积档: exe 70.01MB / zip 24.88MB（≤26 target）/ Setup 18.03MB（≤20 target）；installer 契约 OK
 Tauri 长会话: 3 轮 36 次切换；564.39→766.82MB（峰值 824.18MB）；mounted=5
 ```
 
