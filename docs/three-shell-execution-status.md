@@ -7,14 +7,14 @@
 
 | 计划项 | 状态 | 落地内容 | 验证 / 证据 | 提交 |
 | --- | --- | --- | --- | --- |
-| **P0-1 三壳同协议性能空载定稿** | **PARTIAL（环境阻塞）** | 2026-12-16 三次复测均受同机 Android 模拟器/后台进程影响（Load 62→40 / 15→23 / 65→100），未满足空载定稿条件；三次读数与负载写入 baseline；未改门禁 | `scripts/three-shell-perf.ps1 -Shell all -Rounds 3 -IdleSeconds 10` ×3；`performance-baseline.md`「三壳同协议 2026-12-16 复测」 | 本分支 |
+| **P0-1 三壳同协议性能空载定稿** | **PARTIAL（环境阻塞）** | 2026-12-16 三次复测均受同机 Android 模拟器/后台进程影响（Load 62→40 / 15→23 / 65→100），未满足空载定稿条件；三次读数与负载写入 baseline；未改门禁 | `scripts/three-shell-perf.ps1 -Shell all -Rounds 3 -IdleSeconds 10` ×3；`performance-baseline.md`「三壳同协议 2026-12-16 复测」 | `f61a568` |
 | **P0-2 报告口径统一** | **DONE** | 生成器更新 GPUI 栈/实时台账快照/边界文档；对比文档台账 700/405/162、工具行 343/262/14、Rune 总分 127/7.47、GPUI 第 32 轮资产与测试、PDF/Office 边界同步 | `three-shell-parity-report --check`、`check-gpui-parity` 18/18、`check-rune-parity --release` 23/23、ledger strict、外部声明门禁 | `397656a` |
 | **P1-1 Rune PDF 多文档标签** | **DONE** | `PdfTab` 工作区快照、标签栏/合并标签/脏关闭确认/保存并关闭、同路径复用刷新、提取与合并新标签；渲染/表单/标注保存改走内存字节 | `cargo test` 475 passed / 2 ignored（+4 用例）、46 工具 headless 冒烟、fmt/clippy 0；`32-round39-verification.md` | `0256fbb` |
 | **P1-2 可访问性与中文 IME 真机** | **BLOCKED（外部）** | 责任/条件/验收矩阵见 `docs/three-shell-external-validation.md` §6 | 无 NVDA 2024.4+/Microsoft 拼音真机；`check-three-shell-external` 仍 PASS 0 / BLOCKED 10 | 未提交（外部） |
 | **P1-3 视觉回归 RMSE 矩阵** | **本地完成 / CI 待自托管 runner** | 新增 `run-visual-matrix.ps1`；GPUI/Rune 各 3 页面 × 2 宽度（12 张），GPUI/Rune 尺寸覆盖环境变量与数据/偏好隔离；RMSE 像素循环改 C# | 固定本机基线复跑：GPUI 6 张 0%，Rune welcome/pdf 0%，editor 1.2593%/1.4517%，全部 ≤2.5%；`check-visual-rmse -SelfTest` 通过；`64-visual-matrix.md` | `e5a2a82` |
 | **P1-4 编辑器上游缺口** | **BLOCKED（上游）** | 登记上游 API 需求（`gpui-component` 滚动/绘制钩子、`rune-kit CodeEditor` 绘制钩子）与二选一验收 | 保持设置项“暂未生效”；无上游 API 无法在壳内落地 | 未提交（上游） |
 | **P2-1 Office 版式/Markdown WYSIWYG** | **NON-GOAL（书面）** | 保持既有书面非目标；不投入开发 | 对比/README 不再声称追平；`04-capability-decision-table.md` | 既有 |
-| **P2-2 启动收口** | **PARTIAL（同 P0-1）** | 保留启动阶段 trace；GPUI 入口 90% 在 `gpui::init`/平台建窗；Rune 空载复测见 §2 | GPUI 623–877ms / Rune 首帧 342.8–733.7ms（负载 15–100% 波动，非定稿）；未改 550ms/250ms 预算 | 本分支 |
+| **P2-2 启动收口** | **PARTIAL（同 P0-1）** | 保留启动阶段 trace；GPUI 入口 90% 在 `gpui::init`/平台建窗；Rune 空载复测见 §2 | GPUI 623–877ms / Rune 首帧 342.8–733.7ms（负载 15–100% 波动，非定稿）；未改 550ms/250ms 预算 | `f61a568` |
 | **P2-3 包体收口** | **部分完成（预算通过）** | GPUI 便携 zip 改 7-Zip Deflate `-mx=9`（29.44→28.35MB）、NSIS `SetCompressorDictSize 64`（21.06→20.11MB）；Rune 第 39 轮 pinned release 重建：exe 73,852,928 B / zip 28,364,587 B / Setup 20,967,449 B（均预算内）；`verify-portable` 4/4 | `check-gpui-installer`/`check-gpui-budgets` 通过；GPUI 尚未达 target zip ≤26MB / Setup ≤20MB；`verify-portable`/installer 契约 OK | `212ca3d` |
 | **P2-4 Tauri 长会话 RSS** | **DONE** | 新增 `tauri-long-session.mjs`（CDP 驱动 12 工具 × 3 轮）；3 轮 36 次切换：启动空闲 564.39MB → 824.18/742.21/766.82MB，进程恒 7，挂载工具 DOM 恒 5 | 输出 `dist/tauri-long-session.json`；写入 `performance-baseline.md` / `tauri-webview-memory.md` | `f5a54a4` |
 | **P0-3/P2-1 外部验证、平台/签名** | **BLOCKED（外部）** | `docs/three-shell-external-validation.md` §6 明确责任角色、外部条件与验收命令 | `check-three-shell-external` 结构/声明通过，PASS 0 / BLOCKED 10 | `154185b` |
@@ -39,7 +39,20 @@
 Tauri 全树 563–572MB 稳定、Rune RSS 127–139MB、GPUI RSS 76.8MB 稳定；启动项留待真正空载窗口复测。
 Rune 第 39 轮 release 新包已验证预算（exe 70.43MiB / zip 27.05MiB / Setup 19.996MiB，`verify-portable` 4/4）。
 
-## 3. 已知边界
+## 3. 总验证记录（2026-12-16）
+
+```text
+GPUI: cargo test --locked                631 passed / 0 failed
+Rune: cargo test --locked (pinned 82bf8554) 475 passed / 0 failed / 2 ignored（连续两次）
+静态门禁: check-gpui-parity 18/18；check-rune-parity --release 23/23；
+          check-gpui-ledger --strict 通过；three-shell-parity-report --check 通过；
+          check-three-shell-external 结构/声明通过（PASS 0 / BLOCKED 10）
+视觉矩阵: 12 张 100%/80%，RMSE 全部 ≤2.5%（GPUI 6 张 0%；Rune editor 1.2593%/1.4517%）
+Rune 发布物: pinned release 24m26s；verify-portable 4/4；installer 契约 OK；预算内
+Tauri 长会话: 3 轮 36 次切换；564.39→766.82MB（峰值 824.18MB）；mounted=5
+```
+
+## 4. 已知边界
 
 - GitHub-hosted Windows runner 无交互式 GPU/桌面，完整视觉 RMSE 对比仍需自托管固定 runner；
 - Authenticode/公证/NVDA/IME/macOS/Linux 真机属外部条件，未通过前所有文档保持“未全面对齐”口径；
