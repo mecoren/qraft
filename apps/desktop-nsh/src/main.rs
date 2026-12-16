@@ -19,6 +19,7 @@
 mod catalog;
 mod i18n;
 mod icons;
+mod logic;
 mod motion;
 mod state;
 mod theme;
@@ -172,6 +173,10 @@ fn main() -> impl std::process::Termination {
             std::process::exit(code);
         }
     }
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--smoke-tools") {
+        std::process::exit(tools::smoke_tools());
+    }
     use nsh_platform_windows as platform;
     platform::run_app(
         platform::AppSource::Rust(platform::Root::of::<App>()),
@@ -191,6 +196,10 @@ fn main() {
         if let Some(code) = check() {
             std::process::exit(code);
         }
+    }
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--smoke-tools") {
+        std::process::exit(tools::smoke_tools());
     }
     let _ = std::io::stdout().write_all(b"desktop-nsh currently builds on Windows\n");
 }

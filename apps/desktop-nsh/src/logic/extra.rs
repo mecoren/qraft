@@ -1,0 +1,800 @@
+//! nsh 工具补充纯逻辑：OTP、证书/密钥最小解析、文本差异、重复行、图片与二维码。
+//!
+//! 其余通用算法复用 `apps/desktop-gpui/src/logic` 与 Rune `text_ops` 单一源；
+//! 这里只安放 GPUI 视图里内联、无法直接以 `#[path]` 复用的纯函数。
+
+use std::fmt::Write as _;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use hmac::{Hmac, Mac};
+use image::{DynamicImage, GenericImageView, ImageFormat, Rgba};
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
+
+/* ------------------------------- OTP ------------------------------- */
+
+pub fn base32_decode(input: &str) -> Result<Vec<u8>, String> {
+    let mut buffer: u64 = 0;
+    let mut bits = 0_u32;
+    let mut out = Vec::new();
+    for ch in input
+        .chars()
+        .filter(|ch| !ch.is_whitespace() && *ch != '=' && *ch != '-')
+    {
+        let value = match ch.to_ascii_uppercase() {
+            'A'..='Z' => ch.to_ascii_uppercase() as u8 - b'A',
+            '2'..='7' => ch.to_ascii_uppercase() as u8 - b'2' + 26,
+            _ => return Err(format!("invalid Base32 character: {ch}")),
+        };
+        buffer = (buffer << 5) | u64::from(value);
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buffer >> bits) & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
+/// RFC 4226 HOTP（HMAC-SHA1 动态截断）。
+pub fn hotp(secret: &[u8], counter: u64, digits: usize) -> String {
+    let digits = digits.clamp(6, 8);
+    let Ok(mut mac) = <Hmac<Sha1> as Mac>::new_from_slice(secret) else {
+        return String::new();
+    };
+    mac.update(&counter.to_be_bytes());
+    let hash = mac.finalize().into_bytes();
+    let offset = usize::from(hash[19] & 0x0f);
+    let binary = (u32::from(hash[offset] & 0x7f) << 24)
+        | (u32::from(hash[offset + 1]) << 16)
+        | (u32::from(hash[offset + 2]) << 8)
+        | u32::from(hash[offset + 3]);
+    let modulo = 10_u32.pow(digits as u32);
+    format!("{:0width$}", binary % modulo, width = digits)
+}
+
+/// RFC 6238 TOTP。
+pub fn totp(secret: &[u8], unix_secs: u64, period: u64, digits: usize) -> String {
+    hotp(secret, unix_secs / period.max(1), digits)
+}
+
+pub fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
+}
+
+pub fn otp_generate(
+    mode: &str,
+    secret: &str,
+    digits: usize,
+    period: u64,
+    counter: u64,
+) -> Result<String, String> {
+    let key = base32_decode(secret)?;
+    if key.is_empty() {
+        return Err("secret is empty".to_owned());
+    }
+    let code = if mode == "hotp" {
+        hotp(&key, counter, digits)
+    } else {
+        totp(&key, unix_seconds(), period, digits)
+    };
+    if mode == "hotp" {
+        return Ok(format!("{code}\nCounter: {counter}"));
+    }
+    let remaining = period.max(1) - (unix_seconds() % period.max(1));
+    Ok(format!(
+        "{code}\nPeriod: {period}s · Remaining: {remaining}s"
+    ))
+}
+
+/* ------------------------------- 证书 / 密钥 ------------------------------- */
+
+fn decode_pem_or_der(raw: &str) -> Result<(String, Vec<u8>), String> {
+    let trimmed = raw.trim();
+    if let Some((header, body)) = trimmed
+        .split_once("-----BEGIN ")
+        .and_then(|(_, rest)| rest.split_once("-----"))
+    {
+        let label = header.trim().to_owned();
+        let rest = body
+            .split_once("-----END ")
+            .map_or(body, |(content, _)| content);
+        let b64: String = rest.chars().filter(|ch| !ch.is_whitespace()).collect();
+        let der = BASE64
+            .decode(b64.as_bytes())
+            .map_err(|error| format!("PEM Base64 decode failed: {error}"))?;
+        return Ok((label, der));
+    }
+    let compact: String = trimmed
+        .chars()
+        .filter(|ch| !ch.is_whitespace() && *ch != ':')
+        .collect();
+    if compact.len() >= 2
+        && compact.len().is_multiple_of(2)
+        && compact.chars().all(|ch| ch.is_ascii_hexdigit())
+    {
+        let bytes = (0..compact.len())
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&compact[index..index + 2], 16))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        return Ok(("DER".to_owned(), bytes));
+    }
+    let der = BASE64
+        .decode(compact.as_bytes())
+        .map_err(|error| format!("Base64/Hex decode failed: {error}"))?;
+    Ok(("DER".to_owned(), der))
+}
+
+fn tlv(bytes: &[u8], cursor: &mut usize) -> Result<(u8, usize, usize), String> {
+    let start = *cursor;
+    if start >= bytes.len() {
+        return Err("unexpected end of DER".to_owned());
+    }
+    let tag = bytes[start];
+    *cursor += 1;
+    if *cursor >= bytes.len() {
+        return Err("unexpected end of DER length".to_owned());
+    }
+    let first = bytes[*cursor];
+    *cursor += 1;
+    let len = if first & 0x80 == 0 {
+        usize::from(first)
+    } else {
+        let count = usize::from(first & 0x7f);
+        if count == 0 || count > 4 || *cursor + count > bytes.len() {
+            return Err("invalid DER length".to_owned());
+        }
+        let mut value = 0_usize;
+        for _ in 0..count {
+            value = (value << 8) | usize::from(bytes[*cursor]);
+            *cursor += 1;
+        }
+        value
+    };
+    let value_start = *cursor;
+    let value_end = value_start
+        .checked_add(len)
+        .filter(|end| *end <= bytes.len())
+        .ok_or_else(|| "truncated DER value".to_owned())?;
+    *cursor = value_end;
+    Ok((tag, value_start, value_end))
+}
+
+fn der_oid(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    let mut out = Vec::new();
+    let first = u32::from(bytes[0]);
+    out.push((first / 40).to_string());
+    out.push((first % 40).to_string());
+    let mut value = 0_u32;
+    for byte in &bytes[1..] {
+        value = (value << 7) | u32::from(byte & 0x7f);
+        if byte & 0x80 == 0 {
+            out.push(value.to_string());
+            value = 0;
+        }
+    }
+    out.join(".")
+}
+
+fn der_string(tag: u8, bytes: &[u8]) -> String {
+    if tag == 0x1e {
+        let mut units = Vec::new();
+        for chunk in bytes.chunks_exact(2) {
+            units.push(u16::from_be_bytes([chunk[0], chunk[1]]));
+        }
+        return String::from_utf16_lossy(&units);
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn der_time(tag: u8, bytes: &[u8]) -> String {
+    let raw = String::from_utf8_lossy(bytes);
+    if tag == 0x17 && raw.len() >= 12 {
+        let yy: u32 = raw[0..2].parse().unwrap_or(0);
+        let year = if yy >= 50 { 1900 + yy } else { 2000 + yy };
+        return format!(
+            "{year:04}-{}-{} {}:{}:{} UTC",
+            &raw[2..4],
+            &raw[4..6],
+            &raw[6..8],
+            &raw[8..10],
+            &raw[10..12]
+        );
+    }
+    if raw.len() >= 14 {
+        return format!(
+            "{}-{}-{} {}:{}:{} UTC",
+            &raw[0..4],
+            &raw[4..6],
+            &raw[6..8],
+            &raw[8..10],
+            &raw[10..12],
+            &raw[12..14]
+        );
+    }
+    raw.into_owned()
+}
+
+fn hex_colon(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+fn hex_plain(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// X.509 证书最小解码：版本 / 序列号 / 颁发者 / 主体 / 有效期 / 公钥算法 /
+/// 指纹；不做签名校验（与 GPUI 版同口径）。
+pub fn decode_certificate(raw: &str) -> Result<String, String> {
+    let (label, der) = decode_pem_or_der(raw)?;
+    let mut cursor = 0_usize;
+    let (tag, start, end) = tlv(&der, &mut cursor)?;
+    if tag != 0x30 {
+        return Err("certificate is not a DER SEQUENCE".to_owned());
+    }
+    let inner = start;
+    let (tbs_tag, tbs_start, tbs_end_candidate) = {
+        let mut c = inner;
+        tlv(&der[..end], &mut c)?
+    };
+    let tbs_end = tbs_end_candidate;
+    if tbs_tag != 0x30 {
+        return Err("certificate tbsCertificate is not a SEQUENCE".to_owned());
+    }
+    let mut c = tbs_start;
+    let mut version = "v1".to_owned();
+    let mut serial_hex = String::new();
+    let mut issuer = String::new();
+    let mut subject = String::new();
+    let mut not_before = String::new();
+    let mut not_after = String::new();
+    let mut sig_alg = String::new();
+    let mut pub_alg = String::new();
+
+    // 可选 [0] EXPLICIT version
+    let peek = der.get(c).copied().unwrap_or(0);
+    if peek == 0xa0 {
+        let mut vc = c;
+        let (_, vs, ve) = tlv(&der[..tbs_end], &mut vc)?;
+        let mut v2 = vs;
+        let (_, is, ie) = tlv(&der[..ve], &mut v2)?;
+        let num = der[is..ie].last().copied().unwrap_or(0);
+        version = format!("v{}", u32::from(num) + 1);
+        c = vc;
+    }
+    // serial
+    if let Ok((tag, s, e)) = tlv(&der[..tbs_end], &mut c) {
+        if tag == 0x02 {
+            serial_hex = hex_plain(&der[s..e]);
+        } else {
+            c = s;
+        }
+    }
+    // signature algorithm
+    if let Ok((0x30, s, e)) = tlv(&der[..tbs_end], &mut c) {
+        let mut ac = s;
+        if let Ok((0x06, os, oe)) = tlv(&der[..e], &mut ac) {
+            sig_alg = der_oid(&der[os..oe]);
+        }
+        c = e;
+    }
+    // issuer
+    if let Ok((0x30, s, e)) = tlv(&der[..tbs_end], &mut c) {
+        issuer = name_from_der(&der[s..e]);
+        c = e;
+    }
+    // validity
+    if let Ok((0x30, s, e)) = tlv(&der[..tbs_end], &mut c) {
+        let mut vc = s;
+        if let Ok((t, vs, ve)) = tlv(&der[..e], &mut vc) {
+            not_before = der_time(t, &der[vs..ve]);
+        }
+        if let Ok((t, vs, ve)) = tlv(&der[..e], &mut vc) {
+            not_after = der_time(t, &der[vs..ve]);
+        }
+        c = e;
+    }
+    // subject
+    if let Ok((0x30, s, e)) = tlv(&der[..tbs_end], &mut c) {
+        subject = name_from_der(&der[s..e]);
+        c = e;
+    }
+    // subjectPublicKeyInfo
+    if let Ok((0x30, s, e)) = tlv(&der[..tbs_end], &mut c) {
+        let mut pc = s;
+        if let Ok((0x30, as_, ae)) = tlv(&der[..e], &mut pc) {
+            let mut oc = as_;
+            if let Ok((0x06, os, oe)) = tlv(&der[..ae], &mut oc) {
+                pub_alg = der_oid(&der[os..oe]);
+            }
+        }
+        c = e;
+    }
+    let _ = (tbs_end, tbs_end_candidate, inner, c);
+
+    let sha256 = Sha256::digest(&der);
+    let sha1 = Sha1::digest(&der);
+    let mut out = String::new();
+    let _ = writeln!(out, "Format: PEM ({label}) / DER {} bytes", der.len());
+    let _ = writeln!(out, "Version: {version}");
+    let _ = writeln!(out, "Serial: {serial_hex}");
+    let _ = writeln!(out, "Signature Algorithm OID: {sig_alg}");
+    let _ = writeln!(out, "Public Key Algorithm OID: {pub_alg}");
+    let _ = writeln!(out, "Subject: {subject}");
+    let _ = writeln!(out, "Issuer: {issuer}");
+    let _ = writeln!(out, "Not Before: {not_before}");
+    let _ = writeln!(out, "Not After: {not_after}");
+    let _ = writeln!(out, "Self Signed: {}", subject == issuer);
+    let _ = writeln!(out, "SHA-1: {}", hex_colon(&sha1));
+    let _ = writeln!(out, "SHA-256: {}", hex_colon(&sha256));
+    Ok(out)
+}
+
+fn name_from_der(bytes: &[u8]) -> String {
+    let mut cursor = 0_usize;
+    let mut parts = Vec::new();
+    while cursor < bytes.len() {
+        let Ok((0x31, set_start, set_end)) = tlv(bytes, &mut cursor) else {
+            break;
+        };
+        let mut sc = set_start;
+        while sc < set_end {
+            let Ok((0x30, seq_start, seq_end)) = tlv(&bytes[..set_end], &mut sc) else {
+                break;
+            };
+            let mut ic = seq_start;
+            let Ok((0x06, os, oe)) = tlv(&bytes[..seq_end], &mut ic) else {
+                continue;
+            };
+            let oid = der_oid(&bytes[os..oe]);
+            let label = match oid.as_str() {
+                "2.5.4.3" => "CN",
+                "2.5.4.6" => "C",
+                "2.5.4.7" => "L",
+                "2.5.4.8" => "ST",
+                "2.5.4.10" => "O",
+                "2.5.4.11" => "OU",
+                _ => oid.as_str(),
+            };
+            if let Ok((tag, vs, ve)) = tlv(&bytes[..seq_end], &mut ic) {
+                let value = der_string(tag, &bytes[vs..ve]);
+                parts.push(format!("{label}={value}"));
+            }
+        }
+    }
+    parts.join(", ")
+}
+
+/// 公钥 / 私钥 PEM 解析：算法 OID、位数 / 长度、SHA-256 指纹。
+pub fn decode_public_key(raw: &str) -> Result<String, String> {
+    let (label, der) = decode_pem_or_der(raw)?;
+    let derived = if label.contains("PUBLIC KEY") {
+        "Public Key"
+    } else if label.contains("PRIVATE KEY") {
+        "Private Key"
+    } else if label.contains("CERTIFICATE") {
+        "Certificate"
+    } else {
+        "Key"
+    };
+    let mut cursor = 0_usize;
+    let (tag, start, end) = tlv(&der, &mut cursor)?;
+    let mut algorithm = String::new();
+    let mut bit_len = 0_usize;
+    if tag == 0x30 {
+        let mut c = start;
+        if let Ok((0x30, as_, ae)) = tlv(&der[..end], &mut c) {
+            let mut ac = as_;
+            if let Ok((0x06, os, oe)) = tlv(&der[..ae], &mut ac) {
+                algorithm = der_oid(&der[os..oe]);
+            }
+        }
+        if let Ok((0x03, bs, be)) = tlv(&der[..end], &mut c) {
+            // 跳过 unused-bits 首字节
+            let bits = der[bs..be].get(1..).unwrap_or_default();
+            bit_len = bits.len() * 8;
+        }
+    }
+    let alg_name = match algorithm.as_str() {
+        "1.2.840.113549.1.1.1" => "RSA",
+        "1.2.840.10045.2.1" => "EC",
+        "1.3.101.112" => "Ed25519",
+        "1.3.101.113" => "Ed448",
+        _ => "Unknown",
+    };
+    let sha256 = Sha256::digest(&der);
+    let mut out = String::new();
+    let _ = writeln!(out, "Kind: {derived}");
+    let _ = writeln!(out, "PEM Label: {label}");
+    let _ = writeln!(out, "Algorithm: {alg_name} ({algorithm})");
+    if bit_len > 0 {
+        let _ = writeln!(out, "Encoded Key Size: {bit_len} bits");
+    }
+    let _ = writeln!(out, "DER Size: {} bytes", der.len());
+    let _ = writeln!(out, "SHA-256 Fingerprint: {}", hex_colon(&sha256));
+    Ok(out)
+}
+
+/* ------------------------------- 文本差异 / 重复行 ------------------------------- */
+
+pub fn split_pair(input: &str) -> (&str, &str) {
+    if let Some((left, right)) = input.split_once("\n---\n") {
+        (left, right)
+    } else if let Some((left, right)) = input.split_once("\n===\n") {
+        (left, right)
+    } else {
+        (input, "")
+    }
+}
+
+/// 统一 diff 风格输出。
+pub fn text_diff(left: &str, right: &str) -> String {
+    let diff = similar::TextDiff::from_lines(left, right);
+    let mut out = String::new();
+    for change in diff.iter_all_changes() {
+        let sign = match change.tag() {
+            similar::ChangeTag::Delete => '-',
+            similar::ChangeTag::Insert => '+',
+            similar::ChangeTag::Equal => ' ',
+        };
+        let _ = writeln!(out, "{sign}{}", change.value().trim_end_matches('\n'));
+    }
+    if out.is_empty() {
+        "两侧文本相同".to_owned()
+    } else {
+        out
+    }
+}
+
+pub fn duplicates_detect(input: &str, remove: bool, case_sensitive: bool, trim: bool) -> String {
+    let normalize = |line: &str| {
+        let value = if trim { line.trim() } else { line };
+        if case_sensitive {
+            value.to_owned()
+        } else {
+            value.to_lowercase()
+        }
+    };
+    let lines: Vec<&str> = input.lines().collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut unique = Vec::new();
+    let mut duplicates = Vec::new();
+    for line in &lines {
+        let key = normalize(line);
+        if seen.insert(key) {
+            unique.push(*line);
+        } else {
+            duplicates.push(*line);
+        }
+    }
+    if remove {
+        unique.join("\n")
+    } else if duplicates.is_empty() {
+        format!("未发现重复行\n总行数: {}", lines.len())
+    } else {
+        format!(
+            "重复行（{} 条）:\n{}\n\n去重后剩余 {} / {} 行",
+            duplicates.len(),
+            duplicates.join("\n"),
+            unique.len(),
+            lines.len()
+        )
+    }
+}
+
+/* ------------------------------- 图片 / 二维码 ------------------------------- */
+
+/// 输入为文件路径或 Base64 图片字节。
+pub fn load_bytes(input: &str) -> Result<Vec<u8>, String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err("输入为空".to_owned());
+    }
+    if let Some(data) = trimmed.strip_prefix("data:") {
+        let b64 = data.split_once(',').map_or(data, |(_, body)| body);
+        return BASE64
+            .decode(b64.trim().as_bytes())
+            .map_err(|error| format!("Base64 解码失败: {error}"));
+    }
+    let path = std::path::Path::new(trimmed);
+    if path.is_file() {
+        return std::fs::read(path).map_err(|error| format!("读取文件失败: {error}"));
+    }
+    BASE64
+        .decode(trimmed.replace(['\r', '\n'], "").as_bytes())
+        .map_err(|error| format!("无法读取文件，也不是合法 Base64: {error}"))
+}
+
+pub fn encode_png_base64(image: &DynamicImage) -> Result<String, String> {
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut buffer, ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        BASE64.encode(buffer.into_inner())
+    ))
+}
+
+fn srgb_to_linear(value: f64) -> f64 {
+    let v = value.clamp(0.0, 1.0);
+    if v <= 0.040_45 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(value: f64) -> u8 {
+    let v = value.clamp(0.0, 1.0);
+    let out = if v <= 0.003_130_8 {
+        12.92 * v
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    };
+    (out * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+}
+
+fn deficiency_matrix(mode: &str) -> [[f64; 3]; 3] {
+    match mode {
+        "protanopia" => [
+            [0.112_38, 0.887_62, 0.0],
+            [0.112_38, 0.887_62, 0.0],
+            [0.004_01, -0.004_01, 1.0],
+        ],
+        "tritanopia" => [
+            [1.0, 0.144_61, -0.144_61],
+            [0.0, 0.859_24, 0.140_76],
+            [0.0, 0.859_24, 0.140_76],
+        ],
+        "achromatopsia" => [
+            [0.2126, 0.7152, 0.0722],
+            [0.2126, 0.7152, 0.0722],
+            [0.2126, 0.7152, 0.0722],
+        ],
+        _ => [
+            [0.292_75, 0.707_25, 0.0],
+            [0.292_75, 0.707_25, 0.0],
+            [-0.022_34, 0.022_34, 1.0],
+        ],
+    }
+}
+
+pub fn simulate_color_blindness(input: &str, mode: &str) -> Result<String, String> {
+    let bytes = load_bytes(input)?;
+    let image =
+        image::load_from_memory(&bytes).map_err(|error| format!("图片解码失败: {error}"))?;
+    let (width, height) = image.dimensions();
+    let matrix = deficiency_matrix(mode);
+    let mut output = image.to_rgba8();
+    for pixel in output.pixels_mut() {
+        let r = srgb_to_linear(f64::from(pixel[0]) / 255.0);
+        let g = srgb_to_linear(f64::from(pixel[1]) / 255.0);
+        let b = srgb_to_linear(f64::from(pixel[2]) / 255.0);
+        let nr = matrix[0][0] * r + matrix[0][1] * g + matrix[0][2] * b;
+        let ng = matrix[1][0] * r + matrix[1][1] * g + matrix[1][2] * b;
+        let nb = matrix[2][0] * r + matrix[2][1] * g + matrix[2][2] * b;
+        *pixel = Rgba([
+            linear_to_srgb(nr),
+            linear_to_srgb(ng),
+            linear_to_srgb(nb),
+            pixel[3],
+        ]);
+    }
+    Ok(format!(
+        "尺寸: {width}×{height}\n{}",
+        encode_png_base64(&DynamicImage::ImageRgba8(output))?
+    ))
+}
+
+pub fn convert_image(input: &str, format: &str, quality: u32) -> Result<String, String> {
+    let bytes = load_bytes(input)?;
+    let image =
+        image::load_from_memory(&bytes).map_err(|error| format!("图片解码失败: {error}"))?;
+    let (width, height) = image.dimensions();
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    let mime = match format {
+        "jpeg" | "jpg" => {
+            let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(
+                &mut buffer,
+                quality.clamp(1, 100) as u8,
+            );
+            DynamicImage::ImageRgb8(image.to_rgb8())
+                .write_with_encoder(encoder)
+                .map_err(|error| error.to_string())?;
+            "image/jpeg"
+        }
+        "webp" => {
+            DynamicImage::ImageRgba8(image.to_rgba8())
+                .write_to(&mut buffer, ImageFormat::WebP)
+                .map_err(|error| error.to_string())?;
+            "image/webp"
+        }
+        "bmp" => {
+            DynamicImage::ImageRgba8(image.to_rgba8())
+                .write_to(&mut buffer, ImageFormat::Bmp)
+                .map_err(|error| error.to_string())?;
+            "image/bmp"
+        }
+        _ => {
+            DynamicImage::ImageRgba8(image.to_rgba8())
+                .write_to(&mut buffer, ImageFormat::Png)
+                .map_err(|error| error.to_string())?;
+            "image/png"
+        }
+    };
+    Ok(format!(
+        "尺寸: {width}×{height} · 格式: {format} · {} 字节\n data:{mime};base64,{}",
+        buffer.get_ref().len(),
+        BASE64.encode(buffer.into_inner())
+    ))
+}
+
+pub fn compress_png(input: &str, lossless: bool) -> Result<String, String> {
+    let bytes = load_bytes(input)?;
+    if lossless {
+        let options = oxipng::Options::from_preset(4);
+        let optimized = oxipng::optimize_from_memory(&bytes, &options)
+            .map_err(|error| format!("PNG 优化失败: {error}"))?;
+        return Ok(format!(
+            "无损优化: {} → {} 字节\n{}",
+            bytes.len(),
+            optimized.len(),
+            BASE64.encode(&optimized)
+        ));
+    }
+    let image =
+        image::load_from_memory(&bytes).map_err(|error| format!("图片解码失败: {error}"))?;
+    let rgba = image.to_rgba8();
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    let encoder = png::Encoder::new(&mut buffer, rgba.width(), rgba.height());
+    let mut encoder = encoder;
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
+    writer
+        .write_image_data(rgba.as_raw())
+        .map_err(|error| error.to_string())?;
+    drop(writer);
+    let compressed = buffer.into_inner();
+    Ok(format!(
+        "有损重编码: {} → {} 字节\n{}",
+        bytes.len(),
+        compressed.len(),
+        BASE64.encode(&compressed)
+    ))
+}
+
+pub fn image_metadata_text(input: &str) -> Result<String, String> {
+    let bytes = load_bytes(input)?;
+    let report = crate::logic::image_meta::parse_image_metadata(&bytes);
+    let labels = crate::logic::image_meta::ReportLabels {
+        exif: "EXIF",
+        text: "文本",
+        chunks: "Chunk",
+        file_name: "文件",
+        file_size: "大小",
+        format: "格式",
+        dimensions: "尺寸",
+        bit_depth: "位深",
+        color: "颜色",
+        dpi: "DPI",
+        interlaced: "交错",
+        transparency: "透明",
+        frames: "帧数",
+        background: "背景",
+        error: "错误",
+    };
+    Ok(crate::logic::image_meta::report_to_text(
+        &report,
+        None,
+        Some(bytes.len()),
+        &labels,
+    ))
+}
+
+pub fn qr_generate(text: &str) -> Result<String, String> {
+    let code = qrcode::QrCode::new(text.as_bytes()).map_err(|error| error.to_string())?;
+    let width = code.width();
+    let quiet = 2_usize;
+    let size = width + quiet * 2;
+    let mut path = String::new();
+    for y in 0..width {
+        for x in 0..width {
+            if code[(x, y)] == qrcode::Color::Dark {
+                let px = x + quiet;
+                let py = y + quiet;
+                let _ = write!(path, "M{px} {py}h1v1h-1z");
+            }
+        }
+    }
+    Ok(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {size} {size}\" shape-rendering=\"crispEdges\"><rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/><path d=\"{path}\" fill=\"#000000\"/></svg>"
+    ))
+}
+
+pub fn qr_read(input: &str) -> Result<String, String> {
+    let bytes = load_bytes(input)?;
+    let image =
+        image::load_from_memory(&bytes).map_err(|error| format!("图片解码失败: {error}"))?;
+    let gray = image.to_luma8();
+    let mut prepared = rqrr::PreparedImage::prepare(gray);
+    let grids = prepared.detect_grids();
+    if grids.is_empty() {
+        return Err("未在图片中识别到二维码".to_owned());
+    }
+    let mut out = String::new();
+    for grid in grids {
+        let (_meta, content) = grid.decode().map_err(|error| error.to_string())?;
+        out.push_str(&content);
+        out.push('\n');
+    }
+    Ok(out.trim_end().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::RgbaImage;
+
+    #[test]
+    fn totp_matches_rfc6238() {
+        let key = base32_decode("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ").unwrap();
+        assert_eq!(totp(&key, 59, 30, 8), "94287082");
+    }
+
+    #[test]
+    fn qr_generates_and_reads_back() {
+        let svg = qr_generate("https://example.com").unwrap();
+        assert!(svg.contains("<svg"));
+        let code = qrcode::QrCode::new(b"hello qraft").unwrap();
+        let mut img = RgbaImage::from_pixel(200, 200, Rgba([255, 255, 255, 255]));
+        let scale = 6;
+        for y in 0..code.width() {
+            for x in 0..code.width() {
+                if code[(x, y)] == qrcode::Color::Dark {
+                    for dy in 0..scale {
+                        for dx in 0..scale {
+                            let px = 12 + x * scale + dx;
+                            let py = 12 + y * scale + dy;
+                            if px < 200 && py < 200 {
+                                img.put_pixel(px as u32, py as u32, Rgba([0, 0, 0, 255]));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut buffer = std::io::Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(img)
+            .write_to(&mut buffer, ImageFormat::Png)
+            .unwrap();
+        let b64 = BASE64.encode(buffer.into_inner());
+        assert_eq!(qr_read(&b64).unwrap(), "hello qraft");
+    }
+
+    #[test]
+    fn diff_marks_changes() {
+        let out = text_diff("a\nb", "a\nc");
+        assert!(out.contains("-b"));
+        assert!(out.contains("+c"));
+    }
+
+    #[test]
+    fn duplicates_behave() {
+        assert!(duplicates_detect("a\na\nb", false, true, false).contains("重复行"));
+        assert_eq!(duplicates_detect("a\na\nb", true, true, false), "a\nb");
+    }
+}

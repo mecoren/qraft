@@ -352,11 +352,12 @@ pub fn preference_row(
 /// 分段控件（二选一 / 多选一切换；对齐 AGENTS 的 ConfigRow 分段标准）。
 pub fn segmented(
     options: &[(&'static str, &'static str)],
-    selected: &'static str,
+    selected: &str,
     on_select: impl Fn(&'static str) + 'static,
 ) -> impl IntoElement {
     let t = theme_now();
     let callback = Rc::new(on_select);
+    let selected = selected.to_owned();
     let mut row = view()
         .h(px(tokens::CONTROL_HEIGHT))
         .p(px(2.))
@@ -368,7 +369,7 @@ pub fn segmented(
         .border_color(t.border)
         .bg(t.muted);
     for (value, label) in options {
-        let active = *value == selected;
+        let active = *value == selected.as_str();
         let callback = callback.clone();
         let value = *value;
         row = row.child(
