@@ -13,6 +13,11 @@ Qraft 是本地优先(Local-first)的跨平台开发者工具箱(DevToys 类应�
 - **版本单一来源**:版本号只在 `apps/desktop/package.json` 维护,经 `scripts/bump-version.sh` 同步到根 `Cargo.toml` 的 `[workspace.package]`(qraft-core/runtime/tauri 继承)、`apps/desktop/src-tauri/Cargo.toml` 与 `tauri.conf.json`、`apps/desktop-gpui/Cargo.toml`、`apps/desktop-rune/Cargo.toml`,不要手改这几处;「改版本号」请求按下方[版本发布流程](#版本发布流程改版本号时自动执行)全流程执行(脚本 + 双日志 + CI 绿),不是只改数字。
 - **已发布数据契约**:`config.json`(配置)、`history.jsonl`(历史)、localStorage(收藏/最近使用)的结构变更必须有兼容或迁移策略,不直接覆盖已发布格式。
 - **提交即 CI 绿**:交付的代码必须能让 CI 跑通——提交/推送前本地跑通 CI 的同等检查(见[常用命令](#常用命令)),前端改动含**全量** `pnpm test`(单文件/单用例通过不代表全量,并行负载会暴露只在 CI 出现的时序问题);红了先定位修复,不得靠重跑碰运气。本地怎么跑都绿、只在 CI 红的,见下文前端约定「测试」小节的时序竞态条目。
+- **默认用开发/测试环境启动**:未特别说明时,所有壳(Tauri / GPUI / NSH / Rune 等)启动 / 运行 / 验证一律用开发环境(debug 构建),数据也只写测试环境(隔离目录),不碰安装版与用户真实数据目录:
+  - Tauri:`pnpm tauri dev`(dev identifier `cn.wait.qraft.dev`,与安装版数据隔离;仅前端用 `pnpm dev`)。
+  - GPUI / NSH:启动前设 `QRAFT_APP_IDENTIFIER=cn.wait.qraft.dev`(或专用测试后缀如 `cn.wait.qraft.test`),否则默认写生产目录 `%APPDATA%\cn.wait.qraft`;偏好文件可再分别用 `QRAFT_GPUI_PREFS` / `QRAFT_NSH_PREFS` 指向隔离路径。
+  - Rune:启动前设 `QRAFT_RUNE_DATA_DIR=<测试目录>`,否则默认写 `%APPDATA%\cn.wait.qraft.rune`。
+  - 不用 release 构建或已安装版本。
 - **尊重 dirty worktree**:不要回滚或覆盖非本轮改动;需要动到已修改文件时先读清楚。
 - **提交信息**:单行 Conventional Commits + 中文描述,如 `feat(text-editor): …`、`fix(base64): …`。
 - **截图与敏感数据不入库**:测试 / 验证截图、录屏、调试快照等会话性证据可能包含账号、本机路径、IP、令牌等隐私信息,一律留在本地(见 `.gitignore` 的 `prd/gpui-migration/evidence/*.png`、`gui-test-screenshots/`),`evidence/` 只提交 `.md` 文字记录;密钥、证书、`.env`、个人配置同样禁止提交。误提交时先从版本控制移出并轮换凭证,不能只删文件。
