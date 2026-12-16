@@ -36,6 +36,13 @@
 ```powershell
 # 三壳各 3 轮；输出全树 RSS / 空闲 CPU / 外部可见 / 首帧
 powershell -File scripts/three-shell-perf.ps1 -Shell all -Rounds 3 -IdleSeconds 10
+
+# Tauri 长会话：CDP 驱动 12 工具 × 3 轮，采样全进程树 RSS 与 keepalive 挂载数
+node scripts/tauri-long-session.mjs --cycles 3 --out dist/tauri-long-session.json
 ```
 
-结果写入 `dist/three-shell-perf.json`，按 `docs/performance-baseline.md` 的三壳表回填。
+结果写入 `dist/three-shell-perf.json` / `dist/tauri-long-session.json`，按 `docs/performance-baseline.md`
+的三壳表与「Tauri 长会话 RSS 实测」回填。
+
+长会话实测（2026-12-16）：启动空闲 564.39MB → 3 轮 36 次工具切换后 766.82MB（峰值 824.18MB），
+keepalive 挂载工具 DOM 恒为 5 个、进程数恒为 7；未随切换次数线性增长，但全树仍显著高于 GPUI/Rune 单进程。

@@ -121,7 +121,26 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - 工具页 keepalive 名额 **10 → 8**：重型工具仍按 2 名额计，内嵌 Monaco 实例上限从 5 个降到 4 个。
 - 代价：多工具交叉会话中更早淘汰旧工具；输入状态在 zustand store 的仍可恢复，纯本地 state 会重置。
 - 包体不进一步裁剪 Monaco 语言 worker（ts/css/html 约 8.8MB）：它们是 `.ts/.css/.html` 编辑器诊断的运行时依赖，删除会破坏语言服务；当前安装包目标 <30MB 仍达标。
-- 需在 release 构建上补测长会话 RSS，确认总内存收益。
+- ~~需在 release 构建上补测长会话 RSS，确认总内存收益。~~ → 2026-12-16 已补测，见下。
+
+### Tauri 长会话 RSS 实测(2026-12-16)
+
+脚本：`node scripts/tauri-long-session.mjs --cycles 3 --out dist/tauri-long-session.json`
+（WebView2 独立 user-data-folder + 独立 `QRAFT_APP_IDENTIFIER` 隔离；通过 CDP 在欢迎页与 12 个工具页
+之间切换，每轮 12 次切换，共 36 次；轮末采样根进程 + 全部 WebView2 子进程 WorkingSet）。
+
+| 阶段 | 全进程树 RSS | 进程数 | keepalive 已挂载工具 DOM |
+| --- | ---: | ---: | ---: |
+| 启动后空闲 | 564.39MB | 7 | 0（欢迎页） |
+| 第 1 轮（12 工具） | 824.18MB | 7 | 5 |
+| 第 2 轮（24 工具） | 742.21MB | 7 | 5 |
+| 第 3 轮（36 工具） | 766.82MB | 7 | 5 |
+
+- 12 个工具（含文本编辑器 / JSON / Markdown / PDF / Office 等重工具）均成功打开；3 轮后已挂载工具恒为 5 个，
+  与 keepalive 8 名额（重工具 ×2）一致；RSS 相对启动空闲增加约 178–260MB（WebView2/JS 堆与模块缓存），
+  第 2–3 轮在 742–824MB 区间波动、未随切换次数继续线性上升。
+- 结论：keepalive 上限有效限制挂载 DOM/Monaco 实例数；Tauri 全树长会话仍显著高于 GPUI/Rune 单进程，
+  与 `docs/tauri-webview-memory.md` 的默认壳/性能版分工一致。
 
 ## 对标结论(2026-09-12)
 
