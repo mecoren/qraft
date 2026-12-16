@@ -111,10 +111,10 @@ ${parityOutput}
 ## 4. 已知边界
 
 - 布局与信息架构以 Qraft Tauri+React 为基准；Argus 的任务管理器业务页面与顶部页签导航不复刻。
-- 组件工艺 / 动效 / 性能以 Argus 钉住的 \`gpui-kit = 0.12.0\` / \`gpui-pre = 0.3.15\` 为基准；未升级 0.13 / 1.0（1.0 切换到官方 GPUI crate，会脱离 Argus 补丁基线）。
+- 组件工艺 / 动效 / 性能以 Argus 为质量基准；当前锁版 \`gpui-kit = 1.0.0\`（官方 \`gpui 0.3.0\`），未迁移的 Argus 私有补丁登记为 \`CAP-UPSTREAM-01\`。
 - 图标悬停动效覆盖工具卡；侧栏行与工具页图标保持 hover 就地填色，避免重建缓存视图。
 - macOS / Linux 仅由 CI 真编与 \`cargo test\` 验证；Windows 提供未签名 NSIS 安装器，代码签名与公证未进入。
-- PDF 支持当前页位图、逐页文本、按范围提取页与合并多文件，仍不支持表单/批注/页面编辑；Office 支持 docx 段落编辑另存与 xlsx 导出，仍不还原版式与单元格编辑；Markdown WYSIWYG、完整 HTML 块与编辑器 LSP 按 CAP 决策降级或砍掉。
+- PDF 支持多文档标签、当前页位图、逐页文本、50%–300% 缩放、按范围提取页、合并多文件、AcroForm 表单填写、叠加标注与页面转图片，仍不支持连续多页虚拟化与版式重排；Office 支持多文档标签、docx 段落编辑另存、xlsx 单元格编辑与导出，仍不还原版式；Markdown WYSIWYG、完整 HTML 块与编辑器 LSP 按 CAP 决策降级或砍掉。
 
 ---
 

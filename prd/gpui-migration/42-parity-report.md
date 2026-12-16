@@ -35,7 +35,7 @@
 | ---- | ---- | ---- |
 | 工具注册（Tauri 目录 ↔ GPUI） | 46 / 46，0 cut | `check-gpui-tools.mjs` |
 | 能力台账行数 | 1267 | `check-gpui-ledger.mjs` |
-| 已实现 / 降级 / 砍掉 | 667 / 403 / 197 | 同上；降级与砍掉均有 CAP/DIFF 登记 |
+| 已实现 / 降级 / 砍掉 | 700 / 405 / 162 | 同上（第 33 轮台账复核；降级与砍掉均有 CAP/DIFF 登记） |
 
 > 机器生成的完整报告由 `node scripts/gpui-parity-report.mjs` 产出（版本、commit、
 > 校验输出、台账分布、发版链路、已知边界），每周一随 workflow 写入 job summary 并保留
@@ -159,6 +159,6 @@
 - GPUI 便携归档与未签名 Windows 安装器已进入 release 流水线；代码签名与公证仍未进入，Windows 自动更新复用 Tauri 的 `latest.json` 与 NSIS 验签链路。
 - 发版工作流首次真实执行需下一次 tag 验证（六平台矩阵、Windows NSIS 安装器、`publish-extras`、校验和）；`windows-11-arm` runner 不可用时回退 windows-2022 交叉编译。
 - 框架口径：`gpui-kit = =1.0.0`（官方 `gpui 0.3.0`），Argus 仍钉 0.12.0 + vendor `gpui-pre 0.3.15` 补丁；两套补丁能力不等价，登记为 `CAP-UPSTREAM-01`：悬停原地填充（改为在缓存 region 内重绘）、绘制期 `LiveTransform`（浮层改淡入淡出、页面/卡片改相对偏移）、content zoom（字号档位改 rem 基准）。空闲帧时钟已由 `vendor/gpui_platform_windows` 本地补丁补齐（需求标志驱动 vsync 失效，仅在有帧需求时 `RedrawWindow`）。`gpui-kit 0.13.0` 未采用。
-- PDF 支持多文档标签（同路径复用、关闭确认、合并全部、提取/合并生成无路径新标签、每标签编辑态）、当前页位图、逐页文本、50%–300% 缩放、按范围提取页、合并多文件、AcroForm 表单填写、叠加标注与页面转图片；仍不重排版式、不支持签名域与批注外观流重建、连续多页虚拟化与 Tab 中键关闭/键盘切换。Office 支持多文档标签（同路径复用刷新、每文档编辑态）、docx 段落编辑另存、xlsx 单元格编辑与导出，仍不还原版式；Markdown WYSIWYG、完整 HTML 块与编辑器 LSP 按 CAP 决策保留为不做 / 降级。
+- PDF 支持多文档标签（同路径复用、关闭确认、合并全部、提取/合并生成无路径新标签、每标签编辑态、Tab 键盘切换、中键关闭、ARIA tab 语义与激活自动滚入）、当前页位图、逐页文本、50%–300% 缩放、按范围提取页、合并多文件、AcroForm 表单填写、叠加标注与页面转图片；仍不重排版式、不支持签名域写回与批注外观流重建、连续多页虚拟化。Office 支持多文档标签（同路径复用刷新、每文档编辑态）、docx 段落编辑另存、xlsx 单元格编辑与导出，仍不还原版式；Markdown WYSIWYG、完整 HTML 块与编辑器 LSP 按 CAP 决策保留为不做 / 降级。
 - 悬停过渡与图标动效覆盖工具卡；工具卡位置/图标缩放因 `LiveTransform` 未迁移改用相对偏移与图标尺寸缩放（布局会随动，登记 `CAP-UPSTREAM-01`）。侧栏 / 历史 / 命令面板行沿用缓存 region 内 hover 重绘，不再原地改 quad。
 - 定期对标报告只跑 Node 侧静态/生成物校验，不替代 push/PR 的 Rust 编译、clippy 与测试门禁。
