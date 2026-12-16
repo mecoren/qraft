@@ -2714,6 +2714,19 @@ alpha gamma
     }),
 ];
 
+/// 无头截图/固定 runner 矩阵可覆盖窗口尺寸（`QRAFT_RUNE_SNAP_SIZE=960x640`）。
+fn snapshot_size() -> (f32, f32) {
+    std::env::var("QRAFT_RUNE_SNAP_SIZE")
+        .ok()
+        .and_then(|value| {
+            let (width, height) = value.split_once('x')?;
+            let width = width.trim().parse::<f32>().ok()?;
+            let height = height.trim().parse::<f32>().ok()?;
+            (width >= 400.0 && height >= 300.0).then_some((width, height))
+        })
+        .unwrap_or((1200.0, 800.0))
+}
+
 /// 主窗口 spec（`main.rs` 与测试共用）。
 pub fn spec() -> rune::AppSpec<QraftApp> {
     rune::AppSpec {
@@ -2723,7 +2736,7 @@ pub fn spec() -> rune::AppSpec<QraftApp> {
         on_key: Some(QraftApp::on_key),
         setup: Some(setup_images),
         poll: Some(poll),
-        ..rune::AppSpec::new("Qraft", (1200.0, 800.0), QraftApp::default, view)
+        ..rune::AppSpec::new("Qraft", snapshot_size(), QraftApp::default, view)
     }
 }
 

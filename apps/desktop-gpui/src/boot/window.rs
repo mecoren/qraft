@@ -16,6 +16,15 @@ use crate::ui::shell::{DEFAULT_WINDOW_SIZE, QraftShell, WindowMode, prefs_path};
 const MIN_WIDTH: f32 = 800.;
 const MIN_HEIGHT: f32 = 600.;
 
+/// 截图/固定视觉矩阵可覆盖窗口尺寸（`QRAFT_GPUI_WINDOW_SIZE=960x640`），不读窗口状态。
+fn capture_window_size() -> Option<(f32, f32)> {
+    let value = std::env::var("QRAFT_GPUI_WINDOW_SIZE").ok()?;
+    let (width, height) = value.split_once('x')?;
+    let width = width.trim().parse::<f32>().ok()?;
+    let height = height.trim().parse::<f32>().ok()?;
+    (width >= MIN_WIDTH && height >= MIN_HEIGHT).then_some((width, height))
+}
+
 /// 打开主窗口；平台窗口创建失败时记录日志并退出应用。
 pub fn open_main_window(cx: &mut App) {
     crate::boot::startup::mark("window:shared-start");
@@ -27,19 +36,21 @@ pub fn open_main_window(cx: &mut App) {
     }
     crate::boot::startup::mark("window:shared");
 
-    let fallback = Bounds::centered(
-        None,
-        size(px(DEFAULT_WINDOW_SIZE.0), px(DEFAULT_WINDOW_SIZE.1)),
-        cx,
-    );
-    let scale = crate::state::window_state::system_scale();
-    let window_bounds = shared
-        .window_state
-        .borrow()
-        .get(MAIN_WINDOW_LABEL)
-        .map_or(WindowBounds::Windowed(fallback), |state| {
-            state.window_bounds(fallback, scale)
-        });
+    let forced_size = capture_window_size();
+    let size_points = forced_size.unwrap_or(DEFAULT_WINDOW_SIZE);
+    let fallback = Bounds::centered(None, size(px(size_points.0), px(size_points.1)), cx);
+    let window_bounds = if forced_size.is_some() {
+        WindowBounds::Windowed(fallback)
+    } else {
+        let scale = crate::state::window_state::system_scale();
+        shared
+            .window_state
+            .borrow()
+            .get(MAIN_WINDOW_LABEL)
+            .map_or(WindowBounds::Windowed(fallback), |state| {
+                state.window_bounds(fallback, scale)
+            })
+    };
 
     let options = WindowOptions {
         window_bounds: Some(window_bounds),

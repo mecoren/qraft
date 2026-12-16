@@ -12,16 +12,24 @@
 
 ## 2. 采集
 
-```powershell
-# GPUI：先启动 release 壳，再抓当前主窗（PrintWindow）
-powershell -File scripts/gpui-capture.ps1 -Out dist/visual/current/gpui-text-editor-100.png
+一条命令采集固定矩阵（默认 `dist/visual/current`）：
 
-# Rune：headless 快照，不依赖真实窗口
-cargo run --manifest-path apps/desktop-rune/Cargo.toml -- --snap dist/visual/current/rune-welcome.png --scene welcome
+```powershell
+powershell -NoProfile -File scripts/run-visual-matrix.ps1 -Shell all -PromoteBaseline
 ```
 
-建议矩阵（P1-5）：GPUI/Rune 各 3 个页面（欢迎/文本编辑器/PDF）× 2 个宽度（100% / 80%），
-文件名保持 `<shell>-<page>-<width>.png`，基线目录与当前目录结构一致。
+- 页面：`welcome` / `editor` / `pdf`；宽度：`100`（1200×800）/ `80`（960×640）；
+- Rune：headless `--snap`（`QRAFT_RUNE_SNAP_SIZE` 覆盖尺寸，debug 构建带 tooling）；
+- GPUI：release 窗口（`QRAFT_GPUI_WINDOW_SIZE` 覆盖尺寸、`QRAFT_APP_IDENTIFIER` 隔离数据目录、
+  `QRAFT_GPUI_PREFS` 隔离偏好）经 `gpui-capture.ps1` PrintWindow 捕获；
+- `-PromoteBaseline` 把当前 12 张 PNG 复制到 `dist/visual/baseline`（截图不入库）。
+
+单页手工采集仍可用原有命令：
+
+```powershell
+powershell -File scripts/gpui-capture.ps1 -Out dist/visual/current/gpui-text-editor-100.png
+cargo run --manifest-path apps/desktop-rune/Cargo.toml -- --snap dist/visual/current/rune-welcome.png --scene welcome
+```
 
 ## 3. 对比
 
@@ -43,11 +51,13 @@ powershell -File scripts/check-visual-rmse.ps1 `
 `.github/workflows/ci.yml` 只执行 `-SelfTest`（合成图验证 0 / 非零 / 掩码三条路径），
 不依赖截图资产。发布前在固定 runner 上跑完整对比，`dist/visual/rmse.json` 作为证据保留。
 
-## 5. 当前状态（2026-12-15）
+## 5. 当前状态（2026-12-16）
 
 | 项              | 状态                                                       |
 | --------------- | ---------------------------------------------------------- |
-| 采集脚本        | GPUI `scripts/gpui-capture.ps1`；Rune `--snap` 已有        |
-| RMSE 算法与门禁 | 已实现，自检通过（same=0% / diff=6.25% / masked=0%）       |
-| 基线矩阵        | **未生成**：需固定机器/缩放，按第 2 节采集后再启用完整对比 |
-| CI 完整对比     | 未接线（基线不入库；在自托管 runner 上执行）               |
+| 采集脚本        | `scripts/run-visual-matrix.ps1` 一条命令生成 3 页面 × 2 宽度 × 2 壳（12 张）；GPUI/Rune 尺寸覆盖已接入 |
+| RMSE 算法与门禁 | 已实现并改为 C# 像素循环加速；自检通过（same=0% / diff=6.25% / masked=0%） |
+| 基线矩阵        | **已生成（本地固定机器）**：2026-12-16 采集并复跑；GPUI 6 张 RMSE 0%；Rune welcome/pdf 0%，editor 1.2593% / 1.4517%（光标闪烁时序），全部 ≤2.5% |
+| CI 完整对比     | 未接线（基线不入库；需自托管固定 runner；GitHub-hosted 无交互式 GPU/桌面） |
+
+证据：`dist/visual/rmse.json`（本地/runner 产物，不入库）、`prd/gpui-migration/64-visual-matrix.md`。
