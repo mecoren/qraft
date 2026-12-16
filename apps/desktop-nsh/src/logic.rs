@@ -51,6 +51,7 @@ pub mod ulid;
 #[cfg(target_os = "windows")]
 #[path = "../../desktop-gpui/src/logic/video_decode.rs"]
 pub mod video_decode;
+#[rustfmt::skip]
 #[path = "../../desktop-gpui/src/ui/tools/video_to_gif_gif.rs"]
 pub mod video_gif;
 #[path = "../../desktop-gpui/src/logic/xml_fmt.rs"]

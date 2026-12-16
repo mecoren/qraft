@@ -8,7 +8,7 @@
 # - 本脚本同步其余后端配置:
 #   根 Cargo.toml [workspace.package]（qraft-core / qraft-runtime / qraft-tauri 继承）
 #   apps/desktop/src-tauri/Cargo.toml 与 tauri.conf.json
-#   apps/desktop-gpui/Cargo.toml / apps/desktop-rune/Cargo.toml
+#   apps/desktop-gpui/Cargo.toml / apps/desktop-rune/Cargo.toml / apps/desktop-nsh/Cargo.toml
 # - Rust 端 app_version 命令使用编译期 CARGO_PKG_VERSION,随 Cargo.toml 自动同步
 set -euo pipefail
 
@@ -75,7 +75,8 @@ for manifest in \
   Cargo.toml \
   apps/desktop/src-tauri/Cargo.toml \
   apps/desktop-gpui/Cargo.toml \
-  apps/desktop-rune/Cargo.toml; do
+  apps/desktop-rune/Cargo.toml \
+  apps/desktop-nsh/Cargo.toml; do
   replace_cargo_version "$manifest"
 done
 echo "Cargo manifests -> $NEW_VERSION"
@@ -87,12 +88,14 @@ WS_VER=$(grep -E '^version\s*=' Cargo.toml | head -n 1 | sed -E 's/^version\s*=\
 APP_VER=$(grep -E '^version\s*=' apps/desktop/src-tauri/Cargo.toml | head -n 1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
 GPUI_VER=$(grep -E '^version\s*=' apps/desktop-gpui/Cargo.toml | head -n 1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
 RUNE_VER=$(grep -E '^version\s*=' apps/desktop-rune/Cargo.toml | head -n 1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
+NSH_VER=$(grep -E '^version\s*=' apps/desktop-nsh/Cargo.toml | head -n 1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
 
 if [ "$PKG_VER" = "$NEW_VERSION" ] && [ "$TC_VER" = "$NEW_VERSION" ] && [ "$WS_VER" = "$NEW_VERSION" ] \
-  && [ "$APP_VER" = "$NEW_VERSION" ] && [ "$GPUI_VER" = "$NEW_VERSION" ] && [ "$RUNE_VER" = "$NEW_VERSION" ]; then
+  && [ "$APP_VER" = "$NEW_VERSION" ] && [ "$GPUI_VER" = "$NEW_VERSION" ] \
+  && [ "$RUNE_VER" = "$NEW_VERSION" ] && [ "$NSH_VER" = "$NEW_VERSION" ]; then
   echo "VERSION_SYNC_OK: $NEW_VERSION"
 else
-  echo "VERSION_MISMATCH: pkg=$PKG_VER tc=$TC_VER workspace=$WS_VER app=$APP_VER gpui=$GPUI_VER rune=$RUNE_VER"
+  echo "VERSION_MISMATCH: pkg=$PKG_VER tc=$TC_VER workspace=$WS_VER app=$APP_VER gpui=$GPUI_VER rune=$RUNE_VER nsh=$NSH_VER"
   exit 1
 fi
 
@@ -102,6 +105,7 @@ echo "  1. cargo update -p qraft-core -p qraft-runtime -p qraft-tauri"
 echo "     (cd apps/desktop/src-tauri && cargo update -p qraft -p qraft-tauri)"
 echo "     (cd apps/desktop-gpui && cargo update -p qraft-gpui -p qraft-core -p qraft-runtime)"
 echo "     (cd apps/desktop-rune && cargo update -p desktop-rune -p qraft-core)"
+echo "     (cd apps/desktop-nsh && cargo update -p qraft-nsh -p qraft-core -p qraft-runtime)"
 echo "  2. 写两份更新日志(同一次提交):"
 echo "     - CHANGELOG.md:新增 ## [X.Y.Z] 段 + 尾部 compare 链接"
 echo "     - apps/desktop/src/lib/changelog.ts:CHANGELOG_VERSIONS 头部插入 VersionInfo(双语)"

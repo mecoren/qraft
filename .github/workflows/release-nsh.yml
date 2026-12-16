@@ -1,0 +1,158 @@
+name: Release NSH
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version x.y.z'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-nsh-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: NSH release audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Tag contract
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/verify-release-tag.mjs "$GITHUB_REF_NAME"
+
+      - name: Static parity gate
+        run: node scripts/check-nsh-parity.mjs
+
+  build-windows:
+    name: NSH Windows package
+    needs: audit
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust cache (NSH)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-nsh -> target
+          key: nsh-release
+          cache-on-failure: true
+
+      - name: Format / Clippy / Tests
+        working-directory: ./apps/desktop-nsh
+        run: |
+          cargo fmt -- --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test --locked
+
+      - name: Build release
+        working-directory: ./apps/desktop-nsh
+        run: cargo build --release --locked
+
+      - name: Release smoke
+        working-directory: ./apps/desktop-nsh
+        run: |
+          ./target/release/qraft-nsh.exe --smoke
+          ./target/release/qraft-nsh.exe --smoke-tools
+          ./target/release/qraft-nsh.exe --smoke-tools
+          grep -q 'TOTAL 46 PASS 46 FAIL 0' target/smoke-tools.txt
+
+      - name: Package portable
+        run: node apps/desktop-nsh/scripts/package-windows.mjs --skip-build --out-dir extras/nsh
+
+      - name: Install NSIS (Windows)
+        shell: powershell
+        run: choco install nsis --no-progress -y
+
+      - name: Package Windows installer
+        shell: powershell
+        run: |
+          $candidates = @()
+          if (${env:ProgramFiles(x86)}) {
+            $candidates += Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          }
+          if ($env:ProgramFiles) {
+            $candidates += Join-Path $env:ProgramFiles 'NSIS\makensis.exe'
+          }
+          $makensis = $candidates | Where-Object { Test-Path -LiteralPath $_ } |
+            Select-Object -First 1
+          if (-not $makensis) {
+            $makensis = (Get-Command makensis -ErrorAction Stop).Source
+          }
+          & apps/desktop-nsh/scripts/package-nsh-installer.ps1 -Arch Amd64 `
+            -Exe apps/desktop-nsh/target/release/qraft-nsh.exe `
+            -Makensis $makensis -OutDir extras/nsh
+          $setup = Get-ChildItem extras/nsh/Qraft-NSH-*-Setup.exe | Select-Object -First 1
+          if (-not $setup) { throw 'NSH installer was not generated' }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup.FullName).Hash.ToLower()
+          Add-Content -LiteralPath extras/nsh/SHA256SUMS.txt -Value "$hash  $($setup.Name)"
+
+      - name: Verify NSH release assets
+        run: node scripts/check-nsh-release-assets.mjs --dir extras/nsh
+
+      - name: Upload NSH artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: qraft-nsh-windows-x64
+          path: extras/nsh/**
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: NSH release publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-windows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Download artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: qraft-nsh-windows-x64
+          path: extras/nsh
+
+      - name: Verify checksums
+        working-directory: extras/nsh
+        run: sha256sum -c SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          prerelease=""
+          case "$GITHUB_REF_NAME" in *-rc.*) prerelease="--prerelease" ;; esac
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" $prerelease \
+              --title "Qraft NSH ${GITHUB_REF_NAME}" \
+              --notes "desktop-nsh (Native Shell 0.9) release. Portable zip + unsigned NSIS installer; see SHA256SUMS.txt."
+          gh release upload "$GITHUB_REF_NAME" extras/nsh/* --clobber

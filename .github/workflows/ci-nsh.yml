@@ -1,0 +1,73 @@
+name: CI NSH
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-nsh-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nsh-windows:
+    name: NSH (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust cache (NSH)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-nsh -> target
+          key: nsh-ci
+          cache-on-failure: true
+
+      - name: Static parity gate
+        run: node scripts/check-nsh-parity.mjs
+
+      - name: Format
+        working-directory: ./apps/desktop-nsh
+        run: cargo fmt -- --check
+
+      - name: Clippy
+        working-directory: ./apps/desktop-nsh
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        working-directory: ./apps/desktop-nsh
+        run: cargo test --locked
+
+      - name: Build debug
+        working-directory: ./apps/desktop-nsh
+        run: cargo build --locked
+
+      - name: Catalog smoke
+        working-directory: ./apps/desktop-nsh
+        run: ./target/debug/qraft-nsh.exe --smoke
+
+      - name: 46-tool smoke (round 1)
+        working-directory: ./apps/desktop-nsh
+        run: ./target/debug/qraft-nsh.exe --smoke-tools
+
+      - name: 46-tool smoke (round 2)
+        working-directory: ./apps/desktop-nsh
+        run: ./target/debug/qraft-nsh.exe --smoke-tools
