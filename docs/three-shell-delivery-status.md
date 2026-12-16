@@ -19,7 +19,7 @@
 | P1-2 Rune popout 同步 | **DONE**            | `SYNC_SLOT` 共享状态槽 + epoch/origin 防回环；节流 400ms→80ms；`cargo test sync_` 4 passed                                                                                                                                                          |
 | P1-3 编辑器小缺口     | **BLOCKED（上游）** | GPUI 缩进参考线/折叠已有，Minimap/吸顶被 `gpui-component` 无滚动/绘制 API 阻断（设置项标注“暂未生效”）；Rune `rune-kit CodeEditor` 无绘制钩子，Minimap/参考线无法在壳内实现                                                                         |
 | P1-4 Rune Office 写回 | **PARTIAL**         | xlsx 单元格点击编辑、覆盖层合并、另存 `<stem>-edited.xlsx`、导出含编辑；截断工作表只读（第 37 轮对齐 GPUI `editable = !truncated`，`truncated_sheet_rejects_cell_edit`）；docx 段落写回与 GPUI 共用 `office_edit.rs`；`cargo test office_export` 5 passed（含 xlsx 往返、短行补列、只改目标表）。**docx 表格结构化编辑两壳都没有**（`office_edit.rs` 只扁平化段落文本），不再算 Rune 单侧缺口；无真实 golden 样本入库，用 export→parse 往返替代 |
-| P1-5 视觉回归 RMSE    | **PARTIAL**         | `scripts/check-visual-rmse.ps1` + `-SelfTest`（same=0% / diff=6.25% / masked=0%）+ CI self-test；真实基线矩阵未生成：截图按 AGENTS 不入库，需固定机器/缩放本地或自托管 runner 执行                                                                  |
+| P1-5 视觉回归 RMSE    | **PARTIAL**         | 本步新增 `scripts/run-visual-matrix.ps1`（GPUI/Rune 各 3 页面 × 2 宽度 = 12 张），固定本机生成基线并复跑：GPUI 6 张 0%；Rune welcome/pdf 0%，editor 1.2593% / 1.4517%，全部 ≤2.5%。`check-visual-rmse.ps1` 像素循环改 C# 后分钟级降到秒级；CI 只跑 `-SelfTest`，完整对比仍需自托管固定 runner（基线按规范不入库）。 |
 
 ## P2：文档保真与平台
 

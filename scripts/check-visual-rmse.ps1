@@ -30,6 +30,37 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
+if (-not ('QraftRmse' -as [type])) {
+  Add-Type @"
+using System;
+public static class QraftRmse {
+  public static double Measure(byte[] a, byte[] b, int stride, int width, int height, int[] rects) {
+    double sum = 0.0;
+    long count = 0;
+    int rectCount = rects.Length / 4;
+    for (int y = 0; y < height; y++) {
+      for (int x = 0; x < width; x++) {
+        bool skip = false;
+        for (int r = 0; r < rectCount; r++) {
+          int rx = rects[r * 4], ry = rects[r * 4 + 1];
+          int rw = rects[r * 4 + 2], rh = rects[r * 4 + 3];
+          if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) { skip = true; break; }
+        }
+        if (skip) continue;
+        int offset = y * stride + x * 4;
+        int dr = (int)a[offset] - (int)b[offset];
+        int dg = (int)a[offset + 1] - (int)b[offset + 1];
+        int db = (int)a[offset + 2] - (int)b[offset + 2];
+        sum += dr * dr + dg * dg + db * db;
+        count += 3;
+      }
+    }
+    if (count == 0) throw new InvalidOperationException("empty pixel set");
+    return Math.Sqrt(sum / count) / 255.0 * 100.0;
+  }
+}
+"@
+}
 
 function Get-PixelBuffer([string]$Path) {
   $bitmap = [System.Drawing.Bitmap]::new($Path)
@@ -80,21 +111,26 @@ function Measure-Rmse([object]$BaselineBuffer, [object]$CurrentBuffer, [object[]
     throw ("尺寸不一致：{0}x{1} vs {2}x{3}" -f `
       $BaselineBuffer.width, $BaselineBuffer.height, $CurrentBuffer.width, $CurrentBuffer.height)
   }
-  $sum = 0.0
-  $count = 0
-  for ($y = 0; $y -lt $BaselineBuffer.height; $y++) {
-    for ($x = 0; $x -lt $BaselineBuffer.width; $x++) {
-      if ($Rects.Count -gt 0 -and (Test-InRect $x $y $Rects)) { continue }
-      $offset = $y * $BaselineBuffer.stride + $x * 4
-      $dr = [int]$BaselineBuffer.bytes[$offset] - [int]$CurrentBuffer.bytes[$offset]
-      $dg = [int]$BaselineBuffer.bytes[$offset + 1] - [int]$CurrentBuffer.bytes[$offset + 1]
-      $db = [int]$BaselineBuffer.bytes[$offset + 2] - [int]$CurrentBuffer.bytes[$offset + 2]
-      $sum += $dr * $dr + $dg * $dg + $db * $db
-      $count += 3
-    }
+  $flat = [System.Collections.Generic.List[int]]::new()
+  foreach ($rect in $Rects) {
+    $flat.Add([int]$rect.x)
+    $flat.Add([int]$rect.y)
+    $flat.Add([int]$rect.w)
+    $flat.Add([int]$rect.h)
   }
-  if ($count -eq 0) { throw '所有像素都被 -IgnoreRect 排除，无法计算 RMSE' }
-  return [math]::Round(([math]::Sqrt($sum / $count) / 255.0) * 100.0, 4)
+  try {
+    $value = [QraftRmse]::Measure(
+      $BaselineBuffer.bytes,
+      $CurrentBuffer.bytes,
+      $BaselineBuffer.stride,
+      $BaselineBuffer.width,
+      $BaselineBuffer.height,
+      $flat.ToArray())
+  }
+  catch [System.InvalidOperationException] {
+    throw '所有像素都被 -IgnoreRect 排除，无法计算 RMSE'
+  }
+  return [math]::Round($value, 4)
 }
 
 function Invoke-SelfTest {
