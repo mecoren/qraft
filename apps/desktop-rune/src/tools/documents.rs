@@ -23,6 +23,345 @@ pub enum LoadedDocument {
     Office(office::OfficeDoc),
 }
 
+/// 会话内 PDF 标签的完整工作区快照。
+#[derive(Clone, Debug)]
+pub struct PdfTab {
+    pub title: String,
+    pub path: Option<PathBuf>,
+    pub bytes: Vec<u8>,
+    pub doc: pdf::PdfDoc,
+    pub page_index: usize,
+    pub zoom: f32,
+    pub continuous: bool,
+    pub form_fields: Vec<pdf_form::FormField>,
+    pub form_values: std::collections::BTreeMap<String, String>,
+    pub form_edits: std::collections::BTreeMap<String, TextEdit>,
+    pub overlays: Vec<pdf_overlay::OverlayItem>,
+    pub overlay_seq: u64,
+    pub side_tab: usize,
+    pub range: String,
+    pub edit_status: Option<String>,
+    pub dirty: bool,
+}
+
+/// 文件标题：取文件名，无路径时用 `document.pdf`。
+pub fn pdf_title(path: Option<&Path>) -> String {
+    path.and_then(Path::file_name).map_or_else(
+        || "document.pdf".to_string(),
+        |name| name.to_string_lossy().to_string(),
+    )
+}
+
+/// 同路径判定：Windows 分隔符与大小写等价。
+pub fn same_pdf_path(a: &Path, b: &Path) -> bool {
+    let normalize = |path: &Path| {
+        path.to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase()
+    };
+    normalize(a) == normalize(b)
+}
+
+/// 读取活动 PDF 字节：优先内存快照，兼容测试/旧路径单独设置。
+fn active_pdf_bytes(state: &ToolState) -> Result<Vec<u8>, String> {
+    if !state.pdf_bytes.is_empty() {
+        return Ok(state.pdf_bytes.clone());
+    }
+    let path = state
+        .file
+        .as_ref()
+        .ok_or_else(|| "no PDF bytes or path".to_string())?;
+    std::fs::read(path).map_err(|error| error.to_string())
+}
+
+/// 活动 PDF 是否存在未保存表单/标注改动。
+pub fn pdf_dirty(state: &ToolState) -> bool {
+    if !state.pdf_overlays.is_empty() {
+        return true;
+    }
+    let mut values = state.pdf_form_values.clone();
+    for (name, edit) in &state.pdf_form_edits {
+        values.insert(name.clone(), edit.text.clone());
+    }
+    pdf_form::has_changed(&state.pdf_form_fields, &values)
+}
+
+/// 把活动 PDF 工作区写回当前标签快照。
+fn stash_active_pdf(state: &mut ToolState) {
+    let Some(LoadedDocument::Pdf(doc)) = state.document.clone() else {
+        return;
+    };
+    let index = state.active_pdf_tab;
+    if index >= state.pdf_tabs.len() {
+        return;
+    }
+    let dirty = pdf_dirty(state);
+    let tab = &mut state.pdf_tabs[index];
+    tab.path.clone_from(&state.file);
+    tab.bytes.clone_from(&state.pdf_bytes);
+    tab.doc = doc;
+    tab.page_index = state.page_index;
+    tab.zoom = state.pdf_zoom;
+    tab.continuous = state.pdf_continuous;
+    tab.form_fields.clone_from(&state.pdf_form_fields);
+    tab.form_values.clone_from(&state.pdf_form_values);
+    tab.form_edits.clone_from(&state.pdf_form_edits);
+    tab.overlays.clone_from(&state.pdf_overlays);
+    tab.overlay_seq = state.pdf_overlay_seq;
+    tab.side_tab = state.pdf_side_tab;
+    tab.range.clone_from(&state.pdf_range.text);
+    tab.edit_status.clone_from(&state.pdf_edit_status);
+    tab.dirty = dirty;
+}
+
+/// 把指定标签快照恢复到活动字段，返回应显示的页码。
+fn restore_pdf_tab(state: &mut ToolState, index: usize) -> usize {
+    let tab = state.pdf_tabs[index].clone();
+    let page_count = tab.doc.page_count.max(1);
+    let page = tab.page_index.min(page_count - 1);
+
+    state.active_pdf_tab = index;
+    state.file.clone_from(&tab.path);
+    state.pdf_bytes = tab.bytes;
+    state.document_bytes = state.pdf_bytes.len();
+    state.document_ext = "pdf".to_string();
+    state.document = Some(LoadedDocument::Pdf(tab.doc.clone()));
+    state.page_index = page;
+    state.pdf_zoom = tab.zoom;
+    state.pdf_continuous = tab.continuous;
+    state.pdf_page_png = None;
+    state.pdf_page_images.clear();
+    state.pdf_pending.clear();
+    state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
+    state.pdf_generation = state.pdf_generation.wrapping_add(1);
+    state.pdf_page_sizes.clone_from(&tab.doc.page_sizes);
+    state.pdf_form_fields = tab.form_fields;
+    state.pdf_form_values = tab.form_values;
+    state.pdf_form_edits = tab.form_edits;
+    state.pdf_side_tab = tab.side_tab;
+    state.pdf_overlays = tab.overlays;
+    state.pdf_overlay_draft = None;
+    state.pdf_overlay_seq = tab.overlay_seq;
+    state.pdf_range = TextEdit::new(tab.range);
+    state.pdf_edit_status = tab.edit_status;
+    state.pdf_close_confirm = None;
+    state.error = None;
+    refresh_derived_text(state);
+    page
+}
+
+/// 创建/替换一个 PDF 标签并激活。
+fn install_pdf_tab(
+    state: &mut ToolState,
+    title: String,
+    path: Option<PathBuf>,
+    bytes: Vec<u8>,
+    doc: pdf::PdfDoc,
+    fields: Vec<pdf_form::FormField>,
+) {
+    if !state.pdf_tabs.is_empty() {
+        stash_active_pdf(state);
+    }
+    let form_values = pdf_form::initial_values(&fields);
+    let form_edits = fields
+        .iter()
+        .filter(|field| matches!(field.kind, pdf_form::FieldKind::Text))
+        .map(|field| (field.name.clone(), TextEdit::new(field.value.clone())))
+        .collect();
+    let existing = path.as_deref().and_then(|candidate| {
+        state.pdf_tabs.iter().position(|tab| {
+            tab.path
+                .as_deref()
+                .is_some_and(|open| same_pdf_path(open, candidate))
+        })
+    });
+    let tab = PdfTab {
+        title,
+        path,
+        bytes,
+        doc,
+        page_index: 0,
+        zoom: 1.5,
+        continuous: state.pdf_continuous,
+        form_fields: fields,
+        form_values,
+        form_edits,
+        overlays: Vec::new(),
+        overlay_seq: 0,
+        side_tab: 0,
+        range: String::new(),
+        edit_status: None,
+        dirty: false,
+    };
+    let index = if let Some(index) = existing {
+        state.pdf_tabs[index] = tab;
+        index
+    } else {
+        state.pdf_tabs.push(tab);
+        state.pdf_tabs.len() - 1
+    };
+    restore_pdf_tab(state, index);
+}
+
+/// 从内存字节打开 PDF 为新标签；同路径复用并刷新。
+///
+/// # Errors
+///
+/// 超过大小上限、加密或解析失败时返回可读错误，不改变现有标签。
+pub fn open_pdf_bytes(
+    app: &mut QraftApp,
+    title: String,
+    path: Option<PathBuf>,
+    bytes: Vec<u8>,
+) -> Result<(), String> {
+    let lang = app.lang;
+    let doc = load_pdf(&bytes, lang)?;
+    let fields = pdf_form::extract_fields(&bytes).unwrap_or_default();
+    let (page, continuous) = {
+        let state = app.tool_state("pdf_editor");
+        install_pdf_tab(state, title, path, bytes, doc, fields);
+        (state.page_index, state.pdf_continuous)
+    };
+    if continuous {
+        reset_pdf_continuous(app);
+        request_pdf_pages(app, page.saturating_sub(1)..page.saturating_add(2));
+    } else {
+        show_pdf_page(app, page);
+    }
+    Ok(())
+}
+
+/// 切换 PDF 标签：保存当前快照，恢复目标标签并触发渲染。
+pub fn switch_pdf_tab(app: &mut QraftApp, index: usize) {
+    let switched = {
+        let Some(state) = app.tools.get_mut("pdf_editor") else {
+            return;
+        };
+        if index >= state.pdf_tabs.len() || index == state.active_pdf_tab {
+            return;
+        }
+        stash_active_pdf(state);
+        state.pdf_close_confirm = None;
+        let page = restore_pdf_tab(state, index);
+        (page, state.pdf_continuous)
+    };
+    let (page, continuous) = switched;
+    if continuous {
+        reset_pdf_continuous(app);
+        request_pdf_pages(app, page.saturating_sub(1)..page.saturating_add(2));
+    } else {
+        show_pdf_page(app, page);
+    }
+}
+
+/// 清除活动 PDF 工作区（最后一个标签关闭后）。
+fn clear_pdf_workspace(state: &mut ToolState) {
+    state.file = None;
+    state.document = None;
+    state.pdf_bytes.clear();
+    state.document_bytes = 0;
+    state.page_index = 0;
+    state.pdf_page_png = None;
+    state.pdf_page_images.clear();
+    state.pdf_pending.clear();
+    state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
+    state.pdf_generation = state.pdf_generation.wrapping_add(1);
+    state.pdf_page_sizes.clear();
+    state.pdf_form_fields.clear();
+    state.pdf_form_values.clear();
+    state.pdf_form_edits.clear();
+    state.pdf_overlays.clear();
+    state.pdf_overlay_draft = None;
+    state.pdf_overlay_seq = 0;
+    state.pdf_range = TextEdit::new("");
+    state.pdf_edit_status = None;
+    state.pdf_close_confirm = None;
+    state.active_pdf_tab = 0;
+    state.error = None;
+    state.status = None;
+}
+
+/// 立即关闭指定标签（不询问）；活动标签关闭后激活相邻标签。
+fn close_pdf_tab_now(app: &mut QraftApp, index: usize) {
+    let next = {
+        let Some(state) = app.tools.get_mut("pdf_editor") else {
+            return;
+        };
+        if index >= state.pdf_tabs.len() {
+            return;
+        }
+        let active = state.active_pdf_tab;
+        let was_active = index == active;
+        if was_active {
+            stash_active_pdf(state);
+        }
+        state.pdf_close_confirm = None;
+        state.pdf_tabs.remove(index);
+        if state.pdf_tabs.is_empty() {
+            clear_pdf_workspace(state);
+            None
+        } else {
+            let next = if was_active {
+                index.min(state.pdf_tabs.len() - 1)
+            } else if active > index {
+                active - 1
+            } else {
+                active
+            };
+            if was_active {
+                let page = restore_pdf_tab(state, next);
+                Some((page, state.pdf_continuous))
+            } else {
+                state.active_pdf_tab = next;
+                None
+            }
+        }
+    };
+    if let Some((page, continuous)) = next {
+        if continuous {
+            reset_pdf_continuous(app);
+            request_pdf_pages(app, page.saturating_sub(1)..page.saturating_add(2));
+        } else {
+            show_pdf_page(app, page);
+        }
+    }
+}
+
+/// 请求关闭标签：脏标签进入确认态，干净标签直接关闭。
+pub fn request_close_pdf_tab(app: &mut QraftApp, index: usize) {
+    let dirty = {
+        let Some(state) = app.tools.get("pdf_editor") else {
+            return;
+        };
+        if index >= state.pdf_tabs.len() {
+            return;
+        }
+        if index == state.active_pdf_tab {
+            pdf_dirty(state)
+        } else {
+            state.pdf_tabs[index].dirty
+        }
+    };
+    if dirty {
+        app.tool_state("pdf_editor").pdf_close_confirm = Some(index);
+    } else {
+        close_pdf_tab_now(app, index);
+    }
+}
+
+/// 取消关闭确认。
+pub fn cancel_pdf_close(app: &mut QraftApp) {
+    app.tool_state("pdf_editor").pdf_close_confirm = None;
+}
+
+/// 放弃修改并关闭待确认标签。
+pub fn discard_pdf_close(app: &mut QraftApp) {
+    let Some(index) = app.tool_state("pdf_editor").pdf_close_confirm else {
+        return;
+    };
+    close_pdf_tab_now(app, index);
+}
+
 /// Markdown 文件扩展名。
 pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown"];
 /// PDF 扩展名。
@@ -125,80 +464,104 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
     let extension = path.extension().map_or_else(String::new, |ext| {
         ext.to_string_lossy().to_ascii_lowercase()
     });
+    let is_pdf_tool = tool_id == "pdf_editor";
     {
         let state = app.tools.ensure(tool_id);
-        state.file = Some(path.clone());
-        state.document = None;
-        state.document_bytes = 0;
-        state.document_ext.clone_from(&extension);
-        state.page_index = 0;
-        state.pdf_page_png = None;
-        state.pdf_page_images.clear();
-        state.pdf_pending.clear();
-        state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
-        state.pdf_generation = state.pdf_generation.wrapping_add(1);
-        state.pdf_overlays.clear();
-        state.pdf_overlay_draft = None;
-        state.pdf_range = TextEdit::new("");
-        state.pdf_form_fields.clear();
-        state.pdf_form_values.clear();
-        state.pdf_form_edits.clear();
-        state.pdf_edit_status = None;
-        state.sheet_index = 0;
-        state.slide_index = 0;
-        state.office_edit_mode = false;
-        state.input = TextEdit::new("");
-        state.error = None;
-        state.status = None;
-        state.running = true;
+        if is_pdf_tool {
+            // 加载新标签时保留当前活动文档，成功后由 `install_pdf_tab` 统一快照/切换。
+            state.running = true;
+            state.error = None;
+            state.status = None;
+            state.document_ext = "pdf".to_string();
+        } else {
+            state.file = Some(path.clone());
+            state.document = None;
+            state.document_bytes = 0;
+            state.document_ext.clone_from(&extension);
+            state.page_index = 0;
+            state.pdf_page_png = None;
+            state.pdf_page_images.clear();
+            state.pdf_pending.clear();
+            state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
+            state.pdf_generation = state.pdf_generation.wrapping_add(1);
+            state.pdf_overlays.clear();
+            state.pdf_overlay_draft = None;
+            state.pdf_range = TextEdit::new("");
+            state.pdf_form_fields.clear();
+            state.pdf_form_values.clear();
+            state.pdf_form_edits.clear();
+            state.pdf_edit_status = None;
+            state.sheet_index = 0;
+            state.slide_index = 0;
+            state.office_edit_mode = false;
+            state.input = TextEdit::new("");
+            state.error = None;
+            state.status = None;
+            state.running = true;
+        }
     }
     let task_path = path;
+    let path_for_cb = task_path.clone();
     let spawned = rune::task::spawn("qraft document load", move || {
         let result = load_for(tool_id, lang, &task_path, &extension);
         if let Some(handle) = handle {
             handle.update(move |app, tx| {
-                let app_handle = app.handle.clone();
-                let Some(state) = app.tools.get_mut(tool_id) else {
-                    return;
-                };
-                state.running = false;
-                match result {
-                    Ok((document, bytes_len, extras)) => {
-                        let is_pdf = matches!(document, LoadedDocument::Pdf(_));
-                        state.pdf_page_sizes = match &document {
-                            LoadedDocument::Pdf(doc) => doc.page_sizes.clone(),
-                            LoadedDocument::Office(_) => Vec::new(),
-                        };
-                        state.document = Some(document);
-                        state.document_bytes = bytes_len;
-                        state.error = None;
-                        state.page_index = 0;
-                        state.sheet_index = 0;
-                        state.slide_index = 0;
-                        state.pdf_form_fields = extras.form_fields;
-                        state.pdf_form_values = pdf_form::initial_values(&state.pdf_form_fields);
-                        state.pdf_form_edits = state
-                            .pdf_form_fields
-                            .iter()
-                            .filter(|field| matches!(field.kind, pdf_form::FieldKind::Text))
-                            .map(|field| (field.name.clone(), TextEdit::new(field.value.clone())))
-                            .collect();
-                        let continuous = state.pdf_continuous && is_pdf;
-                        state.pdf_page_images.clear();
-                        state.pdf_pending.clear();
-                        state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
-                        state.pdf_generation = state.pdf_generation.wrapping_add(1);
-                        refresh_derived_text(state);
-                        if is_pdf
-                            && !continuous
-                            && let (Some(handle), Some(path)) = (app_handle, state.file.clone())
-                        {
-                            render_pdf_page_async(&handle, &path, 0, state.pdf_zoom);
+                let pdf_render = {
+                    let Some(state) = app.tools.get_mut(tool_id) else {
+                        return;
+                    };
+                    state.running = false;
+                    match result {
+                        Ok((LoadedDocument::Pdf(doc), bytes, extras)) if is_pdf_tool => {
+                            install_pdf_tab(
+                                state,
+                                pdf_title(Some(&path_for_cb)),
+                                Some(path_for_cb),
+                                bytes,
+                                doc,
+                                extras.form_fields,
+                            );
+                            state.error = None;
+                            Some((state.page_index, state.pdf_continuous))
+                        }
+                        Ok((document, bytes, extras)) => {
+                            state.document_bytes = bytes.len();
+                            state.document = Some(document);
+                            state.error = None;
+                            state.page_index = 0;
+                            state.sheet_index = 0;
+                            state.slide_index = 0;
+                            state.pdf_form_fields = extras.form_fields;
+                            state.pdf_form_values =
+                                pdf_form::initial_values(&state.pdf_form_fields);
+                            state.pdf_form_edits = state
+                                .pdf_form_fields
+                                .iter()
+                                .filter(|field| matches!(field.kind, pdf_form::FieldKind::Text))
+                                .map(|field| {
+                                    (field.name.clone(), TextEdit::new(field.value.clone()))
+                                })
+                                .collect();
+                            state.pdf_page_images.clear();
+                            state.pdf_pending.clear();
+                            state.pdf_images_version = state.pdf_images_version.wrapping_add(1);
+                            state.pdf_generation = state.pdf_generation.wrapping_add(1);
+                            refresh_derived_text(state);
+                            None
+                        }
+                        Err(error) => {
+                            state.error = Some(error);
+                            state.status = None;
+                            None
                         }
                     }
-                    Err(error) => {
-                        state.error = Some(error);
-                        state.status = None;
+                };
+                if let Some((page, continuous)) = pdf_render {
+                    if continuous {
+                        reset_pdf_continuous(app);
+                        request_pdf_pages(app, page.saturating_sub(1)..page.saturating_add(2));
+                    } else {
+                        show_pdf_page(app, page);
                     }
                 }
                 tx.instant();
@@ -225,14 +588,13 @@ fn load_for(
     lang: Lang,
     path: &Path,
     extension: &str,
-) -> Result<(LoadedDocument, usize, LoadedExtras), String> {
+) -> Result<(LoadedDocument, Vec<u8>, LoadedExtras), String> {
     let bytes = std::fs::read(path).map_err(|error| {
         format!(
             "{}: {error}",
             bi(lang, "无法读取文件", "Failed to open file")
         )
     })?;
-    let bytes_len = bytes.len();
     let mut extras = LoadedExtras::default();
     let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if tool_id == "pdf_editor" {
@@ -244,7 +606,7 @@ fn load_for(
         }
     }))
     .map_err(|_| bi(lang, "解析器异常", "Parser panicked").to_string())??;
-    Ok((parsed, bytes_len, extras))
+    Ok((parsed, bytes, extras))
 }
 
 fn load_pdf(bytes: &[u8], lang: Lang) -> Result<pdf::PdfDoc, String> {
@@ -338,10 +700,12 @@ pub fn show_pdf_page(app: &mut QraftApp, index: usize) {
         return;
     }
     state.pdf_page_png = None;
-    let path = state.file.clone();
+    let bytes = state.pdf_bytes.clone();
     let zoom = state.pdf_zoom;
-    if let (Some(handle), Some(path)) = (handle, path) {
-        render_pdf_page_async(&handle, &path, index, zoom);
+    if let Some(handle) = handle
+        && !bytes.is_empty()
+    {
+        render_pdf_page_async(&handle, &bytes, index, zoom);
     }
 }
 
@@ -406,7 +770,7 @@ fn reset_pdf_continuous(app: &mut QraftApp) {
 pub fn request_pdf_pages(app: &mut QraftApp, range: std::ops::Range<usize>) -> bool {
     let mut changed = false;
     let mut to_render = Vec::new();
-    let (path, zoom, generation) = {
+    let (bytes, zoom, generation) = {
         let Some(state) = app.tools.get_mut("pdf_editor") else {
             return false;
         };
@@ -445,26 +809,30 @@ pub fn request_pdf_pages(app: &mut QraftApp, range: std::ops::Range<usize>) -> b
             state.pdf_pending.insert(index);
             to_render.push(index);
         }
-        (state.file.clone(), state.pdf_zoom, state.pdf_generation)
+        (
+            state.pdf_bytes.clone(),
+            state.pdf_zoom,
+            state.pdf_generation,
+        )
     };
     let Some(handle) = app.handle.clone() else {
         mark_pdf_pending_failed(app, &to_render);
         return changed;
     };
-    let Some(path) = path else {
+    if bytes.is_empty() {
         mark_pdf_pending_failed(app, &to_render);
         return changed;
-    };
+    }
     if !to_render.is_empty() {
         changed = true;
     }
     for index in to_render {
-        spawn_pdf_page_render(&handle, &path, index, zoom, generation);
+        spawn_pdf_page_render(&handle, &bytes, index, zoom, generation);
     }
     changed
 }
 
-/// 没有后台句柄/路径时，把已登记的待渲染页撤回，下次可见时再试。
+/// 没有后台句柄/字节时，把已登记的待渲染页撤回，下次可见时再试。
 fn mark_pdf_pending_failed(app: &mut QraftApp, indices: &[usize]) {
     if let Some(state) = app.tools.get_mut("pdf_editor") {
         for index in indices {
@@ -476,16 +844,16 @@ fn mark_pdf_pending_failed(app: &mut QraftApp, indices: &[usize]) {
 /// 后台渲染连续页中的一页；完成后写回位图并按代次丢弃过期结果。
 fn spawn_pdf_page_render(
     handle: &rune::AppHandle<QraftApp>,
-    path: &Path,
+    bytes: &[u8],
     index: usize,
     zoom: f32,
     generation: u64,
 ) {
     let worker = handle.clone();
-    let path = path.to_path_buf();
+    let data = bytes.to_vec();
     let spawned = rune::task::spawn("qraft pdf continuous page", move || {
         let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            render_pdf_page(&path, index, zoom)
+            render_pdf_page_bytes(&data, index, zoom)
         }));
         worker.update(move |app, tx| {
             let Some(state) = app.tools.get_mut("pdf_editor") else {
@@ -564,12 +932,17 @@ pub fn export_pdf_page(app: &mut QraftApp, tx: &mut Tx) {
 }
 
 /// 后台栅格化 PDF 当前页（纯 Rust `hayro`，不引入 `PDFium`）。
-fn render_pdf_page_async(handle: &rune::AppHandle<QraftApp>, path: &Path, index: usize, zoom: f32) {
+fn render_pdf_page_async(
+    handle: &rune::AppHandle<QraftApp>,
+    bytes: &[u8],
+    index: usize,
+    zoom: f32,
+) {
     let worker = handle.clone();
-    let path = path.to_path_buf();
+    let data = bytes.to_vec();
     let spawned = rune::task::spawn("qraft pdf page render", move || {
         let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            render_pdf_page(&path, index, zoom)
+            render_pdf_page_bytes(&data, index, zoom)
         }));
         worker.update(move |app, tx| {
             let Some(state) = app.tools.get_mut("pdf_editor") else {
@@ -604,16 +977,18 @@ fn render_pdf_page_async(handle: &rune::AppHandle<QraftApp>, path: &Path, index:
     }
 }
 
+#[cfg(test)]
 fn render_pdf_page(path: &Path, index: usize, zoom: f32) -> Result<Vec<u8>, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("pdf read: {error}"))?;
+    render_pdf_page_bytes(&bytes, index, zoom)
+}
+
+fn render_pdf_page_bytes(bytes: &[u8], index: usize, zoom: f32) -> Result<Vec<u8>, String> {
     use hayro::hayro_interpret::InterpreterSettings;
     use hayro::vello_cpu::color::palette::css::WHITE;
     use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) => return Err(format!("pdf read: {error}")),
-    };
-    let pdf = match hayro::hayro_syntax::Pdf::new(bytes) {
+    let pdf = match hayro::hayro_syntax::Pdf::new(bytes.to_vec()) {
         Ok(pdf) => pdf,
         Err(error) => return Err(format!("pdf render: {error:?}")),
     };
@@ -653,26 +1028,31 @@ fn pdf_form_values(app: &QraftApp) -> std::collections::BTreeMap<String, String>
 /// 提取当前页为新 PDF（拆分）。
 pub fn split_pdf_current_page(app: &mut QraftApp, tx: &mut Tx) {
     let lang = app.lang;
-    let Some(state) = app.tools.get("pdf_editor") else {
-        return;
-    };
-    let Some(path) = state.file.clone() else {
-        app.notify_error(
-            bi(lang, "拆分失败", "Split failed").to_string(),
-            bi(lang, "请先打开 PDF", "Open a PDF first").to_string(),
-        );
-        return;
-    };
-    let page = u32::try_from(state.page_index + 1).unwrap_or(1);
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            app.notify_error(
-                bi(lang, "拆分失败", "Split failed").to_string(),
-                error.to_string(),
-            );
+    let (lang, page, bytes, stem) = {
+        let Some(state) = app.tools.get("pdf_editor") else {
             return;
-        }
+        };
+        let page = u32::try_from(state.page_index + 1).unwrap_or(1);
+        let bytes = match active_pdf_bytes(state) {
+            Ok(bytes) if !bytes.is_empty() => bytes,
+            _ => {
+                app.notify_error(
+                    bi(lang, "拆分失败", "Split failed").to_string(),
+                    bi(lang, "请先打开 PDF", "Open a PDF first").to_string(),
+                );
+                return;
+            }
+        };
+        let stem = state.file.as_ref().map_or_else(
+            || "document".to_string(),
+            |path| {
+                path.file_stem().map_or_else(
+                    || "document".to_string(),
+                    |stem| stem.to_string_lossy().to_string(),
+                )
+            },
+        );
+        (app.lang, page, bytes, stem)
     };
     let split = match pdf_edit::extract_pages(&bytes, &[page]) {
         Ok(bytes) => bytes,
@@ -681,10 +1061,6 @@ pub fn split_pdf_current_page(app: &mut QraftApp, tx: &mut Tx) {
             return;
         }
     };
-    let stem = path.file_stem().map_or_else(
-        || "document".to_string(),
-        |stem| stem.to_string_lossy().to_string(),
-    );
     let options = FileDialogOptions {
         title: bi(lang, "提取页为新 PDF", "Extract page as PDF").to_string(),
         file_name: Some(format!("{stem}-p{page}.pdf")),
@@ -709,16 +1085,14 @@ pub fn split_pdf_current_page(app: &mut QraftApp, tx: &mut Tx) {
 }
 
 /// 按页码范围提取页为新 PDF（空范围表示全部页；`1-3,5,8-`）。
-pub fn extract_pdf_pages(app: &mut QraftApp, tx: &mut Tx) {
+pub fn extract_pdf_pages(app: &mut QraftApp, _tx: &mut Tx) {
+    extract_pdf_pages_to_tab(app);
+}
+
+/// 按页码范围提取页并无路径新标签。
+fn extract_pdf_pages_to_tab(app: &mut QraftApp) {
     let lang = app.lang;
     let Some(state) = app.tools.get("pdf_editor") else {
-        return;
-    };
-    let Some(path) = state.file.clone() else {
-        app.notify_error(
-            bi(lang, "提取失败", "Extract failed").to_string(),
-            bi(lang, "请先打开 PDF", "Open a PDF first").to_string(),
-        );
         return;
     };
     let Some(LoadedDocument::Pdf(doc)) = state.document.as_ref() else {
@@ -732,16 +1106,25 @@ pub fn extract_pdf_pages(app: &mut QraftApp, tx: &mut Tx) {
         );
         return;
     };
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
+    let bytes = match active_pdf_bytes(state) {
+        Ok(bytes) if !bytes.is_empty() => bytes,
+        _ => {
             app.notify_error(
                 bi(lang, "提取失败", "Extract failed").to_string(),
-                error.to_string(),
+                bi(lang, "请先打开 PDF", "Open a PDF first").to_string(),
             );
             return;
         }
     };
+    let stem = state.file.as_ref().map_or_else(
+        || "document".to_string(),
+        |path| {
+            path.file_stem().map_or_else(
+                || "document".to_string(),
+                |stem| stem.to_string_lossy().to_string(),
+            )
+        },
+    );
     let extracted = match pdf_edit::extract_pages(&bytes, &pages) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -749,31 +1132,14 @@ pub fn extract_pdf_pages(app: &mut QraftApp, tx: &mut Tx) {
             return;
         }
     };
-    let stem = path.file_stem().map_or_else(
-        || "document".to_string(),
-        |stem| stem.to_string_lossy().to_string(),
-    );
-    let options = FileDialogOptions {
-        title: bi(lang, "提取页为新 PDF", "Extract pages as PDF").to_string(),
-        file_name: Some(format!("{stem}-pages.pdf")),
-        ..FileDialogOptions::default()
+    let title = format!("{stem}-pages.pdf");
+    match open_pdf_bytes(app, title, None, extracted) {
+        Ok(()) => app.notify(
+            bi(lang, "已提取为标签", "Extracted to tab").to_string(),
+            format!("{} {}", pages.len(), bi(lang, "页", "pages")),
+        ),
+        Err(error) => app.notify_error(bi(lang, "提取失败", "Extract failed").to_string(), error),
     }
-    .filter("PDF document", &["pdf"]);
-    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
-        let Ok(Some(out_path)) = result else {
-            return;
-        };
-        match std::fs::write(&out_path, &extracted) {
-            Ok(()) => app.notify(
-                bi(lang, "已提取", "Extracted").to_string(),
-                out_path.display().to_string(),
-            ),
-            Err(error) => app.notify_error(
-                bi(lang, "写入失败", "Write failed").to_string(),
-                error.to_string(),
-            ),
-        }
-    });
 }
 
 /// 选择多份 PDF 并按顺序合并为一份。
@@ -839,6 +1205,157 @@ pub fn merge_pdf_files(app: &mut QraftApp, tx: &mut Tx) {
     });
 }
 
+/// 合并全部标签（按标签顺序）为无路径新标签。
+pub fn merge_pdf_tabs(app: &mut QraftApp) {
+    let lang = app.lang;
+    let documents = {
+        let state = app.tool_state("pdf_editor");
+        if state.pdf_tabs.len() < 2 {
+            app.notify_error(
+                bi(lang, "合并失败", "Merge failed").to_string(),
+                bi(lang, "至少打开两份 PDF", "Open at least two PDFs").to_string(),
+            );
+            return;
+        }
+        stash_active_pdf(state);
+        state
+            .pdf_tabs
+            .iter()
+            .map(|tab| tab.bytes.clone())
+            .filter(|bytes| !bytes.is_empty())
+            .collect::<Vec<_>>()
+    };
+    if documents.len() < 2 {
+        app.notify_error(
+            bi(lang, "合并失败", "Merge failed").to_string(),
+            bi(lang, "至少打开两份 PDF", "Open at least two PDFs").to_string(),
+        );
+        return;
+    }
+    let count = documents.len();
+    match pdf_edit::merge_documents(&documents) {
+        Ok(bytes) => {
+            let title = "merged.pdf".to_string();
+            match open_pdf_bytes(app, title, None, bytes) {
+                Ok(()) => app.notify(
+                    bi(lang, "已合并为标签", "Merged to tab").to_string(),
+                    format!("{count} PDF"),
+                ),
+                Err(error) => {
+                    app.notify_error(bi(lang, "合并失败", "Merge failed").to_string(), error);
+                }
+            }
+        }
+        Err(error) => app.notify_error(bi(lang, "合并失败", "Merge failed").to_string(), error),
+    }
+}
+
+/// 应用当前表单/标注改动到活动字节（用于保存并关闭）。
+fn build_saved_pdf_bytes(app: &QraftApp) -> Result<Vec<u8>, String> {
+    let Some(state) = app.tools.get("pdf_editor") else {
+        return Err("no PDF state".to_string());
+    };
+    let mut bytes = active_pdf_bytes(state)?;
+    let mut values = state.pdf_form_values.clone();
+    for (name, edit) in &state.pdf_form_edits {
+        values.insert(name.clone(), edit.text.clone());
+    }
+    let initial = pdf_form::initial_values(&state.pdf_form_fields);
+    let changed: std::collections::BTreeMap<String, String> = values
+        .into_iter()
+        .filter(|(name, value)| initial.get(name).is_some_and(|base| base != value))
+        .collect();
+    if !changed.is_empty() {
+        let outcome = pdf_form::apply_values(&bytes, &changed)?;
+        if !outcome.errors.is_empty() {
+            return Err(outcome.errors.join("; "));
+        }
+        bytes = outcome.bytes;
+    }
+    if !state.pdf_overlays.is_empty() {
+        let outcome = pdf_overlay::apply_overlays(&bytes, &state.pdf_overlays)?;
+        if !outcome.errors.is_empty() {
+            return Err(outcome.errors.join("; "));
+        }
+        bytes = outcome.bytes;
+    }
+    Ok(bytes)
+}
+
+/// 保存并关闭待确认的脏标签；无路径标签先另存为。
+pub fn save_and_close_pdf_tab(app: &mut QraftApp, tx: &mut Tx) {
+    let lang = app.lang;
+    let Some(index) = app.tool_state("pdf_editor").pdf_close_confirm else {
+        return;
+    };
+    if index != app.tool_state("pdf_editor").active_pdf_tab {
+        switch_pdf_tab(app, index);
+        app.tool_state("pdf_editor").pdf_close_confirm = Some(index);
+    }
+    let bytes = match build_saved_pdf_bytes(app) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            app.notify_error(bi(lang, "保存失败", "Save failed").to_string(), error);
+            return;
+        }
+    };
+    let path = app.tool_state("pdf_editor").file.clone();
+    if let Some(path) = path {
+        if let Err(error) = std::fs::write(&path, &bytes) {
+            app.notify_error(
+                bi(lang, "保存失败", "Save failed").to_string(),
+                error.to_string(),
+            );
+            return;
+        }
+        {
+            let state = app.tool_state("pdf_editor");
+            state.file = Some(path.clone());
+            state.pdf_bytes = bytes;
+            state.document_bytes = state.pdf_bytes.len();
+            state.pdf_edit_status = None;
+            stash_active_pdf(state);
+        }
+        close_pdf_tab_now(app, index);
+        app.notify(
+            bi(lang, "已保存", "Saved").to_string(),
+            path.display().to_string(),
+        );
+        return;
+    }
+    let options = FileDialogOptions {
+        title: bi(lang, "另存为 PDF", "Save PDF as").to_string(),
+        file_name: Some("edited.pdf".to_string()),
+        ..FileDialogOptions::default()
+    }
+    .filter("PDF document", &["pdf"]);
+    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+        let Ok(Some(path)) = result else {
+            return;
+        };
+        if let Err(error) = std::fs::write(&path, &bytes) {
+            app.notify_error(
+                bi(app.lang, "保存失败", "Save failed").to_string(),
+                error.to_string(),
+            );
+            return;
+        }
+        {
+            let state = app.tool_state("pdf_editor");
+            state.file = Some(path.clone());
+            state.pdf_bytes = bytes;
+            state.document_bytes = state.pdf_bytes.len();
+            state.pdf_edit_status = None;
+            stash_active_pdf(state);
+        }
+        close_pdf_tab_now(app, index);
+        app.notify(
+            bi(app.lang, "已保存", "Saved").to_string(),
+            path.display().to_string(),
+        );
+    });
+}
+
 /// 保存 PDF：有路径直接覆盖，无路径弹另存为。
 fn write_pdf(app: &mut QraftApp, tx: &mut Tx, bytes: Vec<u8>, saved_label: &'static str) {
     let Some(state) = app.tools.get("pdf_editor") else {
@@ -858,8 +1375,14 @@ fn write_pdf(app: &mut QraftApp, tx: &mut Tx, bytes: Vec<u8>, saved_label: &'sta
             };
             match std::fs::write(&path, &bytes) {
                 Ok(()) => {
-                    app.tool_state("pdf_editor").file = Some(path.clone());
-                    app.tool_state("pdf_editor").pdf_edit_status = None;
+                    {
+                        let state = app.tool_state("pdf_editor");
+                        state.file = Some(path.clone());
+                        state.pdf_bytes = bytes;
+                        state.document_bytes = state.pdf_bytes.len();
+                        state.pdf_edit_status = None;
+                        stash_active_pdf(state);
+                    }
                     app.notify(
                         bi(app.lang, "已保存", "Saved").to_string(),
                         path.display().to_string(),
@@ -880,9 +1403,13 @@ fn write_pdf(app: &mut QraftApp, tx: &mut Tx, bytes: Vec<u8>, saved_label: &'sta
     };
     match std::fs::write(&path, &bytes) {
         Ok(()) => {
-            let bytes_len = bytes.len();
-            app.tool_state("pdf_editor").document_bytes = bytes_len;
-            app.tool_state("pdf_editor").pdf_edit_status = None;
+            {
+                let state = app.tool_state("pdf_editor");
+                state.pdf_bytes = bytes;
+                state.document_bytes = state.pdf_bytes.len();
+                state.pdf_edit_status = None;
+                stash_active_pdf(state);
+            }
             app.notify(
                 bi(app.lang, saved_label, "Saved").to_string(),
                 path.display().to_string(),
@@ -918,19 +1445,12 @@ pub fn save_pdf_form(app: &mut QraftApp, tx: &mut Tx) {
     if changed.is_empty() {
         return;
     }
-    let Some(path) = state.file.clone() else {
-        app.notify_error(
-            bi(app.lang, "请先打开 PDF", "Open a PDF first").to_string(),
-            String::new(),
-        );
-        return;
-    };
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
+    let bytes = match active_pdf_bytes(state) {
+        Ok(bytes) if !bytes.is_empty() => bytes,
+        _ => {
             app.notify_error(
                 bi(app.lang, "读取失败", "Read failed").to_string(),
-                error.to_string(),
+                String::new(),
             );
             return;
         }
@@ -977,19 +1497,12 @@ pub fn write_pdf_overlays(app: &mut QraftApp, tx: &mut Tx) {
         return;
     }
     let overlays = state.pdf_overlays.clone();
-    let Some(path) = state.file.clone() else {
-        app.notify_error(
-            bi(app.lang, "请先打开 PDF", "Open a PDF first").to_string(),
-            String::new(),
-        );
-        return;
-    };
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
+    let bytes = match active_pdf_bytes(state) {
+        Ok(bytes) if !bytes.is_empty() => bytes,
+        _ => {
             app.notify_error(
                 bi(app.lang, "读取失败", "Read failed").to_string(),
-                error.to_string(),
+                String::new(),
             );
             return;
         }
@@ -1962,6 +2475,160 @@ mod tests {
         let state = app.tools.get("pdf_editor").expect("pdf state");
         assert!(!state.pdf_continuous);
         assert!(state.pdf_page_images.is_empty());
+    }
+
+    #[test]
+    fn pdf_tabs_switch_preserves_state_and_reuses_same_path() {
+        let mut app = crate::app::QraftApp::default();
+        app.current_tool = Some("pdf_editor");
+        app.page = crate::app::Page::Tool;
+        let bytes = minimal_pdf_bytes();
+        open_pdf_bytes(
+            &mut app,
+            "a.pdf".to_string(),
+            Some(PathBuf::from("a.pdf")),
+            bytes.clone(),
+        )
+        .expect("open first");
+        {
+            let state = app.tool_state("pdf_editor");
+            state.pdf_zoom = 2.0;
+            state.pdf_range = TextEdit::new("1");
+        }
+        add_pdf_overlay(
+            &mut app,
+            pdf_overlay::OverlayKind::Highlight,
+            0.1,
+            0.1,
+            0.2,
+            0.05,
+        );
+        open_pdf_bytes(
+            &mut app,
+            "b.pdf".to_string(),
+            Some(PathBuf::from("b.pdf")),
+            bytes.clone(),
+        )
+        .expect("open second");
+        {
+            let state = app.tool_state("pdf_editor");
+            assert_eq!(state.pdf_tabs.len(), 2);
+            assert_eq!(state.active_pdf_tab, 1);
+            assert_eq!(state.pdf_zoom, 1.5);
+            state.pdf_zoom = 0.75;
+        }
+
+        switch_pdf_tab(&mut app, 0);
+        {
+            let state = app.tool_state("pdf_editor");
+            assert_eq!(state.active_pdf_tab, 0);
+            assert!((state.pdf_zoom - 2.0).abs() < f32::EPSILON);
+            assert_eq!(state.pdf_range.text, "1");
+            assert_eq!(state.pdf_overlays.len(), 1);
+            assert!(pdf_dirty(state));
+        }
+
+        // 同路径重新打开：复用标签并刷新为新解析状态，不新增第三个标签。
+        open_pdf_bytes(
+            &mut app,
+            "a.pdf".to_string(),
+            Some(PathBuf::from("A.PDF")),
+            bytes,
+        )
+        .expect("reopen same path");
+        {
+            let state = app.tool_state("pdf_editor");
+            assert_eq!(state.pdf_tabs.len(), 2);
+            assert_eq!(state.active_pdf_tab, 0);
+            assert!((state.pdf_zoom - 1.5).abs() < f32::EPSILON);
+            assert_eq!(state.pdf_overlays, Vec::new());
+            assert!(!pdf_dirty(state));
+        }
+    }
+
+    #[test]
+    fn pdf_dirty_close_requires_confirmation_and_cancel_keeps_tab() {
+        let mut app = crate::app::QraftApp::default();
+        app.current_tool = Some("pdf_editor");
+        app.page = crate::app::Page::Tool;
+        let bytes = minimal_pdf_bytes();
+        open_pdf_bytes(&mut app, "a.pdf".to_string(), None, bytes.clone()).expect("a");
+        open_pdf_bytes(&mut app, "b.pdf".to_string(), None, bytes).expect("b");
+        add_pdf_overlay(
+            &mut app,
+            pdf_overlay::OverlayKind::Text,
+            0.1,
+            0.1,
+            0.2,
+            0.05,
+        );
+
+        request_close_pdf_tab(&mut app, 1);
+        assert_eq!(app.tool_state("pdf_editor").pdf_close_confirm, Some(1));
+        assert_eq!(app.tool_state("pdf_editor").pdf_tabs.len(), 2);
+        cancel_pdf_close(&mut app);
+        assert_eq!(app.tool_state("pdf_editor").pdf_close_confirm, None);
+        assert_eq!(app.tool_state("pdf_editor").pdf_tabs.len(), 2);
+
+        request_close_pdf_tab(&mut app, 1);
+        discard_pdf_close(&mut app);
+        let state = app.tool_state("pdf_editor");
+        assert_eq!(state.pdf_tabs.len(), 1);
+        assert_eq!(state.active_pdf_tab, 0);
+        assert_eq!(state.pdf_tabs[0].title, "a.pdf");
+        assert!(state.document.is_some());
+    }
+
+    #[test]
+    fn pdf_extract_and_merge_open_memory_tabs() {
+        let mut app = crate::app::QraftApp::default();
+        app.current_tool = Some("pdf_editor");
+        app.page = crate::app::Page::Tool;
+        let bytes = minimal_pdf_bytes();
+        open_pdf_bytes(&mut app, "a.pdf".to_string(), None, bytes.clone()).expect("a");
+        open_pdf_bytes(&mut app, "b.pdf".to_string(), None, bytes).expect("b");
+
+        merge_pdf_tabs(&mut app);
+        {
+            let state = app.tool_state("pdf_editor");
+            assert_eq!(state.pdf_tabs.len(), 3);
+            let tab = &state.pdf_tabs[state.active_pdf_tab];
+            assert_eq!(tab.title, "merged.pdf");
+            assert!(tab.path.is_none());
+            assert_eq!(tab.doc.page_count, 2);
+        }
+
+        app.tool_state("pdf_editor").pdf_range = TextEdit::new("1");
+        extract_pdf_pages_to_tab(&mut app);
+        let state = app.tool_state("pdf_editor");
+        assert_eq!(state.pdf_tabs.len(), 4);
+        let tab = &state.pdf_tabs[state.active_pdf_tab];
+        assert_eq!(tab.title, "document-pages.pdf");
+        assert!(tab.path.is_none());
+        assert_eq!(tab.doc.page_count, 1);
+    }
+
+    #[test]
+    fn pdf_tabs_strip_renders_in_headless_view() {
+        let mut app = crate::app::QraftApp::default();
+        app.current_tool = Some("pdf_editor");
+        app.page = crate::app::Page::Tool;
+        let bytes = minimal_pdf_bytes();
+        open_pdf_bytes(&mut app, "a.pdf".to_string(), None, bytes.clone()).expect("a");
+        open_pdf_bytes(&mut app, "b.pdf".to_string(), None, bytes).expect("b");
+        app.tool_state("pdf_editor").pdf_close_confirm = Some(1);
+        let mut runtime = rune::Runtime::new(
+            app,
+            crate::app::view,
+            (1200.0, 800.0),
+            rune::Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        assert!(runtime.find("pdf-tab-0").is_some());
+        assert!(runtime.find("pdf-tab-1").is_some());
+        assert!(runtime.find("pdf-merge-tabs").is_some());
+        assert!(runtime.find("pdf-close-confirm").is_some());
+        assert!(runtime.find("pdf-close-save").is_some());
     }
 
     #[test]

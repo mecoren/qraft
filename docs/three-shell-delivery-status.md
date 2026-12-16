@@ -27,7 +27,7 @@
 | ------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | P2-1 Office 版式还原            | **NON-GOAL（书面）** | GPUI 已经用户确认不做（`prd/gpui-migration/38-round21-completion-plan.md:56`）；Rune 在 `prd/rune-migration/19-round32-plan.md:170` 登记为独立立项。两壳保留“简化网格/段落”口径，不声称版式对齐 |
 | P2-2 Markdown WYSIWYG/完整 HTML | **NON-GOAL（书面）** | GPUI `04-capability-decision-table.md:17`、`07-editor-parity-plan.md:38`；Rune `01-acceptance.md:109,273`。现状为源码 + 受限预览，明确不使用“已对齐”描述                                        |
-| P2-3 PDF 签名域/多文档          | **PARTIAL**          | 签名域已完成（第 37 轮）：Rune 以 `#[path]` 复用 `pdf_form.rs` / `pdf_overlay.rs` / `pdf_edit.rs`，删除自研 940 行 `pdf_edit.rs`；签名/按钮域只读识别、`/Ff` 继承、只写变更域、逐域错误、页码范围提取与 GPUI 同一实现（GPUI `FieldKind::Signature` 只读识别，`cargo test pdf_form` 6 passed）。多文档：GPUI 标签栏/关闭确认/合并全部/提取新标签已落地（`pdf_editor.rs`，第 32 轮，含键盘切换、中键关闭、ARIA 与自动滚入）；Rune 仍为单文档。 |
+| P2-3 PDF 签名域/多文档          | **DONE**             | 签名域已完成（第 37 轮）：Rune 以 `#[path]` 复用 `pdf_form.rs` / `pdf_overlay.rs` / `pdf_edit.rs`，删除自研 940 行 `pdf_edit.rs`；签名/按钮域只读识别、`/Ff` 继承、只写变更域、逐域错误、页码范围提取与 GPUI 同一实现（GPUI `FieldKind::Signature` 只读识别，`cargo test pdf_form` 6 passed）。多文档：GPUI 标签栏/关闭确认/合并全部/提取新标签已落地（`pdf_editor.rs`，第 32 轮）；Rune 第 39 轮补齐标签栏、同路径复用刷新、每标签工作区快照、脏关闭确认（取消/不保存/保存并关闭）、合并全部标签与按范围提取到新标签，`cargo test` 475 passed / 2 ignored。 |
 | P2-4 平台矩阵                   | **BLOCKED（外部）**  | GPUI macOS/Linux 仅 CI 编译（`cross-platform-checklist.md` 未执行）；Rune 只发 Windows x64（`package.mjs` 非 Windows 拒绝）；签名/公证缺证书                                                    |
 
 ## P3：性能与产品化
@@ -42,7 +42,7 @@
 
 ## 汇总
 
-- **DONE**：P0-1、P1-1、P1-2、P3-4、P3-5。
-- **PARTIAL**：P0-2、P1-4、P1-5、P2-3、P3-1、P3-2。
+- **DONE**：P0-1、P1-1、P1-2、P2-3、P3-4、P3-5。
+- **PARTIAL**：P0-2、P1-4、P1-5、P3-1、P3-2。
 - **BLOCKED（外部/上游）**：P0-3、P1-3、P2-4、P3-3。
 - **NON-GOAL（书面）**：P2-1、P2-2。
