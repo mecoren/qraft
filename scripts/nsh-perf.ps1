@@ -32,17 +32,21 @@ if (-not (Test-Path -LiteralPath (Split-Path -Parent $Out))) {
 Get-Process -Name qraft-nsh -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 300
 
-$rounds = @()
+$samples = @()
 for ($i = 1; $i -le $Rounds; $i++) {
   $env:QRAFT_NSH_ROUTE = $Route
   $env:QRAFT_NSH_PREFS = Join-Path $env:TEMP "qraft-nsh-perf-prefs.json"
   $started = [System.Diagnostics.Stopwatch]::StartNew()
-  $proc = Start-Process -FilePath $Exe -PassThru
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $Exe
+  $psi.UseShellExecute = $true
+  $proc = [System.Diagnostics.Process]::Start($psi)
   $hwnd = [IntPtr]::Zero
   while ($started.Elapsed.TotalMilliseconds -lt 15000) {
-    $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
-    if ($p -and $p.MainWindowHandle -ne 0) { $hwnd = $p.MainWindowHandle; break }
-    Start-Sleep -Milliseconds 10
+    try { $proc.Refresh() } catch { break }
+    if ($proc.HasExited) { break }
+    if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { $hwnd = $proc.MainWindowHandle; break }
+    Start-Sleep -Milliseconds 5
   }
   $startupMs = [math]::Round($started.Elapsed.TotalMilliseconds, 1)
   if ($hwnd -eq [IntPtr]::Zero) {
@@ -50,14 +54,14 @@ for ($i = 1; $i -le $Rounds; $i++) {
     throw "window did not appear in round $i"
   }
   Start-Sleep -Milliseconds 1500
-  $p = Get-Process -Id $proc.Id -ErrorAction Stop
-  $rssMb = [math]::Round($p.WorkingSet64 / 1MB, 2)
-  $cpuBefore = $p.TotalProcessorTime.TotalMilliseconds
+  $proc.Refresh()
+  $rssMb = [math]::Round($proc.WorkingSet64 / 1MB, 2)
+  $cpuBefore = $proc.TotalProcessorTime.TotalMilliseconds
   Start-Sleep -Seconds $IdleSeconds
-  $p.Refresh()
-  $cpuDelta = $p.TotalProcessorTime.TotalMilliseconds - $cpuBefore
+  $proc.Refresh()
+  $cpuDelta = $proc.TotalProcessorTime.TotalMilliseconds - $cpuBefore
   $cpuPct = [math]::Round(($cpuDelta / ($IdleSeconds * 1000 * [Environment]::ProcessorCount)) * 100, 3)
-  $rounds += [pscustomobject]@{
+  $samples += [pscustomobject]@{
     round = $i
     startupMs = $startupMs
     rssMb = $rssMb
@@ -74,14 +78,14 @@ function Get-Median([double[]]$Values) {
   return $sorted[$mid]
 }
 
-$medianStartup = Get-Median ($rounds | ForEach-Object { $_.startupMs })
-$medianRss = Get-Median ($rounds | ForEach-Object { $_.rssMb })
-$medianCpu = Get-Median ($rounds | ForEach-Object { $_.idleCpuPct })
+$medianStartup = Get-Median ($samples | ForEach-Object { $_.startupMs })
+$medianRss = Get-Median ($samples | ForEach-Object { $_.rssMb })
+$medianCpu = Get-Median ($samples | ForEach-Object { $_.idleCpuPct })
 $report = [ordered]@{
   exe = $Exe
   exeMb = [math]::Round((Get-Item -LiteralPath $Exe).Length / 1MB, 2)
   route = $Route
-  rounds = $rounds
+  rounds = $samples
   medianStartupMs = $medianStartup
   medianRssMb = $medianRss
   medianIdleCpuPct = $medianCpu

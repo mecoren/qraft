@@ -108,10 +108,11 @@ qraft-nsh --smoke-tools (×2)           # TOTAL 46 PASS 46 FAIL 0
 
 | 指标 | 实测 | 参考（GPUI / Argus） | 说明 |
 | --- | --- | --- | --- |
-| 冷启动 / 首帧 | 见 N6 复测记录 | GPUI ~298 ms、Argus ~299 ms | 单进程无 WebView |
-| 稳态 RSS | 见 N6 复测记录 | GPUI ~75–85 MB、Argus ~128 MB | nsh Direct2D/DirectWrite |
-| 空闲 CPU | 见 N6 复测记录 | 0–0.4% | 无后台轮询（仅 1s Toast 过期检查） |
+| 冷启动（进程→窗口可见） | 中位 **1392.7 ms**（1319.5–1602.3；系统负载 100% 时采样，PARTIAL） | GPUI ~298 ms、Argus ~299 ms（空载） | 单进程无 WebView；启动阈值 550 ms 受外部负载污染未定稿 |
+| 稳态 RSS（3 轮中位） | **73.29 MB**（72.91–73.55） | GPUI ~75–85 MB、Argus ~128 MB | 单进程；低于 GPUI/Argus |
+| 空闲 CPU（3 轮中位） | **0.043%**（0–0.087%） | 0–0.4% | 仅 1 s Toast 过期计时，无后台轮询 |
 | 工具执行路径 | 纯逻辑同进程直调；后端 10 项 Tokio 执行器 | 无 IPC | 小输入亚毫秒–数毫秒 |
+| 发布包体积 | exe 31.80 MiB / zip 12.71 MiB（NSIS CI 产出） | GPUI zip ~24.9 MiB / Setup ~18 MB | 体积显著更小 |
 
 ## 7. 结论
 
