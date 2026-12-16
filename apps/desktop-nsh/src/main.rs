@@ -21,6 +21,7 @@ mod i18n;
 mod icons;
 mod logic;
 mod motion;
+mod platform;
 mod state;
 mod theme;
 mod tokens;
@@ -63,26 +64,40 @@ fn window_scale() -> f32 {
 }
 
 fn window_width_px() -> i32 {
-    (tokens::WINDOW_DEFAULT_WIDTH * window_scale()).round() as i32
+    saved_or_default_width()
+}
+
+fn screen_max(width: bool) -> i32 {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+        };
+        // SAFETY: 只读系统度量。
+        let value = unsafe { GetSystemMetrics(if width { SM_CXSCREEN } else { SM_CYSCREEN }) };
+        if value > 0 {
+            return value;
+        }
+    }
+    if width { 1920 } else { 1080 }
+}
+
+fn saved_or_default_width() -> i32 {
+    let default_w = (tokens::WINDOW_DEFAULT_WIDTH * window_scale()).round() as i32;
+    let max_w = (screen_max(true) as f32 - 16.0).max(720.0 * window_scale()) as i32;
+    let width =
+        platform::saved_window_size_physical().map_or(default_w, |(width, _)| width.round() as i32);
+    width.clamp((tokens::WINDOW_MIN_WIDTH * window_scale()) as i32, max_w)
 }
 
 fn window_height_px() -> i32 {
-    #[cfg(target_os = "windows")]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CYSCREEN};
-        // SAFETY: 只读系统度量。
-        let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-        let max_logical = if screen_h > 0 {
-            (screen_h as f32 / window_scale() - 24.0).max(tokens::WINDOW_MIN_HEIGHT)
-        } else {
-            tokens::WINDOW_DEFAULT_HEIGHT
-        };
-        (tokens::WINDOW_DEFAULT_HEIGHT.min(max_logical) * window_scale()).round() as i32
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        tokens::WINDOW_DEFAULT_HEIGHT as i32
-    }
+    let max_h = (screen_max(false) as f32 - 70.0).max(480.0 * window_scale()) as i32;
+    let default_h = (tokens::WINDOW_DEFAULT_HEIGHT * window_scale())
+        .round()
+        .min(max_h as f32) as i32;
+    let height = platform::saved_window_size_physical()
+        .map_or(default_h, |(_, height)| height.round() as i32);
+    height.clamp((tokens::WINDOW_MIN_HEIGHT * window_scale()) as i32, max_h)
 }
 
 /// 应用原生模块：注册根组件与主题 token 源。
@@ -102,6 +117,7 @@ pub fn App() -> impl IntoElement {
             px(window_height_px() as f32),
         ))
         .attributes(attributes())
+        .on_close_press(|_| platform::save_window_state())
         .content(|| {
             state::init();
             ui::shell::register_shortcuts();
@@ -185,6 +201,8 @@ fn main() -> impl std::process::Termination {
             app_id: "cn.wait.qraft.nsh".to_owned(),
             size: (window_width_px(), window_height_px()),
             single_instance: true,
+            fps: std::env::args().any(|arg| arg == "--fps")
+                || std::env::var_os("NSH_FPS").is_some(),
             ..Default::default()
         },
     )

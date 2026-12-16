@@ -29,7 +29,7 @@ pub fn app_root() -> impl IntoElement {
         .overflow_hidden()
         .bg(t.background)
         .text_color(t.foreground)
-        .font_family(tokens::FONT_SANS_FAMILY)
+        .font_family(state::font_ui_family())
         .text_size(px(tokens::FONT_BODY))
         .child(titlebar())
         .child(dynamic(|| body()))

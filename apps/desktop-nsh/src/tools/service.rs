@@ -84,6 +84,22 @@ impl ToolService {
         Ok(rx)
     }
 
+    /// 在 Tokio 阻塞线程池运行同步任务（更新检查等），UI 侧 await oneshot。
+    pub fn run_blocking<F, T>(&self, f: F) -> oneshot::Receiver<Result<T, String>>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        let (tx, rx) = oneshot::channel();
+        self.runtime.spawn(async move {
+            let result = tokio::task::spawn_blocking(f)
+                .await
+                .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+        rx
+    }
+
     /// 记录一次工具历史（纯函数工具与后端工具共用同一 `history.jsonl`）。
     pub fn record_history(&self, tool_id: &str, input: &str, output: &str, duration_ms: u64) {
         let entry = HistoryEntry {

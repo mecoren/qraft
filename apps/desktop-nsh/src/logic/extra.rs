@@ -744,6 +744,129 @@ pub fn qr_read(input: &str) -> Result<String, String> {
     Ok(out.trim_end().to_owned())
 }
 
+/* ------------------------------- 冒烟用 DER 构造 ------------------------------- */
+
+fn der_push_len(out: &mut Vec<u8>, len: usize) {
+    if len < 0x80 {
+        out.push(len as u8);
+        return;
+    }
+    let bytes = len.to_be_bytes();
+    let start = bytes
+        .iter()
+        .position(|byte| *byte != 0)
+        .unwrap_or(bytes.len() - 1);
+    let count = bytes.len() - start;
+    out.push(0x80 | count as u8);
+    out.extend_from_slice(&bytes[start..]);
+}
+
+fn der_tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut out = vec![tag];
+    der_push_len(&mut out, content.len());
+    out.extend_from_slice(content);
+    out
+}
+
+fn encode_oid(parts: &[u32]) -> Vec<u8> {
+    let mut content = Vec::new();
+    if let Some((first, rest)) = parts.split_first() {
+        let second = rest.first().copied().unwrap_or(0);
+        content.push((first * 40 + second) as u8);
+        for part in rest.iter().skip(1) {
+            let mut bytes = Vec::new();
+            let mut value = *part;
+            loop {
+                bytes.push((value & 0x7f) as u8);
+                value >>= 7;
+                if value == 0 {
+                    break;
+                }
+            }
+            bytes.reverse();
+            for (index, byte) in bytes.iter().enumerate() {
+                let last = index + 1 == bytes.len();
+                content.push(if last { *byte } else { *byte | 0x80 });
+            }
+        }
+    }
+    der_tlv(0x06, &content)
+}
+
+fn der_seq(items: &[Vec<u8>]) -> Vec<u8> {
+    let mut content = Vec::new();
+    for item in items {
+        content.extend_from_slice(item);
+    }
+    der_tlv(0x30, &content)
+}
+
+fn der_name() -> Vec<u8> {
+    let atv = der_seq(&[encode_oid(&[2, 5, 4, 3]), der_tlv(0x0c, b"qraft.local")]);
+    der_seq(&[der_tlv(0x31, &atv)])
+}
+
+fn der_algorithm() -> Vec<u8> {
+    der_seq(&[
+        encode_oid(&[1, 2, 840, 113549, 1, 1, 11]),
+        der_tlv(0x05, &[]),
+    ])
+}
+
+fn der_spki() -> Vec<u8> {
+    let rsa = der_seq(&[
+        encode_oid(&[1, 2, 840, 113549, 1, 1, 1]),
+        der_tlv(0x05, &[]),
+    ]);
+    let key_bits = [
+        0x00, 0x30, 0x0b, 0x02, 0x01, 0x03, 0x03, 0x08, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06,
+        0x07,
+    ];
+    let bit_string = der_tlv(0x03, &key_bits);
+    der_seq(&[rsa, bit_string])
+}
+
+fn pem_wrap(label: &str, der: &[u8]) -> String {
+    let encoded = BASE64.encode(der);
+    let mut out = format!("-----BEGIN {label}-----\n");
+    for chunk in encoded.as_bytes().chunks(64) {
+        out.push_str(&String::from_utf8_lossy(chunk));
+        out.push('\n');
+    }
+    let _ = writeln!(out, "-----END {label}-----");
+    out
+}
+
+/// 冒烟用最小 DER 自签证书（不用于真实签名校验）。
+pub fn sample_certificate_pem() -> String {
+    let version = der_tlv(0xa0, &der_tlv(0x02, &[2]));
+    let serial = der_tlv(0x02, &[1]);
+    let sig_alg = der_algorithm();
+    let issuer = der_name();
+    let validity = der_seq(&[
+        der_tlv(0x17, b"250101000000Z"),
+        der_tlv(0x17, b"270101000000Z"),
+    ]);
+    let subject = der_name();
+    let spki = der_spki();
+    let tbs = der_seq(&[
+        version,
+        serial,
+        sig_alg.clone(),
+        issuer,
+        validity,
+        subject,
+        spki,
+    ]);
+    let cert = der_seq(&[tbs, sig_alg, der_tlv(0x03, &[0x00, 0x01, 0x02, 0x03])]);
+    pem_wrap("CERTIFICATE", &cert)
+}
+
+/// 冒烟用最小 DER SPKI 公钥。
+pub fn sample_public_key_pem() -> String {
+    pem_wrap("PUBLIC KEY", &der_spki())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
