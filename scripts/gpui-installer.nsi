@@ -18,6 +18,7 @@
 Unicode true
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
+SetCompressorDictSize 64
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
