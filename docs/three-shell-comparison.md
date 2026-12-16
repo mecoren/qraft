@@ -119,7 +119,7 @@
 | U6 | 视觉/交互保真证据 | **10** | 8 | 7 | Tauri 是参考基线；GPUI 有多宽度（1216×808/900×600）截图、工具页/浮层/popout 核对与静态 parity；Rune 有 headless 截图与常量对齐，但自动化门禁少于 GPUI。两者都不是像素等价。 | B |
 | F1 | 工具注册/目录一致 | **10** | 10 | 10 | 三壳均 46/46；`check-gpui-parity`、`check-rune-parity`、`tool-catalog.ts` 一致。F1 是门槛项，不构成差异。 | A |
 | F2 | 工具能力深度 | **10** | 7 | 6 | Tauri 为完整参考；GPUI 台账 1267 行：已实现 700 / 降级 405 / 砍掉 162，其中工具行 619：已实现 343 / 降级 262 / 砍掉 14（44.6% 子能力降级/砍掉）；Rune 46 工具可用，PDF/JSON/正则等已与 GPUI 共享真源，但 Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap 等仍为边界。 | A/B |
-| F3 | 文件/文档工作流 | **10** | 8 | 8 | Tauri：PDF 表单/标注/提取/合并 + Office 版式 + >20MB 大文件 + 40 扩展名关联；GPUI：同 PDF 能力（含签名域只读）+ 多文档标签 + docx 段落编辑/xlsx 单元格编辑导出，缺版式；Rune：与 GPUI 共享 PDF 表单/标注/提取/合并/页码范围实现（含签名域只读、只写变更域、逐域错误）+ Office 网格/段落写回 + 工作表截断只读 + >20MB 大文件只读视图 + 40 扩展名关联，缺版式/多文档标签。 | A/B |
+| F3 | 文件/文档工作流 | **10** | 8 | 8 | Tauri：PDF 表单/标注/提取/合并 + Office 版式 + >20MB 大文件 + 40 扩展名关联；GPUI：同 PDF 能力（含签名域只读）+ 多文档标签 + docx 段落编辑/xlsx 单元格编辑导出，缺版式；Rune：与 GPUI 共享 PDF 表单/标注/提取/合并/页码范围实现（含签名域只读、只写变更域、逐域错误）+ 第 39 轮多文档标签/脏关闭确认/合并全部/提取新标签 + Office 网格/段落写回 + 工作表截断只读 + >20MB 大文件只读视图 + 40 扩展名关联，缺版式。 | A/B |
 | F4 | 系统集成 | **10** | 8 | 7 | Tauri：更新器 + minisign + 40 HKCU 关联 + 单实例 + 窗口态；GPUI：复用 Tauri `latest.json` + NSIS 验签、40 关联、单实例、窗口态，未签名；Rune：下载/验签/安装官方包、40 关联、Mica、窗口态，未签名、仅 Windows。签名/公证是三者共同外部阻塞，不计相对分差。 | A/B |
 | F5 | 持久化/数据兼容 | **10** | 8 | 7 | Tauri：`config.json` + `history.jsonl` + localStorage 已发布契约；GPUI：首次从 Tauri localStorage/config 导入，之后 `prefs.json`；Rune：独立 `%APPDATA%\cn.wait.qraft.rune`，支持跨壳只读导入，history 同字段，但不双向。 | A/B |
 | F6 | i18n/文档覆盖 | **10** | 8 | 8 | Tauri：2342 keys + en sweep + 双更新日志；GPUI：2342 keys/生成目录/关于（第 32 轮复跑生成物一致 18/18）；Rune：46 工具双语 + 生成物一致（第 37 轮 release 23/23）+ 双更新日志。 | A/B |
@@ -196,7 +196,7 @@
 | --- | --- | --- | --- |
 | 工具注册 | 46/46 | 46/46 | 46/46 |
 | PDF 表单/标注 | 有 | 有（`pdf_form.rs`/`pdf_overlay.rs`） | 有（与 GPUI 共享 `pdf_form.rs`/`pdf_overlay.rs`，第 37 轮） |
-| PDF 签名域/多文档 | 未作为当前交付声明 | 签名域只读识别；多文档标签（`pdf_editor.rs`，第 32 轮，含键盘切换/中键关闭/ARIA 自动滚入） | 签名域只读识别；单文档（第 37 轮对齐） |
+| PDF 签名域/多文档 | 未作为当前交付声明 | 签名域只读识别；多文档标签（`pdf_editor.rs`，第 32 轮，含键盘切换/中键关闭/ARIA 自动滚入） | 签名域只读识别；多文档标签（第 39 轮：同路径复用、每标签状态、脏关闭确认、合并全部、提取到新标签） |
 | Office 版式还原 | 有（docx-preview/SheetJS） | 无；docx 段落编辑、xlsx 单元格编辑导出 | 无；2000 行 × 100 列虚拟化网格、截断表只读、段落/单元格写回导出 |
 | Markdown WYSIWYG | 有（TipTap） | 无；源码 + 受限预览（Mermaid/KaTeX/白名单 HTML） | 无；源码 + 受限预览（Mermaid/KaTeX/白名单 HTML 转换） |
 | 编辑器 LSP/Minimap/吸顶 | Monaco 语言 worker / Minimap / 吸顶 | 无 LSP/Minimap/吸顶；有折叠/补全/hover | 无 LSP/Minimap/缩进参考线/补全；有折叠/多光标/编码/大文件只读；查找条自绘 |
@@ -235,7 +235,7 @@
 - Windows 10/11 x64 上需要 **极快窗口出现（64–81ms）、84MB RSS、0% 空闲 CPU、无 WebView** 的轻量场景。
 - 需要 **PDF 表单/标注、Markdown Mermaid/KaTeX、多标签编辑器**，但不需要 Office 版式/WYSIWYG/LSP 的用户。
 - 适合作为 **原生 UI 试验田/轻量发行版**：代码量约 36k 行（GPUI 约 101k 行），迭代成本低。
-- 不适合：macOS/Linux 用户、Office 版式/多文档标签需求、NVDA/IME 关键场景、需要自由取色强调色或完整 WYSIWYG 的用户。
+- 不适合：macOS/Linux 用户、Office 版式、NVDA/IME 关键场景、需要自由取色强调色或完整 WYSIWYG 的用户。
 
 ## 7. 改进计划（P0–P3）
 
@@ -263,7 +263,7 @@
 | --- | --- | --- |
 | **P2-1 Office 版式还原** | GPUI `logic/office*.rs` / Rune `logic/office*.rs` + `ui/documents.rs`：docx 分页/表格/图片，xlsx 列宽/合并单元格，pptx 版式 | 3 个 golden 文档 vs Tauri 截图；20MB 上限；不 panic |
 | **P2-2 Markdown WYSIWYG/完整 HTML** | 若继续追 Tauri：富文本编辑器 + 完整 HTML 块；若不追：在 About/README 明确“源码 + 受限预览”是非目标 | 二选一必须书面化；不得用“已对齐”描述 |
-| **P2-3 PDF 签名域/多文档** | `pdf_form.rs` / `pdf_edit.rs`：签名域只读识别、多文档标签/合并（GPUI 第 32 轮已交付；Rune 仍为单文档） | 签名域不被破坏；多文档切换/合并无数据丢失 |
+| **P2-3 PDF 签名域/多文档** | `pdf_form.rs` / `pdf_edit.rs`：签名域只读识别、多文档标签/合并（GPUI 第 32 轮、Rune 第 39 轮均已交付） | 签名域不被破坏；多文档切换/合并无数据丢失 |
 | **P2-4 平台矩阵** | GPUI macOS/Linux 实机 smoke + 签名；Rune macOS/Linux 可行性（rune 快照跨平台） | 6 平台资产或明确 Windows-only；安装/启动/更新各 1 次 |
 
 ### P3：性能与产品化（8+ 周）

@@ -171,6 +171,14 @@ fn pdf_body(
                 theme,
                 documents::merge_pdf_files,
             ))
+            .child(header_button(
+                "pdf-merge-tabs",
+                bi(lang, "合并标签", "Merge tabs"),
+                &icons::FilePlus,
+                state.pdf_tabs.len() >= 2,
+                theme,
+                documents::merge_pdf_tabs,
+            ))
             .child(pdf_view_control(state, kit, lang))
             .child(pdf_zoom_control(state, kit)),
         Some(indicator),
@@ -211,6 +219,12 @@ fn pdf_body(
         )
     };
     let mut page = col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(toolbar);
+    if !state.pdf_tabs.is_empty() {
+        page = page.child(pdf_tabs_strip(state, theme, lang));
+    }
+    if let Some(index) = state.pdf_close_confirm {
+        page = page.child(pdf_close_bar(state, theme, lang, index));
+    }
     if let Some(error) = &state.error {
         page = page.child(error_banner(error, theme));
     }
@@ -222,6 +236,139 @@ fn pdf_body(
         ),
         theme,
     ))
+}
+
+/// PDF 多文档标签条（切换、脏标记、关闭）。
+fn pdf_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
+    let mut strip = row()
+        .w_full()
+        .h(30.0)
+        .items_center()
+        .gap(2.0)
+        .px(4.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.input);
+    for (index, tab) in state.pdf_tabs.iter().enumerate() {
+        let active = index == state.active_pdf_tab;
+        let dirty = if active {
+            documents::pdf_dirty(state)
+        } else {
+            tab.dirty
+        };
+        let title = tab.title.clone();
+        let mut node = row()
+            .key(format!("pdf-tab-{index}"))
+            .role("tab")
+            .label(title.clone())
+            .focusable(true)
+            .h(24.0)
+            .max_w(180.0)
+            .min_w(64.0)
+            .items_center()
+            .gap(6.0)
+            .px(8.0)
+            .radius(5.0)
+            .cursor(rune::Cursor::Pointer)
+            .child(
+                rune::text(title.clone())
+                    .font(ui::small())
+                    .color(if active {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .truncate(),
+            );
+        if dirty {
+            node = node.child(
+                rune::el()
+                    .size(6.0, 6.0)
+                    .radius(3.0)
+                    .fill(theme.primary)
+                    .help(bi(lang, "未保存的更改", "Unsaved changes").to_string()),
+            );
+        }
+        if state.pdf_tabs.len() > 1 {
+            node = node.child(
+                rune::el()
+                    .key(format!("pdf-tab-close-{index}"))
+                    .role("button")
+                    .label(bi(lang, "关闭", "Close").to_string())
+                    .size(16.0, 16.0)
+                    .center()
+                    .radius(3.0)
+                    .hover(theme.foreground.alpha(0.08))
+                    .help(bi(lang, "关闭标签", "Close tab").to_string())
+                    .on_press(move |app: &mut QraftApp| {
+                        documents::request_close_pdf_tab(app, index);
+                    })
+                    .child(glyph(&icons::X, 10.0, theme.muted_foreground)),
+            );
+        }
+        if active {
+            node = node.fill(theme.muted);
+        } else {
+            node = ui::interactive_row(node, theme, 5.0);
+        }
+        strip = strip.child(node.on_press(move |app: &mut QraftApp| {
+            documents::switch_pdf_tab(app, index);
+        }));
+    }
+    strip
+}
+
+/// 脏标签关闭确认条：取消 / 不保存 / 保存并关闭。
+fn pdf_close_bar(state: &ToolState, theme: &Theme, lang: Lang, index: usize) -> El {
+    let title = state
+        .pdf_tabs
+        .get(index)
+        .map_or_else(|| "document.pdf".to_string(), |tab| tab.title.clone());
+    row()
+        .key("pdf-close-confirm")
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .px(10.0)
+        .py(6.0)
+        .radius(6.0)
+        .fill(theme.muted)
+        .border(1.0, theme.border)
+        .child(
+            rune::text(format!(
+                "{} {} — {}",
+                bi(lang, "关闭前是否保存更改？", "Save changes before closing?"),
+                title,
+                bi(lang, "未保存的更改", "unsaved changes")
+            ))
+            .font(ui::small())
+            .color(theme.foreground)
+            .grow(1.0)
+            .min_w(0.0)
+            .truncate(),
+        )
+        .child(header_button(
+            "pdf-close-cancel",
+            bi(lang, "取消", "Cancel"),
+            &icons::X,
+            true,
+            theme,
+            documents::cancel_pdf_close,
+        ))
+        .child(header_button(
+            "pdf-close-discard",
+            bi(lang, "不保存", "Don't save"),
+            &icons::Trash2,
+            true,
+            theme,
+            documents::discard_pdf_close,
+        ))
+        .child(header_button_tx(
+            "pdf-close-save",
+            bi(lang, "保存并关闭", "Save and close"),
+            &icons::Save,
+            true,
+            theme,
+            documents::save_and_close_pdf_tab,
+        ))
 }
 
 /// 表单是否有未保存修改：文本输入以编辑模型为准，复选/单选/下拉取实时选择值。

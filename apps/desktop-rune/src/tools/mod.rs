@@ -166,6 +166,13 @@ pub struct ToolState {
     pub pdf_range: TextEdit,
     /// 表单/标注写入状态（失败原因）。
     pub pdf_edit_status: Option<String>,
+    /// 当前激活 PDF 的原始字节（渲染、保存与合并读内存，支持无路径新标签）。
+    pub pdf_bytes: Vec<u8>,
+    /// PDF 多文档标签快照（含当前标签；切换/关闭前先写回活动字段）。
+    pub pdf_tabs: Vec<documents::PdfTab>,
+    pub active_pdf_tab: usize,
+    /// 等待确认关闭的脏 PDF 标签下标。
+    pub pdf_close_confirm: Option<usize>,
     pub sheet_index: usize,
     /// 工作表单元格编辑覆盖层：sheet 下标 → 行矩阵（未编辑的表不出现）。
     pub edit_sheets: BTreeMap<usize, Vec<Vec<String>>>,
@@ -288,6 +295,10 @@ impl ToolState {
             pdf_overlay_seq: 0,
             pdf_range: TextEdit::new(""),
             pdf_edit_status: None,
+            pdf_bytes: Vec::new(),
+            pdf_tabs: Vec::new(),
+            active_pdf_tab: 0,
+            pdf_close_confirm: None,
             sheet_index: 0,
             edit_sheets: BTreeMap::new(),
             cell_edit: None,
