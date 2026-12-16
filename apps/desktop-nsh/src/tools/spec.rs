@@ -70,6 +70,11 @@ const SAVE_OPEN: &[Choice] = &[
     Choice::new("save", "保存到文件", "Save to file"),
     Choice::new("open", "打开文件", "Open file"),
 ];
+const PDF_ACTIONS: &[Choice] = &[
+    Choice::new("read", "读取", "Read"),
+    Choice::new("extract", "提取页面", "Extract pages"),
+    Choice::new("merge", "合并文件", "Merge files"),
+];
 const FOLDER_MODES: &[Choice] = &[
     Choice::new("scan", "分析", "Analyze"),
     Choice::new("search", "搜索内容", "Search"),
@@ -669,10 +674,14 @@ pub fn spec(id: &str) -> ToolSpec {
         ),
         "pdf_editor" => build(
             "PDF 路径或 Base64",
-            "PDF 信息与文本",
-            "输入 PDF 文件路径或 Base64…",
+            "PDF 结果",
+            "读取：单个 PDF 路径/Base64；合并：每行一个路径…",
             true,
-            vec![],
+            vec![
+                seg("action", "动作", "read", PDF_ACTIONS),
+                text("pages", "页码范围", "1-3,5", ""),
+                text("output", "输出文件", "qraft-output.pdf", ""),
+            ],
         ),
         "office_editor" => build(
             "Office 文件路径或 Base64",

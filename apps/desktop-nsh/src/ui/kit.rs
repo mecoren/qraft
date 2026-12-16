@@ -159,7 +159,7 @@ pub fn code_area() -> Input {
         .border_1()
         .border_color(t.input)
         .bg(t.card)
-        .font_family(tokens::FONT_MONO_FAMILY)
+        .font_family(crate::state::font_mono_family())
         .text_size(px(tokens::FONT_SMALL))
         .text_color(t.foreground)
         .placeholder_color(t.muted_foreground)

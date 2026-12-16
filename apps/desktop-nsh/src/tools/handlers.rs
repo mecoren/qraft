@@ -113,7 +113,7 @@ pub fn execute_pure(id: &str, input: &str, params: Params<'_>) -> Option<Result<
             bool_param(params, "trim", false),
         )),
         "text_editor" => text_editor(input, params),
-        "pdf_editor" => pdf_info(input),
+        "pdf_editor" => pdf_handle(input, params),
         "office_editor" => office_info(input, param(params, "extension", "docx")),
         "cron_parser" => cron_parse(input, params),
         "ipv4_subnet_calculator" | "ip_parser" => ip_info(input),
@@ -368,31 +368,85 @@ fn aes_crypto(input: &str, params: Params<'_>) -> Result<String, String> {
 /* ------------------------------- 图像 / 媒体 ------------------------------- */
 
 fn video_to_gif(input: &str, params: Params<'_>) -> Result<String, String> {
-    let path = input.trim();
-    if path.is_empty() {
-        return Err("请输入视频文件路径".to_owned());
+    use logic::video_gif;
+    let start_ms = number_param::<u64>(params, "start", 0).saturating_mul(1000);
+    let duration_ms = number_param::<u64>(params, "duration", 3)
+        .max(1)
+        .saturating_mul(1000);
+    let end_ms = start_ms.saturating_add(duration_ms);
+    let fps = number_param(params, "fps", 12_u32).clamp(1, 60);
+    let out_width = number_param(params, "width", 480_u32).clamp(16, video_gif::MAX_DIM);
+    let output_path = param(params, "output", "qraft-output.gif");
+    let bytes = extra::load_bytes(input)?;
+    let is_gif = bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a");
+
+    let (src_width, src_height, source_frames, src_delay): (u32, u32, Vec<Vec<u8>>, u32) = if is_gif
+    {
+        let decoded = video_gif::decode_gif(&bytes).map_err(|error| error.to_string())?;
+        let delay = decoded
+            .frames
+            .first()
+            .map_or(100, |frame| frame.delay_ms.max(10));
+        (
+            decoded.width,
+            decoded.height,
+            decoded.frames.into_iter().map(|frame| frame.rgba).collect(),
+            delay,
+        )
+    } else {
+        #[cfg(target_os = "windows")]
+        {
+            let decoded = logic::video_decode::decode_video(
+                std::path::Path::new(input.trim()),
+                fps,
+                video_gif::MAX_FRAMES,
+            )?;
+            (
+                decoded.width,
+                decoded.height,
+                decoded.frames,
+                decoded.delay_ms.max(1),
+            )
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            return Err("视频解码需要 Windows Media Foundation".to_owned());
+        }
+    };
+
+    let indices = video_gif::sample_indices(source_frames.len(), src_delay, fps, start_ms, end_ms);
+    if indices.is_empty() {
+        return Err("所选时间段内没有可用帧".to_owned());
     }
-    let output = param(params, "output", "qraft-output.gif");
-    let start = param(params, "start", "0");
-    let duration = param(params, "duration", "3");
-    let fps = param(params, "fps", "12");
-    let width = param(params, "width", "480");
-    let filter = format!("fps={fps},scale={width}:-1:flags=lanczos");
-    let result = std::process::Command::new("ffmpeg")
-        .args([
-            "-y", "-ss", start, "-t", duration, "-i", path, "-vf", &filter, "-loop", "0", output,
-        ])
-        .output();
-    match result {
-        Ok(status) if status.status.success() => Ok(format!("已生成 GIF: {output}")),
-        Ok(status) => Err(format!(
-            "ffmpeg 转换失败: {}",
-            String::from_utf8_lossy(&status.stderr).trim()
-        )),
-        Err(error) => Err(format!(
-            "本机未找到 ffmpeg（{error}）。nsh 壳当前通过本机 ffmpeg 转码视频；请安装 ffmpeg 并加入 PATH。"
-        )),
+    let out_height = {
+        let scaled = u64::from(src_height) * u64::from(out_width) / u64::from(src_width.max(1));
+        u32::try_from(scaled.max(1))
+            .unwrap_or(1)
+            .min(video_gif::MAX_DIM)
+    };
+    let mut resized = Vec::with_capacity(indices.len());
+    for index in indices {
+        let Some(frame) = source_frames.get(index) else {
+            continue;
+        };
+        resized.push(
+            video_gif::resize_rgba(src_width, src_height, frame, out_width, out_height)
+                .map_err(|error| error.to_string())?,
+        );
     }
+    let outcome =
+        video_gif::encode_rgba_frames(out_width, out_height, &resized, (1000 / fps.max(1)).max(20))
+            .map_err(|error| error.to_string())?;
+    std::fs::write(output_path, &outcome.bytes)
+        .map_err(|error| format!("写入 GIF 失败: {error}"))?;
+    Ok(format!(
+        "已生成 {output_path}\n{}×{} · {} 帧 · {} 字节 · {} ms",
+        out_width,
+        out_height,
+        outcome.frames,
+        outcome.bytes.len(),
+        outcome.elapsed_ms
+    ))
 }
 
 /* ------------------------------- 比对 / 转换 ------------------------------- */
@@ -431,6 +485,53 @@ fn text_editor(input: &str, params: Params<'_>) -> Result<String, String> {
         std::fs::write(path, input).map_err(|error| format!("保存文件失败: {error}"))?;
         Ok(format!("已保存 {} 字节到 {path}", input.len()))
     }
+}
+
+fn pdf_handle(input: &str, params: Params<'_>) -> Result<String, String> {
+    let action = param(params, "action", "read");
+    if action == "merge" {
+        let mut documents = Vec::new();
+        for line in input.lines() {
+            let path = line.trim();
+            if path.is_empty() {
+                continue;
+            }
+            documents.push(extra::load_bytes(path)?);
+        }
+        let merged = logic::pdf_edit::merge_documents(&documents)?;
+        let output = if param(params, "output", "").is_empty() {
+            std::env::temp_dir().join("qraft-merged.pdf")
+        } else {
+            std::path::PathBuf::from(param(params, "output", ""))
+        };
+        std::fs::write(&output, &merged).map_err(|error| format!("写入 PDF 失败: {error}"))?;
+        return Ok(format!(
+            "已合并 {} 个 PDF → {}\n{} 字节",
+            documents.len(),
+            output.display(),
+            merged.len()
+        ));
+    }
+    let bytes = extra::load_bytes(input)?;
+    if action == "extract" {
+        let doc = logic::pdf::load_pdf(&bytes)?;
+        let pages = logic::pdf_edit::parse_page_range(param(params, "pages", ""), doc.page_count)?;
+        let out = logic::pdf_edit::extract_pages(&bytes, &pages)?;
+        let output = if param(params, "output", "").is_empty() {
+            std::env::temp_dir().join("qraft-extract.pdf")
+        } else {
+            std::path::PathBuf::from(param(params, "output", ""))
+        };
+        std::fs::write(&output, &out).map_err(|error| format!("写入 PDF 失败: {error}"))?;
+        return Ok(format!(
+            "已提取 {} 页（{:?}） → {}\n{} 字节",
+            pages.len(),
+            pages,
+            output.display(),
+            out.len()
+        ));
+    }
+    pdf_info(input)
 }
 
 fn pdf_info(input: &str) -> Result<String, String> {
@@ -586,14 +687,8 @@ pub fn sample(id: &str) -> (String, BTreeMap<String, String>) {
             params.insert("action".into(), "encode".into());
             ("Qraft".into(), params)
         }
-        "certificate_decoder" => (
-            include_str!("../../assets/fixtures/sample-cert.pem").into(),
-            params,
-        ),
-        "public_key_decoder" => (
-            include_str!("../../assets/fixtures/sample-pub.pem").into(),
-            params,
-        ),
+        "certificate_decoder" => (extra::sample_certificate_pem(), params),
+        "public_key_decoder" => (extra::sample_public_key_pem(), params),
         "gzip_codec" => ("Qraft gzip".into(), params),
         "html_codec" => ("<b>Qraft & Co</b>".into(), params),
         "jwt_parser" => (
@@ -635,7 +730,16 @@ pub fn sample(id: &str) -> (String, BTreeMap<String, String>) {
         "color_blindness_simulator" | "image_converter" | "png_compressor" | "image_metadata" => {
             (SAMPLE_PNG_BASE64.into(), params)
         }
-        "video_to_gif" => (String::new(), params),
+        "video_to_gif" => {
+            params.insert(
+                "output".into(),
+                std::env::temp_dir().join("qraft-nsh-smoke.gif").display().to_string(),
+            );
+            (
+                concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fixtures/sample.gif").into(),
+                params,
+            )
+        }
         "text_compare" => ("alpha\nbeta\n---\nalpha\ngamma".into(), params),
         "markdown_editor" => ("# Qraft\n\n本地优先的 **开发者工具箱**。".into(), params),
         "list_comparer" => ("a\nb\nc\n---\nb\nc\nd".into(), params),

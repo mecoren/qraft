@@ -620,11 +620,30 @@ fn settings_font(t: &Theme) -> AnyElement {
                 state::set_animations(enabled);
             }),
         ));
-    body = body.child(
-        text(tr("settings.font_mono_label"))
-            .text_size(px(tokens::FONT_SMALL))
-            .text_color(t.muted_foreground),
-    );
+    let font_inputs = view()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(tokens::SPACE_SM))
+        .child(kit::preference_row(
+            tr("settings.font_ui_label"),
+            Some(tr("settings.font_ui_default")),
+            kit::small_text_field()
+                .w(px(240.))
+                .value(state.font_ui.clone())
+                .on_change(|value: &str| state::set_font_ui(value))
+                .placeholder(tr("settings.font_ui_default")),
+        ))
+        .child(kit::preference_row(
+            tr("settings.font_mono_label"),
+            Some(tr("settings.font_mono_default")),
+            kit::small_text_field()
+                .w(px(240.))
+                .value(state.font_mono.clone())
+                .on_change(|value: &str| state::set_font_mono(value))
+                .placeholder(tr("settings.font_mono_default")),
+        ));
+    body = body.child(font_inputs);
     body.into_element()
 }
 
@@ -683,6 +702,11 @@ fn settings_general(t: &Theme) -> AnyElement {
                         Err(error) => state::toast(ToastKind::Error, error),
                     })
                     .child(text(tr("chrome.history.clear"))),
+            )
+            .child(
+                kit::button()
+                    .on_press(state::check_update)
+                    .child(text(tr("检查更新"))),
             )
             .child(
                 text(tr("本地优先，无遥测"))

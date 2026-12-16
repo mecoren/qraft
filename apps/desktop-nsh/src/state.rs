@@ -163,8 +163,12 @@ pub fn init() {
         state.font_mono.clone_from(&data.font_mono);
         state.font_scale.clone_from(&data.font_scale);
         state.font_weight.clone_from(&data.font_weight);
+        let (accent, animations) = load_nsh_ui();
+        state.custom_accent = accent;
+        state.animations = animations;
         shell_signal().set(state);
         apply_theme();
+        crate::platform::watch_window_state();
 
         nsh_core::element::set_interval(Duration::from_millis(1_000), expire_toasts);
         if let Ok(route) = std::env::var("QRAFT_NSH_ROUTE") {
@@ -337,6 +341,7 @@ pub fn set_theme_mode(mode: &str) {
 
 pub fn set_custom_accent(accent: String) {
     update_shell(|state| state.custom_accent = accent);
+    save_nsh_ui(&shell());
     apply_theme();
 }
 
@@ -354,6 +359,152 @@ pub fn set_language(lang: Lang) {
 
 pub fn set_animations(enabled: bool) {
     update_shell(|state| state.animations = enabled);
+    save_nsh_ui(&shell());
+}
+
+/// nsh 专属偏好（`config.json.tool_prefs.nsh_ui`）：自定义强调色 / 减少动效。
+/// 只合并写入本壳命名空间，保留 Tauri / GPUI 字段。
+fn load_nsh_ui() -> (String, bool) {
+    let path = qraft_runtime::paths::config_path();
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return (String::new(), true);
+    };
+    let Ok(config) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return (String::new(), true);
+    };
+    let ui = config
+        .get("tool_prefs")
+        .and_then(|value| value.get("nsh_ui"));
+    let accent = ui
+        .and_then(|value| value.get("accent"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let animations = ui
+        .and_then(|value| value.get("animations"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
+    (accent, animations)
+}
+
+fn save_nsh_ui(state: &ShellState) {
+    let path = qraft_runtime::paths::config_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut config: serde_json::Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Some(root) = config.as_object_mut() else {
+        return;
+    };
+    let prefs = root
+        .entry("tool_prefs")
+        .or_insert_with(|| serde_json::json!({}));
+    let Some(prefs) = prefs.as_object_mut() else {
+        return;
+    };
+    prefs.insert(
+        "nsh_ui".to_owned(),
+        serde_json::json!({
+            "accent": state.custom_accent,
+            "animations": state.animations,
+            "updatedAt": unix_millis_now(),
+            "source": "nsh",
+        }),
+    );
+    if let Ok(json) = serde_json::to_string_pretty(&config) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+fn unix_millis_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| {
+            u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+/// 界面字体族：设置页偏好优先，空串回退系统默认。
+pub fn font_ui_family() -> String {
+    let font = shell().font_ui;
+    if font.trim().is_empty() {
+        crate::tokens::FONT_SANS_FAMILY.to_owned()
+    } else {
+        font
+    }
+}
+
+pub fn font_mono_family() -> String {
+    let font = shell().font_mono;
+    if font.trim().is_empty() {
+        crate::tokens::FONT_MONO_FAMILY.to_owned()
+    } else {
+        font
+    }
+}
+
+/// 检查更新（仅访问 GitHub Releases `latest.json` 白名单）。
+pub fn check_update() {
+    let Some(service) = crate::tools::service::ToolService::global() else {
+        toast(ToastKind::Error, "更新检查运行时不可用");
+        return;
+    };
+    let rx = service.run_blocking(check_update_sync);
+    spawn(async move {
+        let outcome = match rx.await {
+            Ok(Ok(value)) => value,
+            Ok(Err(error)) => Err(error),
+            Err(error) => Err(format!("更新检查中断: {error}")),
+        };
+        match outcome {
+            Ok(message) => toast(ToastKind::Success, message),
+            Err(error) => toast(ToastKind::Error, error),
+        }
+    });
+}
+
+fn check_update_sync() -> Result<String, String> {
+    let url = "https://github.com/mecoren/qraft/releases/latest/download/latest.json";
+    let response = ureq::get(url)
+        .timeout(std::time::Duration::from_secs(8))
+        .call()
+        .map_err(|error| format!("检查更新失败: {error}"))?;
+    let raw = response
+        .into_string()
+        .map_err(|error| format!("读取更新清单失败: {error}"))?;
+    let manifest: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|error| format!("解析更新清单失败: {error}"))?;
+    let remote = manifest
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .trim_start_matches('v');
+    let local = env!("CARGO_PKG_VERSION");
+    if remote.is_empty() {
+        return Err("更新清单缺少 version 字段".to_owned());
+    }
+    let newer = version_parts(remote) > version_parts(local);
+    if newer {
+        Ok(crate::i18n::tr_fmt(
+            "发现新版本 v{}（当前 v{}）",
+            &[remote, local],
+        ))
+    } else {
+        Ok(crate::i18n::tr("当前已是最新版本").to_owned())
+    }
+}
+
+fn version_parts(value: &str) -> Vec<u64> {
+    value
+        .split(['.', '-', '+'])
+        .map(|part| part.parse::<u64>().unwrap_or(0))
+        .collect()
 }
 
 pub fn set_font_ui(font: &str) {
