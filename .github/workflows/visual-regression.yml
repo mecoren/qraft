@@ -1,0 +1,90 @@
+# 固定视觉矩阵门禁（自托管 Windows GPU runner）。
+#
+# `run-visual-matrix.ps1` 需要交互式桌面/GPU 与固定缩放；GitHub-hosted runner 不具备，
+# 因此在既有 `rune-dev` 自托管 Windows runner 上执行。基线截图按隐私规范不入库，
+# 用 GitHub Actions cache 保存（key 变更即重建基线）；artifact 只上传 rmse.json。
+
+name: Visual regression
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/desktop-gpui/**'
+      - 'apps/desktop-rune/src/**'
+      - 'scripts/run-visual-matrix.ps1'
+      - 'scripts/check-visual-rmse.ps1'
+      - 'scripts/gpui-capture.ps1'
+      - '.github/workflows/visual-regression.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visual:
+    name: GPUI/Rune visual matrix
+    runs-on: [self-hosted, rune-dev]
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Verify or fetch rune snapshot
+        shell: bash
+        working-directory: apps/desktop-rune
+        run: bash scripts/fetch-rune-snapshot.sh
+
+      - name: Restore visual baseline cache
+        id: baseline
+        uses: actions/cache/restore@v4
+        with:
+          path: dist/visual/baseline
+          key: qraft-visual-baseline-v1
+
+      - name: Build GPUI release
+        shell: bash
+        working-directory: apps/desktop-gpui
+        run: cargo build --release --locked
+
+      - name: Build Rune headless debug
+        shell: bash
+        working-directory: apps/desktop-rune
+        run: cargo build --bin qraft-rune --locked
+
+      - name: 'Capture matrix (baseline miss: promote + verify)'
+        if: steps.baseline.outputs.cache-hit != 'true'
+        shell: powershell
+        run: |
+          ./scripts/run-visual-matrix.ps1 -Shell all -PromoteBaseline -Baseline dist/visual/baseline
+          ./scripts/run-visual-matrix.ps1 -Shell all -Baseline dist/visual/baseline
+
+      - name: Capture matrix and compare (cache hit)
+        if: steps.baseline.outputs.cache-hit == 'true'
+        shell: powershell
+        run: ./scripts/run-visual-matrix.ps1 -Shell all -Baseline dist/visual/baseline
+
+      - name: Save visual baseline cache
+        if: steps.baseline.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: dist/visual/baseline
+          key: qraft-visual-baseline-v1
+
+      - name: Upload RMSE report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-rmse
+          path: dist/visual/current/rmse.json
+          if-no-files-found: warn
+          retention-days: 30

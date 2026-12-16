@@ -156,9 +156,16 @@ panic = "unwind"
 [profile.release]
 # executor catch_unwind 隔离要求 unwind
 panic = "unwind"
-lto = "thin"
+# 壳自身代码按体积优化（启动壳段约 8ms，影响可忽略）；依赖（gpui/GPU/字体等热路径）
+# 保持 opt-level=2 + fat LTO，目标 zip ≤26MB / Setup ≤20MB 且首帧 ≤550ms。
+# 验收见 prd/gpui-migration/65-size-profile.md。
+opt-level = "s"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
+
+[profile.release.package."*"]
+opt-level = 2
 
 # gpui-kit 1.0 换用官方 gpui 0.3.0，vendor/gpui-pre 的 Argus 补丁已不在依赖图中。
 # ratex-gpui 0.4.2 仍依赖 gpui-pre；本地 fork 改接官方 gpui，避免同时链接两套 GPUI。
