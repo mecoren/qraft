@@ -146,9 +146,10 @@ const releaseFacts = [
 
 const shellRows = [
   ['Tauri', 'React 19 + Rust；46 工具；NSIS/dmg/deb/AppImage；latest.json + minisign'],
-  ['GPUI', 'gpui-kit 0.12；46 工具；六平台便携归档；预算门禁'],
+  ['GPUI', 'gpui-kit 1.0 / 官方 gpui 0.3.0；46 工具；六平台便携归档；预算门禁'],
   ['Rune', 'rune + rune-kit；46 工具；Windows x64 便携归档 + NSIS 安装器；tag 自托管打包'],
 ];
+const ledgerSummary = /状态分布：([^\n]+)/.exec(checks[1].output)?.[1] ?? '未知';
 
 const commit = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8' })
   .stdout?.trim() || 'unknown';
@@ -185,6 +186,8 @@ const report = `# Qraft 三壳功能与发版对标报告
 GPUI 覆盖 ${rows.length - missingGpui.length}/${rows.length}，Rune 覆盖
 ${rows.length - missingRune.length}/${rows.length}；Rune 无头渲染用例：${renderTest ? '存在' : '缺失'}。
 
+能力台账快照：${ledgerSummary}。
+
 | 壳 | 技术栈与交付形态 |
 | --- | --- |
 ${shellRows.map(([name, detail]) => `| ${name} | ${detail} |`).join('\n')}
@@ -217,7 +220,7 @@ ${releaseRows}
   见 \`docs/three-shell-external-validation.md\`。
 - PDF 表单/批注编辑、Office 版式还原、Markdown WYSIWYG、编辑器 LSP / Minimap 等按
   \`prd/gpui-migration/04-capability-decision-table.md\` 与
-  \`prd/rune-migration/18-round31-verification.md\` 的登记保持边界（GPUI/Rune 已有页面位图、提取合并与 Office 文本写回）。
+  \`prd/rune-migration/31-round38-verification.md\` 的登记保持边界（GPUI/Rune 已有页面位图、提取合并与 Office 文本写回）。
 - 本报告由脚本生成；需要长期留档时把结论并入验收记录，报告本身不入库。
 
 ---

@@ -1,6 +1,6 @@
 # Qraft 三壳对比报告：Tauri / GPUI / Rune
 
-> 版本 **0.3.8** · Tauri 参考基线 · GPUI 第 31 轮 · Rune 第 38 轮 · 2026-12-16 刷新
+> 版本 **0.3.8** · Tauri 参考基线 · GPUI 第 32 轮 · Rune 第 38 轮 · 2026-12-16 刷新
 >
 > 评分对象是 **Qraft 三壳的当前交付状态**，不是 Tauri / GPUI / Rune 三个框架的理论上限。Tauri 是参考基线，但基线项也可能低于 10 分；所有分数都对应第 2 节的锚点与第 5 节的证据。
 >
@@ -13,7 +13,10 @@
 > **第 38 轮追加**：Rune 发布构建排除 `tooling` 后 exe 73,591,296 B（70.18 MiB）、便携 zip 28,306,870 B（27.0 MiB）、
 > NSIS 安装器 20,923,763 B（19.95 MiB），首次同时进入 ≤28MB / ≤20MB 预算；P4 5→7，运行时性能 7.60→8.00，
 > 总分 7.35→7.47。Argus 工艺首批（模态焦点陷阱与归还、动效时序、选择态、内建文案本地化、历史/侧栏键盘、
-> 危险菜单项、Tooltip/按压补全）已落地，测试 465→471。
+> 危险菜单项、Tooltip/按压补全）已落地，测试 465→471。GPUI 第 32 轮（gpui-kit 1.0 / 官方 gpui 0.3.0）后
+> parity 为 18/18、GPUI 测试 631、release 资产 84.01MB exe / 29.44MB zip / 21.06MB Setup；第 33 轮台账复核后
+> 状态分布更新为 **已实现 700 / 降级 405 / 砍掉 162**。第 3 节性能分数沿用第 31/30 轮空载评分快照，
+> 第 32/38 轮受同机编译负载污染的启动与空闲 CPU 读数待 P0-2 空载复测定稿后重评。
 
 ## 0. 结论先行
 
@@ -44,7 +47,7 @@
    `SYNC_SLOT` 80ms 同步并回写关闭态（`app.rs:108,116,927-965`）；工作表上限是
    `MAX_SHEET_ROWS=2000` / `MAX_SHEET_COLS=100` 且虚拟滚动（`logic/office.rs:20`），不是 200 行；
    自定义强调色为 8 色预设（`ui/settings.rs:318-370`），不是“无证据”。
-3. **交付门禁当前为绿。** 第 37 轮复跑：`node scripts/check-gpui-parity.mjs` → **16/16**，
+3. **交付门禁当前为绿。** 本轮复跑：`node scripts/check-gpui-parity.mjs` → **18/18**，
    `node scripts/check-rune-parity.mjs --release` → **23/23**，`git status` 干净；旧
    `87d17dd` 上的 i18n 生成物过期已在 P0-1 生成后修复。
 
@@ -68,7 +71,7 @@
 - **Rune 最新 RSS 没有在第 36 轮复测。** 最近一次明确读数是第 30 轮 83.1/83.4/84.3MB；第 19–20 轮曾出现 128–138MB（引入 hayro 页面栅格化与 KaTeX 资产后），不能把两个时期混用。第 36 轮只有 headless 场景与启动阶段读数。
 - **可访问性三项都没有完成 NVDA/IME 实测。** 因此 U5 没有任何一壳进入 9–10；Tauri 的 7 分来自 DOM/ARIA + Radix 原语的架构优势，不是实测通过。
 - **macOS/Linux 真机未验证。** GPUI 的 macOS/Linux 只由 CI 编译 + `cargo test`；Rune 只发布 Windows x64；Tauri 有 6 平台/架构发布资产。
-- **46/46 是注册覆盖，不是能力平价。** GPUI 台账 1267 行中仍有 402 行降级、201 行砍掉；Rune 的 PDF/Office/编辑器边界见 §5.2。
+- **46/46 是注册覆盖，不是能力平价。** GPUI 台账 1267 行中仍有 405 行降级、162 行砍掉；Rune 的 PDF/Office/编辑器边界见 §5.2。
 
 ## 2. 评分规则（17 项，逐项锚点）
 
@@ -115,17 +118,17 @@
 | U5 | 可访问性与输入 | **7** | 4 | 4 | Tauri：DOM/ARIA + Radix 原语，NVDA 未执行；GPUI：AccessKit/aria/UIAutomation 已接线，`evidence/a11y-ime-checklist.md` 未执行；Rune：`rune` accessibility feature 约 140 role/label，NVDA/IME 未执行。三者都没有 9–10 的实测证据。 | B/C |
 | U6 | 视觉/交互保真证据 | **10** | 8 | 7 | Tauri 是参考基线；GPUI 有多宽度（1216×808/900×600）截图、工具页/浮层/popout 核对与静态 parity；Rune 有 headless 截图与常量对齐，但自动化门禁少于 GPUI。两者都不是像素等价。 | B |
 | F1 | 工具注册/目录一致 | **10** | 10 | 10 | 三壳均 46/46；`check-gpui-parity`、`check-rune-parity`、`tool-catalog.ts` 一致。F1 是门槛项，不构成差异。 | A |
-| F2 | 工具能力深度 | **10** | 7 | 6 | Tauri 为完整参考；GPUI 台账 1267 行：已实现 664 / 降级 402 / 砍掉 201，其中工具行 619：已实现 311 / 降级 258 / 砍掉 50（约 49.8% 子能力降级/砍掉）；Rune 46 工具可用，PDF/JSON/正则等已与 GPUI 共享真源，但 Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap 等仍为边界。 | A/B |
+| F2 | 工具能力深度 | **10** | 7 | 6 | Tauri 为完整参考；GPUI 台账 1267 行：已实现 700 / 降级 405 / 砍掉 162，其中工具行 619：已实现 343 / 降级 262 / 砍掉 14（44.6% 子能力降级/砍掉）；Rune 46 工具可用，PDF/JSON/正则等已与 GPUI 共享真源，但 Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap 等仍为边界。 | A/B |
 | F3 | 文件/文档工作流 | **10** | 8 | 8 | Tauri：PDF 表单/标注/提取/合并 + Office 版式 + >20MB 大文件 + 40 扩展名关联；GPUI：同 PDF 能力（含签名域只读）+ 多文档标签 + docx 段落编辑/xlsx 单元格编辑导出，缺版式；Rune：与 GPUI 共享 PDF 表单/标注/提取/合并/页码范围实现（含签名域只读、只写变更域、逐域错误）+ Office 网格/段落写回 + 工作表截断只读 + >20MB 大文件只读视图 + 40 扩展名关联，缺版式/多文档标签。 | A/B |
 | F4 | 系统集成 | **10** | 8 | 7 | Tauri：更新器 + minisign + 40 HKCU 关联 + 单实例 + 窗口态；GPUI：复用 Tauri `latest.json` + NSIS 验签、40 关联、单实例、窗口态，未签名；Rune：下载/验签/安装官方包、40 关联、Mica、窗口态，未签名、仅 Windows。签名/公证是三者共同外部阻塞，不计相对分差。 | A/B |
 | F5 | 持久化/数据兼容 | **10** | 8 | 7 | Tauri：`config.json` + `history.jsonl` + localStorage 已发布契约；GPUI：首次从 Tauri localStorage/config 导入，之后 `prefs.json`；Rune：独立 `%APPDATA%\cn.wait.qraft.rune`，支持跨壳只读导入，history 同字段，但不双向。 | A/B |
-| F6 | i18n/文档覆盖 | **10** | 8 | 8 | Tauri：2342 keys + en sweep + 双更新日志；GPUI：2342 keys/生成目录/关于（第 37 轮复跑生成物一致 16/16）；Rune：46 工具双语 + 生成物一致（第 37 轮 release 23/23）+ 双更新日志。 | A/B |
+| F6 | i18n/文档覆盖 | **10** | 8 | 8 | Tauri：2342 keys + en sweep + 双更新日志；GPUI：2342 keys/生成目录/关于（第 32 轮复跑生成物一致 18/18）；Rune：46 工具双语 + 生成物一致（第 37 轮 release 23/23）+ 双更新日志。 | A/B |
 | P1 | 冷启动可用 | **10** | 7 | 5 | Tauri 164ms（热缓存，进程→主窗口）；GPUI 298ms 外部可见/249ms 首帧；Rune 331–379ms 应用内首帧，64–81ms 只是进程→窗口。 | B |
 | P2 | 空闲内存（全进程树） | **3** | 9 | 9 | Tauri 主进程 33.2MB + WebView2 约 350MB ≈ 383MB；GPUI 64.4MB 单进程；Rune 83.1–84.3MB（第 30 轮，中位 83.4；第 36 轮未复测）。 | B |
 | P3 | 空闲 CPU | **6** | 10 | 10 | Tauri 0.5–1.4%；GPUI 0%；Rune 0%。 | B |
-| P4 | 安装包/平台矩阵 | **10** | 6 | 7 | Tauri Windows x64 Setup 13.80MB / zip 15.80MB，6 平台/架构资产；GPUI Setup 20.93MB / zip 29.21MB，Windows 发布，macOS/Linux 仅 CI；Rune Setup 19.95MB / zip 27.0MB（第 38 轮，exe 70.18MB），仅 Windows x64。 | A/B |
+| P4 | 安装包/平台矩阵 | **10** | 6 | 7 | Tauri Windows x64 Setup 13.80MB / zip 15.80MB，6 平台/架构资产；GPUI Setup 21.06MB / zip 29.44MB，Windows 发布，macOS/Linux 仅 CI；Rune Setup 19.95MB / zip 27.0MB（第 38 轮，exe 70.18MB），仅 Windows x64。 | A/B |
 | P5 | 执行/数据路径 | **8** | 9 | 9 | Tauri 小输入 0.59–0.79ms 端到端、1MB IPC 17.9–28.8ms；GPUI 小输入 0.09–0.12ms、1MB 37.3ms（直连 executor）；Rune 与 GPUI 共用 `qraft-core`，无 IPC。 | A/B |
-| | **总分/均分** | **154 / 9.06** | **134 / 7.88** | **122 / 7.18** | 17 项等权平均；分数是锚点判断，不是脚本生成。 | |
+| | **总分/均分** | **154 / 9.06** | **134 / 7.88** | **127 / 7.47** | 17 项等权平均；分数是锚点判断，不是脚本生成。 | |
 
 ## 4. 分维度结论
 
@@ -149,11 +152,11 @@
 
 - 46/46 工具注册、46/46 台账覆盖；PDF 表单/标注/提取/合并、docx 段落编辑、xlsx 单元格编辑导出、40 扩展名关联、更新器/单实例/窗口态都已交付。
 - 落后项集中在文档保真（Office 版式、PDF 签名域/连续多页虚拟化）、Markdown WYSIWYG/完整 HTML、编辑器 LSP/Minimap/吸顶、macOS/Linux 实机与签名，以及 `CAP-UPSTREAM-01` 的 Argus 私有 GPUI 补丁缺口。
-- 台账仍有 403 降级 + 197 砍掉，说明“46/46”不等于“46 个工具都达到 Tauri 深度”。
+- 台账仍有 405 降级 + 162 砍掉，说明“46/46”不等于“46 个工具都达到 Tauri 深度”。
 
 **Rune：覆盖完全对齐，文档深度仍落后。**
 
-- 46/46、42/42 快捷键、465 测试（+2 ignored）、PDF 表单/标注/提取/合并/页码范围/签名域只读都已具备，且与 GPUI 共用同一 PDF 纯逻辑模块；Markdown 内联 HTML 白名单转换、popout 80ms 同步、工作表截断只读均已对齐。
+- 46/46、42/42 快捷键、471 测试（+2 ignored）、PDF 表单/标注/提取/合并/页码范围/签名域只读都已具备，且与 GPUI 共用同一 PDF 纯逻辑模块；Markdown 内联 HTML 白名单转换、popout 80ms 同步、工作表截断只读均已对齐。
 - 但 Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap、macOS/Linux 发布仍是硬边界；Rune 的强项是 Windows 单平台轻量原生，而不是全功能文档工作流。
 - 结论：**“覆盖对齐”成立；功能深度已向 GPUI 看齐，但“全面能力对齐”仍不成立。**
 
@@ -181,10 +184,10 @@
 | 冷启动 | **164ms** | 298ms 外部可见 / 249ms 首帧 | 64–81ms 进程→窗口 / 331–379ms 应用内首帧 | `docs/performance-baseline.md`；`prd/gpui-migration/59-round31-verification.md`；`prd/rune-migration/01-acceptance.md` |
 | 空闲内存 | 主进程 33.2MB；全树约 383MB | **64.4MB** | **83.4MB（区间 83.1–84.3）** | Tauri `performance-baseline.md`；GPUI 第 31 轮；Rune 第 30 轮 |
 | 空闲 CPU | 0.5–1.4% | **0%** | **0%** | 同上 |
-| Windows 安装器 | **13.80MB** | 20.93MB | **19.95MB** | GitHub v0.3.8 assets；GPUI 第 31 轮；Rune 第 38 轮 |
-| 便携 zip | **15.80MB** | 29.21MB | **27.0MB** | 同上 |
+| Windows 安装器 | **13.80MB** | 21.06MB | **19.95MB** | GitHub v0.3.8 assets；GPUI 第 32 轮；Rune 第 38 轮 |
+| 便携 zip | **15.80MB** | 29.44MB | **27.0MB** | 同上 |
 | 执行路径 | 小输入 0.59–0.79ms；1MB IPC 17.9–28.8ms | 小输入 0.09–0.12ms；1MB 37.3ms | 与 GPUI 共用 `qraft-core`，无 IPC | `docs/performance-baseline.md`；`crates/qraft-core/benches/tool_execute.rs` |
-| 测试 | 191 文件 / 2222 用例 | 622 | 471（+2 ignored） | `42-parity-report.md`；`59-round31-verification.md`；第 38 轮 `check.sh` |
+| 测试 | 191 文件 / 2222 用例 | 631 | 471（+2 ignored） | `42-parity-report.md`；GPUI 第 32 轮；第 38 轮 `check.sh` |
 | 平台资产 | Windows x64/arm64、macOS x64/arm64、Linux x64/arm64 | 六平台便携归档；macOS/Linux 仅 CI 编译/测试 | Windows x64 | GitHub assets；`42-parity-report.md`；`28-round36-verification.md` |
 
 ### 5.2 功能边界
@@ -205,9 +208,9 @@
 
 | 检查 | 当前结果 | 说明 |
 | --- | --- | --- |
-| `node scripts/check-gpui-parity.mjs` | **通过 16/16** | 第 37 轮复跑；i18n 生成物一致 |
-| `node scripts/check-gpui-ledger.mjs --strict` | 通过 | 1267 行；664 已实现 / 402 降级 / 201 砍掉 |
-| `node scripts/check-rune-parity.mjs --release` | **通过 23/23** | 第 37 轮复跑；工具 46/46、快捷键 42/42、占位 0 |
+| `node scripts/check-gpui-parity.mjs` | **通过 18/18** | 第 32 轮复跑；i18n 生成物一致 |
+| `node scripts/check-gpui-ledger.mjs --strict` | 通过 | 1267 行；700 已实现 / 405 降级 / 162 砍掉 |
+| `node scripts/check-rune-parity.mjs --release` | **通过 23/23** | 第 38 轮复跑；工具 46/46、快捷键 42/42、占位 0 |
 | `git status` | 干净 | 第 37 轮各阶段提交后工作树干净 |
 
 ## 6. 最佳适用场景
@@ -240,7 +243,7 @@
 
 | 项 | 改动 | 验收 |
 | --- | --- | --- |
-| **P0-1 生成物一致性** | 运行 `node scripts/gen-gpui-i18n.mjs`（必要时 `gen-gpui-theme.mjs`），提交生成物；确认 Rune release 检查复用同一生成链 | `check-gpui-parity` **16/16**；`check-rune-parity --release` **23/23**；干净 checkout 上 CI 复跑通过 |
+| P0-1 生成物一致性 | 运行 `node scripts/gen-gpui-i18n.mjs`（必要时 `gen-gpui-theme.mjs`），提交生成物；确认 Rune release 检查复用同一生成链 | `check-gpui-parity` **18/18**；`check-rune-parity --release` **23/23**；干净 checkout 上 CI 复跑通过 |
 | **P0-2 三壳同协议性能基线** | 新增 `scripts/three-shell-perf.ps1`，统一记录进程→窗口、首帧、RSS 全进程树、空闲 CPU、installer/zip；复用 `gpui-argus-perf.ps1` 与 `perf-baseline.ps1` | 三壳各 3 轮中位数写回 `docs/performance-baseline.md`；不再混用“外部可见/首帧/首视图” |
 | **P0-3 外部验证 gate** | 按 `docs/three-shell-external-validation.md` 执行：Windows Authenticode、macOS 公证、GPUI macOS/Linux 实机、GPUI/Rune NVDA + IME | 每行有 pass/fail + 证据；未通过前不写“全面对齐/可访问性对齐” |
 
@@ -279,7 +282,7 @@
 2. **GPUI 已升级到 `gpui-kit 1.0.0`（官方 gpui 0.3.0）。** Argus 的其余 `gpui-pre 0.3.15` 私有补丁未迁移，登记为 `CAP-UPSTREAM-01`：绘制期缩放改为淡入淡出/相对偏移、`hover_fills_in_place` 改为缓存 region 内重绘、content zoom 改为 rem 字号基准；空闲帧时钟由 `vendor/gpui_platform_windows` 按需帧补丁补齐（不再每 vsync 无条件重绘）。性能/视觉终态以 61 验收实测为准，不沿用 0.12.0 读数。
 3. **签名/公证是三者共同的外部阻塞。** Tauri 的 updater 有 minisign，但 exe/安装器 Authenticode 未签；GPUI/Rune 同样未签。NVDA/IME、macOS/Linux 实机也未完成。任何“全面对齐”结论都必须等 P0-3。
 4. **性能数字的时段/协议不一致。** 本报告已标注每个读数的口径；在 P0-2 完成前，不应把 164ms、298ms、331–379ms 直接排序成“谁快 2 倍”。
-5. **46/46 注册与测试数量不是能力平价。** GPUI 403 降级/197 砍掉、Rune 的 Office/编辑器边界、Tauri 的 WebView2 内存，都是注册数看不到的差异。
+5. **46/46 注册与测试数量不是能力平价。** GPUI 405 降级/162 砍掉、Rune 的 Office/编辑器边界、Tauri 的 WebView2 内存，都是注册数看不到的差异。
 
 ## 附录 A：官方文档
 
