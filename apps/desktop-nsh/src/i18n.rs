@@ -194,11 +194,37 @@ const EXTRA: &[(&str, &str)] = &[
     ("保存文本文件", "Save text file"),
 ];
 
+/// nsh 侧使用、但 GPUI 生成表尚未收录的 dotted key（中英成对）。
+const EXTRA_KEYS: &[(&str, &str, &str)] = &[
+    ("settings.theme_mode", "主题模式", "Theme mode"),
+    ("settings.accent_label", "自定义强调色", "Custom accent"),
+    ("settings.accent_placeholder", "#RRGGBB", "#RRGGBB"),
+    (
+        "settings.font_family_hint",
+        "留空使用系统字体",
+        "Leave empty to use the system font",
+    ),
+    ("chrome.titlebar.tool", "当前工具", "Current tool"),
+];
+
+fn lookup_extra_key(key: &str, lang: Lang) -> Option<&'static str> {
+    EXTRA_KEYS
+        .iter()
+        .find(|(k, _, _)| *k == key)
+        .map(|(_, zh, en)| match lang {
+            Lang::ZhCn => *zh,
+            Lang::EnUs => *en,
+        })
+}
+
 /// 解析静态 key / 中文原文；en 模式逐级查表，未命中回退原文。
 pub fn tr(key: &'static str) -> &'static str {
     match current() {
-        Lang::ZhCn => lookup(zh_cn::KEYS, key).unwrap_or(key),
+        Lang::ZhCn => lookup(zh_cn::KEYS, key)
+            .or_else(|| lookup_extra_key(key, Lang::ZhCn))
+            .unwrap_or(key),
         Lang::EnUs => lookup(en_us::KEYS, key)
+            .or_else(|| lookup_extra_key(key, Lang::EnUs))
             .or_else(|| EXTRA.iter().find(|(zh, _)| *zh == key).map(|(_, en)| *en))
             .unwrap_or(key),
     }

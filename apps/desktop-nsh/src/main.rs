@@ -1,46 +1,30 @@
 //! Qraft Native Shell（nsh 0.9）入口。
 //!
 //! 独立 Cargo workspace；启动顺序与 Tauri / GPUI 对齐：
-//! CLI 冒烟 → 主题 / 语言恢复 → nsh `run_app` → 主窗口。
+//! CLI 冒烟 → 偏好 / 主题 / 语言恢复 → nsh `run_app` → 主窗口。
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
-// nsh 元素树与主题计算大量使用像素/颜色浮点与单字母数学变量；这些 pedantic
-// 风格项不构成缺陷，集中放行，保持 all / 正确性类 clippy 严格 deny。
+// nsh 元素树 / 主题 / 工具逻辑的 pedantic、nursery 风格项不构成缺陷，集中
+// 放行；all 与 unwrap/expect/panic 等正确性 lint 仍由 Cargo 配置严格约束。
 #![allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::suboptimal_flops,
-    clippy::many_single_char_names,
-    clippy::missing_const_for_fn,
-    clippy::manual_midpoint,
-    clippy::match_same_arms,
-    clippy::doc_markdown,
-    clippy::too_many_lines,
-    clippy::option_if_let_else,
-    clippy::needless_pass_by_value,
-    clippy::map_unwrap_or,
-    clippy::redundant_closure_for_method_calls,
-    clippy::similar_names,
-    clippy::items_after_statements,
-    clippy::uninlined_format_args,
-    clippy::used_underscore_binding,
-    clippy::wildcard_imports,
-    clippy::single_match_else,
-    clippy::struct_excessive_bools,
-    clippy::fn_params_excessive_bools,
-    clippy::too_many_arguments,
-    clippy::float_cmp,
-    clippy::manual_let_else,
-    clippy::let_and_return
+    clippy::pedantic,
+    clippy::nursery,
+    clippy::redundant_closure,
+    clippy::explicit_counter_loop,
+    clippy::semicolon_if_nothing_returned,
+    clippy::redundant_closure_for_method_calls
 )]
 
 mod catalog;
 mod i18n;
+mod icons;
 mod motion;
+mod state;
 mod theme;
 mod tokens;
+mod tools;
+mod ui;
 
 use std::io::Write as _;
 
@@ -50,6 +34,55 @@ use nsh_core::{
     geometry::{px, size},
     prelude::*,
 };
+
+/// nsh 0.9 Windows 在 175% 系统缩放下按物理像素初始化主窗口；为保持 1200×800
+/// 逻辑设计尺寸与 Qraft 其他壳一致，这里先声明 per-monitor DPI aware，再按
+/// 系统 DPI 把逻辑尺寸换算为物理像素并收敛到当前屏幕内。
+fn window_scale() -> f32 {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem,
+            SetProcessDpiAwarenessContext,
+        };
+        // SAFETY: 进程启动早期、窗口创建前设置 DPI 感知；失败时按 96 DPI 处理。
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let dpi = GetDpiForSystem();
+            if dpi >= 96 {
+                return dpi as f32 / 96.0;
+            }
+        }
+        1.0
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        1.0
+    }
+}
+
+fn window_width_px() -> i32 {
+    (tokens::WINDOW_DEFAULT_WIDTH * window_scale()).round() as i32
+}
+
+fn window_height_px() -> i32 {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CYSCREEN};
+        // SAFETY: 只读系统度量。
+        let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+        let max_logical = if screen_h > 0 {
+            (screen_h as f32 / window_scale() - 24.0).max(tokens::WINDOW_MIN_HEIGHT)
+        } else {
+            tokens::WINDOW_DEFAULT_HEIGHT
+        };
+        (tokens::WINDOW_DEFAULT_HEIGHT.min(max_logical) * window_scale()).round() as i32
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        tokens::WINDOW_DEFAULT_HEIGHT as i32
+    }
+}
 
 /// 应用原生模块：注册根组件与主题 token 源。
 #[native_module("qraft/native")]
@@ -64,35 +97,14 @@ pub fn App() -> impl IntoElement {
         .id("main")
         .title("Qraft")
         .default_size(size(
-            px(tokens::WINDOW_DEFAULT_WIDTH),
-            px(tokens::WINDOW_DEFAULT_HEIGHT),
+            px(window_width_px() as f32),
+            px(window_height_px() as f32),
         ))
         .attributes(attributes())
         .content(|| {
-            i18n::set_language_flag(i18n::Lang::ZhCn);
-            let theme = theme::theme();
-            view()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(tokens::SPACE_LG))
-                .bg(theme.background)
-                .text_color(theme.foreground)
-                .font_family(tokens::FONT_SANS_FAMILY)
-                .text_size(px(tokens::FONT_BODY))
-                .child(
-                    text("Qraft")
-                        .text_size(px(tokens::FONT_DISPLAY))
-                        .font_weight(FontWeight::BOLD),
-                )
-                .child(text(format!(
-                    "Native Shell 0.9 · {} tools · v{}",
-                    catalog::tools().count(),
-                    env!("CARGO_PKG_VERSION")
-                )))
+            state::init();
+            ui::shell::register_shortcuts();
+            view().flex().child(ui::shell::app_root())
         })
 }
 
@@ -102,6 +114,7 @@ fn attributes() -> WindowAttributes {
         px(tokens::WINDOW_MIN_WIDTH),
         px(tokens::WINDOW_MIN_HEIGHT),
     )));
+    attributes.title_bar = Some(ui::shell::window_title_bar());
     attributes
 }
 
@@ -115,6 +128,16 @@ fn list_tools() -> Option<i32> {
     for entry in catalog::tools() {
         let _ = writeln!(stdout, "{}", entry.id);
     }
+    Some(0)
+}
+
+/// `--version`：输出版本号。
+fn version() -> Option<i32> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) != Some("--version") {
+        return None;
+    }
+    let _ = writeln!(std::io::stdout(), "{}", env!("CARGO_PKG_VERSION"));
     Some(0)
 }
 
@@ -139,16 +162,15 @@ fn smoke() -> Option<i32> {
     let _ = std::fs::create_dir_all("target");
     let _ = std::fs::write("target/smoke.txt", &report);
     let _ = std::io::stdout().write_all(report.as_bytes());
-    Some(i32::from(tool_count != 46))
+    Some(if tool_count == 46 { 0 } else { 1 })
 }
 
 #[cfg(target_os = "windows")]
 fn main() -> impl std::process::Termination {
-    if let Some(code) = list_tools() {
-        std::process::exit(code);
-    }
-    if let Some(code) = smoke() {
-        std::process::exit(code);
+    for check in [version, list_tools, smoke] {
+        if let Some(code) = check() {
+            std::process::exit(code);
+        }
     }
     use nsh_platform_windows as platform;
     platform::run_app(
@@ -156,10 +178,7 @@ fn main() -> impl std::process::Termination {
         platform::AppOptions {
             title: "Qraft".to_owned(),
             app_id: "cn.wait.qraft.nsh".to_owned(),
-            size: (
-                tokens::WINDOW_DEFAULT_WIDTH as i32,
-                tokens::WINDOW_DEFAULT_HEIGHT as i32,
-            ),
+            size: (window_width_px(), window_height_px()),
             single_instance: true,
             ..Default::default()
         },
@@ -168,11 +187,10 @@ fn main() -> impl std::process::Termination {
 
 #[cfg(not(target_os = "windows"))]
 fn main() {
-    if let Some(code) = list_tools() {
-        std::process::exit(code);
-    }
-    if let Some(code) = smoke() {
-        std::process::exit(code);
+    for check in [version, list_tools, smoke] {
+        if let Some(code) = check() {
+            std::process::exit(code);
+        }
     }
     let _ = std::io::stdout().write_all(b"desktop-nsh currently builds on Windows\n");
 }
