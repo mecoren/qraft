@@ -198,6 +198,31 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - **空载复跑**：`powershell -File scripts/three-shell-perf.ps1 -Shell all -Rounds 3`，
   结果覆盖 `dist/three-shell-perf.json`；在无并发编译的机器上重跑后再更新本表。
 
+## 三壳同协议 2026-12-16 复测（背景负载波动，未定稿）
+
+> 命令：`scripts/three-shell-perf.ps1 -Shell all -Rounds 3 -IdleSeconds 10`；
+> 同机仍有 Android 模拟器 `qemu-system-x86_64-headless` 等外部进程，`LoadPercentage` 在三次尝试中
+> 分别为 62→40、15→23、65→100；脚本启动前后实测 CPU 负载波动大，**不满足空载定稿条件**。
+> 仍记录三次结果供后续比较（每次均为 3 轮中位数；`firstFrameMs` 为应用自报）：
+
+| 尝试 | 壳 | externalMs | firstFrameMs | rssTreeMb | idleCpuPct |
+| --- | --- | ---: | ---: | ---: | ---: |
+| A（62→40） | Tauri | 110 | n/a | 572.23 | 1.25 |
+| A | GPUI | 623 | 635 | 76.84 | 0.78 |
+| A | Rune | 61 | 342.8 | 127.54 | 0 |
+| B（15→23） | Tauri | 64 | n/a | 569.29 | 0.47 |
+| B | GPUI | 811 | 864 | 76.76 | 1.72 |
+| B | Rune | 75 | 399.1 | 127.41 | 0 |
+| C（65→100） | Tauri | 64 | n/a | 563.58 | 0.62 |
+| C | GPUI | 782 | 877 | 76.86 | 0.47 |
+| C | Rune | 251 | 733.7 | 139.21 | 0.31 |
+
+- Tauri 全树稳定在 563–572MB / 7 进程，空闲 CPU 0.47–1.25%；Rune RSS 127–139MB、空闲 CPU 0–0.31%，
+  external 61–251ms；GPUI RSS 76.8MB、空闲 CPU 0.47–1.72%，启动 623–877ms（受外部负载/磁盘 I/O 影响）。
+- **结论**：本轮未获得可定稿的空载读数，P0-2 保持 `PARTIAL`；不修改现有 550ms/100MB/1% 预算门禁。
+  空载窗口可用后重跑并覆盖本节（Rune 第 39 轮 release 新包：exe 73,852,928 B / 70.43MiB，
+  便携 zip 28,364,587 B / 27.05MiB，Setup 20,967,449 B / 19.996MiB，预算内；`verify-portable` 4/4 通过）。
+
 ## 回归规则
 
 - PR 不允许冷启动增加 >20ms(prd/17-dev-workflow.md:580)。

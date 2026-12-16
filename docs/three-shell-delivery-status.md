@@ -7,8 +7,8 @@
 
 | 项                  | 状态                | 证据 / 说明                                                                                                                              |
 | ------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| P0-1 生成物一致性   | **DONE**            | `check-gpui-parity` 16/16；`check-rune-parity --release` 23/23；`gen-gpui-i18n --check` 连跑两次一致；生成器改为内容哈希，格式化不再误报 |
-| P0-2 三壳同协议性能 | **PARTIAL**         | `scripts/three-shell-perf.ps1` 已交付，首轮有效采样写回 `docs/performance-baseline.md` §三壳同协议；采样时同机 17 个 rustc/空闲内存 7.7MB，Rune 首帧因旧构建埋点缺陷未取，Tauri 安装器 NSIS 下载超时；需空载复跑定稿 |
+| P0-1 生成物一致性   | **DONE**            | `check-gpui-parity` 18/18；`check-rune-parity --release` 23/23；`gen-gpui-i18n --check` 连跑两次一致；生成器改为内容哈希，格式化不再误报 |
+| P0-2 三壳同协议性能 | **PARTIAL**         | 2026-12-16 三次复测（同机 Android 模拟器/后台进程，LoadPercentage 62→40 / 15→23 / 65→100）均未满足空载定稿条件；读数与背景负载记入 `docs/performance-baseline.md`「三壳同协议 2026-12-16 复测」节，不改 550ms/100MB/1% 门禁 |
 | P0-3 外部验证 gate  | **BLOCKED（外部）** | `scripts/check-three-shell-external.mjs` 10 项均为 `BLOCKED` 且有原因；`--require-pass` 退出 1；签名/公证/NVDA/IME 需证书与真机          |
 
 ## P1：高影响平价缺口
@@ -34,8 +34,8 @@
 
 | 项                  | 状态                | 证据 / 说明                                                                                                                                                                          |
 | ------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| P3-1 冷启动收口     | **PARTIAL**         | GPUI 同协议外部可见中位 373ms（目标 ≤250ms），首帧 346ms；瓶颈在 `gpui::init`/平台建窗。Rune 首帧埋点已修正为第一次 `view()`；第 38 轮排除 tooling 后受污染采样 firstFrame 中位 479.5ms（同机 CPU ~50%、6 个构建进程，空闲 CPU 中位 4.37%、第三轮 0.16%），需空载复跑定稿 |
-| P3-2 包体收口       | **PARTIAL**         | **Rune 达标（第 38 轮）**：exe 73,591,296 B（70.18 MiB）、便携 zip 28,306,870 B（27.0 MiB，目标 ≤28）、NSIS 安装器 20,923,763 B（19.95 MiB，目标 ≤20）；措施为发布构建 `--no-default-features` 排除 `tooling`（约 3.5MB）、裁 `embedded-fonts`、zip 7-Zip Deflate `-mx=9`、NSIS LZMA 字典 64MB。**GPUI 压缩改进（本步）**：便携 zip 改用 7-Zip Deflate `-mx=9`（29.44→28.35MB，预算 ≤32MB）、NSIS 增加 `SetCompressorDictSize 64`（21.06→20.11MB，预算 ≤24MB）；仍未达 zip ≤26MB / installer ≤20MB 目标，exe 84.01MB 在预算 ≤90MB 内；未用 `opt-level=s` 换启动。 |
+| P3-1 冷启动收口     | **PARTIAL**         | 同协议三次复测受同机 Android 模拟器等后台负载影响：Tauri external 64–110ms；GPUI 623–877ms（平均负载 15–65% 波动）；Rune 61–251ms / 首帧 342.8–733.7ms；未达空载定稿条件。GPUI 启动 90% 以上在 `gpui::init`/平台建窗；Rune 首帧改由第一次 `view()` 埋点，等空载窗口复测 |
+| P3-2 包体收口       | **PARTIAL**         | **Rune 第 39 轮（PDF 多文档后重建，pinned 82bf8554 / `--locked` / `--no-default-features`）**：exe 73,852,928 B（70.43 MiB）、便携 zip 28,364,587 B（27.05 MiB ≤28）、NSIS 安装器 20,967,449 B（19.996 MiB ≤20）；`verify-portable` 4/4、installer 契约 OK。**GPUI 压缩改进**：便携 zip 7-Zip Deflate `-mx=9`（29.44→28.35MB，预算 ≤32MB）、NSIS `SetCompressorDictSize 64`（21.06→20.11MB，预算 ≤24MB）；仍未达 zip ≤26MB / installer ≤20MB 目标，exe 84.01MB 在预算 ≤90MB 内；未用 `opt-level=s` 换启动。 |
 | P3-3 可访问性       | **BLOCKED（外部）** | `a11y-ime-checklist.md` 状态“未执行”；NVDA/IME 清单需真机；gate 禁止写成“已通过”                                                                                                     |
 | P3-4 发布通道       | **DONE**            | `release.yml:250` rc/灰度 tag 自动 `prerelease`，normalize 保留；GPUI/Rune 资产追加同一 Release、不进 `latest.json`；`docs/release-checklist.md` 已写通道口径与核对命令              |
 | P3-5 Tauri 内存策略 | **DONE**            | `docs/tauri-webview-memory.md`：保留 Tauri 默认壳、不 kill WebView2、GPUI/Rune 定位性能版、全树口径与重新评估触发条件                                                                |

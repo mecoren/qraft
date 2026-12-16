@@ -13,7 +13,8 @@
 | 内存字节数据流 | 通过：渲染/表单保存/标注写入/提取/合并均读活动 `pdf_bytes`，支持无路径标签 |
 | 测试 | `cargo test` **475 passed / 0 failed / 2 ignored**（+4 PDF 标签用例）；46 工具 headless 冒烟通过 |
 | 门禁 | `cargo fmt --check` 0；`cargo clippy --all-targets -- -D warnings` 0 |
-| 未复测 | release 包体/性能需在后续空载性能步骤重建后更新；不沿用旧读数 |
+| release 包体 | 2026-12-16 pinned 快照 `82bf8554` / `--locked` / `--no-default-features` 重建：exe 73,852,928 B（70.43 MiB）、便携 zip 28,364,587 B（27.05 MiB ≤28）、Setup 20,967,449 B（19.996 MiB ≤20）；`verify-portable` 4/4、installer 契约 OK |
+| 性能 | 空载复测受同机后台负载影响未定稿，读数见 `docs/performance-baseline.md`「三壳同协议 2026-12-16 复测」节 |
 
 ## 2. 实现
 
