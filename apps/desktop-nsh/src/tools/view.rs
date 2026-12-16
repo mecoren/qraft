@@ -21,7 +21,11 @@ pub fn render(entry: &'static catalog::Entry) -> AnyElement {
         .flex_1()
         .min_h(px(0.))
         .child(header(entry, &t))
-        .child(toolbar(entry.id, &spec, &session, &t));
+        .child(dynamic(move || {
+            let spec = spec::spec(entry.id);
+            let session = tools::session(entry.id);
+            toolbar(entry.id, &spec, &session, &theme::theme())
+        }));
     if !spec.options.is_empty() {
         card = card.child(config_area(entry.id, &spec, &session, &t));
     }
@@ -171,13 +175,9 @@ fn config_area(
         .gap(px(tokens::SPACE_SM))
         .px(px(tokens::SPACE_LG))
         .py(px(tokens::SPACE_MD));
+    let _ = session;
     for option in &spec.options {
-        let value = session
-            .params
-            .get(option.key)
-            .map_or(option.default, String::as_str)
-            .to_owned();
-        rows = rows.child(config_row(id, *option, &value, t));
+        rows = rows.child(config_row(id, *option, t));
     }
     view()
         .flex_shrink_0()
@@ -190,40 +190,50 @@ fn config_area(
         .into_element()
 }
 
-fn config_row(id: &'static str, option: spec::Opt, value: &str, t: &Theme) -> AnyElement {
-    let control = match option.kind {
-        spec::OptKind::Text { placeholder } => kit::small_text_field()
-            .w(px(220.))
-            .value({
-                let key = option.key;
-                let default = value.to_owned();
-                move || {
+fn config_row(id: &'static str, option: spec::Opt, t: &Theme) -> AnyElement {
+    let control: AnyElement = match option.kind {
+        spec::OptKind::Text { placeholder } => {
+            let default = option.default.to_owned();
+            kit::small_text_field()
+                .w(px(220.))
+                .value(move || {
                     tools::session(id)
                         .params
-                        .get(key)
+                        .get(option.key)
                         .cloned()
                         .unwrap_or_else(|| default.clone())
-                }
-            })
-            .on_change(move |next: &str| tools::set_param(id, option.key, next))
-            .placeholder(tr(placeholder))
-            .into_element(),
-        spec::OptKind::Seg(choices) => {
+                })
+                .on_change(move |next: &str| tools::set_param(id, option.key, next))
+                .placeholder(tr(placeholder))
+                .into_element()
+        }
+        spec::OptKind::Seg(choices) => dynamic(move || {
+            let value = tools::session(id)
+                .params
+                .get(option.key)
+                .cloned()
+                .unwrap_or_else(|| option.default.to_owned());
             let labels: Vec<(&'static str, &'static str)> = choices
                 .iter()
                 .map(|choice| (choice.value, i18n::pick(choice.zh, choice.en)))
                 .collect();
-            kit::segmented(&labels, value, move |selected| {
+            kit::segmented(&labels, &value, move |selected| {
                 tools::set_param(id, option.key, selected)
             })
             .into_element()
-        }
-        spec::OptKind::Choice(choices) => {
+        }),
+        spec::OptKind::Choice(choices) => dynamic(move || {
+            let t = theme::theme();
+            let value = tools::session(id)
+                .params
+                .get(option.key)
+                .cloned()
+                .unwrap_or_else(|| option.default.to_owned());
             let mut chips = view().flex().flex_wrap().gap(px(tokens::SPACE_XS));
             for choice in choices {
                 let selected = value == choice.value;
                 let bg = if selected {
-                    theme::mix(t.card, t.primary, 0.14)
+                    theme::mix(t.card, t.primary, 0.16)
                 } else {
                     t.muted
                 };
@@ -252,14 +262,17 @@ fn config_row(id: &'static str, option: spec::Opt, value: &str, t: &Theme) -> An
                 );
             }
             chips.into_element()
-        }
-        spec::OptKind::Bool => {
-            let checked = value == "true";
+        }),
+        spec::OptKind::Bool => dynamic(move || {
+            let checked = tools::session(id)
+                .params
+                .get(option.key)
+                .map_or(option.default == "true", |value| value == "true");
             kit::switch(checked, tr(option.label), move |enabled| {
                 tools::set_param(id, option.key, if enabled { "true" } else { "false" });
             })
             .into_element()
-        }
+        }),
     };
     view()
         .w_full()
@@ -293,7 +306,7 @@ fn workspace(
 ) -> AnyElement {
     let half = ((state::content_width() - tokens::TOOL_PANEL_PX * 2.) / 2.).max(180.);
     let left = input_panel(id, spec, session, t);
-    let right = output_panel(id, spec, session, t);
+    let right = output_panel(id, spec, t);
     h_resizable()
         .handle_class("w-[2px] bg-transparent")
         .flex_1()
@@ -341,9 +354,7 @@ fn input_panel(
     session: &tools::ToolSession,
     t: &Theme,
 ) -> AnyElement {
-    let count = session.input.chars().count();
-    let lines = session.input.lines().count();
-    let meta = format!("{count} {} · {lines} {}", tr("字符"), tr("行"));
+    let _ = session;
     let area = kit::code_area()
         .w_full()
         .h_full()
@@ -365,11 +376,20 @@ fn input_panel(
         .child(panel_header(
             tr(spec.input_label),
             Some(
-                text(meta)
-                    .text_size(px(tokens::FONT_MICRO))
-                    .font_family(tokens::FONT_MONO_FAMILY)
-                    .text_color(t.muted_foreground)
-                    .into_element(),
+                text(move || {
+                    let input = tools::session(id).input;
+                    format!(
+                        "{} {} · {} {}",
+                        input.chars().count(),
+                        tr("字符"),
+                        input.lines().count(),
+                        tr("行")
+                    )
+                })
+                .text_size(px(tokens::FONT_MICRO))
+                .font_family(crate::state::font_mono_family())
+                .text_color(t.muted_foreground)
+                .into_element(),
             ),
             t,
         ))
@@ -384,14 +404,8 @@ fn input_panel(
         .into_element()
 }
 
-fn output_panel(
-    id: &'static str,
-    spec: &spec::ToolSpec,
-    session: &tools::ToolSession,
-    t: &Theme,
-) -> AnyElement {
+fn output_panel(id: &'static str, spec: &spec::ToolSpec, t: &Theme) -> AnyElement {
     let copy_bg = t.muted;
-    let has_output = !session.output.is_empty();
     let copy = nsh_base::button()
         .h(px(22.))
         .px(px(6.))
@@ -433,15 +447,7 @@ fn output_panel(
         .min_w(px(0.))
         .flex()
         .flex_col()
-        .child(panel_header(
-            tr(spec.output_label),
-            Some(if has_output {
-                copy
-            } else {
-                view().into_element()
-            }),
-            t,
-        ))
+        .child(panel_header(tr(spec.output_label), Some(copy), t))
         .child(
             view()
                 .flex_1()

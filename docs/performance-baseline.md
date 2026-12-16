@@ -227,3 +227,22 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 
 - PR 不允许冷启动增加 >20ms(prd/17-dev-workflow.md:580)。
 - criterion / vitest bench 结果出现 >10% 退化时告警(prd/11-testing-strategy.md:368)。
+
+## 第四壳 desktop-nsh 复测（2026-12-16，背景负载 100%，启动项 PARTIAL）
+
+> 命令：`powershell -File scripts/nsh-perf.ps1 -Rounds 3 -IdleSeconds 3 -Out dist/nsh-perf.json`；
+> release exe 33,340,416 B（31.80 MiB），portable zip 13,323,417 B（12.71 MiB）。
+> 采样时 `Win32_Processor.LoadPercentage = 100`（同机 ZCode / 其它项目构建占用），
+> 启动读数不作为空载定稿；RSS / 空闲 CPU 记录供趋势参考。
+
+| 轮次 | 启动 externalMs | RSS MB | 空闲 CPU % |
+| --- | ---: | ---: | ---: |
+| 1 | 1392.7 | 73.55 | 0.087 |
+| 2 | 1602.3 | 72.91 | 0 |
+| 3 | 1319.5 | 73.29 | 0.043 |
+| 中位 | **1392.7** | **73.29** | **0.043** |
+
+- 启动 550 ms 门禁在受污染采样下未通过，记 PARTIAL；空载窗口执行
+  `scripts/nsh-perf.ps1 -Rounds 3 -Enforce` 重跑后更新本表。
+- 单进程无 WebView；RSS 低于 GPUI（约 75–85 MB）与 Argus（约 128 MB），空闲 CPU 接近 0。
+- 工具执行：46 工具 `--smoke-tools` 连续两轮 `TOTAL 46 PASS 46 FAIL 0`。
