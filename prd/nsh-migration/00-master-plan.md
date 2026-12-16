@@ -1,0 +1,108 @@
+# 00 · desktop-nsh 端到端实施计划（N0–N6）
+
+> 目标：在 `apps/desktop-nsh` 用最新 **Native Shell (nsh) 0.9.0** 与 **nsh Kit**
+> （`nsh-core 0.9.0` + `nsh-base 0.9.0`）交付 Qraft 的第四原生壳，布局与信息架构
+> 对齐 Qraft GPUI / Tauri，组件工艺、动效与运行时质量以本机 Argus 为唯一基准，
+> 功能覆盖 46 个工具并接入与 GPUI / Tauri 同构的发版流程。
+>
+> 基线：`main` `cd8f168`（三壳收官）。参考项目：`D:\DevTools\project\refproj\Argus`
+> （只读，仅作令牌 / 几何 / 动效 / 性能口径参考，不拷贝 AGPL 源码与资源）。
+> 框架样例：`D:\DevTools\project\omnipass\apps\desktop-nsh`（nsh Rust 壳编码范式）。
+
+## 0. 口径与不可变约束
+
+1. **框架**：应用只依赖 `nsh-core`、`nsh-base`（nsh Kit）、`nsh-platform-windows`
+   及业务 / 算法 crate；不引入 React、Tauri、GPUI、egui、iced、Slint、Fluent 等
+   任何其它 UI 框架或第三方组件库。
+2. **布局**：Qraft GPUI / Tauri 是内容布局真相源——1200×800 默认窗口、
+   32 px 标题栏、224 / 56 px 侧栏、欢迎页工具网格、工具页 `px-3 pt-2 pb-3` 留白、
+   7 套 Qraft 主题、中英双语。
+3. **工艺**：Argus 是组件与运行时质量基准——83 / 167 / 250 ms 节拍、
+   `ease-out / ease-enter / ease-move` 曲线、即时 hover/press 反馈、焦点环、
+   工具卡 200 ms 上浮 / 描边 / 阴影过渡、单进程无 WebView、低 RSS / 低空闲 CPU。
+4. **功能**：46 个工具 + 设置 + 扩展页全部有入口且可执行；后端 10 个工具直连
+   `qraft-core` 执行器，纯前端工具与 GPUI 共享 `apps/desktop-gpui/src/logic/`
+   纯逻辑（`#[path]` 单一源），不得用「即将推出」占位冒充实现。
+5. **数据**：复用 `%APPDATA%\cn.wait.qraft\config.json` / `history.jsonl`；
+   `prefs.json` 与 `config.json.tool_prefs.shell_ui` 双向同步，最后写入者胜出；
+   不破坏已发布字段，未知字段原样保留。
+6. **协作**：每个阶段独立分支 `nsh/nX-*` → 门禁通过 → 单行 Conventional Commits
+   → `--no-ff` 合回 `main`，保证 `main` 随时可构建运行。
+
+## 1. 阶段与原子节点
+
+| 阶段 | 节点 | 交付内容 | 验收条件（Oracle） | 预估 |
+| --- | --- | --- | --- | --- |
+| N0 基础 | N0.1 | 本计划、分支、`.goal-loop-ledger.md` 记账 | 文档入库；分支自 `main` 切出 | 0.5 h |
+| N0 基础 | N0.2 | `apps/desktop-nsh` 独立 Cargo workspace；`nsh-core/nsh-base/nsh-platform-windows = 0.9.0`；`qraft-core`/`qraft-runtime` 路径依赖 | `cargo metadata` 确认 nsh 0.9.0；`cargo check` 退出 0 | 1.5 h |
+| N0 基础 | N0.3 | 目录单一源：`#[path]` 复用 GPUI `catalog/generated.rs` 与 `i18n/generated`；`scripts/gen-nsh-catalog` 口径说明 | 目录 48 条（46 工具 + 2 特殊页），中英齐全 | 0.5 h |
+| N0 基础 | N0.4 | 主题（7 套 Qraft 调色板 + 明暗 + 自定义强调色）、令牌、动效常量、自绘 nsh Kit 基座 | 主题 / 令牌 / 动效单测通过；颜色端点精确 | 1.5 h |
+| N0 基础 | N0.5 | 入口 `main.rs`、`--smoke` / `--list-tools` / `--version` CLI；基础窗口可启动 | debug build 退出 0；`--list-tools` 输出 46；`--smoke` 退出 0 | 1 h |
+| N1 壳层 | N1.1 | 32 px 自绘标题栏：Logo + Qraft + 当前工具名 + popout 占位 + 原生窗控 + 拖拽/双击 | 启动截图核对高度与居中；拖动/最大化正常 | 1.5 h |
+| N1 壳层 | N1.2 | 224 / 56 px 侧栏：所有工具、固定编辑器、8 分类、收藏、最近、搜索、底部扩展/设置/关于；折叠态 rail | 搜索过滤、分类展开、收藏切换、最近置顶可用；键盘可达 | 2.5 h |
+| N1 壳层 | N1.3 | 欢迎页：Hero、4 KPI、最近/收藏、分类工具卡网格、反馈栏；窗口 <1024 两列 KPI | 空收藏/最近隐藏；窗口尺寸变化列数正确 | 2 h |
+| N1 壳层 | N1.4 | 全局浮层：命令面板（Ctrl+K/Ctrl+P）、全局搜索（Ctrl+Shift+F）、设置（7 主题/语言/字体/动效/数据）、关于、历史、扩展 | 浮层焦点/关闭/Esc 可用；设置即时生效并持久化 | 3 h |
+| N1 壳层 | N1.5 | 快捷键表、Toast、空态、焦点环、工具卡 200 ms 动效、减少动效开关 | 快捷键冒烟；减少动效下动画静止；Toast 5 s 消失 | 1.5 h |
+| N2 引擎 | N2.1 | 工具会话 store：按 toolId 保留输入/输出/配置；执行状态、错误、耗时；复制/清空/撤销 | 切换工具保留会话；执行中重复触发被拒绝 | 1.5 h |
+| N2 引擎 | N2.2 | `ToolService`：Tokio runtime + `qraft_core::ToolExecutor`，超时/取消/panic 隔离；历史写 `history.jsonl` | 10 个 backend tool 直连执行通过；历史落盘 | 1 h |
+| N2 引擎 | N2.3 | 工具页标准布局：配置栏（caption 行）+ 左右分栏（输入/输出或参数/结果）+ 空态双向居中 | 46 工具共享布局契约；小输入可用 | 1.5 h |
+| N2 引擎 | N2.4 | 首批核心工具：Base64、JSON、文本处理、哈希、UUID/ULID/NanoID、Password、Lorem、HMAC、Regex、Timestamp、Color、JWT、TOML、Basic Auth、HTML、GZip | 每工具样例输入输出断言通过 | 3 h |
+| N3 覆盖 | N3.1 | 编解码/格式化/生成器补齐：证书解码、公钥解析、XML/YAML/SQL 格式化、XSD、OTP、AES、Cron | 每工具样例输出 / 错误分支断言 | 3 h |
+| N3 覆盖 | N3.2 | 转换器补齐：IPv4 子网、IP 解析、JSON↔CSV、JSON 表格、进制转换、颜色转换 | 样例断言 + 空输入提示 | 2 h |
+| N3 覆盖 | N3.3 | 文本/编辑器：比较、列表比对、重复行、目录分析（backend）、文本编辑器（本地文件打开/保存）、Markdown 预览/导出、PDF 文本/元数据/提取/合并、Office 读取/导出 | 文件选择器路径授权后可读写；文档工具样例可读 | 4 h |
+| N3 覆盖 | N3.4 | 图像 / 媒体：图片元数据、图片转换、PNG 压缩、色盲模拟、二维码编解码、视频转 GIF（支持格式明示） | 图片样例往返成功；错误清晰 | 3 h |
+| N3 覆盖 | N3.5 | 46 工具 release 冒烟：`--smoke-tools` 逐工具执行，FAIL 0；两轮复跑 | `TOTAL 46 FAIL 0` ×2 | 1 h |
+| N4 平台 | N4.1 | `prefs.json` + `config.json.tool_prefs.shell_ui` 双向同步，兼容已发布数据；7 主题 + 自定义强调色；中英切换 | 往返 / 冲突时间戳用例通过；重开窗口还原 | 2 h |
+| N4 平台 | N4.2 | 窗口状态记忆（位置/尺寸/最大化）、单实例、`--fps` 帧统计、更新检查（GitHub latest.json，只读校验） | 重启还原窗口；第二实例退出；无遥测 | 2 h |
+| N4 平台 | N4.3 | 字体/字号/字重档位、剪贴板复制、文件打开/保存/拖入路径校验 | 设置变更即时生效；敏感内容不落盘 | 1.5 h |
+| N5 发版 | N5.1 | `scripts/bump-version.sh` 纳入 `apps/desktop-nsh/Cargo.toml`；版本 7 处一致校验 | bump 干跑/校验通过；`verify-release-tag` 覆盖 nsh | 1 h |
+| N5 发版 | N5.2 | `scripts/package-nsh-portable.mjs`：exe + 便携 zip + `latest-nsh.json` + `SHA256SUMS.txt`；Windows NSIS 安装器契约 | release 产物齐全；哈希重算通过 | 2 h |
+| N5 发版 | N5.3 | `.github/workflows/ci-nsh.yml`（fmt/clippy/test/parity + Windows 构建 + 工具冒烟）、`release-nsh.yml`（tag 校验 + 便携包 + 安装器 + SHA256 + 草稿 Release） | YAML 解析通过；本地等价脚本全绿 | 2 h |
+| N5 发版 | N5.4 | `prd/nsh-migration/01-release-process.md`：版本、构建、多平台、验收、rc 灰度、正式发布、回滚；`02-alignment-report.md` 常态化对标口径 | 文档与脚本 / workflow 逐项对应 | 1 h |
+| N6 验证 | N6.1 | `scripts/check-nsh-parity.mjs`：版本、目录 46/46、禁第三方 UI、双语、布局/动效常量、发版资产、CI 接线、能力边界 | 报告 PASS，退出 0 | 1.5 h |
+| N6 验证 | N6.2 | 性能脚本 `scripts/nsh-perf.ps1` + 基线：启动、RSS、空闲 CPU、输入延迟；与 GPUI / Argus 同机对照 | 3 轮记录；门禁阈值通过 | 2 h |
+| N6 验证 | N6.3 | 全量门禁：nsh fmt/clippy/test/release、根 workspace cargo、前端 prettier/lint/typecheck/test、文档账本、两轮冒烟；清理临时文件；提交合并 | 所有检查退出 0，报告落盘 | 2 h |
+
+## 2. 预估总工期
+
+约 **44–50 小时**（单人连续开发口径）；本次自动化执行按 N0→N6 顺序推进，
+每个阶段完成即提交并合入 `main`。实际耗时与偏差在各阶段完成时回填到
+`03-verification-log.md` 与 `.goal-loop-ledger.md`。
+
+## 3. 验证命令（本地等价 CI）
+
+```bash
+# nsh 壳
+cd apps/desktop-nsh
+cargo fmt -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked
+./target/release/qraft-nsh.exe --smoke
+./target/release/qraft-nsh.exe --smoke-tools
+node scripts/check-parity.mjs 2>/dev/null || true
+
+# 仓库根（后端 workspace）
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --locked
+
+# 前端全量
+cd apps/desktop
+pnpm prettier --check "src/**/*.{ts,tsx,css}"
+pnpm lint
+pnpm typecheck
+pnpm test
+
+# 对齐与发版门禁
+node scripts/check-nsh-parity.mjs
+node scripts/verify-release-tag.mjs v<ver> --skip-git
+node scripts/check-nsh-release-assets.mjs dist-nsh
+```
+
+## 4. 能力边界登记规则
+
+任何无法在 nsh 壳中与 GPUI / Tauri 100% 等价的能力（例如浏览器级 WYSIWYG、
+Monaco LSP、系统安装器签名、非 Windows 平台）必须登记在
+`prd/nsh-migration/02-alignment-report.md` 的「已登记边界」表中，注明原因、
+替代路径与验收口径；**不得静默缺失，也不得用假 UI 冒充完成**。
