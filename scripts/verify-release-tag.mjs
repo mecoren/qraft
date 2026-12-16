@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 发版 tag 前置校验：tag ↔ 6 处版本来源 ↔ 双更新日志 ↔ main 分支。
+ * 发版 tag 前置校验：tag ↔ 7 处版本来源 ↔ 双更新日志 ↔ main 分支。
  *
  * 用法：
  *   node scripts/verify-release-tag.mjs v0.3.8
@@ -66,6 +66,7 @@ const versions = {
   ),
   'apps/desktop-gpui/Cargo.toml': cargoVersion('apps/desktop-gpui/Cargo.toml', 'package'),
   'apps/desktop-rune/Cargo.toml': cargoVersion('apps/desktop-rune/Cargo.toml', 'package'),
+  'apps/desktop-nsh/Cargo.toml': cargoVersion('apps/desktop-nsh/Cargo.toml', 'package'),
 };
 
 const mismatched = Object.entries(versions).filter(([, value]) => value !== version);
@@ -133,5 +134,5 @@ if (!skipGit) {
 }
 
 console.log(
-  `✓ ${tag}：6 处版本一致，双更新日志齐全${skipGit ? '' : '，tag 在 origin/main'}`,
+  `✓ ${tag}：7 处版本一致，双更新日志齐全${skipGit ? '' : '，tag 在 origin/main'}`,
 );

@@ -1,0 +1,78 @@
+#!/usr/bin/env node
+/**
+ * desktop-nsh 发布资产校验：重算 SHA256SUMS.txt 中每个文件并核对 latest-nsh.json。
+ *
+ * 用法：node scripts/check-nsh-release-assets.mjs --dir dist/nsh
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const argv = process.argv.slice(2);
+const dirIndex = argv.indexOf('--dir');
+const dir = resolve(root, dirIndex === -1 ? 'dist/nsh' : argv[dirIndex + 1]);
+
+if (!existsSync(dir)) {
+  console.error(`目录不存在：${dir}`);
+  process.exit(1);
+}
+
+const sumsPath = join(dir, 'SHA256SUMS.txt');
+const manifestPath = join(dir, 'latest-nsh.json');
+if (!existsSync(sumsPath)) {
+  console.error('缺少 SHA256SUMS.txt');
+  process.exit(1);
+}
+if (!existsSync(manifestPath)) {
+  console.error('缺少 latest-nsh.json');
+  process.exit(1);
+}
+
+const failures = [];
+const listed = new Set();
+for (const line of readFileSync(sumsPath, 'utf8').split(/\r?\n/)) {
+  const trimmed = line.trim();
+  if (!trimmed) continue;
+  const match = trimmed.match(/^([0-9a-f]{64})\s+(.+)$/i);
+  if (!match) {
+    failures.push(`非法行：${trimmed}`);
+    continue;
+  }
+  const [, expected, name] = match;
+  listed.add(name);
+  const file = join(dir, name);
+  if (!existsSync(file)) {
+    failures.push(`缺少文件：${name}`);
+    continue;
+  }
+  const actual = createHash('sha256').update(readFileSync(file)).digest('hex');
+  if (actual !== expected.toLowerCase()) failures.push(`${name} 哈希不匹配`);
+}
+
+for (const required of ['qraft-nsh.exe', 'latest-nsh.json']) {
+  if (!listed.has(required)) failures.push(`SHA256SUMS 未登记 ${required}`);
+}
+if (![...listed].some((name) => /^Qraft-NSH-.*-Windows-x64\.zip$/.test(name))) {
+  failures.push('缺少便携 zip');
+}
+
+const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+const platform = manifest.platforms?.['windows-x86_64'];
+if (!platform) {
+  failures.push('latest-nsh.json 缺少 windows-x86_64');
+} else {
+  const exe = join(dir, 'qraft-nsh.exe');
+  if (existsSync(exe)) {
+    const sha = createHash('sha256').update(readFileSync(exe)).digest('hex');
+    if (platform.sha256 !== sha) failures.push('manifest sha256 与 exe 不一致');
+    if (platform.size !== statSync(exe).size) failures.push('manifest size 与 exe 不一致');
+  }
+}
+
+if (failures.length > 0) {
+  for (const failure of failures) console.error(`FAIL ${failure}`);
+  process.exit(1);
+}
+console.log(`PASS nsh release assets: ${[...listed].map((name) => basename(name)).join(', ')}`);
