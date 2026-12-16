@@ -119,7 +119,23 @@ writeFileSync(
 const delay = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 const archiveReady = () => existsSync(archive) && statSync(archive).size > 1_000_000;
 
-/** Windows 的 Compress-Archive 读取刚复制的 exe 时可能被 Defender 占用，重试。 */
+/** 定位 7-Zip：标准 zip（Deflate -mx=9）比 Compress-Archive 省约 1 MB。 */
+function findSevenZip() {
+  const found = spawnSync('where', ['7z'], { encoding: 'utf8' });
+  if (found.status === 0) {
+    const first = found.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
+    if (first && existsSync(first)) return first;
+  }
+  return [
+    'C:/Program Files/7-Zip/7z.exe',
+    'C:/Program Files (x86)/7-Zip/7z.exe',
+  ].find((candidate) => existsSync(candidate)) ?? null;
+}
+
+/** Windows 压缩：优先 7-Zip Deflate，失败回退 Compress-Archive / tar（Defender 可能短暂锁定 exe）。 */
 async function zipWithPowerShell() {
   const quote = (value) => value.replace(/'/g, "''");
   for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -128,6 +144,16 @@ async function zipWithPowerShell() {
       console.warn(`打包第 ${attempt + 1} 次尝试（文件可能被扫描占用）`);
     }
     rmSync(archive, { force: true });
+    const sevenZip = findSevenZip();
+    if (sevenZip) {
+      const archiveResult = spawnSync(
+        sevenZip,
+        ['a', '-tzip', '-mx=9', '-mm=Deflate', '-bso0', '-bsp0', '-y', archive, '.'],
+        { cwd: stage, stdio: 'ignore' },
+      );
+      if (archiveResult.status === 0 && archiveReady()) return true;
+      rmSync(archive, { force: true });
+    }
     const ps = spawnSync(
       'powershell',
       [
