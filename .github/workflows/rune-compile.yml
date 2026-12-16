@@ -60,7 +60,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Windows'
         shell: bash
         working-directory: apps/desktop-rune
-        run: cargo build --release --locked
+        run: cargo build --release --locked --no-default-features
 
       - name: Package and verify portable (tag only)
         if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Windows'

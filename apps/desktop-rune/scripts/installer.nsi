@@ -20,6 +20,9 @@
 Unicode true
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
+; NSIS defaults to an 8 MB LZMA dictionary; 64 MB cuts the installer by ~0.8 MB
+; (128 MB exceeds 32-bit makensis' deflateInit limit). Unpacking needs ~64 MB RAM.
+SetCompressorDictSize 64
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"

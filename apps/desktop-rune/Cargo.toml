@@ -11,13 +11,35 @@ publish = false
 name = "qraft-rune"
 path = "src/main.rs"
 
+[features]
+default = ["tooling"]
+# Rune 的 headless 工具（--snap / --scene / --tree / --script，约 3.5 MB exe）：测试与开发构建默认启用；
+# 发布构建用 `--no-default-features`（debug 构建始终带 tooling，不受此开关影响）。
+tooling = ["rune/tooling"]
+
 [workspace]
 members = ["."]
 
 [dependencies]
 # Rune is pre-release: the workspace keeps one pinned local snapshot and mirrors its
 # `[patch.crates-io]` block below (Cargo does not inherit patches from a dependency).
-rune = { path = "../../../.refs/rune/crates/rune", features = ["tooling"] }
+# 关闭默认特性里的 embedded-fonts（Inter 三档约 1.25 MB）：本壳在启动时注入系统字体栈
+# （Segoe UI Variable Text / Microsoft YaHei UI / Cascadia Code），不依赖内嵌回退字体。
+# 其余默认特性逐项保留，与上游 default 列表等价（见 rune Cargo.toml 的 [features]）。
+rune = { path = "../../../.refs/rune/crates/rune", default-features = false, features = [
+    "accessibility",
+    "dbus",
+    "hunspell",
+    "jspi",
+    "macos-media",
+    "metal-backend",
+    "png",
+    "svg",
+    "wayland-csd-frame",
+    "wayland-csd-title",
+    "web-video",
+    "x11",
+] }
 rune-kit = { path = "../../../.refs/rune/crates/rune-kit", features = [
     "markdown",
     "mermaid",

@@ -18,7 +18,7 @@
 | P1-1 GPUI popout 回写 | **DONE**            | `cargo test popout_edit_survives_close_and_restores_main_view` 1 passed；共享 `ToolView` 实体，关闭后内容与实体 ID 保持                                                                                                                             |
 | P1-2 Rune popout 同步 | **DONE**            | `SYNC_SLOT` 共享状态槽 + epoch/origin 防回环；节流 400ms→80ms；`cargo test sync_` 4 passed                                                                                                                                                          |
 | P1-3 编辑器小缺口     | **BLOCKED（上游）** | GPUI 缩进参考线/折叠已有，Minimap/吸顶被 `gpui-component` 无滚动/绘制 API 阻断（设置项标注“暂未生效”）；Rune `rune-kit CodeEditor` 无绘制钩子，Minimap/参考线无法在壳内实现                                                                         |
-| P1-4 Rune Office 写回 | **PARTIAL**         | xlsx 单元格点击编辑、覆盖层合并、另存 `<stem>-edited.xlsx`、导出含编辑；docx 段落写回沿用；`cargo test office_export` 5 passed（含 xlsx 往返、短行补列、只改目标表）。**docx 表格单元格写回未做**；无真实 golden 样本入库，用 export→parse 往返替代 |
+| P1-4 Rune Office 写回 | **PARTIAL**         | xlsx 单元格点击编辑、覆盖层合并、另存 `<stem>-edited.xlsx`、导出含编辑；截断工作表只读（第 37 轮对齐 GPUI `editable = !truncated`，`truncated_sheet_rejects_cell_edit`）；docx 段落写回与 GPUI 共用 `office_edit.rs`；`cargo test office_export` 5 passed（含 xlsx 往返、短行补列、只改目标表）。**docx 表格结构化编辑两壳都没有**（`office_edit.rs` 只扁平化段落文本），不再算 Rune 单侧缺口；无真实 golden 样本入库，用 export→parse 往返替代 |
 | P1-5 视觉回归 RMSE    | **PARTIAL**         | `scripts/check-visual-rmse.ps1` + `-SelfTest`（same=0% / diff=6.25% / masked=0%）+ CI self-test；真实基线矩阵未生成：截图按 AGENTS 不入库，需固定机器/缩放本地或自托管 runner 执行                                                                  |
 
 ## P2：文档保真与平台
@@ -27,15 +27,15 @@
 | ------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | P2-1 Office 版式还原            | **NON-GOAL（书面）** | GPUI 已经用户确认不做（`prd/gpui-migration/38-round21-completion-plan.md:56`）；Rune 在 `prd/rune-migration/19-round32-plan.md:170` 登记为独立立项。两壳保留“简化网格/段落”口径，不声称版式对齐 |
 | P2-2 Markdown WYSIWYG/完整 HTML | **NON-GOAL（书面）** | GPUI `04-capability-decision-table.md:17`、`07-editor-parity-plan.md:38`；Rune `01-acceptance.md:109,273`。现状为源码 + 受限预览，明确不使用“已对齐”描述                                        |
-| P2-3 PDF 签名域/多文档          | **PARTIAL**          | GPUI：`FieldKind::Signature` 只读识别（不参与写回，`cargo test pdf_form` 6 passed）；多文档标签/关闭确认/合并全部/提取新标签已落地（`pdf_editor.rs`，第 32 轮，中键关闭/键盘切换未做）。Rune 表单尚无签名域识别、仍为单文档。 |
+| P2-3 PDF 签名域/多文档          | **PARTIAL**          | 签名域已完成（第 37 轮）：Rune 以 `#[path]` 复用 `pdf_form.rs` / `pdf_overlay.rs` / `pdf_edit.rs`，删除自研 940 行 `pdf_edit.rs`；签名/按钮域只读识别、`/Ff` 继承、只写变更域、逐域错误、页码范围提取与 GPUI 同一实现（GPUI `FieldKind::Signature` 只读识别，`cargo test pdf_form` 6 passed）。多文档：GPUI 标签栏/关闭确认/合并全部/提取新标签已落地（`pdf_editor.rs`，第 32 轮，含键盘切换、中键关闭、ARIA 与自动滚入）；Rune 仍为单文档。 |
 | P2-4 平台矩阵                   | **BLOCKED（外部）**  | GPUI macOS/Linux 仅 CI 编译（`cross-platform-checklist.md` 未执行）；Rune 只发 Windows x64（`package.mjs` 非 Windows 拒绝）；签名/公证缺证书                                                    |
 
 ## P3：性能与产品化
 
 | 项                  | 状态                | 证据 / 说明                                                                                                                                                                          |
 | ------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| P3-1 冷启动收口     | **PARTIAL**         | GPUI 同协议外部可见中位 373ms（目标 ≤250ms），首帧 346ms；瓶颈在 `gpui::init`/平台建窗。Rune 首帧埋点已修正为第一次 `view()`，新二进制在污染环境复测 464.7–1067ms（空闲 CPU 59–78%，不复用），需空载复跑 |
-| P3-2 包体收口       | **PARTIAL**         | GPUI 安装器 19.96MB（目标 ≤20 达标）、便携 zip 27.86MB（目标 ≤26 未达）；Rune zip 30.04MB（目标 ≤28 未达）；GPUI 已有 60MB/550ms 权衡实验，未用 `opt-level=s` 换启动                 |
+| P3-1 冷启动收口     | **PARTIAL**         | GPUI 同协议外部可见中位 373ms（目标 ≤250ms），首帧 346ms；瓶颈在 `gpui::init`/平台建窗。Rune 首帧埋点已修正为第一次 `view()`；第 38 轮排除 tooling 后受污染采样 firstFrame 中位 479.5ms（同机 CPU ~50%、6 个构建进程，空闲 CPU 中位 4.37%、第三轮 0.16%），需空载复跑定稿 |
+| P3-2 包体收口       | **PARTIAL**         | **Rune 达标（第 38 轮）**：exe 73,591,296 B（70.18 MiB）、便携 zip 28,306,870 B（27.0 MiB，目标 ≤28）、NSIS 安装器 20,923,763 B（19.95 MiB，目标 ≤20）；措施为发布构建 `--no-default-features` 排除 `tooling`（约 3.5MB）、裁 `embedded-fonts`、zip 7-Zip Deflate `-mx=9`、NSIS LZMA 字典 64MB。GPUI 安装器 19.96MB 达标、便携 zip 27.86MB（目标 ≤26 未达）；GPUI 已有 60MB/550ms 权衡实验，未用 `opt-level=s` 换启动 |
 | P3-3 可访问性       | **BLOCKED（外部）** | `a11y-ime-checklist.md` 状态“未执行”；NVDA/IME 清单需真机；gate 禁止写成“已通过”                                                                                                     |
 | P3-4 发布通道       | **DONE**            | `release.yml:250` rc/灰度 tag 自动 `prerelease`，normalize 保留；GPUI/Rune 资产追加同一 Release、不进 `latest.json`；`docs/release-checklist.md` 已写通道口径与核对命令              |
 | P3-5 Tauri 内存策略 | **DONE**            | `docs/tauri-webview-memory.md`：保留 Tauri 默认壳、不 kill WebView2、GPUI/Rune 定位性能版、全树口径与重新评估触发条件                                                                |

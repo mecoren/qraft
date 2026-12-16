@@ -56,7 +56,15 @@ pub mod office_export;
 pub mod password;
 #[path = "../../desktop-gpui/src/logic/pdf.rs"]
 pub mod pdf;
+/// PDF 页面提取 / 合并 / 页码范围解析（与 GPUI / Tauri 同一实现）。
+#[path = "../../desktop-gpui/src/logic/pdf_edit.rs"]
 pub mod pdf_edit;
+/// PDF 表单域读写（与 GPUI / Tauri 同一实现）。
+#[path = "../../desktop-gpui/src/logic/pdf_form.rs"]
+pub mod pdf_form;
+/// PDF 叠加标注（与 GPUI / Tauri 同一实现）。
+#[path = "../../desktop-gpui/src/logic/pdf_overlay.rs"]
+pub mod pdf_overlay;
 /// PNG 有损量化（本壳自研，与 Tauri 中位切分同算法）。
 pub mod png_quant;
 #[path = "../../desktop-gpui/src/logic/regex_lab.rs"]

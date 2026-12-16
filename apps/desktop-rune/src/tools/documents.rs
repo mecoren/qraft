@@ -11,7 +11,7 @@ use crate::app::QraftApp;
 use crate::i18n::{Lang, bi};
 #[cfg(test)]
 use crate::logic::markdown;
-use crate::logic::{office, pdf};
+use crate::logic::{office, pdf, pdf_edit, pdf_form, pdf_overlay};
 use crate::tools::ToolState;
 
 /// 已解析的文档。
@@ -139,6 +139,10 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
         state.pdf_generation = state.pdf_generation.wrapping_add(1);
         state.pdf_overlays.clear();
         state.pdf_overlay_draft = None;
+        state.pdf_range = TextEdit::new("");
+        state.pdf_form_fields.clear();
+        state.pdf_form_values.clear();
+        state.pdf_form_edits.clear();
         state.pdf_edit_status = None;
         state.sheet_index = 0;
         state.slide_index = 0;
@@ -161,29 +165,22 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
                 match result {
                     Ok((document, bytes_len, extras)) => {
                         let is_pdf = matches!(document, LoadedDocument::Pdf(_));
+                        state.pdf_page_sizes = match &document {
+                            LoadedDocument::Pdf(doc) => doc.page_sizes.clone(),
+                            LoadedDocument::Office(_) => Vec::new(),
+                        };
                         state.document = Some(document);
                         state.document_bytes = bytes_len;
                         state.error = None;
                         state.page_index = 0;
                         state.sheet_index = 0;
                         state.slide_index = 0;
-                        state.pdf_page_sizes = extras.page_sizes;
                         state.pdf_form_fields = extras.form_fields;
-                        state.pdf_form_values = state
-                            .pdf_form_fields
-                            .iter()
-                            .map(|field| (field.name.clone(), field.value.clone()))
-                            .collect();
+                        state.pdf_form_values = pdf_form::initial_values(&state.pdf_form_fields);
                         state.pdf_form_edits = state
                             .pdf_form_fields
                             .iter()
-                            .filter(|field| {
-                                matches!(
-                                    field.kind,
-                                    crate::logic::pdf_edit::FieldKind::Text
-                                        | crate::logic::pdf_edit::FieldKind::Choice
-                                )
-                            })
+                            .filter(|field| matches!(field.kind, pdf_form::FieldKind::Text))
                             .map(|field| (field.name.clone(), TextEdit::new(field.value.clone())))
                             .collect();
                         let continuous = state.pdf_continuous && is_pdf;
@@ -217,11 +214,10 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
 }
 
 /// 后台线程里的读取与解析。
-/// 文档加载附带的 PDF 编辑元数据（页面尺寸 / 表单域）。
+/// 文档加载附带的 PDF 表单域（页面尺寸取自 `PdfDoc::page_sizes`）。
 #[derive(Default)]
 struct LoadedExtras {
-    page_sizes: Vec<(f32, f32)>,
-    form_fields: Vec<crate::logic::pdf_edit::FormField>,
+    form_fields: Vec<pdf_form::FormField>,
 }
 
 fn load_for(
@@ -241,9 +237,7 @@ fn load_for(
     let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if tool_id == "pdf_editor" {
             let parsed = load_pdf(&bytes, lang).map(LoadedDocument::Pdf)?;
-            extras.page_sizes = crate::logic::pdf_edit::page_sizes(&bytes).unwrap_or_default();
-            extras.form_fields =
-                crate::logic::pdf_edit::extract_form_fields(&bytes).unwrap_or_default();
+            extras.form_fields = pdf_form::extract_fields(&bytes).unwrap_or_default();
             Ok(parsed)
         } else {
             load_office(&bytes, extension, lang).map(LoadedDocument::Office)
@@ -680,7 +674,7 @@ pub fn split_pdf_current_page(app: &mut QraftApp, tx: &mut Tx) {
             return;
         }
     };
-    let split = match crate::logic::pdf_edit::extract_pages(&bytes, &[page]) {
+    let split = match pdf_edit::extract_pages(&bytes, &[page]) {
         Ok(bytes) => bytes,
         Err(error) => {
             app.notify_error(bi(lang, "拆分失败", "Split failed").to_string(), error);
@@ -702,6 +696,74 @@ pub fn split_pdf_current_page(app: &mut QraftApp, tx: &mut Tx) {
             return;
         };
         match std::fs::write(&out_path, &split) {
+            Ok(()) => app.notify(
+                bi(lang, "已提取", "Extracted").to_string(),
+                out_path.display().to_string(),
+            ),
+            Err(error) => app.notify_error(
+                bi(lang, "写入失败", "Write failed").to_string(),
+                error.to_string(),
+            ),
+        }
+    });
+}
+
+/// 按页码范围提取页为新 PDF（空范围表示全部页；`1-3,5,8-`）。
+pub fn extract_pdf_pages(app: &mut QraftApp, tx: &mut Tx) {
+    let lang = app.lang;
+    let Some(state) = app.tools.get("pdf_editor") else {
+        return;
+    };
+    let Some(path) = state.file.clone() else {
+        app.notify_error(
+            bi(lang, "提取失败", "Extract failed").to_string(),
+            bi(lang, "请先打开 PDF", "Open a PDF first").to_string(),
+        );
+        return;
+    };
+    let Some(LoadedDocument::Pdf(doc)) = state.document.as_ref() else {
+        return;
+    };
+    let page_count = doc.page_count;
+    let Ok(pages) = pdf_edit::parse_page_range(&state.pdf_range.text, page_count) else {
+        app.notify_error(
+            bi(lang, "页码范围无效", "Invalid page range").to_string(),
+            bi(lang, "示例：1-3,5,8-", "Example: 1-3,5,8-").to_string(),
+        );
+        return;
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            app.notify_error(
+                bi(lang, "提取失败", "Extract failed").to_string(),
+                error.to_string(),
+            );
+            return;
+        }
+    };
+    let extracted = match pdf_edit::extract_pages(&bytes, &pages) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            app.notify_error(bi(lang, "提取失败", "Extract failed").to_string(), error);
+            return;
+        }
+    };
+    let stem = path.file_stem().map_or_else(
+        || "document".to_string(),
+        |stem| stem.to_string_lossy().to_string(),
+    );
+    let options = FileDialogOptions {
+        title: bi(lang, "提取页为新 PDF", "Extract pages as PDF").to_string(),
+        file_name: Some(format!("{stem}-pages.pdf")),
+        ..FileDialogOptions::default()
+    }
+    .filter("PDF document", &["pdf"]);
+    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+        let Ok(Some(out_path)) = result else {
+            return;
+        };
+        match std::fs::write(&out_path, &extracted) {
             Ok(()) => app.notify(
                 bi(lang, "已提取", "Extracted").to_string(),
                 out_path.display().to_string(),
@@ -746,7 +808,7 @@ pub fn merge_pdf_files(app: &mut QraftApp, tx: &mut Tx) {
                 }
             }
         }
-        let merged = match crate::logic::pdf_edit::merge_documents(&documents) {
+        let merged = match pdf_edit::merge_documents(&documents) {
             Ok(bytes) => bytes,
             Err(error) => {
                 app.notify_error(bi(lang, "合并失败", "Merge failed").to_string(), error);
@@ -840,11 +902,22 @@ fn write_pdf(app: &mut QraftApp, tx: &mut Tx, bytes: Vec<u8>, saved_label: &'sta
 }
 
 /// 保存 PDF 表单值（写 `/V` + `NeedAppearances`）。
+///
+/// 只提交相对载入值发生变化的域（对齐 GPUI `changed_form_values`），避免未触碰的
+/// 下拉/单选把原值清空；写入后按新字节刷新表单面板的初始值。
 pub fn save_pdf_form(app: &mut QraftApp, tx: &mut Tx) {
     let values = pdf_form_values(app);
     let Some(state) = app.tools.get("pdf_editor") else {
         return;
     };
+    let initial = pdf_form::initial_values(&state.pdf_form_fields);
+    let changed: std::collections::BTreeMap<String, String> = values
+        .into_iter()
+        .filter(|(name, value)| initial.get(name).is_some_and(|base| base != value))
+        .collect();
+    if changed.is_empty() {
+        return;
+    }
     let Some(path) = state.file.clone() else {
         app.notify_error(
             bi(app.lang, "请先打开 PDF", "Open a PDF first").to_string(),
@@ -862,12 +935,14 @@ pub fn save_pdf_form(app: &mut QraftApp, tx: &mut Tx) {
             return;
         }
     };
-    match crate::logic::pdf_edit::apply_form_values(&bytes, &values) {
-        Ok(updated) => {
+    match pdf_form::apply_values(&bytes, &changed) {
+        Ok(outcome) => {
             if let Some(state) = app.tools.get_mut("pdf_editor") {
-                state.pdf_form_values = values;
+                refresh_form_state(state, &outcome.bytes);
+                state.pdf_edit_status =
+                    (!outcome.errors.is_empty()).then(|| outcome.errors.join("; "));
             }
-            write_pdf(app, tx, updated, "表单已保存");
+            write_pdf(app, tx, outcome.bytes, "表单已保存");
         }
         Err(error) => {
             if let Some(state) = app.tools.get_mut("pdf_editor") {
@@ -879,6 +954,18 @@ pub fn save_pdf_form(app: &mut QraftApp, tx: &mut Tx) {
             );
         }
     }
+}
+
+/// 按 PDF 字节重建表单面板的域、初始值与文本输入模型。
+fn refresh_form_state(state: &mut ToolState, bytes: &[u8]) {
+    state.pdf_form_fields = pdf_form::extract_fields(bytes).unwrap_or_default();
+    state.pdf_form_values = pdf_form::initial_values(&state.pdf_form_fields);
+    state.pdf_form_edits = state
+        .pdf_form_fields
+        .iter()
+        .filter(|field| matches!(field.kind, pdf_form::FieldKind::Text))
+        .map(|field| (field.name.clone(), TextEdit::new(field.value.clone())))
+        .collect();
 }
 
 /// 把已放置标注写入 PDF 页面内容流。
@@ -907,13 +994,15 @@ pub fn write_pdf_overlays(app: &mut QraftApp, tx: &mut Tx) {
             return;
         }
     };
-    match crate::logic::pdf_edit::apply_overlays(&bytes, &overlays) {
-        Ok(updated) => {
+    match pdf_overlay::apply_overlays(&bytes, &overlays) {
+        Ok(outcome) => {
             if let Some(state) = app.tools.get_mut("pdf_editor") {
                 state.pdf_overlays.clear();
                 state.pdf_overlay_draft = None;
+                state.pdf_edit_status =
+                    (!outcome.errors.is_empty()).then(|| outcome.errors.join("; "));
             }
-            write_pdf(app, tx, updated, "标注已写入");
+            write_pdf(app, tx, outcome.bytes, "标注已写入");
         }
         Err(error) => {
             if let Some(state) = app.tools.get_mut("pdf_editor") {
@@ -930,7 +1019,7 @@ pub fn write_pdf_overlays(app: &mut QraftApp, tx: &mut Tx) {
 /// 在当前页放置一条标注（归一化坐标）。
 pub fn add_pdf_overlay(
     app: &mut QraftApp,
-    kind: crate::logic::pdf_edit::OverlayKind,
+    kind: pdf_overlay::OverlayKind,
     x: f32,
     y: f32,
     width: f32,
@@ -939,22 +1028,26 @@ pub fn add_pdf_overlay(
     let Some(state) = app.tools.get_mut("pdf_editor") else {
         return;
     };
-    let page = state.page_index;
+    let page = u32::try_from(state.page_index + 1).unwrap_or(1);
+    let page_width = state
+        .pdf_page_sizes
+        .get(state.page_index)
+        .map_or(612.0, |size| size.0)
+        .max(1.0);
     let text = state.pdf_overlay_text.text.clone();
     let clamped = |value: f32| value.clamp(0.0, 1.0);
     let width = width.clamp(0.01, 1.0 - clamped(x));
     let height = height.clamp(0.01, 1.0 - clamped(y));
-    state.pdf_overlays.push(crate::logic::pdf_edit::Overlay {
-        kind,
-        page,
-        x: clamped(x),
-        y: clamped(y),
-        width,
-        height,
-        text,
-        color: crate::logic::pdf_edit::default_color(kind).to_string(),
-        font_size: 14.0,
-    });
+    state.pdf_overlay_seq = state.pdf_overlay_seq.wrapping_add(1);
+    let id = format!("mark-{}", state.pdf_overlay_seq);
+    let mut item = pdf_overlay::OverlayItem::new(id, kind, page, clamped(x), clamped(y));
+    item.text = text;
+    item.width = Some(width);
+    item.height = Some(height);
+    // 共享逻辑以“相对页宽”的字号写入（pt = font_size × 页宽），这里保持 14pt。
+    item.font_size = Some((14.0 / page_width).clamp(0.001, 0.5));
+    item.color = Some(kind.default_color().to_string());
+    state.pdf_overlays.push(item);
     state.pdf_edit_status = None;
 }
 
@@ -1231,7 +1324,27 @@ pub fn save_office_docx(app: &mut QraftApp, tx: &mut Tx) {
 
 /// 进入单元格编辑：选中行列并把当前值放进 `texts["cell_edit"]`。
 pub fn begin_sheet_cell_edit(app: &mut QraftApp, row: usize, column: usize, value: String) {
+    let lang = app.lang;
     let state = app.tools.ensure("office_editor");
+    let truncated = match state.document.as_ref() {
+        Some(LoadedDocument::Office(office::OfficeDoc::Sheet(workbook))) => workbook
+            .sheets
+            .get(state.sheet_index)
+            .is_none_or(|sheet| sheet.truncated),
+        _ => true,
+    };
+    if truncated {
+        state.cell_edit = None;
+        state.status = Some(
+            bi(
+                lang,
+                "工作表超过解析上限，仅可查看，不能编辑",
+                "Sheet exceeds the parsed limit; it is read-only",
+            )
+            .to_string(),
+        );
+        return;
+    }
     state.cell_edit = Some((row, column));
     state.texts.insert("cell_edit", TextEdit::new(value));
     state.status = Some(
@@ -1856,5 +1969,135 @@ mod tests {
         let doc = load_office(b"old", "doc", Lang::ZhCn).expect("legacy");
         assert!(matches!(doc, office::OfficeDoc::Legacy(ref ext) if ext == "doc"));
         assert!(office_text(&doc, 0).contains("doc"));
+    }
+
+    /// 带文本、复选与签名域的最小 `AcroForm` PDF。
+    fn pdf_form_fixture() -> Vec<u8> {
+        use lopdf::{Document, Object, dictionary, text_string};
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let on_id = doc.add_object(dictionary! { "Type" => "XObject" });
+        let off_id = doc.add_object(dictionary! { "Type" => "XObject" });
+        let text_id = doc.add_object(dictionary! {
+            "FT" => "Tx",
+            "T" => text_string("name"),
+            "V" => text_string("Alice"),
+        });
+        let checkbox_id = doc.add_object(dictionary! {
+            "FT" => "Btn",
+            "T" => text_string("agree"),
+            "V" => "Yes",
+            "AP" => dictionary! {
+                "N" => dictionary! { "Yes" => on_id, "Off" => off_id },
+            },
+        });
+        let signature_id = doc.add_object(dictionary! {
+            "FT" => "Sig",
+            "T" => text_string("signature"),
+        });
+        let acro_id = doc.add_object(dictionary! {
+            "Fields" => vec![text_id.into(), checkbox_id.into(), signature_id.into()],
+        });
+        let leaf_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![leaf_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+            "AcroForm" => acro_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).expect("save form pdf");
+        bytes
+    }
+
+    #[test]
+    fn pdf_form_state_uses_shared_model_and_signature_is_read_only() {
+        let bytes = pdf_form_fixture();
+        let mut state = ToolState::new("pdf_editor");
+        refresh_form_state(&mut state, &bytes);
+
+        assert_eq!(state.pdf_form_fields.len(), 3);
+        let signature = state
+            .pdf_form_fields
+            .iter()
+            .find(|field| field.name == "signature")
+            .expect("signature field");
+        assert_eq!(signature.kind, pdf_form::FieldKind::Signature);
+        assert!(signature.read_only, "签名域必须只读");
+        assert!(!state.pdf_form_values.contains_key("signature"));
+        assert_eq!(
+            state.pdf_form_values.get("agree").map(String::as_str),
+            Some("true")
+        );
+        assert!(state.pdf_form_edits.contains_key("name"));
+        assert!(!state.pdf_form_edits.contains_key("agree"));
+
+        assert!(!pdf_form::has_changed(
+            &state.pdf_form_fields,
+            &state.pdf_form_values
+        ));
+        let untouched =
+            pdf_form::apply_values(&bytes, &std::collections::BTreeMap::new()).expect("apply");
+        assert_eq!(untouched.errors, Vec::<String>::new());
+        assert_eq!(untouched.bytes, bytes);
+
+        assert_eq!(pdf_edit::parse_page_range("1", 1).expect("range"), vec![1]);
+        assert!(pdf_edit::parse_page_range("2", 1).is_err());
+    }
+
+    #[test]
+    fn truncated_sheet_rejects_cell_edit() {
+        let mut app = crate::app::QraftApp::default();
+        let truncated_sheet = office::SheetData {
+            name: "Data".to_string(),
+            rows: vec![vec!["a".to_string()]],
+            total_rows: 5000,
+            total_cols: 1,
+            truncated: true,
+        };
+        app.tool_state("office_editor").document = Some(LoadedDocument::Office(
+            office::OfficeDoc::Sheet(office::Workbook {
+                sheets: vec![truncated_sheet],
+                truncated: false,
+            }),
+        ));
+        begin_sheet_cell_edit(&mut app, 0, 0, "a".to_string());
+        let state = app.tools.get("office_editor").expect("office state");
+        assert!(state.cell_edit.is_none(), "截断表不得进入单元格编辑");
+        assert!(state.status.is_some());
+
+        let editable_sheet = office::SheetData {
+            name: "Ok".to_string(),
+            rows: vec![vec!["a".to_string()]],
+            total_rows: 1,
+            total_cols: 1,
+            truncated: false,
+        };
+        app.tool_state("office_editor").document = Some(LoadedDocument::Office(
+            office::OfficeDoc::Sheet(office::Workbook {
+                sheets: vec![editable_sheet],
+                truncated: false,
+            }),
+        ));
+        begin_sheet_cell_edit(&mut app, 0, 0, "a".to_string());
+        assert!(
+            app.tools
+                .get("office_editor")
+                .and_then(|state| state.cell_edit)
+                .is_some()
+        );
     }
 }

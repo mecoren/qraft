@@ -4,7 +4,7 @@
 //! 结构与 GPUI 版对齐：搜索非空时用模糊匹配结果替换整棵树；分类展开状态持久化
 //! 在 `prefs.json`；折叠态点分类图标会展开侧栏并展开该分类。
 
-use rune::{El, ScrollSpec, TextStyle, col, row};
+use rune::{El, Key, ScrollSpec, TextStyle, col, row};
 use rune_kit::{Kit, ScrollBar as _, TextInput};
 
 use crate::app::{Overlay, Page, QraftApp};
@@ -93,23 +93,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
             }
         }
     } else {
-        let mut hits: Vec<(i32, &'static catalog::Entry)> = catalog::tools()
-            .filter(|entry| catalog::is_available(entry.id))
-            .filter_map(|entry| {
-                let name = catalog::name(entry, lang);
-                let mut best = fuzzy_score(&query, name);
-                for keyword in entry.keywords {
-                    if let Some(score) = fuzzy_score(&query, keyword) {
-                        best = Some(best.map_or(score, |current: i32| current.max(score)));
-                    }
-                }
-                if best.is_none() {
-                    best = fuzzy_score(&query, catalog::description(entry, lang));
-                }
-                best.map(|score| (score, entry))
-            })
-            .collect();
-        hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
+        let hits = sidebar_hits(app);
 
         if hits.is_empty() {
             list = list.child(
@@ -223,6 +207,20 @@ fn header(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
         .leading_icon_size(14.0)
         .clear_button()
         .on_edit(|app: &mut QraftApp| &mut app.sidebar_query)
+        .on_key(|app: &mut QraftApp, event, tx| match &event.key {
+            Key::Escape if !app.sidebar_query.text.is_empty() => {
+                app.sidebar_query = rune::TextEdit::new("");
+                true
+            }
+            Key::Down => {
+                let Some(target) = search_down_target(app) else {
+                    return false;
+                };
+                tx.focus(target, true);
+                true
+            }
+            _ => false,
+        })
         .build(kit);
 
     row()
@@ -237,6 +235,43 @@ fn header(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
         .child(search.grow(1.0))
 }
 
+/// 侧栏搜索的模糊命中（渲染与键盘 ↓ 共用，排序与 `render` 完全一致）。
+fn sidebar_hits(app: &QraftApp) -> Vec<(i32, &'static catalog::Entry)> {
+    let lang = app.lang;
+    let query = app.sidebar_query.text.trim();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut hits: Vec<(i32, &'static catalog::Entry)> = catalog::tools()
+        .filter(|entry| catalog::is_available(entry.id))
+        .filter_map(|entry| {
+            let name = catalog::name(entry, lang);
+            let mut best = fuzzy_score(query, name);
+            for keyword in entry.keywords {
+                if let Some(score) = fuzzy_score(query, keyword) {
+                    best = Some(best.map_or(score, |current: i32| current.max(score)));
+                }
+            }
+            if best.is_none() {
+                best = fuzzy_score(query, catalog::description(entry, lang));
+            }
+            best.map(|score| (score, entry))
+        })
+        .collect();
+    hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
+    hits
+}
+
+/// 搜索框按 ↓ 的落点：空查询到「所有工具」，否则首个模糊命中工具行。
+fn search_down_target(app: &QraftApp) -> Option<String> {
+    if app.sidebar_query.text.trim().is_empty() {
+        return Some("nav-all".to_string());
+    }
+    sidebar_hits(app)
+        .first()
+        .map(|(_, entry)| entry.id.to_string())
+}
+
 /// 折叠态 36px 图标轨：顶部展开按钮、首页 / 编辑器 / 分类，底部设置与关于。
 fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
     let lang = app.lang;
@@ -244,6 +279,7 @@ fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         .key("sidebar-expand")
         .role("button")
         .label(bi(lang, "展开侧栏", "Expand sidebar"))
+        .help(bi(lang, "展开侧栏", "Expand sidebar").to_string())
         .focusable(true)
         .press_on_return()
         .size(32.0, 32.0)

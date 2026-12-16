@@ -104,6 +104,22 @@ writeFileSync(
 const delay = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 const hasExe = () => existsSync(zipPath) && statSync(zipPath).size > 1_000_000;
 
+/** 定位 7-Zip：标准 zip（Deflate）最大压缩比 Compress-Archive 省约 1 MB。 */
+function findSevenZip() {
+  const found = spawnSync('where', ['7z'], { encoding: 'utf8' });
+  if (found.status === 0) {
+    const first = found.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
+    if (first && existsSync(first)) return first;
+  }
+  return [
+    'C:/Program Files/7-Zip/7z.exe',
+    'C:/Program Files (x86)/7-Zip/7z.exe',
+  ].find((candidate) => existsSync(candidate)) ?? null;
+}
+
 // 新复制的 exe 会被 Defender 瞬时扫描锁定，Compress-Archive/tar 可能读到空条目；
 // 每次失败后等待并重新压缩，最多 4 轮。
 let zipped = false;
@@ -113,6 +129,17 @@ for (let attempt = 0; attempt < 4 && !zipped; attempt += 1) {
     console.warn(`打包第 ${attempt + 1} 次尝试（文件可能被扫描占用）`);
   }
   rmSync(zipPath, { force: true });
+  const sevenZip = findSevenZip();
+  if (sevenZip) {
+    const archive = spawnSync(
+      sevenZip,
+      ['a', '-tzip', '-mx=9', '-mm=Deflate', '-bso0', '-bsp0', '-y', zipPath, '.'],
+      { cwd: staging, stdio: 'ignore' },
+    );
+    zipped = archive.status === 0 && hasExe();
+    if (zipped) continue;
+    rmSync(zipPath, { force: true });
+  }
   const ps = spawnSync(
     'powershell',
     [

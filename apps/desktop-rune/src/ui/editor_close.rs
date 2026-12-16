@@ -2,7 +2,7 @@
 //!
 //! 状态在 `EditorWorkspace::pending_close`，本模块只渲染与转发。
 
-use rune::{El, col, row};
+use rune::{Curve, Easing, El, Transition, col, row};
 use rune_kit::Kit;
 
 use crate::app::QraftApp;
@@ -24,12 +24,15 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
         .role("button")
         .label(bi(lang, "取消", "Cancel").to_string())
         .focusable(true)
+        .autofocus()
         .press_on_return()
         .h(28.0)
         .px(12.0)
         .center()
         .radius(6.0)
         .fill(theme.muted)
+        .hover(theme.muted.alpha(0.8))
+        .press(theme.muted.alpha(0.65))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(bi(lang, "取消", "Cancel"))
@@ -48,6 +51,8 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
         .center()
         .radius(6.0)
         .fill(theme.destructive.alpha(0.12))
+        .hover(theme.destructive.alpha(0.2))
+        .press(theme.destructive.alpha(0.28))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(bi(lang, "不保存", "Don't save"))
@@ -66,6 +71,8 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
         .center()
         .radius(6.0)
         .fill(theme.primary)
+        .hover(theme.primary.alpha(0.88))
+        .press(theme.primary.alpha(0.78))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(bi(lang, "保存并关闭", "Save and close"))
@@ -132,6 +139,11 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
         .w_full()
         .h_full()
         .fill(ui::scrim(theme))
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.167, Easing::LINEAR),
+            Curve::tween(0.167, Easing::LINEAR),
+        )
         .on_press(|app: &mut QraftApp| crate::tools::editor::cancel_close(app));
     let surface = col()
         .key("editor-close-modal")
@@ -140,6 +152,15 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
         .fill(theme.background)
         .border(1.0, theme.border)
         .box_shadow(Theme::overlay_shadow())
+        .transition(Transition::scale(0.96).combined(Transition::opacity()))
+        .transition_motion(
+            Curve::tween(0.25, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+            Curve::tween(0.167, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+        )
+        .transition_opacity_motion(
+            Curve::tween(0.083, Easing::LINEAR),
+            Curve::tween(0.1, Easing::LINEAR),
+        )
         .on_press(|_: &mut QraftApp| {})
         .child(
             row()
@@ -160,6 +181,8 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
                         .role("button")
                         .label(bi(lang, "取消", "Cancel"))
                         .focusable(true)
+                        .press_on_return()
+                        .help(bi(lang, "取消", "Cancel"))
                         .size(24.0, 24.0)
                         .center()
                         .radius(4.0)
@@ -172,6 +195,11 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
     Some(
         col()
             .key("editor-close-overlay")
+            .role("dialog")
+            .label(bi(lang, "未保存的更改", "Unsaved changes").to_string())
+            .modal(false, |app: &mut QraftApp| {
+                crate::tools::editor::cancel_close(app);
+            })
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
@@ -197,12 +225,15 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         .role("button")
         .label(bi(lang, "取消", "Cancel").to_string())
         .focusable(true)
+        .autofocus()
         .press_on_return()
         .h(28.0)
         .px(12.0)
         .center()
         .radius(6.0)
         .fill(theme.muted)
+        .hover(theme.muted.alpha(0.8))
+        .press(theme.muted.alpha(0.65))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(bi(lang, "取消", "Cancel"))
@@ -221,6 +252,8 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         .center()
         .radius(6.0)
         .fill(theme.destructive.alpha(0.12))
+        .hover(theme.destructive.alpha(0.2))
+        .press(theme.destructive.alpha(0.28))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(bi(lang, "不保存", "Don't save"))
@@ -239,6 +272,8 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         .center()
         .radius(6.0)
         .fill(theme.primary)
+        .hover(theme.primary.alpha(0.88))
+        .press(theme.primary.alpha(0.78))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(bi(lang, "保存并关闭", "Save and close"))
@@ -305,6 +340,11 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         .w_full()
         .h_full()
         .fill(ui::scrim(theme))
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.167, Easing::LINEAR),
+            Curve::tween(0.167, Easing::LINEAR),
+        )
         .on_press(|app: &mut QraftApp| crate::tools::documents::cancel_markdown_close(app));
     let surface = col()
         .key("markdown-close-modal")
@@ -313,6 +353,15 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         .fill(theme.background)
         .border(1.0, theme.border)
         .box_shadow(Theme::overlay_shadow())
+        .transition(Transition::scale(0.96).combined(Transition::opacity()))
+        .transition_motion(
+            Curve::tween(0.25, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+            Curve::tween(0.167, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+        )
+        .transition_opacity_motion(
+            Curve::tween(0.083, Easing::LINEAR),
+            Curve::tween(0.1, Easing::LINEAR),
+        )
         .on_press(|_: &mut QraftApp| {})
         .child(
             row()
@@ -333,6 +382,8 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
                         .role("button")
                         .label(bi(lang, "取消", "Cancel"))
                         .focusable(true)
+                        .press_on_return()
+                        .help(bi(lang, "取消", "Cancel"))
                         .size(24.0, 24.0)
                         .center()
                         .radius(4.0)
@@ -346,6 +397,11 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         .child(col().w_full().padding(16.0).child(body));
     col()
         .key("markdown-close-overlay")
+        .role("dialog")
+        .label(bi(lang, "未保存的更改", "Unsaved changes").to_string())
+        .modal(false, |app: &mut QraftApp| {
+            crate::tools::documents::cancel_markdown_close(app);
+        })
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()

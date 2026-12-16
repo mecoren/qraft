@@ -444,6 +444,15 @@ pub fn run_hit(app: &mut QraftApp, action: HitAction) {
     }
 }
 
+/// 执行命中动作；打开历史页时同时把焦点交给选中行（方向键与 Enter 由历史页处理）。
+fn run_hit_tx(app: &mut QraftApp, action: HitAction, tx: &mut rune::Tx) {
+    if matches!(action, HitAction::Page(crate::app::Page::History)) {
+        app.open_history_page(tx);
+        return;
+    }
+    run_hit(app, action);
+}
+
 /// 命中分组标题。
 pub fn group_heading(label: &str, theme: &Theme) -> El {
     row().w_full().px(8.0).py(6.0).child(
@@ -455,8 +464,16 @@ pub fn group_heading(label: &str, theme: &Theme) -> El {
 
 /// 单条命中行（命令面板与全局搜索共用）。
 pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
-    let foreground = theme.foreground;
-    let muted = theme.muted_foreground;
+    let foreground = if selected {
+        theme.accent_foreground
+    } else {
+        theme.foreground
+    };
+    let muted = if selected {
+        theme.accent_foreground.alpha(0.78)
+    } else {
+        theme.muted_foreground
+    };
     let compact = hit.kind == HitKind::Action;
     let mut label = rune::text(hit.label.clone()).font(TextStyle::new(14.0, 500.0));
     if hit.highlight.is_empty() {
@@ -468,7 +485,7 @@ pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
                 .map(|&(start, end)| {
                     Span::new(start, end)
                         .bg(theme.warning.alpha(0.45), 1.0)
-                        .color(theme.foreground)
+                        .color(foreground)
                 })
                 .collect::<Vec<_>>(),
         );
@@ -506,26 +523,38 @@ pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
                 .px(6.0)
                 .center()
                 .radius(4.0)
-                .fill(theme.muted)
+                .fill(if selected {
+                    theme.accent_foreground.alpha(0.18)
+                } else {
+                    theme.muted
+                })
                 .child(
                     rune::text(hit.hint.clone())
                         .font(TextStyle::new(10.0, 500.0))
-                        .color(theme.muted_foreground),
+                        .color(if selected {
+                            theme.accent_foreground
+                        } else {
+                            theme.muted_foreground
+                        }),
                 ),
         );
     }
     if selected {
-        row = row.fill(ui::active_fill(theme));
+        row = row.fill(theme.accent);
     } else {
         row = ui::interactive_row(row, theme, 6.0);
     }
     let action = hit.action;
-    row.on_press(move |app: &mut QraftApp| run_hit(app, action))
+    row.on_press(move |app: &mut QraftApp, tx: &mut rune::Tx| run_hit_tx(app, action, tx))
 }
 
 /// 文本模式命中行：行号 + 行内容。
 fn text_hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
-    let foreground = theme.foreground;
+    let foreground = if selected {
+        theme.accent_foreground
+    } else {
+        theme.foreground
+    };
     let content = rune::text(hit.label.clone())
         .font(TextStyle::new(12.0, 400.0).mono())
         .color(foreground)
@@ -569,7 +598,7 @@ fn text_hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
         row = ui::interactive_row(row, theme, 4.0);
     }
     let action = hit.action;
-    row.on_press(move |app: &mut QraftApp| run_hit(app, action))
+    row.on_press(move |app: &mut QraftApp, tx: &mut rune::Tx| run_hit_tx(app, action, tx))
 }
 
 pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El {
@@ -588,8 +617,8 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .fill(ui::scrim(theme))
         .transition(Transition::opacity())
         .transition_motion(
-            Curve::tween(0.167, Easing::EASE_OUT),
-            Curve::tween(0.167, Easing::EASE_IN),
+            Curve::tween(0.167, Easing::LINEAR),
+            Curve::tween(0.167, Easing::LINEAR),
         )
         .on_press(|app: &mut QraftApp| app.close_overlay());
 
@@ -715,6 +744,8 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             .role("button")
             .label(bi(lang, "关闭", "Close"))
             .focusable(true)
+            .press_on_return()
+            .help(bi(lang, "关闭", "Close"))
             .size(26.0, 26.0)
             .center()
             .radius(5.0)
@@ -809,8 +840,12 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .border(1.0, theme.border)
         .transition(Transition::scale(0.96).combined(Transition::opacity()))
         .transition_motion(
-            Curve::tween(0.25, Easing::cubic(0.33, 1.0, 0.68, 1.0)),
-            Curve::tween(0.167, Easing::cubic(0.7, 0.0, 1.0, 0.5)),
+            Curve::tween(0.25, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+            Curve::tween(0.167, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+        )
+        .transition_opacity_motion(
+            Curve::tween(0.083, Easing::LINEAR),
+            Curve::tween(0.1, Easing::LINEAR),
         );
     for shadow in Theme::palette_shadow() {
         surface = surface.box_shadow(shadow);
@@ -877,6 +912,9 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
 
     col()
         .key("search-overlay")
+        .role("dialog")
+        .label(bi(lang, "全局搜索", "Global search").to_string())
+        .modal(false, |app: &mut QraftApp| app.close_overlay())
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
@@ -1014,7 +1052,7 @@ pub fn handle_list_key(
             if let Some(index) = app.palette_selected
                 && let Some(hit) = hits.get(index)
             {
-                run_hit(app, hit.action);
+                run_hit_tx(app, hit.action, tx);
             }
             true
         }

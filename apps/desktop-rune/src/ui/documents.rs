@@ -12,7 +12,8 @@ use rune_kit::{
 use crate::app::QraftApp;
 use crate::catalog::icons;
 use crate::i18n::{Lang, bi};
-use crate::logic::pdf_edit::OverlayKind;
+use crate::logic::pdf_form::{self, FieldKind};
+use crate::logic::pdf_overlay::OverlayKind;
 use crate::logic::{office, pdf};
 use crate::theme::Theme;
 use crate::tools::documents::{self, LoadedDocument};
@@ -140,6 +141,28 @@ fn pdf_body(
                 theme,
                 documents::split_pdf_current_page,
             ))
+            .child(
+                TextInput::new(&state.pdf_range)
+                    .width(Some(112.0))
+                    .height(24.0)
+                    .placeholder(bi(lang, "页码范围 1-3,5", "Pages 1-3,5").to_string())
+                    .on_edit(|app: &mut QraftApp| &mut app.tool_state("pdf_editor").pdf_range)
+                    .build(kit)
+                    .key("pdf-range-input")
+                    .help(bi(
+                        lang,
+                        "留空表示全部页；示例：1-3,5,8-",
+                        "Empty means all pages; example: 1-3,5,8-",
+                    )),
+            )
+            .child(header_button_tx(
+                "pdf-extract",
+                bi(lang, "按范围提取", "Extract pages"),
+                &icons::FileDown,
+                doc.is_some(),
+                theme,
+                documents::extract_pdf_pages,
+            ))
             .child(header_button_tx(
                 "pdf-merge",
                 bi(lang, "合并 PDF", "Merge PDFs"),
@@ -201,6 +224,15 @@ fn pdf_body(
     ))
 }
 
+/// 表单是否有未保存修改：文本输入以编辑模型为准，复选/单选/下拉取实时选择值。
+fn pdf_form_dirty(state: &ToolState) -> bool {
+    let mut values = state.pdf_form_values.clone();
+    for (name, edit) in &state.pdf_form_edits {
+        values.insert(name.clone(), edit.text.clone());
+    }
+    pdf_form::has_changed(&state.pdf_form_fields, &values)
+}
+
 /// PDF 单页 / 连续页切换。
 fn pdf_view_control(state: &ToolState, kit: &Kit, lang: Lang) -> El {
     let labels = [bi(lang, "单页", "Single"), bi(lang, "连续", "Continuous")];
@@ -251,7 +283,7 @@ fn pdf_side_pane(state: &ToolState, doc: &pdf::PdfDoc, theme: &Theme, kit: &Kit,
         })
         .build(kit);
     let mut actions = row();
-    if state.pdf_side_tab == 1 && state.file.is_some() && !state.pdf_form_fields.is_empty() {
+    if state.pdf_side_tab == 1 && state.file.is_some() && pdf_form_dirty(state) {
         actions = actions.child(icon_button_tx(
             "pdf-form-save",
             bi(lang, "保存表单", "Save form"),
@@ -388,22 +420,37 @@ fn pdf_form_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El 
     let mut list = col().w_full().gap(10.0).px(8.0).py(8.0);
     for field in &state.pdf_form_fields {
         let name = field.name.clone();
+        let current = state
+            .pdf_form_values
+            .get(&name)
+            .cloned()
+            .unwrap_or_else(|| field.value.clone());
         let mut block = col().w_full().gap(4.0).child(
-            rune::text(field.name.clone())
+            rune::text(field.label.clone())
                 .font(ui::small())
                 .color(theme.muted_foreground)
                 .truncate(),
         );
-        match field.kind {
-            crate::logic::pdf_edit::FieldKind::Text => {
-                if let Some(edit) = state.pdf_form_edits.get(&name) {
+        let control = if field.read_only {
+            col().w_full().child(
+                rune::text(if field.value.is_empty() {
+                    bi(lang, "只读", "Read-only").to_string()
+                } else {
+                    field.value.clone()
+                })
+                .font(ui::small())
+                .color(theme.muted_foreground)
+                .wrap(),
+            )
+        } else {
+            match field.kind {
+                FieldKind::Text => state.pdf_form_edits.get(&name).map_or_else(col, |edit| {
                     let edit_name = name.clone();
-                    block = block.child(
+                    col().w_full().child(
                         TextArea::new(edit)
                             .plain()
                             .rows(1)
                             .width(None)
-                            .read_only(field.read_only)
                             .scroll_bar(false)
                             .on_edit_opt(move |app: &mut QraftApp| {
                                 app.tool_state("pdf_editor")
@@ -412,84 +459,96 @@ fn pdf_form_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El 
                             })
                             .build(kit)
                             .w_full(),
-                    );
-                }
-            }
-            crate::logic::pdf_edit::FieldKind::Checkbox => {
-                let checked = field.value != "Off";
-                let toggle_name = name.clone();
-                block = block.child(
+                    )
+                }),
+                FieldKind::Checkbox => {
+                    let checked = current == "true";
+                    let toggle_name = name.clone();
                     row()
                         .items_center()
                         .gap(6.0)
                         .child(
                             Switch::new(checked)
-                                .label(field.name.clone())
+                                .label(field.label.clone())
                                 .hide_label()
                                 .on_toggle(move |app: &mut QraftApp| {
                                     let state = app.tool_state("pdf_editor");
-                                    let current = state
+                                    let checked = state
                                         .pdf_form_values
                                         .get(&toggle_name)
-                                        .cloned()
-                                        .unwrap_or_else(|| "Off".to_string());
-                                    let next = if current == "Off" { "Yes" } else { "Off" };
-                                    state
-                                        .pdf_form_values
-                                        .insert(toggle_name.clone(), next.to_string());
+                                        .is_some_and(|value| value == "true");
+                                    state.pdf_form_values.insert(
+                                        toggle_name.clone(),
+                                        if checked { "false" } else { "true" }.to_string(),
+                                    );
                                 })
                                 .build(kit),
                         )
                         .child(
-                            rune::text(bi(lang, "勾选", "Checked"))
-                                .font(ui::small())
-                                .color(theme.muted_foreground),
-                        ),
-                );
-            }
-            crate::logic::pdf_edit::FieldKind::Radio
-            | crate::logic::pdf_edit::FieldKind::Choice => {
-                let mut options = col().w_full().gap(2.0);
-                for option in &field.options {
-                    let selected = field.value == *option;
-                    let pick_name = name.clone();
-                    let pick_value = option.clone();
-                    let mut chip = row()
-                        .w_full()
-                        .h(24.0)
-                        .items_center()
-                        .px(6.0)
-                        .radius(4.0)
-                        .child(
-                            rune::text(option.clone())
-                                .font(ui::small())
-                                .color(if selected {
-                                    theme.primary_foreground
-                                } else {
-                                    theme.foreground
-                                })
-                                .truncate(),
-                        );
-                    chip = if selected {
-                        chip.fill(theme.primary)
-                    } else {
-                        ui::interactive_row(chip, theme, 4.0)
-                    };
-                    options = options.child(chip.on_press(move |app: &mut QraftApp| {
-                        let state = app.tool_state("pdf_editor");
-                        state
-                            .pdf_form_values
-                            .insert(pick_name.clone(), pick_value.clone());
-                        if let Some(edit) = state.pdf_form_edits.get_mut(&pick_name) {
-                            edit.text.clone_from(&pick_value);
-                            edit.focus = pick_value.len();
-                            edit.anchor = pick_value.len();
-                        }
-                    }));
+                            rune::text(if checked {
+                                bi(lang, "已勾选", "Checked")
+                            } else {
+                                bi(lang, "未勾选", "Unchecked")
+                            })
+                            .font(ui::small())
+                            .color(theme.muted_foreground),
+                        )
                 }
-                block = block.child(options);
+                FieldKind::Button | FieldKind::Signature => col().w_full().child(
+                    rune::text("—")
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                ),
+                FieldKind::Radio | FieldKind::Dropdown | FieldKind::OptionList => {
+                    if field.options.is_empty() {
+                        col().w_full().child(
+                            rune::text(if current.is_empty() {
+                                "—".to_string()
+                            } else {
+                                current.clone()
+                            })
+                            .font(ui::small())
+                            .color(theme.muted_foreground),
+                        )
+                    } else {
+                        let mut options = col().w_full().gap(2.0);
+                        for option in &field.options {
+                            let selected = current == *option;
+                            let pick_name = name.clone();
+                            let pick_value = option.clone();
+                            let mut chip = row()
+                                .w_full()
+                                .h(24.0)
+                                .items_center()
+                                .px(6.0)
+                                .radius(4.0)
+                                .child(
+                                    rune::text(option.clone())
+                                        .font(ui::small())
+                                        .color(if selected {
+                                            theme.primary_foreground
+                                        } else {
+                                            theme.foreground
+                                        })
+                                        .truncate(),
+                                );
+                            chip = if selected {
+                                chip.fill(theme.primary)
+                            } else {
+                                ui::interactive_row(chip, theme, 4.0)
+                            };
+                            options = options.child(chip.on_press(move |app: &mut QraftApp| {
+                                app.tool_state("pdf_editor")
+                                    .pdf_form_values
+                                    .insert(pick_name.clone(), pick_value.clone());
+                            }));
+                        }
+                        options
+                    }
+                }
             }
-        }
+        };
+        block = block.child(control);
         list = list.child(block);
     }
     col()
@@ -593,11 +652,11 @@ fn pdf_overlay_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> 
         .color(theme.muted_foreground),
     );
     let mut marks = col().w_full().gap(2.0);
-    let overlays: Vec<(usize, &crate::logic::pdf_edit::Overlay)> = state
+    let overlays: Vec<(usize, &crate::logic::pdf_overlay::OverlayItem)> = state
         .pdf_overlays
         .iter()
         .enumerate()
-        .filter(|(_, overlay)| overlay.page == state.page_index)
+        .filter(|(_, overlay)| overlay.page as usize == state.page_index + 1)
         .collect();
     for (index, overlay) in overlays.iter().copied() {
         let kind_label = match overlay.kind {
@@ -847,18 +906,22 @@ fn pdf_text_pane(
                         .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
                 );
             if disp_w > 1.0 && disp_h > 1.0 {
-                let font_scale = (disp_w / page_w).clamp(0.1, 4.0);
                 for (index, overlay) in state
                     .pdf_overlays
                     .iter()
                     .enumerate()
-                    .filter(|(_, overlay)| overlay.page == page_index)
+                    .filter(|(_, overlay)| overlay.page as usize == page_index + 1)
                 {
-                    let color = crate::theme::parse_accent(&overlay.color).unwrap_or(theme.primary);
+                    let color = overlay
+                        .color
+                        .as_deref()
+                        .and_then(crate::theme::parse_accent)
+                        .or_else(|| crate::theme::parse_accent(overlay.kind.default_color()))
+                        .unwrap_or(theme.primary);
                     let left = overlay.x.mul_add(disp_w, off_x);
                     let top = overlay.y.mul_add(disp_h, off_y);
-                    let width = (overlay.width * disp_w).max(2.0);
-                    let height = (overlay.height * disp_h).max(2.0);
+                    let width = (overlay.width.unwrap_or(0.2) * disp_w).max(2.0);
+                    let height = (overlay.height.unwrap_or(0.03) * disp_h).max(2.0);
                     let element = match overlay.kind {
                         OverlayKind::Highlight => rune::el()
                             .key(format!("pdf-overlay-{index}"))
@@ -879,7 +942,7 @@ fn pdf_text_pane(
                             .w(width)
                             .h(height)
                             .font(TextStyle::new(
-                                (overlay.font_size * font_scale).clamp(6.0, 40.0),
+                                (overlay.font_size.unwrap_or(0.02) * disp_w).clamp(6.0, 40.0),
                                 400.0,
                             ))
                             .color(color)
@@ -895,7 +958,8 @@ fn pdf_text_pane(
                             .child(
                                 rune::text(overlay.text.clone())
                                     .font(TextStyle::new(
-                                        (overlay.font_size * font_scale).clamp(6.0, 18.0),
+                                        (overlay.font_size.unwrap_or(0.02) * disp_w)
+                                            .clamp(6.0, 18.0),
                                         400.0,
                                     ))
                                     .color(theme.foreground)
@@ -1283,6 +1347,7 @@ fn sheet_body(
         }));
     }
     let row_count = sheet.rows.len();
+    let editable = !sheet.truncated;
     let rows = state
         .edit_sheets
         .get(&index)
@@ -1342,16 +1407,24 @@ fn sheet_body(
                         .px(8.0)
                         .items_center()
                         .border_sides([0.0, 1.0, 1.0, 0.0], theme_copy.border)
-                        .cursor(rune::Cursor::Pointer)
                         .child(
                             rune::text(cell.clone())
                                 .font(ui::small().mono())
                                 .color(theme_copy.foreground)
                                 .truncate(),
-                        )
-                        .on_press(move |app: &mut QraftApp| {
-                            documents::begin_sheet_cell_edit(app, row_index, index, value.clone());
-                        });
+                        );
+                    if editable {
+                        cell_el = cell_el.cursor(rune::Cursor::Pointer).on_press(
+                            move |app: &mut QraftApp| {
+                                documents::begin_sheet_cell_edit(
+                                    app,
+                                    row_index,
+                                    index,
+                                    value.clone(),
+                                );
+                            },
+                        );
+                    }
                     if row_index == 0 {
                         cell_el = cell_el.fill(theme_copy.muted);
                     }

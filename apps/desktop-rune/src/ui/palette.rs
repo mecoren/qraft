@@ -25,8 +25,8 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .fill(ui::scrim(theme))
         .transition(Transition::opacity())
         .transition_motion(
-            Curve::tween(0.167, Easing::EASE_OUT),
-            Curve::tween(0.167, Easing::EASE_IN),
+            Curve::tween(0.167, Easing::LINEAR),
+            Curve::tween(0.167, Easing::LINEAR),
         )
         .on_press(|app: &mut QraftApp| app.close_overlay());
 
@@ -81,8 +81,12 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .border(1.0, theme.border)
         .transition(Transition::scale(0.96).combined(Transition::opacity()))
         .transition_motion(
-            Curve::tween(0.25, Easing::cubic(0.33, 1.0, 0.68, 1.0)),
-            Curve::tween(0.167, Easing::cubic(0.7, 0.0, 1.0, 0.5)),
+            Curve::tween(0.25, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+            Curve::tween(0.167, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
+        )
+        .transition_opacity_motion(
+            Curve::tween(0.083, Easing::LINEAR),
+            Curve::tween(0.1, Easing::LINEAR),
         );
     for shadow in Theme::palette_shadow() {
         surface = surface.box_shadow(shadow);
@@ -150,6 +154,9 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
 
     col()
         .key("palette-overlay")
+        .role("dialog")
+        .label(bi(lang, "命令面板", "Command palette").to_string())
+        .modal(false, |app: &mut QraftApp| app.close_overlay())
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()

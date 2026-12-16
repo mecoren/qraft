@@ -5,7 +5,7 @@
 
 use rune::{El, ScrollSpec, TextStyle, col, row};
 
-use crate::app::QraftApp;
+use crate::app::{Page, QraftApp};
 use crate::catalog::{self, icons};
 use crate::i18n::{Lang, bi};
 use crate::theme::Theme;
@@ -71,6 +71,7 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
     if rows.is_empty() {
         return col()
             .key("history-page")
+            .on_key(handle_key)
             .grow(1.0)
             .min_h(0.0)
             .min_w(0.0)
@@ -150,6 +151,7 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
 
     col()
         .key("history-page")
+        .on_key(handle_key)
         .grow(1.0)
         .min_h(0.0)
         .min_w(0.0)
@@ -164,6 +166,29 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                 .child(list)
                 .scroll_bar_styled(ui::scroll_style(kit, theme)),
         )
+}
+
+/// 历史页方向键：Up/Down/Home/End/PageUp/PageDown 移动选中行并把焦点带给该行；
+/// Enter 交给聚焦行的 `press_on_return` 激活（打开对应工具）。
+pub fn handle_key(app: &mut QraftApp, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    if app.overlay.is_some() || app.page != Page::History || app.history_rows.is_empty() {
+        return false;
+    }
+    let len = app.history_rows.len();
+    let selected = match event.key {
+        rune::Key::Up => app.history_selected.saturating_sub(1),
+        rune::Key::Down => (app.history_selected + 1).min(len - 1),
+        rune::Key::Home => 0,
+        rune::Key::End => len - 1,
+        rune::Key::PageUp => app.history_selected.saturating_sub(10),
+        rune::Key::PageDown => (app.history_selected + 10).min(len - 1),
+        _ => return false,
+    };
+    app.history_selected = selected;
+    if let Some(record) = app.history_rows.get(selected) {
+        tx.focus(format!("history-row-{}", record.timestamp), true);
+    }
+    true
 }
 
 /// 相对时间：刚刚 / N 分钟前 / N 小时前 / N 天前 / 日期。
