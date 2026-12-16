@@ -56,11 +56,10 @@
 5. 设置/关于：分区导航、开关、下拉、快捷键录制器可操作。
 6. 记录问题到对应 `evidence/a11y-ime-checklist.md`，附 NVDA 版本与构建号。
 
-## 4. GPUI 台账 PDF/Office/Markdown 收口状态
+## 4. GPUI 台账收口状态
 
-- 本轮已落地 **PDF 页面位图**（`logic/pdf_render.rs` + `pdf_editor.rs`）与 **Markdown 内联 HTML 白名单**（`logic/markdown.rs`）。
-- 台账已按 CAP-02/CAP-04 的整工具口径与新增能力重排 PDF/Office/Markdown 三组 72 行：
-  16 已实现 / 24 降级(DIFF-BEH-01) / 32 砍掉(CAP-02/03/04)；总状态分布 **637 / 409 / 221**。
+- 截止第 33 轮，GPUI 台账 1267 行，状态分布 **已实现 700 / 降级 405 / 砍掉 162**（工具行 619：343/262/14）；
+  PDF/Office/Markdown 的边界（Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap 等）按 CAP-02/03/04 登记。
 - 验收命令：`node scripts/check-gpui-ledger.mjs --strict` + `node scripts/check-gpui-parity.mjs`。
 
 ## 5. Rune 托管编译诊断
@@ -70,3 +69,16 @@
 `82bf8554…` 后编译：Windows 跑完整 `check.sh`，Linux/macOS 跑 `cargo check`。
 作业标记 `continue-on-error`，只用于发现托管环境差异；正式发版门禁仍是自托管 `rune-dev` runner。
 首次真实运行后按日志补齐 Linux/macOS 系统依赖，再评估是否升级为阻塞门禁。
+
+## 6. 计划表外部项责任分工（2026-12-16）
+
+以下项**不能由本仓库代码闭环**，保持 `BLOCKED`，直到外部条件具备并产出证据文件：
+
+| 计划项 | 对应外部 id | 责任角色 | 外部条件 | 可执行验收 |
+| --- | --- | --- | --- | --- |
+| P0-3 外部验证 gate | 全部 10 项 | Release + QA | Windows 代码签名证书/`signtool`、`TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)`、Apple Developer ID/公证凭据、NVDA + Microsoft 拼音真机、macOS/Linux 测试机 | `node scripts/check-three-shell-external.mjs --require-pass` 退出 0；逐项证据文件存在 |
+| P1-2 可访问性真机 | nvda-tauri / nvda-gpui / ime-gpui / nvda-rune / ime-rune | QA + Desktop | 真机 + NVDA 2024.4+ + Microsoft 拼音；按 §3 走查脚本执行 | 侧栏/配置区/PDF 工具条/设置/关于/命令面板读序与 IME 组合输入通过，清单记录版本与构建号 |
+| P1-4 编辑器上游缺口 | —（上游 API） | GPUI/Rune 维护者 + 上游 | `gpui-component` 补充滚动/绘制钩子；`rune-kit CodeEditor` 补充绘制钩子；或本地 fork 并锁版 | 若推进：Minimap/吸顶开关真实生效 + 600k 行不回归；若不做：README/About 书面非目标，不再声称追平 |
+| P2-1 平台/签名/更新 | win-authenticode / win-updater / mac-notarize / gpui-mac-linux / rune-mac-linux | Release + 平台负责人 | 证书/凭据、Rune 跨平台 runner 与可复现 rune 快照、GPUI mac/Linux 真机 | `signtool verify /pa /v`、`codesign`/`spctl`、GPUI mac/Linux 冒烟、Rune 平台产物与 SBOM/SHA256 |
+
+当前 `node scripts/check-three-shell-external.mjs` 仍输出 **PASS 0 / BLOCKED 10**；这是诚实状态，不是回归。
