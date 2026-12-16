@@ -1,0 +1,834 @@
+//! 工具规格：每个 toolId 的输入/输出标签与配置项。
+//!
+//! 配置项由通用工具面板渲染为 caption 微标签行（96 px + 控件列），
+//! 参数值统一以字符串存会话，执行前由 [`build_params`] 转为 JSON 类型。
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub value: &'static str,
+    pub zh: &'static str,
+    pub en: &'static str,
+}
+
+impl Choice {
+    const fn new(value: &'static str, zh: &'static str, en: &'static str) -> Self {
+        Self { value, zh, en }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OptKind {
+    /// 单行文本参数。
+    Text { placeholder: &'static str },
+    /// 分段控件（2–4 项互斥语义）。
+    Seg(&'static [Choice]),
+    /// 多选一按钮组（大量取值，自动换行）。
+    Choice(&'static [Choice]),
+    /// 布尔开关。
+    Bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Opt {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub kind: OptKind,
+    pub default: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolSpec {
+    pub input_label: &'static str,
+    pub output_label: &'static str,
+    pub placeholder: &'static str,
+    pub run_label: &'static str,
+    pub needs_input: bool,
+    pub options: Vec<Opt>,
+}
+
+const COMPRESS_DECOMPRESS: &[Choice] = &[
+    Choice::new("compress", "压缩", "Compress"),
+    Choice::new("decompress", "解压", "Decompress"),
+];
+const GENERATE_READ: &[Choice] = &[
+    Choice::new("generate", "生成", "Generate"),
+    Choice::new("read", "读取", "Read"),
+];
+const ENCRYPT_DECRYPT: &[Choice] = &[
+    Choice::new("encrypt", "加密", "Encrypt"),
+    Choice::new("decrypt", "解密", "Decrypt"),
+];
+const DETECT_REMOVE: &[Choice] = &[
+    Choice::new("detect", "检测", "Detect"),
+    Choice::new("remove", "去重", "Remove"),
+];
+const SAVE_OPEN: &[Choice] = &[
+    Choice::new("save", "保存到文件", "Save to file"),
+    Choice::new("open", "打开文件", "Open file"),
+];
+const FOLDER_MODES: &[Choice] = &[
+    Choice::new("scan", "分析", "Analyze"),
+    Choice::new("search", "搜索内容", "Search"),
+];
+const ENCODE_DECODE: &[Choice] = &[
+    Choice::new("encode", "编码", "Encode"),
+    Choice::new("decode", "解码", "Decode"),
+];
+const TEXT_HEX: &[Choice] = &[
+    Choice::new("text", "文本", "Text"),
+    Choice::new("hex", "十六进制", "Hex"),
+    Choice::new("ascii", "ASCII", "ASCII"),
+    Choice::new("basic_auth", "Basic Auth", "Basic Auth"),
+];
+const HTML_MODES: &[Choice] = &[
+    Choice::new("minimal", "最小", "Minimal"),
+    Choice::new("non_ascii", "非 ASCII", "Non-ASCII"),
+    Choice::new("all", "全部", "All"),
+];
+const TEXT_MODES: &[Choice] = &[
+    Choice::new("words", "单词", "Words"),
+    Choice::new("sentences", "句子", "Sentences"),
+    Choice::new("paragraphs", "段落", "Paragraphs"),
+];
+const HASH_ALGS: &[Choice] = &[
+    Choice::new("md5", "MD5", "MD5"),
+    Choice::new("sha1", "SHA-1", "SHA-1"),
+    Choice::new("sha224", "SHA-224", "SHA-224"),
+    Choice::new("sha256", "SHA-256", "SHA-256"),
+    Choice::new("sha384", "SHA-384", "SHA-384"),
+    Choice::new("sha512", "SHA-512", "SHA-512"),
+    Choice::new("blake3", "BLAKE3", "BLAKE3"),
+];
+const UUID_VERSIONS: &[Choice] = &[Choice::new("v4", "v4", "v4"), Choice::new("v7", "v7", "v7")];
+const HMAC_ALGS: &[Choice] = &[
+    Choice::new("sha1", "SHA-1", "SHA-1"),
+    Choice::new("sha224", "SHA-224", "SHA-224"),
+    Choice::new("sha256", "SHA-256", "SHA-256"),
+    Choice::new("sha384", "SHA-384", "SHA-384"),
+    Choice::new("sha512", "SHA-512", "SHA-512"),
+];
+const HMAC_ENCODINGS: &[Choice] = &[
+    Choice::new("hex", "Hex", "Hex"),
+    Choice::new("base64", "Base64", "Base64"),
+    Choice::new("base64url", "Base64URL", "Base64URL"),
+];
+const SQL_DIALECTS: &[Choice] = &[
+    Choice::new("standard", "Standard SQL", "Standard SQL"),
+    Choice::new("mysql", "MySQL", "MySQL"),
+    Choice::new("postgresql", "PostgreSQL", "PostgreSQL"),
+    Choice::new("sqlite", "SQLite", "SQLite"),
+    Choice::new("mariadb", "MariaDB", "MariaDB"),
+    Choice::new("tsql", "SQL Server (T-SQL)", "SQL Server (T-SQL)"),
+    Choice::new("plsql", "Oracle (PL/SQL)", "Oracle (PL/SQL)"),
+    Choice::new("bigquery", "BigQuery", "BigQuery"),
+    Choice::new("db2", "DB2", "DB2"),
+    Choice::new("hive", "Hive", "Hive"),
+    Choice::new("singlestoredb", "SingleStoreDB", "SingleStoreDB"),
+    Choice::new("trino", "Trino", "Trino"),
+];
+const KEYWORD_CASE: &[Choice] = &[
+    Choice::new("upper", "大写", "Uppercase"),
+    Choice::new("lower", "小写", "Lowercase"),
+    Choice::new("preserve", "保持", "Preserve"),
+];
+const INDENT_TWO_FOUR_TAB: &[Choice] = &[
+    Choice::new("two", "2 空格", "2 spaces"),
+    Choice::new("four", "4 空格", "4 spaces"),
+    Choice::new("tab", "Tab", "Tab"),
+];
+const XML_INDENTS: &[Choice] = &[
+    Choice::new("two", "2 空格", "2 spaces"),
+    Choice::new("four", "4 空格", "4 spaces"),
+    Choice::new("tab", "Tab", "Tab"),
+    Choice::new("minify", "压缩", "Minify"),
+];
+const YAML_INDENTS: &[Choice] = &[
+    Choice::new("two", "2 空格", "2 spaces"),
+    Choice::new("four", "4 空格", "4 spaces"),
+    Choice::new("minify", "压缩", "Minify"),
+];
+const LIST_MODES: &[Choice] = &[
+    Choice::new("intersection", "交集", "Intersection"),
+    Choice::new("union", "并集", "Union"),
+    Choice::new("only_a", "仅 A", "Only A"),
+    Choice::new("only_b", "仅 B", "Only B"),
+];
+const DELIMITERS: &[Choice] = &[
+    Choice::new("comma", "逗号", "Comma"),
+    Choice::new("semicolon", "分号", "Semicolon"),
+    Choice::new("tab", "Tab", "Tab"),
+    Choice::new("pipe", "竖线", "Pipe"),
+];
+const CONVERT_DIRECTIONS: &[Choice] = &[
+    Choice::new("json_to_csv", "JSON → CSV", "JSON → CSV"),
+    Choice::new("csv_to_json", "CSV → JSON", "CSV → JSON"),
+];
+const OTP_MODES: &[Choice] = &[
+    Choice::new("totp", "TOTP", "TOTP"),
+    Choice::new("hotp", "HOTP", "HOTP"),
+];
+const AES_MODES: &[Choice] = &[
+    Choice::new("passphrase", "口令派生", "Passphrase"),
+    Choice::new("raw", "原始密钥", "Raw key"),
+];
+const BASE_CHOICES: &[Choice] = &[
+    Choice::new("2", "2", "2"),
+    Choice::new("8", "8", "8"),
+    Choice::new("10", "10", "10"),
+    Choice::new("16", "16", "16"),
+];
+const COLOR_FORMATS: &[Choice] = &[
+    Choice::new("auto", "自动", "Auto"),
+    Choice::new("hex", "HEX", "HEX"),
+    Choice::new("rgb", "RGB", "RGB"),
+    Choice::new("hsl", "HSL", "HSL"),
+    Choice::new("hsv", "HSV", "HSV"),
+    Choice::new("cmyk", "CMYK", "CMYK"),
+];
+const BLINDNESS_MODES: &[Choice] = &[
+    Choice::new("protanopia", "红色盲", "Protanopia"),
+    Choice::new("deuteranopia", "绿色盲", "Deuteranopia"),
+    Choice::new("tritanopia", "蓝色盲", "Tritanopia"),
+    Choice::new("achromatopsia", "全色盲", "Achromatopsia"),
+];
+const IMAGE_FORMATS: &[Choice] = &[
+    Choice::new("png", "PNG", "PNG"),
+    Choice::new("jpeg", "JPEG", "JPEG"),
+    Choice::new("webp", "WebP", "WebP"),
+    Choice::new("bmp", "BMP", "BMP"),
+];
+const TEXT_ACTIONS: &[Choice] = &[
+    Choice::new("uppercase", "大写", "Uppercase"),
+    Choice::new("lowercase", "小写", "Lowercase"),
+    Choice::new("swap_case", "大小写互换", "Swap case"),
+    Choice::new("trim_lines", "去行首尾空格", "Trim lines"),
+    Choice::new("sort_lines", "排序行", "Sort lines"),
+    Choice::new("sort_lines_desc", "倒序行", "Sort lines desc"),
+    Choice::new("reverse_lines", "反转行序", "Reverse lines"),
+    Choice::new("unique_lines", "去重行", "Unique lines"),
+    Choice::new(
+        "remove_consecutive_duplicates",
+        "删相邻重复",
+        "Adjacent dedupe",
+    ),
+    Choice::new("remove_empty_lines", "删空行", "Remove empty lines"),
+    Choice::new("remove_line_breaks", "移除换行", "Remove line breaks"),
+    Choice::new("url_encode", "URL 编码", "URL encode"),
+    Choice::new("url_decode", "URL 解码", "URL decode"),
+    Choice::new("unicode_to_chinese", "Unicode 转中文", "Unicode → Chinese"),
+    Choice::new("chinese_to_unicode", "中文转 Unicode", "Chinese → Unicode"),
+    Choice::new(
+        "chinese_symbol_to_ascii",
+        "中文标点转英文",
+        "CJK punctuation → ASCII",
+    ),
+    Choice::new("fullwidth_to_ascii", "全角转半角", "Full-width → ASCII"),
+    Choice::new("escape", "转义", "Escape"),
+    Choice::new("unescape", "去转义", "Unescape"),
+    Choice::new("strip_whitespace", "去空格", "Strip whitespace"),
+    Choice::new("capitalize_words", "词首大写", "Title Case"),
+    Choice::new("capitalize_sentences", "句首大写", "Sentence case"),
+    Choice::new("snake_case", "snake_case", "snake_case"),
+    Choice::new("kebab_case", "kebab-case", "kebab-case"),
+    Choice::new("camel_case", "camelCase", "camelCase"),
+    Choice::new("pascal_case", "PascalCase", "PascalCase"),
+    Choice::new("constant_case", "CONSTANT_CASE", "CONSTANT_CASE"),
+    Choice::new("reverse_text", "反转文本", "Reverse text"),
+    Choice::new("to_crlf", "LF→CRLF", "LF→CRLF"),
+    Choice::new("to_lf", "CRLF→LF", "CRLF→LF"),
+];
+
+fn text(
+    key: &'static str,
+    label: &'static str,
+    placeholder: &'static str,
+    default: &'static str,
+) -> Opt {
+    Opt {
+        key,
+        label,
+        kind: OptKind::Text { placeholder },
+        default,
+    }
+}
+
+fn seg(
+    key: &'static str,
+    label: &'static str,
+    default: &'static str,
+    choices: &'static [Choice],
+) -> Opt {
+    Opt {
+        key,
+        label,
+        kind: OptKind::Seg(choices),
+        default,
+    }
+}
+
+fn choice(
+    key: &'static str,
+    label: &'static str,
+    default: &'static str,
+    choices: &'static [Choice],
+) -> Opt {
+    Opt {
+        key,
+        label,
+        kind: OptKind::Choice(choices),
+        default,
+    }
+}
+
+fn flag(key: &'static str, label: &'static str, default: bool) -> Opt {
+    Opt {
+        key,
+        label,
+        kind: OptKind::Bool,
+        default: if default { "true" } else { "false" },
+    }
+}
+
+fn build(
+    input_label: &'static str,
+    output_label: &'static str,
+    placeholder: &'static str,
+    needs_input: bool,
+    options: Vec<Opt>,
+) -> ToolSpec {
+    ToolSpec {
+        input_label,
+        output_label,
+        placeholder,
+        run_label: "执行",
+        needs_input,
+        options,
+    }
+}
+
+/// 按 toolId 返回工具规格；未知 id 返回通用输入输出规格。
+pub fn spec(id: &str) -> ToolSpec {
+    match id {
+        "base64_codec" => build(
+            "输入",
+            "Base64 结果",
+            "在这里输入文本或 Base64…",
+            true,
+            vec![
+                seg("action", "方向", "encode", ENCODE_DECODE),
+                seg("mode", "模式", "text", TEXT_HEX),
+                flag("strict", "严格模式", false),
+            ],
+        ),
+        "certificate_decoder" => build(
+            "证书（PEM / DER Base64 / HEX）",
+            "证书信息",
+            "粘贴 PEM 证书或 Base64/HEX DER…",
+            true,
+            vec![],
+        ),
+        "public_key_decoder" => build(
+            "公钥 / 私钥（PEM）",
+            "密钥信息",
+            "粘贴 PEM 公钥或私钥…",
+            true,
+            vec![],
+        ),
+        "gzip_codec" => build(
+            "输入",
+            "GZip 结果",
+            "文本或 Base64 编码的 GZip 数据…",
+            true,
+            vec![seg("action", "方向", "compress", COMPRESS_DECOMPRESS)],
+        ),
+        "html_codec" => build(
+            "输入",
+            "HTML 结果",
+            "输入文本或 HTML 实体…",
+            true,
+            vec![
+                seg("action", "方向", "encode", ENCODE_DECODE),
+                seg("mode", "编码模式", "minimal", HTML_MODES),
+            ],
+        ),
+        "jwt_parser" => build(
+            "JWT",
+            "Header / Payload / Signature",
+            "粘贴 JWT（header.payload.signature）…",
+            true,
+            vec![],
+        ),
+        "basic_auth_generator" => build(
+            "输入",
+            "Authorization 结果",
+            "编码：username:password；解码：Base64 字符串…",
+            true,
+            vec![seg("action", "方向", "encode", ENCODE_DECODE)],
+        ),
+        "regex_tester" => build(
+            "测试文本",
+            "匹配结果",
+            "输入要匹配的文本…",
+            true,
+            vec![
+                text("pattern", "正则表达式", "\\d+", "\\d+"),
+                text("flags", "Flags", "g / i / m / s", "g"),
+            ],
+        ),
+        "xml_xsd_tester" => build(
+            "XML 文档",
+            "校验结果",
+            "粘贴要校验的 XML…",
+            true,
+            vec![text(
+                "xsd",
+                "XSD 约束",
+                "<xs:schema …>",
+                "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:element name=\"root\" type=\"xs:string\"/></xs:schema>",
+            )],
+        ),
+        "json_formatter" => build(
+            "JSON",
+            "格式化结果",
+            "粘贴 JSON（或 XML / YAML / TOML / JSON5 / Properties / URL 参数）…",
+            true,
+            vec![
+                text("indent", "缩进", "2", "2"),
+                flag("use_tabs", "使用 Tab", false),
+                flag("sort_keys", "键排序", false),
+                flag("minify", "压缩", false),
+            ],
+        ),
+        "json_minifier" => build(
+            "文本",
+            "处理结果",
+            "粘贴要处理的文本…",
+            true,
+            vec![choice("transform", "处理方式", "uppercase", TEXT_ACTIONS)],
+        ),
+        "sql_formatter" => build(
+            "SQL",
+            "格式化结果",
+            "粘贴 SQL 语句…",
+            true,
+            vec![
+                choice("dialect", "方言", "standard", SQL_DIALECTS),
+                seg("keyword_case", "关键字大小写", "upper", KEYWORD_CASE),
+                seg("indent", "缩进", "two", INDENT_TWO_FOUR_TAB),
+                flag("minify", "压缩", false),
+            ],
+        ),
+        "xml_formatter" => build(
+            "XML",
+            "格式化结果",
+            "粘贴 XML 文档…",
+            true,
+            vec![
+                seg("indent", "缩进", "two", XML_INDENTS),
+                flag("attr_newline", "属性换行", false),
+            ],
+        ),
+        "yaml_formatter" => build(
+            "YAML",
+            "格式化结果",
+            "粘贴 YAML 文档…",
+            true,
+            vec![
+                seg("indent", "缩进", "two", YAML_INDENTS),
+                flag("sort_keys", "键排序", false),
+            ],
+        ),
+        "toml_formatter" => build(
+            "TOML",
+            "格式化结果",
+            "粘贴 TOML 文档…",
+            true,
+            vec![
+                text("indent", "缩进", "2", "2"),
+                flag("align_entries", "对齐等号", false),
+                flag("reorder_keys", "重排键", false),
+            ],
+        ),
+        "hash_calculator" => build(
+            "输入",
+            "哈希值",
+            "输入要计算哈希的文本…",
+            true,
+            vec![choice("algorithm", "算法", "sha256", HASH_ALGS)],
+        ),
+        "lorem_ipsum" => build(
+            "说明",
+            "Lorem Ipsum",
+            "无需输入，点击执行生成…",
+            false,
+            vec![
+                seg("granularity", "粒度", "paragraphs", TEXT_MODES),
+                text("count", "数量", "3", "3"),
+                flag("start_lorem", "以 Lorem ipsum 开头", true),
+            ],
+        ),
+        "password_generator" => build(
+            "说明",
+            "随机密码",
+            "无需输入，点击执行生成…",
+            false,
+            vec![
+                text("length", "长度", "16", "16"),
+                flag("lower", "小写字母", true),
+                flag("upper", "大写字母", true),
+                flag("digits", "数字", true),
+                flag("symbols", "符号", false),
+                flag("exclude_ambiguous", "排除易混淆字符", false),
+            ],
+        ),
+        "qrcode_tool" => build(
+            "内容 / 图片",
+            "二维码 SVG / 解码文本",
+            "生成：输入要编码的文本；读取：输入 PNG Base64…",
+            true,
+            vec![seg("action", "方向", "generate", GENERATE_READ)],
+        ),
+        "uuid_generator" => build(
+            "说明",
+            "UUID",
+            "无需输入，点击执行生成…",
+            false,
+            vec![
+                seg("version", "版本", "v4", UUID_VERSIONS),
+                text("count", "数量", "1", "1"),
+                flag("uppercase", "大写", false),
+                flag("hyphens", "包含连字符", true),
+            ],
+        ),
+        "ulid_generator" => build(
+            "说明",
+            "ULID",
+            "无需输入，点击执行生成…",
+            false,
+            vec![text("count", "数量", "1", "1")],
+        ),
+        "nanoid_generator" => build(
+            "说明",
+            "NanoID",
+            "无需输入，点击执行生成…",
+            false,
+            vec![
+                text("size", "长度", "21", "21"),
+                text(
+                    "alphabet",
+                    "字母表",
+                    "URL 安全字符集",
+                    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-",
+                ),
+            ],
+        ),
+        "hmac_generator" => build(
+            "消息",
+            "HMAC 摘要",
+            "输入消息文本…",
+            true,
+            vec![
+                choice("algorithm", "算法", "sha256", HMAC_ALGS),
+                seg("encoding", "编码", "hex", HMAC_ENCODINGS),
+                text("secret", "Secret Key", "输入密钥…", "secret"),
+            ],
+        ),
+        "otp_generator" => build(
+            "说明",
+            "动态口令",
+            "无需输入，填写 Base32 密钥后执行…",
+            false,
+            vec![
+                seg("mode", "模式", "totp", OTP_MODES),
+                text(
+                    "secret",
+                    "Base32 密钥",
+                    "JBSWY3DPEHPK3PXP",
+                    "JBSWY3DPEHPK3PXP",
+                ),
+                text("digits", "位数", "6", "6"),
+                text("period", "周期（秒）", "30", "30"),
+                text("counter", "HOTP 计数器", "0", "0"),
+            ],
+        ),
+        "aes_crypto" => build(
+            "输入",
+            "AES-256-GCM 结果",
+            "加密：明文；解密：Base64 信封…",
+            true,
+            vec![
+                seg("action", "方向", "encrypt", ENCRYPT_DECRYPT),
+                seg("mode", "密钥模式", "passphrase", AES_MODES),
+                text("key", "口令 / 密钥", "口令或 256-bit 密钥", "qraft-secret"),
+            ],
+        ),
+        "color_blindness_simulator" => build(
+            "图片路径或 Base64",
+            "模拟结果（PNG Base64）",
+            "输入 PNG/JPEG 文件路径或 Base64…",
+            true,
+            vec![seg("mode", "色盲类型", "deuteranopia", BLINDNESS_MODES)],
+        ),
+        "image_converter" => build(
+            "图片路径或 Base64",
+            "转换结果（Base64）",
+            "输入图片文件路径或 Base64…",
+            true,
+            vec![
+                seg("format", "目标格式", "png", IMAGE_FORMATS),
+                text("quality", "JPEG 质量", "85", "85"),
+            ],
+        ),
+        "png_compressor" => build(
+            "PNG 路径或 Base64",
+            "压缩结果（PNG Base64）",
+            "输入 PNG 文件路径或 Base64…",
+            true,
+            vec![flag("lossless", "无损优化", true)],
+        ),
+        "image_metadata" => build(
+            "图片路径或 Base64",
+            "图片元数据",
+            "输入图片文件路径或 Base64…",
+            true,
+            vec![],
+        ),
+        "video_to_gif" => build(
+            "视频路径",
+            "GIF 输出路径 / 说明",
+            "输入视频文件路径（需要本机 ffmpeg 或受支持编码）…",
+            true,
+            vec![
+                text("start", "开始时间（秒）", "0", "0"),
+                text("duration", "时长（秒）", "3", "3"),
+                text("fps", "帧率", "12", "12"),
+                text("width", "宽度", "480", "480"),
+                text("output", "输出路径", "output.gif", "qraft-output.gif"),
+            ],
+        ),
+        "text_compare" => build(
+            "A / B 文本（用单独一行 --- 分隔）",
+            "差异结果",
+            "左侧文本\n---\n右侧文本",
+            true,
+            vec![],
+        ),
+        "markdown_editor" => build(
+            "Markdown",
+            "HTML 导出",
+            "输入 Markdown 源文本…",
+            true,
+            vec![],
+        ),
+        "list_comparer" => build(
+            "列表 A / B（用单独一行 --- 分隔）",
+            "比对结果",
+            "A 列表\n---\nB 列表",
+            true,
+            vec![
+                seg("mode", "模式", "intersection", LIST_MODES),
+                flag("case_sensitive", "区分大小写", true),
+                flag("trim", "去除首尾空白", true),
+            ],
+        ),
+        "duplicate_detector" => build(
+            "文本",
+            "重复行结果",
+            "粘贴多行文本…",
+            true,
+            vec![
+                seg("action", "动作", "detect", DETECT_REMOVE),
+                flag("case_sensitive", "区分大小写", true),
+                flag("trim", "去除首尾空白", false),
+            ],
+        ),
+        "folder_analyzer" => build(
+            "文件夹路径",
+            "分析结果",
+            "输入文件夹路径（如 D:\\DevTools\\project\\qraft）…",
+            true,
+            vec![
+                seg("mode", "模式", "scan", FOLDER_MODES),
+                flag("include_hidden", "包含隐藏文件", false),
+                text("pattern", "搜索内容", "TODO", "TODO"),
+            ],
+        ),
+        "text_editor" => build(
+            "文本内容",
+            "文件内容 / 状态",
+            "输入文本，配合下方路径打开或保存…",
+            true,
+            vec![
+                seg("action", "动作", "save", SAVE_OPEN),
+                text("path", "文件路径", "D:\\notes.txt", ""),
+            ],
+        ),
+        "pdf_editor" => build(
+            "PDF 路径或 Base64",
+            "PDF 信息与文本",
+            "输入 PDF 文件路径或 Base64…",
+            true,
+            vec![],
+        ),
+        "office_editor" => build(
+            "Office 文件路径或 Base64",
+            "文档文本 / 表格",
+            "输入 docx / xlsx / pptx 路径或 Base64…",
+            true,
+            vec![text("extension", "扩展名", "docx / xlsx / pptx", "docx")],
+        ),
+        "cron_parser" => build(
+            "Cron 表达式",
+            "执行计划",
+            "*/5 * * * *",
+            true,
+            vec![
+                flag("include_seconds", "包含秒（6 段）", false),
+                text("count", "未来次数", "5", "5"),
+            ],
+        ),
+        "ipv4_subnet_calculator" => {
+            build("IPv4 / CIDR", "子网信息", "192.168.1.10/24", true, vec![])
+        }
+        "json_csv_converter" => build(
+            "输入",
+            "转换结果",
+            "JSON 数组或 CSV 文本…",
+            true,
+            vec![
+                seg("direction", "方向", "json_to_csv", CONVERT_DIRECTIONS),
+                seg("delimiter", "分隔符", "comma", DELIMITERS),
+                flag("header", "CSV 首行是表头", true),
+                flag("infer", "数字/布尔推断", true),
+                flag("deep", "深度扁平化", false),
+            ],
+        ),
+        "ip_parser" => build("IP / CIDR", "IP 信息", "192.168.1.10/24", true, vec![]),
+        "timestamp_converter" => build(
+            "时间戳 / 日期",
+            "日期信息",
+            "1700000000 或 2026-12-16T12:00:00Z",
+            true,
+            vec![text("timezone", "时区", "UTC", "UTC")],
+        ),
+        "number_base_converter" => build(
+            "数字",
+            "转换结果",
+            "输入数字（如 255 / ff / 1010）…",
+            true,
+            vec![
+                seg("from_base", "源进制", "10", BASE_CHOICES),
+                seg("to_base", "目标进制", "16", BASE_CHOICES),
+                flag("grouped", "分组显示", false),
+            ],
+        ),
+        "json_array_table" => build(
+            "JSON 数组",
+            "CSV / TSV",
+            "[{\"name\":\"Ada\",\"role\":\"admin\"}]",
+            true,
+            vec![
+                seg("delimiter", "分隔符", "comma", DELIMITERS),
+                flag("deep", "深度扁平化", false),
+            ],
+        ),
+        "color_converter" => build(
+            "颜色值",
+            "颜色格式",
+            "#4cc2ff 或 rgb(76,194,255)…",
+            true,
+            vec![choice("from_format", "输入格式", "auto", COLOR_FORMATS)],
+        ),
+        _ => build("输入", "输出", "在这里输入内容…", true, vec![]),
+    }
+}
+
+/// 默认参数表（从规格默认值生成）。
+pub fn default_params(id: &str) -> BTreeMap<String, String> {
+    spec(id)
+        .options
+        .into_iter()
+        .map(|option| (option.key.to_owned(), option.default.to_owned()))
+        .collect()
+}
+
+/// 字符串会话参数 → 强类型 JSON 参数（供 qraft-core 工具使用）。
+pub fn build_params(id: &str, values: &BTreeMap<String, String>) -> serde_json::Map<String, Value> {
+    let spec = spec(id);
+    let mut out = serde_json::Map::new();
+    for option in spec.options {
+        let raw = values
+            .get(option.key)
+            .map_or(option.default, String::as_str);
+        let value = match option.kind {
+            OptKind::Bool => json!(raw == "true"),
+            OptKind::Text { .. } => {
+                if matches!(
+                    option.key,
+                    "indent" | "count" | "size" | "digits" | "period" | "counter"
+                ) {
+                    raw.parse::<u64>()
+                        .map_or_else(|_| json!(raw), |number| json!(number))
+                } else {
+                    json!(raw)
+                }
+            }
+            OptKind::Seg(_) | OptKind::Choice(_) => json!(raw),
+        };
+        out.insert(option.key.to_owned(), value);
+    }
+    out
+}
+
+/// 是否由 `qraft-core` 后端执行。
+pub fn is_backend(id: &str) -> bool {
+    matches!(
+        id,
+        "base64_codec"
+            | "jwt_parser"
+            | "regex_tester"
+            | "json_formatter"
+            | "toml_formatter"
+            | "hash_calculator"
+            | "uuid_generator"
+            | "folder_analyzer"
+            | "timestamp_converter"
+            | "color_converter"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog;
+
+    #[test]
+    fn every_tool_has_a_spec_with_defaults() {
+        for entry in catalog::tools() {
+            let spec = spec(entry.id);
+            assert!(!spec.input_label.is_empty(), "{} input label", entry.id);
+            let params = default_params(entry.id);
+            assert_eq!(params.len(), spec.options.len(), "{} params", entry.id);
+        }
+    }
+
+    #[test]
+    fn bool_params_convert_to_json_bool() {
+        let mut values = default_params("base64_codec");
+        values.insert("strict".to_owned(), "true".to_owned());
+        let params = build_params("base64_codec", &values);
+        assert_eq!(params.get("strict"), Some(&json!(true)));
+        assert_eq!(params.get("action"), Some(&json!("encode")));
+    }
+
+    #[test]
+    fn numeric_params_convert_to_numbers() {
+        let values = default_params("hash_calculator");
+        let params = build_params("uuid_generator", &values);
+        assert_eq!(params.get("count"), Some(&json!(1_u64)));
+    }
+}

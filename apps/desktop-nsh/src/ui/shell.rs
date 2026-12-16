@@ -203,16 +203,15 @@ fn main_content() -> AnyElement {
     }
 }
 
-/// 工具页：N1 先提供目录头部与真实空态，N2 起接入统一工具引擎面板。
+/// 工具页：统一工具引擎面板（目录头部 + 配置栏 + 左右分栏 + 执行状态）。
 fn tool_panel() -> impl IntoElement {
-    let t = theme::theme();
     let Some(entry) = state::current_entry() else {
         return view()
             .flex_1()
             .min_h_0()
             .child(kit::empty_state("search", tr("打开工具"), None));
     };
-    let state = state::shell();
+    crate::tools::ensure_session(entry.id);
     view()
         .flex_1()
         .min_h_0()
@@ -222,85 +221,7 @@ fn tool_panel() -> impl IntoElement {
         .px(px(tokens::TOOL_PANEL_PX))
         .pt(px(tokens::TOOL_PANEL_PT))
         .pb(px(tokens::TOOL_PANEL_PB))
-        .child(
-            kit::card()
-                .flex_1()
-                .min_h_0()
-                .child(
-                    view()
-                        .h(px(48.))
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(tokens::SPACE_MD))
-                        .px(px(tokens::SPACE_LG))
-                        .border_b_1()
-                        .border_b_color(t.border)
-                        .child(
-                            view()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(px(32.))
-                                .h(px(32.))
-                                .rounded(px(tokens::RADIUS_MD))
-                                .bg(theme::mix(t.card, t.primary, 0.1))
-                                .child(icons::icon(entry.icon, tokens::ICON_MD, t.primary)),
-                        )
-                        .child(
-                            view()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(1.))
-                                .child(
-                                    text(catalog::display_name(entry))
-                                        .text_size(px(tokens::FONT_BODY))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(t.foreground),
-                                )
-                                .child(
-                                    text(catalog::display_description(entry))
-                                        .text_size(px(tokens::FONT_CAPTION))
-                                        .text_color(t.muted_foreground)
-                                        .max_w(px(680.)),
-                                ),
-                        )
-                        .child(
-                            nsh_base::button()
-                                .w(px(30.))
-                                .h(px(30.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(tokens::RADIUS_SM))
-                                .hover(move |s| s.bg(theme::theme().muted))
-                                .accessibility_label(tr("收藏 / 取消收藏"))
-                                .on_press(move || state::toggle_favorite(entry.id))
-                                .child(icons::adaptive("star", tokens::ICON_MD, move || {
-                                    if state::is_favorite(entry.id) {
-                                        theme::theme().primary
-                                    } else {
-                                        theme::theme().muted_foreground
-                                    }
-                                })),
-                        ),
-                )
-                .child(kit::empty_state(
-                    entry.icon,
-                    tr("待接入工具引擎"),
-                    Some(format!(
-                        "{} · {}",
-                        entry.id,
-                        if state.view == View::Tool {
-                            tr("执行")
-                        } else {
-                            ""
-                        }
-                    )),
-                )),
-        )
+        .child(crate::tools::view::render(entry))
 }
 
 /// nsh 隐藏系统标题栏，但保留原生窗控；高度 32 与 Qraft 一致。

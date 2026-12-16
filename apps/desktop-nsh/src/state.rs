@@ -170,7 +170,24 @@ pub fn init() {
         if let Ok(route) = std::env::var("QRAFT_NSH_ROUTE") {
             apply_route(&route);
         }
+        if std::env::var("QRAFT_NSH_SAMPLE").is_ok_and(|value| value == "1") {
+            apply_sample();
+        }
     });
+}
+
+/// 开发 / 视觉验证钩子：用当前工具的样例填充并执行一次。
+fn apply_sample() {
+    let Some(entry) = current_entry() else {
+        return;
+    };
+    crate::tools::ensure_session(entry.id);
+    let (input, params) = crate::tools::handlers::sample(entry.id);
+    crate::tools::set_input(entry.id, &input);
+    for (key, value) in params {
+        crate::tools::set_param(entry.id, &key, &value);
+    }
+    crate::tools::run(entry.id);
 }
 
 /// 启动路由（截图 / 冒烟 / 性能脚本用）：`settings` / `about` / `palette` /
@@ -488,6 +505,11 @@ pub fn history_rows(limit: usize) -> Vec<serde_json::Value> {
         .collect();
     rows.reverse();
     rows
+}
+
+/// 工具执行完成：通知历史页刷新。
+pub fn notify_history() {
+    update_shell(|state| state.history_tick = state.history_tick.wrapping_add(1));
 }
 
 /// 清空历史（与 Tauri / GPUI 同一 `history.jsonl`）。
