@@ -23,6 +23,9 @@ apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/
 apps/desktop-gpui/target/
 apps/desktop-rune/target/
+apps/desktop-nsh/target/
+apps/desktop-nsh/dist/
+apps/desktop-nsh/gui-test-screenshots/
 
 # IDE
 .vscode/*

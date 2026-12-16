@@ -1,0 +1,94 @@
+[package]
+name = "qraft-nsh"
+version = "0.3.8"
+description = "Qraft native desktop shell built with Native Shell (nsh) 0.9 and nsh Kit"
+authors = ["Qraft Team"]
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+publish = false
+
+# 独立 workspace：nsh 依赖图与后端 workspace 分离，避免拖慢根 workspace 的
+# cargo test / clippy；业务能力仍直接复用 qraft-core / qraft-runtime。
+[workspace]
+
+[[bin]]
+name = "qraft-nsh"
+path = "src/main.rs"
+
+[dependencies]
+nsh-core = "0.9.0"
+nsh-base = { version = "0.9.0", default-features = false }
+qraft-core = { path = "../../crates/qraft-core" }
+qraft-runtime = { path = "../../crates/qraft-runtime" }
+anyhow = "1"
+async-trait = "0.1"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+futures = "0.3"
+hmac = "0.12"
+md-5 = "0.10"
+num-bigint = "0.4"
+num-traits = "0.2"
+rand = "0.8"
+regex = "1"
+regex-syntax = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml = "0.9"
+sha1 = "0.10"
+sha2 = "0.10"
+tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "time", "macros"] }
+tokio-util = "0.7"
+toml = { version = "0.8", features = ["preserve_order"] }
+quick-xml = "0.38"
+flate2 = "1"
+aes-gcm = "0.10"
+pbkdf2 = "0.12"
+similar = "2.7"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
+png = "0.17"
+qrcode = "0.14"
+rqrr = "0.7"
+ureq = "2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows = { version = "0.9.0", default-features = false, features = ["svg", "net"] }
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_HiDpi",
+  "Win32_Graphics_Gdi",
+] }
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+# 开发机为 Windows；非 Windows 仅保持可编译占位。
+[dev-dependencies]
+nsh-testing = { version = "0.9.0", default-features = false }
+tempfile = "3"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+dbg_macro = "deny"
+print_stdout = "deny"
+
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+panic = "unwind"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
+[profile.release.package."*"]
+opt-level = 2
