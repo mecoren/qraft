@@ -24,11 +24,18 @@ param(
   [string]$RuneExe = '',
   [int]$Rounds = 3,
   [int]$IdleSeconds = 10,
+  [double]$MaxSystemLoadPct = 0,
   [string]$JsonOut = 'dist/three-shell-perf.json'
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+
+function Get-SystemLoadPct {
+  $samples = @(Get-CimInstance Win32_Processor | ForEach-Object { [double]$_.LoadPercentage })
+  if ($samples.Count -eq 0) { return $null }
+  return [math]::Round(($samples | Measure-Object -Average).Average, 1)
+}
 
 function Resolve-RepoPath([string]$Path) {
   if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
@@ -245,6 +252,7 @@ if ([string]::IsNullOrWhiteSpace($resolvedRuneExe) -or -not (Test-Path -LiteralP
 }
 
 $temp = [System.IO.Path]::GetTempPath()
+$loadBefore = Get-SystemLoadPct
 $results = @()
 
 if ($Shell -eq 'all' -or $Shell -eq 'tauri') {
@@ -302,12 +310,16 @@ $artifacts = [pscustomobject]@{
   runeZipMb = Get-SizeMb (Get-NewestFile 'dist/Qraft-*-Rune-Portable.zip')
 }
 
+$loadAfter = Get-SystemLoadPct
+
 $summary = [pscustomobject]@{
   protocol = 'process->MainWindowHandle; tree WorkingSet after 8s; tree CPU over idle window'
   measuredAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
   machine = "$env:COMPUTERNAME / $((Get-CimInstance Win32_Processor | Select-Object -First 1).Name) / $([math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1))GB"
   rounds = $Rounds
   idleSeconds = $IdleSeconds
+  systemLoadBeforePct = $loadBefore
+  systemLoadAfterPct = $loadAfter
   shells = $results
   artifacts = $artifacts
 }
@@ -333,3 +345,12 @@ Write-Output ''
 Write-Output ("artifacts: tauri installer={0}MB · gpui installer={1}MB zip={2}MB · rune installer={3}MB zip={4}MB" -f `
   $artifacts.tauriInstallerMb, $artifacts.gpuiInstallerMb, $artifacts.gpuiZipMb,
   $artifacts.runeInstallerMb, $artifacts.runeZipMb)
+Write-Output ("system load (LoadPercentage): before={0}% after={1}% (threshold {2}%)" -f `
+  $(if ($null -eq $loadBefore) { 'n/a' } else { $loadBefore }),
+  $(if ($null -eq $loadAfter) { 'n/a' } else { $loadAfter }), $MaxSystemLoadPct)
+if ($MaxSystemLoadPct -gt 0 -and (
+    ($null -ne $loadBefore -and $loadBefore -gt $MaxSystemLoadPct) -or
+    ($null -ne $loadAfter -and $loadAfter -gt $MaxSystemLoadPct))) {
+  Write-Warning "系统负载超过空载阈值 $MaxSystemLoadPct%：读数仅作参考，不作为空载基线"
+  exit 2
+}

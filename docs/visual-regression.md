@@ -48,8 +48,12 @@ powershell -File scripts/check-visual-rmse.ps1 `
 
 ## 4. CI 接线
 
-`.github/workflows/ci.yml` 只执行 `-SelfTest`（合成图验证 0 / 非零 / 掩码三条路径），
-不依赖截图资产。发布前在固定 runner 上跑完整对比，`dist/visual/rmse.json` 作为证据保留。
+- `.github/workflows/ci.yml` 执行 `-SelfTest`（合成图验证 0 / 非零 / 掩码三条路径），不依赖截图资产。
+- `.github/workflows/visual-regression.yml` 在自托管 Windows GPU runner（`[self-hosted, rune-dev]`）上：
+  构建 GPUI release 与 Rune headless debug → 从 Actions cache 恢复基线（key `qraft-visual-baseline-v1`）→
+  运行 `run-visual-matrix.ps1 -Shell all -Baseline dist/visual/baseline`；cache miss 时先 Promote 基线再复跑一次并保存 cache。
+  只上传 `dist/visual/current/rmse.json` artifact，截图留在 runner/本地，不入库。
+- GitHub-hosted Windows runner 无交互式 GPU/桌面，不用于完整对比；首次运行需在已注册的自托管 runner 上触发。
 
 ## 5. 当前状态（2026-12-16）
 
@@ -58,6 +62,6 @@ powershell -File scripts/check-visual-rmse.ps1 `
 | 采集脚本        | `scripts/run-visual-matrix.ps1` 一条命令生成 3 页面 × 2 宽度 × 2 壳（12 张）；GPUI/Rune 尺寸覆盖已接入 |
 | RMSE 算法与门禁 | 已实现并改为 C# 像素循环加速；自检通过（same=0% / diff=6.25% / masked=0%） |
 | 基线矩阵        | **已生成（本地固定机器）**：2026-12-16 采集并复跑；GPUI 6 张 RMSE 0%；Rune welcome/pdf 0%，editor 1.2593% / 1.4517%（光标闪烁时序），全部 ≤2.5% |
-| CI 完整对比     | 未接线（基线不入库；需自托管固定 runner；GitHub-hosted 无交互式 GPU/桌面） |
+| CI 完整对比     | **已接线**：`.github/workflows/visual-regression.yml`（自托管 `rune-dev` Windows GPU runner + cache 基线；push main 相关路径 / workflow_dispatch）；本次本地未触发远端 runner |
 
 证据：`dist/visual/rmse.json`（本地/runner 产物，不入库）、`prd/gpui-migration/64-visual-matrix.md`。

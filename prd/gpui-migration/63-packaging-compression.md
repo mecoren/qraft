@@ -2,6 +2,8 @@
 
 > 对应三壳评估计划 P2-3 / 交付状态 P3-2。基线 release 二进制：
 > `apps/desktop-gpui/target/release/qraft-gpui.exe`（84,008,448 B，第 32 轮最终包）。
+> 后续体积档（壳 `opt-level="s"` + 依赖 2 + fat LTO）已达成 zip ≤26MB / Setup ≤20MB target，
+> 见 [`65-size-profile.md`](./65-size-profile.md)。
 
 ## 变更
 

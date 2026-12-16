@@ -15,7 +15,8 @@
 > 总分 7.35→7.47。Argus 工艺首批（模态焦点陷阱与归还、动效时序、选择态、内建文案本地化、历史/侧栏键盘、
 > 危险菜单项、Tooltip/按压补全）已落地，测试 465→471。GPUI 第 32 轮（gpui-kit 1.0 / 官方 gpui 0.3.0）后
 > parity 为 18/18、GPUI 测试 631、release 资产 84.01MB exe / 29.44MB zip / 21.06MB Setup；本步压缩后为
-> 28.35MB zip / 20.11MB Setup；第 33 轮台账复核后
+> 28.35MB zip / 20.11MB Setup；随后应用「壳 opt-level=s + 依赖 opt-level=2 + fat LTO」体积档后
+> exe 70.01MB / zip 24.88MB（≤26MB target）/ Setup 18.03MB（≤20MB target），见 `65-size-profile.md`；第 33 轮台账复核后
 > 状态分布更新为 **已实现 700 / 降级 405 / 砍掉 162**。第 3 节性能分数沿用第 31/30 轮空载评分快照，
 > 第 32/38 轮受同机编译负载污染的启动与空闲 CPU 读数待 P0-2 空载复测定稿后重评。Rune 第 39 轮（PDF 多文档）
 > pinned 82bf8554 重建后 exe 73,852,928 B（70.43 MiB）/ zip 28,364,587 B（27.05 MiB）/
@@ -129,7 +130,7 @@
 | P1 | 冷启动可用 | **10** | 7 | 5 | Tauri 164ms（热缓存，进程→主窗口）；GPUI 298ms 外部可见/249ms 首帧；Rune 331–379ms 应用内首帧，64–81ms 只是进程→窗口。 | B |
 | P2 | 空闲内存（全进程树） | **3** | 9 | 9 | Tauri 主进程 33.2MB + WebView2 约 350MB ≈ 383MB；GPUI 64.4MB 单进程；Rune 83.1–84.3MB（第 30 轮，中位 83.4；第 36 轮未复测）。 | B |
 | P3 | 空闲 CPU | **6** | 10 | 10 | Tauri 0.5–1.4%；GPUI 0%；Rune 0%。 | B |
-| P4 | 安装包/平台矩阵 | **10** | 6 | 7 | Tauri Windows x64 Setup 13.80MB / zip 15.80MB，6 平台/架构资产；GPUI Setup 20.11MB / zip 28.35MB（本步 7-Zip/NSIS 压缩后），Windows 发布，macOS/Linux 仅 CI；Rune Setup 20.97MB / zip 28.36MB（第 39 轮 pinned 重建，exe 70.43MiB），仅 Windows x64。 | A/B |
+| P4 | 安装包/平台矩阵 | **10** | 6 | 7 | Tauri Windows x64 Setup 13.80MB / zip 15.80MB，6 平台/架构资产；GPUI Setup 18.03MB / zip 24.88MB（体积档达成 zip/Setup target；exe 70.01MB），Windows 发布，macOS/Linux 仅 CI；Rune Setup 20.97MB / zip 28.36MB（第 39 轮 pinned 重建，exe 70.43MiB），仅 Windows x64。 | A/B |
 | P5 | 执行/数据路径 | **8** | 9 | 9 | Tauri 小输入 0.59–0.79ms 端到端、1MB IPC 17.9–28.8ms；GPUI 小输入 0.09–0.12ms、1MB 37.3ms（直连 executor）；Rune 与 GPUI 共用 `qraft-core`，无 IPC。 | A/B |
 | | **总分/均分** | **154 / 9.06** | **134 / 7.88** | **127 / 7.47** | 17 项等权平均；分数是锚点判断，不是脚本生成。 | |
 
@@ -187,8 +188,8 @@
 | 冷启动 | **164ms** | 298ms 外部可见 / 249ms 首帧 | 64–81ms 进程→窗口 / 331–379ms 应用内首帧 | `docs/performance-baseline.md`；`prd/gpui-migration/59-round31-verification.md`；`prd/rune-migration/01-acceptance.md` |
 | 空闲内存 | 主进程 33.2MB；全树约 383MB | **64.4MB** | **83.4MB（区间 83.1–84.3）** | Tauri `performance-baseline.md`；GPUI 第 31 轮；Rune 第 30 轮 |
 | 空闲 CPU | 0.5–1.4% | **0%** | **0%** | 同上 |
-| Windows 安装器 | **13.80MB** | 20.11MB | **20.97MB**（19.996MiB） | GitHub v0.3.8 assets；GPUI 本步压缩；Rune 第 39 轮 |
-| 便携 zip | **15.80MB** | 28.35MB | **28.36MB**（27.05MiB） | 同上 |
+| Windows 安装器 | **13.80MB** | 18.03MB | **20.97MB**（19.996MiB） | GitHub v0.3.8 assets；GPUI 体积档；Rune 第 39 轮 |
+| 便携 zip | **15.80MB** | 24.88MB | **28.36MB**（27.05MiB） | 同上 |
 | 执行路径 | 小输入 0.59–0.79ms；1MB IPC 17.9–28.8ms | 小输入 0.09–0.12ms；1MB 37.3ms | 与 GPUI 共用 `qraft-core`，无 IPC | `docs/performance-baseline.md`；`crates/qraft-core/benches/tool_execute.rs` |
 | 测试 | 191 文件 / 2222 用例 | 631 | 475（+2 ignored） | `42-parity-report.md`；GPUI 第 32 轮；第 39 轮 `check.sh` |
 | 平台资产 | Windows x64/arm64、macOS x64/arm64、Linux x64/arm64 | 六平台便携归档；macOS/Linux 仅 CI 编译/测试 | Windows x64 | GitHub assets；`42-parity-report.md`；`28-round36-verification.md` |
