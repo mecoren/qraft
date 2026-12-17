@@ -173,6 +173,11 @@ pub struct ToolState {
     pub active_pdf_tab: usize,
     /// 等待确认关闭的脏 PDF 标签下标。
     pub pdf_close_confirm: Option<usize>,
+    /// 当前激活 Office 文档的原始字节（编辑写回与标签快照读内存）。
+    pub office_bytes: Vec<u8>,
+    /// Office 多文档标签快照（含当前标签；切换/关闭前先写回活动字段）。
+    pub office_tabs: Vec<documents::OfficeTab>,
+    pub active_office_tab: usize,
     pub sheet_index: usize,
     /// 工作表单元格编辑覆盖层：sheet 下标 → 行矩阵（未编辑的表不出现）。
     pub edit_sheets: BTreeMap<usize, Vec<Vec<String>>>,
@@ -299,6 +304,9 @@ impl ToolState {
             pdf_tabs: Vec::new(),
             active_pdf_tab: 0,
             pdf_close_confirm: None,
+            office_bytes: Vec::new(),
+            office_tabs: Vec::new(),
+            active_office_tab: 0,
             sheet_index: 0,
             edit_sheets: BTreeMap::new(),
             cell_edit: None,
@@ -396,6 +404,9 @@ impl ToolState {
         self.cell_edit = None;
         self.slide_index = 0;
         self.office_edit_mode = false;
+        self.office_bytes.clear();
+        self.office_tabs.clear();
+        self.active_office_tab = 0;
         self.saved_text.clear();
         self.saved_mtime = None;
         for doc in &mut self.docs {

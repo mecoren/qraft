@@ -1116,3 +1116,173 @@ fn palette_shortcut_opens_modal_focuses_input_and_escape_closes() {
     runtime.update(|app, _| assert!(app.overlay.is_none(), "Esc 应关闭命令面板"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn welcome_tool_grid_lays_out_four_columns() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-welcome-grid-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+
+    let cards: Vec<_> = runtime
+        .elements()
+        .into_iter()
+        .filter(|el| {
+            el.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("tool-card-"))
+        })
+        .collect();
+    assert!(cards.len() >= 4, "欢迎页应渲染工具卡");
+    let first_row_y = cards[0].rect[1];
+    let first_row: Vec<_> = cards
+        .iter()
+        .filter(|el| (el.rect[1] - first_row_y).abs() < 1.0)
+        .collect();
+    assert_eq!(
+        first_row.len(),
+        4,
+        "欢迎页工具卡应按 4 列排布: {:?}",
+        first_row
+            .iter()
+            .map(|el| (el.key.clone(), el.rect))
+            .collect::<Vec<_>>()
+    );
+    for card in &first_row {
+        assert!(card.rect[2] < 260.0, "工具卡不应横跨整行: {:?}", card.rect);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn settings_theme_grid_lays_out_three_columns() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-theme-grid-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| state.open_overlay(app::Overlay::Settings));
+    runtime.frame(0.0);
+
+    let cards: Vec<_> = runtime
+        .elements()
+        .into_iter()
+        .filter(|el| {
+            el.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("palette-"))
+        })
+        .collect();
+    assert!(cards.len() >= 4, "设置页应渲染主题卡");
+    let first_row_y = cards[0].rect[1];
+    let first_row: Vec<_> = cards
+        .iter()
+        .filter(|el| (el.rect[1] - first_row_y).abs() < 1.0)
+        .collect();
+    assert_eq!(
+        first_row.len(),
+        3,
+        "主题卡应按 3 列排布: {:?}",
+        first_row
+            .iter()
+            .map(|el| (el.key.clone(), el.rect))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        first_row[0].rect[2] > 120.0 && first_row[0].rect[2] < 320.0,
+        "主题卡宽度应落在三列单元格内: {:?}",
+        first_row[0].rect
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn office_ctrl_tab_cycles_document_tabs() {
+    let dir = std::env::temp_dir().join(format!(
+        "qraft-rune-office-tabs-keys-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.on_key = Some(app::QraftApp::on_key);
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.open_tool("office_editor");
+        let sheet = crate::logic::office::OfficeDoc::Sheet(crate::logic::office::Workbook {
+            sheets: vec![crate::logic::office::SheetData {
+                name: "Data".to_string(),
+                rows: vec![vec!["a".to_string()]],
+                total_rows: 1,
+                total_cols: 1,
+                truncated: false,
+            }],
+            truncated: false,
+        });
+        let tab = |title: &str, path: &str| crate::tools::documents::OfficeTab {
+            title: title.to_string(),
+            path: Some(std::path::PathBuf::from(path)),
+            bytes: vec![1],
+            ext: "xlsx".to_string(),
+            doc: sheet.clone(),
+            sheet_index: 0,
+            slide_index: 0,
+            edit_sheets: std::collections::BTreeMap::new(),
+            office_edit_mode: false,
+            input: String::new(),
+            error: None,
+            status: None,
+        };
+        let state = state.tool_state("office_editor");
+        state.office_tabs = vec![tab("a.xlsx", "a.xlsx"), tab("b.xlsx", "b.xlsx")];
+        state.active_office_tab = 0;
+        state.document = Some(crate::tools::documents::LoadedDocument::Office(sheet));
+        state.file = Some(std::path::PathBuf::from("a.xlsx"));
+        state.office_bytes = vec![1];
+        state.document_ext = "xlsx".to_string();
+    });
+    runtime.frame(0.0);
+
+    let ctrl_tab = |shift: bool| rune::KeyEvent {
+        key: rune::Key::Tab,
+        mods: rune::Mods {
+            cmd: true,
+            ctrl: true,
+            shift,
+            ..rune::Mods::default()
+        },
+    };
+    runtime.key(ctrl_tab(false));
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert_eq!(state.tool_state("office_editor").active_office_tab, 1);
+    });
+    runtime.key(ctrl_tab(true));
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert_eq!(state.tool_state("office_editor").active_office_tab, 0);
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
