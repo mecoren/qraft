@@ -1,7 +1,7 @@
 # 00 · desktop-nsh 端到端实施计划（N0–N6）
 
-> 目标：在 `apps/desktop-nsh` 用最新 **Native Shell (nsh) 0.9.0** 与 **nsh Kit**
-> （`nsh-core 0.9.0` + `nsh-base 0.9.0`）交付 Qraft 的第四原生壳，布局与信息架构
+> 目标：在 `apps/desktop-nsh` 用最新 **Native Shell (nsh) 0.10.0** 与 **nsh Kit**
+> （`nsh-core 0.10.0` + `nsh-base 0.10.0`（`editor` / `highlight` / `math`））交付 Qraft 的第四原生壳，布局与信息架构
 > 对齐 Qraft GPUI / Tauri，组件工艺、动效与运行时质量以本机 Argus 为唯一基准，
 > 功能覆盖 46 个工具并接入与 GPUI / Tauri 同构的发版流程。
 >
@@ -34,7 +34,7 @@
 | 阶段 | 节点 | 交付内容 | 验收条件（Oracle） | 预估 |
 | --- | --- | --- | --- | --- |
 | N0 基础 | N0.1 | 本计划、分支、`.goal-loop-ledger.md` 记账 | 文档入库；分支自 `main` 切出 | 0.5 h |
-| N0 基础 | N0.2 | `apps/desktop-nsh` 独立 Cargo workspace；`nsh-core/nsh-base/nsh-platform-windows = 0.9.0`；`qraft-core`/`qraft-runtime` 路径依赖 | `cargo metadata` 确认 nsh 0.9.0；`cargo check` 退出 0 | 1.5 h |
+| N0 基础 | N0.2 | `apps/desktop-nsh` 独立 Cargo workspace；`nsh-core/nsh-base/nsh-platform-windows = 0.10.0`；`qraft-core`/`qraft-runtime` 路径依赖 | `cargo metadata` 确认 nsh 0.10.0；`cargo check` 退出 0 | 1.5 h |
 | N0 基础 | N0.3 | 目录单一源：`#[path]` 复用 GPUI `catalog/generated.rs` 与 `i18n/generated`；`scripts/gen-nsh-catalog` 口径说明 | 目录 48 条（46 工具 + 2 特殊页），中英齐全 | 0.5 h |
 | N0 基础 | N0.4 | 主题（7 套 Qraft 调色板 + 明暗 + 自定义强调色）、令牌、动效常量、自绘 nsh Kit 基座 | 主题 / 令牌 / 动效单测通过；颜色端点精确 | 1.5 h |
 | N0 基础 | N0.5 | 入口 `main.rs`、`--smoke` / `--list-tools` / `--version` CLI；基础窗口可启动 | debug build 退出 0；`--list-tools` 输出 46；`--smoke` 退出 0 | 1 h |
@@ -106,3 +106,16 @@ node scripts/check-nsh-release-assets.mjs dist-nsh
 Monaco LSP、系统安装器签名、非 Windows 平台）必须登记在
 `prd/nsh-migration/02-alignment-report.md` 的「已登记边界」表中，注明原因、
 替代路径与验收口径；**不得静默缺失，也不得用假 UI 冒充完成**。
+
+## N7 升级 nsh 0.10 与工作区补齐（2026-12-17）
+
+| 节点 | 交付内容 | 验收 |
+| --- | --- | --- |
+| N7.1 | `nsh-core/nsh-base/nsh-platform-windows/nsh-testing` 从 0.9.0 升至 0.10.0；启用 `nsh-base` 的 `editor`/`highlight`/`math` 特性；新增 `hayro 0.10`、`mermaid-svg 0.8`；移除未使用依赖 `chrono-tz`/`toml` | `cargo check --locked` 0 错；parity 版本门禁 0.10.0 |
+| N7.2 | 文本编辑器工作区：多标签、打开编辑器侧栏、nsh-base `Editor` 语法高亮、查找替换、软换行、字号、状态栏、脏关闭三选、`editor-workspace.json` 与 GPUI 同格式持久化 | `editor_ws` 单测 + 真实窗口截图 |
+| N7.3 | Markdown 工作区：标签、源码/分屏/预览、大纲联动、5 主题、Mermaid→SVG、TextView KaTeX、HTML/Markdown 导出、`markdown_preview_docs_v1`/`markdown_editor_ui_v1` 持久化 | 4 单测 + 真实窗口截图 |
+| N7.4 | PDF 工作区：多标签、hayro 后台栅格化 + 位图缓存、缩放/翻页/适合宽度、文本视图、AcroForm 表单、叠加标注、提取/合并/页面 PNG/文本导出 | 4 单测（含样例 PDF 渲染）+ 真实窗口截图 |
+| N7.5 | Office 工作区：多标签、docx 段落编辑写回、xlsx 单元格编辑/xlsx 导出/CSV、pptx 大纲、旧格式提示 | 2 单测 + 真实窗口截图 |
+| N7.6 | 原生文件交互：`pick_paths`/`pick_save_path`/文件夹选择、窗口文件拖放、按扩展名路由、HKCU 文件关联注册/撤销、NSIS 40 扩展名关联、popout 独立窗口 | 3 单测 + 真实窗口 popout 双窗口验证 |
+| N7.7 | 壳层：更新弹窗（latest.json 白名单）、设置界面缩放档位、文件关联区、样例按钮、保存结果、图片预览、剩余动效时长接入 `reduce_motion()` | 真实窗口截图 + 在线更新检查 |
+| N7.8 | 文档/门禁：parity 10/10（新增 0.10 能力接线检查）、README/对齐报告/验证日志/台账更新、i18n 中英 431 条补充 | `check-nsh-parity` 10/10 |

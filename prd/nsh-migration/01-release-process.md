@@ -1,6 +1,6 @@
 # 01 · desktop-nsh 发版流程
 
-> 适用：`apps/desktop-nsh`（`qraft-nsh`，Native Shell 0.9 Windows x64）。
+> 适用：`apps/desktop-nsh`（`qraft-nsh`，Native Shell 0.10 Windows x64）。
 > 对齐基准：`prd/14-build-and-distribution.md`（Tauri）、
 > `prd/gpui-migration/05-release-process.md`（GPUI）、
 > `prd/rune-migration/04-release-process.md`（Rune）。
@@ -41,31 +41,31 @@ cargo build --locked
 
 ## 3. 多平台打包标准
 
-当前已验证平台：**Windows x64**（`nsh-platform-windows 0.9.0`）。
+当前已验证平台：**Windows x64**（`nsh-platform-windows 0.10.0`）。
 
 | 产物 | 命名 | 生成方式 |
 | ---- | ---- | -------- |
 | 主程序 | `qraft-nsh.exe` | `cargo build --release --locked` |
 | 便携归档 | `Qraft-NSH-<ver>-Windows-x64.zip` | `node apps/desktop-nsh/scripts/package-windows.mjs --skip-build --out-dir extras/nsh` |
-| 安装器（未签名） | `Qraft-NSH-<ver>-Windows-Amd64-Setup.exe` | `apps/desktop-nsh/scripts/package-nsh-installer.ps1`（NSIS 3，仅写 HKCU 快捷方式/卸载项） |
+| 安装器（未签名） | `Qraft-NSH-<ver>-Windows-Amd64-Setup.exe` | `apps/desktop-nsh/scripts/package-nsh-installer.ps1`（NSIS 3，写 HKCU 快捷方式/卸载项与 40 扩展名 OpenWith 关联） |
 | 更新/下载清单 | `latest-nsh.json` | 打包脚本生成（version / url / sha256 / size） |
 | 校验和 | `SHA256SUMS.txt` | 覆盖 exe / zip / manifest / 安装器 |
 
 - 归档平铺（exe + README.md + VERSION.txt），无目录壳。
-- 安装器未签名，不写 HKLM，不改默认打开方式；文件关联需等 nsh 壳消费文件打开
-  参数后再接线（见对齐报告边界）。
+- 安装器未签名，不写 HKLM，不改默认打开方式；只写 HKCU OpenWithProgids
+  （ProgID `Qraft.Nsh`，40 扩展名，与 GPUI / Tauri 对齐），卸载时对称移除。
 - 其他平台（Linux/macOS/ARM64）需对应 nsh 后端 runner 验收，当前不产出资产。
 
 ## 4. 测试验收
 
 发版 job 在构建后强制执行：
 
-1. `cargo test --locked`（含 199+ 单测 + 共享纯逻辑测试）
+1. `cargo test --locked`（236 单测 + 共享纯逻辑测试）
 2. `qraft-nsh --smoke`：目录 48 / 工具 46 / 后端 10
 3. `qraft-nsh --smoke-tools` 连续两轮 `TOTAL 46 PASS 46 FAIL 0`
 4. `check-nsh-parity` 与 `verify-release-tag` 静态门禁
 5. 打包后 `sha256sum -c SHA256SUMS.txt` 复算校验和
-6. 发布前人工核对：深色/亮色主题、中/英语言、设置/命令面板/工具执行截图走查；
+6. 发布前人工核对：深色/亮色主题、中/英语言、设置/更新弹窗/工作区/工具执行截图走查；
    本地性能脚本 `scripts/nsh-perf.ps1` 记录启动 / RSS / 空闲 CPU。
 
 ## 5. 灰度发布（rc）
@@ -105,6 +105,6 @@ cargo build --locked
 ## 8. 与参考实现的差异（已登记）
 
 - 仅 Windows x64；未签名；无自动安装器更新链路（仅 `latest.json` 更新检查）。
-- nsh 安装器不注册文件关联（GPUI/Tauri 注册 40 扩展名），原因是 nsh 壳尚未消费
-  文件打开参数。
+- nsh 壳已消费文件打开参数（`[file]` / `--open <path>`）并在安装器与「设置 → 通用」
+  对称注册/撤销 40 扩展名关联。
 - 详细功能边界见 `02-alignment-report.md`。

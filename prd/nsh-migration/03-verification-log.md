@@ -84,3 +84,33 @@
 - NSIS 安装器未在本机生成（缺 makensis）；workflow 在 windows-latest 安装 NSIS 后
   生成并追加 SHA256，本地已用 `-DryRun` 校验参数契约。
 - 截图仅保存在本地忽略目录 `apps/desktop-nsh/gui-test-screenshots/`，未入库。
+
+## 7. N7（nsh 0.10 升级与工作区补齐，2026-12-17）
+
+| 检查 | 结果 |
+| --- | --- |
+| 依赖升级 | `nsh-core / nsh-base / nsh-platform-windows / nsh-testing 0.10.0`（crates.io 最新，2026-12-16 发布）；`nsh-base` 启用 `editor`/`highlight`/`math`；新增 `hayro 0.10`、`mermaid-svg 0.8`；移除未使用 `chrono-tz`/`toml` |
+| `cargo fmt -- --check` | 通过（先 `cargo fmt` 后校验） |
+| `cargo clippy --all-targets --locked -- -D warnings` | 退出 0（仅既有 MSRV 提示） |
+| `cargo test --locked` | **236 passed / 0 failed**（新增：4 工作区 13 项、文件路由 3 项、图片预览 1 项、Mermaid 转换 1 项、编辑器工作区 JSON 1 项） |
+| `node scripts/check-nsh-parity.mjs` | **10/10 PASS**（新增 0.10 工作区/能力接线 + 安装器 40 扩展名检查） |
+| `--smoke` | `ok=true version=0.3.8 catalog=48 tools=46 backend=10` |
+| `--smoke-tools` | `TOTAL 46 PASS 46 FAIL 0`（release 两轮读数见交付段） |
+| 真实窗口走查（debug，隔离 `QRAFT_APP_IDENTIFIER=cn.wait.qraft.nsh.verify` + `QRAFT_NSH_PREFS/CONFIG`） | 打开 `sample.md`：标签/大纲/源码高亮/预览表格引用/Mermaid SVG 正常；打开 `sample.pdf`：hayro 渲染出 “Qraft PDF sample”（修复后台渲染任务随渲染 owner 取消的问题，改由 120 ms interval tick 启动 Tokio 阻塞任务）；打开 `sample.docx`：段落编辑界面正常；打开 `sample.txt`：打开编辑器侧栏 + 语法高亮 + 状态栏正常；`settings`、`welcome`、`update`（在线拉取 `latest.json` 显示当前已是最新版本）正常；popout 验证出现双窗口 `Qraft` + `Base64 转换器 · Qraft` |
+| 渲染/解析单元覆盖 | 样例 PDF → PNG → RGBA 非零像素；PDF 缩放/适合宽度/标注类型；Office 单元格地址/格式拒绝；Markdown 大纲/统计/Mermaid 转 SVG；图片 data URI 解码；文件扩展名路由/接受判断 |
+
+### 7.1 交付验证（release，2026-12-17）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo build --release --locked` | 通过（17m11s）；exe **51,837,952 B（49.43 MiB）** |
+| release `--smoke` | `ok=true version=0.3.8 catalog=48 tools=46 backend=10` |
+| release `--smoke-tools` ×2 | `TOTAL 46 PASS 46 FAIL 0` ×2，退出码 0 |
+| 便携打包 `package-windows.mjs --skip-build` | zip **21,121,548 B（20.14 MiB）**，manifest + SHA256（`555f2104…`）生成；`check-nsh-release-assets.mjs` PASS |
+| `scripts/nsh-perf.ps1 -Rounds 3 -IdleSeconds 3` | 启动中位 **454.4 ms**（门槛 550）、稳态 RSS 中位 **76.53 MB**（门槛 100）、空闲 CPU 中位 **0%**（门槛 1%）；**BUDGET_OK**（退出码 0） |
+| release 真实窗口（隔离 identifier/prefs/config） | Markdown（源码高亮/大纲/预览）与 PDF（页面渲染）截图核对通过，布局与 debug 一致；popout 双窗口 `Qraft` + `Base64 转换器 · Qraft` |
+| 根 workspace | `cargo fmt --all -- --check` 通过；`cargo clippy --workspace --all-targets --locked -- -D warnings` 通过；`cargo test --workspace --locked` 退出 0 |
+| Tauri 薄壳 | `cargo fmt --check` / `cargo clippy --all-targets -- -D warnings` / `cargo check --locked` 通过 |
+| 前端 | `prettier --check "src/**/*.{ts,tsx,css}"` 通过；`tsc --noEmit` 通过；`eslint .` 0 errors（159 既有 warnings）；`pnpm test`（全量）**191 files / 2222 tests passed** |
+| 静态门禁 | `check-nsh-parity` **10/10**；`verify-release-tag.mjs v0.3.8 --skip-git` 通过；`package-nsh-installer.ps1 -DryRun` 契约通过（本机无 makensis，NSIS 由 CI 构建） |
+| 截图 | 仅保存在本地忽略目录 `apps/desktop-nsh/gui-test-screenshots/`（n7-*），未入库 |
