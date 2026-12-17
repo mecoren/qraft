@@ -58,3 +58,39 @@ Tauri 长会话: 3 轮 36 次切换；564.39→766.82MB（峰值 824.18MB）；m
 - GitHub-hosted Windows runner 无交互式 GPU/桌面，完整视觉 RMSE 对比仍需自托管固定 runner；
 - Authenticode/公证/NVDA/IME/macOS/Linux 真机属外部条件，未通过前所有文档保持“未全面对齐”口径；
 - Office 版式、Markdown WYSIWYG/完整 HTML、编辑器 LSP/Minimap/吸顶为书面非目标（或上游阻塞）。
+
+## 5. Rune 第 40 轮快照升级（2026-12-17）
+
+- 快照：上游 `anomalyco/rune` `dev` @ `03ac00b07da8efb1784bdbcd0d5440ad77a0eafa`（旧 `82bf8554`，1814 提交）；
+  快照 lock sha256 `3175c964ae2c3a23e374f2bcdc92fe53b13b1e3bf6b45fdcea01a178fd795480`。
+- 迁移：删除 5 个已不存在的 vendor 补丁；rune/rune-kit 特性按实际能力裁剪；`Cargo.lock` 7665→4958 行；
+  SBOM 511 组件。布局回归（欢迎工具网格/设置主题网格）与 PDF 无头场景已修复并加测试。
+- 验证：`check.sh` ×2 **480 passed / 0 failed / 2 ignored**；46 工具冒烟 ×2；parity `23/23`、GPUI `18/18`；
+  release exe 72,517,632 B / zip 28,925,765 B（27.59 MiB ≤28）/ Setup 21,462,062 B（20.47 MiB，≤24MB 门禁）；
+  `verify-portable` 4/4；静默安装→启动→卸载全清；性能受 Load=100% 污染未定稿（external 374ms / firstFrame 907.4ms /
+  RSS 93.3MB / 空闲 CPU 0%）。验收文档：`prd/rune-migration/33-round40-verification.md`。
+
+## 6. Rune 第 41 轮：最新快照续升与文档交互补齐（2026-12-17）
+
+- 快照：上游 `anomalyco/rune` `dev` @ `bd58742468dd04ed8b70ebda00ab7fe9c0daefa5`（2026-12-17 06:12 +1100；
+  接续第 40 轮 `03ac00b07`）；快照 lock sha256 `50dd94de6ecb66ee4caedaed3fb3d7f4696aa7364a9938ffbddb36def6a3b2c8`；
+  本包 `Cargo.lock` 4958 行 / sha256 `26a6d02b…`，SBOM 511 组件。
+- 配置：补入上游新默认性能/文本特性 `retained-paint` / `partial-damage` / `text-full`，保持
+  `default-features = false` 裁剪、零 vendor 补丁与 fat LTO 发布档。
+- 功能：Office 补齐**多文档标签**（同路径复用刷新、每标签工作表/幻灯片/Word 编辑态与单元格编辑矩阵快照、
+  关闭相邻激活、`Ctrl+Tab`/中键关闭、激活自动滚入、右端打开按钮，内存字节编辑/保存）；PDF 标签补齐
+  `Ctrl+Tab` 循环、Enter/Space 激活、中键关闭、自动滚入、图标/主色指示条、截断提示，PDF 工具条改为可换行
+  修复低宽度裁切；搜索「全部替换」/文本命中与设置「清空历史/最近使用/导入偏好」补齐键盘与 role 语义；
+  Office 虚拟列表脱离 `.growth` 父栈，消除 debug 整树重建警告。
+- 验证：`check.sh` ×2 **483 passed / 0 failed / 2 ignored**；46 工具冒烟 ×2；parity `23/23`、GPUI `18/18`；
+  新增 6 个回归用例（Office 多标签状态/关闭/渲染/点击、Office `Ctrl+Tab`、PDF 标签循环）；无头场景
+  `welcome`/`settings`/`settings-tools`/`about`/`base64`/`editor`/`markdown-rich`/`json-tree`/`search`/`palette`/`history`/
+  `extensions`/`pdf`/`office` 与 960×640 窄宽复拍通过；release 全量 39m10s（Select label 增量 17m33s）：
+  exe 73,432,576 B（70.03 MiB）/ zip 29,340,193 B（27.98 MiB ≤28）/ Setup 21,770,066 B（20.76 MiB ≤24MB 门禁）；
+  `verify-portable` 5/5、SBOM 511、静默安装→安装版启动→卸载全清；真窗标题 `Qraft` 响应、单实例第二进程退出、
+  关闭退出码 0；性能 3 轮中位 external 107ms / firstFrame 304.9ms / RSS 90.04MB / 空闲 CPU 0%（负载 69%→77%，
+  三项门禁满足但非空载定稿）。验收文档：`prd/rune-migration/34-round41-verification.md`。
+- 第 42 轮（2026-12-17 收尾）：快照续升到上游 dev `1482c1f`（距 `bd587424` 189 提交；`Cargo.lock` 4979 行 /
+  sha256 `1a2ad62f…`，快照 lock sha256 `64f6da8a…`）；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`
+  0，`cargo test --locked` **483 passed / 0 failed / 2 ignored**，46 工具 headless 渲染通过，parity `23/23` / GPUI `18/18`；
+  release 产物沿用第 41 轮。验收文档：`prd/rune-migration/35-round42-verification.md`。
