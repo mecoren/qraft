@@ -1066,6 +1066,332 @@ pub fn timestamp_label(saved_at_ms: u64) -> String {
     )
 }
 
+/// Minimap 自动关闭阈值（与 Tauri `MINIMAP_DISABLE_CONTENT_CHARS` 一致）。
+pub const MINIMAP_DISABLE_CHARS: usize = 200_000;
+
+/// 分析缓存的最大文本字节数；超过后跳过缩略图/吸顶/括号着色重算，
+/// 避免大文件每次按键线性扫描。
+pub const EDITOR_ANALYSIS_MAX_BYTES: usize = 1_000_000;
+
+/// Minimap 缩略行：`line` 为 0-based 行号，`indent` / `chars` 已量化。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MinimapLine {
+    /// 0-based 原始行号。
+    pub line: usize,
+    /// 前导缩进（制表符按 4 空格计）。
+    pub indent: u8,
+    /// 去除首尾空白后的字符数（封顶 120）。
+    pub chars: u8,
+    /// 注释行（以 `//` / `#` / `*` / `<!--` 开头）。
+    pub comment: bool,
+}
+
+/// 括号配对区间与嵌套深度；用于括号配对着色。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BracketSpan {
+    /// 括号字符的字节下标（ASCII，单字节）。
+    pub start: usize,
+    /// 右括号字符的字节下标。
+    pub end: usize,
+    /// 配对嵌套深度（0 为最外层）。
+    pub depth: usize,
+}
+
+/// 作用域块：`start_line` 是开启行，`end_line` 为结束行（含）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeBlock {
+    /// 开启行（0-based）。
+    pub start_line: usize,
+    /// 结束行（0-based，含）。
+    pub end_line: usize,
+    /// 开启行的缩进。
+    pub indent: usize,
+    /// 开启行裁剪后的文本，用于吸顶展示。
+    pub label: String,
+}
+
+/// 文本编辑器分析缓存（每次内容变化重算一次）。
+#[derive(Clone, Debug, Default)]
+pub struct EditorAnalysis {
+    /// 文本字节长度。
+    pub text_len: usize,
+    /// 逻辑行数（空文本按 1 行）。
+    pub line_count: usize,
+    /// Minimap 缩略行；超过 2 万行时按步长采样。
+    pub minimap: Vec<MinimapLine>,
+    /// 作用域块（按开启顺序）。
+    pub blocks: Vec<ScopeBlock>,
+    /// 括号配对区间。
+    pub bracket_spans: Vec<BracketSpan>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScopeKind {
+    Brace,
+    Indent,
+}
+
+/// 扫描一次文本，生成 minimap 行、作用域块与括号配对区间。
+///
+/// 超过 [`EDITOR_ANALYSIS_MAX_BYTES`] 直接返回带 `text_len` 的空分析。
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn analyze(text: &str) -> EditorAnalysis {
+    let text_len = text.len();
+    if text_len > EDITOR_ANALYSIS_MAX_BYTES {
+        return EditorAnalysis {
+            text_len,
+            ..EditorAnalysis::default()
+        };
+    }
+
+    let line_count = if text.is_empty() {
+        1
+    } else {
+        text.bytes().filter(|byte| *byte == b'\n').count() + 1
+    };
+    let bracket_spans = bracket_color_spans(text);
+
+    let minimap_enabled = text_len <= MINIMAP_DISABLE_CHARS;
+    let stride = if minimap_enabled && line_count > 20_000 {
+        line_count.div_ceil(4_000).max(1)
+    } else {
+        1
+    };
+
+    let mut minimap = Vec::new();
+    let mut blocks: Vec<ScopeBlock> = Vec::new();
+    let mut stack: Vec<(usize, usize, ScopeKind)> = Vec::new();
+
+    for (line_index, raw) in text.lines().enumerate() {
+        let trimmed = raw.trim();
+        let indent = leading_indent(raw);
+
+        if minimap_enabled && line_index % stride == 0 {
+            let chars = trimmed.chars().count().min(120);
+            let comment = trimmed.starts_with("//")
+                || trimmed.starts_with('#')
+                || trimmed.starts_with('*')
+                || trimmed.starts_with("/*")
+                || trimmed.starts_with("<!--")
+                || trimmed.starts_with("--");
+            minimap.push(MinimapLine {
+                line: line_index,
+                indent: u8::try_from(indent.min(30)).unwrap_or(30),
+                chars: u8::try_from(chars).unwrap_or(120),
+                comment,
+            });
+        }
+
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        // 缩进块（Python 冒号 / YAML 等）在缩进回退时结束。
+        while let Some(&(_, open_indent, ScopeKind::Indent)) = stack.last() {
+            if indent <= open_indent {
+                let Some((block_index, _, _)) = stack.pop() else {
+                    break;
+                };
+                if let Some(block) = blocks.get_mut(block_index) {
+                    block.end_line = line_index.saturating_sub(1).max(block.start_line);
+                }
+            } else {
+                break;
+            }
+        }
+
+        // 行首右括号结束对应的花括号块；`} else {` 之类的行结束后还会再开启新块。
+        let leading_closers = trimmed
+            .chars()
+            .take_while(|ch| matches!(ch, '}' | ']' | ')'))
+            .count();
+        for _ in 0..leading_closers {
+            let Some((block_index, _, kind)) = stack.pop() else {
+                break;
+            };
+            if let Some(block) = blocks.get_mut(block_index) {
+                block.end_line = line_index;
+            }
+            if kind == ScopeKind::Brace {
+                break;
+            }
+        }
+
+        let code = strip_line_comment(trimmed);
+        if let Some(kind) = scope_opener(code) {
+            let block_index = blocks.len();
+            blocks.push(ScopeBlock {
+                start_line: line_index,
+                end_line: line_count.saturating_sub(1),
+                indent,
+                label: trimmed.to_string(),
+            });
+            stack.push((block_index, indent, kind));
+        }
+    }
+
+    EditorAnalysis {
+        text_len,
+        line_count,
+        minimap,
+        blocks,
+        bracket_spans,
+    }
+}
+
+fn leading_indent(line: &str) -> usize {
+    line.chars()
+        .take_while(|ch| ch.is_whitespace())
+        .map(|ch| if ch == '\t' { 4 } else { 1 })
+        .sum()
+}
+
+fn strip_line_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let bytes = line.as_bytes();
+    let mut index = 0;
+    while index + 1 < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'\\' {
+            index += 2;
+            continue;
+        }
+        match byte {
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'/' if !in_single && !in_double && bytes[index + 1] == b'/' => {
+                return line[..index].trim_end();
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    line.trim_end()
+}
+
+fn scope_opener(code: &str) -> Option<ScopeKind> {
+    let code = code.trim_end();
+    if code.is_empty()
+        || code.starts_with("//")
+        || code.starts_with('#')
+        || code.starts_with('*')
+        || code.starts_with("/*")
+        || code.starts_with("<!--")
+    {
+        return None;
+    }
+    if code.ends_with('{') || code.ends_with('[') || code.ends_with('(') {
+        return Some(ScopeKind::Brace);
+    }
+    if code.ends_with(':') && !code.ends_with("::") {
+        return Some(ScopeKind::Indent);
+    }
+    None
+}
+
+impl EditorAnalysis {
+    /// 当前视口顶部行（0-based）应固定在顶部的最近 3 个作用域开启行。
+    #[must_use]
+    pub fn sticky_headers(&self, top_line: usize) -> Vec<&ScopeBlock> {
+        let mut headers: Vec<&ScopeBlock> = self
+            .blocks
+            .iter()
+            .filter(|block| block.start_line < top_line && top_line < block.end_line)
+            .collect();
+        if headers.len() > 3 {
+            headers.drain(..headers.len() - 3);
+        }
+        headers
+    }
+}
+
+/// 扫描全文括号配对，返回每个成对括号的深度（跳过字符串与注释）。
+///
+/// 超过 [`BRACKET_SCAN_MAX_BYTES`] 返回空集合，避免大文件卡顿。
+#[must_use]
+pub fn bracket_color_spans(text: &str) -> Vec<BracketSpan> {
+    const MAX_SPANS: usize = 40_000;
+    if text.len() > BRACKET_SCAN_MAX_BYTES {
+        return Vec::new();
+    }
+
+    let bytes = text.as_bytes();
+    let mut stack: Vec<(u8, usize)> = Vec::new();
+    let mut spans = Vec::new();
+    let mut state = ScanState::Normal;
+    let mut index = 0;
+
+    while index < bytes.len() {
+        let byte = bytes[index];
+        match state {
+            ScanState::Normal => {
+                if byte == b'/' && bytes.get(index + 1) == Some(&b'/') {
+                    state = ScanState::LineComment;
+                    index += 2;
+                    continue;
+                }
+                if byte == b'/' && bytes.get(index + 1) == Some(&b'*') {
+                    state = ScanState::BlockComment;
+                    index += 2;
+                    continue;
+                }
+                match byte {
+                    b'#' => state = ScanState::LineComment,
+                    b'\'' => state = ScanState::SingleQuote,
+                    b'"' => state = ScanState::DoubleQuote,
+                    b'`' => state = ScanState::Backtick,
+                    _ if is_opener(byte) => stack.push((byte, index)),
+                    _ if is_closer(byte) => {
+                        if let Some(&(opener, start)) = stack.last()
+                            && closer_for(opener) == byte
+                        {
+                            stack.pop();
+                            let depth = stack.len();
+                            spans.push(BracketSpan {
+                                start,
+                                end: index,
+                                depth,
+                            });
+                            if spans.len() >= MAX_SPANS {
+                                break;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            ScanState::SingleQuote | ScanState::DoubleQuote | ScanState::Backtick => {
+                let quote = match state {
+                    ScanState::SingleQuote => b'\'',
+                    ScanState::DoubleQuote => b'"',
+                    _ => b'`',
+                };
+                if byte == b'\\' {
+                    index += 1;
+                } else if byte == quote {
+                    state = ScanState::Normal;
+                }
+            }
+            ScanState::LineComment => {
+                if byte == b'\n' {
+                    state = ScanState::Normal;
+                }
+            }
+            ScanState::BlockComment => {
+                if byte == b'*' && bytes.get(index + 1) == Some(&b'/') {
+                    state = ScanState::Normal;
+                    index += 1;
+                }
+            }
+        }
+        index += 1;
+    }
+
+    spans
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1404,5 +1730,75 @@ mod tests {
         assert_eq!(target.line, 2);
         let target = history.go_forward().unwrap();
         assert_eq!(target.tab_id, 2);
+    }
+
+    #[test]
+    fn analysis_builds_minimap_and_nested_scopes() {
+        let text = "fn main() {\n    if ready {\n        run();\n    }\n    tail();\n}\n";
+        let analysis = analyze(text);
+        assert_eq!(analysis.line_count, 7);
+        assert_eq!(analysis.minimap.len(), 6);
+        assert_eq!(analysis.minimap[1].indent, 4);
+        assert!(analysis.minimap[1].chars > 0);
+
+        let headers = analysis.sticky_headers(2);
+        let labels: Vec<&str> = headers.iter().map(|block| block.label.as_str()).collect();
+        assert_eq!(labels, vec!["fn main() {", "if ready {"]);
+        // 超出内层 if 后只剩函数作用域。
+        assert_eq!(analysis.sticky_headers(4)[0].label, "fn main() {");
+        // 顶部就是开启行时不重复展示。
+        assert_eq!(analysis.sticky_headers(0).len(), 0);
+    }
+
+    #[test]
+    fn analysis_sticky_scroll_tracks_python_dedent() {
+        let text = "class Box:\n    def size(self):\n        return 1\n\nx = 2\n";
+        let analysis = analyze(text);
+        assert_eq!(analysis.sticky_headers(2).len(), 2);
+        // 顶格语句已离开类与函数作用域。
+        assert_eq!(analysis.sticky_headers(4).len(), 0);
+    }
+
+    #[test]
+    fn minimap_is_disabled_for_large_content() {
+        let text = "x".repeat(MINIMAP_DISABLE_CHARS + 1);
+        let analysis = analyze(&text);
+        assert_eq!(analysis.minimap.len(), 0);
+        assert_eq!(analysis.line_count, 1);
+    }
+
+    #[test]
+    fn analysis_skips_when_over_limit() {
+        let text = "x".repeat(EDITOR_ANALYSIS_MAX_BYTES + 1);
+        let analysis = analyze(&text);
+        assert_eq!(analysis.text_len, text.len());
+        assert_eq!(analysis.blocks.len(), 0);
+        assert_eq!(analysis.bracket_spans.len(), 0);
+    }
+
+    #[test]
+    fn bracket_color_spans_assign_nested_depth_and_skip_strings() {
+        let text = "fn a() { let s = \"{ not code }\"; call([1, 2]); }";
+        let spans = bracket_color_spans(text);
+        // 4 对括号：函数 `()`、函数体 `{}`、字符串里的花括号被忽略、`call([...])` 嵌套两对。
+        assert_eq!(spans.len(), 4);
+        let bracket = text.find('[').expect("bracket");
+        let inner = spans.iter().find(|span| span.start == bracket).expect("bracket");
+        let outer = spans
+            .iter()
+            .find(|span| span.start == bracket - 1)
+            .expect("paren");
+        assert_eq!(inner.depth, 2);
+        assert_eq!(outer.depth, 1);
+        assert_eq!(inner.end, text.rfind(']').expect("close bracket"));
+        // 字符串里的花括号不产生配对。
+        let quoted = "\"{ not code }\"";
+        let string_open = text.find(quoted).expect("quote");
+        let string_close = string_open + quoted.len();
+        assert!(
+            !spans
+                .iter()
+                .any(|span| span.start > string_open && span.start < string_close)
+        );
     }
 }

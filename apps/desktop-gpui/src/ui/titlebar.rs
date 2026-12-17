@@ -504,6 +504,18 @@ fn menu_button_markdown_file(shell: &QraftShell, cx: &Context<QraftShell>) -> im
                 Some("file-code"),
                 ToolView::markdown_export_html,
             ))
+            .item(make(
+                i18n::t(lang, "tools.markdown_editor.export_md").to_string(),
+                None,
+                Some("file-text"),
+                ToolView::markdown_export_markdown,
+            ))
+            .item(make(
+                i18n::t(lang, "tools.markdown_editor.copy_html_source").to_string(),
+                None,
+                Some("copy"),
+                ToolView::markdown_copy_html,
+            ))
             .separator()
             .item(make(
                 i18n::t(lang, "tools.markdown_editor.menu_close").to_string(),

@@ -241,6 +241,12 @@ impl OfficeEditorView {
             let result = async_cx
                 .background_executor()
                 .spawn(async move {
+                    let size = std::fs::metadata(&path)
+                        .map_err(|error| OfficeError::Parse(error.to_string()))?
+                        .len();
+                    if size > MAX_OFFICE_BYTES {
+                        return Err(OfficeError::TooLarge(size));
+                    }
                     let bytes = std::fs::read(&path)
                         .map_err(|error| OfficeError::Parse(error.to_string()))?;
                     if bytes.len() as u64 > MAX_OFFICE_BYTES {

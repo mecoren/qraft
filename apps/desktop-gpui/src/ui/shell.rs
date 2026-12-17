@@ -3741,12 +3741,25 @@ impl QraftShell {
             "tabSize" => "editor.display.tabSize",
             _ => return,
         };
-        if key == "indentationGuides" {
-            let enabled = self.config.editor.display.indentation_guides;
-            if let Some(view) = self.tool_view.clone() {
-                view.update(cx, |view, cx| {
-                    view.editor_set_indent_guides(enabled, window, cx);
-                });
+        if let Some(view) = self.tool_view.clone() {
+            let display = self.config.editor.display.clone();
+            match key {
+                "indentationGuides" => view.update(cx, |view, cx| {
+                    view.editor_set_indent_guides(display.indentation_guides, window, cx);
+                }),
+                "bracketPairColorization" => view.update(cx, |view, cx| {
+                    view.editor_set_bracket_pair_colorization(
+                        display.bracket_pair_colorization,
+                        cx,
+                    );
+                }),
+                "stickyScroll" => view.update(cx, |view, cx| {
+                    view.editor_set_sticky_scroll(display.sticky_scroll, cx);
+                }),
+                "minimap" => view.update(cx, |view, cx| {
+                    view.editor_set_minimap(display.minimap, cx);
+                }),
+                _ => {}
             }
         }
         self.set_config_value(path, value, window, cx);
@@ -6286,6 +6299,664 @@ mod tests {
     }
 
     #[gpui::test]
+    fn editor_display_toggles_render_minimap_sticky_and_bracket_colors(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let text = format!(
+            "fn main() {{\n{}}}\n",
+            "    let value = [1, 2];\n".repeat(120)
+        );
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                let editor = view.text_editor_mut().expect("editor view");
+                editor.set_minimap(true, cx);
+                editor.set_sticky_scroll(true, cx);
+                editor.set_bracket_pair_colorization(true, cx);
+                editor.test_set_text_cursor(&text, 0, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("editor-minimap").is_some(),
+                "Minimap 应显示"
+            );
+            assert!(
+                window.try_find("editor-sticky-scroll").is_none(),
+                "顶部时不应显示吸顶条"
+            );
+        });
+
+        // 滚动到中部后吸顶条出现；打开/关闭设置项立即反映到 DOM 断言。
+        let _ = cx.update_window(any, |_, window, cx| {
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            let count = tool.update(cx, |view, cx| {
+                let editor = view.text_editor_mut().expect("editor view");
+                editor.test_scroll_active_y(-400.0, cx);
+                editor.test_bracket_color_count(cx)
+            });
+            assert!(count >= 8, "配对着色应有至少 4 对括号，实际 {count}");
+            // 延迟滚排在下一帧布局生效，第二帧吸顶条读取新偏移。
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("editor-sticky-scroll").is_some(),
+                "滚动到函数体内应显示吸顶条"
+            );
+
+            shell.update(cx, |this, cx| {
+                this.set_editor_display("minimap", serde_json::Value::Bool(false), window, cx);
+                this.set_editor_display("stickyScroll", serde_json::Value::Bool(false), window, cx);
+                this.set_editor_display(
+                    "bracketPairColorization",
+                    serde_json::Value::Bool(false),
+                    window,
+                    cx,
+                );
+            });
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("editor-minimap").is_none(),
+                "关闭 Minimap 后应隐藏"
+            );
+            assert!(
+                window.try_find("editor-sticky-scroll").is_none(),
+                "关闭吸顶滚动后应隐藏"
+            );
+            let count = tool.update(cx, |view, cx| {
+                view.text_editor_mut()
+                    .map_or(0, |editor| editor.test_bracket_color_count(cx))
+            });
+            assert_eq!(count, 0, "关闭括号配对着色后应清空装饰");
+        });
+    }
+
+    #[gpui::test]
+    fn editor_minimap_click_scrolls_active_editor(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+        let text = format!(
+            "fn main() {{
+{}}}
+",
+            "    let value = [1, 2];
+"
+            .repeat(120)
+        );
+        let tool = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                let editor = view.text_editor_mut().expect("editor view");
+                editor.set_minimap(true, cx);
+                editor.test_set_text_cursor(&text, 0, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            tool
+        });
+        let target = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let bounds = window.try_find("editor-minimap").expect("minimap").bounds();
+            point(
+                bounds.origin.x + bounds.size.width / 2.,
+                bounds.origin.y + bounds.size.height * 0.8,
+            )
+        });
+        visual.simulate_click(target, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let y = tool.update(cx, |view, cx| {
+                view.text_editor_mut()
+                    .expect("editor view")
+                    .test_scroll_y(cx)
+            });
+            assert!(y < -10.0, "点击 Minimap 下部应滚动编辑器，实际 y={y}");
+        });
+    }
+
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)]
+    fn markdown_tabs_outline_and_theme_controls(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| {
+                this.open_tool("markdown_editor", window, cx);
+            });
+            window.draw(cx).clear(cx);
+            let view = shell.read(cx).tool_view().expect("markdown view").clone();
+            view.update(cx, |this, cx| {
+                let md = this.markdown_mut().expect("markdown view");
+                md.test_set_outline_open(true, cx);
+                md.test_set_document("# Title One\n\n## Section Two\n\nbody text\n", window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("md-doc-tabs").is_some(), "文档标签栏");
+            assert!(window.try_find("md-outline-panel").is_some(), "大纲面板");
+            assert!(window.try_find("md-outline-item-0").is_some(), "一级标题");
+            assert!(window.try_find("md-outline-item-1").is_some(), "二级标题");
+            assert!(window.try_find("md-view-split").is_some(), "分屏模式按钮");
+            assert!(window.try_find("md-outline-toggle").is_some(), "大纲开关");
+            assert!(window.try_find("md-theme-select").is_some(), "排版主题下拉");
+            assert!(window.try_find("md-copy-rich").is_some(), "复制富文本按钮");
+            let outline = view.update(cx, |this, cx| {
+                this.markdown_mut().expect("markdown view").test_outline(cx)
+            });
+            assert_eq!(outline.len(), 2);
+            assert_eq!(outline[1].1, "Section Two");
+            view
+        });
+
+        // 点击大纲项：选中对应标题并跳转源码光标。
+        let outline_item = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("md-outline-item-1")
+                .expect("outline item")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(outline_item, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let (active, cursor) = view.update(cx, |this, cx| {
+                let md = this.markdown_mut().expect("markdown view");
+                (md.test_active_outline(), md.test_cursor_offset(cx))
+            });
+            assert_eq!(active, Some(1));
+            assert!(cursor > 0, "大纲跳转应把光标移到二级标题行");
+        });
+
+        // 点击 + 新建第二个文档标签。
+        let new_button = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("md-new-tab")
+                .expect("new tab button")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(new_button, gpui::Modifiers::default());
+        visual.run_until_parked();
+        let second_id = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let tabs = view.update(cx, |this, _| {
+                this.markdown_mut().expect("markdown view").test_tabs()
+            });
+            assert_eq!(tabs.len(), 2);
+            assert_eq!(
+                view.update(cx, |this, _| this
+                    .markdown_mut()
+                    .expect("markdown view")
+                    .test_active()),
+                1
+            );
+            let id = tabs[1].0.clone();
+            assert!(
+                window.try_find(format!("md-tab-{id}")).is_some(),
+                "新标签应出现在标签栏"
+            );
+            id
+        });
+
+        // 固定第二个标签：固定标签排到最前。
+        let pin_button = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find(format!("md-tab-pin-{second_id}"))
+                .expect("pin button")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(pin_button, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|_window, cx| {
+            let (tabs, order) = view.update(cx, |this, _| {
+                let md = this.markdown_mut().expect("markdown view");
+                (md.test_tabs(), md.test_display_ids())
+            });
+            assert!(tabs[1].2, "第二个标签应变为固定");
+            assert_eq!(order[0], tabs[1].0, "固定标签应排到最前");
+        });
+
+        // 脏文档 / 固定标签关闭被拦截；确认关闭后移除标签并切回前一个文档。
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let md = this.markdown_mut().expect("markdown view");
+                md.test_type_text("dirty content", window, cx);
+                md.test_close_active(window, cx);
+                assert_eq!(md.test_tabs().len(), 2, "脏文档不得静默关闭");
+                md.test_set_document("# Clean\n", window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("md-doc-close-dialog").is_some(),
+                "关闭固定标签应显示确认条"
+            );
+            assert!(
+                window.try_find("md-doc-close-save").is_none(),
+                "固定标签确认只提供关闭 / 取消"
+            );
+        });
+        let close_button = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find(format!("md-tab-close-{second_id}"))
+                .expect("close button")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(close_button, gpui::Modifiers::default());
+        visual.run_until_parked();
+        let discard_button = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("md-doc-close-dialog").is_some());
+            window
+                .try_find("md-doc-close-discard")
+                .expect("discard button")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(discard_button, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let (tabs, active) = view.update(cx, |this, _| {
+                let md = this.markdown_mut().expect("markdown view");
+                (md.test_tabs(), md.test_active())
+            });
+            assert_eq!(tabs.len(), 1);
+            assert_eq!(active, 0);
+            assert!(window.try_find("md-doc-close-dialog").is_none());
+        });
+
+        // 工具栏按钮切换大纲显隐与排版主题。
+        let outline_toggle = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("md-outline-toggle")
+                .expect("outline toggle")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(outline_toggle, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("md-outline-panel").is_none(),
+                "关闭大纲后应隐藏"
+            );
+            view.update(cx, |this, cx| {
+                this.markdown_mut()
+                    .expect("markdown view")
+                    .test_set_theme(4, cx);
+                this.markdown_mut()
+                    .expect("markdown view")
+                    .test_set_outline_open(true, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("md-outline-panel").is_some(),
+                "重新打开大纲"
+            );
+        });
+    }
+
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)]
+    fn markdown_tab_context_menu_rename_and_statusbar(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("markdown_editor", window, cx));
+            let view = shell.read(cx).tool_view().expect("markdown view").clone();
+            view.update(cx, |this, cx| {
+                this.markdown_mut()
+                    .expect("markdown view")
+                    .test_set_document("# 标题 One\n\nhello world\n", window, cx);
+            });
+            window.draw(cx).clear(cx);
+            view
+        });
+
+        // 状态栏：光标 / 统计 / 编码 / 大小；选区出现时追加选区统计。
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("md-statusbar").is_some(), "状态栏");
+            assert!(window.try_find("md-status-cursor").is_some(), "光标行列");
+            assert!(window.try_find("md-stats-words").is_some(), "字数汇总");
+            assert!(window.try_find("md-status-encoding").is_some(), "编码");
+            assert!(window.try_find("md-status-size").is_some(), "大小");
+            let stats = view.update(cx, |this, _| {
+                this.markdown_mut().expect("markdown view").test_stats()
+            });
+            assert_eq!(stats.0, 5, "标题=2 + One/hello/world 三个拉丁词");
+            let (start, end) = {
+                let text = view.update(cx, |this, cx| {
+                    this.markdown_mut()
+                        .expect("markdown view")
+                        .test_document_text(cx)
+                });
+                (text.find("标题").unwrap(), text.find('\n').unwrap())
+            };
+            view.update(cx, |this, cx| {
+                this.markdown_mut()
+                    .expect("markdown view")
+                    .test_set_selection(start..end, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("md-status-selection").is_some(), "选区统计");
+        });
+
+        // 标签右键菜单 → 重命名。
+        let tab_id = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.update(cx, |this, _| {
+                this.markdown_mut().expect("markdown view").test_tabs()[0]
+                    .0
+                    .clone()
+            })
+        });
+        let tab_center = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find(format!("md-tab-{tab_id}"))
+                .expect("markdown tab")
+                .bounds()
+                .center()
+        });
+        visual.simulate_mouse_down(
+            tab_center,
+            gpui::MouseButton::Right,
+            gpui::Modifiers::default(),
+        );
+        visual.simulate_mouse_up(
+            tab_center,
+            gpui::MouseButton::Right,
+            gpui::Modifiers::default(),
+        );
+        visual.run_until_parked();
+
+        let rename_item = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("md-tab-menu-rename")
+                .expect("right-click menu rename item")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(rename_item, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.markdown_mut()
+                    .expect("markdown view")
+                    .test_set_rename_input("Renamed Doc", window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(
+                window.try_find("md-doc-rename-dialog").is_some(),
+                "重命名条"
+            );
+        });
+        let rename_confirm = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("md-doc-rename-confirm")
+                .expect("rename confirm")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(rename_confirm, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let tabs = view.update(cx, |this, _| {
+                this.markdown_mut().expect("markdown view").test_tabs()
+            });
+            assert_eq!(tabs[0].1, "Renamed Doc");
+            assert!(window.try_find("md-doc-rename-dialog").is_none());
+            // 改名后内容变化不再覆盖标题。
+            view.update(cx, |this, cx| {
+                let md = this.markdown_mut().expect("markdown view");
+                md.test_type_text("# Another Title\n", window, cx);
+            });
+            let tabs = view.update(cx, |this, _| {
+                this.markdown_mut().expect("markdown view").test_tabs()
+            });
+            assert_eq!(tabs[0].0, tab_id);
+            assert_eq!(tabs[0].1, "Renamed Doc");
+        });
+    }
+
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)]
+    fn markdown_dirty_close_confirm_save_and_discard(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let saved_path = dir.path().join("saved.md");
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("markdown_editor", window, cx));
+            let view = shell.read(cx).tool_view().expect("markdown view").clone();
+            view.update(cx, |this, cx| {
+                let md = this.markdown_mut().expect("markdown view");
+                md.test_set_document("# Draft\n", window, cx);
+                md.test_bind_path(&saved_path, cx);
+                md.test_type_text("# Draft\n\nchanged content\n", window, cx);
+                md.test_close_active(window, cx);
+            });
+            window.draw(cx).clear(cx);
+            view
+        });
+
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("md-doc-close-dialog").is_some());
+            assert!(window.try_find("md-doc-close-cancel").is_some());
+            assert!(window.try_find("md-doc-close-discard").is_some());
+            assert!(window.try_find("md-doc-close-save").is_some(), "三选确认");
+        });
+
+        // 取消：保留标签与内容。
+        let cancel = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("md-doc-close-cancel")
+                .expect("cancel")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(cancel, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("md-doc-close-dialog").is_none());
+            view.update(cx, |this, cx| {
+                let md = this.markdown_mut().expect("markdown view");
+                assert_eq!(md.test_tabs().len(), 1);
+                assert_eq!(md.test_document_text(cx), "# Draft\n\nchanged content\n");
+                assert!(md.test_dirty());
+                md.test_close_active(window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+
+        // 不保存：丢弃内容并关闭；仅剩一个空白草稿。
+        let discard = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("md-doc-close-discard")
+                .expect("discard")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(discard, gpui::Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let (tabs, text, dirty) = view.update(cx, |this, cx| {
+                let md = this.markdown_mut().expect("markdown view");
+                (md.test_tabs(), md.test_document_text(cx), md.test_dirty())
+            });
+            assert_eq!(tabs.len(), 1);
+            assert!(text.is_empty(), "关闭后应补一个空白草稿");
+            assert!(!dirty);
+            view.update(cx, |this, cx| {
+                let md = this.markdown_mut().expect("markdown view");
+                md.test_set_document("# Save\n\nbody\n", window, cx);
+                md.test_bind_path(&saved_path, cx);
+                md.test_type_text("# Save\n\nupdated content\n", window, cx);
+                md.test_close_active(window, cx);
+            });
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("md-doc-close-save").is_some());
+        });
+
+        // 保存并关闭：写盘成功后收起文档。
+        let save = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("md-doc-close-save")
+                .expect("save and close")
+                .bounds()
+                .center()
+        });
+        visual.simulate_click(save, gpui::Modifiers::default());
+        for _ in 0..100 {
+            visual.run_until_parked();
+            if std::fs::read_to_string(&saved_path)
+                .is_ok_and(|text| text == "# Save\n\nupdated content\n")
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let (tabs, text) = view.update(cx, |this, cx| {
+                let md = this.markdown_mut().expect("markdown view");
+                (md.test_tabs(), md.test_document_text(cx))
+            });
+            assert_eq!(tabs.len(), 1);
+            assert!(text.is_empty(), "保存成功后关闭并补空白草稿");
+            assert!(window.try_find("md-doc-close-dialog").is_none());
+        });
+        assert_eq!(
+            std::fs::read_to_string(&saved_path).expect("saved markdown"),
+            "# Save\n\nupdated content\n"
+        );
+    }
+
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)]
+    fn markdown_first_use_injects_sample_document(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("markdown_editor", window, cx));
+            let view = shell.read(cx).tool_view().expect("markdown view").clone();
+            view.update(cx, |this, cx| {
+                this.markdown_mut()
+                    .expect("markdown view")
+                    .test_inject_sample(window, cx);
+            });
+            window.draw(cx).clear(cx);
+            view
+        });
+
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let tabs = view.update(cx, |this, _| {
+                this.markdown_mut().expect("markdown view").test_tabs()
+            });
+            assert_eq!(tabs.len(), 1);
+            assert_eq!(tabs[0].1, "Qraft Markdown 预览");
+            assert!(tabs[0].3, "示例文档按 Tauri 语义视为未保存草稿");
+            let (text, stats) = view.update(cx, |this, cx| {
+                let md = this.markdown_mut().expect("markdown view");
+                (md.test_document_text(cx), md.test_stats())
+            });
+            assert!(text.starts_with("# Qraft Markdown 预览"));
+            assert!(text.contains("```mermaid"));
+            assert!(stats.0 > 10);
+            assert!(window.try_find("md-statusbar").is_some());
+        });
+    }
+
+    /// 大纲宽度/显隐偏好还原并夹取；宽度超出范围回退边界值。
+    #[gpui::test]
+    fn markdown_outline_prefs_restore_and_clamp(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("markdown_editor", window, cx));
+            let tool = shell.read(cx).tool_view().expect("markdown view").clone();
+            tool.update(cx, |view, cx| {
+                let markdown = view.markdown_mut().expect("markdown view");
+                markdown.test_apply_ui_prefs(
+                    serde_json::json!({
+                        "outlineWidth": 320.0,
+                        "outlineOpen": true,
+                        "outlineListOpen": false
+                    }),
+                    window,
+                    cx,
+                );
+                assert_eq!(markdown.test_outline_prefs(), (320.0, true, false));
+
+                markdown.test_apply_ui_prefs(
+                    serde_json::json!({ "outlineWidth": 9999.0, "outlineOpen": false }),
+                    window,
+                    cx,
+                );
+                assert_eq!(markdown.test_outline_prefs(), (420.0, false, true));
+            });
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    #[gpui::test]
     fn editor_ctrl_f_opens_workspace_find_bar(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let workspace = dir.path().join("editor-workspace.json");
@@ -6892,6 +7563,53 @@ mod tests {
                 gpui::component::tooltip::TooltipDefaults::global(cx).show_delay(),
                 gpui::component::tooltip::TooltipDefaults::new().show_delay()
             );
+        });
+    }
+
+    #[gpui::test]
+    fn editor_move_tab_respects_pinned_group(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("editor-workspace.json");
+        let _workspace_env = EditorWorkspaceEnv::new(&workspace);
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+
+        let _ = cx.update_window(any, |_, window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("text_editor", window, cx));
+            let tool = shell
+                .read(cx)
+                .tool_view()
+                .expect("text editor view")
+                .clone();
+            tool.update(cx, |view, cx| {
+                view.editor_new_tab(window, cx);
+                view.editor_new_tab(window, cx);
+                view.editor_new_tab(window, cx);
+                let editor = view.text_editor_mut().expect("editor view");
+                let ids = editor.test_tab_ids();
+                assert_eq!(ids.len(), 3);
+
+                // 非固定 Tab 拖到固定 Tab 之前：被钳制到固定区之后。
+                editor.test_toggle_pin(0, cx);
+                editor.test_move_tab(2, 0, cx);
+                assert_eq!(editor.test_tab_ids(), vec![ids[0], ids[2], ids[1]]);
+                assert_eq!(editor.test_display_tab_ids(), vec![ids[0], ids[2], ids[1]]);
+
+                // 固定 Tab 之间可互换，固定组始终保持在前。
+                editor.test_toggle_pin(1, cx);
+                editor.test_move_tab(1, 0, cx);
+                assert_eq!(editor.test_tab_ids(), vec![ids[2], ids[0], ids[1]]);
+                assert_eq!(editor.test_display_tab_ids(), vec![ids[2], ids[0], ids[1]]);
+
+                // 激活项跟随被拖动的 Tab。
+                editor.test_select_tab(1);
+                let active_before = editor.test_tab_ids()[editor.test_active_index()];
+                editor.test_move_tab(1, 2, cx);
+                assert_eq!(
+                    editor.test_tab_ids()[editor.test_active_index()],
+                    active_before
+                );
+            });
         });
     }
 
@@ -7877,6 +8595,183 @@ mod tests {
         bytes
     }
 
+    fn pdf_multi_page_bytes(count: usize) -> Vec<u8> {
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let resources_id = doc.add_object(dictionary! {
+            "Font" => dictionary! { "F1" => font_id },
+        });
+        let mut kids = Vec::new();
+        for page in 1..=count {
+            let content = format!("BT /F1 12 Tf 72 720 Td (Page {page}) Tj ET");
+            let content_id = doc.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+            let leaf_id = doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+                "Contents" => content_id,
+                "Resources" => resources_id,
+            });
+            kids.push(leaf_id.into());
+        }
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => kids,
+                "Count" => i64::try_from(count).unwrap_or(0),
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).expect("save multipage pdf");
+        bytes
+    }
+
+    #[gpui::test]
+    #[allow(clippy::too_many_lines)]
+    fn pdf_continuous_viewer_virtualizes_pages_and_tracks_current_page(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf_path = dir.path().join("multi.pdf");
+        std::fs::write(&pdf_path, pdf_multi_page_bytes(8)).unwrap();
+        let (handle, shell) = open_shell(cx, dir.path());
+        let any: gpui::AnyWindowHandle = handle.into();
+        let mut visual = gpui::VisualTestContext::from_window(any, cx);
+
+        let view = visual.update(|window, cx| {
+            shell.update(cx, |this, cx| this.open_tool("pdf_editor", window, cx));
+            let view = shell.read(cx).tool_view().expect("tool view").clone();
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                pdf.test_load_path(&pdf_path, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            view
+        });
+
+        // 68/32 布局：左侧查看器 + 右侧栏三分区；首屏只渲染可见页。
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("pdf-sidebar").is_some(), "右侧栏");
+            assert!(window.try_find("pdf-page-indicator").is_some(), "页码指示");
+            assert!(window.try_find("pdf-save").is_some(), "保存按钮");
+            assert!(
+                window.try_find("pdf-page-slot-0").is_some(),
+                "首页槽位必须渲染"
+            );
+            assert!(
+                window.try_find("pdf-page-slot-7").is_none(),
+                "屏幕外页不建立绘制节点"
+            );
+            let (start, end) = view.update(cx, |this, _| {
+                this.pdf_mut().expect("pdf view").test_visible_pages()
+            });
+            assert_eq!(start, 0);
+            assert!(end < 8, "首屏无需渲染全部页: {start}..{end}");
+        });
+
+        // 滚动到末尾页：视口窗口切换到尾部，当前页与页文本跟随。
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.pdf_mut()
+                    .expect("pdf view")
+                    .test_scroll_to_page(7, window, cx);
+            });
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("pdf-page-slot-7").is_some(), "末尾页槽位");
+            assert!(
+                window.try_find("pdf-page-slot-0").is_none(),
+                "首屏页已从虚拟化窗口移除"
+            );
+            view.update(cx, |this, cx| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                assert_eq!(pdf.test_page_index(), 7);
+                let text = pdf.test_page_text(cx);
+                assert!(text.contains("Page 8"), "text={text}");
+            });
+        });
+
+        // 后台栅格化完成后，位图缓存不保留屏幕外页。
+        for _ in 0..100 {
+            visual.run_until_parked();
+            let cached = view.update(cx, |this, _| {
+                this.pdf_mut().expect("pdf view").test_cached_page_images()
+            });
+            if cached > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let (start, end, cached) = view.update(cx, |this, _| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                let (start, end) = pdf.test_visible_pages();
+                (start, end, pdf.test_cached_page_images())
+            });
+            assert!(
+                cached <= end - start,
+                "缓存不应保留屏幕外页: {cached} vs {start}..{end}"
+            );
+        });
+
+        // 真实滚轮事件：虚拟化窗口随原生滚动更新。
+        visual.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.pdf_mut()
+                    .expect("pdf view")
+                    .test_scroll_to_page(0, window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        let scroll_center = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .try_find("pdf-preview-scroll")
+                .expect("viewer scroll")
+                .bounds()
+                .center()
+        });
+        let wheel = gpui::ScrollEvent {
+            position: scroll_center,
+            delta: gpui::ScrollDelta::Lines(gpui::Point::new(0.0, -12.0)),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        };
+        visual.simulate_event(wheel);
+        for _ in 0..4 {
+            visual.run_until_parked();
+            visual.update(|window, cx| {
+                window.draw(cx).clear(cx);
+            });
+        }
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let (index, start) = view.update(cx, |this, _| {
+                let pdf = this.pdf_mut().expect("pdf view");
+                (pdf.test_page_index(), pdf.test_visible_pages().0)
+            });
+            assert!(
+                index > 0 || start > 0,
+                "滚轮应推进当前页/虚拟化窗口: index={index} start={start}"
+            );
+        });
+    }
+
     #[gpui::test]
     fn pdf_annotation_click_places_chip_and_list_row(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -8207,7 +9102,6 @@ mod tests {
                     let pdf = this.pdf_mut().expect("pdf view");
                     pdf.test_load_path(&pdf_path, window, cx);
                     assert_eq!(pdf.test_form_count(), 3, "应解析出三个表单域");
-                    pdf.test_show_form();
                 });
                 window.draw(cx).clear(cx);
                 assert!(window.try_find("pdf-form-row-name").is_some(), "文本域行");

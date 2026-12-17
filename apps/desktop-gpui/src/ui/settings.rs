@@ -1017,20 +1017,19 @@ fn editor_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let display = &shell.user_config().editor.display;
 
     let mut rows = div().flex().flex_col().gap(px(8.));
-    // GPUI 文本编辑器已接入自动换行与缩进参考线；括号着色 / 吸顶滚动 /
-    // Minimap 尚未接入渲染层，开关保持禁用并标注「暂未生效」，避免假开关。
+    // 五项编辑器展示开关均已接入 GPUI 文本编辑器并支持运行时热更新。
     let toggles: [(&'static str, &'static str, bool, bool); 5] = [
         (
             "bracketPairColorization",
             "settings.editor_bracketPairColorization",
             display.bracket_pair_colorization,
-            false,
+            true,
         ),
         (
             "stickyScroll",
             "settings.editor_stickyScroll",
             display.sticky_scroll,
-            false,
+            true,
         ),
         (
             "indentationGuides",
@@ -1044,7 +1043,7 @@ fn editor_tools(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
             display.word_wrap,
             true,
         ),
-        ("minimap", "settings.editor_minimap", display.minimap, false),
+        ("minimap", "settings.editor_minimap", display.minimap, true),
     ];
     for (key, label_key, checked, supported) in toggles {
         let hint_key = format!("{label_key}_hint");

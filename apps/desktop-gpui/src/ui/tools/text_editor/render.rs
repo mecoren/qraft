@@ -445,6 +445,24 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
                         }
                     },
                 ))
+                .on_drag(
+                    TabDrag {
+                        index,
+                        title: tab.title.clone().into(),
+                    },
+                    |drag: &TabDrag, _, _, cx| {
+                        cx.new(|_| TabDragGhost {
+                            title: drag.title.clone(),
+                        })
+                    },
+                )
+                .on_drop(
+                    cx.listener(move |this: &mut ToolView, drag: &TabDrag, _window, cx| {
+                        if let Some(view) = this.text_editor_mut() {
+                            view.move_tab(drag.index, index, cx);
+                        }
+                    }),
+                )
                 .context_menu(crate::ui::gated_context_menu(move |menu, _window, _cx| {
                     sidebar_tab_menu(menu, entity.clone(), tab_id, selected_count)
                 }))
@@ -728,7 +746,7 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
         if let Some(large) = tab.large_file.as_ref() {
             super::large_file::render(tab, large, lang, cx)
         } else {
-            super::editor_element(tab, view.editor_font_size)
+            editor_body(view, tab, cx)
         }
     } else {
         div().into_any_element()
@@ -793,6 +811,247 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
         );
     }
     card.into_any_element()
+}
+
+/// 编辑器主区：编辑画布 + 可选吸顶作用域条 + 可选右侧 Minimap。
+fn editor_body(
+    view: &TextEditorView,
+    tab: &super::EditorTab,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let mut surface = div()
+        .relative()
+        .flex_1()
+        .h_full()
+        .min_w_0()
+        .min_h_0()
+        .child(super::editor_element(tab, view.editor_font_size));
+    if view.global_sticky_scroll
+        && let Some(overlay) = sticky_scroll_overlay(view, tab, cx)
+    {
+        surface = surface.child(overlay);
+    }
+    let mut row = div()
+        .flex()
+        .h_full()
+        .w_full()
+        .min_h_0()
+        .min_w_0()
+        .child(surface);
+    let show_minimap = view.global_minimap
+        && tab.editor.as_ref().is_some_and(|editor| {
+            tab.analysis(editor, cx).text_len <= model::MINIMAP_DISABLE_CHARS
+        });
+    if show_minimap {
+        row = row.child(minimap_view(view, tab, cx));
+    }
+    row.into_any_element()
+}
+
+/// 吸顶滚动：把当前视口顶部仍然有效的作用域开启行固定在编辑器顶部。
+fn sticky_scroll_overlay(
+    view: &TextEditorView,
+    tab: &super::EditorTab,
+    cx: &Context<ToolView>,
+) -> Option<AnyElement> {
+    let editor = tab.editor.as_ref()?;
+    let state = editor.read(cx);
+    let line_height = state.line_height().map_or(view.editor_font_size * 1.5, f32::from);
+    if line_height <= 0.0 {
+        return None;
+    }
+    let scroll_y = (-state.scroll_y_f64()).max(0.0);
+    let top_line = nonneg_f64_to_usize((scroll_y / f64::from(line_height)).floor());
+    if top_line == 0 {
+        return None;
+    }
+    let analysis = tab.analysis(editor, cx);
+    let headers: Vec<String> = analysis
+        .sticky_headers(top_line)
+        .into_iter()
+        .map(|block| block.label.clone())
+        .collect();
+    if headers.is_empty() {
+        return None;
+    }
+    let theme = cx.theme();
+    let overlay = headers.into_iter().fold(
+        div()
+            .id("editor-sticky-scroll")
+            .test_support()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .font_family(theme.mono_font_family.clone())
+            .text_size(px(view.editor_font_size * 0.94))
+            .text_color(theme.foreground),
+        |overlay, label| {
+            overlay.child(
+                div()
+                    .h(px(line_height))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .pl(px(44.))
+                    .pr(px(8.))
+                    .child(label),
+            )
+        },
+    );
+    Some(overlay.into_any_element())
+}
+
+/// Minimap 右侧画布：按行缩略绘制代码，并显示/可拖动当前视口框。
+fn minimap_view(
+    view: &TextEditorView,
+    tab: &super::EditorTab,
+    cx: &Context<ToolView>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let Some(editor) = tab.editor.as_ref() else {
+        return div().into_any_element();
+    };
+    let analysis = tab.analysis(editor, cx);
+    let state = editor.read(cx);
+    let line_height = state.line_height().map_or(view.editor_font_size * 1.5, f32::from);
+    let scroll_y = (-state.scroll_y_f64()).max(0.0);
+    let bars = analysis.minimap.clone();
+    let line_count = analysis.line_count.max(1);
+    let bounds_cell = view.minimap_bounds.clone();
+    let bar_color = theme.muted_foreground.opacity(0.45);
+    let comment_color = theme.muted_foreground.opacity(0.24);
+    let viewport_fill = theme.primary.opacity(0.16);
+
+    div()
+        .id("editor-minimap")
+        .test_support()
+        .relative()
+        .h_full()
+        .w(px(64.))
+        .flex_shrink_0()
+        .overflow_hidden()
+        .border_l_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .cursor_pointer()
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this: &mut ToolView, event: &gpui::MouseDownEvent, _window, cx| {
+                if let Some(view) = this.text_editor_mut() {
+                    view.minimap_scroll_to(event.position, cx);
+                }
+                cx.stop_propagation();
+            }),
+        )
+        .on_mouse_move(
+            cx.listener(|this: &mut ToolView, event: &gpui::MouseMoveEvent, _window, cx| {
+                if event.dragging()
+                    && let Some(view) = this.text_editor_mut()
+                {
+                    view.minimap_scroll_to(event.position, cx);
+                }
+            }),
+        )
+        .child(
+            gpui::canvas(
+                move |bounds, _, _| bounds_cell.set(Some(bounds)),
+                move |bounds, (), window, _| {
+                    paint_minimap(
+                        &bounds,
+                        &bars,
+                        line_count,
+                        line_height,
+                        scroll_y,
+                        bar_color,
+                        comment_color,
+                        viewport_fill,
+                        window,
+                    );
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_minimap(
+    bounds: &gpui::Bounds<gpui::Pixels>,
+    bars: &[model::MinimapLine],
+    line_count: usize,
+    line_height: f32,
+    scroll_y: f64,
+    bar_color: gpui::Hsla,
+    comment_color: gpui::Hsla,
+    viewport_fill: gpui::Hsla,
+    window: &mut Window,
+) {
+    let height = f64::from(f32::from(bounds.size.height));
+    let width = f64::from(f32::from(bounds.size.width));
+    if height <= 0.0 || width <= 0.0 {
+        return;
+    }
+    let total_lines = u32::try_from(line_count).map_or_else(|_| f64::from(u32::MAX), f64::from);
+    let bar_x = 6.0;
+    let max_bar_width = (width - 10.0).max(2.0);
+    for line in bars {
+        if line.chars == 0 {
+            continue;
+        }
+        let line_index = u32::try_from(line.line).map_or_else(|_| f64::from(u32::MAX), f64::from);
+        let y = line_index / total_lines * height;
+        let indent = f64::from(u32::from(line.indent));
+        let x = indent.mul_add(1.2, bar_x).min(width - 2.0);
+        let width_fraction = f64::from(u32::from(line.chars)) / 80.0;
+        let bar_width = (width_fraction * max_bar_width).clamp(1.5, max_bar_width);
+        let bar_width = bar_width.min(width - x);
+        let color = if line.comment { comment_color } else { bar_color };
+        let rect = gpui::Bounds::new(
+            gpui::point(bounds.origin.x + px_f64(x), bounds.origin.y + px_f64(y)),
+            gpui::size(px_f64(bar_width), px(1.5)),
+        );
+        window.paint_quad(gpui::fill(rect, color));
+    }
+
+    let total_height = total_lines * f64::from(line_height);
+    if total_height <= 0.0 {
+        return;
+    }
+    let indicator_height = ((height / total_height) * height).clamp(12.0_f64.min(height), height);
+    let max_scroll = (total_height - height).max(0.0);
+    let fraction = if max_scroll > 0.0 {
+        (scroll_y / max_scroll).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let y = fraction * (height - indicator_height);
+    let rect = gpui::Bounds::new(
+        gpui::point(bounds.origin.x, bounds.origin.y + px_f64(y)),
+        gpui::size(bounds.size.width, px_f64(indicator_height)),
+    );
+    window.paint_quad(gpui::fill(rect, viewport_fill));
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+const fn nonneg_f64_to_usize(value: f64) -> usize {
+    value as usize
+}
+
+#[allow(clippy::cast_possible_truncation)]
+const fn px_f64(value: f64) -> gpui::Pixels {
+    px(value as f32)
 }
 
 /// 拖拽中的 Tab 载荷（拖影与落点都用它定位）。

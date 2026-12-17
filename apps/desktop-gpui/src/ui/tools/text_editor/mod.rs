@@ -26,18 +26,20 @@ mod pickers;
 mod render;
 mod tree;
 
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui::component::input::{
     Editor, EditorState, FoldRange, InputEvent, InputState, RangeDecoration, RangeDecorationCollection,
-    RangeDecorationStyle, TabSize,
+    RangeDecorationStyle, TabSize, TextDecoration, TextDecorationCollection,
 };
 use gpui::component::resizable::ResizableState;
 use gpui::component::ActiveTheme;
 use gpui::{
-    AnyElement, AppContext as _, Context, IntoElement, ScrollHandle, Styled, Subscription, Task,
-    Window, div, px,
+    AnyElement, AppContext as _, Bounds, Context, HighlightStyle, IntoElement, Pixels, ScrollHandle,
+    Styled, Subscription, Task, Window, div, px, rgb,
 };
 
 use crate::i18n::{self, Lang};
@@ -137,6 +139,33 @@ struct ClosedTab {
     encoding: String,
 }
 
+/// 编辑器内容分析缓存；`dirty` 在每次文本变化时置位，渲染/装饰刷新时重算。
+struct AnalysisCache {
+    dirty: bool,
+    data: Rc<model::EditorAnalysis>,
+}
+
+impl Default for AnalysisCache {
+    fn default() -> Self {
+        Self {
+            dirty: true,
+            data: Rc::new(model::EditorAnalysis::default()),
+        }
+    }
+}
+
+/// 编辑器事件订阅：内容/光标事件 + 滚动等状态变化观察者。
+///
+/// 观察者只在对应 Tab 是当前活动 Tab 时通知外层重绘，供吸顶滚动与
+/// Minimap 跟随编辑器滚动更新，而不会让后台 Tab 的更新触发整页重绘。
+enum EditorSub {
+    Editor {
+        _input: Subscription,
+        _notify: Subscription,
+    },
+    Plain { _subscription: Subscription },
+}
+
 /// 单个编辑器 Tab。
 #[allow(clippy::struct_excessive_bools)] // 编辑态/磁盘态/固定/换行是独立状态位
 pub(super) struct EditorTab {
@@ -162,7 +191,11 @@ pub(super) struct EditorTab {
     pub(super) decorations: Option<RangeDecorationCollection>,
     /// 括号配对高亮独立集合，避免查找高亮 `set()` 时清掉配对标记。
     pub(super) bracket_decorations: Option<RangeDecorationCollection>,
-    _sub: Option<Subscription>,
+    /// 括号配对着色（按嵌套深度着色所有成对括号）。
+    pub(super) bracket_color_decorations: Option<TextDecorationCollection>,
+    /// 缩略图 / 吸顶作用域 / 括号配对的分析缓存。
+    analysis: RefCell<AnalysisCache>,
+    _sub: Option<EditorSub>,
 }
 
 impl EditorTab {
@@ -174,6 +207,31 @@ impl EditorTab {
         self.editor
             .as_ref()
             .map_or_else(String::new, |editor| editor.read(cx).value().to_string())
+    }
+
+    /// 取当前内容分析（首次使用或内容变化后重算）。
+    pub(super) fn analysis(
+        &self,
+        editor: &gpui::Entity<EditorState>,
+        cx: &gpui::App,
+    ) -> Rc<model::EditorAnalysis> {
+        let mut cache = self.analysis.borrow_mut();
+        if !cache.dirty {
+            return cache.data.clone();
+        }
+        let state = editor.read(cx);
+        let text_len = state.text().len();
+        let data = if text_len <= model::EDITOR_ANALYSIS_MAX_BYTES {
+            Rc::new(model::analyze(&state.value()))
+        } else {
+            Rc::new(model::EditorAnalysis {
+                text_len,
+                ..model::EditorAnalysis::default()
+            })
+        };
+        cache.data = data.clone();
+        cache.dirty = false;
+        data
     }
 }
 
@@ -187,6 +245,11 @@ pub struct TextEditorView {
     pub(super) global_indent: IndentStyle,
     pub(super) global_word_wrap: bool,
     pub(super) global_indent_guides: bool,
+    pub(super) global_bracket_pair_colorization: bool,
+    pub(super) global_sticky_scroll: bool,
+    pub(super) global_minimap: bool,
+    /// Minimap 画布边界（画布 prepaint 写入，点击/拖动时把指针位置换算成滚动比例）。
+    pub(super) minimap_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) find: gpui::Entity<InputState>,
     pub(super) replace: gpui::Entity<InputState>,
     pub(super) find_visible: bool,
@@ -232,11 +295,15 @@ pub struct TextEditorView {
 }
 
 /// 编辑器默认配置（`config.json` 的 `editor.display`）。
+#[allow(clippy::struct_excessive_bools)]
 struct EditorDefaults {
     font_size: f32,
     indent: IndentStyle,
     word_wrap: bool,
     indent_guides: bool,
+    bracket_pair_colorization: bool,
+    sticky_scroll: bool,
+    minimap: bool,
 }
 
 fn load_editor_defaults() -> EditorDefaults {
@@ -250,6 +317,9 @@ fn load_editor_defaults() -> EditorDefaults {
             indent: IndentStyle::default(),
             word_wrap: true,
             indent_guides: true,
+            bracket_pair_colorization: true,
+            sticky_scroll: true,
+            minimap: true,
         };
     };
     let display = config.editor.display;
@@ -269,6 +339,9 @@ fn load_editor_defaults() -> EditorDefaults {
         // （font_size == 0）也按 Tauri 默认开启处理。
         word_wrap: display.word_wrap || display.font_size == 0,
         indent_guides: display.indentation_guides || display.font_size == 0,
+        bracket_pair_colorization: display.bracket_pair_colorization || display.font_size == 0,
+        sticky_scroll: display.sticky_scroll || display.font_size == 0,
+        minimap: display.minimap || display.font_size == 0,
     }
 }
 
@@ -303,6 +376,10 @@ impl TextEditorView {
             global_indent: defaults.indent,
             global_word_wrap: defaults.word_wrap,
             global_indent_guides: defaults.indent_guides,
+            global_bracket_pair_colorization: defaults.bracket_pair_colorization,
+            global_sticky_scroll: defaults.sticky_scroll,
+            global_minimap: defaults.minimap,
+            minimap_bounds: Rc::new(Cell::new(None)),
             find,
             replace,
             find_visible: false,
@@ -463,19 +540,61 @@ impl TextEditorView {
         order
     }
 
-    /// 拖拽排序：把 `from` 位置的 Tab 插入到 `to` 位置，并跟随激活项。
+    /// 拖拽排序：按显示顺序（固定 Tab 恒在最前）把 `from` 位置的 Tab 移到 `to` 位置，
+    /// 并跟随激活项。固定约束与 Tauri `reorderTabs` 一致：固定 Tab 只能在固定区内
+    /// 移动，非固定 Tab 不能插入固定区。
     pub(super) fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<ToolView>) {
         if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
             return;
         }
-        let tab = self.tabs.remove(from);
-        self.tabs.insert(to, tab);
-        if self.active == from {
-            self.active = to;
-        } else if from < self.active && to >= self.active {
-            self.active -= 1;
-        } else if from > self.active && to <= self.active {
-            self.active += 1;
+
+        let order = self.display_order();
+        let Some(from_pos) = order.iter().position(|index| *index == from) else {
+            return;
+        };
+        let Some(to_pos) = order.iter().position(|index| *index == to) else {
+            return;
+        };
+
+        let dragged_pinned = self.tabs[from].pinned;
+        let rest: Vec<usize> = order
+            .iter()
+            .copied()
+            .filter(|index| *index != from)
+            .collect();
+        let rest_pinned = rest
+            .iter()
+            .filter(|index| self.tabs[**index].pinned)
+            .count();
+        let target_rest = rest
+            .iter()
+            .position(|index| *index == to)
+            .unwrap_or_else(|| rest.len().saturating_sub(1));
+        // 向后拖落在目标之后，向前拖落在目标之前（沿用原下标语义）。
+        let mut insert = if from_pos < to_pos {
+            target_rest + 1
+        } else {
+            target_rest
+        };
+        insert = if dragged_pinned {
+            insert.min(rest_pinned)
+        } else {
+            insert.max(rest_pinned)
+        };
+        insert = insert.min(rest.len());
+
+        let active_id = self.tabs.get(self.active).map(|tab| tab.id);
+        let mut new_order = rest;
+        new_order.insert(insert, from);
+        let mut old: Vec<Option<EditorTab>> = self.tabs.drain(..).map(Some).collect();
+        self.tabs = new_order
+            .into_iter()
+            .filter_map(|index| old.get_mut(index).and_then(Option::take))
+            .collect();
+        if let Some(active_id) = active_id
+            && let Some(position) = self.tabs.iter().position(|tab| tab.id == active_id)
+        {
+            self.active = position;
         }
         self.workspace_dirty = true;
         cx.notify();
@@ -556,15 +675,28 @@ impl TextEditorView {
         editor: &gpui::Entity<EditorState>,
         id: u64,
         cx: &mut Context<ToolView>,
-    ) -> Subscription {
-        cx.subscribe(editor, move |this, _, event: &InputEvent, cx| {
+    ) -> EditorSub {
+        let input = cx.subscribe(editor, move |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change)
                 && let Some(view) = this.text_editor_mut()
             {
                 view.on_change(id, cx);
             }
             cx.notify();
-        })
+        });
+        let notify = cx.observe(editor, move |this, _editor, cx| {
+            if let Some(view) = this.text_editor_mut()
+                && view.active_compare.is_none()
+                && view.active_tab().is_some_and(|tab| tab.id == id)
+            {
+                // 滚动/布局变化时刷新吸顶作用域与 Minimap 视口框。
+                cx.notify();
+            }
+        });
+        EditorSub::Editor {
+            _input: input,
+            _notify: notify,
+        }
     }
 
     /// 内容变化：标脏、未命名 Tab 按首行派生标题、刷新查找匹配。
@@ -572,6 +704,7 @@ impl TextEditorView {
         let is_active = self.active_tab().map(|tab| tab.id) == Some(id);
         if let Some(tab) = self.tab_mut(id) {
             tab.dirty = true;
+            tab.analysis.get_mut().dirty = true;
             if tab.path.is_none()
                 && let Some(auto_title) = tab.auto_title.clone()
             {
@@ -592,6 +725,7 @@ impl TextEditorView {
         }
         self.status = None;
         self.workspace_dirty = true;
+        self.refresh_tab_bracket_colors(id, cx);
         if is_active && self.find_visible {
             self.refresh_find(cx);
         }
@@ -638,8 +772,11 @@ impl TextEditorView {
             editor: Some(editor),
             decorations: None,
             bracket_decorations: None,
+            bracket_color_decorations: None,
+            analysis: RefCell::new(AnalysisCache::default()),
             _sub: Some(sub),
         });
+        self.refresh_tab_bracket_colors(id, cx);
         self.active = self.tabs.len() - 1;
         self.active_compare = None;
         self.compare_diff = None;
@@ -690,8 +827,11 @@ impl TextEditorView {
             editor: Some(editor),
             decorations: None,
             bracket_decorations: None,
+            bracket_color_decorations: None,
+            analysis: RefCell::new(AnalysisCache::default()),
             _sub: Some(sub),
         });
+        self.refresh_tab_bracket_colors(id, cx);
         self.active = self.tabs.len() - 1;
         self.active_compare = None;
         self.compare_diff = None;
@@ -819,8 +959,11 @@ impl TextEditorView {
             editor: Some(editor),
             decorations: None,
             bracket_decorations: None,
+            bracket_color_decorations: None,
+            analysis: RefCell::new(AnalysisCache::default()),
             _sub: Some(sub),
         });
+        self.refresh_tab_bracket_colors(id, cx);
         self.active = self.tabs.len() - 1;
         self.active_compare = None;
         self.compare_diff = None;
@@ -884,9 +1027,12 @@ impl TextEditorView {
             editor: None,
             decorations: None,
             bracket_decorations: None,
-            _sub: Some(search_sub),
+            bracket_color_decorations: None,
+            analysis: RefCell::new(AnalysisCache::default()),
+            _sub: Some(EditorSub::Plain { _subscription: search_sub }),
         };
         self.tabs.push(tab);
+        self.refresh_tab_bracket_colors(id, cx);
         self.active = self.tabs.len() - 1;
         self.active_compare = None;
         self.compare_diff = None;
@@ -1059,12 +1205,14 @@ impl TextEditorView {
                     tab.mtime_ms = mtime;
                     tab.disk_changed = false;
                     tab.disk_deleted = false;
+                    tab.analysis.get_mut().dirty = true;
                     if let Some(editor) = tab.editor.as_ref() {
                         editor.update(cx, |state, cx| state.set_value(text, window, cx));
                     }
                 }
                 self.picker = None;
                 self.refresh_tab_language(id, cx);
+                self.refresh_tab_bracket_colors(id, cx);
                 self.sync_find_after_switch(cx);
                 self.status = Some(
                     i18n::t(i18n::current(), "tools.text_editor.toast_reloaded").to_string(),
@@ -1124,12 +1272,14 @@ impl TextEditorView {
                     tab.mtime_ms = mtime;
                     tab.disk_changed = false;
                     tab.disk_deleted = false;
+                    tab.analysis.get_mut().dirty = true;
                     if let Some(editor) = tab.editor.as_ref() {
                         editor.update(cx, |state, cx| state.set_value(text, window, cx));
                     }
                 }
                 self.picker = None;
                 self.refresh_tab_language(id, cx);
+                self.refresh_tab_bracket_colors(id, cx);
                 self.sync_find_after_switch(cx);
                 self.status = Some(i18n::t_with(
                     i18n::current(),
@@ -1582,8 +1732,11 @@ impl TextEditorView {
             editor: Some(editor),
             decorations: None,
             bracket_decorations: None,
+            bracket_color_decorations: None,
+            analysis: RefCell::new(AnalysisCache::default()),
             _sub: Some(sub),
         });
+        self.refresh_tab_bracket_colors(id, cx);
         self.active = self.tabs.len() - 1;
         self.active_compare = None;
         self.compare_diff = None;
@@ -2281,6 +2434,117 @@ impl TextEditorView {
         cx.notify();
     }
 
+    /// 运行时切换括号配对着色（设置页开关）。
+    pub fn set_bracket_pair_colorization(&mut self, enabled: bool, cx: &mut Context<ToolView>) {
+        self.global_bracket_pair_colorization = enabled;
+        self.refresh_bracket_colorization(cx);
+        cx.notify();
+    }
+
+    /// 运行时切换吸顶滚动（设置页开关）。
+    pub fn set_sticky_scroll(&mut self, enabled: bool, cx: &mut Context<ToolView>) {
+        self.global_sticky_scroll = enabled;
+        cx.notify();
+    }
+
+    /// 运行时切换 Minimap（设置页开关）。
+    pub fn set_minimap(&mut self, enabled: bool, cx: &mut Context<ToolView>) {
+        self.global_minimap = enabled;
+        cx.notify();
+    }
+
+    fn refresh_bracket_colorization(&mut self, cx: &mut Context<ToolView>) {
+        let ids: Vec<u64> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.editor.is_some())
+            .map(|tab| tab.id)
+            .collect();
+        for id in ids {
+            self.refresh_tab_bracket_colors(id, cx);
+        }
+    }
+
+    /// 按当前文本重算某个 Tab 的括号配对着色装饰集合。
+    fn refresh_tab_bracket_colors(&mut self, id: u64, cx: &mut Context<ToolView>) {
+        let Some(tab) = self.tab(id) else {
+            return;
+        };
+        let Some(editor) = tab.editor.clone() else {
+            return;
+        };
+        let enabled = self.global_bracket_pair_colorization;
+        let collection = tab.bracket_color_decorations.clone();
+        let spans = if enabled {
+            tab.analysis(&editor, cx).bracket_spans.clone()
+        } else {
+            Vec::new()
+        };
+        if !enabled && collection.is_none() {
+            return;
+        }
+        let collection = if let Some(collection) = collection {
+            collection
+        } else {
+            let collection = editor.update(cx, |state, cx| {
+                state.create_decorations_collection(Vec::new(), cx)
+            });
+            if let Some(tab) = self.tab_mut(id) {
+                tab.bracket_color_decorations = Some(collection.clone());
+            }
+            collection
+        };
+        let decorations = spans
+            .into_iter()
+            .flat_map(|span| {
+                let style = HighlightStyle {
+                    color: Some(bracket_depth_color(span.depth)),
+                    ..HighlightStyle::default()
+                };
+                [
+                    TextDecoration::new(span.start..span.start + 1, style),
+                    TextDecoration::new(span.end..span.end + 1, style),
+                ]
+            })
+            .collect();
+        collection.set(decorations, cx);
+    }
+
+    /// Minimap 点击/拖动：按指针纵向位置滚动当前活动编辑器。
+    pub(super) fn minimap_scroll_to(
+        &mut self,
+        position: gpui::Point<Pixels>,
+        cx: &mut Context<ToolView>,
+    ) {
+        let Some(bounds) = self.minimap_bounds.get() else {
+            return;
+        };
+        if bounds.size.height <= px(0.) {
+            return;
+        }
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some(editor) = tab.editor.clone() else {
+            return;
+        };
+        let analysis = tab.analysis(&editor, cx);
+        let line_count = analysis.line_count.max(1);
+        let line_height = editor.read(cx).line_height().map_or(20., f32::from);
+        let total_height = f64::from(u32::try_from(line_count).unwrap_or(u32::MAX))
+            * f64::from(line_height);
+        let viewport_height = f64::from(f32::from(bounds.size.height));
+        let max_scroll = (total_height - viewport_height).max(0.0);
+        if max_scroll <= 0.0 {
+            return;
+        }
+        let local_y = f32::from(position.y - bounds.origin.y);
+        let fraction = (local_y / f32::from(bounds.size.height)).clamp(0., 1.);
+        let target = -f64::from(fraction) * max_scroll;
+        editor.update(cx, |state, cx| state.set_scroll_y_f64(target, cx));
+        cx.notify();
+    }
+
     /// 跳转到全局文本搜索命中，并把查询词写入查找栏高亮全部命中。
     ///
     /// 先切 Tab、再写查找输入与选项，最后按光标位置选中首个命中；
@@ -2800,8 +3064,11 @@ impl TextEditorView {
             editor: Some(editor),
             decorations: None,
             bracket_decorations: None,
+            bracket_color_decorations: None,
+            analysis: RefCell::new(AnalysisCache::default()),
             _sub: Some(sub),
         });
+        self.refresh_tab_bracket_colors(id, cx);
         self.active = self.tabs.len() - 1;
         self.active_compare = None;
         self.compare_diff = None;
@@ -3051,6 +3318,8 @@ impl TextEditorView {
                 editor: Some(editor),
                 decorations: None,
             bracket_decorations: None,
+            bracket_color_decorations: None,
+            analysis: RefCell::new(AnalysisCache::default()),
                 _sub: Some(sub),
             });
         }
@@ -3058,6 +3327,7 @@ impl TextEditorView {
         for index in 0..self.tabs.len() {
             let id = self.tabs[index].id;
             self.refresh_tab_language(id, cx);
+            self.refresh_tab_bracket_colors(id, cx);
         }
     }
 
@@ -4073,6 +4343,12 @@ impl TextEditorView {
         let Some(editor) = self.active_editor().cloned() else {
             return;
         };
+        let Some(id) = self.active_tab().map(|tab| tab.id) else {
+            return;
+        };
+        if let Some(tab) = self.tab_mut(id) {
+            tab.analysis.get_mut().dirty = true;
+        }
         editor.update(cx, |state, cx| {
             state.set_value(text.to_string(), window, cx);
             let folds = model::fold_ranges(&state.value())
@@ -4082,6 +4358,7 @@ impl TextEditorView {
             state.apply_highlighter_fold_candidates(folds, cx);
             state.set_selected_range(offset..offset, cx);
         });
+        self.refresh_tab_bracket_colors(id, cx);
     }
 
     /// 无头测试：活动 Tab 的文本。
@@ -4112,6 +4389,64 @@ impl TextEditorView {
     pub fn test_fold_candidates(&self, cx: &gpui::App) -> usize {
         self.active_editor()
             .map_or(0, |editor| editor.read(cx).fold_candidates().len())
+    }
+
+    /// 无头测试：读取活动编辑器当前纵向滚动偏移。
+    pub fn test_scroll_y(&self, cx: &gpui::App) -> f64 {
+        self.active_editor()
+            .map_or(0.0, |editor| editor.read(cx).scroll_y_f64())
+    }
+
+    /// 无头测试：直接设置活动编辑器纵向滚动偏移（负值向上）。
+    pub fn test_scroll_active_y(&mut self, y: f64, cx: &mut Context<ToolView>) {
+        let Some(editor) = self.active_editor().cloned() else {
+            return;
+        };
+        editor.update(cx, |state, cx| state.set_scroll_y_f64(y, cx));
+        cx.notify();
+    }
+
+    /// 无头测试：当前 Tab 括号配对着色装饰的字符区间数。
+    pub fn test_bracket_color_count(&self, cx: &gpui::App) -> usize {
+        self.active_tab()
+            .and_then(|tab| tab.bracket_color_decorations.as_ref())
+            .map_or(0, |collection| collection.get_ranges(cx).len())
+    }
+
+    /// 无头测试：按内部存储顺序返回 Tab id。
+    pub fn test_tab_ids(&self) -> Vec<u64> {
+        self.tabs.iter().map(|tab| tab.id).collect()
+    }
+
+    /// 无头测试：按显示顺序（固定 Tab 在前）返回 Tab id。
+    pub fn test_display_tab_ids(&self) -> Vec<u64> {
+        self.display_order()
+            .into_iter()
+            .map(|index| self.tabs[index].id)
+            .collect()
+    }
+
+    /// 无头测试：拖拽排序。
+    pub fn test_move_tab(&mut self, from: usize, to: usize, cx: &mut Context<ToolView>) {
+        self.move_tab(from, to, cx);
+    }
+
+    /// 无头测试：固定/取消固定第 `index` 个 Tab。
+    pub fn test_toggle_pin(&mut self, index: usize, cx: &mut Context<ToolView>) {
+        let Some(id) = self.tabs.get(index).map(|tab| tab.id) else {
+            return;
+        };
+        self.toggle_pin(id, cx);
+    }
+
+    /// 无头测试：激活第 `index` 个 Tab。
+    pub fn test_select_tab(&mut self, index: usize) {
+        self.select_tab_index(index);
+    }
+
+    /// 无头测试：当前激活 Tab 下标。
+    pub const fn test_active_index(&self) -> usize {
+        self.active
     }
 }
 
@@ -4157,6 +4492,19 @@ impl TextEditorView {
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         render::render(self, lang, window, cx)
     }
+}
+
+/// 括号配对着色：按嵌套深度循环 6 种在明暗主题下都可辨的颜色。
+fn bracket_depth_color(depth: usize) -> gpui::Hsla {
+    const COLORS: [u32; 6] = [
+        0x4F_8F_DC,
+        0xD9_7A_28,
+        0x3F_9F_5A,
+        0xA8_55_F7,
+        0x1F_9A_B5,
+        0xD1_4D_4D,
+    ];
+    gpui::Hsla::from(rgb(COLORS[depth % COLORS.len()]))
 }
 
 /// 编辑器需要调用编辑器组件的 `Editor`（供 render 使用）。

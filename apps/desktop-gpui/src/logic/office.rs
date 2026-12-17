@@ -14,8 +14,8 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 use zip::ZipArchive;
 
-/// 单文件读取上限。
-pub const MAX_OFFICE_BYTES: u64 = 20 * 1024 * 1024;
+/// 单文件读取上限（与 Tauri `OFFICE_FILE_MAX_BYTES` 一致）。
+pub const MAX_OFFICE_BYTES: u64 = 100 * 1024 * 1024;
 /// 单个工作表最多展示的行数。
 pub const MAX_SHEET_ROWS: usize = 2000;
 /// 单个工作表最多展示的列数。

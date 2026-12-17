@@ -642,6 +642,13 @@ const fn heading_level(level: HeadingLevel) -> u8 {
     }
 }
 
+/// 把解析后的块模型导出为 HTML 片段（剪贴板富文本 / 复制 HTML 源码使用）。
+#[must_use]
+#[allow(clippy::format_push_string)]
+pub fn to_html_fragment(blocks: &[Block]) -> String {
+    blocks_html(blocks)
+}
+
 /// 把解析后的块模型导出为独立 HTML 文档（供「导出 HTML」使用）。
 ///
 /// 只做静态排版，不引入 KaTeX/Mermaid 的运行时；公式与 Mermaid 围栏按源码

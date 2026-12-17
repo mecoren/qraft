@@ -7,8 +7,8 @@
 
 use lopdf::{Document, Object, ObjectId, decode_text_string};
 
-/// 单文件读取上限（与 Tauri PDF 工具同量级）。
-pub const MAX_PDF_BYTES: u64 = 20 * 1024 * 1024;
+/// 单文件读取上限（与 Tauri `PDF_FILE_MAX_BYTES` 一致）。
+pub const MAX_PDF_BYTES: u64 = 100 * 1024 * 1024;
 
 /// Info 字典里展示的元数据。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -7,24 +7,24 @@
 //! 线程执行。
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::component::ActiveTheme;
+use gpui::component::button::Button;
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{EditorState, Input, InputEvent, InputState};
 use gpui::component::searchable_list::SearchableVec;
 use gpui::component::select::{Select, SelectState};
-use gpui::component::tab::{Tab, TabBar};
 use gpui::component::{Icon, IndexPath, Sizable as _};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Bounds, Context, Hsla, InteractiveElement, IntoElement,
     MouseButton, ParentElement, Pixels, RenderImage, StatefulInteractiveElement, Styled,
-    StyledImage, Subscription, Task, TestSupportExt as _, Window, canvas, div, px, rgb,
-    uniform_list,
+    ScrollHandle, SharedString, StyledImage, Subscription, Task, TestSupportExt as _, Window,
+    canvas, div, px, rgb,
 };
 
 use crate::i18n::{self, Lang};
@@ -41,6 +41,12 @@ use crate::ui::tools::config;
 const ZOOM_MIN: f32 = 0.5;
 const ZOOM_MAX: f32 = 3.0;
 const ZOOM_STEP: f32 = 0.25;
+/// 连续页视口里单页基准宽度（逻辑 px，乘 zoom 得到槽宽）。
+const PAGE_BASE_WIDTH: f32 = 560.0;
+/// 页与页之间的间距。
+const PAGE_GAP: f32 = 16.0;
+/// 页容器四周内边距。
+const PAGE_PADDING: f32 = 16.0;
 
 /// 步进缩放：±一个步长并夹在 [`ZOOM_MIN`, `ZOOM_MAX`]，两位小数取整防浮点漂移。
 fn zoom_by_step(zoom: f32, direction: i8) -> f32 {
@@ -190,6 +196,12 @@ struct LoadedPdf {
     fields: Vec<FormField>,
 }
 
+/// PDF 打开失败原因（过大走本地化 size/max 提示，其余走原始错误）。
+enum PdfLoadError {
+    TooLarge(u64),
+    Message(String),
+}
+
 /// 非激活标签的完整工作区快照：切换标签再回来时恢复编辑态与输入值。
 struct PdfWorkspaceState {
     doc: LoadedPdf,
@@ -197,7 +209,6 @@ struct PdfWorkspaceState {
     zoom: f32,
     overlays: Vec<OverlayItem>,
     overlay_seq: u64,
-    side_tab: SideTab,
     overlay_mode: OverlayMode,
     overlay_text: String,
     selected_overlay: Option<String>,
@@ -216,15 +227,6 @@ struct PdfTab {
     state: Option<PdfWorkspaceState>,
 }
 
-/// 左栏底部面板：标注 / 表单。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SideTab {
-    /// 标注对象。
-    Overlays,
-    /// 表单字段。
-    Form,
-}
-
 /// PDF 阅读器视图。
 pub struct PdfEditorView {
     lang: Lang,
@@ -237,11 +239,17 @@ pub struct PdfEditorView {
     page_image_format: gpui::Entity<SelectState<SearchableVec<String>>>,
     /// 页面导出倍率（1×/2×/3×）。
     page_image_scale: gpui::Entity<SelectState<SearchableVec<String>>>,
-    /// 当前页位图（纯 Rust hayro 栅格化）；渲染失败时为 None，仅保留文本。
-    page_image: Option<Arc<RenderImage>>,
+    /// 每页已栅格化位图缓存（纯 Rust hayro；仅保留视口附近页）。
+    page_images: HashMap<usize, Arc<RenderImage>>,
+    /// 正在后台栅格化的页号（防重复排队）。
+    pending_pages: HashSet<usize>,
+    /// 连续滚动视口句柄（可见页虚拟化与当前页判定）。
+    viewer_scroll: ScrollHandle,
+    /// 各页 slot 的屏幕 bounds（点击放置标注按所在页换算坐标）。
+    page_bounds: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
     /// 预览缩放比例（0.5–3.0，25% 步进；标注坐标始终为页内归一化比例）。
     zoom: f32,
-    /// 位图渲染序号：缩放/翻页连续触发时只采纳最后一次结果。
+    /// 位图渲染代次：缩放/切页/换文档后旧任务结果按序号丢弃。
     render_seq: u64,
     /// 标注对象（跨页，按创建顺序）。
     overlays: Vec<OverlayItem>,
@@ -255,16 +263,12 @@ pub struct PdfEditorView {
     overlay_edit: gpui::Entity<InputState>,
     /// 选中的标注 id。
     selected_overlay: Option<String>,
-    /// 预览图区域实际 bounds；点击换算为页内归一化坐标。
-    preview_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     error: Option<String>,
     status: Option<String>,
     load_task: Option<Task<()>>,
     export_task: Option<Task<()>>,
-    render_task: Option<Task<()>>,
     save_task: Option<Task<()>>,
     /// 左栏底部当前面板。
-    side_tab: SideTab,
     /// 表单域描述。
     form_fields: Vec<FormField>,
     /// 表单初始值（dirty 判定）。
@@ -370,17 +374,17 @@ impl PdfEditorView {
             overlay_seq: 0,
             overlay_mode: OverlayMode::Select,
             selected_overlay: None,
-            preview_bounds: Rc::new(Cell::new(None)),
             error: None,
             status: None,
             load_task: None,
             export_task: None,
-            page_image: None,
+            page_images: HashMap::new(),
+            pending_pages: HashSet::new(),
+            viewer_scroll: ScrollHandle::new(),
+            page_bounds: Rc::new(RefCell::new(HashMap::new())),
             zoom: 1.0,
             render_seq: 0,
-            render_task: None,
             save_task: None,
-            side_tab: SideTab::Overlays,
             form_fields: Vec::new(),
             form_initial: BTreeMap::new(),
             form_inputs: HashMap::new(),
@@ -476,7 +480,7 @@ impl PdfEditorView {
     /// 测试：预览 bounds（x, y, w, h），用于断言 canvas 已捕获布局。
     #[cfg(test)]
     pub(crate) fn test_preview_bounds(&self) -> Option<(f32, f32, f32, f32)> {
-        self.preview_bounds.get().map(|bounds| {
+        self.page_bounds.borrow().get(&self.page_index).map(|bounds| {
             (
                 bounds.origin.x.as_f32(),
                 bounds.origin.y.as_f32(),
@@ -506,12 +510,6 @@ impl PdfEditorView {
     #[cfg(test)]
     pub(crate) const fn test_form_count(&self) -> usize {
         self.form_fields.len()
-    }
-
-    /// 测试：切到表单页签。
-    #[cfg(test)]
-    pub(crate) const fn test_show_form(&mut self) {
-        self.side_tab = SideTab::Form;
     }
 
     /// 测试：改写文本域。
@@ -653,6 +651,44 @@ impl PdfEditorView {
         self.tabs_scroll.offset().x.as_f32()
     }
 
+    /// 测试：把预览滚动到指定页顶部并刷新当前页/虚拟化窗口。
+    #[cfg(test)]
+    pub(crate) fn test_scroll_to_page(
+        &mut self,
+        page: usize,
+        window: &mut Window,
+        cx: &mut Context<ToolView>,
+    ) {
+        if let Some(doc) = self.doc.as_ref() {
+            let (_, _, tops, _) = self.page_layout(doc);
+            let y = tops.get(page).copied().unwrap_or(0.0);
+            self.viewer_scroll.set_offset(gpui::point(px(0.), px(-y)));
+            self.handle_viewer_scroll(window, cx);
+        }
+    }
+
+    /// 测试：当前页下标。
+    #[cfg(test)]
+    pub(crate) const fn test_page_index(&self) -> usize {
+        self.page_index
+    }
+
+    /// 测试：当前渲染的可见页范围。
+    #[cfg(test)]
+    pub(crate) fn test_visible_pages(&self) -> (usize, usize) {
+        let Some(doc) = self.doc.as_ref() else {
+            return (0, 0);
+        };
+        let (_, heights, tops, _) = self.page_layout(doc);
+        self.visible_page_range(&tops, &heights)
+    }
+
+    /// 测试：已缓存的页位图数量。
+    #[cfg(test)]
+    pub(crate) fn test_cached_page_images(&self) -> usize {
+        self.page_images.len()
+    }
+
     /// 测试：把键盘焦点放到指定标签的标题区。
     #[cfg(test)]
     pub(crate) fn test_focus_tab(
@@ -696,12 +732,26 @@ impl PdfEditorView {
             let result = async_cx
                 .background_executor()
                 .spawn(async move {
-                    let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+                    let size = std::fs::metadata(&path)
+                        .map_err(|error| PdfLoadError::Message(error.to_string()))?
+                        .len();
+                    if size > pdf::MAX_PDF_BYTES {
+                        return Err(PdfLoadError::TooLarge(size));
+                    }
+                    let bytes = std::fs::read(&path)
+                        .map_err(|error| PdfLoadError::Message(error.to_string()))?;
                     let doc = std::panic::catch_unwind(|| pdf::load_pdf(&bytes))
-                        .map_err(|_| "PDF parser panicked".to_string())??;
+                        .map_err(|_| PdfLoadError::Message("PDF parser panicked".to_string()))?
+                        .map_err(|error| {
+                            if error == "file too large" {
+                                PdfLoadError::TooLarge(size.max(bytes.len() as u64))
+                            } else {
+                                PdfLoadError::Message(error)
+                            }
+                        })?;
                     let fields = pdf_form::extract_fields(&bytes).unwrap_or_default();
                     let bytes_len = bytes.len();
-                    Ok::<_, String>(LoadedPdf {
+                    Ok::<_, PdfLoadError>(LoadedPdf {
                         path: Some(path),
                         bytes: Arc::new(bytes),
                         bytes_len,
@@ -804,7 +854,6 @@ impl PdfEditorView {
             zoom: self.zoom,
             overlays: std::mem::take(&mut self.overlays),
             overlay_seq: self.overlay_seq,
-            side_tab: self.side_tab,
             overlay_mode: self.overlay_mode,
             overlay_text: self.overlay_text.read(cx).value().to_string(),
             selected_overlay: self.selected_overlay.take(),
@@ -822,13 +871,12 @@ impl PdfEditorView {
         self.form_selects.clear();
         self.form_checks.clear();
         self.form_initial.clear();
-        self.page_image = None;
+        self.clear_page_cache();
+        self.viewer_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.page_index = 0;
         self.zoom = 1.0;
         self.overlay_seq = 0;
         self.overlay_mode = OverlayMode::Select;
-        self.side_tab = SideTab::Overlays;
-        self.render_seq = self.render_seq.wrapping_add(1);
     }
 
     /// 切换到指定标签；保存/合并进行中忽略。
@@ -864,13 +912,12 @@ impl PdfEditorView {
         self.zoom = state.zoom;
         self.overlays = state.overlays;
         self.overlay_seq = state.overlay_seq;
-        self.side_tab = state.side_tab;
         self.overlay_mode = state.overlay_mode;
         self.selected_overlay = state.selected_overlay;
         self.status = state.status;
         self.error = state.error;
-        self.page_image = None;
-        self.render_seq = self.render_seq.wrapping_add(1);
+        self.clear_page_cache();
+        self.viewer_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.overlay_text
             .update(cx, |input, cx| input.set_value(state.overlay_text, window, cx));
         let edit_text = self
@@ -996,13 +1043,12 @@ impl PdfEditorView {
         self.selected_overlay = None;
         self.overlay_seq = 0;
         self.overlay_mode = OverlayMode::Select;
-        self.side_tab = SideTab::Overlays;
         self.page_index = 0;
         self.zoom = 1.0;
-        self.page_image = None;
+        self.clear_page_cache();
+        self.viewer_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.error = None;
         self.status = None;
-        self.render_seq = self.render_seq.wrapping_add(1);
         self.overlay_text
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.overlay_edit
@@ -1130,13 +1176,12 @@ impl PdfEditorView {
         self.rebuild_form_widgets_with_values(window, cx, None);
         self.page_index = 0;
         self.zoom = 1.0;
-        self.page_image = None;
-        self.render_seq = self.render_seq.wrapping_add(1);
+        self.clear_page_cache();
+        self.viewer_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.overlays.clear();
         self.overlay_seq = 0;
         self.overlay_mode = OverlayMode::Select;
         self.selected_overlay = None;
-        self.side_tab = SideTab::Overlays;
         self.error = None;
         self.status = None;
         self.overlay_text
@@ -1253,6 +1298,172 @@ impl PdfEditorView {
             .collect()
     }
 
+    /// 清空页位图缓存并推进渲染代次（缩放 / 换文档 / 切标签时调用）。
+    fn clear_page_cache(&mut self) {
+        self.page_images.clear();
+        self.pending_pages.clear();
+        self.page_bounds.borrow_mut().clear();
+        self.render_seq = self.render_seq.wrapping_add(1);
+    }
+
+    /// 连续页布局：`(槽宽, 每页高度, 每页顶偏移, 内容总高)`。
+    fn page_layout(&self, doc: &LoadedPdf) -> (f32, Vec<f32>, Vec<f32>, f32) {
+        let count = doc.doc.page_count;
+        let width = (PAGE_BASE_WIDTH * self.zoom).max(80.0);
+        let mut heights = Vec::with_capacity(count);
+        let mut tops = Vec::with_capacity(count);
+        let mut y = PAGE_PADDING;
+        for index in 0..count {
+            let (page_width, page_height) = doc
+                .doc
+                .page_sizes
+                .get(index)
+                .copied()
+                .unwrap_or((595., 842.));
+            let ratio = if page_width > 0.0 {
+                page_height / page_width
+            } else {
+                1.414
+            };
+            let height = (width * ratio).max(80.0);
+            tops.push(y);
+            heights.push(height);
+            y += height + PAGE_GAP;
+        }
+        let total = if count == 0 {
+            0.0
+        } else {
+            (y - PAGE_GAP + PAGE_PADDING).max(0.0)
+        };
+        (width, heights, tops, total)
+    }
+
+    /// 视口可见页范围（含 ±1 屏预载；屏幕外页不建立绘制节点）。
+    fn visible_page_range(&self, tops: &[f32], heights: &[f32]) -> (usize, usize) {
+        let count = tops.len();
+        if count == 0 {
+            return (0, 0);
+        }
+        let viewport = self.viewer_scroll.bounds().size.height.as_f32();
+        let viewport = if viewport > 1.0 { viewport } else { 900.0 };
+        let offset = (-self.viewer_scroll.offset().y.as_f32()).max(0.0);
+        let top = (offset - viewport).max(0.0);
+        let bottom = f32::mul_add(viewport, 2.0, offset);
+        let mut start = count;
+        let mut end = 0;
+        for index in 0..count {
+            let page_top = tops[index];
+            let page_bottom = page_top + heights[index];
+            if page_bottom < top {
+                continue;
+            }
+            if page_top > bottom {
+                break;
+            }
+            start = start.min(index);
+            end = end.max(index + 1);
+        }
+        if start >= end {
+            let current = self.page_index.min(count - 1);
+            return (current, current + 1);
+        }
+        (start, end)
+    }
+
+    /// 滚动后更新当前页（视口中线落在哪页）、页文本与虚拟化窗口。
+    fn handle_viewer_scroll(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(doc) = self.doc.as_ref() else {
+            return;
+        };
+        let (_, heights, tops, _) = self.page_layout(doc);
+        let viewport = self.viewer_scroll.bounds().size.height.as_f32();
+        let offset = (-self.viewer_scroll.offset().y.as_f32()).max(0.0);
+        let center = offset + viewport.max(1.0) / 2.0;
+        let mut current = self.page_index;
+        for (index, top) in tops.iter().enumerate() {
+            if center >= *top && center < top + heights[index] {
+                current = index;
+                break;
+            }
+        }
+        if current != self.page_index {
+            self.page_index = current;
+            let text = self.page_text(current);
+            self.page_text
+                .update(cx, |state, cx| state.set_value(text, window, cx));
+        }
+        self.ensure_pages_rendered(window, cx);
+        self.evict_offscreen_pages();
+        cx.notify();
+    }
+
+    /// 只保留可见窗口内的页位图，滚出视口的位图释放内存。
+    fn evict_offscreen_pages(&mut self) {
+        let Some(doc) = self.doc.as_ref() else {
+            return;
+        };
+        let (_, heights, tops, _) = self.page_layout(doc);
+        let (start, end) = self.visible_page_range(&tops, &heights);
+        let stale: Vec<usize> = self
+            .page_images
+            .keys()
+            .copied()
+            .filter(|index| *index < start || *index >= end)
+            .collect();
+        for index in stale {
+            self.page_images.remove(&index);
+        }
+    }
+
+    /// 后台栅格化可见页；缩放/换文档后旧任务结果按代次丢弃。
+    fn ensure_pages_rendered(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
+        let Some(doc) = self.doc.as_ref() else {
+            return;
+        };
+        let (_, heights, tops, _) = self.page_layout(doc);
+        let (start, end) = self.visible_page_range(&tops, &heights);
+        let bytes = doc.bytes.clone();
+        let seq = self.render_seq;
+        let scale = f32::mul_add(self.zoom, 1.5, 0.0).clamp(0.75, 3.0);
+        for index in start..end {
+            if self.page_images.contains_key(&index) || self.pending_pages.contains(&index) {
+                continue;
+            }
+            self.pending_pages.insert(index);
+            let bytes = bytes.clone();
+            cx.spawn_in(window, async move |this, async_cx| {
+                let result = async_cx
+                    .background_executor()
+                    .spawn(async move {
+                        pdf_render::render_page_png(bytes.as_ref(), index, scale)
+                    })
+                    .await;
+                let _ = this.update_in(async_cx, |this, _window, cx| {
+                    let Some(view) = this.pdf_mut() else {
+                        return;
+                    };
+                    if view.render_seq != seq {
+                        return;
+                    }
+                    view.pending_pages.remove(&index);
+                    match result {
+                        Ok(png) => {
+                            if let Some(image) = render_image(&png) {
+                                view.page_images.insert(index, image);
+                            }
+                        }
+                        Err(error) => {
+                            view.status = Some(error);
+                        }
+                    }
+                    view.evict_offscreen_pages();
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
     fn show_page(&mut self, index: usize, window: &mut Window, cx: &mut Context<ToolView>) {
         let Some(doc) = self.doc.as_ref() else {
             return;
@@ -1261,64 +1472,23 @@ impl PdfEditorView {
             return;
         }
         self.page_index = index;
-        self.page_image = None;
         let text = self.page_text(index);
         self.page_text
             .update(cx, |state, cx| state.set_value(text, window, cx));
-        self.render_page(window, cx);
+        self.ensure_pages_rendered(window, cx);
         cx.notify();
     }
 
-    /// 调整缩放并重渲染位图；按钮与 Ctrl/Cmd+滚轮共用。
+    /// 调整缩放并重渲染可见页；按钮与 Ctrl/Cmd+滚轮共用。
     fn adjust_zoom(&mut self, direction: i8, window: &mut Window, cx: &mut Context<ToolView>) {
         let next = zoom_by_step(self.zoom, direction);
         if (next - self.zoom).abs() < f32::EPSILON {
             return;
         }
         self.zoom = next;
-        self.render_page(window, cx);
+        self.clear_page_cache();
+        self.ensure_pages_rendered(window, cx);
         cx.notify();
-    }
-
-    /// 后台栅格化当前页；页号或缩放变化后旧任务结果按序号丢弃。
-    fn render_page(&mut self, window: &mut Window, cx: &mut Context<ToolView>) {
-        let Some(doc) = self.doc.as_ref() else {
-            self.page_image = None;
-            return;
-        };
-        let index = self.page_index;
-        let bytes = doc.bytes.clone();
-        // 放大后提高栅格化倍率，但夹在上限，避免 3× 预览生成超大位图。
-        let scale = f32::mul_add(self.zoom, 1.5, 0.0).clamp(0.75, 3.0);
-        self.render_seq = self.render_seq.wrapping_add(1);
-        let seq = self.render_seq;
-        self.render_task = Some(cx.spawn_in(window, async move |this, async_cx| {
-            let result = async_cx
-                .background_executor()
-                .spawn(async move {
-                    pdf_render::render_page_png(bytes.as_ref(), index, scale)
-                })
-                .await;
-            let _ = this.update_in(async_cx, |this, _window, cx| {
-                let Some(view) = this.pdf_mut() else {
-                    return;
-                };
-                if view.page_index != index || view.render_seq != seq {
-                    return;
-                }
-                match result {
-                    Ok(png) => {
-                        view.page_image = render_image(&png);
-                        view.status = None;
-                    }
-                    Err(error) => {
-                        view.page_image = None;
-                        view.status = Some(error);
-                    }
-                }
-                cx.notify();
-            });
-        }));
     }
 
     /// 保存生成的 PDF：弹另存为对话框，后台写盘后回填状态条。
@@ -1620,9 +1790,10 @@ impl PdfEditorView {
         }
     }
 
-    /// 在预览图上放置一条标注（坐标换算为页内归一化比例）。
+    /// 在指定页 slot 上放置一条标注（坐标换算为页内归一化比例）。
     fn place_overlay(
         &mut self,
+        page: usize,
         position: gpui::Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<ToolView>,
@@ -1631,7 +1802,7 @@ impl PdfEditorView {
         let Some(kind) = self.overlay_mode.kind() else {
             return;
         };
-        let Some(bounds) = self.preview_bounds.get() else {
+        let Some(bounds) = self.page_bounds.borrow().get(&page).copied() else {
             return;
         };
         let width = bounds.size.width.as_f32();
@@ -1661,7 +1832,7 @@ impl PdfEditorView {
             ..OverlayItem::new(
                 id.clone(),
                 kind,
-                u32::try_from(self.page_index + 1).unwrap_or(u32::MAX),
+                u32::try_from(page + 1).unwrap_or(u32::MAX),
                 x.clamp(0.0, 0.98),
                 y.clamp(0.0, 0.98),
             )
@@ -2346,163 +2517,22 @@ impl PdfEditorView {
     #[allow(clippy::too_many_lines, clippy::option_if_let_else)] // 单一视图树
     pub fn render(&self, lang: Lang, window: &Window, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
-        let toolbar = self.toolbar(lang, cx);
         let tab_bar = self.tab_bar(lang, window, cx);
 
         let body = if let Some(doc) = self.doc.as_ref() {
-            let page_list = self.page_list(cx);
-            let page_pane = config::text_pane(
-                i18n::t(lang, "tools.pdf_editor.title_pages").to_string(),
-                Vec::new(),
-                page_list,
-                cx,
-            );
-            let side_pane = self.side_panel(lang, cx);
-            let left_pane = div()
-                .flex()
-                .flex_col()
-                .h_full()
-                .min_h_0()
-                .w_full()
-                .child(div().flex_1().min_h_0().child(page_pane))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .h(px(230.))
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .child(side_pane),
-                )
-                .into_any_element();
-            let text_pane = config::text_pane(
-                i18n::t_with(
-                    lang,
-                    "tools.pdf_editor.page_indicator",
-                    &[
-                        ("current", &(self.page_index + 1).to_string()),
-                        ("total", &doc.doc.page_count.to_string()),
-                    ],
-                ),
-                Vec::new(),
-                {
-                    let mut content = div().flex().flex_col().flex_1().min_h_0().w_full();
-                    content = content.child(self.preview(doc, lang, cx));
-                    content
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_h_0()
-                                .w_full()
-                                .child(config::editor(&self.page_text, true)),
-                        )
-                        .into_any_element()
-                },
-                cx,
-            );
-            let split = config::split_ratio(
+            let viewer = self.viewer(doc, lang, cx);
+            let sidebar = self.sidebar(lang, cx);
+            config::split_ratio(
                 "pdf-split",
                 config::viewport_size(window).0,
-                26.0,
-                left_pane,
-                text_pane,
-                cx,
-            );
-            let meta = metadata_strip(doc, self.page_index, lang, cx);
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(meta)
-                .child(div().flex_1().min_h_0().child(split))
-                .into_any_element()
-        } else {
-            config::empty_state(
-                "file-text",
-                i18n::t(lang, "tools.pdf_editor.empty_title"),
+                68.0,
+                viewer,
+                sidebar,
                 cx,
             )
+        } else {
+            Self::empty_state(lang, cx)
         };
-
-        let page_ops = self.doc.is_some().then(|| {
-            div()
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap(px(6.))
-                .h(px(38.))
-                .px(px(8.))
-                .border_b_1()
-                .border_color(theme.border)
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(theme.muted_foreground)
-                        .child(i18n::t(lang, "tools.pdf_editor.pages_section")),
-                )
-                .child(div().w(px(180.)).child(Input::new(&self.page_range)))
-                .child(config::header_action(
-                    "pdf-extract",
-                    i18n::t(lang, "tools.pdf_editor.pages_extract"),
-                    None,
-                    cx,
-                    cx.listener(|this: &mut ToolView, _, window, cx| {
-                        if let Some(view) = this.pdf_mut() {
-                            view.extract_range(window, cx);
-                        }
-                    }),
-                ))
-                .child(config::header_action(
-                    "pdf-merge",
-                    i18n::t(lang, "tools.pdf_editor.merge_files"),
-                    None,
-                    cx,
-                    cx.listener(|this: &mut ToolView, _, window, cx| {
-                        if let Some(view) = this.pdf_mut() {
-                            view.merge_files(window, cx);
-                        }
-                    }),
-                ))
-                .child(
-                    div()
-                        .w(px(1.))
-                        .h(px(18.))
-                        .bg(theme.border),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(theme.muted_foreground)
-                        .child(i18n::t(lang, "tools.pdf_editor.pages_to_images")),
-                )
-                .child(
-                    div()
-                        .w(px(76.))
-                        .child(Select::new(&self.page_image_format).small()),
-                )
-                .child(
-                    div()
-                        .w(px(60.))
-                        .child(Select::new(&self.page_image_scale).small()),
-                )
-                .child(
-                    div()
-                        .id("pdf-export-images")
-                        .test_support()
-                        .child(config::header_action(
-                            "pdf-export-images-button",
-                            i18n::t(lang, "tools.pdf_editor.pages_export_images"),
-                            Some("image-down"),
-                            cx,
-                            cx.listener(|this: &mut ToolView, _, window, cx| {
-                                if let Some(view) = this.pdf_mut() {
-                                    view.export_pages_as_images(window, cx);
-                                }
-                            }),
-                        )),
-                )
-                .into_any_element()
-        });
 
         let mut root = div()
             .id("pdf-editor")
@@ -2517,14 +2547,7 @@ impl PdfEditorView {
             .flex_1()
             .min_h_0()
             .relative()
-            .child(tab_bar)
-            .child(toolbar);
-        if let Some(page_ops) = page_ops {
-            root = root.child(page_ops);
-        }
-        if self.doc.is_some() {
-            root = root.child(self.annotation_bar(lang, cx));
-        }
+            .child(tab_bar);
         if let Some(error) = self.error.as_deref() {
             root = root.child(div().flex_shrink_0().child(config::error_banner(error, cx)));
         }
@@ -2539,121 +2562,351 @@ impl PdfEditorView {
                     .child(status.to_string()),
             );
         }
-        root = root.child(body).child(
-            div()
-                .flex_shrink_0()
-                .border_t_1()
-                .border_color(theme.border)
-                .px(px(12.))
-                .py(px(4.))
-                .text_size(px(11.))
-                .text_color(theme.muted_foreground)
-                .child(i18n::t(lang, "tools.pdf_editor.editor_hint")),
-        );
+        root = root.child(div().flex().flex_1().min_h_0().child(body));
         if let Some(overlay) = self.close_confirm_overlay(lang, cx) {
             root = root.child(overlay);
         }
         root.into_any_element()
     }
 
-    fn toolbar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+    /// 空态：图标、标题、描述与打开按钮（对齐 Tauri `EmptyState`）。
+    fn empty_state(lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
-        let has_doc = self.doc.is_some();
-        let page_count = self.doc.as_ref().map_or(0, |doc| doc.doc.page_count);
-        let can_prev = has_doc && self.page_index > 0;
-        let can_next = has_doc && self.page_index + 1 < page_count;
-        let indicator = if has_doc {
-            i18n::t_with(
-                lang,
-                "tools.pdf_editor.page_indicator",
-                &[
-                    ("current", &(self.page_index + 1).to_string()),
-                    ("total", &page_count.to_string()),
-                ],
+        let open_label = i18n::t(lang, "tools.pdf_editor.open").to_string();
+        div()
+            .flex()
+            .flex_1()
+            .h_full()
+            .w_full()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(16.))
+            .p(px(32.))
+            .child(
+                Icon::empty()
+                    .path(crate::ui::icon_path("file-text"))
+                    .size(px(48.))
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme.foreground)
+                            .child(i18n::t(lang, "tools.pdf_editor.empty_title")),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(420.))
+                            .text_center()
+                            .text_size(px(12.))
+                            .text_color(theme.muted_foreground)
+                            .child(i18n::t(lang, "tools.pdf_editor.empty_desc")),
+                    ),
+            )
+            .child(
+                div()
+                    .id("pdf-open-first")
+                    .test_support()
+                    .child(
+                        Button::new("pdf-open-first-button")
+                            .small()
+                            .outline()
+                            .icon(
+                                Icon::empty()
+                                    .path(crate::ui::icon_path("folder-open"))
+                                    .size(px(14.)),
+                            )
+                            .label(open_label)
+                            .on_click(cx.listener(|this: &mut ToolView, _, window, cx| {
+                                if let Some(view) = this.pdf_mut() {
+                                    view.pick_file(window, cx);
+                                }
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// 左侧渲染视图：顶部工具条 + 可连续滚动的多页虚拟化视口。
+    #[allow(clippy::too_many_lines)]
+    fn viewer(&self, doc: &LoadedPdf, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let toolbar = self.viewer_toolbar(doc, lang, cx);
+        let (slot_width, heights, tops, total_height) = self.page_layout(doc);
+        let (start, end) = self.visible_page_range(&tops, &heights);
+        let page_bounds = self.page_bounds.clone();
+        let weak = cx.entity().downgrade();
+        let mut slots = Vec::new();
+        for index in start..end {
+            let height = heights[index];
+            let top = tops[index];
+            let image = self.page_images.get(&index).cloned();
+            let chips = self.overlay_chips(index, slot_width, height, lang, cx);
+            let bounds_cell = page_bounds.clone();
+            let active = index == self.page_index;
+            let page_id = if active {
+                SharedString::from("pdf-preview")
+            } else {
+                SharedString::from(format!("pdf-page-{index}"))
+            };
+            let page_box = div()
+                .id(page_id)
+                .test_support()
+                .relative()
+                .w(px(slot_width))
+                .h(px(height))
+                .flex_shrink_0()
+                .border_1()
+                .border_color(theme.border)
+                .bg(gpui::white())
+                .overflow_hidden()
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(
+                        move |this: &mut ToolView,
+                              event: &gpui::MouseDownEvent,
+                              window,
+                              cx| {
+                            if let Some(view) = this.pdf_mut() {
+                                view.place_overlay(index, event.position, window, cx);
+                            }
+                        },
+                    ),
+                )
+                .children(image.map(|image| {
+                    gpui::img(image)
+                        .w_full()
+                        .h_full()
+                        .object_fit(gpui::ObjectFit::Fill)
+                        .into_any_element()
+                }))
+                .child(
+                    canvas(
+                        move |rect, _, _| {
+                            bounds_cell.borrow_mut().insert(index, rect);
+                        },
+                        |_, (), _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+                .children(chips);
+            slots.push(
+                div()
+                    .id(SharedString::from(format!("pdf-page-slot-{index}")))
+                    .test_support()
+                    .absolute()
+                    .top(px(top))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(page_box)
+                    .into_any_element(),
+            );
+        }
+        let content = div()
+            .relative()
+            .w_full()
+            .min_w(px(PAGE_PADDING.mul_add(2.0, slot_width)))
+            .h(px(total_height))
+            .children(slots);
+        let zoom_weak = cx.entity().downgrade();
+        div()
+            .flex()
+            .flex_col()
+            .h_full()
+            .min_h_0()
+            .w_full()
+            .child(toolbar)
+            .child(
+                div()
+                    .id("pdf-preview-scroll")
+                    .test_support()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_scroll()
+                    .track_scroll(&self.viewer_scroll)
+                    .bg(theme.muted.opacity(0.35))
+                    .on_scroll(move |event, window, cx| {
+                        if event.modifiers.control || event.modifiers.platform {
+                            let direction = scroll_zoom_direction(&event.delta);
+                            let _ = zoom_weak.update(cx, |this, cx| {
+                                if let Some(view) = this.pdf_mut() {
+                                    view.adjust_zoom(direction, window, cx);
+                                }
+                            });
+                            return;
+                        }
+                        let _ = weak.update(cx, |this, cx| {
+                            if let Some(view) = this.pdf_mut() {
+                                view.handle_viewer_scroll(window, cx);
+                            }
+                        });
+                    })
+                    .child(content),
+            )
+            .into_any_element()
+    }
+
+    /// 工具条：左侧模式分段 + 文本输入，右侧保存 / 页码（大小 · 当前/总页数）/ 缩放。
+    #[allow(clippy::too_many_lines)]
+    fn viewer_toolbar(&self, doc: &LoadedPdf, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let mode_ids = ["select", "text", "note", "highlight", "strike"];
+        let mut tabs = div()
+            .id("pdf-overlay-mode")
+            .test_support()
+            .role(gpui::Role::Group)
+            .aria_label(i18n::t(lang, "tools.pdf_editor.mode_group_aria"))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .overflow_hidden()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(theme.border);
+        for mode in OverlayMode::ALL {
+            let selected = self.overlay_mode == mode;
+            let label = i18n::t(lang, mode.label_key()).to_string();
+            let id = mode_ids.get(mode.index()).copied().unwrap_or("select");
+            tabs = tabs.child(
+                div()
+                    .id(SharedString::from(format!("pdf-mode-{id}")))
+                    .test_support()
+                    .role(gpui::Role::Button)
+                    .aria_label(label.clone())
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .px(px(8.))
+                    .py(px(2.))
+                    .text_size(px(12.))
+                    .cursor_pointer()
+                    .text_color(if selected {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .when(selected, |this| this.bg(theme.accent))
+                    .hover({
+                        let hover = theme.accent;
+                        let foreground = theme.foreground;
+                        move |style| style.bg(hover).text_color(foreground)
+                    })
+                    .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
+                        if let Some(view) = this.pdf_mut() {
+                            view.overlay_mode = mode;
+                        }
+                        cx.notify();
+                    }))
+                    .child(
+                        Icon::empty()
+                            .path(crate::ui::icon_path(mode.icon()))
+                            .size(px(14.)),
+                    )
+                    .child(label),
+            );
+        }
+        let text_input =
+            matches!(self.overlay_mode, OverlayMode::Text | OverlayMode::Note).then(|| {
+                div()
+                    .w(px(224.))
+                    .child(Input::new(&self.overlay_text))
+                    .into_any_element()
+            });
+        let size = human_bytes(doc.bytes_len as u64);
+        let indicator = if doc.doc.page_count > 0 {
+            format!(
+                "{size} · {}/{}",
+                self.page_index + 1,
+                doc.doc.page_count
             )
         } else {
-            i18n::t(lang, "tools.pdf_editor.no_doc").to_string()
+            format!("{size} · …")
         };
+        let mut indicator_tip = i18n::t_with(
+            lang,
+            "tools.pdf_editor.file_meta_aria",
+            &[("size", &size)],
+        );
+        if let Some(title) = doc.doc.info.title.as_deref().filter(|title| !title.is_empty()) {
+            indicator_tip = format!("{indicator_tip} · {title}");
+        }
+        if let Some(author) = doc.doc.info.author.as_deref().filter(|author| !author.is_empty()) {
+            indicator_tip = format!("{indicator_tip} · {author}");
+        }
+        let save_label = if doc.path.is_some() {
+            i18n::t(lang, "tools.pdf_editor.save")
+        } else {
+            i18n::t(lang, "tools.pdf_editor.save_as")
+        };
+        let dirty = !self.overlays.is_empty() || self.form_dirty(cx);
 
         div()
             .flex()
             .flex_shrink_0()
+            .flex_wrap()
             .items_center()
-            .gap(px(2.))
-            .h(px(34.))
-            .px(px(8.))
+            .gap_x(px(8.))
+            .gap_y(px(4.))
+            .px(px(6.))
+            .py(px(4.))
             .border_b_1()
             .border_color(theme.border)
-            .child(config::header_action(
-                "pdf-open",
-                i18n::t(lang, "tools.pdf_editor.open"),
-                Some("folder-open"),
-                cx,
-                cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.pdf_mut() {
-                        view.pick_file(window, cx);
-                    }
-                }),
-            ))
-            .child(config::header_action_disabled(
-                "pdf-prev",
-                i18n::t(lang, "tools.office_editor.prev_slide"),
-                Some("chevron-left"),
-                !can_prev,
-                cx,
-                cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.pdf_mut() {
-                        let next = view.page_index.saturating_sub(1);
-                        view.show_page(next, window, cx);
-                    }
-                }),
-            ))
-            .child(config::header_action_disabled(
-                "pdf-next",
-                i18n::t(lang, "tools.office_editor.next_slide"),
-                Some("chevron-right"),
-                !can_next,
-                cx,
-                cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.pdf_mut() {
-                        let next = view.page_index + 1;
-                        view.show_page(next, window, cx);
-                    }
-                }),
-            ))
-            .child(config::header_action_disabled(
-                "pdf-copy",
-                i18n::t(lang, "tools.pdf_editor.copy_page"),
-                Some("copy"),
-                !has_doc,
-                cx,
-                cx.listener(|this: &mut ToolView, _, _, cx| {
-                    if let Some(view) = this.pdf_mut() {
-                        view.copy_page(cx);
-                    }
-                }),
-            ))
-            .child(config::header_action_disabled(
-                "pdf-export",
-                i18n::t(lang, "tools.pdf_editor.export_text"),
-                Some("download"),
-                !has_doc,
-                cx,
-                cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.pdf_mut() {
-                        view.export_text(window, cx);
-                    }
-                }),
-            ))
+            .child(tabs)
+            .children(text_input)
             .child(div().flex_1())
             .child(
                 div()
-                    .text_size(px(11.))
-                    .text_color(theme.muted_foreground)
-                    .child(indicator),
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .id("pdf-save")
+                            .test_support()
+                            .child(config::header_action_disabled(
+                                "pdf-save-button",
+                                save_label,
+                                Some("save"),
+                                !dirty || self.saving,
+                                cx,
+                                cx.listener(|this: &mut ToolView, _, window, cx| {
+                                    if let Some(view) = this.pdf_mut() {
+                                        view.save_edits(window, cx);
+                                    }
+                                }),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("pdf-page-indicator")
+                            .test_support()
+                            .whitespace_nowrap()
+                            .text_size(px(12.))
+                            .text_color(theme.muted_foreground)
+                            .tooltip(move |window, cx| {
+                                crate::ui::tooltip(indicator_tip.clone()).build(window, cx)
+                            })
+                            .child(indicator),
+                    )
+                    .child(self.zoom_controls(lang, cx)),
             )
-            .child(div().w(px(8.)))
-            .child(self.zoom_controls(lang, cx))
             .into_any_element()
     }
 
@@ -2663,6 +2916,7 @@ impl PdfEditorView {
         let has_doc = self.doc.is_some();
         div()
             .flex()
+            .flex_shrink_0()
             .items_center()
             .child(zoom_button(
                 "pdf-zoom-out",
@@ -2704,163 +2958,254 @@ impl PdfEditorView {
             .into_any_element()
     }
 
-    fn page_list(&self, cx: &Context<ToolView>) -> AnyElement {
+    /// 右侧栏：表单字段、标注对象、页面操作三个分区，整栏纵向滚动。
+    fn sidebar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
-        let accent = theme.accent;
-        let accent_foreground = theme.accent_foreground;
-        let muted = theme.muted_foreground;
-        let entity = cx.entity().downgrade();
-        let selected = self.page_index;
-        let count = self.doc.as_ref().map_or(0, |doc| doc.doc.page_count);
-        let list = uniform_list("pdf-page-list", count, move |range, _, _| {
-            range
-                .map(|index| {
-                    let weak = entity.clone();
-                    let active = index == selected;
-                    div()
-                        .id(gpui::SharedString::from(format!("pdf-page-{index}")))
-                        .flex()
-                        .items_center()
-                        .h(px(28.))
-                        .w_full()
-                        .px(px(10.))
-                        .text_size(px(12.))
-                        .text_color(if active { accent_foreground } else { muted })
-                        .when(active, |this| this.bg(accent))
-                        .hover(move |style| style.bg(accent))
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |this, cx| {
-                                if let Some(view) = this.pdf_mut() {
-                                    view.show_page(index, window, cx);
-                                }
-                            });
-                        })
-                        .child((index + 1).to_string())
-                        .into_any_element()
-                })
-                .collect::<Vec<_>>()
-        })
-        .h_full()
-        .w_full();
         div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(list)
-            .into_any_element()
-    }
-
-    /// 当前页预览：按 zoom 缩放，点击放置标注，chip 覆盖层显示标注位置。
-    fn preview(&self, doc: &LoadedPdf, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
-        let theme = cx.theme();
-        let (page_width, page_height) = doc
-            .doc
-            .page_sizes
-            .get(self.page_index)
-            .copied()
-            .unwrap_or((595., 842.));
-        let mut height = 320.0_f32;
-        let mut width = height * (page_width / page_height);
-        if width > 560.0 {
-            width = 560.0;
-            height = width * (page_height / page_width);
-        }
-        let width = (width * self.zoom).max(80.0);
-        let height = (height * self.zoom).max(80.0);
-        let bounds_cell = self.preview_bounds.clone();
-        let chips = self.overlay_chips(width, height, lang, cx);
-        let image = self.page_image.clone();
-        let weak = cx.entity().downgrade();
-        let zoomed = self.zoom > 1.0;
-        div()
-            .id("pdf-preview-scroll")
+            .id("pdf-sidebar")
             .test_support()
             .flex()
+            .flex_col()
+            .h_full()
             .w_full()
-            .h(px(332.))
-            .border_b_1()
-            .border_color(theme.border)
-            .overflow_scroll()
-            .on_scroll(move |event, window, cx| {
-                if !(event.modifiers.control || event.modifiers.platform) {
-                    return;
-                }
-                let direction = scroll_zoom_direction(&event.delta);
-                let _ = weak.update(cx, |this, cx| {
-                    if let Some(view) = this.pdf_mut() {
-                        view.adjust_zoom(direction, window, cx);
-                    }
-                });
-            })
+            .min_h_0()
+            .overflow_y_scroll()
+            .bg(theme.background)
             .child(
                 div()
                     .flex()
-                    .min_w_full()
-                    .min_h_full()
-                    .when(!zoomed, |this| {
-                        this.items_center().justify_center()
-                    })
-                    .when(zoomed, |this| {
-                        this.items_start().justify_start().p(px(8.))
-                    })
-                    .child(
-                div()
-                    .id("pdf-preview")
-                    .test_support()
-                    .relative()
-                    .w(px(width))
-                    .h(px(height))
-                    .border_1()
-                    .border_color(theme.border)
-                    .overflow_hidden()
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(
-                            |this: &mut ToolView,
-                             event: &gpui::MouseDownEvent,
-                             window,
-                             cx| {
-                                if let Some(view) = this.pdf_mut() {
-                                    view.place_overlay(event.position, window, cx);
-                                }
-                            },
-                        ),
-                    )
-                    .children(image.map(|image| {
-                        gpui::img(image)
-                            .w_full()
-                            .h_full()
-                            .object_fit(gpui::ObjectFit::Fill)
-                            .into_any_element()
-                    }))
-                    .child(
-                        canvas(
-                            move |rect, _, _| bounds_cell.set(Some(rect)),
-                            |_, (), _, _| {},
-                        )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                    )
-                    .children(chips),
-                )
+                    .flex_col()
+                    .gap(px(16.))
+                    .p(px(12.))
+                    .child(self.form_list(lang, cx))
+                    .child(self.overlay_list(lang, cx))
+                    .child(self.pages_section(lang, cx)),
             )
             .into_any_element()
     }
 
+    /// 分区标题行：图标 + 标题 + 可选计数徽标。
+    fn section_heading(
+        icon: &'static str,
+        title: String,
+        count: Option<String>,
+        cx: &Context<ToolView>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .text_size(px(12.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(theme.muted_foreground)
+            .child(
+                Icon::empty()
+                    .path(crate::ui::icon_path(icon))
+                    .size(px(14.)),
+            )
+            .child(title)
+            .children(count.map(|count| {
+                div()
+                    .font_weight(gpui::FontWeight::NORMAL)
+                    .child(count)
+                    .into_any_element()
+            }))
+            .into_any_element()
+    }
+
+    /// 页面操作：页码范围、提取为新 PDF、导出图片；保留复制本页/导出全文动作。
+    #[allow(clippy::too_many_lines)]
+    fn pages_section(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
+        let theme = cx.theme();
+        let page_count = self.doc.as_ref().map_or(0, |doc| doc.doc.page_count);
+        let count = (page_count > 0).then(|| format!("({page_count}P)"));
+        let can_ops = self.doc.is_some();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(Self::section_heading(
+                "file-output",
+                i18n::t(lang, "tools.pdf_editor.pages_section").to_string(),
+                count,
+                cx,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .h(px(28.))
+                            .child(Input::new(&self.page_range)),
+                    )
+                    .child(
+                        div()
+                            .id("pdf-extract-pages")
+                            .test_support()
+                            .child(
+                                Button::new("pdf-extract-pages-button")
+                                    .small()
+                                    .outline()
+                                    .w_full()
+                                    .icon(
+                                        Icon::empty()
+                                            .path(crate::ui::icon_path("file-text"))
+                                            .size(px(14.)),
+                                    )
+                                    .label(i18n::t(lang, "tools.pdf_editor.pages_extract"))
+                                    .on_click(cx.listener(
+                                        |this: &mut ToolView, _, window, cx| {
+                                            if let Some(view) = this.pdf_mut() {
+                                                view.extract_range(window, cx);
+                                            }
+                                        },
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("pdf-merge-files")
+                            .test_support()
+                            .child(
+                                Button::new("pdf-merge-files-button")
+                                    .small()
+                                    .outline()
+                                    .w_full()
+                                    .icon(
+                                        Icon::empty()
+                                            .path(crate::ui::icon_path("combine"))
+                                            .size(px(14.)),
+                                    )
+                                    .label(i18n::t(lang, "tools.pdf_editor.merge_files"))
+                                    .on_click(cx.listener(
+                                        |this: &mut ToolView, _, window, cx| {
+                                            if let Some(view) = this.pdf_mut() {
+                                                view.merge_files(window, cx);
+                                            }
+                                        },
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .pt(px(4.))
+                            .text_size(px(12.))
+                            .text_color(theme.muted_foreground)
+                            .child(
+                                Icon::empty()
+                                    .path(crate::ui::icon_path("images"))
+                                    .size(px(14.)),
+                            )
+                            .child(
+                                div()
+                                    .pl(px(2.))
+                                    .child(i18n::t(lang, "tools.pdf_editor.pages_to_images")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .w(px(80.))
+                                    .child(Select::new(&self.page_image_format).small()),
+                            )
+                            .child(
+                                div()
+                                    .w(px(80.))
+                                    .child(Select::new(&self.page_image_scale).small()),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .id("pdf-export-images")
+                                    .test_support()
+                                    .child(
+                                        Button::new("pdf-export-images-button")
+                                            .small()
+                                            .outline()
+                                            .icon(
+                                                Icon::empty()
+                                                    .path(crate::ui::icon_path("download"))
+                                                    .size(px(14.)),
+                                            )
+                                            .label(i18n::t(
+                                                lang,
+                                                "tools.pdf_editor.pages_export_images",
+                                            ))
+                                            .on_click(cx.listener(
+                                                |this: &mut ToolView, _, window, cx| {
+                                                    if let Some(view) = this.pdf_mut() {
+                                                        view.export_pages_as_images(window, cx);
+                                                    }
+                                                },
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .id("pdf-copy")
+                                    .test_support()
+                                    .child(config::header_action(
+                                        "pdf-copy-button",
+                                        i18n::t(lang, "tools.pdf_editor.copy_page"),
+                                        Some("copy"),
+                                        cx,
+                                        cx.listener(|this: &mut ToolView, _, _, cx| {
+                                            if let Some(view) = this.pdf_mut() {
+                                                view.copy_page(cx);
+                                            }
+                                        }),
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("pdf-export")
+                                    .test_support()
+                                    .child(config::header_action(
+                                        "pdf-export-button",
+                                        i18n::t(lang, "tools.pdf_editor.export_text"),
+                                        Some("download"),
+                                        cx,
+                                        cx.listener(|this: &mut ToolView, _, window, cx| {
+                                            if let Some(view) = this.pdf_mut() {
+                                                view.export_text(window, cx);
+                                            }
+                                        }),
+                                    )),
+                            ),
+                    ),
+            )
+            .when(!can_ops, |this| this) // 文档不存在时工具条整体在空态分支不渲染
+            .into_any_element()
+    }
+
     /// 当前页的标注 chip（高亮/删除线为半透明色块，文本/便签为彩色标签）。
+    #[allow(clippy::too_many_lines)]
     fn overlay_chips(
         &self,
+        page_index: usize,
         width: f32,
         height: f32,
         lang: Lang,
         cx: &Context<ToolView>,
     ) -> Vec<AnyElement> {
         let theme = cx.theme();
-        let page = u32::try_from(self.page_index + 1).unwrap_or(u32::MAX);
+        let page = u32::try_from(page_index + 1).unwrap_or(u32::MAX);
         self.overlays
             .iter()
             .filter(|item| item.page == page)
@@ -2941,20 +3286,24 @@ impl PdfEditorView {
     }
 
     /// 标注列表：选中/删除；选中文本或便签时在底部编辑正文。
-    #[allow(clippy::too_many_lines)] // 单一列表视图
+    #[allow(clippy::too_many_lines)]
     fn overlay_list(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
+        let count = (!self.overlays.is_empty()).then(|| format!("({})", self.overlays.len()));
+        let mut section = div().flex().flex_col().gap(px(8.)).child(Self::section_heading(
+            "message-square",
+            i18n::t(lang, "tools.pdf_editor.overlay_section").to_string(),
+            count,
+            cx,
+        ));
         if self.overlays.is_empty() {
-            return div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .items_center()
-                .justify_center()
-                .px(px(10.))
-                .text_size(px(11.))
-                .text_color(theme.muted_foreground)
-                .child(i18n::t(lang, "tools.pdf_editor.no_overlays"))
+            return section
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, "tools.pdf_editor.no_overlays")),
+                )
                 .into_any_element();
         }
         let mut rows = Vec::new();
@@ -2977,6 +3326,14 @@ impl PdfEditorView {
                     .gap(px(6.))
                     .h(px(26.))
                     .w_full()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(if selected {
+                        theme.primary
+                    } else {
+                        theme.border
+                    })
+                    .when(selected, |this| this.bg(theme.accent))
                     .px(px(8.))
                     .text_size(px(11.))
                     .text_color(if selected {
@@ -2984,15 +3341,12 @@ impl PdfEditorView {
                     } else {
                         theme.foreground
                     })
-                    .when(selected, |this| this.bg(theme.accent))
                     .cursor_pointer()
-                    .on_click(cx.listener(
-                        move |this: &mut ToolView, _, window, cx| {
-                            if let Some(view) = this.pdf_mut() {
-                                view.select_overlay(select_id.clone(), window, cx);
-                            }
-                        },
-                    ))
+                    .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
+                        if let Some(view) = this.pdf_mut() {
+                            view.select_overlay(select_id.clone(), window, cx);
+                        }
+                    }))
                     .child(
                         Icon::empty()
                             .path(crate::ui::icon_path(OverlayMode::from_kind(item.kind).icon()))
@@ -3014,14 +3368,12 @@ impl PdfEditorView {
                             .hover(move |style| style.bg(theme.danger.opacity(0.2)))
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(
-                                    move |this: &mut ToolView, _, window, cx| {
-                                        cx.stop_propagation();
-                                        if let Some(view) = this.pdf_mut() {
-                                            view.remove_overlay(&remove_id, window, cx);
-                                        }
-                                    },
-                                ),
+                                cx.listener(move |this: &mut ToolView, _, window, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(view) = this.pdf_mut() {
+                                        view.remove_overlay(&remove_id, window, cx);
+                                    }
+                                }),
                             )
                             .child(
                                 Icon::empty()
@@ -3032,112 +3384,42 @@ impl PdfEditorView {
                     .into_any_element(),
             );
         }
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .id("pdf-overlay-list")
-                    .overflow_y_scroll()
-                    .children(rows),
-            );
+        section = section.child(div().flex().flex_col().gap(px(4.)).children(rows));
         let selected_is_text = self.selected_overlay.as_deref().is_some_and(|id| {
-            self.overlays
-                .iter()
-                .any(|item| item.id == id && matches!(item.kind, OverlayKind::Text | OverlayKind::Note))
+            self.overlays.iter().any(|item| {
+                item.id == id && matches!(item.kind, OverlayKind::Text | OverlayKind::Note)
+            })
         });
         if selected_is_text {
-            body = body.child(
+            section = section.child(
                 div()
-                    .flex_shrink_0()
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .px(px(8.))
-                    .py(px(4.))
+                    .min_h(px(64.))
                     .child(Input::new(&self.overlay_edit)),
             );
         }
-        body.into_any_element()
+        section.into_any_element()
     }
 
-    /// 左栏底部面板：标注 / 表单两个页签。
-    fn side_panel(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
-        let theme = cx.theme();
-        let overlay_tab = format!(
-            "{} ({})",
-            i18n::t(lang, "tools.pdf_editor.overlay_section"),
-            self.overlays.len()
-        );
-        let form_tab = format!(
-            "{} ({})",
-            i18n::t(lang, "tools.pdf_editor.form_section"),
-            self.form_fields.len()
-        );
-        let tabs = TabBar::new("pdf-side-tab")
-            .small()
-            .segmented()
-            .selected_index(usize::from(self.side_tab == SideTab::Form))
-            .on_click(cx.listener(
-                |this: &mut ToolView, index: &usize, _, cx| {
-                    if let Some(view) = this.pdf_mut() {
-                        view.side_tab = if *index == 0 {
-                            SideTab::Overlays
-                        } else {
-                            SideTab::Form
-                        };
-                    }
-                    cx.notify();
-                },
-            ))
-            .child(Tab::new().label(overlay_tab))
-            .child(Tab::new().label(form_tab));
-        let body = match self.side_tab {
-            SideTab::Overlays => self.overlay_list(lang, cx),
-            SideTab::Form => self.form_list(lang, cx),
-        };
-        config::text_pane(
-            i18n::t(lang, "tools.pdf_editor.side_panel").to_string(),
-            vec![tabs.into_any_element()],
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .h(px(1.))
-                        .bg(theme.border),
-                )
-                .child(body)
-                .into_any_element(),
-            cx,
-        )
-    }
-
-    /// 表单字段面板：文本 / 复选 / 单选 / 下拉 / 选项列表；只读域仅展示值。
-    #[allow(clippy::too_many_lines)] // 单一列表视图
+    /// 表单字段分区：文本 / 复选 / 单选 / 下拉 / 选项列表；只读域仅展示值。
+    #[allow(clippy::too_many_lines)]
     fn form_list(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
         let theme = cx.theme();
+        let count =
+            (!self.form_fields.is_empty()).then(|| format!("({})", self.form_fields.len()));
+        let section = div().flex().flex_col().gap(px(8.)).child(Self::section_heading(
+            "sigma",
+            i18n::t(lang, "tools.pdf_editor.form_section").to_string(),
+            count,
+            cx,
+        ));
         if self.form_fields.is_empty() {
-            return div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .items_center()
-                .justify_center()
-                .px(px(10.))
-                .text_size(px(11.))
-                .text_color(theme.muted_foreground)
-                .child(i18n::t(lang, "tools.pdf_editor.no_form"))
+            return section
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(i18n::t(lang, "tools.pdf_editor.no_form")),
+                )
                 .into_any_element();
         }
         let mut rows = Vec::new();
@@ -3172,14 +3454,12 @@ impl PdfEditorView {
                         let checked = self.form_checks.get(&field.name).copied().unwrap_or(false);
                         Checkbox::new(gpui::SharedString::from(format!("pdf-form-{name}")))
                             .checked(checked)
-                            .on_click(cx.listener(
-                                move |this: &mut ToolView, checked: &bool, _, cx| {
-                                    if let Some(view) = this.pdf_mut() {
-                                        view.form_checks.insert(name.clone(), *checked);
-                                    }
-                                    cx.notify();
-                                },
-                            ))
+                            .on_click(cx.listener(move |this: &mut ToolView, checked: &bool, _, cx| {
+                                if let Some(view) = this.pdf_mut() {
+                                    view.form_checks.insert(name.clone(), *checked);
+                                }
+                                cx.notify();
+                            }))
                             .into_any_element()
                     }
                     FieldKind::Radio | FieldKind::Dropdown | FieldKind::OptionList => self
@@ -3217,88 +3497,11 @@ impl PdfEditorView {
                     .into_any_element(),
             );
         }
-        div()
-            .id("pdf-form-list")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .overflow_y_scroll()
-            .children(rows)
+        section
+            .child(div().flex().flex_col().gap(px(2.)).children(rows))
             .into_any_element()
     }
 
-    /// 标注工具条：模式分段、文本输入、计数与保存。
-    fn annotation_bar(&self, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
-        let theme = cx.theme();
-        let mut tabs = TabBar::new("pdf-overlay-mode")
-            .small()
-            .segmented()
-            .selected_index(self.overlay_mode.index())
-            .on_click(cx.listener(|this: &mut ToolView, index: &usize, _, cx| {
-                if let Some(view) = this.pdf_mut() {
-                    view.overlay_mode = OverlayMode::ALL[(*index).min(OverlayMode::ALL.len() - 1)];
-                }
-                cx.notify();
-            }));
-        for mode in OverlayMode::ALL {
-            tabs = tabs.child(
-                Tab::new()
-                    .prefix(
-                        div().mr(px(4.)).child(
-                            Icon::empty()
-                                .path(crate::ui::icon_path(mode.icon()))
-                                .size(px(13.)),
-                        ),
-                    )
-                    .label(i18n::t(lang, mode.label_key())),
-            );
-        }
-        let text_input = matches!(self.overlay_mode, OverlayMode::Text | OverlayMode::Note).then(|| {
-            div()
-                .w(px(200.))
-                .child(Input::new(&self.overlay_text))
-                .into_any_element()
-        });
-        let count = self.overlays.len();
-        div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(6.))
-            .h(px(38.))
-            .px(px(8.))
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(theme.muted_foreground)
-                    .child(i18n::t(lang, "tools.pdf_editor.overlay_section")),
-            )
-            .child(tabs)
-            .children(text_input)
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(theme.muted_foreground)
-                    .child(format!("({count})")),
-            )
-            .child(config::header_action_disabled(
-                "pdf-save-overlays",
-                i18n::t(lang, "tools.pdf_editor.save"),
-                Some("save"),
-                self.saving || (self.overlays.is_empty() && !self.form_dirty(cx)),
-                cx,
-                cx.listener(|this: &mut ToolView, _, window, cx| {
-                    if let Some(view) = this.pdf_mut() {
-                        view.save_edits(window, cx);
-                    }
-                }),
-            ))
-            .into_any_element()
-    }
 }
 
 /// 缩放工具条的图标按钮（26px 方形，与 Tauri `size-6` 同档）。
@@ -3409,62 +3612,23 @@ fn render_image(png: &[u8]) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
 
-fn metadata_strip(
-    doc: &LoadedPdf,
-    page_index: usize,
-    lang: Lang,
-    cx: &Context<ToolView>,
-) -> AnyElement {
-    let theme = cx.theme();
-    let mut items = vec![
-        i18n::t_with(
+fn load_error_text(lang: Lang, error: &PdfLoadError) -> String {
+    match error {
+        PdfLoadError::TooLarge(size) => i18n::t_with(
             lang,
-            "tools.pdf_editor.meta_pages",
-            &[("count", &doc.doc.page_count.to_string())],
+            "tools.pdf_editor.err_file_too_large",
+            &[
+                ("size", &human_bytes(*size)),
+                ("max", &human_bytes(pdf::MAX_PDF_BYTES)),
+            ],
         ),
-        i18n::t_with(
-            lang,
-            "tools.pdf_editor.meta_size",
-            &[("size", &human_bytes(doc.bytes_len as u64))],
-        ),
-    ];
-    if let Some((width, height)) = doc.doc.page_sizes.get(page_index) {
-        items.push(format!("{width:.0} × {height:.0} pt"));
+        PdfLoadError::Message(message) if message == "encrypted" => {
+            i18n::t(lang, "tools.pdf_editor.encrypted").to_string()
+        }
+        PdfLoadError::Message(message) => {
+            i18n::t_with(lang, "tools.pdf_editor.load_error", &[("message", message)])
+        }
     }
-    if let Some(title) = doc.doc.info.title.clone() {
-        items.push(title);
-    }
-    if let Some(author) = doc.doc.info.author.clone() {
-        items.push(author);
-    }
-    div()
-        .flex()
-        .flex_shrink_0()
-        .flex_wrap()
-        .items_center()
-        .gap_x(px(14.))
-        .gap_y(px(2.))
-        .px(px(12.))
-        .py(px(6.))
-        .border_b_1()
-        .border_color(theme.border)
-        .text_size(px(11.))
-        .text_color(theme.muted_foreground)
-        .children(items.into_iter().map(|item| {
-            div()
-                .max_w(px(360.))
-                .truncate()
-                .child(item)
-                .into_any_element()
-        }))
-        .into_any_element()
-}
-
-fn load_error_text(lang: Lang, error: &str) -> String {
-    if error == "encrypted" {
-        return i18n::t(lang, "tools.pdf_editor.encrypted").to_string();
-    }
-    i18n::t_with(lang, "tools.pdf_editor.load_error", &[("message", error)])
 }
 
 #[cfg(test)]
@@ -3507,5 +3671,30 @@ mod tests {
         // 20 次 1.25 步进后回到上界/下界，数值是精确两位小数。
         let zoom = (0..5).fold(1.0, |zoom, _| zoom_by_step(zoom, 1));
         assert!((zoom - 2.25).abs() < f32::EPSILON, "zoom={zoom}");
+    }
+
+    #[test]
+    fn load_error_text_localizes_too_large_and_encrypted() {
+        let zh = super::load_error_text(
+            crate::i18n::Lang::ZhCn,
+            &super::PdfLoadError::TooLarge(120 * 1024 * 1024),
+        );
+        assert!(zh.contains("120 MB"), "zh={zh}");
+        assert!(zh.contains("100 MB"), "zh={zh}");
+
+        let encrypted = super::load_error_text(
+            crate::i18n::Lang::EnUs,
+            &super::PdfLoadError::Message("encrypted".to_string()),
+        );
+        assert!(
+            encrypted.to_lowercase().contains("password")
+                || encrypted.to_lowercase().contains("encrypted"),
+            "en={encrypted}"
+        );
+    }
+
+    #[test]
+    fn pdf_size_limit_matches_tauri_contract() {
+        assert_eq!(super::pdf::MAX_PDF_BYTES, 100 * 1024 * 1024);
     }
 }

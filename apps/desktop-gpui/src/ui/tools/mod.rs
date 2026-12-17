@@ -197,6 +197,20 @@ impl ToolView {
         }
     }
 
+    /// Markdown 菜单动作转发：另存为 Markdown 文件。
+    pub fn markdown_export_markdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::Markdown(view) = self {
+            view.export_markdown(window, cx);
+        }
+    }
+
+    /// Markdown 菜单动作转发：复制 HTML 源码。
+    pub fn markdown_copy_html(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Self::Markdown(view) = self {
+            view.copy_html_source(cx);
+        }
+    }
+
     /// 文本编辑器菜单动作转发：新建标签。
     pub fn editor_new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Self::TextEditor(view) = self {
@@ -431,6 +445,27 @@ impl ToolView {
     ) {
         if let Self::TextEditor(view) = self {
             view.set_indent_guides(enabled, window, cx);
+        }
+    }
+
+    /// 文本编辑器括号配对着色开关。
+    pub fn editor_set_bracket_pair_colorization(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.set_bracket_pair_colorization(enabled, cx);
+        }
+    }
+
+    /// 文本编辑器吸顶滚动开关。
+    pub fn editor_set_sticky_scroll(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.set_sticky_scroll(enabled, cx);
+        }
+    }
+
+    /// 文本编辑器 Minimap 开关。
+    pub fn editor_set_minimap(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if let Self::TextEditor(view) = self {
+            view.set_minimap(enabled, cx);
         }
     }
 
