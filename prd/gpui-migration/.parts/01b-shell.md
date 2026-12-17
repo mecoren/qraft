@@ -2,7 +2,7 @@
 
 > 来源：`.spec.md`（列定义、ID 命名空间、M0–M9）。证据行号以当前 `C:\Develop\project\00_AI\qraft` 工作区为准。
 > GPUI 目标列：`component::x` = gpui-component 0.11 已核实模块；`apps/desktop-gpui/src/...` = 自研文件。
-> 状态取值：待实现 / 降级 / 砍掉 / 已实现（GPUI 侧；2026-12-05 已按代码逐行回填，零 `待实现`）。
+> 状态取值：待实现 / 降级 / 砍掉 / 已实现（GPUI 侧，当前全部为待实现或降级）。
 
 ## 1. 命令面板（CommandPalette + QuickPick 壳 + fuzzy 匹配）
 

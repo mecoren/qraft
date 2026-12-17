@@ -58,7 +58,7 @@
 
 ## 4. GPUI 台账收口状态
 
-- 截止第 33 轮，GPUI 台账 1267 行，状态分布 **已实现 700 / 降级 405 / 砍掉 162**（工具行 619：343/262/14）；
+- 截至 2026-12-17 第三轮，GPUI 台账 1267 行，状态分布 **已实现 712 / 降级 399 / 砍掉 156**（工具行 619：359/253/7）；
   PDF/Office/Markdown 的边界（Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap 等）按 CAP-02/03/04 登记。
 - 验收命令：`node scripts/check-gpui-ledger.mjs --strict` + `node scripts/check-gpui-parity.mjs`。
 

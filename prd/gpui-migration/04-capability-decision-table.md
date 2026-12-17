@@ -12,7 +12,7 @@
 | ID | 能力 | Tauri 现状（证据） | 建议决策 | 替代工作量 | 用户选择 |
 | -- | ---- | ------------------ | -------- | ---------- | -------- |
 | CAP-01 | 代码编辑器（Monaco 全家桶） | `apps/desktop/src/components/ui/code-editor.tsx`(1266 行)、`apps/desktop/src/tools/code-editor-workspace/`(15,045 行生产码)、`apps/desktop/src/components/text-diff/` | **重建核心 + 降级高级特性**（见 §1 子矩阵） | 大（M4+M6，约 6–8 批） | ☑ 同意（2026-12-04） |
-| CAP-02 | PDF 编辑器 | `apps/desktop/src/tools/pdf/`(3,154 行) + `pdfjs-dist`/`pdf-lib`（`package.json:102-103`） | **降级**：只读元数据/逐页文本/当前页位图；按范围提取页、合并多文件、AcroForm 表单填写、叠加标注、页面转图片、50%–300% 缩放与多文档标签（同路径复用、关闭确认、合并全部、提取/合并新标签、每文档编辑态）已恢复；签名域/外观流重建/连续多页虚拟化未做 | 中（降级 ~1 批；完整重建 +2–3 批 + pdfium 二进制） | ☑ 恢复只读 + 提取/合并（第 28 轮）+ 表单/标注/页转图片（第 30 轮）+ 缩放（第 31 轮）+ 多文档（第 32 轮） |
+| CAP-02 | PDF 编辑器 | `apps/desktop/src/tools/pdf/`(3,154 行) + `pdfjs-dist`/`pdf-lib`（`package.json:102-103`） | **降级**：只读元数据/逐页文本/当前页位图；按范围提取页、合并多文件、AcroForm 表单填写、叠加标注、页面转图片、50%–300% 缩放与多文档标签（同路径复用、关闭确认、合并全部、提取/合并新标签、每文档编辑态）已恢复；连续多页虚拟化于 2026-12-17 第二轮补齐；签名域编辑/外观流重建未做 | 中（降级 ~1 批；完整重建 +2–3 批 + pdfium 二进制） | ☑ 恢复只读 + 提取/合并（第 28 轮）+ 表单/标注/页转图片（第 30 轮）+ 缩放（第 31 轮）+ 多文档（第 32 轮） |
 | CAP-03 | Office 编辑器（docx/xlsx/pptx） | `apps/desktop/src/tools/office/`(1,610 行) + `docx-preview`/`@e965/xlsx`（`package.json:87,36`） | **降级为数据视图**：多文档标签（同路径复用刷新、每文档编辑态）、xlsx 虚拟表格（可编辑单元格）、docx 段落文本、pptx 大纲文本；Word 段落写回 + xlsx 导出/单元格编辑已恢复，不渲染版式 | 中（~1–2 批） | ☑ 恢复只读 + Word 写回 / xlsx 导出（第 28 轮）+ 单元格编辑（第 31 轮）+ 多文档（第 32 轮） |
 | CAP-04 | Markdown WYSIWYG | `apps/desktop/src/tools/markdown-editor/MarkdownEditor.tsx`(1770 行, TipTap/ProseMirror 14 个扩展) + `markdown-editor-pane.tsx`(465 行) | **降级**：源码编辑 + 受限预览（自研 Markdown 子集）；工具栏改为插入标记 | 中（~2 批） | ☑ 暂缓（先不做，2026-12-04） |
 | CAP-05 | Mermaid / KaTeX 渲染 | `markdown-editor-pane.tsx:32` `renderMermaidIn`、`MarkdownEditor.tsx:55` katex.css | **砍掉渲染**（显示源码 + 提示），不内嵌 WebView | 小（仅提示与高亮） | ☑ 随 CAP-04 暂缓（2026-12-04） |
@@ -34,7 +34,7 @@ Tauri 现状：Monaco Editor（`apps/desktop/src/components/ui/code-editor.tsx` 
 | CAP-01d 多光标 | Monaco 原生 | **已实现（2026-12-12 第 21 轮，覆盖原「降级」决定）** | gpui-base 提供多选区内核 + 自研 Zed 命令层：Alt+点击 / Ctrl+Alt+↑↓ / 选中下次出现 / 选中全部出现 / 行命令；输入、删除、剪贴板、撤销按多选区执行 | 原「成本高、使用频率低」的评估被 gpui-base 0.12 内置多选区推翻；LSP 仍归 CAP-01g |
 | CAP-01e 大文件（10 万行） | Monaco + `fs_large_file` 行窗口读取 | **重建** | 编辑器内部行索引（`Vec<&str>`/rope）+ 只绘制可见行；大文件走只读窗口（复用 Rust 行扫描） | 验收 A7 要求 10 万行输入；M4 先 1 万行，M6 达标 |
 | CAP-01f 语言检测 | Monaco 按扩展名 + 内容启发 | **重建（简化）** | 扩展名映射表（复用 `code-editor-workspace/languageMap.ts` 思路）+ 简单内容探测（`{`/`[`/`<?xml` 等） | 首版不追求 Monaco 全语言表 |
-| CAP-01g 代码折叠 / Minimap / 补全 / 悬浮提示 | Monaco 原生 | **砍掉** | 不实现；登记 `DIFF-CAP-01g` | 非必要体验项；补全需要语言服务（LSP 级），首版不做 |
+| CAP-01g 代码折叠 / Minimap / 补全 / 悬浮提示 | Monaco 原生 | **核心已补齐；LSP 语义补全保留降级** | 折叠、括号配对着色、吸顶滚动、Minimap（画布绘制 + 点击/拖动滚动 + >200k 自动关闭）、词级 completion/hover 均已接入；LSP 语义补全仍登记 `DIFF-CAP-01g` | 2026-12-17 更新：除 Monaco 级语义语言服务外，编辑器导航类能力已全部落地 |
 | CAP-01h 右键菜单 | Monaco context menu | **重建** | 自绘右键菜单（剪切/复制/粘贴/全选/跳转行/格式化/编码） | 依赖菜单基建（M2） |
 | CAP-01i 编码检测/切换 | `apps/desktop/src/lib/text-encodings.ts` + Rust `text_encoding` | **重建** | 复用 `qraft-runtime::media::text_encoding`；状态栏选择器 | 已有 Tauri-free 逻辑，成本低 |
 | CAP-01j diff 视图 | `apps/desktop/src/components/text-diff/`（worker 计算） | **重建** | 行级 diff（`similar` crate）+ 双栏/内联着色；worker 改后台 executor | M6；text_compare/duplicate_detector 共用 |
@@ -149,7 +149,7 @@ Tauri 现状：Monaco Editor（`apps/desktop/src/components/ui/code-editor.tsx` 
 | 项 | 决定 | 对范围的影响 |
 | -- | ---- | ------------ |
 | CAP-01 代码编辑器 | 同意「重建核心 + 降级多光标/折叠/Minimap/补全」 | 按 §1 子矩阵执行 |
-| CAP-02 PDF | **恢复只读入口 + 提取/合并 + 轻编辑** | 第 18 轮恢复 `pdf_editor`；第 28 轮补按范围提取页与合并多文件；第 30 轮补表单/标注/页转图片；第 31 轮补缩放；第 32 轮补多文档标签/关闭确认/合并全部/提取新标签；版式渲染、签名域与连续多页虚拟化仍按 CAP-02 保留 |
+| CAP-02 PDF | **恢复只读入口 + 提取/合并 + 轻编辑** | 第 18 轮恢复 `pdf_editor`；第 28 轮补按范围提取页与合并多文件；第 30 轮补表单/标注/页转图片；第 31 轮补缩放；第 32 轮补多文档标签/关闭确认/合并全部/提取新标签；版式渲染、签名域编辑与外观流重建仍按 CAP-02 保留（连续多页虚拟化已于 2026-12-17 第二轮补齐） |
 | CAP-03 Office | **恢复只读入口 + Word 写回 + xlsx 编辑/导出** | 第 18 轮恢复 `office_editor`；第 26 轮补 DOCX 段落写回；第 28 轮补 xlsx 导出；第 31 轮补单元格编辑；第 32 轮补多文档标签与每文档编辑态；版式渲染仍按 CAP-03 保留 |
 | CAP-04 Markdown | **恢复源码 + 受限预览** | 第 18 轮恢复 `markdown_editor`；WYSIWYG 仍按 CAP-04 暂缓 |
 | CAP-05/06 | 随 CAP-04 暂缓 | 无 Markdown 编辑器则 Mermaid/KaTeX/HTML 渲染问题不存在；不再单列实现 |
@@ -174,9 +174,24 @@ Tauri 现状：Monaco Editor（`apps/desktop/src/components/ui/code-editor.tsx` 
 
 | ID | 能力 | 当前状态 |
 | -- | ---- | -------- |
-| CAP-08 | 文本编辑器 | 已补齐语法高亮、多光标、缩进折叠（Ctrl+Shift+[ / ]、Ctrl+Alt+[ / ]）、括号配对高亮与词级补全/hover；仍缺 Minimap、吸顶滚动、Monaco 级语义补全。 |
+| CAP-08 | 文本编辑器 | 已补齐语法高亮、多光标、缩进折叠（Ctrl+Shift+[ / ]、Ctrl+Alt+[ / ]）、括号配对高亮、词级补全/hover，以及 2026-12-17 新增的括号配对着色、吸顶滚动与 Minimap（点击/拖动滚动，>200k 自动关闭）；仍缺 Monaco 级 LSP 语义补全。 |
 | CAP-12 | 编辑器词级补全/hover | 已在 `EditorState::lsp_mut()` 挂载 `WordCompletionProvider` / `WordHoverProvider`：当前文档词级补全（Ctrl+Space 或输入标识符自动触发）与标识符 hover；仍非 LSP 语义补全。 |
 | CAP-13 | Markdown 行内公式/本地图片 | `pulldown-cmark` 已保留 `InlineMath` run，用 RaTeX 栅格化；本地相对路径/`file://` 图片经 GPUI 图片管线加载，远程 URL 不联网并显示占位符。 |
 | CAP-10 | GPUI 发布形态 | **便携归档 + Windows 未签名 NSIS 安装器**；仍不提供代码签名与公证，二者不纳入双壳对齐目标。Windows 更新复用 Tauri `latest.json` + NSIS 验签链路；发布物料含 SBOM 与 SHA256SUMS。 |
 | CAP-11 | 双壳偏好 | `prefs.json` 与 `config.json.tool_prefs.shell_ui` 带 `updatedAt` / `source` 双向同步，最后写入者胜出。 |
 | CAP-UPSTREAM-01 | GPUI Kit 1.0 上游私有补丁缺口 | 升级到 `gpui-kit = =1.0.0`（官方 `gpui 0.3.0`）后，Argus 在 `gpui-pre 0.3.15` 上的三项私有补丁没有对应实现：① `hover_fills_in_place`（hover 原地改 scene quad，不重绘视图）→ 改为缓存 region 内通知重绘，窗口其他区域仍重放；② `paint_transform` / `LiveTransformValue`（布局与命中区保持终态、仅绘制期位移/缩放/透明）→ 浮层改淡入淡出、页面切换与工具卡上浮改相对定位偏移，图标缩放改尺寸；③ `set_content_zoom`（整窗内容缩放）→ 字号档位改根插件 rem 基准 + theme.font_size。视觉终态/功能仍可用，但动效路径与缩放范围与 Argus 不等价；若 Argus 升级或官方补齐 API 再迁移。空闲帧时钟不在缺口内：`vendor/gpui_platform_windows` 补丁实现 `frame_waker` / `schedule_frame`，vsync 线程仅在有需求时失效窗口。 | 
+
+## 12. 2026-12-17 状态更新（编辑器显示项与 Markdown 工作区）
+
+| ID | 能力 | 当前状态 |
+| ---- | ---- | -------- |
+| CAP-01g | 编辑器导航与显示 | 括号配对着色（按嵌套深度 6 色）、吸顶作用域条、Minimap（画布缩略图 + 视口框 + 点击/拖动滚动）已实现并支持设置热更新；Minimap 对 >200,000 字符自动关闭，分析缓存上限 1,000,000 字节。LSP 语义补全仍保留为降级项。 |
+| CAP-04 | Markdown 工作区 | 保留源码 + 受限预览（不重建 ProseMirror WYSIWYG），新增：可折叠可拖拽大纲与点击联动、多文档标签（新建/固定排序/中键与 × 关闭/脏关闭保护）、`tool_prefs.markdown_preview_docs_v1` 共享槽位还原与防抖持久化、5 套排版主题、分屏/源码/预览切换、复制富文本（HTML + 纯文本）、导出 Markdown/HTML 与复制 HTML 源码。 |
+
+## 13. 2026-12-17 第二轮状态更新（Markdown 工作区与 PDF 连续多页）
+
+| ID | 能力 | 当前状态 |
+| ---- | ---- | -------- |
+| CAP-02 | PDF 阅读/编辑 | 连续多页虚拟化已落地：68/32 可拖拽分栏（左查看器 + 右表单/标注/页面操作三区）、连续滚动 slot、仅渲染可见页 ±1 屏并释放滚出页位图、页尺寸推导占位高度、工具栏保存/页码/缩放与空态引导对齐 Tauri；仍保留签名域只读、无版式级渲染、打开上限 20MB（Tauri 100MB）与 pdf.js 高级字体/CJK 差异。 |
+| CAP-04 | Markdown 工作区 | 保持源码 + 受限预览（不重建 ProseMirror WYSIWYG），补齐标签右键菜单（激活/固定/重命名/关闭）、重命名输入条、未保存三选与固定标签二选关闭确认、「保存并关闭」写盘后收起、首次无草稿注入中英示例文档、路径面包屑栏，以及 Tauri 同款状态栏（源码行列 / 预览章节、选区字数、字数汇总+阅读时间、编码、大小）；源码窗不再重复挂 CodeEditor 状态栏。 |
+| CAP-01g | 编辑器导航与显示 | 维持 2026-12-17 第一轮状态（括号配对着色、吸顶滚动、Minimap、设置热更新）；LSP 语义补全仍登记为降级项。 |

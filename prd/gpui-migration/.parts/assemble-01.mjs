@@ -97,18 +97,17 @@ for (const r of rows) {
 }
 
 const pct = (n) => `${((n / totalRows) * 100).toFixed(1)}%`;
+const STATUS_ORDER = ['已实现', '降级', '砍掉', '待实现'];
+const fmtStatus = (counts) =>
+  STATUS_ORDER.filter((k) => counts[k]).map((k) => `${k} ${counts[k]}`).join(' / ');
 const coverageTable = [
   '| 分册 | 主题 | 台账行数 | 占比 | 状态分布 |',
   '| --- | --- | --- | --- | --- |',
   ...[...stats.values()].map(
     (s) =>
-      `| ${s.part} | ${s.label} | ${s.rows} | ${pct(s.rows)} | ${Object.entries(s.status)
-        .map(([k, v]) => `${k} ${v}`)
-        .join(' / ')} |`,
+      `| ${s.part} | ${s.label} | ${s.rows} | ${pct(s.rows)} | ${fmtStatus(s.status)} |`,
   ),
-  `| **合计** |  | **${totalRows}** | 100% | ${Object.entries(statusTotals)
-    .map(([k, v]) => `${k} ${v}`)
-    .join(' / ')} |`,
+  `| **合计** |  | **${totalRows}** | 100% | ${fmtStatus(statusTotals)} |`,
 ].join('\n');
 
 const msTable = [
@@ -139,18 +138,18 @@ const appendix = `## 附录 A 分册自检与事实偏差汇总
 
 | 编号 | 偏差 | 证据 | 影响 |
 | --- | --- | --- | --- |
-| BASE-01 | UI 工具为 46 个（不是 47） | \`src/tools/registry.ts\` 46 个 \`registerTool\`；\`src/lib/tool-catalog.ts\` 48 条目 = 46 工具 + extensions + settings | 里程碑按 46 个工具排批次（GPUI 本版 43） |
+| BASE-01 | UI 工具为 46 个（不是 47） | \`apps/desktop/src/tools/registry.ts\` 46 个 \`registerTool\`；\`apps/desktop/src/lib/tool-catalog.ts\` 48 条目 = 46 工具 + extensions + settings | 里程碑按 46 个工具排批次（GPUI 本版 43） |
 | BASE-02 | \`<CodeEditor\` 引用 63 处 / 69 文件（旧评估 56/34） | \`rg -c '<CodeEditor'\` 汇总 | M6 编辑器替换面比旧评估大 |
-| BASE-03 | popout 实际 5 个自定义尺寸，且对全部非 special 工具开放 | \`src/lib/popout-window.ts:52\`、\`src/lib/tool-catalog.ts:496/516/566/589/615\` | M2/M8 按「任意工具可 popout」实现 |
-| BASE-04 | 不存在 \`src/hooks/useToolShortcut.ts\`、\`src/lib/shortcuts*\` | hook 在 \`src/hooks/useShortcut.ts:133-140\`；默认键表在 \`src/types/config.ts:149-183\` | 快捷键台账以实际文件为准 |
-| BASE-05 | ToolPanel 无工具自身标题栏；工具名与 popout 按钮在标题栏 | \`src/components/layout/Titlebar.tsx:73-99\` | M1 布局按标题栏承载工具名实现 |
-| BASE-06 | App.tsx 无更新器事件订阅；Ctrl+F 搜索已定义未接线 | \`src/App.tsx:452\`；更新检查在 \`UpdateSection\` 自管 | M2 搜索与 M8 更新器按实际行为实现或登记差异 |
-| BASE-07 | \`jwt_parser\` 目录登记 backendId 但零 IPC（纯前端解析） | \`src/lib/tool-catalog.ts:220\`、\`src/tools/JwtParser.tsx\` | 原样对齐：GPUI 侧也走纯前端等价实现，不新增 IPC |
-| BASE-08 | 历史清空无确认（设置项 \`confirm_on_clear\` 有读无调用）、命令面板清史无确认 | \`src/components/HistoryPanel.tsx:39\` | 原样对齐（不擅自加确认），差异登记 DIFF-SHELL-xx |
-| BASE-09 | SettingsPanel 使用原生 \`input type=checkbox\`；\`install_mode_label\` 中文硬编码 | \`src/components/SettingsPanel.tsx\` | GPUI 用原生开关是对的；文案在 GPUI 侧走 i18n，登记 DIFF-I18N-01 |
-| BASE-10 | \`DARK_PALETTES\` 在 sonner 与 code-editor 重复定义 | \`src/components/ui/sonner.tsx\`、\`src/components/ui/code-editor.tsx\` | GPUI theme 模块单一来源，登记 DIFF-THEME-01 |
-| BASE-11 | 工具英文片段比中文多 5 个键 | \`src/i18n/locales/tools/*.en.json\` 对 zh 的键差 | i18n codegen 以 zh 为准，缺键走 zh 回退（已登记 I18N-014 待 M3 校正） |
-| BASE-12 | \`IpParser\`、\`ListComparer\` 仍是旧式 \`ConfigSection title\` + label/hint；ListComparer \`SelectTrigger\` 缺 \`h-7\`；ImageConverter 用原生 range/color | \`src/tools/IpParser.tsx:250\`、\`src/tools/ListComparer.tsx:136\`、\`src/tools/ImageConverter.tsx:404/424\` | GPUI 按仓库统一标准（caption 微标签 + h-7）实现，登记 DIFF-UI-01..03 |
+| BASE-03 | popout 实际 5 个自定义尺寸，且对全部非 special 工具开放 | \`apps/desktop/src/lib/popout-window.ts:52\`、\`apps/desktop/src/lib/tool-catalog.ts:496/516/566/589/615\` | M2/M8 按「任意工具可 popout」实现 |
+| BASE-04 | 不存在 \`apps/desktop/src/hooks/useToolShortcut.ts\`、\`apps/desktop/src/lib/shortcuts*\` | hook 在 \`apps/desktop/src/hooks/useShortcut.ts:133-140\`；默认键表在 \`apps/desktop/src/types/config.ts:149-183\` | 快捷键台账以实际文件为准 |
+| BASE-05 | ToolPanel 无工具自身标题栏；工具名与 popout 按钮在标题栏 | \`apps/desktop/src/components/layout/Titlebar.tsx:73-99\` | M1 布局按标题栏承载工具名实现 |
+| BASE-06 | App.tsx 无更新器事件订阅；Ctrl+F 搜索已定义未接线 | \`apps/desktop/src/App.tsx:452\`；更新检查在 \`UpdateSection\` 自管 | M2 搜索与 M8 更新器按实际行为实现或登记差异 |
+| BASE-07 | \`jwt_parser\` 目录登记 backendId 但零 IPC（纯前端解析） | \`apps/desktop/src/lib/tool-catalog.ts:220\`、\`apps/desktop/src/tools/JwtParser.tsx\` | 原样对齐：GPUI 侧也走纯前端等价实现，不新增 IPC |
+| BASE-08 | 历史清空无确认（设置项 \`confirm_on_clear\` 有读无调用）、命令面板清史无确认 | \`apps/desktop/src/components/HistoryPanel.tsx:39\` | 原样对齐（不擅自加确认），差异登记 DIFF-SHELL-xx |
+| BASE-09 | SettingsPanel 使用原生 \`input type=checkbox\`；\`install_mode_label\` 中文硬编码 | \`apps/desktop/src/components/SettingsPanel.tsx\` | GPUI 用原生开关是对的；文案在 GPUI 侧走 i18n，登记 DIFF-I18N-01 |
+| BASE-10 | \`DARK_PALETTES\` 在 sonner 与 code-editor 重复定义 | \`apps/desktop/src/components/ui/sonner.tsx\`、\`apps/desktop/src/components/ui/code-editor.tsx\` | GPUI theme 模块单一来源，登记 DIFF-THEME-01 |
+| BASE-11 | 工具英文片段比中文多 5 个键 | \`apps/desktop/src/i18n/locales/tools/*.en.json\` 对 zh 的键差 | i18n codegen 以 zh 为准，缺键走 zh 回退（已登记 I18N-014 待 M3 校正） |
+| BASE-12 | \`IpParser\`、\`ListComparer\` 仍是旧式 \`ConfigSection title\` + label/hint；ListComparer \`SelectTrigger\` 缺 \`h-7\`；ImageConverter 用原生 range/color | \`apps/desktop/src/tools/IpParser.tsx:250\`、\`apps/desktop/src/tools/ListComparer.tsx:136\`、\`apps/desktop/src/tools/ImageConverter.tsx:404/424\` | GPUI 按仓库统一标准（caption 微标签 + h-7）实现，登记 DIFF-UI-01..03 |
 | BASE-13 | \`gpui\` 真实 crate 是 \`gpui-pre 0.3.14\`（经 gpui-kit 0.11.0 传递） | \`gpui-kit-0.11.0/Cargo.toml:275-277\` | API 订正均以 gpui-pre 0.3.14 源码为准 |
 | BASE-14 | \`gpui-component\` 已带 \`theme::color::oklch()\`（OKLab→sRGB） | \`gpui-component-0.11.0/src/theme/color.rs:149\` | 主题 codegen 生成 \`oklch(L,C,H)\` 常量，M0 抽样逐像素核对后再定是否自研换算 |
 `;
@@ -179,7 +178,21 @@ const cover = `# Qraft GPUI 迁移 · UI 逐行平价台账
 
 ${coverageTable}
 
-状态含义：\`降级\` = GPUI 侧以更弱但可用的形态交付（登记 DIFF 编号）；\`砍掉\` = GPUI 侧不交付（登记 CAP/DIFF 编号）；\`已实现\` = 已有代码路径。2026-12-05 收口轮已按 GPUI 实际代码逐行回填，零 \`待实现\`。
+状态含义：\`降级\` = GPUI 侧以更弱但可用的形态交付（登记 DIFF 编号）；\`砍掉\` = GPUI 侧不交付（登记 CAP/DIFF 编号）；\`已实现\` = 已有代码路径。2026-12-05 收口轮已按 GPUI 实际代码逐行回填，零 \`待实现\`；2026-12-09 第十一轮 P2 清零后按 \`check-gpui-ledger --strict\` 重新校对本表。
+
+> **2026-12-15 行级收口**：PDF 组本轮补齐表单填写、叠加标注与页面转图片，13 行由「砍掉(CAP-02)」改为「已实现（单文档）」、1 行改为降级；PDF 仅剩多文档/Tab 与可见页虚拟化按 CAP 保留。状态分布：已实现 660 / 降级 404 / 砍掉 203（第三十轮复核 14 行）。
+>
+> **2026-12-15 第三十一轮复核**：PDF 缩放交互（\`TOOL-pdf_editor-025\`）与保存/页码/缩放区（\`-012\`）转为已实现；Office xlsx 单元格编辑与规模限制（\`TOOL-office_editor-014\`）由「砍掉(CAP-03)」转为已实现，表格渲染行（\`-013\`）改记内联编辑，导出（\`-015\`）转为已实现。状态分布：已实现 664 / 降级 402 / 砍掉 201。
+>
+> **2026-12-15 第三十二轮复核**：PDF 标签栏/合并与打开按钮/多文档会话（\`TOOL-pdf_editor-002/003/005\`）与 Office 标签项/多文档会话（\`TOOL-office_editor-002/005\`）复核——多文档会话与可交互标签栏落地；PDF 多文档由 2 行转已实现、标签栏保留 DIFF；Office 2 行转已实现；所有「已实现（单文档）」改为「已实现」（每标签编辑态由快照保持）。第二轮补记：PDF/Office 标签补齐 Enter/Space 键盘切换、焦点环与关闭按钮键盘激活，PDF 额外支持中键关闭与脏关闭确认，Office 标签带「标题 · 大小」tooltip；同时修复 PDF 预览 canvas 缺 \`top_0/left_0\` 导致页面位图加载后标注坐标区域错位的问题（无头断言锁定 canvas ↔ 预览元素 bounds 一致）。第三轮补记：标签栏补齐 \`TabList\`/\`Tab\`/\`aria-selected\` 语义与激活标签自动滚入视野（\`track_scroll\` + \`scroll_to_item\`，PDF/Office 各 1 个 12 标签无头用例）；PDF/Office 标签项（\`-002\`）保留 DIFF：GPUI 全局滚动条常显（Tauri Tab 栏为 hover 细滚动条）且滚入为即时而非 8px 平滑动画。可见页虚拟化继续按 \`CAP-02\` 砍掉。状态分布不变：已实现 667 / 降级 403 / 砍掉 197。
+>
+> **2026-12-16 第三十三轮台账复核**：按当前 GPUI 源码逐项复核 35 条旧「砍掉」记录，33 条实际已实现（hash_calculator 文件流式/进度/取消/拖放/快捷键 handoff；gzip_codec 文件通道/拖放/处理/下载；regex_tester 单元测试/调试器/代码生成；xml_formatter 缩进/属性换行/快捷键；json_formatter 快捷键与持久化；json_minifier 与 timestamp_converter handoff；base64 快捷键与 handoff；uuid/html 快捷键；certificate ASN.1 折叠；folder_analyzer 单文件解析面板；color_converter 明暗梯度；text_editor 对比差异分组与 5 项大文件只读视图能力；office_editor 另存入口与会话内存语义），2 条降级（base64 二进制预览保留图片预览 + 下载卡，音频/视频/PDF 不可内嵌播放；office_editor 搜索锚点已进索引但点击仅打开工具不滚动定位）。剩余「砍掉」集中于 CAP-04 Markdown WYSIWYG/多文档、CAP-02 PDF 可见页虚拟化、CAP-03 Office 版式依赖形态、DIFF-ARCH-05 前后端分流/后端契约等。状态分布更新为：已实现 700 / 降级 405 / 砍掉 162。
+>
+> **2026-12-17 编辑器补齐复核**：文本编辑器 \`TOOL-text_editor-019\` 转为已实现（括号配对着色 / 吸顶滚动 / Minimap 及设置热更新）；Markdown \`002/008\` 转已实现（大纲、主题选择），\`003/004/007/009/013/015\` 按当前能力更新为降级并收窄差异。状态分布：已实现 703 / 降级 407 / 砍掉 157。
+>
+> **2026-12-17 第二轮（Markdown 工作区 + PDF 连续多页）**：Markdown \`004/005/012/013\`（标签右键菜单/重命名/关闭三选、路径栏、Tauri 同款状态栏、首次示例文档与光标选区缓存）与 PDF \`013/023/024\`（连续页 slot、页尺寸索引布局、可见页虚拟化与滚出释放）转已实现。状态分布：已实现 710 / 降级 401 / 砍掉 156（合计 1267；零待实现）。
+>
+> **2026-12-17 第三轮（输入交互 + 持久化 + 大小上限对齐）**：\`TOOL-text_editor-007\` 转为已实现（左栏「打开的编辑器」行接入原生拖放，\`move_tab\` 按显示序执行固定区约束，与 Tauri \`reorderTabs\` 一致）；\`TOOL-pdf_editor-006\` 转为已实现（读前 \`metadata\` 校验 100MB 上限 + 本地化 \`err_file_too_large\`）；Markdown 大纲宽度/显隐持久化到 \`tool_prefs.markdown_editor_ui_v1\`；Markdown 20MB / Office 100MB 上限对齐 Tauri；\`.parts\` 分册与组装脚本重新同步（此前 33 轮状态/封面仅在组装稿）。状态分布：已实现 712 / 降级 399 / 砍掉 156。
 
 ### 里程碑分布
 

@@ -14,10 +14,10 @@
 > NSIS 安装器 20,923,763 B（19.95 MiB），首次同时进入 ≤28MB / ≤20MB 预算；P4 5→7，运行时性能 7.60→8.00，
 > 总分 7.35→7.47。Argus 工艺首批（模态焦点陷阱与归还、动效时序、选择态、内建文案本地化、历史/侧栏键盘、
 > 危险菜单项、Tooltip/按压补全）已落地，测试 465→471。GPUI 第 32 轮（gpui-kit 1.0 / 官方 gpui 0.3.0）后
-> parity 为 18/18、GPUI 测试 631、release 资产 84.01MB exe / 29.44MB zip / 21.06MB Setup；本步压缩后为
+> parity 为 18/18、GPUI 测试 648、release 资产 84.01MB exe / 29.44MB zip / 21.06MB Setup；本步压缩后为
 > 28.35MB zip / 20.11MB Setup；随后应用「壳 opt-level=s + 依赖 opt-level=2 + fat LTO」体积档后
 > exe 70.01MB / zip 24.88MB（≤26MB target）/ Setup 18.03MB（≤20MB target），见 `65-size-profile.md`；第 33 轮台账复核后
-> 状态分布更新为 **已实现 700 / 降级 405 / 砍掉 162**。第 3 节性能分数沿用第 31/30 轮空载评分快照，
+> 状态分布更新为 **已实现 700 / 降级 405 / 砍掉 162**；截至 2026-12-17 第三轮为 **已实现 712 / 降级 399 / 砍掉 156**。第 3 节性能分数沿用第 31/30 轮空载评分快照，
 > 第 32/38 轮受同机编译负载污染的启动与空闲 CPU 读数待 P0-2 空载复测定稿后重评。Rune 第 39 轮（PDF 多文档）
 > pinned 82bf8554 重建后 exe 73,852,928 B（70.43 MiB）/ zip 28,364,587 B（27.05 MiB）/
 > Setup 20,967,449 B（19.996 MiB），均保持预算内。
@@ -75,7 +75,7 @@
 - **Rune 最新 RSS 没有在第 36 轮复测。** 最近一次明确读数是第 30 轮 83.1/83.4/84.3MB；第 19–20 轮曾出现 128–138MB（引入 hayro 页面栅格化与 KaTeX 资产后），不能把两个时期混用。第 36 轮只有 headless 场景与启动阶段读数。
 - **可访问性三项都没有完成 NVDA/IME 实测。** 因此 U5 没有任何一壳进入 9–10；Tauri 的 7 分来自 DOM/ARIA + Radix 原语的架构优势，不是实测通过。
 - **macOS/Linux 真机未验证。** GPUI 的 macOS/Linux 只由 CI 编译 + `cargo test`；Rune 只发布 Windows x64；Tauri 有 6 平台/架构发布资产。
-- **46/46 是注册覆盖，不是能力平价。** GPUI 台账 1267 行中仍有 405 行降级、162 行砍掉；Rune 的 PDF/Office/编辑器边界见 §5.2。
+- **46/46 是注册覆盖，不是能力平价。** GPUI 台账 1267 行中仍有 401 行降级、156 行砍掉；Rune 的 PDF/Office/编辑器边界见 §5.2。
 
 ## 2. 评分规则（17 项，逐项锚点）
 
@@ -96,7 +96,7 @@
 | --- | --- | --- | --- | --- |
 | **F1 工具注册/目录一致** | <80% 工具注册 | 80–95% | 96–99% | 100% + ID/版本/i18n 一致性门禁 |
 | **F2 工具能力深度** | 多个核心工具不可用/大量 stub | 核心工具可用，但 >50% 子能力降级/砍掉，或关键工作流缺失 | 所有工具可用，30–50% 子能力降级/砍掉，边界有文档 | ≤30% 子能力降级/砍掉，核心工作流完整 |
-| **F3 文件/文档工作流** | 纯文本/无文件工作流 | PDF 位图 + Office 只读；无表单/标注/版式 | PDF 表单/标注/提取/合并/多文档标签 + Office 编辑/多文档 + 大文件 + 文件关联；缺版式/签名/连续多页 | 全文档工作流：PDF 表单/标注/提取/合并 + Office 版式还原 + 大文件 + 文件关联 |
+| **F3 文件/文档工作流** | 纯文本/无文件工作流 | PDF 位图 + Office 只读；无表单/标注/版式 | PDF 表单/标注/提取/合并/多文档标签/连续多页虚拟化 + Office 编辑/多文档 + 大文件 + 文件关联；缺版式/签名编辑 | 全文档工作流：PDF 表单/标注/提取/合并 + Office 版式还原 + 大文件 + 文件关联 |
 | **F4 系统集成** | 无更新器/文件关联 | 有更新器或关联之一；无签名/单实例/窗口态 | 更新器 + 验签 + 关联 + 单实例/窗口态；缺签名/公证/多平台 | 更新器 + 验签 + 关联 + 单实例/窗口态 + 多平台发布；签名/公证作为外部 gate |
 | **F5 持久化/数据兼容** | 无持久化/迁移 | 自有配置，无导入 | 自有配置 + 一次性导入/兼容，文档化 | 双向兼容/迁移测试 + 已发布格式不破坏 |
 | **F6 i18n/文档覆盖** | 仅中文 | 中英部分 | 2342 keys 中英 + 生成物/目录/关于；存在生成物过期或接线缺口 | 全量中英 + CI 扫描 + 双更新日志 + 文档 |
@@ -117,12 +117,12 @@
 | --- | --- | ---: | ---: | ---: | --- | --- |
 | U1 | 主题与视觉 token | **10** | 9 | 8 | Tauri：7 套 OKLCH palettes + `data-palette` + Custom 主题；GPUI：生成 7 palettes、2342 keys、Custom accent/字体；Rune：7 套主题卡 + Mica + 字体字重 + Custom 8 色强调色预设（实时生效并持久化，无自由取色）。 | A/B |
 | U2 | 壳层交互 | **10** | 9 | 9 | Tauri：五页 + 命令面板 + 全局搜索 + popout + 快捷键 + 剪贴板检测；GPUI：同五页与 popout，`state/shared.rs` 有 popout 关闭回写钩子；Rune：五页/面板/搜索/popout 齐全，popout 用 `SYNC_SLOT` 80ms 状态槽实时同步并回写关闭态（P1-2 DONE），菜单键盘/快捷键走 rune-kit。 | A/B |
-| U3 | 富内容渲染 | **10** | 7 | 7 | Tauri：TipTap WYSIWYG + pdf.js 表单/标注 + Office 版式 + Mermaid/KaTeX；GPUI：PDF 表单/标注/提取/合并、Mermaid/KaTeX、白名单内联 HTML，但 Office 不还原版式、无 WYSIWYG；Rune：PDF 页面位图/共享表单与标注（含签名域只读、页码范围提取/合并）、Mermaid/KaTeX、白名单内联 HTML 转换；Office 网格 2000 行 × 100 列虚拟化、可编辑但不还原版式，无 WYSIWYG。 | A/B |
-| U4 | 编辑器体验 | **10** | 7 | 6 | Tauri：Monaco + ts/css/html 语言 worker + Minimap + 吸顶 + 折叠 + 多光标；GPUI：语法高亮/多光标/折叠/查找替换/词级补全/hover/>20MB 只读，无 LSP/Minimap/吸顶；Rune：多标签/语法高亮/多光标/查找替换/编码/大文件，无 LSP/Minimap/缩进参考线，查找条非 Monaco 级。 | A/B |
+| U3 | 富内容渲染 | **10** | 7 | 7 | Tauri：TipTap WYSIWYG + pdf.js 表单/标注 + Office 版式 + Mermaid/KaTeX；GPUI：PDF 连续多页虚拟化 + 表单/标注/提取/合并、Mermaid/KaTeX、白名单内联 HTML，但 Office 不还原版式、无 WYSIWYG；Rune：PDF 页面位图/共享表单与标注（含签名域只读、页码范围提取/合并）、Mermaid/KaTeX、白名单内联 HTML 转换；Office 网格 2000 行 × 100 列虚拟化、可编辑但不还原版式，无 WYSIWYG。 | A/B |
+| U4 | 编辑器体验 | **10** | 7 | 6 | Tauri：Monaco + ts/css/html 语言 worker + Minimap + 吸顶 + 折叠 + 多光标；GPUI：语法高亮/多光标/折叠/查找替换/词级补全/hover/Minimap/吸顶/括号配对着色/>20MB 只读，无 LSP 语义补全；Rune：多标签/语法高亮/多光标/查找替换/编码/大文件，无 LSP/Minimap/缩进参考线，查找条非 Monaco 级。 | A/B |
 | U5 | 可访问性与输入 | **7** | 4 | 4 | Tauri：DOM/ARIA + Radix 原语，NVDA 未执行；GPUI：AccessKit/aria/UIAutomation 已接线，`evidence/a11y-ime-checklist.md` 未执行；Rune：`rune` accessibility feature 约 140 role/label，NVDA/IME 未执行。三者都没有 9–10 的实测证据。 | B/C |
 | U6 | 视觉/交互保真证据 | **10** | 8 | 7 | Tauri 是参考基线；GPUI 有多宽度（1216×808/900×600）截图、工具页/浮层/popout 核对与静态 parity；Rune 有 headless 截图与常量对齐，但自动化门禁少于 GPUI。两者都不是像素等价。 | B |
 | F1 | 工具注册/目录一致 | **10** | 10 | 10 | 三壳均 46/46；`check-gpui-parity`、`check-rune-parity`、`tool-catalog.ts` 一致。F1 是门槛项，不构成差异。 | A |
-| F2 | 工具能力深度 | **10** | 7 | 6 | Tauri 为完整参考；GPUI 台账 1267 行：已实现 700 / 降级 405 / 砍掉 162，其中工具行 619：已实现 343 / 降级 262 / 砍掉 14（44.6% 子能力降级/砍掉）；Rune 46 工具可用，PDF/JSON/正则等已与 GPUI 共享真源，但 Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap 等仍为边界。 | A/B |
+| F2 | 工具能力深度 | **10** | 7 | 6 | Tauri 为完整参考；GPUI 台账 1267 行：已实现 712 / 降级 399 / 砍掉 156，其中工具行 619：已实现 359 / 降级 253 / 砍掉 7（42.0% 子能力降级/砍掉）；Rune 46 工具可用，PDF/JSON/正则等已与 GPUI 共享真源，但 Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap 等仍为边界。 | A/B |
 | F3 | 文件/文档工作流 | **10** | 8 | 8 | Tauri：PDF 表单/标注/提取/合并 + Office 版式 + >20MB 大文件 + 40 扩展名关联；GPUI：同 PDF 能力（含签名域只读）+ 多文档标签 + docx 段落编辑/xlsx 单元格编辑导出，缺版式；Rune：与 GPUI 共享 PDF 表单/标注/提取/合并/页码范围实现（含签名域只读、只写变更域、逐域错误）+ 第 39 轮多文档标签/脏关闭确认/合并全部/提取新标签 + Office 网格/段落写回 + 工作表截断只读 + >20MB 大文件只读视图 + 40 扩展名关联，缺版式。 | A/B |
 | F4 | 系统集成 | **10** | 8 | 7 | Tauri：更新器 + minisign + 40 HKCU 关联 + 单实例 + 窗口态；GPUI：复用 Tauri `latest.json` + NSIS 验签、40 关联、单实例、窗口态，未签名；Rune：下载/验签/安装官方包、40 关联、Mica、窗口态，未签名、仅 Windows。签名/公证是三者共同外部阻塞，不计相对分差。 | A/B |
 | F5 | 持久化/数据兼容 | **10** | 8 | 7 | Tauri：`config.json` + `history.jsonl` + localStorage 已发布契约；GPUI：首次从 Tauri localStorage/config 导入，之后 `prefs.json`；Rune：独立 `%APPDATA%\cn.wait.qraft.rune`，支持跨壳只读导入，history 同字段，但不双向。 | A/B |
@@ -140,8 +140,8 @@
 
 **GPUI：壳层/主题/保真“对齐 + 局部超越”，富内容/编辑器/可访问性“明显落后”。**
 
-- 对齐/局部超越：7 套主题、2342 keys、Custom accent、字体设置、滚动条/动效/工具卡/命令面板/全局搜索/设置/关于/popout 都已落地；多宽度截图与 parity 静态检查覆盖了 46 工具与 4 个浮层。
-- 明显落后：没有 TipTap 级 WYSIWYG；Markdown 只有源码 + 受限预览（Mermaid/KaTeX 已补，内联 HTML 仅白名单）；Office 不还原版式；编辑器没有 LSP/Minimap/吸顶；AccessKit 虽接线但 NVDA/IME 未实测。
+- 对齐/局部超越：7 套主题、2342 keys、Custom accent、字体设置、滚动条/动效/工具卡/命令面板/全局搜索/设置/关于/popout 都已落地；多宽度截图与 parity 静态检查覆盖了 46 工具与 4 个浮层；PDF 连续多页虚拟化与 68/32 布局、Markdown 多文档标签右键菜单/重命名/关闭确认/首次示例/状态栏均已补齐。
+- 明显落后：没有 TipTap 级 WYSIWYG；Markdown 只有源码 + 受限预览（已补多文档/大纲/排版主题/富文本复制/状态栏，Mermaid/KaTeX 已补，内联 HTML 仅白名单）；Office 不还原版式；编辑器没有 LSP 语义补全（Minimap/吸顶/括号配对着色已补齐）；AccessKit 虽接线但 NVDA/IME 未实测。
 - 结论：**不能写“UI 全面对齐”，只能写“壳层与主题对齐，富内容/编辑器/可访问性仍有结构性差距”。**
 
 **Rune：壳层/主题“接近对齐”，富内容/编辑器/可访问性仍有结构差距。**
@@ -155,8 +155,8 @@
 **GPUI：覆盖完全对齐，能力深度基本对齐、局部落后。**
 
 - 46/46 工具注册、46/46 台账覆盖；PDF 表单/标注/提取/合并、docx 段落编辑、xlsx 单元格编辑导出、40 扩展名关联、更新器/单实例/窗口态都已交付。
-- 落后项集中在文档保真（Office 版式、PDF 签名域/连续多页虚拟化）、Markdown WYSIWYG/完整 HTML、编辑器 LSP/Minimap/吸顶、macOS/Linux 实机与签名，以及 `CAP-UPSTREAM-01` 的 Argus 私有 GPUI 补丁缺口。
-- 台账仍有 405 降级 + 162 砍掉，说明“46/46”不等于“46 个工具都达到 Tauri 深度”。
+- 落后项集中在文档保真（Office 版式、PDF 签名域编辑/外观流重建）、Markdown WYSIWYG/完整 HTML、编辑器 LSP 语义补全、macOS/Linux 实机与签名，以及 `CAP-UPSTREAM-01` 的 Argus 私有 GPUI 补丁缺口。
+- 台账仍有 401 降级 + 156 砍掉，说明“46/46”不等于“46 个工具都达到 Tauri 深度”。
 
 **Rune：覆盖完全对齐，文档深度仍落后。**
 
@@ -203,7 +203,7 @@
 | PDF 签名域/多文档 | 未作为当前交付声明 | 签名域只读识别；多文档标签（`pdf_editor.rs`，第 32 轮，含键盘切换/中键关闭/ARIA 自动滚入） | 签名域只读识别；多文档标签（第 39 轮：同路径复用、每标签状态、脏关闭确认、合并全部、提取到新标签） |
 | Office 版式还原 | 有（docx-preview/SheetJS） | 无；docx 段落编辑、xlsx 单元格编辑导出 | 无；2000 行 × 100 列虚拟化网格、截断表只读、段落/单元格写回导出 |
 | Markdown WYSIWYG | 有（TipTap） | 无；源码 + 受限预览（Mermaid/KaTeX/白名单 HTML） | 无；源码 + 受限预览（Mermaid/KaTeX/白名单 HTML 转换） |
-| 编辑器 LSP/Minimap/吸顶 | Monaco 语言 worker / Minimap / 吸顶 | 无 LSP/Minimap/吸顶；有折叠/补全/hover | 无 LSP/Minimap/缩进参考线/补全；有折叠/多光标/编码/大文件只读；查找条自绘 |
+| 编辑器 LSP/Minimap/吸顶 | Monaco 语言 worker / Minimap / 吸顶 | 无 LSP 语义补全；有 Minimap/吸顶/括号配对着色/折叠/补全/hover | 无 LSP/Minimap/缩进参考线/补全；有折叠/多光标/编码/大文件只读；查找条自绘 |
 | 文件关联 | 40 扩展名 | 40 扩展名 | 40 扩展名 |
 | 更新器 | latest.json + minisign + NSIS | 复用 Tauri manifest + NSIS 验签 | 下载 + 验签 + 安装官方包 |
 | 签名/公证 | Authenticode/公证未完成 | 未签名/未公证 | 未签名/仅 Windows |
@@ -213,7 +213,7 @@
 | 检查 | 当前结果 | 说明 |
 | --- | --- | --- |
 | `node scripts/check-gpui-parity.mjs` | **通过 18/18** | 第 32 轮复跑；i18n 生成物一致 |
-| `node scripts/check-gpui-ledger.mjs --strict` | 通过 | 1267 行；700 已实现 / 405 降级 / 162 砍掉 |
+| `node scripts/check-gpui-ledger.mjs --strict` | 通过 | 1267 行；712 已实现 / 399 降级 / 156 砍掉 |
 | `node scripts/check-rune-parity.mjs --release` | **通过 23/23** | 第 38 轮复跑；工具 46/46、快捷键 42/42、占位 0 |
 | `git status` | 干净 | 第 37 轮各阶段提交后工作树干净 |
 
@@ -231,7 +231,7 @@
 
 - Windows x64 上追求 **原生 GPU 渲染、低内存、零空闲 CPU、长会话** 的用户；64.4MB vs Tauri 约 383MB 是实打实的差异。
 - 需要 **大文件编辑器**、多光标、折叠、词级补全/hover、无 WebView 依赖的技术用户。
-- 可接受 **源码 + 受限预览 Markdown**、Office 不还原版式、PDF 无签名域/连续多页虚拟化的内部/技术场景。
+- 可接受 **源码 + 受限预览 Markdown**、Office 不还原版式、PDF 不重排版式/签名域只读的内部/技术场景。
 - 不适合：依赖 WYSIWYG Markdown、Office 版式、PDF 签名域、NVDA/IME、macOS/Linux 实机的用户，直到对应 P1/P2 项完成。
 
 ### Rune（Windows 专用的轻量原生壳）
@@ -257,7 +257,7 @@
 | --- | --- | --- |
 | **P1-1 GPUI popout 回写回归** | `apps/desktop-gpui/src/state/shared.rs` 已有 `PopoutClosedHook`；补“popout 编辑 → 关闭 → 主窗保留”的无头测试 | 无头测试 + 手工；主窗不丢输入 |
 | **P1-2 Rune popout 共享状态** | 把 400ms 快照同步改为共享实体/状态槽（`apps/desktop-rune/src/app.rs`、`prefs.rs`） | **已落地**：`SYNC_SLOT` + epoch/origin，80ms 同步，关闭回写；`cargo test sync_` 4 passed（交付状态 DONE） |
-| **P1-3 编辑器小缺口** | GPUI：`ui/tools/text_editor/` 增加 Minimap/吸顶/缩进参考线；Rune：`tools/editor.rs` 增加折叠/缩进参考线/Minimap | 开关可用；600k 行大文件不回归；测试覆盖 |
+| **P1-3 编辑器小缺口** | GPUI：Minimap/吸顶/括号配对着色/缩进参考线已交付（2026-12-17）；Rune：`tools/editor.rs` 仍待补折叠/缩进参考线/Minimap | 开关可用；600k 行大文件不回归；测试覆盖 |
 | **P1-4 Rune Office 写回补齐** | `apps/desktop-rune/src/logic/office_export.rs` 补齐 xlsx 单元格编辑/导出、docx 表格/段落写回 | 3 个 golden 文件往返；不破坏原文件 |
 | **P1-5 视觉回归 RMSE 门禁** | `scripts/gpui-capture.ps1` + 基线；GPUI/Rune 各 3 个页面 × 2 个宽度 | 非文本区域 RMSE ≤2.5%；超阈值 CI 失败 |
 
@@ -286,7 +286,7 @@
 2. **GPUI 已升级到 `gpui-kit 1.0.0`（官方 gpui 0.3.0）。** Argus 的其余 `gpui-pre 0.3.15` 私有补丁未迁移，登记为 `CAP-UPSTREAM-01`：绘制期缩放改为淡入淡出/相对偏移、`hover_fills_in_place` 改为缓存 region 内重绘、content zoom 改为 rem 字号基准；空闲帧时钟由 `vendor/gpui_platform_windows` 按需帧补丁补齐（不再每 vsync 无条件重绘）。性能/视觉终态以 61 验收实测为准，不沿用 0.12.0 读数。
 3. **签名/公证是三者共同的外部阻塞。** Tauri 的 updater 有 minisign，但 exe/安装器 Authenticode 未签；GPUI/Rune 同样未签。NVDA/IME、macOS/Linux 实机也未完成。任何“全面对齐”结论都必须等 P0-3。
 4. **性能数字的时段/协议不一致。** 本报告已标注每个读数的口径；在 P0-2 完成前，不应把 164ms、298ms、331–379ms 直接排序成“谁快 2 倍”。
-5. **46/46 注册与测试数量不是能力平价。** GPUI 405 降级/162 砍掉、Rune 的 Office/编辑器边界、Tauri 的 WebView2 内存，都是注册数看不到的差异。
+5. **46/46 注册与测试数量不是能力平价。** GPUI 401 降级/156 砍掉、Rune 的 Office/编辑器边界、Tauri 的 WebView2 内存，都是注册数看不到的差异。
 
 ## 附录 A：官方文档
 
