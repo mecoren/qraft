@@ -89,6 +89,7 @@ fn titlebar_center(state: &state::ShellState, t: &Theme) -> AnyElement {
             Overlay::Search => tr("搜索工具、设置与页面"),
             Overlay::Settings => tr("设置"),
             Overlay::About => tr("关于"),
+            Overlay::Update => tr("检查更新"),
         };
         return view()
             .flex()
@@ -176,7 +177,7 @@ fn body() -> AnyElement {
                 .min_h_0()
                 .flex_shrink_0()
                 .transition_all()
-                .duration(motion::SIDEBAR_COLLAPSE_MS)
+                .duration(motion::duration(motion::SIDEBAR_COLLAPSE_MS))
                 .ease_out()
                 .child(dynamic(move || sidebar::render(collapsed))),
         )
@@ -224,6 +225,50 @@ fn tool_panel() -> impl IntoElement {
         .child(crate::tools::view::render(entry))
 }
 
+/// 在独立窗口打开工具（对齐 Tauri / GPUI popout）：共享全局信号与主题。
+pub fn open_popout_tool(id: &'static str) {
+    let Some(entry) = catalog::find(id) else {
+        return;
+    };
+    let (width, height) = catalog::popout_size(entry);
+    let title = format!("{} · Qraft", catalog::display_name(entry));
+    let opened = nsh_core::element::desktop::open_window(
+        nsh_core::element::desktop::window()
+            .id(format!("tool:{id}"))
+            .title(title)
+            .default_size(nsh_core::geometry::size(px(width), px(height)))
+            .content(move || {
+                state::init();
+                register_shortcuts();
+                let t = theme::theme();
+                view()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .bg(t.background)
+                    .text_color(t.foreground)
+                    .font_family(state::font_ui_family())
+                    .text_size(px(tokens::FONT_BODY))
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .px(px(tokens::TOOL_PANEL_PX))
+                            .pt(px(tokens::TOOL_PANEL_PT))
+                            .pb(px(tokens::TOOL_PANEL_PB))
+                            .child(crate::tools::view::render(entry)),
+                    )
+            }),
+    );
+    if let Some(window) = opened {
+        window.focus();
+    }
+}
+
 /// nsh 隐藏系统标题栏，但保留原生窗控；高度 32 与 Qraft 一致。
 pub fn window_title_bar() -> nsh_core::desktop::TitleBarOptions {
     let mut options = nsh_core::desktop::TitleBarOptions::default();
@@ -258,6 +303,8 @@ pub fn register_shortcuts() {
         bind("ctrl+l", || crate::tools::shortcut_clear_input());
         bind("ctrl+enter", || crate::tools::shortcut_execute());
         bind("ctrl+shift+c", || crate::tools::shortcut_copy_output());
+        bind("ctrl+s", || crate::tools::shortcut_save());
+        bind("ctrl+o", || crate::tools::shortcut_open_file());
         bind("escape", close_topmost);
     });
 }

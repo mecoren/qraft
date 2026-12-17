@@ -154,5 +154,5 @@ jobs:
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
             gh release create "$GITHUB_REF_NAME" $prerelease \
               --title "Qraft NSH ${GITHUB_REF_NAME}" \
-              --notes "desktop-nsh (Native Shell 0.9) release. Portable zip + unsigned NSIS installer; see SHA256SUMS.txt."
+              --notes "desktop-nsh (Native Shell 0.10) release. Portable zip + unsigned NSIS installer; see SHA256SUMS.txt."
           gh release upload "$GITHUB_REF_NAME" extras/nsh/* --clobber

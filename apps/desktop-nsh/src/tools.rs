@@ -2,9 +2,14 @@
 
 #![allow(dead_code)]
 
+pub mod editor_ws;
 pub mod handlers;
+pub mod markdown_ws;
+pub mod office_ws;
+pub mod pdf_ws;
 pub mod service;
 pub mod spec;
+pub mod ui;
 pub mod view;
 
 use std::collections::{BTreeMap, HashMap};
@@ -222,6 +227,166 @@ pub fn shortcut_execute() {
 pub fn shortcut_copy_output() {
     if let Some(entry) = state::current_entry() {
         copy_output(entry.id);
+    }
+}
+
+/// Ctrl+S：按当前工具保存活动文档 / 导出结果。
+pub fn shortcut_save() {
+    let Some(entry) = state::current_entry() else {
+        return;
+    };
+    match entry.id {
+        "text_editor" => editor_ws::save_active(),
+        "markdown_editor" => markdown_ws::save_active(),
+        "pdf_editor" => pdf_ws::save_active(),
+        "office_editor" => office_ws::save_active(),
+        _ => save_output(entry.id),
+    }
+}
+
+/// Ctrl+O：按当前工具弹出打开文件对话框。
+pub fn shortcut_open_file() {
+    let Some(entry) = state::current_entry() else {
+        return;
+    };
+    match entry.id {
+        "text_editor" => crate::files::choose_files("打开文件", "文件", &[], true, |paths| {
+            for path in paths {
+                editor_ws::open_path(path);
+            }
+        }),
+        "markdown_editor" => crate::files::choose_files(
+            "打开文件",
+            "Markdown",
+            &["md", "markdown"],
+            true,
+            |paths| {
+                for path in paths {
+                    markdown_ws::open_path(path);
+                }
+            },
+        ),
+        "pdf_editor" => crate::files::choose_files("打开文件", "PDF", &["pdf"], true, |paths| {
+            for path in paths {
+                pdf_ws::open_path(path);
+            }
+        }),
+        "office_editor" => crate::files::choose_files(
+            "打开文件",
+            "Office",
+            &[
+                "docx", "docm", "doc", "xlsx", "xlsm", "xls", "xlsb", "ods", "pptx", "pptm", "ppt",
+            ],
+            true,
+            |paths| {
+                for path in paths {
+                    office_ws::open_path(path);
+                }
+            },
+        ),
+        _ => view::pick_input_file(entry.id),
+    }
+}
+
+/* ------------------------------- 文件与通用动作 ------------------------------- */
+
+/// 字节数可读格式（B / KB / MB）。
+pub fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    if bytes as f64 >= MB {
+        format!("{:.2} MB", bytes as f64 / MB)
+    } else if bytes as f64 >= KB {
+        format!("{:.1} KB", bytes as f64 / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+/// 填入当前工具样例并执行一次（工具栏「样例」）。
+pub fn fill_sample(id: &str) {
+    ensure_session(id);
+    let (input, params) = handlers::sample(id);
+    set_input(id, &input);
+    for (key, value) in params {
+        set_param(id, &key, &value);
+    }
+    run(id);
+}
+
+/// 按扩展名把本地文件载入当前通用工具（图片 / 文件夹 / 文本）。
+pub fn load_input_file(id: &str, path: std::path::PathBuf) {
+    ensure_session(id);
+    if path.is_dir() {
+        set_input(id, &path.display().to_string());
+        run(id);
+        return;
+    }
+    let kind = spec::input_kind(id);
+    match kind {
+        spec::InputKind::Folder => {
+            set_input(id, &path.display().to_string());
+            run(id);
+        }
+        spec::InputKind::File | spec::InputKind::Image => {
+            set_input(id, &path.display().to_string());
+            run(id);
+        }
+        spec::InputKind::Text => match crate::files::read_text(&path, 20 * 1024 * 1024) {
+            Ok(text) => {
+                set_input(id, &text);
+                run(id);
+            }
+            Err(error) => state::toast(ToastKind::Error, error),
+        },
+    }
+}
+
+/// 保存当前工具输出为本地文件（系统保存对话框）。
+pub fn save_output(id: &str) {
+    let session = session(id);
+    if session.output.is_empty() {
+        state::toast(ToastKind::Info, crate::i18n::tr("没有可保存的输出"));
+        return;
+    }
+    let (exts, name) = match id {
+        "image_converter" => (&["png", "jpg", "jpeg", "webp", "bmp"][..], "output.png"),
+        "png_compressor" | "color_blindness_simulator" => (&["png"][..], "output.png"),
+        "qrcode_tool" => (&["svg", "txt"][..], "qrcode.svg"),
+        "video_to_gif" => (&["gif"][..], "output.gif"),
+        _ => (&[] as &[&str], "output.txt"),
+    };
+    let bytes = crate::image_preview::extract_output_bytes(id, &session.output)
+        .unwrap_or_else(|| session.output.into_bytes());
+    let default_name = if name == "output.png" && id == "image_converter" {
+        match session.params.get("format").map(String::as_str) {
+            Some("jpeg") => "output.jpg",
+            Some("webp") => "output.webp",
+            Some("bmp") => "output.bmp",
+            _ => "output.png",
+        }
+    } else {
+        name
+    };
+    crate::files::save_file(default_name, "文件", exts, move |path| {
+        match crate::files::write_bytes(&path, &bytes) {
+            Ok(()) => state::toast(ToastKind::Success, crate::i18n::tr("已保存")),
+            Err(error) => state::toast(ToastKind::Error, error),
+        }
+    });
+}
+
+/// 打开本地文件：按扩展名路由到默认工具并载入工作区。
+pub fn open_external_path(path: std::path::PathBuf) {
+    let tool_id = crate::files::tool_for_path(&path);
+    state::open_tool(tool_id);
+    match tool_id {
+        "text_editor" => editor_ws::open_path(path),
+        "markdown_editor" => markdown_ws::open_path(path),
+        "pdf_editor" => pdf_ws::open_path(path),
+        "office_editor" => office_ws::open_path(path),
+        "image_metadata" => load_input_file("image_metadata", path),
+        _ => load_input_file(tool_id, path),
     }
 }
 

@@ -80,6 +80,15 @@ pub fn mix_color(from: Rgba, to: Rgba, t: f32) -> Rgba {
     }
 }
 
+/// 按应用「减少动效」开关与系统设置返回实际过渡时长；关闭时立即到达终态。
+pub fn duration(ms: f32) -> f32 {
+    if !crate::state::shell().animations || nsh_core::element::reduce_motion() {
+        0.0
+    } else {
+        ms
+    }
+}
+
 /// 减少动效时把进度拍成终态。
 pub fn reduce(progress: f32, reduced: bool) -> f32 {
     if reduced { 1.0 } else { progress }

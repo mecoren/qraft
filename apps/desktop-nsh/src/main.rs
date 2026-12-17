@@ -1,4 +1,4 @@
-//! Qraft Native Shell（nsh 0.9）入口。
+//! Qraft Native Shell（nsh 0.10）入口。
 //!
 //! 独立 Cargo workspace；启动顺序与 Tauri / GPUI 对齐：
 //! CLI 冒烟 → 偏好 / 主题 / 语言恢复 → nsh `run_app` → 主窗口。
@@ -17,8 +17,11 @@
 )]
 
 mod catalog;
+mod file_assoc;
+mod files;
 mod i18n;
 mod icons;
+mod image_preview;
 mod logic;
 mod motion;
 mod platform;
@@ -37,7 +40,7 @@ use nsh_core::{
     prelude::*,
 };
 
-/// nsh 0.9 Windows 在 175% 系统缩放下按物理像素初始化主窗口；为保持 1200×800
+/// nsh 0.10 Windows 在 175% 系统缩放下按物理像素初始化主窗口；为保持 1200×800
 /// 逻辑设计尺寸与 Qraft 其他壳一致，这里先声明 per-monitor DPI aware，再按
 /// 系统 DPI 把逻辑尺寸换算为物理像素并收敛到当前屏幕内。
 fn window_scale() -> f32 {
@@ -193,6 +196,7 @@ fn main() -> impl std::process::Termination {
     if args.get(1).map(String::as_str) == Some("--smoke-tools") {
         std::process::exit(tools::smoke_tools());
     }
+    route_cli_file();
     use nsh_platform_windows as platform;
     platform::run_app(
         platform::AppSource::Rust(platform::Root::of::<App>()),
@@ -206,6 +210,31 @@ fn main() -> impl std::process::Termination {
             ..Default::default()
         },
     )
+}
+
+/// 启动参数中的本地文件（文件关联 / `--open <path>`）：进入 shell 后打开。
+fn route_cli_file() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--open" {
+            if let Some(path) = args.get(index + 1) {
+                let path = std::path::PathBuf::from(path);
+                if path.is_file() {
+                    state::set_pending_open(path);
+                    return;
+                }
+            }
+        } else if !arg.starts_with('-') {
+            let path = std::path::PathBuf::from(arg);
+            if path.is_file() {
+                state::set_pending_open(path);
+                return;
+            }
+        }
+        index += 1;
+    }
 }
 
 #[cfg(not(target_os = "windows"))]

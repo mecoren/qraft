@@ -129,7 +129,7 @@ const baseUrl =
   `https://github.com/mecoren/qraft/releases/download/v${version}`;
 const manifest = {
   version,
-  notes: 'desktop-nsh: Native Shell 0.9 native shell, release build.',
+  notes: 'desktop-nsh: Native Shell 0.10 native shell, release build.',
   platforms: {
     'windows-x86_64': {
       url: `${baseUrl.replace(/\/$/, '')}/${basename(exeOut)}`,

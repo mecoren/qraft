@@ -54,7 +54,7 @@ pub fn button() -> ButtonElement {
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(press_bg))
         .transition_colors()
-        .duration(crate::motion::FAST_MS)
+        .duration(crate::motion::duration(crate::motion::FAST_MS))
 }
 
 /// 主按钮：强调色实底。
@@ -77,7 +77,7 @@ pub fn primary_button() -> ButtonElement {
         .hover(move |s| s.opacity(0.92))
         .active(move |s| s.opacity(0.84))
         .transition_colors()
-        .duration(crate::motion::FAST_MS)
+        .duration(crate::motion::duration(crate::motion::FAST_MS))
 }
 
 /// 幽灵按钮：透明底，仅 hover / press 反馈。
@@ -99,7 +99,7 @@ pub fn ghost_button() -> ButtonElement {
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(press_bg))
         .transition_colors()
-        .duration(crate::motion::FAST_MS)
+        .duration(crate::motion::duration(crate::motion::FAST_MS))
 }
 
 /// 28×28 图标按钮。
@@ -120,7 +120,7 @@ pub fn icon_button(label: impl Into<SharedString>, icon: &'static str) -> Button
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(press_bg))
         .transition_colors()
-        .duration(crate::motion::FAST_MS)
+        .duration(crate::motion::duration(crate::motion::FAST_MS))
         .child(icons::adaptive(icon, tokens::ICON_MD, || {
             theme::theme().muted_foreground
         }))
@@ -292,7 +292,7 @@ pub fn switch(
             ..AccessibilityState::default()
         })
         .transition_colors()
-        .duration(crate::motion::FAST_MS)
+        .duration(crate::motion::duration(crate::motion::FAST_MS))
         .on_press(move || press(!checked))
         .child(
             view()

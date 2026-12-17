@@ -756,6 +756,76 @@ pub fn spec(id: &str) -> ToolSpec {
     }
 }
 
+/// 工具主区形态：通用输入/输出面板或专用文档工作区。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceKind {
+    Generic,
+    TextEditor,
+    Markdown,
+    Pdf,
+    Office,
+}
+
+/// 按 toolId 返回工作区类型。
+pub fn workspace_kind(id: &str) -> WorkspaceKind {
+    match id {
+        "text_editor" => WorkspaceKind::TextEditor,
+        "markdown_editor" => WorkspaceKind::Markdown,
+        "pdf_editor" => WorkspaceKind::Pdf,
+        "office_editor" => WorkspaceKind::Office,
+        _ => WorkspaceKind::Generic,
+    }
+}
+
+/// 通用面板输入来源：文本 / 文件 / 文件夹 / 图片。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputKind {
+    Text,
+    File,
+    Folder,
+    Image,
+}
+
+/// 按 toolId 返回输入来源形态（决定输入区是否提供选择文件按钮）。
+pub fn input_kind(id: &str) -> InputKind {
+    match id {
+        "folder_analyzer" => InputKind::Folder,
+        "image_converter"
+        | "png_compressor"
+        | "image_metadata"
+        | "color_blindness_simulator"
+        | "qrcode_tool" => InputKind::Image,
+        "video_to_gif" => InputKind::File,
+        _ => InputKind::Text,
+    }
+}
+
+/// 文件对话框过滤器（名称, 扩展名列表）。
+pub fn file_filters(id: &str) -> (&'static str, &'static [&'static str]) {
+    match id {
+        "image_converter"
+        | "png_compressor"
+        | "image_metadata"
+        | "color_blindness_simulator"
+        | "qrcode_tool" => ("Image", crate::files::IMAGE_EXTENSIONS),
+        "video_to_gif" => (
+            "Video",
+            &[
+                "mp4", "mov", "avi", "wmv", "mkv", "webm", "m4v", "gif", "png", "jpg", "jpeg",
+            ],
+        ),
+        _ => ("File", &[]),
+    }
+}
+
+/// 输出区是否支持图片预览。
+pub fn previews_image(id: &str) -> bool {
+    matches!(
+        id,
+        "image_converter" | "png_compressor" | "color_blindness_simulator"
+    )
+}
+
 /// 默认参数表（从规格默认值生成）。
 pub fn default_params(id: &str) -> BTreeMap<String, String> {
     spec(id)

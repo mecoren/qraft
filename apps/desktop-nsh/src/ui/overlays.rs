@@ -38,6 +38,7 @@ pub fn overlay_layer() -> AnyElement {
         Overlay::Search => search_modal(&t),
         Overlay::Settings => settings_modal(&t, &state),
         Overlay::About => about_modal(&t),
+        Overlay::Update => update_modal(&t, &state),
     };
     view()
         .absolute()
@@ -173,9 +174,7 @@ fn palette_modal(t: &Theme) -> AnyElement {
 }
 
 fn submit_palette() {
-    if let Some(entry) = catalog::search(&state::shell().palette_query).first() {
-        state::open_tool(entry.id);
-    }
+    state::submit_palette_cursor();
 }
 
 fn action_row(
@@ -185,7 +184,22 @@ fn action_row(
     description: Option<&'static str>,
     action: impl Fn() + 'static,
 ) -> AnyElement {
-    let hover = t.muted;
+    action_row_selected(t, icon, label, description, action, false)
+}
+
+fn action_row_selected(
+    t: &Theme,
+    icon: &'static str,
+    label: &'static str,
+    description: Option<&'static str>,
+    action: impl Fn() + 'static,
+    selected: bool,
+) -> AnyElement {
+    let hover = if selected {
+        theme::mix(t.muted, t.primary, 0.12)
+    } else {
+        t.muted
+    };
     let mut left = view()
         .flex_1()
         .min_w_0()
@@ -273,13 +287,15 @@ fn search_modal(t: &Theme) -> AnyElement {
             if shown >= 18 {
                 break;
             }
+            let selected = shown == state.search_cursor;
             let id = entry.id;
-            list = list.child(action_row(
+            list = list.child(action_row_selected(
                 t,
                 entry.icon,
                 catalog::display_name(entry),
                 Some(catalog::display_description(entry)),
                 move || state::open_tool(id),
+                selected,
             ));
             shown += 1;
         }
@@ -298,6 +314,7 @@ fn search_modal(t: &Theme) -> AnyElement {
                         .h(px(36.))
                         .value(move || state::shell().global_query)
                         .on_change(|value: &str| state::set_global_query(value))
+                        .on_submit(|_: &str| state::submit_search_cursor())
                         .placeholder(format!(
                             "{} · {}",
                             tr("chrome.search_dialog.placeholder_global"),
@@ -592,7 +609,7 @@ fn settings_font(t: &Theme) -> AnyElement {
                         .text_color(t.foreground),
                 )
                 .child(
-                    text("let qraft = \"Native Shell 0.9\";")
+                    text("let qraft = \"Native Shell 0.10\";")
                         .font_family(tokens::FONT_MONO_FAMILY)
                         .text_size(px(tokens::FONT_SMALL))
                         .text_color(t.muted_foreground),
@@ -611,6 +628,20 @@ fn settings_font(t: &Theme) -> AnyElement {
                         Lang::ZhCn
                     });
                 },
+            ),
+        ))
+        .child(kit::preference_row(
+            tr("界面缩放"),
+            Some(tr("字号档位")),
+            kit::segmented(
+                &[
+                    ("compact", tr("紧凑")),
+                    ("standard", tr("标准")),
+                    ("large", tr("较大")),
+                    ("xlarge", tr("特大")),
+                ],
+                state.font_scale.as_str(),
+                |value| state::set_font_scale(value),
             ),
         ))
         .child(kit::preference_row(
@@ -714,6 +745,72 @@ fn settings_general(t: &Theme) -> AnyElement {
                     .text_color(t.muted_foreground),
             ),
     );
+    let registered = crate::file_assoc::is_registered();
+    body = body.child(
+        view()
+            .flex()
+            .flex_col()
+            .gap(px(tokens::SPACE_SM))
+            .p(px(tokens::SPACE_LG))
+            .rounded(px(tokens::RADIUS_MD))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.card)
+            .child(
+                text(format!(
+                    "{}: {}",
+                    tr("文件关联"),
+                    if registered {
+                        tr("已注册")
+                    } else {
+                        tr("未注册")
+                    }
+                ))
+                .text_size(px(tokens::FONT_SMALL))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.foreground),
+            )
+            .child(
+                text(tr(
+                    "仅写入当前用户 HKCU\\Software\\Classes，不抢占默认打开方式，可随时撤销",
+                ))
+                .text_size(px(tokens::FONT_CAPTION))
+                .text_color(t.muted_foreground),
+            )
+            .child(
+                view()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_MD))
+                    .child(
+                        kit::button()
+                            .on_press(|| {
+                                let exe = match std::env::current_exe() {
+                                    Ok(exe) => exe,
+                                    Err(error) => {
+                                        state::toast(ToastKind::Error, error.to_string());
+                                        return;
+                                    }
+                                };
+                                match crate::file_assoc::register(&exe) {
+                                    Ok(()) => {
+                                        state::toast(ToastKind::Success, tr("已注册文件关联"))
+                                    }
+                                    Err(error) => state::toast(ToastKind::Error, error),
+                                }
+                            })
+                            .child(text(tr("注册文件关联"))),
+                    )
+                    .child(
+                        kit::button()
+                            .on_press(|| match crate::file_assoc::unregister() {
+                                Ok(()) => state::toast(ToastKind::Success, tr("已撤销文件关联")),
+                                Err(error) => state::toast(ToastKind::Error, error),
+                            })
+                            .child(text(tr("撤销文件关联"))),
+                    ),
+            ),
+    );
     body.into_element()
 }
 
@@ -746,7 +843,7 @@ fn settings_about(t: &Theme) -> AnyElement {
                                 "{} {} · {}",
                                 tr("版本"),
                                 env!("CARGO_PKG_VERSION"),
-                                tr("Native Shell 0.9 · 无 WebView · 单进程")
+                                tr("Native Shell 0.10 · 无 WebView · 单进程")
                             ))
                             .text_size(px(tokens::FONT_SMALL))
                             .text_color(t.muted_foreground),
@@ -768,6 +865,186 @@ fn settings_about(t: &Theme) -> AnyElement {
         .into_element()
 }
 
+/* ------------------------------- 更新弹窗 ------------------------------- */
+
+fn update_modal(t: &Theme, state: &ShellState) -> AnyElement {
+    let current = env!("CARGO_PKG_VERSION");
+    let mut body = view()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(tokens::SPACE_LG))
+        .p(px(tokens::SPACE_XL))
+        .child(
+            view()
+                .flex()
+                .items_center()
+                .gap(px(tokens::SPACE_MD))
+                .child(icons::icon("refresh", tokens::ICON_LG, t.primary))
+                .child(
+                    view()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            text(tr("检查更新"))
+                                .text_size(px(tokens::FONT_TITLE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.foreground),
+                        )
+                        .child(
+                            text(format!("{} v{current}", tr("当前版本")))
+                                .text_size(px(tokens::FONT_SMALL))
+                                .text_color(t.muted_foreground),
+                        ),
+                ),
+        );
+    match &state.update_state {
+        state::UpdateState::Idle | state::UpdateState::Checking => {
+            body = body.child(
+                view()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_MD))
+                    .child(icons::icon("loader", tokens::ICON_MD, t.primary))
+                    .child(
+                        text(tr("正在检查更新…"))
+                            .text_size(px(tokens::FONT_BODY))
+                            .text_color(t.muted_foreground),
+                    ),
+            );
+        }
+        state::UpdateState::Latest(message) => {
+            body = body.child(
+                view()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_MD))
+                    .child(icons::icon("check", tokens::ICON_MD, t.success))
+                    .child(
+                        text(message.clone())
+                            .text_size(px(tokens::FONT_BODY))
+                            .text_color(t.foreground),
+                    ),
+            );
+        }
+        state::UpdateState::Available { message, notes } => {
+            body = body.child(
+                view()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_MD))
+                    .child(icons::icon("download", tokens::ICON_MD, t.primary))
+                    .child(
+                        text(message.clone())
+                            .text_size(px(tokens::FONT_BODY))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.foreground),
+                    ),
+            );
+            if !notes.trim().is_empty() {
+                body = body.child(
+                    view()
+                        .w_full()
+                        .max_h(px(180.))
+                        .p(px(tokens::SPACE_MD))
+                        .rounded(px(tokens::RADIUS_MD))
+                        .border_1()
+                        .border_color(t.border)
+                        .bg(t.muted)
+                        .child(
+                            scroll().max_h(px(164.)).child(
+                                text(notes.clone())
+                                    .text_size(px(tokens::FONT_SMALL))
+                                    .text_color(t.foreground),
+                            ),
+                        ),
+                );
+            }
+            body = body.child(
+                kit::button()
+                    .on_press(|| {
+                        drop(nsh_core::element::open_url(
+                            "https://github.com/mecoren/qraft/releases/latest",
+                        ));
+                    })
+                    .child(icons::icon("external-link", tokens::ICON_SM, t.foreground))
+                    .child(text(tr("打开发布页"))),
+            );
+        }
+        state::UpdateState::Error(error) => {
+            body = body.child(
+                view()
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SPACE_MD))
+                    .child(icons::icon("alert", tokens::ICON_MD, t.destructive))
+                    .child(
+                        text(error.clone())
+                            .text_size(px(tokens::FONT_SMALL))
+                            .text_color(t.destructive),
+                    ),
+            );
+        }
+    }
+    body = body.child(
+        view()
+            .flex()
+            .items_center()
+            .gap(px(tokens::SPACE_MD))
+            .child(
+                kit::primary_button()
+                    .on_press(state::check_update)
+                    .child(text(tr("重新检查"))),
+            )
+            .child(
+                kit::button()
+                    .on_press(state::close_overlay)
+                    .child(text(tr("关闭"))),
+            )
+            .child(view().flex_1())
+            .child(
+                text(tr("仅访问 GitHub Releases latest.json"))
+                    .text_size(px(tokens::FONT_CAPTION))
+                    .text_color(t.muted_foreground),
+            ),
+    );
+    kit::dialog_card(520.)
+        .child(
+            view()
+                .h(px(48.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(tokens::SPACE_MD))
+                .px(px(tokens::SPACE_XL))
+                .border_b_1()
+                .border_b_color(t.border)
+                .child(
+                    text(tr("检查更新"))
+                        .flex_1()
+                        .text_size(px(tokens::FONT_TITLE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.foreground),
+                )
+                .child(
+                    nsh_base::button()
+                        .w(px(28.))
+                        .h(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(tokens::RADIUS_SM))
+                        .hover(move |s| s.bg(t.muted))
+                        .accessibility_label(tr("关闭"))
+                        .on_press(state::close_overlay)
+                        .child(icons::icon("x", tokens::ICON_MD, t.muted_foreground)),
+                ),
+        )
+        .child(body)
+        .into_element()
+}
+
 /* ------------------------------- 关于 ------------------------------- */
 
 fn about_modal(t: &Theme) -> AnyElement {
@@ -779,7 +1056,7 @@ fn about_modal(t: &Theme) -> AnyElement {
         ),
         (
             tr("chrome.about.item_ui_framework"),
-            "Native Shell (nsh) 0.9.0 + nsh Kit".to_owned(),
+            "Native Shell (nsh) 0.10.0 + nsh Kit".to_owned(),
         ),
         (
             tr("chrome.about.item_stack"),
@@ -816,7 +1093,7 @@ fn about_modal(t: &Theme) -> AnyElement {
                     .child(
                         text(format!(
                             "{} · {}",
-                            tr("Native Shell 0.9 · 无 WebView · 单进程"),
+                            tr("Native Shell 0.10 · 无 WebView · 单进程"),
                             tr("工具目录与 GPUI / Tauri 同源")
                         ))
                         .text_size(px(tokens::FONT_SMALL))

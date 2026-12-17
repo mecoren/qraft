@@ -15,6 +15,7 @@ SetCompressorDictSize 64
 !define APP_PUBLISHER "Qraft"
 !define APP_ID "cn.wait.qraft.nsh"
 !define APP_EXE_NAME "qraft-nsh.exe"
+!define APP_PROGID "Qraft.Nsh"
 
 Name "${APP_NAME} ${APP_VERSION}"
 OutFile "${OUT_FILE}"
@@ -52,6 +53,16 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) Qraft"
 
 !insertmacro MUI_LANGUAGE "English"
 
+; Register "Open with" only; never claim the default program.
+!macro RegisterExtension EXT
+  WriteRegStr HKCU "Software\Classes\.${EXT}\OpenWithProgids" "${APP_PROGID}" ""
+  WriteRegStr HKCU "Software\Classes\Applications\${APP_EXE_NAME}\SupportedTypes" ".${EXT}" ""
+!macroend
+
+!macro UnregisterExtension EXT
+  DeleteRegValue HKCU "Software\Classes\.${EXT}\OpenWithProgids" "${APP_PROGID}"
+!macroend
+
 Section "Qraft NSH" SecMain
   SetOutPath "$INSTDIR"
   File "${APP_EXE}"
@@ -78,6 +89,55 @@ Section "Qraft NSH" SecMain
   CreateDirectory "$SMPROGRAMS\Qraft NSH"
   CreateShortCut "$SMPROGRAMS\Qraft NSH\Qraft NSH.lnk" "$INSTDIR\${APP_EXE_NAME}"
   CreateShortCut "$SMPROGRAMS\Qraft NSH\Uninstall Qraft NSH.lnk" "$INSTDIR\uninstall.exe"
+
+  ; Same OpenWith identity as the portable manual registration; no default association.
+  WriteRegStr HKCU "Software\Classes\${APP_PROGID}" "" "Qraft Toolbox Document (NSH)"
+  WriteRegStr HKCU "Software\Classes\${APP_PROGID}\DefaultIcon" "" "$INSTDIR\${APP_EXE_NAME},0"
+  WriteRegStr HKCU "Software\Classes\${APP_PROGID}\shell\open\command" "" \
+    '"$INSTDIR\${APP_EXE_NAME}" "%1"'
+  WriteRegStr HKCU "Software\Classes\Applications\${APP_EXE_NAME}\shell\open\command" "" \
+    '"$INSTDIR\${APP_EXE_NAME}" "%1"'
+
+  !insertmacro RegisterExtension txt
+  !insertmacro RegisterExtension json
+  !insertmacro RegisterExtension md
+  !insertmacro RegisterExtension markdown
+  !insertmacro RegisterExtension csv
+  !insertmacro RegisterExtension pdf
+  !insertmacro RegisterExtension docx
+  !insertmacro RegisterExtension docm
+  !insertmacro RegisterExtension doc
+  !insertmacro RegisterExtension xlsx
+  !insertmacro RegisterExtension xlsm
+  !insertmacro RegisterExtension xls
+  !insertmacro RegisterExtension pptx
+  !insertmacro RegisterExtension pptm
+  !insertmacro RegisterExtension ppt
+  !insertmacro RegisterExtension log
+  !insertmacro RegisterExtension xml
+  !insertmacro RegisterExtension yaml
+  !insertmacro RegisterExtension yml
+  !insertmacro RegisterExtension toml
+  !insertmacro RegisterExtension ini
+  !insertmacro RegisterExtension conf
+  !insertmacro RegisterExtension env
+  !insertmacro RegisterExtension js
+  !insertmacro RegisterExtension ts
+  !insertmacro RegisterExtension jsx
+  !insertmacro RegisterExtension tsx
+  !insertmacro RegisterExtension py
+  !insertmacro RegisterExtension rs
+  !insertmacro RegisterExtension go
+  !insertmacro RegisterExtension java
+  !insertmacro RegisterExtension c
+  !insertmacro RegisterExtension h
+  !insertmacro RegisterExtension cpp
+  !insertmacro RegisterExtension hpp
+  !insertmacro RegisterExtension sh
+  !insertmacro RegisterExtension bash
+  !insertmacro RegisterExtension sql
+  !insertmacro RegisterExtension vue
+  !insertmacro RegisterExtension svelte
 SectionEnd
 
 Section "Uninstall"
@@ -87,6 +147,50 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Qraft NSH\Qraft NSH.lnk"
   Delete "$SMPROGRAMS\Qraft NSH\Uninstall Qraft NSH.lnk"
   RMDir "$SMPROGRAMS\Qraft NSH"
+
+  !insertmacro UnregisterExtension txt
+  !insertmacro UnregisterExtension json
+  !insertmacro UnregisterExtension md
+  !insertmacro UnregisterExtension markdown
+  !insertmacro UnregisterExtension csv
+  !insertmacro UnregisterExtension pdf
+  !insertmacro UnregisterExtension docx
+  !insertmacro UnregisterExtension docm
+  !insertmacro UnregisterExtension doc
+  !insertmacro UnregisterExtension xlsx
+  !insertmacro UnregisterExtension xlsm
+  !insertmacro UnregisterExtension xls
+  !insertmacro UnregisterExtension pptx
+  !insertmacro UnregisterExtension pptm
+  !insertmacro UnregisterExtension ppt
+  !insertmacro UnregisterExtension log
+  !insertmacro UnregisterExtension xml
+  !insertmacro UnregisterExtension yaml
+  !insertmacro UnregisterExtension yml
+  !insertmacro UnregisterExtension toml
+  !insertmacro UnregisterExtension ini
+  !insertmacro UnregisterExtension conf
+  !insertmacro UnregisterExtension env
+  !insertmacro UnregisterExtension js
+  !insertmacro UnregisterExtension ts
+  !insertmacro UnregisterExtension jsx
+  !insertmacro UnregisterExtension tsx
+  !insertmacro UnregisterExtension py
+  !insertmacro UnregisterExtension rs
+  !insertmacro UnregisterExtension go
+  !insertmacro UnregisterExtension java
+  !insertmacro UnregisterExtension c
+  !insertmacro UnregisterExtension h
+  !insertmacro UnregisterExtension cpp
+  !insertmacro UnregisterExtension hpp
+  !insertmacro UnregisterExtension sh
+  !insertmacro UnregisterExtension bash
+  !insertmacro UnregisterExtension sql
+  !insertmacro UnregisterExtension vue
+  !insertmacro UnregisterExtension svelte
+
+  DeleteRegKey HKCU "Software\Classes\Applications\${APP_EXE_NAME}"
+  DeleteRegKey HKCU "Software\Classes\${APP_PROGID}"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
   DeleteRegKey HKCU "Software\${APP_ID}"
 SectionEnd

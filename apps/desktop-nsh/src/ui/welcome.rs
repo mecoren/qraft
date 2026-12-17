@@ -315,7 +315,7 @@ fn tool_card(entry: &'static catalog::Entry, width: f32, t: &Theme) -> AnyElemen
                 .top(px(-2.))
         })
         .transition_all()
-        .duration(motion::TOOL_CARD_HOVER_MS)
+        .duration(motion::duration(motion::TOOL_CARD_HOVER_MS))
         .ease_bezier(0.4, 0.0, 0.2, 1.0)
         .on_press(move || state::open_tool(id))
         .child(

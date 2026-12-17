@@ -5,7 +5,7 @@
  * 校验：
  * - 版本单一来源：package.json 与 7 处版本一致（含 apps/desktop-nsh）
  * - 目录：48 条（46 工具 + 2 特殊页），每个工具在 spec.rs 有规格
- * - 技术栈：nsh-core / nsh-base / nsh-platform-windows 锁 0.9.0；
+ * - 技术栈：nsh-core / nsh-base / nsh-platform-windows 锁 0.10.0；
  *   Cargo.toml 不含 gpui / tauri / egui / iced / slint 等其它 UI 框架
  * - 双语：zh/en 表键数一致；源码 tr("...") 静态 key 与 spec 里中文文案均可在
  *   GPUI 生成表或 nsh EXTRA 表命中（en 必有对应）
@@ -135,12 +135,12 @@ check('spec 覆盖全部工具', () => {
   return '46/46';
 });
 
-check('nsh 0.9 与禁用其它 UI 框架', () => {
+check('nsh 0.10 与禁用其它 UI 框架', () => {
   const cargo = read('apps/desktop-nsh/Cargo.toml');
   for (const dep of ['nsh-core', 'nsh-base', 'nsh-platform-windows']) {
     const match = cargo.match(new RegExp(`^${dep}\\s*=\\s*[^\\n]*?(\\d+\\.\\d+\\.\\d+)`, 'm'));
     if (!match) throw new Error(`缺少 ${dep}`);
-    if (match[1] !== '0.9.0') throw new Error(`${dep} 版本 ${match[1]}，期望 0.9.0`);
+    if (match[1] !== '0.10.0') throw new Error(`${dep} 版本 ${match[1]}，期望 0.10.0`);
   }
   const forbidden = ['gpui', 'tauri', 'egui', 'iced', 'slint', 'dioxus', 'mystic-light', 'nsh-miuix', 'react'];
   const depsBlock = cargo.slice(cargo.indexOf('[dependencies]'), cargo.indexOf('[lints.clippy]'));
@@ -151,7 +151,7 @@ check('nsh 0.9 与禁用其它 UI 框架', () => {
   if (!read('apps/desktop-nsh/src/ui/kit.rs').includes('nsh_base')) {
     throw new Error('nsh Kit 底座未接入 nsh_base');
   }
-  return 'nsh-core/nsh-base/nsh-platform-windows 0.9.0；零第三方 UI 框架';
+  return 'nsh-core/nsh-base/nsh-platform-windows 0.10.0；零第三方 UI 框架';
 });
 
 check('双语生成表与源码 key', () => {
@@ -228,7 +228,7 @@ check('布局与动效常量', () => {
 
 check('数据契约与无遥测', () => {
   const state = read('apps/desktop-nsh/src/state.rs');
-  for (const marker of ['PrefsStore', 'prefs.json', 'tool_prefs', 'nsh_ui', 'check_update_sync']) {
+  for (const marker of ['PrefsStore', 'prefs.json', 'tool_prefs', 'nsh_ui', 'fetch_update_manifest']) {
     if (!state.includes(marker)) throw new Error(`state.rs 缺少 ${marker}`);
   }
   const netFiles = rustFiles(join(APP, 'src')).filter((file) =>
@@ -237,6 +237,44 @@ check('数据契约与无遥测', () => {
   const allowed = netFiles.every((file) => file.endsWith('state.rs'));
   if (!allowed) throw new Error('网络访问只允许更新检查（state.rs）');
   return 'prefs.json/config.json/history.jsonl/.window-state.json 共享；仅更新检查出网';
+});
+
+check('nsh 0.10 工作区与能力接线', () => {
+  for (const file of [
+    'src/tools/editor_ws.rs',
+    'src/tools/markdown_ws.rs',
+    'src/tools/pdf_ws.rs',
+    'src/tools/office_ws.rs',
+    'src/files.rs',
+    'src/file_assoc.rs',
+    'src/image_preview.rs',
+  ]) {
+    if (!existsSync(join(APP, file))) throw new Error(`缺少 ${file}`);
+  }
+  const cargo = read('apps/desktop-nsh/Cargo.toml');
+  if (!/nsh-base = \{[^\n]*features = \["editor", "highlight", "math"\]/.test(cargo)) {
+    throw new Error('nsh-base 未启用 editor/highlight/math 特性');
+  }
+  for (const dep of ['hayro', 'mermaid-svg']) {
+    if (!new RegExp(`^${dep}\\s*=`, 'm').test(cargo)) throw new Error(`缺少依赖 ${dep}`);
+  }
+  const view = read('apps/desktop-nsh/src/tools/view.rs');
+  for (const name of ['editor_ws::render', 'markdown_ws::render', 'pdf_ws::render', 'office_ws::render']) {
+    if (!view.includes(name)) throw new Error(`view.rs 未分发 ${name}`);
+  }
+  const shell = read('apps/desktop-nsh/src/ui/shell.rs');
+  if (!shell.includes('open_popout_tool') || !shell.includes('open_window')) {
+    throw new Error('shell.rs 未接入多窗口 popout');
+  }
+  const state = read('apps/desktop-nsh/src/state.rs');
+  if (!state.includes('pdf_ws::tick')) throw new Error('state.rs 未接线 PDF 渲染 tick');
+  const nsi = read('apps/desktop-nsh/scripts/nsh-installer.nsi');
+  const registerCount = (nsi.match(/!insertmacro RegisterExtension /g) || []).length;
+  const unregisterCount = (nsi.match(/!insertmacro UnregisterExtension /g) || []).length;
+  if (registerCount !== 40 || unregisterCount !== 40) {
+    throw new Error(`安装器文件关联 ${registerCount}/${unregisterCount}，期望 40/40`);
+  }
+  return '4 个工作区 + 原生 picker/拖放/popout/PDF tick + 40 扩展名安装器关联';
 });
 
 check('发版脚本接线', () => {

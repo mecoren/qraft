@@ -1,26 +1,53 @@
 //! 统一工具面板：头部 + caption 配置栏 + 执行条 + 左右分栏输入 / 输出。
 
 use nsh_base::{h_resizable, resizable_panel};
-use nsh_core::{geometry::px, prelude::*};
+use nsh_core::{
+    element::{FileDropEvent, Interactive},
+    geometry::px,
+    prelude::*,
+};
 
 use crate::catalog;
+use crate::files;
 use crate::i18n::{self, tr};
 use crate::icons;
 use crate::state;
 use crate::theme::{self, Theme};
 use crate::tokens;
+use crate::tools::ui as tool_ui;
 use crate::tools::{self, spec};
 use crate::ui::kit;
 
 pub fn render(entry: &'static catalog::Entry) -> AnyElement {
+    match spec::workspace_kind(entry.id) {
+        spec::WorkspaceKind::TextEditor => return crate::tools::editor_ws::render(entry),
+        spec::WorkspaceKind::Markdown => return crate::tools::markdown_ws::render(entry),
+        spec::WorkspaceKind::Pdf => return crate::tools::pdf_ws::render(entry),
+        spec::WorkspaceKind::Office => return crate::tools::office_ws::render(entry),
+        spec::WorkspaceKind::Generic => {}
+    }
+    render_generic(entry)
+}
+
+fn render_generic(entry: &'static catalog::Entry) -> AnyElement {
     let t = theme::theme();
     let spec = spec::spec(entry.id);
     let session = tools::session(entry.id);
 
+    let drag_id = entry.id;
     let mut card = kit::card()
         .flex_1()
         .min_h(px(0.))
-        .child(header(entry, &t))
+        .on_file_drop(move |event: &FileDropEvent| {
+            if let Some(path) = files::dropped_paths(event).into_iter().next() {
+                if files::tool_accepts_file(drag_id, &path) {
+                    tools::load_input_file(drag_id, path);
+                } else {
+                    files::open_path(path);
+                }
+            }
+        })
+        .child(tool_ui::header(entry, &t, None))
         .child(dynamic(move || {
             let spec = spec::spec(entry.id);
             let session = tools::session(entry.id);
@@ -30,71 +57,6 @@ pub fn render(entry: &'static catalog::Entry) -> AnyElement {
         card = card.child(config_area(entry.id, &spec, &session, &t));
     }
     card.child(workspace(entry.id, &spec, &session, &t))
-        .into_element()
-}
-
-fn header(entry: &'static catalog::Entry, t: &Theme) -> AnyElement {
-    let icon_bg = theme::mix(t.card, t.primary, 0.1);
-    view()
-        .h(px(48.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap(px(tokens::SPACE_MD))
-        .px(px(tokens::SPACE_LG))
-        .border_b_1()
-        .border_b_color(t.border)
-        .child(
-            view()
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(32.))
-                .h(px(32.))
-                .flex_shrink_0()
-                .rounded(px(tokens::RADIUS_MD))
-                .bg(icon_bg)
-                .child(icons::icon(entry.icon, tokens::ICON_MD, t.primary)),
-        )
-        .child(
-            view()
-                .flex_1()
-                .min_w(px(0.))
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .child(
-                    text(catalog::display_name(entry))
-                        .text_size(px(tokens::FONT_BODY))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.foreground),
-                )
-                .child(
-                    text(catalog::display_description(entry))
-                        .text_size(px(tokens::FONT_CAPTION))
-                        .text_color(t.muted_foreground)
-                        .truncate(),
-                ),
-        )
-        .child(
-            nsh_base::button()
-                .w(px(30.))
-                .h(px(30.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(tokens::RADIUS_SM))
-                .hover(move |s| s.bg(t.muted))
-                .accessibility_label(tr("收藏 / 取消收藏"))
-                .on_press(move || state::toggle_favorite(entry.id))
-                .child(icons::adaptive("star", tokens::ICON_MD, move || {
-                    if state::is_favorite(entry.id) {
-                        theme::theme().primary
-                    } else {
-                        theme::theme().muted_foreground
-                    }
-                })),
-        )
         .into_element()
 }
 
@@ -150,6 +112,13 @@ fn toolbar(
                 .px(px(8.))
                 .on_press(move || tools::clear_output(id))
                 .child(text(tr("清空输出"))),
+        )
+        .child(
+            kit::ghost_button()
+                .h(px(28.))
+                .px(px(8.))
+                .on_press(move || tools::fill_sample(id))
+                .child(text(tr("样例"))),
         )
         .child(view().flex_1())
         .child(
@@ -348,6 +317,19 @@ fn panel_header(title: &'static str, trailing: Option<AnyElement>, t: &Theme) ->
     bar.into_element()
 }
 
+pub fn pick_input_file(id: &'static str) {
+    if spec::input_kind(id) == spec::InputKind::Folder {
+        files::choose_folder(move |path| tools::load_input_file(id, path));
+    } else {
+        let (name, extensions) = spec::file_filters(id);
+        files::choose_files("打开文件", name, extensions, false, move |paths| {
+            if let Some(path) = paths.into_iter().next() {
+                tools::load_input_file(id, path);
+            }
+        });
+    }
+}
+
 fn input_panel(
     id: &'static str,
     spec: &spec::ToolSpec,
@@ -364,6 +346,52 @@ fn input_panel(
         .on_change(move |value: &str| tools::set_input(id, value))
         .on_submit(move |_: &str| tools::run(id))
         .placeholder(tr(spec.placeholder));
+    let kind = spec::input_kind(id);
+    let mut input_actions = view().flex().items_center().gap(px(tokens::SPACE_SM));
+    if kind != spec::InputKind::Text {
+        let label = if kind == spec::InputKind::Folder {
+            tr("选择文件夹")
+        } else {
+            tr("选择文件")
+        };
+        let hover_bg = t.muted;
+        input_actions = input_actions.child(
+            nsh_base::button()
+                .h(px(22.))
+                .px(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(tokens::SPACE_XS))
+                .rounded(px(tokens::RADIUS_XS))
+                .bg(kit::transparent())
+                .text_size(px(tokens::FONT_CAPTION))
+                .text_color(t.muted_foreground)
+                .hover(move |s| s.bg(hover_bg))
+                .on_press(move || pick_input_file(id))
+                .child(icons::icon(
+                    "folder-open",
+                    tokens::ICON_XS,
+                    t.muted_foreground,
+                ))
+                .child(text(label)),
+        );
+    }
+    input_actions = input_actions.child(
+        text(move || {
+            let input = tools::session(id).input;
+            format!(
+                "{} {} · {} {}",
+                input.chars().count(),
+                tr("字符"),
+                input.lines().count(),
+                tr("行")
+            )
+        })
+        .text_size(px(tokens::FONT_MICRO))
+        .font_family(crate::state::font_mono_family())
+        .text_color(t.muted_foreground)
+        .into_element(),
+    );
     view()
         .w_full()
         .h_full()
@@ -375,22 +403,7 @@ fn input_panel(
         .border_r_color(t.border)
         .child(panel_header(
             tr(spec.input_label),
-            Some(
-                text(move || {
-                    let input = tools::session(id).input;
-                    format!(
-                        "{} {} · {} {}",
-                        input.chars().count(),
-                        tr("字符"),
-                        input.lines().count(),
-                        tr("行")
-                    )
-                })
-                .text_size(px(tokens::FONT_MICRO))
-                .font_family(crate::state::font_mono_family())
-                .text_color(t.muted_foreground)
-                .into_element(),
-            ),
+            Some(input_actions.into_element()),
             t,
         ))
         .child(
@@ -421,6 +434,73 @@ fn output_panel(id: &'static str, spec: &spec::ToolSpec, t: &Theme) -> AnyElemen
         .child(icons::icon("copy", tokens::ICON_XS, t.muted_foreground))
         .child(text(tr("复制结果")))
         .into_element();
+    let save = nsh_base::button()
+        .h(px(22.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(tokens::SPACE_XS))
+        .rounded(px(tokens::RADIUS_XS))
+        .bg(kit::transparent())
+        .text_size(px(tokens::FONT_CAPTION))
+        .text_color(t.muted_foreground)
+        .hover(move |s| s.bg(copy_bg))
+        .on_press(move || tools::save_output(id))
+        .child(icons::icon("save", tokens::ICON_XS, t.muted_foreground))
+        .child(text(tr("保存结果")))
+        .into_element();
+    let output_actions = view()
+        .flex()
+        .items_center()
+        .gap(px(tokens::SPACE_XS))
+        .child(save)
+        .child(copy)
+        .into_element();
+    let session = tools::session(id);
+    let preview = if spec::previews_image(id) && !session.output.is_empty() {
+        crate::image_preview::decode_preview_output(id, &session.output)
+    } else {
+        None
+    };
+    let preview_element: Option<AnyElement> = preview.map(|img| {
+        let width = f32::from(u16::try_from(img.width).unwrap_or(u16::MAX));
+        let height = f32::from(u16::try_from(img.height).unwrap_or(u16::MAX));
+        let max_w = 360.0_f32;
+        let max_h = 200.0_f32;
+        let scale = (max_w / width).min(max_h / height).min(1.0);
+        let (w, h) = ((width * scale).max(16.0), (height * scale).max(16.0));
+        view()
+            .w_full()
+            .h(px(max_h + 24.0))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(tokens::SPACE_XS))
+            .p(px(tokens::SPACE_SM))
+            .border_b_1()
+            .border_b_color(t.border)
+            .bg(t.muted)
+            .child(
+                nsh_core::element::image(img.source())
+                    .w(px(w))
+                    .h(px(h))
+                    .rounded(px(tokens::RADIUS_SM)),
+            )
+            .child(
+                text(format!(
+                    "{}×{} · {}",
+                    img.width,
+                    img.height,
+                    crate::tools::format_bytes(img.encoded_len as u64)
+                ))
+                .text_size(px(tokens::FONT_MICRO))
+                .font_family(crate::state::font_mono_family())
+                .text_color(t.muted_foreground),
+            )
+            .into_element()
+    });
     let value = move || {
         let session = tools::session(id);
         if let Some(error) = session.error {
@@ -447,7 +527,8 @@ fn output_panel(id: &'static str, spec: &spec::ToolSpec, t: &Theme) -> AnyElemen
         .min_w(px(0.))
         .flex()
         .flex_col()
-        .child(panel_header(tr(spec.output_label), Some(copy), t))
+        .child(panel_header(tr(spec.output_label), Some(output_actions), t))
+        .children(preview_element)
         .child(
             view()
                 .flex_1()

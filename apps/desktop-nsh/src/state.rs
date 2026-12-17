@@ -37,6 +37,21 @@ pub enum Overlay {
     Search,
     Settings,
     About,
+    Update,
+}
+
+/// 检查更新弹窗状态（仅请求 GitHub Releases `latest.json` 白名单）。
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum UpdateState {
+    #[default]
+    Idle,
+    Checking,
+    Latest(String),
+    Available {
+        message: String,
+        notes: String,
+    },
+    Error(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +94,9 @@ pub struct ShellState {
     pub toasts: Vec<Toast>,
     pub history_tick: u64,
     pub settings_section: String,
+    pub palette_cursor: usize,
+    pub search_cursor: usize,
+    pub update_state: UpdateState,
 }
 
 impl Default for ShellState {
@@ -107,6 +125,9 @@ impl Default for ShellState {
             toasts: Vec::new(),
             history_tick: 0,
             settings_section: "theme".to_owned(),
+            palette_cursor: 0,
+            search_cursor: 0,
+            update_state: UpdateState::Idle,
         }
     }
 }
@@ -168,14 +189,29 @@ pub fn init() {
         state.animations = animations;
         shell_signal().set(state);
         apply_theme();
+        apply_font_scale();
         crate::platform::watch_window_state();
+        spawn(async {
+            nsh_core::prelude::next_frame().await;
+            crate::platform::restore_window_state();
+        });
 
         nsh_core::element::set_interval(Duration::from_millis(1_000), expire_toasts);
+        nsh_core::element::set_interval(Duration::from_millis(120), crate::tools::pdf_ws::tick);
         if let Ok(route) = std::env::var("QRAFT_NSH_ROUTE") {
             apply_route(&route);
         }
         if std::env::var("QRAFT_NSH_SAMPLE").is_ok_and(|value| value == "1") {
             apply_sample();
+        }
+        if let Some(path) = take_pending_open() {
+            crate::files::open_path(path);
+        }
+        if let Ok(id) = std::env::var("QRAFT_NSH_POPOUT")
+            && let Some(entry) = catalog::find(id.trim())
+        {
+            open_tool(entry.id);
+            crate::ui::shell::open_popout_tool(entry.id);
         }
     });
 }
@@ -205,6 +241,7 @@ pub fn apply_route(route: &str) {
         "search" => open_overlay(Overlay::Search),
         "history" => show_history(),
         "extensions" => show_extensions(),
+        "update" => check_update(),
         other => open_tool(other),
     }
 }
@@ -305,9 +342,15 @@ pub fn open_overlay(overlay: Overlay) {
     update_shell(|state| {
         state.overlay = Some(overlay);
         match overlay {
-            Overlay::Palette => state.palette_query.clear(),
-            Overlay::Search => state.global_query.clear(),
-            Overlay::Settings | Overlay::About => {}
+            Overlay::Palette => {
+                state.palette_query.clear();
+                state.palette_cursor = 0;
+            }
+            Overlay::Search => {
+                state.global_query.clear();
+                state.search_cursor = 0;
+            }
+            Overlay::Settings | Overlay::About | Overlay::Update => {}
         }
     });
 }
@@ -365,7 +408,7 @@ pub fn set_animations(enabled: bool) {
 /// nsh 专属偏好（`config.json.tool_prefs.nsh_ui`）：自定义强调色 / 减少动效。
 /// 只合并写入本壳命名空间，保留 Tauri / GPUI 字段。
 fn load_nsh_ui() -> (String, bool) {
-    let path = qraft_runtime::paths::config_path();
+    let path = shared_config_path();
     let Ok(raw) = std::fs::read_to_string(path) else {
         return (String::new(), true);
     };
@@ -388,7 +431,7 @@ fn load_nsh_ui() -> (String, bool) {
 }
 
 fn save_nsh_ui(state: &ShellState) {
-    let path = qraft_runtime::paths::config_path();
+    let path = shared_config_path();
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -449,27 +492,43 @@ pub fn font_mono_family() -> String {
     }
 }
 
-/// 检查更新（仅访问 GitHub Releases `latest.json` 白名单）。
+/// 检查更新（仅访问 GitHub Releases `latest.json` 白名单），结果写入更新弹窗。
 pub fn check_update() {
+    open_overlay(Overlay::Update);
+    update_shell(|state| state.update_state = UpdateState::Checking);
     let Some(service) = crate::tools::service::ToolService::global() else {
-        toast(ToastKind::Error, "更新检查运行时不可用");
+        update_shell(|state| {
+            state.update_state = UpdateState::Error("更新检查运行时不可用".to_owned());
+        });
         return;
     };
-    let rx = service.run_blocking(check_update_sync);
+    let rx = service.run_blocking(fetch_update_manifest);
     spawn(async move {
         let outcome = match rx.await {
             Ok(Ok(value)) => value,
             Ok(Err(error)) => Err(error),
             Err(error) => Err(format!("更新检查中断: {error}")),
         };
-        match outcome {
-            Ok(message) => toast(ToastKind::Success, message),
-            Err(error) => toast(ToastKind::Error, error),
-        }
+        update_shell(|state| {
+            state.update_state = match outcome {
+                Ok(Some((version, notes))) => UpdateState::Available {
+                    message: format!(
+                        "发现新版本 v{}（当前 v{}）",
+                        version,
+                        env!("CARGO_PKG_VERSION")
+                    ),
+                    notes,
+                },
+                Ok(None) => UpdateState::Latest(crate::i18n::tr("当前已是最新版本").to_owned()),
+                Err(error) => UpdateState::Error(error),
+            };
+        });
     });
 }
 
-fn check_update_sync() -> Result<String, String> {
+type UpdateManifest = (String, String);
+
+fn fetch_update_manifest() -> Result<Option<UpdateManifest>, String> {
     let url = "https://github.com/mecoren/qraft/releases/latest/download/latest.json";
     let response = ureq::get(url)
         .timeout(std::time::Duration::from_secs(8))
@@ -489,14 +548,15 @@ fn check_update_sync() -> Result<String, String> {
     if remote.is_empty() {
         return Err("更新清单缺少 version 字段".to_owned());
     }
-    let newer = version_parts(remote) > version_parts(local);
-    if newer {
-        Ok(crate::i18n::tr_fmt(
-            "发现新版本 v{}（当前 v{}）",
-            &[remote, local],
-        ))
+    let notes = manifest
+        .get("notes")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    if version_parts(remote) > version_parts(local) {
+        Ok(Some((remote.to_owned(), notes)))
     } else {
-        Ok(crate::i18n::tr("当前已是最新版本").to_owned())
+        Ok(None)
     }
 }
 
@@ -505,6 +565,23 @@ fn version_parts(value: &str) -> Vec<u64> {
         .split(['.', '-', '+'])
         .map(|part| part.parse::<u64>().unwrap_or(0))
         .collect()
+}
+
+/// 把偏好字号档位应用到 nsh 0.10 的界面缩放（与 GPUI rem 档位同口径）。
+pub fn apply_font_scale() {
+    let scale = match shell().font_scale.as_str() {
+        "compact" => Some(0.9),
+        "large" => Some(1.1),
+        "xlarge" => Some(1.2),
+        _ => None,
+    };
+    nsh_core::element::set_font_scale(scale);
+}
+
+pub fn set_font_scale(scale: &str) {
+    update_shell(|state| state.font_scale = scale.to_owned());
+    with_prefs(|data| data.font_scale = scale.to_owned());
+    apply_font_scale();
 }
 
 pub fn set_font_ui(font: &str) {
@@ -576,11 +653,108 @@ pub fn push_recent(tool_id: &str) {
 }
 
 pub fn set_palette_query(query: &str) {
-    update_shell(|state| state.palette_query = query.to_owned());
+    update_shell(|state| {
+        state.palette_query = query.to_owned();
+        state.palette_cursor = 0;
+    });
 }
 
 pub fn set_global_query(query: &str) {
-    update_shell(|state| state.global_query = query.to_owned());
+    update_shell(|state| {
+        state.global_query = query.to_owned();
+        state.search_cursor = 0;
+    });
+}
+
+/// 命令面板可选条目总数（固定动作 + 工具搜索结果）。
+pub fn palette_total(state: &ShellState) -> usize {
+    let query = state.palette_query.trim().to_lowercase();
+    let action_hits = [
+        crate::i18n::tr("首页"),
+        crate::i18n::tr("历史"),
+        crate::i18n::tr("扩展"),
+        crate::i18n::tr("设置"),
+        crate::i18n::tr("关于"),
+    ]
+    .iter()
+    .filter(|label| query.is_empty() || label.to_lowercase().contains(&query))
+    .count();
+    let tool_hits = catalog::search(&state.palette_query).len();
+    action_hits + tool_hits
+}
+
+pub fn search_total(state: &ShellState) -> usize {
+    catalog::search(&state.global_query).len().min(18)
+}
+
+/// 上下移动浮层选中项（方向键导航）。
+pub fn move_palette_cursor(delta: i32) {
+    let total = palette_total(&shell());
+    if total == 0 {
+        return;
+    }
+    update_shell(|state| {
+        let current = state.palette_cursor.min(total.saturating_sub(1));
+        let next = i64::try_from(current).unwrap_or(0) + i64::from(delta);
+        let modulo = i64::try_from(total).unwrap_or(1);
+        state.palette_cursor = usize::try_from(next.rem_euclid(modulo)).unwrap_or(0);
+    });
+}
+
+pub fn move_search_cursor(delta: i32) {
+    let total = search_total(&shell());
+    if total == 0 {
+        return;
+    }
+    update_shell(|state| {
+        let current = state.search_cursor.min(total.saturating_sub(1));
+        let next = i64::try_from(current).unwrap_or(0) + i64::from(delta);
+        let modulo = i64::try_from(total).unwrap_or(1);
+        state.search_cursor = usize::try_from(next.rem_euclid(modulo)).unwrap_or(0);
+    });
+}
+
+/// 回车确认当前高亮项：命令面板动作或工具；全局搜索打开工具。
+pub fn submit_palette_cursor() {
+    let state = shell();
+    let query = state.palette_query.trim().to_lowercase();
+    let actions: [(&'static str, fn()); 5] = [
+        ("首页", show_welcome),
+        ("历史", show_history),
+        ("扩展", show_extensions),
+        ("设置", || open_overlay(Overlay::Settings)),
+        ("关于", || open_overlay(Overlay::About)),
+    ];
+    let mut index = 0_usize;
+    for (label, action) in actions {
+        let text = crate::i18n::tr(label);
+        if !query.is_empty() && !text.to_lowercase().contains(&query) {
+            continue;
+        }
+        if index == state.palette_cursor {
+            action();
+            return;
+        }
+        index += 1;
+    }
+    let tools = catalog::search(&state.palette_query);
+    if let Some(entry) = tools
+        .get(state.palette_cursor.saturating_sub(index))
+        .or_else(|| tools.first())
+    {
+        open_tool(entry.id);
+    }
+}
+
+pub fn submit_search_cursor() {
+    let state = shell();
+    let results = catalog::search(&state.global_query);
+    if let Some(entry) = results
+        .get(state.search_cursor.min(results.len().saturating_sub(1)))
+        .or_else(|| results.first())
+    {
+        open_tool(entry.id);
+    }
 }
 
 pub fn set_global_replace(replace: &str) {
@@ -696,7 +870,7 @@ pub fn window_width() -> f32 {
     window_logical_size().0
 }
 
-/// 布局视口（逻辑点）：nsh 0.9 Windows 在高 DPI 下 `window()` 返回物理像素，
+/// 布局视口（逻辑点）：nsh 0.10 Windows 在高 DPI 下 `window()` 返回物理像素，
 /// 需要除以 `pixel_ratio` 才能得到与绘制坐标一致的点值。
 pub fn window_logical_size() -> (f32, f32) {
     let ratio = nsh_core::element::pixel_ratio().max(0.1);
@@ -716,6 +890,91 @@ pub fn sidebar_width() -> f32 {
 /// 侧栏 / 欢迎页内容宽度（窗口宽 - 侧栏）。
 pub fn content_width() -> f32 {
     (window_width() - sidebar_width()).max(320.0)
+}
+
+/* ------------------------------- 待打开文件 ------------------------------- */
+
+static PENDING_OPEN: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// 启动参数 / 第二实例传来的待打开文件（shell 初始化后消费）。
+pub fn set_pending_open(path: std::path::PathBuf) {
+    if let Ok(mut slot) = PENDING_OPEN.lock() {
+        *slot = Some(path);
+    }
+}
+
+pub fn take_pending_open() -> Option<std::path::PathBuf> {
+    PENDING_OPEN.lock().ok().and_then(|mut slot| slot.take())
+}
+
+/* ------------------------------- tool_prefs 读写 ------------------------------- */
+
+/// 共享配置文件路径（测试可用 `QRAFT_NSH_CONFIG` 隔离）。
+pub fn shared_config_path() -> std::path::PathBuf {
+    if let Ok(path) = std::env::var("QRAFT_NSH_CONFIG") {
+        return std::path::PathBuf::from(path);
+    }
+    qraft_runtime::paths::config_path()
+}
+
+fn persistence_enabled() -> bool {
+    if cfg!(test) {
+        std::env::var_os("QRAFT_NSH_CONFIG").is_some()
+    } else {
+        true
+    }
+}
+
+fn read_shared_config() -> serde_json::Value {
+    std::fs::read_to_string(shared_config_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+fn write_shared_config(config: &serde_json::Value) {
+    let path = shared_config_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(config) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+/// 读取 `config.json.tool_prefs.<key>`（与 GPUI / Tauri 共享数据契约）。
+pub fn load_tool_pref<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
+    if !persistence_enabled() {
+        return None;
+    }
+    let config = read_shared_config();
+    let value = config.get("tool_prefs")?.get(key)?.clone();
+    serde_json::from_value(value).ok()
+}
+
+/// 合并写入 `config.json.tool_prefs.<key>`，保留其它壳与未知字段。
+pub fn save_tool_pref<T: serde::Serialize>(key: &str, value: &T) {
+    if !persistence_enabled() {
+        return;
+    }
+    let Ok(value) = serde_json::to_value(value) else {
+        return;
+    };
+    let mut config = read_shared_config();
+    let Some(root) = config.as_object_mut() else {
+        return;
+    };
+    let prefs = root
+        .entry("tool_prefs")
+        .or_insert_with(|| serde_json::json!({}));
+    let Some(prefs) = prefs.as_object_mut() else {
+        return;
+    };
+    prefs.insert(key.to_owned(), value);
+    write_shared_config(&config);
 }
 
 #[cfg(test)]
