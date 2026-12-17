@@ -1242,6 +1242,28 @@ impl QraftApp {
             "close_all_editors" if editor_active => crate::tools::editor::close_all_editors(self),
             "next_tab" if editor_active => crate::tools::editor::cycle_tab(self, true),
             "previous_tab" if editor_active => crate::tools::editor::cycle_tab(self, false),
+            "next_tab" if self.overlay.is_none() && self.current_tool == Some("pdf_editor") => {
+                if let Some(index) = crate::tools::documents::cycle_pdf_tab(self, true) {
+                    tx.scroll_into_view(format!("pdf-tab-{index}"));
+                }
+            }
+            "previous_tab" if self.overlay.is_none() && self.current_tool == Some("pdf_editor") => {
+                if let Some(index) = crate::tools::documents::cycle_pdf_tab(self, false) {
+                    tx.scroll_into_view(format!("pdf-tab-{index}"));
+                }
+            }
+            "next_tab" if self.overlay.is_none() && self.current_tool == Some("office_editor") => {
+                if let Some(index) = crate::tools::documents::cycle_office_tab(self, true) {
+                    tx.scroll_into_view(format!("office-tab-{index}"));
+                }
+            }
+            "previous_tab"
+                if self.overlay.is_none() && self.current_tool == Some("office_editor") =>
+            {
+                if let Some(index) = crate::tools::documents::cycle_office_tab(self, false) {
+                    tx.scroll_into_view(format!("office-tab-{index}"));
+                }
+            }
             "reopen_closed_tab" if editor_active => {
                 crate::tools::editor::reopen_closed(self);
             }
@@ -1571,6 +1593,54 @@ impl QraftApp {
                     && self.current_tool == Some("text_editor") =>
             {
                 crate::tools::editor::reopen_closed(self);
+                true
+            }
+            Key::Tab
+                if primary
+                    && !shift
+                    && self.prefs.shortcut_is_default("next_tab")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("pdf_editor") =>
+            {
+                if let Some(index) = crate::tools::documents::cycle_pdf_tab(self, true) {
+                    tx.scroll_into_view(format!("pdf-tab-{index}"));
+                }
+                true
+            }
+            Key::Tab
+                if primary
+                    && shift
+                    && self.prefs.shortcut_is_default("previous_tab")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("pdf_editor") =>
+            {
+                if let Some(index) = crate::tools::documents::cycle_pdf_tab(self, false) {
+                    tx.scroll_into_view(format!("pdf-tab-{index}"));
+                }
+                true
+            }
+            Key::Tab
+                if primary
+                    && !shift
+                    && self.prefs.shortcut_is_default("next_tab")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("office_editor") =>
+            {
+                if let Some(index) = crate::tools::documents::cycle_office_tab(self, true) {
+                    tx.scroll_into_view(format!("office-tab-{index}"));
+                }
+                true
+            }
+            Key::Tab
+                if primary
+                    && shift
+                    && self.prefs.shortcut_is_default("previous_tab")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("office_editor") =>
+            {
+                if let Some(index) = crate::tools::documents::cycle_office_tab(self, false) {
+                    tx.scroll_into_view(format!("office-tab-{index}"));
+                }
                 true
             }
             Key::Tab
@@ -2261,6 +2331,24 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
 /// 主窗口入口所需的最小 spec 场景（无头截图用）。
 type Scene = (&'static str, fn(&mut QraftApp));
 
+/// 无头 PDF 场景同步打开样例：异步加载会在场景写入页签状态之后才恢复标签快照，
+/// 把 `pdf_side_tab` 等场景设置覆盖回默认值。
+fn load_pdf_scene(app: &mut QraftApp) {
+    app.open_tool("pdf_editor");
+    let Ok(path) = std::env::var("QRAFT_RUNE_PDF_SAMPLE") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(path);
+    let Ok(bytes) = std::fs::read(&path) else {
+        return;
+    };
+    let title = path.file_name().map_or_else(
+        || "document.pdf".to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let _ = crate::tools::documents::open_pdf_bytes(app, title, Some(path), bytes);
+}
+
 pub const SCENES: &[Scene] = &[
     ("welcome", |app| {
         app.page = Page::Welcome;
@@ -2334,30 +2422,18 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
         state.saved_text = source.to_string();
     }),
     ("pdf", |app| {
-        app.open_tool("pdf_editor");
-        if let Ok(path) = std::env::var("QRAFT_RUNE_PDF_SAMPLE") {
-            app.set_file("pdf_editor", std::path::PathBuf::from(path));
-        }
+        load_pdf_scene(app);
     }),
     ("pdf-continuous", |app| {
-        app.open_tool("pdf_editor");
-        if let Ok(path) = std::env::var("QRAFT_RUNE_PDF_SAMPLE") {
-            app.set_file("pdf_editor", std::path::PathBuf::from(path));
-        }
+        load_pdf_scene(app);
         app.tool_state("pdf_editor").pdf_continuous = true;
     }),
     ("pdf-form", |app| {
-        app.open_tool("pdf_editor");
-        if let Ok(path) = std::env::var("QRAFT_RUNE_PDF_SAMPLE") {
-            app.set_file("pdf_editor", std::path::PathBuf::from(path));
-        }
+        load_pdf_scene(app);
         app.tool_state("pdf_editor").pdf_side_tab = 1;
     }),
     ("pdf-mark", |app| {
-        app.open_tool("pdf_editor");
-        if let Ok(path) = std::env::var("QRAFT_RUNE_PDF_SAMPLE") {
-            app.set_file("pdf_editor", std::path::PathBuf::from(path));
-        }
+        load_pdf_scene(app);
         app.tool_state("pdf_editor").pdf_side_tab = 2;
         app.tool_state("pdf_editor").pdf_overlay_text = TextEdit::new("Reviewed");
         crate::tools::documents::add_pdf_overlay(

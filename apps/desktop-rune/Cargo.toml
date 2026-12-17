@@ -21,26 +21,47 @@ tooling = ["rune/tooling"]
 members = ["."]
 
 [dependencies]
-# Rune is pre-release: the workspace keeps one pinned local snapshot and mirrors its
-# `[patch.crates-io]` block below (Cargo does not inherit patches from a dependency).
-# 关闭默认特性里的 embedded-fonts（Inter 三档约 1.25 MB）：本壳在启动时注入系统字体栈
-# （Segoe UI Variable Text / Microsoft YaHei UI / Cascadia Code），不依赖内嵌回退字体。
-# 其余默认特性逐项保留，与上游 default 列表等价（见 rune Cargo.toml 的 [features]）。
+# Rune is pre-release: the workspace keeps one pinned local snapshot (upstream dev
+# 1482c1f). 关闭默认特性里的 embedded-fonts（Inter 三档约 1.25 MB）：本壳在启动时
+# 注入系统字体栈（Segoe UI Variable Text / Microsoft YaHei UI / Cascadia Code），
+# 不依赖内嵌回退字体。其余默认特性按实际使用裁剪：不启用媒体/视频播放、PDF 预览、
+# 拼写检查与 web-browser（本壳自行解码图片与 PDF，编辑器不经 rune-spell）；
+# retained-paint / partial-damage 保留上游默认的跨帧复用与局部重绘优化；
+# devtools/headless 由本包 tooling 特性在开发构建启用。
 rune = { path = "../../../.refs/rune/crates/rune", default-features = false, features = [
+    "a11y-tree",
     "accessibility",
+    "bmp",
+    "cpu-boot",
     "dbus",
-    "hunspell",
+    "desktop-shell",
+    "gif",
+    "icc",
+    "ico",
+    "jpeg",
+    "json",
     "jspi",
-    "macos-media",
+    "macos-standard-menus",
     "metal-backend",
+    "metal-wgsl-compiler",
+    "native-file-dialog",
+    "partial-damage",
     "png",
+    "retained-paint",
     "svg",
+    "svg-raster",
+    "text-edit",
+    "text-full",
     "wayland-csd-frame",
     "wayland-csd-title",
-    "web-video",
+    "webp",
     "x11",
 ] }
-rune-kit = { path = "../../../.refs/rune/crates/rune-kit", features = [
+# rune-kit 仅启用实际使用的组件：syntax + code-editor（编辑器）、markdown/mermaid/math；
+# 不引入 studio 里未用到的 chart / node-graph / timeline / media-viewer 等控件。
+rune-kit = { path = "../../../.refs/rune/crates/rune-kit", default-features = false, features = [
+    "syntax",
+    "code-editor",
     "markdown",
     "mermaid",
     "math",
@@ -131,11 +152,6 @@ windows-sys = { version = "0.59", features = ["Win32_UI_Shell"] }
 winresource = "0.1"
 
 [patch.crates-io]
-wgpu-hal = { path = "../../../.refs/rune/vendor/wgpu-hal" }
-naga = { path = "../../../.refs/rune/vendor/naga" }
-winit = { path = "../../../.refs/rune/vendor/winit" }
-sctk-adwaita = { path = "../../../.refs/rune/vendor/sctk-adwaita" }
-parley_engine = { path = "../../../.refs/rune/vendor/parley_engine" }
 # Qraft's vendored SQL dialect lexers (npm sql-formatter 15.x clause sets).
 sqlformat = { path = "../../vendor/sqlformat" }
 
@@ -157,7 +173,9 @@ debug = "line-tables-only"
 debug = false
 
 [profile.release]
-lto = "thin"
+# 新快照（1482c1f）的首方布局/文本/渲染栈让 thin LTO 产物超出便携 zip 28 MiB 预算；
+# fat LTO 做全量跨 crate 内联与死代码消除，不牺牲运行时优化级别。
+lto = "fat"
 codegen-units = 1
 # 与 GPUI/Argus 一致：发布二进制不保留符号，缩小 Defender 冷启动扫描量。
 strip = "symbols"

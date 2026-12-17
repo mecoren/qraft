@@ -343,7 +343,6 @@ fn tool_card(app: &QraftApp, theme: &Theme, entry: &'static catalog::Entry) -> E
         .focusable(true)
         .press_on_return()
         .h(72.0)
-        .w_full()
         .min_w(0.0)
         .cursor(rune::Cursor::Pointer)
         .offset(0.0, if hovered { -2.0 } else { 0.0 })

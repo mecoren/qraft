@@ -44,12 +44,44 @@ pub struct PdfTab {
     pub dirty: bool,
 }
 
+/// 会话内 Office 标签的完整工作区快照。
+#[derive(Clone, Debug)]
+pub struct OfficeTab {
+    pub title: String,
+    pub path: Option<PathBuf>,
+    pub bytes: Vec<u8>,
+    pub ext: String,
+    pub doc: office::OfficeDoc,
+    pub sheet_index: usize,
+    pub slide_index: usize,
+    pub edit_sheets: std::collections::BTreeMap<usize, Vec<Vec<String>>>,
+    pub office_edit_mode: bool,
+    pub input: String,
+    pub error: Option<String>,
+    pub status: Option<String>,
+}
+
 /// 文件标题：取文件名，无路径时用 `document.pdf`。
 pub fn pdf_title(path: Option<&Path>) -> String {
     path.and_then(Path::file_name).map_or_else(
         || "document.pdf".to_string(),
         |name| name.to_string_lossy().to_string(),
     )
+}
+
+/// Office 文件标题：取文件名，超过 40 字符截断（对齐 GPUI/Tauri 标签）。
+pub fn office_title(path: Option<&Path>) -> String {
+    let name = path.and_then(Path::file_name).map_or_else(
+        || "document".to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let mut chars = name.chars();
+    let head: String = chars.by_ref().take(40).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
 }
 
 /// 同路径判定：Windows 分隔符与大小写等价。
@@ -254,6 +286,23 @@ pub fn switch_pdf_tab(app: &mut QraftApp, index: usize) {
     }
 }
 
+/// 循环切换 PDF 标签（Ctrl+Tab / Ctrl+Shift+Tab）；返回新标签下标。
+pub fn cycle_pdf_tab(app: &mut QraftApp, forward: bool) -> Option<usize> {
+    let state = app.tools.get("pdf_editor")?;
+    let len = state.pdf_tabs.len();
+    if len < 2 {
+        return None;
+    }
+    let current = state.active_pdf_tab.min(len - 1);
+    let next = if forward {
+        (current + 1) % len
+    } else {
+        (current + len - 1) % len
+    };
+    switch_pdf_tab(app, next);
+    Some(next)
+}
+
 /// 清除活动 PDF 工作区（最后一个标签关闭后）。
 fn clear_pdf_workspace(state: &mut ToolState) {
     state.file = None;
@@ -362,6 +411,174 @@ pub fn discard_pdf_close(app: &mut QraftApp) {
     close_pdf_tab_now(app, index);
 }
 
+/// 把活动 Office 工作区写回当前标签快照。
+fn stash_active_office(state: &mut ToolState) {
+    let Some(LoadedDocument::Office(doc)) = state.document.clone() else {
+        return;
+    };
+    let index = state.active_office_tab;
+    if index >= state.office_tabs.len() {
+        return;
+    }
+    let tab = &mut state.office_tabs[index];
+    tab.path.clone_from(&state.file);
+    tab.bytes.clone_from(&state.office_bytes);
+    tab.ext.clone_from(&state.document_ext);
+    tab.doc = doc;
+    tab.sheet_index = state.sheet_index;
+    tab.slide_index = state.slide_index;
+    tab.edit_sheets.clone_from(&state.edit_sheets);
+    tab.office_edit_mode = state.office_edit_mode;
+    tab.input.clone_from(&state.input.text);
+    tab.error.clone_from(&state.error);
+    tab.status.clone_from(&state.status);
+}
+
+/// 把指定 Office 标签快照恢复到活动字段。
+fn restore_office_tab(state: &mut ToolState, index: usize) {
+    let tab = state.office_tabs[index].clone();
+    state.active_office_tab = index;
+    state.file.clone_from(&tab.path);
+    state.office_bytes = tab.bytes;
+    state.document_bytes = state.office_bytes.len();
+    state.document_ext = tab.ext;
+    state.document = Some(LoadedDocument::Office(tab.doc));
+    state.page_index = 0;
+    state.sheet_index = tab.sheet_index;
+    state.slide_index = tab.slide_index;
+    state.edit_sheets = tab.edit_sheets;
+    state.cell_edit = None;
+    state.office_edit_mode = tab.office_edit_mode;
+    state.input = TextEdit::new(tab.input);
+    state.error = tab.error;
+    state.status = tab.status;
+    refresh_derived_text(state);
+}
+
+/// 创建/替换一个 Office 标签并激活；同路径复用并刷新。
+fn install_office_tab(
+    state: &mut ToolState,
+    title: String,
+    path: Option<PathBuf>,
+    bytes: Vec<u8>,
+    ext: String,
+    doc: office::OfficeDoc,
+) {
+    if !state.office_tabs.is_empty() {
+        stash_active_office(state);
+    }
+    let existing = path.as_deref().and_then(|candidate| {
+        state.office_tabs.iter().position(|tab| {
+            tab.path
+                .as_deref()
+                .is_some_and(|open| same_pdf_path(open, candidate))
+        })
+    });
+    let tab = OfficeTab {
+        title,
+        path,
+        bytes,
+        ext,
+        doc,
+        sheet_index: 0,
+        slide_index: 0,
+        edit_sheets: std::collections::BTreeMap::new(),
+        office_edit_mode: false,
+        input: String::new(),
+        error: None,
+        status: None,
+    };
+    let index = if let Some(index) = existing {
+        state.office_tabs[index] = tab;
+        index
+    } else {
+        state.office_tabs.push(tab);
+        state.office_tabs.len() - 1
+    };
+    restore_office_tab(state, index);
+}
+
+/// 切换 Office 标签：保存当前快照并恢复目标标签。
+pub fn switch_office_tab(app: &mut QraftApp, index: usize) {
+    let Some(state) = app.tools.get_mut("office_editor") else {
+        return;
+    };
+    if index >= state.office_tabs.len() || index == state.active_office_tab {
+        return;
+    }
+    stash_active_office(state);
+    restore_office_tab(state, index);
+}
+
+/// 循环切换 Office 标签（Ctrl+Tab / Ctrl+Shift+Tab）；返回新标签下标。
+pub fn cycle_office_tab(app: &mut QraftApp, forward: bool) -> Option<usize> {
+    let state = app.tools.get("office_editor")?;
+    let len = state.office_tabs.len();
+    if len < 2 {
+        return None;
+    }
+    let current = state.active_office_tab.min(len - 1);
+    let next = if forward {
+        (current + 1) % len
+    } else {
+        (current + len - 1) % len
+    };
+    switch_office_tab(app, next);
+    Some(next)
+}
+
+/// 清除活动 Office 工作区（最后一个标签关闭后）。
+fn clear_office_workspace(state: &mut ToolState) {
+    state.file = None;
+    state.office_bytes.clear();
+    state.document = None;
+    state.document_bytes = 0;
+    state.document_ext.clear();
+    state.sheet_index = 0;
+    state.slide_index = 0;
+    state.edit_sheets.clear();
+    state.cell_edit = None;
+    state.office_edit_mode = false;
+    state.input = TextEdit::new("");
+    state.output = TextEdit::new("");
+    state.output_text.clear();
+    state.error = None;
+    state.status = None;
+    state.active_office_tab = 0;
+}
+
+/// 关闭 Office 标签；活动标签关闭后激活相邻标签。
+pub fn close_office_tab(app: &mut QraftApp, index: usize) {
+    let Some(state) = app.tools.get_mut("office_editor") else {
+        return;
+    };
+    if index >= state.office_tabs.len() {
+        return;
+    }
+    let active = state.active_office_tab;
+    let was_active = index == active;
+    if was_active {
+        stash_active_office(state);
+    }
+    state.office_tabs.remove(index);
+    if state.office_tabs.is_empty() {
+        clear_office_workspace(state);
+        return;
+    }
+    let next = if was_active {
+        index.min(state.office_tabs.len() - 1)
+    } else if active > index {
+        active - 1
+    } else {
+        active
+    };
+    if was_active {
+        restore_office_tab(state, next);
+    } else {
+        state.active_office_tab = next;
+    }
+}
+
 /// Markdown 文件扩展名。
 pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown"];
 /// PDF 扩展名。
@@ -465,6 +682,7 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
         ext.to_string_lossy().to_ascii_lowercase()
     });
     let is_pdf_tool = tool_id == "pdf_editor";
+    let is_office_tool = tool_id == "office_editor";
     {
         let state = app.tools.ensure(tool_id);
         if is_pdf_tool {
@@ -473,6 +691,11 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
             state.error = None;
             state.status = None;
             state.document_ext = "pdf".to_string();
+        } else if is_office_tool {
+            // Office 多文档同样保留当前文档，成功后由 `install_office_tab` 快照/切换。
+            state.running = true;
+            state.error = None;
+            state.status = None;
         } else {
             state.file = Some(path.clone());
             state.document = None;
@@ -502,6 +725,7 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
     }
     let task_path = path;
     let path_for_cb = task_path.clone();
+    let extension_for_cb = extension.clone();
     let spawned = rune::task::spawn("qraft document load", move || {
         let result = load_for(tool_id, lang, &task_path, &extension);
         if let Some(handle) = handle {
@@ -522,7 +746,21 @@ pub fn load_document(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
                                 extras.form_fields,
                             );
                             state.error = None;
+                            tx.scroll_into_view(format!("pdf-tab-{}", state.active_pdf_tab));
                             Some((state.page_index, state.pdf_continuous))
+                        }
+                        Ok((LoadedDocument::Office(doc), bytes, _)) if is_office_tool => {
+                            install_office_tab(
+                                state,
+                                office_title(Some(&path_for_cb)),
+                                Some(path_for_cb),
+                                bytes,
+                                extension_for_cb,
+                                doc,
+                            );
+                            state.error = None;
+                            tx.scroll_into_view(format!("office-tab-{}", state.active_office_tab));
+                            None
                         }
                         Ok((document, bytes, extras)) => {
                             state.document_bytes = bytes.len();
@@ -1742,18 +1980,22 @@ pub fn toggle_office_edit(app: &mut QraftApp) {
         );
         return;
     }
-    let Some(path) = state.file.clone() else {
-        return;
-    };
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            state.error = Some(format!(
-                "{}: {error}",
-                bi(app.lang, "DOCX 编辑失败", "DOCX edit failed")
-            ));
+    let bytes = if state.office_bytes.is_empty() {
+        let Some(path) = state.file.clone() else {
             return;
+        };
+        match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                state.error = Some(format!(
+                    "{}: {error}",
+                    bi(app.lang, "DOCX 编辑失败", "DOCX edit failed")
+                ));
+                return;
+            }
         }
+    } else {
+        state.office_bytes.clone()
     };
     match crate::logic::office_edit::extract_docx_paragraphs(&bytes) {
         Ok(paragraphs) => {
@@ -1783,23 +2025,32 @@ pub fn save_office_docx(app: &mut QraftApp, tx: &mut Tx) {
     let Some(state) = app.tools.get("office_editor") else {
         return;
     };
-    let Some(path) = state.file.clone() else {
-        return;
-    };
     let text = state.input.text.clone();
-    let stem = path.file_stem().map_or_else(
+    let stem = state.file.as_ref().map_or_else(
         || "document".to_string(),
-        |stem| stem.to_string_lossy().into_owned(),
+        |path| {
+            path.file_stem().map_or_else(
+                || "document".to_string(),
+                |stem| stem.to_string_lossy().into_owned(),
+            )
+        },
     );
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            app.notify_error(
-                bi(app.lang, "保存失败", "Save failed").to_string(),
-                error.to_string(),
-            );
+    let bytes = if state.office_bytes.is_empty() {
+        let Some(path) = state.file.as_ref() else {
             return;
+        };
+        match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                app.notify_error(
+                    bi(app.lang, "保存失败", "Save failed").to_string(),
+                    error.to_string(),
+                );
+                return;
+            }
         }
+    } else {
+        state.office_bytes.clone()
     };
     let paragraphs = text.lines().map(ToString::to_string).collect::<Vec<_>>();
     let rewritten = match crate::logic::office_edit::rewrite_docx_paragraphs(&bytes, &paragraphs) {
@@ -1952,6 +2203,8 @@ pub fn save_office_xlsx(app: &mut QraftApp, tx: &mut Tx) {
             Ok(()) => {
                 let state = app.tools.ensure("office_editor");
                 state.document = Some(LoadedDocument::Office(office::OfficeDoc::Sheet(merged)));
+                state.document_bytes = bytes.len();
+                state.office_bytes = bytes;
                 state.edit_sheets.clear();
                 state.cell_edit = None;
                 app.notify(
@@ -2580,6 +2833,20 @@ mod tests {
     }
 
     #[test]
+    fn pdf_cycle_tab_wraps_between_open_documents() {
+        let mut app = crate::app::QraftApp::default();
+        app.current_tool = Some("pdf_editor");
+        app.page = crate::app::Page::Tool;
+        let bytes = minimal_pdf_bytes();
+        open_pdf_bytes(&mut app, "a.pdf".to_string(), None, bytes.clone()).expect("a");
+        open_pdf_bytes(&mut app, "b.pdf".to_string(), None, bytes).expect("b");
+        assert_eq!(cycle_pdf_tab(&mut app, true), Some(0));
+        assert_eq!(app.tool_state("pdf_editor").active_pdf_tab, 0);
+        assert_eq!(cycle_pdf_tab(&mut app, false), Some(1));
+        assert_eq!(app.tool_state("pdf_editor").active_pdf_tab, 1);
+    }
+
+    #[test]
     fn pdf_extract_and_merge_open_memory_tabs() {
         let mut app = crate::app::QraftApp::default();
         app.current_tool = Some("pdf_editor");
@@ -2629,6 +2896,249 @@ mod tests {
         assert!(runtime.find("pdf-merge-tabs").is_some());
         assert!(runtime.find("pdf-close-confirm").is_some());
         assert!(runtime.find("pdf-close-save").is_some());
+    }
+
+    #[test]
+    fn office_tabs_switch_preserves_state_and_reuses_same_path() {
+        let mut app = crate::app::QraftApp::default();
+        app.current_tool = Some("office_editor");
+        app.page = crate::app::Page::Tool;
+        let sheet = office::OfficeDoc::Sheet(office::Workbook {
+            sheets: vec![office::SheetData {
+                name: "Data".to_string(),
+                rows: vec![vec!["a".to_string()]],
+                total_rows: 1,
+                total_cols: 1,
+                truncated: false,
+            }],
+            truncated: false,
+        });
+        {
+            let state = app.tool_state("office_editor");
+            install_office_tab(
+                state,
+                "a.xlsx".to_string(),
+                Some(PathBuf::from("a.xlsx")),
+                vec![1, 2, 3],
+                "xlsx".to_string(),
+                sheet.clone(),
+            );
+            state
+                .edit_sheets
+                .insert(0, vec![vec!["edited".to_string()]]);
+            state.status = Some("dirty".to_string());
+        }
+        {
+            let state = app.tool_state("office_editor");
+            install_office_tab(
+                state,
+                "b.xlsx".to_string(),
+                Some(PathBuf::from("b.xlsx")),
+                vec![4, 5],
+                "xlsx".to_string(),
+                sheet.clone(),
+            );
+            assert_eq!(state.office_tabs.len(), 2);
+            assert_eq!(state.active_office_tab, 1);
+            assert!(state.edit_sheets.is_empty());
+            assert_eq!(state.document_bytes, 2);
+            state
+                .edit_sheets
+                .insert(0, vec![vec!["b-edit".to_string()]]);
+        }
+
+        assert_eq!(cycle_office_tab(&mut app, true), Some(0));
+        {
+            let state = app.tool_state("office_editor");
+            assert_eq!(state.active_office_tab, 0);
+            assert_eq!(state.edit_sheets[&0][0][0], "edited");
+            assert_eq!(state.office_tabs[1].edit_sheets[&0][0][0], "b-edit");
+            assert_eq!(state.status.as_deref(), Some("dirty"));
+        }
+        // 同路径（大小写等价）重新打开：复用标签并刷新，不新增第三个标签。
+        {
+            let state = app.tool_state("office_editor");
+            install_office_tab(
+                state,
+                "a.xlsx".to_string(),
+                Some(PathBuf::from("A.XLSX")),
+                vec![9],
+                "xlsx".to_string(),
+                sheet,
+            );
+            assert_eq!(state.office_tabs.len(), 2);
+            assert_eq!(state.active_office_tab, 0);
+            assert!(state.edit_sheets.is_empty());
+            assert_eq!(state.document_bytes, 1);
+        }
+    }
+
+    #[test]
+    fn office_tab_close_activates_neighbor_and_clears_last() {
+        let mut app = crate::app::QraftApp::default();
+        app.current_tool = Some("office_editor");
+        app.page = crate::app::Page::Tool;
+        let sheet = office::OfficeDoc::Sheet(office::Workbook {
+            sheets: vec![office::SheetData {
+                name: "Data".to_string(),
+                rows: vec![vec!["a".to_string()]],
+                total_rows: 1,
+                total_cols: 1,
+                truncated: false,
+            }],
+            truncated: false,
+        });
+        {
+            let state = app.tool_state("office_editor");
+            install_office_tab(
+                state,
+                "a.xlsx".to_string(),
+                Some(PathBuf::from("a.xlsx")),
+                vec![1],
+                "xlsx".to_string(),
+                sheet.clone(),
+            );
+            install_office_tab(
+                state,
+                "b.xlsx".to_string(),
+                Some(PathBuf::from("b.xlsx")),
+                vec![2],
+                "xlsx".to_string(),
+                sheet,
+            );
+            state
+                .edit_sheets
+                .insert(0, vec![vec!["b-edit".to_string()]]);
+        }
+        close_office_tab(&mut app, 0);
+        {
+            let state = app.tool_state("office_editor");
+            assert_eq!(state.office_tabs.len(), 1);
+            assert_eq!(state.office_tabs[0].title, "b.xlsx");
+            assert_eq!(state.active_office_tab, 0);
+            assert_eq!(state.edit_sheets[&0][0][0], "b-edit");
+            assert!(state.document.is_some());
+        }
+        close_office_tab(&mut app, 0);
+        let state = app.tool_state("office_editor");
+        assert!(state.office_tabs.is_empty());
+        assert!(state.document.is_none());
+        assert!(state.edit_sheets.is_empty());
+        assert_eq!(state.active_office_tab, 0);
+    }
+
+    #[test]
+    fn office_tabs_strip_renders_in_headless_view() {
+        let mut app = crate::app::QraftApp::default();
+        app.current_tool = Some("office_editor");
+        app.page = crate::app::Page::Tool;
+        let sheet = office::OfficeDoc::Sheet(office::Workbook {
+            sheets: vec![office::SheetData {
+                name: "Data".to_string(),
+                rows: vec![vec!["a".to_string()]],
+                total_rows: 1,
+                total_cols: 1,
+                truncated: false,
+            }],
+            truncated: false,
+        });
+        {
+            let state = app.tool_state("office_editor");
+            install_office_tab(
+                state,
+                "a.xlsx".to_string(),
+                Some(PathBuf::from("a.xlsx")),
+                vec![1],
+                "xlsx".to_string(),
+                sheet.clone(),
+            );
+            install_office_tab(
+                state,
+                "b.xlsx".to_string(),
+                Some(PathBuf::from("b.xlsx")),
+                vec![2],
+                "xlsx".to_string(),
+                sheet,
+            );
+        }
+        let mut runtime = rune::Runtime::new(
+            app,
+            crate::app::view,
+            (1200.0, 800.0),
+            rune::Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        assert!(runtime.find("office-doc-tabs").is_some());
+        assert!(runtime.find("office-tab-0").is_some());
+        assert!(runtime.find("office-tab-1").is_some());
+        assert!(runtime.find("office-tab-close-0").is_some());
+        assert!(runtime.find("office-open-more").is_some());
+        let tab = runtime
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("office-tab-0"))
+            .expect("office tab geometry");
+        assert!(
+            (120.0..=210.0).contains(&tab.rect[2]),
+            "office tab width should fit strip cell: {:?}",
+            tab.rect
+        );
+    }
+
+    #[test]
+    fn office_tab_close_and_switch_clicks_keep_active_index() {
+        let mut app = crate::app::QraftApp::default();
+        app.current_tool = Some("office_editor");
+        app.page = crate::app::Page::Tool;
+        let sheet = office::OfficeDoc::Sheet(office::Workbook {
+            sheets: vec![office::SheetData {
+                name: "Data".to_string(),
+                rows: vec![vec!["a".to_string()]],
+                total_rows: 1,
+                total_cols: 1,
+                truncated: false,
+            }],
+            truncated: false,
+        });
+        {
+            let state = app.tool_state("office_editor");
+            for (index, title) in ["a.xlsx", "b.xlsx", "c.xlsx"].iter().enumerate() {
+                install_office_tab(
+                    state,
+                    (*title).to_string(),
+                    Some(PathBuf::from(title)),
+                    vec![index as u8],
+                    "xlsx".to_string(),
+                    sheet.clone(),
+                );
+            }
+            assert_eq!(state.active_office_tab, 2);
+        }
+        let mut runtime = rune::Runtime::new(
+            app,
+            crate::app::view,
+            (1200.0, 800.0),
+            rune::Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        // 关闭非激活标签：不得同时触发父标签的切换（仍停留在 c）。
+        runtime.click("office-tab-close-0");
+        runtime.frame(0.0);
+        runtime.update(|app, _| {
+            let state = app.tool_state("office_editor");
+            assert_eq!(state.office_tabs.len(), 2);
+            assert_eq!(state.office_tabs[0].title, "b.xlsx");
+            assert_eq!(state.office_tabs[1].title, "c.xlsx");
+            assert_eq!(state.active_office_tab, 1);
+            assert_eq!(state.office_tabs[state.active_office_tab].title, "c.xlsx");
+        });
+        runtime.click("office-tab-0");
+        runtime.frame(0.0);
+        runtime.update(|app, _| {
+            let state = app.tool_state("office_editor");
+            assert_eq!(state.active_office_tab, 0);
+            assert_eq!(state.office_tabs[state.active_office_tab].title, "b.xlsx");
+        });
     }
 
     #[test]

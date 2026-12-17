@@ -253,7 +253,6 @@ fn theme_section(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
             .label(label.to_string())
             .focusable(true)
             .press_on_return()
-            .w_full()
             .h(88.0)
             .items_center()
             .gap(6.0)
@@ -446,6 +445,7 @@ fn font_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &m
         .unwrap_or(0);
 
     let ui_select = Select::new("font-ui", &ui_labels)
+        .label(bi(lang, "界面字体", "UI font").to_string())
         .current(Some(ui_labels[ui_current]))
         .width(240.0)
         .open(app.settings_select == Some("font-ui"))
@@ -467,6 +467,7 @@ fn font_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &m
         .build(kit, layers);
 
     let code_select = Select::new("font-code", &code_labels)
+        .label(bi(lang, "代码字体", "Code font").to_string())
         .current(Some(code_labels[code_current]))
         .width(240.0)
         .open(app.settings_select == Some("font-code"))
@@ -665,6 +666,11 @@ fn general_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                     lang,
                     theme,
                     row()
+                        .key("settings-clear-history")
+                        .role("button")
+                        .label(clear_label.to_string())
+                        .focusable(true)
+                        .press_on_return()
                         .h(26.0)
                         .items_center()
                         .px(8.0)
@@ -675,6 +681,8 @@ fn general_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                             theme.muted
                         })
                         .border(1.0, theme.border)
+                        .hover(theme.foreground.alpha(0.05))
+                        .press(theme.foreground.alpha(0.1))
                         .cursor(rune::Cursor::Pointer)
                         .on_press(|app: &mut QraftApp| {
                             if app.history_confirm {
@@ -858,8 +866,14 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
         let Some(entry) = catalog::by_id(tool_id) else {
             continue;
         };
+        let label = catalog::name(entry, lang).to_string();
         recents = recents.child(
             row()
+                .key(format!("settings-recent-{}", entry.id))
+                .role("button")
+                .label(label.clone())
+                .focusable(true)
+                .press_on_return()
                 .w_full()
                 .h(28.0)
                 .items_center()
@@ -870,11 +884,7 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                 .cursor(rune::Cursor::Pointer)
                 .on_press(move |app: &mut QraftApp| app.open_tool(entry.id))
                 .child(glyph(&icons::Clock, 12.0, theme.muted_foreground))
-                .child(
-                    rune::text(catalog::name(entry, lang).to_string())
-                        .font(ui::small())
-                        .color(theme.foreground),
-                ),
+                .child(rune::text(label).font(ui::small()).color(theme.foreground)),
         );
     }
 
@@ -946,6 +956,18 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                     lang,
                     theme,
                     row()
+                        .key("settings-import-prefs")
+                        .role("button")
+                        .label(
+                            if app.import_confirm {
+                                bi(lang, "再次点击确认导入", "Click again to import")
+                            } else {
+                                bi(lang, "导入偏好", "Import preferences")
+                            }
+                            .to_string(),
+                        )
+                        .focusable(true)
+                        .press_on_return()
                         .h(26.0)
                         .items_center()
                         .px(8.0)
@@ -956,6 +978,8 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                             theme.muted
                         })
                         .border(1.0, theme.border)
+                        .hover(theme.foreground.alpha(0.05))
+                        .press(theme.foreground.alpha(0.1))
                         .cursor(rune::Cursor::Pointer)
                         .on_press(|app: &mut QraftApp| {
                             if app.import_confirm {
@@ -1065,6 +1089,7 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                             })
                             .unwrap_or(1);
                         Select::new("editor-tab-size", &widths)
+                            .label(bi(lang, "缩进宽度", "Indent width").to_string())
                             .current(Some(widths[current]))
                             .width(120.0)
                             .open(app.settings_select == Some("editor-tab-size"))

@@ -73,6 +73,9 @@ fn pdf_body(
     let toolbar = toolbar(
         theme,
         row()
+            .flex_wrap()
+            .items_center()
+            .gap(2.0)
             .child(header_button_tx(
                 "pdf-open",
                 bi(lang, "打开", "Open"),
@@ -240,13 +243,7 @@ fn pdf_body(
 
 /// PDF 多文档标签条（切换、脏标记、关闭）。
 fn pdf_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
-    let mut strip = row()
-        .w_full()
-        .h(30.0)
-        .items_center()
-        .gap(2.0)
-        .px(4.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], theme.input);
+    let mut tabs = row().h(30.0).items_center();
     for (index, tab) in state.pdf_tabs.iter().enumerate() {
         let active = index == state.active_pdf_tab;
         let dirty = if active {
@@ -255,19 +252,27 @@ fn pdf_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
             tab.dirty
         };
         let title = tab.title.clone();
-        let mut node = row()
-            .key(format!("pdf-tab-{index}"))
-            .role("tab")
-            .label(title.clone())
-            .focusable(true)
-            .h(24.0)
-            .max_w(180.0)
-            .min_w(64.0)
+        let bar = if active {
+            theme.primary
+        } else {
+            rune::Color::TRANSPARENT
+        };
+        let mut inner = row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
             .items_center()
             .gap(6.0)
-            .px(8.0)
-            .radius(5.0)
-            .cursor(rune::Cursor::Pointer)
+            .px(10.0)
+            .child(glyph(
+                &icons::FileText,
+                14.0,
+                if active {
+                    theme.primary
+                } else {
+                    theme.muted_foreground.alpha(0.7)
+                },
+            ))
             .child(
                 rune::text(title.clone())
                     .font(ui::small())
@@ -276,10 +281,13 @@ fn pdf_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
                     } else {
                         theme.muted_foreground
                     })
-                    .truncate(),
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate()
+                    .help_when_truncated(title.clone()),
             );
         if dirty {
-            node = node.child(
+            inner = inner.child(
                 rune::el()
                     .size(6.0, 6.0)
                     .radius(3.0)
@@ -288,32 +296,62 @@ fn pdf_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
             );
         }
         if state.pdf_tabs.len() > 1 {
-            node = node.child(
+            inner = inner.child(
                 rune::el()
                     .key(format!("pdf-tab-close-{index}"))
                     .role("button")
-                    .label(bi(lang, "关闭", "Close").to_string())
+                    .label(format!("{}: {title}", bi(lang, "关闭", "Close")))
+                    .focusable(true)
+                    .press_on_return()
                     .size(16.0, 16.0)
                     .center()
                     .radius(3.0)
                     .hover(theme.foreground.alpha(0.08))
                     .help(bi(lang, "关闭标签", "Close tab").to_string())
-                    .on_press(move |app: &mut QraftApp| {
+                    .on_press(move |app: &mut QraftApp, _tx: &mut Tx| {
                         documents::request_close_pdf_tab(app, index);
                     })
                     .child(glyph(&icons::X, 10.0, theme.muted_foreground)),
             );
         }
+        let mut node = col()
+            .key(format!("pdf-tab-{index}"))
+            .role("tab")
+            .label(title)
+            .focusable(true)
+            .press_on_return()
+            .h(30.0)
+            .min_w(132.0)
+            .max_w(208.0)
+            .items_center()
+            .border_sides([0.0, 1.0, 0.0, 0.0], theme.border)
+            .cursor(rune::Cursor::Pointer)
+            .child(inner)
+            .child(rune::el().w_full().h(3.0).fill(bar));
         if active {
-            node = node.fill(theme.muted);
+            node = node.fill(theme.card);
         } else {
-            node = ui::interactive_row(node, theme, 5.0);
+            node = node.hover(theme.foreground.alpha(0.04));
         }
-        strip = strip.child(node.on_press(move |app: &mut QraftApp| {
+        let mut item = node.on_press(move |app: &mut QraftApp, tx: &mut Tx| {
             documents::switch_pdf_tab(app, index);
-        }));
+            tx.scroll_into_view(format!("pdf-tab-{index}"));
+        });
+        if state.pdf_tabs.len() > 1 {
+            item = item.on_middle_press(move |app: &mut QraftApp| {
+                documents::request_close_pdf_tab(app, index);
+            });
+        }
+        tabs = tabs.child(item);
     }
-    strip
+    row()
+        .key("pdf-doc-tabs")
+        .w_full()
+        .h(30.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+        .fill(theme.background)
+        .child(row().grow(1.0).min_w(0.0).h(30.0).scroll_x().child(tabs))
 }
 
 /// 脏标签关闭确认条：取消 / 不保存 / 保存并关闭。
@@ -1431,6 +1469,9 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
         )
     };
     let mut page = col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(toolbar);
+    if !state.office_tabs.is_empty() {
+        page = page.child(office_tabs_strip(state, theme, lang));
+    }
     if let Some(error) = &state.error {
         page = page.child(error_banner(error, theme));
     }
@@ -1442,6 +1483,129 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
         ),
         theme,
     ))
+}
+
+/// Office 文档类别图标（对齐 GPUI/Tauri 标签栏）。
+fn office_doc_icon(doc: &office::OfficeDoc) -> &'static rune::Icon {
+    match doc {
+        office::OfficeDoc::Sheet(_) => &icons::FileSpreadsheet,
+        office::OfficeDoc::Slides(_) => &icons::Presentation,
+        office::OfficeDoc::Word(_) | office::OfficeDoc::Legacy(_) => &icons::FileText,
+    }
+}
+
+/// Office 多文档标签条：切换、关闭与右端固定「打开」按钮。
+fn office_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
+    let mut tabs = row().h(30.0).items_center();
+    for (index, tab) in state.office_tabs.iter().enumerate() {
+        let active = index == state.active_office_tab;
+        let title = tab.title.clone();
+        let icon = office_doc_icon(&tab.doc);
+        let bar = if active {
+            theme.primary
+        } else {
+            rune::Color::TRANSPARENT
+        };
+        let mut node = col()
+            .key(format!("office-tab-{index}"))
+            .role("tab")
+            .label(title.clone())
+            .focusable(true)
+            .press_on_return()
+            .h(30.0)
+            .min_w(132.0)
+            .max_w(208.0)
+            .items_center()
+            .border_sides([0.0, 1.0, 0.0, 0.0], theme.border)
+            .cursor(rune::Cursor::Pointer)
+            .child(
+                row()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .items_center()
+                    .gap(6.0)
+                    .px(10.0)
+                    .child(glyph(
+                        icon,
+                        14.0,
+                        if active {
+                            theme.primary
+                        } else {
+                            theme.muted_foreground.alpha(0.7)
+                        },
+                    ))
+                    .child(
+                        rune::text(title.clone())
+                            .font(ui::small())
+                            .color(if active {
+                                theme.foreground
+                            } else {
+                                theme.muted_foreground
+                            })
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate()
+                            .help_when_truncated(title.clone()),
+                    )
+                    .child(
+                        rune::el()
+                            .key(format!("office-tab-close-{index}"))
+                            .role("button")
+                            .label(format!("{}: {title}", bi(lang, "关闭标签", "Close tab")))
+                            .focusable(true)
+                            .press_on_return()
+                            .size(16.0, 16.0)
+                            .center()
+                            .radius(3.0)
+                            .hover(theme.foreground.alpha(0.08))
+                            .help(bi(lang, "关闭标签", "Close tab").to_string())
+                            .on_press(move |app: &mut QraftApp, _tx: &mut Tx| {
+                                documents::close_office_tab(app, index);
+                            })
+                            .child(glyph(&icons::X, 10.0, theme.muted_foreground)),
+                    ),
+            )
+            .child(rune::el().w_full().h(3.0).fill(bar));
+        if active {
+            node = node.fill(theme.card);
+        } else {
+            node = node.hover(theme.foreground.alpha(0.04));
+        }
+        tabs = tabs.child(
+            node.on_middle_press(move |app: &mut QraftApp| {
+                documents::close_office_tab(app, index);
+            })
+            .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
+                documents::switch_office_tab(app, index);
+                tx.scroll_into_view(format!("office-tab-{index}"));
+            }),
+        );
+    }
+    let scroller = row().grow(1.0).min_w(0.0).h(30.0).scroll_x().child(tabs);
+    let open = rune::el()
+        .key("office-open-more")
+        .role("button")
+        .label(bi(lang, "打开文档", "Open document").to_string())
+        .focusable(true)
+        .press_on_return()
+        .size(30.0, 30.0)
+        .center()
+        .border_sides([0.0, 0.0, 0.0, 1.0], theme.border)
+        .cursor(rune::Cursor::Pointer)
+        .hover(theme.foreground.alpha(0.06))
+        .help(bi(lang, "打开文档", "Open document").to_string())
+        .on_press(pick_office)
+        .child(glyph(&icons::FolderOpen, 14.0, theme.muted_foreground));
+    row()
+        .key("office-doc-tabs")
+        .w_full()
+        .h(30.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+        .fill(theme.background)
+        .child(scroller)
+        .child(open)
 }
 
 fn sheet_body(
@@ -1536,53 +1700,63 @@ fn sheet_body(
     let table = col()
         .key("office-sheet-rows")
         .w_full()
-        .growth(GrowthSpec::default())
+        .grow(1.0)
+        .min_h(0.0)
         .child(header)
-        .child(col().w_full().growth(GrowthSpec::default()).virtual_rows(
-            row_count,
-            24.0,
-            |_: &QraftApp, row_index| std::borrow::Cow::Owned(format!("office-row-{row_index}")),
-            move |_: &QraftApp, row_index| {
-                let cells = &rows[row_index];
-                let mut line = row().w_full().h(24.0);
-                for (index, cell) in cells.iter().enumerate() {
-                    let width = widths.get(index).copied().unwrap_or(96.0);
-                    let value = cell.clone();
-                    let mut cell_el = rune::el()
-                        .w(width)
-                        .h(24.0)
-                        .px(8.0)
-                        .items_center()
-                        .border_sides([0.0, 1.0, 1.0, 0.0], theme_copy.border)
-                        .child(
-                            rune::text(cell.clone())
-                                .font(ui::small().mono())
-                                .color(theme_copy.foreground)
-                                .truncate(),
-                        );
-                    if editable {
-                        cell_el = cell_el.cursor(rune::Cursor::Pointer).on_press(
-                            move |app: &mut QraftApp| {
-                                documents::begin_sheet_cell_edit(
-                                    app,
-                                    row_index,
-                                    index,
-                                    value.clone(),
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    row_count,
+                    24.0,
+                    |_: &QraftApp, row_index| {
+                        std::borrow::Cow::Owned(format!("office-row-{row_index}"))
+                    },
+                    move |_: &QraftApp, row_index| {
+                        let cells = &rows[row_index];
+                        let mut line = row().w_full().h(24.0);
+                        for (index, cell) in cells.iter().enumerate() {
+                            let width = widths.get(index).copied().unwrap_or(96.0);
+                            let value = cell.clone();
+                            let mut cell_el = rune::el()
+                                .w(width)
+                                .h(24.0)
+                                .px(8.0)
+                                .items_center()
+                                .border_sides([0.0, 1.0, 1.0, 0.0], theme_copy.border)
+                                .child(
+                                    rune::text(cell.clone())
+                                        .font(ui::small().mono())
+                                        .color(theme_copy.foreground)
+                                        .truncate(),
                                 );
-                            },
-                        );
-                    }
-                    if row_index == 0 {
-                        cell_el = cell_el.fill(theme_copy.muted);
-                    }
-                    if editing_cell == Some((row_index, index)) {
-                        cell_el = cell_el.fill(theme_copy.accent.alpha(0.18));
-                    }
-                    line = line.child(cell_el);
-                }
-                line
-            },
-        ));
+                            if editable {
+                                cell_el = cell_el.cursor(rune::Cursor::Pointer).on_press(
+                                    move |app: &mut QraftApp| {
+                                        documents::begin_sheet_cell_edit(
+                                            app,
+                                            row_index,
+                                            index,
+                                            value.clone(),
+                                        );
+                                    },
+                                );
+                            }
+                            if row_index == 0 {
+                                cell_el = cell_el.fill(theme_copy.muted);
+                            }
+                            if editing_cell == Some((row_index, index)) {
+                                cell_el = cell_el.fill(theme_copy.accent.alpha(0.18));
+                            }
+                            line = line.child(cell_el);
+                        }
+                        line
+                    },
+                ),
+        );
     let mut stats_line = row().items_center().gap(10.0).px(8.0).py(4.0).child(
         rune::text(format!(
             "{} {} × {} {}",
@@ -2137,17 +2311,17 @@ fn markdown_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, la
     ))
 }
 
-/// 顶部工具条/// 顶部工具条：动作区 + 右侧状态。
+/// 顶部工具条：动作区（可换行） + 右侧状态。
 fn toolbar(theme: &Theme, actions: El, status: Option<String>) -> El {
     let mut bar = row()
         .w_full()
-        .h(34.0)
+        .min_h(34.0)
         .items_center()
-        .gap(2.0)
+        .gap(6.0)
         .px(8.0)
+        .py(2.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
-        .child(actions);
-    bar = bar.child(rune::el().grow(1.0));
+        .child(actions.grow(1.0).min_w(0.0));
     if let Some(status) = status {
         bar = bar.child(
             rune::text(status)

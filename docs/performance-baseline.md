@@ -246,3 +246,38 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
   `scripts/nsh-perf.ps1 -Rounds 3 -Enforce` 重跑后更新本表。
 - 单进程无 WebView；RSS 低于 GPUI（约 75–85 MB）与 Argus（约 128 MB），空闲 CPU 接近 0。
 - 工具执行：46 工具 `--smoke-tools` 连续两轮 `TOTAL 46 PASS 46 FAIL 0`。
+
+## Rune 第 40 轮快照升级复测（2026-12-17，背景负载 100%，未定稿）
+
+> 命令：`powershell scripts/three-shell-perf.ps1 -Shell rune -Rounds 3 -IdleSeconds 10 -JsonOut dist/three-shell-perf-rune-r40.json`；
+> 快照 `03ac00b07`，fat LTO release exe 72,517,632 B（69.16 MiB），便携 zip 28,925,765 B（27.59 MiB）。
+> 采样时系统 `LoadPercentage` 前后均为 **100%**（同机外部构建/进程占用），首帧读数不作为空载定稿。
+
+| 轮次 | externalMs | firstFrameMs | rssTreeMb | idleCpuPct | 进程数 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 390 | 392.2 | 92.89 | 0 | 1 |
+| 2 | 182 | 1256.6 | 96.59 | 0 | 1 |
+| 3 | 374 | 907.4 | 93.3 | 0 | 1 |
+| 中位 | **374** | **907.4** | **93.3** | **0** | 1 |
+
+- 外部可见中位 374ms、首帧中位 907.4ms（100% 外部负载下显著偏慢，不可与空载基线比较）；
+  RSS 中位 93.3MB（较第 39 轮 83–85MB 档偏高，含负载/新快照文本与布局缓存影响，留待空载复测），空闲 CPU 0%。
+- 空载窗口执行同命令后覆盖本节并决定是否更新 `docs/three-shell-comparison.md` P1/P2 分数。
+
+## Rune 第 41 轮快照续升复测（2026-12-17，背景负载 69%→77%，非空载定稿）
+
+> 命令：`powershell scripts/three-shell-perf.ps1 -Shell rune -Rounds 3 -IdleSeconds 10 -JsonOut dist/three-shell-perf-rune-r41.json`；
+> 快照 `bd587424`（补 `retained-paint` / `partial-damage` / `text-full`），fat LTO release exe 73,432,576 B（70.03 MiB），
+> 便携 zip 29,340,193 B（27.98 MiB），NSIS Setup 21,770,066 B（20.76 MiB）。
+> 采样时同机仍有外部负载（`LoadPercentage` 前 69% / 后 77%），故不宣称空载定稿；三轮三项门禁均满足。
+
+| 轮次 | externalMs | firstFrameMs | rssTreeMb | idleCpuPct | 进程数 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 184 | 304.9 | 89.95 | 0 | 1 |
+| 2 | 96 | 291.2 | 90.09 | 0 | 1 |
+| 3 | 107 | 306 | 90.04 | 0 | 1 |
+| 中位 | **107** | **304.9** | **90.04** | **0** | 1 |
+
+- 外部可见中位 107ms、首帧中位 304.9ms（≤550ms 门禁）、RSS 中位 90.04MB（≤100MB 门禁）、空闲 CPU 0%（≤1% 门禁）、进程数 1。
+- 对比第 40 轮（100% 负载：external 374ms / firstFrame 907.4ms / RSS 93.3MB），同机负载下降后读数回到正常区间；
+  仍建议在真正空载窗口复跑同命令作为最终定稿，当前按“有背景负载的达标读数”记录。
