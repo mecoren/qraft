@@ -1,7 +1,7 @@
 # Rune 第四十五轮实施计划：最新 dev 快照、Tauri 能力差距收口与生产交付
 
 > 2026-12-19 · 基线 `main` @ `a2b2283`（`origin/main` 已同步，`feat/rune-round44` / `feat/mobile-cmp-v1.1` / `feat/mobile-cmp-v1.2` 均已合并）
-> 目标：将 `apps/desktop-rune` 升级到互联网最新 rune / rune-kit `dev` 快照（收尾固定上游 `e3e36f92`，相对上轮 `774adeac` +59 提交），
+> 目标：将 `apps/desktop-rune` 升级到互联网最新 rune / rune-kit `dev` 快照（收尾固定上游 `e3e36f92`，相对上轮 `774adeac` +58 提交），
 > 按 Tauri 实现为唯一功能基准收口第 44 轮登记的剩余可落地差距，完成全量回归、性能验证与生产级 release 交付。
 > 完成条件（Oracle）：
 > 1. `fetch-rune-snapshot --check` 与快照 commit `e3e36f92` 一致，`Cargo.lock` 指纹入档。
@@ -16,7 +16,7 @@
 | 项 | 结论 |
 | --- | --- |
 | 主分支 | `main` @ `a2b2283` 干净；`origin/main` 无新提交；所有特性分支已合并，无需额外合并 |
-| rune 快照 | `.refs/rune` 上轮 `774adeac`；上游 `dev` 最新 `e3e36f92e`（2026-12-19 09:40 +1100，+59 提交：FxHash/分配池/文本换行/Markdown/ButtonSkin/FindBar 等性能与控件修复） |
+| rune 快照 | `.refs/rune` 上轮 `774adeac`；上游 `dev` 最新 `e3e36f92e`（2026-12-19 09:40 +1100，+58 提交：FxHash/分配池/文本换行/Markdown/ButtonSkin/FindBar 等性能与控件修复） |
 | 上轮遗留差距 | 文本比较多文档与交换两侧；重复检测结果表/统计/TSV 导出；文件夹分析结构化报告区；编辑器本地文件历史；全局搜索字段索引/逐文件替换/分页；图片工具剪贴板图片粘贴；单实例文件转发 |
 | 参考实现 | Tauri：`apps/desktop/src/tools/TextCompare.tsx`、`DuplicateDetector.tsx`、`folder-analyzer/`、`code-editor-workspace/FileHistoryDialog.tsx`；GPUI `text_editor` 复用 `FileHistoryStore` |
 

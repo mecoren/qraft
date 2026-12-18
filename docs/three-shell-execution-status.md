@@ -135,3 +135,15 @@ Tauri 长会话: 3 轮 36 次切换；564.39→766.82MB（峰值 824.18MB）；m
   11 关键场景 `900×640` / `800×600` 全部退出 0 且 PNG 非空；`check-rune-parity --release` 23/23、`check-gpui-parity` 18/18、
   `three-shell-parity-report --check` 通过、`gen-gpui-i18n --check` 2342 keys 一致、外部验证声明门禁一致。
 - 验收文档：`prd/rune-migration/37-round44-verification.md`（release/性能/真窗读数见该文档）。
+
+
+## 9. Rune 第 45 轮：最新 dev 快照与 Tauri 能力差距收口（2026-12-19）
+
+- 快照：上游 `anomalyco/rune` `dev` @ `e3e36f92e6fbe6f3664b979afe1c62edf5e1d8fa`（2026-12-19 09:40 +1100；
+  相对上轮 `774adeac` +58 提交；`Cargo.lock` sha256 `2ded3887be8043f27bb86631d24e2bcef5d215ded294b826fb3f172f00a89649`）。
+- 能力补齐：文本比较多文档标签/交换两侧/持久化；重复检测值/数量结果表、统计、去重写回、TSV 导出；文件夹分析结构化扫描报告与按文件分组搜索；
+  编辑器本地文件历史（覆盖保存快照/列表/恢复/对比/清空）与标签对比基准/补丁导出；全局搜索配置字段索引、逐文件替换、每页 50 条分页；
+  图片工具 Ctrl+V 剪贴板图片粘贴；单实例二次启动文件参数转发并聚焦已有窗口。
+- 验证：最终快照下 `check.sh` ×2 **516 passed / 0 failed / 2 ignored**；46 工具冒烟 ×2；52 场景 `1200×800` 与 22 窄宽场景全部退出 0 且 PNG 非空；
+  静态门禁 parity 23/23、GPUI 18/18、三壳报告、外部声明一致、i18n 2342 keys。
+- 验收文档：`prd/rune-migration/38-round45-verification.md`（release/打包/性能读数见该文档 §4）。
