@@ -50,10 +50,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.documentfile.provider.DocumentFile
 import cn.wait.qraft.mobile.core.Strings
+import cn.wait.qraft.mobile.core.engines.PdfInspection
+import cn.wait.qraft.mobile.core.engines.PdfInspector
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QIcon
 import cn.wait.qraft.mobile.ui.components.QIconKind
 import cn.wait.qraft.mobile.ui.components.QraftCard
+import cn.wait.qraft.mobile.ui.components.SmallPill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -362,21 +365,37 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
     var zoom by remember { mutableStateOf(1) }
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var inspection by remember { mutableStateOf<PdfInspection?>(null) }
+    var showFields by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
         if (picked != null) {
             uri = picked
             page = 0
+            bitmap = null
+            error = null
+            showFields = false
+            inspection = null
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(picked)?.use { it.readBytes() }
+            }.getOrNull()
+            val meta = bytes?.let { PdfInspector.inspect(it).getOrNull() }
+            inspection = meta
+            if (bytes != null) size = bytes.size
             runCatching {
                 context.contentResolver.openFileDescriptor(picked, "r")?.use { pfd ->
-                    PdfRenderer(pfd).use { renderer ->
-                        pageCount = renderer.pageCount
-                    }
+                    PdfRenderer(pfd).use { renderer -> pageCount = renderer.pageCount }
                 }
                 context.contentResolver.query(picked, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                     if (it.moveToFirst()) name = it.getString(0)
                 }
-                size = context.contentResolver.openFileDescriptor(picked, "r")?.use { it.statSize.toInt() } ?: 0
-            }.onFailure { error = it.message }
+            }.onFailure {
+                pageCount = meta?.pageCount ?: 0
+                error = if (meta?.encrypted == true) {
+                    strings.t("加密 PDF：仅展示元数据，渲染需要密码。", "Encrypted PDF: metadata is available, rendering requires a password.")
+                } else {
+                    it.message
+                }
+            }
         }
     }
     val saver = rememberSaveFile()
@@ -384,8 +403,10 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
         val current = uri ?: return@LaunchedEffect
         runCatching {
             withContext(Dispatchers.IO) {
-                context.contentResolver.openFileDescriptor(current, "r")?.use { pfd ->
-                    PdfRenderer(pfd).use { renderer ->
+                val pfd = context.contentResolver.openFileDescriptor(current, "r")
+                    ?: error("无法打开 PDF 文件")
+                pfd.use { descriptor ->
+                    PdfRenderer(descriptor).use { renderer ->
                         val safePage = page.coerceIn(0, renderer.pageCount - 1)
                         renderer.openPage(safePage).use { pdfPage ->
                             val scale = listOf(1f, 1.5f, 2f)[zoom]
@@ -399,7 +420,13 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
                     }
                 }
             }
-        }.onSuccess { bitmap = it; error = null }.onFailure { error = it.message }
+        }.onSuccess { bitmap = it; error = null }.onFailure {
+            error = if (inspection?.encrypted == true) {
+                strings.t("加密 PDF：仅展示元数据，渲染需要密码。", "Encrypted PDF: metadata is available, rendering requires a password.")
+            } else {
+                it.message
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = Linear.Gutter)) {
@@ -430,6 +457,22 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
                 color = Linear.Ink2,
                 modifier = Modifier.padding(bottom = 6.dp),
             )
+            inspection?.let { meta ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SmallPill("PDF ${meta.version}")
+                    SmallPill(strings.t("${pageCount.coerceAtLeast(meta.pageCount)} 页", "${pageCount.coerceAtLeast(meta.pageCount)} pages"))
+                    if (meta.encrypted) SmallPill(strings.t("加密", "Encrypted"), Linear.Warn)
+                    if (meta.hasAcroForm || meta.formFields.isNotEmpty()) {
+                        SmallAction(strings.t("表单字段 ${meta.formFields.size}", "Form fields ${meta.formFields.size}")) {
+                            showFields = true
+                        }
+                    }
+                }
+            }
             Box(
                 modifier = Modifier.fillMaxWidth().weight(1f).padding(bottom = 10.dp),
                 contentAlignment = Alignment.Center,
@@ -442,14 +485,50 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                     )
-                } else {
+                } else if (error == null) {
                     Text(strings.t("渲染中…", "Rendering…"), fontSize = 12.sp, color = Linear.Ink2)
                 }
             }
         } else {
             Spacer(Modifier.height(24.dp))
-            InfoCard(strings.t("移动端首版提供阅读、翻页、缩放与副本导出；表单填写与批注编辑在后续版本补齐。", "This mobile version supports reading, page navigation, zoom and copy export; form filling and annotations follow in a later release."))
+            InfoCard(strings.t("移动端首版提供阅读、翻页、缩放与副本导出；表单字段可只读查看，表单填写与批注编辑在后续版本补齐。", "This mobile version supports reading, page navigation, zoom, copy export and read-only form field inspection; form filling and annotations follow in a later release."))
         }
         error?.let { ErrorCard(it) }
+    }
+
+    if (showFields) {
+        val fields = inspection?.formFields.orEmpty()
+        Dialog(onDismissRequest = { showFields = false }) {
+            QraftCard(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        strings.t("表单字段", "Form fields"),
+                        style = Linear.Title,
+                        color = Linear.Ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SmallAction(strings.t("关闭", "Close")) { showFields = false }
+                }
+                Spacer(Modifier.height(8.dp))
+                if (fields.isEmpty()) {
+                    Text(strings.t("此 PDF 没有可读取的表单字段。", "This PDF contains no readable form fields."), style = Linear.Subtitle, color = Linear.Ink2)
+                } else {
+                    Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                        fields.forEach { field ->
+                            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(field.name, style = Linear.Meta, color = Linear.Ink, modifier = Modifier.weight(1f))
+                                    SmallPill(field.type)
+                                    if (field.readOnly) SmallPill(strings.t("只读", "Read-only"))
+                                }
+                                field.value?.let { value ->
+                                    Text(value, style = Linear.Body, color = Linear.Ink2, modifier = Modifier.padding(top = 2.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

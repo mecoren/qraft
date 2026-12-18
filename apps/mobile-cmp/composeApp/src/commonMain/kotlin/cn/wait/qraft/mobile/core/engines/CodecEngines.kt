@@ -36,6 +36,7 @@ object Base64Codec {
 
     fun decode(text: String, urlSafe: Boolean = false): ByteArray {
         val cleaned = text.filterNot { it.isWhitespace() }.trimEnd('=')
+        require(cleaned.length % 4 != 1) { "Base64 长度非法" }
         val alphabet = if (urlSafe || '-' in cleaned || '_' in cleaned) URL else STD
         val out = ByteArray(cleaned.length * 6 / 8)
         var buffer = 0

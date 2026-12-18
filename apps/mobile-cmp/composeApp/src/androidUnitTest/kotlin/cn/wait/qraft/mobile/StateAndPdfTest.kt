@@ -1,0 +1,173 @@
+package cn.wait.qraft.mobile
+
+import cn.wait.qraft.mobile.core.AppLanguage
+import cn.wait.qraft.mobile.core.QraftState
+import cn.wait.qraft.mobile.core.KeyValueStore
+import cn.wait.qraft.mobile.core.ThemeMode
+import cn.wait.qraft.mobile.core.TOOL_CATALOG
+import cn.wait.qraft.mobile.core.TOOL_ONLY_CATALOG
+import cn.wait.qraft.mobile.core.ToolCategory
+import cn.wait.qraft.mobile.core.engines.PdfInspector
+import cn.wait.qraft.mobile.core.searchTools
+import cn.wait.qraft.mobile.core.toolById
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private class MemoryStore(initial: Map<String, String> = emptyMap()) : KeyValueStore {
+    val data = initial.toMutableMap()
+    override fun getString(key: String): String? = data[key]
+    override fun putString(key: String, value: String?) {
+        if (value == null) data.remove(key) else data[key] = value
+    }
+}
+
+class CatalogTest {
+    @Test
+    fun catalogMatchesDesktopContractAndHasNoPlaceholderGlyphs() {
+        assertEquals(46, TOOL_ONLY_CATALOG.size)
+        assertEquals(48, TOOL_CATALOG.size)
+        assertEquals(TOOL_CATALOG.size, TOOL_CATALOG.map { it.id }.toSet().size)
+        assertEquals(ToolCategory.entries.toSet(), TOOL_CATALOG.map { it.category }.toSet())
+        TOOL_CATALOG.forEach { tool ->
+            assertTrue(tool.name.zh.isNotBlank() && tool.name.en.isNotBlank())
+            assertTrue(tool.description.zh.isNotBlank() && tool.description.en.isNotBlank())
+            assertFalse("HTML entity leaked into glyph: ${tool.id}", tool.glyph.contains("&lt;"))
+        }
+        assertNotNull(toolById("settings"))
+        assertNotNull(toolById("extensions"))
+        assertTrue(toolById("settings")!!.isSpecial)
+    }
+
+    @Test
+    fun searchFindsEnglishAndChineseKeywords() {
+        val results = searchTools("html", AppLanguage.En)
+        assertTrue(results.any { it.id == "html_codec" })
+        assertTrue(searchTools("二维码", AppLanguage.En).any { it.id == "qrcode_tool" })
+        assertTrue(searchTools("totp", AppLanguage.Zh).any { it.id == "otp_generator" })
+        assertTrue(searchTools("", AppLanguage.Zh).size == TOOL_CATALOG.size)
+    }
+}
+
+class QraftStateTest {
+    @Test
+    fun persistedFavoritesAndRecentsDropUnknownAndSpecialIds() {
+        val store = MemoryStore(
+            mapOf(
+                "favorites" to "base64_codec, unknown_tool, settings, json_formatter, , json_formatter",
+                "recents" to "base64_codec,json_formatter,base64_codec,settings,missing",
+            ),
+        )
+        val state = QraftState(store)
+        assertEquals(setOf("base64_codec", "json_formatter"), state.favorites)
+        assertEquals(listOf("base64_codec", "json_formatter"), state.recents)
+    }
+
+    @Test
+    fun missingKeysUseDefaultFavoritesAndEmptyRecents() {
+        val state = QraftState(MemoryStore())
+        assertEquals(setOf("base64_codec", "json_formatter", "hash_calculator", "qrcode_tool"), state.favorites)
+        assertTrue(state.recents.isEmpty())
+        assertEquals("", state.query)
+        assertEquals(ToolCategory.Encoder, ToolCategory.entries.first())
+    }
+
+    @Test
+    fun favoriteTogglePersistsAndIgnoresSpecialOrUnknownTools() {
+        val store = MemoryStore()
+        val state = QraftState(store)
+        state.toggleFavorite("json_formatter")
+        assertFalse("json_formatter" in state.favorites)
+        state.toggleFavorite("json_formatter")
+        assertTrue("json_formatter" in state.favorites)
+        state.toggleFavorite("settings")
+        state.toggleFavorite("does_not_exist")
+        assertFalse("settings" in state.favorites)
+        assertEquals(state.favorites, store.getString("favorites")!!.split(",").toSet())
+    }
+
+    @Test
+    fun openToolTracksRecentsDedupesCapsAndBackStack() {
+        val store = MemoryStore()
+        val state = QraftState(store)
+        val ids = TOOL_ONLY_CATALOG.map { it.id }
+        ids.take(14).forEach { id -> state.openTool(id) }
+        assertEquals(12, state.recents.size)
+        assertEquals(ids[13], state.recents.first())
+        state.openTool(ids[0])
+        assertEquals(ids[0], state.recents.first())
+        assertEquals(12, state.recents.size)
+        assertEquals(1, state.recents.count { it == ids[0] })
+        assertTrue(state.current is cn.wait.qraft.mobile.core.Screen.Tool)
+        assertTrue(state.back())
+        assertTrue(state.current is cn.wait.qraft.mobile.core.Screen.Tool)
+        state.home()
+        assertEquals(cn.wait.qraft.mobile.core.Screen.Home, state.current)
+        assertFalse(state.back())
+        state.openTool("settings")
+        assertEquals(cn.wait.qraft.mobile.core.Screen.Home, state.current)
+    }
+
+    @Test
+    fun settingsRoundTripThroughStore() {
+        val store = MemoryStore()
+        val state = QraftState(store)
+        state.updateSettings { it.copy(themeMode = ThemeMode.Dark, language = AppLanguage.En) }
+        val reloaded = QraftState(store)
+        assertEquals(ThemeMode.Dark, reloaded.settings.themeMode)
+        assertEquals(AppLanguage.En, reloaded.settings.language)
+        reloaded.clearRecents()
+        reloaded.resetFavorites()
+        assertEquals("", store.getString("recents"))
+        assertEquals("base64_codec,json_formatter,hash_calculator,qrcode_tool".split(",").toSet(), reloaded.favorites)
+    }
+}
+
+class PdfInspectorTest {
+    private fun samplePdf(encrypted: Boolean = false): ByteArray = buildString {
+        append("%PDF-1.7\n")
+        append("1 0 obj\n<< /Type /Catalog /Pages 2 0 R")
+        if (encrypted) append(" /Encrypt 9 0 R")
+        append(" /AcroForm 4 0 R >>\nendobj\n")
+        append("2 0 obj\n<< /Type /Pages /Count 2 /Kids [3 0 R 7 0 R] >>\nendobj\n")
+        append("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>\nendobj\n")
+        append("4 0 obj\n<< /Fields [5 0 R 6 0 R 8 0 R] >>\nendobj\n")
+        append("5 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Tx /T (full_name) /V (Qraft \\(Mobile\\)) >>\nendobj\n")
+        append("6 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Btn /T <FEFF4E2D6587> /V /Yes /Ff 1 >>\nendobj\n")
+        append("7 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>\nendobj\n")
+        append("8 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Ch /T (country) /V (CN) >>\nendobj\n")
+        append("trailer\n<< /Root 1 0 R >>\n%%EOF\n")
+    }.encodeToByteArray()
+
+    @Test
+    fun inspectsHeaderPagesAndFormFields() {
+        val info = PdfInspector.inspect(samplePdf()).getOrThrow()
+        assertEquals("1.7", info.version)
+        assertFalse(info.encrypted)
+        assertEquals(2, info.pageCount)
+        assertTrue(info.hasAcroForm)
+        assertEquals(3, info.formFields.size)
+        val name = info.formFields.first { it.name == "full_name" }
+        assertEquals("Text", name.type)
+        assertEquals("Qraft (Mobile)", name.value)
+        assertFalse(name.readOnly)
+        val chinese = info.formFields.first { it.name == "中文" }
+        assertEquals("Button", chinese.type)
+        assertEquals("Yes", chinese.value)
+        assertTrue(chinese.readOnly)
+        assertEquals("Choice", info.formFields.first { it.name == "country" }.type)
+    }
+
+    @Test
+    fun detectsEncryptionAndRejectsNonPdf() {
+        val encrypted = PdfInspector.inspect(samplePdf(encrypted = true)).getOrThrow()
+        assertTrue(encrypted.encrypted)
+        val failure = PdfInspector.inspect("not a pdf".encodeToByteArray())
+        assertTrue(failure.isFailure)
+        assertTrue(failure.exceptionOrNull()?.message?.contains("PDF") == true)
+        assertNull(PdfInspector.inspect(ByteArray(0)).getOrNull())
+    }
+}

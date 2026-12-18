@@ -49,7 +49,8 @@ class QraftState(private val store: KeyValueStore) {
     }
 
     fun openTool(id: String) {
-        if (toolById(id) == null) return
+        val tool = toolById(id) ?: return
+        if (tool.isSpecial) return
         recents = (listOf(id) + recents.filterNot { it == id }).take(MAX_RECENTS)
         store.putString(KEY_RECENTS, recents.joinToString(","))
         screens.add(Screen.Tool(id))
@@ -71,6 +72,8 @@ class QraftState(private val store: KeyValueStore) {
     }
 
     fun toggleFavorite(id: String) {
+        val tool = toolById(id) ?: return
+        if (tool.isSpecial) return
         favorites = if (id in favorites) favorites - id else favorites + id
         store.putString(KEY_FAVORITES, favorites.joinToString(","))
     }
@@ -87,12 +90,18 @@ class QraftState(private val store: KeyValueStore) {
 
     private fun loadSet(key: String, fallback: Set<String>): Set<String> {
         val raw = store.getString(key) ?: return fallback
-        return raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        // 兼容旧版本或外部写入的脏数据：丢弃已不存在的 toolId 与特殊页面 id。
+        return raw.split(',').map { it.trim() }
+            .filter { id -> id.isNotEmpty() && toolById(id)?.isSpecial == false }
+            .toSet()
     }
 
     private fun loadList(key: String): List<String> {
         val raw = store.getString(key) ?: return emptyList()
-        return raw.split(',').map { it.trim() }.filter { toolById(it) != null }
+        return raw.split(',').map { it.trim() }
+            .filter { id -> id.isNotEmpty() && toolById(id)?.isSpecial == false }
+            .distinct()
+            .take(MAX_RECENTS)
     }
 
     private companion object {
