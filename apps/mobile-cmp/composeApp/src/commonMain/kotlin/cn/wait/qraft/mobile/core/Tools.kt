@@ -203,10 +203,10 @@ val TOOL_CATALOG: List<ToolSpec> = listOf(
     ToolSpec(
         id = "qrcode_tool",
         name = LText("二维码工具", "QR Code Tool"),
-        description = LText("从文本生成二维码并导出 PNG；可识别图片中的二维码", "Generate QR codes or read them from images"),
+        description = LText("从文本生成二维码并导出 PNG / SVG；可识别图片中的二维码", "Generate QR codes, export PNG / SVG, or read them from images"),
         category = ToolCategory.Generator,
         glyph = "QR",
-        keywords = listOf("qrcode", "qr", "二维码"),
+        keywords = listOf("qrcode", "qr", "svg", "二维码"),
     ),
     ToolSpec(
         id = "uuid_generator",
@@ -261,7 +261,7 @@ val TOOL_CATALOG: List<ToolSpec> = listOf(
     ToolSpec(
         id = "png_compressor",
         name = LText("PNG 压缩器", "PNG Compressor"),
-        description = LText("无损重编码与调色板量化压缩，展示前后体积", "Lossless re-encode and palette quantization"),
+        description = LText("自适应滤波无损重编码与调色板量化，展示前后体积", "Adaptive-filter lossless re-encode and palette quantization with before/after sizes"),
         category = ToolCategory.Graphic,
         glyph = "PNG",
         keywords = listOf("png", "compress", "压缩", "图片优化"),
@@ -269,7 +269,7 @@ val TOOL_CATALOG: List<ToolSpec> = listOf(
     ToolSpec(
         id = "image_metadata",
         name = LText("图片元数据", "Image Metadata"),
-        description = LText("查看 PNG / JPEG / WebP / GIF / BMP 容器元数据", "Inspect PNG / JPEG / WebP / GIF / BMP metadata"),
+        description = LText("查看 PNG / JPEG / WebP / GIF / BMP 容器与 EXIF / GPS 元数据", "Inspect PNG / JPEG / WebP / GIF / BMP metadata including EXIF and GPS"),
         category = ToolCategory.Graphic,
         glyph = "EXIF",
         keywords = listOf("image", "metadata", "exif", "元数据"),
@@ -277,7 +277,7 @@ val TOOL_CATALOG: List<ToolSpec> = listOf(
     ToolSpec(
         id = "video_to_gif",
         name = LText("视频转 GIF", "Video to GIF"),
-        description = LText("把视频片段转为 GIF，起止、帧率与宽度可调", "Convert a video clip to GIF locally"),
+        description = LText("把视频片段转为 GIF，起始、时长、帧率与宽度可调", "Convert a video clip to GIF with start, duration, FPS and width"),
         category = ToolCategory.Graphic,
         glyph = "GIF",
         keywords = listOf("video", "gif", "视频", "动图"),
@@ -327,10 +327,10 @@ val TOOL_CATALOG: List<ToolSpec> = listOf(
     ToolSpec(
         id = "folder_analyzer",
         name = LText("文件夹分析器", "Folder Analyzer"),
-        description = LText("统计文件夹类型分布与文本行数，支持文件名搜索（只读）", "Analyze folder type distribution and text counts, search file names"),
+        description = LText("统计文件夹类型分布与文本行数，支持文件名与内容搜索（只读）", "Analyze folder types and text counts, search file names and contents"),
         category = ToolCategory.Text,
         glyph = "DIR",
-        keywords = listOf("folder", "file", "stats", "search", "分析", "统计"),
+        keywords = listOf("folder", "file", "stats", "search", "grep", "分析", "统计"),
     ),
 
     // —— 编辑器 ——
