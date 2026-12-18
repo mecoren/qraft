@@ -612,6 +612,87 @@ const EXTRA: &[(&str, &str)] = &[
     ),
     ("文件", "File"),
     ("调整分栏", "Resize panels"),
+    ("文件分析", "File inspect"),
+    ("图片", "Image"),
+    ("音频", "Audio"),
+    ("视频", "Video"),
+    ("不限", "Unlimited"),
+    ("8 位", "8-bit"),
+    ("16 位", "16-bit"),
+    ("32 位", "32-bit"),
+    ("64 位", "64-bit"),
+    ("CSS 名称", "CSS name"),
+    ("有损量化", "Lossy"),
+    ("快速（1）", "Fast (1)"),
+    ("标准（2）", "Standard (2)"),
+    ("高质量（4）", "High quality (4)"),
+    ("极限（6）", "Extreme (6)"),
+    ("255（最大）", "255 (max)"),
+    ("URL 编码（URI）", "Encode URI"),
+    ("自然排序行", "Natural sort lines"),
+    ("打乱行序", "Shuffle lines"),
+    ("本地时区", "Local timezone"),
+    ("字母升序", "Alphabetical A→Z"),
+    ("字母降序", "Alphabetical Z→A"),
+    ("字母忽略大小写升序", "A→Z (ignore case)"),
+    ("字母忽略大小写降序", "Z→A (ignore case)"),
+    ("自然升序", "Natural ascending"),
+    ("自然降序", "Natural descending"),
+    ("长度升序", "Length ascending"),
+    ("长度降序", "Length descending"),
+    ("十六进制升序", "Hex ascending"),
+    ("十六进制降序", "Hex descending"),
+    ("反转键序", "Reverse keys"),
+    ("随机键序", "Random keys"),
+    ("整行", "Line"),
+    ("子串（偏移/长度）", "Substring (offset/length)"),
+    ("保留首个", "Keep first"),
+    ("保留最后", "Keep last"),
+    ("全部移除", "Remove all"),
+    ("URL 安全", "URL-safe"),
+    ("十六进制大小写", "Hex case"),
+    ("Data URL 前缀", "Data URL prefix"),
+    ("输入源", "Input source"),
+    ("替换模板", "Replacement"),
+    ("$1 / $& 等分组引用", "$1 / $& group references"),
+    ("排序方式", "Sort mode"),
+    ("转换为", "Convert to"),
+    (
+        "输入要计算哈希的文本（文件模式填路径）…",
+        "Text to hash (or a file path in file mode)…",
+    ),
+    ("二维码 SVG / PNG / 解码文本", "QR SVG / PNG / decoded text"),
+    (
+        "生成：输入要编码的文本；读取：输入 PNG Base64 或文件路径…",
+        "Generate: text to encode; Read: PNG Base64 or file path…",
+    ),
+    ("输出格式", "Output format"),
+    ("校验码", "Verification code"),
+    ("输入验证码进行校验", "Enter a code to verify"),
+    ("JPEG / WebP 质量", "JPEG / WebP quality"),
+    ("缩放比例（%）", "Scale (%)"),
+    ("指定宽度（0=自动）", "Exact width (0 = auto)"),
+    ("0 = 按比例", "0 = use scale"),
+    ("背景合成", "Background composite"),
+    ("背景色", "Background color"),
+    ("压缩模式", "Compress mode"),
+    ("压缩级别", "Compression level"),
+    ("调色板颜色数", "Palette colors"),
+    ("抖动", "Dithering"),
+    ("忽略空白", "Ignore whitespace"),
+    ("忽略大小写", "Ignore case"),
+    ("忽略换行符", "Ignore line endings"),
+    ("显示出现次数", "Show occurrence counts"),
+    ("匹配模式", "Match mode"),
+    ("子串偏移", "Substring offset"),
+    ("子串长度", "Substring length"),
+    ("去重策略", "Dedupe strategy"),
+    ("包含唯一项", "Include uniques"),
+    ("文件夹 / 文件路径", "Folder / file path"),
+    ("使用正则", "Use regular expression"),
+    ("位宽", "Bit width"),
+    ("表格 / CSV / TSV", "Table / CSV / TSV"),
+    ("首行作为表头", "First row as header"),
 ];
 
 /// nsh 侧使用、但 GPUI 生成表尚未收录的 dotted key（中英成对）。
@@ -625,6 +706,26 @@ const EXTRA_KEYS: &[(&str, &str, &str)] = &[
         "Leave empty to use the system font",
     ),
     ("chrome.titlebar.tool", "当前工具", "Current tool"),
+    (
+        "tools.ip_parser.scope_ipv4_mapped",
+        "IPv4 映射",
+        "IPv4-mapped",
+    ),
+    ("tools.ip_parser.scope_unspecified", "未指定", "Unspecified"),
+    (
+        "tools.ip_parser.scope_unique_local",
+        "唯一本地",
+        "Unique local",
+    ),
+    (
+        "tools.ip_parser.scope_documentation",
+        "文档示例",
+        "Documentation",
+    ),
+    ("tools.ip_parser.scope_teredo", "Teredo", "Teredo"),
+    ("上移", "上移", "Move up"),
+    ("下移", "下移", "Move down"),
+    ("已恢复默认设置", "已恢复默认设置", "Defaults restored"),
 ];
 
 fn lookup_extra_key(key: &str, lang: Lang) -> Option<&'static str> {
@@ -699,6 +800,26 @@ pub fn pick<'a>(zh: &'a str, en: &'a str) -> &'a str {
         Lang::ZhCn => zh,
         Lang::EnUs => en,
     }
+}
+
+/// 指定语言的查表 + `{{name}}` 插值（供共享纯逻辑 `json_entity` 等调用）。
+pub fn t_with(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
+    let mut text = match lang {
+        Lang::ZhCn => lookup(zh_cn::KEYS, key)
+            .or_else(|| lookup_extra_key(key, Lang::ZhCn))
+            .unwrap_or(key)
+            .to_owned(),
+        Lang::EnUs => lookup(en_us::KEYS, key)
+            .or_else(|| lookup_extra_key(key, Lang::EnUs))
+            .or_else(|| EXTRA.iter().find(|(zh, _)| *zh == key).map(|(_, en)| *en))
+            .unwrap_or(key)
+            .to_owned(),
+    };
+    for (name, value) in args {
+        text = text.replace(&format!("{{{{{name}}}}}"), value);
+        text = text.replace(&format!("{{{name}}}"), value);
+    }
+    text
 }
 
 #[cfg(test)]

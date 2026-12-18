@@ -287,8 +287,8 @@ check('数据契约与无遥测', () => {
   const netFiles = rustFiles(join(EXT, 'src')).filter((file) =>
     /ureq::|reqwest::|TcpStream::connect/.test(readFileSync(file, 'utf8')),
   );
-  if (!netFiles.every((file) => file.endsWith('store.rs'))) {
-    throw new Error('网络访问只允许更新检查（store.rs）');
+  if (!netFiles.every((file) => file.endsWith('store.rs') || file.endsWith('ip_lookup.rs'))) {
+    throw new Error('网络访问只允许更新检查（store.rs）与 IP 归属地白名单（ip_lookup.rs）');
   }
   for (const file of filesWith(join(APP, 'src'), ['.ts', '.tsx'])) {
     const source = readFileSync(file, 'utf8');

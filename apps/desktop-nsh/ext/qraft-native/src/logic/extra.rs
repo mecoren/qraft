@@ -600,81 +600,276 @@ pub fn simulate_color_blindness(input: &str, mode: &str) -> Result<String, Strin
 }
 
 pub fn convert_image(input: &str, format: &str, quality: u32) -> Result<String, String> {
+    convert_image_opts(input, format, quality, 100, 0, true, "#ffffff")
+}
+
+/// 图片转换：格式 / 质量 / 缩放（百分比或指定宽度）/ 透明背景合成。
+#[allow(clippy::too_many_arguments)]
+pub fn convert_image_opts(
+    input: &str,
+    format: &str,
+    quality: u32,
+    scale: u32,
+    width: u32,
+    bg_enabled: bool,
+    bg_color: &str,
+) -> Result<String, String> {
     let bytes = load_bytes(input)?;
     let image =
         image::load_from_memory(&bytes).map_err(|error| format!("图片解码失败: {error}"))?;
-    let (width, height) = image.dimensions();
+    let (src_w, src_h) = image.dimensions();
+    let (target_w, target_h) = if width > 0 {
+        let ratio = f64::from(width) / f64::from(src_w.max(1));
+        (width, ((f64::from(src_h) * ratio).round() as u32).max(1))
+    } else {
+        let pct = scale.clamp(10, 200);
+        if pct == 100 {
+            (src_w, src_h)
+        } else {
+            (
+                u32::try_from((u64::from(src_w) * u64::from(pct)) / 100)
+                    .unwrap_or(src_w)
+                    .max(1),
+                u32::try_from((u64::from(src_h) * u64::from(pct)) / 100)
+                    .unwrap_or(src_h)
+                    .max(1),
+            )
+        }
+    };
+    let resized = if (target_w, target_h) == (src_w, src_h) {
+        image
+    } else {
+        image.resize_exact(target_w, target_h, image::imageops::FilterType::Lanczos3)
+    };
     let mut buffer = std::io::Cursor::new(Vec::new());
     let mime = match format {
         "jpeg" | "jpg" => {
+            // JPEG 不支持透明：按背景色合成（默认白色）。
+            let (r, g, b) = parse_hex_rgb(bg_color).unwrap_or((255, 255, 255));
+            let _ = bg_enabled;
+            let rgb = flatten_rgb(&resized.to_rgba8(), r, g, b);
             let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(
                 &mut buffer,
-                quality.clamp(1, 100) as u8,
+                quality.clamp(10, 100) as u8,
             );
-            DynamicImage::ImageRgb8(image.to_rgb8())
+            DynamicImage::ImageRgb8(rgb)
                 .write_with_encoder(encoder)
                 .map_err(|error| error.to_string())?;
             "image/jpeg"
         }
         "webp" => {
-            DynamicImage::ImageRgba8(image.to_rgba8())
+            let encoded = if bg_enabled {
+                let (r, g, b) = parse_hex_rgb(bg_color).unwrap_or((255, 255, 255));
+                DynamicImage::ImageRgb8(flatten_rgb(&resized.to_rgba8(), r, g, b))
+            } else {
+                DynamicImage::ImageRgba8(resized.to_rgba8())
+            };
+            encoded
                 .write_to(&mut buffer, ImageFormat::WebP)
                 .map_err(|error| error.to_string())?;
             "image/webp"
         }
         "bmp" => {
-            DynamicImage::ImageRgba8(image.to_rgba8())
+            let encoded = if bg_enabled {
+                let (r, g, b) = parse_hex_rgb(bg_color).unwrap_or((255, 255, 255));
+                DynamicImage::ImageRgb8(flatten_rgb(&resized.to_rgba8(), r, g, b))
+            } else {
+                DynamicImage::ImageRgba8(resized.to_rgba8())
+            };
+            encoded
                 .write_to(&mut buffer, ImageFormat::Bmp)
                 .map_err(|error| error.to_string())?;
             "image/bmp"
         }
         _ => {
-            DynamicImage::ImageRgba8(image.to_rgba8())
+            DynamicImage::ImageRgba8(resized.to_rgba8())
                 .write_to(&mut buffer, ImageFormat::Png)
                 .map_err(|error| error.to_string())?;
             "image/png"
         }
     };
     Ok(format!(
-        "尺寸: {width}×{height} · 格式: {format} · {} 字节\n data:{mime};base64,{}",
+        "尺寸: {target_w}×{target_h} · 格式: {format} · {} 字节\n data:{mime};base64,{}",
         buffer.get_ref().len(),
         BASE64.encode(buffer.into_inner())
     ))
 }
 
-pub fn compress_png(input: &str, lossless: bool) -> Result<String, String> {
+fn parse_hex_rgb(value: &str) -> Option<(u8, u8, u8)> {
+    let hex = value.trim().trim_start_matches('#');
+    let full = if hex.len() == 3 {
+        hex.chars().flat_map(|ch| [ch, ch]).collect::<String>()
+    } else {
+        hex.to_owned()
+    };
+    if full.len() < 6 || !full[..6].chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
+    let r = u8::from_str_radix(&full[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&full[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&full[4..6], 16).ok()?;
+    Some((r, g, b))
+}
+
+fn flatten_rgb(image: &image::RgbaImage, bg_r: u8, bg_g: u8, bg_b: u8) -> image::RgbImage {
+    let mut out = image::RgbImage::new(image.width(), image.height());
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    for (x, y, pixel) in image.enumerate_pixels() {
+        let alpha = f64::from(pixel[3]) / 255.0;
+        let mix = |fg: u8, bg: u8| -> u8 {
+            ((f64::from(fg) * alpha) + (f64::from(bg) * (1.0 - alpha))).round() as u8
+        };
+        out.put_pixel(
+            x,
+            y,
+            image::Rgb([
+                mix(pixel[0], bg_r),
+                mix(pixel[1], bg_g),
+                mix(pixel[2], bg_b),
+            ]),
+        );
+    }
+    out
+}
+
+/// PNG 压缩：无损（可调 oxipng 级别）或有损（调色板量化 + 可选抖动）。
+pub fn compress_png_opts(
+    input: &str,
+    mode: &str,
+    level: u8,
+    colors: usize,
+    dither: bool,
+) -> Result<String, String> {
     let bytes = load_bytes(input)?;
-    if lossless {
-        let options = oxipng::Options::from_preset(4);
+    let started = std::time::Instant::now();
+    if mode != "lossy" {
+        let preset = match level {
+            0..=1 => 1,
+            2..=3 => 2,
+            4..=5 => 4,
+            _ => 6,
+        };
+        let options = oxipng::Options::from_preset(preset);
         let optimized = oxipng::optimize_from_memory(&bytes, &options)
             .map_err(|error| format!("PNG 优化失败: {error}"))?;
         return Ok(format!(
-            "无损优化: {} → {} 字节\n{}",
+            "无损优化: {} → {} 字节 · {} ms\n{}",
             bytes.len(),
             optimized.len(),
+            started.elapsed().as_millis(),
             BASE64.encode(&optimized)
         ));
     }
     let image =
         image::load_from_memory(&bytes).map_err(|error| format!("图片解码失败: {error}"))?;
     let rgba = image.to_rgba8();
+    let palette_count = colors.clamp(2, 255);
+    let rgb_pixels: Vec<u8> = rgba
+        .pixels()
+        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+        .collect();
+    let quantizer = color_quant::NeuQuant::new(10, palette_count, &rgb_pixels);
+    let palette: Vec<[u8; 3]> = quantizer
+        .color_map_rgb()
+        .chunks_exact(3)
+        .map(|chunk| [chunk[0], chunk[1], chunk[2]])
+        .collect();
+    let width = rgba.width() as usize;
+    let height = rgba.height() as usize;
+    let mut mapped = vec![0_u8; width * height * 3];
+    if dither {
+        let mut err = vec![[0_i32; 3]; width + 2];
+        for y in 0..height {
+            let mut next_err = vec![[0_i32; 3]; width + 2];
+            for x in 0..width {
+                let pixel = rgba.get_pixel(x as u32, y as u32);
+                let src = [
+                    i32::from(pixel[0]) + err[x + 1][0] / 16,
+                    i32::from(pixel[1]) + err[x + 1][1] / 16,
+                    i32::from(pixel[2]) + err[x + 1][2] / 16,
+                ];
+                let nearest = nearest_color(&palette, src);
+                let chosen = palette[nearest];
+                let offset = (y * width + x) * 3;
+                mapped[offset] = chosen[0];
+                mapped[offset + 1] = chosen[1];
+                mapped[offset + 2] = chosen[2];
+                let diff = [
+                    src[0] - i32::from(chosen[0]),
+                    src[1] - i32::from(chosen[1]),
+                    src[2] - i32::from(chosen[2]),
+                ];
+                for (slot, weight) in [(x + 2, 7_i32), (x, 3), (x + 1, 5)] {
+                    if slot < width {
+                        for channel in 0..3 {
+                            next_err[slot][channel] += (diff[channel] * weight) / 16;
+                        }
+                    }
+                }
+            }
+            err = next_err;
+        }
+    } else {
+        for (index, pixel) in rgba.pixels().enumerate() {
+            let nearest = nearest_color(
+                &palette,
+                [
+                    i32::from(pixel[0]),
+                    i32::from(pixel[1]),
+                    i32::from(pixel[2]),
+                ],
+            );
+            let chosen = palette[nearest];
+            let offset = index * 3;
+            mapped[offset] = chosen[0];
+            mapped[offset + 1] = chosen[1];
+            mapped[offset + 2] = chosen[2];
+        }
+    }
     let mut buffer = std::io::Cursor::new(Vec::new());
     let encoder = png::Encoder::new(&mut buffer, rgba.width(), rgba.height());
     let mut encoder = encoder;
-    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_color(png::ColorType::Rgb);
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
     writer
-        .write_image_data(rgba.as_raw())
+        .write_image_data(&mapped)
         .map_err(|error| error.to_string())?;
     drop(writer);
     let compressed = buffer.into_inner();
     Ok(format!(
-        "有损重编码: {} → {} 字节\n{}",
+        "有损量化（{} 色）: {} → {} 字节 · {} ms\n{}",
+        palette_count,
         bytes.len(),
         compressed.len(),
+        started.elapsed().as_millis(),
         BASE64.encode(&compressed)
     ))
+}
+
+fn nearest_color(palette: &[[u8; 3]], target: [i32; 3]) -> usize {
+    let mut best = 0_usize;
+    let mut best_distance = i32::MAX;
+    for (index, color) in palette.iter().enumerate() {
+        let dr = i32::from(color[0]) - target[0];
+        let dg = i32::from(color[1]) - target[1];
+        let db = i32::from(color[2]) - target[2];
+        let distance = dr * dr + dg * dg + db * db;
+        if distance < best_distance {
+            best_distance = distance;
+            best = index;
+        }
+    }
+    best
+}
+
+/// 兼容旧入口：lossless = true/false。
+pub fn compress_png(input: &str, lossless: bool) -> Result<String, String> {
+    if lossless {
+        compress_png_opts(input, "lossless", 2, 192, false)
+    } else {
+        compress_png_opts(input, "lossy", 2, 192, false)
+    }
 }
 
 pub fn image_metadata_text(input: &str) -> Result<String, String> {
@@ -705,6 +900,53 @@ pub fn image_metadata_text(input: &str) -> Result<String, String> {
     ))
 }
 
+/// 图片元数据结构化 extra（TSX 专用视图渲染与本地化报告复制）。
+pub fn image_metadata_extra(input: &str) -> Result<serde_json::Value, String> {
+    use serde_json::json;
+    let bytes = load_bytes(input)?;
+    let report = crate::logic::image_meta::parse_image_metadata(&bytes);
+    let format = match report.format {
+        crate::logic::image_meta::ImageFormat::Png => "png",
+        crate::logic::image_meta::ImageFormat::Jpeg => "jpeg",
+        crate::logic::image_meta::ImageFormat::Webp => "webp",
+        crate::logic::image_meta::ImageFormat::Gif => "gif",
+        crate::logic::image_meta::ImageFormat::Bmp => "bmp",
+        crate::logic::image_meta::ImageFormat::Unknown => "unknown",
+    };
+    Ok(json!({
+        "fileSize": bytes.len(),
+        "format": format,
+        "formatLabel": report.format_label,
+        "width": report.width,
+        "height": report.height,
+        "bitDepth": report.bit_depth,
+        "colorInfo": report.color_info,
+        "interlaced": report.interlaced,
+        "frameCount": report.frame_count,
+        "animate": report.animate,
+        "transparency": report.transparency,
+        "dpi": report.dpi,
+        "backgroundColor": report.background_color,
+        "exif": report.exif.iter().map(|entry| json!({
+            "tag": entry.tag,
+            "name": entry.name,
+            "value": entry.value,
+        })).collect::<Vec<_>>(),
+        "textEntries": report.text_entries.iter().map(|entry| json!({
+            "keyword": entry.keyword,
+            "text": entry.text,
+            "compressed": entry.compressed,
+            "language": entry.language,
+        })).collect::<Vec<_>>(),
+        "pngChunks": report.png_chunks.iter().map(|chunk| json!({
+            "type": chunk.kind,
+            "bytes": chunk.bytes,
+        })).collect::<Vec<_>>(),
+        "chunksTruncated": report.chunks_truncated,
+        "error": report.error,
+    }))
+}
+
 pub fn qr_generate(text: &str) -> Result<String, String> {
     let code = qrcode::QrCode::new(text.as_bytes()).map_err(|error| error.to_string())?;
     let width = code.width();
@@ -722,6 +964,45 @@ pub fn qr_generate(text: &str) -> Result<String, String> {
     }
     Ok(format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {size} {size}\" shape-rendering=\"crispEdges\"><rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/><path d=\"{path}\" fill=\"#000000\"/></svg>"
+    ))
+}
+
+/// 生成二维码 PNG（data URI；边距 4 模块，模块放大 12px，便于导出打印）。
+pub fn qr_generate_png(text: &str) -> Result<String, String> {
+    let code = qrcode::QrCode::new(text.as_bytes()).map_err(|error| error.to_string())?;
+    let width = code.width();
+    let quiet = 4_usize;
+    let scale = 12_usize;
+    let size = (width + quiet * 2) * scale;
+    let mut img = image::RgbaImage::from_pixel(
+        u32::try_from(size).unwrap_or(256),
+        u32::try_from(size).unwrap_or(256),
+        Rgba([255, 255, 255, 255]),
+    );
+    for y in 0..width {
+        for x in 0..width {
+            if code[(x, y)] == qrcode::Color::Dark {
+                let origin_x = (x + quiet) * scale;
+                let origin_y = (y + quiet) * scale;
+                for dy in 0..scale {
+                    for dx in 0..scale {
+                        let px = u32::try_from(origin_x + dx).unwrap_or(0);
+                        let py = u32::try_from(origin_y + dy).unwrap_or(0);
+                        if px < img.width() && py < img.height() {
+                            img.put_pixel(px, py, Rgba([0, 0, 0, 255]));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(img)
+        .write_to(&mut buffer, ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        BASE64.encode(buffer.into_inner())
     ))
 }
 

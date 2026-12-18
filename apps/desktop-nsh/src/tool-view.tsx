@@ -1,7 +1,12 @@
 //! 工具页：统一工具面板（头部 + caption 配置栏 + 执行条 + 左右分栏）与工作区分发。
 
-import { Image, Scroll, Text, View, type JSX } from "nsh";
-import { Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import { Image, Scroll, Text, View, effect, type JSX } from "nsh";
+import {
+  Input,
+  ResizablePanel,
+  ResizablePanelGroup,
+  Select,
+} from "nsh/base";
 
 import * as api from "./api";
 import type { CatalogEntry, OptionSpec, ToolSpec } from "./api";
@@ -12,6 +17,7 @@ import {
   clearOutput,
   chooseInputFile,
   copyOutput,
+  copyText,
   fillSample,
   runTool,
   saveOutput,
@@ -55,6 +61,16 @@ function GenericTool(props: { entry: CatalogEntry; spec: ToolSpec }) {
   const id = props.entry.id;
   const spec = props.spec;
   const session = () => sessionOf(id);
+  // 生成器类工具打开即自动生成一次（对齐 Tauri 初始即有内容的体验）。
+  effect(() => {
+    if (spec.live && !spec.needsInput && session().output === "" && !session().running) {
+      const timer = setTimeout(() => {
+        const current = sessionOf(id);
+        if (current.output === "" && !current.running) void runTool(id, true);
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+  });
   return (
     <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
       <ToolHeader entry={props.entry} />
@@ -110,6 +126,13 @@ function GenericToolbar(props: {
       <Btn variant="ghost" onPress={() => fillSample(props.id)} class="h-7 px-2" testID="tool-sample">
         <Text class="text-[12px] text-foreground">{t("样例")}</Text>
       </Btn>
+      {props.spec.live ? (
+        <View class="h-[20px] px-1.5 items-center justify-center rounded-[6px] border border-border">
+          <Text class="text-[11px] text-muted-foreground">
+            {pick("自动运行", "Auto")}
+          </Text>
+        </View>
+      ) : null}
       <View class="flex-1" />
       <Text
         class={`text-[12px] font-mono truncate ${
@@ -122,12 +145,25 @@ function GenericToolbar(props: {
   );
 }
 
+/** 配置项当前值。 */
+function paramValue(id: string, key: string, fallback: string): string {
+  return sessionOf(id).params[key] ?? fallback;
+}
+
+function optionVisible(id: string, option: OptionSpec): boolean {
+  const rule = option.visibleWhen;
+  if (!rule) return true;
+  const current = paramValue(id, rule.key, "");
+  return rule.values.includes(current);
+}
+
 function ConfigArea(props: { id: string; options: OptionSpec[] }) {
+  const visibleOptions = () => props.options.filter((option) => optionVisible(props.id, option));
   return (
     <View class="shrink-0 w-full max-h-[240px] border-b border-border overflow-hidden">
       <Scroll class="w-full">
-        <View class="w-full flex-col gap-1.5 px-3 py-2">
-          <Each of={props.options} key={(option) => option.key}>
+        <View class="w-full flex-col gap-2 px-3 py-2">
+          <Each of={visibleOptions()} key={(option) => option.key}>
             {(option) => (
               <ConfigRow id={props.id} option={option()} />
             )}
@@ -140,10 +176,7 @@ function ConfigArea(props: { id: string; options: OptionSpec[] }) {
 
 function ConfigRow(props: { id: string; option: OptionSpec }) {
   const option = props.option;
-  const value = () => {
-    const params = sessionOf(props.id).params;
-    return params[option.key] ?? option.default;
-  };
+  const value = () => paramValue(props.id, option.key, option.default);
   return (
     <View class="w-full flex-row items-start gap-2">
       <View class="w-24 shrink-0 pt-[5px]">
@@ -159,13 +192,70 @@ function ConfigRow(props: { id: string; option: OptionSpec }) {
 function OptionControl(props: { id: string; option: OptionSpec; value: () => string }) {
   const option = props.option;
   if (option.kind === "text") {
+    if (option.multiline) {
+      return (
+        <Input
+          multiline
+          value={props.value()}
+          onChange={({ value }) => setParam(props.id, option.key, value)}
+          placeholder={option.placeholder ? t(option.placeholder) : undefined}
+          testID={`cfg-${option.key}`}
+          class="w-full min-h-[72px] h-[88px] p-2 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
+        />
+      );
+    }
     return (
       <SmallField
         value={props.value()}
         onChange={(next) => setParam(props.id, option.key, next)}
         placeholder={option.placeholder ? t(option.placeholder) : undefined}
-        class="w-[220px]"
+        class="w-[220px] max-w-full"
         testID={`cfg-${option.key}`}
+      />
+    );
+  }
+  if (option.kind === "password") {
+    return (
+      <SmallField
+        value={props.value()}
+        onChange={(next) => setParam(props.id, option.key, next)}
+        placeholder={option.placeholder ? t(option.placeholder) : undefined}
+        class="w-[220px] max-w-full"
+        testID={`cfg-${option.key}`}
+      />
+    );
+  }
+  if (option.kind === "select") {
+    const currentTitle = () => {
+      const found = option.choices.find((choice) => choice.value === props.value());
+      return found ? pick(found.zh, found.en) : props.value();
+    };
+    const items = () =>
+      option.choices.map((choice) => ({
+        value: choice.value,
+        title: pick(choice.zh, choice.en),
+      }));
+    return (
+      <Select
+        items={items()}
+        value={props.value()}
+        onChange={({ value }) => {
+          if (value !== null) setParam(props.id, option.key, value);
+        }}
+        testID={`cfg-${option.key}`}
+        accessibilityLabel={t(option.label)}
+        offset={4}
+        popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md max-h-[280px]"
+        listClass="flex-col"
+        itemClass="h-7 px-2 rounded-[6px] flex-row items-center text-[12px] text-popover-foreground focus:bg-accent selected:bg-sidebar-accent"
+        trigger={
+          <View class="h-7 min-w-[120px] max-w-[220px] flex-row items-center justify-between gap-2 px-2 rounded-[6px] border border-input bg-card hover:bg-accent">
+            <Text class="text-[12px] text-foreground truncate" testID={`cfg-${option.key}-value`}>
+              {currentTitle()}
+            </Text>
+            <Icon name="chevron-down" size={12} color="muted-foreground" />
+          </View>
+        }
       />
     );
   }
@@ -255,10 +345,33 @@ function InputPanel(props: {
       input === "" ? 0 : input.split("\n").length
     } ${t("行")}`;
   };
+  if (spec.inputKind === "none") {
+    return (
+      <View class="w-full h-full min-h-0 min-w-0 flex-col">
+        <PanelHeader title={t(spec.inputLabel)} />
+        <View class="flex-1 min-h-0 w-full items-center justify-center p-4">
+          <View class="w-full max-w-[280px] flex-col items-center gap-2">
+            <View class="size-9 items-center justify-center rounded-[10px] border border-border bg-surface-2">
+              <Icon name="sparkles" size={18} color="ink-2" />
+            </View>
+            <Text class="text-[13px] font-medium text-foreground">
+              {pick("此工具无需输入", "No input needed")}
+            </Text>
+            <Text class="text-[12px] text-muted-foreground text-center">
+              {pick(
+                "调整上方配置即可生成结果；生成类工具会自动刷新。",
+                "Adjust the configuration above to generate results; generator tools refresh automatically.",
+              )}
+            </Text>
+          </View>
+        </View>
+      </View>
+    );
+  }
   return (
     <View class="w-full h-full min-h-0 min-w-0 flex-col">
       <PanelHeader title={t(spec.inputLabel)}>
-        {spec.inputKind !== "text" ? (
+        {spec.inputKind === "file" || spec.inputKind === "folder" || spec.inputKind === "image" ? (
           <Btn
             variant="action"
             onPress={() => void chooseInputFile(id)}
@@ -301,6 +414,16 @@ function OutputPanel(props: {
     return current.output;
   };
   const preview = () => props.session().preview;
+  const alerts = () => props.session().alerts;
+  const extra = () => props.session().extra as Record<string, unknown> | null;
+  const hasRows = () => {
+    const value = extra();
+    return !!value && Array.isArray(value.rows) && (value.rows as unknown[]).length > 0;
+  };
+  const hasTable = () => {
+    const value = extra();
+    return !!value && Array.isArray(value.columns) && Array.isArray(value.rows);
+  };
   return (
     <View class="w-full h-full min-h-0 min-w-0 flex-col">
       <PanelHeader title={t(spec.outputLabel)}>
@@ -323,21 +446,121 @@ function OutputPanel(props: {
           <Text class="text-[12px] text-muted-foreground">{t("复制结果")}</Text>
         </Btn>
       </PanelHeader>
+      <If when={alerts().length > 0}>
+        <View class="shrink-0 w-full flex-col gap-1 px-2 py-1.5 border-b border-border bg-muted">
+          <Each of={alerts()} key={(message) => message}>
+            {(message) => (
+              <Text class="text-[12px] text-warning">
+                {`⚠ ${message()}`}
+              </Text>
+            )}
+          </Each>
+        </View>
+      </If>
       <If when={preview()}>
         {(image) => (
           <PreviewPane image={image()} />
         )}
       </If>
-      <View class="flex-1 min-h-0 w-full p-1.5">
-        <Input
-          multiline
-          readonly
-          value={outputText()}
-          placeholder={t("结果会显示在这里")}
-          testID="tool-output"
-          class="w-full h-full flex-1 p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"
+      <If when={hasRows()}>
+        <ExtraRows rows={extra()?.rows as ExtraRow[]} />
+      </If>
+      <If when={!hasRows() && hasTable()}>
+        <ExtraTable
+          columns={extra()?.columns as string[]}
+          rows={extra()?.rows as string[][]}
         />
-      </View>
+      </If>
+      <If when={!hasRows() && !hasTable()}>
+        <View class="flex-1 min-h-0 w-full p-1.5">
+          <Input
+            multiline
+            readonly
+            value={outputText()}
+            placeholder={t("结果会显示在这里")}
+            testID="tool-output"
+            class="w-full h-full flex-1 p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"
+          />
+        </View>
+      </If>
+    </View>
+  );
+}
+
+interface ExtraRow {
+  key?: string;
+  label?: string;
+  value?: string;
+}
+
+function rowLabel(row: ExtraRow): string {
+  const label = row.key ?? row.label ?? "";
+  if (label.startsWith("tools.")) return t(label);
+  return label;
+}
+
+function ExtraRows(props: { rows: ExtraRow[] }) {
+  return (
+    <View class="flex-1 min-h-0 w-full p-1.5">
+      <Scroll class="w-full h-full">
+        <View class="w-full flex-col gap-1 p-1">
+          <Each of={props.rows} key={(row) => `${row.key ?? row.label ?? ""}-${row.value ?? ""}`}>
+            {(row) => (
+              <View class="w-full flex-row items-start gap-2 px-2 py-1.5 rounded-[6px] hover:bg-accent">
+                <View class="w-[104px] shrink-0">
+                  <Text class="text-[12px] text-muted-foreground">
+                    {rowLabel(row())}
+                  </Text>
+                </View>
+                <Text class="flex-1 min-w-0 text-[12px] font-mono text-foreground">
+                  {row().value ?? ""}
+                </Text>
+                <Btn
+                  variant="action"
+                  onPress={() => void copyText(row().value ?? "")}
+                  class="h-[22px] px-1"
+                  accessibilityLabel={t("复制")}
+                >
+                  <Icon name="copy" size={12} />
+                </Btn>
+              </View>
+            )}
+          </Each>
+        </View>
+      </Scroll>
+    </View>
+  );
+}
+
+function ExtraTable(props: { columns: string[]; rows: string[][] }) {
+  return (
+    <View class="flex-1 min-h-0 w-full p-1.5">
+      <Scroll class="w-full h-full">
+        <View class="w-full flex-col">
+          <View class="w-full flex-row border-b border-border bg-muted">
+            <Each of={props.columns} key={(column) => column}>
+              {(column) => (
+                <Text class="flex-1 min-w-[96px] px-2 py-1.5 text-[12px] font-medium text-foreground">
+                  {column()}
+                </Text>
+              )}
+            </Each>
+          </View>
+          <Each of={props.rows} key={(row) => row.join("\u0001")}>
+            {(row) => (
+              <View class="w-full flex-row border-b border-border">
+                <Each of={row()} key={(cell, index) => `${index}-${cell}`}>
+                  {(cell) => (
+                    <Text class="flex-1 min-w-[96px] px-2 py-1 text-[12px] font-mono text-foreground truncate">
+                      {cell()}
+                    </Text>
+                  )}
+                </Each>
+              </View>
+            )}
+          </Each>
+        </View>
+      </Scroll>
     </View>
   );
 }

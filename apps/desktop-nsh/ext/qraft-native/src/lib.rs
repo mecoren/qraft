@@ -19,8 +19,10 @@ mod bridge;
 mod catalog;
 mod file_assoc;
 mod files;
+mod fonts;
 mod i18n;
 mod image_preview;
+mod ip_lookup;
 mod logic;
 mod platform;
 #[allow(dead_code)]
