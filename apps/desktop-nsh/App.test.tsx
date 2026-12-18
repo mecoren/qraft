@@ -29,10 +29,10 @@ test("palette opens a tool, sample runs and history records it", async () => {
   await app.waitFor("id:palette-item-base64_codec");
   await app.waitUntil(() => app.count("id:palette-item-gzip_codec") === 0);
   await app.press("id:palette-item-base64_codec");
-  await app.waitFor("id:tool-run");
-  await app.press("id:tool-sample");
-  await app.waitUntil(() => (app.value("id:tool-output") ?? "").includes("UXJhZnQ="));
-  expect(app.value("id:tool-output")).toContain("UXJhZnQ=");
+  await app.waitFor("id:b64-run");
+  await app.press("id:b64-sample");
+  await app.waitUntil(() => (app.value("id:b64-output") ?? "").includes("UXJhZnQ="));
+  expect(app.value("id:b64-output")).toContain("UXJhZnQ=");
 
   await app.keyboard.press("ctrl+h");
   await app.waitFor("id:history-page");
@@ -93,15 +93,17 @@ test("markdown workspace switches modes, toggles outline and renames", async () 
   await app.waitUntil(() => app.texts().includes("Qraft Markdown"));
 
   await app.press("id:md-mode-source");
-  await app.waitUntil(() => !app.shows("id:markdown-preview"));
+  await app.waitFor("id:markdown-source");
+  expect(app.shows("id:markdown-preview")).toBe(false);
   await app.press("id:md-mode-preview");
-  await app.waitUntil(() => !app.shows("id:markdown-source"));
+  await app.waitFor("id:markdown-preview");
+  expect(app.shows("id:markdown-source")).toBe(false);
   await app.press("id:md-mode-split");
   await app.waitFor("id:markdown-preview");
   await app.waitFor("id:markdown-source");
 
   await app.press("id:md-toggle-outline");
-  await app.waitUntil(() => !app.shows("id:markdown-outline"));
+  expect(app.shows("id:markdown-outline")).toBe(false);
   await app.press("id:md-toggle-outline");
   await app.waitFor("id:markdown-outline");
 
@@ -110,8 +112,9 @@ test("markdown workspace switches modes, toggles outline and renames", async () 
   await app.waitFor("id:md-rename-input");
   await app.clear("id:md-rename-input");
   await app.type("id:md-rename-input", "Notes");
+  expect(app.value("id:md-rename-input")).toBe("Notes");
   await app.press("text:确定");
-  await app.waitUntil(() => app.texts().includes("Notes"));
+  expect(app.texts()).toContain("Notes");
 });
 
 test("editor workspace edits text, toggles find and changes font size", async () => {
@@ -204,8 +207,8 @@ test("live tools and structured rows work in the generic workbench", async () =>
   await app.type("id:palette-input", "IP 地址");
   await app.waitFor("id:palette-item-ip_parser");
   await app.press("id:palette-item-ip_parser");
-  await app.waitFor("id:tool-input");
-  await app.type("id:tool-input", "192.168.1.10/24");
+  await app.waitFor("id:ip-input");
+  await app.type("id:ip-input", "192.168.1.10/24");
   await app.waitUntil(() => app.texts().includes("192.168.1.0"));
   expect(app.texts()).toContain("255.255.255.0");
 
@@ -225,14 +228,16 @@ test("smart clipboard detection suggests and prefills tools", async () => {
   await app.waitFor("id:settings-nav-general");
   await app.press("id:settings-nav-general");
   await app.waitFor("id:smart-detect-toggle");
-  await app.press("id:smart-detect-toggle");
+  if (app.accessibility("id:smart-detect-toggle")?.checked !== "true") {
+    await app.press("id:smart-detect-toggle");
+  }
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows("id:overlay-scrim"));
   await app.waitFor("id:clipboard-detect-bar");
   await app.waitFor("id:detect-chip-jwt_parser");
   await app.press("id:detect-chip-jwt_parser");
-  await app.waitFor("id:tool-input");
-  await app.waitUntil(() => (app.value("id:tool-input") ?? "").startsWith("eyJ"));
+  await app.waitFor("id:jwt-input");
+  await app.waitUntil(() => (app.value("id:jwt-input") ?? "").startsWith("eyJ"));
 });
 
 test("send-to menu hands output to another tool", async () => {
@@ -242,14 +247,14 @@ test("send-to menu hands output to another tool", async () => {
   await app.type("id:palette-input", "base64");
   await app.waitFor("id:palette-item-base64_codec");
   await app.press("id:palette-item-base64_codec");
-  await app.waitFor("id:tool-run");
-  await app.press("id:tool-sample");
-  await app.waitUntil(() => (app.value("id:tool-output") ?? "").includes("UXJhZnQ="));
+  await app.waitFor("id:b64-run");
+  await app.press("id:b64-sample");
+  await app.waitUntil(() => (app.value("id:b64-output") ?? "").includes("UXJhZnQ="));
   await app.press("id:tool-send-to");
   await app.waitFor("id:send-to-json_formatter");
   await app.press("id:send-to-json_formatter");
-  await app.waitFor("id:tool-input");
-  await app.waitUntil(() => (app.value("id:tool-input") ?? "").includes("UXJhZnQ="));
+  await app.waitFor("id:json-input");
+  await app.waitUntil(() => (app.value("id:json-input") ?? "").includes("UXJhZnQ="));
 });
 
 test("global search supports feature and text modes", async () => {
@@ -277,4 +282,287 @@ test("global search supports feature and text modes", async () => {
   await app.type("id:search-replace", "hi");
   await app.press("id:search-replace-all");
   await app.waitUntil(() => app.texts().some((text) => text.includes("已替换 1 处")));
+});
+
+async function openPaletteTool(
+  app: Awaited<ReturnType<typeof open>>,
+  query: string,
+  toolId: string,
+): Promise<void> {
+  await app.keyboard.press("ctrl+k");
+  await app.waitFor("id:palette-input");
+  await app.type("id:palette-input", query);
+  await app.waitFor(`id:palette-item-${toolId}`);
+  await app.press(`id:palette-item-${toolId}`);
+}
+
+test("specialized json, regex, text and compare views work", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+
+  await openPaletteTool(app, "JSON 格式化", "json_formatter");
+  await app.waitFor("id:json-input");
+  await app.clear("id:json-input");
+  await app.type("id:json-input", '{"b":1,"a":2}');
+  await app.waitUntil(() => (app.value("id:json-output") ?? "").includes('"a": 2'));
+  await app.press("id:json-view-tree");
+  await app.waitFor("id:json-tree");
+  await app.press("id:json-view-jsonpath");
+  await app.clear("id:json-query-expr");
+  await app.type("id:json-query-expr", "$.a");
+  await app.waitUntil(() => (app.value("id:json-query-result") ?? "").includes("2"));
+
+  await openPaletteTool(app, "正则", "regex_tester");
+  await app.waitFor("id:regex-pattern");
+  await app.press("id:regex-template-email");
+  await app.waitUntil(() => (app.value("id:regex-text") ?? "").includes("ada@example.com"));
+  await app.press("id:regex-mode-tools");
+  await app.waitUntil(() => (app.texts().join(" ")).includes("Regex"));
+  await app.press("id:regex-mode-tests");
+  await app.press("id:regex-tests-run");
+  await app.waitUntil(() => app.shows("id:regex-tests-add"));
+
+  await openPaletteTool(app, "文本处理工具", "json_minifier");
+  await app.waitFor("id:textproc-input");
+  await app.type("id:textproc-input", "hello");
+  await app.press("id:textproc-btn-uppercase");
+  await app.waitUntil(() => (app.value("id:textproc-output") ?? "").includes("HELLO"));
+  await app.press("id:textproc-advanced-toggle");
+  await app.waitFor("id:textproc-find");
+  await app.type("id:textproc-find", "HELLO");
+  await app.type("id:textproc-replace", "HI");
+  await app.press("id:textproc-find-replace");
+  await app.waitUntil(() => (app.value("id:textproc-output") ?? "") === "HI");
+
+  await openPaletteTool(app, "文本比较", "text_compare");
+  await app.waitFor("id:compare-input-left");
+  await app.type("id:compare-input-left", "alpha\nbeta");
+  await app.type("id:compare-input-right", "alpha\ngamma");
+  await app.waitUntil(() => app.shows("id:compare-stats"));
+  expect(app.texts()).toContain("gamma");
+});
+
+test("specialized converter views work", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+
+  await openPaletteTool(app, "日期转换", "timestamp_converter");
+  await app.waitFor("id:timestamp-input");
+  await app.type("id:timestamp-input", "1700000000");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("2023-11-14")));
+
+  await openPaletteTool(app, "颜色转换", "color_converter");
+  await app.waitFor("id:color-input");
+  await app.clear("id:color-input");
+  await app.type("id:color-input", "#ff0000");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("rgb(255, 0, 0)")));
+  await app.waitFor("id:color-swatch");
+
+  await openPaletteTool(app, "Cron", "cron_parser");
+  await app.waitFor("id:cron-input");
+  await app.press("id:cron-preset-*/5 * * * *");
+  await app.waitUntil(() => app.shows("id:cron-description"));
+
+  await openPaletteTool(app, "OTP", "otp_generator");
+  await app.waitFor("id:otp-secret");
+  await app.type("id:otp-secret", "JBSWY3DPEHPK3PXP");
+  await app.waitUntil(() => (app.texts().some((text) => /^\d{6}$/.test(text.trim()))));
+
+  await openPaletteTool(app, "JWT", "jwt_parser");
+  await app.waitFor("id:jwt-input");
+  await app.type(
+    "id:jwt-input",
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IlFyYWZ0IiwiZXhwIjoyMDAwMDAwMDAwfQ.c2lnbmF0dXJl",
+  );
+  await app.waitFor("id:jwt-status");
+  await app.waitUntil(() => (app.texts().join(" ")).includes("Qraft"));
+});
+
+test("editor workspace status controls, tabs and reopen work", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+  await app.waitFor("id:editor-encoding");
+
+  await app.press("id:editor-encoding-trigger");
+  await app.wait(120);
+  expect(app.texts().some((text) => text.includes("UTF-16 LE"))).toBe(true);
+  await app.press("text:UTF-16 LE");
+  await app.wait(120);
+  expect(app.texts().some((text) => text.includes("UTF-16 LE"))).toBe(true);
+  await app.press("id:editor-eol-trigger");
+  await app.wait(120);
+  expect(app.texts().some((text) => text.includes("CRLF"))).toBe(true);
+  await app.press("text:CRLF");
+  await app.wait(120);
+  await app.press("id:editor-indent-trigger");
+  await app.wait(120);
+  expect(app.texts().some((text) => text.includes("Tab"))).toBe(true);
+  await app.press("text:Tab");
+  await app.wait(120);
+
+  await app.press("id:editor-new");
+  await app.waitFor("id:tab-item-1");
+  await app.rightClick("id:tab-item-1");
+  await app.waitUntil(() => app.texts().includes("重命名"));
+  await app.press("text:重命名");
+  await app.waitFor("id:editor-rename-input");
+  await app.clear("id:editor-rename-input");
+  await app.type("id:editor-rename-input", "PinnedNote");
+  await app.press("text:确定");
+  await app.waitUntil(() => app.texts().includes("PinnedNote"));
+
+  await app.rightClick("id:tab-item-1");
+  await app.waitUntil(() => app.texts().includes("固定标签"));
+  await app.press("text:固定标签");
+  await app.press("id:tab-close-0");
+  await app.waitUntil(() => !app.texts().includes("PinnedNote"));
+  await app.press("id:editor-reopen");
+  await app.waitUntil(() => app.texts().includes("PinnedNote"));
+});
+
+test("markdown workspace format toolbar, front matter and rich copy work", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "markdown", "markdown_editor");
+  await app.waitFor("id:markdown-source");
+  await app.waitFor("id:md-format-bar");
+  expect(app.shows("id:md-frontmatter")).toBe(true);
+
+  await app.clear("id:markdown-source");
+  await app.press("id:md-fmt-h1");
+  await app.type("id:markdown-source", "hello");
+  await app.waitUntil(() => app.texts().includes("hello"));
+  await app.press("id:md-fmt-bold");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("**")));
+  await app.press("id:md-copy-rich");
+  await app.waitUntil(() => app.texts().includes("已复制富文本"));
+});
+
+test("pdf workspace supports lazy pages, click placement and close confirm", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.dropFiles("id:app-root", [fixtureUrl("sample.pdf")]);
+  await app.waitFor("id:pdf-save");
+  await app.waitFor("id:pdf-page-1");
+
+  await app.type("id:pdf-overlay-text", "placed note");
+  await app.press("id:pdf-place-toggle");
+  await app.press("id:pdf-page-1", { position: { x: 80, y: 120 } });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("placed note")));
+
+  await app.press("id:tab-close-0");
+  await app.waitFor("id:close-confirm-bar");
+  await app.press("text:不保存");
+  await app.waitUntil(() => !app.shows("id:pdf-save"));
+});
+
+test("office workspace shows details and confirms dirty close", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.dropFiles("id:app-root", [fixtureUrl("sample.docx")]);
+  await app.waitFor("id:office-save");
+  await app.waitFor("id:office-detail");
+  await app.type("id:office-paragraph-0", " Edited");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("未保存")));
+  await app.press("id:tab-close-0");
+  await app.waitFor("id:close-confirm-bar");
+  await app.press("text:取消");
+  await app.waitUntil(() => !app.shows("id:close-confirm-bar"));
+  expect(app.shows("id:office-save")).toBe(true);
+});
+
+test("codec views base64, hash, certificate and public key work", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+
+  await openPaletteTool(app, "base64", "base64_codec");
+  await app.waitFor("id:b64-run");
+  await app.type("id:b64-input", "hello");
+  await app.press("id:b64-action-encode");
+  await app.waitUntil(() => (app.value("id:b64-output") ?? "").includes("aGVsbG8="));
+
+  await openPaletteTool(app, "哈希", "hash_calculator");
+  await app.waitFor("id:hash-input");
+  await app.type("id:hash-input", "qraft");
+  await app.press("id:hash-run");
+  await app.waitUntil(() => (app.value("id:hash-output") ?? "").length === 64);
+  await app.press("id:hash-alg-md5");
+  await app.waitUntil(() => (app.value("id:hash-output") ?? "").length === 32);
+
+  await openPaletteTool(app, "证书", "certificate_decoder");
+  await app.waitFor("id:cert-input");
+  await app.press("id:cert-sample");
+  await app.waitFor("id:cert-status");
+  await app.waitFor("id:cert-rows");
+
+  await openPaletteTool(app, "公钥", "public_key_decoder");
+  await app.waitFor("id:pubkey-input");
+  await app.press("id:pubkey-sample");
+  await app.waitFor("id:pubkey-rows");
+  expect(app.texts().some((text) => text.includes("RSA") || text.includes("EC"))).toBe(true);
+});
+
+test("data views json csv, table, number base, duplicate, list and folder work", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+
+  await openPaletteTool(app, "CSV", "json_csv_converter");
+  await app.waitFor("id:jcsv-input");
+  await app.press("id:jcsv-sample");
+  await app.waitUntil(() => (app.value("id:jcsv-output") ?? "").includes("name,role"));
+
+  await openPaletteTool(app, "表格", "json_array_table");
+  await app.waitFor("id:jtable-input");
+  await app.press("id:jtable-sample");
+  await app.waitFor("id:jtable-table");
+  await app.waitUntil(() => app.texts().includes("Ada"));
+  await app.press("id:jtable-th-0");
+
+  await openPaletteTool(app, "进制", "number_base_converter");
+  await app.waitFor("id:numbase-input");
+  await app.type("id:numbase-input", "255");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("FF")));
+
+  await openPaletteTool(app, "重复", "duplicate_detector");
+  await app.waitFor("id:dup-input");
+  await app.type("id:dup-input", "a\nb\na");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("1 重复组")));
+
+  await openPaletteTool(app, "列表比对", "list_comparer");
+  await app.waitFor("id:lcmp-left");
+  await app.type("id:lcmp-left", "a\nb");
+  await app.type("id:lcmp-right", "b\nc");
+  await app.waitUntil(() => app.texts().includes("1 项"));
+
+  await openPaletteTool(app, "文件夹", "folder_analyzer");
+  await app.waitFor("id:fldr-path");
+  await app.press("id:fldr-sample");
+  await app.waitUntil(() => (app.value("id:fldr-output") ?? "").length > 0);
+});
+
+test("media views qrcode, image tools and metadata work", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+
+  await openPaletteTool(app, "二维码", "qrcode_tool");
+  await app.waitFor("id:qr-input");
+  await app.type("id:qr-input", "https://qraft.dev");
+  await app.waitFor("id:qr-preview");
+  await app.press("id:qr-format-png");
+  await app.waitFor("id:qr-preview");
+
+  await openPaletteTool(app, "图片格式", "image_converter");
+  await app.waitFor("id:img-input");
+  await app.press("id:img-sample");
+  await app.waitFor("id:img-preview");
+  expect(app.shows("id:img-stats")).toBe(true);
+
+  await openPaletteTool(app, "PNG 压缩", "png_compressor");
+  await app.waitFor("id:img-input");
+  await app.press("id:img-sample");
+  await app.waitFor("id:img-preview");
+
+  await openPaletteTool(app, "色盲", "color_blindness_simulator");
+  await app.waitFor("id:img-input");
+  await app.press("id:img-sample");
+  await app.waitFor("id:img-preview");
+
+  await openPaletteTool(app, "图片元数据", "image_metadata");
+  await app.waitFor("id:img-input");
+  await app.press("id:img-sample");
+  await app.waitFor("id:img-meta-base");
+  expect(app.texts().some((text) => text.includes("GIF") || text.includes("PNG"))).toBe(true);
 });

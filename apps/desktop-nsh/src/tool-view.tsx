@@ -27,9 +27,31 @@ import {
   setInput,
   setParam,
   toolSpec,
+  usesFilePathInput,
   type ToolSession,
 } from "./tool-session";
 import { Btn, Icon, SmallField, Toggle } from "./ui";
+import { Base64View, CertificateView, HashView, PublicKeyView } from "./views/codecs";
+import { ColorView, CronView, IpParserView, JwtView, OtpView, TimestampView } from "./views/converters";
+import {
+  DuplicateView,
+  FolderAnalyzerView,
+  JsonCsvView,
+  JsonTableView,
+  ListCompareView,
+  NumberBaseView,
+} from "./views/data-tools";
+import { JsonFormatterView } from "./views/json-formatter";
+import {
+  ColorBlindnessView,
+  ImageConverterView,
+  ImageMetadataView,
+  PngCompressorView,
+  QrCodeView,
+} from "./views/media";
+import { RegexLabView } from "./views/regex-lab";
+import { TextCompareView } from "./views/text-compare";
+import { TextProcessorView } from "./views/text-processor";
 import { PanelHeader, ToolHeader } from "./workspace-chrome";
 import { EditorWorkspace } from "./workspaces/editor";
 import { MarkdownWorkspace } from "./workspaces/markdown";
@@ -56,7 +78,60 @@ export function ToolView(props: { toolId: string }) {
   if (spec?.workspaceKind === "markdown") return <MarkdownWorkspace entry={entry} />;
   if (spec?.workspaceKind === "pdf") return <PdfWorkspace entry={entry} />;
   if (spec?.workspaceKind === "office") return <OfficeWorkspace entry={entry} />;
-  return <GenericTool entry={entry} spec={spec} />;
+  switch (props.toolId) {
+    case "regex_tester":
+      return <RegexLabView entry={entry} />;
+    case "json_minifier":
+      return <TextProcessorView entry={entry} />;
+    case "text_compare":
+      return <TextCompareView entry={entry} />;
+    case "json_formatter":
+      return <JsonFormatterView entry={entry} />;
+    case "timestamp_converter":
+      return <TimestampView entry={entry} />;
+    case "color_converter":
+      return <ColorView entry={entry} />;
+    case "cron_parser":
+      return <CronView entry={entry} />;
+    case "otp_generator":
+      return <OtpView entry={entry} />;
+    case "jwt_parser":
+      return <JwtView entry={entry} />;
+    case "ip_parser":
+      return <IpParserView entry={entry} />;
+    case "base64_codec":
+      return <Base64View entry={entry} />;
+    case "hash_calculator":
+      return <HashView entry={entry} />;
+    case "certificate_decoder":
+      return <CertificateView entry={entry} />;
+    case "public_key_decoder":
+      return <PublicKeyView entry={entry} />;
+    case "json_csv_converter":
+      return <JsonCsvView entry={entry} />;
+    case "json_array_table":
+      return <JsonTableView entry={entry} />;
+    case "number_base_converter":
+      return <NumberBaseView entry={entry} />;
+    case "duplicate_detector":
+      return <DuplicateView entry={entry} />;
+    case "list_comparer":
+      return <ListCompareView entry={entry} />;
+    case "folder_analyzer":
+      return <FolderAnalyzerView entry={entry} />;
+    case "qrcode_tool":
+      return <QrCodeView entry={entry} />;
+    case "image_converter":
+      return <ImageConverterView entry={entry} />;
+    case "png_compressor":
+      return <PngCompressorView entry={entry} />;
+    case "color_blindness_simulator":
+      return <ColorBlindnessView entry={entry} />;
+    case "image_metadata":
+      return <ImageMetadataView entry={entry} />;
+    default:
+      return <GenericTool entry={entry} spec={spec} />;
+  }
 }
 
 function GenericTool(props: { entry: CatalogEntry; spec: ToolSpec }) {
@@ -386,7 +461,10 @@ function InputPanel(props: {
   return (
     <View class="w-full h-full min-h-0 min-w-0 flex-col">
       <PanelHeader title={t(spec.inputLabel)}>
-        {spec.inputKind === "file" || spec.inputKind === "folder" || spec.inputKind === "image" ? (
+        {spec.inputKind === "file" ||
+        spec.inputKind === "folder" ||
+        spec.inputKind === "image" ||
+        usesFilePathInput(id) ? (
           <Btn
             variant="action"
             onPress={() => void chooseInputFile(id)}

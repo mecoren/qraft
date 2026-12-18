@@ -1,0 +1,668 @@
+//! 专用编解码视图：Base64（多模式 / 文件通道 / 预览）与哈希（算法切换 / 文件通道），
+//! 以及证书 / 公钥结构化解析（可复制行、有效期状态、自动解析）。
+
+import { Image, Scroll, Text, View, effect, signal } from "nsh";
+import { Input, ResizablePanel, ResizablePanelGroup, Select } from "nsh/base";
+
+import * as api from "../api";
+import { consumeHandoff, handoff } from "../handoff";
+import { pick, t } from "../i18n";
+import { SendToMenu } from "../send-to-menu";
+import {
+  chooseInputFile,
+  clearInput,
+  copyOutput,
+  copyText,
+  fillSample,
+  runTool,
+  saveOutput,
+  sessionOf,
+  setInput,
+  setParam,
+  toolSpec,
+  usesFilePathInput,
+} from "../tool-session";
+import { Btn, Icon, SmallField, Toggle } from "../ui";
+import { PanelHeader, ToolHeader } from "../workspace-chrome";
+
+interface Row {
+  key?: string;
+  label?: string;
+  value?: string;
+}
+
+function rowLabel(row: Row): string {
+  const label = row.key ?? row.label ?? "";
+  return label.startsWith("tools.") ? t(label) : label;
+}
+
+function RowsList(props: { rows: Row[]; testID?: string }) {
+  return (
+    <View class="w-full flex-col gap-1" testID={props.testID}>
+      <Each of={props.rows} key={(row, index) => `${row.key ?? row.label ?? ""}-${index}`}>
+        {(row) => (
+          <View class="w-full flex-row items-start gap-2 px-2 py-1.5 rounded-[6px] hover:bg-accent">
+            <View class="w-[150px] shrink-0">
+              <Text class="text-[12px] text-muted-foreground">{rowLabel(row())}</Text>
+            </View>
+            <Text class="flex-1 min-w-0 text-[12px] font-mono text-foreground">
+              {row().value ?? ""}
+            </Text>
+            <Btn
+              variant="action"
+              onPress={() => void copyText(row().value ?? "")}
+              class="h-[22px] px-1"
+              accessibilityLabel={t("复制")}
+            >
+              <Icon name="copy" size={12} />
+            </Btn>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+
+function ChoiceSelect(props: {
+  value: string;
+  choices: api.ChoiceSpec[];
+  onChange: (value: string) => void;
+  testID?: string;
+}) {
+  const items = () =>
+    props.choices.map((choice) => ({ value: choice.value, title: pick(choice.zh, choice.en) }));
+  return (
+    <Select
+      items={items()}
+      value={props.value}
+      onChange={({ value }) => {
+        if (value !== null) props.onChange(value);
+      }}
+      testID={props.testID}
+      offset={4}
+      searchable={props.choices.length > 20}
+      searchPlaceholder={pick("搜索…", "Search…")}
+      popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md max-h-[300px]"
+      listClass="flex-col"
+      itemClass="h-7 px-2 rounded-[6px] flex-row items-center text-[12px] text-popover-foreground focus:bg-accent selected:bg-sidebar-accent"
+      trigger={
+        <View class="h-7 min-w-[120px] max-w-[220px] flex-row items-center justify-between gap-2 px-2 rounded-[6px] border border-input bg-card hover:bg-accent">
+          <Text class="text-[12px] text-foreground truncate">
+            {items().find((item) => item.value === props.value)?.title ?? props.value}
+          </Text>
+          <Icon name="chevron-down" size={12} color="muted-foreground" />
+        </View>
+      }
+    />
+  );
+}
+
+function Seg(props: {
+  value: string;
+  options: Array<{ value: string; label: string }>;
+  onChange: (value: string) => void;
+  testIDPrefix: string;
+}) {
+  return (
+    <View class="flex-row items-center h-7 p-[2px] gap-[2px] rounded-[6px] border border-border bg-muted">
+      <Each of={props.options} key={(option) => option.value}>
+        {(option) => {
+          const current = option();
+          const active = () => props.value === current.value;
+          return (
+            <Btn
+              onPress={() => props.onChange(current.value)}
+              testID={`${props.testIDPrefix}-${current.value}`}
+              classList={{ "bg-card border border-card-hover-border": active() }}
+              class="h-6 px-2.5 rounded-[6px] border border-transparent"
+            >
+              <Text
+                class={`text-[12px] ${
+                  active() ? "font-medium text-foreground" : "text-muted-foreground"
+                }`}
+              >
+                {current.label}
+              </Text>
+            </Btn>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}
+
+function Flag(props: {
+  checked: boolean;
+  label: string;
+  onChange: (checked: boolean) => void;
+  testID?: string;
+}) {
+  return (
+    <View class="flex-row items-center gap-1.5" testID={props.testID}>
+      <Toggle checked={props.checked} onChange={props.onChange} label={props.label} />
+      <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
+    </View>
+  );
+}
+
+function useHandoffTool(toolId: string, autoRun: boolean): void {
+  effect(() => {
+    const pending = handoff();
+    if (!pending || pending.toolId !== toolId) return;
+    const timer = setTimeout(() => {
+      const text = consumeHandoff(toolId);
+      if (text !== null) {
+        setInput(toolId, text);
+        if (autoRun) void runTool(toolId, true);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  });
+}
+
+/* ------------------------------- Base64 ------------------------------- */
+
+export function Base64View(props: { entry: api.CatalogEntry }) {
+  const id = "base64_codec";
+  useHandoffTool(id, true);
+  const spec = () => toolSpec(id);
+  const session = () => sessionOf(id);
+  const options = () => spec().options;
+  const modeOption = () => options().find((option) => option.key === "mode");
+  const action = () => session().params.action ?? "decode";
+  const mode = () => session().params.mode ?? "text";
+  const fileish = () => usesFilePathInput(id);
+  const dataUri = () => {
+    const output = session().output.trim();
+    if (output.startsWith("data:image/")) return output;
+    const extra = session().extra as Record<string, unknown> | null;
+    if (extra && typeof extra.dataUri === "string") return extra.dataUri;
+    return "";
+  };
+  const hexCase = () => session().params.hex_case ?? "lower";
+  return (
+    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+      <ToolHeader entry={props.entry} />
+      <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
+        <View class="w-full flex-row flex-wrap items-center gap-2">
+          <Text class="w-20 shrink-0 text-[12px] text-muted-foreground">{pick("方向", "Action")}</Text>
+          <Seg
+            value={action()}
+            options={[
+              { value: "encode", label: pick("编码", "Encode") },
+              { value: "decode", label: pick("解码", "Decode") },
+            ]}
+            onChange={(value) => setParam(id, "action", value)}
+            testIDPrefix="b64-action"
+          />
+          <Text class="text-[12px] text-muted-foreground">{pick("模式", "Mode")}</Text>
+          <ChoiceSelect
+            value={mode()}
+            choices={modeOption()?.choices ?? []}
+            onChange={(value) => setParam(id, "mode", value)}
+            testID="b64-mode"
+          />
+          <If when={mode() === "hex"}>
+            <ChoiceSelect
+              value={hexCase()}
+              choices={
+                options().find((option) => option.key === "hex_case")?.choices ?? []
+              }
+              onChange={(value) => setParam(id, "hex_case", value)}
+              testID="b64-hex-case"
+            />
+          </If>
+        </View>
+        <View class="w-full flex-row flex-wrap items-center gap-x-3 gap-y-1.5">
+          <Flag
+            checked={session().params.url_safe === "true"}
+            label={pick("URL 安全", "URL safe")}
+            onChange={(checked) => setParam(id, "url_safe", checked ? "true" : "false")}
+          />
+          <Flag
+            checked={session().params.strict === "true"}
+            label={pick("严格模式", "Strict")}
+            onChange={(checked) => setParam(id, "strict", checked ? "true" : "false")}
+          />
+          <If when={["binary", "image", "audio", "video", "pdf"].includes(mode())}>
+            <Flag
+              checked={session().params.data_url !== "false"}
+              label={pick("Data URL 前缀", "Data URL prefix")}
+              onChange={(checked) => setParam(id, "data_url", checked ? "true" : "false")}
+            />
+          </If>
+          <View class="flex-1" />
+          <Btn
+            variant="primary"
+            onPress={() => void runTool(id)}
+            disabled={session().running}
+            class="h-7 px-3"
+            testID="b64-run"
+          >
+            <Icon name="play" size={12} color="primary-foreground" />
+            <Text class="text-[12px] text-primary-foreground">{pick("执行", "Run")}</Text>
+          </Btn>
+          <Btn variant="ghost" onPress={() => fillSample(id)} class="h-7 px-2" testID="b64-sample">
+            <Text class="text-[12px] text-foreground">{pick("样例", "Sample")}</Text>
+          </Btn>
+          <Btn variant="ghost" onPress={() => clearInput(id)} class="h-7 px-2">
+            <Text class="text-[12px] text-foreground">{pick("清空", "Clear")}</Text>
+          </Btn>
+        </View>
+      </View>
+      <ResizablePanelGroup
+        axis="horizontal"
+        class="flex-1 min-h-0 w-full flex-row"
+        handleClass="w-[2px] bg-border"
+        handleAccessibilityLabel={t("调整分栏")}
+      >
+        <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
+          <PanelHeader title={fileish() ? pick("文件路径", "File path") : pick("输入", "Input")}>
+            <If when={fileish()}>
+              <Btn
+                variant="action"
+                onPress={() => void chooseInputFile(id)}
+                class="h-[22px] px-1.5"
+                testID="b64-pick-input"
+              >
+                <Icon name="folder-open" size={12} />
+                <Text class="text-[12px] text-muted-foreground">
+                  {pick("选择文件", "Choose file")}
+                </Text>
+              </Btn>
+            </If>
+            <Text class="text-[11px] font-mono text-muted-foreground">
+              {`${Array.from(session().input).length}`}
+            </Text>
+          </PanelHeader>
+          <View class="flex-1 min-h-0 w-full p-1.5">
+            <Input
+              multiline
+              value={session().input}
+              onChange={({ value }) => setInput(id, value)}
+              onSubmit={() => void runTool(id)}
+              placeholder={pick("输入文本或 Base64…", "Enter text or Base64…")}
+              testID="b64-input"
+              class={`w-full h-full p-2.5 rounded-[6px] border border-input bg-card ${
+                fileish() ? "" : "font-mono"
+              } text-[12px] text-foreground placeholder:text-muted-foreground caret-primary`}
+            />
+          </View>
+        </ResizablePanel>
+        <ResizablePanel class="min-w-0 min-h-0 flex-col">
+          <PanelHeader title={pick("结果", "Result")}>
+            <SendToMenu id={id} text={() => session().output} />
+            <Btn
+              variant="action"
+              onPress={() => void saveOutput(id)}
+              class="h-[22px] px-1.5"
+              testID="b64-save-output"
+            >
+              <Icon name="save" size={12} />
+              <Text class="text-[12px] text-muted-foreground">{t("保存结果")}</Text>
+            </Btn>
+            <Btn
+              variant="action"
+              onPress={() => void copyOutput(id)}
+              class="h-[22px] px-1.5"
+              testID="b64-copy-output"
+            >
+              <Icon name="copy" size={12} />
+              <Text class="text-[12px] text-muted-foreground">{t("复制结果")}</Text>
+            </Btn>
+          </PanelHeader>
+          <If when={session().error !== null}>
+            <Text
+              class="shrink-0 text-[12px] text-destructive px-3 py-1.5 border-b border-border"
+              testID="b64-error"
+            >
+              {`${t("错误")}: ${session().error ?? ""}`}
+            </Text>
+          </If>
+          <If when={dataUri() !== ""}>
+            <View
+              class="h-[220px] shrink-0 w-full flex-col items-center justify-center gap-1 p-2 border-b border-border bg-muted"
+              testID="b64-preview"
+            >
+              <Image
+                src={dataUri()}
+                style={{ width: 168, height: 168 }}
+                class="rounded-[6px]"
+              />
+              <Text class="text-[11px] font-mono text-muted-foreground">
+                {`${pick("二进制预览", "Binary preview")} · ${Array.from(session().output).length} ${pick("字符", "chars")}`}
+              </Text>
+            </View>
+          </If>
+          <View class="flex-1 min-h-0 w-full p-1.5">
+            <Input
+              multiline
+              readonly
+              value={
+                session().running
+                  ? pick("运行中…", "Running…")
+                  : session().output
+              }
+              placeholder={pick("结果会显示在这里", "Result appears here")}
+              testID="b64-output"
+              class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"
+            />
+          </View>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </View>
+  );
+}
+
+/* ------------------------------- 哈希 ------------------------------- */
+
+export function HashView(props: { entry: api.CatalogEntry }) {
+  const id = "hash_calculator";
+  useHandoffTool(id, false);
+  const spec = () => toolSpec(id);
+  const session = () => sessionOf(id);
+  const algOption = () => spec().options.find((option) => option.key === "algorithm");
+  const algorithm = () => session().params.algorithm ?? "sha256";
+  const source = () => session().params.source ?? "text";
+  const setAlgorithm = (value: string) => {
+    setParam(id, "algorithm", value);
+    if (session().input.trim() !== "") void runTool(id);
+  };
+  const setSource = (value: string) => {
+    setParam(id, "source", value);
+    if (session().input.trim() !== "") void runTool(id);
+  };
+  return (
+    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+      <ToolHeader entry={props.entry} />
+      <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
+        <View class="w-full flex-row flex-wrap items-center gap-2">
+          <Text class="w-20 shrink-0 text-[12px] text-muted-foreground">
+            {pick("算法", "Algorithm")}
+          </Text>
+          <Each of={algOption()?.choices ?? []} key={(choice) => choice.value}>
+            {(choice) => {
+              const item = choice();
+              const active = () => algorithm() === item.value;
+              return (
+                <Btn
+                  onPress={() => setAlgorithm(item.value)}
+                  testID={`hash-alg-${item.value}`}
+                  classList={{
+                    "border-card-hover-border bg-sidebar-accent": active(),
+                    "border-border": !active(),
+                  }}
+                  class="h-7 px-2.5 rounded-[6px] border"
+                >
+                  <Text
+                    class={`text-[12px] ${
+                      active() ? "font-medium text-foreground" : "text-ink-2"
+                    }`}
+                  >
+                    {pick(item.zh, item.en)}
+                  </Text>
+                </Btn>
+              );
+            }}
+          </Each>
+          <View class="flex-1" />
+          <Seg
+            value={source()}
+            options={[
+              { value: "text", label: pick("文本", "Text") },
+              { value: "file", label: pick("文件", "File") },
+            ]}
+            onChange={setSource}
+            testIDPrefix="hash-source"
+          />
+        </View>
+        <View class="w-full flex-row items-center gap-2">
+          <Btn
+            variant="primary"
+            onPress={() => void runTool(id)}
+            disabled={session().running}
+            class="h-7 px-3"
+            testID="hash-run"
+          >
+            <Icon name="play" size={12} color="primary-foreground" />
+            <Text class="text-[12px] text-primary-foreground">{pick("计算", "Compute")}</Text>
+          </Btn>
+          <Btn variant="ghost" onPress={() => fillSample(id)} class="h-7 px-2" testID="hash-sample">
+            <Text class="text-[12px] text-foreground">{pick("样例", "Sample")}</Text>
+          </Btn>
+          <Btn variant="ghost" onPress={() => clearInput(id)} class="h-7 px-2">
+            <Text class="text-[12px] text-foreground">{pick("清空", "Clear")}</Text>
+          </Btn>
+          <View class="flex-1" />
+          <Text class="text-[12px] font-mono text-muted-foreground">
+            {session().error
+              ? `${t("错误")}: ${session().error}`
+              : session().elapsedMs > 0
+                ? `${session().elapsedMs.toFixed(2)} ms`
+                : pick("就绪", "Ready")}
+          </Text>
+        </View>
+      </View>
+      <View class="flex-1 min-h-0 w-full flex-col gap-2 p-3">
+        <View class="w-full flex-row items-center gap-2">
+          <Text class="w-20 shrink-0 text-[12px] text-muted-foreground">
+            {source() === "file" ? pick("文件路径", "File path") : pick("文本", "Text")}
+          </Text>
+          <If when={source() === "file"}>
+            <SmallField
+              value={session().input}
+              onChange={(value) => setInput(id, value)}
+              placeholder={pick("文件路径", "File path")}
+              class="flex-1 font-mono"
+              testID="hash-input"
+            />
+            <Btn
+              variant="action"
+              onPress={() => void chooseInputFile(id)}
+              class="h-7 px-2"
+              testID="hash-pick"
+            >
+              <Icon name="folder-open" size={13} />
+              <Text class="text-[12px] text-foreground">{pick("选择文件", "Choose file")}</Text>
+            </Btn>
+          </If>
+        </View>
+        <If when={source() === "text"}>
+          <View class="flex-1 min-h-0 w-full">
+            <Input
+              multiline
+              value={session().input}
+              onChange={({ value }) => setInput(id, value)}
+              onSubmit={() => void runTool(id)}
+              placeholder={pick("输入要计算哈希的文本…", "Enter text to hash…")}
+              testID="hash-input"
+              class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
+            />
+          </View>
+        </If>
+        <View class="shrink-0 w-full flex-col gap-2 rounded-[10px] border border-border bg-background p-3">
+          <View class="w-full flex-row items-center gap-2">
+            <Text class="text-[12px] font-medium text-foreground">
+              {`${algorithm().toUpperCase()} ${pick("摘要", "digest")}`}
+            </Text>
+            <View class="flex-1" />
+            <Btn
+              variant="action"
+              onPress={() => void copyOutput(id)}
+              class="h-[22px] px-1.5"
+              testID="hash-copy"
+            >
+              <Icon name="copy" size={12} />
+              <Text class="text-[12px] text-muted-foreground">{pick("复制", "Copy")}</Text>
+            </Btn>
+          </View>
+          <Input
+            multiline
+            readonly
+            value={session().output}
+            placeholder={pick("哈希值会显示在这里", "Hash appears here")}
+            testID="hash-output"
+            class="w-full h-[84px] p-2 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground"
+          />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/* ------------------------------- 证书 / 公钥解析 ------------------------------- */
+
+function StructuredKeyView(props: {
+  entry: api.CatalogEntry;
+  toolId: "certificate_decoder" | "public_key_decoder";
+}) {
+  const id = props.toolId;
+  useHandoffTool(id, true);
+  const spec = () => toolSpec(id);
+  const session = () => sessionOf(id);
+  const extra = () => (session().extra as Record<string, unknown> | null) ?? {};
+  const rows = () => (extra().rows as Row[] | undefined) ?? [];
+  const validity = () => String(extra().validity ?? "unknown");
+  const days = () => {
+    const value = extra().daysRemaining;
+    return typeof value === "number" ? value : null;
+  };
+  const isCert = id === "certificate_decoder";
+  let autoTimer: ReturnType<typeof setTimeout> | null = null;
+  const updateInput = (value: string) => {
+    setInput(id, value);
+    if (autoTimer) clearTimeout(autoTimer);
+    if (value.trim() === "") return;
+    autoTimer = setTimeout(() => {
+      autoTimer = null;
+      void runTool(id, true);
+    }, 320);
+  };
+  const validityLabel = () => {
+    if (validity() === "valid") return pick("有效", "Valid");
+    if (validity() === "expired") return pick("已过期", "Expired");
+    if (validity() === "not_yet_valid") return pick("尚未生效", "Not yet valid");
+    return pick("未知", "Unknown");
+  };
+  return (
+    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+      <ToolHeader entry={props.entry} />
+      <View class="shrink-0 w-full flex-row flex-wrap items-center gap-2 px-3 py-2 border-b border-border">
+        <Btn
+          variant="primary"
+          onPress={() => void runTool(id)}
+          disabled={session().running}
+          class="h-7 px-3"
+          testID={`${isCert ? "cert" : "pubkey"}-run`}
+        >
+          <Icon name="play" size={12} color="primary-foreground" />
+          <Text class="text-[12px] text-primary-foreground">{pick("解析", "Parse")}</Text>
+        </Btn>
+        <Btn
+          variant="ghost"
+          onPress={() => fillSample(id)}
+          class="h-7 px-2"
+          testID={`${isCert ? "cert" : "pubkey"}-sample`}
+        >
+          <Text class="text-[12px] text-foreground">{pick("样例", "Sample")}</Text>
+        </Btn>
+        <Btn variant="ghost" onPress={() => clearInput(id)} class="h-7 px-2">
+          <Text class="text-[12px] text-foreground">{pick("清空", "Clear")}</Text>
+        </Btn>
+        <If when={isCert && session().output !== "" && session().error === null}>
+          <View
+            class="h-6 px-2 items-center justify-center rounded-[6px] border border-border"
+            testID="cert-status"
+          >
+            <Text
+              class={`text-[11px] ${
+                validity() === "valid"
+                  ? "text-success"
+                  : validity() === "expired"
+                    ? "text-destructive"
+                    : "text-warning"
+              }`}
+            >
+              {`${validityLabel()}${days() !== null ? ` · ${days()} ${pick("天", "days")}` : ""}`}
+            </Text>
+          </View>
+        </If>
+        <View class="flex-1" />
+        <Btn
+          variant="action"
+          onPress={() => void copyText(String(extra().report ?? session().output))}
+          class="h-7 px-2"
+          testID={`${isCert ? "cert" : "pubkey"}-copy-report`}
+        >
+          <Icon name="copy" size={12} />
+          <Text class="text-[12px] text-muted-foreground">
+            {pick("复制报告", "Copy report")}
+          </Text>
+        </Btn>
+      </View>
+      <If when={session().error !== null}>
+        <Text
+          class="shrink-0 text-[12px] text-destructive px-3 py-1.5 border-b border-border"
+          testID={`${isCert ? "cert" : "pubkey"}-error`}
+        >
+          {`${t("错误")}: ${session().error ?? ""}`}
+        </Text>
+      </If>
+      <ResizablePanelGroup
+        axis="horizontal"
+        class="flex-1 min-h-0 w-full flex-row"
+        handleClass="w-[2px] bg-border"
+        handleAccessibilityLabel={t("调整分栏")}
+      >
+        <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
+          <PanelHeader title={pick(isCert ? "证书 PEM / DER" : "公钥 / 私钥 PEM", isCert ? "Certificate PEM / DER" : "Public / private key PEM")}>
+            <Text class="text-[11px] font-mono text-muted-foreground">
+              {`${Array.from(session().input).length}`}
+            </Text>
+          </PanelHeader>
+          <View class="flex-1 min-h-0 w-full p-1.5">
+            <Input
+              multiline
+              value={session().input}
+              onChange={({ value }) => updateInput(value)}
+              placeholder={spec().placeholder}
+              testID={`${isCert ? "cert" : "pubkey"}-input`}
+              class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
+            />
+          </View>
+        </ResizablePanel>
+        <ResizablePanel class="min-w-0 min-h-0 flex-col">
+          <PanelHeader title={pick("解析结果", "Parsed fields")}>
+            <Text class="text-[11px] font-mono text-muted-foreground">
+              {`${rows().length} ${pick("项", "fields")}`}
+            </Text>
+          </PanelHeader>
+          <Scroll class="flex-1 min-h-0 w-full">
+            <View class="w-full p-2">
+              <If
+                when={rows().length > 0}
+                else={
+                  <View class="w-full h-[200px] items-center justify-center">
+                    <Text class="text-[12px] text-muted-foreground">
+                      {pick("粘贴内容后自动解析，或点击解析。", "Paste content to parse automatically, or press Parse.")}
+                    </Text>
+                  </View>
+                }
+              >
+                <RowsList rows={rows()} testID={`${isCert ? "cert" : "pubkey"}-rows`} />
+              </If>
+            </View>
+          </Scroll>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </View>
+  );
+}
+
+export function CertificateView(props: { entry: api.CatalogEntry }) {
+  return <StructuredKeyView entry={props.entry} toolId="certificate_decoder" />;
+}
+
+export function PublicKeyView(props: { entry: api.CatalogEntry }) {
+  return <StructuredKeyView entry={props.entry} toolId="public_key_decoder" />;
+}

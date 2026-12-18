@@ -1,11 +1,11 @@
 //! 工作区共享控件：工具头、文档标签条、工具栏、紧凑动作按钮、状态栏与关闭确认条。
 
 import { Text, View, type JSX } from "nsh";
-import { Button } from "nsh/base";
+import { Button, ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
 
 import type { CatalogEntry } from "./api";
 import { displayDescription, displayName } from "./catalog";
-import { t, tFmt } from "./i18n";
+import { pick, t, tFmt } from "./i18n";
 import {
   isFavorite,
   requestPopout,
@@ -56,59 +56,151 @@ export interface TabItem {
   id: number;
   title: string;
   dirty?: boolean;
+  pinned?: boolean;
+  icon?: string;
 }
 
-/** 文档标签条：点击切换、可选关闭按钮、脏标记圆点。 */
+/** 文档标签条：点击切换、关闭按钮、脏标记、固定徽标、右键菜单（固定/重命名/移动/关闭）与中键关闭。 */
 export function TabStrip(props: {
   tabs: TabItem[];
   active: number;
   onSelect: (id: number) => void;
   onClose?: (id: number) => void;
+  onTogglePin?: (id: number) => void;
+  onRename?: (id: number) => void;
+  onMove?: (id: number, direction: -1 | 1) => void;
 }) {
   return (
     <View class="h-[34px] shrink-0 w-full flex-row items-center gap-[2px] px-2 border-b border-border bg-muted">
       <Each of={props.tabs} key={(tab) => tab.id}>
-        {(tab) => (
-          <View
-            class={`h-7 min-w-0 max-w-[220px] flex-row items-center gap-1 rounded-[6px] border ${
-              props.active === tab().id
-                ? "border-card-hover-border bg-sidebar-accent text-foreground"
-                : "border-transparent text-muted-foreground"
-            } hover:bg-accent transition-colors`}
-            style={{ transitionDuration: motionMs(167) }}
-            onPress={() => props.onSelect(tab().id)}
-            accessibilityLabel={tab().title}
-          >
+        {(tab) => {
+          const index = () => props.tabs.findIndex((item) => item.id === tab().id);
+          const body = (
             <View
-              class={`flex-1 min-w-0 flex-row items-center gap-1 pl-1.5 ${
-                props.onClose ? "pr-0.5" : "pr-1.5"
-              }`}
+              class={`h-7 min-w-0 max-w-[220px] flex-row items-center gap-1 rounded-[6px] border ${
+                props.active === tab().id
+                  ? "border-card-hover-border bg-sidebar-accent text-foreground"
+                  : "border-transparent text-muted-foreground"
+              } hover:bg-accent transition-colors`}
+              style={{ transitionDuration: motionMs(167) }}
+              onPress={() => props.onSelect(tab().id)}
+              onAuxClick={(event) => {
+                if (event.button === "middle") props.onClose?.(tab().id);
+              }}
+              accessibilityLabel={tab().title}
+              testID={`tab-item-${index()}`}
             >
-              <Text
-                class={`text-[12px] truncate ${
-                  props.active === tab().id
-                    ? "font-medium text-foreground"
-                    : "text-muted-foreground"
-                }`}
+              {tab().icon ? (
+                <Icon name={tab().icon ?? ""} size={12} color="muted-foreground" />
+              ) : null}
+              <View
+                class={`flex-1 min-w-0 flex-row items-center gap-1 ${
+                  tab().icon ? "" : "pl-1.5"
+                } ${props.onClose ? "pr-0.5" : "pr-1.5"}`}
               >
-                {tab().title}
-              </Text>
-              {tab().dirty ? <View class="size-1.5 shrink-0 rounded-full bg-primary" /> : null}
+                <Text
+                  class={`text-[12px] truncate ${
+                    props.active === tab().id
+                      ? "font-medium text-foreground"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  {tab().title}
+                </Text>
+                {tab().pinned ? <Icon name="star" size={10} color="primary" /> : null}
+                {tab().dirty ? <View class="size-1.5 shrink-0 rounded-full bg-primary" /> : null}
+              </View>
+              {props.onClose ? (
+                <Button
+                  onPress={() => props.onClose?.(tab().id)}
+                  accessibilityLabel={t("关闭")}
+                  testID={`tab-close-${index()}`}
+                  class="flex-row items-center justify-center size-5 mr-1 rounded-[6px] hover:bg-accent"
+                >
+                  <Icon name="x" size={12} />
+                </Button>
+              ) : null}
             </View>
-            {props.onClose ? (
-              <Button
-                onPress={() => props.onClose?.(tab().id)}
-                accessibilityLabel={t("关闭")}
-                class="flex-row items-center justify-center size-5 mr-1 rounded-[6px] hover:bg-accent"
-              >
-                <Icon name="x" size={12} />
-              </Button>
-            ) : null}
-          </View>
-        )}
+          );
+          return props.onTogglePin || props.onRename || props.onMove || props.onClose ? (
+            <ContextMenu
+              trigger={body}
+              popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md min-w-[160px]"
+            >
+              <View class="flex-col">
+                {props.onTogglePin ? (
+                  <MenuItem
+                    onSelect={() => props.onTogglePin?.(tab().id)}
+                    class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent"
+                    testID={`tab-ctx-pin-${tab().id}`}
+                  >
+                    <Text class="text-[12px] text-popover-foreground">
+                      {tab().pinned ? pick("取消固定", "Unpin") : pick("固定标签", "Pin tab")}
+                    </Text>
+                  </MenuItem>
+                ) : null}
+                {props.onRename ? (
+                  <MenuItem
+                    onSelect={() => props.onRename?.(tab().id)}
+                    class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent"
+                    testID={`tab-ctx-rename-${tab().id}`}
+                  >
+                    <Text class="text-[12px] text-popover-foreground">
+                      {pick("重命名", "Rename")}
+                    </Text>
+                  </MenuItem>
+                ) : null}
+                {props.onMove ? (
+                  <>
+                    <MenuItem
+                      disabled={index() <= 0 || index() < pinnedCount(props.tabs)}
+                      onSelect={() => props.onMove?.(tab().id, -1)}
+                      class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent disabled:opacity-40"
+                      testID={`tab-ctx-move-left-${tab().id}`}
+                    >
+                      <Text class="text-[12px] text-popover-foreground">
+                        {pick("左移", "Move left")}
+                      </Text>
+                    </MenuItem>
+                    <MenuItem
+                      disabled={index() < 0 || index() >= props.tabs.length - 1}
+                      onSelect={() => props.onMove?.(tab().id, 1)}
+                      class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent disabled:opacity-40"
+                      testID={`tab-ctx-move-right-${tab().id}`}
+                    >
+                      <Text class="text-[12px] text-popover-foreground">
+                        {pick("右移", "Move right")}
+                      </Text>
+                    </MenuItem>
+                  </>
+                ) : null}
+                {props.onClose ? (
+                  <>
+                    <MenuSeparator class="my-1 h-px w-full bg-border" />
+                    <MenuItem
+                      onSelect={() => props.onClose?.(tab().id)}
+                      class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent"
+                      testID={`tab-ctx-close-${tab().id}`}
+                    >
+                      <Text class="text-[12px] text-popover-foreground">
+                        {pick("关闭", "Close")}
+                      </Text>
+                    </MenuItem>
+                  </>
+                ) : null}
+              </View>
+            </ContextMenu>
+          ) : (
+            body
+          );
+        }}
       </Each>
     </View>
   );
+}
+
+function pinnedCount(tabs: TabItem[]): number {
+  return tabs.filter((tab) => tab.pinned).length;
 }
 
 /** 工作区工具栏容器（40 px 高）。 */
@@ -162,7 +254,10 @@ export function CloseConfirmBar(props: {
   onCancel: () => void;
 }) {
   return (
-    <View class="h-10 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-border bg-secondary">
+    <View
+      class="h-10 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-border bg-secondary"
+      testID="close-confirm-bar"
+    >
       <Text class="flex-1 min-w-0 text-[12px] text-foreground truncate">
         {tFmt("是否保存对 {{count}} 的更改？", [props.title])}
       </Text>

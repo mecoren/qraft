@@ -454,6 +454,16 @@ fn body_u64(body: &Value, key: &str) -> u64 {
     body.get(key).and_then(Value::as_u64).unwrap_or(0)
 }
 
+fn file_mtime_ms(path: &Path) -> u64 {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |duration| {
+            u64::try_from(duration.as_millis()).unwrap_or(0)
+        })
+}
+
 /// 异步路由入口：全部跨端请求走 JSON 字符串，返回值同样为 JSON。
 ///
 /// # Errors
@@ -604,6 +614,85 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
             files::write_bytes(Path::new(path), content.as_bytes())?;
             Ok(json!({ "bytes": content.len() }).to_string())
         }
+        "files.read_text_encoded" => {
+            let path = body_str(&body_value, "path").to_owned();
+            let max_bytes = body_u64(&body_value, "maxBytes");
+            let max_bytes = if max_bytes == 0 {
+                workspaces::MAX_EDITOR_BYTES
+            } else {
+                max_bytes
+            };
+            let requested = body_str(&body_value, "encoding").to_owned();
+            let result = blocking(move || -> Result<String, String> {
+                let file = Path::new(&path);
+                let bytes = files::read_bytes(file, max_bytes)?;
+                let encoding = if requested.is_empty() || requested == "auto" {
+                    qraft_runtime::media::text_encoding::detect_encoding(&bytes).to_owned()
+                } else if qraft_runtime::media::text_encoding::is_supported_encoding(&requested) {
+                    requested
+                } else {
+                    return Err(format!("不支持的编码: {requested}"));
+                };
+                let content = qraft_runtime::media::text_encoding::decode_text(&bytes, &encoding);
+                Ok(json!({
+                    "content": content,
+                    "bytes": bytes.len(),
+                    "mtimeMs": file_mtime_ms(file),
+                    "encoding": encoding,
+                })
+                .to_string())
+            })
+            .await
+            .map_err(|error| format!("读取任务中断: {error}"))??;
+            Ok(result)
+        }
+        "files.write_text_encoded" => {
+            let path = body_str(&body_value, "path").to_owned();
+            let content = body_str(&body_value, "content").to_owned();
+            let encoding = body_str(&body_value, "encoding").to_owned();
+            let encoding = if encoding.is_empty() {
+                "utf-8".to_owned()
+            } else {
+                encoding
+            };
+            let expected = body_u64(&body_value, "expectedMtimeMs");
+            let force = body_value
+                .get("force")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let result = blocking(move || -> Result<String, String> {
+                let file = Path::new(&path);
+                if !force && expected > 0 {
+                    let current = file_mtime_ms(file);
+                    if current != expected {
+                        return Err(format!(
+                            "ERR_FILE_MODIFIED: 文件已被外部修改（磁盘 {current}，基准 {expected}）"
+                        ));
+                    }
+                }
+                let bytes = qraft_runtime::media::text_encoding::encode_text(&content, &encoding)
+                    .map_err(|error| error.to_string())?;
+                files::write_bytes(file, &bytes)?;
+                Ok(json!({
+                    "bytes": bytes.len(),
+                    "mtimeMs": file_mtime_ms(file),
+                })
+                .to_string())
+            })
+            .await
+            .map_err(|error| format!("写入任务中断: {error}"))??;
+            Ok(result)
+        }
+        "files.stat" => {
+            let path = Path::new(body_str(&body_value, "path"));
+            let meta = std::fs::metadata(path).ok();
+            Ok(json!({
+                "exists": meta.is_some(),
+                "mtimeMs": file_mtime_ms(path),
+                "bytes": meta.map_or(0, |value| value.len()),
+            })
+            .to_string())
+        }
         "editor.load" => Ok(workspaces::load_editor_workspace().to_string()),
         "editor.save" => {
             workspaces::save_editor_workspace(&body_value)?;
@@ -710,10 +799,13 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
             let tab_id = body_u64(&body_value, "tabId");
             let page = u32::try_from(body_u64(&body_value, "page")).unwrap_or(1);
             let zoom = u16::try_from(body_u64(&body_value, "zoom")).unwrap_or(100);
+            let format = body_str(&body_value, "format").to_owned();
             let path = body_str(&body_value, "path").to_owned();
-            blocking(move || workspaces::pdf_export_page_png(tab_id, page, zoom, Path::new(&path)))
-                .await
-                .map_err(|error| format!("导出任务中断: {error}"))??;
+            blocking(move || {
+                workspaces::pdf_export_page(tab_id, page, zoom, &format, Path::new(&path))
+            })
+            .await
+            .map_err(|error| format!("导出任务中断: {error}"))??;
             Ok("{}".to_owned())
         }
         "pdf.export_text" => {
