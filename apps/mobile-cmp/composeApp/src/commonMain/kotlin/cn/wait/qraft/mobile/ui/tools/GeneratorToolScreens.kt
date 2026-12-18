@@ -31,6 +31,7 @@ import cn.wait.qraft.mobile.core.engines.crc32Hex
 import cn.wait.qraft.mobile.core.engines.hmacHex
 import cn.wait.qraft.mobile.core.engines.nowMillis
 import cn.wait.qraft.mobile.ui.components.OptionChips
+import cn.wait.qraft.mobile.ui.components.rememberComputation
 import kotlinx.coroutines.delay
 import cn.wait.qraft.mobile.ui.components.Switch
 import top.yukonga.miuix.kmp.basic.Text
@@ -39,7 +40,7 @@ import top.yukonga.miuix.kmp.basic.Text
 fun HashToolScreen() {
     var input by remember { mutableStateOf("") }
     var uppercase by remember { mutableStateOf(false) }
-    val rows = remember(input, uppercase) {
+    val rows = rememberComputation(90, input, uppercase) {
         runCatching {
             val data = input.encodeToByteArray()
             val algorithms = listOf("MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512")
@@ -61,8 +62,8 @@ fun HashToolScreen() {
         placeholder = tr("输入要计算哈希的文本", "Text to hash"),
     )
     Spacer(Modifier.height(10.dp))
-    rows.getOrNull()?.let { ResultCard(tr("哈希结果", "Digests"), it) }
-    rows.exceptionOrNull()?.let { ErrorCard(it.message ?: "哈希计算失败") }
+    rows?.getOrNull()?.let { ResultCard(tr("哈希结果", "Digests"), it) }
+    rows?.exceptionOrNull()?.let { ErrorCard(it.message ?: "哈希计算失败") }
 }
 
 @Composable
@@ -362,7 +363,7 @@ fun OtpToolScreen() {
             )
         }
     }
-    LabeledField(tr("Base32 密钥或 otpauth:// URI", "Base32 secret or otpauth:// URI"), secret, { secret = it }, "JBSWY3DPEHPK3PXP")
+    LabeledField(tr("Base32 密钥或 otpauth:// URI", "Base32 secret or otpauth:// URI"), secret, { secret = it }, "JBSWY3DPEHPK3PXP", secret = true)
     val code = result?.getOrNull()
     if (code != null) {
         Spacer(Modifier.height(12.dp))

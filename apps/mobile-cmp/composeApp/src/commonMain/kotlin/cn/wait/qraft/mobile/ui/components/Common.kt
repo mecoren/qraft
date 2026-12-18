@@ -19,9 +19,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +43,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,6 +56,7 @@ import cn.wait.qraft.mobile.core.ToolSpec
 import cn.wait.qraft.mobile.ui.theme.Linear
 import com.moriafly.salt.ui.Card
 import com.moriafly.salt.ui.UnstableSaltUiApi
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
@@ -116,7 +126,7 @@ fun QraftCard(
 ) {
     val base = modifier
         .clip(Linear.PanelShape)
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
     Card(
         modifier = base,
         shape = Linear.PanelShape,
@@ -215,19 +225,18 @@ fun OptionChips(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         options.forEachIndexed { index, option ->
             val selected = index == selectedIndex
             Box(
                 modifier = Modifier
-                    .height(28.dp)
+                    .height(34.dp)
                     .clip(Linear.ChipShape)
                     .background(if (selected) Linear.Surface2 else Color.Transparent)
                     .border(1.dp, if (selected) Linear.HairlineStrong else Linear.Hairline, Linear.ChipShape)
-                    .clickable(role = Role.RadioButton) { onSelect(index) }
-                    .semantics { this.selected = selected }
+                    .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(index) })
                     .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -268,7 +277,12 @@ fun LinearInput(
         textStyle = textStyle.copy(color = Linear.Ink),
         cursorBrush = SolidColor(Linear.AccentInk),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(imeAction = if (singleLine) ImeAction.Done else ImeAction.Default),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.None,
+            autoCorrectEnabled = false,
+            keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
+            imeAction = if (singleLine) ImeAction.Done else ImeAction.Default,
+        ),
         decorationBox = { inner ->
             Box(contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty() && placeholder.isNotEmpty()) {
@@ -363,31 +377,46 @@ fun IconAction(
     contentDescription: String,
     tint: Color = Linear.Ink2,
     modifier: Modifier = Modifier,
+    filled: Boolean = false,
+    selected: Boolean? = null,
 ) {
     Box(
         modifier = modifier
-            .size(36.dp)
+            .size(44.dp)
             .clip(Linear.ChipShape)
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics { this.contentDescription = contentDescription },
+            .semantics {
+                this.contentDescription = contentDescription
+                if (selected != null) this.selected = selected
+            },
         contentAlignment = Alignment.Center,
     ) {
-        QIcon(icon, tint, size = 18.dp)
+        QIcon(icon, tint, size = 18.dp, filled = filled)
     }
 }
 
 @Composable
 fun CopyTextButton(text: String, modifier: Modifier = Modifier, label: String = "") {
     val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1200)
+            copied = false
+        }
+    }
     Row(
         modifier = modifier
             .clip(Linear.ChipShape)
-            .clickable(role = Role.Button) { clipboard.setText(AnnotatedString(text)) }
+            .clickable(enabled = text.isNotEmpty(), role = Role.Button) {
+                clipboard.setText(AnnotatedString(text))
+                copied = true
+            }
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        QIcon(QIconKind.Copy, Linear.AccentInk, size = 14.dp)
+        QIcon(if (copied) QIconKind.Check else QIconKind.Copy, Linear.AccentInk, size = 14.dp)
         if (label.isNotEmpty()) {
             Text(label, style = Linear.Meta, color = Linear.AccentInk)
         }
@@ -450,13 +479,14 @@ fun PageTopBar(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    backDescription: String = "返回",
     actions: (@Composable RowScope.() -> Unit)? = null,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconAction(QIconKind.Back, onBack, "返回")
+        IconAction(QIconKind.Back, onBack, backDescription)
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text(
                 text = title,

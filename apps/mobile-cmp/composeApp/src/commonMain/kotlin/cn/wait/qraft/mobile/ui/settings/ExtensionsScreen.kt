@@ -25,6 +25,7 @@ fun ExtensionsScreen(state: QraftState, strings: Strings) {
         PageTopBar(
             title = strings.t("管理扩展", "Manage Extensions"),
             onBack = { state.back() },
+            backDescription = strings.t("返回", "Back"),
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),

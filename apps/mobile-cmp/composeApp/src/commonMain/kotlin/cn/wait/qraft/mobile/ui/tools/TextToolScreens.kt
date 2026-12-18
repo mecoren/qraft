@@ -41,11 +41,13 @@ import cn.wait.qraft.mobile.core.engines.ListComparer
 import cn.wait.qraft.mobile.core.engines.MarkdownEngine
 import cn.wait.qraft.mobile.core.engines.MdBlock
 import cn.wait.qraft.mobile.core.engines.TextOp
+import cn.wait.qraft.mobile.core.engines.TextStats
 import cn.wait.qraft.mobile.core.engines.applyTextOp
 import cn.wait.qraft.mobile.core.engines.textStats
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.components.Switch
+import cn.wait.qraft.mobile.ui.components.rememberComputation
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
 
@@ -55,10 +57,10 @@ fun TextProcessorToolScreen() {
     var input by remember { mutableStateOf("") }
     var spaceAsPlus by remember { mutableStateOf(false) }
     val ops = TextOp.entries
-    val result = remember(input, op, spaceAsPlus) {
+    val result = rememberComputation(70, input, op, spaceAsPlus) {
         runCatching { applyTextOp(input, ops[op], spaceAsPlus) }
     }
-    val stats = remember(input) { textStats(input) }
+    val stats = rememberComputation(70, input) { textStats(input) } ?: TextStats(0, 0, 0, 0, 0, 0, 0)
     val language = cn.wait.qraft.mobile.core.LocalStrings.current.language
     ToolConfig {
         ConfigLine(tr("操作", "Operation")) {
@@ -100,7 +102,7 @@ fun TextProcessorToolScreen() {
         }
     }
     Spacer(Modifier.height(10.dp))
-    val output = result.getOrNull().orEmpty()
+    val output = result?.getOrNull().orEmpty()
     EditorPanel(
         title = tr("结果", "Result"),
         value = output,
@@ -108,7 +110,7 @@ fun TextProcessorToolScreen() {
         readOnly = true,
         actions = { CopyAction(output) },
     )
-    result.exceptionOrNull()?.let { ErrorCard(it.message ?: "处理失败") }
+    result?.exceptionOrNull()?.let { ErrorCard(it.message ?: "处理失败") }
 }
 
 @Composable
@@ -125,9 +127,10 @@ fun TextCompareToolScreen() {
     var right by remember { mutableStateOf("") }
     var ignoreCase by remember { mutableStateOf(false) }
     var ignoreWhitespace by remember { mutableStateOf(false) }
-    val diff = remember(left, right, ignoreCase, ignoreWhitespace) {
-        DiffEngine.diffLines(left, right, ignoreCase, ignoreWhitespace)
+    val diffResult = rememberComputation(90, left, right, ignoreCase, ignoreWhitespace) {
+        runCatching { DiffEngine.diffLines(left, right, ignoreCase, ignoreWhitespace) }
     }
+    val diff = diffResult?.getOrNull().orEmpty()
     ToolConfig {
         ConfigLine(tr("选项", "Options")) {
             Column {
@@ -152,6 +155,7 @@ fun TextCompareToolScreen() {
         }
         DiffPanel(diff)
     }
+    diffResult?.exceptionOrNull()?.let { ErrorCard(it.message ?: tr("比较失败", "Comparison failed")) }
 }
 
 @Composable
@@ -300,7 +304,7 @@ fun MarkdownToolScreen() {
         mutableStateOf("# Qraft\n\n本地优先的**开发者工具箱**。\n\n- 46 个工具\n- 中英双语\n\n> 数据不离开设备。\n")
     }
     var mode by remember { mutableStateOf(0) }
-    val html = remember(input) { MarkdownEngine.renderHtml(input) }
+    val html = rememberComputation(90, input) { MarkdownEngine.renderHtml(input) } ?: ""
     ToolConfig {
         ConfigLine(tr("视图", "View")) {
             OptionChips(listOf(tr("预览", "Preview"), tr("HTML", "HTML")), mode, onSelect = { mode = it })

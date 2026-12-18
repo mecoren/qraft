@@ -29,6 +29,7 @@ fun ChangelogScreen(state: QraftState, strings: Strings) {
         PageTopBar(
             title = strings.t("更新日志", "Changelog"),
             onBack = { state.back() },
+            backDescription = strings.t("返回", "Back"),
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),

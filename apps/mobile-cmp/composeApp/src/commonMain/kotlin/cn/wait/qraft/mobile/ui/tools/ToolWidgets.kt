@@ -16,12 +16,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import cn.wait.qraft.mobile.core.LocalStrings
@@ -31,6 +40,7 @@ import cn.wait.qraft.mobile.ui.components.QIcon
 import cn.wait.qraft.mobile.ui.components.QIconKind
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.theme.Linear
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
@@ -125,29 +135,47 @@ fun EditorPanel(
 @Composable
 fun CopyAction(text: String) {
     val clipboard = LocalClipboardManager.current
-    Text(
-        text = tr("复制", "Copy"),
-        style = Linear.Meta,
-        color = Linear.AccentInk,
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1200)
+            copied = false
+        }
+    }
+    Row(
         modifier = Modifier
             .clip(Linear.ChipShape)
-            .clickable {
-                if (text.isNotEmpty()) clipboard.setText(AnnotatedString(text))
+            .clickable(enabled = text.isNotEmpty(), role = Role.Button) {
+                clipboard.setText(AnnotatedString(text))
+                copied = true
             }
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-    )
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (copied) {
+            QIcon(QIconKind.Check, Linear.Ok, size = 13.dp)
+            Spacer(Modifier.width(3.dp))
+        }
+        Text(
+            text = if (copied) tr("已复制", "Copied") else tr("复制", "Copy"),
+            style = Linear.Meta,
+            color = if (copied) Linear.Ok else if (text.isNotEmpty()) Linear.AccentInk else Linear.Ink3,
+        )
+    }
 }
 
 @Composable
 fun ClearAction(onClick: () -> Unit) {
+    val description = tr("清空", "Clear")
     QIcon(
         kind = QIconKind.Close,
         tint = Linear.Ink2,
         size = 16.dp,
         modifier = Modifier
             .clip(Linear.ChipShape)
-            .clickable(onClick = onClick)
-            .padding(6.dp),
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description }
+            .padding(8.dp),
     )
 }
 
@@ -164,14 +192,14 @@ fun PrimaryButton(
             .height(44.dp)
             .clip(Linear.CapsuleShape)
             .background(if (enabled) Linear.Accent else Linear.Surface2)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
             style = Linear.BodyMedium,
-            color = if (enabled) Linear.Ink else Linear.Ink3,
+            color = if (enabled) Linear.OnAccent else Linear.Ink3,
         )
     }
 }
@@ -190,7 +218,7 @@ fun SecondaryButton(
             .clip(Linear.CapsuleShape)
             .background(Linear.Surface1)
             .border(1.dp, Linear.Hairline, Linear.CapsuleShape)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -298,7 +326,7 @@ fun ToggleLine(
     onChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = modifier.fillMaxWidth().clickable(role = Role.Switch) { onChange(!checked) }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -308,7 +336,11 @@ fun ToggleLine(
             color = Linear.Ink2,
             modifier = Modifier.weight(1f),
         )
-        cn.wait.qraft.mobile.ui.components.Switch(checked = checked, onCheckedChange = onChange)
+        cn.wait.qraft.mobile.ui.components.Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            modifier = Modifier.semantics { contentDescription = label },
+        )
     }
 }
 
@@ -320,11 +352,11 @@ fun ActionChip(
 ) {
     Box(
         modifier = Modifier
-            .height(28.dp)
+            .height(34.dp)
             .clip(Linear.ChipShape)
             .background(if (selected) Linear.Surface2 else Color.Transparent)
             .border(1.dp, if (selected) Linear.HairlineStrong else Linear.Hairline, Linear.ChipShape)
-            .clickable(onClick = onClick)
+            .selectable(selected = selected, role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {

@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.engines.validateXmlAgainstXsd
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.components.Switch
+import cn.wait.qraft.mobile.ui.components.rememberComputation
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
@@ -32,8 +33,10 @@ fun RegexToolScreen() {
     var dotAll by remember { mutableStateOf(false) }
     var replacement by remember { mutableStateOf("") }
     var showReplace by remember { mutableStateOf(false) }
-    val result = remember(pattern, input, ignoreCase, multiline, dotAll, replacement, showReplace) {
+    val result = rememberComputation(120, pattern, input, ignoreCase, multiline, dotAll, replacement, showReplace) {
         runCatching {
+            if (pattern.isEmpty()) return@runCatching ""
+            require(input.length <= 200_000) { "测试文本过长（上限 200000 字符）" }
             val options = buildSet {
                 if (ignoreCase) add(RegexOption.IGNORE_CASE)
                 if (multiline) add(RegexOption.MULTILINE)
@@ -43,12 +46,13 @@ fun RegexToolScreen() {
             if (showReplace) {
                 "替换结果\n\n" + regex.replace(input, replacement)
             } else {
-                val matches = regex.findAll(input).take(200).toList()
+                val matches = regex.findAll(input).take(201).toList()
+                val shown = matches.take(200)
                 buildString {
-                    append("匹配数: ").append(matches.size)
-                    if (matches.size >= 200) append(" (仅显示前 200 条)")
+                    append("匹配数: ").append(shown.size)
+                    if (matches.size > 200) append("+ (仅显示前 200 条)")
                     append("\n\n")
-                    matches.forEachIndexed { index, match ->
+                    shown.forEachIndexed { index, match ->
                         append("#${index + 1}  [${match.range.first}..${match.range.last}]\n")
                         append(match.value.ifEmpty { "(空匹配)" }).append('\n')
                         if (match.groupValues.size > 1) {
@@ -83,7 +87,7 @@ fun RegexToolScreen() {
         placeholder = "hello@qraft.app",
     )
     Spacer(Modifier.height(12.dp))
-    val output = result.getOrNull().orEmpty()
+    val output = result?.getOrNull().orEmpty()
     QraftCard(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -100,7 +104,7 @@ fun RegexToolScreen() {
             color = if (output.isEmpty()) Linear.Ink2 else Linear.Ink,
         )
     }
-    result.exceptionOrNull()?.let { ErrorCard(it.message ?: "正则无效") }
+    result?.exceptionOrNull()?.let { ErrorCard(it.message ?: "正则无效") }
 }
 
 @Composable

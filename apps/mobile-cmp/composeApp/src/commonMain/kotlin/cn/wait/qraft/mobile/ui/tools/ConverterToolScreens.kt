@@ -40,6 +40,7 @@ import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import cn.wait.qraft.mobile.ui.components.Switch
+import cn.wait.qraft.mobile.ui.components.rememberComputation
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
@@ -47,7 +48,7 @@ fun CronToolScreen() {
     var input by remember { mutableStateOf("*/5 * * * *") }
     var count by remember { mutableStateOf(5) }
     val now = remember { Instant.fromEpochMilliseconds(nowMillis()).toLocalDateTime(TimeZone.currentSystemDefault()) }
-    val result = remember(input, count) { CronParser.parse(input, now, count) }
+    val result = rememberComputation(90, input, count) { CronParser.parse(input, now, count) }
     ConfigCardSimple {
         LabeledField(tr("Cron 表达式", "Cron expression"), input, { input = it }, "*/5 * * * *")
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -64,7 +65,7 @@ fun CronToolScreen() {
             )
         }
     }
-    val cron = result.getOrNull()
+    val cron = result?.getOrNull()
     if (cron != null) {
         ResultCard(tr("解析结果", "Parsed"), listOf(tr("说明", "Description") to cron.description))
         Spacer(Modifier.height(10.dp))
@@ -74,7 +75,7 @@ fun CronToolScreen() {
             copyAll = true,
         )
     }
-    result.exceptionOrNull()?.let { ErrorCard(it.message ?: "Cron 解析失败") }
+    result?.exceptionOrNull()?.let { ErrorCard(it.message ?: "Cron 解析失败") }
 }
 
 @Composable

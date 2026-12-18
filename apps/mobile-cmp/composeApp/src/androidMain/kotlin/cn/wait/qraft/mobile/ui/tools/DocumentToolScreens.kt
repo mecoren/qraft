@@ -564,38 +564,59 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
     var error by remember { mutableStateOf<String?>(null) }
     var inspection by remember { mutableStateOf<PdfInspection?>(null) }
     var showFields by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun failureMessage(throwable: Throwable, meta: PdfInspection?): String = if (meta?.encrypted == true) {
+        strings.t("加密 PDF：仅展示元数据，渲染需要密码。", "Encrypted PDF: metadata is available, rendering requires a password.")
+    } else {
+        throwable.message ?: strings.t("PDF 处理失败", "PDF processing failed")
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
         if (picked != null) {
             uri = picked
             page = 0
             bitmap = null
             error = null
+            message = null
             showFields = false
             inspection = null
-            val bytes = runCatching {
-                context.contentResolver.openInputStream(picked)?.use { it.readBytes() }
-            }.getOrNull()
-            val meta = bytes?.let { PdfInspector.inspect(it).getOrNull() }
-            inspection = meta
-            if (bytes != null) size = bytes.size
-            runCatching {
-                context.contentResolver.openFileDescriptor(picked, "r")?.use { pfd ->
-                    PdfRenderer(pfd).use { renderer -> pageCount = renderer.pageCount }
+            pageCount = 0
+            scope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    val bytes = runCatching {
+                        context.contentResolver.openInputStream(picked)?.use { it.readBytes() }
+                    }.getOrNull()
+                    val meta = bytes?.let { PdfInspector.inspect(it).getOrNull() }
+                    val displayName = runCatching {
+                        context.contentResolver.query(
+                            picked,
+                            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                            null,
+                            null,
+                            null,
+                        )?.use { if (it.moveToFirst()) it.getString(0) else null }
+                    }.getOrNull().orEmpty()
+                    val pagesResult = runCatching {
+                        context.contentResolver.openFileDescriptor(picked, "r")?.use { pfd ->
+                            PdfRenderer(pfd).use { renderer -> renderer.pageCount }
+                        } ?: error("无法打开 PDF 文件")
+                    }
+                    Triple(meta, bytes?.size ?: 0, Triple(displayName, pagesResult, meta?.pageCount ?: 0))
                 }
-                context.contentResolver.query(picked, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                    if (it.moveToFirst()) name = it.getString(0)
-                }
-            }.onFailure {
-                pageCount = meta?.pageCount ?: 0
-                error = if (meta?.encrypted == true) {
-                    strings.t("加密 PDF：仅展示元数据，渲染需要密码。", "Encrypted PDF: metadata is available, rendering requires a password.")
-                } else {
-                    it.message
-                }
+                val meta = loaded.first
+                inspection = meta
+                size = loaded.second
+                name = loaded.third.first
+                pageCount = loaded.third.second.getOrNull() ?: loaded.third.third
+                loaded.third.second.exceptionOrNull()?.let { error = failureMessage(it, meta) }
             }
         }
     }
-    val saver = rememberSaveFile()
+    val saver = rememberSaveFile { ok ->
+        message = if (ok) strings.t("已导出副本", "Copy exported") else strings.t("已取消导出", "Export cancelled")
+    }
     LaunchedEffect(uri, page, zoom) {
         val current = uri ?: return@LaunchedEffect
         runCatching {
@@ -618,11 +639,8 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
                 }
             }
         }.onSuccess { bitmap = it; error = null }.onFailure {
-            error = if (inspection?.encrypted == true) {
-                strings.t("加密 PDF：仅展示元数据，渲染需要密码。", "Encrypted PDF: metadata is available, rendering requires a password.")
-            } else {
-                it.message
-            }
+            bitmap = null
+            error = failureMessage(it, inspection)
         }
     }
 
@@ -636,24 +654,39 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SmallAction("−") { page = (page - 1).coerceAtLeast(0) }
-                Text("${page + 1} / $pageCount", style = Linear.Meta, color = Linear.Ink)
-                SmallAction("+") { page = (page + 1).coerceAtMost((pageCount - 1).coerceAtLeast(0)) }
-                Spacer(Modifier.size(6.dp))
-                OptionChips(listOf("100%", "150%", "200%"), zoom, onSelect = { zoom = it })
-                Spacer(Modifier.size(6.dp))
+                SmallAction("−") { if (page > 0) page -= 1 }
+                Text(
+                    if (pageCount > 0) "${page + 1} / $pageCount" else "— / —",
+                    style = Linear.Meta,
+                    color = Linear.Ink,
+                )
+                SmallAction("+") { if (page < pageCount - 1) page += 1 }
+                Spacer(Modifier.weight(1f))
                 SmallAction(strings.t("导出副本", "Export")) {
-                    context.contentResolver.openInputStream(uri!!)?.use { input ->
-                        saver.save(name.ifEmpty { "document.pdf" }, "application/pdf", input.readBytes())
+                    val current = uri ?: return@SmallAction
+                    scope.launch {
+                        val bytes = withContext(Dispatchers.IO) {
+                            runCatching { context.contentResolver.openInputStream(current)?.use { it.readBytes() } }.getOrNull()
+                        }
+                        if (bytes != null) {
+                            saver.save(name.ifEmpty { "document.pdf" }, "application/pdf", bytes)
+                        } else {
+                            error = strings.t("读取 PDF 失败", "Failed to read PDF")
+                        }
                     }
                 }
             }
+            OptionChips(listOf("100%", "150%", "200%"), zoom, onSelect = { zoom = it })
+            Spacer(Modifier.height(6.dp))
             Text(
-                "${name.ifEmpty { "PDF" }} · %.1f KB".format(size / 1024.0),
+                "${name.ifEmpty { "PDF" }} · " + String.format(java.util.Locale.US, "%.1f KB", size / 1024.0),
                 fontSize = 12.sp,
                 color = Linear.Ink2,
                 modifier = Modifier.padding(bottom = 6.dp),
             )
+            message?.let {
+                Text(it, style = Linear.Caption, color = Linear.AccentInk, modifier = Modifier.padding(bottom = 6.dp))
+            }
             inspection?.let { meta ->
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
@@ -678,11 +711,11 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
                 if (bmp != null) {
                     Image(
                         bitmap = bmp.asImageBitmap(),
-                        contentDescription = "PDF page",
+                        contentDescription = strings.t("PDF 页面", "PDF page"),
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                     )
-                } else if (error == null) {
+                } else if (error == null && pageCount > 0) {
                     Text(strings.t("渲染中…", "Rendering…"), fontSize = 12.sp, color = Linear.Ink2)
                 }
             }

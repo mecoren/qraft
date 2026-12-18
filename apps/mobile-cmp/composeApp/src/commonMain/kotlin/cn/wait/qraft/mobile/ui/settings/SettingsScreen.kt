@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -23,7 +27,9 @@ import cn.wait.qraft.mobile.core.AppLanguage
 import cn.wait.qraft.mobile.core.QraftState
 import cn.wait.qraft.mobile.core.Screen
 import cn.wait.qraft.mobile.core.Strings
+import cn.wait.qraft.mobile.core.TOOL_ONLY_CATALOG
 import cn.wait.qraft.mobile.core.ThemeMode
+import cn.wait.qraft.mobile.ui.components.ConfirmDialog
 import cn.wait.qraft.mobile.ui.components.DividerLine
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.PageTopBar
@@ -39,6 +45,7 @@ fun SettingsScreen(state: QraftState, strings: Strings) {
         PageTopBar(
             title = strings.t("设置", "Settings"),
             onBack = { state.back() },
+            backDescription = strings.t("返回", "Back"),
         )
         SettingsContent(state, strings, embedded = false)
     }
@@ -47,6 +54,7 @@ fun SettingsScreen(state: QraftState, strings: Strings) {
 @Composable
 fun SettingsContent(state: QraftState, strings: Strings, embedded: Boolean) {
     val settings = state.settings
+    var confirm by remember { mutableStateOf<String?>(null) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -95,13 +103,13 @@ fun SettingsContent(state: QraftState, strings: Strings, embedded: Boolean) {
                     title = strings.t("清空最近使用", "Clear recent history"),
                     subtitle = strings.t("${state.recents.size} 条记录", "${state.recents.size} entries"),
                     icon = QIconKind.Trash,
-                ) { state.clearRecents() }
+                ) { confirm = "clear" }
                 DividerLine(startIndent = 30.dp)
                 SettingActionRow(
                     title = strings.t("恢复默认收藏", "Restore default favorites"),
                     subtitle = strings.t("重置为 Base64、JSON、哈希、二维码", "Reset to Base64, JSON, Hash, QR"),
                     icon = QIconKind.Refresh,
-                ) { state.resetFavorites() }
+                ) { confirm = "reset" }
                 DividerLine(startIndent = 30.dp)
                 SettingActionRow(
                     title = strings.t("管理扩展", "Manage extensions"),
@@ -113,7 +121,8 @@ fun SettingsContent(state: QraftState, strings: Strings, embedded: Boolean) {
         item {
             SettingsSectionLabel(strings.t("关于", "About"))
             QraftCard(
-                modifier = Modifier.fillMaxWidth().clickable { state.open(Screen.About) },
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { state.open(Screen.About) },
                 contentPadding = PaddingValues(14.dp),
             ) {
                 Row(
@@ -149,6 +158,30 @@ fun SettingsContent(state: QraftState, strings: Strings, embedded: Boolean) {
             }
         }
     }
+    when (confirm) {
+        "clear" -> ConfirmDialog(
+            title = strings.t("清空最近使用？", "Clear recent history?"),
+            body = strings.t("将移除最近使用记录，收藏与设置不受影响。", "Recent history will be cleared; favorites and settings are kept."),
+            confirmText = strings.t("清空", "Clear"),
+            dismissText = strings.t("取消", "Cancel"),
+            onConfirm = {
+                state.clearRecents()
+                confirm = null
+            },
+            onDismiss = { confirm = null },
+        )
+        "reset" -> ConfirmDialog(
+            title = strings.t("恢复默认收藏？", "Restore default favorites?"),
+            body = strings.t("当前收藏列表将重置为 Base64、JSON、哈希与二维码。", "Your favorites will be reset to Base64, JSON, Hash and QR."),
+            confirmText = strings.t("恢复默认", "Restore"),
+            dismissText = strings.t("取消", "Cancel"),
+            onConfirm = {
+                state.resetFavorites()
+                confirm = null
+            },
+            onDismiss = { confirm = null },
+        )
+    }
 }
 
 /** 身份头：40pt 品牌方块 + 名称 + 工作区副文；不单独放一个大「我的」标题。 */
@@ -172,7 +205,10 @@ private fun WorkspaceIdentity(strings: Strings) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Qraft", style = Linear.Title, color = Linear.Ink)
             Text(
-                text = strings.t("本地优先 · 46 个工具", "Local-first · 46 tools"),
+                text = strings.t(
+                    "本地优先 · ${TOOL_ONLY_CATALOG.size} 个工具",
+                    "Local-first · ${TOOL_ONLY_CATALOG.size} tools",
+                ),
                 style = Linear.MetaSmall,
                 color = Linear.Ink2,
             )

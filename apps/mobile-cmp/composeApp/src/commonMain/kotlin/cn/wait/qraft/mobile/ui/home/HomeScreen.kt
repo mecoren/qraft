@@ -21,18 +21,30 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,6 +53,7 @@ import cn.wait.qraft.mobile.core.CATEGORIES
 import cn.wait.qraft.mobile.core.HomeTab
 import cn.wait.qraft.mobile.core.QraftState
 import cn.wait.qraft.mobile.core.Strings
+import cn.wait.qraft.mobile.core.TOOL_ONLY_CATALOG
 import cn.wait.qraft.mobile.core.ToolCategory
 import cn.wait.qraft.mobile.core.ToolSpec
 import cn.wait.qraft.mobile.core.description
@@ -48,6 +61,7 @@ import cn.wait.qraft.mobile.core.label
 import cn.wait.qraft.mobile.core.name
 import cn.wait.qraft.mobile.core.searchTools
 import cn.wait.qraft.mobile.core.toolById
+import cn.wait.qraft.mobile.ui.components.ConfirmDialog
 import cn.wait.qraft.mobile.ui.components.EmptyState
 import cn.wait.qraft.mobile.ui.components.IconAction
 import cn.wait.qraft.mobile.ui.components.QIcon
@@ -70,19 +84,23 @@ fun HomeScreen(
             HomeTab.Recent -> RecentTab(state, strings, onOpenTool)
             HomeTab.Settings -> SettingsContent(state = state, strings = strings, embedded = true)
         }
-        if (state.query.isBlank()) {
-            BottomBar(
-                selected = state.activeTab,
-                strings = strings,
-                onSelect = { state.activeTab = it },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-        }
+        BottomBar(
+            selected = state.activeTab,
+            strings = strings,
+            onSelect = { tab ->
+                if (tab != HomeTab.Home) state.query = ""
+                state.activeTab = tab
+            },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 }
 
 @Composable
 private fun BrowseTab(state: QraftState, strings: Strings, onOpenTool: (String) -> Unit) {
+    LaunchedEffect(state.query) {
+        if (state.query.isNotBlank()) state.selectedCategory = null
+    }
     val language = state.settings.language
     val favorites = state.favorites.mapNotNull(::toolById)
         .filter { !it.isSpecial && (state.selectedCategory == null || it.category == state.selectedCategory) }
@@ -107,15 +125,18 @@ private fun BrowseTab(state: QraftState, strings: Strings, onOpenTool: (String) 
         item {
             CompactTopBar(
                 strings = strings,
-                onSettings = { state.activeTab = HomeTab.Settings },
+                onSettings = {
+                    state.query = ""
+                    state.activeTab = HomeTab.Settings
+                },
             )
         }
         item {
             PageHeading(
                 title = strings.t("工具箱", "Toolbox"),
                 meta = strings.t(
-                    "46 工具 · 8 分类",
-                    "46 tools · 8 categories",
+                    "${TOOL_ONLY_CATALOG.size} 工具 · ${CATEGORIES.size} 分类",
+                    "${TOOL_ONLY_CATALOG.size} tools · ${CATEGORIES.size} categories",
                 ),
             )
         }
@@ -252,10 +273,11 @@ private fun PageHeading(title: String, meta: String) {
 @Composable
 private fun SearchField(state: QraftState) {
     val language = state.settings.language
+    val focusManager = LocalFocusManager.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(38.dp)
+            .height(40.dp)
             .clip(Linear.ChipShape)
             .background(Linear.Surface1)
             .border(1.dp, Linear.Hairline, Linear.ChipShape)
@@ -284,15 +306,25 @@ private fun SearchField(state: QraftState) {
                 singleLine = true,
                 textStyle = Linear.Body.copy(color = Linear.Ink),
                 cursorBrush = SolidColor(Linear.AccentInk),
+                keyboardOptions = KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    imeAction = ImeAction.Search,
+                ),
+                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
         if (state.query.isNotEmpty()) {
+            val clearDescription = if (language == AppLanguage.En) "Clear search" else "清空搜索"
             QIcon(
                 kind = QIconKind.Close,
                 tint = Linear.Ink2,
                 size = 16.dp,
-                modifier = Modifier.clickable { state.query = "" }.padding(2.dp),
+                modifier = Modifier
+                    .clip(Linear.ChipShape)
+                    .clickable(role = Role.Button) { state.query = "" }
+                    .semantics { contentDescription = clearDescription }
+                    .padding(7.dp),
             )
         }
     }
@@ -304,6 +336,7 @@ private fun CategoryFilter(state: QraftState, strings: Strings) {
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
+            .selectableGroup()
             .padding(top = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -326,12 +359,11 @@ private fun CategoryFilter(state: QraftState, strings: Strings) {
 private fun FilterChip(text: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .height(28.dp)
+            .height(34.dp)
             .clip(Linear.ChipShape)
             .background(if (selected) Linear.Surface2 else Color.Transparent)
             .border(1.dp, if (selected) Linear.HairlineStrong else Linear.Hairline, Linear.ChipShape)
-            .clickable(role = Role.RadioButton, onClick = onClick)
-            .semantics { this.selected = selected }
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -372,6 +404,7 @@ private fun ToolRow(
     favorite: Boolean,
     meta: String?,
     onClick: () -> Unit,
+    onToggleFavorite: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -399,7 +432,20 @@ private fun ToolRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (meta != null) {
+        if (onToggleFavorite != null) {
+            IconAction(
+                icon = QIconKind.Star,
+                onClick = onToggleFavorite,
+                contentDescription = if (favorite) {
+                    if (language == AppLanguage.En) "Remove favorite" else "取消收藏"
+                } else {
+                    if (language == AppLanguage.En) "Add favorite" else "收藏"
+                },
+                tint = if (favorite) Linear.AccentInk else Linear.Ink2,
+                filled = favorite,
+                selected = favorite,
+            )
+        } else if (meta != null) {
             Text(meta, style = Linear.MetaSmall, color = Linear.Ink3, maxLines = 1)
         } else if (favorite) {
             QIcon(QIconKind.Star, Linear.Ink2, size = 14.dp, filled = true)
@@ -437,6 +483,7 @@ private fun FavoritesTab(state: QraftState, strings: Strings, onOpenTool: (Strin
                     favorite = true,
                     meta = null,
                     onClick = { onOpenTool(tool.id) },
+                    onToggleFavorite = { state.toggleFavorite(tool.id) },
                 )
             }
         }
@@ -445,6 +492,7 @@ private fun FavoritesTab(state: QraftState, strings: Strings, onOpenTool: (Strin
 
 @Composable
 private fun RecentTab(state: QraftState, strings: Strings, onOpenTool: (String) -> Unit) {
+    var confirmClear by remember { mutableStateOf(false) }
     val recent = state.recents.mapNotNull(::toolById).filter { !it.isSpecial }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -486,12 +534,25 @@ private fun RecentTab(state: QraftState, strings: Strings, onOpenTool: (String) 
                         color = Linear.Urgent,
                         modifier = Modifier
                             .clip(Linear.ChipShape)
-                            .clickable { state.clearRecents() }
+                            .clickable(role = Role.Button) { confirmClear = true }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     )
                 }
             }
         }
+    }
+    if (confirmClear) {
+        ConfirmDialog(
+            title = strings.t("清空最近使用？", "Clear recent history?"),
+            body = strings.t("将移除最近使用记录，收藏与设置不受影响。", "Recent history will be cleared; favorites and settings are kept."),
+            confirmText = strings.t("清空", "Clear"),
+            dismissText = strings.t("取消", "Cancel"),
+            onConfirm = {
+                state.clearRecents()
+                confirmClear = false
+            },
+            onDismiss = { confirmClear = false },
+        )
     }
 }
 
@@ -517,12 +578,13 @@ private fun BottomBar(
             modifier = Modifier
                 .widthIn(max = 248.dp)
                 .fillMaxWidth()
-                .height(54.dp)
-                .shadow(14.dp, RoundedCornerShape(27.dp), clip = false)
-                .clip(RoundedCornerShape(27.dp))
-                .background(Linear.Surface1.copy(alpha = 0.70f))
-                .border(1.dp, Linear.Hairline, RoundedCornerShape(27.dp))
-                .padding(horizontal = 5.dp),
+                .height(58.dp)
+                .shadow(14.dp, RoundedCornerShape(29.dp), clip = false)
+                .clip(RoundedCornerShape(29.dp))
+                .background(Linear.Surface1.copy(alpha = 0.94f))
+                .border(1.dp, Linear.Hairline, RoundedCornerShape(29.dp))
+                .padding(horizontal = 5.dp)
+                .selectableGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
@@ -531,11 +593,10 @@ private fun BottomBar(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .height(42.dp)
+                        .height(46.dp)
                         .clip(Linear.CapsuleShape)
                         .background(if (active) Linear.Selected else Color.Transparent)
-                        .clickable(role = Role.Tab) { onSelect(tab) }
-                        .semantics { this.selected = active },
+                        .selectable(selected = active, role = Role.Tab) { onSelect(tab) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
