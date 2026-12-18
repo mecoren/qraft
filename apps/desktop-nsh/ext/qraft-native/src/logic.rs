@@ -16,10 +16,13 @@ pub mod hmac;
 pub mod html_codec;
 #[path = "../../../../desktop-gpui/src/logic/image_meta.rs"]
 pub mod image_meta;
+pub mod ip;
 #[path = "../../../../desktop-gpui/src/logic/ipv4.rs"]
 pub mod ipv4;
 #[path = "../../../../desktop-gpui/src/logic/json_csv.rs"]
 pub mod json_csv;
+#[path = "../../../../desktop-gpui/src/logic/json_entity.rs"]
+pub mod json_entity;
 #[path = "../../../../desktop-gpui/src/logic/json_formats.rs"]
 pub mod json_formats;
 #[path = "../../../../desktop-gpui/src/logic/list_compare.rs"]
@@ -52,6 +55,8 @@ pub mod pdf_form;
 pub mod pdf_overlay;
 #[path = "../../../../desktop-gpui/src/logic/pdf_render.rs"]
 pub mod pdf_render;
+#[path = "../../../../desktop-gpui/src/logic/regex_lab.rs"]
+pub mod regex_lab;
 #[path = "../../../../desktop-gpui/src/logic/sql_fmt.rs"]
 pub mod sql_fmt;
 #[path = "../../../../desktop-rune/src/logic/text_ops.rs"]

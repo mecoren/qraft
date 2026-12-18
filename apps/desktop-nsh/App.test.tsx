@@ -47,6 +47,10 @@ test("sidebar expands categories and opens tools", async () => {
   await app.waitFor("id:tool-run");
   expect(app.shows("id:tool-input")).toBe(true);
   expect(app.shows("id:tool-output")).toBe(true);
+  // 折叠回初始态：测试共用隔离 preferences 文件，避免展开的分类把后续用例的分类行挤出可视区。
+  await app.press("id:sidebar-category-encoder");
+  await app.waitUntil(() => !app.shows("id:sidebar-tool-base64_codec"));
+  await new Promise((resolve) => setTimeout(resolve, 120));
 });
 
 test("settings switches language and theme then restores defaults", async () => {
@@ -54,9 +58,14 @@ test("settings switches language and theme then restores defaults", async () => 
   await app.keyboard.press("ctrl+,");
   await app.waitFor("id:settings-nav-font");
   await app.press("id:settings-nav-font");
+  expect(app.shows("id:font-ui-select-trigger")).toBe(true);
+  expect(app.shows("id:font-size-standard")).toBe(true);
+
+  await app.press("id:settings-nav-general");
+  await app.waitFor("id:language-en");
   await app.press("id:language-en");
   await app.waitFor("text:Settings");
-  expect(app.texts()).toContain("Preview");
+  expect(app.texts()).toContain("Max history entries");
 
   await app.press("id:settings-nav-theme");
   await app.press("id:theme-mode-dark");
@@ -64,7 +73,7 @@ test("settings switches language and theme then restores defaults", async () => 
   await app.press("id:theme-mode-light");
   await app.waitUntil(() => (app.viewStyle("id:app-root")?.backgroundColor ?? "").startsWith("#f7f8fa"));
 
-  await app.press("id:settings-nav-font");
+  await app.press("id:settings-nav-general");
   await app.press("id:language-zh");
   await app.waitFor("text:设置");
   await app.keyboard.press("escape");
@@ -73,9 +82,11 @@ test("settings switches language and theme then restores defaults", async () => 
 
 test("markdown workspace switches modes, toggles outline and renames", async () => {
   const app = await open("./App.tsx", DESKTOP);
-  await app.press("id:sidebar-category-text");
-  await app.waitFor("id:sidebar-tool-markdown_editor");
-  await app.press("id:sidebar-tool-markdown_editor");
+  await app.keyboard.press("ctrl+k");
+  await app.waitFor("id:palette-input");
+  await app.type("id:palette-input", "markdown");
+  await app.waitFor("id:palette-item-markdown_editor");
+  await app.press("id:palette-item-markdown_editor");
   await app.waitFor("id:markdown-preview");
   expect(app.shows("id:markdown-source")).toBe(true);
   expect(app.shows("id:markdown-outline")).toBe(true);
@@ -152,7 +163,56 @@ test("extensions and about pages open", async () => {
   await app.waitFor("id:extensions-page");
   await app.press("id:sidebar-about");
   await app.waitFor("id:overlay-scrim");
-  expect(app.texts()).toContain("关于");
+  await app.waitFor("id:about-nav-info");
+  await app.press("id:about-nav-changelog");
+  await app.waitFor("id:changelog-0.3.8");
+  await app.press("id:about-nav-licenses");
+  await app.waitUntil(() => app.texts().includes("Native Shell (nsh)"));
+  await app.press("id:about-nav-components");
+  await app.waitUntil(() => app.texts().includes("QuickJS engine"));
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows("id:overlay-scrim"));
+});
+
+test("settings tool sections, accent and shortcuts render", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.keyboard.press("ctrl+,");
+  await app.waitFor("id:settings-nav-tools");
+  await app.press("id:settings-nav-tools");
+  await app.waitFor("id:tool-tab-editor");
+  await app.waitFor("id:editor-font-size-trigger");
+  await app.press("id:tool-tab-json_formatter");
+  await app.waitFor("id:json-indent-size");
+  await app.press("id:settings-nav-shortcuts");
+  await app.waitFor("id:sc-open_command_palette");
+  await app.waitFor("id:sc-diff_next_change");
+
+  await app.press("id:settings-nav-theme");
+  await app.press("id:accent-preset-3B82F6");
+  await app.waitFor("id:accent-clear");
+  await app.press("id:accent-clear");
+  await app.waitUntil(() => !app.shows("id:accent-clear"));
+
+  await app.press("id:settings-nav-general");
+  await app.waitFor("id:general-max-history");
+});
+
+test("live tools and structured rows work in the generic workbench", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.keyboard.press("ctrl+k");
+  await app.waitFor("id:palette-input");
+  await app.type("id:palette-input", "IP 地址");
+  await app.waitFor("id:palette-item-ip_parser");
+  await app.press("id:palette-item-ip_parser");
+  await app.waitFor("id:tool-input");
+  await app.type("id:tool-input", "192.168.1.10/24");
+  await app.waitUntil(() => app.texts().includes("192.168.1.0"));
+  expect(app.texts()).toContain("255.255.255.0");
+
+  await app.keyboard.press("ctrl+k");
+  await app.waitFor("id:palette-input");
+  await app.type("id:palette-input", "UUID");
+  await app.waitFor("id:palette-item-uuid_generator");
+  await app.press("id:palette-item-uuid_generator");
+  await app.waitUntil(() => (app.value("id:tool-output") ?? "").length >= 32);
 });

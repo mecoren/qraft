@@ -1,7 +1,6 @@
 //! 通用工具会话：按 toolId 保留输入 / 输出 / 配置，统一执行、历史记录与文件动作。
 
-import { Clipboard } from "nsh";
-import { signal } from "nsh";
+import { Clipboard, signal } from "nsh";
 
 import * as api from "./api";
 import { t } from "./i18n";
@@ -15,9 +14,18 @@ export interface ToolSession {
   running: boolean;
   elapsedMs: number;
   preview: api.PreviewImage | null;
+  extra: unknown;
+  alerts: string[];
 }
 
 const sessions = signal<Record<string, ToolSession>>({});
+
+/** 每个工具的运行序号：仅最新一次运行的响应落地（防抖/并发竞态守卫）。 */
+const runSeq = new Map<string, number>();
+
+/** 自动运行防抖计时器（per toolId）。 */
+const autoTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const AUTO_DEBOUNCE_MS = 320;
 
 export function toolSpec(toolId: string): api.ToolSpec {
   return api.boot().specs[toolId];
@@ -33,6 +41,8 @@ function defaultSession(toolId: string): ToolSession {
     running: false,
     elapsedMs: 0,
     preview: null,
+    extra: null,
+    alerts: [],
   };
 }
 
@@ -52,39 +62,69 @@ function patchSession(toolId: string, patch: Partial<ToolSession>): void {
   sessions.set({ ...sessions(), [toolId]: { ...current, ...patch } });
 }
 
+/** 标记「需要重新执行」：运行中或防抖后自动执行（仅 spec.live）。 */
+function scheduleAutoRun(toolId: string): void {
+  const spec = toolSpec(toolId);
+  if (!spec?.live) return;
+  const existing = autoTimers.get(toolId);
+  if (existing) clearTimeout(existing);
+  autoTimers.set(
+    toolId,
+    setTimeout(() => {
+      autoTimers.delete(toolId);
+      const current = sessionOf(toolId);
+      if (spec.needsInput && current.input.trim() === "") return;
+      void runTool(toolId, true);
+    }, AUTO_DEBOUNCE_MS),
+  );
+}
+
 export function setInput(toolId: string, value: string): void {
   patchSession(toolId, { input: value });
+  scheduleAutoRun(toolId);
 }
 
 export function setParam(toolId: string, key: string, value: string): void {
   const current = sessionOf(toolId);
   patchSession(toolId, { params: { ...current.params, [key]: value } });
+  scheduleAutoRun(toolId);
 }
 
 export function clearInput(toolId: string): void {
   patchSession(toolId, { input: "", error: null });
+  const spec = toolSpec(toolId);
+  if (spec?.live && !spec.needsInput) scheduleAutoRun(toolId);
 }
 
 export function clearOutput(toolId: string): void {
-  patchSession(toolId, { output: "", error: null, elapsedMs: 0, preview: null });
+  patchSession(toolId, {
+    output: "",
+    error: null,
+    elapsedMs: 0,
+    preview: null,
+    extra: null,
+    alerts: [],
+  });
 }
 
-/** 执行当前工具会话（同步纯逻辑 / 后端由 Rust 异步执行）。 */
-export async function runTool(toolId: string): Promise<void> {
+/** 执行当前工具会话（同步纯逻辑 / 后端由 Rust 异步执行）。`silent` 用于自动运行不弹输入空提示。 */
+export async function runTool(toolId: string, silent = false): Promise<void> {
   const spec = toolSpec(toolId);
   const current = sessionOf(toolId);
   if (spec.needsInput && current.input.trim() === "") {
-    toast("info", t("请输入内容"));
+    if (!silent) toast("info", t("请输入内容"));
     return;
   }
-  if (current.running) return;
-  patchSession(toolId, { running: true, error: null, elapsedMs: 0, preview: null });
+  const seq = (runSeq.get(toolId) ?? 0) + 1;
+  runSeq.set(toolId, seq);
+  patchSession(toolId, { running: true, error: null, elapsedMs: 0 });
   try {
     const result = await api.request<api.ToolRunResult>("tools.run", {
       id: toolId,
       input: current.input,
       params: current.params,
     });
+    if (runSeq.get(toolId) !== seq) return;
     if (result.ok) {
       let preview: api.PreviewImage | null = null;
       if (spec.previewsImage && result.output) {
@@ -94,6 +134,7 @@ export async function runTool(toolId: string): Promise<void> {
             output: result.output,
           })
           .catch(() => null);
+        if (runSeq.get(toolId) !== seq) return;
       }
       patchSession(toolId, {
         running: false,
@@ -101,6 +142,8 @@ export async function runTool(toolId: string): Promise<void> {
         error: null,
         elapsedMs: result.elapsedMs,
         preview,
+        extra: result.extra ?? null,
+        alerts: result.alerts ?? [],
       });
       notifyHistory();
     } else {
@@ -108,9 +151,12 @@ export async function runTool(toolId: string): Promise<void> {
         running: false,
         error: result.error ?? t("运行失败"),
         elapsedMs: result.elapsedMs,
+        extra: null,
+        alerts: result.alerts ?? [],
       });
     }
   } catch (error) {
+    if (runSeq.get(toolId) !== seq) return;
     patchSession(toolId, {
       running: false,
       error: error instanceof Error ? error.message : String(error),
@@ -137,10 +183,36 @@ export async function copyOutput(toolId: string): Promise<void> {
   }
 }
 
+/** 把输出复制到剪贴板（供结构化面板逐项复制调用）。 */
+export async function copyText(text: string): Promise<void> {
+  if (!text) return;
+  try {
+    await Clipboard.writeText(text);
+    toast("success", t("已复制"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+/** 提取结构化 extra 中的二进制 data URI / base64（保存结果时优先写原始字节）。 */
+export function extraBinaryData(session: ToolSession): string | null {
+  const extra = session.extra as Record<string, unknown> | null;
+  if (!extra || typeof extra !== "object") return null;
+  if (typeof extra.dataUri === "string" && extra.dataUri.startsWith("data:")) {
+    return extra.dataUri;
+  }
+  if (typeof extra.base64 === "string" && extra.base64.length > 0) {
+    const mime = typeof extra.mime === "string" ? extra.mime : "application/octet-stream";
+    return `data:${mime};base64,${extra.base64}`;
+  }
+  if (session.output.trim().startsWith("data:")) return session.output.trim();
+  return null;
+}
+
 /** 保存当前工具输出为本地文件（系统保存对话框）。 */
 export async function saveOutput(toolId: string): Promise<void> {
   const session = sessionOf(toolId);
-  if (!session.output) {
+  if (!session.output && !extraBinaryData(session)) {
     toast("info", t("没有可保存的输出"));
     return;
   }
@@ -161,8 +233,8 @@ export async function saveOutput(toolId: string): Promise<void> {
     extensions = ["png"];
     defaultName = "output.png";
   } else if (toolId === "qrcode_tool") {
-    extensions = ["svg", "txt"];
-    defaultName = "qrcode.svg";
+    extensions = session.params.format === "png" ? ["png"] : ["svg", "txt"];
+    defaultName = session.params.format === "png" ? "qrcode.png" : "qrcode.svg";
   } else if (toolId === "video_to_gif") {
     extensions = ["gif"];
     defaultName = "output.gif";
@@ -171,11 +243,19 @@ export async function saveOutput(toolId: string): Promise<void> {
     const path = await api.request<string | null>("files.pick_save", {
       title: t("另存为"),
       defaultName,
-      filterName: extensions.length > 0 ? t("文件") : "",
+      filterName: extensions.length > 0 ? t("文件") : t("文件"),
       extensions,
     });
     if (!path) return;
-    await api.request("tools.save", { id: toolId, output: session.output, path });
+    const binary = extraBinaryData(session);
+    if (binary) {
+      await api.request("files.save_base64", { path, data: binary });
+    } else if (session.extra && (session.extra as Record<string, unknown>).base64) {
+      const extra = session.extra as Record<string, unknown>;
+      await api.request("files.save_base64", { path, data: extra.base64 as string });
+    } else {
+      await api.request("tools.save", { id: toolId, output: session.output, path });
+    }
     toast("success", t("已保存"));
   } catch (error) {
     toastError(error);
@@ -224,5 +304,14 @@ export async function chooseInputFile(toolId: string): Promise<void> {
     if (path) await loadInputFile(toolId, path);
   } catch (error) {
     toastError(error);
+  }
+}
+
+/** 取消当前工具的自动运行计时器（切换工具 / 卸载时清理）。 */
+export function cancelAutoRun(toolId: string): void {
+  const timer = autoTimers.get(toolId);
+  if (timer) {
+    clearTimeout(timer);
+    autoTimers.delete(toolId);
   }
 }

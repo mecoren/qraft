@@ -395,6 +395,28 @@ function toggleEditorSidebar(): void {
   void persistNow();
 }
 
+/** 全局快捷键入口：切换「打开的编辑器」侧栏。 */
+export function shortcutEditorToggleSidebar(): void {
+  toggleEditorSidebar();
+}
+
+/** 全局快捷键入口：关闭当前激活标签（脏标签进入三选确认）。 */
+export function shortcutEditorCloseActive(): void {
+  requestCloseEditorTab(editorState().active);
+}
+
+/** 全局快捷键入口：循环切换标签（delta = ±1）。 */
+export function shortcutEditorCycleTab(delta: number): void {
+  const state = editorState();
+  if (state.docs.length === 0) return;
+  const index = Math.max(
+    0,
+    state.docs.findIndex((doc) => doc.id === state.active),
+  );
+  const next = state.docs[(index + delta + state.docs.length) % state.docs.length];
+  if (next) selectEditorTab(next.id);
+}
+
 async function copyActiveEditor(): Promise<void> {
   const state = editorState();
   const doc = state.docs.find((item) => item.id === state.active);
