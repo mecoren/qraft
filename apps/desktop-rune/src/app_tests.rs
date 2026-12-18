@@ -1595,3 +1595,37 @@ fn compare_tabs_and_editor_history_render() {
     assert!(runtime.find("history-clear").is_some());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn launch_args_forward_relative_file_and_clipboard_tool_gate() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-launch-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(dir.join("data"));
+    crate::prefs::set_test_data_dir(dir.join("data"));
+    std::fs::write(dir.join("note.txt"), "forwarded file").expect("write");
+
+    let mut app = app::QraftApp {
+        prefs: crate::prefs::Prefs::default(),
+        ..app::QraftApp::default()
+    };
+    let launch = rune::LaunchArgs::new(
+        vec![std::ffi::OsString::from("note.txt")],
+        Some(dir.clone()),
+    );
+    app.open_launch_args(&launch);
+    assert_eq!(app.current_tool, Some("text_editor"));
+    let state = app.tools.get("text_editor").expect("editor state");
+    assert_eq!(state.input.text, "forwarded file");
+
+    app.open_tool("image_converter");
+    assert_eq!(app.clipboard_image_tool(), Some("image_converter"));
+    app.open_tool("qrcode_tool");
+    app.tool_state("qrcode_tool")
+        .set_value("mode", serde_json::json!("generate"));
+    assert_eq!(app.clipboard_image_tool(), None);
+    app.tool_state("qrcode_tool")
+        .set_value("mode", serde_json::json!("scan"));
+    assert_eq!(app.clipboard_image_tool(), Some("qrcode_tool"));
+    app.open_tool("json_formatter");
+    assert_eq!(app.clipboard_image_tool(), None);
+    let _ = std::fs::remove_dir_all(dir);
+}

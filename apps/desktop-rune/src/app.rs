@@ -1120,6 +1120,95 @@ impl QraftApp {
         }
     }
 
+    /// 处理二次启动转发的启动参数：相对路径按调用方 cwd 解析，仅打开存在的文件。
+    /// 没有可打开文件时把已有窗口带到前台（`on_open_args` 存在时 rune 不再自动 reopen）。
+    pub fn open_launch_args(&mut self, launch: &rune::LaunchArgs) {
+        let cwd = launch.cwd().map(std::path::Path::to_path_buf);
+        let mut opened = false;
+        for arg in launch.args() {
+            let raw = std::path::PathBuf::from(arg.as_os_str());
+            let path = if raw.is_absolute() {
+                raw
+            } else if let Some(cwd) = &cwd {
+                cwd.join(raw)
+            } else {
+                raw
+            };
+            if !path.is_file() {
+                continue;
+            }
+            let tool_id = crate::tools::documents::tool_for_path(&path).unwrap_or("text_editor");
+            self.open_tool(tool_id);
+            self.set_file(tool_id, path);
+            opened = true;
+        }
+        if !opened && let Some(handle) = &self.handle {
+            handle.focus();
+        }
+    }
+
+    /// 当前工具是否接受 Ctrl+V 剪贴板图片粘贴（二维码仅扫描模式）。
+    pub(crate) fn clipboard_image_tool(&self) -> Option<&'static str> {
+        let tool_id = self.current_tool?;
+        let accepts = match tool_id {
+            "image_converter"
+            | "png_compressor"
+            | "image_metadata"
+            | "color_blindness_simulator" => true,
+            "qrcode_tool" => self
+                .tools
+                .get("qrcode_tool")
+                .is_some_and(|state| state.str_value("mode") == "scan"),
+            _ => false,
+        };
+        accepts.then_some(tool_id)
+    }
+
+    /// 读取剪贴板图片并作为当前图片工具的文件输入（写入本壳隔离数据目录）。
+    fn paste_clipboard_image(&self, tx: &mut Tx) {
+        let Some(tool_id) = self.clipboard_image_tool() else {
+            return;
+        };
+        tx.read_clipboard(move |app: &mut Self, content, _tx: &mut Tx| {
+            let Some(image) = content.image() else {
+                app.notify_info(
+                    bi(app.lang, "剪贴板中没有图片", "No image in clipboard").to_string(),
+                    bi(
+                        app.lang,
+                        "复制一张图片后再按 Ctrl+V",
+                        "Copy an image and press Ctrl+V",
+                    )
+                    .to_string(),
+                );
+                return;
+            };
+            let bytes = image.png().to_vec();
+            let (width, height) = image.size();
+            let path = crate::prefs::data_dir().join("clipboard.png");
+            if let Some(parent) = path.parent()
+                && let Err(error) = std::fs::create_dir_all(parent)
+            {
+                app.notify_error(
+                    bi(app.lang, "粘贴图片失败", "Paste image failed").to_string(),
+                    error.to_string(),
+                );
+                return;
+            }
+            if let Err(error) = std::fs::write(&path, &bytes) {
+                app.notify_error(
+                    bi(app.lang, "粘贴图片失败", "Paste image failed").to_string(),
+                    error.to_string(),
+                );
+                return;
+            }
+            app.set_file(tool_id, path);
+            app.notify(
+                bi(app.lang, "已粘贴剪贴板图片", "Clipboard image pasted").to_string(),
+                format!("{width} × {height} · {} B", bytes.len()),
+            );
+        });
+    }
+
     /// 把当前按键规范化为 `Shortcut` 的显示格式，用于和录制结果比较。
     fn event_chord(event: &KeyEvent) -> Option<String> {
         use rune::Key;
@@ -1425,6 +1514,16 @@ impl QraftApp {
         let primary = event.mods.cmd;
         let shift = event.mods.shift;
         match event.key {
+            Key::Command('v')
+                if primary
+                    && !shift
+                    && self.overlay.is_none()
+                    && self.page == Page::Tool
+                    && self.clipboard_image_tool().is_some() =>
+            {
+                self.paste_clipboard_image(tx);
+                true
+            }
             Key::Down
                 if self.overlay.is_none()
                     && self.page == Page::History
@@ -3359,7 +3458,10 @@ pub fn run(mut initial: QraftApp) {
         .maximized(saved_window.is_some_and(|state| state.maximized))
         .color_scheme(color_scheme(initial.palette))
         .cpu_first(rune::CpuFirst::Only)
-        .on_close_request(QraftApp::on_close_request);
+        .on_close_request(QraftApp::on_close_request)
+        .on_open_args(|app: &mut QraftApp, launch, _tx: &mut Tx| {
+            app.open_launch_args(&launch);
+        });
     if timing() {
         timing_trace(&format!(
             "rune-start: app created at {:.1} ms",
