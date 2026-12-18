@@ -1507,3 +1507,52 @@ fn drop_target_routes_current_tool_or_extension() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn duplicate_and_folder_cards_render_in_headless_view() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-cards-tests-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.open_tool("duplicate_detector");
+        let values = std::collections::BTreeMap::from([("stat_unique", serde_json::json!(true))]);
+        let state = state.tool_state("duplicate_detector");
+        state.input = rune::TextEdit::new("x\ny\nx\n");
+        state.duplicates = Some(crate::tools::run::build_duplicates("x\ny\nx\n", &values));
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("duplicates-card").is_some());
+    assert!(runtime.find("duplicate-row-0").is_some());
+    assert!(runtime.find("duplicate-row-1").is_some());
+
+    runtime.update(|state, _| {
+        state.open_tool("folder_analyzer");
+        let state = state.tool_state("folder_analyzer");
+        let mut report = crate::tools::FolderReport {
+            mode: "scan".to_string(),
+            total_files: 2,
+            total_dirs: 1,
+            total_bytes: 2048,
+            ..crate::tools::FolderReport::default()
+        };
+        report.by_extension = vec![crate::tools::FolderExtensionStat {
+            ext: "txt".to_string(),
+            files: 2,
+            bytes: 2048,
+        }];
+        state.folder_report = Some(report);
+        state.folder_tab = 0;
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("folder-report-card").is_some());
+    assert!(runtime.find("folder-ext-row-0").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}

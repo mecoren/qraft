@@ -15,7 +15,10 @@ use crate::i18n::{Lang, bi};
 use crate::logic;
 use crate::tools::backend;
 use crate::tools::media;
-use crate::tools::{CompareBlock, CompareKind, CompareOutput, CompareRow, Outcome, Preview};
+use crate::tools::{
+    CompareBlock, CompareKind, CompareOutput, CompareRow, DuplicateRow, DuplicateTable,
+    FolderReport, Outcome, Preview,
+};
 
 type Values = std::collections::BTreeMap<&'static str, Value>;
 
@@ -102,12 +105,44 @@ pub fn execute(
     execute_controlled(id, input, values, file, Lang::ZhCn, &RunControl::detached())
 }
 
-/// 执行入口，支持取消与进度回写；`lang` 决定错误文案与实体注释的语言。
+/// 执行入口（测试用）；与后台执行共用同一分发实现。
 ///
 /// # Errors
 ///
-/// 输入非法、格式解析失败、任务被取消或工具尚未接入时返回可展示的错误。
+/// 输入非法、格式解析失败或工具尚未接入时返回可展示的错误。
+#[cfg(test)]
 pub fn execute_controlled(
+    id: &str,
+    input: &str,
+    values: &Values,
+    file: Option<&std::path::Path>,
+    lang: Lang,
+    control: &RunControl,
+) -> Result<Outcome, String> {
+    execute_with_report(id, input, values, file, lang, control).0
+}
+
+/// 执行入口，支持取消与进度回写；同时返回文件夹分析的结构化报告（其它工具为 `None`）。
+pub fn execute_with_report(
+    id: &str,
+    input: &str,
+    values: &Values,
+    file: Option<&std::path::Path>,
+    lang: Lang,
+    control: &RunControl,
+) -> (Result<Outcome, String>, Option<FolderReport>) {
+    if id == "folder_analyzer"
+        && let Some(path) = file
+    {
+        return media::folder_analyze_with_report(Some(path), values, control);
+    }
+    (
+        execute_controlled_inner(id, input, values, file, lang, control),
+        None,
+    )
+}
+
+fn execute_controlled_inner(
     id: &str,
     input: &str,
     values: &Values,
@@ -2244,9 +2279,21 @@ fn list_compare(input: &str, values: &Values) -> Result<Outcome, String> {
     })
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn duplicates(input: &str, values: &Values) -> Result<Outcome, String> {
-    use std::collections::BTreeMap;
+/// 重复检测的分组结果（去重与结果表共用同一套分组/保留规则）。
+struct DuplicateAnalysis<'a> {
+    lines: Vec<&'a str>,
+    /// `(key, 展示值, 出现行下标)`，按首次出现顺序排列。
+    groups: Vec<(String, String, Vec<usize>)>,
+    /// 去重后保留的行下标（升序）。
+    kept: Vec<usize>,
+    /// 参与统计的行数（已跳过空行，含子串模式下无 key 的行）。
+    counted: usize,
+    duplicate_lines: usize,
+    removed: usize,
+}
+
+fn analyze_duplicates<'a>(input: &'a str, values: &Values) -> DuplicateAnalysis<'a> {
+    use std::collections::HashMap;
     let ignore_case = param_bool(values, "ignore_case");
     let trim = param_bool(values, "trim");
     let keep_empty = param_bool(values, "keep_empty");
@@ -2255,13 +2302,16 @@ fn duplicates(input: &str, values: &Values) -> Result<Outcome, String> {
     let length = param_usize(values, "length").max(1);
     let strategy = param_str(values, "strategy");
     let lines: Vec<&str> = input.split('\n').collect();
-    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    let mut orphan: Vec<usize> = Vec::new();
+    let mut groups: Vec<(String, String, Vec<usize>)> = Vec::new();
+    let mut slots: HashMap<String, usize> = HashMap::new();
+    let mut orphan = Vec::new();
+    let mut counted = 0_usize;
     for (index, line) in lines.iter().enumerate() {
         let raw = if trim { line.trim() } else { *line };
         if raw.is_empty() && !keep_empty {
             continue;
         }
+        counted += 1;
         let key = if substring {
             // 代理对安全：按字符而非字节切片。
             let chars: Vec<char> = raw.chars().collect();
@@ -2276,7 +2326,12 @@ fn duplicates(input: &str, values: &Values) -> Result<Outcome, String> {
             continue;
         }
         let key = if ignore_case { key.to_lowercase() } else { key };
-        groups.entry(key).or_default().push(index);
+        if let Some(slot) = slots.get(&key) {
+            groups[*slot].2.push(index);
+        } else {
+            slots.insert(key.clone(), groups.len());
+            groups.push((key, raw.to_string(), vec![index]));
+        }
     }
 
     let mut keep = vec![false; lines.len()];
@@ -2284,7 +2339,7 @@ fn duplicates(input: &str, values: &Values) -> Result<Outcome, String> {
         keep[*index] = true;
     }
     let mut duplicate_lines = 0_usize;
-    for indexes in groups.values() {
+    for (_, _, indexes) in &groups {
         if indexes.len() == 1 {
             keep[indexes[0]] = true;
             continue;
@@ -2292,32 +2347,92 @@ fn duplicates(input: &str, values: &Values) -> Result<Outcome, String> {
         duplicate_lines += indexes.len();
         match strategy {
             "remove_all" => {}
-            "keep_last" => keep[*indexes.last().unwrap_or(&indexes[0])] = true,
+            "keep_last" => {
+                if let Some(&last) = indexes.last() {
+                    keep[last] = true;
+                }
+            }
             _ => keep[indexes[0]] = true,
         }
     }
-
-    let mut output = Vec::new();
-    for (index, line) in lines.iter().enumerate() {
-        if keep[index] {
-            output.push(*line);
-        }
-    }
+    let kept: Vec<usize> = (0..lines.len()).filter(|index| keep[*index]).collect();
     let removed = duplicate_lines.saturating_sub(
         groups
-            .values()
-            .filter(|indexes| indexes.len() > 1)
+            .iter()
+            .filter(|(_, _, indexes)| indexes.len() > 1)
             .filter(|_| strategy != "remove_all")
             .count(),
     );
+    DuplicateAnalysis {
+        lines,
+        groups,
+        kept,
+        counted,
+        duplicate_lines,
+        removed,
+    }
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn duplicates(input: &str, values: &Values) -> Result<Outcome, String> {
+    let analysis = analyze_duplicates(input, values);
+    let text = analysis
+        .kept
+        .iter()
+        .map(|index| analysis.lines[*index])
+        .collect::<Vec<_>>()
+        .join("\n");
     Ok(Outcome {
         status: Some(format!(
-            "{} lines · {duplicate_lines} duplicated · {removed} removed",
-            lines.len()
+            "{} lines · {} duplicated · {} removed",
+            analysis.lines.len(),
+            analysis.duplicate_lines,
+            analysis.removed
         )),
-        text: output.join("\n"),
+        text,
         preview: Preview::None,
     })
+}
+
+/// 重复检测结果表：值/数量行、总计/不重复/重复三档统计与去重正文。
+/// `stat_unique` 关闭时只列重复项（数量 ≥ 2），统计仍按全部行计算。
+#[must_use]
+pub fn build_duplicates(input: &str, values: &Values) -> DuplicateTable {
+    let analysis = analyze_duplicates(input, values);
+    let include_unique = values
+        .get("stat_unique")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let mut rows = Vec::new();
+    let mut unique = 0_usize;
+    let mut duplicated = 0_usize;
+    for (_, display, indexes) in &analysis.groups {
+        if indexes.len() == 1 {
+            unique += 1;
+        } else {
+            duplicated += indexes.len();
+        }
+        if include_unique || indexes.len() > 1 {
+            rows.push(DuplicateRow {
+                value: display.clone(),
+                count: indexes.len(),
+            });
+        }
+    }
+    let deduped = analysis
+        .kept
+        .iter()
+        .map(|index| analysis.lines[*index])
+        .collect::<Vec<_>>()
+        .join("\n");
+    DuplicateTable {
+        rows,
+        total: analysis.counted,
+        unique,
+        duplicated,
+        include_unique,
+        deduped,
+    }
 }
 
 /// 双栏比较最大行数；超过后退回统一 diff 文本（避免每帧构建上万行元素）。

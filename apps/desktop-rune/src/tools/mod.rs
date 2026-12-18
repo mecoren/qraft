@@ -82,6 +82,127 @@ pub struct CompareBlock {
     pub last: usize,
 }
 
+/// 重复检测结果表的一行（展示值 + 出现次数）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DuplicateRow {
+    pub value: String,
+    pub count: usize,
+}
+
+/// 重复检测的结构化结果：值/数量表、三档统计与按策略去重后的正文。
+#[derive(Clone, Debug, Default)]
+pub struct DuplicateTable {
+    pub rows: Vec<DuplicateRow>,
+    /// 参与统计的总行数（含子串模式下无有效 key 的行）。
+    pub total: usize,
+    /// 仅出现一次的行数。
+    pub unique: usize,
+    /// 属于重复组的行数（整组成员都计入）。
+    pub duplicated: usize,
+    /// 是否把不重复行也列进结果表（UI 开关同步记录，用于摘要显示）。
+    pub include_unique: bool,
+    /// 按当前去重策略生成的结果正文（点击「去重」写回输入）。
+    pub deduped: String,
+}
+
+impl DuplicateTable {
+    /// 复制/导出用的纯文本表（`值\t数量` 每行一条）。
+    #[must_use]
+    pub fn table_text(&self) -> String {
+        self.rows
+            .iter()
+            .map(|row| format!("{}\t{}", row.value, row.count))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+/// 文件夹分析按扩展名/分类的统计行。
+#[derive(Clone, Debug, Default)]
+pub struct FolderExtensionStat {
+    pub ext: String,
+    pub files: u64,
+    pub bytes: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FolderCategoryStat {
+    pub category: String,
+    pub files: u64,
+    pub bytes: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FolderTextExtension {
+    pub ext: String,
+    pub files: u64,
+    pub lines: u64,
+    pub words: u64,
+}
+
+/// 文件夹扫描的文本指标汇总。
+#[derive(Clone, Debug, Default)]
+pub struct FolderTextMetrics {
+    pub files_analyzed: u64,
+    pub files_skipped_large: u64,
+    pub files_skipped_binary: u64,
+    pub lines: u64,
+    pub words: u64,
+    pub chars: u64,
+    pub by_extension: Vec<FolderTextExtension>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FolderLargestFile {
+    pub path: String,
+    pub bytes: u64,
+}
+
+/// 单条内容搜索命中。
+#[derive(Clone, Debug, Default)]
+pub struct FolderSearchMatch {
+    pub line: usize,
+    pub column: usize,
+    pub preview: String,
+}
+
+/// 单个文件的内容搜索命中分组。
+#[derive(Clone, Debug, Default)]
+pub struct FolderSearchFile {
+    pub path: String,
+    pub match_count: usize,
+    pub matches: Vec<FolderSearchMatch>,
+}
+
+/// 内容搜索报告（按文件分组）。
+#[derive(Clone, Debug, Default)]
+pub struct FolderSearchReport {
+    pub pattern: String,
+    pub is_regex: bool,
+    pub case_insensitive: bool,
+    pub total_matches: usize,
+    pub files_with_matches: usize,
+    pub files_scanned: usize,
+    pub files_skipped_large: usize,
+    pub results: Vec<FolderSearchFile>,
+}
+
+/// 文件夹分析结构化报告（scan / search）；file 模式仍以文本结果展示。
+#[derive(Clone, Debug, Default)]
+pub struct FolderReport {
+    pub mode: String,
+    pub root: String,
+    pub total_files: u64,
+    pub total_dirs: u64,
+    pub total_bytes: u64,
+    pub elapsed_ms: u64,
+    pub by_category: Vec<FolderCategoryStat>,
+    pub by_extension: Vec<FolderExtensionStat>,
+    pub text_metrics: FolderTextMetrics,
+    pub largest_files: Vec<FolderLargestFile>,
+    pub search: Option<FolderSearchReport>,
+}
+
 /// 文本比较的双栏视图数据。
 #[derive(Clone, Debug, Default)]
 pub struct CompareOutput {
@@ -230,6 +351,12 @@ pub struct ToolState {
     pub active_doc: usize,
     /// 文本比较的双栏视图数据。
     pub compare: Option<CompareOutput>,
+    /// 重复检测的结构化结果（结果表 / 统计 / 去重正文）。
+    pub duplicates: Option<DuplicateTable>,
+    /// 文件夹分析结构化报告（扫描/搜索）；文件模式或缺省为 None。
+    pub folder_report: Option<FolderReport>,
+    /// 文件夹分析报告当前页签：0 扩展名 / 1 分类 / 2 文本指标 / 3 最大文件。
+    pub folder_tab: usize,
     /// JSON 树形视图已展开的节点路径（`$.a.b` / `$[0]`）。
     pub json_tree_expanded: std::collections::BTreeSet<String>,
     /// JSON 历史下拉是否展开。
@@ -367,6 +494,9 @@ impl ToolState {
             },
             active_doc: 0,
             compare: None,
+            duplicates: None,
+            folder_report: None,
+            folder_tab: 0,
             json_tree_expanded: std::collections::BTreeSet::new(),
             json_history_open: false,
             json_timestamp_open: false,
@@ -431,6 +561,10 @@ impl ToolState {
         self.error = None;
         self.status = None;
         self.preview = Preview::None;
+        self.compare = None;
+        self.duplicates = None;
+        self.folder_report = None;
+        self.folder_tab = 0;
         self.document = None;
         self.document_bytes = 0;
         self.document_ext.clear();
@@ -642,10 +776,15 @@ pub fn execute_current(app: &mut QraftApp) {
     let spawned = rune::task::spawn("qraft tool execution", move || {
         let started = Instant::now();
         let control = run::RunControl::new(Arc::clone(&cancel), Arc::clone(&progress));
-        let result =
-            run::execute_controlled(tool_id, &input, &values, file.as_deref(), lang, &control);
+        let (result, folder_report) =
+            run::execute_with_report(tool_id, &input, &values, file.as_deref(), lang, &control);
         let compare = if tool_id == "text_compare" && result.is_ok() {
             run::build_compare(&input, &values)
+        } else {
+            None
+        };
+        let duplicates = if tool_id == "duplicate_detector" && result.is_ok() {
+            Some(run::build_duplicates(&input, &values))
         } else {
             None
         };
@@ -654,7 +793,15 @@ pub fn execute_current(app: &mut QraftApp) {
             prefs::append_history(tool_id, &input, &outcome.text, duration_ms);
         }
         if let Some(handle) = handle {
-            apply_result(&handle, tool_id, token, result, compare);
+            apply_result(
+                &handle,
+                tool_id,
+                token,
+                result,
+                compare,
+                duplicates,
+                folder_report,
+            );
         }
     });
     if spawned.is_err()
@@ -673,6 +820,8 @@ fn apply_result(
     token: u64,
     result: Result<Outcome, String>,
     compare: Option<CompareOutput>,
+    duplicates: Option<DuplicateTable>,
+    folder_report: Option<FolderReport>,
 ) {
     handle.update(move |app, tx| {
         let Some(state) = app.tools.get_mut(tool_id) else {
@@ -691,6 +840,8 @@ fn apply_result(
                 state.status = outcome.status;
                 state.preview = outcome.preview;
                 state.compare = compare;
+                state.duplicates = duplicates;
+                state.folder_report = folder_report;
                 state.error = None;
                 if tool_id == "json_formatter" && !state.input.text.trim().is_empty() {
                     app.prefs.push_json_history(&state.input.text);
@@ -705,6 +856,8 @@ fn apply_result(
                 state.error = Some(error);
                 state.status = None;
                 state.compare = None;
+                state.duplicates = None;
+                state.folder_report = None;
             }
         }
         if let Some(doc) = state.docs.get_mut(state.active_doc) {
@@ -739,6 +892,32 @@ pub fn copy_output(app: &mut QraftApp, tx: &mut Tx) {
     let label = crate::i18n::bi(app.lang, "输出", "output").to_string();
     let text = state.output_text.clone();
     app.copy_with_toast(tx, &text, label);
+}
+
+/// 按当前去重策略把结果写回输入并重新计算结果表。
+pub fn apply_duplicate_dedupe(app: &mut QraftApp) {
+    let Some(state) = app.tools.get("duplicate_detector") else {
+        return;
+    };
+    let Some(table) = state.duplicates.as_ref() else {
+        return;
+    };
+    let deduped = table.deduped.clone();
+    if deduped == state.input.text {
+        app.notify_info(
+            crate::i18n::bi(app.lang, "没有重复项", "Already unique").to_string(),
+            crate::i18n::bi(app.lang, "内容未发生变化", "Nothing changed").to_string(),
+        );
+        return;
+    }
+    if let Some(state) = app.tools.get_mut("duplicate_detector") {
+        state.input = TextEdit::new(deduped);
+    }
+    app.notify(
+        crate::i18n::bi(app.lang, "已去重", "Duplicates removed").to_string(),
+        crate::i18n::bi(app.lang, "结果已写回输入", "Result written to input").to_string(),
+    );
+    execute_current(app);
 }
 
 /// 清空当前工具。

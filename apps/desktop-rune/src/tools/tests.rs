@@ -957,6 +957,102 @@ fn duplicate_detector_dedupes_with_strategies_and_substrings() {
 }
 
 #[test]
+fn duplicate_table_reports_rows_stats_and_dedupe() {
+    let all = run::build_duplicates(
+        "x\ny\nx\n",
+        &values(&[("trim", json!(true)), ("stat_unique", json!(true))]),
+    );
+    assert_eq!(all.total, 3);
+    assert_eq!(all.unique, 1);
+    assert_eq!(all.duplicated, 2);
+    assert_eq!(
+        all.rows,
+        vec![
+            super::DuplicateRow {
+                value: "x".to_string(),
+                count: 2
+            },
+            super::DuplicateRow {
+                value: "y".to_string(),
+                count: 1
+            },
+        ]
+    );
+    assert_eq!(all.deduped, "x\ny");
+    assert_eq!(all.table_text(), "x\t2\ny\t1");
+
+    let only_dupes = run::build_duplicates(
+        "x\ny\nx\n",
+        &values(&[("trim", json!(true)), ("stat_unique", json!(false))]),
+    );
+    assert_eq!(only_dupes.rows.len(), 1);
+    assert_eq!(only_dupes.rows[0].value, "x");
+    assert!(!only_dupes.include_unique);
+
+    let substring = run::build_duplicates(
+        "1one\n2two\n1three\n",
+        &values(&[
+            ("mode", json!("substring")),
+            ("offset", json!(0)),
+            ("length", json!(1)),
+        ]),
+    );
+    assert_eq!(substring.total, 3);
+    assert_eq!(substring.unique, 1);
+    assert_eq!(substring.duplicated, 2);
+    assert_eq!(substring.rows[0].value, "1one");
+    assert_eq!(substring.rows[0].count, 2);
+}
+
+#[test]
+fn folder_analyzer_reports_structured_scan_and_search() {
+    let dir = temp_dir("folder-report");
+    std::fs::write(dir.join("a.txt"), "hello world\nsecond line\n").expect("write");
+    std::fs::write(dir.join("b.rs"), "fn main() {}\n").expect("write");
+    let (outcome, report) = run::execute_with_report(
+        "folder_analyzer",
+        "",
+        &values(&[("mode", json!("all")), ("depth", json!(4))]),
+        Some(&dir),
+        crate::i18n::Lang::ZhCn,
+        &run::RunControl::detached(),
+    );
+    outcome.expect("scan");
+    let report = report.expect("scan report");
+    assert_eq!(report.mode, "scan");
+    assert_eq!(report.total_files, 2);
+    assert_eq!(report.text_metrics.files_analyzed, 2);
+    assert!(report.text_metrics.lines >= 3);
+    assert!(report.by_extension.iter().any(|item| item.ext == "txt"));
+    assert!(report.by_extension.iter().any(|item| item.ext == "rs"));
+    assert_eq!(report.largest_files.len(), 2);
+
+    let (outcome, report) = run::execute_with_report(
+        "folder_analyzer",
+        "",
+        &values(&[
+            ("mode", json!("search")),
+            ("pattern", json!("hello")),
+            ("depth", json!(4)),
+        ]),
+        Some(&dir),
+        crate::i18n::Lang::ZhCn,
+        &run::RunControl::detached(),
+    );
+    outcome.expect("search");
+    let search = report
+        .and_then(|report| report.search)
+        .expect("search report");
+    assert_eq!(search.total_matches, 1);
+    assert_eq!(search.files_with_matches, 1);
+    assert_eq!(search.results.len(), 1);
+    assert_eq!(search.results[0].path, "a.txt");
+    assert_eq!(search.results[0].matches[0].line, 1);
+    assert_eq!(search.results[0].matches[0].column, 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn text_compare_reports_changes() {
     let out = run_tool("text_compare", "a\nb\n---\na\nc", &[]);
     assert!(out.text.contains("+c"));

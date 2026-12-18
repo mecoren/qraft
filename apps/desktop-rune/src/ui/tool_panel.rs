@@ -2492,6 +2492,682 @@ fn compare_output_card(
         .child(stats_row)
 }
 
+/// 文件夹分析输出：扫描报告（概览 + 扩展名/分类/文本指标/最大文件四页签）或按文件分组的搜索结果。
+fn folder_report_card(
+    state: &ToolState,
+    report: &crate::tools::FolderReport,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+) -> El {
+    let mut actions = row().items_center().gap(2.0);
+    if report.mode == "scan" {
+        let labels = [
+            bi(lang, "扩展名", "Extensions"),
+            bi(lang, "分类", "Categories"),
+            bi(lang, "文本指标", "Text metrics"),
+            bi(lang, "最大文件", "Largest"),
+        ];
+        let current = state.folder_tab.min(labels.len().saturating_sub(1));
+        actions = actions.child(
+            SegmentedControl::new(&labels, Some(current))
+                .fit()
+                .on_pick(|app: &mut QraftApp, index, _tx| {
+                    app.tool_state("folder_analyzer").folder_tab = index;
+                })
+                .build(kit),
+        );
+    }
+    actions = actions.child(ghost_action_tx(
+        &icons::Copy,
+        bi(lang, "复制", "Copy"),
+        !state.output_text.is_empty(),
+        theme,
+        tools::copy_output,
+    ));
+    if let Some(status) = &state.status {
+        actions = actions.child(
+            rune::text(status.clone())
+                .font(ui::small())
+                .color(theme.muted_foreground),
+        );
+    }
+    let title = if report.mode == "search" {
+        bi(lang, "搜索结果", "Search results")
+    } else {
+        bi(lang, "扫描报告", "Scan report")
+    };
+    let header = card_header(title.to_string(), theme, actions);
+
+    let body = report.search.as_ref().map_or_else(
+        || folder_scan_body(state, report, theme, kit, lang),
+        |search| folder_search_body(search, theme, kit, lang),
+    );
+    col()
+        .key("folder-report-card")
+        .h_full()
+        .min_h(0.0)
+        .w_full()
+        .child(header)
+        .child(body)
+}
+
+fn folder_scan_body(
+    state: &ToolState,
+    report: &crate::tools::FolderReport,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+) -> El {
+    let stat = |key: &'static str, label: &'static str, value: String| {
+        col()
+            .key(key)
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(2.0)
+            .px(10.0)
+            .py(6.0)
+            .radius(8.0)
+            .fill(theme.muted.alpha(0.4))
+            .child(
+                rune::text(label.to_string())
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+            )
+            .child(
+                rune::text(value)
+                    .font(ui::body_medium())
+                    .color(theme.foreground)
+                    .truncate(),
+            )
+    };
+    let summary_stats_row = row()
+        .w_full()
+        .gap(8.0)
+        .px(8.0)
+        .py(8.0)
+        .child(stat(
+            "folder-stat-files",
+            bi(lang, "文件", "Files"),
+            report.total_files.to_string(),
+        ))
+        .child(stat(
+            "folder-stat-dirs",
+            bi(lang, "目录", "Directories"),
+            report.total_dirs.to_string(),
+        ))
+        .child(stat(
+            "folder-stat-size",
+            bi(lang, "总大小", "Total size"),
+            crate::tools::media::format_bytes(report.total_bytes),
+        ))
+        .child(stat(
+            "folder-stat-elapsed",
+            bi(lang, "耗时", "Elapsed"),
+            format!("{} ms", report.elapsed_ms),
+        ));
+
+    let header_cell = |text: &str, grow: bool| {
+        let mut label = rune::text(text.to_string())
+            .font(ui::small_medium())
+            .color(theme.muted_foreground);
+        if grow {
+            label = label.grow(1.0).min_w(0.0);
+        }
+        label
+    };
+    let mut list = col().w_full();
+    match state.folder_tab.min(3) {
+        0 => {
+            list = list.child(
+                row()
+                    .w_full()
+                    .h(22.0)
+                    .items_center()
+                    .gap(8.0)
+                    .px(8.0)
+                    .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
+                    .child(header_cell(bi(lang, "扩展名", "Extension"), true))
+                    .child(
+                        row()
+                            .w(64.0)
+                            .justify_end()
+                            .child(header_cell(bi(lang, "数量", "Count"), false)),
+                    )
+                    .child(
+                        row()
+                            .w(88.0)
+                            .justify_end()
+                            .child(header_cell(bi(lang, "大小", "Size"), false)),
+                    ),
+            );
+            for (index, item) in report.by_extension.iter().enumerate() {
+                let ext = if item.ext.is_empty() {
+                    bi(lang, "（无扩展名）", "(no extension)").to_string()
+                } else {
+                    item.ext.clone()
+                };
+                list = list.child(
+                    row()
+                        .key(format!("folder-ext-row-{index}"))
+                        .w_full()
+                        .min_h(20.0)
+                        .items_center()
+                        .gap(8.0)
+                        .px(8.0)
+                        .child(
+                            rune::text(ext)
+                                .font(ui::code())
+                                .color(theme.foreground)
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .truncate(),
+                        )
+                        .child(
+                            rune::text(item.files.to_string())
+                                .font(ui::code())
+                                .color(theme.muted_foreground)
+                                .w(64.0),
+                        )
+                        .child(
+                            rune::text(crate::tools::media::format_bytes(item.bytes))
+                                .font(ui::code())
+                                .color(theme.muted_foreground)
+                                .w(88.0),
+                        ),
+                );
+            }
+        }
+        1 => {
+            list = list.child(
+                row()
+                    .w_full()
+                    .h(22.0)
+                    .items_center()
+                    .gap(8.0)
+                    .px(8.0)
+                    .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
+                    .child(header_cell(bi(lang, "分类", "Category"), true))
+                    .child(
+                        row()
+                            .w(64.0)
+                            .justify_end()
+                            .child(header_cell(bi(lang, "数量", "Count"), false)),
+                    )
+                    .child(
+                        row()
+                            .w(88.0)
+                            .justify_end()
+                            .child(header_cell(bi(lang, "大小", "Size"), false)),
+                    ),
+            );
+            for (index, item) in report.by_category.iter().enumerate() {
+                list = list.child(
+                    row()
+                        .key(format!("folder-cat-row-{index}"))
+                        .w_full()
+                        .min_h(20.0)
+                        .items_center()
+                        .gap(8.0)
+                        .px(8.0)
+                        .child(
+                            rune::text(folder_category_label(&item.category, lang))
+                                .font(ui::small())
+                                .color(theme.foreground)
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(
+                            rune::text(item.files.to_string())
+                                .font(ui::code())
+                                .color(theme.muted_foreground)
+                                .w(64.0),
+                        )
+                        .child(
+                            rune::text(crate::tools::media::format_bytes(item.bytes))
+                                .font(ui::code())
+                                .color(theme.muted_foreground)
+                                .w(88.0),
+                        ),
+                );
+            }
+        }
+        2 => {
+            let metrics = &report.text_metrics;
+            list = list.child(
+                col()
+                    .w_full()
+                    .px(8.0)
+                    .py(6.0)
+                    .gap(2.0)
+                    .child(
+                        rune::text(format!(
+                            "{} {} · {} {} · {} {} · {} {}",
+                            bi(lang, "分析", "Analyzed"),
+                            metrics.files_analyzed,
+                            bi(lang, "行", "lines"),
+                            metrics.lines,
+                            bi(lang, "词", "words"),
+                            metrics.words,
+                            bi(lang, "字符", "chars"),
+                            metrics.chars,
+                        ))
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                    )
+                    .child(
+                        rune::text(format!(
+                            "{} {} · {} {}",
+                            bi(lang, "跳过大文件", "Skipped large"),
+                            metrics.files_skipped_large,
+                            bi(lang, "跳过二进制", "Skipped binary"),
+                            metrics.files_skipped_binary
+                        ))
+                        .font(ui::small())
+                        .color(theme.muted_foreground),
+                    ),
+            );
+            for (index, item) in metrics.by_extension.iter().enumerate() {
+                list = list.child(
+                    row()
+                        .key(format!("folder-text-row-{index}"))
+                        .w_full()
+                        .min_h(20.0)
+                        .items_center()
+                        .gap(8.0)
+                        .px(8.0)
+                        .child(
+                            rune::text(if item.ext.is_empty() {
+                                bi(lang, "（无扩展名）", "(no extension)").to_string()
+                            } else {
+                                item.ext.clone()
+                            })
+                            .font(ui::code())
+                            .color(theme.foreground)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
+                        )
+                        .child(
+                            rune::text(format!("{} files", item.files))
+                                .font(ui::code())
+                                .color(theme.muted_foreground)
+                                .w(88.0),
+                        )
+                        .child(
+                            rune::text(format!("{} L", item.lines))
+                                .font(ui::code())
+                                .color(theme.muted_foreground)
+                                .w(80.0),
+                        )
+                        .child(
+                            rune::text(format!("{} W", item.words))
+                                .font(ui::code())
+                                .color(theme.muted_foreground)
+                                .w(80.0),
+                        ),
+                );
+            }
+        }
+        _ => {
+            for (index, item) in report.largest_files.iter().enumerate() {
+                list = list.child(
+                    row()
+                        .key(format!("folder-largest-row-{index}"))
+                        .w_full()
+                        .min_h(20.0)
+                        .items_center()
+                        .gap(8.0)
+                        .px(8.0)
+                        .child(
+                            rune::text(item.path.clone())
+                                .font(ui::code())
+                                .color(theme.foreground)
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .truncate()
+                                .help(item.path.clone()),
+                        )
+                        .child(
+                            rune::text(crate::tools::media::format_bytes(item.bytes))
+                                .font(ui::code())
+                                .color(theme.muted_foreground)
+                                .w(88.0),
+                        ),
+                );
+            }
+        }
+    }
+    let scroll = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(list)
+        .scroll_bar_styled(ui::scroll_style(kit, theme));
+    let root_row = row().w_full().px(10.0).pt(6.0).child(
+        rune::text(report.root.clone())
+            .font(ui::small())
+            .color(theme.muted_foreground)
+            .truncate()
+            .help(report.root.clone()),
+    );
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(root_row)
+        .child(summary_stats_row)
+        .child(scroll)
+}
+
+fn folder_search_body(
+    search: &crate::tools::FolderSearchReport,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+) -> El {
+    use std::fmt::Write as _;
+    let mut summary = format!(
+        "{} {} · {} {} · {} {}",
+        bi(lang, "模式", "Pattern"),
+        search.pattern,
+        bi(lang, "命中", "Matches"),
+        search.total_matches,
+        bi(lang, "文件", "Files"),
+        search.files_with_matches
+    );
+    let _ = write!(
+        summary,
+        " · {} {}",
+        bi(lang, "已扫描", "Scanned"),
+        search.files_scanned
+    );
+    if search.is_regex {
+        let _ = write!(summary, " · {}", bi(lang, "正则", "Regex"));
+    }
+    if search.case_insensitive {
+        let _ = write!(summary, " · {}", bi(lang, "忽略大小写", "Ignore case"));
+    }
+    if search.files_skipped_large > 0 {
+        let _ = write!(
+            summary,
+            " · {} {}",
+            bi(lang, "跳过大文件", "Skipped large"),
+            search.files_skipped_large
+        );
+    }
+    let summary_row = row().w_full().px(8.0).py(6.0).child(
+        rune::text(summary)
+            .font(ui::small())
+            .color(theme.muted_foreground)
+            .wrap(),
+    );
+    let body = if search.results.is_empty() {
+        col().w_full().grow(1.0).min_h(0.0).center().child(
+            rune::text(bi(lang, "没有找到匹配内容", "No matches found"))
+                .font(ui::small())
+                .color(theme.muted_foreground),
+        )
+    } else {
+        let mut list = col().w_full();
+        for (index, file) in search.results.iter().enumerate() {
+            let mut group = col()
+                .key(format!("folder-search-group-{index}"))
+                .w_full()
+                .gap(1.0)
+                .px(8.0)
+                .py(4.0)
+                .border_sides([0.0, 0.0, 1.0, 0.0], theme.border);
+            group = group.child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(8.0)
+                    .child(
+                        rune::text(file.path.clone())
+                            .font(ui::code())
+                            .color(theme.foreground)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate()
+                            .help(file.path.clone()),
+                    )
+                    .child(
+                        rune::text(file.match_count.to_string())
+                            .font(ui::code())
+                            .color(theme.muted_foreground)
+                            .w(40.0),
+                    ),
+            );
+            for mat in &file.matches {
+                group = group.child(
+                    row()
+                        .w_full()
+                        .min_h(18.0)
+                        .items_center()
+                        .gap(8.0)
+                        .child(
+                            rune::text(format!("L{}:C{}", mat.line, mat.column))
+                                .font(ui::code())
+                                .color(theme.muted_foreground)
+                                .w(84.0),
+                        )
+                        .child(
+                            rune::text(mat.preview.clone())
+                                .font(ui::code())
+                                .color(theme.foreground)
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .truncate()
+                                .help(mat.preview.clone()),
+                        ),
+                );
+            }
+            list = list.child(group);
+        }
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(list)
+            .scroll_bar_styled(ui::scroll_style(kit, theme))
+    };
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(summary_row)
+        .child(body)
+}
+
+fn folder_category_label(category: &str, lang: Lang) -> &'static str {
+    match category {
+        "Code" => bi(lang, "代码", "Code"),
+        "Data" => bi(lang, "数据", "Data"),
+        "Media" => bi(lang, "媒体", "Media"),
+        "Docs" => bi(lang, "文档", "Documents"),
+        _ => bi(lang, "其它", "Other"),
+    }
+}
+
+/// 重复检测输出：值/数量表 + 总计/不重复/重复摘要 + 去重/复制/导出 TSV。
+fn duplicates_output_card(
+    state: &ToolState,
+    table: &crate::tools::DuplicateTable,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+) -> El {
+    let table_text = table.table_text();
+    let copy_text = table_text.clone();
+    let copy_label = bi(lang, "重复项表格", "duplicates table").to_string();
+    let export_text = if table_text.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\u{feff}{}\t{}\n{table_text}",
+            bi(lang, "值", "Value"),
+            bi(lang, "数量", "Count")
+        )
+    };
+    let mut actions = row().items_center().gap(2.0);
+    actions = actions
+        .child(ghost_action_tx(
+            &icons::WandSparkles,
+            bi(lang, "去重", "Dedupe"),
+            !state.input.text.is_empty(),
+            theme,
+            |app, _tx| tools::apply_duplicate_dedupe(app),
+        ))
+        .child(ghost_action_tx(
+            &icons::Copy,
+            bi(lang, "复制表格", "Copy table"),
+            !table_text.is_empty(),
+            theme,
+            move |app, tx| app.copy_with_toast(tx, &copy_text, &copy_label),
+        ))
+        .child(ghost_action_tx(
+            &icons::Download,
+            bi(lang, "导出 TSV", "Export TSV"),
+            !export_text.is_empty(),
+            theme,
+            move |app, tx| {
+                let options = FileDialogOptions {
+                    title: bi(app.lang, "导出 TSV", "Export TSV").to_string(),
+                    file_name: Some("duplicates.tsv".to_string()),
+                    ..FileDialogOptions::default()
+                }
+                .filter("TSV", &["tsv"]);
+                let payload = export_text.clone();
+                tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+                    if let Ok(Some(path)) = result {
+                        if let Err(error) = std::fs::write(&path, &payload) {
+                            app.notify_error(
+                                bi(app.lang, "导出失败", "Export failed").to_string(),
+                                error.to_string(),
+                            );
+                        } else {
+                            app.notify(
+                                bi(app.lang, "已导出 TSV", "TSV exported").to_string(),
+                                path.display().to_string(),
+                            );
+                        }
+                    }
+                });
+            },
+        ));
+    if let Some(status) = &state.status {
+        actions = actions.child(
+            rune::text(status.clone())
+                .font(ui::small())
+                .color(theme.muted_foreground),
+        );
+    }
+    let header = card_header(bi(lang, "重复项", "Duplicates").to_string(), theme, actions);
+
+    let body = if table.rows.is_empty() {
+        col().w_full().grow(1.0).min_h(0.0).center().child(
+            rune::text(bi(lang, "暂无重复项", "No duplicates yet"))
+                .font(ui::small())
+                .color(theme.muted_foreground),
+        )
+    } else {
+        let mut list = col().w_full();
+        list = list.child(
+            row()
+                .w_full()
+                .h(22.0)
+                .items_center()
+                .gap(8.0)
+                .px(8.0)
+                .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
+                .child(
+                    rune::text(bi(lang, "值", "Value"))
+                        .font(ui::small_medium())
+                        .color(theme.muted_foreground)
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(
+                    rune::text(bi(lang, "数量", "Count"))
+                        .font(ui::small_medium())
+                        .color(theme.muted_foreground)
+                        .w(48.0),
+                ),
+        );
+        for (index, item) in table.rows.iter().enumerate() {
+            list = list.child(
+                row()
+                    .key(format!("duplicate-row-{index}"))
+                    .w_full()
+                    .min_h(20.0)
+                    .items_center()
+                    .gap(8.0)
+                    .px(8.0)
+                    .child(
+                        rune::text(item.value.clone())
+                            .font(ui::code())
+                            .color(theme.foreground)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate()
+                            .help(item.value.clone()),
+                    )
+                    .child(
+                        rune::text(item.count.to_string())
+                            .font(ui::code())
+                            .color(theme.muted_foreground)
+                            .w(48.0),
+                    ),
+            );
+        }
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(list)
+            .scroll_bar_styled(ui::scroll_style(kit, theme))
+    };
+    let mut summary = format!(
+        "{} {} · {} {}",
+        bi(lang, "总计", "Total"),
+        table.total,
+        bi(lang, "重复", "Duplicate"),
+        table.duplicated
+    );
+    if table.include_unique {
+        use std::fmt::Write as _;
+        let _ = write!(
+            summary,
+            " · {} {}",
+            bi(lang, "不重复", "Unique"),
+            table.unique
+        );
+    }
+    let stats_row = row()
+        .w_full()
+        .h(20.0)
+        .items_center()
+        .px(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
+        .child(
+            rune::text(summary)
+                .font(ui::small())
+                .color(theme.muted_foreground),
+        );
+    col()
+        .key("duplicates-card")
+        .h_full()
+        .min_h(0.0)
+        .w_full()
+        .child(header)
+        .child(body)
+        .child(stats_row)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn output_card(
     app: &QraftApp,
@@ -2660,6 +3336,18 @@ fn output_card(
                 .font(ui::small())
                 .color(theme.muted_foreground),
         );
+    }
+
+    if tool_id == "folder_analyzer"
+        && let Some(report) = state.folder_report.as_ref()
+    {
+        return folder_report_card(state, report, theme, kit, lang);
+    }
+
+    if tool_id == "duplicate_detector"
+        && let Some(table) = state.duplicates.as_ref()
+    {
+        return duplicates_output_card(state, table, theme, kit, lang);
     }
 
     if tool_id == "text_compare"
