@@ -5,22 +5,22 @@
 
 #![allow(dead_code)]
 
-// 间距（4px 节奏）。
+// Linear 间距：gutter 16 / row-v 10 / group-gap 22。
 pub const SPACE_XXS: f32 = 2.;
 pub const SPACE_XS: f32 = 4.;
 pub const SPACE_SM: f32 = 6.;
 pub const SPACE_MD: f32 = 8.;
 pub const SPACE_LG: f32 = 12.;
 pub const SPACE_XL: f32 = 16.;
-pub const SPACE_XXL: f32 = 24.;
+pub const SPACE_XXL: f32 = 22.;
 pub const SPACE_XXXL: f32 = 32.;
 
-// 圆角阶梯：4 / 6 / 8 / 12 / 16 / pill。
-pub const RADIUS_XS: f32 = 4.;
+// Linear 圆角：chip 6 / row-icon 7 / panel 14 / tabbar capsule。
+pub const RADIUS_XS: f32 = 6.;
 pub const RADIUS_SM: f32 = 6.;
-pub const RADIUS_MD: f32 = 8.;
-pub const RADIUS_LG: f32 = 12.;
-pub const RADIUS_XL: f32 = 16.;
+pub const RADIUS_MD: f32 = 7.;
+pub const RADIUS_LG: f32 = 14.;
+pub const RADIUS_XL: f32 = 14.;
 pub const RADIUS_PILL: f32 = 999.;
 
 // Qraft 壳层几何（与 GPUI 同步）。
@@ -54,16 +54,17 @@ pub const TOOL_PANEL_PX: f32 = 12.;
 pub const TOOL_PANEL_PT: f32 = 8.;
 pub const TOOL_PANEL_PB: f32 = 12.;
 
-// 字号阶梯。
-pub const FONT_MICRO: f32 = 10.;
-pub const FONT_CAPTION: f32 = 11.;
+// Linear 字号层级：page-title 26 medium / title+body 15 / subtitle 14 / meta 12-13 / code 11。
+pub const FONT_MICRO: f32 = 11.;
+pub const FONT_CAPTION: f32 = 12.;
+pub const FONT_META: f32 = 13.;
 pub const FONT_SMALL: f32 = 12.;
-pub const FONT_BODY: f32 = 13.;
+pub const FONT_BODY: f32 = 15.;
 pub const FONT_SUBTITLE: f32 = 14.;
-pub const FONT_TITLE: f32 = 16.;
-pub const FONT_PAGE: f32 = 20.;
+pub const FONT_TITLE: f32 = 15.;
+pub const FONT_PAGE: f32 = 26.;
 pub const FONT_HERO: f32 = 26.;
-pub const FONT_DISPLAY: f32 = 34.;
+pub const FONT_DISPLAY: f32 = 42.;
 
 // 图标。
 pub const ICON_XS: f32 = 12.;
@@ -97,8 +98,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spacing_is_four_pixel_rhythm() {
-        assert_eq!(SPACE_XXL, 6. * SPACE_XS);
+    fn spacing_matches_linear_gutter_and_group_gap() {
+        assert_eq!(SPACE_XL, 16.0);
+        assert_eq!(SPACE_XXL, 22.0);
+        assert_eq!(RADIUS_XS, 6.0);
+        assert_eq!(RADIUS_MD, 7.0);
+        assert_eq!(RADIUS_LG, 14.0);
     }
 
     #[test]

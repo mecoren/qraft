@@ -1,18 +1,13 @@
-//! Qraft 主题：7 套前端调色板 + 明暗/系统 + 自定义强调色。
+//! Linear 设计语言 → NSH 主题 token（暗色为规范原值，亮色为白昼调校）。
 //!
-//! 色值真相源是 `apps/desktop/src/styles/globals.css`，经
-//! `scripts/gen-gpui-theme.mjs` 生成的 `apps/desktop-gpui/src/theme/generated.rs`
-//! 通过 `#[path]` 直接复用；这里只做 OKLCH → sRGB 解析与运行期语义映射，
-//! 不维护第二份色表。
+//! 暗色：暖黑画布 `#0E0E10`、表面 `#161618/#1D1D20`、7% 白发丝线、三档 ink、
+//! indigo `#5E6AD2`（仅选中态与唯一主按钮）。亮色：纸白画布 `#F7F8FA`、白色面板、
+//! `#EFF0F3` 抬升面、7% 墨色发丝线。旧调色板 ID 保留用于持久化兼容，统一落到
+//! Linear 暗色 / 亮色。
 
 #![allow(dead_code)]
 
 use nsh_core::{element::Rgba, prelude::*};
-
-#[path = "../../desktop-gpui/src/theme/generated.rs"]
-mod generated;
-
-use generated::ColorSpec;
 
 /// 与前端 `data-palette` / GPUI `PaletteId` 同值的调色板标识。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -62,46 +57,31 @@ impl PaletteId {
         }
     }
 
-    pub const fn is_dark(self, system_dark: bool) -> bool {
+    pub const fn resolve(self, system_dark: bool) -> Self {
         match self {
-            Self::System => system_dark,
-            Self::Daylight => false,
-            Self::Custom => true,
-            _ => true,
+            Self::System => {
+                if system_dark {
+                    Self::Obsidian
+                } else {
+                    Self::Daylight
+                }
+            }
+            other => other,
         }
     }
 
-    fn table(self) -> &'static [(&'static str, ColorSpec)] {
-        match self {
-            // System 解析成固定调色板后取表；调用方保证不会直接传入 System。
-            Self::System | Self::Daylight => generated::DAYLIGHT,
-            Self::Obsidian => generated::OBSIDIAN,
-            Self::DeepSea => generated::DEEP_SEA,
-            Self::Twilight => generated::TWILIGHT,
-            Self::EmeraldNight => generated::EMERALD_NIGHT,
-            Self::Custom => generated::CUSTOM,
-        }
-    }
-
-    fn layers(self) -> &'static [(&'static str, f32)] {
-        match self {
-            Self::System | Self::Daylight => generated::DAYLIGHT_LAYERS,
-            Self::Obsidian => generated::OBSIDIAN_LAYERS,
-            Self::DeepSea => generated::DEEP_SEA_LAYERS,
-            Self::Twilight => generated::TWILIGHT_LAYERS,
-            Self::EmeraldNight => generated::EMERALD_NIGHT_LAYERS,
-            Self::Custom => generated::CUSTOM_LAYERS,
-        }
+    pub const fn is_dark(self, _system_dark: bool) -> bool {
+        !matches!(self, Self::Daylight)
     }
 
     pub const fn label_zh(self) -> &'static str {
         match self {
             Self::System => "跟随系统",
-            Self::Obsidian => "曜石黑",
+            Self::Obsidian => "暗色",
             Self::DeepSea => "深海蓝",
             Self::Twilight => "暮光紫",
             Self::EmeraldNight => "翡翠夜",
-            Self::Daylight => "日间",
+            Self::Daylight => "亮色",
             Self::Custom => "自定义",
         }
     }
@@ -109,17 +89,17 @@ impl PaletteId {
     pub const fn label_en(self) -> &'static str {
         match self {
             Self::System => "System",
-            Self::Obsidian => "Obsidian",
+            Self::Obsidian => "Dark",
             Self::DeepSea => "Deep Sea",
             Self::Twilight => "Twilight",
             Self::EmeraldNight => "Emerald Night",
-            Self::Daylight => "Daylight",
+            Self::Daylight => "Light",
             Self::Custom => "Custom",
         }
     }
 }
 
-/// 一套已解析的颜色与分层透明度。
+/// 一套已解析的 Linear 颜色与分层透明度。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     pub dark: bool,
@@ -152,103 +132,134 @@ pub struct Theme {
     pub card_glow: Rgba,
     pub layer_base: f32,
     pub layer_content: f32,
+    /// Linear 语义扩展：三档 ink / 抬升表面 / 强调文本。
+    pub ink_2: Rgba,
+    pub ink_3: Rgba,
+    pub surface_2: Rgba,
+    pub accent_ink: Rgba,
 }
 
 impl Default for Theme {
     fn default() -> Self {
-        Self::resolve(PaletteId::Daylight, false, None)
+        Self::resolve(PaletteId::Obsidian, true, None)
+    }
+}
+
+fn rgb(hex: u32) -> Rgba {
+    #[allow(clippy::cast_precision_loss)]
+    let channel = |shift: u32| ((hex >> shift) & 0xff) as f32 / 255.0;
+    Rgba {
+        r: channel(16),
+        g: channel(8),
+        b: channel(0),
+        a: 1.0,
+    }
+}
+
+fn with_alpha(color: Rgba, alpha: f32) -> Rgba {
+    Rgba {
+        a: alpha.clamp(0.0, 1.0),
+        ..color
     }
 }
 
 impl Theme {
-    /// 解析固定调色板；System 按 `system_dark` 落到 Obsidian / Daylight。
-    pub fn resolve(palette: PaletteId, system_dark: bool, custom_accent: Option<&str>) -> Self {
-        let palette = match palette {
-            PaletteId::System => {
-                if system_dark {
-                    PaletteId::Obsidian
-                } else {
-                    PaletteId::Daylight
-                }
-            }
-            other => other,
-        };
+    /// 解析外观；System 跟随系统，Daylight 为 Linear 亮色，其余落到 Linear 暗色。
+    pub fn resolve(palette: PaletteId, system_dark: bool, _custom_accent: Option<&str>) -> Self {
+        let palette = palette.resolve(system_dark);
         let dark = palette.is_dark(system_dark);
-        let lookup = |name: &str| -> Rgba {
-            if palette == PaletteId::Custom
-                && let Some(accent) = custom_accent.and_then(parse_hex_color)
-                && matches!(
-                    name,
-                    "primary" | "ring" | "sidebar-primary" | "sidebar-ring"
-                )
-            {
-                return accent;
+        if dark {
+            let ink = rgb(0xED_ED_EF);
+            let white = rgb(0xFF_FF_FF);
+            let hairline = with_alpha(white, 0.07);
+            let accent = rgb(0x5E_6A_D2);
+            Self {
+                dark,
+                background: rgb(0x0E_0E_10),
+                foreground: ink,
+                card: rgb(0x16_16_18),
+                popover: rgb(0x16_16_18),
+                primary: accent,
+                primary_foreground: ink,
+                secondary: rgb(0x1D_1D_20),
+                secondary_foreground: ink,
+                muted: rgb(0x16_16_18),
+                muted_foreground: rgb(0xA0_A0_A8),
+                accent: with_alpha(white, 0.05),
+                accent_foreground: ink,
+                border: hairline,
+                input: hairline,
+                ring: accent,
+                destructive: rgb(0xF2_78_4B),
+                destructive_foreground: ink,
+                warning: rgb(0xF0_BF_4C),
+                success: rgb(0x4C_B7_82),
+                sidebar: rgb(0x0E_0E_10),
+                sidebar_foreground: ink,
+                sidebar_accent: with_alpha(white, 0.08),
+                sidebar_accent_foreground: ink,
+                sidebar_border: hairline,
+                sidebar_primary: accent,
+                sidebar_primary_foreground: ink,
+                card_glow: Rgba {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.0,
+                },
+                layer_base: 1.0,
+                layer_content: 1.0,
+                ink_2: rgb(0xA0_A0_A8),
+                ink_3: rgb(0x75_75_7D),
+                surface_2: rgb(0x1D_1D_20),
+                accent_ink: rgb(0x8F_98_F5),
             }
-            let table = palette.table();
-            table
-                .binary_search_by(|(key, _)| key.cmp(&name))
-                .ok()
-                .map_or_else(
-                    || Rgba {
-                        r: 0.5,
-                        g: 0.5,
-                        b: 0.5,
-                        a: 1.0,
-                    },
-                    |index| resolve_spec(table[index].1),
-                )
-        };
-        let layer = |name: &str| -> f32 {
-            palette
-                .layers()
-                .iter()
-                .find(|(key, _)| *key == name)
-                .map_or(1.0, |(_, value)| *value)
-        };
-
-        let mut theme = Self {
-            dark,
-            background: lookup("background"),
-            foreground: lookup("foreground"),
-            card: lookup("card"),
-            popover: lookup("popover"),
-            primary: lookup("primary"),
-            primary_foreground: lookup("primary-foreground"),
-            secondary: lookup("secondary"),
-            secondary_foreground: lookup("secondary-foreground"),
-            muted: lookup("muted"),
-            muted_foreground: lookup("muted-foreground"),
-            accent: lookup("accent"),
-            accent_foreground: lookup("accent-foreground"),
-            border: lookup("border"),
-            input: lookup("input"),
-            ring: lookup("ring"),
-            destructive: lookup("destructive"),
-            destructive_foreground: lookup("destructive-foreground"),
-            warning: lookup("warning"),
-            success: lookup("success"),
-            sidebar: lookup("sidebar"),
-            sidebar_foreground: lookup("sidebar-foreground"),
-            sidebar_accent: lookup("sidebar-accent"),
-            sidebar_accent_foreground: lookup("sidebar-accent-foreground"),
-            sidebar_border: lookup("sidebar-border"),
-            sidebar_primary: lookup("sidebar-primary"),
-            sidebar_primary_foreground: lookup("sidebar-primary-foreground"),
-            card_glow: lookup("card-glow"),
-            layer_base: layer("layer-base"),
-            layer_content: layer("layer-content"),
-        };
-        // Custom 调色板：强调色统一覆盖主色与侧栏主色，保持可读前景。
-        if palette == PaletteId::Custom
-            && let Some(accent) = custom_accent.and_then(parse_hex_color)
-        {
-            theme.primary = accent;
-            theme.ring = accent;
-            theme.sidebar_primary = accent;
-            theme.sidebar_accent = mix(theme.sidebar, accent, 0.22);
-            theme.sidebar_accent_foreground = theme.sidebar_foreground;
+        } else {
+            let ink = rgb(0x1C_1C_1F);
+            let hairline = with_alpha(rgb(0x0E_0E_10), 0.07);
+            let accent = rgb(0x5E_6A_D2);
+            Self {
+                dark,
+                background: rgb(0xF7_F8_FA),
+                foreground: ink,
+                card: rgb(0xFF_FF_FF),
+                popover: rgb(0xFF_FF_FF),
+                primary: accent,
+                primary_foreground: rgb(0xFA_FA_FB),
+                secondary: rgb(0xEF_F0_F3),
+                secondary_foreground: ink,
+                muted: rgb(0xEF_F0_F3),
+                muted_foreground: rgb(0x5E_5F_67),
+                accent: with_alpha(ink, 0.05),
+                accent_foreground: ink,
+                border: hairline,
+                input: hairline,
+                ring: accent,
+                destructive: rgb(0xD1_4A_20),
+                destructive_foreground: ink,
+                warning: rgb(0xB7_79_1F),
+                success: rgb(0x17_8F_5F),
+                sidebar: rgb(0xF7_F8_FA),
+                sidebar_foreground: ink,
+                sidebar_accent: with_alpha(ink, 0.08),
+                sidebar_accent_foreground: ink,
+                sidebar_border: hairline,
+                sidebar_primary: accent,
+                sidebar_primary_foreground: rgb(0xFA_FA_FB),
+                card_glow: Rgba {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.0,
+                },
+                layer_base: 1.0,
+                layer_content: 1.0,
+                ink_2: rgb(0x5E_5F_67),
+                ink_3: rgb(0x73_75_7F),
+                surface_2: rgb(0xEF_F0_F3),
+                accent_ink: rgb(0x4F_5B_C4),
+            }
         }
-        theme
     }
 
     pub fn opacity(color: Rgba, alpha: f32) -> Rgba {
@@ -258,25 +269,22 @@ impl Theme {
         }
     }
 
-    /// 次级悬停面：`secondary` 上叠 8% 前景。
+    /// 次级悬停面：surface-2 上叠 5% 前景。
     pub fn secondary_hover(&self) -> Rgba {
-        mix(self.secondary, self.foreground, 0.08)
+        mix(self.secondary, self.foreground, 0.05)
     }
 
-    /// 工具卡悬停描边：`primary` 30%。
+    /// 工具行悬停描边：hairline 过渡到 ink 14%。
     pub fn card_hover_border(&self) -> Rgba {
-        Self::opacity(self.primary, 0.30)
+        mix(self.border, self.foreground, 0.14)
+    }
+
+    pub const fn is_light(&self) -> bool {
+        !self.dark
     }
 }
 
-fn lookup_spec(table: &'static [(&'static str, ColorSpec)], name: &str) -> Option<ColorSpec> {
-    table
-        .binary_search_by(|(key, _)| key.cmp(&name))
-        .ok()
-        .map(|index| table[index].1)
-}
-
-/// 主题状态全局单例。切换主题/明暗/强调色后整棵树按修订号重建。
+/// 主题状态全局单例。切换主题/明暗后整棵树按修订号重建。
 #[derive(Clone, Debug, Default, PartialEq)]
 struct ThemeState(Theme);
 
@@ -293,54 +301,6 @@ pub fn theme() -> Theme {
 pub fn set_theme(palette: PaletteId, system_dark: bool, custom_accent: Option<&str>) {
     let resolved = Theme::resolve(palette, system_dark, custom_accent);
     theme_state().set(ThemeState(resolved));
-}
-
-/// 解析 `ColorSpec`（OKLCH 走 OKLab → linear sRGB → sRGB）。
-pub fn resolve_spec(spec: ColorSpec) -> Rgba {
-    match spec {
-        ColorSpec::Oklch(l, c, h, a) => oklch_to_rgba(l, c, h, a),
-        ColorSpec::Rgba(value) => Rgba {
-            r: ((value >> 24) & 0xff) as f32 / 255.0,
-            g: ((value >> 16) & 0xff) as f32 / 255.0,
-            b: ((value >> 8) & 0xff) as f32 / 255.0,
-            a: (value & 0xff) as f32 / 255.0,
-        },
-    }
-}
-
-/// OKLCH → sRGB；越界通道裁剪到 [0, 1]。
-pub fn oklch_to_rgba(l: f32, c: f32, h_deg: f32, alpha: f32) -> Rgba {
-    let h = h_deg.to_radians();
-    let a = c * h.cos();
-    let b = c * h.sin();
-
-    let l_ = l + 0.396_337_78 * a + 0.215_803_76 * b;
-    let m_ = l - 0.105_561_346 * a - 0.063_854_17 * b;
-    let s_ = l - 0.089_484_18 * a - 1.291_485_5 * b;
-
-    let l3 = l_ * l_ * l_;
-    let m3 = m_ * m_ * m_;
-    let s3 = s_ * s_ * s_;
-
-    let r_lin = 4.076_741_7 * l3 - 3.307_711_6 * m3 + 0.230_969_93 * s3;
-    let g_lin = -1.268_438 * l3 + 2.609_757_4 * m3 - 0.341_319_4 * s3;
-    let b_lin = -0.004_196_086_3 * l3 - 0.703_418_6 * m3 + 1.707_614_7 * s3;
-
-    Rgba {
-        r: gamma_encode(r_lin),
-        g: gamma_encode(g_lin),
-        b: gamma_encode(b_lin),
-        a: alpha.clamp(0.0, 1.0),
-    }
-}
-
-fn gamma_encode(value: f32) -> f32 {
-    let value = value.clamp(0.0, 1.0);
-    if value <= 0.003_130_8 {
-        12.92 * value
-    } else {
-        1.055 * value.powf(1.0 / 2.4) - 0.055
-    }
 }
 
 /// 解析 `#rrggbb` / `#rgb`。
@@ -398,14 +358,32 @@ pub fn is_dark() -> bool {
 mod tests {
     use super::*;
 
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 0.002
+    }
+
     #[test]
-    fn daylight_and_obsidian_resolve_distinct_backgrounds() {
-        let light = Theme::resolve(PaletteId::Daylight, false, None);
-        let dark = Theme::resolve(PaletteId::Obsidian, false, None);
-        assert!(!light.dark);
-        assert!(dark.dark);
-        assert!(light.background.r > 0.8);
-        assert!(dark.background.r < 0.3);
+    fn linear_dark_matches_spec_exactly() {
+        let theme = Theme::resolve(PaletteId::Obsidian, false, None);
+        assert!(theme.dark);
+        assert!(close(theme.background.r, 14.0 / 255.0));
+        assert!(close(theme.background.g, 14.0 / 255.0));
+        assert!(close(theme.background.b, 16.0 / 255.0));
+        assert!(close(theme.card.r, 0.086));
+        assert!(close(theme.primary.r, 0.369));
+        assert!(close(theme.border.a, 0.07));
+        assert!(close(theme.ink_2.r, 0.627));
+        assert!(close(theme.ink_3.r, 0.459));
+    }
+
+    #[test]
+    fn linear_light_is_retuned_for_paper() {
+        let theme = Theme::resolve(PaletteId::Daylight, false, None);
+        assert!(!theme.dark);
+        assert!(theme.background.r > 0.95);
+        assert!(theme.card.r > 0.99);
+        assert!(close(theme.border.a, 0.07));
+        assert!(close(theme.ink_3.r, 0.451));
     }
 
     #[test]
@@ -418,20 +396,25 @@ mod tests {
     }
 
     #[test]
-    fn custom_accent_overrides_primary_and_ring() {
-        let theme = Theme::resolve(PaletteId::Custom, false, Some("#12ab34"));
-        let accent = parse_hex_color("#12ab34").unwrap();
-        assert_eq!(theme.primary, accent);
-        assert_eq!(theme.ring, accent);
-        assert_eq!(theme.sidebar_primary, accent);
+    fn legacy_palettes_stay_linear_dark() {
+        for palette in [
+            PaletteId::Obsidian,
+            PaletteId::DeepSea,
+            PaletteId::Twilight,
+            PaletteId::EmeraldNight,
+            PaletteId::Custom,
+        ] {
+            let theme = Theme::resolve(palette, false, None);
+            assert!(theme.dark);
+            assert!(close(theme.background.r, 0.055));
+        }
     }
 
     #[test]
-    fn oklch_white_is_white() {
-        let white = oklch_to_rgba(1.0, 0.0, 0.0, 1.0);
-        assert!((white.r - 1.0).abs() < 0.01);
-        assert!((white.g - 1.0).abs() < 0.01);
-        assert!((white.b - 1.0).abs() < 0.01);
+    fn accent_never_takes_custom_value() {
+        let theme = Theme::resolve(PaletteId::Custom, false, Some("#12ab34"));
+        assert_eq!(theme.primary, rgb(0x5E_6A_D2));
+        assert!(close(theme.primary.g, 0.416));
     }
 
     #[test]

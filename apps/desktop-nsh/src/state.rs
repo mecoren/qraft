@@ -194,6 +194,9 @@ pub fn init() {
         spawn(async {
             nsh_core::prelude::next_frame().await;
             crate::platform::restore_window_state();
+            refresh_window_size();
+            nsh_core::prelude::next_frame().await;
+            refresh_window_size();
         });
 
         nsh_core::element::set_interval(Duration::from_millis(1_000), expire_toasts);
@@ -255,29 +258,17 @@ fn with_prefs(f: impl FnOnce(&mut Prefs)) {
 }
 
 /// 把当前调色板 / 主题模式落到主题信号。
+///
+/// Linear 只有亮 / 暗两套外观：`theme_mode` 为 system / light / dark，
+/// 旧 palette 字段保留用于持久化兼容。
 pub fn apply_theme() {
     let state = shell();
-    let palette = match state.palette.as_str() {
-        "system" => {
-            let dark = match state.theme_mode.as_str() {
-                "dark" => true,
-                "light" => false,
-                _ => nsh_core::element::dark(),
-            };
-            if dark {
-                PaletteId::Obsidian
-            } else {
-                PaletteId::Daylight
-            }
-        }
-        other => PaletteId::parse(other),
+    let palette = match state.theme_mode.as_str() {
+        "light" => PaletteId::Daylight,
+        "dark" => PaletteId::Obsidian,
+        _ => PaletteId::System.resolve(nsh_core::element::dark()),
     };
-    let accent = if state.custom_accent.trim().is_empty() {
-        None
-    } else {
-        Some(state.custom_accent.clone())
-    };
-    theme::set_theme(palette, false, accent.as_deref());
+    theme::set_theme(palette, false, None);
 }
 
 /* ------------------------------- 路由 ------------------------------- */
@@ -567,15 +558,9 @@ fn version_parts(value: &str) -> Vec<u64> {
         .collect()
 }
 
-/// 把偏好字号档位应用到 nsh 0.10 的界面缩放（与 GPUI rem 档位同口径）。
+/// Linear 类型尺度固定：旧字号档位偏好保留用于持久化兼容，不再缩放界面。
 pub fn apply_font_scale() {
-    let scale = match shell().font_scale.as_str() {
-        "compact" => Some(0.9),
-        "large" => Some(1.1),
-        "xlarge" => Some(1.2),
-        _ => None,
-    };
-    nsh_core::element::set_font_scale(scale);
+    nsh_core::element::set_font_scale(None);
 }
 
 pub fn set_font_scale(scale: &str) {
@@ -870,12 +855,45 @@ pub fn window_width() -> f32 {
     window_logical_size().0
 }
 
-/// 布局视口（逻辑点）：nsh 0.10 Windows 在高 DPI 下 `window()` 返回物理像素，
-/// 需要除以 `pixel_ratio` 才能得到与绘制坐标一致的点值。
-pub fn window_logical_size() -> (f32, f32) {
+fn window_size_signal() -> Signal<(f32, f32)> {
+    global::<(f32, f32)>()
+}
+
+fn raw_window_logical_size() -> (f32, f32) {
+    // Windows 主窗以逻辑点给出 `content_bounds`，与绘制坐标一致；`window()`
+    // 在高 DPI 下可能滞后或单位不一致，仅作无窗口（测试）回退。
+    let window = nsh_core::element::desktop::current_window();
+    if let Some(state) = window.state() {
+        let size = state.content_bounds.size;
+        if size.width.0 > 0.0 && size.height.0 > 0.0 {
+            return (size.width.0, size.height.0);
+        }
+    }
     let ratio = nsh_core::element::pixel_ratio().max(0.1);
     let size = nsh_core::prelude::window();
     (size.width.0 / ratio, size.height.0 / ratio)
+}
+
+/// 把当前窗口逻辑尺寸写入响应式信号；窗口缩放后由 bounds 监听器调用，
+/// 让侧栏折叠与欢迎页列数随桌面不同尺寸重新计算。
+pub fn refresh_window_size() {
+    let size = raw_window_logical_size();
+    let changed = window_size_signal().with(|current| *current != size);
+    if changed {
+        window_size_signal().set(size);
+    }
+}
+
+/// 布局视口（逻辑点）：nsh 0.10 Windows 在高 DPI 下 `window()` 返回物理像素，
+/// 需要除以 `pixel_ratio` 才能得到与绘制坐标一致的点值。
+///
+/// 读取响应式信号而不是直接读 `window()`，保证窗口尺寸变化时依赖它的
+/// `dynamic` 区域（侧栏、欢迎页网格）重新求值。
+pub fn window_logical_size() -> (f32, f32) {
+    // 读取信号以订阅窗口尺寸变化；值本身始终取当前窗口状态，避免首帧
+    // 小尺寸把侧栏或欢迎页列数缓存成窄屏布局。
+    let _ = window_size_signal().with(|size| *size);
+    raw_window_logical_size()
 }
 
 /// 侧栏当前视觉宽度。

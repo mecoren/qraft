@@ -18,7 +18,7 @@ use crate::tokens;
 
 /// 工具页头部：图标 + 名称 / 描述 + 收藏 + 弹出窗口 + 调用方附加动作。
 pub fn header(entry: &'static catalog::Entry, t: &Theme, extra: Option<AnyElement>) -> AnyElement {
-    let icon_bg = theme::mix(t.card, t.primary, 0.1);
+    let icon_bg = t.surface_2;
     let mut right = view()
         .flex()
         .items_center()
@@ -31,7 +31,7 @@ pub fn header(entry: &'static catalog::Entry, t: &Theme, extra: Option<AnyElemen
                 .items_center()
                 .justify_center()
                 .rounded(px(tokens::RADIUS_SM))
-                .hover(move |s| s.bg(t.muted))
+                .hover(move |s| s.bg(t.accent))
                 .accessibility_label(tr("收藏 / 取消收藏"))
                 .on_press(move || state::toggle_favorite(entry.id))
                 .child(icons::adaptive("star", tokens::ICON_MD, move || {
@@ -53,7 +53,7 @@ pub fn header(entry: &'static catalog::Entry, t: &Theme, extra: Option<AnyElemen
             .items_center()
             .justify_center()
             .rounded(px(tokens::RADIUS_SM))
-            .hover(move |s| s.bg(t.muted))
+            .hover(move |s| s.bg(t.accent))
             .accessibility_label(tr("在新窗口打开"))
             .on_press(move || crate::ui::shell::open_popout_tool(entry.id))
             .child(icons::icon(
@@ -76,12 +76,14 @@ pub fn header(entry: &'static catalog::Entry, t: &Theme, extra: Option<AnyElemen
                 .flex()
                 .items_center()
                 .justify_center()
-                .w(px(32.))
-                .h(px(32.))
+                .w(px(28.))
+                .h(px(28.))
                 .flex_shrink_0()
                 .rounded(px(tokens::RADIUS_MD))
+                .border_1()
+                .border_color(t.border)
                 .bg(icon_bg)
-                .child(icons::icon(entry.icon, tokens::ICON_MD, t.primary)),
+                .child(icons::icon(entry.icon, 15., t.ink_2)),
         )
         .child(
             view()
@@ -136,7 +138,11 @@ pub fn tab_strip(
         .bg(t.muted);
     for tab in tabs {
         let selected = tab.id == active;
-        let bg = if selected { t.card } else { kit_transparent() };
+        let bg = if selected {
+            t.sidebar_accent
+        } else {
+            kit_transparent()
+        };
         let fg = if selected {
             t.foreground
         } else {
@@ -154,7 +160,7 @@ pub fn tab_strip(
             .rounded(px(tokens::RADIUS_SM))
             .border_1()
             .border_color(if selected {
-                t.border
+                t.card_hover_border()
             } else {
                 kit_transparent()
             })
@@ -162,7 +168,7 @@ pub fn tab_strip(
             .text_color(fg)
             .role(AccessibilityRole::Button)
             .label(tab.title.clone())
-            .hover(move |s| s.bg(t.card))
+            .hover(move |s| s.bg(t.accent))
             .transition_colors()
             .duration(motion::duration(motion::FAST_MS));
         item = item.on_press(move || select(id));
@@ -210,7 +216,7 @@ pub fn tab_strip(
                 .justify_center()
                 .rounded(px(tokens::RADIUS_XS))
                 .bg(kit_transparent())
-                .hover(move |s| s.bg(t.border))
+                .hover(move |s| s.bg(t.accent))
                 .accessibility_label(tr("关闭"))
                 .on_press(move || close(id))
                 .child(icons::icon("x", tokens::ICON_XS, t.muted_foreground));
@@ -237,8 +243,8 @@ pub fn action_button(
     t: &Theme,
 ) -> ButtonElement {
     let label: SharedString = label.into();
-    let hover = t.muted;
-    let press = t.border;
+    let hover = t.accent;
+    let press = t.secondary;
     let mut button = nsh_base::button()
         .h(px(28.))
         .px(px(8.))

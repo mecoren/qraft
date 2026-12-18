@@ -202,11 +202,11 @@ fn config_row(id: &'static str, option: spec::Opt, t: &Theme) -> AnyElement {
             for choice in choices {
                 let selected = value == choice.value;
                 let bg = if selected {
-                    theme::mix(t.card, t.primary, 0.16)
+                    t.sidebar_accent
                 } else {
-                    t.muted
+                    crate::ui::kit::transparent()
                 };
-                let fg = if selected { t.primary } else { t.foreground };
+                let fg = if selected { t.foreground } else { t.ink_2 };
                 chips = chips.child(
                     nsh_base::button()
                         .h(px(26.))
@@ -216,7 +216,11 @@ fn config_row(id: &'static str, option: spec::Opt, t: &Theme) -> AnyElement {
                         .justify_center()
                         .rounded(px(tokens::RADIUS_SM))
                         .border_1()
-                        .border_color(if selected { t.primary } else { t.border })
+                        .border_color(if selected {
+                            t.card_hover_border()
+                        } else {
+                            t.border
+                        })
                         .bg(bg)
                         .text_size(px(tokens::FONT_CAPTION))
                         .font_weight(if selected {
@@ -225,7 +229,7 @@ fn config_row(id: &'static str, option: spec::Opt, t: &Theme) -> AnyElement {
                             FontWeight::NORMAL
                         })
                         .text_color(fg)
-                        .hover(move |s| s.bg(theme::mix(t.muted, t.primary, 0.08)))
+                        .hover(move |s| s.bg(t.accent))
                         .on_press(move || tools::set_param(id, option.key, choice.value))
                         .child(text(i18n::pick(choice.zh, choice.en))),
                 );
@@ -354,7 +358,7 @@ fn input_panel(
         } else {
             tr("选择文件")
         };
-        let hover_bg = t.muted;
+        let hover_bg = t.accent;
         input_actions = input_actions.child(
             nsh_base::button()
                 .h(px(22.))
@@ -418,7 +422,7 @@ fn input_panel(
 }
 
 fn output_panel(id: &'static str, spec: &spec::ToolSpec, t: &Theme) -> AnyElement {
-    let copy_bg = t.muted;
+    let copy_bg = t.accent;
     let copy = nsh_base::button()
         .h(px(22.))
         .px(px(6.))

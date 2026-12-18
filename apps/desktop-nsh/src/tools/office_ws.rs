@@ -772,7 +772,7 @@ fn workbook_view(tab: &OfficeTab, workbook: &Workbook, t: &Theme) -> AnyElement 
                 .w(px(52.))
                 .text_size(px(tokens::FONT_SMALL))
                 .font_family(tokens::FONT_MONO_FAMILY)
-                .text_color(t.primary),
+                .text_color(t.accent_ink),
         )
         .child(
             crate::ui::kit::small_text_field()
@@ -859,11 +859,7 @@ fn workbook_view(tab: &OfficeTab, workbook: &Workbook, t: &Theme) -> AnyElement 
                 .unwrap_or_default();
             let selected = tab.selected_cell == (row_index, col_index);
             let border = if selected { t.primary } else { t.border };
-            let bg = if selected {
-                theme::mix(t.card, t.primary, 0.12)
-            } else {
-                t.card
-            };
+            let bg = if selected { t.secondary } else { t.card };
             row_view = row_view.child(
                 view()
                     .w(px(112.))

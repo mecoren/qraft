@@ -6,7 +6,7 @@ use crate::catalog::{self, Category};
 use crate::i18n::{self, Lang, tr};
 use crate::icons;
 use crate::state::{self, Overlay, ShellState, ToastKind};
-use crate::theme::{self, PaletteId, Theme};
+use crate::theme::{self, Theme};
 use crate::tokens;
 use crate::ui::kit;
 
@@ -81,7 +81,7 @@ pub fn toast_layer() -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(px(tokens::SPACE_MD))
-                .rounded(px(tokens::RADIUS_MD))
+                .rounded(px(tokens::RADIUS_LG))
                 .border_1()
                 .border_color(t.border)
                 .bg(t.popover)
@@ -120,26 +120,30 @@ fn palette_modal(t: &Theme) -> AnyElement {
         }),
         ("info", tr("关于"), || state::open_overlay(Overlay::About)),
     ];
+    let cursor = state.palette_cursor;
     for (icon, label, action) in actions {
         if !query.is_empty() && !label.to_lowercase().contains(&query.to_lowercase()) {
             continue;
         }
+        let selected = count == cursor;
         count += 1;
-        results = results.child(action_row(t, icon, label, None, action));
+        results = results.child(action_row_selected(t, icon, label, None, action, selected));
     }
 
     for entry in catalog::search(&state.palette_query) {
         if count >= 20 {
             break;
         }
+        let selected = count == cursor;
         count += 1;
         let id = entry.id;
-        results = results.child(action_row(
+        results = results.child(action_row_selected(
             t,
             entry.icon,
             catalog::display_name(entry),
             Some(catalog::display_description(entry)),
             move || state::open_tool(id),
+            selected,
         ));
     }
 
@@ -177,16 +181,6 @@ fn submit_palette() {
     state::submit_palette_cursor();
 }
 
-fn action_row(
-    t: &Theme,
-    icon: &'static str,
-    label: &'static str,
-    description: Option<&'static str>,
-    action: impl Fn() + 'static,
-) -> AnyElement {
-    action_row_selected(t, icon, label, description, action, false)
-}
-
 fn action_row_selected(
     t: &Theme,
     icon: &'static str,
@@ -195,10 +189,10 @@ fn action_row_selected(
     action: impl Fn() + 'static,
     selected: bool,
 ) -> AnyElement {
-    let hover = if selected {
-        theme::mix(t.muted, t.primary, 0.12)
+    let bg = if selected {
+        t.accent
     } else {
-        t.muted
+        kit::transparent()
     };
     let mut left = view()
         .flex_1()
@@ -222,14 +216,16 @@ fn action_row_selected(
     }
     nsh_base::button()
         .w_full()
-        .min_h(px(if description.is_some() { 46. } else { 34. }))
+        .min_h(px(if description.is_some() { 48. } else { 36. }))
         .px(px(tokens::SPACE_LG))
         .py(px(tokens::SPACE_XS))
         .flex()
         .items_center()
         .gap(px(tokens::SPACE_MD))
+        .rounded(px(tokens::RADIUS_SM))
+        .bg(bg)
         .text_color(t.foreground)
-        .hover(move |s| s.bg(hover))
+        .hover(move |s| s.bg(t.accent))
         .on_press(move || action())
         .child(icons::icon(icon, tokens::ICON_MD, t.muted_foreground))
         .child(left)
@@ -364,13 +360,16 @@ fn settings_modal(t: &Theme, state: &ShellState) -> AnyElement {
         .gap(px(2.))
         .p(px(tokens::SPACE_MD))
         .border_r_1()
-        .border_r_color(t.border)
-        .bg(t.muted);
+        .border_r_color(t.border);
     for (id, icon, label) in sections {
         let active = state.settings_section == id;
-        let bg = if active { t.card } else { kit::transparent() };
+        let bg = if active {
+            t.sidebar_accent
+        } else {
+            kit::transparent()
+        };
         let fg = if active {
-            t.primary
+            t.foreground
         } else {
             t.muted_foreground
         };
@@ -390,8 +389,8 @@ fn settings_modal(t: &Theme, state: &ShellState) -> AnyElement {
                 } else {
                     FontWeight::NORMAL
                 })
-                .text_size(px(tokens::FONT_SMALL))
-                .hover(move |s| s.bg(t.card))
+                .text_size(px(tokens::FONT_BODY))
+                .hover(move |s| s.bg(t.accent))
                 .on_press(move || state::set_settings_section(id))
                 .child(icons::icon(icon, tokens::ICON_MD, fg))
                 .child(text(label)),
@@ -432,7 +431,7 @@ fn settings_modal(t: &Theme, state: &ShellState) -> AnyElement {
                         .items_center()
                         .justify_center()
                         .rounded(px(tokens::RADIUS_SM))
-                        .hover(move |s| s.bg(t.muted))
+                        .hover(move |s| s.bg(t.accent))
                         .accessibility_label(tr("关闭"))
                         .on_press(state::close_overlay)
                         .child(icons::icon("x", tokens::ICON_MD, t.muted_foreground)),
@@ -449,77 +448,87 @@ fn settings_modal(t: &Theme, state: &ShellState) -> AnyElement {
         .into_element()
 }
 
-fn settings_theme(t: &Theme, state: &ShellState) -> AnyElement {
-    let mut grid = view()
-        .w_full()
-        .grid()
-        .grid_cols(if state::window_width() >= 900. { 4 } else { 2 })
-        .gap(px(tokens::SPACE_MD));
-    let current = PaletteId::parse(&state.palette);
-    for palette in PaletteId::ALL {
-        let active = palette == current;
-        let preview = Theme::resolve(palette, t.dark, None);
-        let label = i18n::pick(palette.label_zh(), palette.label_en());
-        let border = if active { t.primary } else { t.border };
-        grid = grid.child(
-            nsh_base::button()
-                .h(px(72.))
-                .flex()
-                .flex_col()
-                .items_start()
-                .justify_between()
-                .p(px(tokens::SPACE_MD))
-                .rounded(px(tokens::RADIUS_MD))
-                .border_1()
-                .border_color(border)
-                .bg(t.card)
-                .hover(move |s| s.bg(t.muted))
-                .on_press(move || state::set_palette(palette.as_str()))
-                .child(
-                    view()
-                        .w_full()
-                        .h(px(28.))
-                        .flex()
-                        .rounded(px(tokens::RADIUS_XS))
-                        .overflow_hidden()
-                        .border_1()
-                        .border_color(preview.border)
-                        .child(view().flex_1().h_full().bg(preview.sidebar))
-                        .child(view().flex_1().h_full().bg(preview.background))
-                        .child(view().w(px(18.)).h_full().bg(preview.primary)),
-                )
-                .child(
-                    view()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            text(label)
-                                .text_size(px(tokens::FONT_SMALL))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(t.foreground),
-                        )
-                        .child(if active {
-                            icons::icon("check", tokens::ICON_SM, t.primary)
-                        } else {
-                            icons::icon("circle", tokens::ICON_SM, t.muted_foreground)
-                        }),
-                ),
-        );
-    }
+fn hex_label(color: nsh_core::element::Rgba) -> String {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!(
+        "#{:02X}{:02X}{:02X}",
+        byte(color.r),
+        byte(color.g),
+        byte(color.b)
+    )
+}
 
+fn settings_theme(t: &Theme, state: &ShellState) -> AnyElement {
     let mode_now = match state.theme_mode.as_str() {
         "light" => "light",
         "dark" => "dark",
         _ => "system",
     };
     let mode_options = [
-        ("system", tr("跟随系统")),
-        ("light", tr("浅色")),
-        ("dark", tr("深色")),
+        ("system", tr("chrome.theme_mode.system")),
+        ("light", tr("chrome.theme_mode.light")),
+        ("dark", tr("chrome.theme_mode.dark")),
     ];
-    let mut body = view()
+    let hint = if t.dark {
+        i18n::pick(
+            "暗色——暖黑画布、7% 白发丝线、indigo 只给主操作",
+            "Dark — warm-black canvas, 7% white hairlines, indigo reserved for the primary action",
+        )
+    } else {
+        i18n::pick(
+            "亮色——纸白画布、7% 墨色发丝线、indigo 只给主操作",
+            "Light — paper canvas, 7% ink hairlines, indigo reserved for the primary action",
+        )
+    };
+    let tokens_list = [
+        ("画布 Canvas", t.background),
+        ("表面 Surface 1", t.card),
+        ("抬升 Surface 2", t.surface_2),
+        ("主文本 Ink", t.foreground),
+        ("次文本 Ink 2", t.ink_2),
+        ("弱文本 Ink 3", t.ink_3),
+        ("强调 Accent", t.primary),
+        ("强调文本 Accent Ink", t.accent_ink),
+        ("紧急 Urgent", t.destructive),
+        ("警告 Warn", t.warning),
+        ("正常 Ok", t.success),
+    ];
+    let mut swatches = view()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .gap_x(px(14.))
+        .gap_y(px(8.));
+    for (name, color) in tokens_list {
+        swatches = swatches.child(
+            view()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(24.))
+                .child(
+                    view()
+                        .size(px(16.))
+                        .rounded(px(tokens::RADIUS_SM))
+                        .border_1()
+                        .border_color(t.border)
+                        .bg(color),
+                )
+                .child(
+                    text(name)
+                        .text_size(px(tokens::FONT_CAPTION))
+                        .text_color(t.ink_2),
+                )
+                .child(
+                    text(hex_label(color))
+                        .font_family(tokens::FONT_MONO_FAMILY)
+                        .text_size(px(tokens::FONT_MICRO))
+                        .text_color(t.ink_3),
+                ),
+        );
+    }
+    view()
         .w_full()
         .flex()
         .flex_col()
@@ -532,56 +541,82 @@ fn settings_theme(t: &Theme, state: &ShellState) -> AnyElement {
                 .gap(px(2.))
                 .child(kit::section_title(tr("settings.theme_title")))
                 .child(
-                    text(tr("settings.theme_desc"))
-                        .text_size(px(tokens::FONT_SMALL))
-                        .text_color(t.muted_foreground),
+                    text(i18n::pick(
+                        "色彩系统，跟随系统 / 亮色 / 暗色外观",
+                        "Color system with system / light / dark appearance",
+                    ))
+                    .text_size(px(tokens::FONT_CAPTION))
+                    .text_color(t.muted_foreground),
                 ),
         )
-        .child(grid)
         .child(kit::preference_row(
             tr("settings.theme_mode"),
             None,
             kit::segmented(&mode_options, mode_now, |value| {
-                state::set_theme_mode(value)
+                state::set_theme_mode(value);
             }),
         ))
-        .child(kit::preference_row(
-            tr("settings.accent_label"),
-            Some(tr("settings.accent_hint")),
-            fine_input(
-                &state.custom_accent,
-                tr("settings.accent_placeholder"),
-                |value| state::set_custom_accent(value.to_owned()),
-            ),
-        ));
-    if state.palette == "custom" {
-        body = body.child(
-            text(tr("settings.accent_invalid"))
+        .child(
+            text(hint)
                 .text_size(px(tokens::FONT_CAPTION))
                 .text_color(t.muted_foreground),
-        );
-    }
-    body.into_element()
-}
-
-fn fine_input(
-    value: &str,
-    placeholder: &'static str,
-    on_change: impl Fn(&str) + 'static,
-) -> impl IntoElement {
-    let initial = value.to_owned();
-    kit::small_text_field()
-        .w(px(220.))
-        .value(initial)
-        .on_change(move |next: &str| on_change(next))
-        .placeholder(placeholder)
+        )
+        .child(swatches)
+        .into_element()
 }
 
 fn settings_font(t: &Theme) -> AnyElement {
     let state = state::shell();
     let is_en = i18n::current() == Lang::EnUs;
     let language = if is_en { "en" } else { "zh" };
-    let mut body = view()
+    let preview = view()
+        .p(px(tokens::SPACE_XL))
+        .rounded(px(tokens::RADIUS_LG))
+        .border_1()
+        .border_color(t.border)
+        .bg(t.card)
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(
+            text(i18n::pick("预览", "Preview"))
+                .text_size(px(tokens::FONT_CAPTION))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.ink_3),
+        )
+        .child(
+            text(i18n::pick("页标题 26 Medium", "Page title 26 Medium"))
+                .text_size(px(tokens::FONT_HERO))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.foreground),
+        )
+        .child(
+            text(i18n::pick("标题 15 Semibold", "Title 15 Semibold"))
+                .text_size(px(tokens::FONT_TITLE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.foreground),
+        )
+        .child(
+            text(i18n::pick(
+                "正文 15 Regular · 行距 +5：编码、格式化、生成与图像处理都在本机完成。",
+                "Body 15 Regular · line height +5: encoding, formatting, generators and image work all run on this machine.",
+            ))
+            .text_size(px(tokens::FONT_BODY))
+            .text_color(t.ink_2),
+        )
+        .child(
+            text(i18n::pick("元信息 13 Medium", "Meta 13 Medium"))
+                .text_size(px(tokens::FONT_CAPTION))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.ink_3),
+        )
+        .child(
+            text("QRAFT-05")
+                .font_family(tokens::FONT_MONO_FAMILY)
+                .text_size(px(tokens::FONT_MICRO))
+                .text_color(t.ink_3),
+        );
+    view()
         .w_full()
         .flex()
         .flex_col()
@@ -589,32 +624,14 @@ fn settings_font(t: &Theme) -> AnyElement {
         .p(px(tokens::SPACE_XL))
         .child(kit::section_title(tr("settings.font_title")))
         .child(
-            text(tr("settings.font_desc"))
-                .text_size(px(tokens::FONT_SMALL))
-                .text_color(t.muted_foreground),
+            text(i18n::pick(
+                "字族可换；字号、字重与行高遵循固定类型尺度，不随设置偏移",
+                "Families are selectable; sizes, weights and line heights follow the fixed type scale",
+            ))
+            .text_size(px(tokens::FONT_CAPTION))
+            .text_color(t.muted_foreground),
         )
-        .child(
-            view()
-                .p(px(tokens::SPACE_LG))
-                .rounded(px(tokens::RADIUS_MD))
-                .border_1()
-                .border_color(t.border)
-                .bg(t.card)
-                .flex()
-                .flex_col()
-                .gap(px(tokens::SPACE_SM))
-                .child(
-                    text("界面字体预览：Qraft 本地优先的开发者工具箱 0123456789")
-                        .text_size(px(tokens::FONT_SUBTITLE))
-                        .text_color(t.foreground),
-                )
-                .child(
-                    text("let qraft = \"Native Shell 0.10\";")
-                        .font_family(tokens::FONT_MONO_FAMILY)
-                        .text_size(px(tokens::FONT_SMALL))
-                        .text_color(t.muted_foreground),
-                ),
-        )
+        .child(preview)
         .child(kit::preference_row(
             tr("settings.language_label"),
             None,
@@ -630,32 +647,6 @@ fn settings_font(t: &Theme) -> AnyElement {
                 },
             ),
         ))
-        .child(kit::preference_row(
-            tr("界面缩放"),
-            Some(tr("字号档位")),
-            kit::segmented(
-                &[
-                    ("compact", tr("紧凑")),
-                    ("standard", tr("标准")),
-                    ("large", tr("较大")),
-                    ("xlarge", tr("特大")),
-                ],
-                state.font_scale.as_str(),
-                |value| state::set_font_scale(value),
-            ),
-        ))
-        .child(kit::preference_row(
-            tr("减少动效"),
-            Some(tr("settings.font_mono_hint")),
-            kit::switch(state.animations, tr("减少动效"), |enabled| {
-                state::set_animations(enabled);
-            }),
-        ));
-    let font_inputs = view()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(tokens::SPACE_SM))
         .child(kit::preference_row(
             tr("settings.font_ui_label"),
             Some(tr("settings.font_ui_default")),
@@ -673,9 +664,15 @@ fn settings_font(t: &Theme) -> AnyElement {
                 .value(state.font_mono.clone())
                 .on_change(|value: &str| state::set_font_mono(value))
                 .placeholder(tr("settings.font_mono_default")),
-        ));
-    body = body.child(font_inputs);
-    body.into_element()
+        ))
+        .child(kit::preference_row(
+            tr("减少动效"),
+            Some(tr("settings.font_mono_hint")),
+            kit::switch(state.animations, tr("减少动效"), |enabled| {
+                state::set_animations(enabled);
+            }),
+        ))
+        .into_element()
 }
 
 fn settings_general(t: &Theme) -> AnyElement {
@@ -701,7 +698,7 @@ fn settings_general(t: &Theme) -> AnyElement {
         body = body.child(
             view()
                 .p(px(tokens::SPACE_LG))
-                .rounded(px(tokens::RADIUS_MD))
+                .rounded(px(tokens::RADIUS_LG))
                 .border_1()
                 .border_color(t.border)
                 .bg(t.card)
@@ -752,7 +749,7 @@ fn settings_general(t: &Theme) -> AnyElement {
             .flex_col()
             .gap(px(tokens::SPACE_SM))
             .p(px(tokens::SPACE_LG))
-            .rounded(px(tokens::RADIUS_MD))
+            .rounded(px(tokens::RADIUS_LG))
             .border_1()
             .border_color(t.border)
             .bg(t.card)
@@ -826,7 +823,7 @@ fn settings_about(t: &Theme) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(px(tokens::SPACE_LG))
-                .child(icons::icon("logo", 48., t.primary))
+                .child(icons::icon("logo", 40., t.muted_foreground))
                 .child(
                     view()
                         .flex()
@@ -835,7 +832,7 @@ fn settings_about(t: &Theme) -> AnyElement {
                         .child(
                             text("Qraft")
                                 .text_size(px(tokens::FONT_PAGE))
-                                .font_weight(FontWeight::BOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(t.foreground),
                         )
                         .child(
@@ -880,7 +877,7 @@ fn update_modal(t: &Theme, state: &ShellState) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(px(tokens::SPACE_MD))
-                .child(icons::icon("refresh", tokens::ICON_LG, t.primary))
+                .child(icons::icon("refresh", tokens::ICON_LG, t.muted_foreground))
                 .child(
                     view()
                         .flex()
@@ -906,7 +903,7 @@ fn update_modal(t: &Theme, state: &ShellState) -> AnyElement {
                     .flex()
                     .items_center()
                     .gap(px(tokens::SPACE_MD))
-                    .child(icons::icon("loader", tokens::ICON_MD, t.primary))
+                    .child(icons::icon("loader", tokens::ICON_MD, t.muted_foreground))
                     .child(
                         text(tr("正在检查更新…"))
                             .text_size(px(tokens::FONT_BODY))
@@ -934,7 +931,7 @@ fn update_modal(t: &Theme, state: &ShellState) -> AnyElement {
                     .flex()
                     .items_center()
                     .gap(px(tokens::SPACE_MD))
-                    .child(icons::icon("download", tokens::ICON_MD, t.primary))
+                    .child(icons::icon("download", tokens::ICON_MD, t.muted_foreground))
                     .child(
                         text(message.clone())
                             .text_size(px(tokens::FONT_BODY))
@@ -948,7 +945,7 @@ fn update_modal(t: &Theme, state: &ShellState) -> AnyElement {
                         .w_full()
                         .max_h(px(180.))
                         .p(px(tokens::SPACE_MD))
-                        .rounded(px(tokens::RADIUS_MD))
+                        .rounded(px(tokens::RADIUS_LG))
                         .border_1()
                         .border_color(t.border)
                         .bg(t.muted)
@@ -1035,7 +1032,7 @@ fn update_modal(t: &Theme, state: &ShellState) -> AnyElement {
                         .items_center()
                         .justify_center()
                         .rounded(px(tokens::RADIUS_SM))
-                        .hover(move |s| s.bg(t.muted))
+                        .hover(move |s| s.bg(t.accent))
                         .accessibility_label(tr("关闭"))
                         .on_press(state::close_overlay)
                         .child(icons::icon("x", tokens::ICON_MD, t.muted_foreground)),
@@ -1078,7 +1075,7 @@ fn about_modal(t: &Theme) -> AnyElement {
             .flex()
             .items_center()
             .gap(px(tokens::SPACE_LG))
-            .child(icons::icon("logo", 52., t.primary))
+            .child(icons::icon("logo", 40., t.muted_foreground))
             .child(
                 view()
                     .flex()
@@ -1086,8 +1083,8 @@ fn about_modal(t: &Theme) -> AnyElement {
                     .gap(px(2.))
                     .child(
                         text("Qraft")
-                            .text_size(px(tokens::FONT_PAGE))
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(tokens::FONT_HERO))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(t.foreground),
                     )
                     .child(
@@ -1105,7 +1102,7 @@ fn about_modal(t: &Theme) -> AnyElement {
         view()
             .flex()
             .flex_col()
-            .rounded(px(tokens::RADIUS_MD))
+            .rounded(px(tokens::RADIUS_LG))
             .border_1()
             .border_color(t.border)
             .bg(t.card)
@@ -1184,7 +1181,7 @@ fn about_modal(t: &Theme) -> AnyElement {
                         .items_center()
                         .justify_center()
                         .rounded(px(tokens::RADIUS_SM))
-                        .hover(move |s| s.bg(t.muted))
+                        .hover(move |s| s.bg(t.accent))
                         .accessibility_label(tr("chrome.about.close_aria"))
                         .on_press(state::close_overlay)
                         .child(icons::icon("x", tokens::ICON_MD, t.muted_foreground)),
@@ -1255,7 +1252,7 @@ pub fn extensions_page() -> AnyElement {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(tokens::RADIUS_MD))
+                        .rounded(px(tokens::RADIUS_LG))
                         .border_1()
                         .border_color(t.border)
                         .bg(t.card)
@@ -1269,7 +1266,7 @@ pub fn extensions_page() -> AnyElement {
                         .child(
                             text(tr("extensions.title"))
                                 .text_size(px(tokens::FONT_PAGE))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(t.foreground),
                         )
                         .child(
@@ -1285,7 +1282,7 @@ pub fn extensions_page() -> AnyElement {
                 .flex_col()
                 .gap(px(tokens::SPACE_MD))
                 .p(px(tokens::SPACE_XL))
-                .rounded(px(tokens::RADIUS_MD))
+                .rounded(px(tokens::RADIUS_LG))
                 .border_1()
                 .border_color(t.border)
                 .bg(t.card)
@@ -1308,7 +1305,7 @@ pub fn extensions_page() -> AnyElement {
                 .flex_col()
                 .gap(px(tokens::SPACE_SM))
                 .p(px(tokens::SPACE_XL))
-                .rounded(px(tokens::RADIUS_MD))
+                .rounded(px(tokens::RADIUS_LG))
                 .border_1()
                 .border_color(t.border)
                 .child(
@@ -1401,21 +1398,20 @@ pub fn history_page() -> AnyElement {
             let open_id = tool_id.clone();
             let time = format_history_time(timestamp);
             let meta = format!("{time} · {duration} ms");
-            let hover = t.muted;
             list = list.child(
                 nsh_base::button()
                     .w_full()
                     .min_h(px(56.))
-                    .px(px(tokens::SPACE_XL))
+                    .px(px(tokens::SPACE_MD))
                     .py(px(tokens::SPACE_MD))
                     .flex()
                     .items_center()
                     .gap(px(tokens::SPACE_LG))
-                    .border_b_1()
-                    .border_b_color(t.border)
+                    .rounded(px(tokens::RADIUS_MD))
                     .bg(kit::transparent())
                     .text_color(t.foreground)
-                    .hover(move |s| s.bg(hover))
+                    .hover(move |s| s.bg(t.accent))
+                    .active(move |s| s.bg(t.sidebar_accent))
                     .on_press(move || {
                         if !open_id.is_empty() {
                             state::open_tool(&open_id);
@@ -1423,15 +1419,15 @@ pub fn history_page() -> AnyElement {
                     })
                     .child(
                         view()
-                            .w(px(32.))
-                            .h(px(32.))
+                            .w(px(28.))
+                            .h(px(28.))
                             .flex()
                             .items_center()
                             .justify_center()
                             .flex_shrink_0()
-                            .rounded(px(tokens::RADIUS_SM))
-                            .bg(t.muted)
-                            .child(icons::icon(icon, tokens::ICON_MD, t.primary)),
+                            .rounded(px(tokens::RADIUS_MD))
+                            .bg(t.surface_2)
+                            .child(icons::icon(icon, 15., t.muted_foreground)),
                     )
                     .child(
                         view()

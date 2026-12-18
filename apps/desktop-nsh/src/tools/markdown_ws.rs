@@ -994,7 +994,7 @@ pub fn render(entry: &'static catalog::Entry) -> AnyElement {
     for theme in PreviewTheme::ALL {
         let active = theme == ws.theme;
         let label = theme.label().to_owned();
-        let hover = t.muted;
+        let hover = t.accent;
         let bg = if active {
             t.card
         } else {
@@ -1379,7 +1379,7 @@ fn outline_panel(
             let mode = state().mode;
             let ed = *ed;
             let indent = f32::from(item.level.saturating_sub(1)) * 10.0;
-            let hover = t.muted;
+            let hover = t.accent;
             let fg = if item.level <= 1 {
                 t.foreground
             } else {
@@ -1553,7 +1553,7 @@ fn close_confirm_bar(id: u64, ws: &MdWorkspace, t: &Theme) -> AnyElement {
         .px(px(tokens::SPACE_LG))
         .border_b_1()
         .border_b_color(t.border)
-        .bg(theme::mix(t.card, t.primary, 0.08))
+        .bg(t.secondary)
         .child(
             text(label)
                 .flex_1()

@@ -124,7 +124,7 @@ pub fn App() -> impl IntoElement {
         .content(|| {
             state::init();
             ui::shell::register_shortcuts();
-            view().flex().child(ui::shell::app_root())
+            view().size_full().child(ui::shell::app_root())
         })
 }
 

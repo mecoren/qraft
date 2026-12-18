@@ -1,17 +1,18 @@
-//! 欢迎页：Hero + KPI + 最近 / 收藏 + 分类工具卡网格 + 反馈栏。
+//! 欢迎页：紧凑品牌栏 + 页标题/统计元信息 + 分组工具列表。
 //!
-//! 结构对齐 Qraft Tauri `WelcomePage.tsx` / GPUI `ui/welcome.rs`：
-//! 内容宽 = 窗口宽 - 侧栏 - 40 px 内边距；卡片 `minmax(220px, 1fr)` 自适应列数。
+//! Linear 设计语言：工具不是卡片，而是「28pt 图标盒 + 15pt 名称 + 14pt 单行副标题」
+//! 的列表行；分组靠 22pt 留白与小号组标题分隔（不用整宽色带），整屏只保留
+//! 少量 indigo 主操作。
 
 use nsh_core::{geometry::px, prelude::*};
 
 use crate::catalog::{self, Category};
 use crate::i18n::tr;
 use crate::icons;
-use crate::motion;
 use crate::state;
 use crate::theme::{self, Theme};
 use crate::tokens;
+use crate::ui::kit;
 
 const ISSUES_URL: &str = "https://github.com/mecoren/qraft/issues/new";
 
@@ -24,19 +25,19 @@ pub fn render() -> AnyElement {
         tokens::SIDEBAR_WIDTH
     };
     let content_width =
-        (state::window_width() - sidebar - tokens::WELCOME_PADDING_X * 2.).max(220.);
-    let (_, card_width) = tokens::welcome_grid(content_width);
+        (state::window_width() - sidebar - tokens::WELCOME_PADDING_X * 2.).max(288.);
+    let columns = (((content_width + 8.) / 360.).floor() as usize).clamp(1, 4);
+    // 留 2pt 亚像素余量：nsh 的 flex_wrap 对刚好铺满的固定宽度会因取整换行。
+    let row_width = ((content_width - 8. * (columns as f32 - 1.)) / columns as f32 - 2.0).max(200.);
 
-    let mut body = view().w_full().flex().flex_col().child(hero(&t)).child(
-        view()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(tokens::SPACE_XS))
-            .px(px(tokens::WELCOME_PADDING_X))
-            .pb(px(tokens::SPACE_XL))
-            .child(kpis(&t, &state, content_width)),
-    );
+    let mut body = view()
+        .w_full()
+        .flex()
+        .flex_col()
+        .px(px(tokens::WELCOME_PADDING_X))
+        .pt(px(tokens::SPACE_XXL))
+        .pb(px(tokens::SPACE_XL))
+        .child(hero(&t, &state));
 
     let recents: Vec<&'static catalog::Entry> = state
         .recents
@@ -46,12 +47,14 @@ pub fn render() -> AnyElement {
         .take(6)
         .collect();
     if !recents.is_empty() {
-        body = body.child(section_title(
-            tr("chrome.welcome.section_recents"),
-            None,
-            &t,
-        ));
-        body = body.child(tool_grid(&recents, card_width, &t));
+        body = body
+            .child(group_heading(
+                "clock",
+                tr("chrome.welcome.section_recents"),
+                recents.len(),
+                &t,
+            ))
+            .child(tool_grid(&recents, row_width, &t));
     }
 
     let favorites: Vec<&'static catalog::Entry> = state
@@ -60,54 +63,30 @@ pub fn render() -> AnyElement {
         .filter_map(|id| catalog::find(id))
         .collect();
     if !favorites.is_empty() {
-        body = body.child(section_title(
-            tr("chrome.welcome.section_favorites"),
-            None,
-            &t,
-        ));
-        body = body.child(tool_grid(&favorites, card_width, &t));
+        body = body
+            .child(group_heading(
+                "heart",
+                tr("chrome.welcome.section_favorites"),
+                favorites.len(),
+                &t,
+            ))
+            .child(tool_grid(&favorites, row_width, &t));
     }
 
-    body = body.child(section_title(tr("chrome.sidebar.tools"), None, &t));
-    let mut categories = view()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(tokens::SPACE_XXL))
-        .px(px(tokens::WELCOME_PADDING_X));
     for category in Category::ALL {
         let tools = catalog::by_category(*category);
         if tools.is_empty() {
             continue;
         }
-        categories = categories.child(
-            view()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(
-                    view()
-                        .flex()
-                        .items_center()
-                        .gap(px(tokens::SPACE_SM))
-                        .child(icons::icon(category.icon(), tokens::ICON_MD, t.primary))
-                        .child(
-                            text(catalog::display_category_label(*category))
-                                .text_size(px(tokens::FONT_BODY))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t.foreground),
-                        )
-                        .child(
-                            text(tools.len().to_string())
-                                .text_size(px(tokens::FONT_SMALL))
-                                .text_color(t.muted_foreground),
-                        ),
-                )
-                .child(tool_grid(&tools, card_width, &t)),
-        );
+        body = body
+            .child(group_heading(
+                category.icon(),
+                catalog::display_category_label(*category),
+                tools.len(),
+                &t,
+            ))
+            .child(tool_grid(&tools, row_width, &t));
     }
-    body = body.child(categories);
     body = body.child(feedback(&t));
 
     scroll()
@@ -118,227 +97,168 @@ pub fn render() -> AnyElement {
         .into_element()
 }
 
-fn hero(t: &Theme) -> AnyElement {
+fn inline_stat(value: String, label: &'static str, t: &Theme) -> AnyElement {
     view()
-        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .child(
+            text(value)
+                .text_size(px(tokens::FONT_BODY))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.foreground),
+        )
+        .child(
+            text(label)
+                .text_size(px(tokens::FONT_CAPTION))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.ink_3),
+        )
+        .into_element()
+}
+
+fn hero(t: &Theme, state: &state::ShellState) -> AnyElement {
+    view()
+        .w_full()
         .flex()
         .flex_col()
         .gap(px(tokens::SPACE_SM))
-        .px(px(tokens::WELCOME_PADDING_X))
-        .pt(px(tokens::SPACE_XXL))
-        .pb(px(tokens::SPACE_XXL))
+        .pb(px(20.))
         .child(
             view()
                 .flex()
                 .items_center()
-                .gap(px(tokens::SPACE_LG))
-                .child(icons::icon("logo", tokens::ICON_HERO, t.foreground))
+                .gap(px(10.))
                 .child(
                     view()
+                        .size(px(28.))
                         .flex()
-                        .items_baseline()
-                        .gap(px(tokens::SPACE_MD))
-                        .child(
-                            text(tr("chrome.welcome.greeting"))
-                                .text_size(px(tokens::FONT_HERO))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(t.foreground),
-                        )
-                        .child(
-                            text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                                .text_size(px(tokens::FONT_SMALL))
-                                .text_color(t.muted_foreground),
-                        ),
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .rounded(px(tokens::RADIUS_MD))
+                        .border_1()
+                        .border_color(t.border)
+                        .bg(t.surface_2)
+                        .child(icons::icon("code-xml", 15., t.ink_2)),
+                )
+                .child(
+                    text(tr("chrome.welcome.greeting"))
+                        .text_size(px(tokens::FONT_HERO))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.foreground),
+                )
+                .child(
+                    text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                        .font_family(tokens::FONT_MONO_FAMILY)
+                        .text_size(px(tokens::FONT_MICRO))
+                        .text_color(t.ink_3)
+                        .ml(px(4.)),
                 ),
         )
         .child(
             text(tr("chrome.welcome.tagline"))
                 .text_size(px(tokens::FONT_BODY))
-                .text_color(t.muted_foreground),
+                .text_color(t.ink_2),
         )
-        .into_element()
-}
-
-fn kpis(t: &Theme, state: &state::ShellState, content_width: f32) -> AnyElement {
-    let columns: u16 = if state::window_width() >= 1024. { 4 } else { 2 };
-    let card_width =
-        (content_width - tokens::TOOL_CARD_GAP * (f32::from(columns) - 1.)) / f32::from(columns);
-    view()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .gap(px(tokens::TOOL_CARD_GAP))
-        .child(kpi_card(
-            "boxes",
-            tr("chrome.welcome.stat_tools"),
-            catalog::visible_tools().count().to_string(),
-            card_width,
-            t,
-        ))
-        .child(kpi_card(
-            "heart",
-            tr("chrome.welcome.stat_favorites"),
-            state.favorites.len().to_string(),
-            card_width,
-            t,
-        ))
-        .child(kpi_card(
-            "clock-arrow-down",
-            tr("chrome.welcome.stat_recents"),
-            state.recents.len().to_string(),
-            card_width,
-            t,
-        ))
-        .child(kpi_card(
-            "layout-grid",
-            tr("chrome.welcome.stat_categories"),
-            Category::ALL.len().to_string(),
-            card_width,
-            t,
-        ))
-        .into_element()
-}
-
-fn kpi_card(
-    icon: &'static str,
-    label: &'static str,
-    value: String,
-    width: f32,
-    t: &Theme,
-) -> AnyElement {
-    let icon_bg = theme::mix(t.card, t.primary, 0.1);
-    view()
-        .w(px(width))
-        .h(px(72.))
-        .flex()
-        .items_center()
-        .gap(px(tokens::SPACE_LG))
-        .p(px(tokens::SPACE_LG))
-        .rounded(px(tokens::RADIUS_LG))
-        .border_1()
-        .border_color(t.border)
-        .bg(t.card)
-        .shadow_sm()
         .child(
             view()
-                .w(px(36.))
-                .h(px(36.))
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .justify_center()
-                .rounded(px(tokens::RADIUS_MD))
-                .bg(icon_bg)
-                .child(icons::icon(icon, tokens::ICON_MD, t.primary)),
-        )
-        .child(
-            view()
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .child(
-                    text(value)
-                        .text_size(px(tokens::FONT_PAGE))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(t.foreground),
-                )
-                .child(
-                    text(label)
-                        .text_size(px(tokens::FONT_SMALL))
-                        .text_color(t.muted_foreground),
-                ),
+                .gap_x(px(18.))
+                .gap_y(px(4.))
+                .mt(px(10.))
+                .child(inline_stat(
+                    catalog::visible_tools().count().to_string(),
+                    tr("工具"),
+                    t,
+                ))
+                .child(inline_stat(
+                    state.favorites.len().to_string(),
+                    tr("收藏"),
+                    t,
+                ))
+                .child(inline_stat(state.recents.len().to_string(), tr("最近"), t))
+                .child(inline_stat(Category::ALL.len().to_string(), tr("分类"), t)),
         )
         .into_element()
 }
 
-fn section_title(label: &'static str, extra: Option<String>, t: &Theme) -> AnyElement {
-    let mut row = view()
+/// 分组标题：状态符号 12 + 组名 13 medium ink-2 + 数量 13 ink-3；上方 22pt 留白。
+fn group_heading(icon: &'static str, label: &'static str, count: usize, t: &Theme) -> AnyElement {
+    view()
         .flex()
         .items_center()
-        .gap(px(tokens::SPACE_MD))
-        .px(px(tokens::WELCOME_PADDING_X))
-        .pt(px(tokens::SPACE_LG))
-        .pb(px(tokens::SPACE_MD))
+        .gap(px(8.))
+        .mt(px(tokens::SPACE_XXL))
+        .mb(px(8.))
+        .child(icons::icon(icon, 12., t.ink_3))
         .child(
             text(label)
-                .text_size(px(tokens::FONT_SUBTITLE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.foreground),
-        );
-    if let Some(extra) = extra {
-        row = row.child(
-            text(extra)
-                .text_size(px(tokens::FONT_SMALL))
-                .text_color(t.muted_foreground),
-        );
-    }
-    row.into_element()
+                .text_size(px(tokens::FONT_META))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.ink_2),
+        )
+        .child(
+            text(count.to_string())
+                .text_size(px(tokens::FONT_META))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.ink_3)
+                .ml(px(2.)),
+        )
+        .into_element()
 }
 
-fn tool_grid(entries: &[&'static catalog::Entry], card_width: f32, t: &Theme) -> AnyElement {
-    let mut grid = view()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .gap(px(tokens::TOOL_CARD_GAP))
-        .px(px(tokens::WELCOME_PADDING_X));
+/// 工具列表：等宽多列行布局，行间 8pt，无卡片/边框/分割线。
+fn tool_grid(entries: &[&'static catalog::Entry], row_width: f32, t: &Theme) -> AnyElement {
+    let mut grid = view().w_full().flex().flex_wrap().gap(px(8.));
     for entry in entries {
-        grid = grid.child(tool_card(entry, card_width, t));
+        grid = grid.child(tool_row(entry, row_width, t));
     }
     grid.into_element()
 }
 
-fn tool_card(entry: &'static catalog::Entry, width: f32, t: &Theme) -> AnyElement {
+fn tool_row(entry: &'static catalog::Entry, width: f32, t: &Theme) -> AnyElement {
     let id = entry.id;
     let icon = entry.icon;
-    let hover_border = t.card_hover_border();
-    let hover_bg = t.popover;
-    let icon_bg = theme::mix(t.card, t.primary, 0.1);
-    let icon_border = theme::mix(t.card, t.primary, 0.16);
     nsh_base::button()
         .w(px(width))
-        .h(px(tokens::TOOL_CARD_HEIGHT))
+        .h(px(48.))
+        .min_w(px(0.))
         .flex_shrink_0()
         .flex()
         .items_center()
-        .gap(px(tokens::SPACE_LG))
-        .p(px(tokens::SPACE_LG))
-        .rounded(px(tokens::RADIUS_LG))
-        .border_1()
-        .border_color(t.border)
-        .bg(t.card)
+        .gap(px(12.))
+        .px(px(6.))
+        .rounded(px(tokens::RADIUS_MD))
+        .bg(kit::transparent())
         .text_color(t.foreground)
         .accessibility_label(catalog::display_name(entry))
-        .hover(move |s| {
-            s.border_color(hover_border)
-                .bg(hover_bg)
-                .shadow_md()
-                .top(px(-2.))
-        })
-        .transition_all()
-        .duration(motion::duration(motion::TOOL_CARD_HOVER_MS))
-        .ease_bezier(0.4, 0.0, 0.2, 1.0)
+        .hover(move |s| s.bg(t.accent))
+        .active(move |s| s.bg(t.secondary))
+        .transition_colors()
+        .duration(crate::motion::duration(crate::motion::FAST_MS))
         .on_press(move || state::open_tool(id))
         .child(
             view()
-                .w(px(tokens::TOOL_CARD_ICON))
-                .h(px(tokens::TOOL_CARD_ICON))
+                .w(px(28.))
+                .h(px(28.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
                 .rounded(px(tokens::RADIUS_MD))
-                .border_1()
-                .border_color(icon_border)
-                .bg(icon_bg)
-                .child(icons::icon(icon, tokens::ICON_LG, t.primary)),
+                .bg(t.surface_2)
+                .child(icons::icon(icon, 15., t.ink_2)),
         )
         .child(
             view()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(0.))
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap(px(1.))
                 .child(
                     text(catalog::display_name(entry))
                         .text_size(px(tokens::FONT_BODY))
@@ -348,56 +268,58 @@ fn tool_card(entry: &'static catalog::Entry, width: f32, t: &Theme) -> AnyElemen
                 )
                 .child(
                     text(catalog::display_description(entry))
-                        .text_size(px(tokens::FONT_SMALL))
-                        .text_color(t.muted_foreground)
+                        .text_size(px(tokens::FONT_SUBTITLE))
+                        .text_color(t.ink_2)
                         .truncate(),
                 ),
         )
         .into_element()
 }
 
+/// 底部反馈栏：一行安静的文字链接，不用卡片包裹。
 fn feedback(t: &Theme) -> AnyElement {
-    let cta_bg = theme::mix(t.card, t.primary, 0.1);
     view()
         .w_full()
-        .px(px(tokens::WELCOME_PADDING_X))
-        .pt(px(tokens::SPACE_XXL))
-        .pb(px(tokens::SPACE_XL))
+        .mt(px(tokens::SPACE_XXL))
+        .pt(px(14.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(tokens::SPACE_XL))
+        .border_t_1()
+        .border_t_color(t.border)
         .child(
             view()
-                .w_full()
                 .flex()
                 .items_center()
-                .justify_between()
-                .gap(px(tokens::SPACE_XL))
-                .p(px(14.))
-                .rounded(px(tokens::RADIUS_LG))
-                .border_1()
-                .border_color(t.border)
-                .bg(t.card)
+                .gap(px(8.))
+                .child(icons::icon("info", 14., t.ink_3))
                 .child(
                     text(tr("chrome.welcome.feedback"))
-                        .text_size(px(tokens::FONT_SMALL))
-                        .text_color(t.muted_foreground),
-                )
-                .child(
-                    nsh_base::button()
-                        .h(px(28.))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .gap(px(tokens::SPACE_SM))
-                        .rounded(px(tokens::RADIUS_SM))
-                        .bg(cta_bg)
-                        .text_size(px(tokens::FONT_SMALL))
+                        .text_size(px(tokens::FONT_CAPTION))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.primary)
-                        .on_press(|| {
-                            drop(nsh_core::element::open_url(ISSUES_URL));
-                        })
-                        .child(icons::icon("external-link", tokens::ICON_SM, t.primary))
-                        .child(text(tr("chrome.welcome.propose_idea"))),
+                        .text_color(t.ink_2),
                 ),
+        )
+        .child(
+            nsh_base::button()
+                .h(px(28.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(tokens::SPACE_SM))
+                .rounded(px(tokens::RADIUS_SM))
+                .border_1()
+                .border_color(t.border)
+                .bg(kit::transparent())
+                .text_size(px(tokens::FONT_CAPTION))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.foreground)
+                .hover(move |s| s.bg(t.accent))
+                .on_press(|| {
+                    drop(nsh_core::element::open_url(ISSUES_URL));
+                })
+                .child(text(tr("chrome.welcome.propose_idea"))),
         )
         .into_element()
 }

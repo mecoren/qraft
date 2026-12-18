@@ -1331,11 +1331,11 @@ fn form_field_row(tab: &PdfTab, field: &FormField, t: &Theme) -> AnyElement {
                     let name = name.clone();
                     let option_value = option.clone();
                     let bg = if selected {
-                        theme::mix(t.card, t.primary, 0.16)
+                        t.secondary
                     } else {
-                        t.muted
+                        crate::ui::kit::transparent()
                     };
-                    let fg = if selected { t.primary } else { t.foreground };
+                    let fg = if selected { t.foreground } else { t.ink_2 };
                     row = row.child(
                         nsh_base::button()
                             .h(px(24.))
@@ -1344,7 +1344,11 @@ fn form_field_row(tab: &PdfTab, field: &FormField, t: &Theme) -> AnyElement {
                             .items_center()
                             .rounded(px(tokens::RADIUS_SM))
                             .border_1()
-                            .border_color(if selected { t.primary } else { t.border })
+                            .border_color(if selected {
+                                t.card_hover_border()
+                            } else {
+                                t.border
+                            })
                             .bg(bg)
                             .text_size(px(tokens::FONT_CAPTION))
                             .text_color(fg)

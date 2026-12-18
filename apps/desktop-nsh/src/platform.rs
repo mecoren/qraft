@@ -160,6 +160,7 @@ pub fn watch_window_state() {
         nsh_core::prelude::next_frame().await;
         let save_window = nsh_core::element::desktop::current_window();
         save_window.on_bounds_change(|_| {
+            crate::state::refresh_window_size();
             let Ok(mut guard) = last.lock() else {
                 return;
             };

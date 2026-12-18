@@ -19,10 +19,9 @@ use crate::ui::{kit, overlays, sidebar, welcome};
 pub fn app_root() -> impl IntoElement {
     let _ = i18n::revision();
     let t = theme::theme();
-    let (width, height) = state::window_logical_size();
+    let _window_size = state::window_logical_size();
     view()
-        .w(px(width))
-        .h(px(height))
+        .size_full()
         .flex()
         .flex_col()
         .relative()
@@ -32,7 +31,7 @@ pub fn app_root() -> impl IntoElement {
         .font_family(state::font_ui_family())
         .text_size(px(tokens::FONT_BODY))
         .child(titlebar())
-        .child(dynamic(|| body()))
+        .child(body())
         .child(dynamic(|| overlays::overlay_layer()))
         .child(dynamic(|| overlays::toast_layer()))
 }
@@ -179,7 +178,7 @@ fn body() -> AnyElement {
                 .transition_all()
                 .duration(motion::duration(motion::SIDEBAR_COLLAPSE_MS))
                 .ease_out()
-                .child(dynamic(move || sidebar::render(collapsed))),
+                .child(sidebar::render(collapsed)),
         )
         .child(
             view()
@@ -189,7 +188,7 @@ fn body() -> AnyElement {
                 .flex()
                 .flex_col()
                 .bg(t.background)
-                .child(dynamic(move || main_content())),
+                .child(main_content()),
         )
         .into_element()
 }

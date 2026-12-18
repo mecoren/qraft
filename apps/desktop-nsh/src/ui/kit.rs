@@ -83,8 +83,8 @@ pub fn primary_button() -> ButtonElement {
 /// 幽灵按钮：透明底，仅 hover / press 反馈。
 pub fn ghost_button() -> ButtonElement {
     let t = theme_now();
-    let hover_bg = t.muted;
-    let press_bg = t.border;
+    let hover_bg = t.accent;
+    let press_bg = t.secondary;
     nsh_base::button()
         .h(px(tokens::CONTROL_HEIGHT))
         .px(px(tokens::SPACE_MD))
@@ -106,8 +106,8 @@ pub fn ghost_button() -> ButtonElement {
 pub fn icon_button(label: impl Into<SharedString>, icon: &'static str) -> ButtonElement {
     let t = theme_now();
     let label = label.into();
-    let hover_bg = t.muted;
-    let press_bg = t.border;
+    let hover_bg = t.accent;
+    let press_bg = t.secondary;
     nsh_base::button()
         .w(px(tokens::TOOLBAR_ACTION_SIZE))
         .h(px(tokens::TOOLBAR_ACTION_SIZE))
@@ -171,7 +171,7 @@ pub fn output_area() -> Input {
     code_area().readonly(true)
 }
 
-/// 卡片面（圆角 12，与 Tauri `rounded-xl` 工具外壳一致）。
+/// 卡片面（Linear 面板圆角 14）。
 pub fn card() -> nsh_core::element::View {
     let t = theme_now();
     view()
@@ -184,7 +184,7 @@ pub fn card() -> nsh_core::element::View {
         .overflow_hidden()
 }
 
-/// 内层小卡片（圆角 8）。
+/// 内层小卡片（Linear 面板圆角 14）。
 pub fn sub_card() -> nsh_core::element::View {
     let t = theme_now();
     view()
@@ -192,13 +192,13 @@ pub fn sub_card() -> nsh_core::element::View {
         .flex_col()
         .gap(px(tokens::SPACE_MD))
         .p(px(tokens::SPACE_LG))
-        .rounded(px(tokens::RADIUS_MD))
+        .rounded(px(tokens::RADIUS_LG))
         .border_1()
         .border_color(t.border)
         .bg(t.card)
 }
 
-/// 弹层卡片（圆角 12，阴影，最大宽高）。
+/// 弹层卡片（Linear 面板圆角 14 + 投影，最大宽高）。
 pub fn dialog_card(width: f32) -> nsh_core::element::View {
     let t = theme_now();
     view()
@@ -212,7 +212,7 @@ pub fn dialog_card(width: f32) -> nsh_core::element::View {
         .border_color(t.border)
         .bg(t.popover)
         .overflow_hidden()
-        .shadow_2xl()
+        .shadow_lg()
 }
 
 /// 1px 分隔线。
@@ -221,11 +221,11 @@ pub fn divider() -> impl IntoElement {
     view().h(px(1.)).w_full().flex_shrink_0().bg(t.border)
 }
 
-/// 小标题（14 px semibold）。
+/// 区块标题：15 px semibold（Linear title）。
 pub fn section_title(title: impl Into<SharedString>) -> impl IntoElement {
     let t = theme_now();
     text(title.into())
-        .text_size(px(tokens::FONT_SUBTITLE))
+        .text_size(px(tokens::FONT_TITLE))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.foreground)
 }
@@ -240,24 +240,26 @@ pub enum BadgeVariant {
     Destructive,
 }
 
-/// 胶囊标签。
+/// 属性 chip：高 26、圆角 6、hairline 描边、13pt 文字（Linear 5.5）。
 pub fn badge(label: impl Into<SharedString>, variant: BadgeVariant) -> impl IntoElement {
     let t = theme_now();
     let (bg, fg) = match variant {
-        BadgeVariant::Default => (t.muted, t.muted_foreground),
-        BadgeVariant::Primary => (theme::mix(t.card, t.primary, 0.14), t.primary),
-        BadgeVariant::Secondary => (t.secondary, t.secondary_foreground),
+        BadgeVariant::Default => (t.secondary, t.ink_2),
+        BadgeVariant::Primary => (t.secondary, t.foreground),
+        BadgeVariant::Secondary => (t.card, t.ink_2),
         BadgeVariant::Destructive => (theme::mix(t.card, t.destructive, 0.14), t.destructive),
     };
     view()
-        .h(px(20.))
-        .px(px(7.))
+        .h(px(26.))
+        .px(px(8.))
         .flex()
         .items_center()
-        .rounded(px(tokens::RADIUS_PILL))
+        .rounded(px(tokens::RADIUS_SM))
+        .border_1()
+        .border_color(t.border)
         .bg(bg)
         .text_color(fg)
-        .text_size(px(tokens::FONT_CAPTION))
+        .text_size(px(tokens::FONT_META))
         .font_weight(FontWeight::MEDIUM)
         .child(text(label.into()))
 }
@@ -280,7 +282,7 @@ pub fn switch(
         .flex()
         .items_center()
         .rounded(px(tokens::RADIUS_PILL))
-        .bg(if checked { t.primary } else { t.border })
+        .bg(if checked { t.primary } else { t.surface_2 })
         .role(AccessibilityRole::Switch)
         .label(label)
         .accessibility_state(move || AccessibilityState {
@@ -299,13 +301,7 @@ pub fn switch(
                 .w(px(16.))
                 .h(px(16.))
                 .rounded(px(tokens::RADIUS_PILL))
-                .bg(Rgba {
-                    r: 1.0,
-                    g: 1.0,
-                    b: 1.0,
-                    a: 1.0,
-                })
-                .shadow_sm()
+                .bg(if checked { t.foreground } else { t.ink_3 })
                 .ml(px(if checked { 18. } else { 0. })),
         )
 }

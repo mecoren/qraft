@@ -296,8 +296,8 @@ fn toggle_button(t: &Theme, rail: bool) -> AnyElement {
         .flex_shrink_0()
         .rounded(px(tokens::RADIUS_SM))
         .bg(kit::transparent())
-        .hover(move |s| s.bg(theme::theme().sidebar_accent))
-        .active(move |s| s.bg(theme::theme().border))
+        .hover(move |s| s.bg(theme::theme().accent))
+        .active(move |s| s.bg(theme::theme().secondary))
         .accessibility_label(label)
         .on_press(state::toggle_sidebar)
         .child(icons::icon("menu", tokens::ICON_MD, t.muted_foreground))
@@ -336,8 +336,8 @@ fn rail_button(
         .rounded(px(tokens::RADIUS_SM))
         .bg(bg)
         .accessibility_label(label)
-        .hover(move |s| s.bg(theme::theme().sidebar_accent))
-        .active(move |s| s.bg(theme::theme().border))
+        .hover(move |s| s.bg(theme::theme().accent))
+        .active(move |s| s.bg(theme::theme().secondary))
         .on_press(move || on_press())
         .child(icons::icon(icon, tokens::ICON_MD, t.sidebar_foreground))
         .into_element()
@@ -393,7 +393,7 @@ fn star_toggle(t: &Theme, entry: &'static catalog::Entry, favorite: bool) -> Any
         .rounded(px(tokens::RADIUS_XS))
         .bg(kit::transparent())
         .accessibility_label(tr("收藏 / 取消收藏"))
-        .hover(move |s| s.bg(theme::theme().border))
+        .hover(move |s| s.bg(theme::theme().accent))
         .on_press(move || state::toggle_favorite(id))
         .child(icons::icon("star", tokens::ICON_SM, color))
         .into_element()
@@ -431,23 +431,11 @@ fn base_row(
         .text_color(fg)
         .role(AccessibilityRole::Button)
         .label(label.to_owned())
-        .hover(move |s| s.bg(theme::theme().sidebar_accent))
-        .active(move |s| s.bg(theme::theme().border))
+        .hover(move |s| s.bg(theme::theme().accent))
+        .active(move |s| s.bg(theme::theme().secondary))
         .transition_colors()
         .duration(crate::motion::FAST_MS)
         .cursor_pointer();
-    if active {
-        row = row.child(
-            view()
-                .absolute()
-                .left(px(0.))
-                .top(px(6.))
-                .w(px(3.))
-                .h(px(20.))
-                .rounded(px(2.))
-                .bg(t.sidebar_primary),
-        );
-    }
     row = row.child(icons::icon(icon, tokens::ICON_MD, fg)).child(
         view().flex_1().min_w_0().child(
             text(label.to_owned())

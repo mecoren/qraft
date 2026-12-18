@@ -907,7 +907,7 @@ fn editor_sidebar(ws: &EditorWorkspace, t: &Theme) -> AnyElement {
         let dirty = doc.dirty();
         let title = doc.title.clone();
         let bg = if active {
-            theme::mix(t.card, t.primary, 0.12)
+            t.secondary
         } else {
             crate::ui::kit::transparent()
         };
@@ -924,7 +924,7 @@ fn editor_sidebar(ws: &EditorWorkspace, t: &Theme) -> AnyElement {
             .gap(px(tokens::SPACE_XS))
             .rounded(px(tokens::RADIUS_SM))
             .bg(bg)
-            .hover(move |s| s.bg(t.muted))
+            .hover(move |s| s.bg(t.accent))
             .transition_colors()
             .duration(crate::motion::duration(crate::motion::FAST_MS));
         row = row.child(
@@ -1103,7 +1103,7 @@ fn close_confirm_bar(id: u64, ws: &EditorWorkspace, t: &Theme) -> AnyElement {
         .px(px(tokens::SPACE_LG))
         .border_b_1()
         .border_b_color(t.border)
-        .bg(theme::mix(t.card, t.primary, 0.08))
+        .bg(t.secondary)
         .child(
             text(label)
                 .flex_1()
