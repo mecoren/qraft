@@ -123,7 +123,7 @@ pub fn update_dialog(
         .flex()
         .flex_col()
         .gap(px(12.))
-        .rounded(px(12.))
+        .rounded(px(14.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)
@@ -132,7 +132,7 @@ pub fn update_dialog(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
-                .text_size(px(16.))
+                .text_size(px(15.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.foreground)
                 .child(i18n::t_with(
@@ -319,7 +319,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(12.))
+        .rounded(px(14.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.background)
@@ -350,7 +350,6 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                 .px(px(16.))
                 .border_b_1()
                 .border_color(theme.border)
-                .bg(theme.muted.opacity(0.3))
                 .cursor(CursorStyle::OpenHand)
                 .on_mouse_down(
                     MouseButton::Left,
@@ -395,7 +394,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         .items_center()
                         .justify_center()
                         .size(px(26.))
-                        .rounded(px(5.))
+                        .rounded(px(6.))
                         .text_color(theme.muted_foreground)
                         .aria_label(i18n::t(lang, "chrome.about.close_aria"))
                         .hover(move |style| style.bg(theme.secondary_hover))
@@ -427,7 +426,6 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         .flex_col()
                         .gap(px(2.))
                         .p(px(8.))
-                        .bg(theme.muted.opacity(0.3))
                         .border_r_1()
                         .border_color(theme.border)
                         .children(menu),
@@ -559,23 +557,23 @@ fn menu_item(
         .rounded(px(6.))
         .text_size(px(14.))
         .when(active, |this| {
-            this.bg(theme.accent)
-                .text_color(theme.accent_foreground)
+            this.bg(theme.secondary)
+                .text_color(theme.foreground)
                 .font_weight(gpui::FontWeight::MEDIUM)
         })
         .text_color(if active {
-            theme.accent_foreground
+            theme.foreground
         } else {
             theme.muted_foreground
         })
-        .hover(move |style| style.bg(theme.secondary).text_color(theme.foreground))
+        .hover(move |style| style.bg(theme.accent).text_color(theme.foreground))
         .on_click(cx.listener(move |this, _, _, cx| this.set_about_section(section, cx)))
         .child(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))
                 .size(px(16.))
                 .text_color(if active {
-                    theme.accent_foreground
+                    theme.foreground
                 } else {
                     theme.muted_foreground
                 }),
@@ -600,16 +598,16 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(80.))
-                .rounded(px(16.))
-                .p(px(12.))
-                .bg(theme.muted.opacity(0.5))
-                .shadow(crate::theme::card_shadow(theme.background))
+                .size(px(40.))
+                .rounded(px(7.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.secondary)
                 .child(
                     Icon::empty()
-                        .path("brand/logo.svg")
-                        .size(px(56.))
-                        .text_color(theme.foreground),
+                        .path(crate::ui::icon_path("code-xml"))
+                        .size(px(20.))
+                        .text_color(theme.muted_foreground),
                 ),
         )
         .child(
@@ -619,15 +617,15 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .items_center()
                 .child(
                     div()
-                        .text_size(px(16.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_size(px(26.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.foreground)
                         .child("Qraft"),
                 )
                 .child(
                     div()
                         .mt(px(4.))
-                        .text_size(px(12.))
+                        .text_size(px(15.))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "chrome.welcome.hero_title")),
                 ),
@@ -640,14 +638,16 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .mt(px(4.))
                 .child(
                     div()
-                        .h(px(24.))
+                        .h(px(26.))
                         .flex()
                         .items_center()
                         .px(px(10.))
-                        .rounded(px(12.))
-                        .bg(theme.muted)
-                        .text_size(px(12.))
-                        .text_color(theme.foreground)
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .font_family(theme.mono_font_family.clone())
+                        .text_size(px(11.))
+                        .text_color(theme.muted_foreground)
                         .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
                 )
                 .child(
@@ -689,7 +689,7 @@ fn info_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let mut table = div()
         .flex()
         .flex_col()
-        .rounded(px(8.))
+        .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.background)
@@ -788,7 +788,7 @@ fn capabilities_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElem
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .rounded(px(8.))
+                .rounded(px(6.))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.background)
@@ -836,7 +836,7 @@ fn capabilities_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElem
         .child(list)
         .child(
             div()
-                .rounded(px(8.))
+                .rounded(px(6.))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.muted.opacity(0.4))
@@ -868,7 +868,7 @@ fn file_assoc_row(lang: Lang, cx: &Context<QraftShell>) -> AnyElement {
         .items_center()
         .justify_between()
         .gap(px(12.))
-        .rounded(px(8.))
+        .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.background)
@@ -981,7 +981,7 @@ fn version_card(
         .flex_col()
         .gap(px(6.))
         .p(px(12.))
-        .rounded(px(8.))
+        .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.background)
@@ -1024,10 +1024,10 @@ fn version_card(
                         .flex()
                         .items_center()
                         .px(px(6.))
-                        .rounded(px(4.))
+                        .rounded(px(6.))
                         .border_1()
                         .border_color(theme.border)
-                        .text_size(px(10.))
+                        .text_size(px(11.))
                         .text_color(theme.muted_foreground)
                         .child(version.date),
                 )
@@ -1092,10 +1092,10 @@ fn version_card(
                             .flex()
                             .items_center()
                             .px(px(6.))
-                            .rounded(px(4.))
+                            .rounded(px(6.))
                             .bg(bg)
                             .when(outline, |this| this.border_1().border_color(theme.border))
-                            .text_size(px(10.))
+                            .text_size(px(11.))
                             .text_color(fg)
                             .child(i18n::t(lang, key)),
                     )
@@ -1123,7 +1123,7 @@ fn licenses_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement 
     let mut list = div()
         .flex()
         .flex_col()
-        .rounded(px(8.))
+        .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.background);
@@ -1231,7 +1231,7 @@ fn components_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShe
     let mut rows = div()
         .flex()
         .flex_col()
-        .rounded(px(8.))
+        .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.background);
@@ -1276,7 +1276,7 @@ fn components_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShe
                 .gap(px(2.))
                 .h(px(36.))
                 .p(px(3.))
-                .rounded(px(10.))
+                .rounded(px(14.))
                 .bg(theme.muted)
                 .child(components_tab(
                     shell,
@@ -1441,7 +1441,7 @@ fn component_row(
                 )
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(px(11.))
                         .text_color(theme.muted_foreground)
                         .child(description),
                 ),
@@ -1458,10 +1458,10 @@ fn component_row(
                         .items_center()
                         .h(px(18.))
                         .px(px(6.))
-                        .rounded(px(4.))
+                        .rounded(px(6.))
                         .border_1()
                         .border_color(theme.border)
-                        .text_size(px(10.))
+                        .text_size(px(11.))
                         .text_color(theme.muted_foreground)
                         .child(version),
                 )
@@ -1471,9 +1471,9 @@ fn component_row(
                         .items_center()
                         .h(px(18.))
                         .px(px(6.))
-                        .rounded(px(4.))
+                        .rounded(px(6.))
                         .bg(theme.muted)
-                        .text_size(px(10.))
+                        .text_size(px(11.))
                         .text_color(theme.muted_foreground)
                         .child(component.license),
                 )

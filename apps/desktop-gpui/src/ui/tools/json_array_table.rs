@@ -531,7 +531,7 @@ impl JsonArrayTableView {
             .px(px(8.))
             .py(px(2.))
             .truncate()
-            .text_size(px(11.))
+            .text_size(px(12.))
             .text_color(theme.muted_foreground)
             .child(status);
 
@@ -646,7 +646,7 @@ fn header_cell(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(color)
                 .child(text.to_string()),

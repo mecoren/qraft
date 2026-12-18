@@ -23,8 +23,6 @@ use crate::catalog;
 use crate::i18n::{self, Lang};
 use crate::ui::shell::{HistoryRow, QraftShell};
 
-const ROW_HEIGHT: f32 = 56.;
-
 /// 渲染历史页。
 #[allow(clippy::too_many_lines)] // 单一视图树（头 + 列表 + 空态）
 pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> gpui::AnyElement {
@@ -46,8 +44,8 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(14.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_size(px(26.))
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .child(i18n::t(lang, "chrome.history.title")),
         )
         .child(
@@ -120,6 +118,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         )
         .flex_1()
         .min_h_0()
+        .px(px(8.))
         .bg(background)
         .track_focus(shell.history_focus())
         .track_scroll(shell.history_scroll())
@@ -182,24 +181,31 @@ fn history_row(
 ) -> gpui::AnyElement {
     let id = catalog::find(&row.tool_id).map(|entry| entry.id);
     let title = row.tool_id.clone();
+    let display_name = catalog::find(&row.tool_id).map_or_else(
+        || title.clone(),
+        |entry| catalog::name(entry, lang).to_string(),
+    );
     let relative = relative_time(row.timestamp, lang);
     let summary = row.input_summary.clone();
-    let mono = cx.theme().mono_font_family.clone();
-    let press = cx.theme().list_active;
+    let theme = cx.theme();
+    let press = theme.list_active;
+    let surface_2 = theme.secondary;
+    let ink_3 = crate::theme::token_for(theme.background, "ink-3").unwrap_or(muted);
+    let icon = catalog::find(&row.tool_id).map_or("wrench", |entry| entry.icon);
 
     div()
         .id(format!("history-row-{index}"))
         .role(gpui::Role::Button)
-        .aria_label(title.clone())
+        .aria_label(title)
         .aria_selected(selected)
-        .h(px(ROW_HEIGHT))
+        .h(px(56.))
         .flex_shrink_0()
         .flex()
-        .flex_col()
-        .justify_center()
-        .gap(px(2.))
-        .px(px(16.))
-        .when(selected, |this| this.bg(cx.theme().primary.opacity(0.1)))
+        .items_center()
+        .gap(px(12.))
+        .px(px(8.))
+        .rounded(px(7.))
+        .when(selected, |this| this.bg(surface_2))
         .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(press))
         .when_some(id, |this, id| {
@@ -207,31 +213,58 @@ fn history_row(
         })
         .child(
             div()
+                .flex_shrink_0()
                 .flex()
-                .items_baseline()
-                .gap(px(8.))
-                .text_size(px(13.))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(foreground)
-                .whitespace_nowrap()
-                .child(title)
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .rounded(px(7.))
+                .bg(surface_2)
                 .child(
-                    div()
-                        .text_size(px(12.))
-                        .font_weight(gpui::FontWeight::NORMAL)
-                        .text_color(muted)
-                        .child(relative),
+                    gpui::component::Icon::empty()
+                        .path(crate::ui::icon_path(icon))
+                        .size(px(15.))
+                        .text_color(muted),
                 ),
         )
         .child(
             div()
-                .min_w_0()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .line_height(px(20.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(foreground)
+                        .whitespace_nowrap()
+                        .truncate()
+                        .child(display_name),
+                )
+                .child(
+                    div()
+                        .min_w(px(0.))
+                        .text_size(px(14.))
+                        .line_height(px(19.))
+                        .text_color(muted)
+                        .whitespace_nowrap()
+                        .truncate()
+                        .child(if summary.is_empty() {
+                            "—".to_string()
+                        } else {
+                            summary
+                        }),
+                ),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
                 .text_size(px(12.))
-                .font_family(mono)
-                .text_color(muted)
-                .whitespace_nowrap()
-                .truncate()
-                .child(summary),
+                .text_color(ink_3)
+                .child(relative),
         )
         .into_any_element()
 }

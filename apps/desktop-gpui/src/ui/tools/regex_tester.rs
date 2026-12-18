@@ -977,7 +977,7 @@ impl RegexTesterView {
                 div()
                     .px(px(12.))
                     .py(px(3.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.warning)
                     .bg(theme.warning.opacity(0.1))
                     .child(i18n::t(lang, "tools.regex_tester.truncated_hint"))
@@ -991,7 +991,7 @@ impl RegexTesterView {
                         div()
                             .px(px(12.))
                             .py(px(3.))
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t(lang, "tools.regex_tester.text_truncated"))
                             .into_any_element()
@@ -1162,9 +1162,9 @@ impl RegexTesterView {
                                 .gap(px(8.))
                                 .px(px(6.))
                                 .py(px(2.))
-                                .rounded(px(4.))
+                                .rounded(px(6.))
                                 .cursor_pointer()
-                                .hover(move |style| style.bg(theme.secondary))
+                                .hover(move |style| style.bg(theme.accent))
                                 .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
                                     if let Some(view) = this.regex_mut() {
                                         view.insert_reference(&syntax_for_click, token.cursor_offset, lang, window, cx);
@@ -1175,7 +1175,7 @@ impl RegexTesterView {
                                         .w(px(84.))
                                         .flex_shrink_0()
                                         .font_family(theme.mono_font_family.clone())
-                                        .text_size(px(11.))
+                                        .text_size(px(12.))
                                         .text_color(theme.primary)
                                         .child(syntax),
                                 )
@@ -1183,7 +1183,7 @@ impl RegexTesterView {
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(10.))
+                                        .text_size(px(12.))
                                         .text_color(theme.muted_foreground)
                                         .child(desc),
                                 )
@@ -1209,7 +1209,7 @@ impl RegexTesterView {
                             .cursor_pointer()
                             .px(px(4.))
                             .py(px(2.))
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.muted_foreground)
                             .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
@@ -1268,9 +1268,9 @@ impl RegexTesterView {
                                 .gap(px(1.))
                                 .px(px(6.))
                                 .py(px(3.))
-                                .rounded(px(4.))
+                                .rounded(px(6.))
                                 .cursor_pointer()
-                                .hover(move |style| style.bg(theme.secondary))
+                                .hover(move |style| style.bg(theme.accent))
                                 .on_click(cx.listener(
                                     move |this: &mut ToolView, _, window, cx| {
                                         if let Some(view) = this.regex_mut() {
@@ -1280,7 +1280,7 @@ impl RegexTesterView {
                                 ))
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(px(12.))
                                         .text_color(theme.primary)
                                         .child(desc),
                                 )
@@ -1288,7 +1288,7 @@ impl RegexTesterView {
                                     div()
                                         .truncate()
                                         .font_family(theme.mono_font_family.clone())
-                                        .text_size(px(10.))
+                                        .text_size(px(12.))
                                         .text_color(theme.muted_foreground)
                                         .child(pattern),
                                 )
@@ -1314,7 +1314,7 @@ impl RegexTesterView {
                             .cursor_pointer()
                             .px(px(4.))
                             .py(px(2.))
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.muted_foreground)
                             .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
@@ -1557,7 +1557,7 @@ impl RegexTesterView {
                     .items_center()
                     .justify_center()
                     .h(px(24.))
-                    .rounded(px(4.))
+                    .rounded(px(6.))
                     .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .cursor_pointer()
@@ -1635,7 +1635,7 @@ impl RegexTesterView {
                 if let Some(error) = output.compile_error.as_ref() {
                     return div()
                         .ml(px(6.))
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .text_color(theme.danger)
                         .child(format!(
                             "{}: {}: {}",
@@ -1647,7 +1647,7 @@ impl RegexTesterView {
                 }
                 div()
                     .ml(px(6.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(if self.tests_running {
                         theme.muted_foreground
                     } else if output.failed > 0 {
@@ -1683,7 +1683,7 @@ impl RegexTesterView {
                     .items_center()
                     .gap(px(6.))
                     .p(px(6.))
-                    .rounded(px(5.))
+                    .rounded(px(6.))
                     .border_1()
                     .border_color(if failed { theme.danger } else { theme.border })
                     .when(failed, |this| this.bg(theme.danger.opacity(0.06)))
@@ -1705,7 +1705,7 @@ impl RegexTesterView {
                             .flex()
                             .items_center()
                             .gap(px(4.))
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t(lang, "tools.regex_tester.case_should_match"))
                             .child(
@@ -1721,7 +1721,7 @@ impl RegexTesterView {
                     .children(row.result.as_ref().map(|result| {
                         div()
                             .flex_shrink_0()
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .text_color(if result.passed {
                                 theme.success
                             } else {
@@ -1739,7 +1739,7 @@ impl RegexTesterView {
                             .id(format!("regex-case-remove-{case_id}"))
                             .flex_shrink_0()
                             .cursor_pointer()
-                            .rounded(px(3.))
+                            .rounded(px(6.))
                             .p(px(2.))
                             .hover(move |style| style.bg(theme.accent))
                             .child(menu_icon("trash", theme.muted_foreground))
@@ -1804,7 +1804,7 @@ impl RegexTesterView {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(px(12.))
                                 .text_color(theme.muted_foreground)
                                 .child(desc),
                         ),
@@ -1923,7 +1923,7 @@ impl RegexTesterView {
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.danger)
                     .child(error.clone())
                     .into_any_element()
@@ -1939,7 +1939,7 @@ impl RegexTesterView {
                     .map(|(index, step)| {
                         div()
                             .id(("regex-debug-step", index))
-                            .rounded(px(4.))
+                            .rounded(px(6.))
                             .border_1()
                             .border_color(if step.outcome == "match" {
                                 theme.success.opacity(0.5)
@@ -1954,7 +1954,7 @@ impl RegexTesterView {
                             .px(px(6.))
                             .py(px(3.))
                             .font_family(theme.mono_font_family.clone())
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .child(match step.outcome.as_str() {
                                 "match" => format!(
                                     "@{} match → {} (到 @{})",
@@ -2018,9 +2018,9 @@ impl RegexTesterView {
                     .items_center()
                     .h(px(22.))
                     .px(px(6.))
-                    .rounded(px(4.))
+                    .rounded(px(6.))
                     .cursor_pointer()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .when(active, |this| {
                         this.bg(theme.primary.opacity(0.15))
                             .text_color(theme.primary)
@@ -2226,7 +2226,7 @@ fn flag_toggle(kind: FlagKind, lang: Lang, flags: FlagSet, cx: &Context<ToolView
         .justify_center()
         .w(px(24.))
         .h(px(24.))
-        .rounded(px(4.))
+        .rounded(px(6.))
         .cursor_pointer()
         .text_size(px(12.))
         .font_family(theme.mono_font_family.clone())
@@ -2236,7 +2236,7 @@ fn flag_toggle(kind: FlagKind, lang: Lang, flags: FlagSet, cx: &Context<ToolView
         })
         .when(!active, |this| {
             this.text_color(theme.muted_foreground)
-                .hover(move |style| style.bg(theme.muted).text_color(theme.foreground))
+                .hover(move |style| style.bg(theme.accent).text_color(theme.foreground))
         })
         .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
             let Some(view) = this.regex_mut() else {
@@ -2295,11 +2295,11 @@ fn render_match_row(
                 .child(
                     div()
                         .flex_shrink_0()
-                        .rounded(px(4.))
+                        .rounded(px(6.))
                         .bg(theme.primary.opacity(0.12))
                         .px(px(6.))
                         .py(px(1.))
-                        .text_size(px(10.))
+                        .text_size(px(12.))
                         .text_color(theme.primary)
                         .child(format!("#{}", row.index)),
                 )
@@ -2308,11 +2308,11 @@ fn render_match_row(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .rounded(px(3.))
+                        .rounded(px(6.))
                         .bg(theme.primary.opacity(0.16))
                         .px(px(4.))
                         .font_family(theme.mono_font_family.clone())
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .text_color(theme.foreground)
                         .child(match_text),
                 )
@@ -2320,7 +2320,7 @@ fn render_match_row(
                     div()
                         .flex_shrink_0()
                         .font_family(theme.mono_font_family.clone())
-                        .text_size(px(10.))
+                        .text_size(px(12.))
                         .text_color(theme.muted_foreground)
                         .child(range),
                 ),
@@ -2336,12 +2336,12 @@ fn render_match_row(
                 div()
                     .max_w(px(220.))
                     .truncate()
-                    .rounded(px(3.))
+                    .rounded(px(6.))
                     .bg(theme.muted.opacity(0.5))
                     .px(px(4.))
                     .py(px(1.))
                     .font_family(theme.mono_font_family.clone())
-                    .text_size(px(10.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(format!(
                         "{} = {}",
@@ -2362,7 +2362,7 @@ fn render_match_row(
                 .gap(px(4.))
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(px(12.))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "tools.regex_tester.groups_label")),
                 )
@@ -2397,20 +2397,20 @@ fn render_explain_nodes(
                         .child(
                             div()
                                 .font_family(theme.mono_font_family.clone())
-                                .text_size(px(11.))
+                                .text_size(px(12.))
                                 .text_color(theme.foreground)
                                 .child(node.token.clone()),
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(px(12.))
                                 .text_color(theme.primary)
                                 .child(node.title.clone()),
                         ),
                 )
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(px(12.))
                         .text_color(theme.muted_foreground)
                         .child(node.description.clone()),
                 )
@@ -2434,7 +2434,7 @@ fn mode_tab(mode: RegexMode, lang: Lang, active: RegexMode, cx: &Context<ToolVie
         .justify_center()
         .h(px(24.))
         .px(px(10.))
-        .rounded(px(5.))
+        .rounded(px(6.))
         .cursor_pointer()
         .text_size(px(12.))
         .when(selected, |this| {
@@ -2445,7 +2445,7 @@ fn mode_tab(mode: RegexMode, lang: Lang, active: RegexMode, cx: &Context<ToolVie
         })
         .when(!selected, |this| {
             this.text_color(theme.muted_foreground)
-                .hover(move |style| style.bg(theme.muted).text_color(theme.foreground))
+                .hover(move |style| style.bg(theme.accent).text_color(theme.foreground))
         })
         .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
             if let Some(view) = this.regex_mut() {
@@ -2475,7 +2475,7 @@ fn tool_tab(
         .justify_center()
         .h(px(24.))
         .px(px(10.))
-        .rounded(px(5.))
+        .rounded(px(6.))
         .cursor_pointer()
         .text_size(px(12.))
         .when(selected, |this| {
@@ -2486,7 +2486,7 @@ fn tool_tab(
         })
         .when(!selected, |this| {
             this.text_color(theme.muted_foreground)
-                .hover(move |style| style.bg(theme.muted).text_color(theme.foreground))
+                .hover(move |style| style.bg(theme.accent).text_color(theme.foreground))
         })
         .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
             if let Some(view) = this.regex_mut() {
@@ -2512,10 +2512,10 @@ fn text_button(
         .items_center()
         .h(px(22.))
         .px(px(8.))
-        .rounded(px(4.))
+        .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(theme.foreground)
         .cursor_pointer()
         .hover(move |style| style.bg(theme.accent))
@@ -2539,10 +2539,10 @@ fn button_disabled(
         .items_center()
         .h(px(22.))
         .px(px(8.))
-        .rounded(px(4.))
+        .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
-        .text_size(px(11.))
+        .text_size(px(12.))
         .when(disabled, |this| this.text_color(theme.muted_foreground))
         .when(!disabled, |this| {
             this.text_color(theme.foreground)

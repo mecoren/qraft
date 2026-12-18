@@ -492,11 +492,11 @@ pub(super) fn render(
         .child(
             div()
                 .flex_shrink_0()
-                .rounded(px(3.))
+                .rounded(px(6.))
                 .bg(theme.accent)
                 .px(px(5.))
                 .py(px(1.))
-                .text_size(px(10.))
+                .text_size(px(12.))
                 .child(i18n::t(lang, "tools.text_editor.large_badge")),
         );
     if let Some(input) = state.search_input.as_ref() {
@@ -533,18 +533,18 @@ pub(super) fn render(
     if state.search_running {
         header = header.child(
             div()
-                .text_size(px(10.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(format!("{}%", state.search_progress)),
         );
     } else if !state.search_hits.is_empty() {
         header = header.child(
             div()
-                .rounded(px(3.))
+                .rounded(px(6.))
                 .bg(theme.accent)
                 .px(px(5.))
                 .py(px(1.))
-                .text_size(px(10.))
+                .text_size(px(12.))
                 .child(i18n::t_with(
                     lang,
                     "tools.text_editor.large_search_hits",
@@ -606,12 +606,12 @@ pub(super) fn render(
                 div()
                     .w(px(240.))
                     .h(px(6.))
-                    .rounded(px(3.))
+                    .rounded(px(6.))
                     .bg(theme.accent)
                     .child(
                         div()
                             .h_full()
-                            .rounded(px(3.))
+                            .rounded(px(6.))
                             .bg(theme.primary)
                             .w(px(240. * f32::from(state.progress.min(100)) / 100.)),
                     ),
@@ -656,7 +656,7 @@ fn render_lines(
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.popover)
-            .text_size(px(11.));
+            .text_size(px(12.));
         if state.search_truncated {
             hits = hits.child(
                 div()
@@ -767,7 +767,7 @@ fn render_lines(
                             .flex_shrink_0()
                             .pr(px(8.))
                             .text_right()
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .text_color(muted)
                             .font_family(mono.clone())
                             .child(if group > 1 {
@@ -792,7 +792,7 @@ fn render_lines(
                             div()
                                 .flex_shrink_0()
                                 .px(px(4.))
-                                .text_size(px(10.))
+                                .text_size(px(12.))
                                 .text_color(muted)
                                 .child(i18n::t(lang, "tools.text_editor.large_truncated")),
                         )
@@ -819,7 +819,7 @@ fn render_lines(
                 .border_t_1()
                 .border_color(theme.input)
                 .px(px(8.))
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(
                     Button::new("large-goto")

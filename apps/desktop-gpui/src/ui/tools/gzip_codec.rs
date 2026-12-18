@@ -352,7 +352,7 @@ impl GzipCodecView {
         if let Some(status) = self.file_status.as_ref() {
             file_controls = file_controls.child(
                 div()
-                    .text_size(px(10.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(status.clone()),
             );
@@ -431,7 +431,7 @@ impl GzipCodecView {
         div()
             .id("gzip-codec")
             .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
-                style.bg(cx.theme().primary.opacity(0.05))
+                style.bg(cx.theme().accent)
             })
             .on_drop(config::drop_paths_all(cx, move |this, paths, window, cx| {
                 if let Some(view) = this.gzip_mut()

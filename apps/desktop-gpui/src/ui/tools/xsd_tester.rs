@@ -201,11 +201,11 @@ impl XsdTesterView {
         let theme = cx.theme();
         div()
             .flex_shrink_0()
-            .rounded(px(3.))
+            .rounded(px(6.))
             .bg(theme.danger.opacity(0.15))
             .px(px(5.))
             .py(px(1.))
-            .text_size(px(11.))
+            .text_size(px(12.))
             .text_color(theme.danger)
             .child(format!("L{line}"))
             .into_any_element()

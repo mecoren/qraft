@@ -261,7 +261,7 @@ impl ImageMetadataView {
                 cx,
             ),
         };
-        let highlight = cx.theme().primary.opacity(0.05);
+        let highlight = cx.theme().accent;
         let preview_body = div()
             .flex()
             .flex_col()
@@ -432,7 +432,7 @@ fn field_row(label: &str, value: String, cx: &App) -> AnyElement {
             div()
                 .flex_shrink_0()
                 .w(px(160.))
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(label.to_string()),
         )
@@ -632,7 +632,7 @@ fn chunk_table(chunks: &[PngChunk], lang: Lang, cx: &App) -> AnyElement {
                 div()
                     .w(px(160.))
                     .flex_shrink_0()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "tools.image_metadata.chunk_type")),
             )
@@ -640,7 +640,7 @@ fn chunk_table(chunks: &[PngChunk], lang: Lang, cx: &App) -> AnyElement {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "tools.image_metadata.chunk_size")),
             ),
@@ -657,7 +657,7 @@ fn chunk_table(chunks: &[PngChunk], lang: Lang, cx: &App) -> AnyElement {
                         .w(px(160.))
                         .flex_shrink_0()
                         .font_family(mono.clone())
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .text_color(theme.foreground)
                         .child(chunk.kind.clone()),
                 )
@@ -678,7 +678,7 @@ fn chunk_table(chunks: &[PngChunk], lang: Lang, cx: &App) -> AnyElement {
 fn note_line(text: String, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(theme.muted_foreground)
         .child(text)
         .into_any_element()

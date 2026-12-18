@@ -377,7 +377,7 @@ impl TomlFormatterView {
         if let Some(stats) = &self.stats {
             actions.push(
                 div()
-                    .text_size(px(10.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(stats.clone())
                     .into_any_element(),

@@ -239,7 +239,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(8.))
+        .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)
@@ -283,7 +283,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         .items_center()
                         .gap(px(2.))
                         .p(px(2.))
-                        .rounded(px(8.))
+                        .rounded(px(6.))
                         .bg(theme.muted)
                         .child(mode_button(
                             shell,
@@ -328,10 +328,10 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
                         .items_center()
                         .justify_center()
                         .size(px(26.))
-                        .rounded(px(5.))
+                        .rounded(px(6.))
                         .text_color(theme.muted_foreground)
                         .aria_label(i18n::t(lang, "chrome.search_dialog.footer_close"))
-                        .hover(move |style| style.bg(theme.secondary))
+                        .hover(move |style| style.bg(theme.accent))
                         .active(move |style| style.bg(theme.list_active))
                         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                             if interaction::handle_tab(event, window, cx) {
@@ -444,7 +444,7 @@ fn mode_button(
         .gap(px(4.))
         .h(px(28.))
         .px(px(8.))
-        .rounded(px(5.))
+        .rounded(px(6.))
         .text_size(px(12.))
         .text_color(if selected {
             theme.foreground
@@ -494,7 +494,7 @@ fn toggle_button(
         .justify_center()
         .size(px(28.))
         .rounded(px(6.))
-        .when(active, |this| this.bg(theme.primary.opacity(0.12)))
+        .when(active, |this| this.bg(theme.sidebar_accent))
         .when(invalid, |this| this.border_1().border_color(theme.danger))
         .text_color(if invalid {
             theme.danger
@@ -503,7 +503,7 @@ fn toggle_button(
         } else {
             theme.muted_foreground
         })
-        .hover(move |style| style.bg(theme.secondary))
+        .hover(move |style| style.bg(theme.accent))
         .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))
         .child(Icon::empty().path(crate::ui::icon_path(icon)).size(px(14.)))
         .into_any_element()
@@ -571,10 +571,10 @@ fn text_group_header(
                     .items_center()
                     .justify_center()
                     .size(px(20.))
-                    .rounded(px(4.))
+                    .rounded(px(6.))
                     .cursor_pointer()
                     .text_color(theme.muted_foreground)
-                    .hover(move |style| style.bg(theme.secondary))
+                    .hover(move |style| style.bg(theme.accent))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.replace_global_in_file(tab_id, &toast_title, window, cx);
                     }))
@@ -590,9 +590,9 @@ fn text_group_header(
                 .flex_shrink_0()
                 .px(px(6.))
                 .py(px(2.))
-                .rounded(px(4.))
+                .rounded(px(6.))
                 .bg(theme.muted)
-                .text_size(px(10.))
+                .text_size(px(11.))
                 .text_color(theme.muted_foreground)
                 .child(count_label),
         )
@@ -628,8 +628,8 @@ fn text_match_row(
         .gap(px(8.))
         .h(px(32.))
         .px(px(12.))
-        .when(selected, |this| this.bg(theme.primary.opacity(0.1)))
-        .hover(move |style| style.bg(theme.secondary))
+        .when(selected, |this| this.bg(theme.sidebar_accent))
+        .hover(move |style| style.bg(theme.accent))
         .active(move |style| style.bg(theme.list_active))
         .on_click(cx.listener(move |this, _, window, cx| {
             this.activate_search_result(action, &click_query, window, cx);
@@ -640,7 +640,7 @@ fn text_match_row(
                 .flex_shrink_0()
                 .text_right()
                 .font_family(theme.mono_font_family.clone())
-                .text_size(px(10.))
+                .text_size(px(11.))
                 .text_color(theme.muted_foreground)
                 .child(hit.line.to_string()),
         )
@@ -716,7 +716,7 @@ fn highlighted_content(
         segments.push(
             div()
                 .flex_shrink_0()
-                .rounded(px(2.))
+                .rounded(px(6.))
                 .bg(gpui::hsla(24., 1., 0.5, 0.38))
                 .text_size(px(12.))
                 .font_family(theme.mono_font_family.clone())
@@ -792,8 +792,8 @@ fn result_row(
         .gap(px(10.))
         .h(px(48.))
         .px(px(12.))
-        .when(selected, |this| this.bg(theme.primary.opacity(0.1)))
-        .hover(move |style| style.bg(theme.secondary))
+        .when(selected, |this| this.bg(theme.sidebar_accent))
+        .hover(move |style| style.bg(theme.accent))
         .active(move |style| style.bg(theme.list_active))
         .on_click(cx.listener(move |this, _, window, cx| {
             this.activate_search_result(action, &query, window, cx);
@@ -838,9 +838,9 @@ fn result_row(
                     .flex_shrink_0()
                     .px(px(6.))
                     .py(px(2.))
-                    .rounded(px(4.))
+                    .rounded(px(6.))
                     .bg(theme.muted)
-                    .text_size(px(10.))
+                    .text_size(px(11.))
                     .text_color(theme.muted_foreground)
                     .child(result.group.clone()),
             )

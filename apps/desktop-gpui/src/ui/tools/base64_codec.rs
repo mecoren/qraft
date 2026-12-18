@@ -255,7 +255,7 @@ fn alert_chips(alerts: &[String], cx: &gpui::App) -> Vec<gpui::AnyElement> {
         .iter()
         .map(|message| {
             div()
-                .text_size(px(10.))
+                .text_size(px(12.))
                 .text_color(warning)
                 .child(message.clone())
                 .into_any_element()
@@ -870,7 +870,7 @@ impl Base64View {
             )
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t_with(
                         i18n::current(),
@@ -1251,7 +1251,7 @@ impl Base64View {
         div()
             .id("base64-codec")
             .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
-                style.bg(cx.theme().primary.opacity(0.05))
+                style.bg(cx.theme().accent)
             })
             .on_drop(config::drop_paths(cx, |this, path, window, cx| {
                 if let Some(view) = this.base64_mut() {
@@ -1328,12 +1328,12 @@ fn binary_preview(binary: &BinaryResult, cx: &Context<ToolView>) -> gpui::AnyEle
                         .text_color(theme.muted_foreground)
                         .child(
                             div()
-                                .rounded(px(4.))
-                                .bg(theme.primary.opacity(0.1))
+                                .rounded(px(6.))
+                                .bg(theme.secondary)
                                 .px(px(6.))
                                 .py(px(2.))
                                 .font_family(theme.mono_font_family.clone())
-                                .text_color(theme.primary)
+                                .text_color(theme.muted_foreground)
                                 .child(binary.mime.clone()),
                         )
                         .child(format_bytes(binary.data.len())),

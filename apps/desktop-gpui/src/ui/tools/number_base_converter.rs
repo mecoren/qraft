@@ -323,7 +323,7 @@ impl NumberBaseView {
                             .flex_1()
                             .min_w_0()
                             .font_family(theme.mono_font_family.clone())
-                            .text_size(px(13.))
+                            .text_size(px(15.))
                             .text_color(theme.foreground)
                             .child(value.clone()),
                     )
@@ -334,9 +334,9 @@ impl NumberBaseView {
                             .items_center()
                             .justify_center()
                             .size(px(22.))
-                            .rounded(px(4.))
+                            .rounded(px(6.))
                             .cursor_pointer()
-                            .hover(move |style| style.bg(theme.secondary))
+                            .hover(move |style| style.bg(theme.accent))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 crate::ui::toast_bus::copy(copy_text.clone(), cx);
                             }))
@@ -390,7 +390,7 @@ impl NumberBaseView {
 /// 区块标题：13px semibold（对应 Tauri `text-body-sm font-semibold` 的 h2）。
 fn section_heading(text: &'static str, cx: &gpui::App) -> gpui::AnyElement {
     div()
-        .text_size(px(13.))
+        .text_size(px(15.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(cx.theme().foreground)
         .child(text)

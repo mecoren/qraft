@@ -1673,7 +1673,7 @@ impl MarkdownEditorView {
                     .items_center()
                     .gap(px(4.))
                     .px(px(4.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child("●")
                     .child(i18n::t(lang, "tools.markdown_editor.dirty_tooltip"))
@@ -1811,7 +1811,7 @@ impl MarkdownEditorView {
                     .flex_shrink_0()
                     .px(px(12.))
                     .py(px(4.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(status.to_string()),
             );
@@ -1998,7 +1998,7 @@ impl MarkdownEditorView {
                     .id("md-status-encoding")
                     .test_support()
                     .whitespace_nowrap()
-                    .rounded(px(3.))
+                    .rounded(px(6.))
                     .px(px(4.))
                     .py(px(1.))
                     .tooltip(move |window, cx| {
@@ -2024,7 +2024,7 @@ impl MarkdownEditorView {
                     .items_center()
                     .justify_center()
                     .size(px(16.))
-                    .rounded(px(3.))
+                    .rounded(px(6.))
                     .text_color(theme.muted_foreground)
                     .hover({
                         let hover = theme.accent;
@@ -2052,7 +2052,7 @@ impl MarkdownEditorView {
             .border_t_1()
             .border_color(theme.input)
             .px(px(8.))
-            .text_size(px(11.))
+            .text_size(px(12.))
             .text_color(theme.muted_foreground)
             .child(
                 div()
@@ -2190,7 +2190,7 @@ impl MarkdownEditorView {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(px(12.))
                                 .text_color(theme.muted_foreground)
                                 .child(desc),
                         ),
@@ -2326,7 +2326,7 @@ impl MarkdownEditorView {
                 .items_center()
                 .gap(px(5.))
                 .px(px(8.))
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(if active {
                     theme.foreground
                 } else {
@@ -2437,7 +2437,7 @@ impl MarkdownEditorView {
                         .items_center()
                         .justify_center()
                         .size(px(16.))
-                        .rounded(px(3.))
+                        .rounded(px(6.))
                         .text_color(if pinned {
                             theme.primary
                         } else {
@@ -2481,7 +2481,7 @@ impl MarkdownEditorView {
                     .items_center()
                     .justify_center()
                     .size(px(15.))
-                    .rounded(px(3.))
+                    .rounded(px(6.))
                     .text_color(theme.muted_foreground)
                     .hover({
                         let danger = theme.danger;
@@ -2577,7 +2577,7 @@ impl MarkdownEditorView {
             .w_full()
             .min_h_0()
             .overflow_hidden()
-            .rounded(px(8.))
+            .rounded(px(6.))
             .border_1()
             .border_color(theme.sidebar_border)
             .bg(theme.sidebar)
@@ -2620,7 +2620,7 @@ impl MarkdownEditorView {
                         .min_w_0()
                         .flex_1()
                         .truncate()
-                        .text_size(px(10.))
+                        .text_size(px(12.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "tools.markdown_editor.outline_title")),
@@ -2628,10 +2628,10 @@ impl MarkdownEditorView {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .rounded(px(3.))
+                        .rounded(px(6.))
                         .bg(theme.sidebar_primary.opacity(0.15))
                         .px(px(5.))
-                        .text_size(px(10.))
+                        .text_size(px(12.))
                         .text_color(theme.sidebar_primary)
                         .child(items.len().to_string()),
                 ),
@@ -2644,7 +2644,7 @@ impl MarkdownEditorView {
                     .test_support()
                     .px(px(12.))
                     .py(px(8.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "tools.markdown_editor.outline_empty"))
                     .into_any_element()
@@ -2662,10 +2662,10 @@ impl MarkdownEditorView {
                             .h(px(26.))
                             .w_full()
                             .items_center()
-                            .rounded(px(4.))
+                            .rounded(px(6.))
                             .pl(px(6. + indent))
                             .pr(px(6.))
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .text_color(if active {
                                 theme.sidebar_primary
                             } else {
@@ -2720,7 +2720,7 @@ impl MarkdownEditorView {
                 .items_center()
                 .justify_center()
                 .size(px(26.))
-                .rounded(px(4.))
+                .rounded(px(6.))
                 .text_color(muted)
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover).text_color(foreground))
@@ -2748,7 +2748,7 @@ impl MarkdownEditorView {
                     .items_center()
                     .justify_center()
                     .size(px(26.))
-                    .rounded(px(4.))
+                    .rounded(px(6.))
                     .text_color(if selected { foreground } else { muted })
                     .when(selected, |this| this.bg(theme.accent))
                     .cursor_pointer()
@@ -2780,7 +2780,7 @@ impl MarkdownEditorView {
             .items_center()
             .justify_center()
             .size(px(26.))
-            .rounded(px(4.))
+            .rounded(px(6.))
             .text_color(if outline_selected { foreground } else { muted })
             .when(outline_selected, |this| this.bg(theme.accent))
             .cursor_pointer()
@@ -3080,7 +3080,7 @@ fn render_block(
                     .flex()
                     .items_start()
                     .gap(px(6.))
-                    .text_size(px(13.))
+                    .text_size(px(15.))
                     .text_color(foreground);
                 if let Some(number) = number {
                     row = row.child(
@@ -3156,7 +3156,7 @@ fn render_block(
             .bg(style.accent)
             .p(px(8.))
             .font_family(mono)
-            .text_size(px(11.))
+            .text_size(px(12.))
             .text_color(muted)
             .child(html.clone())
             .into_any_element(),
@@ -3212,7 +3212,7 @@ fn image_element(
                 .max_w(px(640.))
                 .max_h(px(360.))
                 .object_fit(gpui::ObjectFit::Contain)
-                .rounded(px(4.)),
+                .rounded(px(6.)),
         )
         .into_any_element()
 }
@@ -3220,7 +3220,7 @@ fn image_element(
 fn image_placeholder(source: &str, alt: &str, size: f32, style: &PreviewStyle) -> AnyElement {
     let label = if alt.is_empty() { source } else { alt };
     div()
-        .rounded(px(4.))
+        .rounded(px(6.))
         .bg(style.accent)
         .px(px(6.))
         .py(px(2.))
@@ -3349,7 +3349,7 @@ fn code_block(language: &str, text: &str, style: &PreviewStyle) -> AnyElement {
     if !language.is_empty() {
         block = block.child(
             div()
-                .text_size(px(10.))
+                .text_size(px(12.))
                 .text_color(style.muted)
                 .child(language.to_uppercase()),
         );

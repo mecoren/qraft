@@ -341,7 +341,7 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
             .min_w_0()
             .flex_1()
             .truncate()
-            .text_size(px(10.))
+            .text_size(px(12.))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme.muted_foreground)
             .child(i18n::t(lang, "tools.text_editor.open_editors")),
@@ -350,11 +350,11 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
         header = header.child(
             div()
                 .flex_shrink_0()
-                .rounded(px(3.))
+                .rounded(px(6.))
                 .bg(theme.sidebar_primary.opacity(0.15))
                 .px(px(5.))
                 .py(px(1.))
-                .text_size(px(10.))
+                .text_size(px(12.))
                 .text_color(theme.sidebar_primary)
                 .child(i18n::t_with(
                     lang,
@@ -395,7 +395,7 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
             div()
                 .px(px(6.))
                 .py(px(10.))
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "tools.text_editor.list_empty")),
         );
@@ -421,14 +421,14 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
                 .gap(px(5.))
                 .h(px(24.))
                 .px(px(6.))
-                .rounded(px(4.))
-                .text_size(px(11.))
+                .rounded(px(6.))
+                .text_size(px(12.))
                 .when(active, |this| this.bg(theme.sidebar_accent))
                 .when(selected, |this| {
                     this.bg(theme.sidebar_primary.opacity(0.12))
                 })
                 .text_color(theme.sidebar_foreground)
-                .hover(move |style| style.bg(theme.sidebar_accent))
+                .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(
                     move |this: &mut ToolView, event: &gpui::ClickEvent, window, cx| {
                         if let Some(view) = this.text_editor_mut() {
@@ -487,7 +487,7 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
                         div()
                             .max_w(px(90.))
                             .truncate()
-                            .text_size(px(10.))
+                            .text_size(px(12.))
                             .text_color(theme.muted_foreground)
                             .child(description),
                     )
@@ -508,7 +508,7 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
                         .items_center()
                         .justify_center()
                         .size(px(16.))
-                        .rounded(px(3.))
+                        .rounded(px(6.))
                         .text_color(theme.muted_foreground)
                         .hover(move |style| {
                             style.bg(theme.danger).text_color(theme.danger_foreground)
@@ -532,7 +532,7 @@ fn sidebar_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> An
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(8.))
+        .rounded(px(6.))
         .border_1()
         .border_color(theme.sidebar_border)
         .bg(theme.sidebar)
@@ -566,10 +566,10 @@ fn sidebar_action(
         .items_center()
         .justify_center()
         .size(px(18.))
-        .rounded(px(3.))
+        .rounded(px(6.))
         .when(disabled, |this| this.opacity(0.3))
         .when(!disabled, |this| {
-            this.hover(move |style| style.bg(theme.sidebar_accent))
+            this.hover(move |style| style.bg(theme.accent))
         })
         .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
             if !disabled && let Some(view) = this.text_editor_mut() {
@@ -621,11 +621,11 @@ fn folder_section(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> 
                     6.0,
                 )))
                 .pr(px(6.))
-                .rounded(px(4.))
-                .text_size(px(11.))
+                .rounded(px(6.))
+                .text_size(px(12.))
                 .when(active, |this| this.bg(theme.sidebar_accent))
                 .text_color(theme.sidebar_foreground)
-                .hover(move |style| style.bg(theme.sidebar_accent))
+                .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
                     if let Some(view) = this.text_editor_mut() {
                         view.toggle_folder_row(click_path.clone(), is_dir, window, cx);
@@ -681,7 +681,7 @@ fn folder_section(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> 
                             .items_center()
                             .justify_center()
                             .size(px(16.))
-                            .rounded(px(3.))
+                            .rounded(px(6.))
                             .text_color(theme.muted_foreground)
                             .hover(move |style| {
                                 style.bg(theme.danger).text_color(theme.danger_foreground)
@@ -710,13 +710,13 @@ fn folder_section(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> 
                     .items_center()
                     .justify_between()
                     .px(px(10.))
-                    .text_size(px(10.))
+                    .text_size(px(12.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "tools.text_editor.folder_section"))
                     .child(
                         div()
-                            .rounded(px(3.))
+                            .rounded(px(6.))
                             .bg(theme.sidebar_primary.opacity(0.15))
                             .px(px(5.))
                             .text_color(theme.sidebar_primary)
@@ -760,7 +760,7 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(8.))
+        .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.background)
@@ -787,7 +787,7 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
                     .bg(theme.danger.opacity(0.1))
                     .px(px(10.))
                     .py(px(4.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.danger)
                     .child(error.clone()),
             )
@@ -802,10 +802,10 @@ fn main_card(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEl
                 .flex_shrink_0()
                 .border_t_1()
                 .border_color(theme.border)
-                .bg(theme.accent.opacity(0.08))
+                .bg(theme.sidebar_accent)
                 .px(px(10.))
                 .py(px(3.))
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(status.clone()),
         );
@@ -1071,11 +1071,11 @@ impl gpui::Render for TabDragGhost {
         div()
             .px(px(8.))
             .py(px(3.))
-            .rounded(px(4.))
+            .rounded(px(6.))
             .border_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().popover)
-            .text_size(px(11.))
+            .text_size(px(12.))
             .text_color(cx.theme().foreground)
             .child(self.title.clone())
     }
@@ -1098,7 +1098,7 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
         scroll = scroll.child(
             div()
                 .px(px(8.))
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "tools.text_editor.no_open_editors")),
         );
@@ -1121,7 +1121,7 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
             .items_center()
             .gap(px(5.))
             .px(px(8.))
-            .text_size(px(11.))
+            .text_size(px(12.))
             .text_color(if active {
                 theme.foreground
             } else {
@@ -1176,10 +1176,10 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                 this.child(
                     div()
                         .flex_shrink_0()
-                        .rounded(px(3.))
+                        .rounded(px(6.))
                         .bg(theme.accent)
                         .px(px(4.))
-                        .text_size(px(9.))
+                        .text_size(px(11.))
                         .child(i18n::t(lang, "tools.text_editor.large_badge")),
                 )
             });
@@ -1200,7 +1200,7 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                 .items_center()
                 .justify_center()
                 .size(px(15.))
-                .rounded(px(3.))
+                .rounded(px(6.))
                 .text_color(theme.muted_foreground)
                 .hover(move |style| style.bg(theme.danger).text_color(theme.danger_foreground))
                 .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
@@ -1241,7 +1241,7 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                 .items_center()
                 .gap(px(5.))
                 .px(px(8.))
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(if active {
                     theme.foreground
                 } else {
@@ -1277,7 +1277,7 @@ fn tabs_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                         .items_center()
                         .justify_center()
                         .size(px(15.))
-                        .rounded(px(3.))
+                        .rounded(px(6.))
                         .text_color(theme.muted_foreground)
                         .hover(move |style| {
                             style.bg(theme.danger).text_color(theme.danger_foreground)
@@ -1375,7 +1375,7 @@ fn breadcrumb(view: &TextEditorView, cx: &Context<ToolView>) -> AnyElement {
         .border_b_1()
         .border_color(theme.border)
         .px(px(10.))
-        .text_size(px(11.))
+        .text_size(px(12.))
         .overflow_hidden();
     if let Some(path) = tab.path.as_ref() {
         let segments = split_path(path);
@@ -1486,11 +1486,11 @@ fn find_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyEle
     if let Some(label) = view.find_label() {
         bar = bar.child(
             div()
-                .rounded(px(3.))
+                .rounded(px(6.))
                 .bg(theme.accent)
                 .px(px(5.))
                 .py(px(1.))
-                .text_size(px(10.))
+                .text_size(px(12.))
                 .child(label),
         );
     }
@@ -1584,7 +1584,7 @@ fn external_banner(
         .bg(theme.warning.opacity(0.12))
         .px(px(10.))
         .py(px(4.))
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(theme.foreground)
         .child(i18n::t_with(lang, hint_key, &[("title", &name)]))
         .child(
@@ -1647,7 +1647,7 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                 .id(id)
                 .flex_shrink_0()
                 .whitespace_nowrap()
-                .rounded(px(3.))
+                .rounded(px(6.))
                 .px(px(4.))
                 .py(px(1.))
                 .hover(move |style| style.bg(theme.accent))
@@ -1669,7 +1669,7 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
         .border_t_1()
         .border_color(theme.input)
         .px(px(8.))
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(theme.muted_foreground)
         .child(div().flex_1())
         .child(i18n::t_with(
@@ -1734,7 +1734,7 @@ fn status_bar(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .rounded(px(3.))
+                .rounded(px(6.))
                 .px(px(4.))
                 .py(px(1.))
                 .hover(move |style| style.bg(theme.accent))
@@ -1847,11 +1847,11 @@ fn compare_section(
                 .gap(px(5.))
                 .h(px(24.))
                 .px(px(6.))
-                .rounded(px(4.))
-                .text_size(px(11.))
+                .rounded(px(6.))
+                .text_size(px(12.))
                 .when(active, |this| this.bg(theme.sidebar_accent))
                 .text_color(theme.sidebar_foreground)
-                .hover(move |style| style.bg(theme.sidebar_accent))
+                .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.text_editor_mut() {
                         view.activate_compare(id, cx);
@@ -1877,7 +1877,7 @@ fn compare_section(
                         .items_center()
                         .justify_center()
                         .size(px(16.))
-                        .rounded(px(3.))
+                        .rounded(px(6.))
                         .text_color(theme.muted_foreground)
                         .hover(move |style| {
                             style.bg(theme.danger).text_color(theme.danger_foreground)
@@ -1904,7 +1904,7 @@ fn compare_section(
                     .items_center()
                     .justify_between()
                     .px(px(10.))
-                    .text_size(px(10.))
+                    .text_size(px(12.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "tools.text_editor.compare_section"))
@@ -1969,7 +1969,7 @@ fn menu_item_with_hint(
                     .id("editor-menu-shortcut-hint")
                     .test_support()
                     .aria_label(hint)
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(muted)
                     .child(hint),
             )

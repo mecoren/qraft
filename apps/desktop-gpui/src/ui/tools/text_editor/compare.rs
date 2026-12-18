@@ -36,7 +36,7 @@ pub(super) fn render(
         .border_b_1()
         .border_color(theme.border)
         .px(px(8.))
-        .text_size(px(11.))
+        .text_size(px(12.))
         .child(
             Icon::empty()
                 .path(crate::ui::icon_path("git-compare-arrows"))
@@ -55,11 +55,11 @@ pub(super) fn render(
         toolbar = toolbar.child(
             div()
                 .flex_shrink_0()
-                .rounded(px(3.))
+                .rounded(px(6.))
                 .bg(theme.accent)
                 .px(px(5.))
                 .py(px(1.))
-                .text_size(px(10.))
+                .text_size(px(12.))
                 .child(format!(
                     "+{} -{} ={}",
                     diff.stats.added, diff.stats.removed, diff.stats.unchanged
@@ -176,7 +176,7 @@ pub(super) fn render(
                 .border_color(theme.input)
                 .px(px(8.))
                 .py(px(2.))
-                .text_size(px(10.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "tools.text_editor.compare_readonly_note")),
         )

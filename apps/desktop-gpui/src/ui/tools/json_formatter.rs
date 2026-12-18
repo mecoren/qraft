@@ -2091,7 +2091,7 @@ impl JsonFormatterView {
                 .min_w_0()
                 .max_w(px(360.))
                 .overflow_hidden()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(div().truncate().child(line))
                 .tooltip(move |window, cx| {
@@ -2110,7 +2110,7 @@ impl JsonFormatterView {
         div()
             .flex()
             .overflow_hidden()
-            .rounded(px(4.))
+            .rounded(px(6.))
             .border_1()
             .border_color(theme.border)
             .child(view_segment(
@@ -2203,7 +2203,7 @@ impl JsonFormatterView {
             toggle = toggle.child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(10.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(format!(
                         "{} {}",
@@ -2226,7 +2226,7 @@ impl JsonFormatterView {
             .items_center()
             .gap(px(4.))
             .h(px(26.))
-            .rounded(px(4.))
+            .rounded(px(6.))
             .px(px(6.))
             .text_size(px(12.))
             .text_color(theme.muted_foreground)
@@ -2245,10 +2245,10 @@ impl JsonFormatterView {
         if count > 0 {
             button = button.child(
                 div()
-                    .rounded(px(3.))
+                    .rounded(px(6.))
                     .bg(theme.muted)
                     .px(px(4.))
-                    .text_size(px(10.))
+                    .text_size(px(12.))
                     .text_color(foreground)
                     .child(count.to_string()),
             );
@@ -2330,7 +2330,7 @@ impl JsonFormatterView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(8.))
+            .rounded(px(6.))
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover)
@@ -2360,7 +2360,7 @@ impl JsonFormatterView {
                     )
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(px(12.))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t_with(
                                 lang,
@@ -2407,7 +2407,7 @@ impl JsonFormatterView {
                     .justify_center()
                     .px(px(16.))
                     .text_align(gpui::TextAlign::Center)
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "tools.json_formatter.history_empty")),
             );
@@ -2481,7 +2481,7 @@ impl JsonFormatterView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(px(12.))
                                     .text_color(theme.muted_foreground)
                                     .child(detail),
                             ),
@@ -2495,9 +2495,9 @@ impl JsonFormatterView {
                             .items_center()
                             .justify_center()
                             .size(px(20.))
-                            .rounded(px(3.))
+                            .rounded(px(6.))
                             .text_color(pin_color)
-                            .hover(move |style| style.bg(theme.secondary))
+                            .hover(move |style| style.bg(theme.accent))
                             .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                                 cx.stop_propagation();
                                 if let Some(view) = this.json_formatter_mut() {
@@ -2515,9 +2515,9 @@ impl JsonFormatterView {
                             .items_center()
                             .justify_center()
                             .size(px(20.))
-                            .rounded(px(3.))
+                            .rounded(px(6.))
                             .text_color(theme.muted_foreground)
-                            .hover(move |style| style.bg(theme.secondary))
+                            .hover(move |style| style.bg(theme.accent))
                             .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                                 cx.stop_propagation();
                                 if let Some(view) = this.json_formatter_mut() {
@@ -2543,7 +2543,7 @@ impl JsonFormatterView {
                             .py(px(6.))
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(px(12.))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(i18n::t(
                                         lang,
@@ -2552,7 +2552,7 @@ impl JsonFormatterView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(px(12.))
                                     .text_color(theme.muted_foreground)
                                     .child(i18n::t(
                                         lang,
@@ -2648,7 +2648,7 @@ impl JsonFormatterView {
                 .bg(theme.warning.opacity(0.12))
                 .px(px(8.))
                 .py(px(3.))
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.warning)
                 .child(menu_icon("triangle-alert", theme.warning))
                 .child(div().flex_1().min_w(px(0.)).truncate().child(i18n::t_with(
@@ -2664,7 +2664,7 @@ impl JsonFormatterView {
                         .items_center()
                         .justify_center()
                         .size(px(18.))
-                        .rounded(px(3.))
+                        .rounded(px(6.))
                         .cursor_pointer()
                         .hover(move |style| style.bg(theme.accent))
                         .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
@@ -2704,9 +2704,9 @@ impl JsonFormatterView {
                     .flex_shrink_0()
                     .h(px(20.))
                     .px(px(6.))
-                    .rounded(px(4.))
+                    .rounded(px(6.))
                     .bg(cx.theme().muted)
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(cx.theme().muted_foreground)
                     .child(format)
                     .into_any_element(),
@@ -2972,7 +2972,7 @@ impl JsonFormatterView {
                         .border_color(theme.border)
                         .px(px(8.))
                         .py(px(2.))
-                        .text_size(px(10.))
+                        .text_size(px(12.))
                         .text_color(theme.muted_foreground)
                         .cursor_pointer()
                         .hover(|style| style.text_color(theme.primary))
@@ -3060,8 +3060,8 @@ impl JsonFormatterView {
                             .items_center()
                             .h(px(26.))
                             .px(px(6.))
-                            .rounded(px(4.))
-                            .text_size(px(11.))
+                            .rounded(px(6.))
+                            .text_size(px(12.))
                             .text_color(theme.muted_foreground)
                             .cursor_pointer()
                             .hover(move |style| style.bg(theme.accent))
@@ -3248,7 +3248,7 @@ fn repair_report_bar(text: &str, cx: &Context<ToolView>) -> AnyElement {
         .bg(theme.muted)
         .px(px(8.))
         .py(px(4.))
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(theme.muted_foreground)
         .child(menu_icon("wrench", theme.muted_foreground))
         .child(
@@ -3264,7 +3264,7 @@ fn repair_report_bar(text: &str, cx: &Context<ToolView>) -> AnyElement {
                 .flex_shrink_0()
                 .cursor_pointer()
                 .hover(|style| style.bg(theme.accent))
-                .rounded(px(3.))
+                .rounded(px(6.))
                 .p(px(2.))
                 .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.json_formatter_mut() {
@@ -3291,7 +3291,7 @@ fn clipboard_fill_bar(cx: &Context<ToolView>) -> AnyElement {
         .bg(theme.primary.opacity(0.05))
         .px(px(8.))
         .py(px(3.))
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(theme.muted_foreground)
         .child(menu_icon("clipboard-check", theme.primary))
         .child(div().flex_1().min_w(px(0.)).truncate().child(i18n::t(
@@ -3303,7 +3303,7 @@ fn clipboard_fill_bar(cx: &Context<ToolView>) -> AnyElement {
                 .id("json-clipboard-fill")
                 .flex_shrink_0()
                 .cursor_pointer()
-                .rounded(px(3.))
+                .rounded(px(6.))
                 .px(px(6.))
                 .py(px(1.))
                 .text_color(theme.primary)
@@ -3328,7 +3328,7 @@ fn clipboard_fill_bar(cx: &Context<ToolView>) -> AnyElement {
                 .justify_center()
                 .size(px(18.))
                 .cursor_pointer()
-                .rounded(px(3.))
+                .rounded(px(6.))
                 .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(|this: &mut ToolView, _, _, cx| {
                     if let Some(view) = this.json_formatter_mut() {
@@ -3353,11 +3353,11 @@ fn panel_button(
         .flex()
         .items_center()
         .h(px(22.))
-        .rounded(px(4.))
+        .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
         .px(px(8.))
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(theme.foreground)
         .cursor_pointer()
         .hover(move |style| style.bg(theme.accent))
@@ -3374,8 +3374,8 @@ fn notice_bar(text: &str, cx: &App) -> AnyElement {
         .mb(px(6.))
         .px(px(8.))
         .py(px(4.))
-        .rounded(px(4.))
-        .text_size(px(11.))
+        .rounded(px(6.))
+        .text_size(px(12.))
         .text_color(theme.muted_foreground)
         .child(text.to_string())
         .into_any_element()
@@ -3671,9 +3671,9 @@ fn tab_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) -> AnyE
                                 .items_center()
                                 .justify_center()
                                 .size(px(16.))
-                                .rounded(px(3.))
+                                .rounded(px(6.))
                                 .text_size(px(12.))
-                                .hover(move |style| style.bg(theme.secondary))
+                                .hover(move |style| style.bg(theme.accent))
                                 .on_click(cx.listener(move |this: &mut ToolView, _, window, cx| {
                                     cx.stop_propagation();
                                     if let Some(view) = this.json_formatter_mut() {
@@ -3728,7 +3728,7 @@ fn dialog_button(
         .justify_center()
         .h(px(26.))
         .px(px(12.))
-        .rounded(px(5.))
+        .rounded(px(6.))
         .text_size(px(12.))
         .text_color(if primary {
             theme.primary_foreground
@@ -3785,7 +3785,7 @@ fn modal_overlay(
         .child(
             div()
                 .w(px(380.))
-                .rounded(px(8.))
+                .rounded(px(6.))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.popover)
@@ -3798,7 +3798,7 @@ fn modal_overlay(
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(15.))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.foreground)
                         .child(title),
@@ -4066,7 +4066,7 @@ fn tree_body(
                 8.,
             )))
             .pr(px(8.))
-            .hover(move |style| style.bg(theme.secondary))
+            .hover(move |style| style.bg(theme.accent))
             .on_click(cx.listener(move |this: &mut ToolView, _, _, cx| {
                 if let Some(view) = this.json_formatter_mut() {
                     view.tree_touched = true;
@@ -4130,7 +4130,7 @@ fn tree_body(
                 .items_center()
                 .justify_center()
                 .size(px(18.))
-                .rounded(px(4.))
+                .rounded(px(6.))
                 .cursor_pointer()
                 .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(move |_: &mut ToolView, _, _, cx| {
@@ -4155,7 +4155,7 @@ fn tree_body(
                 .items_center()
                 .justify_center()
                 .size(px(18.))
-                .rounded(px(4.))
+                .rounded(px(6.))
                 .cursor_pointer()
                 .hover(move |style| style.bg(theme.accent))
                 .on_click(cx.listener(move |_: &mut ToolView, _, _, cx| {
@@ -4322,7 +4322,7 @@ fn jsonpath_bar(view: &JsonFormatterView, lang: Lang, cx: &Context<ToolView>) ->
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(count),
         )

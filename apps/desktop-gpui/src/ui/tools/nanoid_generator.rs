@@ -179,7 +179,7 @@ impl NanoidGeneratorView {
         // 左：参数摘要（长度 / 字母表 / 数量三行）+ 字母表校验；右：生成结果。
         let summary = |label: &'static str, value: String, mono: bool| {
             let mut value_el = div()
-                .text_size(px(13.))
+                .text_size(px(15.))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.foreground)
                 .child(value);

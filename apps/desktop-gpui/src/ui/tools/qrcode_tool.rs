@@ -643,7 +643,7 @@ impl QrcodeToolView {
         if let Some(status) = &self.status {
             scan_actions.push(
                 div()
-                    .text_size(px(10.))
+                    .text_size(px(12.))
                     .text_color(theme.success)
                     .child(status.clone())
                     .into_any_element(),

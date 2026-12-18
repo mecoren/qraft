@@ -266,7 +266,7 @@ impl IpParserView {
                 .child(
                     div()
                         .pt(px(4.))
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "tools.ip_parser.offline_note")),
                 );
@@ -329,7 +329,7 @@ impl IpParserView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(px(12.))
                                     .text_color(theme.muted_foreground)
                                     .child(i18n::t(lang, "tools.ip_parser.geo_hint")),
                             ),
@@ -407,12 +407,12 @@ fn country_badge_value(data: &IpGeoData, country: String, cx: &App) -> AnyElemen
     if let Some(code) = data.country_code.as_ref() {
         row = row.child(
             div()
-                .rounded(px(3.))
+                .rounded(px(6.))
                 .bg(theme.muted)
                 .px(px(4.))
                 .py(px(1.))
                 .font_family(theme.mono_font_family.clone())
-                .text_size(px(10.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(code.to_uppercase()),
         );
@@ -424,8 +424,8 @@ fn country_badge_value(data: &IpGeoData, country: String, cx: &App) -> AnyElemen
 fn plain_value(value: &str, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
-        .text_size(px(13.))
-        .font_weight(gpui::FontWeight::BOLD)
+        .text_size(px(15.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.foreground)
         .child(value.to_string())
         .into_any_element()
@@ -462,7 +462,7 @@ fn geo_card(
                 .gap(px(6.))
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(px(12.))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.primary)
                         .child(label),
@@ -474,9 +474,9 @@ fn geo_card(
                         .items_center()
                         .justify_center()
                         .size(px(18.))
-                        .rounded(px(4.))
+                        .rounded(px(6.))
                         .cursor_pointer()
-                        .hover(move |style| style.bg(theme.secondary))
+                        .hover(move |style| style.bg(theme.accent))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             crate::ui::toast_bus::copy(copy_text.clone(), cx);
                         }))
@@ -505,7 +505,7 @@ fn summary_card(analysis: &IpAnalysis, lang: Lang, cx: &App) -> AnyElement {
         .p(px(12.))
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "tools.ip_parser.summary_heading")),
         )
@@ -518,8 +518,8 @@ fn summary_card(analysis: &IpAnalysis, lang: Lang, cx: &App) -> AnyElement {
                 .child(
                     div()
                         .font_family(theme.mono_font_family.clone())
-                        .text_size(px(22.))
-                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_size(px(15.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(analysis.display_ip().to_string()),
                 )
                 .child(badge(
@@ -552,7 +552,7 @@ fn badge(
         .bg(background)
         .px(px(8.))
         .py(px(2.))
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(color)
         .child(text)
         .into_any_element()
@@ -571,7 +571,7 @@ fn field_row(label: &str, value: &str, cx: &App) -> AnyElement {
             div()
                 .w(px(96.))
                 .flex_shrink_0()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(label.to_string()),
         )

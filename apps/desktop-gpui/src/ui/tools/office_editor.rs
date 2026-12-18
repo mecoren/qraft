@@ -925,7 +925,7 @@ impl OfficeEditorView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(3.))
+                                .rounded(px(6.))
                                 .text_color(theme.muted_foreground)
                                 .opacity(0.0)
                                 .group_hover(close_group, |style| style.opacity(1.0))
@@ -1058,7 +1058,7 @@ impl OfficeEditorView {
                     .flex_shrink_0()
                     .px(px(12.))
                     .py(px(4.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(status.to_string()),
             );
@@ -1071,7 +1071,7 @@ impl OfficeEditorView {
                     .border_color(theme.border)
                     .px(px(12.))
                     .py(px(4.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "tools.office_editor.readonly_title")),
             )
@@ -1185,7 +1185,7 @@ impl OfficeEditorView {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .text_color(theme.muted_foreground)
                         .child(format)
                         .child(human_bytes(u64::try_from(size).unwrap_or(u64::MAX))),
@@ -1228,8 +1228,8 @@ impl OfficeEditorView {
                         .aria_label(sheet.name.clone())
                         .px(px(8.))
                         .py(px(2.))
-                        .rounded(px(4.))
-                        .text_size(px(11.))
+                        .rounded(px(6.))
+                        .text_size(px(12.))
                         .text_color(if i == index {
                             theme.accent_foreground
                         } else {
@@ -1287,7 +1287,7 @@ impl OfficeEditorView {
             .gap(px(10.))
             .px(px(8.))
             .py(px(4.))
-            .text_size(px(11.))
+            .text_size(px(12.))
             .text_color(theme.muted_foreground)
             .child(stats);
         if let Some(truncated) = truncated {
@@ -1316,7 +1316,7 @@ impl OfficeEditorView {
                     .flex_shrink_0()
                     .px(px(8.))
                     .py(px(4.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t_with(
                         lang,
@@ -1402,7 +1402,7 @@ impl OfficeEditorView {
             .flex_col()
             .gap(px(8.))
             .p(px(18.))
-            .text_size(px(13.))
+            .text_size(px(15.))
             .text_color(theme.foreground);
         if !slide.title.is_empty() {
             right_body = right_body.child(
@@ -1456,7 +1456,7 @@ impl OfficeEditorView {
                     .flex_shrink_0()
                     .px(px(8.))
                     .py(px(4.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t_with(
                         lang,
@@ -1606,7 +1606,7 @@ fn sheet_table(
                 .w(px(48.))
                 .flex_shrink_0()
                 .px(px(6.))
-                .text_size(px(10.))
+                .text_size(px(12.))
                 .text_color(muted),
         )
         .children((0..cols).map(|col| {
@@ -1614,7 +1614,7 @@ fn sheet_table(
                 .w(px(110.))
                 .flex_shrink_0()
                 .px(px(6.))
-                .text_size(px(10.))
+                .text_size(px(12.))
                 .text_color(muted)
                 .child(column_letter(col))
                 .into_any_element()
@@ -1632,7 +1632,7 @@ fn sheet_table(
                     .w_full()
                     .border_b_1()
                     .border_color(border)
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .child(
                         div()
                             .w(px(48.))
@@ -1753,7 +1753,7 @@ fn word_body(word: &WordDoc, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
                 );
             }
             WordBlock::Paragraph(text) => {
-                body = body.child(div().text_size(px(13.)).child(text.clone()));
+                body = body.child(div().text_size(px(15.)).child(text.clone()));
             }
             WordBlock::ListItem(text) => {
                 body = body.child(
@@ -1761,7 +1761,7 @@ fn word_body(word: &WordDoc, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
                         .flex()
                         .items_start()
                         .gap(px(6.))
-                        .text_size(px(13.))
+                        .text_size(px(15.))
                         .child("•")
                         .child(text.clone()),
                 );
@@ -1800,7 +1800,7 @@ fn word_body(word: &WordDoc, lang: Lang, cx: &Context<ToolView>) -> AnyElement {
     if word.truncated {
         body = body.child(
             div()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t_with(
                     lang,
@@ -1833,7 +1833,7 @@ fn legacy_body(extension: &str, lang: Lang, cx: &Context<ToolView>) -> AnyElemen
                 .flex_col()
                 .gap(px(8.))
                 .max_w(px(560.))
-                .rounded(px(8.))
+                .rounded(px(6.))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.popover)

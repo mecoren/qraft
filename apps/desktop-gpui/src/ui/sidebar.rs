@@ -67,7 +67,7 @@ pub fn render(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> 
     let border = theme.sidebar_border;
     let foreground = theme.sidebar_foreground;
     let muted = theme.muted_foreground;
-    let hover = theme.sidebar_accent;
+    let hover = theme.accent;
     let item_background = theme.sidebar_accent;
     let item_foreground = theme.sidebar_accent_foreground;
     let collapsed = shell.sidebar_collapsed();
@@ -665,23 +665,14 @@ fn nav_row(
         .relative()
         .px(px(8.))
         .rounded(px(6.))
-        .when(active, |this| {
-            this.bg(item_background.opacity(0.8)).shadow(vec![
-                gpui::BoxShadow::new(px(0.), px(0.), cx.theme().sidebar_border)
-                    .spread_radius(px(1.))
-                    .inset(),
-            ])
-        })
+        .when(active, |this| this.bg(item_background))
         .text_color(if active { item_foreground } else { foreground })
         // 仅底色变化，hover 原地填充；改文字色会让整行重绘（缓存视图）。
-        .hover(move |style| style.bg(hover.opacity(0.5)))
+        .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| {
             click_activate(this, window, cx);
         }))
-        .when(active, |this| {
-            this.child(active_indicator(cx.theme().sidebar_primary))
-        })
         .child(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))
@@ -692,7 +683,7 @@ fn nav_row(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(13.))
+                .text_size(px(15.))
                 .font_weight(if active {
                     gpui::FontWeight::MEDIUM
                 } else {
@@ -780,7 +771,7 @@ fn category_header(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(13.))
+                .text_size(px(15.))
                 .child(catalog::category_label(category, lang)),
         )
         .child(
@@ -854,9 +845,6 @@ fn tool_row(
         .pr(px(8.))
         .rounded(px(6.))
         .when(active, |this| this.bg(item_background))
-        .when(active, |this| {
-            this.child(active_indicator(cx.theme().sidebar_primary))
-        })
         .text_color(if active { item_foreground } else { foreground })
         .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(press))
@@ -873,7 +861,7 @@ fn tool_row(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(13.))
+                .text_size(px(15.))
                 .child(name)
                 .tooltip(move |window, cx| crate::ui::tooltip(name).build(window, cx)),
         );
@@ -977,8 +965,6 @@ fn rail_icon(
     let focus = shell.row_focus(format!("sidebar-{id}"), cx);
     let activate = std::rc::Rc::new(on_click);
     let click_activate = activate.clone();
-    let primary = cx.theme().sidebar_primary;
-    let ring = cx.theme().sidebar_border;
     div()
         .id(id)
         .track_focus(&focus)
@@ -1008,34 +994,12 @@ fn rail_icon(
         .justify_center()
         .size(px(36.))
         .rounded(px(6.))
-        .when(active, |this| {
-            this.bg(item_background.opacity(0.8)).shadow(vec![
-                gpui::BoxShadow::new(px(0.), px(0.), ring)
-                    .spread_radius(px(1.))
-                    .inset(),
-            ])
-        })
-        .hover(move |style| style.bg(hover.opacity(0.5)))
+        .when(active, |this| this.bg(item_background))
+        .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(hover))
         .on_click(cx.listener(move |this, _, window, cx| {
             click_activate(this, window, cx);
         }))
-        .when(active, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .top(px(0.))
-                    .left(px(6.))
-                    .right(px(6.))
-                    .h(px(2.))
-                    .rounded(px(1.))
-                    .bg(gpui::linear_gradient(
-                        90.,
-                        gpui::linear_color_stop(primary, 0.),
-                        gpui::linear_color_stop(primary.opacity(0.3), 1.),
-                    )),
-            )
-        })
         .child(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))
@@ -1103,16 +1067,13 @@ fn footer_row(
         .on_click(cx.listener(move |this, _, window, cx| {
             click_activate(this, window, cx);
         }))
-        .when(active, |this| {
-            this.child(active_indicator(cx.theme().primary))
-        })
         .child(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))
                 .size(px(16.))
                 .text_color(if active { item_foreground } else { foreground }),
         )
-        .child(div().flex_1().min_w_0().text_size(px(13.)).child(label))
+        .child(div().flex_1().min_w_0().text_size(px(15.)).child(label))
 }
 
 /// 行键盘激活：Enter / Space（Tauri button 语义）。
@@ -1145,24 +1106,7 @@ fn focus_outline(cx: &Context<QraftShell>) -> impl IntoElement {
         .left(px(-2.))
         .right(px(-2.))
         .bottom(px(-2.))
-        .rounded(px(8.))
+        .rounded(px(6.))
         .border_2()
         .border_color(cx.theme().primary.opacity(0.6))
-}
-
-/// 激活项左侧 3×20 指示条，颜色由 `sidebar-primary` 向下渐隐到 30%
-/// （Tauri `h-5 w-[3px]` + `linear-gradient(180deg, primary, 30% transparent)`）。
-fn active_indicator(color: Hsla) -> impl IntoElement {
-    div()
-        .absolute()
-        .left(px(0.))
-        .top(px(6.))
-        .h(px(20.))
-        .w(px(3.))
-        .rounded(px(2.))
-        .bg(gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(color, 0.),
-            gpui::linear_color_stop(color.opacity(0.3), 1.),
-        ))
 }

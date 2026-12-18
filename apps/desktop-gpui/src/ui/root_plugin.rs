@@ -80,7 +80,8 @@ impl RootPlugin for ProductSurface {
         ]));
         // 计数、耗时、端口等数字使用等宽数字，避免逐帧跳动。
         text_style.font_features = Some(FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
-        text_style.line_height = Some(relative(1.4));
+        // Linear body 15 / line-height +5 = 20px（4/3）。
+        text_style.line_height = Some(relative(4.0 / 3.0));
         text_style.font_weight = Some(ui_font_weight());
     }
 }

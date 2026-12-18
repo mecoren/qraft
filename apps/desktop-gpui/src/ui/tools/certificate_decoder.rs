@@ -316,7 +316,7 @@ fn report_body(
         .flex_wrap()
         .items_center()
         .gap(px(12.))
-        .text_size(px(11.))
+        .text_size(px(12.))
         .child(
             div()
                 .font_weight(gpui::FontWeight::MEDIUM)
@@ -466,7 +466,7 @@ fn extension_rows(report: &CertificateReport, lang: Lang, cx: &gpui::App) -> Vec
                 .items_start()
                 .gap_x(px(6.))
                 .gap_y(px(2.))
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .child(
                     div()
                         .font_weight(gpui::FontWeight::MEDIUM)
@@ -508,7 +508,7 @@ fn asn1_panel(
         .h(px(28.))
         .px(px(8.))
         .cursor_pointer()
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(theme.muted_foreground)
         .child(
             Icon::empty()
@@ -547,7 +547,7 @@ fn asn1_panel(
                 .border_t_1()
                 .border_color(theme.border)
                 .p(px(8.))
-                .text_size(px(10.))
+                .text_size(px(12.))
                 .font_family(theme.mono_font_family.clone())
                 .text_color(theme.foreground)
                 .children(
@@ -680,7 +680,7 @@ fn field_row(label: &str, value: &str, mono: bool, cx: &gpui::App) -> AnyElement
     let value_element = if mono {
         value_element
             .font_family(theme.mono_font_family.clone())
-            .text_size(px(11.))
+            .text_size(px(12.))
     } else {
         value_element
     };
@@ -693,7 +693,7 @@ fn field_row(label: &str, value: &str, mono: bool, cx: &gpui::App) -> AnyElement
             div()
                 .w(px(96.))
                 .flex_shrink_0()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(label.to_string()),
         )
@@ -714,7 +714,7 @@ fn fingerprint_row(
     let value_element = div()
         .flex_1()
         .min_w_0()
-        .text_size(px(11.))
+        .text_size(px(12.))
         .font_family(theme.mono_font_family.clone())
         .text_color(theme.foreground)
         .child(value.to_string());
@@ -727,7 +727,7 @@ fn fingerprint_row(
             div()
                 .w(px(96.))
                 .flex_shrink_0()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(label.to_string()),
         )
