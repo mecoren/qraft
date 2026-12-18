@@ -26,6 +26,70 @@ object ImageMetadataEngine {
         }
     }
 
+    /** 读取 JPEG APP1 / PNG eXIf 中的 EXIF Orientation（1–8），无法识别时返回 1（正向）。 */
+    fun orientation(bytes: ByteArray): Int {
+        val tiffStart = exifTiffStart(bytes) ?: return 1
+        if (tiffStart < 0 || tiffStart + 8 > bytes.size) return 1
+        val little = when (ascii(bytes, tiffStart, 2)) {
+            "II" -> true
+            "MM" -> false
+            else -> return 1
+        }
+        if (u16(bytes, tiffStart + 2, little) != 42) return 1
+        val ifd0 = u32(bytes, tiffStart + 4, little).toInt()
+        val start = tiffStart + ifd0
+        if (start < 0 || start + 2 > bytes.size) return 1
+        val count = u16(bytes, start, little)
+        if (count > 512) return 1
+        for (i in 0 until count) {
+            val entry = start + 2 + i * 12
+            if (entry + 12 > bytes.size) break
+            val tag = u16(bytes, entry, little)
+            if (tag != 0x0112) continue
+            val type = u16(bytes, entry + 2, little)
+            val value = if (type == 3) u16(bytes, entry + 8, little) else u32(bytes, entry + 8, little).toInt()
+            return value.takeIf { it in 1..8 } ?: 1
+        }
+        return 1
+    }
+
+    private fun exifTiffStart(bytes: ByteArray): Int? {
+        if (bytes.startsWith(0xFF, 0xD8, 0xFF)) {
+            var offset = 2
+            while (offset + 4 <= bytes.size) {
+                if (bytes[offset].toInt() and 0xFF != 0xFF) {
+                    offset++
+                    continue
+                }
+                val marker = bytes[offset + 1].toInt() and 0xFF
+                if (marker == 0xD8 || marker == 0x01 || marker in 0xD0..0xD7) {
+                    offset += 2
+                    continue
+                }
+                if (marker == 0xD9 || marker == 0xDA) break
+                val length = u16be(bytes, offset + 2)
+                if (length < 2 || offset + 2 + length > bytes.size) break
+                if (marker == 0xE1 && length > 8 && ascii(bytes, offset + 4, 4) == "Exif") {
+                    return offset + 10
+                }
+                offset += 2 + length
+            }
+            return null
+        }
+        if (bytes.startsWith(0x89, 0x50, 0x4E, 0x47)) {
+            var offset = 8
+            while (offset + 8 <= bytes.size) {
+                val length = u32be(bytes, offset).toInt()
+                if (length < 0 || offset + 12L + length > bytes.size) break
+                val type = ascii(bytes, offset + 4, 4)
+                if (type == "eXIf") return offset + 8
+                if (type == "IEND") break
+                offset += 12 + length
+            }
+        }
+        return null
+    }
+
     private fun png(bytes: ByteArray): ImageMetadata {
         var width = 0
         var height = 0
@@ -133,28 +197,28 @@ object ImageMetadataEngine {
         val details = mutableListOf<Pair<String, String>>()
         when (chunk) {
             "VP8X" -> {
+                require(bytes.size >= 30) { "WebP 文件不完整" }
                 width = 1 + u24le(bytes, 24)
                 height = 1 + u24le(bytes, 27)
                 details.add("类型" to "扩展 (VP8X)")
             }
             "VP8L" -> {
-                if (bytes.size > 25) {
-                    val b0 = bytes[21].toInt() and 0xFF
-                    val b1 = bytes[22].toInt() and 0xFF
-                    val b2 = bytes[23].toInt() and 0xFF
-                    val b3 = bytes[24].toInt() and 0xFF
-                    width = 1 + (((b1 and 0x3F) shl 8) or b0)
-                    height = 1 + (((b3 and 0x0F) shl 10) or (b2 shl 2) or ((b1 and 0xC0) shr 6))
-                    details.add("类型" to "无损 (VP8L)")
-                }
+                require(bytes.size >= 25) { "WebP 文件不完整" }
+                val b0 = bytes[21].toInt() and 0xFF
+                val b1 = bytes[22].toInt() and 0xFF
+                val b2 = bytes[23].toInt() and 0xFF
+                val b3 = bytes[24].toInt() and 0xFF
+                width = 1 + (((b1 and 0x3F) shl 8) or b0)
+                height = 1 + (((b3 and 0x0F) shl 10) or (b2 shl 2) or ((b1 and 0xC0) shr 6))
+                details.add("类型" to "无损 (VP8L)")
             }
             "VP8 " -> {
-                if (bytes.size > 30) {
-                    width = u16le(bytes, 26) and 0x3FFF
-                    height = u16le(bytes, 28) and 0x3FFF
-                    details.add("类型" to "有损 (VP8)")
-                }
+                require(bytes.size >= 30) { "WebP 文件不完整" }
+                width = u16le(bytes, 26) and 0x3FFF
+                height = u16le(bytes, 28) and 0x3FFF
+                details.add("类型" to "有损 (VP8)")
             }
+            else -> error("未知的 WebP 块：$chunk")
         }
         return ImageMetadata(
             format = "WebP",
@@ -167,6 +231,7 @@ object ImageMetadataEngine {
     }
 
     private fun bmp(bytes: ByteArray): ImageMetadata {
+        require(bytes.size >= 30) { "BMP 文件不完整" }
         val width = i32le(bytes, 18)
         val height = kotlin.math.abs(i32le(bytes, 22))
         val bpp = u16le(bytes, 28)
