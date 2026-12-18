@@ -74,7 +74,7 @@ fun ImageConverterToolScreenImpl(strings: Strings) {
     var quality by remember { mutableStateOf(2) }
     var output by remember { mutableStateOf<ByteArray?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    val open = rememberOpenFile { file ->
+    val open = rememberOpenFile(onError = { error = it.message }) { file ->
         if (file != null) {
             runCatching { decodeSampled(file.bytes) }
                 .onSuccess { bitmap = it; picked = file; output = null; error = null }
@@ -169,7 +169,7 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val open = rememberOpenFile { file ->
+    val open = rememberOpenFile(onError = { error = it.message }) { file ->
         if (file != null) {
             runCatching { decodeSampled(file.bytes) }
                 .onSuccess { bitmap = it; picked = file; output = null; error = null }
@@ -286,7 +286,7 @@ private fun quantize(source: Bitmap): Bitmap {
 fun ImageMetadataToolScreenImpl(strings: Strings) {
     var metadata by remember { mutableStateOf<cn.wait.qraft.mobile.core.engines.ImageMetadata?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    val open = rememberOpenFile { file ->
+    val open = rememberOpenFile(onError = { error = it.message }) { file ->
         if (file != null) {
             runCatching { ImageMetadataEngine.inspect(file.bytes) }
                 .onSuccess { metadata = it; error = null }
@@ -324,7 +324,7 @@ fun ColorBlindnessToolScreenImpl(strings: Strings) {
     var mode by remember { mutableStateOf(0) }
     var simulated by remember { mutableStateOf<Bitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    val open = rememberOpenFile { file ->
+    val open = rememberOpenFile(onError = { error = it.message }) { file ->
         if (file != null) {
             runCatching { decodeSampled(file.bytes) }
                 .onSuccess { bitmap = it; picked = file; simulated = null; error = null }

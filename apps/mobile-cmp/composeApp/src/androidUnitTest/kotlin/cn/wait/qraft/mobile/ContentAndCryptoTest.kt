@@ -3,6 +3,7 @@ package cn.wait.qraft.mobile
 import cn.wait.qraft.mobile.core.engines.ContentHit
 import cn.wait.qraft.mobile.core.engines.FolderContentSearch
 import cn.wait.qraft.mobile.core.engines.ImageMetadataEngine
+import cn.wait.qraft.mobile.core.engines.PasswordEngine
 import cn.wait.qraft.mobile.core.engines.PlatformCrypto
 import org.bouncycastle.asn1.pkcs.PrivateKeyInfo
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
@@ -14,6 +15,16 @@ import java.security.KeyPairGenerator
 import java.util.Base64
 
 class ContentAndCryptoTest {
+    @Test
+    fun passwordPoolSizeTracksSelectedCharsetsAndAmbiguousFilter() {
+        assertEquals(87, PasswordEngine.poolSize())
+        assertEquals(36, PasswordEngine.poolSize(lower = true, upper = false, digits = true, symbols = false))
+        assertEquals(82, PasswordEngine.poolSize(avoidAmbiguous = true))
+        val generated = PasswordEngine.generate(16, lower = true, upper = false, digits = false, symbols = false)
+        assertTrue(generated.all { it in 'a'..'z' })
+        assertTrue(runCatching { PasswordEngine.generate(8, false, false, false, false) }.isFailure)
+    }
+
     @Test
     fun folderContentSearchMatchesLinesIgnoringCaseAndRespectsLimit() {
         val text = "alpha\nBeta TODO\n" + "x".repeat(260) + "TODO\nqraft qraft"

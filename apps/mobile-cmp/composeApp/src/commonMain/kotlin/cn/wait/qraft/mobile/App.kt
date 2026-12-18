@@ -23,6 +23,7 @@ import cn.wait.qraft.mobile.core.Strings
 import cn.wait.qraft.mobile.core.platformStore
 import cn.wait.qraft.mobile.ui.home.HomeScreen
 import cn.wait.qraft.mobile.ui.settings.AboutScreen
+import cn.wait.qraft.mobile.ui.settings.ChangelogScreen
 import cn.wait.qraft.mobile.ui.settings.ExtensionsScreen
 import cn.wait.qraft.mobile.ui.settings.SettingsScreen
 import cn.wait.qraft.mobile.ui.theme.QraftTheme
@@ -66,6 +67,7 @@ fun App() {
                         )
                         Screen.Settings -> SettingsScreen(state, strings)
                         Screen.About -> AboutScreen(state, strings)
+                        Screen.Changelog -> ChangelogScreen(state, strings)
                         Screen.Extensions -> ExtensionsScreen(state, strings)
                     }
                 }

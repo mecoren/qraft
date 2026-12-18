@@ -11,6 +11,7 @@ sealed interface Screen {
     data class Tool(val id: String) : Screen
     data object Settings : Screen
     data object About : Screen
+    data object Changelog : Screen
     data object Extensions : Screen
 }
 

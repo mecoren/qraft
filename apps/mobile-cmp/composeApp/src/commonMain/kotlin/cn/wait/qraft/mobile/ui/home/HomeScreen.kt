@@ -30,6 +30,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -327,7 +330,8 @@ private fun FilterChip(text: String, selected: Boolean, onClick: () -> Unit) {
             .clip(Linear.ChipShape)
             .background(if (selected) Linear.Surface2 else Color.Transparent)
             .border(1.dp, if (selected) Linear.HairlineStrong else Linear.Hairline, Linear.ChipShape)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { this.selected = selected }
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -373,7 +377,7 @@ private fun ToolRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(Linear.RowIconShape)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(vertical = Linear.RowV),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -530,7 +534,8 @@ private fun BottomBar(
                         .height(42.dp)
                         .clip(Linear.CapsuleShape)
                         .background(if (active) Linear.Selected else Color.Transparent)
-                        .clickable { onSelect(tab) },
+                        .clickable(role = Role.Tab) { onSelect(tab) }
+                        .semantics { this.selected = active },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {

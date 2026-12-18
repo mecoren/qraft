@@ -114,13 +114,7 @@ object PasswordEngine {
         avoidAmbiguous: Boolean = false,
     ): String {
         require(length in 4..128) { "密码长度需在 4–128 之间" }
-        fun pool(base: String) = if (avoidAmbiguous) base.filterNot { it in AMBIGUOUS } else base
-        val pools = buildList {
-            if (lower) add(pool(LOWER))
-            if (upper) add(pool(UPPER))
-            if (digits) add(pool(DIGITS))
-            if (symbols) add(pool(SYMBOLS))
-        }
+        val pools = pools(lower, upper, digits, symbols, avoidAmbiguous)
         require(pools.isNotEmpty()) { "至少选择一种字符类型" }
         require(length >= pools.size) { "长度不足以覆盖所选字符类型" }
         val all = pools.joinToString("")
@@ -135,6 +129,15 @@ object PasswordEngine {
         return chars.joinToString("")
     }
 
+    /** 当前字符集选项对应的实际可选字符总数，用于熵强度评估。 */
+    fun poolSize(
+        lower: Boolean = true,
+        upper: Boolean = true,
+        digits: Boolean = true,
+        symbols: Boolean = true,
+        avoidAmbiguous: Boolean = false,
+    ): Int = pools(lower, upper, digits, symbols, avoidAmbiguous).sumOf { it.length }
+
     fun strength(length: Int, poolSize: Int): String {
         val entropy = length * kotlin.math.log2(poolSize.coerceAtLeast(2).toDouble())
         return when {
@@ -142,6 +145,22 @@ object PasswordEngine {
             entropy >= 75 -> "强 / Strong"
             entropy >= 50 -> "中等 / Fair"
             else -> "弱 / Weak"
+        }
+    }
+
+    private fun pools(
+        lower: Boolean,
+        upper: Boolean,
+        digits: Boolean,
+        symbols: Boolean,
+        avoidAmbiguous: Boolean,
+    ): List<String> {
+        fun pool(base: String) = if (avoidAmbiguous) base.filterNot { it in AMBIGUOUS } else base
+        return buildList {
+            if (lower) add(pool(LOWER))
+            if (upper) add(pool(UPPER))
+            if (digits) add(pool(DIGITS))
+            if (symbols) add(pool(SYMBOLS))
         }
     }
 

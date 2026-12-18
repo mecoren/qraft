@@ -170,7 +170,10 @@ fun PasswordToolScreen() {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         PrimaryButton(tr("重新生成", "Regenerate"), generate)
         cn.wait.qraft.mobile.ui.components.SmallPill(
-            PasswordEngine.strength(lengths[length], (26 + 26 + 10 + 24).coerceAtLeast(1)),
+            PasswordEngine.strength(
+                lengths[length],
+                PasswordEngine.poolSize(lower, upper, digits, symbols, avoidAmbiguous),
+            ),
             Linear.AccentInk,
         )
     }
