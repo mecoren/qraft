@@ -117,8 +117,8 @@ Defender 首扫，后两轮 76/92ms。
 - release 隔离数据目录启动：窗口标题 `Qraft`、非零窗口、模块列表无 `amdxc64.dll`/`d3d12.dll`（`CpuFirst::Only` 保持）；
   `CloseMainWindow` 后进程退出码 0。
 - 单实例：主实例运行中启动第二进程，约 **110ms** 内 exit 0，主实例保持运行；卸载后无残留目录/注册表。
-- 前端：本轮未修改 `apps/desktop` 前端；并行会话占用宿主 CPU 期间全量 `pnpm test` 出现 3 个 `SearchDialog.test.tsx`
-  20s 超时（其余 190/191 文件、2219/2222 用例通过），该文件单独复跑 27/27 通过；`.github` 前端门禁未受影响。
+- 前端：本轮未修改 `apps/desktop` 前端；并行负载期间曾出现 3 个 `SearchDialog.test.tsx` 20s 超时（单文件复跑 27/27 通过），
+  负载回落后在 `main` 复跑全量 `pnpm test`：**191/191 文件、2222/2222 用例通过**（exit 0，125.3s）。
 
 
 ## 5. 边界与未关闭审计项（如实登记）
