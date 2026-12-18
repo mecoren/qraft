@@ -1841,6 +1841,8 @@ fn write_tab_text(app: &QraftApp, index: usize, path: &Path, text: &str) -> std:
 
 #[cfg(test)]
 static TEST_HISTORY_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+static TEST_HISTORY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// 测试并行时隔离本地历史目录，避免共享全局数据目录互相覆盖。
 #[cfg(test)]
@@ -4260,6 +4262,9 @@ mod history_tests {
 
     #[test]
     fn save_snapshots_and_history_restore_compare_clear() {
+        let _guard = TEST_HISTORY_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = temp_dir("flow");
         crate::prefs::set_test_data_dir(dir.join("data"));
         set_test_history_dir(dir.join("history"));
@@ -4333,6 +4338,9 @@ mod history_tests {
 
     #[test]
     fn tab_compare_selection_opens_compare_workspace() {
+        let _guard = TEST_HISTORY_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = temp_dir("compare");
         crate::prefs::set_test_data_dir(dir.join("data"));
         set_test_history_dir(dir.join("history"));
