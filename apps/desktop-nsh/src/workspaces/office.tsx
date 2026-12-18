@@ -1,0 +1,724 @@
+//! Office 工作区：docx / xlsx / pptx 多文档标签、Word 段落编辑与写回、
+//! 工作表单元格编辑与 xlsx 导出、幻灯片大纲、文本 / CSV 导出。
+
+import { Clipboard, Scroll, Text, View, signal } from "nsh";
+
+import * as api from "../api";
+import type { CatalogEntry, OfficeDataDto, OfficeTabPayload } from "../api";
+import { t } from "../i18n";
+import { toast, toastError } from "../state";
+import { Btn, Icon, SmallField } from "../ui";
+import {
+  ActionButton,
+  StatusBar,
+  TabStrip,
+  ToolHeader,
+  WorkspaceToolbar,
+} from "../workspace-chrome";
+
+const DISPLAY_ROWS = 200;
+const DISPLAY_COLS = 26;
+
+export interface OfficeTab {
+  id: number;
+  path: string | null;
+  title: string;
+  extension: string;
+  format: OfficeTabPayload["format"];
+  bytesLen: number;
+  data: OfficeDataDto;
+  sheetIndex: number;
+  selectedCell: [number, number];
+  modified: boolean;
+  editable: boolean;
+}
+
+interface OfficeState {
+  tabs: OfficeTab[];
+  active: number | null;
+}
+
+export const officeState = signal<OfficeState>({ tabs: [], active: null });
+
+function patch(p: Partial<OfficeState>): void {
+  officeState.set({ ...officeState(), ...p });
+}
+
+function patchTab(id: number, f: (tab: OfficeTab) => Partial<OfficeTab>): void {
+  const state = officeState();
+  patch({
+    tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, ...f(tab) } : tab)),
+  });
+}
+
+export function activeOfficeTab(): OfficeTab | undefined {
+  const state = officeState();
+  if (state.active === null) return undefined;
+  return state.tabs.find((tab) => tab.id === state.active);
+}
+
+export function cellAddress(row: number, col: number): string {
+  let name = "";
+  let index = col;
+  for (;;) {
+    name = String.fromCharCode(65 + (index % 26)) + name;
+    if (index < 26) break;
+    index = Math.floor(index / 26) - 1;
+  }
+  return `${name}${row + 1}`;
+}
+
+export function formatLabel(format: OfficeTab["format"]): string {
+  switch (format) {
+    case "word":
+      return "Word";
+    case "sheet":
+      return "Excel";
+    case "slides":
+      return "PowerPoint";
+    default:
+      return "Legacy";
+  }
+}
+
+/* ------------------------------- 动作 ------------------------------- */
+
+export async function openOfficePath(path: string): Promise<void> {
+  const state = officeState();
+  const existing = state.tabs.find((tab) => tab.path === path);
+  if (existing) {
+    patch({ active: existing.id });
+    return;
+  }
+  try {
+    const payload = await api.request<OfficeTabPayload>("office.open", { path });
+    const tab: OfficeTab = {
+      id: payload.id,
+      path: payload.path,
+      title: payload.title,
+      extension: payload.extension,
+      format: payload.format,
+      bytesLen: payload.bytesLen,
+      data: payload.data,
+      sheetIndex: payload.sheetIndex,
+      selectedCell: payload.selectedCell,
+      modified: payload.modified,
+      editable: payload.editable,
+    };
+    const next = officeState();
+    patch({ tabs: [...next.tabs, tab], active: tab.id });
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+export async function openOfficeDialog(): Promise<void> {
+  try {
+    const paths = await api.request<string[]>("files.pick", {
+      title: t("打开文件"),
+      filterName: "Office",
+      extensions: [
+        "docx",
+        "docm",
+        "doc",
+        "xlsx",
+        "xlsm",
+        "xls",
+        "xlsb",
+        "ods",
+        "pptx",
+        "pptm",
+        "ppt",
+      ],
+      multiple: true,
+    });
+    for (const path of paths) await openOfficePath(path);
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+function closeOfficeTab(id: number): void {
+  void api.request("office.close", { tabId: id }).catch(() => {});
+  const state = officeState();
+  const tabs = state.tabs.filter((tab) => tab.id !== id);
+  const active = state.active === id ? (tabs[tabs.length - 1]?.id ?? null) : state.active;
+  patch({ tabs, active });
+}
+
+function selectOfficeTab(id: number): void {
+  if (officeState().tabs.some((tab) => tab.id === id)) {
+    patch({ active: id });
+  }
+}
+
+function selectSheet(tabId: number, sheetIndex: number): void {
+  patchTab(tabId, () => ({ sheetIndex, selectedCell: [0, 0] }));
+}
+
+function selectCell(tabId: number, row: number, col: number): void {
+  patchTab(tabId, () => ({ selectedCell: [row, col] }));
+}
+
+function setWordParagraph(tabId: number, index: number, value: string): void {
+  patchTab(tabId, (tab) => {
+    if (tab.data.kind !== "word") return {};
+    const paragraphs = tab.data.paragraphs.map((item, i) => (i === index ? value : item));
+    if (paragraphs[index] === tab.data.paragraphs[index]) return {};
+    return { data: { kind: "word", paragraphs }, modified: true };
+  });
+}
+
+function setCellValue(tabId: number, row: number, col: number, value: string): void {
+  patchTab(tabId, (tab) => {
+    if (tab.data.kind !== "workbook") return {};
+    const sheets = tab.data.sheets.map((sheet, index) => {
+      if (index !== tab.sheetIndex) return sheet;
+      const rows = sheet.rows.map((cells) => [...cells]);
+      while (rows.length <= row) rows.push([]);
+      const target = rows[row];
+      while (target.length <= col) target.push("");
+      if (target[col] === value) return sheet;
+      target[col] = value;
+      return {
+        ...sheet,
+        rows,
+        totalRows: Math.max(sheet.totalRows, row + 1),
+        totalCols: Math.max(sheet.totalCols, col + 1),
+      };
+    });
+    return { data: { ...tab.data, sheets }, modified: true };
+  });
+}
+
+function stemOf(title: string): string {
+  const index = title.lastIndexOf(".");
+  return index > 0 ? title.slice(0, index) : title;
+}
+
+async function buildOfficeText(tab: OfficeTab): Promise<string> {
+  return api.request<string>("office.plain_text", {
+    tabId: tab.id,
+    data: tab.data,
+  });
+}
+
+async function copyOfficeText(tabId: number): Promise<void> {
+  const tab = officeState().tabs.find((item) => item.id === tabId);
+  if (!tab) return;
+  try {
+    const text = await buildOfficeText(tab);
+    await Clipboard.writeText(text);
+    toast("success", t("已复制"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+async function exportOfficeText(tabId: number): Promise<void> {
+  const tab = officeState().tabs.find((item) => item.id === tabId);
+  if (!tab) return;
+  try {
+    const text = await buildOfficeText(tab);
+    const picked = await api.request<string | null>("files.pick_save", {
+      title: t("另存为"),
+      defaultName: `${stemOf(tab.title)}.txt`,
+      filterName: t("文本"),
+      extensions: ["txt"],
+    });
+    if (!picked) return;
+    const path = api.extensionOf(picked) === "" ? `${picked}.txt` : picked;
+    await api.request("files.write_text", { path, content: text });
+    toast("success", t("已保存"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+async function exportSheetCsv(tabId: number): Promise<void> {
+  const tab = officeState().tabs.find((item) => item.id === tabId);
+  if (!tab || tab.data.kind !== "workbook") return;
+  const sheet = tab.data.sheets[tab.sheetIndex];
+  if (!sheet) return;
+  try {
+    const picked = await api.request<string | null>("files.pick_save", {
+      title: t("另存为"),
+      defaultName: `${sheet.name}.csv`,
+      filterName: "CSV",
+      extensions: ["csv"],
+    });
+    if (!picked) return;
+    const path = api.extensionOf(picked) === "" ? `${picked}.csv` : picked;
+    const csv = await api.request<string>("office.sheet_csv", {
+      truncated: tab.data.truncated,
+      sheets: tab.data.sheets,
+      sheetIndex: tab.sheetIndex,
+    });
+    await api.request("files.write_text", { path, content: csv });
+    toast("success", t("已保存"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+function isExportable(tab: OfficeTab): boolean {
+  return tab.data.kind === "workbook" || (tab.data.kind === "word" && tab.editable);
+}
+
+function saveOfficeTab(tabId: number): void {
+  const tab = officeState().tabs.find((item) => item.id === tabId);
+  if (!tab) return;
+  if (tab.path && isExportable(tab)) {
+    void writeOfficeTo(tabId, tab.path);
+  } else {
+    void saveOfficeAs(tabId);
+  }
+}
+
+async function saveOfficeAs(tabId: number): Promise<void> {
+  const tab = officeState().tabs.find((item) => item.id === tabId);
+  if (!tab) return;
+  if (tab.data.kind === "workbook") {
+    try {
+      const picked = await api.request<string | null>("files.pick_save", {
+        title: t("另存为"),
+        defaultName: `${stemOf(tab.title)}.xlsx`,
+        filterName: "Excel",
+        extensions: ["xlsx"],
+      });
+      if (!picked) return;
+      const path = api.extensionOf(picked) === "" ? `${picked}.xlsx` : picked;
+      await writeOfficeTo(tabId, path);
+    } catch (error) {
+      toastError(error);
+    }
+    return;
+  }
+  if (tab.data.kind === "word" && tab.editable) {
+    try {
+      const picked = await api.request<string | null>("files.pick_save", {
+        title: t("另存为"),
+        defaultName: `${stemOf(tab.title)}.docx`,
+        filterName: "Word",
+        extensions: ["docx"],
+      });
+      if (!picked) return;
+      const path = api.extensionOf(picked) === "" ? `${picked}.docx` : picked;
+      await writeOfficeTo(tabId, path);
+    } catch (error) {
+      toastError(error);
+    }
+    return;
+  }
+  await exportOfficeText(tabId);
+}
+
+async function writeOfficeTo(tabId: number, path: string): Promise<void> {
+  const tab = officeState().tabs.find((item) => item.id === tabId);
+  if (!tab) return;
+  try {
+    const result = await api.request<{ bytesLen: number; title: string; extension: string }>(
+      "office.save",
+      { tabId, path, data: tab.data },
+    );
+    patchTab(tabId, () => ({
+      path,
+      title: result.title,
+      bytesLen: result.bytesLen,
+      modified: false,
+      ...(result.extension ? { extension: result.extension } : {}),
+    }));
+    toast("success", t("已保存"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+export function saveOfficeActive(): void {
+  const active = officeState().active;
+  if (active !== null) saveOfficeTab(active);
+}
+
+/* ------------------------------- 渲染 ------------------------------- */
+
+export function OfficeWorkspace(props: { entry: CatalogEntry }) {
+  const tab = () => activeOfficeTab();
+  return (
+    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+      <ToolHeader entry={props.entry} />
+      <If when={tab() !== undefined} else={<OfficeEmptyState />}>
+        <>
+          <TabStrip
+            tabs={officeState().tabs.map((item) => ({
+              id: item.id,
+              title: `${item.title}${item.modified ? " •" : ""}`,
+            }))}
+            active={officeState().active ?? 0}
+            onSelect={selectOfficeTab}
+            onClose={closeOfficeTab}
+          />
+          <OfficeToolbar tab={tab} />
+          <Each of={tab() ? [tab()!] : []} key={(current) => current.id}>
+            {(current) => (
+              <View class="flex-1 min-h-0 w-full flex-row">
+                <OfficeBody tabId={current().id} />
+              </View>
+            )}
+          </Each>
+          <OfficeStatusBar tab={tab} />
+        </>
+      </If>
+    </View>
+  );
+}
+
+function OfficeEmptyState() {
+  return (
+    <>
+      <View class="flex-1 min-h-0 w-full items-center justify-center p-6">
+        <View class="flex-col items-center justify-center gap-2">
+          <Icon name="file-text" size={40} />
+          <Text class="text-[15px] font-medium text-foreground">{t("打开 Office 文件")}</Text>
+          <Text class="text-[12px] text-muted-foreground">
+            {t("支持 docx / xlsx / pptx 等文档，可编辑段落与单元格并导出")}
+          </Text>
+          <Btn variant="primary" onPress={() => void openOfficeDialog()} testID="office-open">
+            <Icon name="folder-open" size={14} color="primary-foreground" />
+            <Text class="text-[12px] text-primary-foreground">{t("打开文件")}</Text>
+          </Btn>
+        </View>
+      </View>
+      <StatusBar left={t("未打开文档")} right="NSH 0.10 · calamine / OOXML" />
+    </>
+  );
+}
+
+function OfficeToolbar(props: { tab: () => OfficeTab | undefined }) {
+  return (
+    <WorkspaceToolbar>
+      <ActionButton label={t("打开")} icon="folder-open" onPress={() => void openOfficeDialog()} />
+      <ActionButton
+        label={t("保存")}
+        icon="save"
+        onPress={() => {
+          const current = props.tab();
+          if (current) saveOfficeTab(current.id);
+        }}
+        testID="office-save"
+      />
+      <ActionButton
+        label={t("另存为")}
+        onPress={() => {
+          const current = props.tab();
+          if (current) void saveOfficeAs(current.id);
+        }}
+      />
+      <ActionButton
+        label={t("复制文本")}
+        icon="copy"
+        onPress={() => {
+          const current = props.tab();
+          if (current) void copyOfficeText(current.id);
+        }}
+      />
+      <ActionButton
+        label={t("导出文本")}
+        onPress={() => {
+          const current = props.tab();
+          if (current) void exportOfficeText(current.id);
+        }}
+      />
+      <If when={props.tab()?.data.kind === "workbook"}>
+        <ActionButton
+          label={t("导出当前表 CSV")}
+          onPress={() => {
+            const current = props.tab();
+            if (current) void exportSheetCsv(current.id);
+          }}
+        />
+      </If>
+      <View class="flex-1" />
+      <Text class="text-[12px] font-mono text-muted-foreground">
+        {`${formatLabel(props.tab()?.format ?? "legacy")} · .${props.tab()?.extension ?? ""}`}
+      </Text>
+    </WorkspaceToolbar>
+  );
+}
+
+function OfficeBody(props: { tabId: number }) {
+  const tab = () => officeState().tabs.find((item) => item.id === props.tabId);
+  return (
+    <If
+      when={tab()?.data.kind === "word"}
+      else={
+        <If
+          when={tab()?.data.kind === "workbook"}
+          else={
+            <If
+              when={tab()?.data.kind === "slides"}
+              else={<OfficeTextView tabId={props.tabId} />}
+            >
+              <OfficeSlidesView tabId={props.tabId} />
+            </If>
+          }
+        >
+          <OfficeWorkbookView tabId={props.tabId} />
+        </If>
+      }
+    >
+      <OfficeWordView tabId={props.tabId} />
+    </If>
+  );
+}
+
+function OfficeWordView(props: { tabId: number }) {
+  const tab = () => officeState().tabs.find((item) => item.id === props.tabId);
+  const paragraphs = () => {
+    const data = tab()?.data;
+    return data?.kind === "word"
+      ? data.paragraphs.map((text, index) => ({ key: String(index), index, text }))
+      : [];
+  };
+  return (
+    <Scroll class="flex-1 min-h-0">
+      <View class="w-full flex-col gap-1.5 p-3">
+        <If when={!tab()?.editable}>
+          <Text class="text-[12px] text-muted-foreground">
+            {t("当前格式仅支持只读文本；docx / docm 可直接编辑段落并保存。")}
+          </Text>
+        </If>
+        <Each of={paragraphs()} key={(paragraph) => paragraph.key}>
+          {(paragraph) => (
+            <View class="w-full flex-row items-start gap-2">
+              <Text class="w-8 shrink-0 pt-[5px] text-[12px] font-mono text-muted-foreground">
+                {String(paragraph().index + 1)}
+              </Text>
+              <If
+                when={tab()?.editable}
+                else={
+                  <View class="flex-1 min-w-0 pt-[2px]">
+                    <Text class="text-[12px] text-foreground">{paragraph().text}</Text>
+                  </View>
+                }
+              >
+                <SmallField
+                  value={paragraph().text}
+                  onChange={(value) => setWordParagraph(props.tabId, paragraph().index, value)}
+                  placeholder={t("空段落")}
+                  class="flex-1 min-w-0"
+                  testID={`office-paragraph-${paragraph().index}`}
+                />
+              </If>
+            </View>
+          )}
+        </Each>
+      </View>
+    </Scroll>
+  );
+}
+
+function OfficeWorkbookView(props: { tabId: number }) {
+  const tab = () => officeState().tabs.find((item) => item.id === props.tabId);
+  const workbook = () => {
+    const data = tab()?.data;
+    return data?.kind === "workbook" ? data : undefined;
+  };
+  const sheets = () => workbook()?.sheets ?? [];
+  const sheet = () => sheets()[tab()?.sheetIndex ?? 0];
+  const displayRows = () => Math.min(sheet()?.rows.length ?? 0, DISPLAY_ROWS);
+  const displayCols = () => {
+    const rows = sheet()?.rows ?? [];
+    const maxCols = rows.reduce((max, cells) => Math.max(max, cells.length), 1);
+    return Math.min(DISPLAY_COLS, Math.max(1, maxCols));
+  };
+  const cellValue = (row: number, col: number): string =>
+    sheet()?.rows[row]?.[col] ?? "";
+  const rowIndices = () => Array.from({ length: displayRows() }, (_, index) => index);
+  const colIndices = () => Array.from({ length: displayCols() }, (_, index) => index);
+  const selected = () => tab()?.selectedCell ?? [0, 0];
+  const truncatedNote = () => {
+    const current = sheet();
+    if (!current) return "";
+    if (
+      current.rows.length > DISPLAY_ROWS ||
+      current.totalRows > DISPLAY_ROWS ||
+      current.totalCols > DISPLAY_COLS
+    ) {
+      return `${t("仅显示前")} ${displayRows()} / ${current.totalRows} · ${displayCols()} ${t(
+        "列",
+      )} / ${current.totalCols}`;
+    }
+    return "";
+  };
+
+  return (
+    <View class="flex-1 min-h-0 w-full flex-col">
+      <View class="h-[34px] shrink-0 w-full flex-row items-center gap-1 px-2 border-b border-border bg-muted">
+        <Each of={sheets().map((sheet, index) => ({ key: `${index}`, index, sheet }))} key={(entry) => entry.key}>
+          {(item) => {
+            const active = () => (tab()?.sheetIndex ?? 0) === item().index;
+            return (
+              <Btn
+                onPress={() => selectSheet(props.tabId, item().index)}
+                testID={`office-sheet-${item().index}`}
+                class={`h-[26px] px-2 rounded-[6px] border ${
+                  active()
+                    ? "border-primary bg-card"
+                    : "border-transparent"
+                } hover:bg-accent`}
+              >
+                <Text
+                  class={`text-[12px] ${
+                    active() ? "text-primary" : "text-muted-foreground"
+                  }`}
+                >
+                  {item().sheet.name}
+                </Text>
+              </Btn>
+            );
+          }}
+        </Each>
+      </View>
+      <View class="h-9 shrink-0 w-full flex-row items-center gap-1.5 px-2 border-b border-border">
+        <Text class="w-[52px] text-[12px] font-mono text-accent-ink">
+          {cellAddress(selected()[0], selected()[1])}
+        </Text>
+        <SmallField
+          value={cellValue(selected()[0], selected()[1])}
+          onChange={(value) => setCellValue(props.tabId, selected()[0], selected()[1], value)}
+          placeholder={t("单元格内容")}
+          class="flex-1"
+          testID="office-cell-editor"
+        />
+      </View>
+      <Scroll class="flex-1 min-h-0">
+        <View class="w-full flex-col">
+          <View class="h-6 flex-row border-b border-border">
+            <View class="w-11 h-full shrink-0 bg-muted" />
+            <Each of={colIndices()} key={(col) => String(col)}>
+              {(col) => (
+                <View class="w-28 h-full shrink-0 items-center justify-center border-r border-border bg-muted">
+                  <Text class="text-[11px] font-mono text-muted-foreground">
+                    {cellAddress(0, col()).replace(/\d+$/, "")}
+                  </Text>
+                </View>
+              )}
+            </Each>
+          </View>
+          <Each of={rowIndices()} key={(row) => String(row)}>
+            {(row) => (
+              <View class="h-[26px] flex-row">
+                <View class="w-11 h-full shrink-0 items-center justify-center border-b border-r border-border bg-muted">
+                  <Text class="text-[11px] font-mono text-muted-foreground">
+                    {String(row() + 1)}
+                  </Text>
+                </View>
+                <Each of={colIndices()} key={(col) => String(col)}>
+                  {(col) => {
+                    const isSelected = () =>
+                      selected()[0] === row() && selected()[1] === col();
+                    return (
+                      <View
+                        class={`w-28 h-full shrink-0 items-center px-1 border-r border-b ${
+                          isSelected()
+                            ? "border-primary bg-secondary"
+                            : "border-border bg-card"
+                        }`}
+                        onPress={() => selectCell(props.tabId, row(), col())}
+                        accessibilityLabel={`${cellAddress(row(), col())} ${cellValue(row(), col())}`}
+                      >
+                        <Text class="text-[12px] text-foreground truncate">
+                          {cellValue(row(), col())}
+                        </Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            )}
+          </Each>
+        </View>
+      </Scroll>
+      <If when={truncatedNote() !== ""}>
+        <Text class="px-2 py-1 text-[11px] text-muted-foreground">{truncatedNote()}</Text>
+      </If>
+    </View>
+  );
+}
+
+function OfficeSlidesView(props: { tabId: number }) {
+  const tab = () => officeState().tabs.find((item) => item.id === props.tabId);
+  const slides = () => {
+    const data = tab()?.data;
+    return data?.kind === "slides" ? data : undefined;
+  };
+  return (
+    <Scroll class="flex-1 min-h-0">
+      <View class="w-full flex-col gap-3 p-3">
+        <If when={slides()?.truncated}>
+          <Text class="text-[12px] text-muted-foreground">
+            {t("幻灯片数量超过上限，仅显示前部分。")}
+          </Text>
+        </If>
+        <Each
+          of={(slides()?.slides ?? []).map((slide, index) => ({
+            key: `${index}`,
+            index,
+            title: slide.title,
+            lines: slide.lines.map((line, lineIndex) => ({ key: `${lineIndex}`, text: line })),
+          }))}
+          key={(slide) => slide.key}
+        >
+          {(slide) => (
+            <View class="flex-col gap-1 p-2.5 rounded-[7px] border border-border">
+              <Text class="text-[12px] font-medium text-foreground">
+                {`${t("幻灯片")} ${slide().index + 1} · ${slide().title}`}
+              </Text>
+              <Each of={slide().lines} key={(line) => line.key}>
+                {(line) => <Text class="text-[12px] text-ink-2">{line().text}</Text>}
+              </Each>
+            </View>
+          )}
+        </Each>
+      </View>
+    </Scroll>
+  );
+}
+
+function OfficeTextView(props: { tabId: number }) {
+  const tab = () => officeState().tabs.find((item) => item.id === props.tabId);
+  const text = () => {
+    const data = tab()?.data;
+    return data?.kind === "text" ? data.text : "";
+  };
+  return (
+    <Scroll class="flex-1 min-h-0">
+      <View class="w-full p-3">
+        <Text class="text-[12px] text-foreground">{text()}</Text>
+      </View>
+    </Scroll>
+  );
+}
+
+function OfficeStatusBar(props: { tab: () => OfficeTab | undefined }) {
+  const left = () => {
+    const current = props.tab();
+    if (!current) return "";
+    return `${current.title} · ${formatLabel(current.format)} · ${api.formatBytes(
+      current.bytesLen,
+    )}${current.modified ? ` · ${t("未保存")}` : ""}`;
+  };
+  const right = () => {
+    const current = props.tab();
+    if (!current) return "";
+    const data = current.data;
+    if (data.kind === "word") return `${data.paragraphs.length} ${t("段落")}`;
+    if (data.kind === "workbook") {
+      const rows = data.sheets[current.sheetIndex]?.rows.length ?? 0;
+      return `${data.sheets.length} ${t("工作表")} · ${rows} ${t("行")}`;
+    }
+    if (data.kind === "slides") return `${data.slides.length} ${t("幻灯片")}`;
+    return t("只读");
+  };
+  return <StatusBar left={left()} right={right()} />;
+}

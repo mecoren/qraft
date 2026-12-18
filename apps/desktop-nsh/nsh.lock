@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "qraft-native",
+      "version": "0.1.0",
+      "path": "ext/qraft-native",
+      "module": "qraft-native"
+    }
+  ]
+}

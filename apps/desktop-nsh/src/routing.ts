@@ -1,0 +1,259 @@
+//! 路由与全局快捷键动作：系统打开 / 拖放 / 启动参数，以及 Ctrl+S / Ctrl+O 等分派。
+
+import * as api from "./api";
+import { find } from "./catalog";
+import { t } from "./i18n";
+import {
+  checkUpdate,
+  closeOverlay,
+  openOverlay,
+  openTool,
+  requestPopout,
+  shell,
+  showExtensions,
+  showHistory,
+  showWelcome,
+  toastError,
+} from "./state";
+import { clearInput, copyOutput, fillSample, loadInputFile, runTool, saveOutput, toolSpec } from "./tool-session";
+import { openEditorDialog, openEditorPath, saveEditorActive } from "./workspaces/editor";
+import { openMarkdownDialog, openMarkdownPath, saveMarkdownActive } from "./workspaces/markdown";
+import { openOfficeDialog, openOfficePath, saveOfficeActive } from "./workspaces/office";
+import { openPdfDialog, openPdfPath, savePdfActive } from "./workspaces/pdf";
+
+/** 打开本地文件：按扩展名路由到默认工具并载入工作区（与 Tauri / GPUI 同口径）。 */
+export async function openExternalPath(path: string): Promise<void> {
+  const toolId = api.routeTool(path);
+  openTool(toolId);
+  switch (toolId) {
+    case "text_editor":
+      await openEditorPath(path);
+      break;
+    case "markdown_editor":
+      await openMarkdownPath(path);
+      break;
+    case "pdf_editor":
+      await openPdfPath(path);
+      break;
+    case "office_editor":
+      await openOfficePath(path);
+      break;
+    case "image_metadata":
+      await loadInputFile("image_metadata", path);
+      break;
+    default:
+      await loadInputFile(toolId, path);
+  }
+}
+
+async function openIntoCurrentTool(toolId: string, path: string): Promise<void> {
+  switch (toolId) {
+    case "text_editor":
+      await openEditorPath(path);
+      break;
+    case "markdown_editor":
+      await openMarkdownPath(path);
+      break;
+    case "pdf_editor":
+      await openPdfPath(path);
+      break;
+    case "office_editor":
+      await openOfficePath(path);
+      break;
+    default:
+      await loadInputFile(toolId, path);
+  }
+}
+
+/** 窗口文件拖放：当前工具接受则载入当前工具，否则按扩展名路由。 */
+export async function handleDrop(uris: string[]): Promise<boolean> {
+  const paths = uris.map((uri) => api.decodeDropUri(uri)).filter((path) => path !== "");
+  const path = paths[0];
+  if (!path) return false;
+  const state = shell();
+  if (state.view === "tool" && state.currentTool) {
+    const toolId = state.currentTool;
+    if (api.acceptsFile(toolId, path)) {
+      await openIntoCurrentTool(toolId, path);
+      return true;
+    }
+  }
+  await openExternalPath(path);
+  return true;
+}
+
+function resolvePath(arg: string, cwd: string): string {
+  if (/^[A-Za-z]:[\\/]/.test(arg) || arg.startsWith("/") || arg.startsWith("\\\\")) {
+    return arg;
+  }
+  if (!cwd) return arg;
+  const separator = cwd.includes("\\") ? "\\" : "/";
+  return `${cwd.replace(/[\\/]$/, "")}${separator}${arg}`;
+}
+
+/** 解析启动参数中的待打开文件（`--open <path>` 或首个位置参数）。 */
+export function extractOpenPath(args: string[], cwd: string): string | null {
+  // nsh 开发宿主把宿主参数放在 `--` 之前，应用参数在 `--` 之后；打包应用无 `--`。
+  const separator = args.lastIndexOf("--");
+  const effective = separator >= 0 ? args.slice(separator + 1) : args;
+  const openIndex = effective.indexOf("--open");
+  if (openIndex >= 0) {
+    const value = effective[openIndex + 1];
+    if (value && !value.startsWith("-")) return resolvePath(value, cwd);
+  }
+  for (const arg of effective) {
+    if (!arg || arg.startsWith("-")) continue;
+    const resolved = resolvePath(arg, cwd);
+    if (api.pathIsFile(resolved)) return resolved;
+  }
+  return null;
+}
+
+/** 处理首次启动 / 第二实例参数。 */
+export async function handleLaunch(launch: { args: string[]; cwd: string }): Promise<void> {
+  const path = extractOpenPath(launch.args ?? [], launch.cwd ?? "");
+  if (path) await openExternalPath(path);
+}
+
+/* ------------------------------- 快捷键 ------------------------------- */
+
+export function shortcutSave(): void {
+  const state = shell();
+  if (state.view !== "tool" || !state.currentTool) return;
+  switch (state.currentTool) {
+    case "text_editor":
+      saveEditorActive();
+      break;
+    case "markdown_editor":
+      saveMarkdownActive();
+      break;
+    case "pdf_editor":
+      savePdfActive();
+      break;
+    case "office_editor":
+      saveOfficeActive();
+      break;
+    default:
+      void saveOutput(state.currentTool);
+  }
+}
+
+export function shortcutOpenFile(): void {
+  const state = shell();
+  if (state.view !== "tool" || !state.currentTool) return;
+  switch (state.currentTool) {
+    case "text_editor":
+      void openEditorDialog();
+      break;
+    case "markdown_editor":
+      void openMarkdownDialog();
+      break;
+    case "pdf_editor":
+      void openPdfDialog();
+      break;
+    case "office_editor":
+      void openOfficeDialog();
+      break;
+    default: {
+      const spec = toolSpec(state.currentTool);
+      if (spec && spec.inputKind !== "text") {
+        void (async () => {
+          try {
+            if (spec.inputKind === "folder") {
+              const path = await api.request<string | null>("files.pick_folder", {
+                title: t("选择文件夹"),
+              });
+              if (path) await loadInputFile(state.currentTool as string, path);
+            } else {
+              const paths = await api.request<string[]>("files.pick", {
+                title: t("打开文件"),
+                filterName: t(spec.filterName),
+                extensions: spec.extensions,
+                multiple: false,
+              });
+              if (paths[0]) await loadInputFile(state.currentTool as string, paths[0]);
+            }
+          } catch (error) {
+            toastError(error);
+          }
+        })();
+      }
+      break;
+    }
+  }
+}
+
+export function shortcutClearInput(): void {
+  const state = shell();
+  if (state.view === "tool" && state.currentTool) clearInput(state.currentTool);
+}
+
+export function shortcutExecute(): void {
+  const state = shell();
+  if (state.view === "tool" && state.currentTool) void runTool(state.currentTool);
+}
+
+export function shortcutCopyOutput(): void {
+  const state = shell();
+  if (state.view === "tool" && state.currentTool) void copyOutput(state.currentTool);
+}
+
+export function shortcutEscape(): void {
+  const state = shell();
+  if (state.overlay !== null) {
+    closeOverlay();
+  } else if (state.view === "tool" && state.currentTool) {
+    clearInput(state.currentTool);
+  }
+}
+
+/* ------------------------------- 环境变量钩子（验证 / 性能脚本） ------------------------------- */
+
+/** 启动路由钩子：`QRAFT_NSH_ROUTE` / `QRAFT_NSH_SAMPLE` / `QRAFT_NSH_POPOUT`。 */
+export async function applyEnvRoute(): Promise<void> {
+  const route = api.env("QRAFT_NSH_ROUTE").trim();
+  if (route) {
+    switch (route) {
+      case "":
+      case "welcome":
+      case "home":
+        showWelcome();
+        break;
+      case "settings":
+        openOverlay("settings");
+        break;
+      case "about":
+        openOverlay("about");
+        break;
+      case "palette":
+        openOverlay("palette");
+        break;
+      case "search":
+        openOverlay("search");
+        break;
+      case "history":
+        showHistory();
+        break;
+      case "extensions":
+        showExtensions();
+        break;
+      case "update":
+        await checkUpdate();
+        break;
+      default:
+        openTool(route);
+        break;
+    }
+  }
+  if (api.env("QRAFT_NSH_SAMPLE") === "1") {
+    const state = shell();
+    if (state.view === "tool" && state.currentTool) {
+      fillSample(state.currentTool);
+    }
+  }
+  const popout = api.env("QRAFT_NSH_POPOUT").trim();
+  if (popout && find(popout)) {
+    openTool(popout);
+    requestPopout(popout);
+  }
+}

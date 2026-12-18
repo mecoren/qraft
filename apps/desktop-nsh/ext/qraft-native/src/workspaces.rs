@@ -1,0 +1,1145 @@
+//! 文档工作区逻辑：编辑器工作区持久化、Markdown Mermaid/HTML、PDF 与 Office 会话。
+//!
+//! 重数据（PDF/Office 原文件字节、渲染位图缓存）留在 Rust 内存，经 `bridge` 暴露给
+//! TSX 界面；UI 状态由 TSX 信号持有，保存/导出时回传必要字段。
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::files;
+use crate::i18n::tr;
+use crate::logic::office::{OfficeDoc, OfficeFormat, SheetData, Workbook, plain_text, sheet_csv};
+use crate::logic::pdf::{PdfDoc, PdfInfo};
+use crate::logic::pdf_form::{self, FieldKind, FormField};
+use crate::logic::pdf_overlay::{self, OverlayItem, OverlayKind};
+
+pub const MAX_EDITOR_BYTES: u64 = 20 * 1024 * 1024;
+pub const MAX_PDF_BYTES: u64 = 100 * 1024 * 1024;
+pub const MAX_OFFICE_BYTES: u64 = 100 * 1024 * 1024;
+pub const ZOOM_MIN: u16 = 50;
+pub const ZOOM_MAX: u16 = 300;
+
+const WORKSPACE_MAX_CHARS: usize = 200_000;
+const SIDEBAR_MIN: f32 = 140.0;
+const SIDEBAR_MAX: f32 = 360.0;
+const SIDEBAR_DEFAULT: f32 = 200.0;
+const OUTLINE_WIDTH_DEFAULT: f32 = 220.0;
+const OUTLINE_WIDTH_MIN: f32 = 160.0;
+const OUTLINE_WIDTH_MAX: f32 = 420.0;
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_id() -> u64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn clamp_sidebar_width(width: f32) -> f32 {
+    if width.is_finite() {
+        width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+    } else {
+        SIDEBAR_DEFAULT
+    }
+}
+
+fn clamp_outline_width(width: f32) -> f32 {
+    if width.is_finite() {
+        width.clamp(OUTLINE_WIDTH_MIN, OUTLINE_WIDTH_MAX)
+    } else {
+        OUTLINE_WIDTH_DEFAULT
+    }
+}
+
+/* =============================== 编辑器工作区 =============================== */
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceTab {
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    draft: String,
+    #[serde(default)]
+    dirty: bool,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    auto_title: Option<String>,
+    #[serde(default)]
+    pinned: bool,
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default = "default_true")]
+    language_auto: bool,
+    #[serde(default)]
+    word_wrap: Option<bool>,
+    #[serde(default)]
+    indent: Option<Value>,
+    #[serde(default)]
+    encoding: Option<String>,
+    #[serde(default)]
+    large_file: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_content: Option<String>,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+fn editor_workspace_path() -> PathBuf {
+    if let Ok(path) = std::env::var("QRAFT_NSH_WORKSPACE") {
+        return PathBuf::from(path);
+    }
+    qraft_runtime::paths::data_dir().join("editor-workspace.json")
+}
+
+/// 按路径 / 扩展名推断编辑器语言名。
+pub fn language_for_path(path: &Path) -> &'static str {
+    if let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) {
+        let lower = name.to_ascii_lowercase();
+        if lower == "dockerfile" {
+            return "dockerfile";
+        }
+        if lower == "makefile" {
+            return "makefile";
+        }
+    }
+    match files::extension_of(path).as_str() {
+        "rs" => "rust",
+        "ts" => "typescript",
+        "tsx" => "tsx",
+        "js" | "mjs" | "cjs" => "javascript",
+        "jsx" => "jsx",
+        "py" => "python",
+        "go" => "go",
+        "java" => "java",
+        "c" | "h" => "c",
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" => "cpp",
+        "cs" => "csharp",
+        "rb" => "ruby",
+        "php" => "php",
+        "swift" => "swift",
+        "kt" => "kotlin",
+        "lua" => "lua",
+        "json" => "json",
+        "toml" => "toml",
+        "yaml" | "yml" => "yaml",
+        "xml" => "xml",
+        "html" | "htm" => "html",
+        "css" | "scss" => "css",
+        "vue" => "vue",
+        "svelte" => "svelte",
+        "md" | "markdown" => "markdown",
+        "sh" | "bash" | "zsh" => "bash",
+        "sql" => "sql",
+        "ini" | "conf" | "env" => "ini",
+        _ => "plaintext",
+    }
+}
+
+/// 读取 `editor-workspace.json`（GPUI 同格式），返回归一化后的标签、激活索引与侧栏状态。
+pub fn load_editor_workspace() -> Value {
+    let path = editor_workspace_path();
+    let root: Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| json!({}));
+    let tabs: Vec<WorkspaceTab> = root
+        .get("tabs")
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    let active = root.get("active").and_then(Value::as_u64).unwrap_or(0);
+    let sidebar_visible = root
+        .get("sidebarVisible")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let sidebar_width = clamp_sidebar_width(
+        root.get("sidebarWidth")
+            .and_then(Value::as_f64)
+            .map_or(SIDEBAR_DEFAULT, |value| value as f32),
+    );
+    let normalized: Vec<Value> = tabs
+        .into_iter()
+        .map(|tab| {
+            let title = tab
+                .title
+                .or(tab.auto_title)
+                .or_else(|| {
+                    tab.path
+                        .as_deref()
+                        .map(|path| files::file_title(Path::new(path)))
+                })
+                .unwrap_or_else(|| tr("未命名.txt").to_owned());
+            let language = tab
+                .language
+                .filter(|value| !value.is_empty() && value != "plaintext")
+                .or_else(|| {
+                    tab.path
+                        .as_deref()
+                        .map(|path| language_for_path(Path::new(path)).to_owned())
+                })
+                .unwrap_or_else(|| "plaintext".to_owned());
+            let saved_content = tab.saved_content.unwrap_or_else(|| {
+                if tab.dirty {
+                    String::new()
+                } else {
+                    tab.draft.clone()
+                }
+            });
+            json!({
+                "path": tab.path,
+                "draft": tab.draft,
+                "dirty": tab.dirty,
+                "title": title,
+                "pinned": tab.pinned,
+                "language": language,
+                "wordWrap": tab.word_wrap,
+                "encoding": tab.encoding.unwrap_or_else(|| "utf-8".to_owned()),
+                "savedContent": saved_content,
+            })
+        })
+        .collect();
+    json!({
+        "tabs": normalized,
+        "activeIndex": active,
+        "sidebarVisible": sidebar_visible,
+        "sidebarWidth": sidebar_width,
+    })
+}
+
+/// 合并写回工作区 JSON：只更新 `tabs` / `active` / `sidebarVisible` /
+/// `sidebarWidth`，保留 GPUI 写入的 `folders` 等其它字段。
+///
+/// # Errors
+///
+/// 参数非法或写盘失败时返回可读错误。
+pub fn save_editor_workspace(body: &Value) -> Result<(), String> {
+    let docs = body
+        .get("tabs")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "tabs 缺失".to_owned())?;
+    let tabs: Vec<WorkspaceTab> = docs
+        .iter()
+        .map(|doc| {
+            let draft: String = doc
+                .get("draft")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(WORKSPACE_MAX_CHARS)
+                .collect();
+            WorkspaceTab {
+                path: doc.get("path").and_then(Value::as_str).map(str::to_owned),
+                draft,
+                dirty: doc.get("dirty").and_then(Value::as_bool).unwrap_or(false),
+                title: doc.get("title").and_then(Value::as_str).map(str::to_owned),
+                auto_title: None,
+                pinned: doc.get("pinned").and_then(Value::as_bool).unwrap_or(false),
+                language: doc
+                    .get("language")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                language_auto: false,
+                word_wrap: doc.get("wordWrap").and_then(Value::as_bool),
+                indent: None,
+                encoding: Some(
+                    doc.get("encoding")
+                        .and_then(Value::as_str)
+                        .unwrap_or("utf-8")
+                        .to_owned(),
+                ),
+                large_file: false,
+                saved_content: doc
+                    .get("savedContent")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            }
+        })
+        .collect();
+    let active = body.get("active").and_then(Value::as_u64).unwrap_or(0);
+    let sidebar_visible = body
+        .get("sidebarVisible")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let sidebar_width = clamp_sidebar_width(
+        body.get("sidebarWidth")
+            .and_then(Value::as_f64)
+            .map_or(SIDEBAR_DEFAULT, |value| value as f32),
+    );
+    let path = editor_workspace_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut root: Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| json!({}));
+    let Some(object) = root.as_object_mut() else {
+        return Err("工作区文件不是对象".to_owned());
+    };
+    object.insert(
+        "tabs".to_owned(),
+        serde_json::to_value(&tabs).map_err(|error| error.to_string())?,
+    );
+    object.insert("active".to_owned(), json!(active));
+    object.insert("sidebarVisible".to_owned(), json!(sidebar_visible));
+    object.insert("sidebarWidth".to_owned(), json!(sidebar_width));
+    let json = serde_json::to_string_pretty(&root).map_err(|error| error.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, json).is_err() {
+        return Err("写入工作区失败".to_owned());
+    }
+    if std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("写入工作区失败".to_owned());
+    }
+    Ok(())
+}
+
+/* =============================== Markdown =============================== */
+
+fn hash_str(source: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in source.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+fn svg_data_uri(svg: &str) -> String {
+    let mut uri = String::with_capacity(svg.len() + 24);
+    uri.push_str("data:image/svg+xml,");
+    for byte in svg.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            uri.push(char::from(byte));
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
+}
+
+type MermaidCache = Mutex<HashMap<(u64, bool), Option<String>>>;
+
+fn mermaid_cache() -> &'static MermaidCache {
+    static CACHE: OnceLock<MermaidCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 把 Mermaid 源码渲染为 SVG data URI（暗/亮主题），结果按源码哈希缓存 16 条。
+pub fn mermaid_render(source: &str, dark: bool) -> Option<String> {
+    let key = (hash_str(source), dark);
+    if let Some(hit) = lock(mermaid_cache()).get(&key) {
+        return hit.clone();
+    }
+    let theme = if dark {
+        mermaid_svg::Theme::dark()
+    } else {
+        mermaid_svg::Theme::default()
+    };
+    let rendered = mermaid_svg::render_with(source, &theme)
+        .ok()
+        .map(|svg| svg_data_uri(&svg));
+    let mut cache = lock(mermaid_cache());
+    if cache.len() >= 16 {
+        cache.clear();
+    }
+    cache.insert(key, rendered.clone());
+    rendered
+}
+
+/// 生成完整 HTML 文档（用于复制 HTML 与导出 HTML）。
+pub fn markdown_html(title: &str, source: &str) -> String {
+    let blocks = crate::logic::markdown::parse_markdown(source);
+    crate::logic::markdown::to_html_document(title, &blocks)
+}
+
+/// 读取 Markdown 编辑器 UI 偏好（与 GPUI 同 key：`markdown_editor_ui_v1`）。
+pub fn load_markdown_ui() -> Value {
+    let pref = crate::store::load_tool_pref("markdown_editor_ui_v1").unwrap_or_else(|| json!({}));
+    let width = pref
+        .get("outlineWidth")
+        .and_then(Value::as_f64)
+        .map_or(OUTLINE_WIDTH_DEFAULT, |value| value as f32);
+    json!({
+        "outlineWidth": clamp_outline_width(width),
+        "outlineOpen": pref.get("outlineOpen").and_then(Value::as_bool).unwrap_or(true),
+        "outlineListOpen": pref.get("outlineListOpen").and_then(Value::as_bool).unwrap_or(true),
+    })
+}
+
+/// 保存 Markdown 编辑器 UI 偏好。
+pub fn save_markdown_ui(ui: &Value) {
+    let width = ui
+        .get("outlineWidth")
+        .and_then(Value::as_f64)
+        .map_or(OUTLINE_WIDTH_DEFAULT, |value| value as f32);
+    crate::store::save_tool_pref(
+        "markdown_editor_ui_v1",
+        &json!({
+            "outlineWidth": clamp_outline_width(width),
+            "outlineOpen": ui.get("outlineOpen").and_then(Value::as_bool).unwrap_or(true),
+            "outlineListOpen": ui.get("outlineListOpen").and_then(Value::as_bool).unwrap_or(true),
+        }),
+    );
+}
+
+/* =============================== PDF 工作区 =============================== */
+
+#[derive(Default)]
+struct PdfState {
+    bytes: Arc<Vec<u8>>,
+    fields: Vec<FormField>,
+}
+
+#[derive(Default)]
+struct PdfStore {
+    tabs: HashMap<u64, PdfState>,
+    rendered: HashMap<(u64, u32, u16), (u32, u32, String)>,
+}
+
+fn pdf_store() -> &'static Mutex<PdfStore> {
+    static STORE: OnceLock<Mutex<PdfStore>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(PdfStore::default()))
+}
+
+/// 缩放百分比夹取到 50–300。
+pub fn clamp_zoom(zoom: u16) -> u16 {
+    zoom.clamp(ZOOM_MIN, ZOOM_MAX)
+}
+
+fn field_kind_str(kind: FieldKind) -> &'static str {
+    match kind {
+        FieldKind::Text => "text",
+        FieldKind::Checkbox => "checkbox",
+        FieldKind::Radio => "radio",
+        FieldKind::Dropdown => "dropdown",
+        FieldKind::OptionList => "optionlist",
+        FieldKind::Button => "button",
+        FieldKind::Signature => "signature",
+    }
+}
+
+fn fields_json(fields: &[FormField]) -> Value {
+    Value::Array(
+        fields
+            .iter()
+            .map(|field| {
+                json!({
+                    "name": field.name,
+                    "label": field.label,
+                    "kind": field_kind_str(field.kind),
+                    "readOnly": field.read_only,
+                    "value": field.value,
+                    "checked": field.checked,
+                    "options": field.options,
+                })
+            })
+            .collect(),
+    )
+}
+
+fn info_json(info: &PdfInfo) -> Value {
+    json!({
+        "title": info.title,
+        "author": info.author,
+        "subject": info.subject,
+        "creator": info.creator,
+        "producer": info.producer,
+        "creationDate": info.creation_date,
+        "modificationDate": info.modification_date,
+    })
+}
+
+fn tab_payload(
+    id: u64,
+    path: Option<&Path>,
+    title: String,
+    bytes_len: usize,
+    doc: &PdfDoc,
+    fields: &[FormField],
+    values: &BTreeMap<String, String>,
+) -> Value {
+    json!({
+        "id": id,
+        "path": path.map(|path| path.display().to_string()),
+        "title": title,
+        "bytesLen": bytes_len,
+        "info": info_json(&doc.info),
+        "pageCount": doc.page_count,
+        "pageSizes": doc.page_sizes.iter().map(|(w, h)| json!([w, h])).collect::<Vec<_>>(),
+        "fields": fields_json(fields),
+        "values": values,
+    })
+}
+
+/// 打开本地 PDF，返回标签信息（字节留在 Rust 会话表）。
+///
+/// # Errors
+///
+/// 超过 100MB、加密、损坏或页面树无法解析时返回可读错误。
+pub fn pdf_open(path: &Path) -> Result<Value, String> {
+    let bytes = files::read_bytes(path, MAX_PDF_BYTES)?;
+    let doc = crate::logic::pdf::load_pdf(&bytes)?;
+    let fields = pdf_form::extract_fields(&bytes).unwrap_or_default();
+    let values = pdf_form::initial_values(&fields);
+    let id = next_id();
+    let bytes_len = bytes.len();
+    let title = files::file_title(path);
+    let payload = tab_payload(id, Some(path), title, bytes_len, &doc, &fields, &values);
+    lock(pdf_store()).tabs.insert(
+        id,
+        PdfState {
+            bytes: Arc::new(bytes),
+            fields,
+        },
+    );
+    Ok(payload)
+}
+
+/// 栅格化 PDF 页面为 PNG data URI（按 文档/页/缩放 缓存，超 48 条清空）。
+///
+/// # Errors
+///
+/// 文档不存在或渲染失败时返回可读错误。
+pub fn pdf_render(tab_id: u64, page: u32, zoom: u16) -> Result<Value, String> {
+    let zoom = clamp_zoom(zoom);
+    let key = (tab_id, page, zoom);
+    if let Some((width, height, data_uri)) = lock(pdf_store()).rendered.get(&key).cloned() {
+        return Ok(json!({ "width": width, "height": height, "dataUri": data_uri }));
+    }
+    let bytes = {
+        let store = lock(pdf_store());
+        let state = store
+            .tabs
+            .get(&tab_id)
+            .ok_or_else(|| "文档已关闭".to_owned())?;
+        Arc::clone(&state.bytes)
+    };
+    let scale = f32::from(zoom) / 100.0;
+    #[allow(clippy::cast_possible_truncation)]
+    let page_index = page as usize;
+    let png = crate::logic::pdf_render::render_page_png(bytes.as_slice(), page_index, scale)?;
+    let image = image::load_from_memory(&png).map_err(|error| format!("图片解码失败: {error}"))?;
+    let (width, height) = (image.width(), image.height());
+    use base64::Engine as _;
+    let data_uri = format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&png)
+    );
+    {
+        let mut store = lock(pdf_store());
+        if store.rendered.len() > 48 {
+            store.rendered.clear();
+        }
+        store
+            .rendered
+            .insert(key, (width, height, data_uri.clone()));
+    }
+    Ok(json!({ "width": width, "height": height, "dataUri": data_uri }))
+}
+
+/// 导出 PDF 全文（逐页文本）。
+///
+/// # Errors
+///
+/// 文档不存在或解析失败时返回可读错误。
+pub fn pdf_text(tab_id: u64) -> Result<String, String> {
+    let bytes = pdf_bytes(tab_id)?;
+    let doc = crate::logic::pdf::load_pdf(bytes.as_slice())?;
+    Ok(crate::logic::pdf::export_text(&doc))
+}
+
+fn pdf_bytes(tab_id: u64) -> Result<Arc<Vec<u8>>, String> {
+    let store = lock(pdf_store());
+    store
+        .tabs
+        .get(&tab_id)
+        .map(|state| Arc::clone(&state.bytes))
+        .ok_or_else(|| "文档已关闭".to_owned())
+}
+
+fn parse_overlay_kind(value: &str) -> OverlayKind {
+    match value {
+        "note" => OverlayKind::Note,
+        "highlight" => OverlayKind::Highlight,
+        "strike" => OverlayKind::Strike,
+        _ => OverlayKind::Text,
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OverlayDto {
+    pub id: String,
+    pub kind: String,
+    pub page: u32,
+    pub x: f32,
+    pub y: f32,
+    pub text: String,
+    pub font_size: Option<f32>,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub color: Option<String>,
+}
+
+impl Default for OverlayDto {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            kind: "text".to_owned(),
+            page: 1,
+            x: 0.1,
+            y: 0.1,
+            text: String::new(),
+            font_size: None,
+            width: None,
+            height: None,
+            color: None,
+        }
+    }
+}
+
+fn overlay_from_dto(dto: &OverlayDto) -> OverlayItem {
+    let mut item = OverlayItem::new(
+        dto.id.clone(),
+        parse_overlay_kind(&dto.kind),
+        dto.page,
+        dto.x,
+        dto.y,
+    );
+    item.text = dto.text.clone();
+    item.font_size = dto.font_size;
+    item.width = dto.width;
+    item.height = dto.height;
+    item.color = dto.color.clone();
+    item
+}
+
+/// 收集表单写回 + 叠加标注后的最终字节。
+fn collect_pdf_bytes(
+    fields: &[FormField],
+    bytes: &[u8],
+    values: &BTreeMap<String, String>,
+    overlays: &[OverlayItem],
+) -> Result<(Vec<u8>, Vec<String>), String> {
+    let mut out = bytes.to_vec();
+    let mut errors = Vec::new();
+    if pdf_form::has_changed(fields, values) {
+        let outcome = pdf_form::apply_values(&out, values)?;
+        out = outcome.bytes;
+        errors.extend(outcome.errors);
+    }
+    if !overlays.is_empty() {
+        let outcome = pdf_overlay::apply_overlays(&out, overlays)?;
+        out = outcome.bytes;
+        errors.extend(outcome.errors);
+    }
+    Ok((out, errors))
+}
+
+/// 保存 PDF：写回表单与标注，更新会话字节并返回刷新后的表单域/值/页数。
+///
+/// # Errors
+///
+/// 文档不存在、写回失败或写盘失败时返回可读错误。
+#[allow(clippy::too_many_arguments)]
+pub fn pdf_save(
+    tab_id: u64,
+    out_path: &Path,
+    values: &BTreeMap<String, String>,
+    overlays: &[OverlayDto],
+) -> Result<Value, String> {
+    let (bytes, fields) = {
+        let store = lock(pdf_store());
+        let state = store
+            .tabs
+            .get(&tab_id)
+            .ok_or_else(|| "文档已关闭".to_owned())?;
+        (Arc::clone(&state.bytes), state.fields.clone())
+    };
+    let items: Vec<OverlayItem> = overlays.iter().map(overlay_from_dto).collect();
+    let (final_bytes, errors) = collect_pdf_bytes(&fields, bytes.as_slice(), values, &items)?;
+    files::write_bytes(out_path, &final_bytes)?;
+    let new_fields = pdf_form::extract_fields(&final_bytes).unwrap_or_default();
+    let new_values = pdf_form::initial_values(&new_fields);
+    let page_count = crate::logic::pdf::load_pdf(&final_bytes).map_or(1, |doc| doc.page_count);
+    let bytes_len = final_bytes.len();
+    {
+        let mut store = lock(pdf_store());
+        store.rendered.retain(|key, _| key.0 != tab_id);
+        if let Some(state) = store.tabs.get_mut(&tab_id) {
+            state.bytes = Arc::new(final_bytes);
+            state.fields = new_fields.clone();
+        }
+    }
+    Ok(json!({
+        "bytesLen": bytes_len,
+        "pageCount": page_count.max(1),
+        "fields": fields_json(&new_fields),
+        "values": new_values,
+        "errors": errors,
+    }))
+}
+
+/// 提取页面范围到新 PDF 文件。
+///
+/// # Errors
+///
+/// 范围非法、文档不存在或写盘失败时返回可读错误。
+pub fn pdf_extract(tab_id: u64, range: &str, out_path: &Path) -> Result<(), String> {
+    let bytes = pdf_bytes(tab_id)?;
+    let doc = crate::logic::pdf::load_pdf(bytes.as_slice())?;
+    let pages = crate::logic::pdf_edit::parse_page_range(range, doc.page_count)?;
+    let out = crate::logic::pdf_edit::extract_pages(bytes.as_slice(), &pages)?;
+    files::write_bytes(out_path, &out)
+}
+
+/// 合并多个 PDF 文件到目标路径。
+///
+/// # Errors
+///
+/// 少于两个文件、读取失败、合并失败或写盘失败时返回可读错误。
+pub fn pdf_merge(paths: &[String], out_path: &Path) -> Result<(), String> {
+    if paths.len() < 2 {
+        return Err(tr("请选择至少两个 PDF 文件").to_owned());
+    }
+    let mut documents = Vec::new();
+    for path in paths {
+        documents.push(files::read_bytes(Path::new(path), MAX_PDF_BYTES)?);
+    }
+    let merged = crate::logic::pdf_edit::merge_documents(&documents)?;
+    files::write_bytes(out_path, &merged)
+}
+
+/// 导出当前页 PNG。
+///
+/// # Errors
+///
+/// 文档不存在、渲染失败或写盘失败时返回可读错误。
+pub fn pdf_export_page_png(
+    tab_id: u64,
+    page: u32,
+    zoom: u16,
+    out_path: &Path,
+) -> Result<(), String> {
+    let bytes = pdf_bytes(tab_id)?;
+    let scale = f32::from(clamp_zoom(zoom)) / 100.0;
+    let pages = crate::logic::pdf_render::render_pages(
+        bytes.as_slice(),
+        &[page.max(1)],
+        scale,
+        crate::logic::pdf_render::ImageFormat::Png,
+    )?;
+    let Some(rendered) = pages.into_iter().next() else {
+        return Err("未渲染出页面".to_owned());
+    };
+    files::write_bytes(out_path, &rendered.bytes)
+}
+
+/// 导出 PDF 全文到指定文件。
+///
+/// # Errors
+///
+/// 文档不存在、解析失败或写盘失败时返回可读错误。
+pub fn pdf_export_text(tab_id: u64, out_path: &Path) -> Result<(), String> {
+    let text = pdf_text(tab_id)?;
+    files::write_bytes(out_path, text.as_bytes())
+}
+
+/// 关闭 PDF 标签：释放字节与渲染缓存。
+pub fn pdf_close(tab_id: u64) {
+    let mut store = lock(pdf_store());
+    store.tabs.remove(&tab_id);
+    store.rendered.retain(|key, _| key.0 != tab_id);
+}
+
+/* =============================== Office 工作区 =============================== */
+
+#[derive(Clone, Debug, Default)]
+struct OfficeState {
+    bytes: Arc<Vec<u8>>,
+    extension: String,
+    editable: bool,
+}
+
+fn office_store() -> &'static Mutex<HashMap<u64, OfficeState>> {
+    static STORE: OnceLock<Mutex<HashMap<u64, OfficeState>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetDto {
+    pub name: String,
+    pub rows: Vec<Vec<String>>,
+    pub total_rows: usize,
+    pub total_cols: usize,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideDto {
+    pub title: String,
+    pub lines: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum OfficeDataDto {
+    Word {
+        paragraphs: Vec<String>,
+    },
+    Workbook {
+        truncated: bool,
+        sheets: Vec<SheetDto>,
+    },
+    Slides {
+        truncated: bool,
+        slides: Vec<SlideDto>,
+    },
+    Text {
+        text: String,
+    },
+}
+
+fn sheet_to_dto(sheet: &SheetData) -> SheetDto {
+    SheetDto {
+        name: sheet.name.clone(),
+        rows: sheet.rows.clone(),
+        total_rows: sheet.total_rows,
+        total_cols: sheet.total_cols,
+        truncated: sheet.truncated,
+    }
+}
+
+fn workbook_to_dto(workbook: &Workbook) -> OfficeDataDto {
+    OfficeDataDto::Workbook {
+        truncated: workbook.truncated,
+        sheets: workbook.sheets.iter().map(sheet_to_dto).collect(),
+    }
+}
+
+fn word_paragraphs(bytes: &[u8], doc: &crate::logic::office::WordDoc) -> Vec<String> {
+    crate::logic::office_edit::extract_docx_paragraphs(bytes).unwrap_or_else(|_| {
+        let mut out = Vec::new();
+        for block in &doc.blocks {
+            match block {
+                crate::logic::office::WordBlock::Heading { text, .. }
+                | crate::logic::office::WordBlock::Paragraph(text)
+                | crate::logic::office::WordBlock::ListItem(text) => out.push(text.clone()),
+                crate::logic::office::WordBlock::Table(rows) => {
+                    for row in rows {
+                        out.push(row.join(" | "));
+                    }
+                }
+            }
+        }
+        out
+    })
+}
+
+fn legacy_hint(extension: &str) -> String {
+    format!(
+        "{}: .{extension}\n{}",
+        tr("旧版二进制 Office 格式"),
+        tr("请使用 Office 或 LibreOffice 另存为 docx / xlsx / pptx 后再打开；当前仅展示文本信息。")
+    )
+}
+
+/// 打开本地 Office 文件，返回标签数据（字节留在 Rust 会话表）。
+///
+/// # Errors
+///
+/// 不支持的格式、超过 100MB、读取或解析失败时返回可读错误。
+pub fn office_open(path: &Path) -> Result<Value, String> {
+    let extension = files::extension_of(path);
+    if OfficeFormat::from_extension(&extension).is_none() {
+        return Err(format!("{}: .{extension}", tr("不支持的 Office 格式")));
+    }
+    let bytes = files::read_bytes(path, MAX_OFFICE_BYTES)?;
+    let doc = crate::logic::office::load_office(&bytes, &extension)?;
+    let (format, data, editable) = match doc {
+        OfficeDoc::Word(word) => {
+            let paragraphs = word_paragraphs(&bytes, &word);
+            let editable = matches!(extension.as_str(), "docx" | "docm");
+            ("word", OfficeDataDto::Word { paragraphs }, editable)
+        }
+        OfficeDoc::Sheet(workbook) => ("sheet", workbook_to_dto(&workbook), true),
+        OfficeDoc::Slides(slides) => (
+            "slides",
+            OfficeDataDto::Slides {
+                truncated: slides.truncated,
+                slides: slides
+                    .slides
+                    .iter()
+                    .map(|slide| SlideDto {
+                        title: slide.title.clone(),
+                        lines: slide.lines.clone(),
+                    })
+                    .collect(),
+            },
+            false,
+        ),
+        OfficeDoc::Legacy(ext) => (
+            "legacy",
+            OfficeDataDto::Text {
+                text: legacy_hint(&ext),
+            },
+            false,
+        ),
+    };
+    let id = next_id();
+    let bytes_len = bytes.len();
+    let title = files::file_title(path);
+    lock(office_store()).insert(
+        id,
+        OfficeState {
+            bytes: Arc::new(bytes),
+            extension: extension.clone(),
+            editable,
+        },
+    );
+    Ok(json!({
+        "id": id,
+        "path": path.display().to_string(),
+        "title": title,
+        "extension": extension,
+        "format": format,
+        "bytesLen": bytes_len,
+        "data": data,
+        "sheetIndex": 0,
+        "selectedCell": [0, 0],
+        "modified": false,
+        "editable": editable,
+    }))
+}
+
+fn dto_to_workbook(truncated: bool, sheets: &[SheetDto]) -> Workbook {
+    Workbook {
+        truncated,
+        sheets: sheets
+            .iter()
+            .map(|sheet| SheetData {
+                name: sheet.name.clone(),
+                rows: sheet.rows.clone(),
+                total_rows: sheet.total_rows,
+                total_cols: sheet.total_cols,
+                truncated: sheet.truncated,
+            })
+            .collect(),
+    }
+}
+
+fn text_export(data: &OfficeDataDto) -> String {
+    match data {
+        OfficeDataDto::Word { paragraphs } => paragraphs.join("\n\n"),
+        OfficeDataDto::Workbook { truncated, sheets } => {
+            let workbook = dto_to_workbook(*truncated, sheets);
+            workbook
+                .sheets
+                .iter()
+                .map(|sheet| format!("## {}\n{}", sheet.name, sheet_csv(sheet)))
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        }
+        OfficeDataDto::Slides { slides, .. } => slides
+            .iter()
+            .enumerate()
+            .map(|(index, slide)| {
+                let mut text = format!("## Slide {}\n{}", index + 1, slide.title);
+                for line in &slide.lines {
+                    text.push('\n');
+                    text.push_str(line);
+                }
+                text
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        OfficeDataDto::Text { text } => text.clone(),
+    }
+}
+
+fn document_bytes_for_save(state: &OfficeState, data: &OfficeDataDto) -> Result<Vec<u8>, String> {
+    match data {
+        OfficeDataDto::Word { paragraphs } if state.editable => {
+            crate::logic::office_edit::rewrite_docx_paragraphs(state.bytes.as_slice(), paragraphs)
+        }
+        OfficeDataDto::Workbook { truncated, sheets } => {
+            let workbook = dto_to_workbook(*truncated, sheets);
+            crate::logic::office_export::workbook_to_xlsx(&workbook)
+        }
+        _ => Ok(text_export(data).into_bytes()),
+    }
+}
+
+/// 构建 Office 文档字节。
+fn office_build_bytes(tab_id: u64, data: &OfficeDataDto) -> Result<Vec<u8>, String> {
+    let store = lock(office_store());
+    let state = store
+        .get(&tab_id)
+        .ok_or_else(|| "文档字节已释放，请重新打开".to_owned())?;
+    document_bytes_for_save(state, data)
+}
+
+/// 保存/导出 Office 文档到目标路径，并更新会话字节。
+///
+/// # Errors
+///
+/// 文档不存在、构建字节失败或写盘失败时返回可读错误。
+pub fn office_save(tab_id: u64, out_path: &Path, data: &OfficeDataDto) -> Result<Value, String> {
+    let bytes = office_build_bytes(tab_id, data)?;
+    files::write_bytes(out_path, &bytes)?;
+    let bytes_len = bytes.len();
+    let title = files::file_title(out_path);
+    let extension = files::extension_of(out_path);
+    {
+        let mut store = lock(office_store());
+        if let Some(state) = store.get_mut(&tab_id) {
+            state.bytes = Arc::new(bytes);
+            if !extension.is_empty() {
+                state.extension.clone_from(&extension);
+            }
+        }
+    }
+    Ok(json!({
+        "bytesLen": bytes_len,
+        "title": title,
+        "extension": extension,
+    }))
+}
+
+/// 导出 Office 纯文本（优先重新解析原文档字节，失败回退当前数据）。
+pub fn office_plain_text(tab_id: u64, data: &OfficeDataDto) -> String {
+    let state = lock(office_store()).get(&tab_id).cloned();
+    if let Some(state) = state
+        && let Ok(doc) = crate::logic::office::load_office(state.bytes.as_slice(), &state.extension)
+    {
+        return plain_text(&doc);
+    }
+    text_export(data)
+}
+
+/// 当前工作表 CSV。
+///
+/// # Errors
+///
+/// 工作表不存在时返回可读错误。
+pub fn office_sheet_csv(
+    truncated: bool,
+    sheets: &[SheetDto],
+    sheet_index: usize,
+) -> Result<String, String> {
+    let workbook = dto_to_workbook(truncated, sheets);
+    let Some(sheet) = workbook.sheets.get(sheet_index) else {
+        return Err("工作表不存在".to_owned());
+    };
+    Ok(sheet_csv(sheet))
+}
+
+/// 关闭 Office 标签：释放字节。
+pub fn office_close(tab_id: u64) {
+    lock(office_store()).remove(&tab_id);
+}
+
+/// 供测试/诊断：当前会话数量。
+#[cfg(test)]
+fn session_counts() -> (usize, usize) {
+    (lock(pdf_store()).tabs.len(), lock(office_store()).len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_is_clamped() {
+        assert_eq!(clamp_zoom(10), 50);
+        assert_eq!(clamp_zoom(500), 300);
+        assert_eq!(clamp_zoom(150), 150);
+    }
+
+    #[test]
+    fn language_for_path_covers_common_extensions() {
+        assert_eq!(language_for_path(Path::new("main.rs")), "rust");
+        assert_eq!(language_for_path(Path::new("App.tsx")), "tsx");
+        assert_eq!(language_for_path(Path::new("Dockerfile")), "dockerfile");
+        assert_eq!(language_for_path(Path::new("notes.unknown")), "plaintext");
+    }
+
+    #[test]
+    fn mermaid_renders_svg_data_uri() {
+        let uri = mermaid_render("graph TD\n  A --> B", false).expect("mermaid");
+        assert!(uri.starts_with("data:image/svg+xml,"));
+    }
+
+    #[test]
+    fn markdown_html_is_document() {
+        let html = markdown_html("Title", "# Hello\n\nworld");
+        assert!(html.contains("<html"));
+        assert!(html.contains("Hello"));
+        assert!(html.contains("world"));
+    }
+
+    #[test]
+    fn pdf_open_render_save_roundtrip() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fixtures/sample.pdf");
+        let payload = pdf_open(&path).expect("open sample pdf");
+        let id = payload["id"].as_u64().expect("id");
+        assert!(payload["pageCount"].as_u64().unwrap_or(0) >= 1);
+        let rendered = pdf_render(id, 0, 100).expect("render");
+        assert!(
+            rendered["dataUri"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("data:image/png;base64,")
+        );
+        let text = pdf_text(id).expect("text");
+        assert!(!text.trim().is_empty());
+        let values: BTreeMap<String, String> = BTreeMap::new();
+        let dir = tempfile::tempdir().expect("temp");
+        let out = dir.path().join("out.pdf");
+        let saved = pdf_save(id, &out, &values, &[]).expect("save");
+        assert!(saved["bytesLen"].as_u64().unwrap_or(0) > 0);
+        assert!(out.exists());
+        pdf_close(id);
+    }
+
+    #[test]
+    fn office_open_word_sheet_slides() {
+        let docx = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fixtures/sample.docx");
+        let payload = office_open(&docx).expect("open docx");
+        let id = payload["id"].as_u64().expect("id");
+        assert_eq!(payload["format"], "word");
+        assert!(payload["editable"].as_bool().unwrap_or(false));
+        let data: OfficeDataDto =
+            serde_json::from_value(payload["data"].clone()).expect("data dto");
+        let text = office_plain_text(id, &data);
+        assert!(!text.trim().is_empty());
+        office_close(id);
+    }
+
+    #[test]
+    fn session_tables_start_empty_of_foreign_ids() {
+        let (pdfs, offices) = session_counts();
+        assert!(pdfs < 1000 && offices < 1000);
+    }
+}

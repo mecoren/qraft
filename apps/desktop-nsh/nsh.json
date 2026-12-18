@@ -1,0 +1,35 @@
+{
+  "name": "Qraft",
+  "nsh": ">=0.10.1",
+  "id": "cn.wait.qraft",
+  "version": "0.3.8",
+  "build": 1,
+  "singleInstance": true,
+  "icon": "assets/icon.png",
+  "theme": "theme.json",
+  "window": {
+    "title": "Qraft",
+    "defaultSize": {
+      "width": 1200,
+      "height": 800
+    },
+    "minSize": {
+      "width": 720,
+      "height": 480
+    },
+    "titleBar": {
+      "style": "hidden",
+      "height": 32
+    }
+  },
+  "dependencies": {
+    "qraft-native": {
+      "path": "ext/qraft-native"
+    }
+  },
+  "features": [
+    "editor",
+    "highlight",
+    "math"
+  ]
+}

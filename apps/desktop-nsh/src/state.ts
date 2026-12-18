@@ -1,0 +1,438 @@
+//! 壳层全局状态：路由、侧栏、收藏 / 最近、浮层、Toast、更新检查与偏好持久化。
+
+import { appInfo, setColorScheme, windowSize } from "nsh";
+import { signal } from "nsh";
+
+import * as api from "./api";
+import { displayDescription, displayName, find, search as catalogSearch } from "./catalog";
+import { lang, setLang, t } from "./i18n";
+import { applyThemeTokens } from "./theme";
+
+export type ViewName = "welcome" | "tool" | "extensions" | "history";
+export type OverlayName = null | "palette" | "search" | "settings" | "about" | "update";
+export type ToastKind = "info" | "success" | "error";
+export type UpdateStatus =
+  | { status: "idle" }
+  | { status: "checking" }
+  | { status: "latest"; message: string }
+  | { status: "available"; message: string; notes: string }
+  | { status: "error"; message: string };
+
+export interface Toast {
+  id: number;
+  kind: ToastKind;
+  message: string;
+}
+
+export interface ShellState {
+  view: ViewName;
+  currentTool: string | null;
+  overlay: OverlayName;
+  sidebarCollapsed: boolean;
+  sidebarQuery: string;
+  paletteQuery: string;
+  paletteCursor: number;
+  globalQuery: string;
+  searchCursor: number;
+  language: string;
+  palette: string;
+  themeMode: string;
+  favorites: string[];
+  recents: string[];
+  expandedCategories: string[];
+  fontUi: string;
+  fontMono: string;
+  fontScale: string;
+  fontWeight: string;
+  animations: boolean;
+  customAccent: string;
+  settingsSection: string;
+  updateStatus: UpdateStatus;
+  toasts: Toast[];
+  historyTick: number;
+  fileAssocRegistered: boolean;
+  paths: { configDir: string; historyFile: string; prefsFile: string };
+}
+
+export interface PaletteItem {
+  key: string;
+  icon: string;
+  label: string;
+  description?: string;
+  run: () => void;
+}
+
+const BOOT = api.boot();
+const PREFS = BOOT.prefs;
+
+export const version: string = appInfo().version ?? "0.3.8";
+
+const initialLang = setLang(PREFS.language || "zh-CN");
+
+/** popout 请求：ToolHeader 只写入 id，由壳层（shell）打开独立窗口渲染工具。 */
+export const popoutRequest = signal<string | null>(null);
+
+export function requestPopout(toolId: string): void {
+  popoutRequest.set(toolId);
+}
+
+export const shell = signal<ShellState>({
+  view: "welcome",
+  currentTool: null,
+  overlay: null,
+  sidebarCollapsed: PREFS.sidebarCollapsed,
+  sidebarQuery: "",
+  paletteQuery: "",
+  paletteCursor: 0,
+  globalQuery: "",
+  searchCursor: 0,
+  language: initialLang,
+  palette: PREFS.palette || "daylight",
+  themeMode: PREFS.themeMode || "system",
+  favorites: PREFS.favorites ?? [],
+  recents: PREFS.recents ?? [],
+  expandedCategories: PREFS.expandedCategories ?? [],
+  fontUi: PREFS.fontUi ?? "",
+  fontMono: PREFS.fontMono ?? "",
+  fontScale: PREFS.fontScale || "standard",
+  fontWeight: PREFS.fontWeight || "regular",
+  animations: PREFS.animations ?? true,
+  customAccent: PREFS.customAccent ?? "",
+  settingsSection: "theme",
+  updateStatus: { status: "idle" },
+  toasts: [],
+  historyTick: 0,
+  fileAssocRegistered: BOOT.fileAssocRegistered,
+  paths: PREFS.paths,
+});
+
+function applyColorScheme(mode: string): void {
+  setColorScheme(mode === "light" ? "light" : mode === "dark" ? "dark" : "system");
+}
+
+// 首帧前应用主题令牌与外观（模块加载早于首帧；之后仅在设置变更时更新）。
+applyThemeTokens(PREFS.fontUi ?? "", PREFS.fontMono ?? "");
+applyColorScheme(PREFS.themeMode || "system");
+
+function update(patch: Partial<ShellState>): void {
+  shell.set({ ...shell(), ...patch });
+}
+
+function persistPrefs(patch: Record<string, unknown>): void {
+  void api.request("shell.update_prefs", patch).catch(() => {
+    /* 偏好落盘失败不阻塞交互，与旧壳一致 */
+  });
+}
+
+/* ------------------------------- Toast ------------------------------- */
+
+let nextToastId = 1;
+
+export function toast(kind: ToastKind, message: string): void {
+  const id = nextToastId;
+  nextToastId += 1;
+  const next = [...shell().toasts, { id, kind, message }];
+  update({ toasts: next.slice(Math.max(0, next.length - 4)) });
+  setTimeout(() => dismissToast(id), 5000);
+}
+
+export function dismissToast(id: number): void {
+  update({ toasts: shell().toasts.filter((item) => item.id !== id) });
+}
+
+export function toastError(error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  toast("error", message);
+}
+
+/* ------------------------------- 路由 ------------------------------- */
+
+export function openTool(id: string): void {
+  const entry = find(id);
+  if (!entry) return;
+  if (entry.special === "settings") {
+    openOverlay("settings");
+    return;
+  }
+  if (entry.special === "extensions") {
+    update({ view: "extensions", overlay: null });
+    return;
+  }
+  update({ view: "tool", currentTool: id, overlay: null });
+  pushRecent(id);
+}
+
+export function showWelcome(): void {
+  update({ view: "welcome", overlay: null });
+}
+
+export function showExtensions(): void {
+  update({ view: "extensions", overlay: null });
+}
+
+export function showHistory(): void {
+  update({ view: "history", overlay: null, historyTick: shell().historyTick + 1 });
+}
+
+export function openOverlay(overlay: Exclude<OverlayName, null>): void {
+  if (overlay === "palette") {
+    update({ overlay, paletteQuery: "", paletteCursor: 0 });
+  } else if (overlay === "search") {
+    update({ overlay, globalQuery: "", searchCursor: 0 });
+  } else {
+    update({ overlay });
+  }
+}
+
+export function closeOverlay(): void {
+  update({ overlay: null });
+}
+
+export function toggleOverlay(overlay: Exclude<OverlayName, null>): void {
+  if (shell().overlay === overlay) {
+    closeOverlay();
+  } else {
+    openOverlay(overlay);
+  }
+}
+
+/* ------------------------------- 主题 / 语言 / 字体 ------------------------------- */
+
+export function setThemeMode(mode: string): void {
+  update({ themeMode: mode });
+  applyColorScheme(mode);
+  persistPrefs({ themeMode: mode });
+}
+
+export function setLanguageCode(value: string): void {
+  const normalized = setLang(value);
+  update({ language: normalized });
+  persistPrefs({ language: normalized });
+}
+
+export function toggleLanguage(): void {
+  setLanguageCode(lang() === "en-US" ? "zh-CN" : "en-US");
+}
+
+export function setAnimations(enabled: boolean): void {
+  update({ animations: enabled });
+  persistPrefs({ animations: enabled });
+}
+
+export function setFontUi(font: string): void {
+  update({ fontUi: font });
+  applyThemeTokens(font, shell().fontMono);
+  persistPrefs({ fontUi: font });
+}
+
+export function setFontMono(font: string): void {
+  update({ fontMono: font });
+  applyThemeTokens(shell().fontUi, font);
+  persistPrefs({ fontMono: font });
+}
+
+export function setSettingsSection(section: string): void {
+  update({ settingsSection: section });
+}
+
+/* ------------------------------- 侧栏 / 分类 / 收藏 / 最近 ------------------------------- */
+
+export function toggleSidebar(): void {
+  const collapsed = !shell().sidebarCollapsed;
+  update({ sidebarCollapsed: collapsed });
+  persistPrefs({ sidebarCollapsed: collapsed });
+}
+
+export function setSidebarQuery(query: string): void {
+  update({ sidebarQuery: query });
+}
+
+export function toggleCategory(id: string): void {
+  const current = shell().expandedCategories;
+  const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
+  update({ expandedCategories: next });
+  persistPrefs({ expandedCategories: next });
+}
+
+export function expandCategory(id: string): void {
+  if (shell().expandedCategories.includes(id)) return;
+  const next = [...shell().expandedCategories, id];
+  update({ expandedCategories: next });
+  persistPrefs({ expandedCategories: next });
+}
+
+export function isFavorite(toolId: string): boolean {
+  return shell().favorites.includes(toolId);
+}
+
+export function toggleFavorite(toolId: string): void {
+  const current = shell().favorites;
+  const next = current.includes(toolId)
+    ? current.filter((id) => id !== toolId)
+    : [...current, toolId];
+  update({ favorites: next });
+  persistPrefs({ favorites: next });
+}
+
+export function pushRecent(toolId: string): void {
+  const next = [toolId, ...shell().recents.filter((id) => id !== toolId)].slice(0, 12);
+  update({ recents: next });
+  persistPrefs({ recents: next });
+}
+
+/* ------------------------------- 命令面板 / 全局搜索 ------------------------------- */
+
+export function paletteActions(): PaletteItem[] {
+  return [
+    { key: "home", icon: "house", label: t("首页"), run: showWelcome },
+    { key: "history", icon: "history", label: t("历史"), run: showHistory },
+    { key: "extensions", icon: "puzzle", label: t("扩展"), run: showExtensions },
+    { key: "settings", icon: "settings", label: t("设置"), run: () => openOverlay("settings") },
+    { key: "about", icon: "info", label: t("关于"), run: () => openOverlay("about") },
+  ];
+}
+
+/** 命令面板条目：固定动作 + 工具搜索结果（总数上限 20）。 */
+export function paletteItems(): PaletteItem[] {
+  const state = shell();
+  const query = state.paletteQuery.trim().toLowerCase();
+  const actions = paletteActions().filter(
+    (action) => !query || action.label.toLowerCase().includes(query),
+  );
+  const tools = catalogSearch(state.paletteQuery).map<PaletteItem>((entry) => ({
+    key: entry.id,
+    icon: entry.icon,
+    label: displayName(entry),
+    description: displayDescription(entry),
+    run: () => openTool(entry.id),
+  }));
+  return [...actions, ...tools].slice(0, 20);
+}
+
+export function searchResults() {
+  return catalogSearch(shell().globalQuery).slice(0, 18);
+}
+
+export function setPaletteQuery(query: string): void {
+  update({ paletteQuery: query, paletteCursor: 0 });
+}
+
+export function setGlobalQuery(query: string): void {
+  update({ globalQuery: query, searchCursor: 0 });
+}
+
+export function movePaletteCursor(delta: number): void {
+  const total = paletteItems().length;
+  if (total === 0) return;
+  const current = Math.min(shell().paletteCursor, total - 1);
+  update({ paletteCursor: (((current + delta) % total) + total) % total });
+}
+
+export function moveSearchCursor(delta: number): void {
+  const total = searchResults().length;
+  if (total === 0) return;
+  const current = Math.min(shell().searchCursor, total - 1);
+  update({ searchCursor: (((current + delta) % total) + total) % total });
+}
+
+export function submitPaletteCursor(): void {
+  const items = paletteItems();
+  if (items.length === 0) return;
+  const index = Math.min(shell().paletteCursor, items.length - 1);
+  items[index]?.run();
+}
+
+export function submitSearchCursor(): void {
+  const results = searchResults();
+  if (results.length === 0) return;
+  const index = Math.min(shell().searchCursor, results.length - 1);
+  const entry = results[index];
+  if (entry) openTool(entry.id);
+}
+
+/* ------------------------------- 更新检查 ------------------------------- */
+
+type UpdateResponse =
+  | { status: "available"; version: string; notes: string }
+  | { status: "latest" }
+  | { status: "error"; message: string };
+
+export async function checkUpdate(): Promise<void> {
+  openOverlay("update");
+  update({ updateStatus: { status: "checking" } });
+  try {
+    const response = await api.request<UpdateResponse>("shell.check_update", {
+      currentVersion: version,
+    });
+    if (response.status === "available") {
+      const isEn = lang() === "en-US";
+      const message = isEn
+        ? `New version v${response.version} available (current v${version})`
+        : `发现新版本 v${response.version}（当前 v${version}）`;
+      update({
+        updateStatus: { status: "available", message, notes: response.notes ?? "" },
+      });
+    } else if (response.status === "latest") {
+      update({ updateStatus: { status: "latest", message: t("当前已是最新版本") } });
+    } else {
+      update({ updateStatus: { status: "error", message: response.message } });
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    update({ updateStatus: { status: "error", message } });
+  }
+}
+
+/* ------------------------------- 历史 / 文件关联 ------------------------------- */
+
+export function notifyHistory(): void {
+  update({ historyTick: shell().historyTick + 1 });
+}
+
+export async function clearHistory(): Promise<boolean> {
+  try {
+    await api.request("shell.clear_history");
+    notifyHistory();
+    toast("success", t("历史已清空"));
+    return true;
+  } catch (error) {
+    toastError(error);
+    return false;
+  }
+}
+
+export async function fileAssocAction(action: "register" | "unregister"): Promise<void> {
+  try {
+    const response = await api.request<{ registered: boolean }>("shell.file_assoc", { action });
+    update({ fileAssocRegistered: response.registered });
+    toast("success", t(action === "register" ? "已注册文件关联" : "已撤销文件关联"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+export async function refreshFileAssoc(): Promise<void> {
+  try {
+    const response = await api.request<{ registered: boolean }>("shell.file_assoc", {
+      action: "status",
+    });
+    update({ fileAssocRegistered: response.registered });
+  } catch {
+    /* 状态查询失败保持原值 */
+  }
+}
+
+/* ------------------------------- 窗口 ------------------------------- */
+
+export function collapsedForWindow(): boolean {
+  return shell().sidebarCollapsed || windowSize().width < 760;
+}
+
+export function sidebarVisualWidth(): number {
+  return collapsedForWindow() ? 56 : 224;
+}
+
+/** 主区内容宽度（窗口宽 - 侧栏），欢迎页网格 / PDF 适合宽度复用。 */
+export function contentWidth(): number {
+  return Math.max(320, windowSize().width - sidebarVisualWidth());
+}
