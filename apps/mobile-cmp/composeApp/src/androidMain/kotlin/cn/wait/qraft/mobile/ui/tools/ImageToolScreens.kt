@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,8 +34,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.Strings
 import cn.wait.qraft.mobile.core.engines.ImageMetadataEngine
+import cn.wait.qraft.mobile.core.engines.PngOptimizer
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 import java.io.ByteArrayOutputStream
 
@@ -161,7 +166,9 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var lossy by remember { mutableStateOf(false) }
     var output by remember { mutableStateOf<ByteArray?>(null) }
+    var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val open = rememberOpenFile { file ->
         if (file != null) {
             runCatching { decodeSampled(file.bytes) }
@@ -176,7 +183,12 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
         }
         if (bitmap == null) {
             Spacer(Modifier.height(10.dp))
-            InfoCard(strings.t("无损重编码或 3-3-2 调色板量化，展示压缩前后体积。", "Lossless re-encode or 3-3-2 palette quantization with before/after sizes."))
+            InfoCard(
+                strings.t(
+                    "自适应滤波 + Deflate 9 无损重编码，或 3-3-2 调色板量化；展示压缩前后体积。",
+                    "Adaptive-filter + Deflate 9 lossless re-encode, or 3-3-2 palette quantization with before/after sizes.",
+                ),
+            )
         }
         bitmap?.let { image ->
             Spacer(Modifier.height(12.dp))
@@ -199,13 +211,31 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PrimaryButton(strings.t("压缩", "Compress"), {
-                    runCatching {
-                        val target = if (lossy) quantize(image) else image
-                        target.toBytes(Bitmap.CompressFormat.PNG)
-                    }.onSuccess { output = it; error = null }
-                        .onFailure { error = it.message }
-                })
+                PrimaryButton(
+                    text = if (busy) strings.t("压缩中…", "Compressing…") else strings.t("压缩", "Compress"),
+                    onClick = {
+                        if (busy) return@PrimaryButton
+                        busy = true
+                        scope.launch {
+                            val result = withContext(Dispatchers.Default) {
+                                runCatching {
+                                    val target = if (lossy) quantize(image) else image
+                                    try {
+                                        val pixels = IntArray(target.width * target.height)
+                                        target.getPixels(pixels, 0, target.width, 0, 0, target.width, target.height)
+                                        PngOptimizer.encode(target.width, target.height, pixels)
+                                    } finally {
+                                        if (target !== image) target.recycle()
+                                    }
+                                }
+                            }
+                            result.onSuccess { output = it; error = null }
+                                .onFailure { error = it.message }
+                            busy = false
+                        }
+                    },
+                    enabled = !busy,
+                )
                 SecondaryButton(strings.t("导出", "Export"), {
                     output?.let { bytes ->
                         saver.save((picked?.name ?: "image").substringBeforeLast('.') + "-qraft.png", "image/png", bytes)
