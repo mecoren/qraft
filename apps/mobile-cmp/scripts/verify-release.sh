@@ -79,8 +79,15 @@ if [[ "$OUT_ABS" == "$CURRENT_OUT" ]]; then
   grep -q "\[$VERSION\]" "$OUT/RELEASE_NOTES.md" || fail "RELEASE_NOTES.md 未包含版本 $VERSION"
 fi
 if [[ -f "$OUT/release-manifest.json" ]]; then
-  if command -v python3 >/dev/null 2>&1; then
-    python3 -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$OUT/release-manifest.json" \
+  PYTHON_BIN=""
+  for candidate in python3 python; do
+    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys' >/dev/null 2>&1; then
+      PYTHON_BIN="$candidate"
+      break
+    fi
+  done
+  if [[ -n "$PYTHON_BIN" ]]; then
+    "$PYTHON_BIN" -c 'import json,sys; json.load(sys.stdin)' < "$OUT/release-manifest.json" \
       || fail "release-manifest.json 不是合法 JSON"
   fi
   APK_SHA="$(sha256sum "$APK" | cut -d' ' -f1)"

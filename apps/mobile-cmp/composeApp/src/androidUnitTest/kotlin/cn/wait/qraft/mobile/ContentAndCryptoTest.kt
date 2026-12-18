@@ -1,5 +1,7 @@
 package cn.wait.qraft.mobile
 
+import cn.wait.qraft.mobile.core.APP_CHANGELOG
+import cn.wait.qraft.mobile.core.AppInfo
 import cn.wait.qraft.mobile.core.engines.ContentHit
 import cn.wait.qraft.mobile.core.engines.FolderContentSearch
 import cn.wait.qraft.mobile.core.engines.ImageMetadataEngine
@@ -15,6 +17,12 @@ import java.security.KeyPairGenerator
 import java.util.Base64
 
 class ContentAndCryptoTest {
+    @Test
+    fun inAppChangelogStartsWithBuildVersion() {
+        assertEquals(AppInfo.VERSION_NAME, APP_CHANGELOG.first().version)
+        assertEquals(3, APP_CHANGELOG.count { it.version == "1.2.0" || it.version == "1.1.0" || it.version == "1.0.0" })
+    }
+
     @Test
     fun passwordPoolSizeTracksSelectedCharsetsAndAmbiguousFilter() {
         assertEquals(87, PasswordEngine.poolSize())

@@ -2,6 +2,53 @@
 
 遵循 Keep a Changelog，版本号与 `version.properties` 同步。
 
+## [1.2.0] - 2026-12-19
+
+在 1.1.0 基础上收口工具能力、修复格式解析边界，并把发版流程升级为带说明与清单的可追溯门禁。
+
+### Added
+
+- 二维码工具新增 SVG 矢量导出（4 模块静区、`shape-rendering="crispEdges"` 与 PNG 双导出）。
+- 视频转 GIF 支持片段起点与时长裁剪（自动按视频总时长收敛），帧位图提取后即时回收降低峰值内存；
+  全局调色板由 3-3-2 升级为 252 色 6×7×6 均匀调色板。
+- 文件夹分析器新增可选「搜索文件内容」：逐行忽略大小写匹配、`路径:行号:摘要` 展示、最多 100 条命中。
+- 新增 `PngOptimizer`：逐行尝试 5 种 PNG 滤波器取启发式最优，Deflate level 9 压缩，不透明图输出 RGB、
+  透明图输出 RGBA；PNG 压缩器改为后台协程执行并回收量化位图。
+- 图片元数据解析扩展相机/镜头/曝光标签与 GPS IFD（十进制度经纬度、海拔、UTC 时间）。
+- 公钥解析支持 PKCS#1 RSA 公私钥；加密 PKCS#8 PEM 给出明确解密提示。
+- 「关于」页新增应用内更新日志（1.2.0 / 1.1.0 / 1.0.0 双语），与 `CHANGELOG.md` 同源维护。
+- 发版自动化：`scripts/changelog-section.sh` 与 CHANGELOG 门禁、`RELEASE_NOTES.md` 与
+  `release-manifest.json` 生成、`verify-release.sh` 清单/哈希/字节数校验、CI GitHub Release 发布、
+  `scripts/perf-sample.sh` 冷启动/PSS 采样；`check.sh` 增加全部脚本 `bash -n` 静态检查。
+
+### Fixed
+
+- `XmlFormatter.minify` 改为按标签扫描：只删除标签间纯空白节点，保留单行文本内容中的空白、注释与 CDATA；
+  格式化器展开的含换行缩进文本仍会裁剪。
+- SQL 格式化器：tokenizer 识别 `<>`/`!=`/`<=`/`>=` 等双字符运算符，函数参数内逗号不再换行，
+  `GROUP BY`/`ORDER BY`、多表 JOIN 与比较运算符空白规范化。
+- YAML 格式化器保留块标量（`|`/`>`）内容并按父级缩进平移，压缩时保留块标量内 `#` 行；
+  TOML 格式化器支持多行三引号字符串、引号内 `=`/`#`、表头/数组表规范化与行尾注释保留。
+- Markdown 解析新增 GFM 表格、任务列表 `- [ ]`/`- [x]`、删除线、图片，并限制链接仅允许安全协议与相对地址，
+  阻断 `javascript:`/`data:` 注入；预览与 HTML 导出同步渲染。
+- 密码强度改为按当前勾选字符集与「排除易混淆」实时计算（同时修正原符号集 24→25 的计数偏差）。
+- `rememberOpenFile` 读取失败不再静默吞错，错误回传至各工具页展示。
+- 图标按钮、工具行、筛选/选项 chip、底栏补充 `Role`、`selected`、`contentDescription` 可访问性语义。
+
+### Changed
+
+- 版本升至 1.2.0，versionCode 3；单测 45 → 58 项，补充格式器/Markdown、GIF/SVG、PNG 编码往返、
+  文件夹内容检索、EXIF/GPS、PKCS#1、密码字符集与更新日志版本同步用例。
+- `docs/PLAN.md`、`docs/PARITY.md`、`docs/RELEASE.md`、`docs/PERF.md` 与 README 同步到 1.2.0。
+
+### Known limitations
+
+- 仓库内无 Flutter 工程，无法进行 1:1 像素对照或同机 Flutter 性能 A/B；基线为桌面端目录与 Miuix/SaltUI 规范。
+- 仅配置并验证 Android 目标（minSdk 24 / targetSdk 37）；iOS/桌面目标未在当前 Windows 环境构建。
+- 仍保留 14 项 ◐ 边界：PDF 表单填写/批注、Office 分页渲染与版式、Markdown Mermaid/KaTeX/大纲、
+  SQL/YAML/TOML 完整 AST、PNG 与 pngquant/OxiPNG 等价度、证书/密钥高级格式、文件夹单文件解析、
+  文本编辑器语法高亮、IPv4/IPv6 归属地（按本地优先约束不联网）等，详见 `docs/PARITY.md`。
+
 ## [1.1.0] - 2026-12-19
 
 在 1.0.0 基础上完成 UI 库融合、发布完整性门禁、功能补齐与测试加固。

@@ -5,14 +5,14 @@
 唯一来源：`version.properties`
 
 ```properties
-versionName=1.1.0
-versionCode=2
+versionName=1.2.0
+versionCode=3
 ```
 
 改版本：
 
 ```bash
-bash scripts/bump-version.sh 1.1.0
+bash scripts/bump-version.sh 1.2.0
 ```
 
 脚本会校验新版本高于当前版本、递增 `versionCode`，并同步 `AppInfo.kt`（关于页展示与构建内常量）。
@@ -76,7 +76,7 @@ bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / PSS
 
 验收清单：
 
-1. `testDebugUnitTest` 全绿（当前 45 项）。
+1. `testDebugUnitTest` 全绿（当前 58 项）。
 2. APK 安装后冷启动成功，首页、工具页、设置、深色模式、返回栈正常。
 3. 46 个工具按 `docs/PARITY.md` 抽检，关键路径可完成。
 4. `adb shell dumpsys package cn.wait.qraft.mobile | grep version` 与 `version.properties` 一致。
@@ -110,6 +110,6 @@ bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / PSS
 
 - 每次发版前跑 `scripts/check.sh` 与 `scripts/release.sh`。
 - 对照 `docs/PARITY.md` 更新「已验证」列；新增工具必须同时更新桌面端 catalog id。
-- 每季度复跑 `docs/PERF.md` 的采样命令，与上一次中位数对比。
+- 每季度复跑 `docs/PERF.md` 的采样命令，与上一次中位数对比；有设备时用 `scripts/perf-sample.sh` 输出标准表。
 - 依赖升级前查询 Maven Central `maven-metadata.xml`（当前核对日期 2026-12-18：Miuix 0.9.5-rc06、
   SaltUI 3.1.0、Compose MP 1.13.0、Kotlin 2.5.0、AGP 9.3.1 均为最新稳定/候选版本）。

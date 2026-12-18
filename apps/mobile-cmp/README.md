@@ -21,7 +21,7 @@ bash scripts/verify-release.sh          # 版本/签名/校验和/体积/权限/
 bash scripts/perf-sample.sh             # 已连接设备上的冷启动与 PSS 采样（Markdown）
 ```
 
-当前版本 **1.1.0**：46 个工具、45 项引擎/状态单测；能力矩阵见 `docs/PARITY.md`，
+当前版本 **1.2.0**：46 个工具、58 项引擎/状态/二进制单测；能力矩阵见 `docs/PARITY.md`，
 发布/灰度/回滚见 `docs/RELEASE.md`，性能采样见 `docs/PERF.md`，实施节点见 `docs/PLAN.md`。
 
 要求：JDK 21（`scripts/gradle-env.sh` 会在 `JAVA_HOME` 指向旧 JDK 时自动回退到 PATH 上的
