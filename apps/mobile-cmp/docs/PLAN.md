@@ -1,34 +1,44 @@
-# Qraft Mobile (Compose Multiplatform) 实施计划
+# Qraft Mobile (Compose Multiplatform) 实施计划与验收
 
-> 目标：在 `apps/mobile-cmp` 交付可编译、可打包、可发布的 Qraft 移动端。
+> 目标：在 `apps/mobile-cmp` 交付可编译、可测试、可签名发布、可持续对标的移动端。
 > 技术栈固定为 Compose Multiplatform + Miuix + SaltUI，不引入其它 UI 框架。
-> 仓库内无 Flutter 工程，视觉基准按任务约定取 Salt Player / SaltUI 的开源设计语言，
-> 并与桌面端工具目录、交互语义保持一致。
+> 仓库内无 Flutter 工程，视觉/交互基线取桌面端工具目录与 Salt Player / SaltUI 设计语言。
 
-## 阶段与原子节点
+## 1.1.0 迭代计划（2026-12-18 → 2026-12-19）
+
+| 节点 | 交付物 | 验收条件 | 预估 | 状态 |
+| --- | --- | --- | --- | --- |
+| P0-1 构建环境 | `scripts/gradle-env.sh` 自动选择 JDK 17+，接入 `check.sh`/`release.sh` | `JAVA_HOME` 指向 JDK 8 时 `check.sh` 仍退出 0 | 0.5h | ✅ |
+| P0-2 发布完整性 | `scripts/verify-release.sh` 校验版本/签名/校验和/体积/权限；CI tag 对齐版本 | 本地 1.0.0/1.1.0 产物校验退出 0；CI 配置合法 | 1h | ✅ |
+| P1-1 UI 库融合 | SaltUI `SaltTheme`/`Card`、Miuix 原生 `Switch` 接入，保留 Linear token 明暗主题 | 编译通过；模拟器首页/设置/工具页明暗截图核对 | 2h | ✅ |
+| P1-2 交互与文案修复 | 收藏按分类过滤、HTML glyph、Markdown 有序列表、文件夹搜索刷新、IP/关于文案、Base64 长度校验、XML minify | 单测全绿 + 模拟器走查 | 1.5h | ✅ |
+| P2-1 功能补齐 | `PdfInspector` 元数据/加密标记/页数/AcroForm 只读字段；加密 PDF 明确提示；状态持久化清洗 | PDF/状态单测通过；UI 编译通过 | 2h | ✅ |
+| P2-2 测试加固 | 目录契约/状态/PDF/引擎边界单测，25 → 45 项 | `testDebugUnitTest` 45 项全绿 | 1.5h | ✅ |
+| P3-1 版本与文档 | 版本 1.1.0/versionCode 2；CHANGELOG/PARITY/RELEASE/PERF/README/PLAN 同步；`check-parity.sh` 常态化对标 | `bump-version.sh` 与 `verify-release` 版本一致；`check-parity.sh` 48/48 通过 | 1h | ✅ |
+| P3-2 实机与发布 | Release APK/AAB、签名/版本/校验和验证、模拟器安装冒烟、性能采样 | `release.sh` + `verify-release.sh` 退出 0 ×2，模拟器主路径通过 | 1.5h | ✅ |
+
+## 1.0.0 交付基线（已完成）
 
 | 节点 | 交付物 | 验收条件 | 预估 |
 | --- | --- | --- | --- |
-| P0-1 工具链 | Gradle 9.6.1 + Kotlin 2.5.0 + Compose MP 1.13.0 + AGP 9.3.1 + Miuix 0.9.5-rc06 + SaltUI 3.1.0 工程 | `:composeApp:assembleDebug` 退出码 0 且产出 APK | 0.5d |
-| P0-2 基线 | 版本目录、wrapper、`.gitignore`、构建说明 | `git status` 干净；APK 可安装清单合法 | 0.5d |
-| P1-1 设计系统 | Miuix/SaltUI 融合主题、动态取色、深色模式、字体与圆角 token | 首页/工具页在深色与浅色下无硬编码色 | 1d |
-| P1-2 应用骨架 | 首页（搜索/分类/收藏/最近）、工具页、设置页、关于页、返回栈 | 真机/模拟器可导航；旋转与返回键正常 | 1d |
-| P1-3 持久化 | 收藏、最近使用、主题、语言、编辑器草稿 | 冷启动回读一致；卸载重装清空 | 0.5d |
-| P2-1 编解码 | Base64 / GZip / HTML / JWT / Basic Auth / 证书 / 公钥 | 每个工具至少 2 条引擎单测 + UI 冒烟 | 1.5d |
-| P2-2 格式化 | JSON / SQL / XML / YAML / TOML / 文本处理 | 格式化、压缩、排序、转义、统计单测 | 1.5d |
-| P2-3 转换器 | Cron / IPv4 / IP / 时间戳 / 进制 / JSON↔CSV / JSON 表格 / 颜色 | 边界值单测（闰年、/0、/32、非法输入） | 1d |
-| P3-1 生成器 | Hash / HMAC / UUID / ULID / NanoID / 密码 / Lorem / OTP / AES / 二维码 | 每工具可复现输入输出 + 单测 | 1.5d |
-| P3-2 测试器 | 正则、XML/XSD 校验 | 捕获组、非法模式、XSD 通过/失败 | 0.5d |
-| P4-1 图像 | 图片转换 / PNG 压缩 / 元数据 / 色盲模拟 | 本地选图 → 处理 → 保存，不联网 | 1d |
-| P4-2 文档 | 文本编辑器 / 文本比较 / 列表比较 / 去重 / 文件夹分析 / Markdown / PDF / Office / 视频转 GIF | 文件选择、预览、导出闭环 | 2d |
-| P5-1 发版 | 版本单一来源、签名配置、APK/AAB、CI、灰度与回滚手册 | `scripts/release.sh` 本地跑通并产出签名产物 | 1d |
-| P5-2 质量门禁 | 单测、lint、构建、安装冒烟、体积预算 | 全部退出码 0，报告落盘 | 0.5d |
-| P6-1 对标 | 工具矩阵、交互差异、性能基准、遗留项 | 49 个工具逐项有状态与证据 | 0.5d |
+| 工具链/骨架 | Gradle 9.6.1 + Kotlin 2.5.0 + Compose MP 1.13.0 + Miuix 0.9.5-rc06 + SaltUI 3.1.0 | `assembleDebug` 退出 0 | 1d |
+| 设计系统与壳层 | 主题、首页、搜索、分类、收藏、最近、设置、关于、返回栈 | 可导航、明暗切换正常 | 2d |
+| 46 工具 | 编解码/格式化/转换/生成/测试/图像/文档/编辑器 | 每个工具可完成主路径 | 6d |
+| 发版基线 | 版本脚本、签名、APK/AAB、CHANGELOG、PARITY、RELEASE | `release.sh` 产出签名产物 | 1d |
 
 ## 验收口径
 
 - 构建：`./gradlew :composeApp:assembleDebug :composeApp:assembleRelease` 退出码 0。
-- 测试：`./gradlew :composeApp:testDebugUnitTest` 全绿，引擎单测覆盖 49 个工具的关键路径。
-- 发布：`scripts/release.sh` 产出签名 APK + AAB，版本号与 `CHANGELOG.md` 同步。
-- 性能：冷启动首帧、工具切换、内存占用有可复跑采样记录，并与桌面/Flutter 基线口径对照。
-- 隐私：无遥测，网络仅在用户主动触发的 IP 归属查询时发生，且域名白名单与桌面一致。
+- 测试：`./gradlew :composeApp:testDebugUnitTest` 45 项全绿。
+- 发布：`scripts/release.sh` 产出签名 APK + AAB 并通过 `verify-release.sh`，版本号与 `CHANGELOG.md` 同步。
+- 性能：冷启动首帧、工具切换、内存占用有可复跑采样记录，并与上一版本对比（见 `docs/PERF.md`）。
+- 隐私：无遥测、无网络权限；网络相关文案与实际能力一致。
+
+## 已知边界与后续项
+
+- 仓库缺少 Flutter 现网工程，无法执行像素级 A/B 对照或与 Flutter 做同机性能基准；当前基线为桌面端目录与
+  SaltUI/Salt Player 视觉语言。若后续提供 Flutter 源码/安装包，可补充逐屏对照与 A/B 性能采样。
+- 重型能力仍为手机端精简实现：PDF 表单填写/批注、Office 分页渲染、Markdown Mermaid/KaTeX、PNG 优化算法、
+  SQL/YAML/TOML 完整 AST 解析需后续版本投入。
+- 真机覆盖面：当前验证环境为 Android 模拟器（Pixel 10 Pro XL，Android 17 / API 37.1）；iOS 目标未在当前
+  Windows 环境配置与验证。

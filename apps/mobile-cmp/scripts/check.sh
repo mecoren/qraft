@@ -14,4 +14,6 @@ if grep -R "TODO\|FIXME" composeApp/src/commonMain composeApp/src/androidMain --
   exit 1
 fi
 
+bash "$ROOT/scripts/check-parity.sh"
+
 echo "check 通过"
