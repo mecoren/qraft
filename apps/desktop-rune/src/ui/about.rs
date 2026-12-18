@@ -1,6 +1,6 @@
 //! 关于浮层：版本信息 / 更新日志 / 许可 / 开源组件。
 
-use rune::{Curve, Cx, Easing, El, ScrollSpec, TextStyle, Transition, col, row};
+use rune::{Curve, Cx, Easing, El, ScrollSpec, Transition, col, row};
 use rune_kit::{Kit, ScrollBar as _};
 
 use crate::app::{AboutTab, QraftApp};
@@ -42,7 +42,6 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .shrink()
         .gap(2.0)
         .padding(8.0)
-        .fill(theme.muted.alpha(0.3))
         .border_sides([0.0, 1.0, 0.0, 0.0], theme.border);
     for (tab, zh, en, icon) in tabs {
         let active = app.about_tab == tab;
@@ -58,22 +57,26 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 icon,
                 16.0,
                 if active {
-                    theme.accent_foreground
+                    theme.foreground
                 } else {
-                    theme.muted_foreground
+                    theme.ink_3
                 },
             ))
             .child(
                 rune::text(bi(lang, zh, en))
-                    .font(TextStyle::new(14.0, if active { 500.0 } else { 400.0 }))
-                    .color(if active {
-                        theme.accent_foreground
+                    .font(if active {
+                        ui::body_medium()
                     } else {
-                        theme.muted_foreground
+                        ui::body()
+                    })
+                    .color(if active {
+                        theme.foreground
+                    } else {
+                        theme.ink_2
                     }),
             );
         if active {
-            item = item.fill(theme.accent);
+            item = item.fill(theme.secondary);
         } else {
             item = ui::interactive_row(item, theme, 6.0);
         }
@@ -101,7 +104,6 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .items_center()
         .justify_between()
         .px(16.0)
-        .fill(theme.muted.alpha(0.3))
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
         .child(
             row()
@@ -110,7 +112,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .child(glyph(&icons::GripHorizontal, 16.0, theme.muted_foreground))
                 .child(
                     rune::text(bi(lang, "关于", "About"))
-                        .font(TextStyle::new(13.0, 600.0))
+                        .font(ui::title())
                         .color(theme.foreground),
                 ),
         )
@@ -124,9 +126,9 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .press_on_return()
                 .size(26.0, 26.0)
                 .center()
-                .radius(4.0)
-                .hover(theme.foreground.alpha(0.08))
-                .press(theme.foreground.alpha(0.14))
+                .radius(6.0)
+                .hover(theme.foreground.alpha(0.05))
+                .press(theme.foreground.alpha(0.08))
                 .help(bi(lang, "关闭", "Close"))
                 .on_press(|app: &mut QraftApp| app.close_overlay())
                 .child(glyph(&icons::X, 14.0, theme.muted_foreground)),
@@ -136,10 +138,10 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .key("about")
         .w(width)
         .h(height)
-        .radius(12.0)
+        .radius(14.0)
         .fill(theme.background)
         .border(1.0, theme.border)
-        .box_shadow(Theme::overlay_shadow())
+        .box_shadow(theme.overlay_shadow())
         .transition(Transition::scale(0.96).combined(Transition::opacity()))
         .transition_motion(
             Curve::tween(0.25, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
@@ -191,10 +193,10 @@ fn info(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                 .gap(14.0)
                 .child(ui::icon_box(
                     &icons::CodeXml,
-                    56.0,
-                    28.0,
-                    theme.primary.alpha(if theme.light { 0.1 } else { 0.18 }),
-                    theme.primary,
+                    40.0,
+                    20.0,
+                    theme.surface_2,
+                    theme.ink_2,
                 ))
                 .child(
                     col()
@@ -205,13 +207,13 @@ fn info(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                                 .gap(8.0)
                                 .child(
                                     rune::text("Qraft")
-                                        .font(TextStyle::new(22.0, 700.0))
+                                        .font(ui::hero())
                                         .color(theme.foreground),
                                 )
                                 .child(
                                     rune::text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                                        .font(ui::small())
-                                        .color(theme.muted_foreground),
+                                        .font(ui::code())
+                                        .color(theme.ink_3),
                                 ),
                         )
                         .child(
@@ -277,24 +279,25 @@ fn info(app: &QraftApp, theme: &Theme, lang: crate::i18n::Lang) -> El {
                 "GitHub: github.com/mecoren/qraft",
             ))
             .font(ui::small())
-            .color(theme.primary),
+            .color(theme.info),
         )
         .child(
-            rune::text(format!(
-                "{} {}",
-                bi(app.lang, "当前主题", "Current palette"),
-                match app.palette {
-                    crate::theme::PaletteId::System => bi(app.lang, "跟随系统", "System"),
-                    crate::theme::PaletteId::Obsidian => bi(app.lang, "黑曜石", "Obsidian"),
-                    crate::theme::PaletteId::DeepSea => bi(app.lang, "深海", "Deep sea"),
-                    crate::theme::PaletteId::Twilight => bi(app.lang, "暮光", "Twilight"),
-                    crate::theme::PaletteId::EmeraldNight => bi(app.lang, "翡翠夜", "Emerald night"),
-                    crate::theme::PaletteId::Daylight => bi(app.lang, "日光", "Daylight"),
-                    crate::theme::PaletteId::Custom => bi(app.lang, "自定义", "Custom"),
+            rune::text({
+                let mode = match app.palette {
+                    crate::theme::PaletteId::System => {
+                        bi(app.lang, "跟随系统", "System")
+                    }
+                    crate::theme::PaletteId::Daylight => bi(app.lang, "亮色", "Light"),
+                    _ => bi(app.lang, "暗色", "Dark"),
+                };
+                if app.lang.is_zh() {
+                    format!("当前主题 · {mode}")
+                } else {
+                    format!("Current theme · {mode}")
                 }
-            ))
+            })
             .font(ui::small())
-            .color(theme.muted_foreground),
+            .color(theme.ink_3),
         )
 }
 
@@ -347,34 +350,19 @@ fn file_assoc_block(theme: &Theme, lang: crate::i18n::Lang) -> El {
                         .label(label.to_string())
                         .focusable(true)
                         .press_on_return()
-                        .h(26.0)
+                        .h(28.0)
                         .px(10.0)
                         .center()
                         .radius(6.0)
-                        .fill(if registered {
-                            theme.muted
-                        } else {
-                            theme.primary
-                        })
-                        .hover(if registered {
-                            theme.muted.alpha(0.8)
-                        } else {
-                            theme.primary.alpha(0.88)
-                        })
-                        .press(if registered {
-                            theme.muted.alpha(0.65)
-                        } else {
-                            theme.primary.alpha(0.78)
-                        })
+                        .fill(theme.muted)
+                        .border(1.0, theme.border)
+                        .hover(theme.foreground.alpha(0.05))
+                        .press(theme.foreground.alpha(0.08))
                         .cursor(rune::Cursor::Pointer)
                         .child(
                             rune::text(label)
-                                .font(ui::small_medium())
-                                .color(if registered {
-                                    theme.foreground
-                                } else {
-                                    theme.primary_foreground
-                                }),
+                                .font(ui::label())
+                                .color(theme.foreground),
                         )
                         .on_press(|app: &mut QraftApp| {
                             let result = if crate::file_assoc::is_registered() {

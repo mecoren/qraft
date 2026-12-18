@@ -1,6 +1,6 @@
 //! 命令面板（Ctrl+P）：剪贴板建议、工具与操作分组入口。
 
-use rune::{Curve, Cx, Easing, El, ScrollSpec, TextStyle, Transition, col, row};
+use rune::{Curve, Cx, Easing, El, ScrollSpec, Transition, col, row};
 use rune_kit::{Kit, ScrollBar as _, TextInput};
 
 use crate::app::QraftApp;
@@ -76,7 +76,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .key("palette")
         .w(width)
         .h(height)
-        .radius(8.0)
+        .radius(14.0)
         .fill(theme.popover)
         .border(1.0, theme.border)
         .transition(Transition::scale(0.96).combined(Transition::opacity()))
@@ -88,7 +88,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             Curve::tween(0.083, Easing::LINEAR),
             Curve::tween(0.1, Easing::LINEAR),
         );
-    for shadow in Theme::palette_shadow() {
+    for shadow in theme.palette_shadow() {
         surface = surface.box_shadow(shadow);
     }
     let surface = surface
@@ -125,19 +125,19 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .child(ui::keycap("↓", theme))
                 .child(
                     rune::text(bi(lang, "导航", "Navigate"))
-                        .font(TextStyle::new(12.0, 400.0))
+                        .font(ui::small())
                         .color(theme.muted_foreground),
                 )
                 .child(ui::keycap("Enter", theme))
                 .child(
                     rune::text(bi(lang, "确认", "Confirm"))
-                        .font(TextStyle::new(12.0, 400.0))
+                        .font(ui::small())
                         .color(theme.muted_foreground),
                 )
                 .child(ui::keycap("Esc", theme))
                 .child(
                     rune::text(bi(lang, "关闭", "Close"))
-                        .font(TextStyle::new(12.0, 400.0))
+                        .font(ui::small())
                         .color(theme.muted_foreground),
                 )
                 .child(rune::el().grow(1.0))
@@ -147,7 +147,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                     } else {
                         format!("{} results", crate::catalog::TOOL_COUNT)
                     })
-                    .font(TextStyle::new(12.0, 400.0))
+                    .font(ui::small())
                     .color(theme.muted_foreground),
                 ),
         );

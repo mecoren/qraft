@@ -105,3 +105,7 @@ class QraftState(private val store: KeyValueStore) {
 
 @Composable
 expect fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit)
+
+/** 应用外观切换后同步系统状态栏/导航栏图标明暗（Android 实现，桌面端可 no-op）。 */
+@Composable
+expect fun PlatformAppearance(dark: Boolean)

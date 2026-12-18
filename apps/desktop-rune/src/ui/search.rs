@@ -4,7 +4,7 @@
 //! 文本模式逐行搜索文本编辑器缓冲区，行内命中用半透明橙黄底色标出，
 //! 支持大小写 / 整词 / 正则与「替换全部」。
 
-use rune::{Curve, Cx, Easing, El, ScrollSpec, Span, TextStyle, Transition, col, row};
+use rune::{Curve, Cx, Easing, El, ScrollSpec, Span, Transition, col, row};
 use rune_kit::{Kit, ScrollBar as _, SegmentedControl, TextInput};
 
 use crate::app::{AboutTab, Page, QraftApp, SettingsSection};
@@ -457,7 +457,7 @@ fn run_hit_tx(app: &mut QraftApp, action: HitAction, tx: &mut rune::Tx) {
 pub fn group_heading(label: &str, theme: &Theme) -> El {
     row().w_full().px(8.0).py(6.0).child(
         rune::text(label.to_string())
-            .font(TextStyle::new(12.0, 500.0))
+            .font(ui::small_medium())
             .color(theme.muted_foreground),
     )
 }
@@ -475,7 +475,7 @@ pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
         theme.muted_foreground
     };
     let compact = hit.kind == HitKind::Action;
-    let mut label = rune::text(hit.label.clone()).font(TextStyle::new(14.0, 500.0));
+    let mut label = rune::text(hit.label.clone()).font(ui::body_medium());
     if hit.highlight.is_empty() {
         label = label.color(foreground);
     } else {
@@ -495,7 +495,7 @@ pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
     if !compact && let Some(description) = &hit.description {
         info = info.child(
             rune::text(description.clone())
-                .font(TextStyle::new(12.0, 400.0))
+                .font(ui::small())
                 .color(muted)
                 .truncate(),
         );
@@ -517,27 +517,26 @@ pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
         .child(glyph(hit.icon, 16.0, muted))
         .child(info);
     if !compact {
-        row = row.child(
-            rune::row()
-                .h(18.0)
-                .px(6.0)
-                .center()
-                .radius(4.0)
-                .fill(if selected {
-                    theme.accent_foreground.alpha(0.18)
-                } else {
-                    theme.muted
-                })
-                .child(
-                    rune::text(hit.hint.clone())
-                        .font(TextStyle::new(10.0, 500.0))
-                        .color(if selected {
+        row =
+            row.child(
+                rune::row()
+                    .h(18.0)
+                    .px(6.0)
+                    .center()
+                    .radius(6.0)
+                    .fill(if selected {
+                        theme.accent_foreground.alpha(0.18)
+                    } else {
+                        theme.muted
+                    })
+                    .child(rune::text(hit.hint.clone()).font(ui::small_medium()).color(
+                        if selected {
                             theme.accent_foreground
                         } else {
                             theme.muted_foreground
-                        }),
-                ),
-        );
+                        },
+                    )),
+            );
     }
     if selected {
         row = row.fill(theme.accent);
@@ -556,7 +555,7 @@ fn text_hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
         theme.foreground
     };
     let content = rune::text(hit.label.clone())
-        .font(TextStyle::new(12.0, 400.0).mono())
+        .font(ui::code())
         .color(foreground)
         .grow(1.0)
         .truncate()
@@ -581,10 +580,10 @@ fn text_hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
         .items_center()
         .gap(10.0)
         .px(10.0)
-        .radius(4.0)
+        .radius(6.0)
         .child(
             rune::text(hit.hint.clone())
-                .font(TextStyle::new(11.0, 400.0))
+                .font(ui::small())
                 .color(if selected {
                     theme.accent_foreground.alpha(0.72)
                 } else {
@@ -731,7 +730,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                             .cursor(rune::Cursor::Pointer)
                             .child(
                                 rune::text(bi(lang, "全部替换", "Replace all"))
-                                    .font(TextStyle::new(11.5, 500.0))
+                                    .font(ui::small_medium())
                                     .color(theme.primary_foreground),
                             )
                             .on_press(|app: &mut QraftApp| {
@@ -756,7 +755,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             .help(bi(lang, "关闭", "Close"))
             .size(26.0, 26.0)
             .center()
-            .radius(5.0)
+            .radius(6.0)
             .hover(theme.foreground.alpha(0.08))
             .on_press(|app: &mut QraftApp| app.close_overlay())
             .child(glyph(&icons::X, 14.0, theme.muted_foreground)),
@@ -843,7 +842,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .key("search")
         .w(width)
         .h(height)
-        .radius(8.0)
+        .radius(14.0)
         .fill(theme.popover)
         .border(1.0, theme.border)
         .transition(Transition::scale(0.96).combined(Transition::opacity()))
@@ -855,7 +854,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             Curve::tween(0.083, Easing::LINEAR),
             Curve::tween(0.1, Easing::LINEAR),
         );
-    for shadow in Theme::palette_shadow() {
+    for shadow in theme.palette_shadow() {
         surface = surface.box_shadow(shadow);
     }
     let count_label = if app.search_feature_mode {
@@ -881,25 +880,25 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .child(ui::keycap("↓", theme))
         .child(
             rune::text(bi(lang, "导航", "Navigate"))
-                .font(TextStyle::new(12.0, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
         )
         .child(ui::keycap("Enter", theme))
         .child(
             rune::text(bi(lang, "确认", "Confirm"))
-                .font(TextStyle::new(12.0, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
         )
         .child(ui::keycap("Esc", theme))
         .child(
             rune::text(bi(lang, "关闭", "Close"))
-                .font(TextStyle::new(12.0, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
         )
         .child(rune::el().grow(1.0))
         .child(
             rune::text(count_label)
-                .font(TextStyle::new(12.0, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
         );
 
@@ -946,7 +945,7 @@ fn toggle_chip(
         .press_on_return()
         .size(28.0, 28.0)
         .center()
-        .radius(4.0)
+        .radius(6.0)
         .fill(if active {
             theme.primary.alpha(0.12)
         } else {

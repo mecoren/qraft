@@ -683,7 +683,7 @@ impl HashCalculatorView {
                     .overflow_y_scroll()
                     .test_support()
                     .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
-                        style.bg(cx.theme().primary.opacity(0.05))
+                        style.bg(cx.theme().accent)
                     })
                     .on_drop(config::drop_paths(cx, |this, path, window, cx| {
                         if let Some(view) = this.hash_mut() {

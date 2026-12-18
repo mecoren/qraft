@@ -212,7 +212,7 @@ impl YamlFormatterView {
         if let Some(loc) = &self.error_loc {
             actions.push(
                 div()
-                    .text_size(px(10.))
+                    .text_size(px(12.))
                     .text_color(cx.theme().danger)
                     .child(loc.clone())
                     .into_any_element(),
@@ -221,7 +221,7 @@ impl YamlFormatterView {
         if let Some(stats) = &self.stats {
             actions.push(
                 div()
-                    .text_size(px(10.))
+                    .text_size(px(12.))
                     .text_color(cx.theme().muted_foreground)
                     .child(stats.clone())
                     .into_any_element(),

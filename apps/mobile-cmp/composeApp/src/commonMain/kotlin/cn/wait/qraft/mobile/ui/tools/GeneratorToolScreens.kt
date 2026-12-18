@@ -1,5 +1,6 @@
 package cn.wait.qraft.mobile.ui.tools
 
+import cn.wait.qraft.mobile.ui.theme.Linear
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,9 +31,8 @@ import cn.wait.qraft.mobile.core.engines.hmacHex
 import cn.wait.qraft.mobile.core.engines.nowMillis
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import kotlinx.coroutines.delay
-import top.yukonga.miuix.kmp.basic.Switch
+import cn.wait.qraft.mobile.ui.components.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun HashToolScreen() {
@@ -50,10 +50,7 @@ fun HashToolScreen() {
     }
     ToolConfig {
         ConfigLine(tr("输出", "Output")) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("大写", "Uppercase"), fontSize = 12.sp)
-                Switch(checked = uppercase, onCheckedChange = { uppercase = it })
-            }
+            ToggleLine(tr("大写", "Uppercase"), uppercase) { uppercase = it }
         }
     }
     LabeledField(
@@ -112,10 +109,7 @@ fun LoremToolScreen() {
             OptionChips(listOf("2", "3", "4", "6"), sentences, onSelect = { sentences = it })
         }
         ConfigLine(tr("选项", "Options")) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("以 Lorem 开头", "Start with Lorem"), fontSize = 12.sp)
-                Switch(checked = startWithLorem, onCheckedChange = { startWithLorem = it })
-            }
+            ToggleLine(tr("以 Lorem 开头", "Start with Lorem"), startWithLorem) { startWithLorem = it }
         }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -177,7 +171,7 @@ fun PasswordToolScreen() {
         PrimaryButton(tr("重新生成", "Regenerate"), generate)
         cn.wait.qraft.mobile.ui.components.SmallPill(
             PasswordEngine.strength(lengths[length], (26 + 26 + 10 + 24).coerceAtLeast(1)),
-            MiuixTheme.colorScheme.primary,
+            Linear.AccentInk,
         )
     }
     Spacer(Modifier.height(12.dp))
@@ -196,10 +190,7 @@ fun PasswordToolScreen() {
 
 @Composable
 private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 12.sp)
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
+    ToggleLine(label = label, checked = checked, onChange = onChange)
 }
 
 @Composable
@@ -380,16 +371,14 @@ private fun QraftCardLargeCode(code: String, remaining: Int?) {
             Column(Modifier.weight(1f)) {
                 Text(
                     text = code.chunked(3).joinToString(" "),
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    letterSpacing = 2.sp,
+                    style = Linear.Stat,
+                    color = Linear.Ink,
                 )
                 if (remaining != null) {
                     Text(
                         tr("剩余 $remaining 秒", "$remaining seconds left"),
-                        fontSize = 11.sp,
-                        color = MiuixTheme.colorScheme.onBackgroundVariant,
+                        fontSize = 12.sp,
+                        color = Linear.Ink2,
                     )
                 }
             }

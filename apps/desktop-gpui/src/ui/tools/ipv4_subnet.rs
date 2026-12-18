@@ -354,9 +354,9 @@ impl Ipv4SubnetView {
                                 .items_center()
                                 .justify_center()
                                 .size(px(18.))
-                                .rounded(px(4.))
+                                .rounded(px(6.))
                                 .cursor_pointer()
-                                .hover(move |style| style.bg(theme.secondary))
+                                .hover(move |style| style.bg(theme.accent))
                                 .on_click(cx.listener(move |_: &mut ToolView, _, _, cx| {
                                     crate::ui::toast_bus::copy(copy_line.clone(), cx);
                                 }))

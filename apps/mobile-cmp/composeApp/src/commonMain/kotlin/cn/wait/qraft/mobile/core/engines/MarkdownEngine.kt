@@ -93,7 +93,7 @@ object MarkdownEngine {
 
     fun renderHtml(markdown: String): String = buildString {
         append("<!doctype html>\n<html lang=\"zh-CN\">\n<head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Qraft Markdown</title>\n")
-        append("<style>body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.7;color:#1c1c1e}code,pre{font-family:ui-monospace,Consolas,monospace;background:#f2f2f7;border-radius:8px}pre{padding:14px;overflow:auto}blockquote{border-left:3px solid #3D6AF2;margin:0;padding-left:16px;color:#555}img{max-width:100%}</style></head><body>\n")
+        append("<style>body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.7;color:#1C1C1F;background:#F7F8FA}code,pre{font-family:ui-monospace,Consolas,monospace;background:#EFF0F3;color:#1C1C1F;border-radius:6px}pre{padding:14px;overflow:auto}blockquote{border-left:3px solid #5E6AD2;margin:0;padding-left:16px;color:#5E5F67}a{color:#4F5BC4}img{max-width:100%}</style></head><body>\n")
         parse(markdown).forEach { block ->
             when (block) {
                 is MdBlock.Heading -> append("<h${block.level}>${inlineHtml(block.text)}</h${block.level}>\n")

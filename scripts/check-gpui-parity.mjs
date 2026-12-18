@@ -235,14 +235,14 @@ check('交互动效契约', () => {
     if (!motion.includes(marker)) throw new Error(`motion.rs 缺少：${marker}`);
   }
 
-  for (const marker of ['pub fn card_shadow_at(', 'pub fn mix_color(']) {
+  for (const marker of ['fn card_shadow_at(', 'pub fn mix_color(']) {
     if (!theme.includes(marker)) throw new Error(`theme 缺少：${marker}`);
   }
 
   for (const marker of [
-    'shell.card_hover_value(id)',
     'set_hovered_card(id, entry.icon, *hovered, cx)',
-    'card_shadow_at(card, hover)',
+    'hover_bg = theme.accent',
+    'hover(move |style| style.bg(hover_bg))',
   ]) {
     if (!card.includes(marker)) throw new Error(`tool_card.rs 缺少：${marker}`);
   }
@@ -255,7 +255,7 @@ check('交互动效契约', () => {
     if (!shell.includes(marker)) throw new Error(`shell.rs 缺少：${marker}`);
   }
 
-  return '工具卡 200ms 过渡 + 阴影端点插值 + Content 按需刷新';
+  return '工具行 hover 5% 填充 + 扁平表面（Linear）+ Content 按需刷新';
 });
 
 check('图标动效契约', () => {

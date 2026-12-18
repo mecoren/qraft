@@ -689,7 +689,7 @@ impl RowPalette {
             success: theme.success,
             border: theme.border,
             accent: theme.primary,
-            highlight_bg: theme.primary.opacity(0.1),
+            highlight_bg: theme.sidebar_accent,
             mono: theme.mono_font_family.clone(),
         }
     }
@@ -764,7 +764,7 @@ fn render_cell(cell: Option<&DiffCell>, background: Hsla, palette: &RowPalette) 
                     .flex_shrink_0()
                     .pr(px(6.))
                     .text_right()
-                    .text_size(px(10.))
+                    .text_size(px(12.))
                     .font_family(palette.mono.clone())
                     .text_color(gutter_color)
                     .child(cell.line_no.to_string()),

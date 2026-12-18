@@ -209,7 +209,7 @@ fn panel(
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(12.))
+        .rounded(px(14.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)
@@ -360,9 +360,9 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                         .items_center()
                         .h(px(18.))
                         .px(px(6.))
-                        .rounded(px(4.))
+                        .rounded(px(6.))
                         .bg(theme.muted)
-                        .text_size(px(10.))
+                        .text_size(px(11.))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, &category_key)),
                 );
@@ -462,9 +462,9 @@ fn command_palette(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                             .items_center()
                             .h(px(18.))
                             .px(px(6.))
-                            .rounded(px(4.))
+                            .rounded(px(6.))
                             .bg(theme.muted)
-                            .text_size(px(10.))
+                            .text_size(px(11.))
                             .text_color(theme.muted_foreground)
                             .child(i18n::t(lang, &category_key)),
                     ),

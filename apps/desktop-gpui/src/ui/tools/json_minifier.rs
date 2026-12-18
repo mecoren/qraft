@@ -1265,7 +1265,7 @@ fn transform_group(
         .items_center()
         .h(px(22.))
         .overflow_hidden()
-        .rounded(px(4.))
+        .rounded(px(6.))
         .border_1()
         .border_color(theme.border);
     for (index, transform) in group.iter().enumerate() {
@@ -1276,7 +1276,7 @@ fn transform_group(
             .items_center()
             .h_full()
             .px(px(8.))
-            .text_size(px(11.))
+            .text_size(px(12.))
             .when(index > 0, |this| {
                 this.border_l_1().border_color(theme.border)
             })
@@ -1459,7 +1459,7 @@ fn config_section_with_more(
                         .justify_center()
                         .w(px(20.))
                         .h(px(20.))
-                        .rounded(px(4.))
+                        .rounded(px(6.))
                         .cursor_pointer()
                         .text_color(theme.muted_foreground)
                         .hover(move |style| style.bg(theme.accent).text_color(theme.foreground))
@@ -2192,7 +2192,7 @@ impl TextProcessorView {
                     .border_color(theme.border)
                     .px(px(8.))
                     .py(px(2.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(status.clone()),
             );

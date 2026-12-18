@@ -36,6 +36,14 @@
 > Office 虚拟列表消除滚动整树重建警告。测试 **483 passed / 2 ignored**；release 产物与复验读数见
 > `prd/rune-migration/34-round41-verification.md`。
 
+> **第 43 轮追加（2026-12-18）**：desktop-rune 升级到上游 `dev` 最新快照 `3132d20`（会话初 `78e03cdc`，收尾时上游再推进 114 提交后续升；接续 `1482c1f`：`rune-host`
+> 抽取、`rune-kit` gutter markers、DX12 命令池/错误上报、布局滚动容器 min-content 宽度修复、文本 wrap-cache 性能等），并在 main 入口接入
+> `rune::is_headless()`（无头验证绕过单实例锁）；主窗口与 popout 改走不透明 CPU-first（`CpuFirst::Only`）以规避新版 DX12 合成路径在 AMD 驱动上触发后台线程空转（GPU 路径 idle CPU ~100%）；Markdown 工作区补齐多文档标签
+> （固定/重命名/中键关闭/脏关闭三选确认/标签跨启动持久化）、源码·分屏·预览三视图、五套预览主题、大纲导航与
+> 定位、统一状态栏、富文本/HTML 源码复制与安全导出、`Ctrl+N/W/Tab/Shift+S`；源码编辑器迁至 `CodeEditor` 固定视口
+> 滚动并修复长文溢出。测试 **491 passed / 2 ignored**（+7 新增用例）；46 工具/52 场景无头渲染全通过。编辑器
+> Minimap/吸顶/缩进参考线仍受上游 `CodeEditor` 绘制钩子限制；详见 `prd/rune-migration/36-round43-verification.md`。
+
 ## 0. 结论先行
 
 | 维度 | Tauri | GPUI | Rune | 判定 |
@@ -129,7 +137,7 @@
 
 | # | 子项 | Tauri | GPUI | Rune | 评分依据（项目证据 + 官方文档） | 证据 |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| U1 | 主题与视觉 token | **10** | 9 | 8 | Tauri：7 套 OKLCH palettes + `data-palette` + Custom 主题；GPUI：生成 7 palettes、2342 keys、Custom accent/字体；Rune：7 套主题卡 + Mica + 字体字重 + Custom 8 色强调色预设（实时生效并持久化，无自由取色）。 | A/B |
+| U1 | 主题与视觉 token | **10** | 9 | 8 | Tauri：7 套 OKLCH palettes + `data-palette` + Custom 主题；GPUI：生成 7 palettes、2342 keys、Custom accent/字体；Rune：7 套主题卡 + 不透明 CPU-first（Mica 因 AMD 驱动空转暂回退）+ 字体字重 + Custom 8 色强调色预设（实时生效并持久化，无自由取色）。 | A/B |
 | U2 | 壳层交互 | **10** | 9 | 9 | Tauri：五页 + 命令面板 + 全局搜索 + popout + 快捷键 + 剪贴板检测；GPUI：同五页与 popout，`state/shared.rs` 有 popout 关闭回写钩子；Rune：五页/面板/搜索/popout 齐全，popout 用 `SYNC_SLOT` 80ms 状态槽实时同步并回写关闭态（P1-2 DONE），菜单键盘/快捷键走 rune-kit。 | A/B |
 | U3 | 富内容渲染 | **10** | 7 | 7 | Tauri：TipTap WYSIWYG + pdf.js 表单/标注 + Office 版式 + Mermaid/KaTeX；GPUI：PDF 连续多页虚拟化 + 表单/标注/提取/合并、Mermaid/KaTeX、白名单内联 HTML，但 Office 不还原版式、无 WYSIWYG；Rune：PDF 页面位图/共享表单与标注（含签名域只读、页码范围提取/合并）、Mermaid/KaTeX、白名单内联 HTML 转换；Office 网格 2000 行 × 100 列虚拟化、可编辑但不还原版式，无 WYSIWYG。 | A/B |
 | U4 | 编辑器体验 | **10** | 7 | 6 | Tauri：Monaco + ts/css/html 语言 worker + Minimap + 吸顶 + 折叠 + 多光标；GPUI：语法高亮/多光标/折叠/查找替换/词级补全/hover/Minimap/吸顶/括号配对着色/>20MB 只读，无 LSP 语义补全；Rune：多标签/语法高亮/多光标/查找替换/编码/大文件，无 LSP/Minimap/缩进参考线，查找条非 Monaco 级。 | A/B |
@@ -138,7 +146,7 @@
 | F1 | 工具注册/目录一致 | **10** | 10 | 10 | 三壳均 46/46；`check-gpui-parity`、`check-rune-parity`、`tool-catalog.ts` 一致。F1 是门槛项，不构成差异。 | A |
 | F2 | 工具能力深度 | **10** | 7 | 6 | Tauri 为完整参考；GPUI 台账 1267 行：已实现 712 / 降级 399 / 砍掉 156，其中工具行 619：已实现 359 / 降级 253 / 砍掉 7（42.0% 子能力降级/砍掉）；Rune 46 工具可用，PDF/JSON/正则等已与 GPUI 共享真源，但 Office 版式、Markdown WYSIWYG、编辑器 LSP/Minimap 等仍为边界。 | A/B |
 | F3 | 文件/文档工作流 | **10** | 8 | 8 | Tauri：PDF 表单/标注/提取/合并 + Office 版式 + >20MB 大文件 + 40 扩展名关联；GPUI：同 PDF 能力（含签名域只读）+ 多文档标签 + docx 段落编辑/xlsx 单元格编辑导出，缺版式；Rune：与 GPUI 共享 PDF 表单/标注/提取/合并/页码范围实现（含签名域只读、只写变更域、逐域错误）+ 第 39 轮多文档标签/脏关闭确认/合并全部/提取新标签 + Office 网格/段落写回 + 工作表截断只读 + >20MB 大文件只读视图 + 40 扩展名关联，缺版式。 | A/B |
-| F4 | 系统集成 | **10** | 8 | 7 | Tauri：更新器 + minisign + 40 HKCU 关联 + 单实例 + 窗口态；GPUI：复用 Tauri `latest.json` + NSIS 验签、40 关联、单实例、窗口态，未签名；Rune：下载/验签/安装官方包、40 关联、Mica、窗口态，未签名、仅 Windows。签名/公证是三者共同外部阻塞，不计相对分差。 | A/B |
+| F4 | 系统集成 | **10** | 8 | 7 | Tauri：更新器 + minisign + 40 HKCU 关联 + 单实例 + 窗口态；GPUI：复用 Tauri `latest.json` + NSIS 验签、40 关联、单实例、窗口态，未签名；Rune：下载/验签/安装官方包、40 关联、不透明 CPU-first 窗口、窗口态，未签名、仅 Windows。签名/公证是三者共同外部阻塞，不计相对分差。 | A/B |
 | F5 | 持久化/数据兼容 | **10** | 8 | 7 | Tauri：`config.json` + `history.jsonl` + localStorage 已发布契约；GPUI：首次从 Tauri localStorage/config 导入，之后 `prefs.json`；Rune：独立 `%APPDATA%\cn.wait.qraft.rune`，支持跨壳只读导入，history 同字段，但不双向。 | A/B |
 | F6 | i18n/文档覆盖 | **10** | 8 | 8 | Tauri：2342 keys + en sweep + 双更新日志；GPUI：2342 keys/生成目录/关于（第 32 轮复跑生成物一致 18/18）；Rune：46 工具双语 + 生成物一致（第 37 轮 release 23/23）+ 双更新日志。 | A/B |
 | P1 | 冷启动可用 | **10** | 7 | 5 | Tauri 164ms（热缓存，进程→主窗口）；GPUI 298ms 外部可见/249ms 首帧；Rune 331–379ms 应用内首帧，64–81ms 只是进程→窗口。 | B |
@@ -160,7 +168,7 @@
 
 **Rune：壳层/主题“接近对齐”，富内容/编辑器/可访问性仍有结构差距。**
 
-- 对齐：7 套主题卡 + 8 色自定义强调色、Mica、字体字重、五页壳层、命令面板、全局搜索、popout（80ms 状态槽）、167ms 侧栏动画、共享 PDF 表单/标注（含签名域只读、页码范围提取）、Markdown Mermaid/KaTeX 与白名单内联 HTML 转换、Office 2000 行 × 100 列虚拟化网格。
+- 对齐：7 套主题卡 + 8 色自定义强调色、不透明 CPU-first 表面（Mica 暂回退）、字体字重、五页壳层、命令面板、全局搜索、popout（80ms 状态槽）、167ms 侧栏动画、共享 PDF 表单/标注（含签名域只读、页码范围提取）、Markdown Mermaid/KaTeX 与白名单内联 HTML 转换、Office 2000 行 × 100 列虚拟化网格。
 - 落后：Office 不还原版式；Markdown 无 WYSIWYG；编辑器无 LSP/Minimap/缩进参考线，查找条非 Monaco 级；Accessibility 有 role/label 但未 NVDA/IME 实测；浮层已补模态焦点陷阱、Esc 关闭与焦点归还（第 38 轮），Toast 退场生命周期与拖拽反馈等剩余工艺项仍在收口。
 - 结论：**壳层视觉接近 Tauri，但“UI 表现力”不能只看壳层；富内容与编辑器仍是明显短板。**
 

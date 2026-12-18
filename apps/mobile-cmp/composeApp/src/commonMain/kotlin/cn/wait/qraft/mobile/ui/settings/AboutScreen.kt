@@ -1,6 +1,7 @@
 package cn.wait.qraft.mobile.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,117 +12,114 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.AppInfo
 import cn.wait.qraft.mobile.core.QraftState
 import cn.wait.qraft.mobile.core.Strings
-import cn.wait.qraft.mobile.ui.components.ConfigCard
+import cn.wait.qraft.mobile.ui.components.DividerLine
 import cn.wait.qraft.mobile.ui.components.PageTopBar
 import cn.wait.qraft.mobile.ui.components.QraftCard
-import cn.wait.qraft.mobile.ui.components.SectionHeader
-import cn.wait.qraft.mobile.ui.theme.QraftBrand
+import cn.wait.qraft.mobile.ui.theme.Linear
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun AboutScreen(state: QraftState, strings: Strings) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(Linear.Canvas)) {
         PageTopBar(
-            title = strings.t("关于 Qraft", "About Qraft"),
+            title = strings.t("关于", "About"),
             onBack = { state.back() },
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(start = Linear.Gutter, end = Linear.Gutter, top = 8.dp, bottom = 28.dp),
         ) {
             item {
-                QraftCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(QraftBrand, QraftBrand.copy(alpha = 0.58f)),
-                                    ),
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("Q", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Column(Modifier.padding(start = 14.dp)) {
-                            Text("Qraft", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                strings.t(
-                                    "本地优先的开发者工具箱",
-                                    "A local-first developer toolbox",
-                                ),
-                                fontSize = 12.sp,
-                                color = MiuixTheme.colorScheme.onBackgroundVariant,
-                            )
-                            Text(
-                                strings.t(
-                                    "版本 ${AppInfo.VERSION_NAME} (${AppInfo.VERSION_CODE})",
-                                    "Version ${AppInfo.VERSION_NAME} (${AppInfo.VERSION_CODE})",
-                                ),
-                                fontSize = 11.sp,
-                                color = MiuixTheme.colorScheme.onBackgroundVariant,
-                            )
-                        }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(Linear.RowIconShape)
+                            .background(Linear.Surface2)
+                            .border(1.dp, Linear.Hairline, Linear.RowIconShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Q", style = Linear.Title, color = Linear.Ink)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Qraft", style = Linear.PageTitle, color = Linear.Ink)
+                        Text(
+                            strings.t("本地优先的开发者工具箱", "A local-first developer toolbox"),
+                            style = Linear.Subtitle,
+                            color = Linear.Ink2,
+                        )
+                        Text(
+                            strings.t(
+                                "版本 ${AppInfo.VERSION_NAME} (${AppInfo.VERSION_CODE})",
+                                "Version ${AppInfo.VERSION_NAME} (${AppInfo.VERSION_CODE})",
+                            ),
+                            style = Linear.MetaSmall,
+                            color = Linear.Ink3,
+                        )
                     }
                 }
             }
 
             item {
-                SectionHeader(
-                    title = strings.t("设计原则", "Design principles"),
-                    subtitle = strings.t("与桌面端一致", "Shared with the desktop app"),
-                )
-            }
-            item {
-                QraftCard {
-                    PrincipleRow("01", strings.t("本地优先", "Local-first"), strings.t("无遥测、无账号，数据不离开设备", "No telemetry, no account, data stays on device"))
-                    PrincipleRow("02", strings.t("纯函数工具引擎", "Pure tool engines"), strings.t("相同输入得到相同输出，便于测试与复现", "Same input, same output — testable and reproducible"))
-                    PrincipleRow("03", strings.t("双语与无障碍", "Bilingual & accessible"), strings.t("中文为源语言，英文同步维护", "Chinese source, English kept in sync"))
+                AboutSectionLabel(strings.t("设计原则", "Design principles"))
+                Column(Modifier.fillMaxWidth()) {
+                    PrincipleRow(
+                        "01",
+                        strings.t("本地优先", "Local-first"),
+                        strings.t("无遥测、无账号，数据不离开设备", "No telemetry, no account, data stays on device"),
+                    )
+                    DividerLine()
+                    PrincipleRow(
+                        "02",
+                        strings.t("纯函数工具引擎", "Pure tool engines"),
+                        strings.t("相同输入得到相同输出，便于测试与复现", "Same input, same output — testable and reproducible"),
+                    )
+                    DividerLine()
+                    PrincipleRow(
+                        "03",
+                        strings.t("双语与无障碍", "Bilingual & accessible"),
+                        strings.t("中文为源语言，英文同步维护", "Chinese source, English kept in sync"),
+                    )
                 }
             }
 
             item {
-                SectionHeader(
-                    title = strings.t("开源许可", "Open source licenses"),
-                    subtitle = strings.t("本应用站在这些项目之上", "Built on these projects"),
-                )
-            }
-            item {
-                ConfigCard(strings.t("依赖", "Dependencies")) {
+                AboutSectionLabel(strings.t("开源许可", "Open source licenses"))
+                Column(Modifier.fillMaxWidth()) {
                     LicenseRow("Compose Multiplatform", "JetBrains · Apache-2.0")
+                    DividerLine()
                     LicenseRow("Miuix", "compose-miuix-ui · Apache-2.0")
+                    DividerLine()
                     LicenseRow("SaltUI", "Moriafly · Apache-2.0")
+                    DividerLine()
                     LicenseRow("Kotlin & kotlinx", "JetBrains · Apache-2.0")
                 }
             }
 
             item {
-                QraftCard {
+                QraftCard(
+                    modifier = Modifier.fillMaxWidth().padding(top = Linear.GroupGap),
+                    contentPadding = PaddingValues(14.dp),
+                ) {
                     Text(
                         text = strings.t(
                             "Qraft 不会上传你的文本、图片或文件。唯一的联网能力是用户主动发起的 IP 归属地查询，域名白名单与桌面端一致。",
                             "Qraft never uploads your text, images or files. The only network feature is an IP geolocation lookup you explicitly trigger, using the same domain allowlist as the desktop app.",
                         ),
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        color = MiuixTheme.colorScheme.onBackgroundVariant,
+                        style = Linear.Subtitle,
+                        color = Linear.Ink2,
                     )
                 }
             }
@@ -130,26 +128,42 @@ fun AboutScreen(state: QraftState, strings: Strings) {
 }
 
 @Composable
+private fun AboutSectionLabel(text: String) {
+    Text(
+        text = text,
+        style = Linear.Meta,
+        color = Linear.Ink3,
+        modifier = Modifier.padding(top = Linear.GroupGap, bottom = 6.dp),
+    )
+}
+
+@Composable
 private fun PrincipleRow(index: String, title: String, body: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = Linear.RowV),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Text(
             text = index,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = QraftBrand,
-            modifier = Modifier.padding(end = 10.dp, top = 2.dp),
+            style = Linear.Code,
+            color = Linear.Ink3,
+            modifier = Modifier.padding(top = 3.dp),
         )
-        Column {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(body, fontSize = 11.sp, lineHeight = 16.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = Linear.Title, color = Linear.Ink)
+            Text(body, style = Linear.Subtitle, color = Linear.Ink2)
         }
     }
 }
 
 @Composable
 private fun LicenseRow(name: String, license: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(name, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        Text(license, fontSize = 11.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = Linear.RowV),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(name, style = Linear.Body, color = Linear.Ink, modifier = Modifier.weight(1f))
+        Text(license, style = Linear.MetaSmall, color = Linear.Ink3)
     }
 }

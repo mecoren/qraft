@@ -261,17 +261,17 @@ fn report_body(report: &KeyReport, lang: Lang, cx: &Context<ToolView>) -> AnyEle
                 div()
                     .px(px(6.))
                     .py(px(2.))
-                    .rounded(px(4.))
+                    .rounded(px(6.))
                     .border_1()
                     .border_color(theme.border)
                     .bg(theme.popover)
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.foreground)
                     .child(i18n::t(lang, report.kind.i18n_key())),
             )
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(format!("{} · {} bits", report.algorithm, report.key_size)),
             ),
@@ -423,7 +423,7 @@ fn field_row(label: &str, value: &str, mono: bool, cx: &gpui::App) -> AnyElement
     let value_element = if mono {
         value_element
             .font_family(theme.mono_font_family.clone())
-            .text_size(px(11.))
+            .text_size(px(12.))
     } else {
         value_element
     };
@@ -436,7 +436,7 @@ fn field_row(label: &str, value: &str, mono: bool, cx: &gpui::App) -> AnyElement
             div()
                 .w(px(96.))
                 .flex_shrink_0()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(label.to_string()),
         )
@@ -455,7 +455,7 @@ fn fingerprint_row(
     let value_element = div()
         .flex_1()
         .min_w_0()
-        .text_size(px(11.))
+        .text_size(px(12.))
         .font_family(theme.mono_font_family.clone())
         .text_color(theme.foreground)
         .child(value.to_string());
@@ -468,7 +468,7 @@ fn fingerprint_row(
             div()
                 .w(px(96.))
                 .flex_shrink_0()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(label.to_string()),
         )

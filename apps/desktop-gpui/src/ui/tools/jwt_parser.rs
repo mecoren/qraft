@@ -385,7 +385,7 @@ impl JwtParserView {
                     .border_color(color)
                     .px(px(8.))
                     .py(px(1.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(color)
                     .child(i18n::t(lang, key)),
             );
@@ -394,7 +394,7 @@ impl JwtParserView {
             has_content = true;
             row = row.child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t_with(
                         lang,
@@ -407,7 +407,7 @@ impl JwtParserView {
             has_content = true;
             row = row.child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t_with(
                         lang,

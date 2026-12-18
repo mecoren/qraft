@@ -21,8 +21,6 @@ pub mod tree_dialog;
 pub mod update_modal;
 pub mod welcome;
 
-use std::sync::atomic::{AtomicU16, Ordering};
-
 use rune::{Color, El, Icon, Spring, TextStyle};
 
 use crate::theme::Theme;
@@ -40,28 +38,11 @@ pub const CAPTION_WIDTH: f32 = 46.0;
 /// 三段窗控总宽。
 pub const CAPTION_INSET: f32 = CAPTION_WIDTH * 3.0;
 
-/// 全局字重档位（300–700），由 `QraftApp::prefs.font_weight` 每帧同步。
-static FONT_WEIGHT: AtomicU16 = AtomicU16::new(400);
-
-/// 设置界面字重；映射到 `TextStyle` 的基准偏移。
-pub fn set_font_weight(weight: &str) {
-    let value = match weight {
-        "light" => 300,
-        "medium" => 500,
-        "semibold" => 600,
-        "bold" => 700,
-        _ => 400,
-    };
-    FONT_WEIGHT.store(value, Ordering::Relaxed);
-}
-
-fn weighted(base: f32) -> f32 {
-    let target = f32::from(FONT_WEIGHT.load(Ordering::Relaxed));
-    (base + target - 400.0).clamp(200.0, 900.0)
-}
+/// 旧设置字段兼容入口：Linear 类型尺度固定，不再按用户字重档位偏移。
+pub fn set_font_weight(_weight: &str) {}
 
 fn text_style(size: f32, weight: f32, line_height: f32) -> TextStyle {
-    TextStyle::new(size, weighted(weight)).lh(line_height)
+    TextStyle::new(size, weight).lh(line_height)
 }
 
 /// 全局悬浮提示外观：与 Tauri `TooltipContent`（实心 `bg-popover` / `border` /
@@ -76,37 +57,51 @@ pub fn help_look(theme: &Theme) -> rune::HelpLook {
         .ink(theme.foreground)
         .ring(1.0, theme.border)
         .radius(6.0)
-        .padding(12.0, 6.0)
-        .font(TextStyle::new(12.0, 400.0).lh(16.0))
+        .padding(10.0, 6.0)
+        .font(small())
         .max_width(Some(396.0))
         .gap(6.0)
         .on_focus(true)
 }
 
-/// 常用字号/字重（与 Tauri Tailwind 档位对齐）；字重跟随设置偏移。
+/// Linear 排版层级：page-title 26 medium / -0.4 tracking；title 15 semibold；
+/// body 15 regular 行距 +5；meta 12–13 medium；code 11 mono（仅 ASCII）。
 pub fn hero() -> TextStyle {
-    text_style(26.0, 700.0, 36.4)
+    text_style(26.0, 500.0, 32.0).tracking(-0.4)
+}
+/// 一屏一个的大数字：40–44 medium + 表格数字。
+#[allow(dead_code)]
+pub fn stat() -> TextStyle {
+    text_style(42.0, 500.0, 48.0).features("'tnum' 1")
 }
 pub fn h2() -> TextStyle {
-    text_style(16.0, 600.0, 22.4)
+    text_style(15.0, 600.0, 20.0)
 }
 pub fn title() -> TextStyle {
-    text_style(14.0, 600.0, 19.6)
+    text_style(15.0, 600.0, 20.0)
 }
 pub fn body() -> TextStyle {
-    text_style(13.0, 400.0, 18.2)
+    text_style(15.0, 400.0, 20.0)
+}
+/// 列表行副标题：14 regular · 行距 +5。
+pub fn subtitle() -> TextStyle {
+    text_style(14.0, 400.0, 19.0)
 }
 pub fn body_medium() -> TextStyle {
-    text_style(13.0, 500.0, 18.2)
+    text_style(15.0, 500.0, 20.0)
 }
 pub fn label() -> TextStyle {
-    text_style(12.0, 500.0, 16.8)
+    text_style(13.0, 500.0, 18.0)
 }
 pub fn small() -> TextStyle {
-    text_style(11.5, 400.0, 16.1)
+    text_style(12.0, 400.0, 16.0)
 }
 pub fn small_medium() -> TextStyle {
-    text_style(11.5, 500.0, 16.1)
+    text_style(12.0, 500.0, 16.0)
+}
+/// SF Mono 11：只用于纯 ASCII 编号、轴刻度与短标识。
+pub fn code() -> TextStyle {
+    text_style(11.0, 400.0, 16.0).mono()
 }
 
 /// 图标元素。
@@ -118,22 +113,18 @@ pub fn glyph(icon: &'static Icon, size: f32, color: Color) -> El {
 pub fn icon_box(icon: &'static Icon, size: f32, glyph_size: f32, bg: Color, fg: Color) -> El {
     rune::el()
         .size(size, size)
-        .radius(size * 0.24)
+        .radius(7.0)
         .center()
         .fill(bg)
         .child(glyph(icon, glyph_size, fg))
 }
 
-/// 卡片表面：填充、1px 边框、圆角与 `--shadow-card`。
-pub fn card(theme: &Theme, radius: f32) -> El {
-    let mut el = rune::col()
-        .radius(radius)
+/// 数据面板：surface-1、14pt 圆角、7% 发丝描边；扁平无投影。
+pub fn card(theme: &Theme, _radius: f32) -> El {
+    rune::col()
+        .radius(14.0)
         .fill(theme.card)
-        .border(1.0, theme.border);
-    for shadow in theme.card_shadow() {
-        el = el.box_shadow(shadow);
-    }
-    el
+        .border(1.0, theme.border)
 }
 
 /// 普通可交互行的 hover/press 反馈（不改变布局）。
@@ -147,22 +138,22 @@ pub fn interactive_row(el: El, theme: &Theme, radius: f32) -> El {
 /// 只读键帽。
 pub fn keycap(label: &str, theme: &Theme) -> El {
     rune::el()
-        .h(18.0)
+        .h(20.0)
         .px(5.0)
         .center()
-        .radius(4.0)
-        .fill(theme.muted)
+        .radius(6.0)
+        .fill(theme.secondary)
         .border(1.0, theme.border)
         .child(
             rune::text(label.to_string())
-                .font(TextStyle::new(10.5, 500.0))
+                .font(code())
                 .color(theme.muted_foreground),
         )
 }
 
 /// 工具/页面是否处于激活态的高亮底色。
-pub fn active_fill(theme: &Theme) -> Color {
-    theme.primary.alpha(if theme.light { 0.1 } else { 0.16 })
+pub fn active_fill(_theme: &Theme) -> Color {
+    Color::WHITE.alpha(0.08)
 }
 
 /// 统一滚动条：Qraft CSS 口径（10px 槽 / 6px 拇指 / 2px 透明边框 / 最短 28px），
@@ -179,8 +170,8 @@ pub fn scroll_style(kit: &rune_kit::Kit, theme: &Theme) -> rune_kit::ScrollBarSt
 }
 
 /// 统一的浮层遮罩。
-pub fn scrim(theme: &Theme) -> Color {
-    Color::BLACK.alpha(if theme.light { 0.28 } else { 0.45 })
+pub fn scrim(_theme: &Theme) -> Color {
+    Color::BLACK.alpha(0.45)
 }
 
 #[cfg(test)]

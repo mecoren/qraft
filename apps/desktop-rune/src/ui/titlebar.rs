@@ -4,7 +4,7 @@
 //! 「文件 / 视图」菜单；中段标题绝对居中；Windows 窗控由 rune 绘制，
 //! 视图用 `chrome_insets` 让位。
 
-use rune::{Cx, El, TextStyle, Tx, col, row};
+use rune::{Cx, El, Tx, col, row};
 use rune_kit::{Kit, Menu, MenuItem};
 
 use crate::app::{Page, QraftApp, TitlebarMenu};
@@ -12,7 +12,7 @@ use crate::catalog;
 use crate::catalog::icons;
 use crate::i18n::bi;
 use crate::theme::Theme;
-use crate::ui::{CAPTION_INSET, TITLEBAR_HEIGHT, glyph};
+use crate::ui::{self, CAPTION_INSET, TITLEBAR_HEIGHT, glyph};
 
 pub fn render(
     app: &QraftApp,
@@ -35,7 +35,7 @@ pub fn render(
         .child(glyph(&icons::CodeXml, 16.0, theme.foreground))
         .child(
             rune::text("Qraft")
-                .font(TextStyle::new(12.0, 500.0))
+                .font(ui::label())
                 .color(theme.foreground),
         );
 
@@ -49,7 +49,7 @@ pub fn render(
                 .child(glyph(catalog::icon(entry), 16.0, theme.muted_foreground))
                 .child(
                     rune::text(catalog::name(entry, lang).to_string())
-                        .font(TextStyle::new(13.0, 400.0))
+                        .font(ui::label())
                         .color(theme.muted_foreground)
                         .truncate(),
                 )
@@ -77,8 +77,8 @@ pub fn render(
             .press_on_return()
             .size(26.0, 24.0)
             .center()
-            .radius(4.0)
-            .hover(theme.foreground.alpha(0.08))
+            .radius(6.0)
+            .hover(theme.foreground.alpha(0.05))
             .on_press(|app: &mut QraftApp| {
                 if let Some(tool_id) = app.current_tool {
                     app.open_popout(tool_id);
@@ -111,9 +111,9 @@ pub fn render(
                 .h(24.0)
                 .px(8.0)
                 .center()
-                .radius(4.0)
+                .radius(6.0)
                 .cursor(rune::Cursor::Pointer)
-                .hover(theme.foreground.alpha(0.08))
+                .hover(theme.foreground.alpha(0.05))
                 .on_press(move |app: &mut QraftApp| {
                     app.titlebar_menu = if app.titlebar_menu == Some(menu) {
                         None
@@ -123,7 +123,7 @@ pub fn render(
                 })
                 .child(
                     rune::text(label.to_string())
-                        .font(TextStyle::new(12.0, 400.0))
+                        .font(ui::label())
                         .color(theme.muted_foreground),
                 )
         };
@@ -163,7 +163,7 @@ pub fn render(
         .key("titlebar")
         .w_full()
         .h(TITLEBAR_HEIGHT)
-        .fill(theme.surface(theme.sidebar))
+        .fill(theme.background)
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
         .window_drag()
         .child(center)

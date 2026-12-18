@@ -27,7 +27,7 @@ import cn.wait.qraft.mobile.ui.settings.ExtensionsScreen
 import cn.wait.qraft.mobile.ui.settings.SettingsScreen
 import cn.wait.qraft.mobile.ui.theme.QraftTheme
 import cn.wait.qraft.mobile.ui.tools.ToolScreen
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import cn.wait.qraft.mobile.ui.theme.Linear
 
 @Composable
 fun App() {
@@ -42,7 +42,7 @@ fun App() {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MiuixTheme.colorScheme.background)
+                    .background(Linear.Canvas)
                     .windowInsetsPadding(WindowInsets.safeDrawing),
             ) {
                 AnimatedContent(

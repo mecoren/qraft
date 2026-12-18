@@ -3,7 +3,7 @@
 //! 布局契约与 Tauri/GPUI 版一致：配置区在顶部卡片，主区左右分栏可拖拽；
 //! 编辑器卡片 = 26px 标题栏 + 文本区 + 状态栏。
 
-use rune::{El, FileDialogOptions, Key, KeyEvent, LineFill, ScrollSpec, TextStyle, Tx, col, row};
+use rune::{El, FileDialogOptions, Key, KeyEvent, LineFill, ScrollSpec, Tx, col, row};
 use rune_kit::shell::SplitPane;
 use rune_kit::{
     Kit, Menu, MenuEntry, MenuItem, NumberField, Progress, ScrollBar as _, SegmentedControl,
@@ -37,7 +37,7 @@ pub fn render(
     };
     let lang = app.lang;
     if crate::tools::documents::is_document_tool(tool_id) {
-        return crate::ui::documents::render(app, state, theme, kit, lang, cx, height);
+        return crate::ui::documents::render(app, state, theme, kit, lang, cx, height, layers);
     }
     let specs: Vec<fields::FieldSpec> = fields::fields(tool_id)
         .into_iter()
@@ -437,7 +437,7 @@ fn dropzone(
         .items_center()
         .justify_center()
         .border(1.0, theme.border)
-        .radius(8.0)
+        .radius(14.0)
         .child(body)
 }
 
@@ -708,7 +708,7 @@ fn action_button(
         .items_center()
         .gap(4.0)
         .px(6.0)
-        .radius(4.0)
+        .radius(6.0)
         .cursor(rune::Cursor::Pointer)
         .hover(theme.accent)
         .press(theme.accent_foreground.alpha(0.12))
@@ -716,7 +716,7 @@ fn action_button(
         .child(glyph(action.icon, 14.0, theme.muted_foreground))
         .child(
             rune::text(action.label)
-                .font(TextStyle::new(12.0, 500.0))
+                .font(ui::small_medium())
                 .color(theme.muted_foreground),
         )
 }
@@ -738,11 +738,11 @@ fn ghost_action(
         .items_center()
         .gap(4.0)
         .px(6.0)
-        .radius(4.0)
+        .radius(6.0)
         .child(glyph(icon, 14.0, theme.muted_foreground))
         .child(
             rune::text(label.to_string())
-                .font(TextStyle::new(12.0, 500.0))
+                .font(ui::small_medium())
                 .color(theme.muted_foreground),
         );
     if enabled {
@@ -774,11 +774,11 @@ fn ghost_action_tx(
         .items_center()
         .gap(4.0)
         .px(6.0)
-        .radius(4.0)
+        .radius(6.0)
         .child(glyph(icon, 14.0, theme.muted_foreground))
         .child(
             rune::text(label.to_string())
-                .font(TextStyle::new(12.0, 500.0))
+                .font(ui::small_medium())
                 .color(theme.muted_foreground),
         );
     if enabled {
@@ -808,7 +808,7 @@ fn icon_action(
         .help(label.to_string())
         .size(22.0, 20.0)
         .center()
-        .radius(4.0)
+        .radius(6.0)
         .hover(theme.foreground.alpha(0.06))
         .press(theme.foreground.alpha(0.12))
         .on_press(on_press)
@@ -830,7 +830,7 @@ fn icon_action_tx(
         .help(label.to_string())
         .size(22.0, 20.0)
         .center()
-        .radius(4.0)
+        .radius(6.0)
         .hover(theme.foreground.alpha(0.06))
         .press(theme.foreground.alpha(0.12))
         .on_press(on_press)
@@ -848,7 +848,7 @@ fn card_header(title: String, theme: &Theme, actions: El) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
         .child(
             rune::text(title)
-                .font(TextStyle::new(12.0, 500.0))
+                .font(ui::small_medium())
                 .color(theme.foreground)
                 .grow(1.0)
                 .min_w(0.0)
@@ -888,7 +888,7 @@ fn status_bar(stats: tools::EditorStats, theme: &Theme, lang: Lang) -> El {
         .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
         .child(
             rune::text(text)
-                .font(TextStyle::new(12.0, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
         )
 }
@@ -922,13 +922,13 @@ fn status_badge(label: String, theme: &Theme) -> El {
         .h(20.0)
         .px(6.0)
         .center()
-        .radius(3.0)
+        .radius(6.0)
         .hover(theme.foreground.alpha(0.06))
         .press(theme.foreground.alpha(0.12))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(label)
-                .font(TextStyle::new(11.5, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
         )
 }
@@ -1272,7 +1272,7 @@ fn editor_status_bar(
         )
         .child(
             rune::text(summary)
-                .font(TextStyle::new(12.0, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
         )
 }
@@ -1556,7 +1556,7 @@ fn repair_report_bar(report: &str, theme: &Theme, lang: Lang) -> El {
         .child(glyph(&icons::Wrench, 13.0, theme.muted_foreground))
         .child(
             rune::text(report.to_string())
-                .font(TextStyle::new(11.0, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground)
                 .grow(1.0)
                 .min_w(0.0)
@@ -1618,7 +1618,7 @@ fn batch_list(
             .items_center()
             .gap(8.0)
             .px(6.0)
-            .radius(4.0)
+            .radius(6.0)
             .child(
                 rune::text(item.name.clone())
                     .font(ui::small())
@@ -1629,7 +1629,7 @@ fn batch_list(
             )
             .child(
                 rune::text(crate::tools::media::format_bytes(item.input_bytes))
-                    .font(ui::small().mono())
+                    .font(ui::small_medium().features("'tnum' 1"))
                     .color(theme.muted_foreground),
             );
         match item.status {
@@ -1637,8 +1637,8 @@ fn batch_list(
                 line = line
                     .child(
                         rune::text(crate::tools::media::format_bytes(item.output_bytes))
-                            .font(ui::small().mono())
-                            .color(theme.primary),
+                            .font(ui::small_medium().features("'tnum' 1"))
+                            .color(theme.foreground),
                     )
                     .child(icon_action_tx(
                         &icons::Download,
@@ -1772,7 +1772,7 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
             .items_center()
             .gap(6.0)
             .px(8.0)
-            .radius(5.0)
+            .radius(6.0)
             .cursor(rune::Cursor::Pointer)
             .child(
                 rune::text(title)
@@ -2206,7 +2206,7 @@ fn push_json_node(
     row = row
         .child(
             rune::text(name.to_string())
-                .font(TextStyle::new(11.5, 500.0).mono())
+                .font(ui::code())
                 .color(theme.primary),
         )
         .child(
@@ -2219,7 +2219,7 @@ fn push_json_node(
             } else {
                 json_scalar_preview(value, lang)
             })
-            .font(TextStyle::new(11.5, 400.0).mono())
+            .font(ui::code())
             .color(match value {
                 serde_json::Value::String(_) => theme.success,
                 serde_json::Value::Number(_) => theme.warning,
@@ -2388,7 +2388,7 @@ fn compare_output_card(
     if let Some(status) = &state.status {
         actions = actions.child(
             rune::text(status.clone())
-                .font(TextStyle::new(11.5, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
         );
     }
@@ -2428,14 +2428,14 @@ fn compare_output_card(
             }
             item.child(
                 rune::text(no.map_or_else(String::new, |no| no.to_string()))
-                    .font(TextStyle::new(10.5, 400.0).mono())
+                    .font(ui::code())
                     .color(theme.muted_foreground)
                     .w(34.0)
                     .pr(6.0),
             )
             .child(
                 rune::text(text.to_string())
-                    .font(TextStyle::new(11.5, 400.0).mono())
+                    .font(ui::code())
                     .color(theme.foreground)
                     .grow(1.0)
                     .truncate(),
@@ -2473,7 +2473,7 @@ fn compare_output_card(
                 compare.blocks.len(),
                 bi(lang, "处差异", "changes")
             ))
-            .font(TextStyle::new(10.5, 400.0))
+            .font(ui::small())
             .color(theme.muted_foreground),
         );
     col()
@@ -2651,7 +2651,7 @@ fn output_card(
     if let Some(status) = &state.status {
         actions = actions.child(
             rune::text(status.clone())
-                .font(TextStyle::new(11.5, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
         );
     }
@@ -2695,7 +2695,7 @@ fn output_card(
                     rune::el()
                         .w_full()
                         .h(96.0)
-                        .radius(8.0)
+                        .radius(14.0)
                         .fill(color)
                         .border(1.0, theme.border),
                 ),
@@ -2957,7 +2957,7 @@ fn text_chip(label: &str, theme: &Theme, on_press: impl Fn(&mut QraftApp) + 'sta
         .h(22.0)
         .items_center()
         .px(6.0)
-        .radius(4.0)
+        .radius(6.0)
         .border(1.0, theme.input)
         .cursor(rune::Cursor::Pointer)
         .hover(theme.accent)
@@ -2965,7 +2965,7 @@ fn text_chip(label: &str, theme: &Theme, on_press: impl Fn(&mut QraftApp) + 'sta
         .on_press(on_press)
         .child(
             rune::text(label.to_string())
-                .font(TextStyle::new(11.5, 400.0))
+                .font(ui::small())
                 .color(theme.foreground),
         )
 }
@@ -3106,7 +3106,7 @@ fn text_processor_stats(edit: &rune::TextEdit, theme: &Theme, lang: Lang) -> El 
         .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
         .child(
             rune::text(text)
-                .font(TextStyle::new(11.5, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
         )
 }
@@ -3278,7 +3278,7 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &rune::Cx<Qra
             .items_center()
             .gap(6.0)
             .px(6.0)
-            .radius(4.0)
+            .radius(6.0)
             .cursor(rune::Cursor::Pointer)
             .on_secondary_press(move |app: &mut QraftApp, press, _tx: &mut Tx| {
                 app.tab_menu = Some((tab_id, press));
@@ -3477,7 +3477,7 @@ fn folder_section(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                 .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
                 .child(
                     rune::text(bi(lang, "文件夹", "Folders"))
-                        .font(TextStyle::new(10.0, 600.0))
+                        .font(ui::small_medium())
                         .color(theme.muted_foreground)
                         .grow(1.0),
                 )
@@ -3579,7 +3579,7 @@ fn editor_card(
             .items_center()
             .gap(6.0)
             .px(8.0)
-            .radius(5.0)
+            .radius(6.0)
             .cursor(rune::Cursor::Pointer)
             .on_secondary_press(move |app: &mut QraftApp, press, _tx: &mut Tx| {
                 app.tab_menu = Some((tab_id, press));
@@ -3768,7 +3768,7 @@ fn editor_card(
             .h_full()
             .min_h(0.0)
             .w_full()
-            .radius(8.0)
+            .radius(14.0)
             .fill(theme.card)
             .border(1.0, theme.border)
             .child(tabs)
@@ -3781,7 +3781,7 @@ fn editor_card(
                     .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
                     .child(
                         rune::text(breadcrumb)
-                            .font(ui::small().mono())
+                            .font(ui::small())
                             .color(theme.muted_foreground)
                             .truncate(),
                     ),
@@ -3894,7 +3894,7 @@ fn editor_card(
                         .h(24.0)
                         .px(8.0)
                         .center()
-                        .radius(4.0)
+                        .radius(6.0)
                         .fill(theme.muted)
                         .cursor(rune::Cursor::Pointer)
                         .child(
@@ -3911,7 +3911,7 @@ fn editor_card(
                         .h(24.0)
                         .px(8.0)
                         .center()
-                        .radius(4.0)
+                        .radius(6.0)
                         .fill(theme.primary)
                         .cursor(rune::Cursor::Pointer)
                         .child(
@@ -3984,7 +3984,7 @@ fn editor_card(
     let area = rune_kit::CodeEditor::new(&state.input)
         .plain()
         .label("Text")
-        .style(ui::body().mono())
+        .style(rune::TextStyle::new(13.0, 400.0).lh(20.0).mono())
         .width(None)
         .height(content_height.max(160.0))
         .line_numbers(app.prefs.editor_line_numbers && line_count <= 20_000)
@@ -4018,7 +4018,7 @@ fn editor_card(
         .h_full()
         .min_h(0.0)
         .w_full()
-        .radius(8.0)
+        .radius(14.0)
         .fill(theme.card)
         .border(1.0, theme.border)
         .child(tabs)
@@ -4031,7 +4031,7 @@ fn editor_card(
                 .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
                 .child(
                     rune::text(breadcrumb)
-                        .font(ui::small().mono())
+                        .font(ui::small())
                         .color(theme.muted_foreground)
                         .truncate(),
                 ),
@@ -4067,7 +4067,7 @@ fn editor_card(
                         .h(22.0)
                         .px(8.0)
                         .center()
-                        .radius(4.0)
+                        .radius(6.0)
                         .fill(theme.primary)
                         .cursor(rune::Cursor::Pointer)
                         .child(
@@ -4082,7 +4082,7 @@ fn editor_card(
                         .h(22.0)
                         .px(8.0)
                         .center()
-                        .radius(4.0)
+                        .radius(6.0)
                         .fill(theme.muted)
                         .cursor(rune::Cursor::Pointer)
                         .child(
@@ -4202,12 +4202,12 @@ fn find_toggle(
         .h(22.0)
         .px(6.0)
         .center()
-        .radius(4.0)
+        .radius(6.0)
         .fill(if active { theme.accent } else { theme.muted })
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(label.to_string())
-                .font(TextStyle::new(10.5, 500.0))
+                .font(ui::small_medium())
                 .color(if active {
                     theme.accent_foreground
                 } else {

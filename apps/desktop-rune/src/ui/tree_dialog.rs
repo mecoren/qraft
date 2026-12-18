@@ -141,7 +141,7 @@ fn delete_modal(theme: &Theme, path: &std::path::Path, lang: Lang) -> El {
                         )
                         .child(
                             rune::text(name)
-                                .font(ui::small().mono())
+                                .font(ui::small())
                                 .color(theme.muted_foreground)
                                 .truncate(),
                         ),
@@ -215,10 +215,10 @@ fn modal_surface(theme: &Theme, title: String, body: El, lang: Lang) -> El {
     let surface = col()
         .key("tree-dialog")
         .w(380.0)
-        .radius(12.0)
+        .radius(14.0)
         .fill(theme.background)
         .border(1.0, theme.border)
-        .box_shadow(Theme::overlay_shadow())
+        .box_shadow(theme.overlay_shadow())
         .transition(Transition::scale(0.96).combined(Transition::opacity()))
         .transition_motion(
             Curve::tween(0.25, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
@@ -252,7 +252,7 @@ fn modal_surface(theme: &Theme, title: String, body: El, lang: Lang) -> El {
                         .help(bi(lang, "取消", "Cancel"))
                         .size(24.0, 24.0)
                         .center()
-                        .radius(4.0)
+                        .radius(6.0)
                         .hover(theme.foreground.alpha(0.08))
                         .on_press(|app: &mut QraftApp| {
                             crate::tools::editor::cancel_prompt(app);

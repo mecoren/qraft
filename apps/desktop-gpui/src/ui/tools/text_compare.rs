@@ -1947,7 +1947,7 @@ fn render_tab(
                         .items_center()
                         .justify_center()
                         .size(px(16.))
-                        .rounded(px(3.))
+                        .rounded(px(6.))
                         .hover(move |style| style.bg(close_hover_bg))
                         .on_click(cx.listener(
                             move |this: &mut ToolView, _, window, cx| {
@@ -2102,7 +2102,7 @@ fn render_inline(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> 
                                     .text_right()
                                     .pr(px(4.))
                                     .font_family(theme.mono_font_family.clone())
-                                    .text_size(px(10.))
+                                    .text_size(px(12.))
                                     .text_color(theme.muted_foreground)
                                     .child(line.left_no.map_or_else(String::new, |n| n.to_string())),
                             )
@@ -2113,7 +2113,7 @@ fn render_inline(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> 
                                     .text_right()
                                     .pr(px(4.))
                                     .font_family(theme.mono_font_family.clone())
-                                    .text_size(px(10.))
+                                    .text_size(px(12.))
                                     .text_color(theme.muted_foreground)
                                     .child(line.right_no.map_or_else(String::new, |n| n.to_string())),
                             )
@@ -2123,7 +2123,7 @@ fn render_inline(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> 
                                     .w(px(12.))
                                     .text_center()
                                     .font_family(theme.mono_font_family.clone())
-                                    .text_size(px(11.))
+                                    .text_size(px(12.))
                                     .text_color(prefix_color)
                                     .child(line.prefix.to_string()),
                             )
@@ -2133,7 +2133,7 @@ fn render_inline(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> 
                                     .min_w_0()
                                     .truncate()
                                     .font_family(theme.mono_font_family.clone())
-                                    .text_size(px(11.))
+                                    .text_size(px(12.))
                                     .text_color(theme.foreground)
                                     .child(line.text.clone()),
                             )
@@ -2153,7 +2153,7 @@ fn render_inline(view: &TextCompareView, lang: Lang, cx: &Context<ToolView>) -> 
         .border_color(theme.border)
         .px(px(8.))
         .py(px(2.))
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(theme.muted_foreground)
         .child(format!(
             "+{} −{} ={}",
@@ -2265,7 +2265,7 @@ fn render_editors(
         right_actions.push(
             div()
                 .flex_shrink_0()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(stats_text)
                 .into_any_element(),
@@ -2594,7 +2594,7 @@ fn render_close_bar(doc: &CompareDoc, lang: Lang, cx: &Context<ToolView>) -> Any
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, desc_key)),
                 ),
@@ -2692,8 +2692,8 @@ fn notice_bar(message: &str, cx: &App) -> AnyElement {
         .my(px(4.))
         .px(px(8.))
         .py(px(4.))
-        .rounded(px(4.))
-        .text_size(px(11.))
+        .rounded(px(6.))
+        .text_size(px(12.))
         .text_color(theme.muted_foreground)
         .child(message.to_string())
         .into_any_element()
@@ -2723,7 +2723,7 @@ fn option_toggle(
         .h(px(22.))
         .min_w(px(28.))
         .px(px(4.))
-        .rounded(px(4.))
+        .rounded(px(6.))
         .cursor_pointer()
         .text_size(px(12.))
         .text_color(if active {
@@ -2754,7 +2754,7 @@ fn icon_toggle(
         .justify_center()
         .h(px(22.))
         .w(px(24.))
-        .rounded(px(4.))
+        .rounded(px(6.))
         .cursor_pointer()
         .on_click(on_click)
         .hover(move |style| style.bg(colors.hover_bg));

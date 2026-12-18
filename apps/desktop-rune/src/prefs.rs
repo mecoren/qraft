@@ -25,6 +25,58 @@ pub struct WindowState {
     pub maximized: bool,
 }
 
+/// Markdown 多文档工作区持久化（`prefs.json#markdownWorkspace`）。
+/// 字段语义与 Tauri/GPUI 的 `markdown_preview_docs_v1` 对齐，但继续写入本壳自有
+/// 的 `prefs.json`，不改写其它壳的已发布文件。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MarkdownWorkspacePrefs {
+    /// `edit` / `split` / `preview`。
+    pub view_mode: String,
+    /// `qraft` / `github` / `newsprint` / `pixyll` / `night`。
+    pub theme: String,
+    pub outline_open: bool,
+    pub outline_list_open: bool,
+    pub docs: Vec<MarkdownDocPrefs>,
+    /// 当前激活文档 id；缺失或失效时回退第一项。
+    pub active_doc_id: Option<u64>,
+}
+
+impl Default for MarkdownWorkspacePrefs {
+    fn default() -> Self {
+        Self {
+            view_mode: "split".to_string(),
+            theme: "qraft".to_string(),
+            outline_open: true,
+            outline_list_open: true,
+            docs: Vec::new(),
+            active_doc_id: None,
+        }
+    }
+}
+
+/// 单个持久化 Markdown 文档。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkdownDocPrefs {
+    #[serde(default)]
+    pub id: u64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_title: Option<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mtime_ms: Option<u64>,
+}
+
 /// `prefs.json` 根结构。字段 camelCase，便于将来手动导入/导出。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -60,6 +112,8 @@ pub struct Prefs {
     pub editor_insert_spaces: bool,
     /// 新建标签的缩进宽度（1–8，默认 2，对齐 Tauri）。
     pub editor_tab_size: u8,
+    /// Markdown 多文档工作区（标签内容、激活项、视图/主题/大纲偏好）。
+    pub markdown_workspace: MarkdownWorkspacePrefs,
     /// 可录制快捷键（动作 → Shortcut 字符串）；缺省走内置表。
     pub shortcuts: std::collections::BTreeMap<String, String>,
     pub window: Option<WindowState>,
@@ -98,6 +152,7 @@ impl Default for Prefs {
             editor_word_wrap: true,
             editor_insert_spaces: true,
             editor_tab_size: 2,
+            markdown_workspace: MarkdownWorkspacePrefs::default(),
             shortcuts: std::collections::BTreeMap::new(),
             window: None,
             popout_window: None,
@@ -763,6 +818,10 @@ mod tests {
         assert!(prefs.editor_word_wrap);
         assert!(prefs.editor_insert_spaces);
         assert_eq!(prefs.editor_tab_size, 2);
+        assert_eq!(prefs.markdown_workspace.view_mode, "split");
+        assert_eq!(prefs.markdown_workspace.theme, "qraft");
+        assert!(prefs.markdown_workspace.outline_open);
+        assert!(prefs.markdown_workspace.docs.is_empty());
         assert!(prefs.shortcuts.is_empty());
     }
 

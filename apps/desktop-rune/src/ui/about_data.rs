@@ -3,7 +3,7 @@
 //! 数据复用 `apps/desktop-gpui/src/about/generated.rs`（由 `Tauri` changelog 与
 //! `AboutDialog` 生成），与 GPUI 版保持同一真相源；本模块只负责布局与交互。
 
-use rune::{El, TextStyle, col, row};
+use rune::{El, col, row};
 use rune_kit::{Kit, SegmentedControl};
 
 use crate::app::QraftApp;
@@ -50,13 +50,13 @@ pub fn changelog(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
                             )
                             .child(
                                 rune::text(version.date)
-                                    .font(TextStyle::new(11.5, 400.0))
+                                    .font(ui::small())
                                     .color(theme.muted_foreground),
                             ),
                     )
                     .child(
                         rune::text(summary)
-                            .font(TextStyle::new(12.0, 400.0).lh(18.0))
+                            .font(ui::small().lh(18.0))
                             .color(theme.muted_foreground)
                             .wrap(),
                     ),
@@ -66,7 +66,7 @@ pub fn changelog(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
             .w_full()
             .px(12.0)
             .py(10.0)
-            .radius(8.0)
+            .radius(14.0)
             .fill(theme.card)
             .border(1.0, theme.border)
             .cursor(rune::Cursor::Pointer)
@@ -94,17 +94,13 @@ pub fn changelog(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
                                 .h(18.0)
                                 .px(6.0)
                                 .center()
-                                .radius(4.0)
-                                .fill(color.alpha(0.14))
-                                .child(
-                                    rune::text(label)
-                                        .font(TextStyle::new(10.0, 500.0))
-                                        .color(color),
-                                ),
+                                .radius(6.0)
+                                .fill(theme.secondary)
+                                .child(rune::text(label).font(ui::small_medium()).color(color)),
                         )
                         .child(
                             rune::text(description)
-                                .font(TextStyle::new(12.0, 400.0).lh(18.0))
+                                .font(ui::small().lh(18.0))
                                 .color(theme.muted_foreground)
                                 .grow(1.0)
                                 .min_w(0.0)
@@ -131,7 +127,7 @@ fn change_badge(category: &str, theme: &Theme, lang: Lang) -> (&'static str, run
     match category {
         "feature" => (bi(lang, "新增", "Added"), theme.success),
         "fix" => (bi(lang, "修复", "Fixed"), theme.warning),
-        "refactor" => (bi(lang, "变更", "Changed"), theme.primary),
+        "refactor" => (bi(lang, "变更", "Changed"), theme.info),
         _ => (bi(lang, "杂项", "Chore"), theme.muted_foreground),
     }
 }
@@ -153,7 +149,7 @@ pub fn licenses(_app: &QraftApp, theme: &Theme, lang: Lang) -> El {
             )
             .child(
                 rune::text(license.license)
-                    .font(TextStyle::new(11.5, 400.0))
+                    .font(ui::small())
                     .color(theme.muted_foreground),
             );
         if let Some(homepage) = license.homepage {
@@ -230,20 +226,20 @@ pub fn components(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                             )
                             .child(
                                 rune::text(component.version)
-                                    .font(TextStyle::new(11.0, 400.0))
+                                    .font(ui::small())
                                     .color(theme.muted_foreground),
                             ),
                     )
                     .child(
                         rune::text(description)
-                            .font(TextStyle::new(12.0, 400.0))
+                            .font(ui::small())
                             .color(theme.muted_foreground)
                             .truncate(),
                     ),
             )
             .child(
                 rune::text(component.license)
-                    .font(TextStyle::new(11.0, 400.0))
+                    .font(ui::small())
                     .color(theme.muted_foreground),
             );
         if let Some(url) = component.repository.or(component.homepage) {
@@ -285,14 +281,10 @@ fn link_button(url: &'static str, label: &'static str, theme: &Theme) -> El {
         .items_center()
         .gap(4.0)
         .cursor(rune::Cursor::Pointer)
-        .hover(theme.primary.alpha(0.12))
+        .hover(theme.foreground.alpha(0.05))
         .on_press(move |_app: &mut QraftApp, tx: &mut rune::Tx| {
             let _ = tx.open_url(url);
         })
-        .child(
-            rune::text(label)
-                .font(TextStyle::new(11.5, 500.0))
-                .color(theme.primary),
-        )
-        .child(glyph(&icons::ExternalLink, 11.0, theme.primary))
+        .child(rune::text(label).font(ui::small_medium()).color(theme.info))
+        .child(glyph(&icons::ExternalLink, 11.0, theme.info))
 }

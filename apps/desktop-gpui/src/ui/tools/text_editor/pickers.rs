@@ -82,7 +82,7 @@ fn modal(
         .flex_col()
         .gap(px(10.))
         .p(px(14.))
-        .rounded(px(10.))
+        .rounded(px(14.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)
@@ -108,7 +108,7 @@ fn caption(text: impl Into<SharedString>, cx: &Context<ToolView>) -> AnyElement 
     let theme = cx.theme();
     let text: SharedString = text.into();
     div()
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(theme.muted_foreground)
         .child(text)
         .into_any_element()
@@ -132,7 +132,7 @@ fn row(
         .h(px(26.))
         .items_center()
         .gap(px(6.))
-        .rounded(px(4.))
+        .rounded(px(6.))
         .px(px(8.))
         .text_size(px(12.))
         .when(focused, |this| this.bg(theme.accent))
@@ -162,7 +162,7 @@ fn row(
     if let Some(trailing) = trailing {
         row = row.child(
             div()
-                .text_size(px(10.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(trailing),
         );
@@ -1058,7 +1058,7 @@ fn history_picker(view: &TextEditorView, lang: Lang, cx: &Context<ToolView>) -> 
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(px(12.))
                                 .text_color(theme.muted_foreground)
                                 .child(format!(
                                     "{} · {}",

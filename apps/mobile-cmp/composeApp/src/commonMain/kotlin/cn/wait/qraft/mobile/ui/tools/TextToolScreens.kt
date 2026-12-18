@@ -1,5 +1,6 @@
 package cn.wait.qraft.mobile.ui.tools
 
+import cn.wait.qraft.mobile.ui.theme.Linear
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -36,9 +37,8 @@ import cn.wait.qraft.mobile.core.engines.applyTextOp
 import cn.wait.qraft.mobile.core.engines.textStats
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
-import top.yukonga.miuix.kmp.basic.Switch
+import cn.wait.qraft.mobile.ui.components.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun TextProcessorToolScreen() {
@@ -60,10 +60,7 @@ fun TextProcessorToolScreen() {
             )
         }
         ConfigLine(tr("URL", "URL")) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("空格转 +", "Space as +"), fontSize = 12.sp)
-                Switch(checked = spaceAsPlus, onCheckedChange = { spaceAsPlus = it })
-            }
+            ToggleLine(tr("空格转 +", "Space as +"), spaceAsPlus) { spaceAsPlus = it }
         }
     }
     EditorPanel(
@@ -95,9 +92,9 @@ fun TextProcessorToolScreen() {
 
 @Composable
 private fun Stat(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Text(label, fontSize = 10.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(value, style = Linear.Title, color = Linear.Ink)
+        Text(label, style = Linear.Caption, color = Linear.Ink3)
     }
 }
 
@@ -113,14 +110,8 @@ fun TextCompareToolScreen() {
     ToolConfig {
         ConfigLine(tr("选项", "Options")) {
             Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("忽略大小写", "Ignore case"), fontSize = 12.sp)
-                    Switch(checked = ignoreCase, onCheckedChange = { ignoreCase = it })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("忽略空白", "Ignore whitespace"), fontSize = 12.sp)
-                    Switch(checked = ignoreWhitespace, onCheckedChange = { ignoreWhitespace = it })
-                }
+                ToggleLine(tr("忽略大小写", "Ignore case"), ignoreCase) { ignoreCase = it }
+                ToggleLine(tr("忽略空白", "Ignore whitespace"), ignoreWhitespace) { ignoreWhitespace = it }
             }
         }
     }
@@ -132,10 +123,10 @@ fun TextCompareToolScreen() {
     val removed = diff.count { it.kind == DiffKind.Removed }
     QraftCard(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("差异", "Differences"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            cn.wait.qraft.mobile.ui.components.SmallPill("+$added", Color(0xFF219653))
+            Text(tr("差异", "Differences"), style = Linear.Title, color = Linear.Ink, modifier = Modifier.weight(1f))
+            cn.wait.qraft.mobile.ui.components.SmallPill("+$added", Linear.Ok)
             Spacer(Modifier.padding(3.dp))
-            cn.wait.qraft.mobile.ui.components.SmallPill("-$removed", Color(0xFFEB5757))
+            cn.wait.qraft.mobile.ui.components.SmallPill("-$removed", Linear.Urgent)
             CopyAction(DiffEngine.unified(diff))
         }
         DiffPanel(diff)
@@ -150,12 +141,12 @@ private fun DiffPanel(diff: List<cn.wait.qraft.mobile.core.engines.DiffLine>) {
             .fillMaxWidth()
             .heightIn(max = 360.dp)
             .verticalScroll(rememberScrollState())
-            .clip(RoundedCornerShape(10.dp)),
+            .clip(Linear.ChipShape),
     ) {
         shown.forEach { line ->
             val background = when (line.kind) {
-                DiffKind.Added -> Color(0x33219653)
-                DiffKind.Removed -> Color(0x33EB5757)
+                DiffKind.Added -> Linear.OkSoft
+                DiffKind.Removed -> Linear.UrgentSoft
                 DiffKind.Same -> Color.Transparent
             }
             Row(
@@ -167,20 +158,20 @@ private fun DiffPanel(diff: List<cn.wait.qraft.mobile.core.engines.DiffLine>) {
                         DiffKind.Removed -> "-"
                         DiffKind.Same -> " "
                     },
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
                     color = when (line.kind) {
-                        DiffKind.Added -> Color(0xFF219653)
-                        DiffKind.Removed -> Color(0xFFEB5757)
-                        DiffKind.Same -> MiuixTheme.colorScheme.onBackgroundVariant
+                        DiffKind.Added -> Linear.Ok
+                        DiffKind.Removed -> Linear.Urgent
+                        DiffKind.Same -> Linear.Ink2
                     },
                 )
                 Text(
                     text = line.text.ifEmpty { " " },
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     lineHeight = 16.sp,
                     fontFamily = FontFamily.Monospace,
-                    color = MiuixTheme.colorScheme.onSurface,
+                    color = Linear.Ink,
                     modifier = Modifier.padding(start = 6.dp),
                 )
             }
@@ -188,8 +179,8 @@ private fun DiffPanel(diff: List<cn.wait.qraft.mobile.core.engines.DiffLine>) {
         if (diff.size > shown.size) {
             Text(
                 tr("仅显示前 300 行…", "Showing first 300 lines…"),
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onBackgroundVariant,
+                fontSize = 12.sp,
+                color = Linear.Ink2,
                 modifier = Modifier.padding(8.dp),
             )
         }
@@ -208,14 +199,8 @@ fun ListComparerToolScreen() {
     ToolConfig {
         ConfigLine(tr("选项", "Options")) {
             Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("忽略大小写", "Ignore case"), fontSize = 12.sp)
-                    Switch(checked = ignoreCase, onCheckedChange = { ignoreCase = it })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("排序结果", "Sort results"), fontSize = 12.sp)
-                    Switch(checked = sort, onCheckedChange = { sort = it })
-                }
+                ToggleLine(tr("忽略大小写", "Ignore case"), ignoreCase) { ignoreCase = it }
+                ToggleLine(tr("排序结果", "Sort results"), sort) { sort = it }
             }
         }
     }
@@ -245,18 +230,9 @@ fun DuplicateDetectorToolScreen() {
     ToolConfig {
         ConfigLine(tr("选项", "Options")) {
             Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("忽略大小写", "Ignore case"), fontSize = 12.sp)
-                    Switch(checked = ignoreCase, onCheckedChange = { ignoreCase = it })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("忽略首尾空白", "Trim lines"), fontSize = 12.sp)
-                    Switch(checked = trim, onCheckedChange = { trim = it })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("保留首次出现", "Keep first"), fontSize = 12.sp)
-                    Switch(checked = keepFirst, onCheckedChange = { keepFirst = it })
-                }
+                ToggleLine(tr("忽略大小写", "Ignore case"), ignoreCase) { ignoreCase = it }
+                ToggleLine(tr("忽略首尾空白", "Trim lines"), trim) { trim = it }
+                ToggleLine(tr("保留首次出现", "Keep first"), keepFirst) { keepFirst = it }
             }
         }
     }
@@ -309,7 +285,7 @@ fun MarkdownToolScreen() {
     if (mode == 0) {
         QraftCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("预览", "Preview"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(tr("预览", "Preview"), style = Linear.Meta, color = Linear.Ink2, modifier = Modifier.weight(1f))
                 CopyAction(html, )
             }
             MarkdownPreview(input)
@@ -337,49 +313,48 @@ private fun MarkdownPreview(markdown: String) {
             when (block) {
                 is MdBlock.Heading -> Text(
                     text = MarkdownEngine.annotated(block.text),
-                    fontSize = when (block.level) { 1 -> 24.sp; 2 -> 20.sp; 3 -> 17.sp; else -> 15.sp },
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 30.sp,
+                    style = if (block.level == 1) Linear.PageTitle else Linear.Title.copy(
+                        fontSize = if (block.level == 2) 20.sp else 17.sp,
+                        lineHeight = if (block.level == 2) 28.sp else 24.sp,
+                    ),
+                    color = Linear.Ink,
                     modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
                 )
                 is MdBlock.Paragraph -> Text(
                     text = MarkdownEngine.annotated(block.text),
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
+                    style = Linear.Body,
+                    color = Linear.Ink,
                     modifier = Modifier.padding(vertical = 4.dp),
                 )
                 is MdBlock.Quote -> Text(
                     text = MarkdownEngine.annotated(block.text),
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
-                    color = MiuixTheme.colorScheme.onBackgroundVariant,
+                    style = Linear.Subtitle,
+                    color = Linear.Ink2,
                     modifier = Modifier
                         .padding(vertical = 4.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MiuixTheme.colorScheme.surface)
+                        .clip(Linear.ChipShape)
+                        .background(Linear.Surface1)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                 )
                 is MdBlock.Bullet -> Column(Modifier.padding(vertical = 2.dp)) {
                     block.items.forEach { item ->
                         Text(
                             text = (if (block.ordered) "• " else "• ") + MarkdownEngine.annotated(item),
-                            fontSize = 13.sp,
-                            lineHeight = 20.sp,
+                            style = Linear.Body,
+                            color = Linear.Ink,
                             modifier = Modifier.padding(start = 8.dp, top = 2.dp),
                         )
                     }
                 }
                 is MdBlock.Code -> Text(
                     text = block.code,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    lineHeight = 18.sp,
-                    color = MiuixTheme.colorScheme.onSurface,
+                    style = Linear.CodeArea.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                    color = Linear.Ink,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MiuixTheme.colorScheme.surface)
+                        .clip(Linear.ChipShape)
+                        .background(Linear.Surface1)
                         .padding(10.dp),
                 )
                 MdBlock.Divider -> {}

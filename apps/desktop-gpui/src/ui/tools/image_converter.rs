@@ -1065,7 +1065,7 @@ impl ImageConverterView {
             .py(px(8.))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(px(15.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.foreground)
                     .child(i18n::t(lang, "tools.image_converter.section_image")),
@@ -1236,10 +1236,10 @@ impl ImageConverterView {
                 .gap(px(8.))
                 .px(px(8.))
                 .py(px(4.))
-                .rounded(px(4.))
+                .rounded(px(6.))
                 .border_1()
                 .border_color(theme.border)
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .child(
                     div()
                         .min_w_0()

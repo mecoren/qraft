@@ -379,7 +379,7 @@ impl OtpGeneratorView {
         if self.totp && !code.is_empty() {
             right_body = right_body.child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t_with(
                         lang,
@@ -465,13 +465,13 @@ fn param_block(label: &'static str, value: String, cx: &App) -> AnyElement {
         .gap(px(2.))
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(label),
         )
         .child(
             div()
-                .text_size(px(13.))
+                .text_size(px(15.))
                 .text_color(theme.foreground)
                 .child(value),
         )

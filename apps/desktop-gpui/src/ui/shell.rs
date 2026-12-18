@@ -2699,9 +2699,8 @@ impl QraftShell {
         }
         self.prefs.save_async();
         apply_typography(&self.prefs, cx);
-        let scale = font_scale_factor(&self.prefs);
         let handle = self.window_handle;
-        let _ = handle.update(cx, |_, window, _| window.set_rem_size(px(16.0 * scale)));
+        let _ = handle.update(cx, |_, window, _| window.set_rem_size(px(15.0)));
         self.refresh_all_regions(cx);
         cx.notify();
     }
@@ -3436,10 +3435,12 @@ impl QraftShell {
         cx.notify();
     }
 
+    #[allow(dead_code)]
     pub fn font_scale(&self) -> &str {
         &self.prefs.data().font_scale
     }
 
+    #[allow(dead_code)]
     pub fn font_weight(&self) -> &str {
         &self.prefs.data().font_weight
     }
@@ -3463,6 +3464,7 @@ impl QraftShell {
         &self.json_indent_input
     }
 
+    #[allow(dead_code)]
     pub const fn accent_input(&self) -> &Entity<InputState> {
         &self.accent_input
     }
@@ -3916,10 +3918,12 @@ impl QraftShell {
     }
 
     /// 自定义强调色取色器（仅 Custom 调色板渲染）。
+    #[allow(dead_code)]
     pub const fn accent_picker(&self) -> &Entity<ColorPickerState> {
         &self.accent_picker
     }
 
+    #[allow(dead_code)]
     pub const fn accent_invalid(&self) -> bool {
         self.accent_invalid
     }
@@ -5084,7 +5088,8 @@ impl Render for QraftShell {
             )
             // 外部文件拖入窗口时的整窗提示（工具自身的 dropzone 另有更强高亮）。
             .drag_over::<gpui::ExternalPaths>(|style, _, _, cx| {
-                style.bg(cx.theme().primary.opacity(0.025))
+                let theme = cx.theme();
+                style.bg(theme::token_for(theme.background, "selected").unwrap_or(theme.accent))
             })
             .on_drop::<gpui::ExternalPaths>({
                 let entity = cx.entity();
@@ -5160,8 +5165,8 @@ fn clipboard_bar(shell: &QraftShell, cx: &Context<QraftShell>) -> Option<gpui::A
     let theme = cx.theme();
     let lang = shell.lang();
     let hover = theme.accent;
-    let primary = theme.primary;
-    let bar_background = theme.primary.opacity(0.05);
+    let primary = theme.muted_foreground;
+    let bar_background = theme.background;
 
     let mut chips = div()
         .flex()
@@ -5291,7 +5296,7 @@ fn toast_layer(shell: &QraftShell, cx: &Context<QraftShell>) -> gpui::AnyElement
             .gap(px(14.))
             .p(px(16.))
             .overflow_hidden()
-            .rounded(px(12.))
+            .rounded(px(14.))
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover)
@@ -5468,39 +5473,25 @@ fn normalize_user_config(
     config
 }
 
-/// 字号档位对应的缩放比例（Tauri 侧 rem 14–22px 的同一口径）。
-pub fn font_scale_factor(prefs: &PrefsStore) -> f32 {
-    match prefs.data().font_scale.as_str() {
-        "small" => 0.875,
-        "large" => 1.125,
-        "xlarge" => 1.25,
-        "xxlarge" => 1.375,
-        _ => 1.0,
-    }
+/// Linear 类型尺度固定：旧字号档位偏好保留用于持久化兼容，不再缩放界面。
+pub const fn font_scale_factor(_prefs: &PrefsStore) -> f32 {
+    1.0
 }
 
-/// 应用字体族/字号档位/字重（`prefs.json` 的字体设置）。
+/// 应用字体族；字号、字重与行高遵循固定 Linear 类型尺度，不随设置偏移。
 pub fn apply_typography(prefs: &PrefsStore, cx: &mut gpui::App) {
     let data = prefs.data();
-    let weight = match data.font_weight.as_str() {
-        "light" => gpui::FontWeight::LIGHT,
-        "medium" => gpui::FontWeight::MEDIUM,
-        "semibold" => gpui::FontWeight::SEMIBOLD,
-        "bold" => gpui::FontWeight::BOLD,
-        _ => gpui::FontWeight::NORMAL,
-    };
 
     let theme = Theme::global_mut(cx);
-    let rem = 16.0 * font_scale_factor(prefs);
-    theme.font_size = px(rem);
+    theme.font_size = px(15.);
     if !data.font_ui.is_empty() {
         theme.font_family = data.font_ui.clone().into();
     }
     if !data.font_mono.is_empty() {
         theme.mono_font_family = data.font_mono.clone().into();
     }
-    crate::ui::root_plugin::set_ui_font_weight(weight);
-    crate::ui::root_plugin::set_ui_rem_size(rem);
+    crate::ui::root_plugin::set_ui_font_weight(gpui::FontWeight::NORMAL);
+    crate::ui::root_plugin::set_ui_rem_size(15.);
     Theme::sync_base(cx);
 }
 
@@ -5641,7 +5632,7 @@ fn apply_accent_tokens(theme: &mut Theme, value: u32) {
 
 /// f32 通道（0..1）→ u8（取整并钳制）。
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn channel_byte(value: f32) -> u8 {
+pub fn channel_byte(value: f32) -> u8 {
     (value.clamp(0., 1.) * 255.).round() as u8
 }
 
@@ -5798,6 +5789,11 @@ pub fn apply_theme(cx: &mut gpui::App, palette: PaletteId) {
     );
 
     let t = Theme::global_mut(cx);
+    // Linear 几何：chip 6、row-icon 7、panel 14；组件默认半径 6，大浮层 14。
+    t.radius = px(6.);
+    t.radius_lg = px(14.);
+    t.font_size = px(15.);
+    t.mono_font_size = px(11.);
     macro_rules! set {
         ($field:ident, $token:literal) => {
             if let Some(color) = theme::token(palette, $token) {
@@ -5848,6 +5844,18 @@ pub fn apply_theme(cx: &mut gpui::App, palette: PaletteId) {
     // CSS 的 --bg-titlebar 是 color-mix；M1 先用 sidebar 基色，M2 再加图层混合。
     set!(title_bar, "sidebar");
     set!(title_bar_border, "border");
+    // Linear 交互态层级：hover 5% / selected 8% / pressed 12%，全部按白色（亮色墨）透明度导出。
+    if let Some(hover) = theme::token(palette, "hover") {
+        t.secondary_hover = hover;
+        t.list_hover = hover;
+    }
+    if let Some(selected) = theme::token(palette, "selected") {
+        t.list_active = selected;
+    }
+    if let Some(pressed) = theme::token(palette, "pressed") {
+        t.secondary_active = pressed;
+        t.list_active_border = pressed;
+    }
 
     if let Some(color) = theme::token(palette, "scrollbar-slider-bg") {
         t.scrollbar = color;
@@ -6079,7 +6087,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn font_scale_rem_base_survives_frame_prepare(cx: &mut TestAppContext) {
+    fn linear_type_scale_stays_fixed_across_legacy_font_prefs(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (handle, shell) = open_shell(cx, dir.path());
         let any: gpui::AnyWindowHandle = handle.into();
@@ -6093,15 +6101,15 @@ mod tests {
         let rem = cx.update_window(any, |_, window, _| window.rem_size());
         assert_eq!(
             rem.expect("window update"),
-            px(18.),
-            "large 档位应把 rem 基准设为 18px"
+            px(15.),
+            "Linear 类型尺度固定为 15px，旧字号档位不再改变 rem"
         );
         let _ = cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
             assert_eq!(
                 window.rem_size(),
-                px(18.),
-                "根插件不得在帧准备阶段把 rem 重置回 16px"
+                px(15.),
+                "根插件不得在帧准备阶段重置 Linear 类型尺度"
             );
         });
         cx.update(|cx| {
@@ -6111,7 +6119,7 @@ mod tests {
         });
         let _ = cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
-            assert_eq!(window.rem_size(), px(16.), "恢复 standard");
+            assert_eq!(window.rem_size(), px(15.), "恢复 standard 仍为 15px");
         });
     }
 
@@ -6176,14 +6184,8 @@ mod tests {
                     .y
                     .as_f32()
             };
-            // 1600 × 1200 测试窗：内容宽 1336，按 232 步长取 5 列。
-            let first_row = [
-                "base64_codec",
-                "certificate_decoder",
-                "public_key_decoder",
-                "gzip_codec",
-                "html_codec",
-            ];
+            // 1600 × 1200 测试窗：内容宽 1344，按 360 步长取 3 列。
+            let first_row = ["base64_codec", "certificate_decoder", "public_key_decoder"];
             let first = origin_y(first_row[0]);
             for id in &first_row[1..] {
                 assert!(
@@ -6191,7 +6193,7 @@ mod tests {
                     "{id} must stay on the first row"
                 );
             }
-            assert!(origin_y("jwt_parser") > first + 10.);
+            assert!(origin_y("gzip_codec") > first + 10.);
         });
     }
 

@@ -2240,7 +2240,7 @@ impl PdfEditorView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(3.))
+                                .rounded(px(6.))
                                 .text_color(theme.muted_foreground)
                                 .opacity(0.0)
                                 .group_hover(close_group, |style| style.opacity(1.0))
@@ -2393,7 +2393,7 @@ impl PdfEditorView {
                         .flex()
                         .flex_col()
                         .gap(px(4.))
-                        .rounded(px(8.))
+                        .rounded(px(6.))
                         .border_1()
                         .border_color(theme.border)
                         .bg(theme.popover)
@@ -2409,7 +2409,7 @@ impl PdfEditorView {
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(px(12.))
                                 .text_color(theme.muted_foreground)
                                 .child(i18n::t(lang, "tools.pdf_editor.close_confirm_desc")),
                         )
@@ -2557,7 +2557,7 @@ impl PdfEditorView {
                     .flex_shrink_0()
                     .px(px(12.))
                     .py(px(4.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(status.to_string()),
             );
@@ -2776,7 +2776,7 @@ impl PdfEditorView {
             .flex_shrink_0()
             .items_center()
             .overflow_hidden()
-            .rounded(px(4.))
+            .rounded(px(6.))
             .border_1()
             .border_color(theme.border);
         for mode in OverlayMode::ALL {
@@ -2939,7 +2939,7 @@ impl PdfEditorView {
                     .w(px(44.))
                     .items_center()
                     .justify_center()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(format!("{:.0}%", (self.zoom * 100.0).round())),
             )
@@ -3326,7 +3326,7 @@ impl PdfEditorView {
                     .gap(px(6.))
                     .h(px(26.))
                     .w_full()
-                    .rounded(px(4.))
+                    .rounded(px(6.))
                     .border_1()
                     .border_color(if selected {
                         theme.primary
@@ -3335,7 +3335,7 @@ impl PdfEditorView {
                     })
                     .when(selected, |this| this.bg(theme.accent))
                     .px(px(8.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(if selected {
                         theme.accent_foreground
                     } else {
@@ -3430,7 +3430,7 @@ impl PdfEditorView {
                     .min_w_0()
                     .truncate()
                     .px(px(6.))
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .text_color(theme.muted_foreground)
                     .child(if field.value.is_empty() {
                         i18n::t(lang, "tools.pdf_editor.form_edit_hint").to_string()
@@ -3441,7 +3441,7 @@ impl PdfEditorView {
             } else {
                 match field.kind {
                     FieldKind::Button | FieldKind::Signature => div()
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .text_color(theme.muted_foreground)
                         .child("—")
                         .into_any_element(),
@@ -3489,7 +3489,7 @@ impl PdfEditorView {
                             .w(px(84.))
                             .flex_shrink_0()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .text_color(theme.muted_foreground)
                             .child(field.label.clone()),
                     )
@@ -3528,7 +3528,7 @@ fn zoom_button(
         .size(px(26.))
         .items_center()
         .justify_center()
-        .rounded(px(4.))
+        .rounded(px(6.))
         .text_color(muted)
         .child(
             Icon::empty()

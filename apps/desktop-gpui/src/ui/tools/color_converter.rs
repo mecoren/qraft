@@ -264,7 +264,7 @@ impl ColorConverterView {
                         div()
                             .flex_shrink_0()
                             .size(px(24.))
-                            .rounded(px(4.))
+                            .rounded(px(6.))
                             .border_1()
                             .border_color(theme.border)
                             .overflow_hidden()

@@ -10,7 +10,6 @@
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::checkbox::Checkbox;
-use gpui::component::color_picker::ColorPicker;
 use gpui::component::input::Input;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::select::Select;
@@ -79,7 +78,7 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(12.))
+        .rounded(px(14.))
         .border_1()
         .border_color(theme.border)
         .bg(theme.background)
@@ -110,7 +109,6 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                 .px(px(16.))
                 .border_b_1()
                 .border_color(theme.border)
-                .bg(theme.muted.opacity(0.3))
                 .cursor(CursorStyle::OpenHand)
                 .on_mouse_down(
                     MouseButton::Left,
@@ -159,7 +157,7 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                                     .test_support()
                                     .px(px(6.))
                                     .py(px(2.))
-                                    .rounded(px(4.))
+                                    .rounded(px(6.))
                                     .bg(theme.primary.opacity(0.12))
                                     .text_size(px(11.))
                                     .text_color(theme.primary)
@@ -181,7 +179,7 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                         .items_center()
                         .justify_center()
                         .size(px(26.))
-                        .rounded(px(5.))
+                        .rounded(px(6.))
                         .text_color(theme.muted_foreground)
                         .aria_label(i18n::t(lang, "chrome.settings_dialog.close_aria"))
                         .hover(move |style| style.bg(theme.secondary_hover))
@@ -213,7 +211,6 @@ pub fn render(shell: &QraftShell, window: &mut Window, cx: &Context<QraftShell>)
                         .flex_col()
                         .gap(px(2.))
                         .p(px(8.))
-                        .bg(theme.muted.opacity(0.3))
                         .border_r_1()
                         .border_color(theme.border)
                         .children(menu),
@@ -342,37 +339,29 @@ fn menu_item(
         .flex()
         .items_center()
         .gap(px(8.))
-        .h(px(36.))
-        .px(px(12.))
+        .h(px(34.))
+        .px(px(10.))
         .rounded(px(6.))
-        .text_size(px(14.))
-        .when(active, |this| this.bg(theme.primary.opacity(0.12)))
+        .text_size(px(15.))
+        .when(active, |this| this.bg(theme.secondary))
         .text_color(if active {
-            theme.primary
+            theme.foreground
         } else {
             theme.muted_foreground
         })
-        .hover(move |style| style.bg(theme.secondary).text_color(theme.foreground))
+        .hover(move |style| style.bg(theme.accent).text_color(theme.foreground))
         .on_click(cx.listener(move |this, _, _, cx| this.set_settings_menu(menu, cx)))
         .child(
             Icon::empty()
                 .path(crate::ui::icon_path(icon))
                 .size(px(16.))
                 .text_color(if active {
-                    theme.primary
+                    theme.foreground
                 } else {
                     theme.muted_foreground
                 }),
         )
         .child(div().flex_1().min_w_0().child(label))
-        .when(active, |this| {
-            this.child(
-                Icon::empty()
-                    .path(crate::ui::icon_path("check"))
-                    .size(px(14.))
-                    .text_color(theme.primary),
-            )
-        })
         .into_any_element()
 }
 
@@ -398,20 +387,14 @@ fn section(
     div()
         .flex()
         .flex_col()
-        .gap(px(24.))
-        .p(px(24.))
-        .rounded(px(8.))
+        .gap(px(22.))
+        .p(px(22.))
+        .rounded(px(14.))
         .border_1()
         .border_color(if highlight {
             theme.primary
         } else {
             theme.border
-        })
-        .when(highlight, |this| {
-            this.shadow(vec![
-                gpui::BoxShadow::new(gpui::px(0.), gpui::px(0.), theme.primary.opacity(0.18))
-                    .spread_radius(gpui::px(2.)),
-            ])
         })
         .bg(theme.popover)
         .child(
@@ -422,7 +405,7 @@ fn section(
                 .child(
                     heading.child(
                         div()
-                            .text_size(px(16.))
+                            .text_size(px(15.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.foreground)
                             .child(title),
@@ -430,7 +413,8 @@ fn section(
                 )
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.muted_foreground)
                         .child(desc),
                 ),
@@ -439,204 +423,205 @@ fn section(
         .into_any_element()
 }
 
-fn theme_section(shell: &QraftShell, window: &Window, cx: &Context<QraftShell>) -> AnyElement {
-    let theme = cx.theme();
-    let lang = shell.lang();
-    let _ = lang;
-    let mut cards = div().grid().grid_cols(3).gap(px(12.));
-    for palette in PaletteId::ALL {
-        cards = cards.child(theme_card(shell, palette, window, cx));
-    }
-
-    let accent_input = div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .child(ColorPicker::new(shell.accent_picker()).large())
-        .child(Input::new(shell.accent_input()).small().w(px(128.)))
-        .child(if shell.accent_invalid() {
-            div()
-                .text_size(px(11.))
-                .text_color(theme.danger)
-                .child(i18n::t(lang, "settings.accent_invalid"))
-                .into_any_element()
-        } else {
-            div()
-                .text_size(px(11.))
-                .text_color(theme.muted_foreground)
-                .child(i18n::t(lang, "settings.accent_hint"))
-                .into_any_element()
-        });
-
-    let mut theme_body = div().flex().flex_col().gap(px(12.)).child(cards);
-    // 与 Tauri 一致：自定义 accent 仅在选择 Custom 调色板时显示，输入即生效。
-    if shell.palette() == PaletteId::Custom {
-        theme_body = theme_body.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(theme.foreground)
-                        .child(i18n::t(lang, "settings.theme_custom")),
-                )
-                .child(accent_input),
-        );
-    }
-
-    section(
-        Some("palette"),
-        i18n::t(lang, "settings.theme_title"),
-        i18n::t(lang, "settings.theme_desc"),
-        theme_body.into_any_element(),
-        shell.settings_highlight(),
-        cx,
+fn hex_label(color: gpui::Hsla) -> String {
+    let rgba = gpui::Rgba::from(color);
+    format!(
+        "#{:02X}{:02X}{:02X}",
+        crate::ui::shell::channel_byte(rgba.r),
+        crate::ui::shell::channel_byte(rgba.g),
+        crate::ui::shell::channel_byte(rgba.b)
     )
 }
 
-fn theme_card(
-    shell: &QraftShell,
-    palette: PaletteId,
-    window: &Window,
-    cx: &Context<QraftShell>,
-) -> AnyElement {
+#[allow(clippy::too_many_lines)]
+fn theme_section(shell: &QraftShell, _window: &Window, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
-    let active = shell.palette() == palette;
-    // 与 Tauri `ThemeCard` 同口径:左半强调色、右半背景色;System 用日夜背景,
-    // Custom 用当前自定义 accent + 暗色背景。
-    let (swatch_light, swatch_dark) = match palette {
-        PaletteId::System => (
-            theme::token(PaletteId::Daylight, "background").unwrap_or(theme.background),
-            theme::token(PaletteId::Obsidian, "background").unwrap_or(theme.background),
-        ),
-        PaletteId::Custom => (
-            crate::ui::shell::parse_accent_hex(&shell.user_config().theme.accent_color)
-                .map_or(theme.primary, |value| gpui::Hsla::from(gpui::rgb(value))),
-            theme::token(PaletteId::Obsidian, "background").unwrap_or(theme.background),
-        ),
-        _ => (
-            theme::token(palette, "primary").unwrap_or(theme.primary),
-            theme::token(palette, "background").unwrap_or(theme.background),
-        ),
-    };
-    let name = palette_name(shell.lang(), palette);
-    let focus = shell.row_focus(format!("theme-card-{}", palette.as_str()), cx);
+    let lang = shell.lang();
+    let is_en = matches!(lang, Lang::EnUs);
+    let ink_3 = theme::token_for(theme.background, "ink-3").unwrap_or(theme.muted_foreground);
 
-    div()
-        .id(gpui::SharedString::from(format!(
-            "theme-card-{}",
-            palette.as_str()
-        )))
-        .role(gpui::Role::Button)
-        .aria_label(name)
-        .aria_selected(active)
-        .relative()
-        .track_focus(&focus)
-        .when(focus.is_focused(window), |this| {
-            this.child(interaction::focus_ring(theme.primary.opacity(0.6), 6.))
-        })
-        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-            if interaction::handle_tab(event, window, cx) {
-                return;
-            }
-            if interaction::is_activate_key(event) {
-                this.set_palette(palette, window, cx);
-            }
-        }))
-        .w_full()
+    // Linear 外观模式：跟随系统 / 亮色 / 暗色，互斥三态用分段控件表达。
+    let current = match shell.palette() {
+        PaletteId::System => "system",
+        PaletteId::Daylight => "light",
+        _ => "dark",
+    };
+    let modes = [
+        (
+            "system",
+            i18n::t(lang, "chrome.theme_mode.system"),
+            PaletteId::System,
+        ),
+        (
+            "light",
+            i18n::t(lang, "chrome.theme_mode.light"),
+            PaletteId::Daylight,
+        ),
+        (
+            "dark",
+            i18n::t(lang, "chrome.theme_mode.dark"),
+            PaletteId::Obsidian,
+        ),
+    ];
+    let mut mode_row = div()
+        .id("segmented-theme-mode")
         .flex()
-        .flex_col()
-        .gap(px(8.))
-        .p(px(12.))
+        .items_center()
+        .gap(px(2.))
+        .h(px(32.))
+        .p(px(2.))
         .rounded(px(6.))
-        .bg(theme.popover)
-        .border_color(if active { theme.primary } else { theme.border })
-        .when(active, |this| {
-            // Tauri 选中态:border-primary + ring-2 ring-primary/20
-            this.border_1().shadow(vec![
-                gpui::BoxShadow::new(gpui::px(0.), gpui::px(0.), theme.primary.opacity(0.2))
-                    .spread_radius(gpui::px(2.)),
-            ])
-        })
-        .when(!active, Styled::border_1)
-        .hover(move |style| style.border_color(theme.primary))
-        .active(move |style| style.bg(theme.list_active))
-        .on_click(cx.listener(move |this, _, window, cx| this.set_palette(palette, window, cx)))
-        .child(
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.secondary);
+    for (value, label, palette) in modes {
+        let active = value == current;
+        mode_row = mode_row.child(
+            div()
+                .id(gpui::SharedString::from(format!("theme-mode-{value}")))
+                .test_support()
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .aria_selected(active)
+                .flex()
+                .items_center()
+                .justify_center()
+                .h(px(26.))
+                .px(px(12.))
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .font_weight(if active {
+                    gpui::FontWeight::MEDIUM
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
+                .text_color(if active {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
+                .when(active, |this| this.bg(theme.popover))
+                .when(!active, |this| {
+                    this.hover(move |style| style.text_color(theme.foreground))
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.set_palette(palette, window, cx);
+                }))
+                .child(label),
+        );
+    }
+
+    let hint = if is_en {
+        if theme.background.l > 0.5 {
+            "Light — paper canvas, 7% ink hairlines, indigo reserved for the primary action"
+        } else {
+            "Dark — warm-black canvas, 7% white hairlines, indigo reserved for the primary action"
+        }
+    } else if theme.background.l > 0.5 {
+        "亮色——纸白画布、7% 墨色发丝线、indigo 只给主操作"
+    } else {
+        "暗色——暖黑画布、7% 白发丝线、indigo 只给主操作"
+    };
+
+    let tokens: [(&str, gpui::Hsla); 11] = [
+        ("画布 Canvas", theme.background),
+        ("表面 Surface 1", theme.popover),
+        ("抬升 Surface 2", theme.secondary),
+        ("主文本 Ink", theme.foreground),
+        ("次文本 Ink 2", theme.muted_foreground),
+        ("弱文本 Ink 3", ink_3),
+        ("强调 Accent", theme.primary),
+        ("强调文本 Accent Ink", theme.info),
+        ("紧急 Urgent", theme.danger),
+        ("警告 Warn", theme.warning),
+        ("正常 Ok", theme.success),
+    ];
+    let mut swatches = div().flex().flex_wrap().gap_x(px(14.)).gap_y(px(8.));
+    for (name, color) in tokens {
+        swatches = swatches.child(
             div()
                 .flex()
-                .h(px(48.))
-                .rounded(px(4.))
-                .overflow_hidden()
-                .child(div().flex_1().h_full().bg(swatch_light))
-                .child(div().flex_1().h_full().bg(swatch_dark)),
-        )
+                .items_center()
+                .gap(px(8.))
+                .h(px(24.))
+                .child(
+                    div()
+                        .size(px(16.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(color),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted_foreground)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .font_family(theme.mono_font_family.clone())
+                        .text_size(px(11.))
+                        .text_color(ink_3)
+                        .child(hex_label(color)),
+                ),
+        );
+    }
+
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
+                .gap(px(12.))
                 .child(
                     div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(14.))
+                        .min_w(px(0.))
+                        .text_size(px(13.))
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme.foreground)
-                        .child(name),
+                        .text_color(theme.muted_foreground)
+                        .child(if is_en { "Appearance" } else { "外观模式" }),
                 )
-                .when(active, |this| {
-                    this.child(
-                        Icon::empty()
-                            .path(crate::ui::icon_path("check"))
-                            .size(px(14.))
-                            .text_color(theme.primary),
-                    )
-                }),
+                .child(mode_row),
         )
-        .into_any_element()
-}
+        .child(
+            div()
+                .text_size(px(13.))
+                .text_color(theme.muted_foreground)
+                .child(hint),
+        )
+        .child(swatches)
+        .into_any_element();
 
-fn palette_name(lang: Lang, palette: PaletteId) -> &'static str {
-    match palette {
-        PaletteId::System => i18n::t(lang, "settings.theme_system"),
-        PaletteId::Obsidian => i18n::t(lang, "chrome.palette_name.obsidian"),
-        PaletteId::DeepSea => i18n::t(lang, "chrome.palette_name.deep_sea"),
-        PaletteId::Twilight => i18n::t(lang, "chrome.palette_name.twilight"),
-        PaletteId::EmeraldNight => i18n::t(lang, "chrome.palette_name.emerald_night"),
-        PaletteId::Daylight => i18n::t(lang, "chrome.palette_name.daylight"),
-        PaletteId::Custom => i18n::t(lang, "settings.theme_custom"),
-    }
+    section(
+        Some("palette"),
+        i18n::t(lang, "settings.theme_title"),
+        if is_en {
+            "Color system with system / light / dark appearance"
+        } else {
+            "色彩系统，跟随系统 / 亮色 / 暗色外观"
+        },
+        body,
+        shell.settings_highlight(),
+        cx,
+    )
 }
 
 #[allow(clippy::too_many_lines)]
 fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     let theme = cx.theme();
     let lang = shell.lang();
+    let is_en = matches!(lang, Lang::EnUs);
+    let ink_3 = theme::token_for(theme.background, "ink-3").unwrap_or(theme.muted_foreground);
     let count_text = i18n::t_with(
         lang,
         "settings.font_count",
         &[("count", &shell.fonts().len().to_string())],
     );
-    let scale = shell.font_scale();
-    let weight = shell.font_weight();
-
-    let scale_options = [
-        ("small", "settings.font_size_xs"),
-        ("standard", "settings.font_size_standard"),
-        ("large", "settings.font_size_l"),
-        ("xlarge", "settings.font_size_xl"),
-        ("xxlarge", "settings.font_size_xxl"),
-    ];
-    let weight_options = [
-        ("light", "settings.font_weight_light"),
-        ("regular", "settings.font_weight_regular"),
-        ("medium", "settings.font_weight_medium"),
-        ("semibold", "settings.font_weight_semibold"),
-        ("bold", "settings.font_weight_bold"),
-    ];
 
     let content = div()
         .flex()
@@ -650,14 +635,15 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(12.))
-                        .text_color(theme.foreground)
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "settings.font_ui_label")),
                 )
                 .child(
                     div()
-                        .text_size(px(11.))
-                        .text_color(theme.muted_foreground)
+                        .text_size(px(12.))
+                        .text_color(ink_3)
                         .child(count_text),
                 ),
         )
@@ -670,142 +656,93 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(12.))
-                        .text_color(theme.foreground)
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.muted_foreground)
                         .child(i18n::t(lang, "settings.font_mono_label")),
                 )
                 .child(
                     div()
-                        .text_size(px(11.))
-                        .text_color(theme.muted_foreground)
+                        .text_size(px(12.))
+                        .text_color(ink_3)
                         .child(i18n::t(lang, "settings.font_mono_note")),
                 ),
         )
         .child(Select::new(shell.font_mono_select()).small().w_full())
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.muted_foreground)
                 .child(i18n::t(lang, "settings.font_mono_hint")),
         )
-        // 字号
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(theme.foreground)
-                .child(i18n::t(lang, "settings.font_size_label")),
-        )
-        .child(segmented(
-            "font-scale",
-            scale_options
-                .iter()
-                .map(|(value, key)| (*value, i18n::t(lang, key)))
-                .collect(),
-            None,
-            scale,
-            move |this: &mut QraftShell, value, cx| {
-                this.set_fonts(None, None, Some(value.to_string()), None, cx);
-            },
-            cx,
-        ))
-        // 字重
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(theme.foreground)
-                .child(i18n::t(lang, "settings.font_weight_label")),
-        )
-        .child(segmented(
-            "font-weight",
-            weight_options
-                .iter()
-                .map(|(value, key)| (*value, i18n::t(lang, key)))
-                .collect(),
-            Some(&[
-                gpui::FontWeight::LIGHT,
-                gpui::FontWeight::NORMAL,
-                gpui::FontWeight::MEDIUM,
-                gpui::FontWeight::SEMIBOLD,
-                gpui::FontWeight::BOLD,
-            ]),
-            weight,
-            move |this: &mut QraftShell, value, cx| {
-                this.set_fonts(None, None, None, Some(value.to_string()), cx);
-            },
-            cx,
-        ))
-        // 预览：UI 字体与代码字体各自独立卡片（Tauri SettingsPanel 同构）。
+        // 固定类型尺度预览：字号 / 字重 / 行高不随设置偏移。
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                .gap(px(8.))
                 .p(px(16.))
-                .rounded(px(8.))
+                .rounded(px(14.))
                 .border_1()
                 .border_color(theme.border)
-                .bg(theme.muted.opacity(0.3))
+                .bg(theme.popover)
                 .child(
                     div()
+                        .text_size(px(12.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(ink_3)
+                        .child(if is_en { "Preview" } else { "预览" }),
+                )
+                .child(
+                    div()
+                        .text_size(px(26.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.foreground)
+                        .child(if is_en {
+                            "Page title 26 Medium"
+                        } else {
+                            "页标题 26 Medium"
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.foreground)
+                        .child(if is_en {
+                            "Title 15 Semibold"
+                        } else {
+                            "标题 15 Semibold"
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .line_height(px(20.))
+                        .text_color(theme.muted_foreground)
+                        .child(if is_en {
+                            "Body 15 Regular · line height +5: encoding, formatting, generators and image work all run on this machine."
+                        } else {
+                            "正文 15 Regular · 行距 +5：编码、格式化、生成与图像处理都在本机完成。"
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(ink_3)
+                        .child(if is_en {
+                            "Meta 13 Medium"
+                        } else {
+                            "元信息 13 Medium"
+                        }),
+                )
+                .child(
+                    div()
+                        .font_family(theme.mono_font_family.clone())
                         .text_size(px(11.))
-                        .text_color(theme.muted_foreground)
-                        .child(i18n::t(lang, "settings.font_preview_ui")),
-                )
-                .child(
-                    div()
-                        .text_size(px(18.))
-                        .text_color(theme.foreground)
-                        .child("The quick brown fox jumps over the lazy dog"),
-                )
-                .child(
-                    div()
-                        .text_size(px(18.))
-                        .text_color(theme.foreground)
-                        .child("敏捷的棕色狐狸跳过了懒狗的背"),
-                )
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .text_color(theme.muted_foreground)
-                        .child("0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .p(px(16.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.muted.opacity(0.3))
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(theme.muted_foreground)
-                        .child(i18n::t(lang, "settings.font_preview_mono")),
-                )
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_family(theme.mono_font_family.clone())
-                        .text_color(theme.foreground)
-                        .child("SELECT * FROM users WHERE id = 42;"),
-                )
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_family(theme.mono_font_family.clone())
-                        .text_color(theme.foreground)
-                        .child("const greet = (name: string) => `Hello, ${name}!`;"),
-                )
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_family(theme.mono_font_family.clone())
-                        .text_color(theme.muted_foreground)
-                        .child("0123456789 abcdefghijklmnopqrstuvwxyz"),
+                        .text_color(ink_3)
+                        .child("QRAFT-05"),
                 ),
         )
         .into_any_element();
@@ -813,7 +750,11 @@ fn font_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
     section(
         Some("type"),
         i18n::t(lang, "settings.font_title"),
-        i18n::t(lang, "settings.font_desc"),
+        if is_en {
+            "Families are selectable; sizes, weights and line heights follow the fixed type scale"
+        } else {
+            "字族可换；字号、字重与行高遵循固定类型尺度，不随设置偏移"
+        },
         content,
         shell.settings_highlight(),
         cx,
@@ -857,7 +798,7 @@ fn general_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement {
                 .justify_between()
                 .gap(px(12.))
                 .p(px(12.))
-                .rounded(px(8.))
+                .rounded(px(6.))
                 .border_1()
                 .border_color(theme.border)
                 .child(
@@ -932,7 +873,7 @@ fn tools_section(shell: &QraftShell, _window: &mut Window, cx: &Context<QraftShe
         .gap(px(2.))
         .h(px(36.))
         .p(px(3.))
-        .rounded(px(10.))
+        .rounded(px(14.))
         .bg(theme.muted)
         .child(tools_tab_button(
             ToolsTab::Editor,
@@ -1320,9 +1261,9 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
                 div()
                     .px(px(4.))
                     .py(px(1.))
-                    .rounded(px(4.))
+                    .rounded(px(6.))
                     .bg(theme.muted)
-                    .text_size(px(10.))
+                    .text_size(px(11.))
                     .text_color(theme.muted_foreground)
                     .child(i18n::t(lang, "settings.pending_badge")),
             );
@@ -1393,8 +1334,8 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(4.))
-                                .hover(move |style| style.bg(theme.secondary))
+                                .rounded(px(6.))
+                                .hover(move |style| style.bg(theme.accent))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.set_shortcut(key, String::new(), window, cx);
                                 }))
@@ -1444,8 +1385,9 @@ fn shortcuts_section(shell: &QraftShell, cx: &Context<QraftShell>) -> AnyElement
 
 fn field_label(label: &'static str, theme: &gpui::component::Theme) -> AnyElement {
     div()
-        .text_size(px(12.))
-        .text_color(theme.foreground)
+        .text_size(px(13.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(theme.muted_foreground)
         .child(label)
         .into_any_element()
 }
@@ -1490,7 +1432,7 @@ fn switch_row(
         .gap(px(12.))
         .px(px(12.))
         .py(px(8.))
-        .rounded(px(8.))
+        .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
         .child(text)
@@ -1522,7 +1464,7 @@ fn select_row(
         .gap(px(16.))
         .px(px(12.))
         .py(px(8.))
-        .rounded(px(8.))
+        .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
         .child(
@@ -1579,60 +1521,4 @@ fn section_with_footer(
         .child(section(icon, title, desc, content, highlight, cx))
         .child(footer)
         .into_any_element()
-}
-
-/// 字号 / 字重档位按钮组（Tauri `SettingsPanel` 的五个等宽描边按钮）。
-///
-/// `weights` 给字重组按档位预览各自字重；字号组传 `None`，选中项用 medium。
-fn segmented(
-    id: &'static str,
-    options: Vec<(&'static str, &'static str)>,
-    weights: Option<&[gpui::FontWeight]>,
-    active: &str,
-    on_select: impl Fn(&mut QraftShell, &'static str, &mut Context<QraftShell>) + 'static,
-    cx: &Context<QraftShell>,
-) -> AnyElement {
-    let theme = cx.theme();
-    let on_select = std::rc::Rc::new(on_select);
-    let mut row = div()
-        .id(gpui::SharedString::from(format!("segmented-{id}")))
-        .flex()
-        .gap(px(8.));
-    for (index, (value, label)) in options.into_iter().enumerate() {
-        let selected = value == active;
-        let on_select = on_select.clone();
-        let weight = match weights {
-            Some(weights) => weights
-                .get(index)
-                .copied()
-                .unwrap_or(gpui::FontWeight::NORMAL),
-            None if selected => gpui::FontWeight::MEDIUM,
-            None => gpui::FontWeight::NORMAL,
-        };
-        row = row.child(
-            div()
-                .id(gpui::SharedString::from(format!("segmented-{id}-{value}")))
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .px(px(12.))
-                .py(px(8.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(if selected { theme.primary } else { theme.input })
-                .when(selected, |this| this.bg(theme.primary.opacity(0.05)))
-                .text_size(px(14.))
-                .font_weight(weight)
-                .text_color(if selected {
-                    theme.primary
-                } else {
-                    theme.muted_foreground
-                })
-                .hover(move |style| style.bg(theme.secondary.opacity(0.5)))
-                .on_click(cx.listener(move |this, _, _, cx| on_select(this, value, cx)))
-                .child(label),
-        );
-    }
-    row.into_any_element()
 }

@@ -1,5 +1,6 @@
 package cn.wait.qraft.mobile.ui.tools
 
+import cn.wait.qraft.mobile.ui.theme.Linear
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -38,7 +39,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.ByteArrayOutputStream
 
 @Composable
@@ -78,7 +78,7 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
         }
     }
 
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             PrimaryButton(strings.t("选择视频", "Pick video"), { picker.launch(arrayOf("video/*")) })
         }
@@ -104,13 +104,13 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
                     Image(
                         bitmap = frame.asImageBitmap(),
                         contentDescription = null,
-                        modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(12.dp)),
+                        modifier = Modifier.fillMaxWidth().height(180.dp).clip(Linear.PanelShape),
                         contentScale = ContentScale.Fit,
                     )
                     Text(
                         "${name.ifEmpty { "video" }} · ${durationMs / 1000}s",
-                        fontSize = 11.sp,
-                        color = MiuixTheme.colorScheme.onBackgroundVariant,
+                        fontSize = 12.sp,
+                        color = Linear.Ink2,
                     )
                 }
             }
@@ -144,7 +144,7 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
                     },
                     enabled = !busy,
                 )
-                PrimaryButton(
+                SecondaryButton(
                     strings.t("导出", "Export"),
                     {
                         gif?.let { bytes ->

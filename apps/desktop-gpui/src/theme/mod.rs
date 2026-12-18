@@ -1,23 +1,16 @@
-//! Qraft 主题 token。
+//! Linear 设计语言 token（iter3）：暗色为规范原始值，亮色为同一语言的白昼调校。
 //!
-//! 颜色真相源仍是 `src/styles/globals.css`；`scripts/gen-gpui-theme.mjs`
-//! 把可静态解析的 token 生成到这里。`color-mix()`、阴影、字体栈在 M1
-//! 的应用层派生，不进入生成物。
-//!
-//! 7 套调色板：default（`:root` fallback）、obsidian、deep-sea、twilight、
-//! emerald-night、daylight、custom。每套自带固定明暗（daylight 亮，其余暗）。
+//! 暗色：暖黑画布 `#0E0E10`、表面 `#161618/#1D1D20`、7% 白发丝线、三档 ink、
+//! indigo `#5E6AD2`（仅选中态与唯一主按钮）。亮色：纸白画布 `#F7F8FA`、白色面板、
+//! `#EFF0F3` 抬升面、7% 墨色发丝线。旧调色板 ID 保留用于持久化兼容，统一落到
+//! Linear 暗色 / 亮色，不再维护第二份色表。
 
-// M1 才把 token 应用到 gpui Theme；M0 先生成并单测。
 #![allow(dead_code)]
 
 use gpui::Hsla;
-use gpui::component::theme::oklch;
 
-mod generated;
-
-pub use generated::ColorSpec;
-
-/// 调色板 ID，与前端 `data-palette` 一致。
+/// 调色板 ID，与前端 `data-palette` 一致；Linear 下 System 跟随系统，
+/// Daylight 为 Linear 亮色，其余深色值落到 Linear 暗色。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PaletteId {
     /// 跟随系统亮暗（Windows 应用主题）。
@@ -32,7 +25,7 @@ pub enum PaletteId {
 }
 
 impl PaletteId {
-    /// 设置页展示顺序（与 Tauri 主题网格一致）。
+    /// 设置页历史顺序；界面只展示 System / 亮色 / 暗色三档。
     pub const ALL: [Self; 7] = [
         Self::System,
         Self::Obsidian,
@@ -65,7 +58,6 @@ impl PaletteId {
             "twilight" => Self::Twilight,
             "emerald-night" => Self::EmeraldNight,
             "custom" => Self::Custom,
-            // `default` 是旧版 GPUI prefs 的 fallback 值，等价 daylight。
             _ => Self::Daylight,
         }
     }
@@ -88,83 +80,155 @@ impl PaletteId {
             other => other,
         }
     }
+}
 
-    fn table(self) -> &'static [(&'static str, ColorSpec)] {
-        match self {
-            Self::System | Self::Daylight => generated::DAYLIGHT,
-            Self::Obsidian => generated::OBSIDIAN,
-            Self::DeepSea => generated::DEEP_SEA,
-            Self::Twilight => generated::TWILIGHT,
-            Self::EmeraldNight => generated::EMERALD_NIGHT,
-            Self::Custom => generated::CUSTOM,
+/// 一套 Linear 颜色 token。
+#[derive(Clone, Copy, Debug)]
+struct LinearPalette {
+    light: bool,
+    canvas: Hsla,
+    surface_1: Hsla,
+    surface_2: Hsla,
+    hairline: Hsla,
+    ink: Hsla,
+    ink_2: Hsla,
+    ink_3: Hsla,
+    accent: Hsla,
+    accent_ink: Hsla,
+    urgent: Hsla,
+    warn: Hsla,
+    ok: Hsla,
+    hover: Hsla,
+    selected: Hsla,
+    pressed: Hsla,
+    on_accent: Hsla,
+}
+
+fn rgb(hex: u32) -> Hsla {
+    gpui::rgb(hex).into()
+}
+
+fn linear_palette(palette: PaletteId) -> LinearPalette {
+    let light = palette == PaletteId::Daylight;
+    if light {
+        let ink = rgb(0x1C_1C_1F);
+        LinearPalette {
+            light,
+            canvas: rgb(0xF7_F8_FA),
+            surface_1: rgb(0xFF_FF_FF),
+            surface_2: rgb(0xEF_F0_F3),
+            hairline: ink.opacity(0.07),
+            ink,
+            ink_2: rgb(0x5E_5F_67),
+            ink_3: rgb(0x73_75_7F),
+            accent: rgb(0x5E_6A_D2),
+            accent_ink: rgb(0x4F_5B_C4),
+            urgent: rgb(0xD1_4A_20),
+            warn: rgb(0xB7_79_1F),
+            ok: rgb(0x17_8F_5F),
+            hover: ink.opacity(0.05),
+            selected: ink.opacity(0.08),
+            pressed: ink.opacity(0.12),
+            on_accent: rgb(0xFA_FA_FB),
         }
-    }
-
-    fn layers(self) -> &'static [(&'static str, f32)] {
-        match self {
-            Self::System | Self::Daylight => generated::DAYLIGHT_LAYERS,
-            Self::Obsidian => generated::OBSIDIAN_LAYERS,
-            Self::DeepSea => generated::DEEP_SEA_LAYERS,
-            Self::Twilight => generated::TWILIGHT_LAYERS,
-            Self::EmeraldNight => generated::EMERALD_NIGHT_LAYERS,
-            Self::Custom => generated::CUSTOM_LAYERS,
+    } else {
+        let white = gpui::white();
+        LinearPalette {
+            light,
+            canvas: rgb(0x0E_0E_10),
+            surface_1: rgb(0x16_16_18),
+            surface_2: rgb(0x1D_1D_20),
+            hairline: white.opacity(0.07),
+            ink: rgb(0xED_ED_EF),
+            ink_2: rgb(0xA0_A0_A8),
+            ink_3: rgb(0x75_75_7D),
+            accent: rgb(0x5E_6A_D2),
+            accent_ink: rgb(0x8F_98_F5),
+            urgent: rgb(0xF2_78_4B),
+            warn: rgb(0xF0_BF_4C),
+            ok: rgb(0x4C_B7_82),
+            hover: white.opacity(0.05),
+            selected: white.opacity(0.08),
+            pressed: white.opacity(0.12),
+            on_accent: rgb(0xED_ED_EF),
         }
     }
 }
 
 /// 查一个颜色 token；不存在返回 None。
 pub fn token(palette: PaletteId, name: &str) -> Option<Hsla> {
-    let table = palette.table();
-    let index = table
-        .binary_search_by(|(candidate, _)| candidate.cmp(&name))
-        .ok()?;
-    Some(resolve(table[index].1))
+    let p = linear_palette(palette);
+    let color = match name {
+        "background" | "page" | "sidebar" | "editor-gutter-bg" => p.canvas,
+        "foreground"
+        | "card-foreground"
+        | "secondary-foreground"
+        | "accent-foreground"
+        | "sidebar-accent-foreground" => p.ink,
+        "card" | "popover" | "muted" | "surface-1" => p.surface_1,
+        "secondary" | "surface-2" | "list-active" => p.surface_2,
+        "primary" | "sidebar-primary" | "ring" => p.accent,
+        "primary-foreground" | "sidebar-primary-foreground" => p.on_accent,
+        "muted-foreground" | "sidebar-foreground" => p.ink_2,
+        "ink-3" | "editor-gutter-fg" => p.ink_3,
+        "accent" | "hover" => p.hover,
+        "border" | "input" | "sidebar-border" => p.hairline,
+        "destructive" | "destructive-foreground" => p.urgent,
+        "warning" => p.warn,
+        "success" => p.ok,
+        "info" => p.accent_ink,
+        "sidebar-accent" | "selected" => p.selected,
+        "pressed" => p.pressed,
+        "card-glow" => gpui::transparent_black(),
+        "scrollbar-slider-bg" => p.ink.opacity(0.14),
+        "scrollbar-slider-hover-bg" => p.ink.opacity(0.22),
+        "scrollbar-slider-active-bg" => p.ink.opacity(0.30),
+        "diff-add-line" | "diff-add-emph" => p.ok.opacity(0.12),
+        "diff-remove-line" | "diff-remove-emph" => p.urgent.opacity(0.12),
+        "editor-selection-bg" => p.accent.opacity(0.24),
+        "editor-line-highlight-bg" => p.ink.opacity(0.04),
+        "editor-inactive-selection-bg" => p.ink.opacity(0.06),
+        "editor-bracket-match-bg" => p.accent.opacity(0.16),
+        _ => return None,
+    };
+    Some(color)
 }
 
-/// 查分层透明度（`--layer-base` / `--layer-content`）。
-pub fn layer_alpha(palette: PaletteId, name: &str) -> Option<f32> {
-    let table = palette.layers();
-    let index = table
-        .binary_search_by(|(candidate, _)| candidate.cmp(&name))
-        .ok()?;
-    Some(table[index].1)
+/// 按当前画布明暗取 Linear token（界面层只有 `cx.theme().background`，拿不到
+/// System 解析后的真实调色板，用亮度还原）。
+pub fn token_for(background: Hsla, name: &str) -> Option<Hsla> {
+    let resolved = if background.l > 0.5 {
+        PaletteId::Daylight
+    } else {
+        PaletteId::Obsidian
+    };
+    token(resolved, name)
 }
 
-/// 卡片投影：`--shadow-card` 的 GPUI 等价。
-///
-/// 亮色是两层（`0 1px 2px 4%` + `0 1px 3px 5%`），暗色单层 35%。
-pub fn card_shadow(background: Hsla) -> Vec<gpui::BoxShadow> {
-    if background.l < 0.5 {
-        return vec![
-            gpui::BoxShadow::new(gpui::px(0.), gpui::px(1.), gpui::black().opacity(0.35))
-                .blur_radius(gpui::px(2.)),
-        ];
+/// 线性 token 的分层透明度；画布保持不透明，避免 Mica 破坏精确色值。
+pub fn layer_alpha(_palette: PaletteId, name: &str) -> Option<f32> {
+    match name {
+        "layer-base" | "layer-content" => Some(1.0),
+        _ => None,
     }
-    vec![
-        gpui::BoxShadow::new(gpui::px(0.), gpui::px(1.), gpui::black().opacity(0.04))
-            .blur_radius(gpui::px(2.)),
-        gpui::BoxShadow::new(gpui::px(0.), gpui::px(1.), gpui::black().opacity(0.05))
-            .blur_radius(gpui::px(3.)),
-    ]
 }
 
-/// 卡片悬停投影：`--shadow-card-hover`。
-pub fn card_shadow_hover(background: Hsla) -> Vec<gpui::BoxShadow> {
-    if background.l < 0.5 {
-        return vec![
-            gpui::BoxShadow::new(gpui::px(0.), gpui::px(4.), gpui::black().opacity(0.5))
-                .blur_radius(gpui::px(14.)),
-        ];
-    }
-    vec![
-        gpui::BoxShadow::new(gpui::px(0.), gpui::px(4.), gpui::black().opacity(0.09))
-            .blur_radius(gpui::px(12.)),
-        gpui::BoxShadow::new(gpui::px(0.), gpui::px(1.), gpui::black().opacity(0.06))
-            .blur_radius(gpui::px(3.)),
-    ]
+/// Linear 扁平表面：卡片不投射阴影，只有浮起的玻璃保留投影。
+pub const fn card_shadow(_background: Hsla) -> Vec<gpui::BoxShadow> {
+    Vec::new()
 }
 
-/// 在两种颜色之间插值（色相走最短弧），用于悬停过渡的描边与阴影色。
+/// 卡片悬停同样保持扁平，仅改变表面明度与发丝描边。
+pub const fn card_shadow_hover(_background: Hsla) -> Vec<gpui::BoxShadow> {
+    Vec::new()
+}
+
+/// 卡片悬停过渡：零层阴影。
+pub const fn card_shadow_at(_background: Hsla, _t: f32) -> Vec<gpui::BoxShadow> {
+    Vec::new()
+}
+
+/// 在两种颜色之间插值（色相走最短弧），用于悬停过渡的描边色。
 ///
 /// `t=0` / `t=1` 直接返回端点本身，避免浮点误差让过渡结束态与 token 不一致。
 pub fn mix_color(from: Hsla, to: Hsla, t: f32) -> Hsla {
@@ -189,68 +253,22 @@ pub fn mix_color(from: Hsla, to: Hsla, t: f32) -> Hsla {
     }
 }
 
-fn lerp_pixels(from: gpui::Pixels, to: gpui::Pixels, t: f32) -> gpui::Pixels {
-    gpui::px((f32::from(to) - f32::from(from)).mul_add(t, f32::from(from)))
-}
-
-/// 卡片投影在静止态与悬停态之间逐层插值（工具卡 200ms 悬停过渡）。
-///
-/// 两套 token 在每个主题下层数相同；`t=0` / `t=1` 与
-/// [`card_shadow`] / [`card_shadow_hover`] 逐字段相等，过渡结束不跳变。
-pub fn card_shadow_at(background: Hsla, t: f32) -> Vec<gpui::BoxShadow> {
-    let t = t.clamp(0., 1.);
-    let from = card_shadow(background);
-    let to = card_shadow_hover(background);
-    from.iter()
-        .zip(&to)
-        .map(|(start, end)| gpui::BoxShadow {
-            color: mix_color(start.color, end.color, t),
-            offset: gpui::point(
-                lerp_pixels(start.offset.x, end.offset.x, t),
-                lerp_pixels(start.offset.y, end.offset.y, t),
-            ),
-            blur_radius: lerp_pixels(start.blur_radius, end.blur_radius, t),
-            spread_radius: lerp_pixels(start.spread_radius, end.spread_radius, t),
-            inset: start.inset,
-        })
-        .collect()
-}
-
-/// 浮层投影：`shadow-2xl` 的 GPUI 近似（设置 / 关于对话框）。
+/// 浮层投影：设置 / 关于 / 模态（只给浮起玻璃）。
 pub fn overlay_shadow() -> Vec<gpui::BoxShadow> {
     vec![
-        gpui::BoxShadow::new(gpui::px(0.), gpui::px(24.), gpui::black().opacity(0.28))
-            .blur_radius(gpui::px(48.))
+        gpui::BoxShadow::new(gpui::px(0.), gpui::px(16.), gpui::black().opacity(0.42))
+            .blur_radius(gpui::px(40.))
             .spread_radius(gpui::px(-12.)),
     ]
 }
 
-/// 浮层投影：`shadow-lg` 的 GPUI 近似（命令面板 / 全局搜索）。
+/// 浮层投影：命令面板 / 全局搜索。
 pub fn palette_shadow() -> Vec<gpui::BoxShadow> {
     vec![
-        gpui::BoxShadow::new(gpui::px(0.), gpui::px(10.), gpui::black().opacity(0.12))
-            .blur_radius(gpui::px(15.))
-            .spread_radius(gpui::px(-3.)),
-        gpui::BoxShadow::new(gpui::px(0.), gpui::px(4.), gpui::black().opacity(0.10))
-            .blur_radius(gpui::px(6.))
-            .spread_radius(gpui::px(-4.)),
+        gpui::BoxShadow::new(gpui::px(0.), gpui::px(12.), gpui::black().opacity(0.38))
+            .blur_radius(gpui::px(28.))
+            .spread_radius(gpui::px(-10.)),
     ]
-}
-
-/// 把生成物里的颜色规格转成 GPUI 颜色。
-///
-/// OKLCH 走 gpui-component 的换算（OKLab → linear sRGB → sRGB，逐通道裁剪），
-/// 与浏览器 `getComputedStyle` 抽样核对；差异超过 1/255 时再切换为生成期
-/// sRGB 常量（见 `00-master-plan.md` §4.6）。
-pub fn resolve(spec: ColorSpec) -> Hsla {
-    match spec {
-        ColorSpec::Oklch(l, c, h, a) => {
-            let mut color = oklch(l, c, h);
-            color.a *= a;
-            color
-        }
-        ColorSpec::Rgba(value) => gpui::rgba(value).into(),
-    }
 }
 
 #[cfg(test)]
@@ -258,74 +276,84 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_palette_has_a_full_token_set() {
-        for palette in [
-            PaletteId::System,
+    fn linear_dark_matches_spec_exactly() {
+        let dark = linear_palette(PaletteId::Obsidian);
+        assert!(!dark.light);
+        assert_eq!(dark.canvas, rgb(0x0E_0E_10));
+        assert_eq!(dark.surface_1, rgb(0x16_16_18));
+        assert_eq!(dark.surface_2, rgb(0x1D_1D_20));
+        assert!((dark.hairline.a - 0.07).abs() < 0.001);
+        assert_eq!(dark.ink, rgb(0xED_ED_EF));
+        assert_eq!(dark.ink_2, rgb(0xA0_A0_A8));
+        assert_eq!(dark.ink_3, rgb(0x75_75_7D));
+        assert_eq!(dark.accent, rgb(0x5E_6A_D2));
+        assert_eq!(dark.accent_ink, rgb(0x8F_98_F5));
+        assert_eq!(dark.urgent, rgb(0xF2_78_4B));
+        assert_eq!(dark.warn, rgb(0xF0_BF_4C));
+        assert_eq!(dark.ok, rgb(0x4C_B7_82));
+    }
+
+    #[test]
+    fn linear_light_is_retuned_for_paper() {
+        let light = linear_palette(PaletteId::Daylight);
+        assert!(light.light);
+        assert_eq!(light.canvas, rgb(0xF7_F8_FA));
+        assert_eq!(light.surface_1, rgb(0xFF_FF_FF));
+        assert_eq!(light.surface_2, rgb(0xEF_F0_F3));
+        assert_eq!(light.ink, rgb(0x1C_1C_1F));
+        assert_eq!(light.ink_2, rgb(0x5E_5F_67));
+        assert_eq!(light.ink_3, rgb(0x73_75_7F));
+        assert_eq!(light.accent_ink, rgb(0x4F_5B_C4));
+    }
+
+    #[test]
+    fn system_resolves_to_linear_light_or_dark() {
+        assert_eq!(PaletteId::System.resolve(false), PaletteId::Daylight);
+        assert_eq!(PaletteId::System.resolve(true), PaletteId::Obsidian);
+    }
+
+    #[test]
+    fn legacy_dark_palettes_stay_linear_dark() {
+        for palette_id in [
             PaletteId::Obsidian,
             PaletteId::DeepSea,
             PaletteId::Twilight,
             PaletteId::EmeraldNight,
-            PaletteId::Daylight,
             PaletteId::Custom,
         ] {
-            assert!(
-                palette.table().len() >= 50,
-                "{} has only {} tokens",
-                palette.as_str(),
-                palette.table().len()
-            );
-            for pair in palette.table().windows(2) {
-                assert!(pair[0].0 < pair[1].0, "tokens must be sorted");
-            }
+            let color = token(palette_id, "background").expect("background");
+            assert_eq!(color, rgb(0x0E_0E_10));
         }
+        assert_eq!(
+            token(PaletteId::Daylight, "background").expect("background"),
+            rgb(0xF7_F8_FA)
+        );
     }
 
     #[test]
-    fn daylight_is_light() {
-        assert!(!PaletteId::Daylight.is_dark());
-        let color = token(PaletteId::Daylight, "background").expect("background");
-        assert!(color.l > 0.9, "daylight background should be light");
-    }
-
-    #[test]
-    fn obsidian_is_dark() {
-        assert!(PaletteId::Obsidian.is_dark());
-        let color = token(PaletteId::Obsidian, "background").expect("background");
-        assert!(color.l < 0.3, "obsidian background should be dark");
-    }
-
-    #[test]
-    fn alpha_tokens_keep_their_alpha() {
-        let glow = token(PaletteId::Daylight, "card-glow").expect("card-glow");
-        assert!((glow.a - 0.04).abs() < 0.001);
-    }
-
-    #[test]
-    fn layer_tokens_are_percentages() {
-        assert!((layer_alpha(PaletteId::Daylight, "layer-base").unwrap() - 0.85).abs() < 0.001);
-        assert!((layer_alpha(PaletteId::Daylight, "layer-content").unwrap() - 1.0).abs() < 0.001);
-        assert!(layer_alpha(PaletteId::Daylight, "missing").is_none());
+    fn token_lookup_covers_core_semantics() {
+        assert_eq!(token(PaletteId::Obsidian, "primary"), Some(rgb(0x5E_6A_D2)));
+        assert_eq!(token(PaletteId::Obsidian, "sidebar"), Some(rgb(0x0E_0E_10)));
+        assert_eq!(layer_alpha(PaletteId::Obsidian, "layer-base"), Some(1.0));
+        assert!(layer_alpha(PaletteId::Obsidian, "missing").is_none());
+        assert!(token(PaletteId::Obsidian, "not-a-token").is_none());
     }
 
     #[test]
     fn palette_ids_roundtrip() {
-        for palette in [
-            PaletteId::System,
-            PaletteId::Obsidian,
-            PaletteId::DeepSea,
-            PaletteId::Twilight,
-            PaletteId::EmeraldNight,
-            PaletteId::Daylight,
-            PaletteId::Custom,
-        ] {
-            assert_eq!(PaletteId::from_str(palette.as_str()), palette);
+        for palette_id in PaletteId::ALL {
+            assert_eq!(PaletteId::from_str(palette_id.as_str()), palette_id);
         }
         assert_eq!(PaletteId::from_str("unknown"), PaletteId::Daylight);
     }
 
     #[test]
-    fn unknown_token_is_none() {
-        assert!(token(PaletteId::Daylight, "not-a-token").is_none());
+    fn surfaces_are_flat() {
+        for background in [gpui::white(), gpui::black()] {
+            assert_eq!(card_shadow(background), Vec::new());
+            assert_eq!(card_shadow_hover(background), Vec::new());
+            assert_eq!(card_shadow_at(background, 0.5), Vec::new());
+        }
     }
 
     #[test]
@@ -360,44 +388,5 @@ mod tests {
             "hue must cross 0, got {}",
             mid.h
         );
-    }
-
-    #[test]
-    fn card_shadow_transition_matches_tokens_at_rest_and_hover() {
-        for background in [gpui::white(), gpui::black()] {
-            let rest = card_shadow(background);
-            let hover = card_shadow_hover(background);
-            let at_rest = card_shadow_at(background, 0.);
-            let at_hover = card_shadow_at(background, 1.);
-            assert_eq!(at_rest.len(), rest.len());
-            assert_eq!(at_hover.len(), hover.len());
-
-            for (actual, expected) in at_rest.iter().zip(&rest) {
-                assert_shadow_eq(actual, expected);
-            }
-            for (actual, expected) in at_hover.iter().zip(&hover) {
-                assert_shadow_eq(actual, expected);
-            }
-
-            let mid = card_shadow_at(background, 0.5);
-            for ((m, a), b) in mid.iter().zip(&rest).zip(&hover) {
-                assert!((m.color.a - f32::midpoint(a.color.a, b.color.a)).abs() < 1e-6);
-                assert!(
-                    (f32::from(m.blur_radius)
-                        - f32::midpoint(f32::from(a.blur_radius), f32::from(b.blur_radius)))
-                    .abs()
-                        < 1e-4
-                );
-            }
-        }
-    }
-
-    fn assert_shadow_eq(actual: &gpui::BoxShadow, expected: &gpui::BoxShadow) {
-        assert_eq!(actual.color, expected.color);
-        assert!((f32::from(actual.offset.x) - f32::from(expected.offset.x)).abs() < 1e-4);
-        assert!((f32::from(actual.offset.y) - f32::from(expected.offset.y)).abs() < 1e-4);
-        assert!((f32::from(actual.blur_radius) - f32::from(expected.blur_radius)).abs() < 1e-4);
-        assert!((f32::from(actual.spread_radius) - f32::from(expected.spread_radius)).abs() < 1e-4);
-        assert_eq!(actual.inset, expected.inset);
     }
 }
