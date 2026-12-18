@@ -4,25 +4,40 @@ import { Scroll, Text, View, colorScheme, keymap, openUrl } from "nsh";
 import { Button } from "nsh/base";
 
 import { displayDescription, displayName } from "./catalog";
-import { AboutModal, SettingsModal } from "./settings-sections";
 import { pick, t, tFmt } from "./i18n";
+import { featureResults, type FeatureHit } from "./search";
+import { AboutModal, SettingsModal } from "./settings-sections";
 import {
   checkUpdate,
   closeOverlay,
   movePaletteCursor,
   moveSearchCursor,
+  openOverlay,
   openTool,
   paletteItems,
-  searchResults,
   setGlobalQuery,
   setPaletteQuery,
+  setSearchMode,
+  setSearchReplace,
+  setSettingsSection,
   shell,
+  showExtensions,
+  showHistory,
+  showWelcome,
   submitPaletteCursor,
-  submitSearchCursor,
+  toast,
+  toggleSearchCase,
+  toggleSearchRegex,
+  toggleSearchWord,
   version,
 } from "./state";
 import { PALETTE_WIDTH, SEARCH_WIDTH, UPDATE_WIDTH } from "./tokens";
 import { Btn, DialogFrame, Divider, Icon, SmallField } from "./ui";
+import {
+  replaceInEditorTabs,
+  searchEditorTabs,
+  selectEditorTab,
+} from "./workspaces/editor";
 
 export function OverlayLayer() {
   return (
@@ -66,13 +81,19 @@ function OverlayCard() {
 
 /* ------------------------------- 命令面板 ------------------------------- */
 
-function FooterHint(props: { keys: string; label: string }) {
+function FooterHint(props: { keys: string; label: string; right?: string }) {
   return (
     <View class="h-9 px-3 flex-row items-center gap-2">
       <View class="px-1.5 py-0.5 rounded-[6px] bg-muted">
         <Text class="text-[12px] font-mono text-muted-foreground">{props.keys}</Text>
       </View>
       <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
+      <View class="flex-1" />
+      {props.right ? (
+        <Text class="text-[12px] text-muted-foreground" testID="palette-count">
+          {props.right}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -84,6 +105,12 @@ function PaletteModal() {
   });
   const items = () => paletteItems();
   const cursor = () => shell().paletteCursor;
+  const groupTitle = (group?: string) =>
+    group === "detect"
+      ? pick("剪贴板检测", "Clipboard detected")
+      : group === "action"
+        ? pick("操作", "Actions")
+        : pick("工具", "Tools");
   return (
     <DialogFrame width={PALETTE_WIDTH}>
       <View class="p-3 shrink-0">
@@ -109,33 +136,57 @@ function PaletteModal() {
             }
           >
             <Each of={items()} key={(item) => item.key}>
-              {(item, index) => (
-                <View
-                  class={`w-full px-3 py-1 flex-row items-center gap-2 rounded-[6px] hover:bg-accent ${
-                    cursor() === index() ? "bg-accent" : ""
-                  }`}
-                  style={{ minHeight: item().description ? 48 : 36 }}
-                  onPress={() => item().run()}
-                  accessibilityLabel={item().label}
-                  testID={`palette-item-${item().key}`}
-                >
-                  <Icon name={item().icon} size={16} />
-                  <View class="flex-1 min-w-0 flex-col gap-[1px]">
-                    <Text class="text-[15px] text-foreground truncate">{item().label}</Text>
-                    {item().description ? (
-                      <Text class="text-[12px] text-muted-foreground truncate">
-                        {item().description ?? ""}
+              {(item, index) => {
+                const current = item();
+                const rowIndex = index();
+                const showHeader =
+                  rowIndex === 0 || items()[rowIndex - 1]?.group !== current.group;
+                return (
+                  <View class="w-full flex-col">
+                    <If when={showHeader}>
+                      <Text class="px-3 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground">
+                        {groupTitle(current.group)}
                       </Text>
-                    ) : null}
+                    </If>
+                    <View
+                      class={`w-full px-3 py-1 flex-row items-center gap-2 rounded-[6px] hover:bg-accent ${
+                        cursor() === rowIndex ? "bg-accent" : ""
+                      }`}
+                      style={{ minHeight: current.description ? 48 : 36 }}
+                      onPress={() => current.run()}
+                      accessibilityLabel={current.label}
+                      testID={`palette-item-${current.key}`}
+                    >
+                      <Icon name={current.icon} size={16} />
+                      <View class="flex-1 min-w-0 flex-col gap-[1px]">
+                        <Text class="text-[15px] text-foreground truncate">
+                          {current.label}
+                        </Text>
+                        {current.description ? (
+                          <Text class="text-[12px] text-muted-foreground truncate">
+                            {current.description}
+                          </Text>
+                        ) : null}
+                      </View>
+                      {current.badge ? (
+                        <View class="h-[20px] px-1.5 shrink-0 items-center justify-center rounded-[6px] border border-border">
+                          <Text class="text-[11px] text-muted-foreground">{current.badge}</Text>
+                        </View>
+                      ) : null}
+                    </View>
                   </View>
-                </View>
-              )}
+                );
+              }}
             </Each>
           </If>
         </View>
       </Scroll>
       <Divider />
-      <FooterHint keys="Ctrl K" label={t("命令面板")} />
+      <FooterHint
+        keys="Ctrl K"
+        label={t("命令面板")}
+        right={`${items().length} ${pick("项", "items")}`}
+      />
     </DialogFrame>
   );
 }
@@ -143,69 +194,285 @@ function PaletteModal() {
 /* ------------------------------- 全局搜索 ------------------------------- */
 
 function SearchModal() {
+  const hits = () => featureResults(shell().globalQuery);
+  const textSearch = () =>
+    searchEditorTabs(shell().globalQuery, {
+      caseSensitive: shell().searchCase,
+      wholeWord: shell().searchWord,
+      regex: shell().searchRegex,
+    });
+  const total = () =>
+    shell().searchMode === "feature" ? hits().length : textSearch().hits.length;
   keymap.bind({
-    up: () => moveSearchCursor(-1),
-    down: () => moveSearchCursor(1),
+    up: () => moveSearchCursor(-1, total()),
+    down: () => moveSearchCursor(1, total()),
   });
-  const results = () => searchResults();
-  const total = () => searchResults().length;
+  const runHit = (hit: FeatureHit) => {
+    if (hit.kind === "tool" && hit.toolId) {
+      openTool(hit.toolId);
+      return;
+    }
+    if (hit.kind === "setting") {
+      setSettingsSection(hit.settingsSection ?? "theme");
+      openOverlay("settings");
+      return;
+    }
+    if (hit.kind === "page") {
+      if (hit.page === "welcome") showWelcome();
+      else if (hit.page === "history") showHistory();
+      else if (hit.page === "extensions") showExtensions();
+      else if (hit.page === "about") openOverlay("about");
+    }
+  };
+  const jumpToHit = (docId: number) => {
+    openTool("text_editor");
+    selectEditorTab(docId);
+  };
+  const submit = () => {
+    const index = Math.min(shell().searchCursor, Math.max(0, total() - 1));
+    if (shell().searchMode === "feature") {
+      const hit = hits()[index];
+      if (hit) runHit(hit);
+    } else {
+      const hit = textSearch().hits[index];
+      if (hit) jumpToHit(hit.docId);
+    }
+  };
+  const doReplaceAll = () => {
+    const outcome = replaceInEditorTabs(shell().globalQuery, shell().searchReplace, {
+      caseSensitive: shell().searchCase,
+      wholeWord: shell().searchWord,
+      regex: shell().searchRegex,
+    });
+    if (outcome.error) return;
+    toast("success", t("已替换 {{count}} 处").replace("{{count}}", String(outcome.replaced)));
+  };
+  const toggleChip = (props: {
+    active: boolean;
+    label: string;
+    testID: string;
+    onPress: () => void;
+  }) => {
+    return (
+      <Btn
+        onPress={props.onPress}
+        testID={props.testID}
+        classList={{
+          "bg-card border-card-hover-border": props.active,
+          "border-border": !props.active,
+        }}
+        class="h-7 px-2 rounded-[6px] border"
+      >
+        <Text
+          classList={{
+            "font-medium text-foreground": props.active,
+            "text-muted-foreground": !props.active,
+          }}
+          class="text-[12px]"
+        >
+          {props.label}
+        </Text>
+      </Btn>
+    );
+  };
   return (
     <DialogFrame width={SEARCH_WIDTH}>
       <View class="p-3 shrink-0 flex-col gap-2">
         <SmallField
           value={shell().globalQuery}
           onChange={setGlobalQuery}
-          onSubmit={submitSearchCursor}
-          placeholder={`${t("chrome.search_dialog.placeholder_global")} · ${t("chrome.search_dialog.mode_feature")}`}
+          onSubmit={submit}
+          placeholder={
+            shell().searchMode === "feature"
+              ? `${t("chrome.search_dialog.placeholder_global")} · ${t("chrome.search_dialog.mode_feature")}`
+              : pick("搜索已打开的编辑器标签…", "Search open editor tabs…")
+          }
           accessibilityLabel={t("chrome.search_dialog.aria_global")}
           class="w-full h-9"
           testID="search-input"
         />
-        <View class="flex-row items-center gap-2">
+        <View class="flex-row items-center flex-wrap gap-2">
           <View class="flex-row items-center h-8 p-[2px] gap-[2px] rounded-[6px] border border-border bg-muted">
-            <Button class="h-7 px-2.5 rounded-[6px] bg-card border border-card-hover-border">
-              <Text class="text-[12px] font-medium text-foreground">
-                {t("chrome.search_dialog.mode_feature")}
+            <Btn
+              onPress={() => setSearchMode("feature")}
+              testID="search-mode-feature"
+              classList={{
+                "bg-card border border-card-hover-border": shell().searchMode === "feature",
+              }}
+              class="h-7 px-2.5 rounded-[6px] border border-transparent"
+            >
+              <Text
+                class={`text-[12px] ${
+                  shell().searchMode === "feature"
+                    ? "font-medium text-foreground"
+                    : "text-muted-foreground"
+                }`}
+              >
+                {pick("功能", "Features")}
               </Text>
-            </Button>
+            </Btn>
+            <Btn
+              onPress={() => setSearchMode("text")}
+              testID="search-mode-text"
+              classList={{
+                "bg-card border border-card-hover-border": shell().searchMode === "text",
+              }}
+              class="h-7 px-2.5 rounded-[6px] border border-transparent"
+            >
+              <Text
+                class={`text-[12px] ${
+                  shell().searchMode === "text"
+                    ? "font-medium text-foreground"
+                    : "text-muted-foreground"
+                }`}
+              >
+                {pick("文本", "Text")}
+              </Text>
+            </Btn>
           </View>
-          <Text class="text-[12px] text-muted-foreground">
-            {`${total()} ${t("chrome.search_dialog.group_tool")}`}
+          <Text class="text-[12px] text-muted-foreground" testID="search-count">
+            {`${total()} ${
+              shell().searchMode === "feature"
+                ? pick("项结果", "results")
+                : pick("处匹配", "matches")
+            }`}
           </Text>
         </View>
+        <If when={shell().searchMode === "text"}>
+          <View class="flex-col gap-2">
+            <View class="flex-row items-center flex-wrap gap-1.5">
+              {toggleChip({
+                active: shell().searchCase,
+                label: pick("区分大小写", "Case sensitive"),
+                testID: "search-opt-case",
+                onPress: toggleSearchCase,
+              })}
+              {toggleChip({
+                active: shell().searchWord,
+                label: pick("全词匹配", "Whole word"),
+                testID: "search-opt-word",
+                onPress: toggleSearchWord,
+              })}
+              {toggleChip({
+                active: shell().searchRegex,
+                label: pick("正则表达式", "Regex"),
+                testID: "search-opt-regex",
+                onPress: toggleSearchRegex,
+              })}
+            </View>
+            <View class="flex-row items-center gap-2">
+              <SmallField
+                value={shell().searchReplace}
+                onChange={setSearchReplace}
+                placeholder={pick("替换为…", "Replace with…")}
+                class="flex-1 h-8"
+                testID="search-replace"
+              />
+              <Btn
+                onPress={doReplaceAll}
+                disabled={shell().globalQuery === ""}
+                class="h-8 px-2.5"
+                testID="search-replace-all"
+              >
+                <Text class="text-[12px] text-secondary-foreground">
+                  {pick("全部替换", "Replace all")}
+                </Text>
+              </Btn>
+            </View>
+            <If when={textSearch().error}>
+              <Text class="text-[12px] text-destructive">
+                {pick("正则表达式无效", "Invalid regular expression")}
+              </Text>
+            </If>
+          </View>
+        </If>
       </View>
       <Divider />
-      <Scroll class="max-h-[420px]">
+      <Scroll class="max-h-[380px]">
         <View class="flex-col gap-[2px] py-1">
-          <If
-            when={results().length > 0}
-            else={
-              <Text class="text-[12px] text-muted-foreground px-3 py-5">
-                {t("chrome.search_dialog.no_matches")}
-              </Text>
-            }
-          >
-            <Each of={results()} key={(entry) => entry.id}>
-              {(entry, index) => (
-                <View
-                  class={`w-full min-h-12 px-3 py-1 flex-row items-center gap-2 rounded-[6px] hover:bg-accent ${
-                    shell().searchCursor === index() ? "bg-accent" : ""
-                  }`}
-                  onPress={() => openTool(entry().id)}
-                  accessibilityLabel={displayName(entry())}
-                >
-                  <Icon name={entry().icon} size={16} />
-                  <View class="flex-1 min-w-0 flex-col gap-[1px]">
-                    <Text class="text-[15px] text-foreground truncate">
-                      {displayName(entry())}
-                    </Text>
-                    <Text class="text-[12px] text-muted-foreground truncate">
-                      {displayDescription(entry())}
-                    </Text>
-                  </View>
-                </View>
-              )}
-            </Each>
+          <If when={shell().searchMode === "feature"}>
+            <If
+              when={hits().length > 0}
+              else={
+                <Text class="text-[12px] text-muted-foreground px-3 py-5">
+                  {t("chrome.search_dialog.no_matches")}
+                </Text>
+              }
+            >
+              <Each of={hits()} key={(hit) => hit.key}>
+                {(hit, index) => {
+                  const current = hit();
+                  const rowIndex = index();
+                  return (
+                    <View
+                      class={`w-full min-h-12 px-3 py-1 flex-row items-center gap-2 rounded-[6px] hover:bg-accent ${
+                        shell().searchCursor === rowIndex ? "bg-accent" : ""
+                      }`}
+                      onPress={() => runHit(current)}
+                      accessibilityLabel={current.label}
+                      testID={`search-hit-${current.key}`}
+                    >
+                      <Icon name={current.icon} size={16} />
+                      <View class="flex-1 min-w-0 flex-col gap-[1px]">
+                        <Text class="text-[15px] text-foreground truncate">{current.label}</Text>
+                        {current.description ? (
+                          <Text class="text-[12px] text-muted-foreground truncate">
+                            {current.description}
+                          </Text>
+                        ) : null}
+                      </View>
+                      {current.badge ? (
+                        <View class="h-[20px] px-1.5 shrink-0 items-center justify-center rounded-[6px] border border-border">
+                          <Text class="text-[11px] text-muted-foreground">{current.badge}</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                }}
+              </Each>
+            </If>
+          </If>
+          <If when={shell().searchMode === "text"}>
+            <If
+              when={textSearch().hits.length > 0}
+              else={
+                <Text class="text-[12px] text-muted-foreground px-3 py-5">
+                  {shell().globalQuery === ""
+                    ? pick("输入关键字搜索所有打开的编辑器标签", "Type to search all open editor tabs")
+                    : t("chrome.search_dialog.no_matches")}
+                </Text>
+              }
+            >
+              <Each
+                of={textSearch().hits}
+                key={(hit) => `${hit.docId}-${hit.line}-${hit.col}`}
+              >
+                {(hit, index) => {
+                  const current = hit();
+                  const rowIndex = index();
+                  return (
+                    <View
+                      class={`w-full min-h-12 px-3 py-1 flex-row items-center gap-2 rounded-[6px] hover:bg-accent ${
+                        shell().searchCursor === rowIndex ? "bg-accent" : ""
+                      }`}
+                      onPress={() => jumpToHit(current.docId)}
+                      accessibilityLabel={`${current.title} ${current.line}`}
+                      testID="search-text-hit"
+                    >
+                      <Icon name="file-text" size={16} />
+                      <View class="flex-1 min-w-0 flex-col gap-[1px]">
+                        <Text class="text-[13px] text-foreground truncate">
+                          {`${current.title} · L${current.line}:${current.col}`}
+                        </Text>
+                        <Text class="text-[12px] font-mono text-muted-foreground truncate">
+                          {current.preview}
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                }}
+              </Each>
+            </If>
           </If>
         </View>
       </Scroll>
@@ -214,7 +481,6 @@ function SearchModal() {
     </DialogFrame>
   );
 }
-
 
 /* ------------------------------- 更新 ------------------------------- */
 

@@ -1,11 +1,20 @@
 //! 壳层全局状态：路由、侧栏、收藏 / 最近、浮层、Toast、更新检查与偏好持久化。
 
-import { appInfo, setColorScheme, setFontScale, windowSize } from "nsh";
+import { Clipboard, appInfo, setColorScheme, setFontScale, windowSize } from "nsh";
 import { signal } from "nsh";
 
 import * as api from "./api";
-import { displayDescription, displayName, find, search as catalogSearch } from "./catalog";
-import { lang, setLang, t } from "./i18n";
+import {
+  categoryById,
+  categoryLabel,
+  displayDescription,
+  displayName,
+  find,
+  search as catalogSearch,
+} from "./catalog";
+import { detectClipboardTools, type DetectionResult } from "./clipboard-detect";
+import { requestHandoff } from "./handoff";
+import { lang, pick, setLang, t } from "./i18n";
 import { SHORTCUT_DEFAULTS, fontSizeScale } from "./settings-data";
 import { applyThemeTokens } from "./theme";
 
@@ -35,6 +44,11 @@ export interface ShellState {
   paletteCursor: number;
   globalQuery: string;
   searchCursor: number;
+  searchMode: "feature" | "text";
+  searchCase: boolean;
+  searchWord: boolean;
+  searchRegex: boolean;
+  searchReplace: string;
   language: string;
   palette: string;
   themeMode: string;
@@ -61,6 +75,9 @@ export interface ShellState {
   historyTick: number;
   fileAssocRegistered: boolean;
   paths: { configDir: string; historyFile: string; prefsFile: string };
+  detectedTools: DetectionResult[];
+  detectedText: string;
+  detectDismissed: boolean;
 }
 
 export interface PaletteItem {
@@ -68,6 +85,8 @@ export interface PaletteItem {
   icon: string;
   label: string;
   description?: string;
+  badge?: string;
+  group?: string;
   run: () => void;
 }
 
@@ -101,6 +120,11 @@ export const shell = signal<ShellState>({
   paletteCursor: 0,
   globalQuery: "",
   searchCursor: 0,
+  searchMode: "feature",
+  searchCase: false,
+  searchWord: false,
+  searchRegex: false,
+  searchReplace: "",
   language: initialLang,
   palette: PREFS.palette || "daylight",
   themeMode: PREFS.themeMode || "system",
@@ -141,6 +165,9 @@ export const shell = signal<ShellState>({
   historyTick: 0,
   fileAssocRegistered: BOOT.fileAssocRegistered,
   paths: PREFS.paths,
+  detectedTools: [],
+  detectedText: "",
+  detectDismissed: false,
 });
 
 function applyColorScheme(mode: string): void {
@@ -216,6 +243,7 @@ export function showHistory(): void {
 export function openOverlay(overlay: Exclude<OverlayName, null>): void {
   if (overlay === "palette") {
     update({ overlay, paletteQuery: "", paletteCursor: 0 });
+    void refreshClipboardDetection();
   } else if (overlay === "search") {
     update({ overlay, globalQuery: "", searchCursor: 0 });
   } else {
@@ -290,6 +318,11 @@ export function setFontWeightLevel(level: string): void {
 export function setSmartDetection(enabled: boolean): void {
   update({ smartDetection: enabled });
   persistPrefs({ smartDetection: enabled });
+  if (enabled) {
+    void refreshClipboardDetection();
+  } else {
+    update({ detectedTools: [], detectedText: "" });
+  }
 }
 
 export function setMaxHistory(value: number): void {
@@ -417,6 +450,44 @@ export function toggleFavorite(toolId: string): void {
   persistPrefs({ favorites: next });
 }
 
+/** 收藏排序：上移 / 下移一位（右键菜单与设置持久化）。 */
+export function moveFavorite(toolId: string, direction: "up" | "down"): void {
+  const list = [...shell().favorites];
+  const index = list.indexOf(toolId);
+  if (index < 0) return;
+  const target = direction === "up" ? index - 1 : index + 1;
+  if (target < 0 || target >= list.length) return;
+  [list[index], list[target]] = [list[target], list[index]];
+  update({ favorites: list });
+  persistPrefs({ favorites: list });
+}
+
+/* ------------------------------- 剪贴板智能检测 ------------------------------- */
+
+/** 读取剪贴板并刷新智能检测建议（设置开启时；窗口聚焦 / 打开命令面板时调用）。 */
+export async function refreshClipboardDetection(): Promise<void> {
+  if (!shell().smartDetection) return;
+  try {
+    const raw = await Clipboard.readText();
+    const text = raw.trim();
+    if (!text) {
+      if (shell().detectedTools.length > 0 || shell().detectedText !== "") {
+        update({ detectedTools: [], detectedText: "" });
+      }
+      return;
+    }
+    if (text === shell().detectedText && shell().detectedTools.length > 0) return;
+    const results = detectClipboardTools(text);
+    update({ detectedTools: results, detectedText: text, detectDismissed: false });
+  } catch {
+    /* 剪贴板读取失败不影响主流程 */
+  }
+}
+
+export function dismissDetect(): void {
+  update({ detectDismissed: true });
+}
+
 export function pushRecent(toolId: string): void {
   const next = [toolId, ...shell().recents.filter((id) => id !== toolId)].slice(0, 12);
   update({ recents: next });
@@ -426,30 +497,75 @@ export function pushRecent(toolId: string): void {
 /* ------------------------------- 命令面板 / 全局搜索 ------------------------------- */
 
 export function paletteActions(): PaletteItem[] {
-  return [
-    { key: "home", icon: "house", label: t("首页"), run: showWelcome },
-    { key: "history", icon: "history", label: t("历史"), run: showHistory },
-    { key: "extensions", icon: "puzzle", label: t("扩展"), run: showExtensions },
-    { key: "settings", icon: "settings", label: t("设置"), run: () => openOverlay("settings") },
-    { key: "about", icon: "info", label: t("关于"), run: () => openOverlay("about") },
-  ];
+  const state = shell();
+  const actions: PaletteItem[] = [];
+  if (state.view === "tool" && state.currentTool) {
+    const currentTool = state.currentTool;
+    actions.push({
+      key: "popout",
+      icon: "external-link",
+      label: pick("在新窗口打开当前工具", "Open current tool in new window"),
+      group: "action",
+      run: () => requestPopout(currentTool),
+    });
+  }
+  actions.push(
+    { key: "home", icon: "house", label: t("首页"), group: "action", run: showWelcome },
+    { key: "settings", icon: "settings", label: t("设置"), group: "action", run: () => openOverlay("settings") },
+    { key: "history", icon: "history", label: t("历史"), group: "action", run: showHistory },
+    {
+      key: "clear-history",
+      icon: "trash",
+      label: pick("清空历史", "Clear history"),
+      group: "action",
+      run: () => void clearHistory(),
+    },
+    { key: "extensions", icon: "puzzle", label: t("扩展"), group: "action", run: showExtensions },
+    { key: "about", icon: "info", label: t("关于"), group: "action", run: () => openOverlay("about") },
+  );
+  return actions;
 }
 
-/** 命令面板条目：固定动作 + 工具搜索结果（总数上限 20）。 */
+/** 命令面板条目：检测分组（不筛选）+ 动作 + 工具模糊搜索（中英/关键词 + 分类徽标）。 */
 export function paletteItems(): PaletteItem[] {
   const state = shell();
   const query = state.paletteQuery.trim().toLowerCase();
+  const detected: PaletteItem[] =
+    state.smartDetection && !state.detectDismissed
+      ? state.detectedTools
+          .map((detection) => ({ detection, entry: find(detection.toolId) }))
+          .filter((item) => item.entry !== undefined)
+          .map(({ detection, entry }) => {
+            const matched = entry as NonNullable<typeof entry>;
+            return {
+              key: `detect-${matched.id}`,
+              icon: matched.icon,
+              label: displayName(matched),
+              description: t(detection.reason),
+              group: "detect",
+              run: () => {
+                requestHandoff(matched.id, state.detectedText);
+                openTool(matched.id);
+              },
+            };
+          })
+      : [];
   const actions = paletteActions().filter(
     (action) => !query || action.label.toLowerCase().includes(query),
   );
-  const tools = catalogSearch(state.paletteQuery).map<PaletteItem>((entry) => ({
-    key: entry.id,
-    icon: entry.icon,
-    label: displayName(entry),
-    description: displayDescription(entry),
-    run: () => openTool(entry.id),
-  }));
-  return [...actions, ...tools].slice(0, 20);
+  const tools = catalogSearch(state.paletteQuery).map<PaletteItem>((entry) => {
+    const category = categoryById(entry.category);
+    return {
+      key: entry.id,
+      icon: entry.icon,
+      label: displayName(entry),
+      description: displayDescription(entry),
+      badge: category ? categoryLabel(category) : entry.category,
+      group: "tool",
+      run: () => openTool(entry.id),
+    };
+  });
+  return [...detected, ...actions, ...tools].slice(0, 24);
 }
 
 export function searchResults() {
@@ -464,6 +580,30 @@ export function setGlobalQuery(query: string): void {
   update({ globalQuery: query, searchCursor: 0 });
 }
 
+export function setSearchMode(mode: "feature" | "text"): void {
+  update({ searchMode: mode, searchCursor: 0 });
+}
+
+export function toggleSearchCase(): void {
+  update({ searchCase: !shell().searchCase, searchCursor: 0 });
+}
+
+export function toggleSearchWord(): void {
+  update({ searchWord: !shell().searchWord, searchCursor: 0 });
+}
+
+export function toggleSearchRegex(): void {
+  update({ searchRegex: !shell().searchRegex, searchCursor: 0 });
+}
+
+export function setSearchReplace(value: string): void {
+  update({ searchReplace: value });
+}
+
+export function setSearchCursor(index: number): void {
+  update({ searchCursor: index });
+}
+
 export function movePaletteCursor(delta: number): void {
   const total = paletteItems().length;
   if (total === 0) return;
@@ -471,9 +611,9 @@ export function movePaletteCursor(delta: number): void {
   update({ paletteCursor: (((current + delta) % total) + total) % total });
 }
 
-export function moveSearchCursor(delta: number): void {
-  const total = searchResults().length;
-  if (total === 0) return;
+export function moveSearchCursor(delta: number, totalOverride?: number): void {
+  const total = totalOverride ?? searchResults().length;
+  if (total <= 0) return;
   const current = Math.min(shell().searchCursor, total - 1);
   update({ searchCursor: (((current + delta) % total) + total) % total });
 }

@@ -265,6 +265,14 @@ export function newEditorTab(): void {
   void persistNow();
 }
 
+/** 接收 Send-to 交接文本：以新标签打开（视为未保存草稿）。 */
+export function openEditorText(text: string): void {
+  const doc = { ...untitledDoc(), content: text };
+  const state = editorState();
+  patch({ docs: [...state.docs, doc], active: doc.id, closeConfirm: null });
+  void persistNow();
+}
+
 export function selectEditorTab(id: number): void {
   const state = editorState();
   if (state.docs.some((doc) => doc.id === id)) {
@@ -364,6 +372,88 @@ export function setEditorContent(text: string): void {
   if (!doc || doc.content === text) return;
   updateActiveDoc(() => ({ content: text }));
   schedulePersist();
+}
+
+/* ------------------------------- 全局文本搜索 / 替换（跨打开标签） ------------------------------- */
+
+export interface EditorTextHit {
+  docId: number;
+  title: string;
+  path: string | null;
+  line: number;
+  col: number;
+  preview: string;
+}
+
+export interface EditorSearchOptions {
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  regex: boolean;
+}
+
+function buildEditorSearch(query: string, opts: EditorSearchOptions): RegExp | null {
+  if (query === "") return null;
+  let pattern = opts.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (opts.wholeWord) pattern = `\\b(?:${pattern})\\b`;
+  try {
+    return new RegExp(pattern, opts.caseSensitive ? "g" : "gi");
+  } catch {
+    return null;
+  }
+}
+
+/** 搜索所有打开标签的文本内容（最多 100 条命中；正则非法时 error=true）。 */
+export function searchEditorTabs(
+  query: string,
+  opts: EditorSearchOptions,
+): { hits: EditorTextHit[]; error: boolean } {
+  const matcher = buildEditorSearch(query, opts);
+  if (!matcher) return { hits: [], error: query !== "" };
+  const hits: EditorTextHit[] = [];
+  for (const doc of editorState().docs) {
+    const lines = doc.content.split("\n");
+    for (let lineIndex = 0; lineIndex < lines.length && hits.length < 100; lineIndex += 1) {
+      const line = lines[lineIndex] ?? "";
+      matcher.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = matcher.exec(line)) !== null && hits.length < 100) {
+        hits.push({
+          docId: doc.id,
+          title: doc.title,
+          path: doc.path,
+          line: lineIndex + 1,
+          col: match.index + 1,
+          preview: line.trim().slice(0, 120),
+        });
+        if (match[0].length === 0) matcher.lastIndex += 1;
+      }
+    }
+  }
+  return { hits, error: false };
+}
+
+/** 在所有打开标签中替换全部匹配（返回替换次数；正则非法时 error=true）。 */
+export function replaceInEditorTabs(
+  query: string,
+  replacement: string,
+  opts: EditorSearchOptions,
+): { replaced: number; error: boolean } {
+  const matcher = buildEditorSearch(query, opts);
+  if (!matcher) return { replaced: 0, error: query !== "" };
+  let replaced = 0;
+  const docs = editorState().docs.map((doc) => {
+    matcher.lastIndex = 0;
+    const next = doc.content.replace(matcher, () => {
+      replaced += 1;
+      return replacement;
+    });
+    return next === doc.content ? doc : { ...doc, content: next };
+  });
+  if (replaced > 0) {
+    patch({ docs });
+    void persistNow();
+  }
+  return { replaced, error: false };
 }
 
 function setEditorCursor(line: number, col: number, selectionChars: number): void {

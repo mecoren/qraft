@@ -5,6 +5,7 @@ import { Application, Window, currentWindow } from "nsh/desktop";
 
 import * as api from "./api";
 import { displayName, find, popoutSize } from "./catalog";
+import { ClipboardDetectBar } from "./clipboard-bar";
 import { t } from "./i18n";
 import { OverlayLayer } from "./overlays";
 import { ExtensionsPage, HistoryPage } from "./pages";
@@ -23,6 +24,7 @@ import { Sidebar } from "./sidebar";
 import {
   dismissToast,
   popoutRequest,
+  refreshClipboardDetection,
   shell,
   shortcutsSignal,
   showHistory,
@@ -173,6 +175,7 @@ export function App() {
   setupWindowState();
   setupPopoutHandling();
   setupLaunchHandling();
+  setupClipboardDetection();
 
   return (
     <View
@@ -186,6 +189,7 @@ export function App() {
       <View class="flex-1 min-h-0 min-w-0 w-full flex-row overflow-hidden">
         <Sidebar />
         <View class="flex-1 min-w-0 min-h-0 flex-col bg-background">
+          <ClipboardDetectBar />
           <MainContent />
         </View>
       </View>
@@ -193,6 +197,19 @@ export function App() {
       <ToastLayer />
     </View>
   );
+}
+
+let clipboardSetupDone = false;
+
+/** 启动 / 窗口重新聚焦时探测剪贴板（设置开启时）。 */
+function setupClipboardDetection(): void {
+  if (clipboardSetupDone) return;
+  clipboardSetupDone = true;
+  const win = currentWindow();
+  win.on("focusChange", ({ focused }) => {
+    if (focused) void refreshClipboardDetection();
+  });
+  setTimeout(() => void refreshClipboardDetection(), 0);
 }
 
 function setupPopoutHandling(): void {

@@ -4,6 +4,7 @@
 //! 收藏 / 8 分类展开）、底部扩展 / 设置 / 关于。
 
 import { Scroll, Text, View } from "nsh";
+import { ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
 
 import type { CatalogEntry } from "./api";
 import {
@@ -15,12 +16,14 @@ import {
   search,
   visibleTools,
 } from "./catalog";
-import { t, tFmt } from "./i18n";
+import { pick, t, tFmt } from "./i18n";
 import {
   collapsedForWindow,
   expandCategory,
   isFavorite,
+  moveFavorite,
   openTool,
+  requestPopout,
   setSidebarQuery,
   shell,
   showExtensions,
@@ -317,7 +320,8 @@ function ToolRow(props: {
 }) {
   const entry = props.entry;
   const favorite = () => isFavorite(entry.id);
-  return (
+  const favoriteIndex = () => shell().favorites.indexOf(entry.id);
+  const row = (
     <View
       class={`relative w-full h-8 flex-row items-center gap-2 rounded-[6px] hover:bg-accent active:bg-secondary transition-colors ${
         props.active() ? "bg-sidebar-accent" : ""
@@ -356,6 +360,56 @@ function ToolRow(props: {
         <Icon name="star" size={14} color={favorite() ? "primary" : "muted-foreground"} />
       </Btn>
     </View>
+  );
+  return (
+    <ContextMenu
+      trigger={row}
+      popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md min-w-[170px]"
+    >
+      <View class="flex-col">
+        <MenuItem
+          onSelect={() => requestPopout(entry.id)}
+          class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent"
+          testID={`sidebar-ctx-popout-${entry.id}`}
+        >
+          <Text class="text-[12px] text-popover-foreground">
+            {pick("在新窗口打开", "Open in new window")}
+          </Text>
+        </MenuItem>
+        <MenuSeparator class="my-1 h-px w-full bg-border" />
+        <MenuItem
+          onSelect={() => toggleFavorite(entry.id)}
+          class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent"
+          testID={`sidebar-ctx-favorite-${entry.id}`}
+        >
+          <Text class="text-[12px] text-popover-foreground">
+            {favorite() ? pick("取消收藏", "Remove from favorites") : pick("收藏", "Add to favorites")}
+          </Text>
+        </MenuItem>
+        <If when={favorite()}>
+          <MenuItem
+            disabled={favoriteIndex() <= 0}
+            onSelect={() => moveFavorite(entry.id, "up")}
+            class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent disabled:opacity-40"
+            testID={`sidebar-ctx-move-up-${entry.id}`}
+          >
+            <Text class="text-[12px] text-popover-foreground">
+              {pick("收藏上移", "Move favorite up")}
+            </Text>
+          </MenuItem>
+          <MenuItem
+            disabled={favoriteIndex() >= shell().favorites.length - 1}
+            onSelect={() => moveFavorite(entry.id, "down")}
+            class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent disabled:opacity-40"
+            testID={`sidebar-ctx-move-down-${entry.id}`}
+          >
+            <Text class="text-[12px] text-popover-foreground">
+              {pick("收藏下移", "Move favorite down")}
+            </Text>
+          </MenuItem>
+        </If>
+      </View>
+    </ContextMenu>
   );
 }
 
