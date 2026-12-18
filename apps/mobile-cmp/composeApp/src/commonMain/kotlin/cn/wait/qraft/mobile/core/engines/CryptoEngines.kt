@@ -96,8 +96,99 @@ object Base32 {
     }
 }
 
+/** PBKDF2-HMAC-SHA256（RFC 2898），与 WebCrypto 的 UTF-8 口令派生一致。 */
+fun pbkdf2HmacSha256(password: ByteArray, salt: ByteArray, iterations: Int, keyLengthBytes: Int): ByteArray {
+    require(iterations > 0) { "迭代次数必须大于 0" }
+    require(keyLengthBytes > 0) { "密钥长度必须大于 0" }
+    val blockCount = (keyLengthBytes + 31) / 32
+    val out = ByteArray(blockCount * 32)
+    for (block in 1..blockCount) {
+        val saltBlock = salt + byteArrayOf(
+            (block shr 24).toByte(),
+            (block shr 16).toByte(),
+            (block shr 8).toByte(),
+            block.toByte(),
+        )
+        var u = PlatformCrypto.hmac("HmacSHA256", password, saltBlock)
+        val t = u.copyOf()
+        repeat(iterations - 1) {
+            u = PlatformCrypto.hmac("HmacSHA256", password, u)
+            for (i in t.indices) t[i] = (t[i].toInt() xor u[i].toInt()).toByte()
+        }
+        t.copyInto(out, (block - 1) * 32)
+    }
+    return out.copyOf(keyLengthBytes)
+}
+
+data class OtpAuthParams(
+    val type: String,
+    val secret: String,
+    val digits: Int,
+    val period: Int,
+    val counter: Long,
+    val algorithm: String,
+    val issuer: String?,
+    val account: String?,
+)
+
+object OtpAuthUri {
+    /** 解析标准 `otpauth://totp/Issuer:account?secret=...` URI。 */
+    fun parse(uri: String): OtpAuthParams {
+        val trimmed = uri.trim()
+        require(trimmed.startsWith("otpauth://", ignoreCase = true)) { "不是 otpauth:// URI" }
+        val rest = trimmed.substringAfter("://")
+        val type = rest.substringBefore('/', "").lowercase()
+        require(type == "totp" || type == "hotp") { "仅支持 totp / hotp" }
+        val path = percentDecode(rest.substringAfter('/', "").substringBefore('?'))
+        val query = rest.substringAfter('?', "").split('&').filter { '=' in it }.associate { part ->
+            val key = part.substringBefore('=').uppercase()
+            val value = percentDecode(part.substringAfter('='))
+            key to value
+        }
+        val secret = query["SECRET"]?.trim()?.replace(" ", "")?.uppercase()
+            ?: error("otpauth URI 缺少 secret")
+        require(secret.isNotEmpty()) { "otpauth URI 缺少 secret" }
+        val digits = query["DIGITS"]?.toIntOrNull() ?: 6
+        require(digits in 6..8) { "otpauth digits 需在 6–8 之间" }
+        val period = query["PERIOD"]?.toIntOrNull() ?: 30
+        require(period > 0) { "otpauth period 必须大于 0" }
+        val counter = query["COUNTER"]?.toLongOrNull() ?: 0L
+        require(counter >= 0) { "otpauth counter 不能为负" }
+        val algorithm = query["ALGORITHM"]?.uppercase() ?: "SHA1"
+        val label = path.trim('/')
+        val issuer = query["ISSUER"]?.takeIf { it.isNotBlank() } ?: label.substringBefore(':', "").trim().takeIf { it.isNotEmpty() }
+        val account = label.substringAfter(':', label).trim().takeIf { it.isNotEmpty() }
+        return OtpAuthParams(type, secret, digits, period, counter, algorithm, issuer, account)
+    }
+
+    private fun percentDecode(input: String): String {
+        val bytes = ArrayList<Byte>(input.length)
+        var i = 0
+        while (i < input.length) {
+            val c = input[i]
+            if (c == '%' && i + 2 < input.length) {
+                val value = input.substring(i + 1, i + 3).toIntOrNull(16)
+                if (value != null) {
+                    bytes.add(value.toByte())
+                    i += 3
+                    continue
+                }
+            }
+            if (c == '+') {
+                bytes.add(' '.code.toByte())
+            } else {
+                c.toString().encodeToByteArray().forEach { bytes.add(it) }
+            }
+            i++
+        }
+        return bytes.toByteArray().decodeToString()
+    }
+}
+
 object OtpEngine {
     fun hotp(secret: String, counter: Long, digits: Int = 6): String {
+        require(counter >= 0) { "HOTP 计数器不能为负" }
+        require(digits in 6..8) { "OTP 位数需在 6–8 之间" }
         val key = Base32.decode(secret)
         val message = ByteArray(8) { i ->
             ((counter shr (56 - i * 8)) and 0xFF).toByte()
@@ -109,6 +200,7 @@ object OtpEngine {
             ((hash[offset + 2].toInt() and 0xFF) shl 8) or
             (hash[offset + 3].toInt() and 0xFF)
         val modulo = when (digits) {
+            7 -> 10_000_000
             8 -> 100_000_000
             else -> 1_000_000
         }
@@ -120,49 +212,61 @@ object OtpEngine {
 
     fun remainingSeconds(epochSeconds: Long, period: Int = 30): Int =
         (period - epochSeconds % period).toInt()
+
+    /** 常量时间比较，避免校验路径泄露时序信息。 */
+    fun verify(code: String, expected: String): Boolean {
+        if (code.length != expected.length) return false
+        var diff = 0
+        for (i in code.indices) diff = diff or (code[i].code xor expected[i].code)
+        return diff == 0
+    }
 }
 
 object AesEngine {
     data class Payload(val iv: ByteArray, val cipher: ByteArray)
 
+    fun parseRawKey(input: String): ByteArray {
+        val trimmed = input.trim()
+        require(trimmed.isNotEmpty()) { "原始密钥不能为空" }
+        val bytes = if (Regex("^[0-9a-fA-F]+$").matches(trimmed)) {
+            require(trimmed.length % 2 == 0) { "十六进制密钥长度必须为偶数" }
+            ByteArray(trimmed.length / 2) { index ->
+                trimmed.substring(index * 2, index * 2 + 2).toInt(16).toByte()
+            }
+        } else {
+            runCatching { Base64Codec.decode(trimmed, urlSafe = '-' in trimmed || '_' in trimmed) }
+                .getOrElse { throw IllegalArgumentException("无法解析原始密钥：需为 64 位 hex 或 Base64") }
+        }
+        require(bytes.size == 32) { "原始密钥需为 256-bit（64 位 hex 或 32 字节 Base64）" }
+        return bytes
+    }
+
+    private fun deriveKey(passphrase: String, salt: ByteArray): ByteArray =
+        pbkdf2HmacSha256(passphrase.encodeToByteArray(), salt, 100_000, 32)
+
+    /** 与桌面端 WebCrypto 一致的密封信封：base64(iv(12) + [salt(16)] + ciphertext+tag)。 */
     fun encrypt(passphrase: String, plain: String, keyMode: Boolean = false): String {
-        val salt = PlatformCrypto.randomBytes(16)
+        require(passphrase.isNotEmpty()) { "密钥/口令不能为空" }
         val iv = PlatformCrypto.randomBytes(12)
-        val key = if (keyMode) {
-            val raw = Base64Codec.decode(passphrase)
-            require(raw.size == 16 || raw.size == 24 || raw.size == 32) { "原始密钥需为 16/24/32 字节 Base64" }
-            raw
-        } else {
-            PlatformCrypto.pbkdf2(passphrase.encodeToByteArray(), salt, 100_000, 32)
-        }
+        val salt = if (keyMode) ByteArray(0) else PlatformCrypto.randomBytes(16)
+        val key = if (keyMode) parseRawKey(passphrase) else deriveKey(passphrase, salt)
         val cipher = PlatformCrypto.aesGcmEncrypt(key, iv, plain.encodeToByteArray())
-        val envelope = if (keyMode) {
-            byteArrayOf(0x02) + iv + cipher
-        } else {
-            byteArrayOf(0x01) + salt + iv + cipher
-        }
-        return Base64Codec.encode(envelope)
+        return Base64Codec.encode(iv + salt + cipher)
     }
 
     fun decrypt(passphrase: String, encoded: String, keyMode: Boolean = false): String {
-        val envelope = Base64Codec.decode(encoded)
-        require(envelope.size > 13) { "密文长度不足" }
-        val mode = envelope[0].toInt()
-        return when {
-            mode == 0x01 && !keyMode -> {
-                val salt = envelope.copyOfRange(1, 17)
-                val iv = envelope.copyOfRange(17, 29)
-                val cipher = envelope.copyOfRange(29, envelope.size)
-                val key = PlatformCrypto.pbkdf2(passphrase.encodeToByteArray(), salt, 100_000, 32)
-                PlatformCrypto.aesGcmDecrypt(key, iv, cipher).decodeToString()
-            }
-            mode == 0x02 && keyMode -> {
-                val key = Base64Codec.decode(passphrase)
-                val iv = envelope.copyOfRange(1, 13)
-                val cipher = envelope.copyOfRange(13, envelope.size)
-                PlatformCrypto.aesGcmDecrypt(key, iv, cipher).decodeToString()
-            }
-            else -> throw IllegalArgumentException("密钥模式与密文不匹配")
+        require(passphrase.isNotEmpty()) { "密钥/口令不能为空" }
+        val envelope = Base64Codec.decode(encoded.trim())
+        require(envelope.size >= 12 + 16) { "密文长度不足" }
+        val iv = envelope.copyOfRange(0, 12)
+        return if (keyMode) {
+            val cipher = envelope.copyOfRange(12, envelope.size)
+            PlatformCrypto.aesGcmDecrypt(parseRawKey(passphrase), iv, cipher).decodeToString()
+        } else {
+            require(envelope.size >= 12 + 16 + 16) { "密文长度不足" }
+            val salt = envelope.copyOfRange(12, 28)
+            val cipher = envelope.copyOfRange(28, envelope.size)
+            PlatformCrypto.aesGcmDecrypt(deriveKey(passphrase, salt), iv, cipher).decodeToString()
         }
     }
 }
@@ -171,16 +275,37 @@ object JwtEngine {
     private val json = kotlinx.serialization.json.Json { prettyPrint = true }
 
     data class Decoded(val header: String, val payload: String, val signature: String, val valid: Boolean?)
+    data class ClaimTimes(val issuedAt: Long?, val notBefore: Long?, val expiresAt: Long?)
+
+    fun claimTimes(payloadJson: String): ClaimTimes {
+        val obj = runCatching { json.parseToJsonElement(payloadJson) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+        fun number(name: String): Long? =
+            (obj?.get(name) as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull()
+        return ClaimTimes(number("iat"), number("nbf"), number("exp"))
+    }
+
+    fun validity(claims: ClaimTimes, nowSeconds: Long): String? = when {
+        claims.notBefore != null && nowSeconds < claims.notBefore -> "not-yet-valid"
+        claims.expiresAt != null && nowSeconds >= claims.expiresAt -> "expired"
+        claims.issuedAt != null || claims.expiresAt != null || claims.notBefore != null -> "valid"
+        else -> null
+    }
 
     fun decode(token: String): Decoded {
         val parts = token.trim().split('.')
         require(parts.size == 3) { "JWT 需要 header.payload.signature 三段" }
-        val header = Base64Codec.decode(parts[0], urlSafe = true).decodeToString()
-        val payload = Base64Codec.decode(parts[1], urlSafe = true).decodeToString()
-        return Decoded(json.parseToJsonElement(header).toString(), json.parseToJsonElement(payload).toString(), parts[2], null)
+        val headerText = Base64Codec.decode(parts[0], urlSafe = true).decodeToString()
+        val payloadText = Base64Codec.decode(parts[1], urlSafe = true).decodeToString()
+        val headerElement = runCatching { json.parseToJsonElement(headerText) }.getOrElse { error("JWT header 不是合法 JSON") }
+        val payloadElement = runCatching { json.parseToJsonElement(payloadText) }.getOrElse { error("JWT payload 不是合法 JSON") }
+        require(headerElement is kotlinx.serialization.json.JsonObject) { "JWT header 必须是 JSON 对象" }
+        require(payloadElement is kotlinx.serialization.json.JsonObject) { "JWT payload 必须是 JSON 对象" }
+        return Decoded(headerElement.toString(), payloadElement.toString(), parts[2], null)
     }
 
     fun encode(payloadJson: String, secret: String): String {
+        val payloadElement = runCatching { json.parseToJsonElement(payloadJson) }.getOrElse { error("Payload 不是合法 JSON") }
+        require(payloadElement is kotlinx.serialization.json.JsonObject) { "Payload 必须是 JSON 对象" }
         val header = Base64Codec.encode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}".encodeToByteArray(), urlSafe = true, padding = false)
         val payload = Base64Codec.encode(payloadJson.trim().encodeToByteArray(), urlSafe = true, padding = false)
         val signature = PlatformCrypto.hmac("HmacSHA256", secret.encodeToByteArray(), "$header.$payload".encodeToByteArray())
@@ -190,12 +315,18 @@ object JwtEngine {
     fun verify(token: String, secret: String): Boolean {
         val parts = token.trim().split('.')
         if (parts.size != 3) return false
+        val header = runCatching {
+            val text = Base64Codec.decode(parts[0], urlSafe = true).decodeToString()
+            json.parseToJsonElement(text) as? kotlinx.serialization.json.JsonObject
+        }.getOrNull() ?: return false
+        val alg = (header["alg"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+        if (alg != "HS256") return false
         val expected = Base64Codec.encode(
             PlatformCrypto.hmac("HmacSHA256", secret.encodeToByteArray(), "${parts[0]}.${parts[1]}".encodeToByteArray()),
             urlSafe = true,
             padding = false,
         )
-        return expected == parts[2]
+        return OtpEngine.verify(expected, parts[2])
     }
 }
 
@@ -204,8 +335,16 @@ object BasicAuthEngine {
         "Basic " + Base64Codec.encode("$user:$password".encodeToByteArray())
 
     fun decodeHeader(header: String): Pair<String, String>? {
-        val value = header.trim().removePrefix("Basic ").trim()
-        val decoded = runCatching { Base64Codec.decode(value).decodeToString() }.getOrNull() ?: return null
+        val trimmed = header.trim()
+        if (trimmed.isEmpty()) return null
+        val value = if (trimmed.startsWith("Basic ", ignoreCase = true)) trimmed.substring(6).trim() else trimmed
+        if (value.isEmpty()) return null
+        if (':' in value && !value.all { it.isLetterOrDigit() || it in "+/=_-" }) {
+            return value.substringBefore(':') to value.substringAfter(':')
+        }
+        val decoded = runCatching {
+            Base64Codec.decode(value, urlSafe = '-' in value || '_' in value).decodeToString()
+        }.getOrNull() ?: return null
         val index = decoded.indexOf(':')
         if (index < 0) return null
         return decoded.substring(0, index) to decoded.substring(index + 1)

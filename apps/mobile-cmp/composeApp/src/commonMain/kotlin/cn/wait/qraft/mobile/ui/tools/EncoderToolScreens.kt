@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,8 +23,13 @@ import cn.wait.qraft.mobile.core.engines.Base64Codec
 import cn.wait.qraft.mobile.core.engines.HtmlCodec
 import cn.wait.qraft.mobile.core.engines.JwtEngine
 import cn.wait.qraft.mobile.core.engines.PlatformCrypto
+import cn.wait.qraft.mobile.core.engines.TimestampEngine
 import cn.wait.qraft.mobile.core.engines.bytesToHex
+import cn.wait.qraft.mobile.core.engines.nowMillis
 import cn.wait.qraft.mobile.ui.components.Switch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
@@ -164,11 +170,17 @@ fun JwtToolScreen() {
             if (direction == 0) {
                 val decoded = JwtEngine.decode(input)
                 val verified = if (secret.isNotEmpty() && verify) JwtEngine.verify(input, secret) else null
+                val claims = JwtEngine.claimTimes(decoded.payload)
+                val nowSeconds = nowMillis() / 1000
                 buildString {
                     append("Header\n").append(decoded.header).append("\n\n")
                     append("Payload\n").append(decoded.payload).append("\n\n")
                     append("Signature\n").append(decoded.signature)
                     if (verified != null) append("\n\nSignature: ").append(if (verified) "✓ valid" else "✗ invalid")
+                    claims.issuedAt?.let { append("\n\nIssued at: ").append(TimestampEngine.fromEpoch(it, false).readable) }
+                    claims.notBefore?.let { append("\nNot before: ").append(TimestampEngine.fromEpoch(it, false).readable) }
+                    claims.expiresAt?.let { append("\nExpires at: ").append(TimestampEngine.fromEpoch(it, false).readable) }
+                    JwtEngine.validity(claims, nowSeconds)?.let { append("\nStatus: ").append(it) }
                 }
             } else {
                 JwtEngine.encode(input, secret)
@@ -184,6 +196,7 @@ fun JwtToolScreen() {
             value = secret,
             onValueChange = { secret = it },
             placeholder = "secret",
+            secret = true,
         )
     }
     EditorPanel(
@@ -210,15 +223,13 @@ fun BasicAuthToolScreen() {
     var user by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var header by remember { mutableStateOf("") }
-    val output = remember(direction, user, password, header) {
-        runCatching {
-            if (direction == 0) {
-                BasicAuthEngine.header(user, password)
-            } else {
-                val pair = BasicAuthEngine.decodeHeader(header) ?: error("无法解码 Authorization 头")
-                "用户名: ${pair.first}\n密码: ${pair.second}"
-            }
-        }
+    val encoded = remember(direction, user, password) {
+        if (direction != 0 || user.isEmpty() || password.isEmpty()) null
+        else runCatching { BasicAuthEngine.header(user, password) }
+    }
+    val decoded = remember(direction, header) {
+        if (direction != 1 || header.isBlank()) null
+        else runCatching { BasicAuthEngine.decodeHeader(header) ?: error("无法解码 Authorization 头") }
     }
     ToolConfig {
         ConfigLine(tr("方向", "Direction")) {
@@ -226,24 +237,31 @@ fun BasicAuthToolScreen() {
         }
         if (direction == 0) {
             LabeledField(tr("用户名", "Username"), user, { user = it }, "user")
-            LabeledField(tr("密码", "Password"), password, { password = it }, "password")
+            LabeledField(tr("密码", "Password"), password, { password = it }, "password", secret = true)
         } else {
             LabeledField(tr("Authorization", "Authorization"), header, { header = it }, "Basic dXNlcjpwYXNz")
         }
     }
-    val text = output.getOrNull().orEmpty()
-    ResultCard(
-        title = tr("结果", "Result"),
-        rows = if (direction == 0) {
-            listOf(
-                tr("Authorization", "Authorization") to text,
-                tr("cURL", "cURL") to "curl -H \"$text\" https://example.com",
-            )
-        } else {
-            text.lines().filter { ':' in it }.map { it.substringBefore(':') to it.substringAfter(':').trim() }
-        },
-    )
-    output.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "处理失败") }
+    val auth = encoded?.getOrNull().orEmpty()
+    val pair = decoded?.getOrNull()
+    val rows = when {
+        direction == 0 && encoded?.isSuccess == true -> listOf(
+            tr("Authorization", "Authorization") to auth,
+            tr("cURL", "cURL") to "curl -H \"$auth\" https://example.com",
+        )
+        direction == 1 && pair != null -> listOf(
+            tr("用户名", "Username") to pair.first,
+            tr("密码", "Password") to pair.second,
+        )
+        else -> emptyList()
+    }
+    if (rows.isNotEmpty()) {
+        ResultCard(title = tr("结果", "Result"), rows = rows)
+    } else if (direction == 0) {
+        InfoCard(tr("输入用户名与密码后生成 Authorization 头。", "Enter a username and password to build the Authorization header."))
+    }
+    encoded?.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "处理失败") }
+    decoded?.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "处理失败") }
 }
 
 @Composable
@@ -284,7 +302,7 @@ fun CertificateToolScreen() {
                 add("SHA-256" to cert.sha256Fingerprint)
             },
         )
-    } else {
+    } else if (input.isBlank()) {
         InfoCard(
             tr(
                 "粘贴 PEM 或 BASE64 证书/证书链（支持 PKCS#7）后自动解析，全程本地计算。",
@@ -333,7 +351,7 @@ fun PublicKeyToolScreen() {
                 "SHA-256" to key.sha256Fingerprint,
             ),
         )
-    } else {
+    } else if (input.isBlank()) {
         InfoCard(
             tr(
                 "支持 X.509 SPKI 公钥、PKCS#8 私钥、EC SEC1 与 PKCS#1 RSA 公私钥，以及口令加密的 PKCS#8 / 传统 PEM 私钥。",
@@ -351,38 +369,66 @@ fun AesToolScreen() {
     var input by remember { mutableStateOf("") }
     var rawKey by remember { mutableStateOf(false) }
     var output by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val run: () -> Unit = {
-        runCatching {
-            if (direction == 0) AesEngine.encrypt(passphrase, input, rawKey)
-            else AesEngine.decrypt(passphrase, input, rawKey)
-        }.onSuccess {
-            output = it
-            error = null
-        }.onFailure {
-            error = it.message ?: "AES 处理失败"
+        if (!busy) {
+            busy = true
+            val targetDirection = direction
+            val targetPassphrase = passphrase
+            val targetInput = input
+            val targetRawKey = rawKey
+            scope.launch {
+                val result = withContext(Dispatchers.Default) {
+                    runCatching {
+                        if (targetDirection == 0) AesEngine.encrypt(targetPassphrase, targetInput, targetRawKey)
+                        else AesEngine.decrypt(targetPassphrase, targetInput, targetRawKey)
+                    }
+                }
+                result.onSuccess {
+                    output = it
+                    error = null
+                }.onFailure {
+                    output = ""
+                    error = it.message ?: "AES 处理失败"
+                }
+                busy = false
+            }
         }
         Unit
     }
     ToolConfig {
         ConfigLine(tr("方向", "Direction")) {
-            OptionRow(listOf(tr("加密", "Encrypt"), tr("解密", "Decrypt")), direction) { direction = it }
+            OptionRow(listOf(tr("加密", "Encrypt"), tr("解密", "Decrypt")), direction) {
+                direction = it
+                output = ""
+                error = null
+            }
         }
         LabeledField(
-            label = if (rawKey) tr("原始密钥（Base64）", "Raw key (Base64)") else tr("口令", "Passphrase"),
+            label = if (rawKey) tr("原始密钥（64 位 Hex 或 32 字节 Base64）", "Raw key (64-char hex or 32-byte Base64)") else tr("口令", "Passphrase"),
             value = passphrase,
-            onValueChange = { passphrase = it },
+            onValueChange = { passphrase = it; error = null },
             secret = true,
         )
-        ToggleLine(tr("使用原始密钥", "Use raw key"), rawKey) { rawKey = it }
+        ToggleLine(tr("使用原始密钥", "Use raw key"), rawKey) {
+            rawKey = it
+            output = ""
+            error = null
+        }
     }
     EditorPanel(
-        title = if (direction == 0) tr("明文", "Plain text") else tr("密文", "Ciphertext"),
+        title = if (direction == 0) tr("明文", "Plain text") else tr("密文（Base64 信封）", "Ciphertext (Base64 envelope)"),
         value = input,
-        onValueChange = { input = it },
+        onValueChange = { input = it; error = null },
     )
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.Center) {
-        PrimaryButton(tr("执行", "Run"), run, enabled = passphrase.isNotEmpty() && input.isNotEmpty())
+        PrimaryButton(
+            text = if (busy) tr("处理中…", "Working…") else tr("执行", "Run"),
+            onClick = run,
+            enabled = !busy && passphrase.isNotEmpty() && input.isNotEmpty(),
+        )
     }
     Spacer12()
     EditorPanel(

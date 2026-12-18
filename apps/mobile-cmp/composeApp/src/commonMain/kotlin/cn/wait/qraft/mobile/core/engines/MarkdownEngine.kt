@@ -28,6 +28,14 @@ object MarkdownEngine {
     private val headingPattern = Regex("^#{1,6}\\s+.*")
     private val orderedPattern = Regex("^\\s*\\d+\\.\\s+.*")
     private val taskPattern = Regex("^\\[([ xX])](?:\\s+(.*))?$")
+    private val inlineBold = Regex("\\*\\*(.+?)\\*\\*")
+    private val inlineCode = Regex("`([^`]+)`")
+    private val inlineItalic = Regex("(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)")
+    private val inlineStrike = Regex("~~(.+?)~~")
+    private val inlineImage = Regex("!\\[([^\\]]*)]\\(([^)\\s]+)(?:\\s+&quot;[^&]*&quot;)?\\)")
+    private val inlineLink = Regex("(?<!!)\\[([^\\]]+)]\\(([^)\\s]+)(?:\\s+&quot;[^&]*&quot;)?\\)")
+    private val inlineImagePlain = Regex("!\\[([^\\]]*)]\\([^)]+\\)")
+    private val inlineLinkPlain = Regex("(?<!!)\\[([^\\]]+)]\\([^)]+\\)")
 
     fun parse(markdown: String): List<MdBlock> {
         val lines = markdown.replace("\r\n", "\n").split('\n')
@@ -171,20 +179,20 @@ object MarkdownEngine {
 
     private fun inlineHtml(text: String): String {
         var html = escape(text)
-        html = html.replace(Regex("!\\[([^\\]]*)]\\(([^)\\s]+)(?:\\s+&quot;[^&]*&quot;)?\\)")) { match ->
+        html = html.replace(inlineImage) { match ->
             val alt = match.groupValues[1]
             val url = safeUrl(match.groupValues[2])
             if (url != null) "<img src=\"$url\" alt=\"$alt\">" else alt
         }
-        html = html.replace(Regex("(?<!!)\\[([^\\]]+)]\\(([^)\\s]+)(?:\\s+&quot;[^&]*&quot;)?\\)")) { match ->
+        html = html.replace(inlineLink) { match ->
             val label = match.groupValues[1]
             val url = safeUrl(match.groupValues[2])
             if (url != null) "<a href=\"$url\">$label</a>" else label
         }
-        html = html.replace(Regex("~~(.+?)~~"), "<del>$1</del>")
-        html = html.replace(Regex("\\*\\*(.+?)\\*\\*"), "<strong>$1</strong>")
-        html = html.replace(Regex("(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)"), "<em>$1</em>")
-        html = html.replace(Regex("`([^`]+)`"), "<code>$1</code>")
+        html = html.replace(inlineStrike, "<del>$1</del>")
+        html = html.replace(inlineBold, "<strong>$1</strong>")
+        html = html.replace(inlineItalic, "<em>$1</em>")
+        html = html.replace(inlineCode, "<code>$1</code>")
         return html
     }
 
@@ -208,29 +216,23 @@ object MarkdownEngine {
 
     fun annotated(text: String): AnnotatedString = buildAnnotatedString {
         var i = 0
-        val bold = Regex("\\*\\*(.+?)\\*\\*")
-        val code = Regex("`([^`]+)`")
-        val italic = Regex("(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)")
-        val strike = Regex("~~(.+?)~~")
-        val image = Regex("!\\[([^\\]]*)]\\([^)]+\\)")
-        val link = Regex("(?<!!)\\[([^\\]]+)]\\([^)]+\\)")
         val spans = mutableListOf<Triple<IntRange, SpanStyle, String>>()
-        bold.findAll(text).forEach { m ->
+        inlineBold.findAll(text).forEach { m ->
             spans.add(Triple(m.range, SpanStyle(fontWeight = FontWeight.Bold), m.groupValues[1]))
         }
-        code.findAll(text).forEach { m ->
+        inlineCode.findAll(text).forEach { m ->
             spans.add(Triple(m.range, SpanStyle(fontFamily = FontFamily.Monospace), m.groupValues[1]))
         }
-        italic.findAll(text).forEach { m ->
+        inlineItalic.findAll(text).forEach { m ->
             spans.add(Triple(m.range, SpanStyle(fontStyle = FontStyle.Italic), m.groupValues[1]))
         }
-        strike.findAll(text).forEach { m ->
+        inlineStrike.findAll(text).forEach { m ->
             spans.add(Triple(m.range, SpanStyle(textDecoration = TextDecoration.LineThrough), m.groupValues[1]))
         }
-        image.findAll(text).forEach { m ->
+        inlineImagePlain.findAll(text).forEach { m ->
             spans.add(Triple(m.range, SpanStyle(fontStyle = FontStyle.Italic), m.groupValues[1].ifEmpty { "image" }))
         }
-        link.findAll(text).forEach { m ->
+        inlineLinkPlain.findAll(text).forEach { m ->
             spans.add(Triple(m.range, SpanStyle(fontWeight = FontWeight.Medium), m.groupValues[1]))
         }
         spans.sortedBy { it.first.first }.forEach { (range, style, value) ->

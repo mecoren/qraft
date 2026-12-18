@@ -2,8 +2,10 @@ package cn.wait.qraft.mobile.ui.tools
 
 import cn.wait.qraft.mobile.ui.theme.Linear
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,13 +19,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,6 +46,7 @@ import cn.wait.qraft.mobile.core.engines.textStats
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.components.Switch
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
@@ -73,11 +80,23 @@ fun TextProcessorToolScreen() {
     )
     Spacer(Modifier.height(10.dp))
     QraftCard(Modifier.fillMaxWidth()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
             Stat(tr("字符", "Chars"), stats.chars.toString())
+            Stat(tr("无空格", "No spaces"), stats.charsNoSpaces.toString())
             Stat(tr("单词", "Words"), stats.words.toString())
-            Stat(tr("行", "Lines"), stats.lines.toString())
             Stat(tr("字节", "Bytes"), stats.bytes.toString())
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Stat(tr("行", "Lines"), stats.lines.toString())
+            Stat(tr("句", "Sentences"), stats.sentences.toString())
+            Stat(tr("段落", "Paragraphs"), stats.paragraphs.toString())
         }
     }
     Spacer(Modifier.height(10.dp))
@@ -193,15 +212,17 @@ private fun DiffPanel(diff: List<cn.wait.qraft.mobile.core.engines.DiffLine>) {
 fun ListComparerToolScreen() {
     var left by remember { mutableStateOf("") }
     var right by remember { mutableStateOf("") }
-    var ignoreCase by remember { mutableStateOf(false) }
+    var ignoreCase by remember { mutableStateOf(true) }
+    var trim by remember { mutableStateOf(true) }
     var sort by remember { mutableStateOf(false) }
-    val result = remember(left, right, ignoreCase, sort) {
-        ListComparer.compare(left, right, ignoreCase = ignoreCase, sort = sort)
+    val result = remember(left, right, ignoreCase, sort, trim) {
+        ListComparer.compare(left, right, ignoreCase = ignoreCase, sort = sort, trim = trim)
     }
     ToolConfig {
         ConfigLine(tr("选项", "Options")) {
             Column {
                 ToggleLine(tr("忽略大小写", "Ignore case"), ignoreCase) { ignoreCase = it }
+                ToggleLine(tr("忽略首尾空白", "Trim lines"), trim) { trim = it }
                 ToggleLine(tr("排序结果", "Sort results"), sort) { sort = it }
             }
         }
@@ -253,6 +274,15 @@ fun DuplicateDetectorToolScreen() {
             tr("重复行", "Duplicate lines") to result.duplicateLineCount.toString(),
         ),
     )
+    if (result.groups.isNotEmpty()) {
+        Spacer(Modifier.height(10.dp))
+        ResultCard(
+            title = tr("重复分组（前 50）", "Duplicate groups (top 50)"),
+            rows = result.groups.take(50).map { group ->
+                group.line.ifEmpty { tr("(空行)", "(empty line)") } to "×${group.count}"
+            },
+        )
+    }
     Spacer(Modifier.height(10.dp))
     val output = result.deduped
     EditorPanel(
@@ -288,7 +318,7 @@ fun MarkdownToolScreen() {
         QraftCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("预览", "Preview"), style = Linear.Meta, color = Linear.Ink2, modifier = Modifier.weight(1f))
-                CopyAction(html, )
+                CopyAction(html)
             }
             MarkdownPreview(input)
         }
@@ -305,76 +335,131 @@ fun MarkdownToolScreen() {
 
 @Composable
 private fun MarkdownPreview(markdown: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 420.dp)
-            .verticalScroll(rememberScrollState()),
-    ) {
-        MarkdownEngine.parse(markdown).forEach { block ->
-            when (block) {
-                is MdBlock.Heading -> Text(
-                    text = MarkdownEngine.annotated(block.text),
-                    style = if (block.level == 1) Linear.PageTitle else Linear.Title.copy(
-                        fontSize = if (block.level == 2) 20.sp else 17.sp,
-                        lineHeight = if (block.level == 2) 28.sp else 24.sp,
-                    ),
-                    color = Linear.Ink,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                )
-                is MdBlock.Paragraph -> Text(
-                    text = MarkdownEngine.annotated(block.text),
-                    style = Linear.Body,
-                    color = Linear.Ink,
-                    modifier = Modifier.padding(vertical = 4.dp),
-                )
-                is MdBlock.Quote -> Text(
-                    text = MarkdownEngine.annotated(block.text),
-                    style = Linear.Subtitle,
-                    color = Linear.Ink2,
-                    modifier = Modifier
-                        .padding(vertical = 4.dp)
-                        .clip(Linear.ChipShape)
-                        .background(Linear.Surface1)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                )
-                is MdBlock.Bullet -> Column(Modifier.padding(vertical = 2.dp)) {
-                    block.items.forEachIndexed { index, item ->
-                        val state = block.taskStates.getOrNull(index)
-                        val prefix = when (state) {
-                            true -> "☑ "
-                            false -> "☐ "
-                            null -> if (block.ordered) "${index + 1}. " else "• "
-                        }
-                        Text(
-                            text = prefix + MarkdownEngine.annotated(item),
-                            style = Linear.Body,
-                            color = Linear.Ink,
-                            modifier = Modifier.padding(start = 8.dp, top = 2.dp),
-                        )
+    val blocks = remember(markdown) { MarkdownEngine.parse(markdown) }
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val headingPositions = remember { mutableStateMapOf<Int, Int>() }
+    val outline = blocks.mapIndexedNotNull { index, block ->
+        if (block is MdBlock.Heading) Triple(index, block.level, block.text) else null
+    }
+    Column(Modifier.fillMaxWidth()) {
+        if (outline.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 6.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                outline.forEach { (index, level, title) ->
+                    val label = "H$level · $title"
+                    androidx.compose.foundation.layout.Box(
+                        modifier = Modifier
+                            .clip(Linear.ChipShape)
+                            .background(Linear.Surface2)
+                            .clickable {
+                                scope.launch {
+                                    scroll.animateScrollTo(headingPositions[index]?.coerceAtLeast(0) ?: 0)
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                    ) {
+                        Text(label, style = Linear.MetaSmall, color = Linear.Ink2, maxLines = 1)
                     }
                 }
-                is MdBlock.Table -> Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp)
-                        .horizontalScroll(rememberScrollState()),
-                ) {
-                    TableRowCells(block.headers, header = true)
-                    block.rows.forEach { row -> TableRowCells(row, header = false) }
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 420.dp)
+                .verticalScroll(scroll),
+        ) {
+            blocks.forEachIndexed { index, block ->
+                val positionModifier = Modifier.onGloballyPositioned { coordinates ->
+                    headingPositions[index] = coordinates.positionInParent().y.toInt()
                 }
-                is MdBlock.Code -> Text(
-                    text = block.code,
-                    style = Linear.CodeArea.copy(fontSize = 12.sp, lineHeight = 18.sp),
-                    color = Linear.Ink,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .clip(Linear.ChipShape)
-                        .background(Linear.Surface1)
-                        .padding(10.dp),
-                )
-                MdBlock.Divider -> {}
+                when (block) {
+                    is MdBlock.Heading -> Text(
+                        text = MarkdownEngine.annotated(block.text),
+                        style = if (block.level == 1) Linear.PageTitle else Linear.Title.copy(
+                            fontSize = if (block.level == 2) 20.sp else 17.sp,
+                            lineHeight = if (block.level == 2) 28.sp else 24.sp,
+                        ),
+                        color = Linear.Ink,
+                        modifier = positionModifier.padding(top = 8.dp, bottom = 4.dp),
+                    )
+                    is MdBlock.Paragraph -> Text(
+                        text = MarkdownEngine.annotated(block.text),
+                        style = Linear.Body,
+                        color = Linear.Ink,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                    is MdBlock.Quote -> Text(
+                        text = MarkdownEngine.annotated(block.text),
+                        style = Linear.Subtitle,
+                        color = Linear.Ink2,
+                        modifier = Modifier
+                            .padding(vertical = 4.dp)
+                            .clip(Linear.ChipShape)
+                            .background(Linear.Surface1)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                    is MdBlock.Bullet -> Column(Modifier.padding(vertical = 2.dp)) {
+                        block.items.forEachIndexed { itemIndex, item ->
+                            val state = block.taskStates.getOrNull(itemIndex)
+                            val prefix = when (state) {
+                                true -> "☑ "
+                                false -> "☐ "
+                                null -> if (block.ordered) "${itemIndex + 1}. " else "• "
+                            }
+                            Text(
+                                text = prefix + MarkdownEngine.annotated(item),
+                                style = Linear.Body,
+                                color = Linear.Ink,
+                                modifier = Modifier.padding(start = 8.dp, top = 2.dp),
+                            )
+                        }
+                    }
+                    is MdBlock.Table -> Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                            .horizontalScroll(rememberScrollState()),
+                    ) {
+                        TableRowCells(block.headers, header = true)
+                        block.rows.forEach { row -> TableRowCells(row, header = false) }
+                    }
+                    is MdBlock.Code -> Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clip(Linear.ChipShape)
+                            .background(Linear.Surface1),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                block.language.ifEmpty { "code" },
+                                style = Linear.MetaSmall,
+                                color = Linear.Ink3,
+                                modifier = Modifier.weight(1f),
+                            )
+                            CopyAction(block.code)
+                        }
+                        Text(
+                            text = block.code,
+                            style = Linear.CodeArea.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                            color = Linear.Ink,
+                            modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp, top = 2.dp),
+                        )
+                    }
+                    MdBlock.Divider -> Box(
+                        Modifier.fillMaxWidth().padding(vertical = 8.dp).height(1.dp).background(Linear.Hairline),
+                    )
+                }
             }
         }
     }

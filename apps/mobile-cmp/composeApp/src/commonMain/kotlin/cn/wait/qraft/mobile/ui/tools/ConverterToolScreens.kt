@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.engines.ColorConverter
+import cn.wait.qraft.mobile.core.engines.EpochUnit
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.core.engines.CronParser
 import cn.wait.qraft.mobile.core.engines.Ipv4Calculator
@@ -152,7 +153,8 @@ fun JsonCsvToolScreen() {
     var direction by remember { mutableStateOf(0) }
     var input by remember { mutableStateOf("") }
     var delimiter by remember { mutableStateOf(0) }
-    val delimiterChar = if (delimiter == 0) ',' else ';'
+    val delimiters = listOf(',', ';', '\t', '|')
+    val delimiterChar = delimiters[delimiter.coerceIn(0, delimiters.lastIndex)]
     val result = remember(input, direction, delimiter) {
         runCatching {
             if (direction == 0) JsonCsvEngine.jsonToCsv(input, delimiterChar)
@@ -164,7 +166,11 @@ fun JsonCsvToolScreen() {
             OptionChips(listOf("JSON → CSV", "CSV → JSON"), direction, onSelect = { direction = it })
         }
         ConfigLine(tr("分隔符", "Delimiter")) {
-            OptionChips(listOf(tr("逗号", "Comma"), tr("分号", "Semicolon")), delimiter, onSelect = { delimiter = it })
+            OptionChips(
+                listOf(tr("逗号", "Comma"), tr("分号", "Semicolon"), tr("制表符", "Tab"), tr("竖线", "Pipe")),
+                delimiter.coerceIn(0, 3),
+                onSelect = { delimiter = it },
+            )
         }
     }
     EditorPanel(
@@ -187,29 +193,31 @@ fun JsonCsvToolScreen() {
 
 @Composable
 fun TimestampToolScreen() {
-    var input by remember { mutableStateOf(nowMillis().toString()) }
-    var millis by remember { mutableStateOf(false) }
+    var input by remember { mutableStateOf((nowMillis() / 1000).toString()) }
+    var unit by remember { mutableStateOf(0) }
     var zoneIndex by remember { mutableStateOf(0) }
     val zones = remember { TimestampEngine.zoneOptions() }
     val zone = zones[zoneIndex].second
-    val result = remember(input, millis, zoneIndex) {
+    val units = listOf(EpochUnit.Auto, EpochUnit.Seconds, EpochUnit.Millis)
+    val result = remember(input, unit, zoneIndex) {
         runCatching {
-            val instant = if (input.toLongOrNull() != null) {
-                if (millis) Instant.fromEpochMilliseconds(input.trim().toLong())
-                else Instant.fromEpochSeconds(input.trim().toLong())
+            val trimmed = input.trim()
+            val number = trimmed.toLongOrNull()
+            if (number != null) {
+                TimestampEngine.fromNumber(number, units[unit], zone)
             } else {
-                TimestampEngine.fromText(input, zone)
+                val instant = TimestampEngine.fromText(trimmed, zone)
+                TimestampEngine.fromNumber(instant.toEpochMilliseconds(), EpochUnit.Millis, zone)
             }
-            TimestampEngine.fromEpoch(
-                if (millis) instant.toEpochMilliseconds() else instant.epochSeconds,
-                millis,
-                zone,
-            )
         }
     }
     ConfigCardSimple {
         ConfigLine(tr("单位", "Unit")) {
-            ToggleLine(tr("毫秒（关闭为秒）", "Milliseconds (off = seconds)"), millis) { millis = it }
+            OptionChips(
+                listOf(tr("自动", "Auto"), tr("秒", "Seconds"), tr("毫秒", "Millis")),
+                unit,
+                onSelect = { unit = it },
+            )
         }
         ConfigLine(tr("时区", "Zone")) {
             OptionChips(zones.map { it.first }, zoneIndex, onSelect = { zoneIndex = it })
