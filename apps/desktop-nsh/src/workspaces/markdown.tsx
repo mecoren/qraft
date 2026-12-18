@@ -95,8 +95,8 @@ function sampleDoc(id: number): MdDoc {
   const isEn = pick("zh", "en") === "en";
   const title = isEn ? "Welcome.md" : "欢迎.md";
   const content = isEn
-    ? "# Qraft Markdown\n\nA **local-first** Markdown workspace built on NSH 0.10.\n\n## Features\n\n- Multi-document tabs with outline\n- Source / split / preview modes\n- Five typography themes\n- Native KaTeX math: $E = mc^2$\n\n> Tip: drop a `.md` file anywhere into the window to open it.\n\n```rust\nfn main() {\n    println!(\"Hello, Qraft\");\n}\n```\n\n| Feature | Status |\n| --- | --- |\n| Preview | Ready |\n| Export | HTML / MD |\n"
-    : "# Qraft Markdown\n\n基于 NSH 0.10 的**本地优先** Markdown 工作区。\n\n## 功能\n\n- 多文档标签与大纲联动\n- 源码 / 分屏 / 预览三种视图\n- 5 套排版主题\n- 原生 KaTeX 公式：$E = mc^2$\n\n> 提示：把 `.md` 文件拖进窗口即可打开。\n\n```rust\nfn main() {\n    println!(\"Hello, Qraft\");\n}\n```\n\n| 功能 | 状态 |\n| --- | --- |\n| 预览 | 就绪 |\n| 导出 | HTML / MD |\n";
+    ? "---\ntitle: Qraft Markdown\nauthor: Qraft\ntags: [markdown, nsh]\n---\n\n# Qraft Markdown\n\nA **local-first** Markdown workspace built on NSH 0.10.\n\n## Features\n\n- Multi-document tabs with outline\n- Source / split / preview modes\n- Five typography themes\n- Native KaTeX math: $E = mc^2$\n\n> Tip: drop a `.md` file anywhere into the window to open it.\n\n```rust\nfn main() {\n    println!(\"Hello, Qraft\");\n}\n```\n\n| Feature | Status |\n| --- | --- |\n| Preview | Ready |\n| Export | HTML / MD |\n"
+    : "---\ntitle: Qraft Markdown\nauthor: Qraft\ntags: [markdown, nsh]\n---\n\n# Qraft Markdown\n\n基于 NSH 0.10 的**本地优先** Markdown 工作区。\n\n## 功能\n\n- 多文档标签与大纲联动\n- 源码 / 分屏 / 预览三种视图\n- 5 套排版主题\n- 原生 KaTeX 公式：$E = mc^2$\n\n> 提示：把 `.md` 文件拖进窗口即可打开。\n\n```rust\nfn main() {\n    println!(\"Hello, Qraft\");\n}\n```\n\n| 功能 | 状态 |\n| --- | --- |\n| 预览 | 就绪 |\n| 导出 | HTML / MD |\n";
   return {
     id,
     title,
@@ -196,6 +196,7 @@ let hydrateStarted = false;
 async function ensureHydrated(): Promise<void> {
   if (hydrateStarted) return;
   hydrateStarted = true;
+  const before = markdownState();
   try {
     const [loaded, ui] = await Promise.all([
       api.request<{
@@ -228,20 +229,29 @@ async function ensureHydrated(): Promise<void> {
         mtimeMs: doc.mtimeMs ?? null,
       };
     });
-    const state = markdownState();
-    const nextDocs = docs.length > 0 ? docs : state.docs;
-    let active = state.active;
-    if (docs.length > 0) {
+    const current = markdownState();
+    const docsUntouched =
+      current.docs === before.docs &&
+      current.active === before.active &&
+      current.docs.every((doc) => doc.content === (before.docs.find((item) => item.id === doc.id)?.content ?? doc.content));
+    let active = current.active;
+    if (docsUntouched && docs.length > 0) {
       const wanted = loaded?.activeDocId ? Number.parseInt(loaded.activeDocId, 10) : NaN;
       active = docs.find((doc) => doc.id === wanted)?.id ?? docs[0].id;
     }
     patch({
       hydrated: true,
-      docs: nextDocs,
-      active,
-      outlineWidth: clampOutlineWidth(ui.outlineWidth ?? OUTLINE_WIDTH_DEFAULT),
-      outlineOpen: ui.outlineOpen ?? true,
-      outlineListOpen: ui.outlineListOpen ?? true,
+      ...(docsUntouched && docs.length > 0 ? { docs, active } : {}),
+      outlineWidth:
+        current.outlineWidth === before.outlineWidth
+          ? clampOutlineWidth(ui.outlineWidth ?? OUTLINE_WIDTH_DEFAULT)
+          : current.outlineWidth,
+      outlineOpen:
+        current.outlineOpen === before.outlineOpen ? (ui.outlineOpen ?? true) : current.outlineOpen,
+      outlineListOpen:
+        current.outlineListOpen === before.outlineListOpen
+          ? (ui.outlineListOpen ?? true)
+          : current.outlineListOpen,
     });
   } catch {
     patch({ hydrated: true });
@@ -255,7 +265,16 @@ export function outlineItems(source: string): OutlineItem[] {
   const items: OutlineItem[] = [];
   let fence: { ch: string; count: number } | null = null;
   const lines = source.split("\n");
-  for (let index = 0; index < lines.length; index += 1) {
+  let start = 0;
+  if (lines[0]?.trim() === "---") {
+    for (let index = 1; index < lines.length; index += 1) {
+      if (lines[index]?.trim() === "---") {
+        start = index + 1;
+        break;
+      }
+    }
+  }
+  for (let index = start; index < lines.length; index += 1) {
     const line = lines[index];
     const trimmed = line.trimStart();
     const indent = line.length - trimmed.length;
@@ -538,6 +557,32 @@ function closeMarkdownNow(id: number): void {
   void persistDocsNow();
 }
 
+function toggleMarkdownPin(id: number): void {
+  const state = markdownState();
+  const docs = state.docs
+    .map((item) => (item.id === id ? { ...item, pinned: !item.pinned } : item))
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  patch({ docs });
+  void persistDocsNow();
+}
+
+function moveMarkdownTab(id: number, direction: -1 | 1): void {
+  const state = markdownState();
+  const docs = [...state.docs];
+  const index = docs.findIndex((doc) => doc.id === id);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= docs.length) return;
+  if (docs[index].pinned !== docs[target].pinned) return;
+  [docs[index], docs[target]] = [docs[target], docs[index]];
+  patch({ docs });
+  void persistDocsNow();
+}
+
+function renameMarkdownTab(id: number): void {
+  const target = markdownState().docs.find((item) => item.id === id);
+  if (target) patch({ rename: { id, value: target.title } });
+}
+
 function activeDoc(): MdDoc | undefined {
   const state = markdownState();
   if (state.active === null) return undefined;
@@ -684,6 +729,58 @@ async function exportHtml(): Promise<void> {
   }
 }
 
+/** 解析 YAML front matter（文档开头 `---` 包围的简单 key: value 元数据）。 */
+export interface FrontMatter {
+  raw: string;
+  body: string;
+  meta: Array<{ key: string; value: string }>;
+}
+
+export function parseFrontMatter(source: string): FrontMatter {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source);
+  if (!match) return { raw: "", body: source, meta: [] };
+  const meta = match[1]
+    .split(/\r?\n/)
+    .map((line) => {
+      const index = line.indexOf(":");
+      if (index <= 0) return null;
+      const key = line.slice(0, index).trim();
+      const value = line.slice(index + 1).trim();
+      return key ? { key, value } : null;
+    })
+    .filter((item): item is { key: string; value: string } => item !== null);
+  return { raw: match[0], body: source.slice(match[0].length), meta };
+}
+
+async function wrapMarkdown(before: string, after: string, placeholder: string): Promise<void> {
+  const editor = markdownEditor();
+  if (!editor) return;
+  const selected = (await editor.selectedText()) ?? "";
+  editor.insert(`${before}${selected || placeholder}${after}`);
+}
+
+async function insertMarkdownBlock(template: string, placeholder: string): Promise<void> {
+  const editor = markdownEditor();
+  if (!editor) return;
+  const selected = (await editor.selectedText()) ?? "";
+  editor.insert(template.replace("$SELECTION", selected || placeholder));
+}
+
+async function copyRich(): Promise<void> {
+  const doc = activeDoc();
+  if (!doc) return;
+  try {
+    const html = await api.request<string>("markdown.html", {
+      title: doc.title,
+      source: doc.content,
+    });
+    await Clipboard.write({ text: doc.content, html });
+    toast("success", pick("已复制富文本", "Copied rich text"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
 async function exportMarkdown(): Promise<void> {
   const doc = activeDoc();
   if (!doc) return;
@@ -724,7 +821,9 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
       id: item.id,
       title: item.title,
       dirty: isDirty(item),
+      pinned: item.pinned,
     }));
+  const frontMatter = () => parseFrontMatter(doc().content);
 
   return (
     <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
@@ -734,6 +833,9 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
         active={state().active ?? 0}
         onSelect={selectMarkdownTab}
         onClose={requestCloseMarkdownTab}
+        onTogglePin={toggleMarkdownPin}
+        onRename={renameMarkdownTab}
+        onMove={moveMarkdownTab}
       />
       <WorkspaceToolbar>
         <ActionButton label={t("新建")} icon="file-plus" onPress={newMarkdownTab} />
@@ -796,6 +898,25 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
           }}
         </Each>
       </WorkspaceToolbar>
+      <If when={state().mode !== "preview"}>
+        <MarkdownFormatBar />
+      </If>
+      <If when={frontMatter().meta.length > 0}>
+        <View
+          class="shrink-0 w-full flex-row flex-wrap items-center gap-1.5 px-3 py-1 border-b border-border bg-muted"
+          testID="md-frontmatter"
+        >
+          <Text class="text-[11px] font-medium text-muted-foreground">Front Matter</Text>
+          <Each of={frontMatter().meta} key={(entry) => entry.key}>
+            {(entry) => (
+              <View class="h-5 px-1.5 flex-row items-center gap-1 rounded-[5px] border border-border bg-card">
+                <Text class="text-[11px] text-muted-foreground">{entry().key}</Text>
+                <Text class="text-[11px] font-mono text-foreground">{entry().value}</Text>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
       <If when={state().rename !== null}>
         <RenameBar />
       </If>
@@ -856,35 +977,9 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
                 class="min-w-0 min-h-0 flex-col border-r border-border"
               >
                 <PanelHeader title={t("Markdown 源码")}>
-                  <ActionButton
-                    label={t("加粗")}
-                    class="h-[22px]"
-                    onPress={async () => {
-                      const selected = (await editorRef?.selectedText()) ?? "";
-                      editorRef?.insert(`**${selected}**`);
-                    }}
-                  />
-                  <ActionButton
-                    label={t("斜体")}
-                    class="h-[22px]"
-                    onPress={async () => {
-                      const selected = (await editorRef?.selectedText()) ?? "";
-                      editorRef?.insert(`*${selected}*`);
-                    }}
-                  />
-                  <ActionButton
-                    label={t("代码")}
-                    class="h-[22px]"
-                    onPress={async () => {
-                      const selected = (await editorRef?.selectedText()) ?? "";
-                      editorRef?.insert(`\`${selected}\``);
-                    }}
-                  />
-                  <ActionButton
-                    label={t("引用")}
-                    class="h-[22px]"
-                    onPress={() => editorRef?.insert("> ")}
-                  />
+                  <Text class="text-[11px] font-mono text-muted-foreground">
+                    {`${documentStats(doc().content)[2]} ${t("行")}`}
+                  </Text>
                 </PanelHeader>
                 <View class="flex-1 min-h-0 w-full" testID="markdown-source">
                   <Editor
@@ -933,6 +1028,48 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
         </ResizablePanelGroup>
       </View>
       <MarkdownStatusBar doc={doc} dirty={isDirtyActive()} />
+    </View>
+  );
+}
+
+function MarkdownFormatBar() {
+  const button = (label: string, testID: string, onPress: () => void) => (
+    <Btn variant="action" onPress={onPress} class="h-6 px-1.5 rounded-[5px]" testID={testID}>
+      <Text class="text-[11px] text-foreground">{label}</Text>
+    </Btn>
+  );
+  return (
+    <View
+      class="h-8 shrink-0 w-full flex-row items-center gap-0.5 px-2 border-b border-border bg-card overflow-hidden"
+      testID="md-format-bar"
+    >
+      {button("H1", "md-fmt-h1", () => markdownEditor()?.insert("# "))}
+      {button("H2", "md-fmt-h2", () => markdownEditor()?.insert("## "))}
+      {button("H3", "md-fmt-h3", () => markdownEditor()?.insert("### "))}
+      {button(pick("粗体", "Bold"), "md-fmt-bold", () => void wrapMarkdown("**", "**", "bold"))}
+      {button(pick("斜体", "Italic"), "md-fmt-italic", () => void wrapMarkdown("*", "*", "italic"))}
+      {button(pick("删除线", "Strike"), "md-fmt-strike", () => void wrapMarkdown("~~", "~~", "strike"))}
+      {button(pick("代码", "Code"), "md-fmt-code", () => void wrapMarkdown("`", "`", "code"))}
+      {button(
+        pick("代码块", "Code block"),
+        "md-fmt-codeblock",
+        () => void insertMarkdownBlock("```\n$SELECTION\n```\n", "code"),
+      )}
+      {button(pick("引用", "Quote"), "md-fmt-quote", () => markdownEditor()?.insert("> "))}
+      {button(pick("无序列表", "Bullet list"), "md-fmt-bullet", () => markdownEditor()?.insert("- "))}
+      {button(pick("有序列表", "Numbered list"), "md-fmt-ordered", () => markdownEditor()?.insert("1. "))}
+      {button(pick("任务", "Task"), "md-fmt-task", () => markdownEditor()?.insert("- [ ] "))}
+      {button(
+        pick("表格", "Table"),
+        "md-fmt-table",
+        () =>
+          void insertMarkdownBlock(
+            "\n| Column | Value |\n| --- | --- |\n| $SELECTION |  |\n",
+            "Cell",
+          ),
+      )}
+      {button(pick("链接", "Link"), "md-fmt-link", () => void wrapMarkdown("[", "](https://)", "link"))}
+      {button(pick("分隔线", "Divider"), "md-fmt-hr", () => markdownEditor()?.insert("\n---\n"))}
     </View>
   );
 }
@@ -1011,7 +1148,7 @@ function PreviewPanel(props: { doc: () => MdDoc }) {
   const state = () => markdownState();
   const palette = () => previewPalette(state().theme);
   const dark = () => previewIsDark(state().theme);
-  const markdown = () => preprocessMermaid(props.doc().content, dark());
+  const markdown = () => preprocessMermaid(parseFrontMatter(props.doc().content).body, dark());
   const classes = () => {
     const p = palette();
     return {
@@ -1030,20 +1167,29 @@ function PreviewPanel(props: { doc: () => MdDoc }) {
     >
       <PanelHeader title={t("预览")}>
         <ActionButton
-          label={t("复制 HTML")}
+          label={pick("复制富文本", "Copy rich text")}
           icon="copy"
           class="h-[22px]"
+          onPress={() => void copyRich()}
+          testID="md-copy-rich"
+        />
+        <ActionButton
+          label={pick("复制 HTML 源码", "Copy HTML source")}
+          class="h-[22px]"
           onPress={() => void copyHtml()}
+          testID="md-copy-html"
         />
         <ActionButton
           label={t("导出 HTML")}
           class="h-[22px]"
           onPress={() => void exportHtml()}
+          testID="md-export-html"
         />
         <ActionButton
           label={t("导出 Markdown")}
           class="h-[22px]"
           onPress={() => void exportMarkdown()}
+          testID="md-export-md"
         />
       </PanelHeader>
       <View class="flex-1 min-h-0 w-full" testID="markdown-preview">

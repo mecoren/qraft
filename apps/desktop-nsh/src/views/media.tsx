@@ -1,0 +1,795 @@
+//! 专用图像 / 二维码视图：二维码生成与读取、图片格式转换 / PNG 压缩 / 色盲模拟 / 元数据。
+
+import { Image, Scroll, Text, View, effect, signal } from "nsh";
+import { Input, ResizablePanel, ResizablePanelGroup, Select } from "nsh/base";
+
+import * as api from "../api";
+import { consumeHandoff, handoff } from "../handoff";
+import { pick, t } from "../i18n";
+import {
+  chooseInputFile,
+  copyOutput,
+  copyText,
+  fillSample,
+  runTool,
+  saveOutput,
+  sessionOf,
+  setInput,
+  setParam,
+  toolSpec,
+  type ToolSession,
+} from "../tool-session";
+import { Btn, Icon, SmallField, Toggle } from "../ui";
+import { PanelHeader, ToolHeader } from "../workspace-chrome";
+
+function ChoiceSelect(props: {
+  value: string;
+  choices: api.ChoiceSpec[];
+  onChange: (value: string) => void;
+  testID?: string;
+}) {
+  const items = () =>
+    props.choices.map((choice) => ({ value: choice.value, title: pick(choice.zh, choice.en) }));
+  return (
+    <Select
+      items={items()}
+      value={props.value}
+      onChange={({ value }) => {
+        if (value !== null) props.onChange(value);
+      }}
+      testID={props.testID}
+      offset={4}
+      searchable={props.choices.length > 20}
+      searchPlaceholder={pick("搜索…", "Search…")}
+      popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md max-h-[300px]"
+      listClass="flex-col"
+      itemClass="h-7 px-2 rounded-[6px] flex-row items-center text-[12px] text-popover-foreground focus:bg-accent selected:bg-sidebar-accent"
+      trigger={
+        <View class="h-7 min-w-[110px] max-w-[200px] flex-row items-center justify-between gap-2 px-2 rounded-[6px] border border-input bg-card hover:bg-accent">
+          <Text class="text-[12px] text-foreground truncate">
+            {items().find((item) => item.value === props.value)?.title ?? props.value}
+          </Text>
+          <Icon name="chevron-down" size={12} color="muted-foreground" />
+        </View>
+      }
+    />
+  );
+}
+
+function Seg(props: {
+  value: string;
+  options: Array<{ value: string; label: string }>;
+  onChange: (value: string) => void;
+  testIDPrefix: string;
+}) {
+  return (
+    <View class="flex-row items-center h-7 p-[2px] gap-[2px] rounded-[6px] border border-border bg-muted">
+      <Each of={props.options} key={(option) => option.value}>
+        {(option) => {
+          const current = option();
+          const active = () => props.value === current.value;
+          return (
+            <Btn
+              onPress={() => props.onChange(current.value)}
+              testID={`${props.testIDPrefix}-${current.value}`}
+              classList={{ "bg-card border border-card-hover-border": active() }}
+              class="h-6 px-2.5 rounded-[6px] border border-transparent"
+            >
+              <Text
+                class={`text-[12px] ${
+                  active() ? "font-medium text-foreground" : "text-muted-foreground"
+                }`}
+              >
+                {current.label}
+              </Text>
+            </Btn>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}
+
+function Flag(props: {
+  checked: boolean;
+  label: string;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <View class="flex-row items-center gap-1.5">
+      <Toggle checked={props.checked} onChange={props.onChange} label={props.label} />
+      <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
+    </View>
+  );
+}
+
+function useHandoffTool(toolId: string): void {
+  effect(() => {
+    const pending = handoff();
+    if (!pending || pending.toolId !== toolId) return;
+    const timer = setTimeout(() => {
+      const text = consumeHandoff(toolId);
+      if (text !== null) {
+        setInput(toolId, text);
+        if (toolSpec(toolId).live) void runTool(toolId, true);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  });
+}
+
+/* ------------------------------- 二维码 ------------------------------- */
+
+export function QrCodeView(props: { entry: api.CatalogEntry }) {
+  const id = "qrcode_tool";
+  useHandoffTool(id);
+  const spec = () => toolSpec(id);
+  const session = () => sessionOf(id);
+  const action = () => session().params.action ?? "generate";
+  const format = () => session().params.format ?? "svg";
+  const previewSrc = () => {
+    if (session().preview) return session().preview?.dataUri ?? "";
+    const output = session().output.trim();
+    if (output.startsWith("data:image/")) return output;
+    return "";
+  };
+  const run = () => void runTool(id);
+  return (
+    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+      <ToolHeader entry={props.entry} />
+      <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
+        <View class="w-full flex-row flex-wrap items-center gap-x-3 gap-y-2">
+          <Seg
+            value={action()}
+            options={[
+              { value: "generate", label: pick("生成", "Generate") },
+              { value: "read", label: pick("读取", "Read") },
+            ]}
+            onChange={(value) => setParam(id, "action", value)}
+            testIDPrefix="qr-action"
+          />
+          <If when={action() === "generate"}>
+            <Seg
+              value={format()}
+              options={[
+                { value: "svg", label: "SVG" },
+                { value: "png", label: "PNG" },
+              ]}
+              onChange={(value) => setParam(id, "format", value)}
+              testIDPrefix="qr-format"
+            />
+          </If>
+          <View class="flex-1" />
+          <Btn
+            variant="primary"
+            onPress={run}
+            disabled={session().running}
+            class="h-7 px-3"
+            testID="qr-run"
+          >
+            <Icon name="play" size={12} color="primary-foreground" />
+            <Text class="text-[12px] text-primary-foreground">{pick("执行", "Run")}</Text>
+          </Btn>
+          <Btn variant="ghost" onPress={() => fillSample(id)} class="h-7 px-2" testID="qr-sample">
+            <Text class="text-[12px] text-foreground">{pick("样例", "Sample")}</Text>
+          </Btn>
+        </View>
+      </View>
+      <ResizablePanelGroup
+        axis="horizontal"
+        class="flex-1 min-h-0 w-full flex-row"
+        handleClass="w-[2px] bg-border"
+        handleAccessibilityLabel={t("调整分栏")}
+      >
+        <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
+          <PanelHeader title={action() === "generate" ? pick("二维码内容", "QR content") : pick("图片路径 / Base64", "Image path / Base64")}>
+            <If when={action() === "read"}>
+              <Btn
+                variant="action"
+                onPress={() => void chooseInputFile(id)}
+                class="h-[22px] px-1.5"
+                testID="qr-pick"
+              >
+                <Icon name="folder-open" size={12} />
+                <Text class="text-[12px] text-muted-foreground">
+                  {pick("选择图片", "Choose image")}
+                </Text>
+              </Btn>
+            </If>
+          </PanelHeader>
+          <View class="flex-1 min-h-0 w-full p-1.5">
+            <Input
+              multiline
+              value={session().input}
+              onChange={({ value }) => setInput(id, value)}
+              onSubmit={run}
+              placeholder={
+                action() === "generate"
+                  ? pick("输入要编码的文本或 URL…", "Enter text or URL to encode…")
+                  : pick("输入 PNG/JPEG 路径或 Base64…", "Enter PNG/JPEG path or Base64…")
+              }
+              testID="qr-input"
+              class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
+            />
+          </View>
+        </ResizablePanel>
+        <ResizablePanel class="min-w-0 min-h-0 flex-col">
+          <PanelHeader title={action() === "generate" ? pick("二维码预览", "QR preview") : pick("解码结果", "Decoded text")}>
+            <Btn
+              variant="action"
+              onPress={() => void saveOutput(id)}
+              class="h-[22px] px-1.5"
+              testID="qr-save"
+            >
+              <Icon name="save" size={12} />
+              <Text class="text-[12px] text-muted-foreground">{t("保存结果")}</Text>
+            </Btn>
+            <Btn
+              variant="action"
+              onPress={() => void copyOutput(id)}
+              class="h-[22px] px-1.5"
+              testID="qr-copy"
+            >
+              <Icon name="copy" size={12} />
+            </Btn>
+          </PanelHeader>
+          <If when={session().error !== null}>
+            <Text
+              class="shrink-0 text-[12px] text-destructive px-3 py-1.5 border-b border-border"
+              testID="qr-error"
+            >
+              {`${t("错误")}: ${session().error ?? ""}`}
+            </Text>
+          </If>
+          <If when={action() === "generate" && previewSrc() !== ""}>
+            <View
+              class="flex-1 min-h-0 w-full flex-col items-center justify-center gap-2 p-3"
+              testID="qr-preview"
+            >
+              <Image
+                src={previewSrc()}
+                style={{ width: 220, height: 220 }}
+                class="rounded-[6px] border border-border"
+              />
+              <Text class="text-[11px] font-mono text-muted-foreground">
+                {`${format().toUpperCase()} · ${Array.from(session().output).length} ${pick("字符", "chars")}`}
+              </Text>
+            </View>
+          </If>
+          <If when={action() === "read" || previewSrc() === ""}>
+            <View class="flex-1 min-h-0 w-full p-1.5">
+              <Input
+                multiline
+                readonly
+                value={action() === "read" ? session().output : session().output}
+                placeholder={
+                  action() === "read"
+                    ? pick("识别出的文本会显示在这里", "Decoded text appears here")
+                    : pick("生成结果会显示在这里", "Generated output appears here")
+                }
+                testID="qr-output"
+                class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"
+              />
+            </View>
+          </If>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </View>
+  );
+}
+
+/* ------------------------------- 图片工具 ------------------------------- */
+
+interface BatchRow {
+  path: string;
+  status: "done" | "error";
+  output: string;
+  error: string;
+  elapsedMs: number;
+}
+
+const batchRows = signal<BatchRow[]>([]);
+const batchRunning = signal(false);
+
+async function runImageBatch(toolId: string, params: Record<string, string>): Promise<void> {
+  try {
+    const paths = await api.request<string[]>("files.pick", {
+      title: pick("选择图片", "Choose images"),
+      filterName: "Image",
+      extensions: ["png", "jpg", "jpeg", "webp", "bmp", "gif"],
+      multiple: true,
+    });
+    if (paths.length === 0) return;
+    batchRunning.set(true);
+    const rows: BatchRow[] = [];
+    for (const path of paths) {
+      try {
+        const result = await api.request<api.ToolRunResult>("tools.run", {
+          id: toolId,
+          input: path,
+          params,
+        });
+        rows.push({
+          path,
+          status: result.ok ? "done" : "error",
+          output: result.output,
+          error: result.error ?? "",
+          elapsedMs: result.elapsedMs,
+        });
+      } catch (error) {
+        rows.push({
+          path,
+          status: "error",
+          output: "",
+          error: error instanceof Error ? error.message : String(error),
+          elapsedMs: 0,
+        });
+      }
+      batchRows.set([...rows]);
+    }
+    batchRunning.set(false);
+  } catch (error) {
+    batchRunning.set(false);
+    batchRows.set([
+      {
+        path: "",
+        status: "error",
+        output: "",
+        error: error instanceof Error ? error.message : String(error),
+        elapsedMs: 0,
+      },
+    ]);
+  }
+}
+
+async function saveBatchOutput(row: BatchRow): Promise<void> {
+  const ext = api.extensionOf(row.path) || "png";
+  try {
+    const path = await api.request<string | null>("files.pick_save", {
+      title: pick("另存为", "Save as"),
+      defaultName: api.fileTitle(row.path).replace(/\.[^.]+$/, "") + "-out." + ext,
+      filterName: "Image",
+      extensions: ["png", "jpg", "jpeg", "webp", "bmp"],
+    });
+    if (!path) return;
+    await api.request("files.save_base64", { path, data: row.output });
+  } catch {
+    /* 保存失败由下次操作反馈 */
+  }
+}
+
+function MetaRows(props: { rows: Array<{ label: string; value: string }>; testID?: string }) {
+  return (
+    <View class="w-full flex-col gap-1" testID={props.testID}>
+      <Each of={props.rows} key={(row) => row.label}>
+        {(row) => (
+          <View class="w-full flex-row items-start gap-2 px-2 py-1 rounded-[6px] hover:bg-accent">
+            <Text class="w-[140px] shrink-0 text-[12px] text-muted-foreground">{row().label}</Text>
+            <Text class="flex-1 min-w-0 text-[12px] font-mono text-foreground">
+              {row().value}
+            </Text>
+            <Btn
+              variant="action"
+              onPress={() => void copyText(row().value)}
+              class="h-[20px] px-1"
+            >
+              <Icon name="copy" size={11} />
+            </Btn>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+
+function ImageMetaView(props: { entry: api.CatalogEntry; session: () => ToolSession }) {
+  const id = "image_metadata";
+  const extra = () => (props.session().extra as Record<string, unknown> | null) ?? {};
+  const baseRows = () => [
+    { label: pick("格式", "Format"), value: String(extra().formatLabel ?? extra().format ?? "") },
+    {
+      label: pick("尺寸", "Dimensions"),
+      value: `${extra().width ?? 0} × ${extra().height ?? 0}`,
+    },
+    { label: pick("位深", "Bit depth"), value: String(extra().bitDepth ?? "") },
+    { label: pick("颜色", "Color"), value: String(extra().colorInfo ?? "") },
+    { label: pick("DPI", "DPI"), value: String(extra().dpi ?? "") },
+    { label: pick("帧数", "Frames"), value: String(extra().frameCount ?? "") },
+    {
+      label: pick("透明", "Transparency"),
+      value: extra().transparency === true ? pick("是", "Yes") : pick("否", "No"),
+    },
+    { label: pick("文件大小", "File size"), value: api.formatBytes(Number(extra().fileSize ?? 0)) },
+  ];
+  const exif = () =>
+    (extra().exif as Array<{ tag: string; name: string; value: string }> | undefined) ?? [];
+  const texts = () =>
+    (extra().textEntries as Array<{ keyword: string; text: string }> | undefined) ?? [];
+  const chunks = () =>
+    (extra().pngChunks as Array<{ type: string; bytes: number }> | undefined) ?? [];
+  return (
+    <View class="flex-1 min-h-0 w-full flex-col">
+      <PanelHeader title={pick("元数据", "Metadata")}>
+        <Btn
+          variant="action"
+          onPress={() => void copyOutput(id)}
+          class="h-[22px] px-1.5"
+          testID="img-meta-copy"
+        >
+          <Icon name="copy" size={12} />
+          <Text class="text-[12px] text-muted-foreground">
+            {pick("复制报告", "Copy report")}
+          </Text>
+        </Btn>
+      </PanelHeader>
+      <Scroll class="flex-1 min-h-0 w-full">
+        <View class="w-full flex-col gap-3 p-2" testID="img-meta-rows">
+          <MetaRows rows={baseRows()} testID="img-meta-base" />
+          <If when={exif().length > 0}>
+            <View class="w-full flex-col gap-1">
+              <Text class="text-[12px] font-medium text-foreground">
+                {`EXIF (${exif().length})`}
+              </Text>
+              <MetaRows
+                rows={exif().map((item) => ({ label: `${item.name} · ${item.tag}`, value: item.value }))}
+              />
+            </View>
+          </If>
+          <If when={texts().length > 0}>
+            <View class="w-full flex-col gap-1">
+              <Text class="text-[12px] font-medium text-foreground">
+                {`${pick("文本块", "Text entries")} (${texts().length})`}
+              </Text>
+              <MetaRows
+                rows={texts().map((item) => ({ label: item.keyword, value: item.text }))}
+              />
+            </View>
+          </If>
+          <If when={chunks().length > 0}>
+            <View class="w-full flex-col gap-1">
+              <Text class="text-[12px] font-medium text-foreground">
+                {`PNG Chunks (${chunks().length})`}
+              </Text>
+              <MetaRows
+                rows={chunks().map((item) => ({
+                  label: item.type,
+                  value: `${item.bytes} ${pick("字节", "bytes")}`,
+                }))}
+              />
+            </View>
+          </If>
+          <If when={String(extra().error ?? "") !== ""}>
+            <Text class="text-[12px] text-warning">{String(extra().error ?? "")}</Text>
+          </If>
+        </View>
+      </Scroll>
+    </View>
+  );
+}
+
+function ImageWorkbench(props: {
+  entry: api.CatalogEntry;
+  toolId:
+    | "image_converter"
+    | "png_compressor"
+    | "color_blindness_simulator"
+    | "image_metadata";
+}) {
+  const id = props.toolId;
+  useHandoffTool(id);
+  const spec = () => toolSpec(id);
+  const session = () => sessionOf(id);
+  const params = () => session().params;
+  const extra = () => (session().extra as Record<string, unknown> | null) ?? {};
+  const opt = (key: string) => spec().options.find((option) => option.key === key);
+  const previewSrc = () => session().preview?.dataUri ?? "";
+  const startBatch = () => void runImageBatch(id, { ...params() });
+  const stats = () => {
+    const data = extra();
+    if (session().error) return `${t("错误")}: ${session().error}`;
+    if (session().running) return pick("运行中…", "Running…");
+    const parts: string[] = [];
+    if (data.width && data.height) parts.push(`${Number(data.width)}×${Number(data.height)}`);
+    if (data.inputBytes && data.outputBytes) {
+      parts.push(
+        `${api.formatBytes(Number(data.inputBytes))} → ${api.formatBytes(Number(data.outputBytes))}`,
+      );
+    } else if (data.outputBytes) {
+      parts.push(api.formatBytes(Number(data.outputBytes)));
+    }
+    if (session().elapsedMs > 0) parts.push(`${session().elapsedMs.toFixed(2)} ms`);
+    return parts.join(" · ") || pick("就绪", "Ready");
+  };
+  const supportsBatch = id === "image_converter" || id === "png_compressor";
+  return (
+    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+      <ToolHeader entry={props.entry} />
+      <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
+        <View class="w-full flex-row flex-wrap items-center gap-x-3 gap-y-2">
+          <If when={id === "image_converter"}>
+            <Text class="text-[12px] text-muted-foreground">{pick("格式", "Format")}</Text>
+            <ChoiceSelect
+              value={params().format ?? "png"}
+              choices={opt("format")?.choices ?? []}
+              onChange={(value) => setParam(id, "format", value)}
+              testID="img-format"
+            />
+            <If when={["jpeg", "webp", "jpg"].includes(params().format ?? "png")}>
+              <Text class="text-[12px] text-muted-foreground">{pick("质量", "Quality")}</Text>
+              <SmallField
+                value={params().quality ?? "92"}
+                onChange={(value) => setParam(id, "quality", value.replace(/\D/g, ""))}
+                class="w-[60px] text-right font-mono"
+                testID="img-quality"
+              />
+              <Flag
+                checked={params().bg_enabled === "true"}
+                label={pick("背景合成", "Background")}
+                onChange={(checked) => setParam(id, "bg_enabled", checked ? "true" : "false")}
+              />
+              <If when={params().bg_enabled === "true"}>
+                <SmallField
+                  value={params().bg_color ?? "#ffffff"}
+                  onChange={(value) => setParam(id, "bg_color", value)}
+                  class="w-[92px] font-mono"
+                  testID="img-bg-color"
+                />
+              </If>
+            </If>
+            <Text class="text-[12px] text-muted-foreground">{pick("缩放 %", "Scale %")}</Text>
+            <SmallField
+              value={params().scale ?? "100"}
+              onChange={(value) => setParam(id, "scale", value.replace(/\D/g, ""))}
+              class="w-[60px] text-right font-mono"
+              testID="img-scale"
+            />
+            <Text class="text-[12px] text-muted-foreground">{pick("宽度", "Width")}</Text>
+            <SmallField
+              value={params().width ?? "0"}
+              onChange={(value) => setParam(id, "width", value.replace(/\D/g, ""))}
+              class="w-[60px] text-right font-mono"
+              testID="img-width"
+            />
+          </If>
+          <If when={id === "png_compressor"}>
+            <Seg
+              value={params().mode ?? "lossless"}
+              options={[
+                { value: "lossless", label: pick("无损", "Lossless") },
+                { value: "lossy", label: pick("有损", "Lossy") },
+              ]}
+              onChange={(value) => setParam(id, "mode", value)}
+              testIDPrefix="png-mode"
+            />
+            <If when={(params().mode ?? "lossless") === "lossless"}>
+              <ChoiceSelect
+                value={params().level ?? "2"}
+                choices={opt("level")?.choices ?? []}
+                onChange={(value) => setParam(id, "level", value)}
+                testID="png-level"
+              />
+            </If>
+            <If when={params().mode === "lossy"}>
+              <ChoiceSelect
+                value={params().colors ?? "192"}
+                choices={opt("colors")?.choices ?? []}
+                onChange={(value) => setParam(id, "colors", value)}
+                testID="png-colors"
+              />
+              <Flag
+                checked={params().dither === "true"}
+                label={pick("抖动", "Dither")}
+                onChange={(checked) => setParam(id, "dither", checked ? "true" : "false")}
+              />
+            </If>
+          </If>
+          <If when={id === "color_blindness_simulator"}>
+            <ChoiceSelect
+              value={params().mode ?? "deuteranopia"}
+              choices={opt("mode")?.choices ?? []}
+              onChange={(value) => setParam(id, "mode", value)}
+              testID="blind-mode"
+            />
+          </If>
+          <View class="flex-1" />
+          <Btn
+            variant="primary"
+            onPress={() => void runTool(id)}
+            disabled={session().running}
+            class="h-7 px-3"
+            testID="img-run"
+          >
+            <Icon name="play" size={12} color="primary-foreground" />
+            <Text class="text-[12px] text-primary-foreground">{pick("执行", "Run")}</Text>
+          </Btn>
+          <Btn variant="ghost" onPress={() => fillSample(id)} class="h-7 px-2" testID="img-sample">
+            <Text class="text-[12px] text-foreground">{pick("样例", "Sample")}</Text>
+          </Btn>
+          <If when={supportsBatch}>
+            <Btn
+              variant="ghost"
+              onPress={startBatch}
+              disabled={batchRunning()}
+              class="h-7 px-2"
+              testID="img-batch"
+            >
+              <Icon name="boxes" size={12} />
+              <Text class="text-[12px] text-foreground">
+                {batchRunning() ? pick("批处理中…", "Batch…") : pick("批量", "Batch")}
+              </Text>
+            </Btn>
+          </If>
+        </View>
+      </View>
+      <ResizablePanelGroup
+        axis="horizontal"
+        class="flex-1 min-h-0 w-full flex-row"
+        handleClass="w-[2px] bg-border"
+        handleAccessibilityLabel={t("调整分栏")}
+      >
+        <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
+          <PanelHeader title={pick("图片路径 / Base64", "Image path / Base64")}>
+            <Btn
+              variant="action"
+              onPress={() => void chooseInputFile(id)}
+              class="h-[22px] px-1.5"
+              testID="img-pick"
+            >
+              <Icon name="folder-open" size={12} />
+              <Text class="text-[12px] text-muted-foreground">
+                {pick("选择图片", "Choose image")}
+              </Text>
+            </Btn>
+          </PanelHeader>
+          <View class="flex-1 min-h-0 w-full p-1.5">
+            <Input
+              multiline
+              value={session().input}
+              onChange={({ value }) => {
+                setInput(id, value);
+                if (!spec().live) {
+                  /* png_compressor 手动执行 */
+                }
+              }}
+              placeholder={spec().placeholder}
+              testID="img-input"
+              class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
+            />
+          </View>
+          <If when={batchRows().length > 0}>
+            <View class="shrink-0 w-full max-h-[180px] flex-col border-t border-border">
+              <View class="h-7 shrink-0 flex-row items-center gap-2 px-2">
+                <Text class="flex-1 text-[12px] font-medium text-foreground">
+                  {`${pick("批量结果", "Batch")} (${batchRows().length})`}
+                </Text>
+                <Btn
+                  variant="action"
+                  onPress={() => batchRows.set([])}
+                  class="h-[20px] px-1"
+                >
+                  <Icon name="x" size={11} />
+                </Btn>
+              </View>
+              <Scroll class="flex-1 min-h-0 w-full">
+                <View class="w-full flex-col gap-1 px-2 pb-2">
+                  <Each of={batchRows()} key={(row, index) => `${index}-${row.path}`}>
+                    {(row) => (
+                      <View class="w-full flex-row items-center gap-2 px-1.5 py-1 rounded-[5px] bg-background border border-border">
+                        <View
+                          class={`size-1.5 shrink-0 rounded-full ${
+                            row().status === "done" ? "bg-success" : "bg-destructive"
+                          }`}
+                        />
+                        <Text class="flex-1 min-w-0 text-[11px] font-mono text-foreground truncate">
+                          {api.fileTitle(row().path)}
+                        </Text>
+                        <Text class="text-[10px] font-mono text-muted-foreground">
+                          {row().status === "done"
+                            ? `${row().elapsedMs.toFixed(0)} ms`
+                            : pick("失败", "Failed")}
+                        </Text>
+                        <If when={row().status === "done"}>
+                          <Btn
+                            variant="action"
+                            onPress={() => void saveBatchOutput(row())}
+                            class="h-[20px] px-1"
+                          >
+                            <Icon name="save" size={11} />
+                          </Btn>
+                        </If>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </Scroll>
+            </View>
+          </If>
+        </ResizablePanel>
+        <ResizablePanel class="min-w-0 min-h-0 flex-col">
+          <If when={id === "image_metadata"} else={<ImageOutput sim={session} entry={props.entry} testID="img-preview" />}>
+            <ImageMetaView entry={props.entry} session={session} />
+          </If>
+          <View class="h-[26px] shrink-0 w-full flex-row items-center gap-2 px-3 border-t border-border">
+            <Text class="flex-1 text-[11px] font-mono text-muted-foreground truncate" testID="img-stats">
+              {stats()}
+            </Text>
+            <If when={id !== "image_metadata"}>
+              <Btn
+                variant="action"
+                onPress={() => void saveOutput(id)}
+                class="h-[20px] px-1.5"
+                testID="img-save"
+              >
+                <Icon name="save" size={11} />
+                <Text class="text-[11px] text-muted-foreground">{pick("保存", "Save")}</Text>
+              </Btn>
+              <Btn
+                variant="action"
+                onPress={() => void copyOutput(id)}
+                class="h-[20px] px-1.5"
+                testID="img-copy"
+              >
+                <Icon name="copy" size={11} />
+              </Btn>
+            </If>
+          </View>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </View>
+  );
+}
+
+function ImageOutput(props: { sim: () => ToolSession; entry: api.CatalogEntry; testID: string }) {
+  const preview = () => props.sim().preview;
+  const src = () => preview()?.dataUri ?? "";
+  return (
+    <>
+      <PanelHeader title={pick("输出预览", "Output preview")}>
+        <Text class="text-[11px] font-mono text-muted-foreground">
+          {preview()
+            ? `${preview()?.width ?? 0}×${preview()?.height ?? 0} · ${api.formatBytes(
+                preview()?.encodedLen ?? 0,
+              )}`
+            : ""}
+        </Text>
+      </PanelHeader>
+      <View class="flex-1 min-h-0 w-full items-center justify-center p-4" testID={props.testID}>
+        <If
+          when={src() !== ""}
+          else={
+            <View class="flex-col items-center gap-2">
+              <Icon name="image" size={30} color="muted-foreground" />
+              <Text class="text-[12px] text-muted-foreground">
+                {props.sim().running
+                  ? pick("处理中…", "Processing…")
+                  : pick("选择图片并执行后显示预览", "Choose an image and run to preview")}
+              </Text>
+            </View>
+          }
+        >
+          <Image
+            src={src()}
+            style={{ width: 280, height: 200 }}
+            class="rounded-[6px] border border-border"
+          />
+        </If>
+      </View>
+    </>
+  );
+}
+
+export function ImageConverterView(props: { entry: api.CatalogEntry }) {
+  return <ImageWorkbench entry={props.entry} toolId="image_converter" />;
+}
+
+export function PngCompressorView(props: { entry: api.CatalogEntry }) {
+  return <ImageWorkbench entry={props.entry} toolId="png_compressor" />;
+}
+
+export function ColorBlindnessView(props: { entry: api.CatalogEntry }) {
+  return <ImageWorkbench entry={props.entry} toolId="color_blindness_simulator" />;
+}
+
+export function ImageMetadataView(props: { entry: api.CatalogEntry }) {
+  return <ImageWorkbench entry={props.entry} toolId="image_metadata" />;
+}

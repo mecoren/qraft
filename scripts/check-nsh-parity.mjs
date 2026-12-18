@@ -345,6 +345,96 @@ check('TSX 工作区与原生能力接线', () => {
   return '4 个 TSX 工作区 + nsh/base Editor/TextView/Resizable + 拖放/popout/单实例/窗口态 + 40 扩展名安装器关联';
 });
 
+check('N9 业务能力与工作区对齐', () => {
+  const view = read('apps/desktop-nsh/src/tool-view.tsx');
+  const specialized = [
+    'Base64View',
+    'HashView',
+    'JsonFormatterView',
+    'RegexLabView',
+    'TextProcessorView',
+    'TextCompareView',
+    'TimestampView',
+    'ColorView',
+    'CronView',
+    'OtpView',
+    'JwtView',
+    'IpParserView',
+    'CertificateView',
+    'PublicKeyView',
+    'JsonCsvView',
+    'JsonTableView',
+    'NumberBaseView',
+    'DuplicateView',
+    'ListCompareView',
+    'FolderAnalyzerView',
+    'QrCodeView',
+    'ImageConverterView',
+    'PngCompressorView',
+    'ColorBlindnessView',
+    'ImageMetadataView',
+  ];
+  for (const name of specialized) {
+    if (!view.includes(name)) throw new Error(`tool-view.tsx 未分发专用视图 ${name}`);
+  }
+  const editor = read('apps/desktop-nsh/src/workspaces/editor.tsx');
+  for (const marker of [
+    'files.read_text_encoded',
+    'files.write_text_encoded',
+    'files.stat',
+    'toggleEditorPin',
+    'reopenClosedEditorTab',
+    'checkExternalChange',
+    'editor-encoding',
+    'editor-conflict-bar',
+    'largeFile',
+  ]) {
+    if (!editor.includes(marker)) throw new Error(`editor.tsx 缺少 ${marker}`);
+  }
+  const markdown = read('apps/desktop-nsh/src/workspaces/markdown.tsx');
+  for (const marker of [
+    'md-format-bar',
+    'md-frontmatter',
+    'md-copy-rich',
+    'parseFrontMatter',
+    'Clipboard.write(',
+    'toggleMarkdownPin',
+  ]) {
+    if (!markdown.includes(marker)) throw new Error(`markdown.tsx 缺少 ${marker}`);
+  }
+  const pdf = read('apps/desktop-nsh/src/workspaces/pdf.tsx');
+  for (const marker of [
+    'onWheel',
+    'placeOverlayAt',
+    'pdf-place-toggle',
+    'pdf-export-jpeg',
+    'mergeOpenPdfTabs',
+    'pdf-merge-open',
+    'CloseConfirmBar',
+    'ensurePageRender',
+  ]) {
+    if (!pdf.includes(marker)) throw new Error(`pdf.tsx 缺少 ${marker}`);
+  }
+  const office = read('apps/desktop-nsh/src/workspaces/office.tsx');
+  for (const marker of ['office-detail', 'CloseConfirmBar', 'closeOfficeNow']) {
+    if (!office.includes(marker)) throw new Error(`office.tsx 缺少 ${marker}`);
+  }
+  const bridge = read('apps/desktop-nsh/ext/qraft-native/src/bridge.rs');
+  for (const marker of [
+    '"files.read_text_encoded"',
+    '"files.write_text_encoded"',
+    '"files.stat"',
+    'workspaces::pdf_export_page(',
+  ]) {
+    if (!bridge.includes(marker)) throw new Error(`bridge.rs 缺少 ${marker}`);
+  }
+  const theme = read('apps/desktop-nsh/src/theme.ts');
+  for (const marker of ['applyThemeTokens', '"font-sans"', '"font-mono"']) {
+    if (!theme.includes(marker)) throw new Error(`theme.ts 缺少 ${marker}`);
+  }
+  return `${specialized.length} 个专用视图 + 编码/冲突/标签/格式工具栏/连续 PDF/Office 详情/新桥接路由`;
+});
+
 check('发版脚本接线', () => {
   const bump = read('scripts/bump-version.sh');
   if (!bump.includes('apps/desktop-nsh/nsh.json')) throw new Error('bump-version 未纳入 nsh.json');

@@ -1,16 +1,17 @@
 //! PDF 工作区：多文档标签、hayro 页面栅格化、50–300% 缩放与适合宽度、翻页、
 //! AcroForm 表单编辑、叠加标注、页面提取 / 合并 / 页面图片 / 文本导出。
 
-import { Clipboard, Image, Scroll, Text, View, effect, signal } from "nsh";
+import { Clipboard, Image, Scroll, Text, View, effect, signal, type ScrollRef } from "nsh";
 import { Input } from "nsh/base";
 
 import * as api from "../api";
 import type { CatalogEntry, PdfField, PdfTabPayload } from "../api";
-import { t } from "../i18n";
+import { pick, t } from "../i18n";
 import { contentWidth, toast, toastError } from "../state";
 import { Btn, Icon, SmallField } from "../ui";
 import {
   ActionButton,
+  CloseConfirmBar,
   StatusBar,
   TabStrip,
   ToolHeader,
@@ -64,6 +65,8 @@ interface PdfState {
   overlayY: string;
   overlayW: string;
   overlayH: string;
+  closeConfirm: number | null;
+  placeMode: boolean;
 }
 
 export const pdfState = signal<PdfState>({
@@ -76,6 +79,8 @@ export const pdfState = signal<PdfState>({
   overlayY: "0.1",
   overlayW: "0.2",
   overlayH: "0.03",
+  closeConfirm: null,
+  placeMode: false,
 });
 
 interface RenderEntry {
@@ -89,6 +94,14 @@ const renderRequests = new Set<string>();
 const textCache = signal<Record<number, { status: "loading" | "done" | "error"; text?: string }>>({});
 const textRequests = new Set<number>();
 const renderTick = signal(0);
+const viewerScroll = signal<{ offsetY: number; viewportH: number; rangeStart: number; rangeEnd: number }>({
+  offsetY: 0,
+  viewportH: 640,
+  rangeStart: 0,
+  rangeEnd: 1,
+});
+
+let pdfScrollToPage: ((tabId: number, page: number) => void) | undefined;
 
 let overlaySeq = 1;
 
@@ -109,20 +122,21 @@ export function activePdfTab(): PdfTab | undefined {
   return state.tabs.find((tab) => tab.id === state.active);
 }
 
-function renderKey(tab: PdfTab): string {
-  return `${tab.id}:${tab.currentPage}:${tab.zoom}`;
+function renderKey(tabId: number, page: number, zoom: number): string {
+  return `${tabId}:${page}:${zoom}`;
 }
 
-function ensureRender(tab: PdfTab): void {
-  const key = renderKey(tab);
-  if (renderRequests.has(key)) return;
+/** 请求渲染指定页（同一 tab/page/zoom 只请求一次；失败的请求可重试）。 */
+function ensurePageRender(tabId: number, page: number, zoom: number): void {
+  const key = renderKey(tabId, page, zoom);
+  if (renderRequests.has(key) || renderCache()[key]?.status === "done") return;
   renderRequests.add(key);
   renderCache.set({ ...renderCache(), [key]: { status: "loading" } });
   void api
     .request<{ width: number; height: number; dataUri: string }>("pdf.render", {
-      tabId: tab.id,
-      page: tab.currentPage,
-      zoom: tab.zoom,
+      tabId,
+      page,
+      zoom,
     })
     .then((result) => {
       renderCache.set({ ...renderCache(), [key]: { status: "done", dataUri: result.dataUri } });
@@ -210,11 +224,25 @@ export async function openPdfDialog(): Promise<void> {
 }
 
 function closePdfTab(id: number): void {
+  const tab = pdfState().tabs.find((item) => item.id === id);
+  if (tab?.modified) {
+    patch({ closeConfirm: id });
+    return;
+  }
+  closePdfNow(id);
+}
+
+function closePdfNow(id: number): void {
   void api.request("pdf.close", { tabId: id }).catch(() => {});
   const state = pdfState();
   const tabs = state.tabs.filter((tab) => tab.id !== id);
   const active = state.active === id ? (tabs[tabs.length - 1]?.id ?? null) : state.active;
-  patch({ tabs, active });
+  patch({
+    tabs,
+    active,
+    closeConfirm: state.closeConfirm === id ? null : state.closeConfirm,
+    placeMode: state.active === id ? false : state.placeMode,
+  });
   for (const key of Object.keys(renderCache())) {
     if (key.startsWith(`${id}:`)) {
       renderRequests.delete(key);
@@ -234,6 +262,7 @@ function setPage(id: number, page: number): void {
   if (!tab) return;
   if (page >= 0 && page < tab.pageCount) {
     patchTab(id, () => ({ currentPage: page }));
+    pdfScrollToPage?.(id, page);
   }
 }
 
@@ -310,6 +339,37 @@ function removeOverlay(overlayId: string): void {
   }));
 }
 
+/** 在页面点击位置（归一化坐标 0..1）放置当前标注并关闭落点模式。 */
+function placeOverlayAt(tabId: number, pageIndex: number, nx: number, ny: number): void {
+  const state = pdfState();
+  const tab = state.tabs.find((item) => item.id === tabId);
+  if (!tab) return;
+  const kind = state.overlayKind;
+  const trimmed = state.overlayText.trim();
+  const text =
+    (kind === "text" || kind === "note") && trimmed === "" ? pick("标注", "Note") : trimmed;
+  const widthRaw = Number(state.overlayW.trim());
+  const heightRaw = Number(state.overlayH.trim());
+  const item: PdfOverlay = {
+    id: `ov-${overlaySeq++}-${Date.now()}`,
+    kind,
+    page: pageIndex + 1,
+    x: Math.min(0.95, Math.max(0, nx)),
+    y: Math.min(0.95, Math.max(0, ny)),
+    text,
+    fontSize: kind === "text" || kind === "note" ? 0.02 : null,
+    width: Number.isFinite(widthRaw) ? Math.min(1, Math.max(0.01, widthRaw)) : 0.2,
+    height: Number.isFinite(heightRaw) ? Math.min(1, Math.max(0.005, heightRaw)) : 0.03,
+    color: null,
+  };
+  patchTab(tabId, (current) => ({
+    overlays: [...current.overlays, item],
+    modified: true,
+    currentPage: pageIndex,
+  }));
+  patch({ placeMode: false });
+}
+
 function ensurePdfExtension(path: string): string {
   return api.extensionOf(path) === "" ? `${path}.pdf` : path;
 }
@@ -317,6 +377,7 @@ function ensurePdfExtension(path: string): string {
 async function savePdfAs(id: number): Promise<void> {
   const tab = pdfState().tabs.find((item) => item.id === id);
   if (!tab) return;
+  const closeAfter = pdfState().closeConfirm === id;
   try {
     const picked = await api.request<string | null>("files.pick_save", {
       title: t("另存为"),
@@ -325,13 +386,13 @@ async function savePdfAs(id: number): Promise<void> {
       extensions: ["pdf"],
     });
     if (!picked) return;
-    await writePdfTo(id, ensurePdfExtension(picked));
+    await writePdfTo(id, ensurePdfExtension(picked), closeAfter);
   } catch (error) {
     toastError(error);
   }
 }
 
-async function writePdfTo(id: number, path: string): Promise<void> {
+async function writePdfTo(id: number, path: string, closeAfter = false): Promise<void> {
   const tab = pdfState().tabs.find((item) => item.id === id);
   if (!tab) return;
   try {
@@ -369,6 +430,7 @@ async function writePdfTo(id: number, path: string): Promise<void> {
     const message =
       result.errors.length === 0 ? t("已保存") : `${t("已保存")}: ${result.errors.join("; ")}`;
     toast("success", message);
+    if (closeAfter) closePdfNow(id);
   } catch (error) {
     toastError(error);
   }
@@ -438,23 +500,53 @@ async function mergePdfFiles(): Promise<void> {
   }
 }
 
-async function exportPageImage(id: number): Promise<void> {
-  const tab = pdfState().tabs.find((item) => item.id === id);
-  if (!tab) return;
-  const page = tab.currentPage + 1;
+async function mergeOpenPdfTabs(): Promise<void> {
+  const paths = pdfState()
+    .tabs.map((tab) => tab.path)
+    .filter((path): path is string => path !== null && path !== "");
+  if (paths.length < 2) {
+    toast("info", pick("至少需要两个已保存的 PDF 标签", "Need at least two saved PDF tabs"));
+    return;
+  }
   try {
     const picked = await api.request<string | null>("files.pick_save", {
       title: t("另存为"),
-      defaultName: `${tab.title.replace(/\.pdf$/i, "")}-p${page}.png`,
-      filterName: "PNG",
-      extensions: ["png"],
+      defaultName: "merged.pdf",
+      filterName: "PDF",
+      extensions: ["pdf"],
     });
     if (!picked) return;
-    const path = api.extensionOf(picked) === "" ? `${picked}.png` : picked;
+    await api.request("pdf.merge", { paths, path: ensurePdfExtension(picked) });
+    toast("success", t("已保存"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+async function exportPageImage(id: number, format: "png" | "jpeg" = "png"): Promise<void> {
+  const tab = pdfState().tabs.find((item) => item.id === id);
+  if (!tab) return;
+  const page = tab.currentPage + 1;
+  const ext = format === "jpeg" ? "jpg" : "png";
+  try {
+    const picked = await api.request<string | null>("files.pick_save", {
+      title: t("另存为"),
+      defaultName: `${tab.title.replace(/\.pdf$/i, "")}-p${page}.${ext}`,
+      filterName: format === "jpeg" ? "JPEG" : "PNG",
+      extensions: format === "jpeg" ? ["jpg", "jpeg"] : ["png"],
+    });
+    if (!picked) return;
+    let path = api.extensionOf(picked) === "" ? `${picked}.${ext}` : picked;
+    const actualFormat =
+      format === "jpeg" || ["jpg", "jpeg"].includes(api.extensionOf(path)) ? "jpeg" : "png";
+    if (api.extensionOf(path) === "" || !["png", "jpg", "jpeg"].includes(api.extensionOf(path))) {
+      path = format === "jpeg" ? `${path}.jpg` : `${path}.png`;
+    }
     await api.request("pdf.export_png", {
       tabId: id,
       page,
       zoom: tab.zoom,
+      format: actualFormat,
       path,
     });
     toast("success", t("已保存"));
@@ -502,14 +594,10 @@ export function PdfWorkspace(props: { entry: CatalogEntry }) {
     if (state.active === null) return;
     const tab = state.tabs.find((item) => item.id === state.active);
     if (!tab) return;
-    const target = tab;
-    setTimeout(() => {
-      if (target.viewMode === "viewer") {
-        ensureRender(target);
-      } else {
-        ensureText(target.id);
-      }
-    }, 0);
+    if (tab.viewMode === "text") {
+      const target = tab;
+      setTimeout(() => ensureText(target.id), 0);
+    }
   });
   const tab = () => activePdfTab();
 
@@ -524,10 +612,30 @@ export function PdfWorkspace(props: { entry: CatalogEntry }) {
               title: `${item.title}${item.modified ? " •" : ""}`,
             }))}
             active={pdfState().active ?? 0}
-            onSelect={(id) => patch({ active: id })}
+            onSelect={(id) => patch({ active: id, placeMode: false })}
             onClose={closePdfTab}
           />
           <PdfToolbar tab={tab} />
+          <If when={pdfState().closeConfirm !== null}>
+            {() => {
+              const id = pdfState().closeConfirm ?? 0;
+              const target = pdfState().tabs.find((item) => item.id === id);
+              return (
+                <CloseConfirmBar
+                  title={target?.title ?? ""}
+                  onSaveClose={() => {
+                    if (target?.path) {
+                      void writePdfTo(id, target.path, true);
+                    } else {
+                      void savePdfAs(id);
+                    }
+                  }}
+                  onDiscard={() => closePdfNow(id)}
+                  onCancel={() => patch({ closeConfirm: null })}
+                />
+              );
+            }}
+          </If>
           <Each of={tab() ? [tab()!] : []} key={(current) => current.id}>
             {(current) => (
               <View class="flex-1 min-h-0 w-full flex-row">
@@ -623,6 +731,11 @@ function PdfToolbar(props: { tab: () => PdfTab | undefined }) {
           if (current) fitWidth(current.id);
         }}
       />
+      <ActionButton
+        label={pick("合并已开标签", "Merge open tabs")}
+        onPress={() => void mergeOpenPdfTabs()}
+        testID="pdf-merge-open"
+      />
       <View class="w-1.5" />
       <ActionButton
         label={t("上一页")}
@@ -695,66 +808,173 @@ function PdfToolbar(props: { tab: () => PdfTab | undefined }) {
 }
 
 function PdfViewer(props: { tabId: number }) {
+  let scrollRef!: ScrollRef;
   const tab = () => {
     const state = pdfState();
     return state.tabs.find((item) => item.id === props.tabId);
   };
-  const pageSize = () => {
-    const current = tab();
-    if (!current) return [595, 842] as [number, number];
-    return current.pageSizes[current.currentPage] ?? ([595, 842] as [number, number]);
-  };
-  const fitted = () => {
-    const current = tab();
-    const zoom = current?.zoom ?? 100;
-    const [pageW, pageH] = pageSize();
-    const scale = zoom / 100;
-    const displayW = Math.max(64, pageW * scale);
-    const displayH = Math.max(64, pageH * scale);
+  const layoutFor = (current: PdfTab, page: number) => {
+    const size = current.pageSizes[page] ?? ([595, 842] as [number, number]);
+    const scale = current.zoom / 100;
+    const displayW = Math.max(64, size[0] * scale);
+    const displayH = Math.max(64, size[1] * scale);
     const maxW = Math.max(200, contentWidth() - SIDE_WIDTH - 64);
     const width = Math.min(displayW, maxW);
     const height = displayH * (width / displayW);
     return { width, height };
   };
-  const entry = () => {
+  const pageNumbers = () => {
     const current = tab();
-    if (!current) return undefined;
-    return renderCache()[renderKey(current)];
+    if (!current) return [] as number[];
+    return Array.from({ length: current.pageCount }, (_, index) => index);
   };
   const text = () => textCache()[props.tabId];
+  pdfScrollToPage = (tabId, page) => {
+    const current = pdfState().tabs.find((item) => item.id === tabId);
+    if (!current) return;
+    let y = 16;
+    for (let index = 0; index < Math.min(page, current.pageCount); index += 1) {
+      y += layoutFor(current, index).height + 12;
+    }
+    scrollRef?.scrollTo({ y, animated: true });
+  };
+  effect(() => {
+    const current = tab();
+    const scroll = viewerScroll();
+    if (!current || current.viewMode !== "viewer") return;
+    const last = Math.max(0, current.pageCount - 1);
+    const start = Math.max(0, Math.min(scroll.rangeStart, last));
+    const end = Math.max(start, Math.min(scroll.rangeEnd, last));
+    const pages = new Set<number>([
+      start,
+      end,
+      Math.max(0, Math.min(current.currentPage, last)),
+    ]);
+    const tabId = current.id;
+    const zoom = current.zoom;
+    const timer = setTimeout(() => {
+      for (const page of pages) ensurePageRender(tabId, page, zoom);
+    }, 0);
+    return () => clearTimeout(timer);
+  });
+  const onWheel = (event: {
+    delta: { x: number; y: number };
+    deltaMode: "points" | "lines";
+    modifiers: { control: boolean };
+  }) => {
+    const current = tab();
+    if (!current) return;
+    if (event.modifiers.control) {
+      adjustZoom(current.id, event.delta.y < 0 ? 1 : -1);
+      return;
+    }
+    const step = event.deltaMode === "lines" ? 36 : 1;
+    const next = Math.max(0, viewerScroll().offsetY + event.delta.y * step);
+    scrollRef?.scrollTo({ y: next, animated: false });
+  };
+  const onScroll = (event: {
+    offset: { x: number; y: number };
+    size: { width: number; height: number };
+  }) => {
+    const current = tab();
+    if (!current) return;
+    const top = event.offset.y - 200;
+    const bottom = event.offset.y + event.size.height + 200;
+    let cursor = 16;
+    let start = current.pageCount - 1;
+    let end = 0;
+    for (let index = 0; index < current.pageCount; index += 1) {
+      const layout = layoutFor(current, index);
+      const pageTop = cursor;
+      const pageBottom = cursor + layout.height;
+      cursor = pageBottom + 12;
+      if (pageBottom >= top && pageTop <= bottom) {
+        if (index < start) start = index;
+        if (index > end) end = index;
+      }
+    }
+    if (current.pageCount === 0) {
+      start = 0;
+      end = 0;
+    }
+    const previous = viewerScroll();
+    const next = {
+      offsetY: event.offset.y,
+      viewportH: event.size.height,
+      rangeStart: start,
+      rangeEnd: end,
+    };
+    if (
+      Math.abs(previous.offsetY - next.offsetY) > 0.5 ||
+      Math.abs(previous.viewportH - next.viewportH) > 0.5 ||
+      previous.rangeStart !== next.rangeStart ||
+      previous.rangeEnd !== next.rangeEnd
+    ) {
+      viewerScroll.set(next);
+    }
+    if (start !== current.currentPage) {
+      patchTab(current.id, () => ({ currentPage: start }));
+    }
+  };
 
   return (
     <If
       when={tab()?.viewMode === "text"}
       else={
-        <View class="flex-1 min-h-0 h-full w-full bg-muted">
-          <Scroll class="flex-1 min-h-0 w-full h-full">
-            <View class="w-full flex-row items-start justify-center p-4">
-              <If
-                when={entry()?.status === "done"}
-                else={
-                  <View
-                    class="items-center justify-center p-3 bg-card"
-                    style={{ width: fitted().width, height: fitted().height }}
-                  >
-                    <Text
-                      class={`text-[12px] ${
-                        entry()?.status === "error" ? "text-destructive" : "text-muted-foreground"
-                      }`}
+        <View class="flex-1 min-h-0 h-full w-full bg-muted" onWheel={onWheel} testID="pdf-viewer">
+          <Scroll
+            ref={scrollRef}
+            class="flex-1 min-h-0 w-full h-full"
+            onScroll={onScroll}
+            testID="pdf-scroll"
+          >
+            <View class="w-full flex-col items-center gap-3 p-4">
+              <Each of={pageNumbers()} key={(page) => page}>
+                {(page) => {
+                  const current = tab();
+                  if (!current) return null;
+                  const index = page();
+                  const layout = layoutFor(current, index);
+                  const key = renderKey(current.id, index, current.zoom);
+                  const entry = () => renderCache()[key];
+                  return (
+                    <View
+                      class="items-center justify-center bg-card rounded-[2px] shadow-md"
+                      style={{ width: layout.width, height: layout.height }}
+                      testID={`pdf-page-${index + 1}`}
+                      onPress={(event) => {
+                        if (!pdfState().placeMode) return;
+                        const x = event.position.x / Math.max(1, layout.width);
+                        const y = event.position.y / Math.max(1, layout.height);
+                        placeOverlayAt(current.id, index, x, y);
+                      }}
                     >
-                      {entry()?.status === "error"
-                        ? `${t("错误")}: ${entry()?.error ?? ""}`
-                        : t("渲染中…")}
-                    </Text>
-                  </View>
-                }
-              >
-                <Image
-                  src={entry()?.dataUri ?? ""}
-                  style={{ width: fitted().width, height: fitted().height }}
-                  class="rounded-[2px] shadow-md"
-                />
-              </If>
+                      <If
+                        when={entry()?.status === "done"}
+                        else={
+                          <Text
+                            class={`text-[12px] ${
+                              entry()?.status === "error"
+                                ? "text-destructive"
+                                : "text-muted-foreground"
+                            }`}
+                          >
+                            {entry()?.status === "error"
+                              ? `${t("错误")}: ${entry()?.error ?? ""}`
+                              : t("渲染中…")}
+                          </Text>
+                        }
+                      >
+                        <Image
+                          src={entry()?.dataUri ?? ""}
+                          style={{ width: layout.width, height: layout.height }}
+                          class="rounded-[2px]"
+                        />
+                      </If>
+                    </View>
+                  );
+                }}
+              </Each>
             </View>
           </Scroll>
         </View>
@@ -851,8 +1071,19 @@ function PdfSidePanel(props: { tabId: number }) {
         <View class="flex-row flex-wrap items-center gap-1.5">
           <ActionButton label={t("合并 PDF")} onPress={() => void mergePdfFiles()} />
           <ActionButton
+            label={pick("合并已开标签", "Merge open tabs")}
+            onPress={() => void mergeOpenPdfTabs()}
+            testID="pdf-side-merge-open"
+          />
+          <ActionButton
             label={t("导出当前页 PNG")}
-            onPress={() => void exportPageImage(props.tabId)}
+            onPress={() => void exportPageImage(props.tabId, "png")}
+            testID="pdf-export-png"
+          />
+          <ActionButton
+            label={pick("导出当前页 JPEG", "Export page JPEG")}
+            onPress={() => void exportPageImage(props.tabId, "jpeg")}
+            testID="pdf-export-jpeg"
           />
           <ActionButton label={t("复制全文")} onPress={() => void copyPdfText(props.tabId)} />
           <ActionButton label={t("导出文本")} onPress={() => void exportPdfText(props.tabId)} />
@@ -941,6 +1172,16 @@ function PdfSidePanel(props: { tabId: number }) {
             class="w-[54px]"
           />
           <ActionButton label={t("添加")} icon="plus" onPress={addOverlay} testID="pdf-overlay-add" />
+          <ActionButton
+            label={
+              state().placeMode
+                ? pick("点击页面落点（开启）", "Click page to place (on)")
+                : pick("点击页面落点", "Click page to place")
+            }
+            active={state().placeMode}
+            onPress={() => patch({ placeMode: !state().placeMode })}
+            testID="pdf-place-toggle"
+          />
         </View>
         <Each of={tab()?.overlays ?? []} key={(item) => item.id}>
           {(item) => (

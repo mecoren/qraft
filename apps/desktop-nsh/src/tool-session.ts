@@ -127,13 +127,36 @@ export async function runTool(toolId: string, silent = false): Promise<void> {
     if (runSeq.get(toolId) !== seq) return;
     if (result.ok) {
       let preview: api.PreviewImage | null = null;
-      if (spec.previewsImage && result.output) {
-        preview = await api
-          .request<api.PreviewImage | null>("tools.preview", {
-            id: toolId,
-            output: result.output,
-          })
-          .catch(() => null);
+      const extraObj = (result.extra ?? null) as Record<string, unknown> | null;
+      let previewSource = result.output;
+      if (extraObj && typeof extraObj.dataUri === "string") {
+        previewSource = extraObj.dataUri;
+      } else if (
+        extraObj &&
+        typeof extraObj.base64 === "string" &&
+        typeof extraObj.mime === "string" &&
+        extraObj.mime.startsWith("image/")
+      ) {
+        previewSource = `data:${extraObj.mime};base64,${extraObj.base64}`;
+      }
+      const svgOutput = previewSource.trim().startsWith("<svg");
+      if (spec.previewsImage || svgOutput || previewSource.startsWith("data:image/")) {
+        if (svgOutput) {
+          const svg = previewSource.trim();
+          preview = {
+            width: 220,
+            height: 220,
+            encodedLen: svg.length,
+            dataUri: `data:image/svg+xml,${encodeURIComponent(svg)}`,
+          };
+        } else if (previewSource) {
+          preview = await api
+            .request<api.PreviewImage | null>("tools.preview", {
+              id: toolId,
+              output: previewSource,
+            })
+            .catch(() => null);
+        }
         if (runSeq.get(toolId) !== seq) return;
       }
       patchSession(toolId, {
@@ -262,11 +285,28 @@ export async function saveOutput(toolId: string): Promise<void> {
   }
 }
 
+/** 当前工具是否走文件路径输入（含 source=file / base64 文件模式）。 */
+export function usesFilePathInput(toolId: string): boolean {
+  const spec = toolSpec(toolId);
+  if (!spec) return false;
+  if (spec.inputKind === "folder" || spec.inputKind === "file" || spec.inputKind === "image") {
+    return true;
+  }
+  const params = sessionOf(toolId).params;
+  if (spec.options.some((option) => option.key === "source") && params.source === "file") {
+    return true;
+  }
+  return (
+    toolId === "base64_codec" &&
+    ["binary", "file", "image", "audio", "video", "pdf"].includes(params.mode ?? "text")
+  );
+}
+
 /** 按扩展名把本地文件载入当前通用工具（图片 / 文件夹 / 文本）。 */
 export async function loadInputFile(toolId: string, path: string): Promise<void> {
   const spec = toolSpec(toolId);
   ensureSession(toolId);
-  if (spec.inputKind === "folder" || spec.inputKind === "file" || spec.inputKind === "image") {
+  if (usesFilePathInput(toolId)) {
     setInput(toolId, path);
     await runTool(toolId);
     return;
