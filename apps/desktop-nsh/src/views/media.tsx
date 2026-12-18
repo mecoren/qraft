@@ -6,6 +6,7 @@ import { Input, ResizablePanel, ResizablePanelGroup, Select } from "nsh/base";
 import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
+import { SendToMenu } from "../send-to-menu";
 import {
   chooseInputFile,
   copyOutput,
@@ -215,6 +216,7 @@ export function QrCodeView(props: { entry: api.CatalogEntry }) {
         </ResizablePanel>
         <ResizablePanel class="min-w-0 min-h-0 flex-col">
           <PanelHeader title={action() === "generate" ? pick("二维码预览", "QR preview") : pick("解码结果", "Decoded text")}>
+            <SendToMenu id={id} text={() => session().output} />
             <Btn
               variant="action"
               onPress={() => void saveOutput(id)}
@@ -713,6 +715,7 @@ function ImageWorkbench(props: {
             <Text class="flex-1 text-[11px] font-mono text-muted-foreground truncate" testID="img-stats">
               {stats()}
             </Text>
+            <SendToMenu id={id} text={() => session().output} />
             <If when={id !== "image_metadata"}>
               <Btn
                 variant="action"

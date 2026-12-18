@@ -40,6 +40,7 @@ import {
   newEditorTab,
   shortcutEditorCloseActive,
   shortcutEditorCycleTab,
+  shortcutEditorSelectIndex,
   shortcutEditorToggleSidebar,
 } from "./workspaces/editor";
 
@@ -132,6 +133,21 @@ export function registerShortcuts(): void {
         disposers.push(keymap.bind(keystroke, () => handler()));
       } catch {
         /* 非法或平台保留的快捷键忽略绑定 */
+      }
+    }
+    // 编辑器固定映射：Alt+1..9 直达第 N 个标签（与 Tauri 一致，不进可配置表）。
+    for (let index = 0; index < 9; index += 1) {
+      try {
+        disposers.push(
+          keymap.bind(`alt+${index + 1}`, () => {
+            const state = shell();
+            if (state.view === "tool" && state.currentTool === "text_editor") {
+              shortcutEditorSelectIndex(index);
+            }
+          }),
+        );
+      } catch {
+        /* 平台保留组合忽略 */
       }
     }
     return () => {

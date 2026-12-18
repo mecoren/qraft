@@ -6,6 +6,7 @@ import { Input, ResizablePanel, ResizablePanelGroup, Select } from "nsh/base";
 import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
+import { SendToMenu } from "../send-to-menu";
 import {
   chooseInputFile,
   clearInput,
@@ -221,6 +222,7 @@ export function JsonCsvView(props: { entry: api.CatalogEntry }) {
         </ResizablePanel>
         <ResizablePanel class="min-w-0 min-h-0 flex-col">
           <PanelHeader title={direction() === "json_to_csv" ? "CSV" : "JSON"}>
+            <SendToMenu id={id} text={() => session().output} />
             <Btn
               variant="action"
               onPress={() => void saveOutput(id)}
@@ -363,6 +365,7 @@ export function JsonTableView(props: { entry: api.CatalogEntry }) {
             <Text class="text-[11px] font-mono text-muted-foreground" testID="jtable-count">
               {`${rows().length} × ${columns().length}`}
             </Text>
+            <SendToMenu id={id} text={() => session().output} />
             <Btn
               variant="action"
               onPress={() => void copyText(tsv())}
@@ -519,6 +522,7 @@ export function NumberBaseView(props: { entry: api.CatalogEntry }) {
             onChange={(checked) => setParam(id, "grouped", checked ? "true" : "false")}
           />
           <View class="flex-1" />
+          <SendToMenu id={id} text={() => session().output} />
           <Btn variant="ghost" onPress={() => fillSample(id)} class="h-7 px-2" testID="numbase-sample">
             <Text class="text-[12px] text-foreground">{pick("样例", "Sample")}</Text>
           </Btn>
@@ -678,6 +682,7 @@ export function DuplicateView(props: { entry: api.CatalogEntry }) {
             {`${extra().total ?? 0} ${pick("行", "lines")} · ${extra().unique ?? 0} ${pick("唯一", "unique")} · ${extra().duplicates ?? 0} ${pick("重复组", "duplicate groups")}`}
           </Text>
           <View class="flex-1" />
+          <SendToMenu id={id} text={() => session().output} />
           <Btn
             variant="action"
             onPress={() => void copyText(session().output)}
@@ -832,6 +837,7 @@ export function ListCompareView(props: { entry: api.CatalogEntry }) {
           onChange={(checked) => setParam(id, "with_counts", checked ? "true" : "false")}
         />
         <View class="flex-1" />
+        <SendToMenu id={id} text={() => session().output} />
         <Btn
           variant="action"
           onPress={() => void copyText(session().output)}
@@ -1027,6 +1033,7 @@ export function FolderAnalyzerView(props: { entry: api.CatalogEntry }) {
             ? ""
             : `${pick("耗时", "Elapsed")} ${session().elapsedMs.toFixed(2)} ms · ${pick("输入", "Input")} ${spec().inputKind}`}
         </Text>
+        <SendToMenu id={id} text={() => session().output} />
         <Btn
           variant="action"
           onPress={() => void copyOutput(id)}

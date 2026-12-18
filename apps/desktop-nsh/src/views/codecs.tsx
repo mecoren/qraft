@@ -486,6 +486,7 @@ export function HashView(props: { entry: api.CatalogEntry }) {
               {`${algorithm().toUpperCase()} ${pick("摘要", "digest")}`}
             </Text>
             <View class="flex-1" />
+            <SendToMenu id={id} text={() => session().output} />
             <Btn
               variant="action"
               onPress={() => void copyOutput(id)}
@@ -588,6 +589,7 @@ function StructuredKeyView(props: {
           </View>
         </If>
         <View class="flex-1" />
+        <SendToMenu id={id} text={() => session().output} />
         <Btn
           variant="action"
           onPress={() => void copyText(String(extra().report ?? session().output))}
