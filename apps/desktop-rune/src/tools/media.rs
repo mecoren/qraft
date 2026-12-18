@@ -294,6 +294,22 @@ pub fn folder_analyze(
     }
 }
 
+/// 是否隐藏条目：点前缀或 Windows 隐藏属性（`include_hidden` 关闭时跳过）。
+fn is_hidden_entry(entry: &walkdir::DirEntry) -> bool {
+    if entry.file_name().to_string_lossy().starts_with('.') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        if let Ok(metadata) = entry.metadata() {
+            // FILE_ATTRIBUTE_HIDDEN = 0x2
+            return metadata.file_attributes() & 0x2 != 0;
+        }
+    }
+    false
+}
+
 /// 预扫描条目数：进度百分比估算；每 4096 项检查一次取消。
 fn count_entries(
     root: &Path,
@@ -332,12 +348,20 @@ fn folder_scan(
     let mut total = 0_u64;
     let mut categories = std::collections::BTreeMap::<&'static str, (u64, u64)>::new();
     let mut largest: Vec<(u64, std::path::PathBuf)> = Vec::new();
+    let include_hidden = param_bool(values, "include_hidden");
     // 先估算条目总数，进度条按已处理条目推进（大目录不再恒为 0%）。
-    let estimated = count_entries(root, depth, control, |_| true)?;
+    let estimated = count_entries(root, depth, control, |entry| {
+        include_hidden || entry.depth() == 0 || !is_hidden_entry(entry)
+    })?;
     let walker = walkdir::WalkDir::new(root)
         .max_depth(depth)
         .follow_links(false);
-    for (index, entry) in walker.into_iter().filter_map(Result::ok).enumerate() {
+    for (index, entry) in walker
+        .into_iter()
+        .filter_entry(|entry| include_hidden || entry.depth() == 0 || !is_hidden_entry(entry))
+        .filter_map(Result::ok)
+        .enumerate()
+    {
         if index.is_multiple_of(8) {
             if control.cancelled() {
                 return Err(crate::tools::run::CANCELLED.to_string());
@@ -437,9 +461,11 @@ fn folder_search(
         .filter(|value| !value.is_empty())
         .collect();
     let depth = param_usize(values, "depth").clamp(1, 64);
+    let include_hidden = param_bool(values, "include_hidden");
     // 先估算候选文件数（扩展名过滤同扫描口径），进度按已扫描文件推进。
     let estimated = count_entries(root, depth, control, |entry| {
-        entry.file_type().is_file()
+        (include_hidden || entry.depth() == 0 || !is_hidden_entry(entry))
+            && entry.file_type().is_file()
             && (extensions.is_empty()
                 || entry.path().extension().is_some_and(|extension| {
                     extensions
@@ -454,6 +480,7 @@ fn folder_search(
         .max_depth(depth)
         .follow_links(false)
         .into_iter()
+        .filter_entry(|entry| include_hidden || entry.depth() == 0 || !is_hidden_entry(entry))
         .filter_map(Result::ok)
     {
         if control.cancelled() {

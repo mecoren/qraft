@@ -1425,3 +1425,279 @@ fn tool_errors_follow_the_interface_language() {
         entity.text
     );
 }
+
+#[test]
+fn toml_formatter_honors_indent_align_and_reorder() {
+    let aligned = run_tool(
+        "toml_formatter",
+        "a=1\nlonger_key=\"x\"\n",
+        &[("align_entries", json!(true))],
+    );
+    assert!(aligned.text.contains("a          = 1"), "{}", aligned.text);
+    assert!(
+        aligned.text.contains("longer_key = \"x\""),
+        "{}",
+        aligned.text
+    );
+
+    let sorted = run_tool(
+        "toml_formatter",
+        "z=1\na=2\nm=3\n",
+        &[("reorder_keys", json!(true))],
+    );
+    assert!(sorted.text.find("a =").unwrap() < sorted.text.find("z =").unwrap());
+
+    let indented = run_tool(
+        "toml_formatter",
+        "[t]\narr = [\n  11111111, 22222222, 33333333, 44444444, 55555555, 66666666, 77777777, 88888888,\n]\n",
+        &[("indent", json!("4"))],
+    );
+    assert!(indented.text.contains("    11111111"), "{}", indented.text);
+}
+
+#[test]
+fn json_csv_flags_and_pipe_delimiter() {
+    let csv = run_tool(
+        "json_csv_converter",
+        "[{\"a\":{\"b\":1},\"c\":2}]",
+        &[
+            ("direction", json!("json_to_csv")),
+            ("delimiter", json!("|")),
+            ("deep_flatten", json!(true)),
+        ],
+    );
+    assert!(csv.text.contains("a.b|c"), "{}", csv.text);
+    assert!(csv.text.contains("1|2"), "{}", csv.text);
+
+    let raw = run_tool(
+        "json_csv_converter",
+        "a|b\n1|x",
+        &[
+            ("direction", json!("csv_to_json")),
+            ("delimiter", json!("|")),
+            ("infer", json!(false)),
+        ],
+    );
+    assert!(raw.text.contains("\"1\""), "{}", raw.text);
+
+    let inferred = run_tool(
+        "json_csv_converter",
+        "a|b\n1|x",
+        &[
+            ("direction", json!("csv_to_json")),
+            ("delimiter", json!("|")),
+        ],
+    );
+    assert!(inferred.text.contains("\"a\": 1"), "{}", inferred.text);
+}
+
+#[test]
+fn cron_seconds_previous_runs_and_bounds() {
+    let out = run_tool(
+        "cron_parser",
+        "0 0 12 * * *",
+        &[("include_seconds", json!(true)), ("count", json!(2))],
+    );
+    assert!(out.text.contains("接下来:"), "{}", out.text);
+    assert!(out.text.contains("上次执行:"), "{}", out.text);
+    assert!(
+        out.text.matches("12:00:00").count() >= 4,
+        "expected 2 next + 2 previous runs: {}",
+        out.text
+    );
+
+    assert!(
+        run::execute(
+            "cron_parser",
+            "0 0 12 * * *",
+            &values(&[("include_seconds", json!(false))]),
+            None
+        )
+        .is_err()
+    );
+    assert!(
+        run::execute(
+            "cron_parser",
+            "0 12 * * *",
+            &values(&[("include_seconds", json!(true))]),
+            None
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn ipv4_subnet_split_lists_subnets() {
+    let out = run_tool(
+        "ipv4_subnet_calculator",
+        "192.168.1.10",
+        &[("prefix", json!(24)), ("split_prefix", json!(26))],
+    );
+    assert!(out.text.contains("Subnets: 4 × /26"), "{}", out.text);
+    assert!(out.text.contains("192.168.1.0/26"), "{}", out.text);
+    assert!(out.text.contains("192.168.1.192/26"), "{}", out.text);
+    assert!(
+        out.text.contains("192.168.1.193 – 192.168.1.254"),
+        "{}",
+        out.text
+    );
+}
+
+#[test]
+fn regex_swap_greed_crlf_and_more_languages() {
+    let lazy = run_tool(
+        "regex_tester",
+        "aaa",
+        &[
+            ("mode", json!("match")),
+            ("pattern", json!("a+")),
+            ("swap_greed", json!(true)),
+        ],
+    );
+    assert!(lazy.text.contains("3 matches"), "{}", lazy.text);
+
+    let crlf = run_tool(
+        "regex_tester",
+        "a\r\nb",
+        &[
+            ("mode", json!("match")),
+            ("pattern", json!("a$")),
+            ("multiline", json!(true)),
+            ("crlf", json!(true)),
+        ],
+    );
+    assert!(crlf.text.contains("1 match"), "{}", crlf.text);
+
+    for (language, needle) in [
+        ("java", "Pattern.compile"),
+        ("csharp", "using System.Text.RegularExpressions"),
+        ("go", "regexp.MustCompile"),
+    ] {
+        let out = run_tool(
+            "regex_tester",
+            "a1",
+            &[
+                ("mode", json!("match")),
+                ("pattern", json!(r"\d+")),
+                ("codegen", json!(language)),
+            ],
+        );
+        assert!(out.text.contains(needle), "{language}: {}", out.text);
+    }
+}
+
+#[test]
+fn text_compare_ignores_eol() {
+    let strict = run_tool("text_compare", "a\r\nb\r\n---\na\nb\n", &[]);
+    assert_ne!(strict.status.as_deref(), Some("+0 -0"), "{}", strict.text);
+
+    let ignored = run_tool(
+        "text_compare",
+        "a\r\nb\r\n---\na\nb\n",
+        &[("ignore_eol", json!(true))],
+    );
+    assert_eq!(ignored.status.as_deref(), Some("+0 -0"), "{}", ignored.text);
+}
+
+#[test]
+fn list_compare_defaults_ignore_case_and_optional_counts() {
+    let compared = run_tool(
+        "list_comparer",
+        "Apple\ncommon\n---\napple\ncommon",
+        &[("mode", json!("intersection"))],
+    );
+    assert_eq!(compared.text, "Apple\ncommon", "{}", compared.text);
+
+    let plain = run_tool("list_comparer", "x\nx\n---\nx", &[]);
+    assert_eq!(plain.text, "x");
+    let counted = run_tool(
+        "list_comparer",
+        "x\nx\n---\nx",
+        &[("with_counts", json!(true))],
+    );
+    assert_eq!(counted.text, "x\t2");
+}
+
+#[test]
+fn color_converter_accepts_hsv_cmyk_and_named() {
+    let hsv = run_tool(
+        "color_converter",
+        "hsv(0, 100%, 100%)",
+        &[("format", json!("hsv"))],
+    );
+    assert!(hsv.text.contains("#ff0000"), "{}", hsv.text);
+    let cmyk = run_tool(
+        "color_converter",
+        "cmyk(0%, 100%, 100%, 0%)",
+        &[("format", json!("cmyk"))],
+    );
+    assert!(cmyk.text.contains("#ff0000"), "{}", cmyk.text);
+    let named = run_tool("color_converter", "tomato", &[("format", json!("name"))]);
+    assert!(named.text.contains("#ff6347"), "{}", named.text);
+}
+
+#[test]
+fn yaml_formatter_minify_choice() {
+    let out = run_tool(
+        "yaml_formatter",
+        "a: 1\nb:\n  c: 2\n",
+        &[("indent", json!("minify"))],
+    );
+    assert_eq!(out.text.trim(), "{\"a\":1,\"b\":{\"c\":2}}");
+}
+
+#[test]
+fn folder_analyzer_hides_hidden_items_by_default() {
+    let dir = temp_dir("folder-hidden");
+    std::fs::write(dir.join("visible.txt"), "needle").expect("write");
+    std::fs::write(dir.join(".secret.txt"), "needle").expect("write");
+
+    let hidden_off = run::execute(
+        "folder_analyzer",
+        "",
+        &values(&[("mode", json!("scan")), ("depth", json!(4))]),
+        Some(&dir),
+    )
+    .expect("scan");
+    assert!(hidden_off.text.contains("Files: 1"), "{}", hidden_off.text);
+
+    let hidden_on = run::execute(
+        "folder_analyzer",
+        "",
+        &values(&[
+            ("mode", json!("scan")),
+            ("depth", json!(4)),
+            ("include_hidden", json!(true)),
+        ]),
+        Some(&dir),
+    )
+    .expect("scan hidden");
+    assert!(hidden_on.text.contains("Files: 2"), "{}", hidden_on.text);
+
+    let search_off = run::execute(
+        "folder_analyzer",
+        "",
+        &values(&[("mode", json!("search")), ("pattern", json!("needle"))]),
+        Some(&dir),
+    )
+    .expect("search");
+    assert!(
+        search_off.text.contains("Matches: 1"),
+        "{}",
+        search_off.text
+    );
+
+    let search_on = run::execute(
+        "folder_analyzer",
+        "",
+        &values(&[
+            ("mode", json!("search")),
+            ("pattern", json!("needle")),
+            ("include_hidden", json!(true)),
+        ]),
+        Some(&dir),
+    )
+    .expect("search hidden");
+    assert!(search_on.text.contains("Matches: 2"), "{}", search_on.text);
+    let _ = std::fs::remove_dir_all(dir);
+}

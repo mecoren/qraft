@@ -130,7 +130,7 @@ pub fn execute_controlled(
         "sql_formatter" => sql(input, values),
         "xml_formatter" => xml(input, values),
         "yaml_formatter" => yaml(input, values),
-        "toml_formatter" => toml(input),
+        "toml_formatter" => toml(input, values),
         "hash_calculator" => hash(input, values, file, control),
         "lorem_ipsum" => lorem(values),
         "password_generator" => password(values),
@@ -599,6 +599,12 @@ fn regex_flags(values: &Values) -> String {
     if param_bool(values, "extended") {
         flags.push('x');
     }
+    if param_bool(values, "swap_greed") {
+        flags.push('U');
+    }
+    if param_bool(values, "crlf") {
+        flags.push('R');
+    }
     flags
 }
 
@@ -761,11 +767,13 @@ fn regex_snippet(language: &str, pattern: &str, flags: &str) -> String {
     let literal = serde_json::to_string(pattern).unwrap_or_else(|_| format!("\"{pattern}\""));
     match language {
         "rust" => format!(
-            "// Rust (regex crate)\nlet re = regex::RegexBuilder::new({literal})\n    .case_insensitive({})\n    .multi_line({})\n    .dot_matches_new_line({})\n    .ignore_whitespace({})\n    .build()?;\nfor caps in re.captures_iter(input) {{\n    println!(\"{{:?}}\", caps.get(0).map(|m| m.as_str()));\n}}",
+            "// Rust (regex crate)\nlet re = regex::RegexBuilder::new({literal})\n    .case_insensitive({})\n    .multi_line({})\n    .dot_matches_new_line({})\n    .ignore_whitespace({})\n    .swap_greed({})\n    .crlf({})\n    .build()?;\nfor caps in re.captures_iter(input) {{\n    println!(\"{{:?}}\", caps.get(0).map(|m| m.as_str()));\n}}",
             flags.contains('i'),
             flags.contains('m'),
             flags.contains('s'),
-            flags.contains('x')
+            flags.contains('x'),
+            flags.contains('U'),
+            flags.contains('R')
         ),
         "javascript" => format!(
             "// JavaScript (x flag is not supported)\nconst re = new RegExp({literal}, \"{}{}{}\");\nfor (const match of input.matchAll(re)) {{\n  console.log(match[0]);\n}}",
@@ -796,6 +804,33 @@ fn regex_snippet(language: &str, pattern: &str, flags: &str) -> String {
                 "# Python\nimport re\npattern = re.compile({literal}, {flags})\nfor match in pattern.finditer(text):\n    print(match.group(0))"
             )
         }
+        "java" => {
+            logic::regex_lab::codegen_inner(
+                logic::regex_lab::CodegenLanguage::Java,
+                pattern,
+                flags,
+                None,
+            )
+            .code
+        }
+        "csharp" => {
+            logic::regex_lab::codegen_inner(
+                logic::regex_lab::CodegenLanguage::Csharp,
+                pattern,
+                flags,
+                None,
+            )
+            .code
+        }
+        "go" => {
+            logic::regex_lab::codegen_inner(
+                logic::regex_lab::CodegenLanguage::Go,
+                pattern,
+                flags,
+                None,
+            )
+            .code
+        }
         _ => String::new(),
     }
 }
@@ -806,6 +841,8 @@ fn build_regex(pattern: &str, flags: &str) -> Result<regex::Regex, String> {
     builder.multi_line(flags.contains('m'));
     builder.dot_matches_new_line(flags.contains('s'));
     builder.ignore_whitespace(flags.contains('x'));
+    builder.swap_greed(flags.contains('U'));
+    builder.crlf(flags.contains('R'));
     builder
         .build()
         .map_err(|error| format!("regex compile error: {error}"))
@@ -1077,7 +1114,7 @@ fn yaml(input: &str, values: &Values) -> Result<Outcome, String> {
     use logic::yaml_fmt::Indent;
     let indent = match param_str(values, "indent") {
         "4" => Indent::Four,
-        "tab" => Indent::Minify,
+        "minify" | "tab" => Indent::Minify,
         _ => Indent::Two,
     };
     let out = logic::yaml_fmt::format_with(input, param_bool(values, "sort_keys"), indent)
@@ -1104,11 +1141,30 @@ fn yaml(input: &str, values: &Values) -> Result<Outcome, String> {
     ok(out)
 }
 
-fn toml(input: &str) -> Result<Outcome, String> {
+fn toml(input: &str, values: &Values) -> Result<Outcome, String> {
     if input.trim().is_empty() {
         return ok("");
     }
-    let output = backend::run_text("toml_formatter", input, &[])?;
+    let indent: u32 = if param_str(values, "indent") == "4" {
+        4
+    } else {
+        2
+    };
+    let output = backend::run_text(
+        "toml_formatter",
+        input,
+        &[
+            ("indent", Value::from(indent)),
+            (
+                "align_entries",
+                Value::Bool(param_bool(values, "align_entries")),
+            ),
+            (
+                "reorder_keys",
+                Value::Bool(param_bool(values, "reorder_keys")),
+            ),
+        ],
+    )?;
     ok(output.text)
 }
 
@@ -1568,12 +1624,12 @@ fn aes(input: &str, values: &Values) -> Result<Outcome, String> {
 fn cron(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String> {
     use chrono::Local;
     use chrono_tz::Tz;
-    let count = param_usize(values, "count").clamp(1, 50);
+    let count = param_usize(values, "count").clamp(1, 100);
     let expression = input.trim();
     if expression.is_empty() {
         return ok("");
     }
-    let include_seconds = expression.split_whitespace().count() == 6;
+    let include_seconds = param_bool(values, "include_seconds");
     let schedule = logic::cron::Schedule::parse(expression, include_seconds).map_err(|error| {
         match error.0 {
             "tools.cron_parser.error_five_parts_required" => bi(
@@ -1597,9 +1653,16 @@ fn cron(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String> {
     let mut lines = vec![
         format!("Cron: {expression}"),
         format!("{}: {description}", bi(lang, "自然语言描述", "Description")),
+        String::new(),
+        format!("{}:", bi(lang, "接下来", "Next runs")),
     ];
     if timezone.is_empty() {
         for time in schedule.upcoming(now, count) {
+            lines.push(time.format("%Y-%m-%d %H:%M:%S %:z").to_string());
+        }
+        lines.push(String::new());
+        lines.push(format!("{}:", bi(lang, "上次执行", "Previous runs")));
+        for time in schedule.previous_in(Local::now(), count) {
             lines.push(time.format("%Y-%m-%d %H:%M:%S %:z").to_string());
         }
     } else {
@@ -1607,7 +1670,12 @@ fn cron(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String> {
             .parse()
             .map_err(|_| format!("unknown time zone: {timezone}"))?;
         let aware = now.with_timezone(&tz);
-        for time in schedule.upcoming_in(aware, count) {
+        for time in schedule.upcoming_in(aware.clone(), count) {
+            lines.push(format!("{} ({})", time.format("%Y-%m-%d %H:%M:%S %:z"), tz));
+        }
+        lines.push(String::new());
+        lines.push(format!("{}:", bi(lang, "上次执行", "Previous runs")));
+        for time in schedule.previous_in(aware, count) {
             lines.push(format!("{} ({})", time.format("%Y-%m-%d %H:%M:%S %:z"), tz));
         }
     }
@@ -1647,6 +1715,43 @@ fn ipv4(input: &str, values: &Values) -> Result<Outcome, String> {
             lines.push(logic::ipv4::to_ip(host));
         }
     }
+    let split_prefix = param_usize(values, "split_prefix");
+    let base_prefix = u32::from(info.prefix);
+    if base_prefix < 32 && split_prefix > base_prefix as usize && split_prefix <= 32 {
+        let new_prefix = split_prefix as u32;
+        let step = 1_u64 << (32 - new_prefix);
+        let total = 1_u64 << (new_prefix - base_prefix);
+        let usable = if new_prefix >= 31 { step } else { step - 2 };
+        let base = u64::from(info.network);
+        let limit = total.min(64);
+        lines.push(String::new());
+        lines.push(format!(
+            "Subnets: {total} × /{new_prefix} ({usable} usable hosts each)"
+        ));
+        for index in 0..limit {
+            let network = base + index * step;
+            let broadcast = network + step - 1;
+            let first_host = if new_prefix >= 31 {
+                network
+            } else {
+                network + 1
+            };
+            let last_host = if new_prefix >= 31 {
+                broadcast
+            } else {
+                broadcast - 1
+            };
+            lines.push(format!(
+                "  {}/{new_prefix}  {} – {}",
+                logic::ipv4::to_ip(network as u32),
+                logic::ipv4::to_ip(first_host as u32),
+                logic::ipv4::to_ip(last_host as u32),
+            ));
+        }
+        if total > limit {
+            lines.push(format!("  ... +{} more", total - limit));
+        }
+    }
     ok(lines.join("\n"))
 }
 
@@ -1659,10 +1764,19 @@ fn json_csv(input: &str, values: &Values) -> Result<Outcome, String> {
         _ => Delimiter::Comma,
     };
     if param_str(values, "direction") == "csv_to_json" {
-        let value = convert_csv_to_json(input, delimiter, param_bool(values, "headers"), true)?;
+        let headers = values
+            .get("headers")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let infer = values.get("infer").and_then(Value::as_bool).unwrap_or(true);
+        let value = convert_csv_to_json(input, delimiter, headers, infer)?;
         return ok(value);
     }
-    ok(convert_json_to_csv(input, delimiter, false)?)
+    ok(convert_json_to_csv(
+        input,
+        delimiter,
+        param_bool(values, "deep_flatten"),
+    )?)
 }
 
 fn timestamp(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String> {
@@ -1972,8 +2086,12 @@ fn json_array_table(input: &str) -> Result<Outcome, String> {
 
 fn color(input: &str, values: &Values) -> Result<Outcome, String> {
     let from = match param_str(values, "format") {
+        "hex" => "hex",
         "rgb" => "rgb",
         "hsl" => "hsl",
+        "hsv" => "hsv",
+        "cmyk" => "cmyk",
+        "name" => "name",
         _ => "auto",
     };
     let output = backend::run_text(
@@ -2006,16 +2124,21 @@ fn list_compare(input: &str, values: &Values) -> Result<Outcome, String> {
     let (a, b) = input
         .split_once("\n---\n")
         .ok_or_else(|| "separate the two lists with a line containing ---".to_string())?;
-    let rows = logic::list_compare::compare(
-        a,
-        b,
-        mode,
-        !param_bool(values, "ignore_case"),
-        param_bool(values, "trim"),
-    );
+    let ignore_case = values
+        .get("ignore_case")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let rows = logic::list_compare::compare(a, b, mode, !ignore_case, param_bool(values, "trim"));
+    let with_counts = param_bool(values, "with_counts");
     let text = rows
         .iter()
-        .map(|row| format!("{}\t{}", row.value, row.count))
+        .map(|row| {
+            if with_counts {
+                format!("{}\t{}", row.value, row.count)
+            } else {
+                row.value.clone()
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n");
     Ok(Outcome {
@@ -2145,11 +2268,20 @@ fn split_compare_input(input: &str) -> Result<(String, String), String> {
     Ok((a.to_string(), b.to_string()))
 }
 
+fn normalize_eol(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 fn normalize_compare(a: &str, b: &str, values: &Values) -> (String, String) {
-    let (a, b) = if param_bool(values, "ignore_whitespace") {
-        (normalize_ws(a), normalize_ws(b))
+    let (a, b) = if param_bool(values, "ignore_eol") {
+        (normalize_eol(a), normalize_eol(b))
     } else {
         (a.to_string(), b.to_string())
+    };
+    let (a, b) = if param_bool(values, "ignore_whitespace") {
+        (normalize_ws(&a), normalize_ws(&b))
+    } else {
+        (a, b)
     };
     if param_bool(values, "ignore_case") {
         (a.to_lowercase(), b.to_lowercase())

@@ -136,6 +136,19 @@ const INDENT: &[Choice] = &[
     choice("tab", "Tab", "Tab"),
 ];
 
+/// YAML 缩进（第三档是压缩而非 Tab，与 Tauri `yaml_formatter` 一致）。
+const YAML_INDENTS: &[Choice] = &[
+    choice("2", "2 空格", "2 spaces"),
+    choice("4", "4 空格", "4 spaces"),
+    choice("minify", "压缩", "Minify"),
+];
+
+/// TOML 缩进（与 Tauri `toml_formatter` 的 2/4 空格一致）。
+const TOML_INDENTS: &[Choice] = &[
+    choice("2", "2 空格", "2 spaces"),
+    choice("4", "4 空格", "4 spaces"),
+];
+
 const HASH_ENCODINGS: &[Choice] = &[
     choice("hex", "Hex", "Hex"),
     choice("base64", "Base64", "Base64"),
@@ -209,6 +222,7 @@ const DELIMITERS: &[Choice] = &[
     choice(",", "逗号 (,)", "Comma (,)"),
     choice(";", "分号 (;)", "Semicolon (;)"),
     choice("\t", "制表符", "Tab"),
+    choice("|", "竖线 (|)", "Pipe (|)"),
 ];
 
 const SQL_DIALECTS: &[Choice] = &[
@@ -487,6 +501,9 @@ const REGEX_CODEGEN: &[Choice] = &[
     choice("rust", "Rust", "Rust"),
     choice("javascript", "JavaScript", "JavaScript"),
     choice("python", "Python", "Python"),
+    choice("java", "Java", "Java"),
+    choice("csharp", "C#", "C#"),
+    choice("go", "Go", "Go"),
 ];
 
 const JSON_VIEWS: &[Choice] = &[
@@ -545,9 +562,13 @@ const ENTITY_LANGUAGES: &[Choice] = &[
 ];
 
 const CSS_COLOR_FORMATS: &[Choice] = &[
+    choice("auto", "自动识别", "Auto detect"),
     choice("hex", "HEX", "HEX"),
     choice("rgb", "RGB", "RGB"),
     choice("hsl", "HSL", "HSL"),
+    choice("hsv", "HSV", "HSV"),
+    choice("cmyk", "CMYK", "CMYK"),
+    choice("name", "颜色名", "Named color"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -829,6 +850,20 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldKind::Toggle,
                 FieldDefault::Bool(false),
             ),
+            field(
+                "swap_greed",
+                "反转贪婪",
+                "Swap greed",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "crlf",
+                "CRLF 行结束符",
+                "CRLF line endings",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
         ],
         "xml_xsd_tester" => vec![],
         "json_formatter" => vec![
@@ -989,7 +1024,7 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "indent",
                 "缩进",
                 "Indent",
-                FieldKind::Select(INDENT),
+                FieldKind::Select(YAML_INDENTS),
                 FieldDefault::Text("2"),
             ),
             field(
@@ -1003,6 +1038,29 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "split_documents",
                 "拆分多文档",
                 "Split documents",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+        ],
+        "toml_formatter" => vec![
+            field(
+                "indent",
+                "缩进",
+                "Indent",
+                FieldKind::Select(TOML_INDENTS),
+                FieldDefault::Text("2"),
+            ),
+            field(
+                "align_entries",
+                "对齐等号",
+                "Align entries",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "reorder_keys",
+                "重排键",
+                "Reorder keys",
                 FieldKind::Toggle,
                 FieldDefault::Bool(false),
             ),
@@ -1543,6 +1601,13 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldKind::Toggle,
                 FieldDefault::Bool(false),
             ),
+            field(
+                "ignore_eol",
+                "忽略行尾差异",
+                "Ignore line endings",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
         ],
         "list_comparer" => vec![
             field(
@@ -1557,7 +1622,7 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "忽略大小写",
                 "Ignore case",
                 FieldKind::Toggle,
-                FieldDefault::Bool(false),
+                FieldDefault::Bool(true),
             ),
             field(
                 "trim",
@@ -1565,6 +1630,13 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "Trim",
                 FieldKind::Toggle,
                 FieldDefault::Bool(true),
+            ),
+            field(
+                "with_counts",
+                "显示计数",
+                "Show counts",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
             ),
         ],
         "duplicate_detector" => vec![
@@ -1639,6 +1711,13 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 "Mode",
                 FieldKind::Segmented(ANALYZER_MODES),
                 FieldDefault::Text("scan"),
+            ),
+            field(
+                "include_hidden",
+                "包含隐藏项",
+                "Include hidden items",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
             ),
             when(
                 field(
@@ -1719,12 +1798,19 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
         )],
         "cron_parser" => vec![
             field(
+                "include_seconds",
+                "包含秒字段",
+                "Include seconds",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
                 "count",
                 "预览次数",
                 "Next runs",
                 FieldKind::Number {
                     min: 1.0,
-                    max: 50.0,
+                    max: 100.0,
                     step: 1.0,
                 },
                 FieldDefault::Number(5.0),
@@ -1760,6 +1846,21 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldKind::Toggle,
                 FieldDefault::Bool(false),
             ),
+            FieldSpec {
+                hint_zh: Some("按新前缀划分子网；0 表示不划分"),
+                hint_en: Some("Split into subnets at the new prefix; 0 = off"),
+                ..field(
+                    "split_prefix",
+                    "划分子网",
+                    "Split subnets",
+                    FieldKind::Number {
+                        min: 0.0,
+                        max: 32.0,
+                        step: 1.0,
+                    },
+                    FieldDefault::Number(0.0),
+                )
+            },
         ],
         "json_csv_converter" => vec![
             field(
@@ -1776,12 +1877,35 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldKind::Select(DELIMITERS),
                 FieldDefault::Text(","),
             ),
-            field(
-                "headers",
-                "首行表头",
-                "Header row",
-                FieldKind::Toggle,
-                FieldDefault::Bool(true),
+            when(
+                field(
+                    "headers",
+                    "首行表头",
+                    "Header row",
+                    FieldKind::Toggle,
+                    FieldDefault::Bool(true),
+                ),
+                |state| state.str_value("direction") == "csv_to_json",
+            ),
+            when(
+                field(
+                    "infer",
+                    "类型推断",
+                    "Infer types",
+                    FieldKind::Toggle,
+                    FieldDefault::Bool(true),
+                ),
+                |state| state.str_value("direction") == "csv_to_json",
+            ),
+            when(
+                field(
+                    "deep_flatten",
+                    "深展平嵌套对象",
+                    "Deep flatten nested objects",
+                    FieldKind::Toggle,
+                    FieldDefault::Bool(false),
+                ),
+                |state| state.str_value("direction") == "json_to_csv",
             ),
         ],
         "timestamp_converter" => vec![
