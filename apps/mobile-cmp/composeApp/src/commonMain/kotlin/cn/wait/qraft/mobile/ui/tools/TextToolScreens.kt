@@ -337,9 +337,9 @@ private fun MarkdownPreview(markdown: String) {
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                 )
                 is MdBlock.Bullet -> Column(Modifier.padding(vertical = 2.dp)) {
-                    block.items.forEach { item ->
+                    block.items.forEachIndexed { index, item ->
                         Text(
-                            text = (if (block.ordered) "• " else "• ") + MarkdownEngine.annotated(item),
+                            text = (if (block.ordered) "${index + 1}. " else "• ") + MarkdownEngine.annotated(item),
                             style = Linear.Body,
                             color = Linear.Ink,
                             modifier = Modifier.padding(start = 8.dp, top = 2.dp),

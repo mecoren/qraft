@@ -115,8 +115,8 @@ fun AboutScreen(state: QraftState, strings: Strings) {
                 ) {
                     Text(
                         text = strings.t(
-                            "Qraft 不会上传你的文本、图片或文件。唯一的联网能力是用户主动发起的 IP 归属地查询，域名白名单与桌面端一致。",
-                            "Qraft never uploads your text, images or files. The only network feature is an IP geolocation lookup you explicitly trigger, using the same domain allowlist as the desktop app.",
+                            "Qraft 不会上传你的文本、图片或文件。移动端不申请网络权限，所有工具均在本机完成。",
+                            "Qraft never uploads your text, images or files. The mobile app requests no network permission; every tool runs on device.",
                         ),
                         style = Linear.Subtitle,
                         color = Linear.Ink2,

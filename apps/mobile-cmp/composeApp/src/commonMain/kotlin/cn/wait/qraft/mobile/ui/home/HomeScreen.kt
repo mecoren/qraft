@@ -81,12 +81,13 @@ fun HomeScreen(
 @Composable
 private fun BrowseTab(state: QraftState, strings: Strings, onOpenTool: (String) -> Unit) {
     val language = state.settings.language
-    val showFavorites = state.favorites.isNotEmpty() && state.query.isBlank()
+    val favorites = state.favorites.mapNotNull(::toolById)
+        .filter { !it.isSpecial && (state.selectedCategory == null || it.category == state.selectedCategory) }
+    val showFavorites = favorites.isNotEmpty() && state.query.isBlank()
     val filtered = searchTools(state.query, language)
         .filter { !it.isSpecial }
         .filter { state.selectedCategory == null || it.category == state.selectedCategory }
         .filter { !showFavorites || it.id !in state.favorites }
-    val favorites = state.favorites.mapNotNull(::toolById).filter { !it.isSpecial }
     val grouped = if (state.query.isBlank()) {
         CATEGORIES.mapNotNull { category ->
             val tools = filtered.filter { it.category == category }

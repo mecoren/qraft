@@ -242,17 +242,15 @@ fun FolderAnalyzerToolScreenImpl(strings: Strings) {
     var report by remember { mutableStateOf<FolderReport?>(null) }
     var loading by remember { mutableStateOf(false) }
     var treeUri by remember { mutableStateOf<Uri?>(null) }
-    val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            treeUri = uri
-            loading = true
-            scope.launch {
-                val result = withContext(Dispatchers.IO) { analyzeFolder(context, uri, query) }
-                report = result
-                loading = false
-            }
-        }
+        if (uri != null) treeUri = uri
+    }
+    LaunchedEffect(treeUri, query) {
+        val uri = treeUri ?: return@LaunchedEffect
+        loading = true
+        delay(250)
+        report = withContext(Dispatchers.IO) { analyzeFolder(context, uri, query) }
+        loading = false
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {

@@ -112,7 +112,7 @@ fun IpParserToolScreen() {
     val v6 = remember(input) { if (input.isBlank() || !isV6) null else Ipv6Calculator.calculate(input) }
     val v4 = remember(input) { if (input.isBlank() || isV6) null else Ipv4Calculator.calculate(input) }
     LabeledField(tr("IP / CIDR", "IP / CIDR"), input, { input = it }, "8.8.8.8/32 或 2001:db8::1/64")
-    InfoCard(tr("归属地查询需要联网，将在后续版本通过用户显式按钮触发。", "Geolocation lookup will be opt-in and network-backed in a later version."))
+    InfoCard(tr("IP 解析完全离线，不申请网络权限；归属地查询不在当前版本范围。", "IP parsing is fully offline with no network permission; geolocation lookup is out of scope for this release."))
     val info = v6?.getOrNull()
     if (info != null) {
         ResultCard(
