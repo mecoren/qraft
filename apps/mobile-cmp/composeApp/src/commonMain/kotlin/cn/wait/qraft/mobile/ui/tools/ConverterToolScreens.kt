@@ -1,5 +1,6 @@
 package cn.wait.qraft.mobile.ui.tools
 
+import cn.wait.qraft.mobile.ui.theme.Linear
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,9 +38,8 @@ import cn.wait.qraft.mobile.core.engines.nowMillis
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
-import top.yukonga.miuix.kmp.basic.Switch
+import cn.wait.qraft.mobile.ui.components.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun CronToolScreen() {
@@ -210,11 +209,7 @@ fun TimestampToolScreen() {
     }
     ConfigCardSimple {
         ConfigLine(tr("单位", "Unit")) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("秒", "Seconds"), fontSize = 12.sp)
-                Switch(checked = millis, onCheckedChange = { millis = it })
-                Text(tr("毫秒", "Millis"), fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
-            }
+            ToggleLine(tr("毫秒（关闭为秒）", "Milliseconds (off = seconds)"), millis) { millis = it }
         }
         ConfigLine(tr("时区", "Zone")) {
             OptionChips(zones.map { it.first }, zoneIndex, onSelect = { zoneIndex = it })
@@ -313,7 +308,7 @@ fun ColorToolScreen() {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(96.dp)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(Linear.PanelShape)
                 .background(Color(color.r, color.g, color.b, (color.a * 255).toInt())),
         )
     }

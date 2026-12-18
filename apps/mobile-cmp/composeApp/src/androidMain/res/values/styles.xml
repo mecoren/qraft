@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Linear 亮色：启动画面与系统栏使用纸白画布。 -->
+    <style name="Theme.Qraft" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/qraft_canvas</item>
+        <item name="android:colorBackground">@color/qraft_canvas</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

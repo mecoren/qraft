@@ -1,5 +1,7 @@
 package cn.wait.qraft.mobile.ui.tools
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -19,9 +21,8 @@ import cn.wait.qraft.mobile.core.engines.TomlFormatter
 import cn.wait.qraft.mobile.core.engines.XmlFormatter
 import cn.wait.qraft.mobile.core.engines.YamlFormatter
 import cn.wait.qraft.mobile.ui.components.OptionChips
-import top.yukonga.miuix.kmp.basic.Switch
+import cn.wait.qraft.mobile.ui.components.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun JsonFormatterToolScreen() {
@@ -53,10 +54,9 @@ fun JsonFormatterToolScreen() {
         }
         if (mode == 0) {
             ConfigLine(tr("缩进", "Indent")) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OptionChips(listOf("2", "4"), indent, onSelect = { indent = it })
-                    Text(tr("键排序", "Sort keys"), fontSize = 12.sp, modifier = Modifier.padding(start = 12.dp))
-                    Switch(checked = sortKeys, onCheckedChange = { sortKeys = it })
+                Column {
+                    OptionChips(listOf("2", "4"), indent, onSelect = { indent = it }, modifier = Modifier.fillMaxWidth())
+                    ToggleLine(tr("键排序", "Sort keys"), sortKeys) { sortKeys = it }
                 }
             }
         }
@@ -92,10 +92,7 @@ fun SqlFormatterToolScreen() {
     }
     ToolConfig {
         ConfigLine(tr("选项", "Options")) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("关键字大写", "Uppercase keywords"), fontSize = 12.sp)
-                Switch(checked = uppercase, onCheckedChange = { uppercase = it })
-            }
+            ToggleLine(tr("关键字大写", "Uppercase keywords"), uppercase) { uppercase = it }
         }
         ConfigLine(tr("缩进", "Indent")) {
             OptionChips(listOf("2", "4"), indent, onSelect = { indent = it })

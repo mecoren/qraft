@@ -1,5 +1,7 @@
 package cn.wait.qraft.mobile.ui.tools
 
+import cn.wait.qraft.mobile.ui.components.CodeArea
+import cn.wait.qraft.mobile.ui.theme.Linear
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -10,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,8 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -43,8 +44,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,11 +61,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Serializable
 private data class DraftTab(val title: String, val content: String, val uri: String? = null)
@@ -126,7 +121,7 @@ fun TextEditorToolScreenImpl(strings: Strings) {
         saveDrafts(context, tabs.map { DraftTab(it.title, it.content, it.uri) })
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = Linear.Gutter)) {
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -135,19 +130,17 @@ fun TextEditorToolScreenImpl(strings: Strings) {
             tabs.forEachIndexed { index, tab ->
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (index == active) MiuixTheme.colorScheme.primary
-                            else MiuixTheme.colorScheme.surface,
-                        )
+                        .clip(Linear.ChipShape)
+                        .background(if (index == active) Linear.Surface2 else androidx.compose.ui.graphics.Color.Transparent)
+                        .border(1.dp, if (index == active) Linear.HairlineStrong else Linear.Hairline, Linear.ChipShape)
                         .clickable { active = index }
                         .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = tab.title,
-                        fontSize = 12.sp,
-                        color = if (index == active) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurface,
+                        style = Linear.Meta,
+                        color = if (index == active) Linear.Ink else Linear.Ink2,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.width(96.dp),
@@ -155,10 +148,10 @@ fun TextEditorToolScreenImpl(strings: Strings) {
                     if (tabs.size > 1) {
                         QIcon(
                             kind = QIconKind.Close,
-                            tint = if (index == active) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onBackgroundVariant,
+                            tint = if (index == active) Linear.Ink else Linear.Ink2,
                             size = 14.dp,
                             modifier = Modifier
-                                .clip(CircleShape)
+                                .clip(Linear.ChipShape)
                                 .clickable {
                                     tabs.removeAt(index)
                                     active = active.coerceAtMost(tabs.lastIndex)
@@ -170,11 +163,12 @@ fun TextEditorToolScreenImpl(strings: Strings) {
             }
             Text(
                 text = "+",
-                fontSize = 18.sp,
-                color = MiuixTheme.colorScheme.primary,
+                style = Linear.Title,
+                color = Linear.Ink2,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MiuixTheme.colorScheme.surface)
+                    .clip(Linear.ChipShape)
+                    .background(Linear.Surface1)
+                    .border(1.dp, Linear.Hairline, Linear.ChipShape)
                     .clickable {
                         tabs.add(EditorTab(strings.t("未命名", "Untitled"), ""))
                         active = tabs.lastIndex
@@ -202,36 +196,31 @@ fun TextEditorToolScreenImpl(strings: Strings) {
                 active = tabs.lastIndex
             }
         }
-        TextField(
-            value = tabs[active].content,
-            onValueChange = { value -> tabs[active] = tabs[active].copy(content = value) },
+        QraftCard(
             modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp),
-            label = strings.t("开始输入…", "Start typing…"),
-            useLabelAsPlaceholder = true,
-            textStyle = MiuixTheme.textStyles.main.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 20.sp),
-            minLines = 14,
-            maxLines = 22,
-            insideMargin = androidx.compose.ui.unit.DpSize(14.dp, 14.dp),
-            cornerRadius = 16.dp,
-        )
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+        ) {
+            CodeArea(
+                value = tabs[active].content,
+                onValueChange = { value -> tabs[active] = tabs[active].copy(content = value) },
+                placeholder = strings.t("开始输入…", "Start typing…"),
+                minLines = 14,
+                maxLines = 30,
+                monospace = true,
+            )
+        }
         val text = tabs[active].content
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("${text.length} ${strings.t("字符", "chars")}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
-            Text("${text.lines().size} ${strings.t("行", "lines")}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
-            message?.let { Text(it, fontSize = 11.sp, color = MiuixTheme.colorScheme.primary) }
+            Text("${text.length} ${strings.t("字符", "chars")}", style = Linear.Caption, color = Linear.Ink3)
+            Text("${text.lines().size} ${strings.t("行", "lines")}", style = Linear.Caption, color = Linear.Ink3)
+            message?.let { Text(it, style = Linear.Caption, color = Linear.AccentInk) }
         }
     }
 }
 
 @Composable
 private fun SmallAction(label: String, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        colors = ButtonDefaults.buttonColors(),
-        insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Text(label, fontSize = 12.sp)
-    }
+    ActionChip(text = label, onClick = onClick)
 }
 
 private data class FolderReport(
@@ -265,7 +254,7 @@ fun FolderAnalyzerToolScreenImpl(strings: Strings) {
             }
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             PrimaryButton(strings.t("选择文件夹", "Pick folder"), { picker.launch(null) })
         }
@@ -277,7 +266,7 @@ fun FolderAnalyzerToolScreenImpl(strings: Strings) {
             placeholder = strings.t("例如 config", "e.g. config"),
         )
         if (loading) {
-            Text(strings.t("分析中…", "Analyzing…"), fontSize = 12.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
+            Text(strings.t("分析中…", "Analyzing…"), fontSize = 12.sp, color = Linear.Ink2)
         }
         report?.let { data ->
             Spacer(Modifier.height(12.dp))
@@ -415,7 +404,7 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
         }.onSuccess { bitmap = it; error = null }.onFailure { error = it.message }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = Linear.Gutter)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             PrimaryButton(strings.t("打开 PDF", "Open PDF"), { picker.launch(arrayOf("application/pdf")) })
         }
@@ -426,7 +415,7 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SmallAction("−") { page = (page - 1).coerceAtLeast(0) }
-                Text("${page + 1} / $pageCount", fontSize = 12.sp)
+                Text("${page + 1} / $pageCount", style = Linear.Meta, color = Linear.Ink)
                 SmallAction("+") { page = (page + 1).coerceAtMost((pageCount - 1).coerceAtLeast(0)) }
                 Spacer(Modifier.size(6.dp))
                 OptionChips(listOf("100%", "150%", "200%"), zoom, onSelect = { zoom = it })
@@ -439,8 +428,8 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
             }
             Text(
                 "${name.ifEmpty { "PDF" }} · %.1f KB".format(size / 1024.0),
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onBackgroundVariant,
+                fontSize = 12.sp,
+                color = Linear.Ink2,
                 modifier = Modifier.padding(bottom = 6.dp),
             )
             Box(
@@ -456,7 +445,7 @@ fun PdfViewerToolScreenImpl(strings: Strings) {
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    Text(strings.t("渲染中…", "Rendering…"), fontSize = 12.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
+                    Text(strings.t("渲染中…", "Rendering…"), fontSize = 12.sp, color = Linear.Ink2)
                 }
             }
         } else {

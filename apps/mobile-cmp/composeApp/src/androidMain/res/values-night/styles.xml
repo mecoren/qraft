@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Linear 暗色：夜间模式下启动画面使用暖黑画布。 -->
+    <style name="Theme.Qraft" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/qraft_canvas</item>
+        <item name="android:colorBackground">@color/qraft_canvas</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

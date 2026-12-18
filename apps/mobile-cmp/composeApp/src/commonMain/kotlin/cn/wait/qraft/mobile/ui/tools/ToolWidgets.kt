@@ -1,6 +1,7 @@
 package cn.wait.qraft.mobile.ui.tools
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,13 +10,12 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,19 +23,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.LocalStrings
 import cn.wait.qraft.mobile.ui.components.CodeArea
+import cn.wait.qraft.mobile.ui.components.LinearInput
 import cn.wait.qraft.mobile.ui.components.QIcon
 import cn.wait.qraft.mobile.ui.components.QIconKind
 import cn.wait.qraft.mobile.ui.components.QraftCard
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import cn.wait.qraft.mobile.ui.theme.Linear
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun tr(zh: String, en: String): String = LocalStrings.current.t(zh, en)
@@ -48,9 +44,8 @@ fun ToolConfig(
     QraftCard(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
         Text(
             text = title,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            color = MiuixTheme.colorScheme.onBackgroundVariant,
+            style = Linear.MetaSmall,
+            color = Linear.Ink3,
             modifier = Modifier.padding(bottom = 4.dp),
         )
         content()
@@ -63,22 +58,24 @@ fun ConfigLine(
     content: @Composable () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             text = label,
-            fontSize = 13.sp,
-            color = MiuixTheme.colorScheme.onBackgroundVariant,
-            modifier = Modifier.width(76.dp),
+            style = Linear.MetaSmall,
+            color = Linear.Ink2,
+            modifier = Modifier.width(80.dp),
         )
         Box(Modifier.weight(1f)) { content() }
     }
 }
 
 /**
- * 编辑面板：标题栏（标题 + 动作）+ 等宽文本区。
- * 输入与输出共用，保证工具页上下两块视觉一致。
+ * 编辑面板：26px 标题栏（标题 + 动作）+ 等宽文本区。
+ *
+ * 外壳沿用 surface-1、14pt 圆角、发丝描边；内部不再嵌套卡片。
  */
 @Composable
 fun EditorPanel(
@@ -95,21 +92,24 @@ fun EditorPanel(
 ) {
     QraftCard(
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(12.dp),
+        contentPadding = PaddingValues(0.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(30.dp)
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MiuixTheme.colorScheme.onSurface,
+                style = Linear.Meta,
+                color = Linear.Ink2,
                 modifier = Modifier.weight(1f),
             )
             actions?.invoke(this)
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Linear.Hairline))
         CodeArea(
             value = value,
             onValueChange = onValueChange,
@@ -127,14 +127,14 @@ fun CopyAction(text: String) {
     val clipboard = LocalClipboardManager.current
     Text(
         text = tr("复制", "Copy"),
-        fontSize = 12.sp,
-        color = MiuixTheme.colorScheme.primary,
+        style = Linear.Meta,
+        color = Linear.AccentInk,
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(Linear.ChipShape)
             .clickable {
                 if (text.isNotEmpty()) clipboard.setText(AnnotatedString(text))
             }
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
     )
 }
 
@@ -142,15 +142,16 @@ fun CopyAction(text: String) {
 fun ClearAction(onClick: () -> Unit) {
     QIcon(
         kind = QIconKind.Close,
-        tint = MiuixTheme.colorScheme.onBackgroundVariant,
+        tint = Linear.Ink2,
         size = 16.dp,
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(Linear.ChipShape)
             .clickable(onClick = onClick)
             .padding(6.dp),
     )
 }
 
+/** 唯一主按钮：indigo 胶囊，全屏最多一处；禁用时退回 surface-2。 */
 @Composable
 fun PrimaryButton(
     text: String,
@@ -158,32 +159,68 @@ fun PrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    Button(
-        onClick = onClick,
-        modifier = modifier,
-        enabled = enabled,
-        colors = ButtonDefaults.buttonColorsPrimary(),
-        insideMargin = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .clip(Linear.CapsuleShape)
+            .background(if (enabled) Linear.Accent else Linear.Surface2)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(
+            text = text,
+            style = Linear.BodyMedium,
+            color = if (enabled) Linear.Ink else Linear.Ink3,
+        )
+    }
+}
+
+/** 次级按钮：描边胶囊，不占用 indigo；用于导出等辅助动作。 */
+@Composable
+fun SecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .clip(Linear.CapsuleShape)
+            .background(Linear.Surface1)
+            .border(1.dp, Linear.Hairline, Linear.CapsuleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = Linear.BodyMedium,
+            color = if (enabled) Linear.Ink else Linear.Ink3,
+        )
     }
 }
 
 @Composable
 fun ErrorCard(message: String) {
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 12.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MiuixTheme.colorScheme.errorContainer)
+            .clip(Linear.PanelShape)
+            .background(Linear.Surface1)
+            .border(1.dp, Linear.Hairline, Linear.PanelShape)
             .padding(12.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Dot(Linear.Urgent)
         Text(
             text = message,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-            color = MiuixTheme.colorScheme.onErrorContainer,
+            style = Linear.MetaRegular,
+            color = Linear.Ink,
+            modifier = Modifier.weight(1f),
         )
     }
 }
@@ -194,20 +231,20 @@ fun InfoCard(text: String, modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxWidth()
             .padding(bottom = 12.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MiuixTheme.colorScheme.surface)
+            .clip(Linear.PanelShape)
+            .background(Linear.Surface1)
+            .border(1.dp, Linear.Hairline, Linear.PanelShape)
             .padding(12.dp),
     ) {
         Text(
             text = text,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-            color = MiuixTheme.colorScheme.onBackgroundVariant,
+            style = Linear.Subtitle,
+            color = Linear.Ink2,
         )
     }
 }
 
-/** 键值结果区：哈希、时间、子网等只读结果统一长这样。 */
+/** 键值结果区：surface-1 面板；标签 13pt ink-3，值按内容用等宽（纯 ASCII）或 UI 字体（含中文）。 */
 @Composable
 fun ResultCard(
     title: String,
@@ -219,35 +256,59 @@ fun ResultCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = Linear.Meta,
+                color = Linear.Ink2,
                 modifier = Modifier.weight(1f),
             )
             if (copyAll) {
                 CopyAction(rows.joinToString("\n") { "${it.first}: ${it.second}" })
             }
         }
+        Spacer(Modifier.height(4.dp))
         rows.forEach { (key, value) ->
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
                 verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
                     text = key,
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onBackgroundVariant,
-                    modifier = Modifier.width(96.dp),
+                    style = Linear.MetaSmall,
+                    color = Linear.Ink3,
+                    modifier = Modifier.width(92.dp),
                 )
+                val ascii = value.all { it.code < 128 }
                 Text(
                     text = value,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    lineHeight = 17.sp,
-                    color = MiuixTheme.colorScheme.onSurface,
+                    style = if (ascii) Linear.Code else Linear.MetaRegular,
+                    color = Linear.Ink,
                     modifier = Modifier.weight(1f),
                 )
             }
         }
+    }
+}
+
+/** 配置区开关行：左侧 13pt 说明，右侧 Linear 开关，全宽两端对齐。 */
+@Composable
+fun ToggleLine(
+    label: String,
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = label,
+            style = Linear.Meta,
+            color = Linear.Ink2,
+            modifier = Modifier.weight(1f),
+        )
+        cn.wait.qraft.mobile.ui.components.Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 
@@ -259,15 +320,18 @@ fun ActionChip(
 ) {
     Box(
         modifier = Modifier
-            .clip(CircleShape)
-            .background(if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceVariant)
+            .height(28.dp)
+            .clip(Linear.ChipShape)
+            .background(if (selected) Linear.Surface2 else Color.Transparent)
+            .border(1.dp, if (selected) Linear.HairlineStrong else Linear.Hairline, Linear.ChipShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            fontSize = 12.sp,
-            color = if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurface,
+            style = Linear.Meta,
+            color = if (selected) Linear.Ink else Linear.Ink2,
             maxLines = 1,
         )
     }
@@ -290,7 +354,7 @@ fun ToolActionRow(content: @Composable RowScope.() -> Unit) {
 
 @Composable
 fun Dot(color: Color) {
-    Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+    Box(Modifier.size(7.dp).clip(Linear.ChipShape).background(color))
 }
 
 @Composable
@@ -305,20 +369,16 @@ fun LabeledField(
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Text(
             text = label,
-            fontSize = 12.sp,
-            color = MiuixTheme.colorScheme.onBackgroundVariant,
+            style = Linear.MetaSmall,
+            color = Linear.Ink2,
             modifier = Modifier.padding(bottom = 4.dp),
         )
-        top.yukonga.miuix.kmp.basic.TextField(
+        LinearInput(
             value = value,
             onValueChange = onValueChange,
-            modifier = Modifier.fillMaxWidth(),
-            label = placeholder,
-            useLabelAsPlaceholder = true,
+            placeholder = placeholder,
             singleLine = singleLine,
-            textStyle = MiuixTheme.textStyles.main,
-            insideMargin = androidx.compose.ui.unit.DpSize(14.dp, 10.dp),
-            cornerRadius = 14.dp,
+            secret = secret,
         )
     }
 }

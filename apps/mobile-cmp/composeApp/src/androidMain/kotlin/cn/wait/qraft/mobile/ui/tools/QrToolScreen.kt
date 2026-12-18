@@ -1,5 +1,6 @@
 package cn.wait.qraft.mobile.ui.tools
 
+import cn.wait.qraft.mobile.ui.theme.Linear
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -35,7 +36,6 @@ import cn.wait.qraft.mobile.ui.components.QraftCard
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun QrToolScreenImpl(strings: Strings) {
@@ -59,7 +59,7 @@ fun QrToolScreenImpl(strings: Strings) {
             .onFailure { error = it.message ?: "生成失败" }
     }
 
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter)) {
         ToolConfig {
             ConfigLine(strings.t("模式", "Mode")) {
                 OptionChips(listOf(strings.t("生成", "Generate"), strings.t("识别", "Read")), mode, onSelect = { mode = it })
@@ -73,11 +73,7 @@ fun QrToolScreenImpl(strings: Strings) {
         if (mode == 0) {
             LabeledField(strings.t("内容", "Content"), content, { content = it }, "https://qraft.app")
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.Center) {
-                Button(
-                    onClick = generate,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-                ) { Text(strings.t("生成二维码", "Generate"), fontSize = 14.sp) }
+                PrimaryButton(strings.t("生成二维码", "Generate"), generate)
             }
             Spacer(Modifier.height(14.dp))
             val qr = bitmap
@@ -87,14 +83,14 @@ fun QrToolScreenImpl(strings: Strings) {
                         Image(
                             bitmap = qr.asImageBitmap(),
                             contentDescription = "QR",
-                            modifier = Modifier.size(280.dp).clip(RoundedCornerShape(12.dp)),
+                            modifier = Modifier.size(280.dp).clip(Linear.PanelShape),
                         )
                     }
                     Row(
                         Modifier.fillMaxWidth().padding(top = 10.dp),
                         horizontalArrangement = Arrangement.Center,
                     ) {
-                        PrimaryButton(strings.t("导出 PNG", "Export PNG"), {
+                        SecondaryButton(strings.t("导出 PNG", "Export PNG"), {
                             qrBitmapToPng(qr)?.let { bytes ->
                                 saver.save("qraft-qr.png", "image/png", bytes)
                             }
@@ -109,10 +105,27 @@ fun QrToolScreenImpl(strings: Strings) {
             Spacer(Modifier.height(12.dp))
             decoded?.let { result ->
                 QraftCard(Modifier.fillMaxWidth()) {
-                    Text(strings.t("识别结果", "Decoded"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text(result.text, fontSize = 13.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 6.dp))
-                    Text("${result.format} · ${result.width}×${result.height}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
-                    CopyAction(result.text)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            strings.t("识别结果", "Decoded"),
+                            style = Linear.Title,
+                            color = Linear.Ink,
+                            modifier = Modifier.weight(1f),
+                        )
+                        CopyAction(result.text)
+                    }
+                    Text(
+                        result.text,
+                        style = if (result.text.all { it.code < 128 }) Linear.CodeArea else Linear.Body,
+                        color = Linear.Ink,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                    Text(
+                        "${result.format} · ${result.width}×${result.height}",
+                        style = Linear.Caption,
+                        color = Linear.Ink3,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
                 }
             }
         }

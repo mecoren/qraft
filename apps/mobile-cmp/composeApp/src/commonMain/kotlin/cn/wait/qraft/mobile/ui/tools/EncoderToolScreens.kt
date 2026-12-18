@@ -1,5 +1,6 @@
 package cn.wait.qraft.mobile.ui.tools
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,9 +23,8 @@ import cn.wait.qraft.mobile.core.engines.HtmlCodec
 import cn.wait.qraft.mobile.core.engines.JwtEngine
 import cn.wait.qraft.mobile.core.engines.PlatformCrypto
 import cn.wait.qraft.mobile.core.engines.bytesToHex
-import top.yukonga.miuix.kmp.basic.Switch
+import cn.wait.qraft.mobile.ui.components.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun Base64ToolScreen() {
@@ -52,20 +52,14 @@ fun Base64ToolScreen() {
         }
         if (direction == 0) {
             ConfigLine(tr("选项", "Options")) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("URL 安全", "URL-safe"), fontSize = 12.sp)
-                    Switch(checked = urlSafe, onCheckedChange = { urlSafe = it })
-                    Text(tr("补齐 =", "Padding"), fontSize = 12.sp, modifier = Modifier.padding(start = 12.dp))
-                    Switch(checked = padding, onCheckedChange = { padding = it })
+                Column {
+                    ToggleLine(tr("URL 安全", "URL-safe"), urlSafe) { urlSafe = it }
+                    ToggleLine(tr("补齐 =", "Padding"), padding) { padding = it }
                 }
             }
         } else {
             ConfigLine(tr("输出", "Output")) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("文本", "Text"), fontSize = 12.sp)
-                    Switch(checked = textOutput, onCheckedChange = { textOutput = it })
-                    Text(tr("Hex", "Hex"), fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
-                }
+                ToggleLine(tr("文本输出（关闭则 Hex）", "Text output (off = Hex)"), textOutput) { textOutput = it }
             }
         }
     }
@@ -349,10 +343,7 @@ fun AesToolScreen() {
             onValueChange = { passphrase = it },
             secret = true,
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("使用原始密钥", "Use raw key"), fontSize = 12.sp)
-            Switch(checked = rawKey, onCheckedChange = { rawKey = it })
-        }
+        ToggleLine(tr("使用原始密钥", "Use raw key"), rawKey) { rawKey = it }
     }
     EditorPanel(
         title = if (direction == 0) tr("明文", "Plain text") else tr("密文", "Ciphertext"),

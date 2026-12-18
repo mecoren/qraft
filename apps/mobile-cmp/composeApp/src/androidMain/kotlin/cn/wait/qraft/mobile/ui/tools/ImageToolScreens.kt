@@ -1,5 +1,6 @@
 package cn.wait.qraft.mobile.ui.tools
 
+import cn.wait.qraft.mobile.ui.theme.Linear
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -35,7 +36,6 @@ import cn.wait.qraft.mobile.core.engines.ImageMetadataEngine
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.ByteArrayOutputStream
 
 private fun decodeSampled(bytes: ByteArray, maxDimension: Int = 1600): Bitmap {
@@ -79,7 +79,7 @@ fun ImageConverterToolScreenImpl(strings: Strings) {
     val saver = rememberSaveFile()
     val formats = listOf("PNG", "JPEG", "WebP")
     val mimes = listOf("image/png", "image/jpeg", "image/webp")
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             PrimaryButton(strings.t("选择图片", "Pick image"), { open() })
         }
@@ -93,13 +93,13 @@ fun ImageConverterToolScreenImpl(strings: Strings) {
                 Image(
                     bitmap = image.asImageBitmap(),
                     contentDescription = null,
-                    modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(12.dp)),
+                    modifier = Modifier.fillMaxWidth().height(220.dp).clip(Linear.PanelShape),
                     contentScale = ContentScale.Fit,
                 )
                 Text(
                     "${picked?.name ?: ""} · ${image.width}×${image.height} · ${formatBytes(picked?.bytes?.size ?: 0)}",
-                    fontSize = 11.sp,
-                    color = MiuixTheme.colorScheme.onBackgroundVariant,
+                    fontSize = 12.sp,
+                    color = Linear.Ink2,
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
@@ -127,7 +127,7 @@ fun ImageConverterToolScreenImpl(strings: Strings) {
                     }.onSuccess { output = it; error = null }
                         .onFailure { error = it.message }
                 })
-                PrimaryButton(
+                SecondaryButton(
                     strings.t("导出", "Export"),
                     {
                         output?.let { bytes ->
@@ -170,7 +170,7 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
         }
     }
     val saver = rememberSaveFile()
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             PrimaryButton(strings.t("选择 PNG", "Pick PNG"), { open() })
         }
@@ -184,7 +184,7 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
                 Image(
                     bitmap = image.asImageBitmap(),
                     contentDescription = null,
-                    modifier = Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(12.dp)),
+                    modifier = Modifier.fillMaxWidth().height(200.dp).clip(Linear.PanelShape),
                     contentScale = ContentScale.Fit,
                 )
             }
@@ -206,7 +206,7 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
                     }.onSuccess { output = it; error = null }
                         .onFailure { error = it.message }
                 })
-                PrimaryButton(strings.t("导出", "Export"), {
+                SecondaryButton(strings.t("导出", "Export"), {
                     output?.let { bytes ->
                         saver.save((picked?.name ?: "image").substringBeforeLast('.') + "-qraft.png", "image/png", bytes)
                     }
@@ -263,7 +263,7 @@ fun ImageMetadataToolScreenImpl(strings: Strings) {
                 .onFailure { error = it.message }
         }
     }
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             PrimaryButton(strings.t("选择图片", "Pick image"), { open() })
         }
@@ -308,7 +308,7 @@ fun ColorBlindnessToolScreenImpl(strings: Strings) {
         strings.t("蓝黄色盲", "Tritanopia"),
         strings.t("全色盲", "Achromatopsia"),
     )
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             PrimaryButton(strings.t("选择图片", "Pick image"), { open() })
         }
@@ -323,7 +323,7 @@ fun ColorBlindnessToolScreenImpl(strings: Strings) {
                 PrimaryButton(strings.t("模拟", "Simulate"), {
                     simulated = runCatching { applyColorBlindness(image, mode) }.getOrElse { error = it.message; null }
                 })
-                PrimaryButton(strings.t("导出", "Export"), {
+                SecondaryButton(strings.t("导出", "Export"), {
                     simulated?.let { result ->
                         saver.save((picked?.name ?: "image").substringBeforeLast('.') + "-cvd.png", "image/png", result.toBytes(Bitmap.CompressFormat.PNG))
                     }
@@ -331,19 +331,19 @@ fun ColorBlindnessToolScreenImpl(strings: Strings) {
             }
             Spacer(Modifier.height(12.dp))
             QraftCard(Modifier.fillMaxWidth()) {
-                Text(strings.t("原图", "Original"), fontSize = 12.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
+                Text(strings.t("原图", "Original"), fontSize = 12.sp, color = Linear.Ink2)
                 Image(
                     bitmap = image.asImageBitmap(),
                     contentDescription = null,
-                    modifier = Modifier.fillMaxWidth().height(180.dp).padding(top = 4.dp).clip(RoundedCornerShape(10.dp)),
+                    modifier = Modifier.fillMaxWidth().height(180.dp).padding(top = 4.dp).clip(Linear.ChipShape),
                     contentScale = ContentScale.Fit,
                 )
                 simulated?.let { result ->
-                    Text(strings.t("模拟结果", "Simulated"), fontSize = 12.sp, color = MiuixTheme.colorScheme.onBackgroundVariant, modifier = Modifier.padding(top = 8.dp))
+                    Text(strings.t("模拟结果", "Simulated"), fontSize = 12.sp, color = Linear.Ink2, modifier = Modifier.padding(top = 8.dp))
                     Image(
                         bitmap = result.asImageBitmap(),
                         contentDescription = null,
-                        modifier = Modifier.fillMaxWidth().height(180.dp).padding(top = 4.dp).clip(RoundedCornerShape(10.dp)),
+                        modifier = Modifier.fillMaxWidth().height(180.dp).padding(top = 4.dp).clip(Linear.ChipShape),
                         contentScale = ContentScale.Fit,
                     )
                 }

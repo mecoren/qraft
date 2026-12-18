@@ -1,5 +1,6 @@
 package cn.wait.qraft.mobile.ui.tools
 
+import cn.wait.qraft.mobile.ui.theme.Linear
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,9 +20,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.engines.validateXmlAgainstXsd
 import cn.wait.qraft.mobile.ui.components.QraftCard
-import top.yukonga.miuix.kmp.basic.Switch
+import cn.wait.qraft.mobile.ui.components.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun RegexToolScreen() {
@@ -65,22 +65,10 @@ fun RegexToolScreen() {
     ToolConfig {
         ConfigLine(tr("选项", "Options")) {
             Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("忽略大小写", "Ignore case"), fontSize = 12.sp)
-                    Switch(checked = ignoreCase, onCheckedChange = { ignoreCase = it })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("^ $ 多行", fontSize = 12.sp)
-                    Switch(checked = multiline, onCheckedChange = { multiline = it })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(". 匹配换行", fontSize = 12.sp)
-                    Switch(checked = dotAll, onCheckedChange = { dotAll = it })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("替换模式", "Replace mode"), fontSize = 12.sp)
-                    Switch(checked = showReplace, onCheckedChange = { showReplace = it })
-                }
+                ToggleLine(tr("忽略大小写", "Ignore case"), ignoreCase) { ignoreCase = it }
+                ToggleLine("^ $ 多行", multiline) { multiline = it }
+                ToggleLine(". 匹配换行", dotAll) { dotAll = it }
+                ToggleLine(tr("替换模式", "Replace mode"), showReplace) { showReplace = it }
             }
         }
         LabeledField(tr("正则表达式", "Pattern"), pattern, { pattern = it }, "(\\w+)@(\\w+\\.\\w+)")
@@ -100,18 +88,16 @@ fun RegexToolScreen() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 tr("匹配结果", "Matches"),
-                fontSize = 13.sp,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                style = Linear.Title,
+                color = Linear.Ink,
                 modifier = Modifier.weight(1f),
             )
             CopyAction(output)
         }
         Text(
             text = output.ifEmpty { tr("输入正则与文本后实时匹配", "Matches appear here") },
-            fontSize = 11.sp,
-            lineHeight = 16.sp,
-            fontFamily = FontFamily.Monospace,
-            color = if (output.isEmpty()) MiuixTheme.colorScheme.onBackgroundVariant else MiuixTheme.colorScheme.onSurface,
+            style = Linear.CodeArea.copy(fontSize = 12.sp, lineHeight = 18.sp),
+            color = if (output.isEmpty()) Linear.Ink2 else Linear.Ink,
         )
     }
     result.exceptionOrNull()?.let { ErrorCard(it.message ?: "正则无效") }
@@ -152,7 +138,14 @@ fun XmlXsdToolScreen() {
     result?.fold(
         onSuccess = {
             QraftCard(Modifier.fillMaxWidth()) {
-                Text(tr("✓ XML 通过校验", "✓ XML is valid"), fontSize = 14.sp, color = MiuixTheme.colorScheme.primary)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Dot(Linear.Ok)
+                    Text(tr("XML 通过校验", "XML is valid"), style = Linear.Body, color = Linear.Ink)
+                }
             }
         },
         onFailure = { ErrorCard(it.message ?: "校验失败") },

@@ -1,5 +1,7 @@
 package cn.wait.qraft.mobile.ui.tools
 
+import cn.wait.qraft.mobile.ui.components.LinearInput
+import cn.wait.qraft.mobile.ui.theme.Linear
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -15,7 +17,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,8 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,11 +34,7 @@ import cn.wait.qraft.mobile.core.Strings
 import cn.wait.qraft.mobile.core.engines.HtmlCodec
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
@@ -83,7 +78,7 @@ fun OfficeToolScreenImpl(strings: Strings) {
     val saver = rememberSaveFile { ok ->
         saved = if (ok) strings.t("已导出", "Exported") else strings.t("已取消", "Cancelled")
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = Linear.Gutter)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             PrimaryButton(strings.t("打开 Office 文件", "Open Office file"), { open() })
         }
@@ -98,13 +93,13 @@ fun OfficeToolScreenImpl(strings: Strings) {
                 "pptx" -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     doc.slides.forEachIndexed { index, (title, text) ->
                         QraftCard(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-                            Text("${index + 1}. ${title.ifEmpty { "Slide" }}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text(text.ifEmpty { "—" }, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 6.dp))
+                            Text("${index + 1}. ${title.ifEmpty { "Slide" }}", style = Linear.Title, color = Linear.Ink)
+                            Text(text.ifEmpty { "—" }, style = Linear.Subtitle, color = Linear.Ink2, modifier = Modifier.padding(top = 6.dp))
                         }
                     }
                 }
                 else -> QraftCard(Modifier.fillMaxSize().padding(bottom = 10.dp)) {
-                    Text(doc.text.ifEmpty { "—" }, fontSize = 13.sp, lineHeight = 21.sp)
+                    Text(doc.text.ifEmpty { "—" }, style = Linear.Body, color = Linear.Ink)
                 }
             }
             Row(
@@ -112,7 +107,7 @@ fun OfficeToolScreenImpl(strings: Strings) {
                 horizontalArrangement = Arrangement.Center,
             ) {
                 if (doc.kind == "xlsx") {
-                    PrimaryButton(strings.t("导出 XLSX", "Export XLSX"), {
+                    SecondaryButton(strings.t("导出 XLSX", "Export XLSX"), {
                         val bytes = buildXlsx(doc.table)
                         saver.save(doc.title.substringBeforeLast('.') + "-qraft.xlsx", XLSX_MIME, bytes)
                     })
@@ -124,10 +119,10 @@ fun OfficeToolScreenImpl(strings: Strings) {
                     "pptx" -> "${doc.slides.size} 页"
                     else -> "${doc.text.length} 字符"
                 },
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onBackgroundVariant,
+                fontSize = 12.sp,
+                color = Linear.Ink2,
             )
-            saved?.let { Text(it, fontSize = 11.sp, color = MiuixTheme.colorScheme.primary) }
+            saved?.let { Text(it, style = Linear.MetaSmall, color = Linear.AccentInk) }
         } else {
             InfoCard(
                 strings.t(
@@ -144,28 +139,23 @@ fun OfficeToolScreenImpl(strings: Strings) {
             QraftCard(Modifier.fillMaxWidth()) {
                 Text(
                     "${strings.t("编辑单元格", "Edit cell")} ${columnName(column)}${row + 1}",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = Linear.Title,
+                    color = Linear.Ink,
                 )
-                TextField(
+                Spacer(Modifier.height(8.dp))
+                LinearInput(
                     value = editValue,
                     onValueChange = { editValue = it },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    singleLine = true,
-                    insideMargin = androidx.compose.ui.unit.DpSize(12.dp, 8.dp),
-                    cornerRadius = 12.dp,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 10.dp),
-                    horizontalArrangement = Arrangement.End,
+                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Button(
-                        onClick = { editing = null },
-                        colors = ButtonDefaults.buttonColors(),
-                        insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) { Text(strings.t("取消", "Cancel"), fontSize = 12.sp) }
-                    Spacer(Modifier.width(8.dp))
-                    Button(
+                    ActionChip(strings.t("取消", "Cancel"), { editing = null })
+                    PrimaryButton(
+                        text = strings.t("保存", "Save"),
                         onClick = {
                             document?.let { doc ->
                                 val rows = doc.table.map { it.toMutableList() }.toMutableList()
@@ -177,9 +167,7 @@ fun OfficeToolScreenImpl(strings: Strings) {
                             }
                             editing = null
                         },
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                        insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) { Text(strings.t("保存", "Save"), fontSize = 12.sp) }
+                    )
                 }
             }
         }
@@ -192,13 +180,13 @@ private fun XlsxTable(document: OfficeDocument, onEdit: (Int, Int, String) -> Un
     val columns = (table.maxOfOrNull { it.size } ?: 0).coerceAtMost(30)
     val horizontal = rememberScrollState()
     Column(
-        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxSize().clip(Linear.PanelShape).background(Linear.Surface1),
     ) {
         Row(Modifier.horizontalScroll(horizontal)) {
-            Box(Modifier.width(40.dp).padding(6.dp)) { Text("#", fontSize = 10.sp) }
+            Box(Modifier.width(40.dp).padding(6.dp)) { Text("#", style = Linear.MetaSmall, color = Linear.Ink3) }
             repeat(columns) { column ->
                 Box(Modifier.width(110.dp).padding(6.dp)) {
-                    Text(columnName(column), fontSize = 10.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
+                    Text(columnName(column), style = Linear.MetaSmall, color = Linear.Ink3)
                 }
             }
         }
@@ -206,7 +194,7 @@ private fun XlsxTable(document: OfficeDocument, onEdit: (Int, Int, String) -> Un
             table.take(200).forEachIndexed { rowIndex, row ->
                 Row(Modifier.horizontalScroll(horizontal)) {
                     Box(Modifier.width(40.dp).padding(6.dp)) {
-                        Text("${rowIndex + 1}", fontSize = 10.sp, color = MiuixTheme.colorScheme.onBackgroundVariant)
+                        Text("${rowIndex + 1}", style = Linear.MetaSmall, color = Linear.Ink3)
                     }
                     repeat(columns) { column ->
                         val value = row.getOrNull(column).orEmpty()
@@ -215,17 +203,17 @@ private fun XlsxTable(document: OfficeDocument, onEdit: (Int, Int, String) -> Un
                                 .width(110.dp)
                                 .heightIn(min = 32.dp)
                                 .padding(2.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MiuixTheme.colorScheme.surfaceVariant)
+                                .clip(Linear.ChipShape)
+                                .background(Linear.Surface2)
                                 .clickable { onEdit(rowIndex, column, value) }
                                 .padding(horizontal = 6.dp, vertical = 6.dp),
                         ) {
                             Text(
                                 value,
-                                fontSize = 11.sp,
+                                style = Linear.MetaRegular,
+                                color = Linear.Ink,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                fontFamily = FontFamily.Default,
                             )
                         }
                     }
