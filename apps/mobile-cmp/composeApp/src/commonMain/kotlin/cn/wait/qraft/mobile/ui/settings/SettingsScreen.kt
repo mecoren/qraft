@@ -207,8 +207,8 @@ private fun LinearThemePanel(state: QraftState, strings: Strings) {
         )
     } else {
         strings.t(
-            "暖黑画布 · 低对比表面 · indigo 仅用于主操作",
-            "Warm-black canvas · quiet surfaces · indigo for the primary action only",
+            "中性暗色画布 · 低对比表面 · indigo 仅用于主操作",
+            "Neutral dark canvas · quiet surfaces · indigo for the primary action only",
         )
     }
 

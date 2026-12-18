@@ -14,6 +14,10 @@ import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.AppSettings
 import cn.wait.qraft.mobile.core.PlatformAppearance
 import cn.wait.qraft.mobile.core.ThemeMode
+import com.moriafly.salt.ui.SaltColors
+import com.moriafly.salt.ui.SaltConfigs
+import com.moriafly.salt.ui.SaltDynamicColors
+import com.moriafly.salt.ui.SaltTheme
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
@@ -289,9 +293,32 @@ private fun linearMiuixColors(p: LinearPalette, dark: Boolean): Colors {
     )
 }
 
+/** SaltUI 控件读取的配色：与 Linear 色板同源，让 SaltUI 卡片/列表融入整体表面层级。 */
+private fun linearSaltColors(p: LinearPalette): SaltColors = SaltColors(
+    highlight = p.accent,
+    text = p.ink,
+    subText = p.ink2,
+    background = p.canvas,
+    subBackground = p.surface1,
+    popup = p.surface1,
+    stroke = p.hairlineStrong,
+    onHighlight = p.onAccent,
+    success = p.ok,
+    warning = p.warn,
+    error = p.urgent,
+)
+
+private val linearSaltDynamicColors = SaltDynamicColors(
+    light = linearSaltColors(LinearLight),
+    dark = linearSaltColors(LinearDark),
+)
+
 /**
  * 应用主题：Linear 暗色 / 亮色，跟随 `settings.themeMode`（跟随系统 / 浅色 / 深色）。
  * 旧 `dynamicColor` 字段继续持久化但不再覆盖 Linear 色板。
+ *
+ * SaltUI 负责页面表面与卡片材质，Miuix 负责控件配色与原生动效；两套主题共用同一份
+ * Linear 色板，避免控件与容器出现两套灰度。
  */
 @Composable
 fun QraftTheme(settings: AppSettings, content: @Composable () -> Unit) {
@@ -305,9 +332,12 @@ fun QraftTheme(settings: AppSettings, content: @Composable () -> Unit) {
     Linear.scheme = palette
     PlatformAppearance(dark = dark)
     val colors = remember(dark) { linearMiuixColors(palette, dark) }
+    val saltConfigs = remember(dark) { SaltConfigs.default(isDarkTheme = dark) }
     key(dark) {
-        MiuixTheme(colors) {
-            content()
+        SaltTheme(configs = saltConfigs, dynamicColors = linearSaltDynamicColors) {
+            MiuixTheme(colors) {
+                content()
+            }
         }
     }
 }

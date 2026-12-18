@@ -79,7 +79,7 @@ val TOOL_CATALOG: List<ToolSpec> = listOf(
         name = LText("HTML 编解码器", "HTML Encoder / Decoder"),
         description = LText("编码和解码 HTML 实体文本", "Encode and decode HTML entities"),
         category = ToolCategory.Encoder,
-        glyph = "&lt;",
+        glyph = "<",
         keywords = listOf("html", "entity", "实体", "转义"),
     ),
     ToolSpec(
@@ -327,10 +327,10 @@ val TOOL_CATALOG: List<ToolSpec> = listOf(
     ToolSpec(
         id = "folder_analyzer",
         name = LText("文件夹分析器", "Folder Analyzer"),
-        description = LText("统计文件夹类型分布与文本行数，支持内容搜索（只读）", "Analyze folder type distribution and text counts"),
+        description = LText("统计文件夹类型分布与文本行数，支持文件名搜索（只读）", "Analyze folder type distribution and text counts, search file names"),
         category = ToolCategory.Text,
         glyph = "DIR",
-        keywords = listOf("folder", "file", "stats", "grep", "分析", "统计"),
+        keywords = listOf("folder", "file", "stats", "search", "分析", "统计"),
     ),
 
     // —— 编辑器 ——
@@ -387,10 +387,10 @@ val TOOL_CATALOG: List<ToolSpec> = listOf(
     ToolSpec(
         id = "ip_parser",
         name = LText("IP 地址解析器", "IP Address Parser"),
-        description = LText("解析 IPv4/IPv6 与 CIDR，可选联网查询归属地", "Analyze IPv4/IPv6 and CIDR, optional geolocation"),
+        description = LText("解析 IPv4/IPv6 与 CIDR，完全离线，不申请网络权限", "Analyze IPv4/IPv6 and CIDR fully offline, with no network permission"),
         category = ToolCategory.Converter,
         glyph = "IP",
-        keywords = listOf("ip", "ipv4", "ipv6", "cidr", "子网", "归属地"),
+        keywords = listOf("ip", "ipv4", "ipv6", "cidr", "子网"),
     ),
     ToolSpec(
         id = "timestamp_converter",

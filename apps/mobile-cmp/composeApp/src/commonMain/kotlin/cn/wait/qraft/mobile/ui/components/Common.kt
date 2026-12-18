@@ -1,5 +1,6 @@
 package cn.wait.qraft.mobile.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,6 +41,8 @@ import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.LText
 import cn.wait.qraft.mobile.core.ToolSpec
 import cn.wait.qraft.mobile.ui.theme.Linear
+import com.moriafly.salt.ui.Card
+import com.moriafly.salt.ui.UnstableSaltUiApi
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
@@ -98,7 +101,8 @@ fun SectionHeader(
     }
 }
 
-/** 数据面板：surface-1、14pt 圆角、发丝描边；扁平无投影（阴影只给浮起玻璃）。 */
+/** 数据面板：SaltUI Card 承载 surface-1、14pt 圆角与发丝描边；扁平无投影。 */
+@OptIn(UnstableSaltUiApi::class)
 @Composable
 fun QraftCard(
     modifier: Modifier = Modifier,
@@ -108,13 +112,15 @@ fun QraftCard(
 ) {
     val base = modifier
         .clip(Linear.PanelShape)
-        .background(Linear.Surface1)
-        .border(1.dp, Linear.Hairline, Linear.PanelShape)
-    Column(
-        modifier = (if (onClick != null) base.clickable(onClick = onClick) else base)
-            .padding(contentPadding),
-        content = content,
-    )
+        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+    Card(
+        modifier = base,
+        shape = Linear.PanelShape,
+        color = Linear.Surface1,
+        border = BorderStroke(1.dp, Linear.Hairline),
+    ) {
+        Column(Modifier.padding(contentPadding), content = content)
+    }
 }
 
 /** 工具页配置区：统一「配置」微标签 + 行式布局，不额外嵌套卡片。 */
@@ -157,7 +163,7 @@ fun ConfigRow(
     }
 }
 
-/** Linear 风格开关：胶囊轨道 + 圆形滑块；选中为唯一 indigo 强调。 */
+/** 开关委托 Miuix 原生实现：弹性滑块、拖拽与触感反馈随主题主色。 */
 @Composable
 fun Switch(
     checked: Boolean,
@@ -165,24 +171,12 @@ fun Switch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    Box(
-        modifier = modifier
-            .width(42.dp)
-            .height(24.dp)
-            .clip(Linear.CapsuleShape)
-            .background(if (checked) Linear.Accent else Linear.Surface2)
-            .then(if (checked) Modifier else Modifier.border(1.dp, Linear.Hairline, Linear.CapsuleShape))
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(3.dp),
-        contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
-    ) {
-        Box(
-            Modifier
-                .size(18.dp)
-                .clip(Linear.ChipShape)
-                .background(if (checked) Linear.Ink else Linear.Ink3),
-        )
-    }
+    top.yukonga.miuix.kmp.basic.Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = enabled,
+    )
 }
 
 @Composable
