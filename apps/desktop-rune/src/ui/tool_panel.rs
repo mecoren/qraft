@@ -37,7 +37,9 @@ pub fn render(
     };
     let lang = app.lang;
     if crate::tools::documents::is_document_tool(tool_id) {
-        return crate::ui::documents::render(app, state, theme, kit, lang, cx, height, layers);
+        return crate::ui::documents::render(
+            app, state, theme, kit, lang, cx, width, height, layers,
+        );
     }
     let specs: Vec<fields::FieldSpec> = fields::fields(tool_id)
         .into_iter()
@@ -269,6 +271,7 @@ fn choose_file_button(
         .role("button")
         .label(label.to_string())
         .focusable(true)
+        .press_on_return()
         .h(26.0)
         .items_center()
         .gap(6.0)
@@ -384,6 +387,7 @@ fn dropzone(
                 .role("button")
                 .label(bi(lang, "选择文件", "Choose file").to_string())
                 .focusable(true)
+                .press_on_return()
                 .h(26.0)
                 .items_center()
                 .gap(6.0)
@@ -1790,6 +1794,8 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
                     .key(format!("json-doc-close-{index}"))
                     .role("button")
                     .label(bi(lang, "关闭", "Close"))
+                    .focusable(true)
+                    .press_on_return()
                     .size(16.0, 16.0)
                     .center()
                     .radius(3.0)
@@ -3272,6 +3278,7 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &rune::Cx<Qra
             .role("button")
             .label(tab.name.clone())
             .focusable(true)
+            .press_on_return()
             .w_full()
             .h(28.0)
             .min_w(0.0)
@@ -3400,6 +3407,7 @@ fn folder_section(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             .role("button")
             .label(label.clone())
             .focusable(true)
+            .press_on_return()
             .w_full()
             .h(22.0)
             .min_w(0.0)
@@ -3449,6 +3457,7 @@ fn folder_section(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                     .role("button")
                     .label(bi(lang, "关闭文件夹", "Close folder").to_string())
                     .focusable(true)
+                    .press_on_return()
                     .size(14.0, 14.0)
                     .center()
                     .radius(3.0)
@@ -3573,6 +3582,7 @@ fn editor_card(
             .role("button")
             .label(tab.name.clone())
             .focusable(true)
+            .press_on_return()
             .h(24.0)
             .max_w(180.0)
             .min_w(64.0)

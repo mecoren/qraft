@@ -1438,3 +1438,72 @@ fn markdown_workspace_keyboard_shortcuts() {
     });
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn drop_overlay_renders_target_and_clears() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-drop-tests-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.open_tool("json_formatter");
+        state.drag_files_over = true;
+        state.drag_drop_target = Some("markdown_editor");
+    });
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("drop-overlay").is_some(),
+        "drag overlay should render"
+    );
+    assert!(
+        runtime.find("drop-overlay-card").is_some(),
+        "drag overlay card should render"
+    );
+    runtime.update(|state, _| {
+        state.drag_files_over = false;
+        state.drag_drop_target = None;
+    });
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("drop-overlay").is_none(),
+        "drag overlay should clear"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn drop_target_routes_current_tool_or_extension() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-drop2-tests-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut app = app::QraftApp::default();
+    app.open_tool("base64_codec");
+    assert_eq!(
+        app.drop_target_tool(Some(std::path::Path::new("note.md"))),
+        "base64_codec",
+        "current file tool takes precedence"
+    );
+
+    app.open_tool("json_formatter");
+    assert_eq!(
+        app.drop_target_tool(Some(std::path::Path::new("note.md"))),
+        "markdown_editor"
+    );
+    assert_eq!(
+        app.drop_target_tool(Some(std::path::Path::new("doc.pdf"))),
+        "pdf_editor"
+    );
+    assert_eq!(
+        app.drop_target_tool(Some(std::path::Path::new("mystery.bin"))),
+        "text_editor"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

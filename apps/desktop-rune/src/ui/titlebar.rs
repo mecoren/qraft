@@ -108,6 +108,7 @@ pub fn render(
                 .role("button")
                 .label(label)
                 .focusable(true)
+                .press_on_return()
                 .h(24.0)
                 .px(8.0)
                 .center()

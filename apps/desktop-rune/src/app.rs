@@ -215,6 +215,10 @@ pub struct QraftApp {
     pub clipboard_detections: Vec<crate::logic::clipboard_detect::Detection>,
     /// 触发建议的剪贴板原文，打开建议工具时填入输入框。
     pub clipboard_text: String,
+    /// 外部文件拖入窗口悬停中（整窗拖放反馈）。
+    pub drag_files_over: bool,
+    /// 拖入文件将落入的目标工具（由当前工具或扩展名推导）。
+    pub drag_drop_target: Option<&'static str>,
     /// 命令面板当前选中项。
     pub palette_selected: Option<usize>,
     /// 搜索模式：false = 工具，true = 功能（工具 + 设置 + 页面）。
@@ -358,6 +362,8 @@ impl Default for QraftApp {
             handle: None,
             clipboard_detections: Vec::new(),
             clipboard_text: String::new(),
+            drag_files_over: false,
+            drag_drop_target: None,
             palette_selected: None,
             search_feature_mode: true,
             history_confirm: false,
@@ -746,6 +752,21 @@ impl QraftApp {
     /// 刷新当前工具状态（切工具时懒创建）。
     pub fn tool_state(&mut self, tool_id: &'static str) -> &mut ToolState {
         self.tools.ensure(tool_id)
+    }
+
+    /// 外部文件拖入反馈：解析文件将落到的工具（当前文件类工具优先，其次按扩展名路由）。
+    pub fn drop_target_tool(&self, path: Option<&std::path::Path>) -> &'static str {
+        if let Some(tool_id) = self.current_tool
+            && crate::tools::fields::file_picker(tool_id).is_some()
+        {
+            return tool_id;
+        }
+        if let Some(path) = path
+            && let Some(tool_id) = crate::tools::documents::tool_for_path(path)
+        {
+            return tool_id;
+        }
+        "text_editor"
     }
 
     /// 打开文件对话框：按扩展名路由到文本编辑器 / Markdown / PDF / Office。
@@ -2013,6 +2034,7 @@ fn clipboard_bar(
                 .role("button")
                 .label(bi(lang, "忽略", "Dismiss").to_string())
                 .focusable(true)
+                .press_on_return()
                 .size(22.0, 22.0)
                 .center()
                 .radius(6.0)
@@ -2026,6 +2048,60 @@ fn clipboard_bar(
                     12.0,
                     theme.muted_foreground,
                 )),
+        )
+}
+
+/// 整窗文件拖放反馈：拖入窗口时提示将载入/打开的目标工具；inert 确保不拦截 drop。
+fn drop_overlay(app: &QraftApp, theme: &Theme) -> El {
+    let lang = app.lang;
+    let target = app.drag_drop_target.or(app.current_tool);
+    let name = target.and_then(crate::catalog::by_id).map_or_else(
+        || bi(lang, "当前工具", "current tool"),
+        |entry| crate::catalog::name(entry, lang),
+    );
+    let title = if lang.is_zh() {
+        format!("释放以载入 {name}")
+    } else {
+        format!("Drop to open in {name}")
+    };
+    let hint = bi(
+        lang,
+        "文件将打开到对应工具；支持一次拖入多个文件",
+        "Files open in the matching tool; multiple files are supported",
+    );
+    col()
+        .key("drop-overlay")
+        .inert()
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .center()
+        .fill(
+            theme
+                .background
+                .alpha(if theme.light { 0.78 } else { 0.84 }),
+        )
+        .child(
+            col()
+                .key("drop-overlay-card")
+                .w(420.0)
+                .items_center()
+                .gap(8.0)
+                .px(24.0)
+                .py(22.0)
+                .radius(14.0)
+                .fill(theme.card)
+                .border(2.0, theme.primary)
+                .box_shadow(theme.overlay_shadow())
+                .child(glyph(&catalog::icons::Upload, 28.0, theme.primary))
+                .child(rune::text(title).font(ui::title()).color(theme.foreground))
+                .child(
+                    rune::text(hint.to_string())
+                        .font(ui::small())
+                        .color(theme.muted_foreground)
+                        .max_w(360.0)
+                        .wrap(),
+                ),
         )
 }
 
@@ -2190,7 +2266,22 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
                 });
             }
         })
+        .on_drop_hover_within(|app: &mut QraftApp, over, tx| {
+            let target = over.then(|| {
+                tx.drag_paths().and_then(|paths| paths.first()).map_or_else(
+                    || app.drop_target_tool(None),
+                    |path| app.drop_target_tool(Some(path)),
+                )
+            });
+            app.drag_drop_target = target;
+            if app.drag_files_over != over {
+                app.drag_files_over = over;
+                tx.animated();
+            }
+        })
         .on_drop_files(|app: &mut QraftApp, files, _tx| {
+            app.drag_files_over = false;
+            app.drag_drop_target = None;
             let Some(path) = files.first().cloned() else {
                 return;
             };
@@ -2202,16 +2293,17 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
                 } else {
                     app.set_file(tool_id, path);
                 }
-            } else if let Some(tool_id) = crate::tools::documents::tool_for_path(&path) {
+            } else {
+                let tool_id = app.drop_target_tool(Some(&path));
                 app.open_tool(tool_id);
                 app.set_file(tool_id, path);
-            } else {
-                app.open_tool("text_editor");
-                app.set_file("text_editor", path);
             }
         });
 
     let mut overlays = layers;
+    if app.drag_files_over {
+        overlays.push(drop_overlay(app, theme));
+    }
     if let Some(overlay) = app.overlay {
         let element = match overlay {
             Overlay::Settings => ui::settings::render(app, theme, kit, cx, &mut overlays),

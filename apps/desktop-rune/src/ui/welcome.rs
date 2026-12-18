@@ -302,6 +302,7 @@ fn feedback_bar(lang: Lang, theme: &Theme) -> El {
                     "Suggest an idea"
                 })
                 .focusable(true)
+                .press_on_return()
                 .h(28.0)
                 .px(10.0)
                 .center()

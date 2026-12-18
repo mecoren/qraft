@@ -30,6 +30,7 @@ pub fn render(
     kit: &Kit,
     lang: Lang,
     cx: &rune::Cx<QraftApp>,
+    width: f32,
     height: f32,
     layers: &mut Vec<El>,
 ) -> El {
@@ -46,7 +47,7 @@ pub fn render(
     let content = match state.id {
         "pdf_editor" => pdf_body(app, state, theme, kit, lang, cx),
         "office_editor" => office_body(app, state, theme, kit, lang),
-        _ => markdown_body(app, state, theme, kit, lang, height, layers),
+        _ => markdown_body(app, state, theme, kit, lang, width, height, layers),
     };
     page.child(content)
 }
@@ -545,6 +546,7 @@ fn pdf_pages_list(
             .role("button")
             .label((index + 1).to_string())
             .focusable(true)
+            .press_on_return()
             .w_full()
             .h(28.0)
             .items_center()
@@ -882,6 +884,8 @@ fn pdf_overlay_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> 
                         .key(format!("pdf-overlay-del-{index}"))
                         .role("button")
                         .label(bi(lang, "删除标注", "Delete mark"))
+                        .focusable(true)
+                        .press_on_return()
                         .size(16.0, 16.0)
                         .center()
                         .radius(3.0)
@@ -1637,6 +1641,7 @@ fn sheet_body(
             .role("button")
             .label(tab.name.clone())
             .focusable(true)
+            .press_on_return()
             .h(22.0)
             .items_center()
             .px(8.0)
@@ -1876,6 +1881,7 @@ fn slides_body(
             .role("button")
             .label((slide_index + 1).to_string())
             .focusable(true)
+            .press_on_return()
             .w_full()
             .h(28.0)
             .items_center()
@@ -2085,6 +2091,7 @@ fn markdown_body(
     theme: &Theme,
     kit: &Kit,
     lang: Lang,
+    width: f32,
     height: f32,
     layers: &mut Vec<El>,
 ) -> El {
@@ -2128,6 +2135,7 @@ fn markdown_body(
         kit,
         lang,
         layers,
+        width,
         &display_title,
         dirty,
     ));
@@ -2135,7 +2143,7 @@ fn markdown_body(
         page = page.child(error_banner(error, theme));
     }
     page = page.child(
-        markdown_content(app, state, theme, kit, lang, source_height)
+        markdown_content(app, state, theme, kit, lang, width, source_height)
             .grow(1.0)
             .min_h(0.0),
     );
@@ -2456,9 +2464,11 @@ fn markdown_toolbar(
     kit: &Kit,
     lang: Lang,
     layers: &mut Vec<El>,
+    width: f32,
     display_title: &str,
     dirty: bool,
 ) -> El {
+    let compact = markdown_toolbar_compact(width);
     let mut actions = row()
         .flex_wrap()
         .items_center()
@@ -2559,32 +2569,64 @@ fn markdown_toolbar(
             |app| {
                 documents::markdown_wrap(app, "[", "](https://)", bi(app.lang, "链接文字", "text"));
             },
-        ))
-        .child(toolbar_divider(theme))
-        .child(header_button_tx(
-            "md-open",
-            bi(lang, "打开", "Open"),
-            &icons::FolderOpen,
-            true,
-            theme,
-            pick_markdown,
-        ))
-        .child(header_button_tx(
-            "md-save",
-            bi(lang, "保存", "Save"),
-            &icons::Save,
-            true,
-            theme,
-            |app, tx| documents::save_markdown(app, tx, false),
-        ))
-        .child(header_button_tx(
-            "md-save-as",
-            bi(lang, "另存为", "Save as"),
-            &icons::SaveAll,
-            true,
-            theme,
-            |app, tx| documents::save_markdown(app, tx, true),
         ));
+    let open_label = bi(lang, "打开", "Open");
+    let save_label = bi(lang, "保存", "Save");
+    let save_as_label = bi(lang, "另存为", "Save as");
+    let file_actions = if compact {
+        row()
+            .items_center()
+            .gap(2.0)
+            .child(icon_button_tx(
+                "md-open",
+                open_label,
+                &icons::FolderOpen,
+                theme,
+                pick_markdown,
+            ))
+            .child(icon_button_tx(
+                "md-save",
+                save_label,
+                &icons::Save,
+                theme,
+                |app, tx| documents::save_markdown(app, tx, false),
+            ))
+            .child(icon_button_tx(
+                "md-save-as",
+                save_as_label,
+                &icons::SaveAll,
+                theme,
+                |app, tx| documents::save_markdown(app, tx, true),
+            ))
+    } else {
+        row()
+            .items_center()
+            .gap(2.0)
+            .child(header_button_tx(
+                "md-open",
+                open_label,
+                &icons::FolderOpen,
+                true,
+                theme,
+                pick_markdown,
+            ))
+            .child(header_button_tx(
+                "md-save",
+                save_label,
+                &icons::Save,
+                true,
+                theme,
+                |app, tx| documents::save_markdown(app, tx, false),
+            ))
+            .child(header_button_tx(
+                "md-save-as",
+                save_as_label,
+                &icons::SaveAll,
+                true,
+                theme,
+                |app, tx| documents::save_markdown(app, tx, true),
+            ))
+    };
 
     let mode_labels = [
         bi(lang, "源码", "Source"),
@@ -2656,7 +2698,8 @@ fn markdown_toolbar(
         documents::toggle_markdown_outline,
     );
     let controls = row()
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
         .items_center()
         .gap(6.0)
         .child(view_control)
@@ -2670,7 +2713,7 @@ fn markdown_toolbar(
             rune::text(path_text.clone())
                 .font(ui::small())
                 .color(theme.muted_foreground)
-                .max_w(220.0)
+                .max_w(if compact { 140.0 } else { 220.0 })
                 .truncate()
                 .help_when_truncated(path_text),
         );
@@ -2679,7 +2722,7 @@ fn markdown_toolbar(
             rune::text(display_title.to_string())
                 .font(ui::small())
                 .color(theme.muted_foreground)
-                .max_w(180.0)
+                .max_w(if compact { 110.0 } else { 180.0 })
                 .truncate(),
         );
     }
@@ -2713,9 +2756,16 @@ fn markdown_toolbar(
                 .w_full()
                 .min_h(30.0)
                 .items_center()
+                .gap(6.0)
                 .px(8.0)
-                .child(controls),
+                .child(controls)
+                .child(file_actions),
         )
+}
+
+/// 内容列宽度低于此值时 Markdown 工具条的文件动作收成纯图标，保持两行稳定高度。
+const fn markdown_toolbar_compact(content_width: f32) -> bool {
+    content_width < 620.0
 }
 
 /// 带选中态填充的紧凑图标开关按钮（大纲显隐等）。
@@ -2764,6 +2814,7 @@ fn markdown_content(
     theme: &Theme,
     kit: &Kit,
     lang: Lang,
+    width: f32,
     source_height: f32,
 ) -> El {
     let active = state
@@ -2772,12 +2823,13 @@ fn markdown_content(
     let display_title = documents::markdown_tab_display_title(state, active);
     let source = markdown_source_pane(app, state, theme, kit, lang, &display_title, source_height);
     let preview = markdown_preview_pane(state, theme, kit, lang);
+    let split_min = if width < 760.0 { 180.0 } else { 320.0 };
     let main = match state.markdown_view_mode {
         documents::MarkdownViewMode::Edit => source,
         documents::MarkdownViewMode::Preview => preview,
         documents::MarkdownViewMode::Split => SplitPane::horizontal(0.5, source, preview)
             .key("markdown-split")
-            .min_sizes(320.0, 320.0)
+            .min_sizes(split_min, split_min)
             .divider_width(1.0)
             .divider_color(theme.border)
             .build(kit)
@@ -2789,9 +2841,14 @@ fn markdown_content(
         return main;
     }
     let outline = markdown_outline_pane(state, theme, kit, lang);
-    SplitPane::horizontal(0.18, outline, main)
+    let (ratio, outline_min, main_min) = if width < 760.0 {
+        (0.24, 148.0, 300.0)
+    } else {
+        (0.18, 176.0, 360.0)
+    };
+    SplitPane::horizontal(ratio, outline, main)
         .key("markdown-outline-split")
-        .min_sizes(176.0, 360.0)
+        .min_sizes(outline_min, main_min)
         .divider_width(1.0)
         .divider_color(theme.border)
         .build(kit)
@@ -3321,6 +3378,7 @@ fn header_button(
         .role("button")
         .label(label.to_string())
         .focusable(enabled)
+        .press_on_return()
         .h(24.0)
         .items_center()
         .gap(6.0)
@@ -3366,6 +3424,7 @@ fn header_button_tx(
         .role("button")
         .label(label.to_string())
         .focusable(enabled)
+        .press_on_return()
         .h(24.0)
         .items_center()
         .gap(6.0)
@@ -3410,6 +3469,7 @@ fn markdown_action(
         .role("button")
         .label(label.to_string())
         .focusable(true)
+        .press_on_return()
         .size(26.0, 26.0)
         .center()
         .radius(6.0)
@@ -3432,6 +3492,7 @@ fn icon_button_tx(
         .role("button")
         .label(label.to_string())
         .focusable(true)
+        .press_on_return()
         .size(22.0, 20.0)
         .center()
         .radius(6.0)
@@ -3657,5 +3718,21 @@ mod tests {
     fn fit_display_rejects_empty_geometry() {
         assert_eq!(fit_display(0.0, 100.0, 612.0, 792.0), (0.0, 0.0, 0.0, 0.0));
         assert_eq!(fit_display(100.0, 100.0, 0.0, 792.0), (0.0, 0.0, 0.0, 0.0));
+    }
+}
+
+#[cfg(test)]
+mod responsive_tests {
+    use super::markdown_toolbar_compact;
+
+    #[test]
+    fn compact_threshold_matches_narrow_windows() {
+        assert!(markdown_toolbar_compact(576.0), "800px window with sidebar");
+        assert!(markdown_toolbar_compact(619.0));
+        assert!(!markdown_toolbar_compact(620.0));
+        assert!(
+            !markdown_toolbar_compact(676.0),
+            "900px window with sidebar"
+        );
     }
 }
