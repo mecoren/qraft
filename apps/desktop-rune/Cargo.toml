@@ -22,7 +22,7 @@ members = ["."]
 
 [dependencies]
 # Rune is pre-release: the workspace keeps one pinned local snapshot (upstream dev
-# 3132d20). 关闭默认特性里的 embedded-fonts（Inter 三档约 1.25 MB）：本壳在启动时
+# 5b19093e). 关闭默认特性里的 embedded-fonts（Inter 三档约 1.25 MB）：本壳在启动时
 # 注入系统字体栈（Segoe UI Variable Text / Microsoft YaHei UI / Cascadia Code），
 # 不依赖内嵌回退字体。其余默认特性按实际使用裁剪：不启用媒体/视频播放、PDF 预览、
 # 拼写检查与 web-browser（本壳自行解码图片与 PDF，编辑器不经 rune-spell）；
@@ -57,14 +57,19 @@ rune = { path = "../../../.refs/rune/crates/rune", default-features = false, fea
     "webp",
     "x11",
 ] }
-# rune-kit 仅启用实际使用的组件：syntax + code-editor（编辑器）、markdown/mermaid/math；
-# 不引入 studio 里未用到的 chart / node-graph / timeline / media-viewer 等控件。
+# rune-kit 仅启用实际使用的组件：syntax + code-editor（编辑器）、markdown/mermaid/math，
+# 以及新快照按控件拆分的 menu（标题栏菜单/右键菜单）、shell-layout（SplitPane）、
+# extra-widgets（快捷键录制器等）；不引入 studio 里未用到的 chart / node-graph / timeline /
+# media-viewer / table 等控件。
 rune-kit = { path = "../../../.refs/rune/crates/rune-kit", default-features = false, features = [
     "syntax",
     "code-editor",
     "markdown",
     "mermaid",
     "math",
+    "menu",
+    "shell-layout",
+    "extra-widgets",
 ] }
 # Same Rust tool engine the Tauri/GPUI shells call for backend tools.
 qraft-core = { path = "../../crates/qraft-core" }

@@ -48,7 +48,7 @@ Qraft 桌面版，使用 [Rune](https://github.com/anomalyco/rune) + rune-kit �
 
 ## 构建
 
-Rune 为预发布框架，本包固定到上游 `dev` 的 `3132d20358bb472e16cd4ce6f7a41a72ddcb7f39` 快照（2026-12-18 21:30 +1100）：`Cargo.toml`
+Rune 为预发布框架，本包固定到上游 `dev` 的 `5b19093eb4c7c196b6424f0d7f48ce988204bdcc` 快照（2026-12-19 02:24 +1100）：`Cargo.toml`
 指向仓库同级的 `.refs/rune`，CI/新机器用 `scripts/fetch-rune-snapshot.sh` 按该 commit 浅克隆。
 新快照的 GPU/窗口/布局/SVG 已收归第一方 crate（无 vendored 依赖补丁），`Cargo.toml` 只保留
 `sqlformat` 本地补丁；`Cargo.lock` 与快照 `Cargo.lock` 指纹一起入档保证可复现。
@@ -65,8 +65,9 @@ libdeflater 设置了 `CFLAGS=/std:c11`（VS 2026 必需）。
 `embedded-fonts`（启动时注入系统字体栈 Segoe UI Variable Text / Microsoft YaHei UI / Cascadia Code，
 不携带约 1.25 MB 的内嵌 Inter 回退字体），也不启用未使用的媒体/视频播放、PDF 预览、拼写检查与
 `web-browser`；保留 `text-full` 完整文本栈以及 `retained-paint` / `partial-damage` 跨帧复用与局部
-重绘优化；rune-kit 仅启用 `syntax` / `code-editor` / `markdown` / `mermaid` / `math`
-（不编入 chart / node-graph / timeline 等 studio 控件）。去字体后的 headless welcome 为
+重绘优化；rune-kit 仅启用 `syntax` / `code-editor` / `markdown` / `mermaid` / `math` 以及新快照
+按控件拆分的 `menu`（标题栏/右键菜单）/ `shell-layout`（SplitPane）/ `extra-widgets`（快捷键录制器等）
+（不编入 chart / node-graph / timeline / table 等 studio 控件）。去字体后的 headless welcome 为
 445 布局节点 / 560 字形（2026-12-18 实测）；`Cargo.lock` 5210 行，与快照 `Cargo.lock`
 （sha256 `961b066deeb73cb999a69833c4bbecbbdf93cf929bd321950cdd88841dab8012`）指纹一起入档保证可复现。release profile 使用 fat LTO 以满足便携 zip 体积预算。
 
