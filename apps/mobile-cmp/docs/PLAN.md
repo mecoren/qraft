@@ -8,14 +8,14 @@
 
 | 节点 | 交付物 | 验收条件 | 预估 | 状态 |
 | --- | --- | --- | --- | --- |
-| M0 基线与计划 | 独立 worktree/分支 `feat/mobile-cmp-v1.3`；1.3.0 计划与账本；依赖版本复核 | 计划落档，基线单测通过 | 0.2h | 🔄 |
-| M1 密钥与证书收口 | 支持 EC SEC1 私钥、口令加密 PKCS#8 / 传统加密 PEM、PKCS#7 证书链；证书增加 SAN/KeyUsage/CA/有效期与链数量；UI 口令输入 | 新增 JVM 单测全绿；UI 编译通过 | 2h | ⏳ |
-| M2 文本编辑器升级 | 纯 Kotlin 语法高亮引擎（JSON/XML/Kotlin/JS/SQL/Markdown）；全高可滚动编辑区、语言切换、查找替换、打开/另存/草稿 | 高亮与替换单测全绿；长文可完整滚动编辑 | 2.5h | ⏳ |
-| M3 图像管线修复与增强 | JPEG EXIF 方向校正；转换器尺寸档位/质量/无损 WebP/透明转 JPEG 白底；PNG 压缩保留分辨率并显示尺寸；重活后台执行 | 方向解析与图像往返单测全绿；大图不阻塞主线程 | 2h | ⏳ |
-| M4 Office 能力升级 | XLSX 多工作表/表名/公式、DOCX 表格与标题结构、PPTX 备注；多表导出 | 解析/导出单测全绿 | 2.5h | ⏳ |
-| M5 工具正确性与能力 | JSON TypeScript 联合/可选字段；JSONPath 通配与过滤；Cron 宏；OTP HOTP 校验与 otpauth 解析；Timestamp 自动单位；Hash CRC32 大小写；Markdown 大纲与代码复制 | 新增引擎单测全绿 | 2h | ⏳ |
-| M6 交互/动效/性能 | 搜索保留底栏；复制反馈；清空/重置确认弹窗；收藏/最近快捷取消；本地化无障碍；大屏限宽居中；重计算协程防抖后台化 | 单元测试与 Debug 构建通过；模拟器主路径核对 | 2.5h | ⏳ |
-| M7 1.3.0 发布交付 | 版本 1.3.0/4；CHANGELOG/App 更新日志/README/PARITY/PERF/RELEASE 同步；签名 APK/AAB；模拟器走查与性能采样 | `check.sh` ×2、`release.sh`、`verify-release.sh` ×2、模拟器安装启动通过 | 2h | ⏳ |
+| M0 基线与计划 | 独立 worktree/分支 `feat/mobile-cmp-v1.3`；1.3.0 计划与账本；依赖版本复核 | 计划落档，基线单测通过 | 0.2h | ✅ |
+| M1 密钥与证书收口 | 支持 EC SEC1 私钥、口令加密 PKCS#8 / 传统加密 PEM、PKCS#7 证书链；证书增加 SAN/KeyUsage/CA/有效期与链数量；UI 口令输入 | 新增 JVM 单测全绿；UI 编译通过 | 2h | ✅ |
+| M2 文本编辑器升级 | 纯 Kotlin 语法高亮引擎（JSON/XML/Kotlin/JS/SQL/Markdown）；全高可滚动编辑区、语言切换、查找替换、打开/另存/草稿 | 高亮与替换单测全绿；长文可完整滚动编辑 | 2.5h | ✅ |
+| M3 图像管线修复与增强 | JPEG EXIF 方向校正；转换器尺寸档位/质量/无损 WebP/透明转 JPEG 白底；PNG 压缩保留分辨率并显示尺寸；重活后台执行 | 方向解析与图像往返单测全绿；大图不阻塞主线程 | 2h | ✅ |
+| M4 Office 能力升级 | XLSX 多工作表/表名/公式、DOCX 表格与标题结构、PPTX 备注；多表导出 | 解析/导出单测全绿 | 2.5h | ✅ |
+| M5 工具正确性与能力 | JSON TypeScript 联合/可选字段；JSONPath 通配与过滤；Cron 宏；OTP HOTP 校验与 otpauth 解析；Timestamp 自动单位；Hash CRC32 大小写；Markdown 大纲与代码复制 | 新增引擎单测全绿 | 2h | ✅ |
+| M6 交互/动效/性能 | 搜索保留底栏；复制反馈；清空/重置确认弹窗；收藏/最近快捷取消；本地化无障碍；大屏限宽居中；重计算协程防抖后台化 | 单元测试与 Debug 构建通过；模拟器主路径核对 | 2.5h | ✅ |
+| M7 1.3.0 发布交付 | 版本 1.3.0/4；CHANGELOG/App 更新日志/README/PARITY/PERF/RELEASE 同步；签名 APK/AAB；模拟器走查与性能采样 | `check.sh` ×2、`release.sh`、`verify-release.sh` ×2、模拟器安装启动通过 | 2h | 🔄 |
 
 ## 1.2.0 迭代计划（2026-12-19）
 

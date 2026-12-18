@@ -2,6 +2,42 @@
 
 遵循 Keep a Changelog，版本号与 `version.properties` 同步。
 
+## [1.3.0] - 2026-12-19
+
+在 1.2.0 基础上完成密钥/证书、文本编辑器、图像管线、Office 与交互性能的第二轮质量收口，并修复多项与桌面端的数据互通和状态一致性问题。
+
+### Added
+
+- 密钥与证书：支持 EC SEC1、口令加密 PKCS#8 与传统加密 PEM 私钥（BouncyCastle 1.87/bcpkix），证书解析支持 SAN、KeyUsage、CA、证书链数量与 PKCS#7 证书包；公钥页新增口令输入。
+- 文本编辑器：新增纯 Kotlin 语法高亮引擎（JSON/XML/Kotlin/JavaScript/SQL/Markdown/YAML/TOML 与自动识别）、全高可滚动编辑区、语言切换、查找替换与匹配计数；编辑区不再截断长文；草稿与持久化 SAF URI 可靠保存。
+- 图像管线：解码按 EXIF Orientation 自动校正；图片转换器新增 100%/75%/50% 尺寸、无损/有损 WebP、质量档位、透明图转 JPEG 白底与后台编码；PNG 压缩保留原始分辨率并展示输出尺寸，超限显式报错而非静默降采样；元数据/QR/色盲模拟后台执行。
+- Office：XLSX 支持多工作表名称、公式单元格展示与多表导出；DOCX 提取表格与制表符结构；PPTX 提取标题占位符、正文、备注与图片数；ZIP 增加条目/单文件/总解压上限。
+- 工具能力：JSON TypeScript 支持数组字段合并/可选属性/联合类型/特殊键名与根数组；JSONPath 支持切片、过滤与通配；Cron 支持 `@daily`/`@hourly` 等宏；OTP 支持 7 位码、常量时间校验、HOTP 校验与 `otpauth://` 解析；Timestamp 自动识别秒/毫秒/微秒/纳秒并修正初始值；颜色支持 CSS 空格语法与 HSV/CMYK 输入；IPv4 支持掩码形式并拒绝前导零；BasicAuth/JWT 严格校验；Markdown 预览新增大纲跳转、代码块复制与正则预编译；重复行检测展示分组；文本统计补齐全量指标。
+- 交互与性能：重计算（格式化、文本处理/比较、Markdown HTML、Cron、Hash、Regex）移至后台线程并防抖；复制操作显示“已复制”反馈；清空最近/恢复收藏增加确认弹窗；收藏页可快捷取消收藏；大屏内容限宽居中。
+
+### Fixed
+
+- AES 密文信封改为与桌面端 WebCrypto 兼容的 `base64(iv(12)+[salt(16)]+ciphertext+tag)`，使用纯 Kotlin PBKDF2-HMAC-SHA256（UTF-8 口令）并支持 64 位 hex / 32 字节 Base64 原始密钥。
+- 切换明暗主题不再通过 `key(dark)` 重建内容树，工具输入、滚动与编辑状态不再丢失。
+- 搜索期间底栏保持可见，切换标签或进入设置会清理查询；搜索时不再被隐藏的分类筛选器影响结果。
+- 修复 PDF 页面控制栏挤压导出按钮、渲染失败时永久“渲染中”、页数无效仍可翻页以及加载阻塞主线程的问题。
+- 修复视频转 GIF 修改宽度/帧率后结果卡仍显示旧帧率、默认时长文案不一致的问题。
+- 修复 Hash 结果切换大写时 CRC32 未同步大写、BasicAuth 解码密码含冒号/换行时被二次拆分、JWT 校验不检查 `alg`、NanoID/Password/ULID 初始状态与选项不一致、Password 选项变化不自动刷新等问题。
+- 输入控件关闭自动纠错/自动大写并区分密码键盘；下拉选项/底栏/卡片/按钮补齐可访问性 role 与选中语义；Primary 按钮前景色改用 OnAccent 提升亮色对比度。
+- 修复图片元数据解析截断 BMP/WebP 时的越界崩溃并补充边界测试。
+
+### Changed
+
+- 版本升至 1.3.0，versionCode 4；单元测试 58 → 83 项，新增密钥格式、语法高亮、图像方向/截断、Office 多表/表格/备注、工具正确性等用例。
+- 依赖 BouncyCastle 升级至 1.87 并新增 `bcpkix-jdk18on`；打包排除 BouncyCastle 的 META-INF 重复资源。
+- `docs/PLAN.md`、`docs/PARITY.md`、`docs/PERF.md`、`docs/RELEASE.md` 与 README 同步至 1.3.0。
+
+### Known limitations
+
+- 仓库内无 Flutter 工程，无法进行 1:1 像素对照或同机 Flutter 性能 A/B；基线仍为桌面端目录与 Miuix/SaltUI 规范。
+- 仅配置并验证 Android 目标（minSdk 24 / targetSdk 37）；iOS/桌面目标未在当前 Windows 环境构建。
+- 重型能力边界保持如实登记：PDF 表单填写/批注、Office 分页版式还原、Markdown Mermaid/KaTeX、SQL/YAML/TOML 完整 AST、PNG 与 pngquant/OxiPNG 等价度、IP 归属地（本地优先不联网）等仍为后续版本目标。
+
 ## [1.2.0] - 2026-12-19
 
 在 1.1.0 基础上收口工具能力、修复格式解析边界，并把发版流程升级为带说明与清单的可追溯门禁。
