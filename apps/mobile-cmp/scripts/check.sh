@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-GRADLE="${GRADLE_CMD:-./gradlew}"
+source "$ROOT/scripts/gradle-env.sh"
 
 "$GRADLE" :composeApp:testDebugUnitTest :composeApp:assembleDebug --console=plain
 

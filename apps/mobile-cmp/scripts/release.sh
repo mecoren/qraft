@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-GRADLE="${GRADLE_CMD:-./gradlew}"
+source "$ROOT/scripts/gradle-env.sh"
 
 VERSION="$(grep '^versionName=' version.properties | cut -d= -f2)"
 CODE="$(grep '^versionCode=' version.properties | cut -d= -f2)"
@@ -35,8 +35,13 @@ cp "composeApp/build/outputs/bundle/release/composeApp-release.aab" "$OUT/Qraft-
 )
 
 echo
-echo "== 产物"
-ls -lh "$OUT"
+echo "== 产物校验"
+bash "$ROOT/scripts/verify-release.sh" "$OUT"
+
 echo
 echo "versionName=${VERSION} versionCode=${CODE}"
+
+echo
+echo "== 产物"
+ls -lh "$OUT"
 echo "校验和：" && cat "$OUT/SHA256SUMS"

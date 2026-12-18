@@ -68,6 +68,15 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" "platform-tools"
 
+      - name: Verify tag matches version.properties
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          FILE_VERSION="$(grep '^versionName=' version.properties | cut -d= -f2)"
+          test "$TAG_VERSION" = "$FILE_VERSION" || {
+            echo "tag $GITHUB_REF_NAME 与 version.properties ($FILE_VERSION) 不一致" >&2
+            exit 1
+          }
+
       - name: Decode signing material
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
