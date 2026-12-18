@@ -1629,3 +1629,48 @@ fn launch_args_forward_relative_file_and_clipboard_tool_gate() {
     assert_eq!(app.clipboard_image_tool(), None);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn search_field_index_per_file_replace_and_pagination_reset() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-search2-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut app = app::QraftApp {
+        prefs: crate::prefs::Prefs::default(),
+        ..app::QraftApp::default()
+    };
+    let field_hits = crate::ui::search::collect_hits(&app, "忽略大小写", true);
+    assert!(field_hits.iter().any(|hit| {
+        hit.label == "忽略大小写"
+            && hit
+                .description
+                .as_deref()
+                .is_some_and(|desc| desc.contains("文本比较"))
+    }));
+
+    app.open_tool("text_editor");
+    app.editor.tabs.clear();
+    app.editor.active = 0;
+    app.editor.restored = true;
+    crate::tools::editor::new_tab(&mut app);
+    app.tool_state("text_editor").input = rune::TextEdit::new("alpha alpha");
+    crate::tools::editor::new_tab(&mut app);
+    app.tool_state("text_editor").input = rune::TextEdit::new("alpha beta");
+    let tab0 = app.editor.tabs[0].id;
+    let tab1 = app.editor.tabs[1].id;
+    app.search_query = rune::TextEdit::new("alpha");
+    app.search_feature_mode = false;
+    app.search_options.replace = rune::TextEdit::new("Z");
+    assert_eq!(crate::ui::search::search_hits(&app).len(), 2);
+    assert_eq!(crate::ui::search::replace_in_tab(&mut app, tab0), 2);
+    assert_eq!(app.editor.tabs[0].text, "Z Z");
+    assert_eq!(app.tool_state("text_editor").input.text, "alpha beta");
+    assert_eq!(crate::ui::search::replace_in_tab(&mut app, tab1), 1);
+    assert_eq!(app.tool_state("text_editor").input.text, "Z beta");
+
+    app.search_page = 2;
+    app.open_overlay(app::Overlay::Search);
+    assert_eq!(app.search_page, 0);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -223,6 +223,8 @@ pub struct QraftApp {
     pub palette_selected: Option<usize>,
     /// 搜索模式：false = 工具，true = 功能（工具 + 设置 + 页面）。
     pub search_feature_mode: bool,
+    /// 文本搜索当前页（每页 50 条命中）。
+    pub search_page: usize,
     /// 历史页清空确认。
     pub history_confirm: bool,
     /// 设置页「从 Tauri/GPUI 导入」二次确认。
@@ -366,6 +368,7 @@ impl Default for QraftApp {
             drag_drop_target: None,
             palette_selected: None,
             search_feature_mode: true,
+            search_page: 0,
             history_confirm: false,
             import_confirm: false,
             history_rows: Vec::new(),
@@ -636,6 +639,7 @@ impl QraftApp {
         };
         if overlay == Overlay::Search {
             self.search_query = TextEdit::new("");
+            self.search_page = 0;
         } else if overlay == Overlay::Palette {
             self.palette_query = TextEdit::new("");
         } else if overlay == Overlay::About {
