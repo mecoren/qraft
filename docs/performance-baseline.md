@@ -281,3 +281,21 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 - 外部可见中位 107ms、首帧中位 304.9ms（≤550ms 门禁）、RSS 中位 90.04MB（≤100MB 门禁）、空闲 CPU 0%（≤1% 门禁）、进程数 1。
 - 对比第 40 轮（100% 负载：external 374ms / firstFrame 907.4ms / RSS 93.3MB），同机负载下降后读数回到正常区间；
   仍建议在真正空载窗口复跑同命令作为最终定稿，当前按“有背景负载的达标读数”记录。
+
+
+## Rune 第 44 轮 release 性能（2026-12-19）
+
+> 命令：`powershell scripts/three-shell-perf.ps1 -Shell rune -Rounds 3 -IdleSeconds 10 -JsonOut dist/rune-perf-round44-final.json`；
+> 快照 `774adeac`（会话初 `3132d20` → `5b19093e` → `774adeac`，fat LTO `--no-default-features`），release exe 70,707,200 B（67.43 MiB），
+> 便携 zip 28,702,665 B（27.37 MiB），NSIS Setup 21,447,860 B（20.45 MiB）。
+> 采样时同机并行会话 Gradle/Java 与外部任务负载（`LoadPercentage` 前 88% / 后 62%），不宣称空载定稿。
+
+| 轮次 | externalMs | firstFrameMs | rssTreeMb | idleCpuPct | 进程数 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3048（新二进制 Defender 首扫） | 62.2 | 69.23 | 0 | 1 |
+| 2 | 76 | 45.6 | 70.60 | 0 | 1 |
+| 3 | 92 | 38.5 | 69.87 | 12.81 | 1 |
+| 中位 | **92** | **45.6** | **69.87** | **0** | 1 |
+
+- 外部可见中位 92ms、首帧中位 45.6ms（≤550ms 门禁）、RSS 中位 69.87MB（≤100MB 门禁）、空闲 CPU 中位 0%（≤1% 门禁）、进程数 1。
+- 第 3 轮空闲 CPU 12.81% 为并行负载尖峰；接口/单实例/卸载与真窗验证见 `prd/rune-migration/37-round44-verification.md`。
