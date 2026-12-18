@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,6 +38,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,9 +52,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.documentfile.provider.DocumentFile
 import cn.wait.qraft.mobile.core.Strings
+import cn.wait.qraft.mobile.core.engines.CodeLanguage
 import cn.wait.qraft.mobile.core.engines.FolderContentSearch
 import cn.wait.qraft.mobile.core.engines.PdfInspection
 import cn.wait.qraft.mobile.core.engines.PdfInspector
+import cn.wait.qraft.mobile.core.engines.SyntaxHighlighter
+import cn.wait.qraft.mobile.ui.components.HighlightedCodeArea
+import cn.wait.qraft.mobile.ui.components.LinearInput
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QIcon
 import cn.wait.qraft.mobile.ui.components.QIconKind
@@ -68,24 +74,37 @@ import kotlinx.serialization.json.Json
 import top.yukonga.miuix.kmp.basic.Text
 
 @Serializable
-private data class DraftTab(val title: String, val content: String, val uri: String? = null)
+private data class DraftTab(
+    val id: String = "",
+    val title: String,
+    val content: String,
+    val uri: String? = null,
+)
 
 private val draftsJson = Json
+private const val MAX_DRAFT_CHARS = 2_000_000
+
+private fun newTabId(): String = java.util.UUID.randomUUID().toString().take(12)
 
 private fun loadDrafts(context: Context): List<DraftTab> {
     val raw = context.getSharedPreferences("qraft_mobile", Context.MODE_PRIVATE)
         .getString("editor.drafts", null) ?: return emptyList()
-    return runCatching { draftsJson.decodeFromString(ListSerializer(DraftTab.serializer()), raw) }
-        .getOrDefault(emptyList())
+    return runCatching {
+        draftsJson.decodeFromString(ListSerializer(DraftTab.serializer()), raw)
+            .map { it.copy(id = it.id.ifEmpty { newTabId() }) }
+    }.getOrDefault(emptyList())
 }
 
 private fun saveDrafts(context: Context, tabs: List<DraftTab>) {
-    val raw = draftsJson.encodeToString(ListSerializer(DraftTab.serializer()), tabs)
+    val bounded = tabs.map { it.copy(content = it.content.take(MAX_DRAFT_CHARS)) }
+    val raw = runCatching { draftsJson.encodeToString(ListSerializer(DraftTab.serializer()), bounded) }
+        .getOrNull() ?: return
     context.getSharedPreferences("qraft_mobile", Context.MODE_PRIVATE).edit()
         .putString("editor.drafts", raw).apply()
 }
 
 private data class EditorTab(
+    val id: String,
     val title: String,
     val content: String,
     val uri: String? = null,
@@ -93,58 +112,136 @@ private data class EditorTab(
 
 @Composable
 fun TextEditorToolScreenImpl(strings: Strings) {
-    val context = LocalContext.current
-    val initial = remember { loadDrafts(context).ifEmpty { listOf(DraftTab(strings.t("未命名", "Untitled"), "")) } }
-    val tabs = remember { mutableStateListOf<EditorTab>().apply { addAll(initial.map { EditorTab(it.title, it.content, it.uri) }) } }
-    var active by remember { mutableStateOf(0) }
-    var message by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    val open = rememberOpenFile(onError = { message = it.message }) { file ->
-        if (file != null) {
-            val text = file.bytes.decodeToString(throwOnInvalidSequence = false)
-            tabs.add(EditorTab(file.name, text))
-            active = tabs.lastIndex
+    val appContext = LocalContext.current.applicationContext
+    val initial = remember {
+        loadDrafts(appContext).ifEmpty { listOf(DraftTab(newTabId(), strings.t("未命名", "Untitled"), "")) }
+    }
+    val tabs = remember {
+        mutableStateListOf<EditorTab>().apply {
+            addAll(initial.map { EditorTab(it.id.ifEmpty { newTabId() }, it.title, it.content, it.uri) })
         }
     }
-    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        if (uri != null) {
-            val index = active
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use {
-                    it.write(tabs[index].content.encodeToByteArray())
-                } ?: error("无法写入")
-            }.onSuccess {
+    var active by remember { mutableStateOf(0) }
+    var languageChoice by remember { mutableStateOf(0) }
+    var showFind by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var replaceText by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf<String?>(null) }
+    var saveTargetId by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val latestTabs = rememberUpdatedState(tabs.toList())
+
+    DisposableEffect(Unit) {
+        onDispose {
+            val snapshot = latestTabs.value.map { DraftTab(it.id, it.title, it.content, it.uri) }
+            saveDrafts(appContext, snapshot)
+        }
+    }
+
+    val open = rememberOpenFile(
+        onError = { message = it.message ?: strings.t("打开失败", "Open failed") },
+        persistable = true,
+    ) { file ->
+        if (file != null) {
+            val text = file.bytes.decodeToString(throwOnInvalidSequence = false)
+            val existing = file.uri?.let { uri -> tabs.indexOfFirst { it.uri == uri } } ?: -1
+            if (existing >= 0) {
+                tabs[existing] = tabs[existing].copy(content = text)
+                active = existing
+            } else {
+                tabs.add(EditorTab(newTabId(), file.name, text, file.uri))
+                active = tabs.lastIndex
+            }
+            message = null
+        }
+    }
+    val saveAs = rememberSaveDocumentFile { uri ->
+        if (uri == null) {
+            message = strings.t("已取消保存", "Save cancelled")
+        } else {
+            val index = tabs.indexOfFirst { it.id == saveTargetId }
+            if (index >= 0) {
                 tabs[index] = tabs[index].copy(uri = uri.toString())
                 message = strings.t("已保存", "Saved")
-            }.onFailure { message = it.message }
+            }
         }
     }
 
     LaunchedEffect(tabs.toList()) {
-        delay(500)
-        saveDrafts(context, tabs.map { DraftTab(it.title, it.content, it.uri) })
+        delay(300)
+        val snapshot = tabs.map { DraftTab(it.id, it.title, it.content, it.uri) }
+        withContext(Dispatchers.IO) { saveDrafts(appContext, snapshot) }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = Linear.Gutter)) {
+    val safeActive = active.coerceIn(0, tabs.lastIndex.coerceAtLeast(0))
+    val activeTab = tabs[safeActive]
+    val activeContent = activeTab.content
+    val languageChoices: List<CodeLanguage?> = listOf(null) + CodeLanguage.entries
+    val safeLanguageChoice = languageChoice.coerceIn(0, languageChoices.lastIndex)
+    val language = remember(activeTab.title, activeContent, safeLanguageChoice) {
+        languageChoices[safeLanguageChoice] ?: SyntaxHighlighter.detectLanguage(activeTab.title, activeContent)
+    }
+    val matchCount = remember(activeContent, findQuery) {
+        SyntaxHighlighter.countMatches(activeContent, findQuery)
+    }
+    val statText = remember(activeContent) {
+        val lines = if (activeContent.isEmpty()) 0 else activeContent.count { it == '\n' } + 1
+        activeContent.length to lines
+    }
+
+    fun addTab() {
+        tabs.add(EditorTab(newTabId(), strings.t("未命名", "Untitled"), ""))
+        active = tabs.lastIndex
+        message = null
+    }
+
+    fun saveTab() {
+        val tab = tabs[safeActive]
+        if (tab.uri != null) {
+            val id = tab.id
+            val content = tab.content
+            val uri = tab.uri
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        appContext.contentResolver.openOutputStream(Uri.parse(uri))?.use {
+                            it.write(content.encodeToByteArray())
+                        } ?: error("无法写入")
+                    }.isSuccess
+                }
+                val index = tabs.indexOfFirst { it.id == id }
+                if (index >= 0) {
+                    message = if (ok) strings.t("已保存", "Saved") else strings.t("保存失败", "Save failed")
+                }
+            }
+        } else {
+            saveTargetId = tab.id
+            val name = if ('.' in tab.title) tab.title else "${tab.title}.txt"
+            saveAs(name, "text/plain", tab.content.encodeToByteArray())
+        }
+    }
+
+    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = Linear.Gutter)) {
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             tabs.forEachIndexed { index, tab ->
+                val selected = index == safeActive
                 Row(
                     modifier = Modifier
                         .clip(Linear.ChipShape)
-                        .background(if (index == active) Linear.Surface2 else androidx.compose.ui.graphics.Color.Transparent)
-                        .border(1.dp, if (index == active) Linear.HairlineStrong else Linear.Hairline, Linear.ChipShape)
+                        .background(if (selected) Linear.Surface2 else androidx.compose.ui.graphics.Color.Transparent)
+                        .border(1.dp, if (selected) Linear.HairlineStrong else Linear.Hairline, Linear.ChipShape)
                         .clickable { active = index }
-                        .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = tab.title,
                         style = Linear.Meta,
-                        color = if (index == active) Linear.Ink else Linear.Ink2,
+                        color = if (selected) Linear.Ink else Linear.Ink2,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.width(96.dp),
@@ -152,15 +249,20 @@ fun TextEditorToolScreenImpl(strings: Strings) {
                     if (tabs.size > 1) {
                         QIcon(
                             kind = QIconKind.Close,
-                            tint = if (index == active) Linear.Ink else Linear.Ink2,
+                            tint = if (selected) Linear.Ink else Linear.Ink2,
                             size = 14.dp,
                             modifier = Modifier
                                 .clip(Linear.ChipShape)
                                 .clickable {
+                                    val wasActive = index == safeActive
                                     tabs.removeAt(index)
-                                    active = active.coerceAtMost(tabs.lastIndex)
+                                    active = when {
+                                        wasActive -> index.coerceAtMost(tabs.lastIndex)
+                                        index < safeActive -> safeActive - 1
+                                        else -> safeActive
+                                    }
                                 }
-                                .padding(4.dp),
+                                .padding(6.dp),
                         )
                     }
                 }
@@ -173,51 +275,127 @@ fun TextEditorToolScreenImpl(strings: Strings) {
                     .clip(Linear.ChipShape)
                     .background(Linear.Surface1)
                     .border(1.dp, Linear.Hairline, Linear.ChipShape)
-                    .clickable {
-                        tabs.add(EditorTab(strings.t("未命名", "Untitled"), ""))
-                        active = tabs.lastIndex
-                    }
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .clickable { addTab() }
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             SmallAction(strings.t("打开", "Open")) { open() }
-            SmallAction(strings.t("保存", "Save")) {
-                val tab = tabs[active]
-                if (tab.uri != null) {
-                    runCatching {
-                        context.contentResolver.openOutputStream(Uri.parse(tab.uri))?.use {
-                            it.write(tab.content.encodeToByteArray())
-                        } ?: error("无法写入")
-                    }.onSuccess { message = strings.t("已保存", "Saved") }
-                        .onFailure { message = it.message }
-                } else {
-                    saveLauncher.launch("qraft-note.txt")
+            SmallAction(strings.t("保存", "Save")) { saveTab() }
+            SmallAction(strings.t("新建", "New")) { addTab() }
+            SmallAction(if (showFind) strings.t("收起查找", "Hide find") else strings.t("查找替换", "Find & replace")) {
+                showFind = !showFind
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(strings.t("高亮", "Highlight"), style = Linear.MetaSmall, color = Linear.Ink2)
+            Box(Modifier.weight(1f)) {
+                OptionChips(
+                    options = languageChoices.map { lang ->
+                        when {
+                            lang == null -> strings.t("自动", "Auto")
+                            strings.language == cn.wait.qraft.mobile.core.AppLanguage.En -> lang.labelEn
+                            else -> lang.labelZh
+                        }
+                    },
+                    selectedIndex = safeLanguageChoice,
+                    onSelect = { languageChoice = it; message = null },
+                )
+            }
+        }
+        if (showFind) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinearInput(
+                        value = findQuery,
+                        onValueChange = { findQuery = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = strings.t("查找", "Find"),
+                    )
+                    LinearInput(
+                        value = replaceText,
+                        onValueChange = { replaceText = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = strings.t("替换为", "Replace with"),
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        strings.t("$matchCount 处匹配", "$matchCount matches"),
+                        style = Linear.Caption,
+                        color = Linear.Ink3,
+                    )
+                    SmallAction(strings.t("全部替换", "Replace all")) {
+                        if (findQuery.isEmpty()) {
+                            message = strings.t("请输入查找内容", "Enter search text")
+                        } else {
+                            val id = activeTab.id
+                            val query = findQuery
+                            val replacement = replaceText
+                            val count = matchCount
+                            val source = activeContent
+                            scope.launch {
+                                val updated = withContext(Dispatchers.Default) {
+                                    SyntaxHighlighter.replaceAll(source, query, replacement)
+                                }
+                                val index = tabs.indexOfFirst { it.id == id }
+                                if (index >= 0) {
+                                    tabs[index] = tabs[index].copy(content = updated)
+                                    message = strings.t("已替换 $count 处", "Replaced $count matches")
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            SmallAction(strings.t("新建", "New")) {
-                tabs.add(EditorTab(strings.t("未命名", "Untitled"), ""))
-                active = tabs.lastIndex
-            }
         }
-        QraftCard(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(Linear.PanelShape)
+                .background(Linear.Surface1)
+                .border(1.dp, Linear.Hairline, Linear.PanelShape),
         ) {
-            CodeArea(
-                value = tabs[active].content,
-                onValueChange = { value -> tabs[active] = tabs[active].copy(content = value) },
+            HighlightedCodeArea(
+                value = activeContent,
+                onValueChange = { value ->
+                    val index = tabs.indexOfFirst { it.id == activeTab.id }
+                    if (index >= 0) tabs[index] = tabs[index].copy(content = value)
+                },
+                language = language,
+                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
                 placeholder = strings.t("开始输入…", "Start typing…"),
-                minLines = 14,
-                maxLines = 30,
-                monospace = true,
             )
         }
-        val text = tabs[active].content
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("${text.length} ${strings.t("字符", "chars")}", style = Linear.Caption, color = Linear.Ink3)
-            Text("${text.lines().size} ${strings.t("行", "lines")}", style = Linear.Caption, color = Linear.Ink3)
-            message?.let { Text(it, style = Linear.Caption, color = Linear.AccentInk) }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("${statText.first} ${strings.t("字符", "chars")}", style = Linear.Caption, color = Linear.Ink3)
+            Text("${statText.second} ${strings.t("行", "lines")}", style = Linear.Caption, color = Linear.Ink3)
+            message?.let {
+                Text(
+                    it,
+                    style = Linear.Caption,
+                    color = Linear.AccentInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
