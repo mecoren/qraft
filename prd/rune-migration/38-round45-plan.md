@@ -1,10 +1,10 @@
 # Rune 第四十五轮实施计划：最新 dev 快照、Tauri 能力差距收口与生产交付
 
 > 2026-12-19 · 基线 `main` @ `a2b2283`（`origin/main` 已同步，`feat/rune-round44` / `feat/mobile-cmp-v1.1` / `feat/mobile-cmp-v1.2` 均已合并）
-> 目标：将 `apps/desktop-rune` 升级到互联网最新 rune / rune-kit `dev` 快照（当前上游 `c3a545f4`，相对上轮 `774adeac` +32 提交），
+> 目标：将 `apps/desktop-rune` 升级到互联网最新 rune / rune-kit `dev` 快照（收尾固定上游 `efba191f`，相对上轮 `774adeac` +37 提交），
 > 按 Tauri 实现为唯一功能基准收口第 44 轮登记的剩余可落地差距，完成全量回归、性能验证与生产级 release 交付。
 > 完成条件（Oracle）：
-> 1. `fetch-rune-snapshot --check` 与快照 commit `c3a545f4` 一致，`Cargo.lock` 指纹入档。
+> 1. `fetch-rune-snapshot --check` 与快照 commit `efba191f` 一致，`Cargo.lock` 指纹入档。
 > 2. `apps/desktop-rune/scripts/check.sh`（fmt / clippy / test）连续两次退出码 0。
 > 3. 46 工具 headless 冒烟 ×2；全部无头场景与关键窄宽场景退出码 0 且 PNG 非空。
 > 4. 新增能力均有单元/无头回归测试覆盖；静态门禁（parity `--release`、GPUI、三壳报告、external、i18n）通过。
@@ -16,7 +16,7 @@
 | 项 | 结论 |
 | --- | --- |
 | 主分支 | `main` @ `a2b2283` 干净；`origin/main` 无新提交；所有特性分支已合并，无需额外合并 |
-| rune 快照 | `.refs/rune` 上轮 `774adeac`；上游 `dev` 最新 `c3a545f41`（2026-12-19 07:53 +1100，+32 提交：FxHash/分配池/文本换行/Markdown/ButtonSkin/FindBar 等性能与控件修复） |
+| rune 快照 | `.refs/rune` 上轮 `774adeac`；上游 `dev` 最新 `efba191fc`（2026-12-19 08:18 +1100，+37 提交：FxHash/分配池/文本换行/Markdown/ButtonSkin/FindBar 等性能与控件修复） |
 | 上轮遗留差距 | 文本比较多文档与交换两侧；重复检测结果表/统计/TSV 导出；文件夹分析结构化报告区；编辑器本地文件历史；全局搜索字段索引/逐文件替换/分页；图片工具剪贴板图片粘贴；单实例文件转发 |
 | 参考实现 | Tauri：`apps/desktop/src/tools/TextCompare.tsx`、`DuplicateDetector.tsx`、`folder-analyzer/`、`code-editor-workspace/FileHistoryDialog.tsx`；GPUI `text_editor` 复用 `FileHistoryStore` |
 
@@ -33,7 +33,7 @@
 
 | 节点 | 交付 | 验收条件 | 预估 |
 | --- | --- | --- | --- |
-| P1-1 | `.refs/rune` 升到上游 `dev` 最新 `c3a545f4`；同步 `fetch-rune-snapshot.sh` 固定 commit、`Cargo.toml` / README 快照说明 | `bash scripts/fetch-rune-snapshot.sh --check` 输出 commit 一致与 lock sha；`Cargo.lock` 一致 | 10 min |
+| P1-1 | `.refs/rune` 升到上游 `dev` 最新 `efba191f`；同步 `fetch-rune-snapshot.sh` 固定 commit、`Cargo.toml` / README 快照说明 | `bash scripts/fetch-rune-snapshot.sh --check` 输出 commit 一致与 lock sha；`Cargo.lock` 一致 | 10 min |
 | P1-2 | 适配新快照编译并跑质量门禁 | `bash scripts/check.sh` 退出 0（fmt/clippy/test） | 20 min |
 
 ### P2 Tauri 能力差距收口（按原子提交）
