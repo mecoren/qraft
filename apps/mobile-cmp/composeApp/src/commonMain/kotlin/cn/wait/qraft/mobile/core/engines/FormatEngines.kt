@@ -306,7 +306,11 @@ object XmlFormatter {
     }
 
     fun minify(input: String): String =
-        input.trim().replace(Regex(">\\s+<"), "><").replace(Regex("\\s{2,}"), " ")
+        input.trim()
+            .replace(Regex(">\\s+<"), "><")
+            .replace(Regex(">\\s+"), ">")
+            .replace(Regex("\\s+<"), "<")
+            .replace(Regex("\\s{2,}"), " ")
 
     private fun findTagEnd(text: String, start: Int): Int {
         var quote: Char? = null
