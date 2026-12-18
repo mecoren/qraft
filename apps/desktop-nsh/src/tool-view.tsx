@@ -11,7 +11,9 @@ import {
 import * as api from "./api";
 import type { CatalogEntry, OptionSpec, ToolSpec } from "./api";
 import { find } from "./catalog";
+import { consumeHandoff, handoff } from "./handoff";
 import { pick, t } from "./i18n";
+import { SendToMenu } from "./send-to-menu";
 import {
   clearInput,
   clearOutput,
@@ -70,6 +72,19 @@ function GenericTool(props: { entry: CatalogEntry; spec: ToolSpec }) {
       }, 0);
       return () => clearTimeout(timer);
     }
+  });
+  // 消费工具间交接文本（剪贴板检测 / Send-to / 命令面板检测分组）。
+  effect(() => {
+    const pending = handoff();
+    if (!pending || pending.toolId !== id) return;
+    const timer = setTimeout(() => {
+      const text = consumeHandoff(id);
+      if (text !== null) {
+        setInput(id, text);
+        if (!spec.live) void runTool(id, true);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
   });
   return (
     <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
@@ -427,6 +442,7 @@ function OutputPanel(props: {
   return (
     <View class="w-full h-full min-h-0 min-w-0 flex-col">
       <PanelHeader title={t(spec.outputLabel)}>
+        <SendToMenu id={id} text={() => props.session().output} />
         <Btn
           variant="action"
           onPress={() => void saveOutput(id)}

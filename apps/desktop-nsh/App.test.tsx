@@ -216,3 +216,65 @@ test("live tools and structured rows work in the generic workbench", async () =>
   await app.press("id:palette-item-uuid_generator");
   await app.waitUntil(() => (app.value("id:tool-output") ?? "").length >= 32);
 });
+
+test("smart clipboard detection suggests and prefills tools", async () => {
+  const jwt =
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IlFyYWZ0IiwiZXhwIjoyMDAwMDAwMDAwfQ.c2lnbmF0dXJl";
+  const app = await open("./App.tsx", { ...DESKTOP, clipboard: jwt });
+  await app.keyboard.press("ctrl+,");
+  await app.waitFor("id:settings-nav-general");
+  await app.press("id:settings-nav-general");
+  await app.waitFor("id:smart-detect-toggle");
+  await app.press("id:smart-detect-toggle");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:overlay-scrim"));
+  await app.waitFor("id:clipboard-detect-bar");
+  await app.waitFor("id:detect-chip-jwt_parser");
+  await app.press("id:detect-chip-jwt_parser");
+  await app.waitFor("id:tool-input");
+  await app.waitUntil(() => (app.value("id:tool-input") ?? "").startsWith("eyJ"));
+});
+
+test("send-to menu hands output to another tool", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.keyboard.press("ctrl+k");
+  await app.waitFor("id:palette-input");
+  await app.type("id:palette-input", "base64");
+  await app.waitFor("id:palette-item-base64_codec");
+  await app.press("id:palette-item-base64_codec");
+  await app.waitFor("id:tool-run");
+  await app.press("id:tool-sample");
+  await app.waitUntil(() => (app.value("id:tool-output") ?? "").includes("UXJhZnQ="));
+  await app.press("id:tool-send-to");
+  await app.waitFor("id:send-to-json_formatter");
+  await app.press("id:send-to-json_formatter");
+  await app.waitFor("id:tool-input");
+  await app.waitUntil(() => (app.value("id:tool-input") ?? "").includes("UXJhZnQ="));
+});
+
+test("global search supports feature and text modes", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.keyboard.press("ctrl+shift+f");
+  await app.waitFor("id:search-input");
+  await app.type("id:search-input", "accent");
+  await app.waitFor("id:search-hit-setting-accent");
+  await app.press("id:search-hit-setting-accent");
+  await app.waitFor("id:settings-nav-theme");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:overlay-scrim"));
+
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+  await app.clear("id:editor-workspace");
+  await app.type("id:editor-workspace", "hello world");
+
+  await app.keyboard.press("ctrl+shift+f");
+  await app.waitFor("id:search-input");
+  await app.press("id:search-mode-text");
+  await app.waitFor("id:search-opt-case");
+  await app.type("id:search-input", "hello");
+  await app.waitFor("id:search-text-hit");
+  await app.type("id:search-replace", "hi");
+  await app.press("id:search-replace-all");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("已替换 1 处")));
+});

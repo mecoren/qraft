@@ -527,6 +527,7 @@ function FontSection() {
           checked={shell().animations}
           onChange={setAnimations}
           label={t("减少动效")}
+          testID="animations-toggle"
         />
       </PreferenceRow>
     </View>
@@ -563,6 +564,7 @@ function GeneralSection() {
             checked={shell().confirmOnClear}
             onChange={setConfirmOnClear}
             label={t("settings.confirm_clear")}
+            testID="confirm-clear-toggle"
           />
         </PreferenceRow>
         <PreferenceRow title={t("settings.smart_detect")} summary={t("settings.smart_detect_hint")}>
@@ -570,6 +572,7 @@ function GeneralSection() {
             checked={shell().smartDetection}
             onChange={setSmartDetection}
             label={t("settings.smart_detect")}
+            testID="smart-detect-toggle"
           />
         </PreferenceRow>
         <PreferenceRow title={t("settings.language_label")}>
@@ -671,9 +674,12 @@ function SwitchRow(props: {
 }) {
   return (
     <PreferenceRow title={props.title} summary={props.summary}>
-      <View testID={props.testID}>
-        <Toggle checked={props.checked} onChange={props.onChange} label={props.title} />
-      </View>
+      <Toggle
+        checked={props.checked}
+        onChange={props.onChange}
+        label={props.title}
+        testID={props.testID}
+      />
     </PreferenceRow>
   );
 }
