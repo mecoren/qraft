@@ -189,6 +189,9 @@ pub fn render(
     if fields::document_tabs(tool_id) {
         card = card.child(document_tabs_strip(state, theme, lang));
     }
+    if tool_id == "text_compare" {
+        card = card.child(compare_tabs_strip(state, theme, lang));
+    }
     page.child(card.child(body))
 }
 
@@ -1451,6 +1454,14 @@ fn input_card(
     if tool_id == "cron_parser" {
         actions = actions.child(cron_presets_menu(state, theme, kit, lang, layers));
     }
+    if tool_id == "text_compare" {
+        actions = actions.child(icon_action(
+            &icons::ArrowLeftRight,
+            bi(lang, "交换两侧", "Swap sides"),
+            theme,
+            |app: &mut QraftApp| crate::tools::compare::swap_sides(app),
+        ));
+    }
     actions = actions.child(ghost_action(
         &icons::Trash2,
         bi(lang, "清空", "Clear"),
@@ -1757,6 +1768,78 @@ fn drop_hint(state: &ToolState, theme: &Theme, lang: Lang, tool_id: &'static str
         ));
     }
     hint
+}
+
+/// 文本比较的多文档标签条（新建 / 切换 / 关闭）。
+fn compare_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
+    let mut tabs = row().items_center().gap(2.0).px(4.0);
+    for (index, tab) in state.compare_tabs.iter().enumerate() {
+        let active = index == state.active_compare_tab;
+        let title = tab.title.clone();
+        let mut row_el = row()
+            .key(format!("compare-tab-{index}"))
+            .role("tab")
+            .label(title.clone())
+            .focusable(true)
+            .press_on_return()
+            .h(24.0)
+            .max_w(170.0)
+            .min_w(60.0)
+            .items_center()
+            .gap(6.0)
+            .px(8.0)
+            .radius(6.0)
+            .cursor(rune::Cursor::Pointer)
+            .child(
+                rune::text(title)
+                    .font(ui::small())
+                    .color(if active {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .truncate(),
+            );
+        if state.compare_tabs.len() > 1 {
+            row_el = row_el.child(
+                rune::el()
+                    .key(format!("compare-tab-close-{index}"))
+                    .role("button")
+                    .label(bi(lang, "关闭", "Close").to_string())
+                    .focusable(true)
+                    .press_on_return()
+                    .size(16.0, 16.0)
+                    .center()
+                    .radius(3.0)
+                    .hover(theme.foreground.alpha(0.08))
+                    .on_press(move |app: &mut QraftApp| {
+                        crate::tools::compare::close_tab(app, index);
+                    })
+                    .child(glyph(&icons::X, 10.0, theme.muted_foreground)),
+            );
+        }
+        if active {
+            row_el = row_el.fill(theme.muted);
+        } else {
+            row_el = ui::interactive_row(row_el, theme, 5.0);
+        }
+        tabs = tabs.child(row_el.on_press(move |app: &mut QraftApp| {
+            crate::tools::compare::switch_tab(app, index);
+        }));
+    }
+    tabs = tabs.child(icon_action(
+        &icons::Plus,
+        bi(lang, "新建比较", "New comparison"),
+        theme,
+        |app: &mut QraftApp| crate::tools::compare::new_tab(app),
+    ));
+    row()
+        .key("compare-tabs")
+        .w_full()
+        .h(30.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+        .child(row().grow(1.0).min_w(0.0).scroll_x().child(tabs))
 }
 
 /// JSON 类工具的多文档标签条。
@@ -4302,6 +4385,8 @@ fn editor_card(
         }
         if dropping {
             tab_row = tab_row.border_sides([0.0, 0.0, 0.0, 2.0], theme.accent);
+        } else if app.editor.compare_selection == Some(tab_id) {
+            tab_row = tab_row.border_sides([0.0, 0.0, 2.0, 0.0], theme.primary);
         }
         tab_row = tab_row.child(
             rune::el()

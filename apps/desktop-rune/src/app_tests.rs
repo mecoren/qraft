@@ -1556,3 +1556,42 @@ fn duplicate_and_folder_cards_render_in_headless_view() {
     assert!(runtime.find("folder-ext-row-0").is_some());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn compare_tabs_and_editor_history_render() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-compare-ui-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.prefs = crate::prefs::Prefs::default();
+        state.open_tool("text_compare");
+        crate::tools::compare::new_tab(state);
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("compare-tabs").is_some());
+    assert!(runtime.find("compare-tab-0").is_some());
+    assert!(runtime.find("compare-tab-1").is_some());
+
+    runtime.update(|state, _| {
+        state.open_tool("text_editor");
+        state.editor.history = Some(crate::tools::editor::EditorHistoryDialog {
+            tab_id: 1,
+            path: std::path::PathBuf::from("demo.txt"),
+            items: Vec::new(),
+            selected: None,
+            confirm_clear: false,
+        });
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-history-overlay").is_some());
+    assert!(runtime.find("history-clear").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}

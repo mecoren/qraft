@@ -9,6 +9,7 @@ mod tests;
 
 pub mod backend;
 pub mod batch;
+pub mod compare;
 pub mod documents;
 pub mod editor;
 pub mod editor_tree;
@@ -225,6 +226,18 @@ pub struct DocumentTab {
     pub output: String,
 }
 
+/// 文本比较的多文档标签快照（原文 + 修改后）。
+#[derive(Clone, Debug, Default)]
+pub struct CompareTab {
+    pub id: u64,
+    pub title: String,
+    /// 自动命名的原始标题（`compare-N`）；为空表示已手动命名。
+    pub auto_title: String,
+    pub pinned: bool,
+    pub original: String,
+    pub modified: String,
+}
+
 /// 单个工具的会话状态。
 #[allow(clippy::struct_excessive_bools)]
 pub struct ToolState {
@@ -349,6 +362,15 @@ pub struct ToolState {
     /// JSON 类工具的多文档标签。
     pub docs: Vec<DocumentTab>,
     pub active_doc: usize,
+    /// 文本比较的多文档标签与激活下标。
+    pub compare_tabs: Vec<CompareTab>,
+    pub active_compare_tab: usize,
+    pub compare_next_id: u64,
+    /// 比较工作区是否已从 `prefs.json` 水合。
+    pub compare_loaded: bool,
+    /// 自动持久化节流指纹与时间。
+    pub compare_persist_fingerprint: u64,
+    pub compare_last_persist: Option<std::time::Instant>,
     /// 文本比较的双栏视图数据。
     pub compare: Option<CompareOutput>,
     /// 重复检测的结构化结果（结果表 / 统计 / 去重正文）。
@@ -493,6 +515,21 @@ impl ToolState {
                 Vec::new()
             },
             active_doc: 0,
+            compare_tabs: if id == "text_compare" {
+                vec![CompareTab {
+                    id: 1,
+                    title: "compare-1".to_string(),
+                    auto_title: "compare-1".to_string(),
+                    ..CompareTab::default()
+                }]
+            } else {
+                Vec::new()
+            },
+            active_compare_tab: 0,
+            compare_next_id: 2,
+            compare_loaded: false,
+            compare_persist_fingerprint: 0,
+            compare_last_persist: None,
             compare: None,
             duplicates: None,
             folder_report: None,
@@ -562,6 +599,18 @@ impl ToolState {
         self.status = None;
         self.preview = Preview::None;
         self.compare = None;
+        if self.id == "text_compare" {
+            self.compare_tabs = vec![CompareTab {
+                id: 1,
+                title: "compare-1".to_string(),
+                auto_title: "compare-1".to_string(),
+                ..CompareTab::default()
+            }];
+            self.active_compare_tab = 0;
+            self.compare_next_id = 2;
+            self.compare_persist_fingerprint = 0;
+            self.compare_last_persist = None;
+        }
         self.duplicates = None;
         self.folder_report = None;
         self.folder_tab = 0;
@@ -749,6 +798,9 @@ pub fn execute_current(app: &mut QraftApp) {
     };
     if state.running {
         return;
+    }
+    if tool_id == "text_compare" {
+        compare::stash_active(state);
     }
     let input = if state.second.text.is_empty() {
         state.input.text.clone()

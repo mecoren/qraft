@@ -751,6 +751,9 @@ impl QraftApp {
 
     /// 刷新当前工具状态（切工具时懒创建）。
     pub fn tool_state(&mut self, tool_id: &'static str) -> &mut ToolState {
+        if tool_id == "text_compare" {
+            crate::tools::compare::ensure_loaded(self);
+        }
         self.tools.ensure(tool_id)
     }
 
@@ -1515,6 +1518,10 @@ impl QraftApp {
             }
             Key::Escape if self.editor.pending_close.is_some() => {
                 crate::tools::editor::cancel_close(self);
+                true
+            }
+            Key::Escape if self.editor.history.is_some() => {
+                crate::tools::editor::close_history(self);
                 true
             }
             Key::Escape
@@ -2319,6 +2326,9 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     if let Some(modal) = ui::editor_close::render(app, theme, kit, app.lang) {
         overlays.push(modal);
     }
+    if let Some(modal) = ui::editor_history::render(app, theme, kit, app.lang) {
+        overlays.push(modal);
+    }
     if let Some(modal) = ui::tree_dialog::render(app, theme, kit, app.lang) {
         overlays.push(modal);
     }
@@ -2481,7 +2491,20 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         let save_id = tab_id;
         let copy_path = tab_path.clone();
         let reveal_path = tab_path;
-        let menu = rune_kit::context_menu("editor-tab-menu", rune::el(), Some(press))
+        let history_id = tab_id;
+        let compare_selected = app.editor.compare_selection == Some(tab_id);
+        let compare_pair = app
+            .editor
+            .compare_selection
+            .filter(|id| *id != tab_id)
+            .and_then(|id| {
+                app.editor
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.id == id)
+                    .map(|tab| (id, tab.name.clone()))
+            });
+        let mut menu = rune_kit::context_menu("editor-tab-menu", rune::el(), Some(press))
             .label(name)
             .item(
                 rune_kit::MenuItem::new(bi(app.lang, "关闭", "Close"))
@@ -2541,6 +2564,50 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
                         crate::tools::editor::save_tab(app, tx, save_id);
                     }),
             )
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "历史版本", "File history"))
+                    .key("tab-history")
+                    .disabled(!has_path)
+                    .on_select(move |app: &mut QraftApp| {
+                        app.tab_menu = None;
+                        crate::tools::editor::open_history(app, history_id);
+                    }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(
+                    app.lang,
+                    if compare_selected {
+                        "取消对比基准"
+                    } else {
+                        "设为对比基准"
+                    },
+                    if compare_selected {
+                        "Clear compare base"
+                    } else {
+                        "Set as compare base"
+                    },
+                ))
+                .key("tab-compare-base")
+                .checked(compare_selected)
+                .on_select(move |app: &mut QraftApp| {
+                    app.tab_menu = None;
+                    crate::tools::editor::toggle_compare_selection(app, tab_id);
+                }),
+            );
+        if let Some((_, left_name)) = compare_pair {
+            menu = menu.item(
+                rune_kit::MenuItem::new(format!(
+                    "{} {left_name}",
+                    bi(app.lang, "与基准对比", "Compare with")
+                ))
+                .key("tab-compare-with")
+                .on_select(move |app: &mut QraftApp| {
+                    app.tab_menu = None;
+                    crate::tools::editor::compare_with_selected(app, tab_id);
+                }),
+            );
+        }
+        let menu = menu
             .separator()
             .item(
                 rune_kit::MenuItem::new(bi(app.lang, "复制路径", "Copy path"))
@@ -3242,6 +3309,7 @@ fn poll(app: &mut QraftApp, _seconds: f64, _tx: &mut Tx) -> bool {
         changed |= crate::tools::editor::poll_external(app);
     }
     changed |= crate::tools::documents::poll_markdown_autosave(app);
+    changed |= crate::tools::compare::poll_autosave(app);
     if !app.popout
         && let Some(handoff) = CLOSE_HANDOFF
             .lock()
