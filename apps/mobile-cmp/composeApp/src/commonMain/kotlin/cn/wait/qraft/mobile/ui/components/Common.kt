@@ -28,6 +28,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -222,7 +226,8 @@ fun OptionChips(
                     .clip(Linear.ChipShape)
                     .background(if (selected) Linear.Surface2 else Color.Transparent)
                     .border(1.dp, if (selected) Linear.HairlineStrong else Linear.Hairline, Linear.ChipShape)
-                    .clickable { onSelect(index) }
+                    .clickable(role = Role.RadioButton) { onSelect(index) }
+                    .semantics { this.selected = selected }
                     .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -363,7 +368,8 @@ fun IconAction(
         modifier = modifier
             .size(36.dp)
             .clip(Linear.ChipShape)
-            .clickable(onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
         QIcon(icon, tint, size = 18.dp)
@@ -376,7 +382,7 @@ fun CopyTextButton(text: String, modifier: Modifier = Modifier, label: String = 
     Row(
         modifier = modifier
             .clip(Linear.ChipShape)
-            .clickable { clipboard.setText(AnnotatedString(text)) }
+            .clickable(role = Role.Button) { clipboard.setText(AnnotatedString(text)) }
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),

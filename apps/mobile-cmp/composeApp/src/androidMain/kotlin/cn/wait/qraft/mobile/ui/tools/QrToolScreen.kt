@@ -47,7 +47,7 @@ fun QrToolScreenImpl(strings: Strings) {
     var matrix by remember { mutableStateOf<Array<BooleanArray>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var decoded by remember { mutableStateOf<QRDecodeResult?>(null) }
-    val openFile = rememberOpenFile { file ->
+    val openFile = rememberOpenFile(onError = { error = it.message }) { file ->
         if (file != null) {
             val result = runCatching { decodeQr(file.bytes) }
             result.onSuccess { decoded = it; error = null }

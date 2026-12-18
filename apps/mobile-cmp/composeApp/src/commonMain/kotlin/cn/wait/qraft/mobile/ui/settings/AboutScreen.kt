@@ -2,6 +2,7 @@ package cn.wait.qraft.mobile.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,9 +20,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import cn.wait.qraft.mobile.core.AppInfo
 import cn.wait.qraft.mobile.core.QraftState
+import cn.wait.qraft.mobile.core.Screen
 import cn.wait.qraft.mobile.core.Strings
 import cn.wait.qraft.mobile.ui.components.DividerLine
 import cn.wait.qraft.mobile.ui.components.PageTopBar
+import cn.wait.qraft.mobile.ui.components.QIcon
+import cn.wait.qraft.mobile.ui.components.QIconKind
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.theme.Linear
 import top.yukonga.miuix.kmp.basic.Text
@@ -68,6 +72,35 @@ fun AboutScreen(state: QraftState, strings: Strings) {
                             style = Linear.MetaSmall,
                             color = Linear.Ink3,
                         )
+                    }
+                }
+            }
+
+            item {
+                QraftCard(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp).clickable {
+                        state.open(Screen.Changelog)
+                    },
+                    contentPadding = PaddingValues(14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                strings.t("更新日志", "Changelog"),
+                                style = Linear.Title,
+                                color = Linear.Ink,
+                            )
+                            Text(
+                                strings.t("查看各版本新增、修复与变更", "Browse what changed in each release"),
+                                style = Linear.Caption,
+                                color = Linear.Ink2,
+                            )
+                        }
+                        QIcon(QIconKind.ChevronRight, Linear.Ink3, size = 14.dp)
                     }
                 }
             }

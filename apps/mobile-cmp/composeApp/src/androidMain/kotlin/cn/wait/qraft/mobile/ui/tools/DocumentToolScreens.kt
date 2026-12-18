@@ -99,7 +99,7 @@ fun TextEditorToolScreenImpl(strings: Strings) {
     var active by remember { mutableStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val open = rememberOpenFile { file ->
+    val open = rememberOpenFile(onError = { message = it.message }) { file ->
         if (file != null) {
             val text = file.bytes.decodeToString(throwOnInvalidSequence = false)
             tabs.add(EditorTab(file.name, text))
