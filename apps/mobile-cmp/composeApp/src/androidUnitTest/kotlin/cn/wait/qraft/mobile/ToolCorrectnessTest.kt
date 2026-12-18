@@ -40,6 +40,10 @@ class ToolCorrectnessTest {
         assertEquals("120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b", hex(dk1))
         val dk2 = pbkdf2HmacSha256("password".encodeToByteArray(), "salt".encodeToByteArray(), 2, 32)
         assertEquals("ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43", hex(dk2))
+        val platform = cn.wait.qraft.mobile.core.engines.PlatformCrypto.pbkdf2(
+            "password".encodeToByteArray(), "salt".encodeToByteArray(), 2, 32,
+        )
+        assertEquals(hex(dk2), hex(platform))
     }
 
     @Test

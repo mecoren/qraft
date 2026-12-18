@@ -242,7 +242,7 @@ object AesEngine {
     }
 
     private fun deriveKey(passphrase: String, salt: ByteArray): ByteArray =
-        pbkdf2HmacSha256(passphrase.encodeToByteArray(), salt, 100_000, 32)
+        PlatformCrypto.pbkdf2(passphrase.encodeToByteArray(), salt, 100_000, 32)
 
     /** 与桌面端 WebCrypto 一致的密封信封：base64(iv(12) + [salt(16)] + ciphertext+tag)。 */
     fun encrypt(passphrase: String, plain: String, keyMode: Boolean = false): String {

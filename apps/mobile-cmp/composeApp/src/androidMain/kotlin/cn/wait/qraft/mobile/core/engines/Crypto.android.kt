@@ -77,11 +77,29 @@ actual object PlatformCrypto {
         iterations: Int,
         keyLengthBytes: Int,
     ): ByteArray {
-        val passwordChars = password.decodeToString().toCharArray()
-        val spec = PBEKeySpec(passwordChars, salt, iterations, keyLengthBytes * 8)
-        val factory = runCatching { SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256") }
-            .getOrElse { SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1") }
-        return factory.generateSecret(spec).encoded
+        require(iterations > 0) { "迭代次数必须大于 0" }
+        require(keyLengthBytes > 0) { "密钥长度必须大于 0" }
+        // 复用单个 Mac 实例执行 RFC 2898 PBKDF2-HMAC-SHA256，避免每轮重新初始化 JCA 带来的数量级开销。
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(password, "HmacSHA256"))
+        val blockCount = (keyLengthBytes + 31) / 32
+        val out = ByteArray(blockCount * 32)
+        for (block in 1..blockCount) {
+            val saltBlock = salt + byteArrayOf(
+                (block shr 24).toByte(),
+                (block shr 16).toByte(),
+                (block shr 8).toByte(),
+                block.toByte(),
+            )
+            var u = mac.doFinal(saltBlock)
+            val t = u.copyOf()
+            repeat(iterations - 1) {
+                u = mac.doFinal(u)
+                for (i in t.indices) t[i] = (t[i].toInt() xor u[i].toInt()).toByte()
+            }
+            t.copyInto(out, (block - 1) * 32)
+        }
+        return out.copyOf(keyLengthBytes)
     }
 
     actual fun parseCertificate(pem: String): CertInfo {

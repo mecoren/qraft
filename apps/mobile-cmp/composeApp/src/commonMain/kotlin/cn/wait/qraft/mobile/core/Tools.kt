@@ -469,18 +469,8 @@ fun searchTools(query: String, language: AppLanguage): List<ToolSpec> {
             tool.keywords.any { it.lowercase().contains(q) } -> 45
             description.contains(q) -> 30
             haystack.contains(q) -> 20
-            q.length >= 5 && fuzzySubsequence(q, haystack) -> 10
             else -> 0
         }
         if (score > 0) tool to score else null
     }.sortedByDescending { it.second }.map { it.first }
-}
-
-private fun fuzzySubsequence(query: String, target: String): Boolean {
-    var i = 0
-    for (c in target) {
-        if (i < query.length && c == query[i]) i++
-        if (i == query.length) return true
-    }
-    return false
 }
