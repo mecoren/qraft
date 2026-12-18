@@ -191,8 +191,9 @@ object ImageMetadataEngine {
         val tiffStart = offset
         val ifd0 = u32(bytes, offset + 4, little).toInt()
         val result = mutableListOf<Pair<String, String>>()
-        val exifIfd = parseIfd(bytes, tiffStart, ifd0, little, result)
-        if (exifIfd > 0) parseIfd(bytes, tiffStart, exifIfd, little, result)
+        val pointers = parseIfd(bytes, tiffStart, ifd0, little, result)
+        if (pointers[0] > 0) parseIfd(bytes, tiffStart, pointers[0], little, result)
+        if (pointers[1] > 0) parseGpsIfd(bytes, tiffStart, pointers[1], little, result)
         return result
     }
 
@@ -202,12 +203,12 @@ object ImageMetadataEngine {
         ifdOffset: Int,
         little: Boolean,
         result: MutableList<Pair<String, String>>,
-    ): Int {
+    ): IntArray {
+        val pointers = intArrayOf(-1, -1)
         val start = tiffStart + ifdOffset
-        if (start + 2 > bytes.size) return -1
+        if (start < 0 || start + 2 > bytes.size) return pointers
         val count = u16(bytes, start, little)
-        if (count > 512) return -1
-        var exifPointer = -1
+        if (count > 512) return pointers
         for (i in 0 until count) {
             val entry = start + 2 + i * 12
             if (entry + 12 > bytes.size) break
@@ -217,29 +218,135 @@ object ImageMetadataEngine {
             val valueOffset = u32(bytes, entry + 8, little).toInt()
             val inlineValue = entry + 8
             val label = when (tag) {
+                0x010D -> "文档名"
+                0x010E -> "描述"
                 0x010F -> "厂商"
                 0x0110 -> "机型"
                 0x0112 -> "方向"
+                0x011A -> "水平分辨率"
+                0x011B -> "垂直分辨率"
+                0x0131 -> "软件"
                 0x0132, 0x9003 -> "拍摄时间"
+                0x013B -> "作者"
+                0x8298 -> "版权"
                 0x829A -> "曝光时间"
                 0x829D -> "光圈"
                 0x8827 -> "ISO"
+                0x9204 -> "曝光补偿"
+                0x9207 -> "测光模式"
+                0x9209 -> "闪光灯"
                 0x920A -> "焦距"
                 0xA001 -> "色彩空间"
                 0xA002, 0x0100 -> "宽度"
                 0xA003, 0x0101 -> "高度"
+                0xA433 -> "镜头厂商"
+                0xA434 -> "镜头型号"
                 0x9C9B -> "标题"
                 else -> null
             }
             if (tag == 0x8769) {
-                exifPointer = valueOffset
+                pointers[0] = valueOffset
+            } else if (tag == 0x8825) {
+                pointers[1] = valueOffset
             }
             if (label != null) {
                 val value = readValue(bytes, tiffStart, type, countValue, inlineValue, valueOffset, little)
                 if (value.isNotEmpty()) result.add(label to value)
             }
         }
-        return exifPointer
+        return pointers
+    }
+
+    /** 解析 GPS IFD：经纬度、海拔与 UTC 时间，坐标转十进制度并按 S/W 取负。 */
+    private fun parseGpsIfd(
+        bytes: ByteArray,
+        tiffStart: Int,
+        ifdOffset: Int,
+        little: Boolean,
+        result: MutableList<Pair<String, String>>,
+    ) {
+        val start = tiffStart + ifdOffset
+        if (start < 0 || start + 2 > bytes.size) return
+        val count = minOf(u16(bytes, start, little), 64)
+        var latRef = ""
+        var lonRef = ""
+        var lat: List<Double>? = null
+        var lon: List<Double>? = null
+        var altRef = ""
+        var alt: List<Double>? = null
+        var gpsTime: List<Double>? = null
+        var gpsDate = ""
+
+        fun asciiField(entry: Int, length: Int): String {
+            val offset = u32(bytes, entry + 8, little).toInt()
+            val fieldStart = if (length <= 4) entry + 8 else tiffStart + offset
+            if (fieldStart < 0 || fieldStart >= bytes.size) return ""
+            val maxLength = minOf(length, bytes.size - fieldStart)
+            val end = (0 until maxLength).firstOrNull { bytes[fieldStart + it].toInt() == 0 } ?: maxLength
+            return ascii(bytes, fieldStart, end).trim()
+        }
+
+        for (i in 0 until count) {
+            val entry = start + 2 + i * 12
+            if (entry + 12 > bytes.size) break
+            val tag = u16(bytes, entry, little)
+            val countValue = u32(bytes, entry + 4, little).toInt().coerceAtMost(64)
+            when (tag) {
+                1 -> latRef = asciiField(entry, countValue)
+                2 -> lat = readRationalList(bytes, tiffStart, entry, countValue, little)
+                3 -> lonRef = asciiField(entry, countValue)
+                4 -> lon = readRationalList(bytes, tiffStart, entry, countValue, little)
+                5 -> altRef = if (bytes[entry + 8].toInt() == 0) "" else "-"
+                6 -> alt = readRationalList(bytes, tiffStart, entry, countValue, little)
+                7 -> gpsTime = readRationalList(bytes, tiffStart, entry, countValue, little)
+                29 -> gpsDate = asciiField(entry, countValue)
+            }
+        }
+
+        val latValue = lat?.takeIf { it.size >= 3 }?.let { coordinate(it, latRef) }
+        val lonValue = lon?.takeIf { it.size >= 3 }?.let { coordinate(it, lonRef) }
+        if (latValue != null && lonValue != null) {
+            result.add("GPS" to "${fixed(latValue, 6)}, ${fixed(lonValue, 6)}")
+        }
+        alt?.firstOrNull()?.let { value ->
+            result.add("海拔" to "$altRef${fixed(value, 1)} m")
+        }
+        gpsTime?.takeIf { it.size >= 3 }?.let { parts ->
+            val text = "${parts[0].toInt().toString().padStart(2, '0')}:${parts[1].toInt().toString().padStart(2, '0')}:${fixed(parts[2], 3).padStart(6, '0')} UTC"
+            result.add("GPS 时间" to if (gpsDate.isNotEmpty()) "$gpsDate $text" else text)
+        }
+    }
+
+    private fun fixed(value: Double, digits: Int): String {
+        var factor = 1L
+        repeat(digits) { factor *= 10 }
+        val rounded = kotlin.math.round(kotlin.math.abs(value) * factor).toLong()
+        val whole = rounded / factor
+        val fraction = (rounded % factor).toString().padStart(digits, '0')
+        val sign = if (value < 0) "-" else ""
+        return "$sign$whole.$fraction"
+    }
+
+    private fun coordinate(values: List<Double>, ref: String): Double {
+        val absolute = values[0] + values[1] / 60.0 + values[2] / 3600.0
+        return if (ref.equals("S", ignoreCase = true) || ref.equals("W", ignoreCase = true)) -absolute else absolute
+    }
+
+    private fun readRationalList(
+        bytes: ByteArray,
+        tiffStart: Int,
+        entry: Int,
+        count: Int,
+        little: Boolean,
+    ): List<Double> {
+        if (count <= 0 || count > 64) return emptyList()
+        val start = tiffStart + u32(bytes, entry + 8, little).toInt()
+        if (start < 0 || start + count * 8 > bytes.size) return emptyList()
+        return (0 until count).map { index ->
+            val numerator = u32(bytes, start + index * 8, little)
+            val denominator = u32(bytes, start + index * 8 + 4, little)
+            if (denominator == 0L) 0.0 else numerator.toDouble() / denominator.toDouble()
+        }
     }
 
     private fun readValue(
@@ -266,10 +373,17 @@ object ImageMetadataEngine {
             4 -> u32(bytes, inline, little).toString()
             5 -> {
                 val start = tiffStart + offset
-                if (start + 8 > bytes.size) return ""
+                if (start < 0 || start + 8 > bytes.size) return ""
                 val num = u32(bytes, start, little)
                 val den = u32(bytes, start + 4, little)
                 if (den == 0L) "0" else "%.3f".format(num.toDouble() / den)
+            }
+            10 -> {
+                val start = tiffStart + offset
+                if (start < 0 || start + 8 > bytes.size) return ""
+                val num = u32(bytes, start, little).toInt()
+                val den = u32(bytes, start + 4, little).toInt()
+                if (den == 0) "0" else "%.3f".format(num.toDouble() / den)
             }
             else -> ""
         }

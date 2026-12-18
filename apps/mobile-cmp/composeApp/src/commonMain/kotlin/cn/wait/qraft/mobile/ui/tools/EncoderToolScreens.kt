@@ -308,7 +308,12 @@ fun PublicKeyToolScreen() {
             ),
         )
     } else {
-        InfoCard(tr("支持 X.509 SubjectPublicKeyInfo 与 PKCS#8 私钥。", "Supports X.509 SPKI public keys and PKCS#8 private keys."))
+        InfoCard(
+            tr(
+                "支持 X.509 SubjectPublicKeyInfo、PKCS#8 私钥与 PKCS#1 RSA 公私钥；加密 PEM 请先解密。",
+                "Supports X.509 SPKI public keys, PKCS#8 private keys and PKCS#1 RSA keys; decrypt encrypted PEM first.",
+            ),
+        )
     }
     result?.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "密钥解析失败") }
 }

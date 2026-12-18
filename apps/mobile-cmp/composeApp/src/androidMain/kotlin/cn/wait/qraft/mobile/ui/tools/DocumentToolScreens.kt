@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.documentfile.provider.DocumentFile
 import cn.wait.qraft.mobile.core.Strings
+import cn.wait.qraft.mobile.core.engines.FolderContentSearch
 import cn.wait.qraft.mobile.core.engines.PdfInspection
 import cn.wait.qraft.mobile.core.engines.PdfInspector
 import cn.wait.qraft.mobile.ui.components.OptionChips
@@ -234,6 +235,7 @@ private data class FolderReport(
     val textWords: Long,
     val extensions: List<Pair<String, Long>>,
     val searchHits: List<String>,
+    val contentHits: List<String>,
     val truncated: Boolean,
     val error: String? = null,
 )
@@ -242,17 +244,18 @@ private data class FolderReport(
 fun FolderAnalyzerToolScreenImpl(strings: Strings) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
+    var searchInContent by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<FolderReport?>(null) }
     var loading by remember { mutableStateOf(false) }
     var treeUri by remember { mutableStateOf<Uri?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) treeUri = uri
     }
-    LaunchedEffect(treeUri, query) {
+    LaunchedEffect(treeUri, query, searchInContent) {
         val uri = treeUri ?: return@LaunchedEffect
         loading = true
         delay(250)
-        report = withContext(Dispatchers.IO) { analyzeFolder(context, uri, query) }
+        report = withContext(Dispatchers.IO) { analyzeFolder(context, uri, query, searchInContent) }
         loading = false
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter)) {
@@ -261,10 +264,15 @@ fun FolderAnalyzerToolScreenImpl(strings: Strings) {
         }
         Spacer(Modifier.height(10.dp))
         LabeledField(
-            label = strings.t("文件名搜索", "File name search"),
+            label = strings.t("关键词搜索", "Keyword search"),
             value = query,
             onValueChange = { query = it },
             placeholder = strings.t("例如 config", "e.g. config"),
+        )
+        ToggleLine(
+            label = strings.t("搜索文件内容", "Search file contents"),
+            checked = searchInContent,
+            onChange = { searchInContent = it },
         )
         if (loading) {
             Text(strings.t("分析中…", "Analyzing…"), fontSize = 12.sp, color = Linear.Ink2)
@@ -284,15 +292,19 @@ fun FolderAnalyzerToolScreenImpl(strings: Strings) {
             )
             if (data.searchHits.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
-                ResultCard(strings.t("搜索命中", "Search hits"), data.searchHits.take(100).map { strings.t("文件", "File") to it })
+                ResultCard(strings.t("文件名命中", "File name hits"), data.searchHits.take(100).map { strings.t("文件", "File") to it })
+            }
+            if (data.contentHits.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                ResultCard(strings.t("内容命中", "Content hits"), data.contentHits.take(100).map { strings.t("位置", "Location") to it })
             }
             data.error?.let { ErrorCard(it) }
         }
     }
 }
 
-private fun analyzeFolder(context: Context, uri: Uri, query: String): FolderReport {
-    val root = DocumentFile.fromTreeUri(context, uri) ?: return FolderReport(0, 0, 0, 0, 0, emptyList(), emptyList(), false, "无法打开文件夹")
+private fun analyzeFolder(context: Context, uri: Uri, query: String, searchInContent: Boolean): FolderReport {
+    val root = DocumentFile.fromTreeUri(context, uri) ?: return FolderReport(0, 0, 0, 0, 0, emptyList(), emptyList(), emptyList(), false, "无法打开文件夹")
     var files = 0
     var folders = 0
     var totalBytes = 0L
@@ -301,6 +313,7 @@ private fun analyzeFolder(context: Context, uri: Uri, query: String): FolderRepo
     var truncated = false
     val extensionSizes = mutableMapOf<String, Long>()
     val hits = mutableListOf<String>()
+    val contentHits = mutableListOf<String>()
     var textFiles = 0
     val stack = ArrayDeque<Pair<DocumentFile, String>>().apply { add(root to "") }
     while (stack.isNotEmpty()) {
@@ -332,6 +345,11 @@ private fun analyzeFolder(context: Context, uri: Uri, query: String): FolderRepo
                             ?.decodeToString(throwOnInvalidSequence = false) ?: return@runCatching
                         lines += text.lines().size
                         words += Regex("\\S+").findAll(text).count()
+                        if (searchInContent && query.isNotBlank() && contentHits.size < 100) {
+                            FolderContentSearch.find(text, query, 100 - contentHits.size).forEach { hit ->
+                                contentHits.add("$path:${hit.line}: ${hit.text}")
+                            }
+                        }
                     }
                 }
             }
@@ -345,6 +363,7 @@ private fun analyzeFolder(context: Context, uri: Uri, query: String): FolderRepo
         textWords = words,
         extensions = extensionSizes.entries.sortedByDescending { it.value }.take(12).map { it.key to it.value },
         searchHits = hits,
+        contentHits = contentHits,
         truncated = truncated,
     )
 }
