@@ -77,6 +77,32 @@ pub struct MarkdownDocPrefs {
     pub mtime_ms: Option<u64>,
 }
 
+/// 文本比较工作区持久化（`prefs.json#compareWorkspace`）。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CompareWorkspacePrefs {
+    pub docs: Vec<CompareDocPrefs>,
+    pub active_doc_id: Option<u64>,
+}
+
+/// 单个持久化文本比较文档（原文 + 修改后）。
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CompareDocPrefs {
+    #[serde(default)]
+    pub id: u64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub auto_title: String,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub original: String,
+    #[serde(default)]
+    pub modified: String,
+}
+
 /// `prefs.json` 根结构。字段 camelCase，便于将来手动导入/导出。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -114,6 +140,8 @@ pub struct Prefs {
     pub editor_tab_size: u8,
     /// Markdown 多文档工作区（标签内容、激活项、视图/主题/大纲偏好）。
     pub markdown_workspace: MarkdownWorkspacePrefs,
+    /// 文本比较多文档工作区（各标签原文/修改后与激活项）。
+    pub compare_workspace: CompareWorkspacePrefs,
     /// 可录制快捷键（动作 → Shortcut 字符串）；缺省走内置表。
     pub shortcuts: std::collections::BTreeMap<String, String>,
     pub window: Option<WindowState>,
@@ -153,6 +181,7 @@ impl Default for Prefs {
             editor_insert_spaces: true,
             editor_tab_size: 2,
             markdown_workspace: MarkdownWorkspacePrefs::default(),
+            compare_workspace: CompareWorkspacePrefs::default(),
             shortcuts: std::collections::BTreeMap::new(),
             window: None,
             popout_window: None,

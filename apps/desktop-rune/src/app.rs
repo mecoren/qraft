@@ -223,6 +223,8 @@ pub struct QraftApp {
     pub palette_selected: Option<usize>,
     /// 搜索模式：false = 工具，true = 功能（工具 + 设置 + 页面）。
     pub search_feature_mode: bool,
+    /// 文本搜索当前页（每页 50 条命中）。
+    pub search_page: usize,
     /// 历史页清空确认。
     pub history_confirm: bool,
     /// 设置页「从 Tauri/GPUI 导入」二次确认。
@@ -366,6 +368,7 @@ impl Default for QraftApp {
             drag_drop_target: None,
             palette_selected: None,
             search_feature_mode: true,
+            search_page: 0,
             history_confirm: false,
             import_confirm: false,
             history_rows: Vec::new(),
@@ -636,6 +639,7 @@ impl QraftApp {
         };
         if overlay == Overlay::Search {
             self.search_query = TextEdit::new("");
+            self.search_page = 0;
         } else if overlay == Overlay::Palette {
             self.palette_query = TextEdit::new("");
         } else if overlay == Overlay::About {
@@ -751,6 +755,9 @@ impl QraftApp {
 
     /// 刷新当前工具状态（切工具时懒创建）。
     pub fn tool_state(&mut self, tool_id: &'static str) -> &mut ToolState {
+        if tool_id == "text_compare" {
+            crate::tools::compare::ensure_loaded(self);
+        }
         self.tools.ensure(tool_id)
     }
 
@@ -1117,6 +1124,95 @@ impl QraftApp {
         }
     }
 
+    /// 处理二次启动转发的启动参数：相对路径按调用方 cwd 解析，仅打开存在的文件。
+    /// 没有可打开文件时把已有窗口带到前台（`on_open_args` 存在时 rune 不再自动 reopen）。
+    pub fn open_launch_args(&mut self, launch: &rune::LaunchArgs) {
+        let cwd = launch.cwd().map(std::path::Path::to_path_buf);
+        let mut opened = false;
+        for arg in launch.args() {
+            let raw = std::path::PathBuf::from(arg.as_os_str());
+            let path = if raw.is_absolute() {
+                raw
+            } else if let Some(cwd) = &cwd {
+                cwd.join(raw)
+            } else {
+                raw
+            };
+            if !path.is_file() {
+                continue;
+            }
+            let tool_id = crate::tools::documents::tool_for_path(&path).unwrap_or("text_editor");
+            self.open_tool(tool_id);
+            self.set_file(tool_id, path);
+            opened = true;
+        }
+        if !opened && let Some(handle) = &self.handle {
+            handle.focus();
+        }
+    }
+
+    /// 当前工具是否接受 Ctrl+V 剪贴板图片粘贴（二维码仅扫描模式）。
+    pub(crate) fn clipboard_image_tool(&self) -> Option<&'static str> {
+        let tool_id = self.current_tool?;
+        let accepts = match tool_id {
+            "image_converter"
+            | "png_compressor"
+            | "image_metadata"
+            | "color_blindness_simulator" => true,
+            "qrcode_tool" => self
+                .tools
+                .get("qrcode_tool")
+                .is_some_and(|state| state.str_value("mode") == "scan"),
+            _ => false,
+        };
+        accepts.then_some(tool_id)
+    }
+
+    /// 读取剪贴板图片并作为当前图片工具的文件输入（写入本壳隔离数据目录）。
+    fn paste_clipboard_image(&self, tx: &mut Tx) {
+        let Some(tool_id) = self.clipboard_image_tool() else {
+            return;
+        };
+        tx.read_clipboard(move |app: &mut Self, content, _tx: &mut Tx| {
+            let Some(image) = content.image() else {
+                app.notify_info(
+                    bi(app.lang, "剪贴板中没有图片", "No image in clipboard").to_string(),
+                    bi(
+                        app.lang,
+                        "复制一张图片后再按 Ctrl+V",
+                        "Copy an image and press Ctrl+V",
+                    )
+                    .to_string(),
+                );
+                return;
+            };
+            let bytes = image.png().to_vec();
+            let (width, height) = image.size();
+            let path = crate::prefs::data_dir().join("clipboard.png");
+            if let Some(parent) = path.parent()
+                && let Err(error) = std::fs::create_dir_all(parent)
+            {
+                app.notify_error(
+                    bi(app.lang, "粘贴图片失败", "Paste image failed").to_string(),
+                    error.to_string(),
+                );
+                return;
+            }
+            if let Err(error) = std::fs::write(&path, &bytes) {
+                app.notify_error(
+                    bi(app.lang, "粘贴图片失败", "Paste image failed").to_string(),
+                    error.to_string(),
+                );
+                return;
+            }
+            app.set_file(tool_id, path);
+            app.notify(
+                bi(app.lang, "已粘贴剪贴板图片", "Clipboard image pasted").to_string(),
+                format!("{width} × {height} · {} B", bytes.len()),
+            );
+        });
+    }
+
     /// 把当前按键规范化为 `Shortcut` 的显示格式，用于和录制结果比较。
     fn event_chord(event: &KeyEvent) -> Option<String> {
         use rune::Key;
@@ -1422,6 +1518,16 @@ impl QraftApp {
         let primary = event.mods.cmd;
         let shift = event.mods.shift;
         match event.key {
+            Key::Command('v')
+                if primary
+                    && !shift
+                    && self.overlay.is_none()
+                    && self.page == Page::Tool
+                    && self.clipboard_image_tool().is_some() =>
+            {
+                self.paste_clipboard_image(tx);
+                true
+            }
             Key::Down
                 if self.overlay.is_none()
                     && self.page == Page::History
@@ -1515,6 +1621,10 @@ impl QraftApp {
             }
             Key::Escape if self.editor.pending_close.is_some() => {
                 crate::tools::editor::cancel_close(self);
+                true
+            }
+            Key::Escape if self.editor.history.is_some() => {
+                crate::tools::editor::close_history(self);
                 true
             }
             Key::Escape
@@ -2319,6 +2429,9 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     if let Some(modal) = ui::editor_close::render(app, theme, kit, app.lang) {
         overlays.push(modal);
     }
+    if let Some(modal) = ui::editor_history::render(app, theme, kit, app.lang) {
+        overlays.push(modal);
+    }
     if let Some(modal) = ui::tree_dialog::render(app, theme, kit, app.lang) {
         overlays.push(modal);
     }
@@ -2481,7 +2594,20 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         let save_id = tab_id;
         let copy_path = tab_path.clone();
         let reveal_path = tab_path;
-        let menu = rune_kit::context_menu("editor-tab-menu", rune::el(), Some(press))
+        let history_id = tab_id;
+        let compare_selected = app.editor.compare_selection == Some(tab_id);
+        let compare_pair = app
+            .editor
+            .compare_selection
+            .filter(|id| *id != tab_id)
+            .and_then(|id| {
+                app.editor
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.id == id)
+                    .map(|tab| (id, tab.name.clone()))
+            });
+        let mut menu = rune_kit::context_menu("editor-tab-menu", rune::el(), Some(press))
             .label(name)
             .item(
                 rune_kit::MenuItem::new(bi(app.lang, "关闭", "Close"))
@@ -2541,6 +2667,50 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
                         crate::tools::editor::save_tab(app, tx, save_id);
                     }),
             )
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "历史版本", "File history"))
+                    .key("tab-history")
+                    .disabled(!has_path)
+                    .on_select(move |app: &mut QraftApp| {
+                        app.tab_menu = None;
+                        crate::tools::editor::open_history(app, history_id);
+                    }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(
+                    app.lang,
+                    if compare_selected {
+                        "取消对比基准"
+                    } else {
+                        "设为对比基准"
+                    },
+                    if compare_selected {
+                        "Clear compare base"
+                    } else {
+                        "Set as compare base"
+                    },
+                ))
+                .key("tab-compare-base")
+                .checked(compare_selected)
+                .on_select(move |app: &mut QraftApp| {
+                    app.tab_menu = None;
+                    crate::tools::editor::toggle_compare_selection(app, tab_id);
+                }),
+            );
+        if let Some((_, left_name)) = compare_pair {
+            menu = menu.item(
+                rune_kit::MenuItem::new(format!(
+                    "{} {left_name}",
+                    bi(app.lang, "与基准对比", "Compare with")
+                ))
+                .key("tab-compare-with")
+                .on_select(move |app: &mut QraftApp| {
+                    app.tab_menu = None;
+                    crate::tools::editor::compare_with_selected(app, tab_id);
+                }),
+            );
+        }
+        let menu = menu
             .separator()
             .item(
                 rune_kit::MenuItem::new(bi(app.lang, "复制路径", "Copy path"))
@@ -3242,6 +3412,7 @@ fn poll(app: &mut QraftApp, _seconds: f64, _tx: &mut Tx) -> bool {
         changed |= crate::tools::editor::poll_external(app);
     }
     changed |= crate::tools::documents::poll_markdown_autosave(app);
+    changed |= crate::tools::compare::poll_autosave(app);
     if !app.popout
         && let Some(handoff) = CLOSE_HANDOFF
             .lock()
@@ -3291,7 +3462,10 @@ pub fn run(mut initial: QraftApp) {
         .maximized(saved_window.is_some_and(|state| state.maximized))
         .color_scheme(color_scheme(initial.palette))
         .cpu_first(rune::CpuFirst::Only)
-        .on_close_request(QraftApp::on_close_request);
+        .on_close_request(QraftApp::on_close_request)
+        .on_open_args(|app: &mut QraftApp, launch, _tx: &mut Tx| {
+            app.open_launch_args(&launch);
+        });
     if timing() {
         timing_trace(&format!(
             "rune-start: app created at {:.1} ms",

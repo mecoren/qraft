@@ -10,7 +10,11 @@ use sha2::{Digest as _, Sha256};
 
 use crate::i18n::{Lang, bi};
 use crate::logic;
-use crate::tools::{Outcome, Preview};
+use crate::tools::{
+    FolderCategoryStat, FolderExtensionStat, FolderLargestFile, FolderReport, FolderSearchFile,
+    FolderSearchMatch, FolderSearchReport, FolderTextExtension, FolderTextMetrics, Outcome,
+    Preview,
+};
 use qraft_runtime::net::ip_lookup;
 
 type Values = std::collections::BTreeMap<&'static str, Value>;
@@ -286,12 +290,37 @@ pub fn folder_analyze(
     values: &Values,
     control: &crate::tools::run::RunControl,
 ) -> Result<Outcome, String> {
-    let root = file.ok_or_else(|| "choose a folder first / 请先选择文件夹".to_string())?;
+    folder_analyze_with_report(file, values, control).0
+}
+
+/// 同 [`folder_analyze`]，同时返回扫描/搜索的结构化报告（文件模式无报告）。
+pub fn folder_analyze_with_report(
+    file: Option<&Path>,
+    values: &Values,
+    control: &crate::tools::run::RunControl,
+) -> (Result<Outcome, String>, Option<FolderReport>) {
+    let Some(root) = file else {
+        return (
+            Err("choose a folder first / 请先选择文件夹".to_string()),
+            None,
+        );
+    };
     match param_str(values, "mode") {
-        "file" => folder_inspect(root, values),
-        "search" => folder_search(root, values, control),
-        _ => folder_scan(root, values, control),
+        "file" => (folder_inspect(root, values), None),
+        "search" => match folder_search(root, values, control) {
+            Ok((outcome, report)) => (Ok(outcome), Some(report)),
+            Err(error) => (Err(error), None),
+        },
+        _ => match folder_scan(root, values, control) {
+            Ok((outcome, report)) => (Ok(outcome), Some(report)),
+            Err(error) => (Err(error), None),
+        },
     }
+}
+
+/// 采样前 8 KB 是否含 NUL 字节（文本指标跳过二进制）。
+fn looks_binary(bytes: &[u8]) -> bool {
+    bytes.iter().take(8192).any(|byte| *byte == 0)
 }
 
 /// 是否隐藏条目：点前缀或 Windows 隐藏属性（`include_hidden` 关闭时跳过）。
@@ -335,18 +364,28 @@ fn count_entries(
     Ok(count.max(1))
 }
 
-/// scan：目录数、文件数、总大小、分类占比与最大文件。
+/// scan：目录数、文件数、总大小、分类/扩展名占比、文本指标与最大文件。
 fn folder_scan(
     root: &Path,
     values: &Values,
     control: &crate::tools::run::RunControl,
-) -> Result<Outcome, String> {
+) -> Result<(Outcome, FolderReport), String> {
+    use std::collections::BTreeMap;
+    let started = std::time::Instant::now();
     let depth = param_usize(values, "depth").clamp(1, 64);
     let mode = param_str(values, "categories");
     let mut files = 0_u64;
     let mut dirs = 0_u64;
     let mut total = 0_u64;
-    let mut categories = std::collections::BTreeMap::<&'static str, (u64, u64)>::new();
+    let mut categories = BTreeMap::<&'static str, (u64, u64)>::new();
+    let mut by_extension = BTreeMap::<String, (u64, u64)>::new();
+    let mut text_by_ext = BTreeMap::<String, (u64, u64, u64)>::new();
+    let mut files_analyzed = 0_u64;
+    let mut files_skipped_large = 0_u64;
+    let mut files_skipped_binary = 0_u64;
+    let mut text_lines = 0_u64;
+    let mut text_words = 0_u64;
+    let mut text_chars = 0_u64;
     let mut largest: Vec<(u64, std::path::PathBuf)> = Vec::new();
     let include_hidden = param_bool(values, "include_hidden");
     // 先估算条目总数，进度条按已处理条目推进（大目录不再恒为 0%）。
@@ -388,6 +427,34 @@ fn folder_scan(
         let bucket = categories.entry(category).or_insert((0, 0));
         bucket.0 += 1;
         bucket.1 += size;
+        let ext = entry
+            .path()
+            .extension()
+            .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        let ext_bucket = by_extension.entry(ext.clone()).or_insert((0, 0));
+        ext_bucket.0 += 1;
+        ext_bucket.1 += size;
+        if size > 2 * 1024 * 1024 {
+            files_skipped_large += 1;
+        } else if let Ok(bytes) = std::fs::read(entry.path()) {
+            if looks_binary(&bytes) {
+                files_skipped_binary += 1;
+            } else {
+                let text = String::from_utf8_lossy(&bytes);
+                let lines_count = text.lines().count() as u64;
+                let words_count = text.split_whitespace().count() as u64;
+                let chars_count = text.chars().count() as u64;
+                files_analyzed += 1;
+                text_lines += lines_count;
+                text_words += words_count;
+                text_chars += chars_count;
+                let text_bucket = text_by_ext.entry(ext).or_insert((0, 0, 0));
+                text_bucket.0 += 1;
+                text_bucket.1 += lines_count;
+                text_bucket.2 += words_count;
+            }
+        }
         largest.push((size, entry.path().to_path_buf()));
     }
     largest.sort_by_key(|entry| std::cmp::Reverse(entry.0));
@@ -426,32 +493,97 @@ fn folder_scan(
             path.strip_prefix(root).unwrap_or(path).display()
         ));
     }
-    Ok(Outcome {
-        text: lines.join("\n"),
-        status: Some(format!("{files} files · {}", format_bytes(total))),
-        preview: Preview::None,
-    })
+    let mut category_stats: Vec<FolderCategoryStat> = categories
+        .iter()
+        .map(|(name, (count, bytes))| FolderCategoryStat {
+            category: (*name).to_string(),
+            files: *count,
+            bytes: *bytes,
+        })
+        .collect();
+    category_stats.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.category.cmp(&b.category)));
+    let mut extension_stats: Vec<FolderExtensionStat> = by_extension
+        .into_iter()
+        .map(|(ext, (count, bytes))| FolderExtensionStat {
+            ext,
+            files: count,
+            bytes,
+        })
+        .collect();
+    extension_stats.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.ext.cmp(&b.ext)));
+    let text_extensions: Vec<FolderTextExtension> = text_by_ext
+        .into_iter()
+        .map(|(ext, (count, lines, words))| FolderTextExtension {
+            ext,
+            files: count,
+            lines,
+            words,
+        })
+        .collect();
+    let report = FolderReport {
+        mode: "scan".to_string(),
+        root: root.display().to_string(),
+        total_files: files,
+        total_dirs: dirs,
+        total_bytes: total,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        by_category: category_stats,
+        by_extension: extension_stats,
+        text_metrics: FolderTextMetrics {
+            files_analyzed,
+            files_skipped_large,
+            files_skipped_binary,
+            lines: text_lines,
+            words: text_words,
+            chars: text_chars,
+            by_extension: text_extensions,
+        },
+        largest_files: largest
+            .iter()
+            .take(20)
+            .map(|(size, path)| FolderLargestFile {
+                path: path
+                    .strip_prefix(root)
+                    .unwrap_or(path)
+                    .display()
+                    .to_string(),
+                bytes: *size,
+            })
+            .collect(),
+        search: None,
+    };
+    Ok((
+        Outcome {
+            text: lines.join("\n"),
+            status: Some(format!("{files} files · {}", format_bytes(total))),
+            preview: Preview::None,
+        },
+        report,
+    ))
 }
 
-/// search：跨文本文件内容搜索（普通串/正则，返回文件:行:列）。
+/// search：跨文本文件内容搜索（普通串/正则，按文件分组返回命中）。
 fn folder_search(
     root: &Path,
     values: &Values,
     control: &crate::tools::run::RunControl,
-) -> Result<Outcome, String> {
+) -> Result<(Outcome, FolderReport), String> {
+    let started = std::time::Instant::now();
     let pattern = param_str(values, "pattern");
     if pattern.trim().is_empty() {
         return Err("search pattern must not be empty / 搜索内容不能为空".to_string());
     }
+    let is_regex = param_bool(values, "is_regex");
+    let case_insensitive = param_bool(values, "case_insensitive");
     let escaped;
-    let expression = if param_bool(values, "is_regex") {
+    let expression = if is_regex {
         pattern
     } else {
         escaped = regex::escape(pattern);
         &escaped
     };
     let mut builder = regex::RegexBuilder::new(expression);
-    builder.case_insensitive(param_bool(values, "case_insensitive"));
+    builder.case_insensitive(case_insensitive);
     let matcher = builder
         .build()
         .map_err(|error| format!("regex compile error: {error}"))?;
@@ -474,8 +606,10 @@ fn folder_search(
                 }))
     })?;
     let mut hits = Vec::new();
+    let mut results: Vec<FolderSearchFile> = Vec::new();
     let mut files_with_matches = 0usize;
-    let mut scanned = 0usize;
+    let mut files_scanned = 0usize;
+    let mut files_skipped_large = 0usize;
     'walker: for entry in walkdir::WalkDir::new(root)
         .max_depth(depth)
         .follow_links(false)
@@ -489,9 +623,9 @@ fn folder_search(
         if !entry.file_type().is_file() {
             continue;
         }
-        scanned += 1;
-        if scanned.is_multiple_of(8) {
-            control.set_progress(((scanned * 100) / estimated).min(99) as u8);
+        files_scanned += 1;
+        if files_scanned.is_multiple_of(8) {
+            control.set_progress(((files_scanned * 100) / estimated).min(99) as u8);
         }
         if !extensions.is_empty()
             && !entry.path().extension().is_some_and(|extension| {
@@ -506,49 +640,88 @@ fn folder_search(
             continue;
         };
         if metadata.len() > 2 * 1024 * 1024 {
+            files_skipped_large += 1;
             continue;
         }
         let Ok(text) = std::fs::read_to_string(entry.path()) else {
             continue;
         };
-        let mut found_in_file = false;
+        let relative = entry
+            .path()
+            .strip_prefix(root)
+            .unwrap_or_else(|_| entry.path())
+            .display()
+            .to_string();
+        let mut file_matches: Vec<FolderSearchMatch> = Vec::new();
+        let mut counted = false;
         for (line_index, line) in text.lines().enumerate() {
             for found in matcher.find_iter(line) {
-                if !found_in_file {
+                if !counted {
                     files_with_matches += 1;
-                    found_in_file = true;
+                    counted = true;
                 }
                 let column = line[..found.start()].chars().count() + 1;
+                let preview = line.trim().to_string();
                 hits.push(format!(
-                    "{}:{}:{}: {}",
-                    entry
-                        .path()
-                        .strip_prefix(root)
-                        .unwrap_or_else(|_| entry.path())
-                        .display(),
+                    "{relative}:{}:{}: {preview}",
                     line_index + 1,
-                    column,
-                    line.trim()
+                    column
                 ));
+                file_matches.push(FolderSearchMatch {
+                    line: line_index + 1,
+                    column,
+                    preview,
+                });
                 if hits.len() >= 200 {
+                    results.push(FolderSearchFile {
+                        path: relative,
+                        match_count: file_matches.len(),
+                        matches: file_matches,
+                    });
                     break 'walker;
                 }
             }
+        }
+        if !file_matches.is_empty() {
+            results.push(FolderSearchFile {
+                path: relative,
+                match_count: file_matches.len(),
+                matches: file_matches,
+            });
         }
     }
     let match_count = hits.len();
     let mut lines = vec![
         format!("Root: {}", root.display()),
         format!("Pattern: {pattern}"),
-        format!("Matches: {match_count} in {files_with_matches} files ({scanned} scanned)"),
+        format!("Matches: {match_count} in {files_with_matches} files ({files_scanned} scanned)"),
         String::new(),
     ];
     lines.extend(hits);
-    Ok(Outcome {
-        status: Some(format!("{match_count} matches")),
-        text: lines.join("\n"),
-        preview: Preview::None,
-    })
+    let report = FolderReport {
+        mode: "search".to_string(),
+        root: root.display().to_string(),
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        search: Some(FolderSearchReport {
+            pattern: pattern.to_string(),
+            is_regex,
+            case_insensitive,
+            total_matches: match_count,
+            files_with_matches,
+            files_scanned,
+            files_skipped_large,
+            results,
+        }),
+        ..FolderReport::default()
+    };
+    Ok((
+        Outcome {
+            status: Some(format!("{match_count} matches")),
+            text: lines.join("\n"),
+            preview: Preview::None,
+        },
+        report,
+    ))
 }
 
 /// file：单文件解析（魔数/编码/行字数/SHA-256，复用 qraft-core 实现）。

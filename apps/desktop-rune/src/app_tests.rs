@@ -1507,3 +1507,170 @@ fn drop_target_routes_current_tool_or_extension() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn duplicate_and_folder_cards_render_in_headless_view() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-cards-tests-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.open_tool("duplicate_detector");
+        let values = std::collections::BTreeMap::from([("stat_unique", serde_json::json!(true))]);
+        let state = state.tool_state("duplicate_detector");
+        state.input = rune::TextEdit::new("x\ny\nx\n");
+        state.duplicates = Some(crate::tools::run::build_duplicates("x\ny\nx\n", &values));
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("duplicates-card").is_some());
+    assert!(runtime.find("duplicate-row-0").is_some());
+    assert!(runtime.find("duplicate-row-1").is_some());
+
+    runtime.update(|state, _| {
+        state.open_tool("folder_analyzer");
+        let state = state.tool_state("folder_analyzer");
+        let mut report = crate::tools::FolderReport {
+            mode: "scan".to_string(),
+            total_files: 2,
+            total_dirs: 1,
+            total_bytes: 2048,
+            ..crate::tools::FolderReport::default()
+        };
+        report.by_extension = vec![crate::tools::FolderExtensionStat {
+            ext: "txt".to_string(),
+            files: 2,
+            bytes: 2048,
+        }];
+        state.folder_report = Some(report);
+        state.folder_tab = 0;
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("folder-report-card").is_some());
+    assert!(runtime.find("folder-ext-row-0").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn compare_tabs_and_editor_history_render() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-compare-ui-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.prefs = crate::prefs::Prefs::default();
+        state.open_tool("text_compare");
+        crate::tools::compare::new_tab(state);
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("compare-tabs").is_some());
+    assert!(runtime.find("compare-tab-0").is_some());
+    assert!(runtime.find("compare-tab-1").is_some());
+
+    runtime.update(|state, _| {
+        state.open_tool("text_editor");
+        state.editor.history = Some(crate::tools::editor::EditorHistoryDialog {
+            tab_id: 1,
+            path: std::path::PathBuf::from("demo.txt"),
+            items: Vec::new(),
+            selected: None,
+            confirm_clear: false,
+        });
+    });
+    runtime.frame(0.0);
+    assert!(runtime.find("editor-history-overlay").is_some());
+    assert!(runtime.find("history-clear").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn launch_args_forward_relative_file_and_clipboard_tool_gate() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-launch-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(dir.join("data"));
+    crate::prefs::set_test_data_dir(dir.join("data"));
+    std::fs::write(dir.join("note.txt"), "forwarded file").expect("write");
+
+    let mut app = app::QraftApp {
+        prefs: crate::prefs::Prefs::default(),
+        ..app::QraftApp::default()
+    };
+    let launch = rune::LaunchArgs::new(
+        vec![std::ffi::OsString::from("note.txt")],
+        Some(dir.clone()),
+    );
+    app.open_launch_args(&launch);
+    assert_eq!(app.current_tool, Some("text_editor"));
+    let state = app.tools.get("text_editor").expect("editor state");
+    assert_eq!(state.input.text, "forwarded file");
+
+    app.open_tool("image_converter");
+    assert_eq!(app.clipboard_image_tool(), Some("image_converter"));
+    app.open_tool("qrcode_tool");
+    app.tool_state("qrcode_tool")
+        .set_value("mode", serde_json::json!("generate"));
+    assert_eq!(app.clipboard_image_tool(), None);
+    app.tool_state("qrcode_tool")
+        .set_value("mode", serde_json::json!("scan"));
+    assert_eq!(app.clipboard_image_tool(), Some("qrcode_tool"));
+    app.open_tool("json_formatter");
+    assert_eq!(app.clipboard_image_tool(), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn search_field_index_per_file_replace_and_pagination_reset() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-search2-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut app = app::QraftApp {
+        prefs: crate::prefs::Prefs::default(),
+        ..app::QraftApp::default()
+    };
+    let field_hits = crate::ui::search::collect_hits(&app, "忽略大小写", true);
+    assert!(field_hits.iter().any(|hit| {
+        hit.label == "忽略大小写"
+            && hit
+                .description
+                .as_deref()
+                .is_some_and(|desc| desc.contains("文本比较"))
+    }));
+
+    app.open_tool("text_editor");
+    app.editor.tabs.clear();
+    app.editor.active = 0;
+    app.editor.restored = true;
+    crate::tools::editor::new_tab(&mut app);
+    app.tool_state("text_editor").input = rune::TextEdit::new("alpha alpha");
+    crate::tools::editor::new_tab(&mut app);
+    app.tool_state("text_editor").input = rune::TextEdit::new("alpha beta");
+    let tab0 = app.editor.tabs[0].id;
+    let tab1 = app.editor.tabs[1].id;
+    app.search_query = rune::TextEdit::new("alpha");
+    app.search_feature_mode = false;
+    app.search_options.replace = rune::TextEdit::new("Z");
+    assert_eq!(crate::ui::search::search_hits(&app).len(), 2);
+    assert_eq!(crate::ui::search::replace_in_tab(&mut app, tab0), 2);
+    assert_eq!(app.editor.tabs[0].text, "Z Z");
+    assert_eq!(app.tool_state("text_editor").input.text, "alpha beta");
+    assert_eq!(crate::ui::search::replace_in_tab(&mut app, tab1), 1);
+    assert_eq!(app.tool_state("text_editor").input.text, "Z beta");
+
+    app.search_page = 2;
+    app.open_overlay(app::Overlay::Search);
+    assert_eq!(app.search_page, 0);
+    let _ = std::fs::remove_dir_all(dir);
+}

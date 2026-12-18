@@ -7,6 +7,7 @@ pub mod about;
 pub mod about_data;
 pub mod documents;
 pub mod editor_close;
+pub mod editor_history;
 pub mod editor_large;
 pub mod extensions;
 pub mod history;

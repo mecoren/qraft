@@ -289,6 +289,36 @@ pub fn collect_hits(app: &QraftApp, query: &str, feature_mode: bool) -> Vec<Hit>
                 ));
             }
         }
+        if !query.trim().is_empty() {
+            for entry in catalog::tools() {
+                let tool_name = catalog::name(entry, lang);
+                for spec in
+                    crate::tools::fields::flat_fields(&crate::tools::fields::fields(entry.id))
+                {
+                    let label = if lang.is_zh() { spec.zh } else { spec.en };
+                    if label.is_empty() {
+                        continue;
+                    }
+                    if let Some(score) = fuzzy_score(query, label) {
+                        hits.push((
+                            score - 60,
+                            Hit {
+                                icon: catalog::icon(entry),
+                                label: label.to_string(),
+                                description: Some(format!(
+                                    "{tool_name} · {}",
+                                    bi(lang, "配置字段", "field")
+                                )),
+                                hint: catalog::category_label(entry.category, lang).to_string(),
+                                kind: HitKind::Tool,
+                                action: HitAction::Tool(entry.id),
+                                highlight: Vec::new(),
+                            },
+                        ));
+                    }
+                }
+            }
+        }
     }
     hits.extend(action_hits(app, query));
     sort_hits(hits, query)
@@ -356,6 +386,9 @@ pub fn text_matcher(app: &QraftApp) -> Result<Option<regex::Regex>, String> {
         .map(Some)
         .map_err(|error| error.to_string())
 }
+
+/// 文本搜索结果分页大小。
+pub const SEARCH_TEXT_PAGE_SIZE: usize = 50;
 
 /// 文本模式：逐行匹配全部打开的编辑器标签（活动标签以 `ToolState` 为准）。
 pub fn text_hits(app: &QraftApp, matcher: &regex::Regex) -> Vec<Hit> {
@@ -642,12 +675,19 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .on_press(|app: &mut QraftApp| app.close_overlay());
 
     let hits = search_hits(app);
+    let text_pages = if app.search_feature_mode {
+        1
+    } else {
+        hits.len().max(1).div_ceil(SEARCH_TEXT_PAGE_SIZE)
+    };
+    let text_page = app.search_page.min(text_pages.saturating_sub(1));
     let labels = [bi(lang, "功能", "Features"), bi(lang, "文本", "Text")];
     let mode = SegmentedControl::new(&labels, Some(usize::from(!app.search_feature_mode)))
         .fit()
         .on_pick(|app: &mut QraftApp, index, _tx| {
             app.search_feature_mode = index == 0;
             app.palette_selected = None;
+            app.search_page = 0;
         })
         .build(kit);
 
@@ -665,7 +705,10 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .placeholder(placeholder.to_string())
         .leading_icon(&icons::Search)
         .on_edit(|app: &mut QraftApp| &mut app.search_query)
-        .on_change(|app: &mut QraftApp, _tx| app.palette_selected = Some(0))
+        .on_change(|app: &mut QraftApp, _tx| {
+            app.palette_selected = Some(0);
+            app.search_page = 0;
+        })
         .on_key(|app: &mut QraftApp, event, tx| handle_list_key(app, event, true, tx))
         .build(kit);
 
@@ -826,28 +869,38 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             ));
         }
     } else {
-        let file_name = app
-            .tools
-            .get("text_editor")
-            .and_then(|state| state.file.as_ref())
-            .map_or_else(
-                || bi(lang, "未命名", "Untitled").to_string(),
-                |path| {
-                    path.file_name().map_or_else(
-                        || path.display().to_string(),
-                        |name| name.to_string_lossy().into_owned(),
-                    )
-                },
-            );
-        list = list.child(row().w_full().px(8.0).child(group_heading(
-            &format!(
-                "{file_name} — {} {}",
-                hits.len(),
-                bi(lang, "处命中", "matches")
-            ),
-            theme,
-        )));
-        for (index, hit) in hits.iter().enumerate() {
+        let start = text_page * SEARCH_TEXT_PAGE_SIZE;
+        let end = (start + SEARCH_TEXT_PAGE_SIZE).min(hits.len());
+        let mut current_tab: Option<String> = None;
+        for index in start..end {
+            let hit = &hits[index];
+            let tab_name = hit.description.clone().unwrap_or_default();
+            if current_tab.as_deref() != Some(tab_name.as_str()) {
+                current_tab = Some(tab_name.clone());
+                let count = hits
+                    .iter()
+                    .filter(|item| item.description.as_deref() == Some(tab_name.as_str()))
+                    .count();
+                let mut heading = row()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .px(8.0)
+                    .py(4.0)
+                    .child(group_heading(
+                        &format!("{tab_name} — {count} {}", bi(lang, "处命中", "matches")),
+                        theme,
+                    ));
+                if app.search_options.show_replace
+                    && let HitAction::TextLine {
+                        tab_id: Some(tab_id),
+                        ..
+                    } = hit.action
+                {
+                    heading = heading.child(replace_file_button(tab_id, theme, lang));
+                }
+                list = list.child(heading);
+            }
             list = list.child(text_hit_row(
                 hit,
                 index,
@@ -887,7 +940,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
     } else {
         format!("{} matches", hits.len())
     };
-    let footer = row()
+    let mut footer = row()
         .w_full()
         .h(36.0)
         .shrink()
@@ -914,12 +967,40 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .font(ui::small())
                 .color(theme.muted_foreground),
         )
-        .child(rune::el().grow(1.0))
-        .child(
-            rune::text(count_label)
-                .font(ui::small())
-                .color(theme.muted_foreground),
-        );
+        .child(rune::el().grow(1.0));
+    if !app.search_feature_mode && text_pages > 1 {
+        footer = footer
+            .child(pager_button(
+                "search-page-prev",
+                "‹",
+                text_page > 0,
+                theme,
+                |app: &mut QraftApp| {
+                    app.search_page = app.search_page.saturating_sub(1);
+                    app.palette_selected = Some(app.search_page * SEARCH_TEXT_PAGE_SIZE);
+                },
+            ))
+            .child(
+                rune::text(format!("{} / {}", text_page + 1, text_pages))
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+            )
+            .child(pager_button(
+                "search-page-next",
+                "›",
+                text_page + 1 < text_pages,
+                theme,
+                move |app: &mut QraftApp| {
+                    app.search_page = (app.search_page + 1).min(text_pages - 1);
+                    app.palette_selected = Some(app.search_page * SEARCH_TEXT_PAGE_SIZE);
+                },
+            ));
+    }
+    let footer = footer.child(
+        rune::text(count_label)
+            .font(ui::small())
+            .color(theme.muted_foreground),
+    );
 
     let surface = surface
         .on_press(|_: &mut QraftApp| {})
@@ -982,6 +1063,101 @@ fn toggle_chip(
                 theme.muted_foreground
             },
         ))
+}
+
+/// 仅替换指定编辑器标签内的全部匹配，返回替换次数。
+pub fn replace_in_tab(app: &mut QraftApp, tab_id: u64) -> usize {
+    let Ok(Some(matcher)) = text_matcher(app) else {
+        return 0;
+    };
+    let replacement = app.search_options.replace.text.clone();
+    let Some(index) = app.editor.tabs.iter().position(|tab| tab.id == tab_id) else {
+        return 0;
+    };
+    let active = app.editor.active;
+    let text = if index == active {
+        app.tools
+            .get("text_editor")
+            .map_or_else(String::new, |state| state.input.text.clone())
+    } else {
+        app.editor.tabs[index].text.clone()
+    };
+    let count = matcher.find_iter(&text).count();
+    if count == 0 {
+        return 0;
+    }
+    let next = matcher
+        .replace_all(&text, regex::NoExpand(&replacement))
+        .into_owned();
+    if index == active {
+        app.tool_state("text_editor").input = rune::TextEdit::new(next);
+    } else if let Some(tab) = app.editor.tabs.get_mut(index) {
+        tab.text = next;
+    }
+    crate::tools::editor::mark_dirty(app);
+    count
+}
+
+fn replace_file_button(tab_id: u64, theme: &Theme, lang: Lang) -> El {
+    let label = bi(lang, "替换此文件", "Replace this file");
+    row()
+        .key(format!("search-replace-tab-{tab_id}"))
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
+        .h(20.0)
+        .px(6.0)
+        .center()
+        .radius(5.0)
+        .fill(theme.muted)
+        .cursor(rune::Cursor::Pointer)
+        .hover(theme.accent)
+        .on_press(move |app: &mut QraftApp| {
+            let count = replace_in_tab(app, tab_id);
+            app.notify(
+                bi(app.lang, "已替换", "Replaced").to_string(),
+                format!("{count} {}", bi(app.lang, "处匹配", "occurrences")),
+            );
+        })
+        .child(
+            rune::text(label.to_string())
+                .font(ui::small())
+                .color(theme.muted_foreground),
+        )
+}
+
+fn pager_button(
+    key: &'static str,
+    label: &'static str,
+    enabled: bool,
+    theme: &Theme,
+    action: impl Fn(&mut QraftApp) + 'static,
+) -> El {
+    let mut button = row()
+        .key(key)
+        .role("button")
+        .label(label.to_string())
+        .focusable(enabled)
+        .press_on_return()
+        .size(24.0, 22.0)
+        .center()
+        .radius(5.0)
+        .fill(theme.muted)
+        .child(
+            rune::text(label)
+                .font(ui::small_medium())
+                .color(theme.muted_foreground),
+        );
+    if enabled {
+        button = button
+            .cursor(rune::Cursor::Pointer)
+            .hover(theme.accent)
+            .on_press(action);
+    } else {
+        button = button.opacity(0.4);
+    }
+    button
 }
 
 /// 按当前文本搜索选项替换全部标签中的匹配，返回替换次数。
@@ -1085,6 +1261,9 @@ pub fn handle_list_key(
         _ => false,
     };
     if moved && let Some(index) = app.palette_selected {
+        if search && !app.search_feature_mode {
+            app.search_page = index / SEARCH_TEXT_PAGE_SIZE;
+        }
         let key = if search && !app.search_feature_mode {
             Some(format!("text-hit-{index}"))
         } else {

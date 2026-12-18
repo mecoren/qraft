@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use qraft_runtime::media::text_encoding::{
     decode_text, detect_encoding, encode_text, is_supported_encoding,
 };
+use qraft_runtime::store::file_history::{FileHistoryStore, FileSnapshotMeta};
 use rune::{FileDialogOptions, TextEdit, Tx};
 use rune_kit::syntax::Highlighter;
 
@@ -339,6 +340,16 @@ impl Default for FindOptions {
     }
 }
 
+/// 编辑器本地历史弹窗状态（保存前快照元数据与选中项）。
+#[derive(Clone, Debug)]
+pub struct EditorHistoryDialog {
+    pub tab_id: u64,
+    pub path: PathBuf,
+    pub items: Vec<FileSnapshotMeta>,
+    pub selected: Option<String>,
+    pub confirm_clear: bool,
+}
+
 /// 编辑器工作区。
 pub struct EditorWorkspace {
     pub tabs: Vec<EditorTab>,
@@ -376,6 +387,10 @@ pub struct EditorWorkspace {
     /// 大文件搜索/跳转输入的兜底模型：标签在编辑事件到达前被切走时承接输入，
     /// 避免 `on_edit` 回调返回悬空引用。
     pub large_input_fallback: TextEdit,
+    /// 本地历史弹窗（文件历史版本列表 / 恢复 / 对比 / 清空）。
+    pub history: Option<EditorHistoryDialog>,
+    /// 标签对比基准：右键设为基准后，另一标签可与其对比（复用文本比较工具）。
+    pub compare_selection: Option<u64>,
 }
 
 impl Default for EditorWorkspace {
@@ -400,6 +415,8 @@ impl Default for EditorWorkspace {
             tab_drag: None,
             tab_drop: None,
             large_input_fallback: TextEdit::new(""),
+            history: None,
+            compare_selection: None,
         }
     }
 }
@@ -1813,12 +1830,310 @@ fn advance_close_plan(app: &mut QraftApp) {
     }
 }
 
-/// 按标签的编码与行尾写回正文。
+/// 按标签的编码与行尾写回正文；覆盖保存前把旧内容快照到本地历史。
 fn write_tab_text(app: &QraftApp, index: usize, path: &Path, text: &str) -> std::io::Result<()> {
     let Some(tab) = app.editor.tabs.get(index) else {
         return Err(std::io::Error::other("editor tab is missing"));
     };
+    snapshot_before_save(path);
     write_text_file(path, text, &tab.encoding, tab.eol)
+}
+
+#[cfg(test)]
+static TEST_HISTORY_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+#[cfg(test)]
+static TEST_HISTORY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// 测试并行时隔离本地历史目录，避免共享全局数据目录互相覆盖。
+#[cfg(test)]
+fn set_test_history_dir(path: PathBuf) {
+    *TEST_HISTORY_DIR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(path);
+}
+
+/// 与 Tauri/GPUI 同口径的本地历史存储根（本壳隔离在 `cn.wait.qraft.rune` 下）。
+fn history_store() -> FileHistoryStore {
+    #[cfg(test)]
+    let test_path = TEST_HISTORY_DIR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    #[cfg(test)]
+    if let Some(path) = test_path {
+        return FileHistoryStore::new(path);
+    }
+    FileHistoryStore::new(crate::prefs::data_dir().join("file-history"))
+}
+
+fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+/// 覆盖保存前把磁盘旧内容快照到 `file-history/`；失败不阻塞保存。
+fn snapshot_before_save(path: &Path) {
+    if let Some(path) = path.to_str() {
+        let _ = history_store().snapshot_before_write(path, unix_now_ms());
+    }
+}
+
+fn decode_snapshot(bytes: &[u8]) -> String {
+    let encoding = detect_encoding(bytes);
+    normalize_newlines(&decode_text(bytes, encoding))
+}
+
+/// 格式化历史快照时间（本地时区）；无效时间回退毫秒数。
+#[must_use]
+pub fn format_history_time(ms: u64) -> String {
+    let millis = i64::try_from(ms).unwrap_or(i64::MAX);
+    chrono::DateTime::from_timestamp_millis(millis).map_or_else(
+        || format!("{ms} ms"),
+        |utc| {
+            utc.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        },
+    )
+}
+
+/// 打开指定标签的本地历史弹窗。
+pub fn open_history(app: &mut QraftApp, tab_id: u64) {
+    let Some(tab) = app.editor.tabs.iter().find(|tab| tab.id == tab_id) else {
+        return;
+    };
+    let Some(path) = tab.path.clone() else {
+        return;
+    };
+    let items = history_store().list_snapshots(&path.to_string_lossy());
+    let selected = items.first().map(|item| item.id.clone());
+    app.editor.history = Some(EditorHistoryDialog {
+        tab_id,
+        path,
+        items,
+        selected,
+        confirm_clear: false,
+    });
+}
+
+/// 关闭本地历史弹窗。
+pub fn close_history(app: &mut QraftApp) {
+    app.editor.history = None;
+}
+
+/// 选中某个历史快照。
+pub fn select_history(app: &mut QraftApp, id: String) {
+    if let Some(dialog) = app.editor.history.as_mut() {
+        dialog.selected = Some(id);
+        dialog.confirm_clear = false;
+    }
+}
+
+/// 第一次点击「清空历史」进入确认态；再次点击才真正清空。
+pub fn request_clear_history(app: &mut QraftApp) {
+    let Some(dialog) = app.editor.history.as_mut() else {
+        return;
+    };
+    if dialog.confirm_clear {
+        clear_history(app);
+    } else {
+        dialog.confirm_clear = true;
+    }
+}
+
+/// 清空当前文件全部历史快照并刷新列表。
+pub fn clear_history(app: &mut QraftApp) {
+    let Some(dialog) = app.editor.history.clone() else {
+        return;
+    };
+    let path = dialog.path.to_string_lossy().into_owned();
+    if let Err(error) = history_store().clear_snapshots(&path) {
+        app.notify_error(
+            bi(app.lang, "清空历史失败", "Failed to clear history").to_string(),
+            error.to_string(),
+        );
+        return;
+    }
+    if let Some(dialog) = app.editor.history.as_mut() {
+        dialog.items.clear();
+        dialog.selected = None;
+        dialog.confirm_clear = false;
+    }
+    app.notify(
+        bi(app.lang, "历史已清空", "History cleared").to_string(),
+        app.editor
+            .history
+            .as_ref()
+            .map_or_else(String::new, |dialog| dialog.path.display().to_string()),
+    );
+}
+
+/// 把选中的历史版本恢复到新标签（不动原文件，由用户自行保存）。
+pub fn restore_history(app: &mut QraftApp) {
+    let Some(dialog) = app.editor.history.clone() else {
+        return;
+    };
+    let Some(selected) = dialog.selected.as_deref() else {
+        return;
+    };
+    let bytes = match history_store().read_snapshot(&dialog.path.to_string_lossy(), selected) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            app.notify_error(
+                bi(app.lang, "读取历史失败", "Failed to read history").to_string(),
+                error.to_string(),
+            );
+            return;
+        }
+    };
+    let text = decode_snapshot(&bytes);
+    let saved_at = dialog
+        .items
+        .iter()
+        .find(|item| item.id == selected)
+        .map_or(0, |item| item.saved_at_ms);
+    let base_name = dialog.path.file_name().map_or_else(
+        || dialog.path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let name = format!("{base_name} · {}", format_history_time(saved_at));
+    new_tab(app);
+    if let Some(tab) = app.editor.tabs.get_mut(app.editor.active) {
+        tab.name = name;
+        tab.path = None;
+        tab.text.clone_from(&text);
+        tab.saved.clear();
+        tab.mtime = None;
+    }
+    let state = app.tool_state("text_editor");
+    state.input = TextEdit::new(text);
+    state.file = None;
+    app.editor.history = None;
+    mark_dirty(app);
+    sync_prefs(app);
+    app.notify(
+        bi(app.lang, "已恢复历史版本", "History restored").to_string(),
+        bi(
+            app.lang,
+            "内容已写入新标签，保存前不会覆盖原文件",
+            "Restored into a new tab; the original file is untouched until you save",
+        )
+        .to_string(),
+    );
+}
+
+/// 以「当前编辑 vs 历史版本」打开文本比较工具。
+pub fn compare_history(app: &mut QraftApp) {
+    let Some(dialog) = app.editor.history.clone() else {
+        return;
+    };
+    let Some(selected) = dialog.selected.as_deref() else {
+        return;
+    };
+    let bytes = match history_store().read_snapshot(&dialog.path.to_string_lossy(), selected) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            app.notify_error(
+                bi(app.lang, "读取历史失败", "Failed to read history").to_string(),
+                error.to_string(),
+            );
+            return;
+        }
+    };
+    let snapshot = decode_snapshot(&bytes);
+    let current = if app
+        .editor
+        .tabs
+        .get(app.editor.active)
+        .is_some_and(|tab| tab.id == dialog.tab_id)
+    {
+        current_text(app)
+    } else {
+        app.editor
+            .tabs
+            .iter()
+            .find(|tab| tab.id == dialog.tab_id)
+            .map_or_else(|| current_text(app), |tab| tab.text.clone())
+    };
+    let saved_at = dialog
+        .items
+        .iter()
+        .find(|item| item.id == selected)
+        .map_or(0, |item| item.saved_at_ms);
+    let name = dialog.path.file_name().map_or_else(
+        || dialog.path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    app.editor.history = None;
+    app.open_tool("text_compare");
+    crate::tools::compare::open_pair(
+        app,
+        current,
+        snapshot,
+        Some(format!("{name} @ {}", format_history_time(saved_at))),
+    );
+}
+
+/// 右键把标签设为/取消对比基准。
+pub fn toggle_compare_selection(app: &mut QraftApp, tab_id: u64) {
+    if app.editor.compare_selection == Some(tab_id) {
+        app.editor.compare_selection = None;
+        return;
+    }
+    if app.editor.tabs.iter().any(|tab| tab.id == tab_id) {
+        app.editor.compare_selection = Some(tab_id);
+    }
+}
+
+/// 把已选基准标签与当前标签交给文本比较工具（原文=基准，修改后=当前）。
+pub fn compare_with_selected(app: &mut QraftApp, tab_id: u64) {
+    let Some(left_id) = app.editor.compare_selection else {
+        return;
+    };
+    if left_id == tab_id {
+        return;
+    }
+    stash_active(app);
+    let left = app
+        .editor
+        .tabs
+        .iter()
+        .find(|tab| tab.id == left_id)
+        .map(|tab| (tab.name.clone(), tab.text.clone(), tab.large.is_some()));
+    let right = app
+        .editor
+        .tabs
+        .iter()
+        .find(|tab| tab.id == tab_id)
+        .map(|tab| (tab.name.clone(), tab.text.clone(), tab.large.is_some()));
+    let (Some((left_name, left_text, left_large)), Some((right_name, right_text, right_large))) =
+        (left, right)
+    else {
+        return;
+    };
+    if left_large || right_large {
+        app.notify_error(
+            bi(app.lang, "无法对比", "Cannot compare").to_string(),
+            bi(
+                app.lang,
+                "大文件只读视图不参与标签对比",
+                "Read-only large-file tabs cannot be compared",
+            )
+            .to_string(),
+        );
+        return;
+    }
+    app.editor.compare_selection = None;
+    app.open_tool("text_compare");
+    crate::tools::compare::open_pair(
+        app,
+        left_text,
+        right_text,
+        Some(format!("{left_name} ↔ {right_name}")),
+    );
 }
 
 /// 保存指定标签（右键菜单）；活动标签走完整保存流程。
@@ -3926,5 +4241,137 @@ mod tests {
         assert!(truncated.chars().all(|ch| ch == '中'));
         let short = "hello";
         assert_eq!(truncate_chars(short, DRAFT_TEXT_LIMIT), short);
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "qraft-rune-editor-history-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn save_snapshots_and_history_restore_compare_clear() {
+        let _guard = TEST_HISTORY_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = temp_dir("flow");
+        crate::prefs::set_test_data_dir(dir.join("data"));
+        set_test_history_dir(dir.join("history"));
+        let file = dir.join("note.txt");
+        std::fs::write(&file, "version one").expect("write");
+        let mut app = QraftApp {
+            prefs: crate::prefs::Prefs::default(),
+            ..QraftApp::default()
+        };
+        app.open_tool("text_editor");
+        app.editor.tabs.clear();
+        app.editor.active = 0;
+        app.editor.restored = true;
+        app.set_file("text_editor", file.clone());
+        assert_eq!(app.editor.tabs.len(), 1);
+        let tab_id = app.editor.tabs[app.editor.active].id;
+        {
+            let state = app.tool_state("text_editor");
+            assert_eq!(state.input.text, "version one");
+            state.input = TextEdit::new("version two");
+        }
+        write_tab_text(&app, app.editor.active, &file, "version two").expect("save");
+        let items = history_store().list_snapshots(&file.to_string_lossy());
+        assert_eq!(items.len(), 1);
+
+        open_history(&mut app, tab_id);
+        let dialog = app.editor.history.as_ref().expect("history dialog");
+        assert_eq!(dialog.items.len(), 1);
+        assert!(dialog.selected.is_some());
+
+        restore_history(&mut app);
+        assert_eq!(app.editor.tabs.len(), 2);
+        assert_eq!(current_text(&app), "version one");
+        assert!(app.editor.history.is_none());
+
+        open_history(&mut app, tab_id);
+        compare_history(&mut app);
+        assert_eq!(app.current_tool, Some("text_compare"));
+        let state = app.tools.get("text_compare").expect("compare state");
+        let last = state.compare_tabs.last().expect("compare tab");
+        assert_eq!(last.original, "version two");
+        assert_eq!(last.modified, "version one");
+        assert_eq!(
+            last.title,
+            "note.txt @ ".to_string() + &format_history_time(items[0].saved_at_ms)
+        );
+
+        open_history(&mut app, tab_id);
+        request_clear_history(&mut app);
+        assert!(
+            app.editor
+                .history
+                .as_ref()
+                .is_some_and(|dialog| dialog.confirm_clear)
+        );
+        request_clear_history(&mut app);
+        assert_eq!(
+            history_store()
+                .list_snapshots(&file.to_string_lossy())
+                .len(),
+            0
+        );
+        assert!(
+            app.editor
+                .history
+                .as_ref()
+                .is_some_and(|dialog| dialog.items.is_empty())
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tab_compare_selection_opens_compare_workspace() {
+        let _guard = TEST_HISTORY_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = temp_dir("compare");
+        crate::prefs::set_test_data_dir(dir.join("data"));
+        set_test_history_dir(dir.join("history"));
+        let left_file = dir.join("left.txt");
+        let right_file = dir.join("right.txt");
+        std::fs::write(&left_file, "left line").expect("write");
+        std::fs::write(&right_file, "right line").expect("write");
+        let mut app = QraftApp {
+            prefs: crate::prefs::Prefs::default(),
+            ..QraftApp::default()
+        };
+        app.open_tool("text_editor");
+        app.editor.tabs.clear();
+        app.editor.active = 0;
+        app.editor.restored = true;
+        app.set_file("text_editor", left_file);
+        app.set_file("text_editor", right_file);
+        assert!(app.editor.tabs.len() >= 2);
+        let count = app.editor.tabs.len();
+        let left_id = app.editor.tabs[count - 2].id;
+        let right_id = app.editor.tabs[count - 1].id;
+        toggle_compare_selection(&mut app, left_id);
+        assert_eq!(app.editor.compare_selection, Some(left_id));
+        compare_with_selected(&mut app, right_id);
+        assert_eq!(app.current_tool, Some("text_compare"));
+        let state = app.tools.get("text_compare").expect("compare state");
+        let last = state.compare_tabs.last().expect("compare tab");
+        assert_eq!(last.original, "left line");
+        assert_eq!(last.modified, "right line");
+        assert!(last.title.contains("left.txt"));
+        assert!(app.editor.compare_selection.is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -1703,6 +1703,13 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 FieldKind::Toggle,
                 FieldDefault::Bool(false),
             ),
+            field(
+                "stat_unique",
+                "统计不重复项",
+                "Include unique items",
+                FieldKind::Toggle,
+                FieldDefault::Bool(true),
+            ),
         ],
         "folder_analyzer" => vec![
             field(

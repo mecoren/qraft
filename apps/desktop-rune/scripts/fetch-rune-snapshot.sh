@@ -15,7 +15,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # 与 2026-12-19 升级记录一致（上游 dev HEAD）；升级 rune 快照时同步改这里并重跑全量门禁。
-RUNE_SNAPSHOT_COMMIT="${RUNE_SNAPSHOT_COMMIT:-774adeacf458b523b9d0695702c178c8fe8b0125}"
+RUNE_SNAPSHOT_COMMIT="${RUNE_SNAPSHOT_COMMIT:-e3e36f92e6fbe6f3664b979afe1c62edf5e1d8fa}"
 RUNE_SNAPSHOT_REPO="${RUNE_SNAPSHOT_REPO:-https://github.com/anomalyco/rune.git}"
 
 snapshot_rel="$(sed -n 's/^rune = { path = "\(.*\)\/crates\/rune".*/\1/p' Cargo.toml)"
