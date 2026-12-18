@@ -2,6 +2,7 @@ package cn.wait.qraft.mobile.ui.tools
 
 import cn.wait.qraft.mobile.ui.theme.Linear
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -338,13 +340,28 @@ private fun MarkdownPreview(markdown: String) {
                 )
                 is MdBlock.Bullet -> Column(Modifier.padding(vertical = 2.dp)) {
                     block.items.forEachIndexed { index, item ->
+                        val state = block.taskStates.getOrNull(index)
+                        val prefix = when (state) {
+                            true -> "☑ "
+                            false -> "☐ "
+                            null -> if (block.ordered) "${index + 1}. " else "• "
+                        }
                         Text(
-                            text = (if (block.ordered) "${index + 1}. " else "• ") + MarkdownEngine.annotated(item),
+                            text = prefix + MarkdownEngine.annotated(item),
                             style = Linear.Body,
                             color = Linear.Ink,
                             modifier = Modifier.padding(start = 8.dp, top = 2.dp),
                         )
                     }
+                }
+                is MdBlock.Table -> Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    TableRowCells(block.headers, header = true)
+                    block.rows.forEach { row -> TableRowCells(row, header = false) }
                 }
                 is MdBlock.Code -> Text(
                     text = block.code,
@@ -359,6 +376,23 @@ private fun MarkdownPreview(markdown: String) {
                 )
                 MdBlock.Divider -> {}
             }
+        }
+    }
+}
+
+@Composable
+private fun TableRowCells(cells: List<String>, header: Boolean) {
+    Row(
+        modifier = Modifier.background(if (header) Linear.Surface2 else Linear.Surface1),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        cells.forEach { cell ->
+            Text(
+                text = MarkdownEngine.annotated(cell),
+                style = if (header) Linear.MetaSmall else Linear.MetaRegular,
+                color = if (header) Linear.Ink else Linear.Ink2,
+                modifier = Modifier.width(136.dp).padding(horizontal = 8.dp, vertical = 3.dp),
+            )
         }
     }
 }
