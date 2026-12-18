@@ -115,9 +115,10 @@ Tauri 长会话: 3 轮 36 次切换；564.39→766.82MB（峰值 824.18MB）；m
 
 ## 8. Rune 第 44 轮：最新 dev 快照、Tauri 工具选项对齐与响应式/拖放/键盘体验（2026-12-19）
 
-- 快照：上游 `anomalyco/rune` `dev` @ `5b19093eb4c7c196b6424f0d7f48ce988204bdcc`（2026-12-19 02:24 +1100，+23 提交；
-  markdown 5 项焦点/哈希/换行/虚线内缩修复、`rune-kit` 控件特性门控、`ColorSpan` 快速路径、跨窗 ink cache 共享、
-  tracked read frame 池化、Windows UIA/NVDA 浏览模式与 Linux AT-SPI Collection 修复）；快照 `Cargo.lock` sha256
+- 快照：上游 `anomalyco/rune` `dev` @ `774adeacf458b523b9d0695702c178c8fe8b0125`（2026-12-19 05:40 +1100；
+  会话初 `3132d20`，先升 `5b19093e`（+23 提交），收尾时上游再前进 38 提交后续升：含 `rune-kit` markdown 修复、
+  控件特性门控、`ColorSpan` 快速路径、跨窗 ink cache 共享、tracked read frame 池化、UIA/NVDA 浏览模式与
+  DX12/Vulkan/Metal encoders 池化、Markdown 流式代码块/文本换行等性能修复）；快照 `Cargo.lock` sha256
   `961b066deeb73cb999a69833c4bbecbbdf93cf929bd321950cdd88841dab8012`（与 `3132d20` 相同，未变依赖图）。
 - 适配：`rune-kit` 新增启用 `menu`（标题栏/编辑器/侧栏/树/Markdown 标签右键菜单）、`shell-layout`（SplitPane）、
   `extra-widgets`（快捷键录制器等）特性；旧默认 `studio` 未引入。参考 CodeNomad/Darkline 的 rune 用法核对
