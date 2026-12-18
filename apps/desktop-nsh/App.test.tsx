@@ -380,19 +380,28 @@ test("editor workspace status controls, tabs and reopen work", async () => {
   const app = await open("./App.tsx", DESKTOP);
   await app.press("id:sidebar-tool-text_editor");
   await app.waitFor("id:editor-workspace");
-  await app.waitFor("id:editor-encoding");
+  await app.waitFor("id:editor-format-trigger");
 
+  const ensureFormatPopover = async (): Promise<void> => {
+    if (!app.shows("id:editor-format-popover")) {
+      await app.press("id:editor-format-trigger");
+      await app.waitFor("id:editor-format-popover");
+    }
+  };
+  await ensureFormatPopover();
   await app.press("id:editor-encoding-trigger");
   await app.wait(120);
   expect(app.texts().some((text) => text.includes("UTF-16 LE"))).toBe(true);
   await app.press("text:UTF-16 LE");
   await app.wait(120);
   expect(app.texts().some((text) => text.includes("UTF-16 LE"))).toBe(true);
+  await ensureFormatPopover();
   await app.press("id:editor-eol-trigger");
   await app.wait(120);
   expect(app.texts().some((text) => text.includes("CRLF"))).toBe(true);
   await app.press("text:CRLF");
   await app.wait(120);
+  await ensureFormatPopover();
   await app.press("id:editor-indent-trigger");
   await app.wait(120);
   expect(app.texts().some((text) => text.includes("Tab"))).toBe(true);

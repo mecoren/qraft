@@ -1,9 +1,10 @@
 //! 文本编辑器工作区：多文档标签、nsh-base 语法高亮编辑器、本地文件读写、
 //! 查找替换、软换行、字号档位与行/列状态栏；`editor-workspace.json` 与 GPUI 同格式持久化。
 
-import { Clipboard, Scroll, Text, View, effect, signal } from "nsh";
+import { Clipboard, Scroll, Text, View, computed, effect, signal } from "nsh";
 import {
   Editor,
+  Popover,
   ResizablePanel,
   ResizablePanelGroup,
   Select,
@@ -165,6 +166,23 @@ export const editorState = signal<EditorState>({
   hydrated: false,
 });
 
+/** 状态栏元数据指纹（内容/光标变化不触发 4 个 Select 重算，仅语言/编码等变化时更新）。 */
+const activeMetaKey = computed(() => {
+  const state = editorState();
+  const doc = state.docs.find((item) => item.id === state.active);
+  if (!doc) return "";
+  return [
+    doc.id,
+    doc.language,
+    doc.languageAuto ? "1" : "0",
+    doc.encoding,
+    doc.eol,
+    doc.indent,
+    doc.largeFile ? "1" : "0",
+    doc.path ? "1" : "0",
+  ].join("|");
+});
+
 function normalizeEol(text: string): { content: string; eol: "lf" | "crlf" } {
   if (text.includes("\r\n")) {
     return { content: text.replace(/\r\n/g, "\n"), eol: "crlf" };
@@ -277,6 +295,7 @@ let hydrateStarted = false;
 async function ensureHydrated(): Promise<void> {
   if (hydrateStarted) return;
   hydrateStarted = true;
+  const before = editorState();
   try {
     const loaded = await api.request<{
       tabs: Array<{
@@ -319,19 +338,44 @@ async function ensureHydrated(): Promise<void> {
       largeFile: tab.largeFile ?? false,
     }));
     const state = editorState();
-    const nextDocs = docs.length > 0 ? docs : state.docs;
+    const contentUntouched = state.docs.every(
+      (doc) =>
+        doc.content ===
+        (before.docs.find((item) => item.id === doc.id)?.content ?? doc.content),
+    );
+    const docsUntouched =
+      state.docs === before.docs &&
+      state.active === before.active &&
+      contentUntouched &&
+      state.docs.every((doc) => {
+        const previous = before.docs.find((item) => item.id === doc.id);
+        return previous !== undefined && doc.title === previous.title;
+      });
+    const nextDocs = docs.length > 0 && docsUntouched ? docs : state.docs;
     const activeId =
-      docs.length > 0
+      docs.length > 0 && docsUntouched
         ? docs[Math.min(loaded.activeIndex, docs.length - 1)]?.id ?? docs[0].id
         : state.active;
     patch({
       hydrated: true,
       docs: nextDocs,
       active: activeId,
-      wrap: loaded.wordWrap ?? state.wrap,
-      fontSize: Math.min(FONT_MAX, Math.max(FONT_MIN, loaded.fontSize ?? state.fontSize)),
-      sidebarOpen: loaded.sidebarVisible ?? true,
-      sidebarWidth: Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, loaded.sidebarWidth ?? SIDEBAR_DEFAULT)),
+      wrap: state.wrap === before.wrap ? (loaded.wordWrap ?? state.wrap) : state.wrap,
+      fontSize:
+        state.fontSize === before.fontSize
+          ? Math.min(FONT_MAX, Math.max(FONT_MIN, loaded.fontSize ?? state.fontSize))
+          : state.fontSize,
+      sidebarOpen:
+        state.sidebarOpen === before.sidebarOpen
+          ? (loaded.sidebarVisible ?? true)
+          : state.sidebarOpen,
+      sidebarWidth:
+        state.sidebarWidth === before.sidebarWidth
+          ? Math.min(
+              SIDEBAR_MAX,
+              Math.max(SIDEBAR_MIN, loaded.sidebarWidth ?? SIDEBAR_DEFAULT),
+            )
+          : state.sidebarWidth,
     });
   } catch {
     patch({ hydrated: true });
@@ -881,6 +925,12 @@ export function shortcutEditorCycleTab(delta: number): void {
   if (next) selectEditorTab(next.id);
 }
 
+/** 全局快捷键入口：按序号切换标签（Alt+1..9，0-based）。 */
+export function shortcutEditorSelectIndex(index: number): void {
+  const doc = editorState().docs[index];
+  if (doc) selectEditorTab(doc.id);
+}
+
 async function copyActiveEditor(): Promise<void> {
   const state = editorState();
   const doc = state.docs.find((item) => item.id === state.active);
@@ -1255,9 +1305,22 @@ function lineCount(text: string): number {
 }
 
 function EditorStatusBar(props: { doc: () => EditorDoc }) {
-  const doc = () => props.doc();
+  const meta = () => activeMetaKey().split("|");
+  const docId = () => Number(meta()[0] || "0");
+  const currentLanguage = () => {
+    const parts = meta();
+    if (!parts[0]) return "plaintext";
+    return parts[2] === "1" && parts[7] === "1" ? "auto" : parts[1] || "plaintext";
+  };
+  const currentEncoding = () => meta()[3] || "utf-8";
+  const currentEol = () => (meta()[4] === "crlf" ? "crlf" : "lf");
+  const currentIndent = () => {
+    const value = meta()[5];
+    return value === "4" || value === "tab" ? value : "2";
+  };
+  const hasPath = () => meta()[7] === "1";
   const left = () => {
-    const current = doc();
+    const current = props.doc();
     if (current.selectionChars > 0) {
       return `Ln ${current.cursorLine + 1}.${current.cursorCol + 1} · ${current.selectionChars} ${t(
         "已选",
@@ -1268,7 +1331,7 @@ function EditorStatusBar(props: { doc: () => EditorDoc }) {
     } ${t("字符")} · ${lineCount(current.content)} ${t("行")}`;
   };
   const savedLabel = () => {
-    const current = doc();
+    const current = props.doc();
     return isDirty(current)
       ? t("未保存")
       : current.savedAtMs > 0
@@ -1276,16 +1339,14 @@ function EditorStatusBar(props: { doc: () => EditorDoc }) {
         : t("就绪");
   };
   const itemsForLanguage = () => {
-    const current = doc();
     const list: Array<{ value: string; title: string }> = [];
-    if (current.path) list.push({ value: "auto", title: pick("自动", "Auto") });
+    if (hasPath()) list.push({ value: "auto", title: pick("自动", "Auto") });
     for (const item of LANGUAGES) {
       if (item.value === "auto") continue;
       list.push(item);
     }
     return list;
   };
-  const currentLanguage = () => (doc().languageAuto ? "auto" : doc().language);
   const eolItems = [
     { value: "lf", title: "LF" },
     { value: "crlf", title: "CRLF" },
@@ -1325,25 +1386,76 @@ function EditorStatusBar(props: { doc: () => EditorDoc }) {
       }
     />
   );
+  const languageTitle = () => {
+    const value = currentLanguage();
+    if (value === "auto") return pick("自动", "Auto");
+    return LANGUAGES.find((item) => item.value === value)?.title ?? value;
+  };
+  const indentTitle = () => {
+    const value = currentIndent();
+    return value === "tab" ? "Tab" : pick(`${value} 空格`, `${value} spaces`);
+  };
   return (
     <View class="h-[26px] shrink-0 w-full flex-row items-center justify-between gap-2 px-3 border-t border-border bg-card">
       <Text class="text-[12px] font-mono text-muted-foreground truncate">{left()}</Text>
-      <View class="flex-row items-center gap-1 shrink-0">
-        {compact("editor-language", currentLanguage(), itemsForLanguage(), (value) =>
-          setEditorLanguage(doc().id, value),
-        )}
-        {compact("editor-encoding", doc().encoding, ENCODINGS, (value) =>
-          setEditorEncoding(doc().id, value),
-        )}
-        {compact("editor-eol", doc().eol, eolItems, (value) =>
-          setEditorEol(doc().id, value === "crlf" ? "crlf" : "lf"),
-        )}
-        {compact("editor-indent", doc().indent, indentItems(), (value) => {
-          const next = value === "tab" ? "tab" : value === "4" ? "4" : "2";
-          setEditorIndent(doc().id, next);
-        })}
+      <View class="flex-row items-center gap-1.5 shrink-0">
+        <Popover
+          placement="top"
+          align="end"
+          offset={4}
+          popupClass="rounded-[10px] border border-border bg-popover p-2 shadow-md w-[240px]"
+          trigger={
+            <View
+              class="h-[20px] px-1.5 flex-row items-center gap-1 rounded-[4px] hover:bg-accent"
+              testID="editor-format-trigger"
+              accessibilityLabel={pick("文本格式", "Text format")}
+            >
+              <Text
+                class="text-[11px] font-mono text-muted-foreground"
+                testID="editor-format-summary"
+              >
+                {`${languageTitle()} · ${currentEncoding()} · ${currentEol().toUpperCase()} · ${indentTitle()}`}
+              </Text>
+              <Icon name="chevron-down" size={10} color="muted-foreground" />
+            </View>
+          }
+        >
+          <View class="w-full flex-col gap-2" testID="editor-format-popover">
+            <View class="w-full flex-row items-center gap-2">
+              <Text class="w-[64px] text-[12px] text-muted-foreground">
+                {pick("语言", "Language")}
+              </Text>
+              {compact("editor-language", currentLanguage(), itemsForLanguage(), (value) =>
+                setEditorLanguage(docId(), value),
+              )}
+            </View>
+            <View class="w-full flex-row items-center gap-2">
+              <Text class="w-[64px] text-[12px] text-muted-foreground">
+                {pick("编码", "Encoding")}
+              </Text>
+              {compact("editor-encoding", currentEncoding(), ENCODINGS, (value) =>
+                setEditorEncoding(docId(), value),
+              )}
+            </View>
+            <View class="w-full flex-row items-center gap-2">
+              <Text class="w-[64px] text-[12px] text-muted-foreground">EOL</Text>
+              {compact("editor-eol", currentEol(), eolItems, (value) =>
+                setEditorEol(docId(), value === "crlf" ? "crlf" : "lf"),
+              )}
+            </View>
+            <View class="w-full flex-row items-center gap-2">
+              <Text class="w-[64px] text-[12px] text-muted-foreground">
+                {pick("缩进", "Indent")}
+              </Text>
+              {compact("editor-indent", currentIndent(), indentItems(), (value) => {
+                const next = value === "tab" ? "tab" : value === "4" ? "4" : "2";
+                setEditorIndent(docId(), next);
+              })}
+            </View>
+          </View>
+        </Popover>
         <Text class="text-[11px] font-mono text-muted-foreground" testID="editor-saved-state">
-          {`${api.formatBytes(byteLength(doc().content))} · ${savedLabel()}`}
+          {`${api.formatBytes(byteLength(props.doc().content))} · ${savedLabel()}`}
         </Text>
       </View>
     </View>

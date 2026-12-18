@@ -6,6 +6,7 @@ import { Select } from "nsh/base";
 import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
+import { SendToMenu } from "../send-to-menu";
 import { shell } from "../state";
 import { copyText, sessionOf, setInput, setParam } from "../tool-session";
 import { Btn, Icon, SmallField } from "../ui";
@@ -209,6 +210,7 @@ export function TimestampView(props: { entry: api.CatalogEntry }) {
         <Text class="flex-1 text-[11px] font-mono text-muted-foreground">
           {session().error ? "" : `${pick("耗时", "Elapsed")} ${session().elapsedMs.toFixed(2)} ms`}
         </Text>
+        <SendToMenu id="timestamp_converter" text={() => session().output} />
         <Btn variant="action" onPress={() => void copyText(session().output)} class="h-[20px] px-1.5">
           <Icon name="copy" size={11} />
         </Btn>
@@ -294,6 +296,8 @@ export function ColorView(props: { entry: api.CatalogEntry }) {
           choices={spec().options.find((option) => option.key === "from_format")?.choices ?? []}
           testID="color-format"
         />
+        <View class="flex-1" />
+        <SendToMenu id="color_converter" text={() => session().output} />
       </View>
       <If when={session().error !== null}>
         <Text class="shrink-0 text-[12px] text-destructive px-3 py-2" testID="color-error">
@@ -398,6 +402,7 @@ export function CronView(props: { entry: api.CatalogEntry }) {
             choices={spec().options.find((option) => option.key === "timezone")?.choices ?? []}
             testID="cron-timezone"
           />
+          <SendToMenu id="cron_parser" text={() => session().output} />
         </View>
         <View class="w-full flex-row flex-wrap items-center gap-1 pl-[104px]">
           <Each of={CRON_PRESETS} key={(preset) => preset.expr}>
@@ -610,6 +615,9 @@ export function OtpView(props: { entry: api.CatalogEntry }) {
                 {verified() ? pick("校验通过", "Verified") : pick("校验失败", "Mismatch")}
               </Text>
             </If>
+            <If when={code() !== ""}>
+              <SendToMenu id="otp_generator" text={() => session().output} />
+            </If>
           </View>
           <Text class="text-[12px] text-muted-foreground">
             {pick(
@@ -676,6 +684,7 @@ export function JwtView(props: { entry: api.CatalogEntry }) {
             class="flex-1 font-mono"
             testID="jwt-input"
           />
+          <SendToMenu id="jwt_parser" text={() => session().output} />
           <If when={session().error === null && session().output !== ""}>
             <View
               class={`h-6 px-2 items-center justify-center rounded-[6px] border ${
@@ -807,6 +816,7 @@ export function IpParserView(props: { entry: api.CatalogEntry }) {
           </View>
         </If>
         <View class="flex-1" />
+        <SendToMenu id="ip_parser" text={() => session().output} />
         <Btn
           onPress={() => void lookupGeo()}
           disabled={geoLoading()}
