@@ -146,7 +146,7 @@ pub fn execute_controlled(
         "json_csv_converter" => json_csv(input, values),
         "timestamp_converter" => timestamp(input, values, lang),
         "number_base_converter" => number_base(input, values, lang),
-        "json_array_table" => json_array_table(input),
+        "json_array_table" => json_array_table(input, values, lang),
         "color_converter" => color(input, values),
         "list_comparer" => list_compare(input, values),
         "duplicate_detector" => duplicates(input, values),
@@ -2030,7 +2030,7 @@ fn number_base(input: &str, values: &Values, lang: Lang) -> Result<Outcome, Stri
     })
 }
 
-fn json_array_table(input: &str) -> Result<Outcome, String> {
+fn json_array_table(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String> {
     let value: Value =
         serde_json::from_str(input).map_err(|error| format!("invalid JSON: {error}"))?;
     let Value::Array(items) = value else {
@@ -2039,47 +2039,143 @@ fn json_array_table(input: &str) -> Result<Outcome, String> {
     if items.is_empty() {
         return ok("");
     }
-    let mut headers: Vec<String> = Vec::new();
-    for item in &items {
-        if let Value::Object(map) = item {
-            for key in map.keys() {
-                if !headers.contains(key) {
-                    headers.push(key.clone());
+    let deep = param_bool(values, "deep_flatten");
+    let first_row_header = param_bool(values, "first_row_header");
+    let cell = |value: &Value| match value {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        Value::Object(_) | Value::Array(_) => value.to_string(),
+        other => other.to_string(),
+    };
+    let mut columns: Vec<String> = Vec::new();
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    if items.iter().all(Value::is_array) {
+        let matrix: Vec<Vec<String>> = items
+            .iter()
+            .map(|row| {
+                row.as_array()
+                    .map_or_else(Vec::new, |cells| cells.iter().map(cell).collect::<Vec<_>>())
+            })
+            .collect();
+        let width = matrix.iter().map(Vec::len).max().unwrap_or(0);
+        if first_row_header && matrix.len() > 1 {
+            columns = (0..width)
+                .map(|index| {
+                    matrix[0]
+                        .get(index)
+                        .filter(|header| !header.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| format!("{} {}", bi(lang, "列", "Column"), index + 1))
+                })
+                .collect();
+            rows = matrix[1..]
+                .iter()
+                .map(|row| {
+                    (0..width)
+                        .map(|index| row.get(index).cloned().unwrap_or_default())
+                        .collect()
+                })
+                .collect();
+        } else {
+            columns = (0..width)
+                .map(|index| format!("{} {}", bi(lang, "列", "Column"), index + 1))
+                .collect();
+            rows = matrix
+                .iter()
+                .map(|row| {
+                    (0..width)
+                        .map(|index| row.get(index).cloned().unwrap_or_default())
+                        .collect()
+                })
+                .collect();
+        }
+    } else {
+        let flattened: Vec<Value> = items
+            .iter()
+            .map(|item| {
+                if item.is_object() {
+                    if deep {
+                        logic::json_csv::flatten(item, true)
+                    } else {
+                        item.clone()
+                    }
+                } else {
+                    item.clone()
                 }
+            })
+            .collect();
+        let mut has_scalar = false;
+        for (index, item) in items.iter().enumerate() {
+            if item.is_object() {
+                if let Value::Object(map) = &flattened[index] {
+                    for key in map.keys() {
+                        if !columns.contains(key) {
+                            columns.push(key.clone());
+                        }
+                    }
+                }
+            } else {
+                has_scalar = true;
             }
         }
+        if has_scalar && !columns.contains(&"value".to_string()) {
+            columns.push("value".to_string());
+        }
+        if columns.is_empty() {
+            return ok("");
+        }
+        for (index, item) in items.iter().enumerate() {
+            let row = if item.is_object() {
+                let Some(Value::Object(map)) = flattened.get(index) else {
+                    continue;
+                };
+                columns
+                    .iter()
+                    .map(|column| map.get(column).map_or_else(String::new, cell))
+                    .collect()
+            } else {
+                columns
+                    .iter()
+                    .map(|column| {
+                        if column == "value" {
+                            cell(item)
+                        } else {
+                            String::new()
+                        }
+                    })
+                    .collect()
+            };
+            rows.push(row);
+        }
     }
-    if headers.is_empty() {
-        return Err("array items must be objects".to_string());
+    if columns.is_empty() {
+        return ok("");
     }
+    let escape = |text: &str| text.replace('|', "\\|").replace('\n', " ");
     let mut lines = Vec::new();
-    lines.push(format!("| {} |", headers.join(" | ")));
     lines.push(format!(
         "| {} |",
-        headers
+        columns
+            .iter()
+            .map(|column| escape(column))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    ));
+    lines.push(format!(
+        "| {} |",
+        columns
             .iter()
             .map(|_| "---")
             .collect::<Vec<_>>()
             .join(" | ")
     ));
-    for item in &items {
-        let cells = headers
-            .iter()
-            .map(|key| {
-                item.get(key)
-                    .map_or_else(String::new, |value| match value {
-                        Value::String(text) => text.clone(),
-                        other => other.to_string(),
-                    })
-                    .replace('|', "\\|")
-                    .replace('\n', " ")
-            })
-            .collect::<Vec<_>>();
+    for row in &rows {
+        let cells = row.iter().map(|cell| escape(cell)).collect::<Vec<_>>();
         lines.push(format!("| {} |", cells.join(" | ")));
     }
     Ok(Outcome {
         text: lines.join("\n"),
-        status: Some(format!("{} rows · {} columns", items.len(), headers.len())),
+        status: Some(format!("{} rows · {} columns", rows.len(), columns.len())),
         preview: Preview::None,
     })
 }

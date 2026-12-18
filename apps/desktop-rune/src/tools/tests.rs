@@ -1701,3 +1701,30 @@ fn folder_analyzer_hides_hidden_items_by_default() {
     assert!(search_on.text.contains("Matches: 2"), "{}", search_on.text);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn json_array_table_handles_matrices_scalars_and_deep_flatten() {
+    let matrix = run_tool(
+        "json_array_table",
+        "[[\"a\",\"b\"],[\"1\",\"2\"]]",
+        &[("first_row_header", json!(true))],
+    );
+    assert!(matrix.text.contains("| a | b |"), "{}", matrix.text);
+    assert!(matrix.text.contains("| 1 | 2 |"), "{}", matrix.text);
+
+    let generated = run_tool("json_array_table", "[[1,2]]", &[]);
+    assert!(generated.text.contains("列 1"), "{}", generated.text);
+    assert!(generated.text.contains("列 2"), "{}", generated.text);
+
+    let deep = run_tool(
+        "json_array_table",
+        "[{\"a\":{\"b\":1},\"c\":2}]",
+        &[("deep_flatten", json!(true))],
+    );
+    assert!(deep.text.contains("| a.b | c |"), "{}", deep.text);
+    assert!(deep.text.contains("| 1 | 2 |"), "{}", deep.text);
+
+    let scalars = run_tool("json_array_table", "[1,2]", &[]);
+    assert!(scalars.text.contains("| value |"), "{}", scalars.text);
+    assert!(scalars.text.contains("| 1 |"), "{}", scalars.text);
+}

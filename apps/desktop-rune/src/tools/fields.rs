@@ -1908,6 +1908,22 @@ pub fn fields(id: &str) -> Vec<FieldSpec> {
                 |state| state.str_value("direction") == "json_to_csv",
             ),
         ],
+        "json_array_table" => vec![
+            field(
+                "deep_flatten",
+                "深展平嵌套对象",
+                "Deep flatten nested objects",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+            field(
+                "first_row_header",
+                "首行作表头",
+                "First row as header",
+                FieldKind::Toggle,
+                FieldDefault::Bool(false),
+            ),
+        ],
         "timestamp_converter" => vec![
             field(
                 "direction",

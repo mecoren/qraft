@@ -2285,6 +2285,8 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         let new_folder_parent = path.clone();
         let rename_path = path.clone();
         let delete_path = path.clone();
+        let copy_path = path.clone();
+        let reveal_path = path.clone();
         let menu = rune_kit::context_menu("editor-tree-menu", rune::el(), Some(press))
             .label(name)
             .item(
@@ -2319,6 +2321,35 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
                         crate::tools::editor::begin_rename(app, rename_path.clone(), tx);
                     }),
             )
+            .separator()
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "复制路径", "Copy path"))
+                    .key("tree-copy-path")
+                    .on_select_tx(move |app: &mut QraftApp, tx| {
+                        app.editor_tree_menu = None;
+                        let text = copy_path.to_string_lossy().into_owned();
+                        app.copy_with_toast(tx, &text, bi(app.lang, "路径已复制", "Path copied"));
+                    }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(
+                    app.lang,
+                    "在资源管理器中显示",
+                    "Reveal in file manager",
+                ))
+                .key("tree-reveal")
+                .on_select_tx(move |app: &mut QraftApp, tx| {
+                    app.editor_tree_menu = None;
+                    if let Err(error) = tx.reveal_path(&reveal_path) {
+                        app.notify_error(
+                            bi(app.lang, "无法打开文件管理器", "Cannot open file manager")
+                                .to_string(),
+                            error.to_string(),
+                        );
+                    }
+                }),
+            )
+            .separator()
             .item(
                 rune_kit::MenuItem::new(bi(app.lang, "删除", "Delete"))
                     .key("tree-delete")
@@ -2350,11 +2381,14 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     {
         let pinned = tab.pinned;
         let name = tab.name.clone();
-        let has_path = tab.path.is_some();
+        let tab_path = tab.path.clone();
+        let has_path = tab_path.is_some();
         let close_id = tab_id;
         let others_id = tab_id;
         let pin_id = tab_id;
         let save_id = tab_id;
+        let copy_path = tab_path.clone();
+        let reveal_path = tab_path;
         let menu = rune_kit::context_menu("editor-tab-menu", rune::el(), Some(press))
             .label(name)
             .item(
@@ -2414,6 +2448,44 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
                         app.tab_menu = None;
                         crate::tools::editor::save_tab(app, tx, save_id);
                     }),
+            )
+            .separator()
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "复制路径", "Copy path"))
+                    .key("tab-copy-path")
+                    .disabled(!has_path)
+                    .on_select_tx(move |app: &mut QraftApp, tx| {
+                        app.tab_menu = None;
+                        if let Some(path) = &copy_path {
+                            let text = path.to_string_lossy().into_owned();
+                            app.copy_with_toast(
+                                tx,
+                                &text,
+                                bi(app.lang, "路径已复制", "Path copied"),
+                            );
+                        }
+                    }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(
+                    app.lang,
+                    "在资源管理器中显示",
+                    "Reveal in file manager",
+                ))
+                .key("tab-reveal")
+                .disabled(!has_path)
+                .on_select_tx(move |app: &mut QraftApp, tx| {
+                    app.tab_menu = None;
+                    if let Some(path) = &reveal_path
+                        && let Err(error) = tx.reveal_path(path)
+                    {
+                        app.notify_error(
+                            bi(app.lang, "无法打开文件管理器", "Cannot open file manager")
+                                .to_string(),
+                            error.to_string(),
+                        );
+                    }
+                }),
             )
             .on_close(|app: &mut QraftApp| app.tab_menu = None);
         let trigger = menu.build(kit, &mut overlays);

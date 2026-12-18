@@ -74,6 +74,7 @@ pub enum HitAction {
     About(AboutTab),
     ToggleSidebar,
     ClearHistory,
+    PopoutTool,
     Clipboard(&'static str),
     /// 打开文本编辑器、切换到指定标签并选中匹配文本。
     TextLine {
@@ -139,7 +140,7 @@ fn tool_hits(app: &QraftApp, query: &str) -> Vec<(i32, Hit)> {
 
 fn action_hits(app: &QraftApp, query: &str) -> Vec<(i32, Hit)> {
     let lang = app.lang;
-    let entries = [
+    let mut entries = vec![
         (
             bi(lang, "欢迎页", "Home"),
             bi(lang, "所有工具与分类", "All tools and categories"),
@@ -175,6 +176,18 @@ fn action_hits(app: &QraftApp, query: &str) -> Vec<(i32, Hit)> {
             HitAction::ClearHistory,
         ),
     ];
+    if app.page == Page::Tool && !app.popout && app.current_tool.is_some() {
+        entries.push((
+            bi(
+                lang,
+                "在新窗口打开当前工具",
+                "Open current tool in new window",
+            ),
+            bi(lang, "弹出独立窗口并实时同步", "Pop out with live sync"),
+            &icons::ExternalLink,
+            HitAction::PopoutTool,
+        ));
+    }
     entries
         .into_iter()
         .filter_map(|(label, description, icon, action)| {
@@ -414,6 +427,12 @@ pub fn run_hit(app: &mut QraftApp, action: HitAction) {
             app.open_overlay(crate::app::Overlay::About);
         }
         HitAction::ToggleSidebar => app.toggle_sidebar(),
+        HitAction::PopoutTool => {
+            app.close_overlay();
+            if let Some(tool_id) = app.current_tool {
+                app.open_popout(tool_id);
+            }
+        }
         HitAction::ClearHistory => {
             crate::prefs::clear_history();
             app.notify_info(
