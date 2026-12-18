@@ -1670,7 +1670,7 @@ fn cron(input: &str, values: &Values, lang: Lang) -> Result<Outcome, String> {
             .parse()
             .map_err(|_| format!("unknown time zone: {timezone}"))?;
         let aware = now.with_timezone(&tz);
-        for time in schedule.upcoming_in(aware.clone(), count) {
+        for time in schedule.upcoming_in(aware, count) {
             lines.push(format!("{} ({})", time.format("%Y-%m-%d %H:%M:%S %:z"), tz));
         }
         lines.push(String::new());
