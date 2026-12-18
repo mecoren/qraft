@@ -34,6 +34,7 @@ kotlin {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.core.ktx)
             implementation(libs.bouncycastle)
+            implementation(libs.bouncycastle.pkix)
             implementation(libs.zxing.core)
             implementation(libs.documentfile)
             implementation(libs.kotlinx.coroutines.android)

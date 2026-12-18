@@ -264,20 +264,33 @@ fun CertificateToolScreen() {
     if (cert != null) {
         ResultCard(
             title = tr("证书信息", "Certificate"),
-            rows = listOf(
-                tr("版本", "Version") to "V${cert.version}",
-                tr("主体", "Subject") to cert.subject,
-                tr("签发者", "Issuer") to cert.issuer,
-                tr("序列号", "Serial") to cert.serialNumber,
-                tr("生效", "Not before") to cert.notBefore,
-                tr("过期", "Not after") to cert.notAfter,
-                tr("签名算法", "Signature") to cert.signatureAlgorithm,
-                tr("公钥", "Public key") to "${cert.publicKeyAlgorithm} ${cert.publicKeySize} bit",
-                "SHA-256" to cert.sha256Fingerprint,
-            ),
+            rows = buildList {
+                add(tr("版本", "Version") to "V${cert.version}")
+                if (cert.chainLength > 1) add(tr("证书链", "Chain") to tr("${cert.chainLength} 张证书", "${cert.chainLength} certificates"))
+                add(tr("主体", "Subject") to cert.subject)
+                add(tr("签发者", "Issuer") to cert.issuer)
+                add(tr("序列号", "Serial") to cert.serialNumber)
+                add(tr("生效", "Not before") to cert.notBefore)
+                add(tr("过期", "Not after") to cert.notAfter)
+                add(tr("签名算法", "Signature") to cert.signatureAlgorithm)
+                add(tr("公钥", "Public key") to "${cert.publicKeyAlgorithm} ${cert.publicKeySize} bit")
+                add(tr("CA", "CA") to if (cert.isCertificateAuthority) tr("是", "Yes") else tr("否", "No"))
+                if (cert.subjectAlternativeNames.isNotEmpty()) {
+                    add(tr("SAN", "SAN") to cert.subjectAlternativeNames.joinToString("\n"))
+                }
+                if (cert.keyUsage.isNotEmpty()) {
+                    add(tr("用途", "Key usage") to cert.keyUsage.joinToString(", "))
+                }
+                add("SHA-256" to cert.sha256Fingerprint)
+            },
         )
     } else {
-        InfoCard(tr("粘贴 PEM 证书后自动解析，全程本地计算。", "Paste a PEM certificate to decode it locally."))
+        InfoCard(
+            tr(
+                "粘贴 PEM 或 BASE64 证书/证书链（支持 PKCS#7）后自动解析，全程本地计算。",
+                "Paste a PEM or BASE64 certificate/chain (PKCS#7 supported) to decode it locally.",
+            ),
+        )
     }
     result?.exceptionOrNull()?.let { ErrorSpacer(it.message ?: "证书解析失败") }
 }
@@ -285,15 +298,28 @@ fun CertificateToolScreen() {
 @Composable
 fun PublicKeyToolScreen() {
     var input by remember { mutableStateOf("") }
-    val result = remember(input) {
-        if (input.isBlank()) null else runCatching { PlatformCrypto.parsePemKey(input) }
+    var password by remember { mutableStateOf("") }
+    val encrypted = input.contains("ENCRYPTED") || input.contains("Proc-Type: 4,ENCRYPTED")
+    val result = remember(input, password) {
+        if (input.isBlank()) null else runCatching { PlatformCrypto.parsePemKey(input, password.takeIf { it.isNotEmpty() }) }
     }
     EditorPanel(
         title = tr("PEM 公钥 / 私钥", "PEM key"),
         value = input,
         onValueChange = { input = it },
         placeholder = "-----BEGIN PUBLIC KEY-----",
+        actions = { if (input.isNotEmpty()) ClearAction { input = "" } },
     )
+    if (encrypted) {
+        Spacer12()
+        LabeledField(
+            label = tr("私钥口令", "Key passphrase"),
+            value = password,
+            onValueChange = { password = it },
+            placeholder = tr("输入加密私钥口令", "Enter passphrase"),
+            secret = true,
+        )
+    }
     Spacer12()
     val key = result?.getOrNull()
     if (key != null) {
@@ -310,8 +336,8 @@ fun PublicKeyToolScreen() {
     } else {
         InfoCard(
             tr(
-                "支持 X.509 SubjectPublicKeyInfo、PKCS#8 私钥与 PKCS#1 RSA 公私钥；加密 PEM 请先解密。",
-                "Supports X.509 SPKI public keys, PKCS#8 private keys and PKCS#1 RSA keys; decrypt encrypted PEM first.",
+                "支持 X.509 SPKI 公钥、PKCS#8 私钥、EC SEC1 与 PKCS#1 RSA 公私钥，以及口令加密的 PKCS#8 / 传统 PEM 私钥。",
+                "Supports X.509 SPKI public keys, PKCS#8 private keys, EC SEC1 and PKCS#1 RSA keys, plus passphrase-encrypted PKCS#8 / legacy PEM private keys.",
             ),
         )
     }

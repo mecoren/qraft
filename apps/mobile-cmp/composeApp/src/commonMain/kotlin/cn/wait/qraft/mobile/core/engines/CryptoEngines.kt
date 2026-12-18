@@ -12,6 +12,10 @@ data class CertInfo(
     val publicKeySize: Int,
     val sha256Fingerprint: String,
     val version: Int,
+    val subjectAlternativeNames: List<String> = emptyList(),
+    val keyUsage: List<String> = emptyList(),
+    val isCertificateAuthority: Boolean = false,
+    val chainLength: Int = 1,
 )
 
 data class KeyInfo(
@@ -30,7 +34,7 @@ expect object PlatformCrypto {
     fun aesGcmDecrypt(key: ByteArray, iv: ByteArray, cipher: ByteArray): ByteArray
     fun pbkdf2(password: ByteArray, salt: ByteArray, iterations: Int, keyLengthBytes: Int): ByteArray
     fun parseCertificate(pem: String): CertInfo
-    fun parsePemKey(pem: String): KeyInfo
+    fun parsePemKey(pem: String, password: String? = null): KeyInfo
     fun gzip(data: ByteArray): ByteArray
     fun gunzip(data: ByteArray): ByteArray
     fun randomBytes(size: Int): ByteArray
