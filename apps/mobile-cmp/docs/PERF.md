@@ -8,6 +8,37 @@
 - 安装包：`release/v<version>/Qraft-<version>-universal.apk` 字节数。
 - 工具切换：首页 → Base64 → 返回 → JSON，连续 5 次取中位数（可用 `am start -W` 近似或屏幕录制人工观察）。
 
+## 1.3.0 采样（2026-12-19）
+
+环境：`Pixel_10_Pro_XL` AVD（`sdk_gphone16k_x86_64` / Android 17 / API 37.1），release 签名包，
+GPU `swiftshader_indirect`，逻辑分辨率 `wm size 540x1170` + `wm density 240`，单模拟器。
+采样工具为 `scripts/perf-sample.sh --rounds 3`。采样期间宿主 CPU 占用率为 **100%**（并行构建/测试争用），
+因此冷启动读数显著高于 1.2.0 的稳定样本，仅作同环境相对参考，不宣称空载定稿。
+
+| 指标 | 值 | 备注 |
+| --- | --- | --- |
+| 冷启动 TotalTime（采样 A） | 4507 / 3560 / 3866 ms，中位数 3866 ms | 宿主高负载 |
+| 冷启动 TotalTime（采样 B） | 8511 / 7929 / 4883 ms，中位数 7929 ms | 宿主持续 100% 负载，软件渲染抖动明显 |
+| 首页 TOTAL PSS（采样 A） | 32,913 KB（约 32.1 MiB） | 停留 10s；1.2.0 样本区间 29.1–36.4 MiB |
+| 首页 TOTAL PSS（采样 B） | 33,725 KB（约 32.9 MiB） | 同口径复跑，内存占用与 1.2.0 持平 |
+| Release APK | 2,416,030 B（2.30 MiB） | R8 后较 1.2.0 减小约 0.8 MiB，SHA-256 `344db6a7…` |
+| Release AAB | 5,545,597 B（5.29 MiB） | SHA-256 `eca17fd4…` |
+| 引擎/状态/二进制单测 | 83 项通过 | `testDebugUnitTest --rerun-tasks`，含密钥/证书、语法高亮、图像、Office、AES WebCrypto 互通等 |
+
+优化项：AES 的 PBKDF2 由每轮新建 JCA Mac 改为复用单个 `Mac` 的 RFC 2898 循环（100k 迭代实测由秒级降到亚秒级）；
+格式化、文本比较、Markdown HTML、Cron、Hash、Regex 等输入计算在 `Dispatchers.Default` 防抖执行；
+图片解码/转换/压缩、Office/PDF/视频解析与编码移出主线程；APK 体积因 R8 更充分裁剪与资源压缩而下降。
+
+### 工具主路径实测（release 包，模拟器）
+
+- 首页：标题「工具箱 / 46 工具 · 8 分类」、搜索框、分类过滤、收藏区与列表渲染正常；浅色与暗色观感正常。
+- Base64：输入 `Qraft` 实时输出 `UXJhZnQ=`。
+- 深色模式：在 Base64 页保持输入 `Qraft`，切换系统深色模式后输入与结果均保留（主题色板状态化且不再重建内容树）。
+- 搜索：输入 `json` 显示 4 个结果且底栏保持可见；清除查询、切换标签与确认弹窗交互正常。
+- 设置：清空最近使用弹出确认对话框；浅色/深色切换即时生效；关于页版本 `1.3.0 (4)`。
+- 文本编辑器：全高编辑区输入正常；高亮自动模式、查找替换面板展开正常。
+- AES：口令加密生成 Base64 信封（`D/k+MwwGZPmB/...`），界面显示处理中并在后台完成。
+
 ## 1.2.0 采样（2026-12-19）
 
 环境：`Pixel_10_Pro_XL` AVD（`sdk_gphone16k_x86_64` / Android 17 / API 37），release 签名包，

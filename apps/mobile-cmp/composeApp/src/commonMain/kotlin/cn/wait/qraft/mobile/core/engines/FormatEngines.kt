@@ -43,47 +43,15 @@ object JsonTools {
         else -> element
     }
 
-    /** 生成 TypeScript 接口；数组元素合并为联合类型。 */
-    fun toTypeScript(text: String, rootName: String = "Root"): String {
-        val root = parse(text)
-        val builders = LinkedHashMap<String, StringBuilder>()
-        fun typeOf(value: JsonElement, suggestedName: String): String = when (value) {
-            is JsonObject -> {
-                val name = suggestedName.replaceFirstChar { it.uppercaseChar() }
-                val sb = StringBuilder()
-                sb.append("export interface $name {\n")
-                value.entries.forEach { (key, child) ->
-                    val safeKey = if (Regex("[A-Za-z_$][A-Za-z0-9_$]*").matches(key)) key else "'$key'"
-                    sb.append("  $safeKey: ${typeOf(child, key.replaceFirstChar { it.uppercaseChar() })};\n")
-                }
-                sb.append("}\n\n")
-                builders[name] = sb
-                name
-            }
-            is JsonArray -> {
-                val elementType = value.firstOrNull()?.let { typeOf(it, suggestedName) } ?: "unknown"
-                "$elementType[]"
-            }
-            is JsonNull -> "null"
-            is JsonPrimitive -> when {
-                value.isString -> "string"
-                value.booleanOrNull != null -> "boolean"
-                else -> "number"
-            }
-        }
-        val rootType = typeOf(root, rootName)
-        return buildString {
-            append(builders.values.reversed().joinToString(""))
-            if (builders.isEmpty()) append("export type $rootName = $rootType;\n")
-            else append("export type $rootName = $rootType;\n")
-        }
-    }
+    /** 生成 TypeScript 类型；对象数组合并字段并标注可选属性，根数组/原始值输出类型别名。 */
+    fun toTypeScript(text: String, rootName: String = "Root"): String =
+        TypeScriptBuilder().render(parse(text), rootName)
 
     fun escape(text: String): String = TextCodec.jsonEscape(text)
 
     fun unescape(text: String): String = TextCodec.jsonUnescape(text)
 
-    /** 支持 $.a.b、$['a']、$[0]、$[*]、$..key 的轻量 JSONPath。 */
+    /** 支持 $.a.b、$['a']、$[0]、$[*]、$..key、$[1:4:2] 与 [?(...)] 轻量过滤的 JSONPath。 */
     fun query(root: JsonElement, path: String): List<JsonElement> {
         val trimmed = path.trim()
         require(trimmed.startsWith("$")) { "JSONPath 需以 $ 开头" }
@@ -93,6 +61,11 @@ object JsonTools {
             when {
                 trimmed.startsWith("..", i) -> {
                     i += 2
+                    if (i < trimmed.length && trimmed[i] == '*') {
+                        current = current.flatMap { descendants(it) }.distinct()
+                        i++
+                        continue
+                    }
                     val start = i
                     while (i < trimmed.length && (trimmed[i].isLetterOrDigit() || trimmed[i] == '_')) i++
                     val key = trimmed.substring(start, i)
@@ -101,28 +74,62 @@ object JsonTools {
                 }
                 trimmed[i] == '.' -> {
                     i++
-                    val start = i
-                    while (i < trimmed.length && (trimmed[i].isLetterOrDigit() || trimmed[i] == '_')) i++
-                    val key = trimmed.substring(start, i)
-                    current = current.mapNotNull { (it as? JsonObject)?.get(key) }
-                }
-                trimmed[i] == '[' -> {
-                    val end = trimmed.indexOf(']', i)
-                    require(end > i) { "JSONPath 方括号未闭合" }
-                    val body = trimmed.substring(i + 1, end).trim().removeSurrounding("'").removeSurrounding("\"")
-                    current = if (body == "*") {
-                        current.flatMap {
-                            when (it) {
-                                is JsonArray -> it
-                                is JsonObject -> it.values.toList()
+                    if (i < trimmed.length && trimmed[i] == '*') {
+                        current = current.flatMap { node ->
+                            when (node) {
+                                is JsonArray -> node.toList()
+                                is JsonObject -> node.values.toList()
                                 else -> emptyList()
                             }
                         }
-                    } else {
-                        val index = body.toIntOrNull()
-                        current.mapNotNull {
-                            if (index != null) (it as? JsonArray)?.getOrNull(index)
-                            else (it as? JsonObject)?.get(body)
+                        i++
+                        continue
+                    }
+                    val start = i
+                    while (i < trimmed.length && (trimmed[i].isLetterOrDigit() || trimmed[i] == '_' || trimmed[i] == '-')) i++
+                    val key = trimmed.substring(start, i)
+                    require(key.isNotEmpty()) { "JSONPath 字段名为空" }
+                    current = current.mapNotNull { (it as? JsonObject)?.get(key) }
+                }
+                trimmed[i] == '[' -> {
+                    val end = findBracketEnd(trimmed, i)
+                    require(end > i) { "JSONPath 方括号未闭合" }
+                    val body = trimmed.substring(i + 1, end).trim()
+                    current = when {
+                        body == "*" -> current.flatMap { node ->
+                            when (node) {
+                                is JsonArray -> node.toList()
+                                is JsonObject -> node.values.toList()
+                                else -> emptyList()
+                            }
+                        }
+                        body.startsWith("?(") && body.endsWith(")") -> {
+                            val expr = body.substring(2, body.length - 1).trim()
+                            current.flatMap { node ->
+                                val items = when (node) {
+                                    is JsonArray -> node.toList()
+                                    is JsonObject -> node.values.toList()
+                                    else -> emptyList()
+                                }
+                                items.filter { matchesFilter(it, expr) }
+                            }
+                        }
+                        ':' in body && !body.startsWith("'") && !body.startsWith("\"") -> {
+                            current.flatMap { node -> if (node is JsonArray) slice(node, body) else emptyList() }
+                        }
+                        else -> {
+                            val key = body.removeSurrounding("'").removeSurrounding("\"")
+                            val index = key.toIntOrNull()
+                            current.mapNotNull { node ->
+                                when {
+                                    index != null && node is JsonArray -> {
+                                        val safe = if (index < 0) node.size + index else index
+                                        node.getOrNull(safe)
+                                    }
+                                    node is JsonObject -> node[key]
+                                    else -> null
+                                }
+                            }
                         }
                     }
                     i = end + 1
@@ -133,10 +140,237 @@ object JsonTools {
         return current
     }
 
+    private fun findBracketEnd(path: String, start: Int): Int {
+        var quote: Char? = null
+        var depth = 0
+        var i = start + 1
+        while (i < path.length) {
+            val c = path[i]
+            if (quote != null) {
+                if (c == quote) quote = null
+            } else {
+                when (c) {
+                    '\'', '"' -> quote = c
+                    '(' -> depth++
+                    ')' -> depth = (depth - 1).coerceAtLeast(0)
+                    ']' -> if (depth == 0) return i
+                }
+            }
+            i++
+        }
+        return -1
+    }
+
+    private fun slice(array: JsonArray, body: String): List<JsonElement> {
+        val parts = body.split(':')
+        val n = array.size
+        val step = parts.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 1
+        require(step != 0) { "JSONPath 切片步长不能为 0" }
+        var start = parts.getOrNull(0)?.trim()?.takeIf { it.isNotEmpty() }?.toIntOrNull() ?: if (step > 0) 0 else n - 1
+        var end = parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.toIntOrNull() ?: if (step > 0) n else -n - 1
+        if (start < 0) start += n
+        if (end < 0 && parts.getOrNull(1)?.trim()?.isNotEmpty() == true) end += n
+        val out = mutableListOf<JsonElement>()
+        var index = start
+        if (step > 0) {
+            index = index.coerceAtLeast(0)
+            val limit = end.coerceAtMost(n)
+            while (index < limit) {
+                array.getOrNull(index)?.let { out.add(it) }
+                index += step
+            }
+        } else {
+            index = index.coerceAtMost(n - 1)
+            val limit = if (end < -1) end else end.coerceAtLeast(-1)
+            while (index > limit && index >= 0) {
+                array.getOrNull(index)?.let { out.add(it) }
+                index += step
+            }
+        }
+        return out
+    }
+
+    private fun matchesFilter(element: JsonElement, expression: String): Boolean {
+        val comparator = Regex("^@\\.?([\\w.\\-]+)\\s*(==|!=|<=|>=|<|>)\\s*(.+)$").find(expression)
+        if (comparator != null) {
+            val field = resolveField(element, comparator.groupValues[1])
+            val expected = parseOperand(comparator.groupValues[3].trim())
+            return compareValues(field, expected, comparator.groupValues[2])
+        }
+        val exists = Regex("^@\\.?([\\w.\\-]+)$").find(expression) ?: return false
+        return resolveField(element, exists.groupValues[1]) != null
+    }
+
+    private fun resolveField(element: JsonElement, path: String): JsonElement? {
+        var current: JsonElement? = element
+        for (part in path.split('.')) {
+            if (part.isEmpty()) continue
+            current = when (val node = current) {
+                is JsonObject -> node[part]
+                is JsonArray -> part.toIntOrNull()?.let { node.getOrNull(if (it < 0) node.size + it else it) }
+                else -> null
+            }
+            if (current == null) return null
+        }
+        return current
+    }
+
+    private fun parseOperand(raw: String): JsonElement {
+        val text = raw.trim()
+        if ((text.startsWith("'") && text.endsWith("'")) || (text.startsWith("\"") && text.endsWith("\""))) {
+            return JsonPrimitive(text.substring(1, text.length - 1))
+        }
+        return when (text) {
+            "true" -> JsonPrimitive(true)
+            "false" -> JsonPrimitive(false)
+            "null" -> JsonNull
+            else -> text.toDoubleOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(text)
+        }
+    }
+
+    private fun compareValues(left: JsonElement?, right: JsonElement, op: String): Boolean {
+        if (left == null) return op == "!="
+        val leftValue = when (left) {
+            is JsonNull -> null
+            is JsonPrimitive -> left.content
+            else -> left.toString()
+        }
+        val rightValue = when (right) {
+            is JsonNull -> null
+            is JsonPrimitive -> right.content
+            else -> right.toString()
+        }
+        if (op == "==" || op == "!=") {
+            val equal = if (left is JsonPrimitive && right is JsonPrimitive) {
+                val ln = left.content.toDoubleOrNull()
+                val rn = right.content.toDoubleOrNull()
+                if (ln != null && rn != null && !left.isString && !right.isString) ln == rn else leftValue == rightValue
+            } else {
+                leftValue == rightValue
+            }
+            return if (op == "==") equal else !equal
+        }
+        val ln = leftValue?.toDoubleOrNull()
+        val rn = rightValue?.toDoubleOrNull()
+        val cmp = if (ln != null && rn != null) ln.compareTo(rn) else (leftValue ?: "").compareTo(rightValue ?: "")
+        return when (op) {
+            "<" -> cmp < 0
+            "<=" -> cmp <= 0
+            ">" -> cmp > 0
+            ">=" -> cmp >= 0
+            else -> false
+        }
+    }
+
     private fun descendants(element: JsonElement): List<JsonElement> = when (element) {
         is JsonObject -> listOf(element) + element.values.flatMap { descendants(it) }
         is JsonArray -> listOf(element) + element.flatMap { descendants(it) }
         else -> listOf(element)
+    }
+
+    private class TypeScriptBuilder {
+        private val definitions = LinkedHashMap<String, String>()
+        private val usedNames = mutableSetOf<String>()
+
+        fun render(root: JsonElement, rootName: String): String {
+            val safeRoot = sanitizeTypeName(rootName).ifEmpty { "Root" }
+            return when (root) {
+                is JsonObject -> {
+                    val name = allocate(safeRoot)
+                    buildInterface(name, listOf(root))
+                    renderDefinitions()
+                }
+                is JsonArray -> {
+                    val element = typeOfValues(root.toList(), "${safeRoot}Item")
+                    val type = wrapArray(element)
+                    renderDefinitions() + "export type $safeRoot = $type;\n"
+                }
+                else -> "export type $safeRoot = ${primitiveType(root, safeRoot)};\n"
+            }
+        }
+
+        private fun renderDefinitions(): String =
+            definitions.entries.joinToString("\n") { (name, body) -> "export interface $name {\n$body}\n" }
+
+        private fun allocate(base: String): String {
+            val cleaned = sanitizeTypeName(base).ifEmpty { "Item" }
+            var candidate = cleaned
+            var suffix = 2
+            while (!usedNames.add(candidate.lowercase())) {
+                candidate = "$cleaned$suffix"
+                suffix++
+            }
+            return candidate
+        }
+
+        private fun buildInterface(name: String, objects: List<JsonObject>) {
+            definitions[name] = ""
+            val keys = LinkedHashSet<String>()
+            objects.forEach { keys.addAll(it.keys) }
+            val body = StringBuilder()
+            keys.forEach { key ->
+                val values = objects.filter { it.containsKey(key) }.map { it[key]!! }
+                val optional = values.size < objects.size
+                val safeKey = if (Regex("[A-Za-z_$][A-Za-z0-9_$]*").matches(key)) {
+                    key
+                } else {
+                    "\"" + key.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
+                }
+                body.append("  ").append(safeKey).append(if (optional) "?" else "").append(": ")
+                    .append(typeOfValues(values, key)).append(";\n")
+            }
+            definitions[name] = body.toString()
+        }
+
+        private fun typeOfValues(values: List<JsonElement>, suggestedName: String): String {
+            if (values.isEmpty()) return "unknown"
+            val nullable = values.any { it is JsonNull } && values.any { it !is JsonNull }
+            val nonNull = values.filterNot { it is JsonNull }
+            if (nonNull.isEmpty()) return "null"
+            val base = when {
+                nonNull.all { it is JsonObject } -> {
+                    val objects = nonNull.map { it as JsonObject }
+                    val name = allocate(suggestedName)
+                    buildInterface(name, objects)
+                    name
+                }
+                nonNull.all { it is JsonArray } -> {
+                    val elements = nonNull.flatMap { (it as JsonArray).toList() }
+                    wrapArray(typeOfValues(elements, "${suggestedName}Item"))
+                }
+                else -> nonNull.map { primitiveType(it, suggestedName) }.distinct().joinToString(" | ")
+            }
+            return if (nullable) "$base | null" else base
+        }
+
+        private fun primitiveType(value: JsonElement, suggestedName: String): String = when (value) {
+            is JsonObject -> {
+                val name = allocate(suggestedName)
+                buildInterface(name, listOf(value))
+                name
+            }
+            is JsonArray -> wrapArray(typeOfValues(value.toList(), "${suggestedName}Item"))
+            is JsonNull -> "null"
+            is JsonPrimitive -> when {
+                value.isString -> "string"
+                value.booleanOrNull != null -> "boolean"
+                else -> "number"
+            }
+        }
+
+        private fun wrapArray(element: String): String =
+            if (" | " in element && !element.startsWith("(")) "($element)[]" else "$element[]"
+
+        private fun sanitizeTypeName(raw: String): String {
+            val parts = raw.split(Regex("[^A-Za-z0-9]+")).filter { it.isNotEmpty() }
+            val name = parts.joinToString("") { it.replaceFirstChar { c -> c.uppercaseChar() } }
+                .filter { it.isLetterOrDigit() || it == '_' || it == '$' }
+            return when {
+                name.isEmpty() -> ""
+                name.first().isDigit() -> "_$name"
+                else -> name
+            }
+        }
     }
 
 }

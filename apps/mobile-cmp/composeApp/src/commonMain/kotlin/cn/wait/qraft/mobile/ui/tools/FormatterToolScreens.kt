@@ -22,6 +22,7 @@ import cn.wait.qraft.mobile.core.engines.XmlFormatter
 import cn.wait.qraft.mobile.core.engines.YamlFormatter
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.Switch
+import cn.wait.qraft.mobile.ui.components.rememberComputation
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
@@ -31,7 +32,7 @@ fun JsonFormatterToolScreen() {
     var sortKeys by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("$") }
     var input by remember { mutableStateOf("") }
-    val result = remember(input, mode, indent, sortKeys, query) {
+    val result = rememberComputation(70, input, mode, indent, sortKeys, query) {
         runCatching {
             when (mode) {
                 0 -> JsonTools.format(input, if (indent == 0) 2 else 4, sortKeys)
@@ -71,7 +72,7 @@ fun JsonFormatterToolScreen() {
         placeholder = "{\"name\":\"Qraft\",\"tools\":46}",
     )
     Spacer(Modifier.height(12.dp))
-    val output = result.getOrNull().orEmpty()
+    val output = result?.getOrNull().orEmpty()
     EditorPanel(
         title = tr("结果", "Result"),
         value = output,
@@ -79,7 +80,7 @@ fun JsonFormatterToolScreen() {
         readOnly = true,
         actions = { CopyAction(output) },
     )
-    result.exceptionOrNull()?.let { ErrorCard(it.message ?: "JSON 处理失败") }
+    result?.exceptionOrNull()?.let { ErrorCard(it.message ?: "JSON 处理失败") }
 }
 
 @Composable
@@ -87,7 +88,7 @@ fun SqlFormatterToolScreen() {
     var uppercase by remember { mutableStateOf(false) }
     var indent by remember { mutableStateOf(0) }
     var input by remember { mutableStateOf("") }
-    val output = remember(input, uppercase, indent) {
+    val output = rememberComputation(70, input, uppercase, indent) {
         runCatching { SqlFormatter.format(input, uppercase, if (indent == 0) 2 else 4) }
     }
     ToolConfig {
@@ -105,7 +106,7 @@ fun SqlFormatterToolScreen() {
         placeholder = "select id,name from users where id=1",
     )
     Spacer(Modifier.height(12.dp))
-    val text = output.getOrNull().orEmpty()
+    val text = output?.getOrNull().orEmpty()
     EditorPanel(
         title = tr("结果", "Result"),
         value = text,
@@ -113,14 +114,14 @@ fun SqlFormatterToolScreen() {
         readOnly = true,
         actions = { CopyAction(text) },
     )
-    output.exceptionOrNull()?.let { ErrorCard(it.message ?: "SQL 格式化失败") }
+    output?.exceptionOrNull()?.let { ErrorCard(it.message ?: "SQL 格式化失败") }
 }
 
 @Composable
 fun XmlFormatterToolScreen() {
     var minify by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
-    val output = remember(input, minify) {
+    val output = rememberComputation(70, input, minify) {
         runCatching { if (minify) XmlFormatter.minify(input) else XmlFormatter.format(input) }
     }
     ToolConfig {
@@ -139,7 +140,7 @@ fun XmlFormatterToolScreen() {
         placeholder = "<root><item id=\"1\">Qraft</item></root>",
     )
     Spacer(Modifier.height(12.dp))
-    val text = output.getOrNull().orEmpty()
+    val text = output?.getOrNull().orEmpty()
     EditorPanel(
         title = tr("结果", "Result"),
         value = text,
@@ -147,14 +148,14 @@ fun XmlFormatterToolScreen() {
         readOnly = true,
         actions = { CopyAction(text) },
     )
-    output.exceptionOrNull()?.let { ErrorCard(it.message ?: "XML 格式化失败") }
+    output?.exceptionOrNull()?.let { ErrorCard(it.message ?: "XML 格式化失败") }
 }
 
 @Composable
 fun YamlFormatterToolScreen() {
     var minify by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
-    val output = remember(input, minify) {
+    val output = rememberComputation(70, input, minify) {
         runCatching { if (minify) YamlFormatter.minify(input) else YamlFormatter.format(input) }
     }
     ToolConfig {
@@ -173,7 +174,7 @@ fun YamlFormatterToolScreen() {
         placeholder = "name: Qraft\nfeatures:\n  - local-first\n  - bilingual",
     )
     Spacer(Modifier.height(12.dp))
-    val text = output.getOrNull().orEmpty()
+    val text = output?.getOrNull().orEmpty()
     EditorPanel(
         title = tr("结果", "Result"),
         value = text,
@@ -181,14 +182,14 @@ fun YamlFormatterToolScreen() {
         readOnly = true,
         actions = { CopyAction(text) },
     )
-    output.exceptionOrNull()?.let { ErrorCard(it.message ?: "YAML 格式化失败") }
+    output?.exceptionOrNull()?.let { ErrorCard(it.message ?: "YAML 格式化失败") }
 }
 
 @Composable
 fun TomlFormatterToolScreen() {
     var minify by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
-    val output = remember(input, minify) {
+    val output = rememberComputation(70, input, minify) {
         runCatching { if (minify) TomlFormatter.minify(input) else TomlFormatter.format(input) }
     }
     ToolConfig {
@@ -207,7 +208,7 @@ fun TomlFormatterToolScreen() {
         placeholder = "[app]\nname=\"Qraft\"\nversion=\"0.1.0\"",
     )
     Spacer(Modifier.height(12.dp))
-    val text = output.getOrNull().orEmpty()
+    val text = output?.getOrNull().orEmpty()
     EditorPanel(
         title = tr("结果", "Result"),
         value = text,
@@ -215,5 +216,5 @@ fun TomlFormatterToolScreen() {
         readOnly = true,
         actions = { CopyAction(text) },
     )
-    output.exceptionOrNull()?.let { ErrorCard(it.message ?: "TOML 格式化失败") }
+    output?.exceptionOrNull()?.let { ErrorCard(it.message ?: "TOML 格式化失败") }
 }

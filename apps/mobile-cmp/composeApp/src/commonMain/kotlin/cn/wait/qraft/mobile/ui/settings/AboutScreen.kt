@@ -36,6 +36,7 @@ fun AboutScreen(state: QraftState, strings: Strings) {
         PageTopBar(
             title = strings.t("关于", "About"),
             onBack = { state.back() },
+            backDescription = strings.t("返回", "Back"),
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -78,9 +79,8 @@ fun AboutScreen(state: QraftState, strings: Strings) {
 
             item {
                 QraftCard(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp).clickable {
-                        state.open(Screen.Changelog)
-                    },
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
+                    onClick = { state.open(Screen.Changelog) },
                     contentPadding = PaddingValues(14.dp),
                 ) {
                     Row(

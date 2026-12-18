@@ -20,7 +20,7 @@ object NumberBaseConverter {
 
     fun convert(raw: String, from: Int, to: Int): Result<String> = runCatching {
         require(from in 2..36 && to in 2..36) { "进制需在 2–36 之间" }
-        var text = raw.trim().replace("_", "").replace(" ", "")
+        var text = raw.trim().replace("_", "").replace(" ", "").replace(",", "")
         require(text.isNotEmpty()) { "请输入数字" }
         var negative = false
         if (text.startsWith('-')) {
@@ -108,9 +108,24 @@ object ColorConverter {
             text.startsWith("#") -> parseHex(text)
             text.startsWith("rgb") -> parseRgb(text)
             text.startsWith("hsl") -> parseHsl(text)
+            text.startsWith("hsv") -> parseHsv(text)
+            text.startsWith("cmyk") -> parseCmyk(text)
             else -> throw IllegalArgumentException("无法识别的颜色格式")
         }
     }
+
+    private fun cssParts(text: String): List<String> {
+        val body = text.substringAfter('(', "").substringBefore(')')
+            .replace('/', ' ')
+            .replace(',', ' ')
+        return body.split(Regex("\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun parseAlpha(raw: String): Double = if (raw.endsWith("%")) {
+        raw.dropLast(1).toDouble() / 100.0
+    } else {
+        raw.toDouble()
+    }.coerceIn(0.0, 1.0)
 
     private fun parseHex(text: String): RgbColor {
         val hex = text.removePrefix("#")
@@ -130,27 +145,67 @@ object ColorConverter {
     }
 
     private fun parseRgb(text: String): RgbColor {
-        val body = text.substringAfter('(').substringBefore(')')
-        val parts = body.split(',').map { it.trim() }
+        val parts = cssParts(text)
         require(parts.size == 3 || parts.size == 4) { "RGB 需要 3 或 4 个分量" }
         fun channel(raw: String): Int = if (raw.endsWith("%")) {
             (raw.dropLast(1).toDouble() * 255 / 100).toInt().coerceIn(0, 255)
         } else {
             raw.toDouble().toInt().coerceIn(0, 255)
         }
-        val alpha = if (parts.size == 4) parts[3].toDouble().coerceIn(0.0, 1.0) else 1.0
+        val alpha = if (parts.size == 4) parseAlpha(parts[3]) else 1.0
         return RgbColor(channel(parts[0]), channel(parts[1]), channel(parts[2]), alpha)
     }
 
     private fun parseHsl(text: String): RgbColor {
-        val body = text.substringAfter('(').substringBefore(')')
-        val parts = body.split(',').map { it.trim() }
+        val parts = cssParts(text)
         require(parts.size == 3 || parts.size == 4) { "HSL 需要 3 或 4 个分量" }
         val h = parts[0].removeSuffix("deg").toDouble().mod(360.0)
         val s = parts[1].removeSuffix("%").toDouble() / 100.0
         val l = parts[2].removeSuffix("%").toDouble() / 100.0
-        val alpha = if (parts.size == 4) parts[3].toDouble().coerceIn(0.0, 1.0) else 1.0
+        val alpha = if (parts.size == 4) parseAlpha(parts[3]) else 1.0
         return hslToRgb(h, s, l, alpha)
+    }
+
+    private fun parseHsv(text: String): RgbColor {
+        val parts = cssParts(text)
+        require(parts.size == 3 || parts.size == 4) { "HSV 需要 3 或 4 个分量" }
+        val h = parts[0].removeSuffix("deg").toDouble().mod(360.0)
+        val s = parts[1].removeSuffix("%").toDouble() / 100.0
+        val v = parts[2].removeSuffix("%").toDouble() / 100.0
+        val alpha = if (parts.size == 4) parseAlpha(parts[3]) else 1.0
+        val c = v * s
+        val hp = h / 60.0
+        val x = c * (1 - kotlin.math.abs(hp.mod(2.0) - 1))
+        val (r1, g1, b1) = when {
+            hp < 1 -> Triple(c, x, 0.0)
+            hp < 2 -> Triple(x, c, 0.0)
+            hp < 3 -> Triple(0.0, c, x)
+            hp < 4 -> Triple(0.0, x, c)
+            hp < 5 -> Triple(x, 0.0, c)
+            else -> Triple(c, 0.0, x)
+        }
+        val m = v - c
+        return RgbColor(
+            ((r1 + m) * 255).toInt().coerceIn(0, 255),
+            ((g1 + m) * 255).toInt().coerceIn(0, 255),
+            ((b1 + m) * 255).toInt().coerceIn(0, 255),
+            alpha,
+        )
+    }
+
+    private fun parseCmyk(text: String): RgbColor {
+        val parts = cssParts(text)
+        require(parts.size == 4) { "CMYK 需要 4 个分量" }
+        fun channel(raw: String): Double = if (raw.endsWith("%")) raw.dropLast(1).toDouble() / 100.0 else raw.toDouble()
+        val c = channel(parts[0]).coerceIn(0.0, 1.0)
+        val m = channel(parts[1]).coerceIn(0.0, 1.0)
+        val y = channel(parts[2]).coerceIn(0.0, 1.0)
+        val k = channel(parts[3]).coerceIn(0.0, 1.0)
+        return RgbColor(
+            ((1 - c) * (1 - k) * 255).toInt().coerceIn(0, 255),
+            ((1 - m) * (1 - k) * 255).toInt().coerceIn(0, 255),
+            ((1 - y) * (1 - k) * 255).toInt().coerceIn(0, 255),
+        )
     }
 
     fun hslToRgb(h: Double, s: Double, l: Double, alpha: Double = 1.0): RgbColor {
@@ -200,7 +255,7 @@ object ColorConverter {
             max == g -> 60 * ((b - r) / d + 2)
             else -> 60 * ((r - g) / d + 4)
         }
-        val alpha = if (c.a < 1.0) ", ${"%.2f".format(c.a)}" else ""
+        val alpha = if (c.a < 1.0) " / ${(c.a * 100).toInt()}%" else ""
         return "hsl(${h.toInt()} ${(s * 100).toInt()}% ${(l * 100).toInt()}%$alpha)"
     }
 
@@ -286,19 +341,56 @@ object Ipv4Calculator {
     private fun splitCidr(input: String): Pair<String, Int> {
         val text = input.trim()
         require(text.isNotEmpty()) { "请输入 IPv4 地址" }
-        if ('/' !in text) return text to 32
-        val address = text.substringBefore('/')
-        val prefix = text.substringAfter('/').toIntOrNull()
-            ?: throw IllegalArgumentException("CIDR 前缀必须是 0–32 的整数")
-        require(prefix in 0..32) { "CIDR 前缀必须在 0–32 之间" }
-        return address to prefix
+        val slashParts = text.split('/')
+        if (slashParts.size == 2) {
+            val address = slashParts[0].trim()
+            val suffix = slashParts[1].trim()
+            if ('.' in suffix) {
+                return address to maskToPrefix(parseIp(suffix), suffix)
+            }
+            val prefix = suffix.toIntOrNull()
+                ?: throw IllegalArgumentException("CIDR 前缀必须是 0–32 的整数")
+            require(prefix in 0..32) { "CIDR 前缀必须在 0–32 之间" }
+            return address to prefix
+        }
+        if (slashParts.size == 1) {
+            val spaceParts = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (spaceParts.size == 2) {
+                val address = spaceParts[0]
+                val suffix = spaceParts[1]
+                val prefix = if ('.' in suffix) {
+                    maskToPrefix(parseIp(suffix), suffix)
+                } else {
+                    suffix.toIntOrNull() ?: throw IllegalArgumentException("CIDR 前缀必须是 0–32 的整数")
+                }
+                require(prefix in 0..32) { "CIDR 前缀必须在 0–32 之间" }
+                return address to prefix
+            }
+            return text to 32
+        }
+        throw IllegalArgumentException("无法解析 IPv4 / CIDR")
+    }
+
+    private fun maskToPrefix(mask: Long, text: String): Int {
+        var count = 0
+        var value = mask
+        while (value != 0L) {
+            count += (value and 1L).toInt()
+            value = value ushr 1
+        }
+        val expected = if (count == 0) 0L else (0xFFFFFFFFL shl (32 - count)) and 0xFFFFFFFFL
+        require(expected == mask) { "子网掩码不连续：$text" }
+        return count
     }
 
     fun parseIp(text: String): Long {
-        val parts = text.split('.')
+        val parts = text.trim().split('.')
         require(parts.size == 4) { "IPv4 地址需要 4 段" }
         var value = 0L
         for (part in parts) {
+            require(part.isNotEmpty() && part.length <= 3) { "IPv4 每段需为 1–3 位数字" }
+            require(part.all { it.isDigit() }) { "'$part' 不是合法十进制数" }
+            require(!(part.length > 1 && part.startsWith('0'))) { "IPv4 段不允许前导零：$part" }
             val n = part.toIntOrNull() ?: throw IllegalArgumentException("'$part' 不是合法十进制数")
             require(n in 0..255) { "每段必须在 0–255 之间" }
             value = (value shl 8) or n.toLong()
@@ -463,7 +555,17 @@ object CronParser {
     )
 
     fun parse(expression: String, now: LocalDateTime, count: Int = 5): Result<CronResult> = runCatching {
-        val fields = expression.trim().split(Regex("\\s+"))
+        require(count in 1..100) { "执行次数需在 1–100 之间" }
+        val normalized = when (expression.trim().lowercase()) {
+            "@yearly", "@annually" -> "0 0 1 1 *"
+            "@monthly" -> "0 0 1 * *"
+            "@weekly" -> "0 0 * * 0"
+            "@daily", "@midnight" -> "0 0 * * *"
+            "@hourly" -> "0 * * * *"
+            "@reboot" -> throw IllegalArgumentException("@reboot 不是时间调度表达式")
+            else -> expression.trim()
+        }
+        val fields = normalized.split(Regex("\\s+"))
         require(fields.size == 5) { "Cron 表达式需要 5 个字段（分 时 日 月 周）" }
         val minutes = parseField(fields[0], 0, 59)
         val hours = parseField(fields[1], 0, 23)
@@ -556,6 +658,8 @@ object CronParser {
     }
 }
 
+enum class EpochUnit { Auto, Seconds, Millis }
+
 object TimestampEngine {
     data class Result(
         val seconds: Long,
@@ -564,12 +668,29 @@ object TimestampEngine {
         val readable: String,
     )
 
-    fun fromEpoch(value: Long, millis: Boolean, zone: TimeZone = TimeZone.currentSystemDefault()): Result {
-        val instant = if (millis) {
-            kotlinx.datetime.Instant.fromEpochMilliseconds(value)
+    fun instantFromNumber(value: Long, unit: EpochUnit = EpochUnit.Auto): kotlinx.datetime.Instant {
+        val magnitude = kotlin.math.abs(value.toDouble())
+        val millis = when (unit) {
+            EpochUnit.Seconds -> null
+            EpochUnit.Millis -> value
+            EpochUnit.Auto -> when {
+                magnitude < 1e11 -> null
+                magnitude < 1e14 -> value
+                magnitude < 1e17 -> value / 1_000L
+                else -> value / 1_000_000L
+            }
+        }
+        return if (millis != null) {
+            kotlinx.datetime.Instant.fromEpochMilliseconds(millis)
         } else {
             kotlinx.datetime.Instant.fromEpochSeconds(value)
         }
+    }
+
+    fun fromNumber(value: Long, unit: EpochUnit, zone: TimeZone = TimeZone.currentSystemDefault()): Result =
+        fromInstant(instantFromNumber(value, unit), zone)
+
+    private fun fromInstant(instant: kotlinx.datetime.Instant, zone: TimeZone): Result {
         val local = instant.toLocalDateTime(zone)
         return Result(
             seconds = instant.epochSeconds,
@@ -579,16 +700,13 @@ object TimestampEngine {
         )
     }
 
+    fun fromEpoch(value: Long, millis: Boolean, zone: TimeZone = TimeZone.currentSystemDefault()): Result =
+        fromNumber(value, if (millis) EpochUnit.Millis else EpochUnit.Seconds, zone)
+
     fun fromText(text: String, zone: TimeZone = TimeZone.currentSystemDefault()): kotlinx.datetime.Instant {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) throw IllegalArgumentException("请输入时间")
-        trimmed.toLongOrNull()?.let { value ->
-            return if (trimmed.length >= 13) {
-                kotlinx.datetime.Instant.fromEpochMilliseconds(value)
-            } else {
-                kotlinx.datetime.Instant.fromEpochSeconds(value)
-            }
-        }
+        trimmed.toLongOrNull()?.let { value -> return instantFromNumber(value, EpochUnit.Auto) }
         runCatching { kotlinx.datetime.Instant.parse(trimmed) }.getOrNull()?.let { return it }
         var normalized = trimmed.replace(' ', 'T')
         if (normalized.length == 16) normalized += ":00"

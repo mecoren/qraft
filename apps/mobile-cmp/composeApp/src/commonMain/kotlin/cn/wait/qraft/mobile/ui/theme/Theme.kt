@@ -3,8 +3,10 @@ package cn.wait.qraft.mobile.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -110,11 +112,11 @@ val LinearLight = LinearPalette(
 /**
  * Linear 设计语言的全局 token 入口。
  *
- * `QraftTheme` 会在组合前切换到当前外观的色板，并用 `key(dark)` 重建内容树，
- * 因此既有 `Linear.Canvas` 等引用无需逐处传入即可随亮暗切换失效重算。
+ * 色板保存在 Compose 快照状态中：读取 `Linear.Canvas` 等 token 的可组合项会订阅外观变化并
+ * 自动重组，无需重建整棵内容树，因此切换主题不会清空工具输入与滚动位置。
  */
 object Linear {
-    internal var scheme: LinearPalette = LinearDark
+    internal var scheme: LinearPalette by mutableStateOf(LinearDark)
 
     val isLight: Boolean get() = scheme.isLight
 
@@ -128,6 +130,7 @@ object Linear {
     val Ink2: Color get() = scheme.ink2
     val Ink3: Color get() = scheme.ink3
     val Accent: Color get() = scheme.accent
+    val OnAccent: Color get() = scheme.onAccent
     val AccentInk: Color get() = scheme.accentInk
     val Urgent: Color get() = scheme.urgent
     val Warn: Color get() = scheme.warn
@@ -333,11 +336,10 @@ fun QraftTheme(settings: AppSettings, content: @Composable () -> Unit) {
     PlatformAppearance(dark = dark)
     val colors = remember(dark) { linearMiuixColors(palette, dark) }
     val saltConfigs = remember(dark) { SaltConfigs.default(isDarkTheme = dark) }
-    key(dark) {
-        SaltTheme(configs = saltConfigs, dynamicColors = linearSaltDynamicColors) {
-            MiuixTheme(colors) {
-                content()
-            }
+    if (Linear.scheme !== palette) Linear.scheme = palette
+    SaltTheme(configs = saltConfigs, dynamicColors = linearSaltDynamicColors) {
+        MiuixTheme(colors) {
+            content()
         }
     }
 }

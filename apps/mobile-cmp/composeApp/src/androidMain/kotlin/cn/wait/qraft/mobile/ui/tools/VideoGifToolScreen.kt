@@ -54,33 +54,57 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
     var preview by remember { mutableStateOf<Bitmap?>(null) }
     var gif by remember { mutableStateOf<ByteArray?>(null) }
     var frameCount by remember { mutableStateOf(0) }
+    var resultFps by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val saver = rememberSaveFile()
+    val saver = rememberSaveFile { ok ->
+        message = if (ok) strings.t("已导出", "Exported") else strings.t("已取消导出", "Export cancelled")
+    }
     val startOptions = remember(durationMs) {
         listOf(0, 1, 2, 5, 10).filter { it == 0 || it * 1000L < durationMs }
     }
     val startIndex = start.coerceIn(0, startOptions.lastIndex)
+    val invalidateGif = {
+        gif = null
+        frameCount = 0
+        resultFps = 0
+        message = null
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
         if (picked != null) {
             uri = picked
-            gif = null
+            invalidateGif()
             preview = null
             start = 0
             error = null
-            runCatching {
-                context.contentResolver.query(picked, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                    if (it.moveToFirst()) name = it.getString(0)
+            scope.launch {
+                val info = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val displayName = context.contentResolver.query(
+                            picked,
+                            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                            null,
+                            null,
+                            null,
+                        )?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "video"
+                        val retriever = MediaMetadataRetriever()
+                        try {
+                            retriever.setDataSource(context, picked)
+                            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                ?.toLongOrNull() ?: 0L
+                            displayName to duration
+                        } finally {
+                            retriever.release()
+                        }
+                    }
                 }
-                val retriever = MediaMetadataRetriever()
-                try {
-                    retriever.setDataSource(context, picked)
-                    durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                } finally {
-                    retriever.release()
-                }
-            }.onFailure { error = it.message }
+                info.onSuccess { (displayName, duration) ->
+                    name = displayName
+                    durationMs = duration
+                }.onFailure { error = it.message ?: strings.t("无法读取视频", "Cannot read video") }
+            }
         }
     }
     LaunchedEffect(uri, startIndex, durationMs) {
@@ -107,19 +131,19 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
             Spacer(Modifier.height(12.dp))
             ToolConfig {
                 ConfigLine(strings.t("宽度", "Width")) {
-                    OptionChips(listOf("240", "320", "480"), width, onSelect = { width = it })
+                    OptionChips(listOf("240", "320", "480"), width, onSelect = { width = it; invalidateGif() })
                 }
                 ConfigLine(strings.t("帧率", "FPS")) {
-                    OptionChips(listOf("6", "8", "10"), fps, onSelect = { fps = it })
+                    OptionChips(listOf("6", "8", "10"), fps, onSelect = { fps = it; invalidateGif() })
                 }
                 ConfigLine(strings.t("起始", "Start")) {
-                    OptionChips(startOptions.map { "${it}s" }, startIndex, onSelect = { start = it; gif = null })
+                    OptionChips(startOptions.map { "${it}s" }, startIndex, onSelect = { start = it; invalidateGif() })
                 }
                 ConfigLine(strings.t("时长", "Duration")) {
                     OptionChips(
                         options = listOf("1s", "2s", "3s", "5s"),
                         selectedIndex = seconds,
-                        onSelect = { seconds = it; gif = null },
+                        onSelect = { seconds = it; invalidateGif() },
                     )
                 }
             }
@@ -127,7 +151,7 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
                 QraftCard(Modifier.fillMaxWidth()) {
                     Image(
                         bitmap = frame.asImageBitmap(),
-                        contentDescription = null,
+                        contentDescription = strings.t("视频预览帧", "Video preview frame"),
                         modifier = Modifier.fillMaxWidth().height(180.dp).clip(Linear.PanelShape),
                         contentScale = ContentScale.Fit,
                     )
@@ -146,7 +170,11 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
                         if (!busy && videoUri != null) {
                             busy = true
                             error = null
+                            message = null
                             val startMs = startOptions.getOrElse(startIndex) { 0 } * 1000L
+                            val targetWidth = listOf(240, 320, 480)[width]
+                            val targetFps = listOf(6, 8, 10)[fps]
+                            val targetSeconds = listOf(1, 2, 3, 5)[seconds]
                             scope.launch {
                                 val result = withContext(Dispatchers.IO) {
                                     runCatching {
@@ -154,16 +182,17 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
                                             context = context,
                                             uri = videoUri,
                                             startMs = startMs,
-                                            requestedWidth = listOf(240, 320, 480)[width],
-                                            fps = listOf(6, 8, 10)[fps],
-                                            seconds = listOf(1, 2, 3, 5)[seconds],
+                                            requestedWidth = targetWidth,
+                                            fps = targetFps,
+                                            seconds = targetSeconds,
                                         )
                                     }
                                 }
                                 result.onSuccess {
                                     gif = it.first
                                     frameCount = it.second
-                                }.onFailure { error = it.message }
+                                    resultFps = targetFps
+                                }.onFailure { error = it.message ?: strings.t("GIF 编码失败", "GIF encoding failed") }
                                 busy = false
                             }
                         }
@@ -186,16 +215,19 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
                     strings.t("GIF", "GIF"),
                     listOf(
                         strings.t("帧数", "Frames") to frameCount.toString(),
-                        strings.t("体积", "Size") to "%.2f MB".format(bytes.size / 1024.0 / 1024.0),
-                        strings.t("帧率", "FPS") to listOf(6, 8, 10)[fps].toString(),
+                        strings.t("体积", "Size") to String.format(java.util.Locale.US, "%.2f MB", bytes.size / 1024.0 / 1024.0),
+                        strings.t("帧率", "FPS") to resultFps.toString(),
                     ),
                 )
+            }
+            message?.let {
+                Text(it, style = Linear.Caption, color = Linear.AccentInk, modifier = Modifier.padding(top = 6.dp))
             }
         } else {
             InfoCard(
                 strings.t(
-                    "视频在本机解码与编码，不上传。默认截取前 5 秒，可调宽度、帧率与时长。",
-                    "Video is decoded and encoded locally. The first 5 seconds are used by default; width, FPS and duration are adjustable.",
+                    "视频在本机解码与编码，不上传。默认截取前 2 秒，可调宽度、帧率与时长。",
+                    "Video is decoded and encoded locally. The first 2 seconds are used by default; width, FPS and duration are adjustable.",
                 ),
             )
         }

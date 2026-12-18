@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -40,13 +41,22 @@ fun ToolScreen(state: QraftState, strings: Strings, toolId: String) {
     val tool = toolById(toolId)
     if (tool == null) {
         Column(Modifier.fillMaxSize().background(Linear.Canvas)) {
-            PageTopBar(strings.t("工具不存在", "Tool not found"), onBack = { state.back() })
+            PageTopBar(
+                strings.t("工具不存在", "Tool not found"),
+                onBack = { state.back() },
+                backDescription = strings.t("返回", "Back"),
+            )
         }
         return
     }
-    Column(Modifier.fillMaxSize().background(Linear.Canvas)) {
+    val favorite = tool.id in state.favorites
+    androidx.compose.foundation.layout.Box(
+        Modifier.fillMaxSize().background(Linear.Canvas),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -60,8 +70,10 @@ fun ToolScreen(state: QraftState, strings: Strings, toolId: String) {
             IconAction(
                 icon = QIconKind.Star,
                 onClick = { state.toggleFavorite(tool.id) },
-                contentDescription = strings.t("收藏", "Favorite"),
-                tint = if (tool.id in state.favorites) Linear.AccentInk else Linear.Ink2,
+                contentDescription = if (favorite) strings.t("取消收藏", "Remove favorite") else strings.t("收藏", "Favorite"),
+                tint = if (favorite) Linear.AccentInk else Linear.Ink2,
+                filled = favorite,
+                selected = favorite,
             )
         }
         Row(
@@ -96,6 +108,7 @@ fun ToolScreen(state: QraftState, strings: Strings, toolId: String) {
             SmallPill(strings.t("离线可用", "Offline"))
         }
         ToolHost(state, strings, tool)
+        }
     }
 }
 

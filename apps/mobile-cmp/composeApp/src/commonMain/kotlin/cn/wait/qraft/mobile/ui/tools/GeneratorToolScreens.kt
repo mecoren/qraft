@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.engines.IdEngine
 import cn.wait.qraft.mobile.core.engines.LoremEngine
+import cn.wait.qraft.mobile.core.engines.OtpAuthUri
 import cn.wait.qraft.mobile.core.engines.OtpEngine
 import cn.wait.qraft.mobile.core.engines.PasswordEngine
 import cn.wait.qraft.mobile.core.engines.PlatformCrypto
@@ -30,6 +31,7 @@ import cn.wait.qraft.mobile.core.engines.crc32Hex
 import cn.wait.qraft.mobile.core.engines.hmacHex
 import cn.wait.qraft.mobile.core.engines.nowMillis
 import cn.wait.qraft.mobile.ui.components.OptionChips
+import cn.wait.qraft.mobile.ui.components.rememberComputation
 import kotlinx.coroutines.delay
 import cn.wait.qraft.mobile.ui.components.Switch
 import top.yukonga.miuix.kmp.basic.Text
@@ -38,14 +40,14 @@ import top.yukonga.miuix.kmp.basic.Text
 fun HashToolScreen() {
     var input by remember { mutableStateOf("") }
     var uppercase by remember { mutableStateOf(false) }
-    val rows = remember(input, uppercase) {
+    val rows = rememberComputation(90, input, uppercase) {
         runCatching {
             val data = input.encodeToByteArray()
             val algorithms = listOf("MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512")
             algorithms.map { algorithm ->
                 val hex = bytesToHex(PlatformCrypto.digest(algorithm, data))
                 algorithm to if (uppercase) hex.uppercase() else hex
-            } + ("CRC32" to crc32Hex(input))
+            } + ("CRC32" to crc32Hex(input).let { if (uppercase) it.uppercase() else it })
         }
     }
     ToolConfig {
@@ -60,8 +62,8 @@ fun HashToolScreen() {
         placeholder = tr("输入要计算哈希的文本", "Text to hash"),
     )
     Spacer(Modifier.height(10.dp))
-    rows.getOrNull()?.let { ResultCard(tr("哈希结果", "Digests"), it) }
-    rows.exceptionOrNull()?.let { ErrorCard(it.message ?: "哈希计算失败") }
+    rows?.getOrNull()?.let { ResultCard(tr("哈希结果", "Digests"), it) }
+    rows?.exceptionOrNull()?.let { ErrorCard(it.message ?: "哈希计算失败") }
 }
 
 @Composable
@@ -79,7 +81,7 @@ fun HmacToolScreen() {
             OptionChips(labels, algorithm, onSelect = { algorithm = it })
         }
     }
-    LabeledField(tr("密钥", "Secret key"), key, { key = it }, "secret")
+    LabeledField(tr("密钥", "Secret key"), key, { key = it }, "secret", secret = true)
     LabeledField(tr("消息", "Message"), input, { input = it }, tr("要签名的文本", "Message to sign"))
     Spacer(Modifier.height(10.dp))
     val text = output?.getOrNull().orEmpty()
@@ -149,10 +151,11 @@ fun PasswordToolScreen() {
             output = it
             error = null
         }.onFailure {
+            output = ""
             error = it.message ?: "生成失败"
         }
     }
-    LaunchedEffect(Unit) { generate() }
+    LaunchedEffect(length, lower, upper, digits, symbols, avoidAmbiguous) { generate() }
     ToolConfig {
         ConfigLine(tr("长度", "Length")) {
             OptionChips(lengths.map { it.toString() }, length, onSelect = { length = it })
@@ -169,13 +172,16 @@ fun PasswordToolScreen() {
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         PrimaryButton(tr("重新生成", "Regenerate"), generate)
-        cn.wait.qraft.mobile.ui.components.SmallPill(
-            PasswordEngine.strength(
-                lengths[length],
-                PasswordEngine.poolSize(lower, upper, digits, symbols, avoidAmbiguous),
-            ),
-            Linear.AccentInk,
+        val rawStrength = PasswordEngine.strength(
+            lengths[length],
+            PasswordEngine.poolSize(lower, upper, digits, symbols, avoidAmbiguous),
         )
+        val strength = if (cn.wait.qraft.mobile.core.LocalStrings.current.language == cn.wait.qraft.mobile.core.AppLanguage.En) {
+            rawStrength.substringAfter("/ ")
+        } else {
+            rawStrength.substringBefore(" /")
+        }
+        cn.wait.qraft.mobile.ui.components.SmallPill(strength, Linear.AccentInk)
     }
     Spacer(Modifier.height(12.dp))
     EditorPanel(
@@ -247,6 +253,7 @@ fun UlidToolScreen() {
     val generate: () -> Unit = {
         output = List(listOf(1, 5, 10, 20)[count]) { IdEngine.ulid() }.joinToString("\n")
     }
+    LaunchedEffect(count) { generate() }
     ToolConfig {
         ConfigLine(tr("数量", "Count")) {
             OptionChips(listOf("1", "5", "10", "20"), count, onSelect = { count = it })
@@ -271,13 +278,14 @@ fun UlidToolScreen() {
 fun NanoIdToolScreen() {
     var length by remember { mutableStateOf(1) }
     var alphabet by remember { mutableStateOf("_-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") }
-    var output by remember { mutableStateOf(IdEngine.nanoId()) }
+    var output by remember { mutableStateOf(IdEngine.nanoId(16, alphabet)) }
     var error by remember { mutableStateOf<String?>(null) }
     val generate: () -> Unit = {
         runCatching { IdEngine.nanoId(listOf(10, 16, 21, 32)[length], alphabet) }
             .onSuccess { output = it; error = null }
-            .onFailure { error = it.message }
+            .onFailure { output = ""; error = it.message ?: "生成失败" }
     }
+    LaunchedEffect(length, alphabet) { generate() }
     ToolConfig {
         ConfigLine(tr("长度", "Length")) {
             OptionChips(listOf("10", "16", "21", "32"), length, onSelect = { length = it })
@@ -305,64 +313,76 @@ fun NanoIdToolScreen() {
 fun OtpToolScreen() {
     var secret by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(0) }
-    var period by remember { mutableStateOf(1) }
+    var period by remember { mutableStateOf(0) }
     var counter by remember { mutableStateOf("0") }
     var digits by remember { mutableStateOf(0) }
     var now by remember { mutableStateOf(nowMillis() / 1000) }
     var verifyInput by remember { mutableStateOf("") }
-    LaunchedEffect(mode, period) {
+    LaunchedEffect(Unit) {
         while (true) {
             now = nowMillis() / 1000
             delay(1000)
         }
     }
+    val isUri = secret.trim().startsWith("otpauth://")
+    val uriResult = remember(secret) { if (isUri) runCatching { OtpAuthUri.parse(secret) } else null }
+    val uri = uriResult?.getOrNull()
+    val effectiveMode = uri?.type ?: if (mode == 0) "totp" else "hotp"
+    val effectivePeriod = uri?.period ?: listOf(30, 60)[period]
+    val effectiveDigits = uri?.digits ?: listOf(6, 7, 8)[digits]
+    val effectiveCounter = uri?.counter ?: counter.trim().toLongOrNull()
     val result = remember(secret, mode, period, counter, digits, now) {
         if (secret.isBlank()) null else runCatching {
-            val seconds = listOf(30, 60)[period]
-            val code = if (mode == 0) {
-                OtpEngine.totp(secret, now, seconds, listOf(6, 8)[digits])
+            val parsed = if (isUri) uriResult!!.getOrThrow() else null
+            val secretText = parsed?.secret ?: secret
+            if (effectiveMode == "totp") {
+                OtpEngine.totp(secretText, now, effectivePeriod, effectiveDigits)
             } else {
-                OtpEngine.hotp(secret, counter.toLongOrNull() ?: 0, listOf(6, 8)[digits])
+                val ctr = parsed?.counter ?: counter.trim().toLongOrNull()
+                    ?: error("HOTP 计数器需为非负整数")
+                OtpEngine.hotp(secretText, ctr, effectiveDigits)
             }
-            code
         }
     }
     ToolConfig {
         ConfigLine(tr("模式", "Mode")) {
-            OptionChips(listOf("TOTP", "HOTP"), mode, onSelect = { mode = it })
+            OptionChips(listOf("TOTP", "HOTP"), if (effectiveMode == "hotp") 1 else 0, onSelect = { mode = it })
         }
-        if (mode == 0) {
+        if (effectiveMode == "totp") {
             ConfigLine(tr("周期", "Period")) {
-                OptionChips(listOf("30s", "60s"), period, onSelect = { period = it })
+                OptionChips(listOf("30s", "60s"), if (effectivePeriod == 30) 0 else 1, onSelect = { period = it })
             }
         } else {
             LabeledField(tr("计数器", "Counter"), counter, { counter = it }, "0")
         }
         ConfigLine(tr("位数", "Digits")) {
-            OptionChips(listOf("6", "8"), digits, onSelect = { digits = it })
+            OptionChips(
+                listOf("6", "7", "8"),
+                effectiveDigits - 6,
+                onSelect = { digits = it },
+            )
         }
     }
-    LabeledField(tr("Base32 密钥", "Base32 secret"), secret, { secret = it }, "JBSWY3DPEHPK3PXP")
+    LabeledField(tr("Base32 密钥或 otpauth:// URI", "Base32 secret or otpauth:// URI"), secret, { secret = it }, "JBSWY3DPEHPK3PXP", secret = true)
     val code = result?.getOrNull()
     if (code != null) {
         Spacer(Modifier.height(12.dp))
-        QraftCardLargeCode(code, if (mode == 0) OtpEngine.remainingSeconds(now, listOf(30, 60)[period]) else null)
-        if (mode == 0) {
-            Spacer(Modifier.height(10.dp))
-            ResultCard(
-                title = tr("校验", "Verify"),
-                rows = listOf(
-                    tr("输入验证码", "Enter code") to verifyInput,
-                    tr("结果", "Result") to when {
-                        verifyInput.isBlank() -> "—"
-                        verifyInput == code -> "✓ " + tr("匹配", "Match")
-                        else -> "✗ " + tr("不匹配", "No match")
-                    },
-                ),
-                copyAll = false,
-            )
-            LabeledField(tr("验证码", "Code"), verifyInput, { verifyInput = it }, "123456")
-        }
+        QraftCardLargeCode(code, if (effectiveMode == "totp") OtpEngine.remainingSeconds(now, effectivePeriod) else null)
+        Spacer(Modifier.height(10.dp))
+        val matched = OtpEngine.verify(verifyInput.trim(), code)
+        ResultCard(
+            title = tr("校验", "Verify"),
+            rows = listOf(
+                tr("输入验证码", "Enter code") to verifyInput,
+                tr("结果", "Result") to when {
+                    verifyInput.isBlank() -> "—"
+                    matched -> "✓ " + tr("匹配", "Match")
+                    else -> "✗ " + tr("不匹配", "No match")
+                },
+            ),
+            copyAll = false,
+        )
+        LabeledField(tr("验证码", "Code"), verifyInput, { verifyInput = it }, "123456")
     }
     result?.exceptionOrNull()?.let { ErrorCard(it.message ?: "OTP 生成失败") }
 }
@@ -373,7 +393,7 @@ private fun QraftCardLargeCode(code: String, remaining: Int?) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = code.chunked(3).joinToString(" "),
+                    text = code.chunked(if (code.length > 6) 4 else 3).joinToString(" "),
                     style = Linear.Stat,
                     color = Linear.Ink,
                 )

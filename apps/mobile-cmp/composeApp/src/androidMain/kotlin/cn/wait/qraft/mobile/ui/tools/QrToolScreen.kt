@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,8 +35,9 @@ import cn.wait.qraft.mobile.core.engines.QRDecodeResult
 import cn.wait.qraft.mobile.core.engines.QrSvg
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
@@ -47,21 +49,31 @@ fun QrToolScreenImpl(strings: Strings) {
     var matrix by remember { mutableStateOf<Array<BooleanArray>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var decoded by remember { mutableStateOf<QRDecodeResult?>(null) }
-    val openFile = rememberOpenFile(onError = { error = it.message }) { file ->
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val openFile = rememberOpenFile(onError = { error = it.message ?: strings.t("读取失败", "Read failed") }) { file ->
         if (file != null) {
-            val result = runCatching { decodeQr(file.bytes) }
-            result.onSuccess { decoded = it; error = null }
-                .onFailure { error = it.message ?: "未识别到二维码" }
+            busy = true
+            scope.launch {
+                val result = withContext(Dispatchers.Default) { runCatching { decodeQr(file.bytes) } }
+                result.onSuccess { decoded = it; error = null }
+                    .onFailure { decoded = null; error = it.message ?: strings.t("未识别到二维码", "No QR code found") }
+                busy = false
+            }
         }
     }
-    val saver = rememberSaveFile()
+    val saver = rememberSaveFile { ok ->
+        message = if (ok) strings.t("已导出", "Exported") else strings.t("已取消导出", "Export cancelled")
+    }
+    val sizes = listOf(384, 512, 768, 1024)
     val generate: () -> Unit = {
         runCatching {
             val encoded = generateQrMatrix(content)
             matrix = encoded
-            bitmap = generateQrBitmap(encoded, listOf(384, 512, 768)[sizeIndex])
-        }.onSuccess { error = null }
-            .onFailure { error = it.message ?: "生成失败" }
+            bitmap = generateQrBitmap(encoded, sizes[sizeIndex.coerceIn(0, sizes.lastIndex)])
+        }.onSuccess { error = null; message = null }
+            .onFailure { error = it.message ?: strings.t("生成失败", "Generation failed") }
     }
 
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter)) {
@@ -71,7 +83,7 @@ fun QrToolScreenImpl(strings: Strings) {
             }
             if (mode == 0) {
                 ConfigLine(strings.t("尺寸", "Size")) {
-                    OptionChips(listOf("384", "512", "768"), sizeIndex, onSelect = { sizeIndex = it })
+                    OptionChips(sizes.map { it.toString() }, sizeIndex.coerceIn(0, sizes.lastIndex), onSelect = { sizeIndex = it })
                 }
             }
         }
@@ -87,7 +99,7 @@ fun QrToolScreenImpl(strings: Strings) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Image(
                             bitmap = qr.asImageBitmap(),
-                            contentDescription = "QR",
+                            contentDescription = strings.t("二维码预览", "QR code preview"),
                             modifier = Modifier.size(280.dp).clip(Linear.PanelShape),
                         )
                     }
@@ -106,11 +118,18 @@ fun QrToolScreenImpl(strings: Strings) {
                             }
                         }, enabled = matrix != null)
                     }
+                    message?.let {
+                        Text(it, style = Linear.Caption, color = Linear.AccentInk, modifier = Modifier.padding(top = 8.dp))
+                    }
                 }
             }
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                PrimaryButton(strings.t("选择图片", "Pick image"), { openFile() })
+                PrimaryButton(
+                    text = if (busy) strings.t("识别中…", "Reading…") else strings.t("选择图片", "Pick image"),
+                    onClick = { if (!busy) openFile() },
+                    enabled = !busy,
+                )
             }
             Spacer(Modifier.height(12.dp))
             decoded?.let { result ->
@@ -196,5 +215,8 @@ private fun decodeQr(bytes: ByteArray): QRDecodeResult {
     val source = com.google.zxing.RGBLuminanceSource(width, height, pixels)
     val binary = com.google.zxing.common.HybridBinarizer(source)
     val result = com.google.zxing.MultiFormatReader().decode(com.google.zxing.BinaryBitmap(binary))
-    return QRDecodeResult(result.text, result.barcodeFormat.name, width, height)
+    bitmap.recycle()
+    val originalWidth = options.outWidth.takeIf { it > 0 } ?: width
+    val originalHeight = options.outHeight.takeIf { it > 0 } ?: height
+    return QRDecodeResult(result.text, result.barcodeFormat.name, originalWidth, originalHeight)
 }

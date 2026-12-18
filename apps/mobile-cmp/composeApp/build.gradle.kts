@@ -34,6 +34,7 @@ kotlin {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.core.ktx)
             implementation(libs.bouncycastle)
+            implementation(libs.bouncycastle.pkix)
             implementation(libs.zxing.core)
             implementation(libs.documentfile)
             implementation(libs.kotlinx.coroutines.android)
@@ -99,5 +100,10 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        resources.excludes += "/META-INF/LICENSE.md"
+        resources.excludes += "/META-INF/LICENSE.html"
+        resources.excludes += "/META-INF/NOTICE.md"
+        resources.excludes += "/META-INF/NOTICE.html"
+        resources.excludes += "/META-INF/versions/**"
     }
 }

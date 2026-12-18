@@ -328,5 +328,9 @@ class CatalogSearchTest {
     fun shortQueriesDoNotNoiseMatch() {
         assertTrue(cn.wait.qraft.mobile.core.searchTools("imim", cn.wait.qraft.mobile.core.AppLanguage.Zh).isEmpty())
         assertEquals("base64_codec", cn.wait.qraft.mobile.core.searchTools("base64", cn.wait.qraft.mobile.core.AppLanguage.Zh).first().id)
+        val editorResults = cn.wait.qraft.mobile.core.searchTools("editor", cn.wait.qraft.mobile.core.AppLanguage.En)
+        assertTrue(editorResults.isNotEmpty())
+        assertTrue(editorResults.none { it.id == "base64_codec" })
+        assertTrue(editorResults.any { it.id == "text_editor" })
     }
 }
