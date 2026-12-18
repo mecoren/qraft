@@ -1,10 +1,10 @@
 # Qraft Rune 便携版（Windows x64）
 
-本目录是 Qraft 的 Rune + rune-kit 原生壳（`qraft-rune.exe`）：GPU 直接绘制、无 WebView、无遥测、无账号。它与 Tauri / GPUI 壳并行，数据目录独立，可随时删除回退。Release 同时提供 `Qraft-<ver>-Windows-Amd64-Rune-Setup.exe`（NSIS currentUser，带开始菜单/卸载/文件关联）；本便携版无需安装，二者共用同一数据目录。
+本目录是 Qraft 的 Rune + rune-kit 原生壳（`qraft-rune.exe`）：原生绘制、无 WebView、无遥测、无账号。它与 Tauri / GPUI 壳并行，数据目录独立，可随时删除回退。Release 同时提供 `Qraft-<ver>-Windows-Amd64-Rune-Setup.exe`（NSIS currentUser，带开始菜单/卸载/文件关联）；本便携版无需安装，二者共用同一数据目录。
 
 ## 运行要求
 
-- Windows 10 / 11 x64，DirectX 11 及以上。
+- Windows 10 / 11 x64；使用不透明 CPU-first 绘制（`CpuFirst::Only`，不依赖 GPU/DirectX 驱动）。
 - 无需 WebView2、无需安装；未签名二进制首次启动可能被 SmartScreen 拦一次。
 - 出网仅限「关于 → 检查更新」访问 GitHub Releases；其余功能全离线。
 
@@ -18,14 +18,13 @@
 
 `%APPDATA%\cn.wait.qraft.rune\`（与 Tauri `cn.wait.qraft`、GPUI `cn.wait.qraft.gpui` 隔离）：
 
-- `prefs.json`：主题/强调色、字族字重字号、语言、收藏与最近使用、侧栏、窗口位置尺寸、快捷键、编辑器选项、文件夹工作区根与展开状态。
+- `prefs.json`：主题/强调色、字族字重字号、语言、收藏与最近使用、侧栏、窗口位置尺寸、快捷键、编辑器选项、文件夹工作区根与展开状态、Markdown 多文档工作区（`markdownWorkspace`）。
 - `history.jsonl`：与 Tauri 同构的历史行（工具、输入/输出摘要、时间戳、耗时）。
 - `regex-session.json`：正则工作区会话（防抖写盘）。
 
 环境变量：
 
 - `QRAFT_RUNE_DATA_DIR=<dir>`：覆盖数据目录（测试/便携隔离）。
-- `QRAFT_RUNE_OPAQUE=1`：关闭 Mica/透明表面（无合成、低端环境回退）。
 - `QRAFT_RUNE_TIMING=1`：记录启动阶段耗时（release 写 `%TEMP%\qraft-rune-start.log`）。
 
 ## 本版能力
@@ -34,7 +33,7 @@
 - 壳层：自绘标题栏（可 popout）、侧栏实时搜索/收藏/右键排序/折叠轨、欢迎页 KPI 与分类网格、历史页、扩展页、命令面板、全局搜索（功能 + 文本行内命中与替换）。
 - 浮层：设置（主题/字体/通用/工具/快捷键录制）、关于（更新日志、许可、组件、手动更新与安装、文件关联）、Toast、剪贴板建议条。
 - 文本编辑器：多标签、打开列表 + 文件夹树（新建/重命名/删除/持久化）、行号槽、当前行高亮、多光标、行操作与注释、查找替换、外部修改提示、脏关闭确认、标签跨启动恢复；状态栏可切换文件编码（UTF-8/BOM、GB18030、Big5、Shift-JIS、EUC-KR、Windows-1252、UTF-16 LE/BE）、LF/CRLF、缩进与语言模式，并支持按编码重新打开/保存；超过 20MB 的文件以只读大文件视图打开（后台行索引 + 行窗口 + 搜索/转到行/复制，不整读进内存）。
-- 文档：Markdown 源码 + 预览（Mermaid/KaTeX）、PDF 页面位图/文本/导出、Office（docx/xlsx/pptx）只读网格/文本与导出。
+- 文档：Markdown 多文档工作区（标签新建/切换/固定/重命名/关闭确认、大纲导航、源码·分屏·预览、五套预览主题、复制源码·富文本·HTML 源码、状态栏与跨启动持久化）+ 预览（Mermaid/KaTeX）、PDF 页面位图/文本/表单/标注/多标签/导出、Office（docx/xlsx/pptx）只读网格/文本与导出。
 - 7 套主题（跟随系统/黑曜石/深海/暮光/翡翠夜/日光/自定义强调色）与 zh-CN / en-US 双语。
 
 ## 已知边界
@@ -48,6 +47,7 @@
 - 视频转 GIF 依赖 Windows Media Foundation；非 Windows 返回明确错误。
 - 更新器下载并 minisign 验签官方安装包（不替换本便携目录里的 `qraft-rune.exe`）。
 - 本包只发布 Windows x64；macOS / Linux 未做发布验证，不提供资产。
+- 本轮为避免新版 rune DX12 合成路径触发 AMD 驱动后台线程空转，主窗口与 popout 采用不透明 CPU-first 绘制（`CpuFirst::Only`），Windows 11 Mica 透明材质暂不启用。
 
 ## 校验与回退
 

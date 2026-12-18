@@ -52,3 +52,5 @@
 > **2026-12-17 第 41 轮更新**：Rune 续升最新上游 dev `bd587424`（补 `retained-paint` / `partial-damage` / `text-full`）；Office 多文档标签、PDF 标签键盘/中键/自动滚入与可换行工具条、搜索/设置按键可达性收尾；测试 **483 passed / 2 ignored**，46 工具冒烟与静态 parity `23/23` / GPUI `18/18` 通过。详见 `prd/rune-migration/34-round41-verification.md`。
 >
 > **2026-12-17 第 42 轮更新**：Rune 快照续升到上游 dev `1482c1f`（`Cargo.lock` 4979 行、`cargo test --locked` 483 passed / 2 ignored、clippy 0、parity `23/23` / GPUI `18/18`）；本轮为收尾交付，release 资产沿用第 41 轮产物。详见 `prd/rune-migration/35-round42-verification.md`。
+>
+> **2026-12-18 第 43 轮更新**：Rune 快照续升到上游 dev 最新 `3132d20`（会话初 `78e03cdc`，收尾续升 114 提交；`Cargo.lock` 5210 行、`rune-host` 抽取、DX12 命令池、布局/文本性能修复）；`rune::is_headless()` 绕过无头单实例锁；主窗口/popout 改走不透明 CPU-first（`CpuFirst::Only`）规避新版 DX12 合成在 AMD 驱动上触发后台线程空转（idle CPU ~100% → 0%）；Markdown 工作区补齐多文档标签/三视图/五主题/大纲/状态栏/富文本与 HTML 复制/持久化，源码改 `CodeEditor` 固定视口滚动；测试 **491 passed / 2 ignored**，46 工具/52 场景无头渲染与静态 parity 通过。详见 `prd/rune-migration/36-round43-verification.md`。

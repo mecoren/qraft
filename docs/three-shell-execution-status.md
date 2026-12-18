@@ -94,3 +94,20 @@ Tauri 长会话: 3 轮 36 次切换；564.39→766.82MB（峰值 824.18MB）；m
   sha256 `1a2ad62f…`，快照 lock sha256 `64f6da8a…`）；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`
   0，`cargo test --locked` **483 passed / 0 failed / 2 ignored**，46 工具 headless 渲染通过，parity `23/23` / GPUI `18/18`；
   release 产物沿用第 41 轮。验收文档：`prd/rune-migration/35-round42-verification.md`。
+
+## 7. Rune 第 43 轮：最新 dev 快照、无头渲染修复、CPU-first 渲染回退与 Markdown 工作区对齐（2026-12-18）
+
+- 快照：上游 `anomalyco/rune` `dev` @ `3132d20358bb472e16cd4ce6f7a41a72ddcb7f39`（2026-12-18 21:30 +1100；
+  会话初 `78e03cdc`，收尾时上游再前进 114 提交后续升；接续 `1482c1f`）；快照 `Cargo.lock` sha256 `961b066deeb73cb999a69833c4bbecbbdf93cf929bd321950cdd88841dab8012`；
+  本包 `Cargo.lock` 5210 行 / sha256 `b9d3258861a39efd888a8456c4c42deec5cc80e67bc37eae6abaaf1c245373a6`。
+- 适配：`main` 用 `rune::is_headless()` 让 `--snap/--tree/--script` 绕过单实例锁（CodeNomad 同款用法）；
+  无头运行自动走不透明表面，修复透明窗口离屏截图全透明回归；诊断出新版 DX12 合成路径在本机 AMD 驱动（32.0.21045）上
+  触发 `amdxc64.dll` 后台线程忙轮询（idle CPU ~100%），主窗口/popout 改为不透明 CPU-first（`CpuFirst::Only`，
+  不加载 D3D12/AMD 驱动模块），debug idle CPU 0% / RSS 108MB。
+- Markdown 工作区：多文档标签（固定/重命名/右键菜单/中键关闭/脏标签三选与固定标签二选确认/窗口关闭逐标签保存）、
+  源码·分屏·预览三视图、五套预览主题（Qraft/GitHub/Newsprint/Pixyll/Night）、围栏感知大纲与跳转、统一状态栏、
+  复制富文本/HTML 源码、安全内联 HTML 导出、中英示例文档、`Ctrl+N/W/Tab/Shift+S`、`prefs.json#markdownWorkspace`
+  800ms 节流持久化（旧 prefs 兼容）；源码改用 `CodeEditor` 固定视口滚动，修复长文溢出以及大纲滚动沉底/工具条换行。
+- 验证：`check.sh` ×2、46 工具冒烟 ×2、52 个无头场景（含 office docx 样例）渲染、`check-rune-parity --release` 23/23、
+  `check-gpui-parity` 18/18、`three-shell-parity-report --check`；release 资产与性能读数见验收文档。
+  验收文档：`prd/rune-migration/36-round43-verification.md`。
