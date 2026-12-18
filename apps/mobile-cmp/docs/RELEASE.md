@@ -5,14 +5,14 @@
 唯一来源：`version.properties`
 
 ```properties
-versionName=1.2.0
-versionCode=3
+versionName=1.3.0
+versionCode=4
 ```
 
 改版本：
 
 ```bash
-bash scripts/bump-version.sh 1.2.0
+bash scripts/bump-version.sh 1.3.0
 ```
 
 脚本会校验新版本高于当前版本、递增 `versionCode`，并同步 `AppInfo.kt`（关于页展示与构建内常量）。
@@ -46,9 +46,9 @@ workflow 先 `base64 -d` 到临时文件再生成 `keystore.properties`，结束
 
 ```bash
 bash scripts/check.sh     # JDK 自动解析 + 单测 + Debug APK + TODO/FIXME 扫描 + 目录对标 + 脚本语法门禁
-bash scripts/changelog-section.sh 1.2.0 # 提取版本更新日志（缺失即失败）
+bash scripts/changelog-section.sh 1.3.0 # 提取版本更新日志（缺失即失败）
 bash scripts/release.sh   # 单测 + Debug + Release APK/AAB + SHA256SUMS + RELEASE_NOTES + release-manifest + verify-release
-bash scripts/verify-release.sh release/v1.2.0   # 可单独复验版本/签名/体积/权限/清单
+bash scripts/verify-release.sh release/v1.3.0   # 可单独复验版本/签名/体积/权限/清单
 bash scripts/check-parity.sh                    # 移动端/桌面端目录 id 与实现入口一致性
 bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / PSS 性能采样
 ```
@@ -76,7 +76,7 @@ bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / PSS
 
 验收清单：
 
-1. `testDebugUnitTest` 全绿（当前 58 项）。
+1. `testDebugUnitTest` 全绿（当前 83 项）。
 2. APK 安装后冷启动成功，首页、工具页、设置、深色模式、返回栈正常。
 3. 46 个工具按 `docs/PARITY.md` 抽检，关键路径可完成。
 4. `adb shell dumpsys package cn.wait.qraft.mobile | grep version` 与 `version.properties` 一致。
@@ -111,5 +111,5 @@ bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / PSS
 - 每次发版前跑 `scripts/check.sh` 与 `scripts/release.sh`。
 - 对照 `docs/PARITY.md` 更新「已验证」列；新增工具必须同时更新桌面端 catalog id。
 - 每季度复跑 `docs/PERF.md` 的采样命令，与上一次中位数对比；有设备时用 `scripts/perf-sample.sh` 输出标准表。
-- 依赖升级前查询 Maven Central `maven-metadata.xml`（当前核对日期 2026-12-18：Miuix 0.9.5-rc06、
-  SaltUI 3.1.0、Compose MP 1.13.0、Kotlin 2.5.0、AGP 9.3.1 均为最新稳定/候选版本）。
+- 依赖升级前查询 Maven Central `maven-metadata.xml`（当前核对日期 2026-12-19：Miuix 0.9.5-rc06、
+  SaltUI 3.1.0、Compose MP 1.13.0、Kotlin 2.5.0、AGP 9.3.1、BouncyCastle 1.87 均为最新稳定/候选版本）。

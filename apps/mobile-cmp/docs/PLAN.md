@@ -15,7 +15,18 @@
 | M4 Office 能力升级 | XLSX 多工作表/表名/公式、DOCX 表格与标题结构、PPTX 备注；多表导出 | 解析/导出单测全绿 | 2.5h | ✅ |
 | M5 工具正确性与能力 | JSON TypeScript 联合/可选字段；JSONPath 通配与过滤；Cron 宏；OTP HOTP 校验与 otpauth 解析；Timestamp 自动单位；Hash CRC32 大小写；Markdown 大纲与代码复制 | 新增引擎单测全绿 | 2h | ✅ |
 | M6 交互/动效/性能 | 搜索保留底栏；复制反馈；清空/重置确认弹窗；收藏/最近快捷取消；本地化无障碍；大屏限宽居中；重计算协程防抖后台化 | 单元测试与 Debug 构建通过；模拟器主路径核对 | 2.5h | ✅ |
-| M7 1.3.0 发布交付 | 版本 1.3.0/4；CHANGELOG/App 更新日志/README/PARITY/PERF/RELEASE 同步；签名 APK/AAB；模拟器走查与性能采样 | `check.sh` ×2、`release.sh`、`verify-release.sh` ×2、模拟器安装启动通过 | 2h | 🔄 |
+| M7 1.3.0 发布交付 | 版本 1.3.0/4；CHANGELOG/App 更新日志/README/PARITY/PERF/RELEASE 同步；签名 APK/AAB；模拟器走查与性能采样 | `check.sh` ×2、`release.sh`、`verify-release.sh` ×2、模拟器安装启动通过 | 2h | ✅ |
+
+### 1.3.0 交付结论（2026-12-19）
+
+- 83 项单测（`--rerun-tasks` 全量）通过；`check.sh` ×2 通过（含 48 id 对标与脚本语法）。
+- `release.sh` 产出签名 `Qraft-1.3.0-universal.apk`（2,416,030 B，SHA-256 `344db6a7…`）与
+  `Qraft-1.3.0.aab`（5,545,597 B，SHA-256 `eca17fd4…`），`verify-release.sh` ×2 通过。
+- 模拟器（Pixel_10_Pro_XL / API 37.1，540×1170 / 240dpi）安装 release 包完成首页、搜索、Base64、
+  深色/浅色切换、设置确认弹窗、文本编辑器（输入/查找替换）与 AES 加密主路径走查。
+- 性能样本记录于 `docs/PERF.md`；采样期间宿主 CPU 100%（并行构建争用），冷启动中位数 3866 ms（采样 A）/
+  7929 ms（采样 B），首页 PSS 32.1–32.9 MiB；仅作同环境参考，不宣称空载定稿。
+- 边界：仓库无 Flutter 工程，无法做 1:1 像素或同机 A/B；仅 Android 目标；19 个工具仍为 ◐（详见 `PARITY.md`）。
 
 ## 1.2.0 迭代计划（2026-12-19）
 
