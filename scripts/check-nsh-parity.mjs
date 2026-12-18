@@ -2,24 +2,28 @@
 /**
  * desktop-nsh 静态对齐门禁（本地 / ci-nsh.yml / release-nsh.yml 共用）。
  *
- * 校验：
- * - 版本单一来源：package.json 与 7 处版本一致（含 apps/desktop-nsh）
+ * 校验（TSX 混合壳：界面 TSX，原生能力走 nshm `ext/qraft-native`）：
+ * - 版本单一来源：package.json 与 7 处版本一致（含 apps/desktop-nsh/nsh.json）
  * - 目录：48 条（46 工具 + 2 特殊页），每个工具在 spec.rs 有规格
- * - 技术栈：nsh-core / nsh-base / nsh-platform-windows 锁 0.10.0；
- *   Cargo.toml 不含 gpui / tauri / egui / iced / slint 等其它 UI 框架
- * - 双语：zh/en 表键数一致；源码 tr("...") 静态 key 与 spec 里中文文案均可在
- *   GPUI 生成表或 nsh EXTRA 表命中（en 必有对应）
- * - 布局/动效常量：窗口/标题栏/侧栏/节拍与计划一致
+ * - 最新 nsh 栈：nsh.json `nsh >=0.10.1` + features editor/highlight/math；
+ *   ext Cargo nsh-core 0.10.1；CLI 0.10.1；无其它 UI 框架 / tsx 只依赖 nsh*
+ * - 双语：zh/en 表键数一致；TSX `t()/tFmt()` 与 Rust `tr()` 及 spec 文案均可命中
+ * - 布局/动效常量：窗口/标题栏/侧栏/节拍/Linear 主题 token
+ * - 数据契约与无遥测：prefs.json/config.json/history.jsonl/.window-state.json 共享
+ * - 能力接线：4 个工作区、Editor/TextView/ResizablePicker、拖放、popout、单实例、
+ *   上传/保存路由、安装器 40 扩展名
  * - 发版：bump/verify/tag 脚本与 CI/Release workflow、打包脚本、文档齐全
  *
  * 退出码：0 全通过；1 有失败项（打印逐项明细）。
  */
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const APP = join(ROOT, 'apps', 'desktop-nsh');
+const EXT = join(APP, 'ext', 'qraft-native');
 const results = [];
 
 function read(path) {
@@ -47,14 +51,22 @@ function cargoVersion(path, section) {
   return match[1];
 }
 
-function rustFiles(dir) {
+function filesWith(dir, extensions) {
   const out = [];
+  if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith('target') || entry.name === '.nsh' || entry.name === 'node_modules') {
+      continue;
+    }
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...rustFiles(full));
-    else if (entry.name.endsWith('.rs')) out.push(full);
+    if (entry.isDirectory()) out.push(...filesWith(full, extensions));
+    else if (extensions.some((ext) => entry.name.endsWith(ext))) out.push(full);
   }
   return out;
+}
+
+function rustFiles(dir) {
+  return filesWith(dir, ['.rs']);
 }
 
 /* 读取 GPUI 生成的中英表 / nsh EXTRA 表，供文案检查复用 */
@@ -70,7 +82,7 @@ function loadI18n() {
     );
   const zh = parseKeys(zhSource);
   const en = parseKeys(enSource);
-  const nshI18n = read('apps/desktop-nsh/src/i18n.rs');
+  const nshI18n = read('apps/desktop-nsh/ext/qraft-native/src/i18n.rs');
   const extraKeys = new Map();
   const extraSection = nshI18n.slice(
     nshI18n.indexOf('const EXTRA_KEYS'),
@@ -90,6 +102,7 @@ function loadI18n() {
 }
 
 const i18n = loadI18n();
+const nshJson = JSON.parse(read('apps/desktop-nsh/nsh.json'));
 
 check('版本单一来源', () => {
   const expected = JSON.parse(read('apps/desktop/package.json')).version;
@@ -102,7 +115,7 @@ check('版本单一来源', () => {
     'apps/desktop/src-tauri/Cargo.toml': cargoVersion('apps/desktop/src-tauri/Cargo.toml', 'package'),
     'apps/desktop-gpui/Cargo.toml': cargoVersion('apps/desktop-gpui/Cargo.toml', 'package'),
     'apps/desktop-rune/Cargo.toml': cargoVersion('apps/desktop-rune/Cargo.toml', 'package'),
-    'apps/desktop-nsh/Cargo.toml': cargoVersion('apps/desktop-nsh/Cargo.toml', 'package'),
+    'apps/desktop-nsh/nsh.json': nshJson.version,
   };
   const bad = Object.entries(versions).filter(([, v]) => v !== expected);
   if (bad.length > 0) throw new Error(bad.map(([p, v]) => `${p}=${v}`).join(' / ') + `，期望 ${expected}`);
@@ -129,160 +142,215 @@ check('工具目录 46 + 2', () => {
 });
 
 check('spec 覆盖全部工具', () => {
-  const spec = read('apps/desktop-nsh/src/tools/spec.rs');
+  const spec = read('apps/desktop-nsh/ext/qraft-native/src/tools/spec.rs');
   const missing = catalog.filter((entry) => !entry.special && !spec.includes(`"${entry.id}" =>`));
   if (missing.length > 0) throw new Error(`spec 缺少：${missing.map((entry) => entry.id).join(', ')}`);
   return '46/46';
 });
 
-check('nsh 0.10 与禁用其它 UI 框架', () => {
-  const cargo = read('apps/desktop-nsh/Cargo.toml');
-  for (const dep of ['nsh-core', 'nsh-base', 'nsh-platform-windows']) {
-    const match = cargo.match(new RegExp(`^${dep}\\s*=\\s*[^\\n]*?(\\d+\\.\\d+\\.\\d+)`, 'm'));
-    if (!match) throw new Error(`缺少 ${dep}`);
-    if (match[1] !== '0.10.0') throw new Error(`${dep} 版本 ${match[1]}，期望 0.10.0`);
+check('最新 nsh 0.10.1 技术栈与 TSX 混合', () => {
+  if (nshJson.nsh !== '>=0.10.1') throw new Error(`nsh.json nsh 期望 ">=0.10.1"，实际 ${nshJson.nsh}`);
+  const features = nshJson.features ?? [];
+  for (const feature of ['editor', 'highlight', 'math']) {
+    if (!features.includes(feature)) throw new Error(`nsh.json features 缺少 ${feature}`);
   }
-  const forbidden = ['gpui', 'tauri', 'egui', 'iced', 'slint', 'dioxus', 'mystic-light', 'nsh-miuix', 'react'];
-  const depsBlock = cargo.slice(cargo.indexOf('[dependencies]'), cargo.indexOf('[lints.clippy]'));
+  if (nshJson.theme !== 'theme.json') throw new Error('nsh.json 未指定 theme.json');
+  if (nshJson.dependencies?.['qraft-native']?.path !== 'ext/qraft-native') {
+    throw new Error('nsh.json 未把 qraft-native 指向 ext/qraft-native');
+  }
+  const cargo = read('apps/desktop-nsh/ext/qraft-native/Cargo.toml');
+  if (!/^nsh-core\s*=\s*"0\.10\.1"/m.test(cargo)) throw new Error('ext Cargo nsh-core 未锁定 0.10.1');
+  if (!cargo.includes('qraft-core') || !cargo.includes('qraft-runtime')) {
+    throw new Error('ext Cargo 未复用 qraft-core / qraft-runtime');
+  }
+  const forbidden = ['gpui', 'tauri', 'egui', 'iced', 'slint', 'dioxus', 'mystic-light', 'nsh-miuix', 'react', 'electron', 'wry'];
+  const depsBlock = cargo.slice(cargo.indexOf('[dependencies]'), cargo.indexOf('[target.'));
   for (const name of forbidden) {
-    const re = new RegExp(`^\\s*${name}\\s*=`, 'm');
-    if (re.test(depsBlock)) throw new Error(`禁止依赖 ${name}`);
+    if (new RegExp(`^\\s*${name}\\s*=`, 'm').test(depsBlock)) throw new Error(`ext 禁止依赖 ${name}`);
   }
-  if (!read('apps/desktop-nsh/src/ui/kit.rs').includes('nsh_base')) {
-    throw new Error('nsh Kit 底座未接入 nsh_base');
+  const tsImports = new Set();
+  for (const file of filesWith(join(APP, 'src'), ['.ts', '.tsx'])) {
+    const source = readFileSync(file, 'utf8');
+    for (const match of source.matchAll(/\bfrom\s+["']([^"']+)["']/g)) {
+      const spec = match[1];
+      if (spec.startsWith('.')) continue;
+      if (spec === 'nsh' || spec.startsWith('nsh/') || spec === 'qraft-native') continue;
+      tsImports.add(`${spec}（${file.slice(APP.length + 1)}）`);
+    }
   }
-  return 'nsh-core/nsh-base/nsh-platform-windows 0.10.0；零第三方 UI 框架';
+  if (tsImports.size > 0) throw new Error(`TSX 出现非 nsh 运行时依赖：${[...tsImports].join(', ')}`);
+  const tsxCounts = filesWith(join(APP, 'src'), ['.tsx']).length;
+  const rsCounts = rustFiles(join(EXT, 'src')).length;
+  if (tsxCounts < 10) throw new Error(`TSX 源文件过少：${tsxCounts}`);
+  const cli = spawnSync('nsh', ['--version'], { encoding: 'utf8' });
+  if (cli.error || cli.status !== 0) throw new Error('nsh CLI 不可用');
+  if (!cli.stdout.includes('0.10.1')) throw new Error(`nsh CLI 版本非 0.10.1：${cli.stdout.trim()}`);
+  const lock = read('apps/desktop-nsh/nsh.lock');
+  if (!lock.includes('qraft-native')) throw new Error('nsh.lock 缺少 qraft-native');
+  for (const dep of ['hayro', 'mermaid-svg', 'calamine', 'lopdf']) {
+    if (!new RegExp(`^${dep}\\s*=`, 'm').test(cargo)) throw new Error(`ext 缺少依赖 ${dep}`);
+  }
+  return `nsh ${cli.stdout.trim()}；TSX ${tsxCounts} 文件 + Rust nshm ${rsCounts} 文件；零第三方 UI 框架`;
 });
 
 check('双语生成表与源码 key', () => {
   if (i18n.zh.size < 2300) throw new Error(`zh 键不足：${i18n.zh.size}`);
   if (i18n.zh.size !== i18n.en.size) throw new Error(`zh=${i18n.zh.size} en=${i18n.en.size}`);
   const missing = [];
-  const files = rustFiles(join(APP, 'src'));
-  for (const file of files) {
+  const checkKey = (key, where) => {
+    const inZhTable = i18n.zh.has(key);
+    const inExtraKey = i18n.extraKeys.has(key);
+    const inExtraZh = i18n.extraZh.has(key);
+    if (inZhTable && !i18n.en.has(key)) missing.push(`${key}（en 缺）`);
+    else if (!inZhTable && !inExtraKey && !inExtraZh) missing.push(`${key}（${where}）`);
+    if (inExtraKey) {
+      const item = i18n.extraKeys.get(key);
+      if (!item.zh || !item.en) missing.push(`${key}（EXTRA_KEYS 缺中/英）`);
+    }
+    if (inExtraZh && !i18n.extraZh.get(key)) missing.push(`${key}（EXTRA 缺英文）`);
+  };
+  const escape = (raw) => raw.replace(/\\"/g, '"');
+  for (const file of rustFiles(join(EXT, 'src'))) {
     const source = readFileSync(file, 'utf8');
     for (const match of source.matchAll(/\btr\(\s*"((?:[^"\\]|\\.)*)"/g)) {
-      const key = match[1];
-      const inZhTable = i18n.zh.has(key);
-      const inExtraKey = i18n.extraKeys.has(key);
-      const inExtraZh = i18n.extraZh.has(key);
-      if (inZhTable && !i18n.en.has(key)) missing.push(`${key}（en 缺）`);
-      else if (!inZhTable && !inExtraKey && !inExtraZh) {
-        missing.push(`${key}（${file.slice(APP.length + 1)}）`);
-      } else if (inExtraKey && i18n.extraKeys.get(key).zh === undefined) {
-        missing.push(`${key}（EXTRA_KEYS 缺 zh）`);
-      }
-      if (inExtraKey) {
-        const item = i18n.extraKeys.get(key);
-        if (!item.zh || !item.en) missing.push(`${key}（EXTRA_KEYS 缺中/英）`);
-      }
-      if (inExtraZh && !i18n.extraZh.get(key)) missing.push(`${key}（EXTRA 缺英文）`);
+      checkKey(escape(match[1]), file.slice(APP.length + 1));
     }
   }
-  // spec 中的中文展示文案（选项标签/占位符/输入输出标签）必须可翻译
-  const specSource = read('apps/desktop-nsh/src/tools/spec.rs');
+  for (const file of filesWith(join(APP, 'src'), ['.ts', '.tsx'])) {
+    const source = readFileSync(file, 'utf8');
+    for (const match of source.matchAll(/\bt(?:Fmt)?\(\s*"((?:[^"\\]|\\.)*)"/g)) {
+      checkKey(escape(match[1]), file.slice(APP.length + 1));
+    }
+  }
+  const specSource = read('apps/desktop-nsh/ext/qraft-native/src/tools/spec.rs');
   const skipLabels = new Set(['中英测试']);
   for (const match of specSource.matchAll(/"([^"\n]*[\u4e00-\u9fff][^"\n]*)"/g)) {
     const text = match[1];
     if (skipLabels.has(text)) continue;
     if (text.startsWith('//') || text.includes('\\')) continue;
-    if (!i18n.extraZh.has(text) && !i18n.zh.has(text) && !i18n.extraKeys.has(text) && !i18n.zh.has(text)) {
-      // Choice 的 zh 字段本身由 pick(zh,en) 直接消费，不经过 tr；检查 en 是否有对应
-      // 通过 Choice 结构检查更复杂，这里只验证 tr(label/placeholder) 用到的词。
+    if (!i18n.extraZh.has(text) && !i18n.zh.has(text) && !i18n.extraKeys.has(text)) {
       missing.push(`spec 文案缺翻译：${text}`);
     }
   }
   if (missing.length > 0) throw new Error([...new Set(missing)].slice(0, 30).join('；'));
-  return `zh/en ${i18n.zh.size} 键一致；EXTRA ${i18n.extraZh.size} + EXTRA_KEYS ${i18n.extraKeys.size}`;
+  return `zh/en ${i18n.zh.size} 键一致；EXTRA ${i18n.extraZh.size} + EXTRA_KEYS ${i18n.extraKeys.size}；TSX/Rust key 全命中`;
 });
 
 check('布局与动效常量', () => {
-  const tokens = read('apps/desktop-nsh/src/tokens.rs');
+  const tokens = read('apps/desktop-nsh/src/tokens.ts');
   for (const [name, value] of [
-    ['WINDOW_DEFAULT_WIDTH', '1200.'],
-    ['WINDOW_DEFAULT_HEIGHT', '800.'],
-    ['TITLEBAR_HEIGHT', '32.'],
-    ['SIDEBAR_WIDTH', '224.'],
-    ['SIDEBAR_COLLAPSED', '56.'],
-  ]) {
-    if (!new RegExp(`pub const ${name}: f32 = ${value.replace('.', '\\.')};`).test(tokens)) {
-      throw new Error(`tokens.rs ${name} 应为 ${value}`);
-    }
-  }
-  const motion = read('apps/desktop-nsh/src/motion.rs');
-  for (const [name, value] of [
+    ['WINDOW_DEFAULT_WIDTH', '1200'],
+    ['WINDOW_DEFAULT_HEIGHT', '800'],
+    ['TITLEBAR_HEIGHT', '32'],
+    ['SIDEBAR_WIDTH', '224'],
+    ['SIDEBAR_COLLAPSED', '56'],
     ['INSTANT_MS', '83'],
     ['FAST_MS', '167'],
     ['SLOW_MS', '250'],
     ['TOOL_CARD_HOVER_MS', '200'],
   ]) {
-    if (!new RegExp(`pub const ${name}: f32 = ${value}\.?;`).test(motion)) {
-      throw new Error(`motion.rs 缺少 ${name} = ${value}`);
+    if (!new RegExp(`export const ${name} = ${value};`).test(tokens)) {
+      throw new Error(`tokens.ts ${name} 应为 ${value}`);
     }
   }
-  if (!read('apps/desktop-nsh/src/theme.rs').includes('[Self; 7]')) {
-    throw new Error('主题应为 7 套');
+  const theme = read('apps/desktop-nsh/src/theme.ts');
+  for (const marker of ['LIGHT_TOKENS', 'DARK_TOKENS', '0x5e6ad2', '0x0e0e10', '0xf7f8fa']) {
+    if (!theme.includes(marker)) throw new Error(`theme.ts 缺少 ${marker}`);
   }
-  return '1200×800 / 32 / 224-56 / 83-167-200-250 ms / 7 主题';
+  if (nshJson.window?.defaultSize?.width !== 1200 || nshJson.window?.defaultSize?.height !== 800) {
+    throw new Error('nsh.json 默认窗口尺寸应为 1200×800');
+  }
+  if (nshJson.window?.minSize?.width !== 720 || nshJson.window?.minSize?.height !== 480) {
+    throw new Error('nsh.json 最小窗口尺寸应为 720×480');
+  }
+  if (nshJson.window?.titleBar?.style !== 'hidden' || nshJson.window?.titleBar?.height !== 32) {
+    throw new Error('nsh.json 隐藏标题栏高度应为 32');
+  }
+  const themeJson = JSON.parse(read('apps/desktop-nsh/theme.json'));
+  if (themeJson.cssVars?.theme?.radius !== '6px') throw new Error('theme.json radius 应为 6px');
+  return '1200×800 / 32 / 224-56 / 83-167-200-250 ms / Linear light+dark token';
 });
 
 check('数据契约与无遥测', () => {
-  const state = read('apps/desktop-nsh/src/state.rs');
+  const store = read('apps/desktop-nsh/ext/qraft-native/src/store.rs');
   for (const marker of ['PrefsStore', 'prefs.json', 'tool_prefs', 'nsh_ui', 'fetch_update_manifest']) {
-    if (!state.includes(marker)) throw new Error(`state.rs 缺少 ${marker}`);
+    if (!store.includes(marker)) throw new Error(`store.rs 缺少 ${marker}`);
   }
-  const netFiles = rustFiles(join(APP, 'src')).filter((file) =>
+  const workspaces = read('apps/desktop-nsh/ext/qraft-native/src/workspaces.rs');
+  for (const marker of ['editor-workspace.json', 'markdown_editor_ui_v1', 'QRAFT_NSH_WORKSPACE']) {
+    if (!workspaces.includes(marker)) throw new Error(`workspaces.rs 缺少 ${marker}`);
+  }
+  const md = read('apps/desktop-nsh/src/workspaces/markdown.tsx');
+  for (const marker of ['markdown_preview_docs_v1', 'prefs.save_tool']) {
+    if (!md.includes(marker)) throw new Error(`markdown.tsx 缺少 ${marker}`);
+  }
+  const netFiles = rustFiles(join(EXT, 'src')).filter((file) =>
     /ureq::|reqwest::|TcpStream::connect/.test(readFileSync(file, 'utf8')),
   );
-  const allowed = netFiles.every((file) => file.endsWith('state.rs'));
-  if (!allowed) throw new Error('网络访问只允许更新检查（state.rs）');
+  if (!netFiles.every((file) => file.endsWith('store.rs'))) {
+    throw new Error('网络访问只允许更新检查（store.rs）');
+  }
+  for (const file of filesWith(join(APP, 'src'), ['.ts', '.tsx'])) {
+    const source = readFileSync(file, 'utf8');
+    if (/\bfetch\s*\(/.test(source) || /XMLHttpRequest/.test(source) || /WebSocket/.test(source)) {
+      throw new Error(`TSX 不应直接联网：${file.slice(APP.length + 1)}`);
+    }
+  }
   return 'prefs.json/config.json/history.jsonl/.window-state.json 共享；仅更新检查出网';
 });
 
-check('nsh 0.10 工作区与能力接线', () => {
+check('TSX 工作区与原生能力接线', () => {
   for (const file of [
-    'src/tools/editor_ws.rs',
-    'src/tools/markdown_ws.rs',
-    'src/tools/pdf_ws.rs',
-    'src/tools/office_ws.rs',
-    'src/files.rs',
-    'src/file_assoc.rs',
-    'src/image_preview.rs',
+    'src/workspaces/editor.tsx',
+    'src/workspaces/markdown.tsx',
+    'src/workspaces/pdf.tsx',
+    'src/workspaces/office.tsx',
+    'src/tool-view.tsx',
+    'src/shell.tsx',
+    'src/routing.ts',
+    'ext/qraft-native/src/workspaces.rs',
+    'ext/qraft-native/src/files.rs',
+    'ext/qraft-native/src/file_assoc.rs',
+    'ext/qraft-native/src/image_preview.rs',
   ]) {
     if (!existsSync(join(APP, file))) throw new Error(`缺少 ${file}`);
   }
-  const cargo = read('apps/desktop-nsh/Cargo.toml');
-  if (!/nsh-base = \{[^\n]*features = \["editor", "highlight", "math"\]/.test(cargo)) {
-    throw new Error('nsh-base 未启用 editor/highlight/math 特性');
+  const view = read('apps/desktop-nsh/src/tool-view.tsx');
+  for (const name of ['EditorWorkspace', 'MarkdownWorkspace', 'PdfWorkspace', 'OfficeWorkspace']) {
+    if (!view.includes(name)) throw new Error(`tool-view.tsx 未分发 ${name}`);
   }
-  for (const dep of ['hayro', 'mermaid-svg']) {
-    if (!new RegExp(`^${dep}\\s*=`, 'm').test(cargo)) throw new Error(`缺少依赖 ${dep}`);
+  const editor = read('apps/desktop-nsh/src/workspaces/editor.tsx');
+  const markdown = read('apps/desktop-nsh/src/workspaces/markdown.tsx');
+  if (!editor.includes('from "nsh/base"') || !editor.includes('<Editor')) {
+    throw new Error('编辑器工作区未使用 nsh/base Editor');
   }
-  const view = read('apps/desktop-nsh/src/tools/view.rs');
-  for (const name of ['editor_ws::render', 'markdown_ws::render', 'pdf_ws::render', 'office_ws::render']) {
-    if (!view.includes(name)) throw new Error(`view.rs 未分发 ${name}`);
+  if (!markdown.includes('<TextView') || !markdown.includes('<Editor')) {
+    throw new Error('Markdown 工作区未使用 nsh/base TextView/Editor');
   }
-  const shell = read('apps/desktop-nsh/src/ui/shell.rs');
-  if (!shell.includes('open_popout_tool') || !shell.includes('open_window')) {
-    throw new Error('shell.rs 未接入多窗口 popout');
+  const shell = read('apps/desktop-nsh/src/shell.tsx');
+  for (const marker of ['Window.open', 'onFileDrop', 'desktop={{ windowDrag: true }}', 'secondInstance', 'platform.save_window_state']) {
+    if (!shell.includes(marker)) throw new Error(`shell.tsx 缺少 ${marker}`);
   }
-  const state = read('apps/desktop-nsh/src/state.rs');
-  if (!state.includes('pdf_ws::tick')) throw new Error('state.rs 未接线 PDF 渲染 tick');
-  const nsi = read('apps/desktop-nsh/scripts/nsh-installer.nsi');
-  const registerCount = (nsi.match(/!insertmacro RegisterExtension /g) || []).length;
-  const unregisterCount = (nsi.match(/!insertmacro UnregisterExtension /g) || []).length;
+  const workspaces = read('apps/desktop-nsh/ext/qraft-native/src/workspaces.rs');
+  for (const marker of ['pdf_render', 'pdf_save', 'office_save', 'mermaid_render', 'markdown_html']) {
+    if (!workspaces.includes(marker)) throw new Error(`workspaces.rs 缺少 ${marker}`);
+  }
+  if (nshJson.singleInstance !== true) throw new Error('nsh.json 未开启 singleInstance');
+  const installer = read('apps/desktop-nsh/scripts/nsh-installer.nsi');
+  const registerCount = (installer.match(/!insertmacro RegisterExtension /g) || []).length;
+  const unregisterCount = (installer.match(/!insertmacro UnregisterExtension /g) || []).length;
   if (registerCount !== 40 || unregisterCount !== 40) {
     throw new Error(`安装器文件关联 ${registerCount}/${unregisterCount}，期望 40/40`);
   }
-  return '4 个工作区 + 原生 picker/拖放/popout/PDF tick + 40 扩展名安装器关联';
+  return '4 个 TSX 工作区 + nsh/base Editor/TextView/Resizable + 拖放/popout/单实例/窗口态 + 40 扩展名安装器关联';
 });
 
 check('发版脚本接线', () => {
   const bump = read('scripts/bump-version.sh');
-  if (!bump.includes('apps/desktop-nsh/Cargo.toml')) throw new Error('bump-version 未纳入 nsh');
+  if (!bump.includes('apps/desktop-nsh/nsh.json')) throw new Error('bump-version 未纳入 nsh.json');
   if (!bump.includes('NSH_VER')) throw new Error('bump-version 未校验 nsh 版本');
   const verify = read('scripts/verify-release-tag.mjs');
-  if (!verify.includes('apps/desktop-nsh/Cargo.toml')) throw new Error('verify-release-tag 未纳入 nsh');
+  if (!verify.includes('apps/desktop-nsh/nsh.json')) throw new Error('verify-release-tag 未纳入 nsh.json');
   for (const path of [
     'apps/desktop-nsh/scripts/package-windows.mjs',
     'apps/desktop-nsh/scripts/package-nsh-installer.ps1',
@@ -294,12 +362,14 @@ check('发版脚本接线', () => {
   ]) {
     if (!existsSync(resolve(ROOT, path))) throw new Error(`缺少 ${path}`);
   }
+  const pkg = read('apps/desktop-nsh/scripts/package-windows.mjs');
+  if (!pkg.includes('nsh package')) throw new Error('package-windows.mjs 未调用 nsh package');
   const ci = read('.github/workflows/ci-nsh.yml');
-  for (const cmd of ['check-nsh-parity', 'cargo fmt', 'cargo clippy', 'cargo test', '--smoke-tools']) {
+  for (const cmd of ['check-nsh-parity', 'cargo fmt', 'cargo clippy', 'cargo test', 'nsh check', 'nsh test', 'nsh build']) {
     if (!ci.includes(cmd)) throw new Error(`ci-nsh.yml 缺少 ${cmd}`);
   }
   const release = read('.github/workflows/release-nsh.yml');
-  for (const cmd of ['verify-release-tag', 'package-windows', 'package-nsh-installer', 'sha256sum -c']) {
+  for (const cmd of ['verify-release-tag', 'package-windows', 'package-nsh-installer', 'sha256sum -c', 'nsh package']) {
     if (!release.includes(cmd)) throw new Error(`release-nsh.yml 缺少 ${cmd}`);
   }
   for (const doc of [
@@ -311,15 +381,23 @@ check('发版脚本接线', () => {
   ]) {
     read(doc);
   }
-  return '7 处版本契约 + CI/Release workflow + 便携/安装器脚本 + 三份文档';
+  return '7 处版本契约 + CI/Release workflow + nsh package/便携/安装器脚本 + 文档';
 });
 
 check('临时/敏感产物不入库', () => {
   const gitignore = read('.gitignore');
-  if (!gitignore.includes('apps/desktop-nsh/target/')) throw new Error('未忽略 nsh target');
-  if (!gitignore.includes('apps/desktop-nsh/dist/')) throw new Error('未忽略 nsh dist');
-  if (!gitignore.includes('apps/desktop-nsh/gui-test-screenshots/')) throw new Error('未忽略 nsh 截图目录');
-  return 'target / dist / gui-test-screenshots 已忽略';
+  for (const marker of [
+    'apps/desktop-nsh/target/',
+    'apps/desktop-nsh/dist/',
+    'apps/desktop-nsh/gui-test-screenshots/',
+  ]) {
+    if (!gitignore.includes(marker)) throw new Error(`未忽略 ${marker}`);
+  }
+  const appIgnore = read('apps/desktop-nsh/.gitignore');
+  if (!appIgnore.includes('.nsh/') || !appIgnore.includes('target/')) {
+    throw new Error('apps/desktop-nsh/.gitignore 需忽略 .nsh/ 与 target/');
+  }
+  return 'target / dist / gui-test-screenshots / .nsh 已忽略';
 });
 
 let failed = 0;

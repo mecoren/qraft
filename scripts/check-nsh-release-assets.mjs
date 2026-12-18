@@ -51,7 +51,7 @@ for (const line of readFileSync(sumsPath, 'utf8').split(/\r?\n/)) {
   if (actual !== expected.toLowerCase()) failures.push(`${name} 哈希不匹配`);
 }
 
-for (const required of ['qraft-nsh.exe', 'latest-nsh.json']) {
+for (const required of ['Qraft/Qraft.exe', 'Qraft/nsh/app.json', 'latest-nsh.json']) {
   if (!listed.has(required)) failures.push(`SHA256SUMS 未登记 ${required}`);
 }
 if (![...listed].some((name) => /^Qraft-NSH-.*-Windows-x64\.zip$/.test(name))) {
@@ -63,11 +63,12 @@ const platform = manifest.platforms?.['windows-x86_64'];
 if (!platform) {
   failures.push('latest-nsh.json 缺少 windows-x86_64');
 } else {
-  const exe = join(dir, 'qraft-nsh.exe');
-  if (existsSync(exe)) {
-    const sha = createHash('sha256').update(readFileSync(exe)).digest('hex');
-    if (platform.sha256 !== sha) failures.push('manifest sha256 与 exe 不一致');
-    if (platform.size !== statSync(exe).size) failures.push('manifest size 与 exe 不一致');
+  const zip = [...listed].find((name) => /^Qraft-NSH-.*-Windows-x64[.]zip$/.test(name));
+  if (zip) {
+    const file = join(dir, zip);
+    const sha = createHash('sha256').update(readFileSync(file)).digest('hex');
+    if (platform.sha256 !== sha) failures.push('manifest sha256 与便携 zip 不一致');
+    if (platform.size !== statSync(file).size) failures.push('manifest size 与便携 zip 不一致');
   }
 }
 

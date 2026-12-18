@@ -66,7 +66,7 @@ const versions = {
   ),
   'apps/desktop-gpui/Cargo.toml': cargoVersion('apps/desktop-gpui/Cargo.toml', 'package'),
   'apps/desktop-rune/Cargo.toml': cargoVersion('apps/desktop-rune/Cargo.toml', 'package'),
-  'apps/desktop-nsh/Cargo.toml': cargoVersion('apps/desktop-nsh/Cargo.toml', 'package'),
+  'apps/desktop-nsh/nsh.json': JSON.parse(read('apps/desktop-nsh/nsh.json')).version,
 };
 
 const mismatched = Object.entries(versions).filter(([, value]) => value !== version);

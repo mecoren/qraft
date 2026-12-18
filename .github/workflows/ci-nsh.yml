@@ -20,6 +20,8 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      QRAFT_APP_IDENTIFIER: cn.wait.qraft.test
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -34,40 +36,59 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Rust cache (NSH)
+      - name: Rust cache (NSH ext crate)
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/desktop-nsh -> target
+          workspaces: apps/desktop-nsh/ext/qraft-native -> target
           key: nsh-ci
           cache-on-failure: true
+
+      - name: Install nsh 0.10.1
+        run: |
+          if ! command -v nsh >/dev/null 2>&1 || ! nsh --version | grep -q '0\.10\.1'; then
+            cargo install nsh-cli --version 0.10.1 --locked --force
+          fi
+          nsh --version
 
       - name: Static parity gate
         run: node scripts/check-nsh-parity.mjs
 
-      - name: Format
-        working-directory: ./apps/desktop-nsh
+      - name: Rust ext format
+        working-directory: ./apps/desktop-nsh/ext/qraft-native
         run: cargo fmt -- --check
 
-      - name: Clippy
-        working-directory: ./apps/desktop-nsh
+      - name: Rust ext clippy
+        working-directory: ./apps/desktop-nsh/ext/qraft-native
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Tests
-        working-directory: ./apps/desktop-nsh
+      - name: Rust ext tests (incl. 46-tool smoke)
+        working-directory: ./apps/desktop-nsh/ext/qraft-native
         run: cargo test --locked
 
-      - name: Build debug
+      - name: Type check (nsh check)
         working-directory: ./apps/desktop-nsh
-        run: cargo build --locked
+        run: nsh check
 
-      - name: Catalog smoke
+      - name: Prepare isolated test data
         working-directory: ./apps/desktop-nsh
-        run: ./target/debug/qraft-nsh.exe --smoke
+        env:
+          QRAFT_NSH_PREFS: ${{ runner.temp }}/qraft-nsh-prefs.json
+          QRAFT_NSH_CONFIG: ${{ runner.temp }}/qraft-nsh-config.json
+          QRAFT_NSH_WORKSPACE: ${{ runner.temp }}/qraft-nsh-workspace.json
+        run: |
+          rm -rf "$APPDATA/cn.wait.qraft.test"
+          rm -f "$QRAFT_NSH_PREFS" "$QRAFT_NSH_CONFIG" "$QRAFT_NSH_WORKSPACE"
+          mkdir -p "$(dirname "$QRAFT_NSH_PREFS")"
+          touch "$QRAFT_NSH_PREFS" "$QRAFT_NSH_CONFIG" "$QRAFT_NSH_WORKSPACE"
 
-      - name: 46-tool smoke (round 1)
+      - name: Headless tests (nsh test)
         working-directory: ./apps/desktop-nsh
-        run: ./target/debug/qraft-nsh.exe --smoke-tools
+        env:
+          QRAFT_NSH_PREFS: ${{ runner.temp }}/qraft-nsh-prefs.json
+          QRAFT_NSH_CONFIG: ${{ runner.temp }}/qraft-nsh-config.json
+          QRAFT_NSH_WORKSPACE: ${{ runner.temp }}/qraft-nsh-workspace.json
+        run: nsh test
 
-      - name: 46-tool smoke (round 2)
+      - name: Bundle build
         working-directory: ./apps/desktop-nsh
-        run: ./target/debug/qraft-nsh.exe --smoke-tools
+        run: nsh build --release

@@ -14,7 +14,7 @@ SetCompressorDictSize 64
 !define APP_NAME "Qraft NSH"
 !define APP_PUBLISHER "Qraft"
 !define APP_ID "cn.wait.qraft.nsh"
-!define APP_EXE_NAME "qraft-nsh.exe"
+!define APP_EXE_NAME "Qraft.exe"
 !define APP_PROGID "Qraft.Nsh"
 
 Name "${APP_NAME} ${APP_VERSION}"
@@ -65,7 +65,7 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) Qraft"
 
 Section "Qraft NSH" SecMain
   SetOutPath "$INSTDIR"
-  File "${APP_EXE}"
+  File /r "${APP_DIR}\*"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "Software\${APP_ID}" "InstallDir" "$INSTDIR"
@@ -141,9 +141,8 @@ Section "Qraft NSH" SecMain
 SectionEnd
 
 Section "Uninstall"
-  Delete "$INSTDIR\${APP_EXE_NAME}"
   Delete "$INSTDIR\uninstall.exe"
-  RMDir "$INSTDIR"
+  RMDir /r "$INSTDIR"
   Delete "$SMPROGRAMS\Qraft NSH\Qraft NSH.lnk"
   Delete "$SMPROGRAMS\Qraft NSH\Uninstall Qraft NSH.lnk"
   RMDir "$SMPROGRAMS\Qraft NSH"

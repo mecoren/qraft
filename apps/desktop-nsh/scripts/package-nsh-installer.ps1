@@ -1,16 +1,15 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  desktop-nsh Windows NSIS installer packaging (unsigned).
+  desktop-nsh Windows NSIS installer packaging (unsigned, TSX 混合壳).
 .DESCRIPTION
-  Writes HKCU only (shortcuts + uninstall entry). No file-association or
-  default-program claims are made while the nsh shell does not consume file
-  open arguments yet; see prd/nsh-migration/02-alignment-report.md boundaries.
+  Installs the nsh package directory (Qraft.exe + nsh\ runtime/bundle) under
+  %LOCALAPPDATA%\Qraft NSH and registers HKCU OpenWith entries for 40 extensions.
 #>
 param(
   [string]$Version,
   [string]$Arch = 'Amd64',
-  [string]$Exe = "",
+  [string]$PackageDir = "",
   [string]$OutDir = "",
   [string]$Makensis = "",
   [switch]$DryRun
@@ -30,17 +29,20 @@ if ($Version -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?$') {
 if ($Arch -notin @('Amd64', 'Arm64')) {
   throw "Arch must be Amd64 or Arm64 (got: $Arch)"
 }
-if (-not $Exe) {
-  $Exe = Join-Path $AppRoot 'target/release/qraft-nsh.exe'
+if (-not $PackageDir) {
+  $PackageDir = Join-Path $AppRoot '.nsh/out/Qraft'
 }
-if (-not (Test-Path -LiteralPath $Exe)) {
+if (-not (Test-Path -LiteralPath $PackageDir)) {
   if ($DryRun) {
-    $Exe = [System.IO.Path]::GetFullPath($Exe)
+    $PackageDir = [System.IO.Path]::GetFullPath($PackageDir)
   } else {
-    throw "nsh executable not found: $Exe; run cargo build --release --locked first"
+    throw "nsh package directory not found: $PackageDir; run nsh package --target windows --out .nsh/out first"
   }
 } else {
-  $Exe = (Resolve-Path -LiteralPath $Exe).Path
+  $PackageDir = (Resolve-Path -LiteralPath $PackageDir).Path
+}
+if (-not $DryRun -and -not (Test-Path -LiteralPath (Join-Path $PackageDir 'Qraft.exe'))) {
+  throw "Qraft.exe not found in package directory: $PackageDir"
 }
 $Icon = Join-Path $RepoRoot 'apps/desktop/src-tauri/icons/icon.ico'
 if (-not (Test-Path -LiteralPath $Icon)) {
@@ -71,15 +73,15 @@ if ($Makensis) {
 $Nsi = Join-Path $PSScriptRoot 'nsh-installer.nsi'
 $Arguments = @(
   "/DAPP_VERSION=$Version",
-  "/DAPP_EXE=$Exe",
+  "/DAPP_DIR=$PackageDir",
   "/DAPP_ICON=$Icon",
   "/DOUT_FILE=$OutFile",
   $Nsi
 )
 Write-Host "Version: $Version"
-Write-Host "Executable: $Exe"
+Write-Host "PackageDir: $PackageDir"
 Write-Host "Output: $OutFile"
-Write-Host 'Note: output is unsigned; only HKCU shortcuts and uninstall entry.'
+Write-Host 'Note: output is unsigned; only HKCU OpenWith entries, shortcuts and uninstall entry.'
 
 if ($DryRun) {
   Write-Host "DryRun: makensis $($Arguments -join ' ')"

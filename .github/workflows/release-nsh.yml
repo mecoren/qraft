@@ -45,6 +45,8 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      QRAFT_APP_IDENTIFIER: cn.wait.qraft.test
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -59,34 +61,57 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Rust cache (NSH)
+      - name: Rust cache (NSH ext crate)
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/desktop-nsh -> target
+          workspaces: apps/desktop-nsh/ext/qraft-native -> target
           key: nsh-release
           cache-on-failure: true
 
-      - name: Format / Clippy / Tests
-        working-directory: ./apps/desktop-nsh
+      - name: Install nsh 0.10.1
+        run: |
+          if ! command -v nsh >/dev/null 2>&1 || ! nsh --version | grep -q '0\.10\.1'; then
+            cargo install nsh-cli --version 0.10.1 --locked --force
+          fi
+          nsh --version
+
+      - name: Rust ext format / clippy / release tests
+        working-directory: ./apps/desktop-nsh/ext/qraft-native
         run: |
           cargo fmt -- --check
           cargo clippy --all-targets -- -D warnings
-          cargo test --locked
+          cargo test --release --locked
 
-      - name: Build release
+      - name: Type check
         working-directory: ./apps/desktop-nsh
-        run: cargo build --release --locked
+        run: nsh check
 
-      - name: Release smoke
+      - name: Prepare isolated test data
         working-directory: ./apps/desktop-nsh
+        env:
+          QRAFT_NSH_PREFS: ${{ runner.temp }}/qraft-nsh-prefs.json
+          QRAFT_NSH_CONFIG: ${{ runner.temp }}/qraft-nsh-config.json
+          QRAFT_NSH_WORKSPACE: ${{ runner.temp }}/qraft-nsh-workspace.json
         run: |
-          ./target/release/qraft-nsh.exe --smoke
-          ./target/release/qraft-nsh.exe --smoke-tools
-          ./target/release/qraft-nsh.exe --smoke-tools
-          grep -q 'TOTAL 46 PASS 46 FAIL 0' target/smoke-tools.txt
+          rm -rf "$APPDATA/cn.wait.qraft.test"
+          rm -f "$QRAFT_NSH_PREFS" "$QRAFT_NSH_CONFIG" "$QRAFT_NSH_WORKSPACE"
+          mkdir -p "$(dirname "$QRAFT_NSH_PREFS")"
+          touch "$QRAFT_NSH_PREFS" "$QRAFT_NSH_CONFIG" "$QRAFT_NSH_WORKSPACE"
+
+      - name: Headless tests
+        working-directory: ./apps/desktop-nsh
+        env:
+          QRAFT_NSH_PREFS: ${{ runner.temp }}/qraft-nsh-prefs.json
+          QRAFT_NSH_CONFIG: ${{ runner.temp }}/qraft-nsh-config.json
+          QRAFT_NSH_WORKSPACE: ${{ runner.temp }}/qraft-nsh-workspace.json
+        run: nsh test
+
+      - name: Package app (nsh release package)
+        working-directory: ./apps/desktop-nsh
+        run: nsh package --target windows --out .nsh/out
 
       - name: Package portable
-        run: node apps/desktop-nsh/scripts/package-windows.mjs --skip-build --out-dir extras/nsh
+        run: node apps/desktop-nsh/scripts/package-windows.mjs --skip-build --package-dir apps/desktop-nsh/.nsh/out/Qraft --out-dir extras/nsh
 
       - name: Install NSIS (Windows)
         shell: powershell
@@ -108,7 +133,7 @@ jobs:
             $makensis = (Get-Command makensis -ErrorAction Stop).Source
           }
           & apps/desktop-nsh/scripts/package-nsh-installer.ps1 -Arch Amd64 `
-            -Exe apps/desktop-nsh/target/release/qraft-nsh.exe `
+            -PackageDir apps/desktop-nsh/.nsh/out/Qraft `
             -Makensis $makensis -OutDir extras/nsh
           $setup = Get-ChildItem extras/nsh/Qraft-NSH-*-Setup.exe | Select-Object -First 1
           if (-not $setup) { throw 'NSH installer was not generated' }
@@ -154,5 +179,5 @@ jobs:
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
             gh release create "$GITHUB_REF_NAME" $prerelease \
               --title "Qraft NSH ${GITHUB_REF_NAME}" \
-              --notes "desktop-nsh (Native Shell 0.10) release. Portable zip + unsigned NSIS installer; see SHA256SUMS.txt."
+              --notes "desktop-nsh (Native Shell 0.10.1, TSX + Rust nshm) release. Portable package + unsigned NSIS installer; see SHA256SUMS.txt."
           gh release upload "$GITHUB_REF_NAME" extras/nsh/* --clobber

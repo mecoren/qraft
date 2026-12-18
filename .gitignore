@@ -26,6 +26,8 @@ apps/desktop-rune/target/
 apps/desktop-nsh/target/
 apps/desktop-nsh/dist/
 apps/desktop-nsh/gui-test-screenshots/
+apps/desktop-nsh/.nsh/
+apps/desktop-nsh/ext/qraft-native/target/
 
 # IDE
 .vscode/*

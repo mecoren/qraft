@@ -8,7 +8,7 @@
 # - 本脚本同步其余后端配置:
 #   根 Cargo.toml [workspace.package]（qraft-core / qraft-runtime / qraft-tauri 继承）
 #   apps/desktop/src-tauri/Cargo.toml 与 tauri.conf.json
-#   apps/desktop-gpui/Cargo.toml / apps/desktop-rune/Cargo.toml / apps/desktop-nsh/Cargo.toml
+#   apps/desktop-gpui/Cargo.toml / apps/desktop-rune/Cargo.toml / apps/desktop-nsh/nsh.json
 # - Rust 端 app_version 命令使用编译期 CARGO_PKG_VERSION,随 Cargo.toml 自动同步
 set -euo pipefail
 
@@ -50,6 +50,12 @@ tc.version = v;
 fs.writeFileSync(tcPath, JSON.stringify(tc, null, 2) + '\n');
 console.log('apps/desktop/package.json:', oldPkg, '->', v);
 console.log('apps/desktop/src-tauri/tauri.conf.json:', oldTc, '->', v);
+const nshPath = 'apps/desktop-nsh/nsh.json';
+const nsh = JSON.parse(fs.readFileSync(nshPath, 'utf8'));
+const oldNsh = nsh.version;
+nsh.version = v;
+fs.writeFileSync(nshPath, JSON.stringify(nsh, null, 2) + '\n');
+console.log('apps/desktop-nsh/nsh.json:', oldNsh, '->', v);
 EOF
 node "$BUMP_TMP" "$NEW_VERSION"
 
@@ -75,8 +81,7 @@ for manifest in \
   Cargo.toml \
   apps/desktop/src-tauri/Cargo.toml \
   apps/desktop-gpui/Cargo.toml \
-  apps/desktop-rune/Cargo.toml \
-  apps/desktop-nsh/Cargo.toml; do
+  apps/desktop-rune/Cargo.toml; do
   replace_cargo_version "$manifest"
 done
 echo "Cargo manifests -> $NEW_VERSION"
@@ -87,8 +92,8 @@ TC_VER=$(node -e "console.log(JSON.parse(require('fs').readFileSync('apps/deskto
 WS_VER=$(grep -E '^version\s*=' Cargo.toml | head -n 1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
 APP_VER=$(grep -E '^version\s*=' apps/desktop/src-tauri/Cargo.toml | head -n 1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
 GPUI_VER=$(grep -E '^version\s*=' apps/desktop-gpui/Cargo.toml | head -n 1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
-RUNE_VER=$(grep -E '^version\s*=' apps/desktop-rune/Cargo.toml | head -n 1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
-NSH_VER=$(grep -E '^version\s*=' apps/desktop-nsh/Cargo.toml | head -n 1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
+RUNE_VER=$(grep -E '^version\s*=' apps/desktop-rune/Cargo.toml | head -n 1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/');
+NSH_VER=$(node -e "console.log(JSON.parse(require('fs').readFileSync('apps/desktop-nsh/nsh.json','utf8')).version)")
 
 if [ "$PKG_VER" = "$NEW_VERSION" ] && [ "$TC_VER" = "$NEW_VERSION" ] && [ "$WS_VER" = "$NEW_VERSION" ] \
   && [ "$APP_VER" = "$NEW_VERSION" ] && [ "$GPUI_VER" = "$NEW_VERSION" ] \

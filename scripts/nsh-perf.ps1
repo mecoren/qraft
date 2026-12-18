@@ -1,6 +1,6 @@
 # desktop-nsh release 性能采样（启动 / RSS / 空闲 CPU，3 轮默认）。
 #
-# 用法：
+# 用法（默认采样 dist/nsh/Qraft/Qraft.exe，环境隔离到 cn.wait.qraft.perf）：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/nsh-perf.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/nsh-perf.ps1 -Rounds 3 -Out dist/nsh-perf.json
 #   ... -Enforce   # 超出 budget 时退出 1
@@ -19,23 +19,34 @@ param(
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $Exe) {
-  $Exe = Join-Path $RepoRoot 'apps/desktop-nsh/target/release/qraft-nsh.exe'
+  $Exe = Join-Path $RepoRoot 'dist/nsh/Qraft/Qraft.exe'
 }
 if (-not (Test-Path -LiteralPath $Exe)) {
-  throw "release exe not found: $Exe (run cargo build --release --locked first)"
+  throw "release package exe not found: $Exe (run nsh package + package-windows.mjs first)"
 }
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
+$ProcessName = [System.IO.Path]::GetFileNameWithoutExtension($Exe)
 if (-not (Test-Path -LiteralPath (Split-Path -Parent $Out))) {
   New-Item -ItemType Directory -Path (Split-Path -Parent $Out) -Force | Out-Null
 }
 
-Get-Process -Name qraft-nsh -ErrorAction SilentlyContinue | Stop-Process -Force
+if (-not $env:QRAFT_APP_IDENTIFIER) { $env:QRAFT_APP_IDENTIFIER = 'cn.wait.qraft.perf' }
+$PerfDir = Join-Path $env:TEMP 'qraft-nsh-perf'
+New-Item -ItemType Directory -Path $PerfDir -Force | Out-Null
+foreach ($name in 'prefs.json', 'config.json', 'workspace.json') {
+  $path = Join-Path $PerfDir $name
+  if (-not (Test-Path -LiteralPath $path)) { Set-Content -LiteralPath $path -Value '{}' }
+}
+$env:QRAFT_NSH_PREFS = Join-Path $PerfDir 'prefs.json'
+$env:QRAFT_NSH_CONFIG = Join-Path $PerfDir 'config.json'
+$env:QRAFT_NSH_WORKSPACE = Join-Path $PerfDir 'workspace.json'
+
+Get-Process -Name $ProcessName -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 300
 
 $samples = @()
 for ($i = 1; $i -le $Rounds; $i++) {
   $env:QRAFT_NSH_ROUTE = $Route
-  $env:QRAFT_NSH_PREFS = Join-Path $env:TEMP "qraft-nsh-perf-prefs.json"
   $started = [System.Diagnostics.Stopwatch]::StartNew()
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $Exe
@@ -50,7 +61,7 @@ for ($i = 1; $i -le $Rounds; $i++) {
   }
   $startupMs = [math]::Round($started.Elapsed.TotalMilliseconds, 1)
   if ($hwnd -eq [IntPtr]::Zero) {
-    Get-Process -Name qraft-nsh -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process -Name $ProcessName -ErrorAction SilentlyContinue | Stop-Process -Force
     throw "window did not appear in round $i"
   }
   Start-Sleep -Milliseconds 1500
@@ -67,7 +78,7 @@ for ($i = 1; $i -le $Rounds; $i++) {
     rssMb = $rssMb
     idleCpuPct = $cpuPct
   }
-  Get-Process -Name qraft-nsh -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process -Name $ProcessName -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep -Milliseconds 400
 }
 
