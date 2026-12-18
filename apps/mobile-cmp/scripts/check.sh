@@ -16,4 +16,8 @@ fi
 
 bash "$ROOT/scripts/check-parity.sh"
 
+for script in "$ROOT"/scripts/*.sh; do
+  bash -n "$script"
+done
+
 echo "check 通过"
