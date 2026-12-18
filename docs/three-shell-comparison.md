@@ -44,6 +44,8 @@
 > 滚动并修复长文溢出。测试 **491 passed / 2 ignored**（+7 新增用例）；46 工具/52 场景无头渲染全通过。编辑器
 > Minimap/吸顶/缩进参考线仍受上游 `CodeEditor` 绘制钩子限制；详见 `prd/rune-migration/36-round43-verification.md`。
 
+> **第 44 轮追加（2026-12-19）**：desktop-rune 续升上游 `dev` 最新快照 `5b19093e`（markdown 修复/特性门控/ColorSpan/ink cache/UIA 修复）；按 Tauri 基准补齐 TOML/CSV/Cron/IPv4/正则/比较/颜色/文件夹/JSON 数组表核心选项与形态，编辑器右键补复制路径/资源管理器显示，命令面板补弹出当前工具；修复 Markdown 900/800 宽工具条孤行与视口溢出，新增整窗拖放反馈与按钮键盘激活；测试 **505 passed / 2 ignored**（+14）。仍保留的差距：编辑器本地历史弹窗/标签对比、文本比较多文档与交换两侧、重复检测表格/导出、搜索字段索引/锚点/逐文件替换、图片工具剪贴板粘贴、单实例文件转发、设置 7 主题/自定义强调色（Linear 重构后收为明暗外观并已校正 README 口径）；详见 `prd/rune-migration/37-round44-verification.md`。
+
 ## 0. 结论先行
 
 | 维度 | Tauri | GPUI | Rune | 判定 |

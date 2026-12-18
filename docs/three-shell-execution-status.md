@@ -111,3 +111,26 @@ Tauri 长会话: 3 轮 36 次切换；564.39→766.82MB（峰值 824.18MB）；m
 - 验证：`check.sh` ×2、46 工具冒烟 ×2、52 个无头场景（含 office docx 样例）渲染、`check-rune-parity --release` 23/23、
   `check-gpui-parity` 18/18、`three-shell-parity-report --check`；release 资产与性能读数见验收文档。
   验收文档：`prd/rune-migration/36-round43-verification.md`。
+
+
+## 8. Rune 第 44 轮：最新 dev 快照、Tauri 工具选项对齐与响应式/拖放/键盘体验（2026-12-19）
+
+- 快照：上游 `anomalyco/rune` `dev` @ `5b19093eb4c7c196b6424f0d7f48ce988204bdcc`（2026-12-19 02:24 +1100，+23 提交；
+  markdown 5 项焦点/哈希/换行/虚线内缩修复、`rune-kit` 控件特性门控、`ColorSpan` 快速路径、跨窗 ink cache 共享、
+  tracked read frame 池化、Windows UIA/NVDA 浏览模式与 Linux AT-SPI Collection 修复）；快照 `Cargo.lock` sha256
+  `961b066deeb73cb999a69833c4bbecbbdf93cf929bd321950cdd88841dab8012`（与 `3132d20` 相同，未变依赖图）。
+- 适配：`rune-kit` 新增启用 `menu`（标题栏/编辑器/侧栏/树/Markdown 标签右键菜单）、`shell-layout`（SplitPane）、
+  `extra-widgets`（快捷键录制器等）特性；旧默认 `studio` 未引入。参考 CodeNomad/Darkline 的 rune 用法核对
+  `rune::is_headless()`、`CpuFirst::Only`、按需特性裁剪与动效/减少动效/键盘可达性规则。
+- Tauri 基准能力补齐：TOML 格式化器 3 项配置（缩进/等号对齐/键重排）透传；JSON↔CSV 补 `|` 分隔符、首行表头/类型推断/深展平；
+  Cron 显式秒开关、上次执行时间、预览上限 100；IPv4 子网划分（新前缀 0–32，列出前 64 条）；正则 U/R 标志与 Java/C#/Go 代码生成；
+  文本比较忽略行尾；列表比较默认忽略大小写与可选计数；YAML 压缩档文案/映射修正；颜色转换支持 auto/hex/rgb/hsl/hsv/cmyk/name；
+  文件夹分析包含隐藏项与隐藏过滤；JSON 数组表格支持矩阵/首行表头/标量列/深展平；编辑器树与标签右键支持复制路径与在资源管理器显示；
+  命令面板「在新窗口打开当前工具」。
+- 布局与交互：修复 Markdown 900×640 / 800×600 下工具条孤行（恒定两行，窄宽文件动作收成图标）与源码编辑器视口溢出
+  （源视口 353px 不再超出 360px 面板），窄宽大纲/分屏最小宽度收敛；新增整窗文件拖入反馈（`on_drop_hover_within` +
+  目标工具提示 + `inert` 不拦截 drop）；所有 `role("button")` 控件补齐 `.press_on_return()` 键盘激活（含表格/树/标签/欢迎/标题栏/工具页）。
+- 验证：`check.sh` ×2 **505 passed / 0 failed / 2 ignored**（+14 用例）；46 工具冒烟 ×2；52 场景 `1200×800` 与
+  11 关键场景 `900×640` / `800×600` 全部退出 0 且 PNG 非空；`check-rune-parity --release` 23/23、`check-gpui-parity` 18/18、
+  `three-shell-parity-report --check` 通过、`gen-gpui-i18n --check` 2342 keys 一致、外部验证声明门禁一致。
+- 验收文档：`prd/rune-migration/37-round44-verification.md`（release/性能/真窗读数见该文档）。
