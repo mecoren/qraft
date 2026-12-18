@@ -156,3 +156,25 @@ NSIS 签名、非 Windows 后端等）必须登记在 `02-alignment-report.md`�
   2) 单行 Conventional Commits 中文提交（`feat(nsh): …` / `test(nsh): …` / `docs(nsh): …`）；
   3) 在 `main` 上 `--no-ff` 合并该批次分支（保持 `main` 可运行）。
 - 最终 N9.9 全量验证后再次合并、回填文档，工作区保持干净。
+
+## 7. N9 执行结果（2026-12-19）
+
+| 节点 | 结果 | 验证读数 |
+| --- | --- | --- |
+| N9.0/N9.1 | 完成：main 分支与远端核对、计划/账本落盘；复核 crates.io `nsh-cli`/`nsh-core`/`nsh-base` 最新 `0.10.1`、GitHub Releases `v0.10.1`；nightly 不适用于 Rust nshm 应用 | `nsh 0.10.1 (b799cb0)`；`git fetch --all --prune` 无其它分支；基线 228 TSX+Rust 测试 |
+| N9.2/N9.3 | 完成：偏好扩展（设置 5 分区/关于 4 分区/快捷键 27 项/编辑器展示/命名风格/JSON 缩进/智能检测）、字体枚举、IP 归属地白名单、扩展纯逻辑与 46 工具 spec/参数对齐、设置/关于 UI | ext `cargo test` 260 passed；`nsh check` 0；`nsh test` 271 passed（当阶段）；parity 10/10 |
+| N9.4 | 完成：剪贴板智能检测条、Send-to、命令面板分组、全局搜索功能/文本模式与替换、侧栏右键收藏排序、历史相对时间/清空确认、快捷键扩展 | `nsh test` 274 passed（当阶段）；parity 10/10 |
+| N9.5 | 完成：`ToolSpec` Select/Password/multiline/条件可见/自动运行；`extra`/`alerts` 透传；46 工具参数与 handler 能力补齐（含新 `files.read_text_encoded`/`write_text_encoded`/`stat` 与 PDF 导出格式） | ext 260 passed（含 `all_46_tools_pass_smoke_samples`）；`nsh check` 0 |
+| N9.6 | 完成：25 个专用 TSX 视图（编解码/格式化/生成器/图像/文本/转换器）全部接入 `tool-view.tsx`，其余 17 个通栏共享配置/分栏/extra/预览/Send-to | TSX 23 用例；`nsh test` 283 passed；parity 新增第 11 项（25 视图 + 工作区/桥接标记） |
+| N9.7 | 完成：编辑器（编码/EOL/缩进/语言格式 Popover、大文件只读、外部修改/冲突三选、标签固定/右键/重命名/移动/重开、Alt+1..9、换行与字号持久化）；Markdown（格式工具栏、front matter 标签、复制富文本、标签固定/右键/重命名/移动、hydration 竞态防覆盖）；PDF（按页懒渲染连续滚动、滚轮缩放、点击落点、PNG/JPEG 导出、合并已开标签、脏关闭确认）；Office（标签类型图标、详情条、脏关闭确认） | `nsh test` 283 passed（含编辑器/Markdown/PDF/Office/编解码/数据/媒体 7 条新用例）；ext fmt/clippy/test 0/0/260 |
+| N9.8 | 完成：主题/字体 token 落到根主题（UI/Mono/字号缩放）、减少动效联动、空态居中与 `min-h-0` 修复、编辑器状态栏改 Popover 按需挂载（避免受控输入重渲染竞态）、专用视图全部补 Send-to | `nsh check` 0；`nsh test` 283 passed ×2；根 workspace cargo fmt/clippy/test 全绿；Tauri 薄壳 fmt/clippy 全绿；桌面前端 prettier/lint/typecheck/test 全绿；release 性能采样见 03 §9.2 |
+| N9.9 | 完成：parity 11/11、文档/README/账本回填、release 打包与便携资产校验、tag 门禁、工作区提交并按批次合并 `main` | 详见 `03-verification-log.md` §9 与 `.goal-loop-ledger.md` N9.9 行 |
+
+### 7.1 已登记边界（N9 最终）
+
+- 编辑器：无 LSP/Monaco/Minimap；>2 MB 文本整文件载入后只读（未流式分页）；编码切换作用于保存写回编码。
+- Markdown：TextView 原生受限 Markdown 预览（非 WYSIWYG 富文本编辑）。
+- PDF：连续页按可见范围懒渲染（上限 100 MB），侧栏无缩略图；表单写回不重建外观流、批注为增量内容流。
+- Office：不还原版式（docx 段落写回、xlsx 单元格编辑导出、pptx 大纲），旧格式仅引导提示。
+- 文件夹分析阻塞执行无取消；历史页同步读取最近 200 条（未虚拟列表）；图片批量逐张执行/保存（无批量另存目录）。
+- 更新仅检查提示并打开 Releases 页，不自动下载/验签/安装；仅 Windows x64、安装器未签名。
