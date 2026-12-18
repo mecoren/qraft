@@ -3,7 +3,7 @@
 //! 行内容来自 `tools::large_file` 的单窗口缓存；`on_visible_rows` 在滚动时
 //! 按锚点补载，渲染闭包只读已缓存行，不在每帧读盘。
 
-use rune::{El, GrowthSpec, Key, ScrollSpec, TextStyle, Tx, col, row};
+use rune::{El, GrowthSpec, Key, ScrollSpec, Tx, col, row};
 use rune_kit::{Kit, ScrollBar as _, TextInput};
 
 use crate::app::QraftApp;
@@ -152,11 +152,13 @@ fn centered(content: El, theme: &Theme) -> El {
 }
 
 fn badge(label: String, fill: rune::Color, ink: rune::Color) -> El {
-    row().h(18.0).px(5.0).center().radius(3.0).fill(fill).child(
-        rune::text(label)
-            .font(TextStyle::new(10.0, 500.0))
-            .color(ink),
-    )
+    row()
+        .h(18.0)
+        .px(5.0)
+        .center()
+        .radius(6.0)
+        .fill(fill)
+        .child(rune::text(label).font(ui::small_medium()).color(ink))
 }
 
 fn text_action(
@@ -187,12 +189,12 @@ fn text_action_shell(label: &'static str, active: bool, theme: &Theme) -> El {
         .h(20.0)
         .px(8.0)
         .center()
-        .radius(4.0)
+        .radius(6.0)
         .fill(if active { theme.accent } else { theme.muted })
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(label.to_string())
-                .font(TextStyle::new(11.0, 500.0))
+                .font(ui::small_medium())
                 .color(if active {
                     theme.accent_foreground
                 } else {
@@ -239,35 +241,36 @@ fn search_bar(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> E
         .key("large-search-input")
         .grow(1.0);
 
-    let case =
-        row()
-            .key("large-search-case")
-            .role("button")
-            .label(bi(lang, "区分大小写", "Match case").to_string())
-            .focusable(true)
-            .press_on_return()
-            .h(20.0)
-            .px(6.0)
-            .center()
-            .radius(4.0)
-            .fill(if state.search_case {
-                theme.accent
-            } else {
-                theme.muted
-            })
-            .cursor(rune::Cursor::Pointer)
-            .on_press(|app: &mut QraftApp| {
-                if let Some(state) = active_state_mut(app) {
-                    state.search_case = !state.search_case;
-                }
-            })
-            .child(rune::text("Aa").font(TextStyle::new(10.5, 500.0)).color(
-                if state.search_case {
+    let case = row()
+        .key("large-search-case")
+        .role("button")
+        .label(bi(lang, "区分大小写", "Match case").to_string())
+        .focusable(true)
+        .press_on_return()
+        .h(20.0)
+        .px(6.0)
+        .center()
+        .radius(6.0)
+        .fill(if state.search_case {
+            theme.accent
+        } else {
+            theme.muted
+        })
+        .cursor(rune::Cursor::Pointer)
+        .on_press(|app: &mut QraftApp| {
+            if let Some(state) = active_state_mut(app) {
+                state.search_case = !state.search_case;
+            }
+        })
+        .child(
+            rune::text("Aa")
+                .font(ui::small_medium())
+                .color(if state.search_case {
                     theme.accent_foreground
                 } else {
                     theme.muted_foreground
-                },
-            ));
+                }),
+        );
 
     let status = if state.search_running {
         format!("{}%", state.search_progress)
@@ -297,7 +300,7 @@ fn search_bar(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> E
     }
     bar.child(
         rune::text(status)
-            .font(TextStyle::new(11.0, 400.0))
+            .font(ui::small())
             .color(theme.muted_foreground),
     )
 }
@@ -322,7 +325,7 @@ fn hits_panel(state: &LargeFileState, theme: &Theme, lang: Lang) -> El {
                     bi(lang, "仅显示前", "Showing first"),
                     state.search_hits.len()
                 ))
-                .font(TextStyle::new(10.5, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
             ),
         );
@@ -347,13 +350,13 @@ fn hits_panel(state: &LargeFileState, theme: &Theme, lang: Lang) -> El {
                 .child(
                     row().w(48.0).justify_end().child(
                         rune::text(line.to_string())
-                            .font(TextStyle::new(10.5, 400.0).mono())
+                            .font(ui::code())
                             .color(theme.muted_foreground),
                     ),
                 )
                 .child(
                     rune::text(hit.preview.clone())
-                        .font(TextStyle::new(11.0, 400.0).mono())
+                        .font(ui::code())
                         .color(theme.foreground)
                         .grow(1.0)
                         .min_w(0.0)
@@ -427,7 +430,7 @@ fn lines_panel(
                         } else {
                             line.to_string()
                         })
-                        .font(TextStyle::new(11.0, 400.0).mono())
+                        .font(ui::code())
                         .color(theme_copy.muted_foreground),
                     ),
                 );
@@ -442,7 +445,7 @@ fn lines_panel(
                 if truncated {
                     line_row = line_row.child(
                         rune::text(bi(lang, "已截断", "truncated"))
-                            .font(TextStyle::new(10.0, 400.0))
+                            .font(ui::small())
                             .color(theme_copy.muted_foreground)
                             .pr(6.0),
                     );
@@ -476,7 +479,7 @@ fn footer(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
     if let Some(line) = state.selected_line {
         status = status.child(
             rune::text(format!("{} {line}", bi(lang, "第", "line")))
-                .font(TextStyle::new(10.5, 400.0))
+                .font(ui::small())
                 .color(theme.foreground),
         );
     }
@@ -530,7 +533,7 @@ fn footer(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
             if *id == info.encoding {
                 status = status.child(
                     rune::text(bi(lang, zh, en))
-                        .font(TextStyle::new(10.5, 400.0))
+                        .font(ui::small())
                         .color(theme.muted_foreground),
                 );
                 break;
@@ -538,17 +541,17 @@ fn footer(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
         }
         status = status.child(
             rune::text(info.eol.to_uppercase())
-                .font(TextStyle::new(10.5, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
         );
         status = status.child(
             rune::text(format!("{} {}", info.line_count, bi(lang, "行", "lines")))
-                .font(TextStyle::new(10.5, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
         );
         status = status.child(
             rune::text(crate::tools::media::format_bytes(info.size))
-                .font(TextStyle::new(10.5, 400.0).mono())
+                .font(ui::code())
                 .color(theme.muted_foreground),
         );
     }

@@ -1118,7 +1118,7 @@ fn palette_shortcut_opens_modal_focuses_input_and_escape_closes() {
 }
 
 #[test]
-fn welcome_tool_grid_lays_out_four_columns() {
+fn welcome_tool_grid_lays_out_two_columns_on_desktop() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-welcome-grid-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
@@ -1141,7 +1141,7 @@ fn welcome_tool_grid_lays_out_four_columns() {
                 .is_some_and(|key| key.starts_with("tool-card-"))
         })
         .collect();
-    assert!(cards.len() >= 4, "欢迎页应渲染工具卡");
+    assert!(cards.len() >= 4, "欢迎页应渲染工具行");
     let first_row_y = cards[0].rect[1];
     let first_row: Vec<_> = cards
         .iter()
@@ -1149,21 +1149,21 @@ fn welcome_tool_grid_lays_out_four_columns() {
         .collect();
     assert_eq!(
         first_row.len(),
-        4,
-        "欢迎页工具卡应按 4 列排布: {:?}",
+        2,
+        "欢迎页工具行应按 2 列排布: {:?}",
         first_row
             .iter()
             .map(|el| (el.key.clone(), el.rect))
             .collect::<Vec<_>>()
     );
     for card in &first_row {
-        assert!(card.rect[2] < 260.0, "工具卡不应横跨整行: {:?}", card.rect);
+        assert!(card.rect[2] < 520.0, "工具行不应横跨整行: {:?}", card.rect);
     }
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
-fn settings_theme_grid_lays_out_three_columns() {
+fn settings_theme_shows_linear_tokens_without_palette_grid() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-theme-grid-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
@@ -1179,34 +1179,20 @@ fn settings_theme_grid_lays_out_three_columns() {
     runtime.update(|state, _| state.open_overlay(app::Overlay::Settings));
     runtime.frame(0.0);
 
-    let cards: Vec<_> = runtime
-        .elements()
-        .into_iter()
-        .filter(|el| {
-            el.key
-                .as_deref()
-                .is_some_and(|key| key.starts_with("palette-"))
-        })
-        .collect();
-    assert!(cards.len() >= 4, "设置页应渲染主题卡");
-    let first_row_y = cards[0].rect[1];
-    let first_row: Vec<_> = cards
+    let elements = runtime.elements();
+    let theme_panel = elements
         .iter()
-        .filter(|el| (el.rect[1] - first_row_y).abs() < 1.0)
-        .collect();
-    assert_eq!(
-        first_row.len(),
-        3,
-        "主题卡应按 3 列排布: {:?}",
-        first_row
-            .iter()
-            .map(|el| (el.key.clone(), el.rect))
-            .collect::<Vec<_>>()
+        .find(|el| el.key.as_deref() == Some("settings-linear-theme"));
+    assert!(
+        theme_panel.is_some(),
+        "设置页应展示 Linear 暗色主题 token 面板"
     );
     assert!(
-        first_row[0].rect[2] > 120.0 && first_row[0].rect[2] < 320.0,
-        "主题卡宽度应落在三列单元格内: {:?}",
-        first_row[0].rect
+        elements.iter().all(|el| el
+            .key
+            .as_deref()
+            .is_none_or(|key| !key.starts_with("palette-"))),
+        "Linear 暗色专属后不应再渲染旧调色板网格"
     );
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -1283,6 +1269,172 @@ fn office_ctrl_tab_cycles_document_tabs() {
     runtime.frame(0.0);
     runtime.update(|state, _| {
         assert_eq!(state.tool_state("office_editor").active_office_tab, 0);
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn markdown_workspace_tabs_outline_and_modes_render() {
+    let dir = std::env::temp_dir().join(format!(
+        "qraft-rune-markdown-workspace-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.on_key = Some(app::QraftApp::on_key);
+    runtime.update(|state, _| state.open_tool("markdown_editor"));
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("markdown-tabs").is_some(),
+        "missing Markdown tabs"
+    );
+    assert!(
+        runtime.find("markdown-outline").is_some(),
+        "missing Markdown outline"
+    );
+    assert!(
+        runtime.find("markdown-source-pane").is_some(),
+        "missing Markdown source pane"
+    );
+    assert!(
+        runtime.find("markdown-preview-pane").is_some(),
+        "missing Markdown preview pane"
+    );
+    assert!(
+        runtime.find("markdown-status").is_some(),
+        "missing Markdown status bar"
+    );
+    assert!(
+        runtime.find("md-copy-rich").is_some(),
+        "missing rich copy action"
+    );
+
+    runtime.update(|state, _| {
+        crate::tools::documents::new_markdown(state);
+        crate::tools::documents::set_markdown_view_mode(
+            state,
+            crate::tools::documents::MarkdownViewMode::Preview,
+        );
+        crate::tools::documents::set_markdown_theme(
+            state,
+            crate::tools::documents::MarkdownTheme::Github,
+        );
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        let state = state.tool_state("markdown_editor");
+        assert_eq!(state.markdown_tabs.len(), 2);
+        assert_eq!(
+            state.markdown_view_mode,
+            crate::tools::documents::MarkdownViewMode::Preview
+        );
+        assert_eq!(
+            state.markdown_theme,
+            crate::tools::documents::MarkdownTheme::Github
+        );
+    });
+    assert!(
+        runtime.find("markdown-source-pane").is_none(),
+        "preview-only mode must hide source pane"
+    );
+    assert!(runtime.find("markdown-preview-pane").is_some());
+
+    runtime.update(|state, _| crate::tools::documents::toggle_markdown_outline(state));
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("markdown-outline").is_none(),
+        "outline toggle must hide outline pane"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn markdown_workspace_keyboard_shortcuts() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-markdown-keys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.on_key = Some(app::QraftApp::on_key);
+    runtime.update(|state, _| state.open_tool("markdown_editor"));
+    runtime.frame(0.0);
+
+    let command = |key: rune::Key, shift: bool| rune::KeyEvent {
+        key,
+        mods: rune::Mods {
+            cmd: true,
+            ctrl: true,
+            shift,
+            ..rune::Mods::default()
+        },
+    };
+
+    runtime.key(command(rune::Key::Command('n'), false));
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        let state = state.tool_state("markdown_editor");
+        assert_eq!(state.markdown_tabs.len(), 2);
+        assert_eq!(state.markdown_active_tab, 1);
+    });
+
+    runtime.key(command(rune::Key::Tab, true));
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert_eq!(state.tool_state("markdown_editor").markdown_active_tab, 0);
+    });
+    runtime.key(command(rune::Key::Tab, false));
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert_eq!(state.tool_state("markdown_editor").markdown_active_tab, 1);
+    });
+
+    // 空白干净标签 Ctrl+W 直接关闭。
+    runtime.key(command(rune::Key::Command('w'), false));
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        let state = state.tool_state("markdown_editor");
+        assert_eq!(state.markdown_tabs.len(), 1);
+        assert_eq!(state.markdown_active_tab, 0);
+    });
+
+    // 示例文档处于未保存脏态：Ctrl+W 弹确认条，Esc 取消。
+    runtime.key(command(rune::Key::Command('w'), false));
+    runtime.frame(0.0);
+    assert!(runtime.find("markdown-close-confirm").is_some());
+    runtime.update(|state, _| {
+        assert!(
+            state
+                .tool_state("markdown_editor")
+                .markdown_close_confirm
+                .is_some()
+        );
+    });
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        assert!(
+            state
+                .tool_state("markdown_editor")
+                .markdown_close_confirm
+                .is_none()
+        );
     });
     let _ = std::fs::remove_dir_all(dir);
 }

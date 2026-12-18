@@ -3,7 +3,7 @@
 //! 行数据在进入页面时读取一次（`QraftApp::refresh_history`），渲染不再读盘；
 //! 行高 56、单条摘要等宽截断，布局对齐 GPUI `ui/history.rs`。
 
-use rune::{El, ScrollSpec, TextStyle, col, row};
+use rune::{El, ScrollSpec, col, row};
 
 use crate::app::{Page, QraftApp};
 use crate::catalog::{self, icons};
@@ -28,12 +28,12 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             .items_center()
             .gap(4.0)
             .px(6.0)
-            .radius(4.0)
-            .child(glyph(&icons::Trash2, 14.0, theme.muted_foreground))
+            .radius(6.0)
+            .child(glyph(&icons::Trash2, 14.0, theme.ink_3))
             .child(
                 rune::text(bi(lang, "清空历史", "Clear history"))
-                    .font(TextStyle::new(12.0, 500.0))
-                    .color(theme.muted_foreground),
+                    .font(ui::label())
+                    .color(theme.ink_2),
             );
         if enabled {
             button = button
@@ -63,7 +63,7 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
         .child(
             rune::text(bi(lang, "历史记录", "History"))
-                .font(TextStyle::new(14.0, 600.0))
+                .font(ui::hero())
                 .color(theme.foreground),
         )
         .child(clear);
@@ -86,7 +86,7 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             );
     }
 
-    let mut list = col().w_full().px(8.0).py(4.0);
+    let mut list = col().w_full().px(16.0).py(8.0).gap(2.0);
     for (index, record) in rows.iter().enumerate() {
         let Some(entry) = catalog::by_id(&record.tool_id) else {
             continue;
@@ -105,30 +105,28 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             .w_full()
             .h(56.0)
             .items_center()
-            .gap(2.0)
-            .px(16.0)
-            .radius(6.0)
+            .gap(12.0)
+            .px(8.0)
+            .radius(7.0)
             .cursor(rune::Cursor::Pointer)
             .on_press(move |app: &mut QraftApp| app.open_tool(entry.id))
+            .child(ui::icon_box(
+                catalog::icon(entry),
+                28.0,
+                15.0,
+                theme.surface_2,
+                theme.ink_2,
+            ))
             .child(
                 col()
                     .grow(1.0)
                     .min_w(0.0)
-                    .gap(2.0)
+                    .gap(1.0)
                     .child(
-                        row()
-                            .items_center()
-                            .gap(8.0)
-                            .child(
-                                rune::text(record.tool_id.clone())
-                                    .font(TextStyle::new(13.0, 500.0))
-                                    .color(theme.foreground),
-                            )
-                            .child(
-                                rune::text(relative_time(app.lang, record.timestamp))
-                                    .font(TextStyle::new(12.0, 400.0))
-                                    .color(theme.muted_foreground),
-                            ),
+                        rune::text(catalog::name(entry, lang).to_string())
+                            .font(ui::title())
+                            .color(theme.foreground)
+                            .truncate(),
                     )
                     .child(
                         rune::text(if record.input_summary.is_empty() {
@@ -136,15 +134,20 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                         } else {
                             record.input_summary.clone()
                         })
-                        .font(TextStyle::new(12.0, 400.0).mono())
-                        .color(theme.muted_foreground)
+                        .font(ui::subtitle())
+                        .color(theme.ink_2)
                         .truncate(),
                     ),
+            )
+            .child(
+                rune::text(relative_time(app.lang, record.timestamp))
+                    .font(ui::small())
+                    .color(theme.ink_3),
             );
         if selected {
-            item = item.fill(theme.primary.alpha(0.1));
+            item = item.fill(theme.secondary);
         } else {
-            item = item.hover(theme.accent).press(theme.foreground.alpha(0.06));
+            item = item.hover(theme.accent).press(theme.foreground.alpha(0.08));
         }
         list = list.child(item);
     }

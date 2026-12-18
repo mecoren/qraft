@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use rune::{
     AppHandle, ColorScheme, Curve, Cx, Easing, El, ImageCache, Key, KeyEvent, TextEdit, Titlebar,
-    Tx, Waker, WindowBackdrop, col,
+    Tx, Waker, col,
 };
 
 use crate::catalog;
@@ -252,12 +252,12 @@ pub struct QraftApp {
     pub sidebar_width: f32,
     /// 侧栏动画代次，连续切换时旧线程自动作废。
     pub sidebar_generation: u64,
-    /// 当前悬停的工具卡 id（驱动上移/光晕/图标缩放）。
-    pub hovered_card: Option<&'static str>,
     /// 侧栏工具行右键菜单：工具 id + 打开位置。
     pub sidebar_menu: Option<(&'static str, rune::PointerPress)>,
     /// 编辑器标签右键菜单（标签 id + 指针位置）。
     pub tab_menu: Option<(u64, rune::PointerPress)>,
+    /// Markdown 标签右键菜单（标签下标 + 指针位置）。
+    pub markdown_tab_menu: Option<(usize, rune::PointerPress)>,
     /// 编辑器文件夹树右键菜单：路径 + 是否目录 + 打开位置。
     pub editor_tree_menu: Option<(std::path::PathBuf, bool, rune::PointerPress)>,
     /// 树内新建 / 重命名的输入模态。
@@ -378,9 +378,9 @@ impl Default for QraftApp {
             update_download: crate::update::UpdateDownload::Idle,
             sidebar_width,
             sidebar_generation: 0,
-            hovered_card: None,
             sidebar_menu: None,
             tab_menu: None,
+            markdown_tab_menu: None,
             editor_tree_menu: None,
             tree_prompt: crate::tools::editor::TreePrompt::default(),
             tree_delete: None,
@@ -408,15 +408,9 @@ impl QraftApp {
         Theme::build(self.palette, system_dark, self.custom_accent)
     }
 
-    /// 字体档位 → UI 缩放。
-    pub fn font_scale(&self) -> f32 {
-        match self.prefs.font_scale.as_str() {
-            "small" => 0.875,
-            "large" => 1.125,
-            "xlarge" => 1.25,
-            "xxlarge" => 1.375,
-            _ => 1.0,
-        }
+    /// Linear 类型尺度固定：旧 `font_scale` 偏好字段保留但不改变 UI 缩放。
+    pub const fn font_scale() -> f32 {
+        1.0
     }
 
     /// 从 Tauri/GPUI 只读导入收藏、最近使用与主题；二次确认由设置页按钮控制。
@@ -469,13 +463,6 @@ impl QraftApp {
         self.prefs.save();
     }
 
-    pub fn set_custom_accent(&mut self, color: rune::Color) {
-        let hex = color.hex();
-        self.custom_accent = Some(color);
-        self.prefs.custom_accent = hex;
-        self.prefs.save();
-    }
-
     /// 解析后的界面/代码字族栈（CSS 家族列表）。
     pub fn font_families(&self) -> (String, String) {
         let sans = if self.prefs.font_family.trim().is_empty() {
@@ -501,11 +488,6 @@ impl QraftApp {
     pub fn apply_fonts(&self, tx: &mut Tx) {
         let (sans, mono) = self.font_families();
         tx.set_font_families(sans, mono);
-        self.prefs.save();
-    }
-
-    /// 应用字重设置；界面文字样式在下一帧读取全局档位。
-    pub fn apply_font_weight(&self) {
         self.prefs.save();
     }
 
@@ -587,15 +569,22 @@ impl QraftApp {
         if self.current_tool == Some("text_editor") && tool_id != "text_editor" {
             crate::tools::editor::persist_drafts(self);
         }
+        if self.current_tool == Some("markdown_editor") && tool_id != "markdown_editor" {
+            crate::tools::documents::persist_markdown_workspace(self);
+        }
         self.current_tool = Some(tool_id);
         self.page = Page::Tool;
         self.overlay = None;
         self.titlebar_menu = None;
+        self.markdown_tab_menu = None;
         self.prefs.push_recent(tool_id);
         self.prefs.save();
         self.tools.ensure(tool_id);
         if tool_id == "text_editor" {
             crate::tools::editor::ensure_restored(self);
+        }
+        if tool_id == "markdown_editor" {
+            crate::tools::documents::ensure_markdown_loaded(self);
         }
         if crate::tools::batch::is_batch_tool(tool_id) {
             crate::tools::batch::restore(self, tool_id);
@@ -1030,8 +1019,7 @@ impl QraftApp {
             poll: Some(poll),
             ..rune::AppSpec::new(title, size, Self::default, view)
         };
-        let mut window_options = rune::WindowOptions::default()
-            .transparent(std::env::var_os("QRAFT_RUNE_OPAQUE").is_none());
+        let mut window_options = rune::WindowOptions::default();
         if let Some(state) = saved_popout {
             window_options = window_options.position((state.x, state.y));
             if state.width >= 400 && state.height >= 300 {
@@ -1042,10 +1030,8 @@ impl QraftApp {
             .titlebar(Titlebar::new(32.0))
             .window_options(window_options)
             .color_scheme(color_scheme(self.palette))
+            .cpu_first(rune::CpuFirst::Only)
             .on_close_request(Self::on_close_request);
-        if std::env::var_os("QRAFT_RUNE_OPAQUE").is_none() {
-            app = app.window_backdrop(WindowBackdrop::Mica);
-        }
         app = app.on_close(|app: &mut Self, _tx| {
             let window = app.window_state;
             let handoff = app.current_tool.map(|tool_id| app.tool_handoff(tool_id));
@@ -1234,14 +1220,43 @@ impl QraftApp {
                 crate::tools::execute_current(self);
             }
             "new_file" if editor_active => crate::tools::editor::new_tab(self),
+            "new_file"
+                if self.overlay.is_none() && self.current_tool == Some("markdown_editor") =>
+            {
+                crate::tools::documents::new_markdown(self);
+            }
             "save_all" if editor_active => crate::tools::editor::save_all(self, tx),
+            "save_all"
+                if self.overlay.is_none() && self.current_tool == Some("markdown_editor") =>
+            {
+                crate::tools::documents::save_all_markdown(self, tx);
+            }
             "close_editor" if editor_active => {
                 let index = self.editor.active;
                 crate::tools::editor::request_close(self, index);
             }
+            "close_editor"
+                if self.overlay.is_none() && self.current_tool == Some("markdown_editor") =>
+            {
+                crate::tools::documents::close_markdown(self);
+            }
             "close_all_editors" if editor_active => crate::tools::editor::close_all_editors(self),
             "next_tab" if editor_active => crate::tools::editor::cycle_tab(self, true),
             "previous_tab" if editor_active => crate::tools::editor::cycle_tab(self, false),
+            "next_tab"
+                if self.overlay.is_none() && self.current_tool == Some("markdown_editor") =>
+            {
+                if let Some(index) = crate::tools::documents::cycle_markdown_tab(self, true) {
+                    tx.scroll_into_view(format!("markdown-tab-{index}"));
+                }
+            }
+            "previous_tab"
+                if self.overlay.is_none() && self.current_tool == Some("markdown_editor") =>
+            {
+                if let Some(index) = crate::tools::documents::cycle_markdown_tab(self, false) {
+                    tx.scroll_into_view(format!("markdown-tab-{index}"));
+                }
+            }
             "next_tab" if self.overlay.is_none() && self.current_tool == Some("pdf_editor") => {
                 if let Some(index) = crate::tools::documents::cycle_pdf_tab(self, true) {
                     tx.scroll_into_view(format!("pdf-tab-{index}"));
@@ -1327,6 +1342,18 @@ impl QraftApp {
             crate::tools::editor::cancel_close(self);
             return true;
         }
+        if self.current_tool == Some("markdown_editor")
+            && let Some(state) = self.tools.get_mut("markdown_editor")
+        {
+            if state.markdown_rename.is_some() {
+                state.markdown_rename = None;
+                return true;
+            }
+            if state.markdown_close_confirm.is_some() {
+                state.markdown_close_confirm = None;
+                return true;
+            }
+        }
         if self.update_modal {
             self.update_modal = false;
             return true;
@@ -1349,6 +1376,7 @@ impl QraftApp {
     /// 窗口关闭请求：先确认 Markdown 草稿，再逐个确认文本编辑器脏标签。
     fn on_close_request(app: &mut Self, _tx: &mut Tx) -> rune::CloseResponse {
         crate::tools::editor::persist_drafts(app);
+        crate::tools::documents::persist_markdown_workspace(app);
         if crate::tools::documents::markdown_dirty(app) {
             app.close_requested = true;
             app.markdown_close_pending = true;
@@ -1468,6 +1496,28 @@ impl QraftApp {
                 crate::tools::editor::cancel_close(self);
                 true
             }
+            Key::Escape
+                if self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor")
+                    && self
+                        .tools
+                        .get("markdown_editor")
+                        .is_some_and(|state| state.markdown_rename.is_some()) =>
+            {
+                crate::tools::documents::cancel_markdown_rename(self);
+                true
+            }
+            Key::Escape
+                if self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor")
+                    && self
+                        .tools
+                        .get("markdown_editor")
+                        .is_some_and(|state| state.markdown_close_confirm.is_some()) =>
+            {
+                crate::tools::documents::cancel_markdown_tab_close(self);
+                true
+            }
             Key::Escape if self.update_modal => {
                 self.update_modal = false;
                 true
@@ -1536,6 +1586,16 @@ impl QraftApp {
                 crate::tools::documents::save_markdown(self, tx, false);
                 true
             }
+            Key::Command('s')
+                if primary
+                    && shift
+                    && self.prefs.shortcut_is_default("save_all")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor") =>
+            {
+                crate::tools::documents::save_all_markdown(self, tx);
+                true
+            }
             Key::Command('b')
                 if primary
                     && !shift
@@ -1573,6 +1633,16 @@ impl QraftApp {
             {
                 let index = self.editor.active;
                 crate::tools::editor::request_close(self, index);
+                true
+            }
+            Key::Command('w')
+                if primary
+                    && !shift
+                    && self.prefs.shortcut_is_default("close_editor")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor") =>
+            {
+                crate::tools::documents::close_markdown(self);
                 true
             }
             Key::Command('w')
@@ -1640,6 +1710,30 @@ impl QraftApp {
             {
                 if let Some(index) = crate::tools::documents::cycle_office_tab(self, false) {
                     tx.scroll_into_view(format!("office-tab-{index}"));
+                }
+                true
+            }
+            Key::Tab
+                if primary
+                    && !shift
+                    && self.prefs.shortcut_is_default("next_tab")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor") =>
+            {
+                if let Some(index) = crate::tools::documents::cycle_markdown_tab(self, true) {
+                    tx.scroll_into_view(format!("markdown-tab-{index}"));
+                }
+                true
+            }
+            Key::Tab
+                if primary
+                    && shift
+                    && self.prefs.shortcut_is_default("previous_tab")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor") =>
+            {
+                if let Some(index) = crate::tools::documents::cycle_markdown_tab(self, false) {
+                    tx.scroll_into_view(format!("markdown-tab-{index}"));
                 }
                 true
             }
@@ -1728,6 +1822,16 @@ impl QraftApp {
                     && self.current_tool == Some("text_editor") =>
             {
                 crate::tools::editor::new_tab(self);
+                true
+            }
+            Key::Command('n')
+                if primary
+                    && !shift
+                    && self.prefs.shortcut_is_default("new_file")
+                    && self.overlay.is_none()
+                    && self.current_tool == Some("markdown_editor") =>
+            {
+                crate::tools::documents::new_markdown(self);
                 true
             }
             Key::Command('k' | 'p')
@@ -1893,7 +1997,7 @@ fn clipboard_bar(
                 .items_center()
                 .gap(4.0)
                 .px(8.0)
-                .radius(4.0)
+                .radius(6.0)
                 .fill(theme.primary)
                 .cursor(rune::Cursor::Pointer)
                 .on_press(move |app: &mut QraftApp| app.open_clipboard_suggestion(tool_id))
@@ -1911,7 +2015,7 @@ fn clipboard_bar(
                 .focusable(true)
                 .size(22.0, 22.0)
                 .center()
-                .radius(4.0)
+                .radius(6.0)
                 .hover(theme.foreground.alpha(0.08))
                 .on_press(|app: &mut QraftApp| {
                     app.clipboard_detections.clear();
@@ -1955,7 +2059,7 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     let system_dark = cx.system_dark();
     app.reduced_motion.set(cx.is_reduced_motion());
     crate::ui::set_font_weight(&app.prefs.font_weight);
-    let scale = app.font_scale();
+    let scale = QraftApp::font_scale();
     if (app.applied_scale.get() - scale).abs() > f32::EPSILON {
         cx.zoom(scale);
         app.applied_scale.set(scale);
@@ -2315,6 +2419,74 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
         let trigger = menu.build(kit, &mut overlays);
         overlays.push(trigger);
     }
+    if let Some((index, press)) = app.markdown_tab_menu
+        && let Some(state) = app.tools.get("markdown_editor")
+        && let Some(tab) = state.markdown_tabs.get(index)
+    {
+        let tab_id = tab.id;
+        let title = crate::tools::documents::markdown_tab_display_title(state, index);
+        let pinned = tab.pinned;
+        let menu = rune_kit::context_menu("markdown-tab-menu", rune::el(), Some(press))
+            .label(title)
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "激活", "Activate"))
+                    .key("markdown-tab-activate")
+                    .on_select(move |app: &mut QraftApp| {
+                        app.markdown_tab_menu = None;
+                        if let Some(index) = app.tools.get("markdown_editor").and_then(|state| {
+                            state.markdown_tabs.iter().position(|tab| tab.id == tab_id)
+                        }) {
+                            crate::tools::documents::switch_markdown_tab(app, index);
+                        }
+                    }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(
+                    app.lang,
+                    if pinned { "取消固定" } else { "固定" },
+                    if pinned { "Unpin" } else { "Pin" },
+                ))
+                .key("markdown-tab-pin")
+                .checked(pinned)
+                .on_select(move |app: &mut QraftApp| {
+                    app.markdown_tab_menu = None;
+                    if let Some(index) = app.tools.get("markdown_editor").and_then(|state| {
+                        state.markdown_tabs.iter().position(|tab| tab.id == tab_id)
+                    }) {
+                        crate::tools::documents::toggle_markdown_pin(app, index);
+                    }
+                }),
+            )
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "重命名", "Rename"))
+                    .key("markdown-tab-rename")
+                    .on_select(move |app: &mut QraftApp| {
+                        app.markdown_tab_menu = None;
+                        if let Some(index) = app.tools.get("markdown_editor").and_then(|state| {
+                            state.markdown_tabs.iter().position(|tab| tab.id == tab_id)
+                        }) {
+                            crate::tools::documents::start_markdown_rename(app, index);
+                        }
+                    }),
+            )
+            .separator()
+            .item(
+                rune_kit::MenuItem::new(bi(app.lang, "关闭", "Close"))
+                    .key("markdown-tab-close-menu")
+                    .danger(true)
+                    .on_select(move |app: &mut QraftApp| {
+                        app.markdown_tab_menu = None;
+                        if let Some(index) = app.tools.get("markdown_editor").and_then(|state| {
+                            state.markdown_tabs.iter().position(|tab| tab.id == tab_id)
+                        }) {
+                            crate::tools::documents::request_close_markdown_tab(app, index);
+                        }
+                    }),
+            )
+            .on_close(|app: &mut QraftApp| app.markdown_tab_menu = None);
+        let trigger = menu.build(kit, &mut overlays);
+        overlays.push(trigger);
+    }
     overlays.push(ui::toast::render(app, theme, kit));
 
     // 悬停节拍统一为 Argus 规格（进入 167ms 减速、离开 100ms 减速）；元素自带的
@@ -2347,6 +2519,43 @@ fn load_pdf_scene(app: &mut QraftApp) {
         |name| name.to_string_lossy().into_owned(),
     );
     let _ = crate::tools::documents::open_pdf_bytes(app, title, Some(path), bytes);
+}
+
+/// 无头 Markdown 场景：重置为单标签文档，避免受本机持久化工作区影响。
+fn markdown_scene(app: &mut QraftApp, source: Option<&str>) {
+    app.open_tool("markdown_editor");
+    let lang = app.lang;
+    let text = source.map_or_else(
+        || crate::tools::documents::markdown_sample(lang).to_string(),
+        str::to_string,
+    );
+    let title = crate::tools::documents::derive_markdown_title(&text)
+        .unwrap_or_else(|| "untitled.md".to_string());
+    let state = app.tool_state("markdown_editor");
+    state.markdown_tabs = vec![crate::tools::documents::MarkdownTab {
+        id: 1,
+        title,
+        auto_title: Some("md-1".to_string()),
+        pinned: false,
+        path: None,
+        text: TextEdit::new(text.clone()),
+        saved_text: text.clone(),
+        saved_mtime: None,
+    }];
+    state.markdown_active_tab = 0;
+    state.markdown_next_id = 2;
+    state.input = TextEdit::new(text.clone());
+    state.saved_text = text;
+    state.file = None;
+    state.error = None;
+    state.status = None;
+    state.markdown_close_confirm = None;
+    state.markdown_rename = None;
+    state.markdown_outline_open = true;
+    state.markdown_outline_list_open = true;
+    state.markdown_active_outline = None;
+    state.markdown_view_mode = crate::tools::documents::MarkdownViewMode::Split;
+    state.markdown_theme = crate::tools::documents::MarkdownTheme::Qraft;
 }
 
 pub const SCENES: &[Scene] = &[
@@ -2386,21 +2595,14 @@ pub const SCENES: &[Scene] = &[
             .set_value("mode", serde_json::json!("file"));
     }),
     ("markdown", |app| {
-        app.open_tool("markdown_editor");
         let source = "# Qraft Markdown\n\n**粗体**、*斜体*、`行内代码` 与 [链接](https://qraft.dev)。\n\n- 任务一\n- 任务二\n\n| 名称 | 值 |\n| --- | --- |\n| 主题 | 7 套 |\n\n```rust\nfn main() {\n    println!(\"hello\");\n}\n```\n";
-        let state = app.tool_state("markdown_editor");
-        state.input = TextEdit::new(source);
-        state.saved_text = source.to_string();
+        markdown_scene(app, Some(source));
     }),
     ("markdown-rich", |app| {
-        app.open_tool("markdown_editor");
         let source = "# Mermaid + KaTeX\n\n```mermaid\ngraph TD\n  A[输入] --> B{校验}\n  B -->|通过| C[输出]\n  B -->|失败| D[报错]\n```\n\n$$\nE = mc^2\n$$\n";
-        let state = app.tool_state("markdown_editor");
-        state.input = TextEdit::new(source);
-        state.saved_text = source.to_string();
+        markdown_scene(app, Some(source));
     }),
     ("markdown-html", |app| {
-        app.open_tool("markdown_editor");
         let source = "# Inline HTML
 
 A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<br>and <code>inline code</code>.
@@ -2409,17 +2611,53 @@ A <b>bold</b> and <i>italic</i> word, a <a href=\"https://qraft.dev\">link</a>,<
 
 <script>alert(1)</script>
 ";
-        let state = app.tool_state("markdown_editor");
-        state.input = TextEdit::new(source);
-        state.saved_text = source.to_string();
+        markdown_scene(app, Some(source));
     }),
     ("markdown-math", |app| {
-        app.open_tool("markdown_editor");
         let source =
             "# KaTeX\n\nHello $x^2$ world. Display:\n\n$$\n\\int_0^1 x^2 dx = \\frac{1}{3}\n$$\n";
+        markdown_scene(app, Some(source));
+    }),
+    ("markdown-tabs", |app| {
+        markdown_scene(app, None);
+        let (first, title) = {
+            let state = app.tool_state("markdown_editor");
+            (state.input.text.clone(), "Qraft Markdown".to_string())
+        };
+        let second = "# 发布说明\n\n## 新功能\n\n- Markdown 多文档标签\n- 大纲导航与预览主题\n- 富文本与 HTML 源码复制\n";
         let state = app.tool_state("markdown_editor");
-        state.input = TextEdit::new(source);
-        state.saved_text = source.to_string();
+        state.markdown_tabs = vec![
+            crate::tools::documents::MarkdownTab {
+                id: 1,
+                title,
+                auto_title: Some("md-1".to_string()),
+                pinned: true,
+                path: None,
+                text: TextEdit::new(first.clone()),
+                saved_text: first,
+                saved_mtime: None,
+            },
+            crate::tools::documents::MarkdownTab {
+                id: 2,
+                title: "发布说明.md".to_string(),
+                auto_title: None,
+                pinned: false,
+                path: Some(std::path::PathBuf::from("docs/发布说明.md")),
+                text: TextEdit::new(second),
+                saved_text: second.to_string(),
+                saved_mtime: None,
+            },
+        ];
+        state.markdown_active_tab = 0;
+        state.markdown_next_id = 3;
+        state.markdown_theme = crate::tools::documents::MarkdownTheme::Github;
+    }),
+    ("markdown-preview", |app| {
+        markdown_scene(app, None);
+        let state = app.tool_state("markdown_editor");
+        state.markdown_view_mode = crate::tools::documents::MarkdownViewMode::Preview;
+        state.markdown_theme = crate::tools::documents::MarkdownTheme::Night;
+        state.markdown_outline_open = false;
     }),
     ("pdf", |app| {
         load_pdf_scene(app);
@@ -2839,6 +3077,7 @@ fn poll(app: &mut QraftApp, _seconds: f64, _tx: &mut Tx) -> bool {
     if app.current_tool == Some("text_editor") && app.overlay.is_none() {
         changed |= crate::tools::editor::poll_external(app);
     }
+    changed |= crate::tools::documents::poll_markdown_autosave(app);
     if !app.popout
         && let Some(handoff) = CLOSE_HANDOFF
             .lock()
@@ -2867,35 +3106,28 @@ pub fn run(mut initial: QraftApp) {
         timing_trace(&format!("rune-start: enter run at {:.1} ms", elapsed_ms()));
     }
     let saved_window = initial.prefs.window;
-    // 无合成/Low-end 环境可用 QRAFT_RUNE_OPAQUE=1 回退不透明窗口（CPU-first 启动）。
-    let opaque = std::env::var_os("QRAFT_RUNE_OPAQUE").is_some();
-    // Mica 需要透明表面；不支持系统材质时根视图仍按不透明结构层绘制。
-    let mut window_options = rune::WindowOptions::default().transparent(!opaque);
+    // 新版 rune 的 DX12 合成路径会触发 AMD 驱动后台线程持续空转（idle CPU ~100%）；
+    // 主窗口改走不透明 CPU-first 表面并停留 CpuPainter，无头渲染同样使用不透明表面。
+    let mut window_options = rune::WindowOptions::default();
     if let Some(state) = saved_window {
         window_options = window_options.position((state.x, state.y));
         if state.width >= 400 && state.height >= 300 {
             window_options = window_options.physical_size((state.width, state.height));
         }
     }
-    let app = rune::App::new({
-        let (sans, mono) = initial.font_families();
-        let mut spec = spec();
-        spec.families = (
-            Box::leak(sans.into_boxed_str()),
-            Box::leak(mono.into_boxed_str()),
-        );
-        spec
-    })
-    .titlebar(Titlebar::new(32.0))
-    .window_options(window_options)
-    .maximized(saved_window.is_some_and(|state| state.maximized))
-    .on_close_request(QraftApp::on_close_request)
-    .color_scheme(color_scheme(initial.palette));
-    let app = if opaque {
-        app
-    } else {
-        app.window_backdrop(WindowBackdrop::Mica)
-    };
+    let (sans, mono) = initial.font_families();
+    let mut spec = spec();
+    spec.families = (
+        Box::leak(sans.into_boxed_str()),
+        Box::leak(mono.into_boxed_str()),
+    );
+    let app = rune::App::new(spec)
+        .titlebar(Titlebar::new(32.0))
+        .window_options(window_options)
+        .maximized(saved_window.is_some_and(|state| state.maximized))
+        .color_scheme(color_scheme(initial.palette))
+        .cpu_first(rune::CpuFirst::Only)
+        .on_close_request(QraftApp::on_close_request);
     if timing() {
         timing_trace(&format!(
             "rune-start: app created at {:.1} ms",
@@ -2903,30 +3135,31 @@ pub fn run(mut initial: QraftApp) {
         ));
     }
     let handle = app.handle();
-    app.init(move || {
+    let mut app = app.init(move || {
         let mut state = initial;
         state.handle = Some(handle);
         state
-    })
-    .on_placement(|app, placement, _tx| {
-        app.window_state = Some(window_state_from(&placement));
-        false
-    })
-    .on_close(|app, _tx| {
-        if let Some(state) = app.window_state {
-            if app.popout {
-                app.prefs.popout_window = Some(state);
-            } else {
-                app.prefs.window = Some(state);
+    });
+    app = app
+        .on_placement(|app, placement, _tx| {
+            app.window_state = Some(window_state_from(&placement));
+            false
+        })
+        .on_close(|app, _tx| {
+            if let Some(state) = app.window_state {
+                if app.popout {
+                    app.prefs.popout_window = Some(state);
+                } else {
+                    app.prefs.window = Some(state);
+                }
             }
-        }
-        app.prefs.save();
-        app.math_client.rest();
-    })
-    .run();
+            app.prefs.save();
+            app.math_client.rest();
+        });
+    app.run();
 }
 
-/// 调色板对应的原生外观；显式暗色调色板同步 DWM 暗色，Mica 才不会透出亮底。
+/// Linear 外观模式映射到原生标题栏/材质：System 跟随系统，Daylight 亮色，其余暗色。
 const fn color_scheme(palette: PaletteId) -> ColorScheme {
     match palette {
         PaletteId::System => ColorScheme::System,

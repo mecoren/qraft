@@ -1,12 +1,12 @@
-//! 右下角 Toast 栈（最多 4 条）：类型色条 + 图标，入场 250ms 滑入淡入、
-//! 退场 167ms 滑出淡出，悬停暂停停留计时（对齐 GPUI sonner 规格）。
+//! 右下角 Toast 栈（最多 4 条）：语义状态图标 + 标题/正文，入场 250ms 滑入淡入、
+//! 退场 167ms 滑出淡出，悬停暂停停留计时。
 
-use rune::{Curve, Easing, El, Shadow, TextStyle, Transition, col, row};
+use rune::{Curve, Easing, El, Shadow, Transition, col, row};
 
 use crate::app::{QraftApp, ToastKind};
 use crate::catalog::icons;
 use crate::theme::Theme;
-use crate::ui::glyph;
+use crate::ui::{self, glyph};
 use rune_kit::Kit;
 
 /// 入场：easeOutQuint 250ms；退场 167ms。
@@ -28,62 +28,47 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit) -> El {
 
     for toast in &app.toasts {
         let (icon, color) = match toast.kind {
-            ToastKind::Info => (&icons::Info, theme.primary),
+            ToastKind::Info => (&icons::Info, theme.info),
             ToastKind::Success => (&icons::CircleCheck, theme.success),
             ToastKind::Error => (&icons::CircleAlert, theme.destructive),
         };
         let id = toast.id;
         let card = row()
             .key(format!("toast-{id}"))
-            .w(356.0)
-            .max_w(356.0)
+            .w(340.0)
+            .max_w(340.0)
             .items_start()
-            .gap(14.0)
-            .px(16.0)
-            .py(16.0)
-            .radius(12.0)
-            .clip_rounded(12.0)
-            .fill(theme.popover)
+            .gap(10.0)
+            .px(14.0)
+            .py(12.0)
+            .radius(14.0)
+            .clip_rounded(14.0)
+            .fill(theme.card)
             .border(1.0, theme.border)
             .box_shadow(Shadow {
                 x: 0.0,
                 y: 10.0,
-                blur: 15.0,
-                spread: -3.0,
-                color: rune::Color::BLACK.alpha(0.12),
+                blur: 26.0,
+                spread: -10.0,
+                color: rune::Color::BLACK.alpha(0.4),
                 inset: false,
             })
-            .box_shadow(Shadow {
-                x: 0.0,
-                y: 4.0,
-                blur: 6.0,
-                spread: -4.0,
-                color: rune::Color::BLACK.alpha(0.10),
-                inset: false,
-            })
-            // 左侧 4px 类型色条，撑满卡片高度。
-            .child(
-                rune::el()
-                    .absolute(0.0, 0.0)
-                    .w(4.0)
-                    .h_full()
-                    .fill(color),
-            )
-            .child(glyph(icon, 20.0, color))
+            // 语义色只出现在 ≤14pt 的状态符号。
+            .child(glyph(icon, 14.0, color))
             .child(
                 col()
                     .grow(1.0)
                     .min_w(0.0)
-                    .gap(4.0)
+                    .gap(2.0)
                     .child(
                         rune::text(toast.title.clone())
-                            .font(TextStyle::new(14.0, 600.0).lh(14.0))
+                            .font(ui::title())
                             .color(theme.foreground),
                     )
                     .child(
                         rune::text(toast.body.clone())
-                            .font(TextStyle::new(14.0, 400.0).lh(18.0))
-                            .color(theme.muted_foreground)
+                            .font(ui::subtitle())
+                            .color(theme.ink_2)
                             .max_lines(2)
                             .wrap(),
                     ),

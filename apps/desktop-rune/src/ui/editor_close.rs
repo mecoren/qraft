@@ -116,7 +116,7 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
                         )
                         .child(
                             rune::text(name)
-                                .font(ui::small().mono())
+                                .font(ui::small())
                                 .color(theme.muted_foreground)
                                 .truncate(),
                         ),
@@ -148,10 +148,10 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
     let surface = col()
         .key("editor-close-modal")
         .w(380.0)
-        .radius(12.0)
+        .radius(14.0)
         .fill(theme.background)
         .border(1.0, theme.border)
-        .box_shadow(Theme::overlay_shadow())
+        .box_shadow(theme.overlay_shadow())
         .transition(Transition::scale(0.96).combined(Transition::opacity()))
         .transition_motion(
             Curve::tween(0.25, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
@@ -185,7 +185,7 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
                         .help(bi(lang, "取消", "Cancel"))
                         .size(24.0, 24.0)
                         .center()
-                        .radius(4.0)
+                        .radius(6.0)
                         .hover(theme.foreground.alpha(0.08))
                         .on_press(|app: &mut QraftApp| crate::tools::editor::cancel_close(app))
                         .child(glyph(&icons::X, 13.0, theme.muted_foreground)),
@@ -211,15 +211,26 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
 
 /// Markdown 草稿的关闭确认（保存并关闭 / 不保存 / 取消）。
 fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
-    let name = app
-        .tools
-        .get("markdown_editor")
-        .and_then(|state| state.file.as_ref())
-        .and_then(|path| path.file_name())
-        .map_or_else(
-            || bi(lang, "未命名.md", "Untitled.md").to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
+    let name = app.tools.get("markdown_editor").map_or_else(
+        || bi(lang, "未命名.md", "Untitled.md").to_string(),
+        |state| {
+            let active = state
+                .markdown_active_tab
+                .min(state.markdown_tabs.len().saturating_sub(1));
+            if state.markdown_tabs.is_empty() {
+                state
+                    .file
+                    .as_ref()
+                    .and_then(|path| path.file_name())
+                    .map_or_else(
+                        || bi(lang, "未命名.md", "Untitled.md").to_string(),
+                        |name| name.to_string_lossy().into_owned(),
+                    )
+            } else {
+                crate::tools::documents::markdown_tab_display_title(state, active)
+            }
+        },
+    );
     let cancel = row()
         .key("markdown-close-cancel")
         .role("button")
@@ -281,7 +292,7 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
                 .color(theme.primary_foreground),
         )
         .on_press(|app: &mut QraftApp, tx: &mut rune::Tx| {
-            crate::tools::documents::save_markdown(app, tx, false);
+            crate::tools::documents::save_all_markdown_and_close(app, tx);
         });
 
     let body = col()
@@ -317,7 +328,7 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
                         )
                         .child(
                             rune::text(name)
-                                .font(ui::small().mono())
+                                .font(ui::small())
                                 .color(theme.muted_foreground)
                                 .truncate(),
                         ),
@@ -349,10 +360,10 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
     let surface = col()
         .key("markdown-close-modal")
         .w(400.0)
-        .radius(12.0)
+        .radius(14.0)
         .fill(theme.background)
         .border(1.0, theme.border)
-        .box_shadow(Theme::overlay_shadow())
+        .box_shadow(theme.overlay_shadow())
         .transition(Transition::scale(0.96).combined(Transition::opacity()))
         .transition_motion(
             Curve::tween(0.25, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
@@ -386,7 +397,7 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
                         .help(bi(lang, "取消", "Cancel"))
                         .size(24.0, 24.0)
                         .center()
-                        .radius(4.0)
+                        .radius(6.0)
                         .hover(theme.foreground.alpha(0.08))
                         .on_press(|app: &mut QraftApp| {
                             crate::tools::documents::cancel_markdown_close(app);

@@ -188,8 +188,31 @@ pub struct ToolState {
     pub office_edit_mode: bool,
     /// Markdown 最近一次保存的正文（脏标记）。
     pub saved_text: String,
-    /// Markdown 最近一次读/写磁盘的 mtime（保存前冲突校验）。
-    pub saved_mtime: Option<std::time::SystemTime>,
+    /// Markdown 最近一次读/写磁盘的 mtime（Unix 毫秒；保存前冲突校验）。
+    pub saved_mtime: Option<u64>,
+    /// Markdown 多文档标签工作区（含当前标签；切换/关闭前先写回活动字段）。
+    pub markdown_tabs: Vec<documents::MarkdownTab>,
+    pub markdown_active_tab: usize,
+    pub markdown_next_id: u64,
+    /// 等待确认关闭的 Markdown 标签下标（固定或脏标签）。
+    pub markdown_close_confirm: Option<usize>,
+    /// 内联重命名标签：下标 + 输入模型。
+    pub markdown_rename: Option<(usize, TextEdit)>,
+    /// Markdown 主区视图模式（源码 / 分屏 / 预览）。
+    pub markdown_view_mode: documents::MarkdownViewMode,
+    /// Markdown 预览排版主题。
+    pub markdown_theme: documents::MarkdownTheme,
+    pub markdown_outline_open: bool,
+    pub markdown_outline_list_open: bool,
+    /// 大纲当前激活项（按标题顺序）。
+    pub markdown_active_outline: Option<usize>,
+    /// 工作区已从 `prefs.json` 水合/初始化（首次打开 Markdown 工具时触发）。
+    pub markdown_loaded: bool,
+    /// 保存并关闭标签：等待保存完成的标签 id。
+    pub markdown_close_after_save: Option<u64>,
+    /// 自动持久化节流：上次指纹与写入时间。
+    pub markdown_persist_fingerprint: u64,
+    pub markdown_last_persist: Option<std::time::Instant>,
     /// 左右分栏比例（拖动后保留，双击分隔条复位 0.5）。
     pub split_ratio: f32,
     /// 文件拖入时输入区高亮。
@@ -314,6 +337,20 @@ impl ToolState {
             office_edit_mode: false,
             saved_text: String::new(),
             saved_mtime: None,
+            markdown_tabs: Vec::new(),
+            markdown_active_tab: 0,
+            markdown_next_id: 1,
+            markdown_close_confirm: None,
+            markdown_rename: None,
+            markdown_view_mode: documents::MarkdownViewMode::Split,
+            markdown_theme: documents::MarkdownTheme::Qraft,
+            markdown_outline_open: true,
+            markdown_outline_list_open: true,
+            markdown_active_outline: None,
+            markdown_loaded: false,
+            markdown_close_after_save: None,
+            markdown_persist_fingerprint: 0,
+            markdown_last_persist: None,
             split_ratio: 0.5,
             drop_hover: false,
             progress: Arc::new(AtomicU8::new(0)),
@@ -709,6 +746,10 @@ pub fn clear_current(app: &mut QraftApp) {
     let Some(tool_id) = app.current_tool else {
         return;
     };
+    if tool_id == "markdown_editor" {
+        crate::tools::documents::clear_markdown_active(app);
+        return;
+    }
     if let Some(state) = app.tools.get_mut(tool_id) {
         state.clear();
     }

@@ -151,7 +151,7 @@ pub fn render(
                             )
                             .child(
                                 rune::text(format!("{percent}%"))
-                                    .font(ui::small().mono())
+                                    .font(ui::small_medium().features("'tnum' 1"))
                                     .color(theme.muted_foreground),
                             ),
                     )
@@ -246,10 +246,10 @@ pub fn render(
         .key("update-modal")
         .w(width)
         .max_h(max_height)
-        .radius(12.0)
+        .radius(14.0)
         .fill(theme.background)
         .border(1.0, theme.border)
-        .box_shadow(Theme::overlay_shadow())
+        .box_shadow(theme.overlay_shadow())
         .transition(Transition::scale(0.96).combined(Transition::opacity()))
         .transition_motion(
             Curve::tween(0.25, Easing::cubic(0.0, 0.0, 0.0, 1.0)),
@@ -283,7 +283,7 @@ pub fn render(
                         .press_on_return()
                         .size(24.0, 24.0)
                         .center()
-                        .radius(4.0)
+                        .radius(6.0)
                         .hover(theme.foreground.alpha(0.08))
                         .press(theme.foreground.alpha(0.14))
                         .help(bi(lang, "关闭", "Close"))

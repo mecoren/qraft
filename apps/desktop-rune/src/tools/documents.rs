@@ -61,6 +61,394 @@ pub struct OfficeTab {
     pub status: Option<String>,
 }
 
+/// Markdown 主区视图模式（源码 / 分屏 / 预览）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarkdownViewMode {
+    Edit,
+    #[default]
+    Split,
+    Preview,
+}
+
+impl MarkdownViewMode {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Edit => "edit",
+            Self::Split => "split",
+            Self::Preview => "preview",
+        }
+    }
+
+    pub fn from_id(value: &str) -> Self {
+        match value {
+            "edit" => Self::Edit,
+            "preview" => Self::Preview,
+            _ => Self::Split,
+        }
+    }
+}
+
+/// Markdown 预览排版主题（与 Tauri `THEME_ITEMS` / GPUI `PreviewTheme` 同组 id）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarkdownTheme {
+    #[default]
+    Qraft,
+    Github,
+    Newsprint,
+    Pixyll,
+    Night,
+}
+
+impl MarkdownTheme {
+    pub const ALL: [Self; 5] = [
+        Self::Qraft,
+        Self::Github,
+        Self::Newsprint,
+        Self::Pixyll,
+        Self::Night,
+    ];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Qraft => "qraft",
+            Self::Github => "github",
+            Self::Newsprint => "newsprint",
+            Self::Pixyll => "pixyll",
+            Self::Night => "night",
+        }
+    }
+
+    pub fn from_id(value: &str) -> Self {
+        match value {
+            "github" => Self::Github,
+            "newsprint" => Self::Newsprint,
+            "pixyll" => Self::Pixyll,
+            "night" => Self::Night,
+            _ => Self::Qraft,
+        }
+    }
+
+    /// Night 主题固定深色，其余主题跟随选项自身配色。
+    pub const fn is_dark(self) -> bool {
+        matches!(self, Self::Night)
+    }
+}
+
+/// 会话内 Markdown 文档标签的完整快照（含当前标签；切换/关闭前先写回活动字段）。
+#[derive(Clone, Debug)]
+pub struct MarkdownTab {
+    pub id: u64,
+    pub title: String,
+    /// 自动标题（`md-N`）；手动重命名后清空。
+    pub auto_title: Option<String>,
+    pub pinned: bool,
+    pub path: Option<PathBuf>,
+    pub text: TextEdit,
+    pub saved_text: String,
+    /// 打开/保存时磁盘 mtime（Unix 毫秒）。
+    pub saved_mtime: Option<u64>,
+}
+
+impl MarkdownTab {
+    pub fn dirty(&self) -> bool {
+        self.text.text != self.saved_text
+    }
+}
+
+/// Markdown 大纲条目（ATX 标题，跳过围栏代码块）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarkdownOutlineItem {
+    pub level: u8,
+    pub text: String,
+    /// 0 基源码行号。
+    pub line: usize,
+}
+
+/// Markdown 字数统计（口径与 Tauri `computeStats` 一致：CJK 逐字、拉丁按词、250 词/分钟）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MarkdownStats {
+    pub words: usize,
+    pub chars: usize,
+    pub lines: usize,
+    pub minutes: usize,
+}
+
+/// 文件 mtime（Unix 毫秒）。
+fn file_mtime_ms(path: &Path) -> Option<u64> {
+    std::fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// 从内容派生标签标题：优先首个 Markdown 标题行，否则首个非空行；
+/// 超过 3 个字符才采用，超过 32 字符截断加省略号（对齐 Tauri `deriveMdTitle`）。
+pub fn derive_markdown_title(content: &str) -> Option<String> {
+    const TITLE_MAX: usize = 32;
+    const TITLE_MIN_CHARS: usize = 3;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let hashes = trimmed.chars().take_while(|ch| *ch == '#').count();
+        let candidate = if (1..=6).contains(&hashes) {
+            let rest = &trimmed[hashes..];
+            if rest.starts_with(' ') || rest.starts_with('\t') {
+                rest.trim()
+            } else {
+                trimmed
+            }
+        } else {
+            trimmed
+        };
+        if candidate.is_empty() {
+            continue;
+        }
+        let length = candidate.chars().count();
+        if length <= TITLE_MIN_CHARS {
+            return None;
+        }
+        if length > TITLE_MAX {
+            let mut title: String = candidate.chars().take(TITLE_MAX).collect();
+            title.push('…');
+            return Some(title);
+        }
+        return Some(candidate.to_string());
+    }
+    None
+}
+
+/// Markdown 字数统计（与 Tauri/GPUI 同口径）。
+pub fn compute_markdown_stats(source: &str) -> MarkdownStats {
+    let chars = source.chars().count();
+    let lines = if source.is_empty() {
+        1
+    } else {
+        source.split('\n').count()
+    };
+    if source.trim().is_empty() {
+        return MarkdownStats {
+            words: 0,
+            chars: 0,
+            lines,
+            minutes: 0,
+        };
+    }
+    let cjk = source
+        .chars()
+        .filter(|ch| {
+            matches!(
+                *ch as u32,
+                0x4E00..=0x9FFF | 0x3040..=0x30FF | 0xAC00..=0xD7AF
+            )
+        })
+        .count();
+    let latin = source
+        .chars()
+        .fold((false, 0_usize), |(in_word, count), ch| {
+            let starts = ch.is_ascii_alphanumeric();
+            let continues = starts || matches!(ch, '\'' | '’' | '_' | '-');
+            if !in_word && starts {
+                (true, count + 1)
+            } else if in_word && !continues {
+                (false, count)
+            } else {
+                (in_word, count)
+            }
+        })
+        .1;
+    let words = cjk + latin;
+    let minutes = if words == 0 { 0 } else { words.div_ceil(250) };
+    MarkdownStats {
+        words,
+        chars,
+        lines,
+        minutes,
+    }
+}
+
+/// 扫描源码中的 ATX 标题（跳过围栏代码块），返回大纲条目。
+pub fn markdown_outline(source: &str) -> Vec<MarkdownOutlineItem> {
+    let mut items = Vec::new();
+    let mut fence: Option<String> = None;
+    for (line_no, raw) in source.lines().enumerate() {
+        let trimmed = raw.trim_start();
+        if let Some(marker) = fence.as_deref() {
+            if trimmed.starts_with(marker) && trimmed[marker.len()..].trim().is_empty() {
+                fence = None;
+            }
+            continue;
+        }
+        for marker in ["```", "~~~"] {
+            if trimmed.starts_with(marker) {
+                fence = Some(marker.to_string());
+                break;
+            }
+        }
+        if fence.is_some() {
+            continue;
+        }
+        let hashes = trimmed.chars().take_while(|ch| *ch == '#').count();
+        if !(1..=6).contains(&hashes) {
+            continue;
+        }
+        let rest = &trimmed[hashes..];
+        if !rest.starts_with(' ') && !rest.starts_with('\t') {
+            continue;
+        }
+        let text = rest.trim().trim_end_matches('#').trim();
+        if text.is_empty() {
+            continue;
+        }
+        items.push(MarkdownOutlineItem {
+            level: u8::try_from(hashes).unwrap_or(6),
+            text: text.to_string(),
+            line: line_no,
+        });
+    }
+    items
+}
+
+/// 0 基行号 → 字节偏移。
+pub fn line_start_offset(text: &str, line: usize) -> usize {
+    if line == 0 {
+        return 0;
+    }
+    text.char_indices()
+        .filter(|(_, ch)| *ch == '\n')
+        .nth(line - 1)
+        .map_or(text.len(), |(index, _)| index + 1)
+}
+
+/// 首次使用的示例文档（与 Tauri `getSampleMarkdown` / GPUI 同文）。
+pub const fn markdown_sample(lang: Lang) -> &'static str {
+    match lang {
+        Lang::ZhCn => MARKDOWN_SAMPLE_ZH,
+        Lang::EnUs => MARKDOWN_SAMPLE_EN,
+    }
+}
+
+const MARKDOWN_SAMPLE_ZH: &str = r"# Qraft Markdown 预览
+
+> 参考 Typora 排版设计的增强型预览:代码高亮、数学公式、图表、大纲导航一应俱全。
+
+[toc]
+
+## 基础排版
+
+支持 **加粗**、*斜体*、~~删除线~~、`行内代码`,以及 [链接](https://example.com)。
+上标 x^2^ 与下标 H~2~O 也已就绪。
+
+## 任务列表
+
+- [x] 支持 GFM 任务列表
+- [ ] 待办事项可以勾选展示
+
+## 表格
+
+| 特性     | 状态 | 备注           |
+| -------- | ---- | -------------- |
+| 代码高亮 | ✅   | highlight.js   |
+| 数学公式 | ✅   | KaTeX          |
+| 图表     | ✅   | Mermaid        |
+
+## 代码块
+
+```typescript
+interface User {
+  name: string;
+  age?: number;
+}
+
+const greet = (user: User): string => `Hello, ${user.name}!`;
+```
+
+## 数学公式
+
+行内公式 $E = mc^2$,块级公式:
+
+$$
+\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
+$$
+
+## 图表
+
+```mermaid
+graph LR
+  A[Markdown] --> B{渲染引擎}
+  B --> C[HTML]
+  B --> D[Mermaid SVG]
+```
+
+## 脚注
+
+Qraft 是一个本地优先的开发者工具箱[^1]。
+
+[^1]: 数据完全保存在本地,详见项目 README。
+";
+
+const MARKDOWN_SAMPLE_EN: &str = r"# Qraft Markdown Preview
+
+> An enhanced preview inspired by Typora's layout: code highlighting, math,
+> diagrams and outline navigation out of the box.
+
+[toc]
+
+## Basic formatting
+
+Supports **bold**, *italic*, ~~strikethrough~~, `inline code`,
+and [links](https://example.com). Superscript x^2^ and subscript H~2~O work too.
+
+## Task list
+
+- [x] GFM task lists
+- [ ] Checkboxes toggle in the preview
+
+## Table
+
+| Feature    | Status | Notes        |
+| ---------- | ------ | ------------ |
+| Highlight  | ✅     | highlight.js |
+| Math       | ✅     | KaTeX        |
+| Diagrams   | ✅     | Mermaid      |
+
+## Code block
+
+```typescript
+interface User {
+  name: string;
+  age?: number;
+}
+
+const greet = (user: User): string => `Hello, ${user.name}!`;
+```
+
+## Math
+
+Inline $E = mc^2$ and display:
+
+$$
+\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
+$$
+
+## Diagram
+
+```mermaid
+graph LR
+  A[Markdown] --> B{Renderer}
+  B --> C[HTML]
+  B --> D[Mermaid SVG]
+```
+
+## Footnotes
+
+Qraft is a local-first developer toolbox[^1].
+
+[^1]: All data stays on your device; see the project README.
+";
+
 /// 文件标题：取文件名，无路径时用 `document.pdf`。
 pub fn pdf_title(path: Option<&Path>) -> String {
     path.and_then(Path::file_name).map_or_else(
@@ -621,18 +1009,313 @@ pub fn open_path(app: &mut QraftApp, tool_id: &'static str, path: PathBuf) {
     }
 }
 
-/// 读取 Markdown 文件到输入编辑器。
+/// Markdown 文件名标题（标签显示名）。
+fn markdown_file_title(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || "untitled.md".to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// 分配下一个 Markdown 文档 id。
+fn alloc_markdown_id(state: &mut ToolState) -> u64 {
+    let id = state.markdown_next_id.max(1);
+    state.markdown_next_id = id.saturating_add(1);
+    id
+}
+
+/// 创建空白 Markdown 草稿标签并激活返回下标。
+fn push_markdown_draft(state: &mut ToolState, content: String, saved: String) -> usize {
+    let id = alloc_markdown_id(state);
+    let auto = format!("md-{id}");
+    let title = derive_markdown_title(&content).unwrap_or_else(|| auto.clone());
+    state.markdown_tabs.push(MarkdownTab {
+        id,
+        title,
+        auto_title: Some(auto),
+        pinned: false,
+        path: None,
+        text: TextEdit::new(content),
+        saved_text: saved,
+        saved_mtime: None,
+    });
+    state.markdown_tabs.len() - 1
+}
+
+/// 把活动 Markdown 字段写回当前标签快照。
+fn stash_active_markdown(state: &mut ToolState) {
+    if state.markdown_tabs.is_empty() {
+        let index = push_markdown_draft(state, state.input.text.clone(), state.saved_text.clone());
+        if let Some(tab) = state.markdown_tabs.get_mut(index) {
+            tab.path.clone_from(&state.file);
+            tab.saved_mtime = state.saved_mtime;
+        }
+        state.markdown_active_tab = index;
+        return;
+    }
+    let index = state
+        .markdown_active_tab
+        .min(state.markdown_tabs.len().saturating_sub(1));
+    let text = state.input.clone();
+    let file = state.file.clone();
+    let saved_text = state.saved_text.clone();
+    let saved_mtime = state.saved_mtime;
+    let derived = derive_markdown_title(&text.text);
+    let tab = &mut state.markdown_tabs[index];
+    tab.path = file;
+    tab.text = text;
+    tab.saved_text = saved_text;
+    tab.saved_mtime = saved_mtime;
+    if tab.auto_title.is_some() {
+        if let Some(title) = derived {
+            tab.title = title;
+        } else if let Some(auto) = &tab.auto_title {
+            tab.title.clone_from(auto);
+        }
+    } else if tab.title.is_empty()
+        && let Some(path) = &tab.path
+    {
+        tab.title = markdown_file_title(path);
+    }
+    state.markdown_active_tab = index;
+}
+
+/// 把指定标签快照恢复到活动字段。
+fn restore_markdown_tab(state: &mut ToolState, index: usize) {
+    let Some(tab) = state.markdown_tabs.get(index).cloned() else {
+        return;
+    };
+    state.markdown_active_tab = index;
+    state.file = tab.path;
+    state.input = tab.text;
+    state.saved_text = tab.saved_text;
+    state.saved_mtime = tab.saved_mtime;
+    state.error = None;
+    state.status = None;
+    state.markdown_close_confirm = None;
+    state.markdown_rename = None;
+    state.markdown_active_outline = None;
+}
+
+/// 确保 Markdown 工作区已从 `prefs.json` 水合；首次使用注入示例文档。
+pub fn ensure_markdown_loaded(app: &mut QraftApp) {
+    let lang = app.lang;
+    let state = app.tools.ensure("markdown_editor");
+    if state.markdown_loaded {
+        return;
+    }
+    state.markdown_loaded = true;
+    let prefs = app.prefs.markdown_workspace.clone();
+    state.markdown_view_mode = MarkdownViewMode::from_id(&prefs.view_mode);
+    state.markdown_theme = MarkdownTheme::from_id(&prefs.theme);
+    state.markdown_outline_open = prefs.outline_open;
+    state.markdown_outline_list_open = prefs.outline_list_open;
+    if prefs.docs.is_empty() {
+        let sample = markdown_sample(lang).to_string();
+        let index = push_markdown_draft(state, sample, String::new());
+        restore_markdown_tab(state, index);
+    } else {
+        let mut tabs = Vec::new();
+        let mut next_id = 1_u64;
+        for doc in prefs.docs {
+            let id = if doc.id == 0 { next_id } else { doc.id };
+            next_id = next_id.max(id.saturating_add(1));
+            let path = doc.path.filter(|path| !path.is_empty()).map(PathBuf::from);
+            let saved_text = doc.saved_content.unwrap_or_else(|| doc.content.clone());
+            let title = if doc.title.is_empty() {
+                derive_markdown_title(&doc.content).unwrap_or_else(|| format!("md-{id}"))
+            } else {
+                doc.title
+            };
+            tabs.push(MarkdownTab {
+                id,
+                title,
+                auto_title: doc.auto_title,
+                pinned: doc.pinned,
+                path,
+                text: TextEdit::new(doc.content),
+                saved_text,
+                saved_mtime: doc.mtime_ms,
+            });
+        }
+        state.markdown_tabs = tabs;
+        state.markdown_next_id = next_id;
+        let active = prefs
+            .active_doc_id
+            .and_then(|id| state.markdown_tabs.iter().position(|tab| tab.id == id))
+            .unwrap_or(0);
+        restore_markdown_tab(state, active);
+    }
+}
+
+/// 把当前工作区写入 `prefs.json#markdownWorkspace`（保留其它已发布字段）。
+pub fn persist_markdown_workspace(app: &mut QraftApp) {
+    let snapshot = {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        if !state.markdown_loaded {
+            return;
+        }
+        stash_active_markdown(state);
+        let active_id = state
+            .markdown_tabs
+            .get(state.markdown_active_tab)
+            .map(|tab| tab.id);
+        let docs = state
+            .markdown_tabs
+            .iter()
+            .map(|tab| crate::prefs::MarkdownDocPrefs {
+                id: tab.id,
+                title: tab.title.clone(),
+                auto_title: tab.auto_title.clone(),
+                pinned: tab.pinned,
+                content: tab.text.text.clone(),
+                path: tab.path.as_ref().map(|path| path.display().to_string()),
+                saved_content: tab.path.as_ref().map(|_| tab.saved_text.clone()),
+                mtime_ms: tab.saved_mtime,
+            })
+            .collect();
+        state.markdown_persist_fingerprint = markdown_fingerprint(state);
+        state.markdown_last_persist = Some(std::time::Instant::now());
+        crate::prefs::MarkdownWorkspacePrefs {
+            view_mode: state.markdown_view_mode.id().to_string(),
+            theme: state.markdown_theme.id().to_string(),
+            outline_open: state.markdown_outline_open,
+            outline_list_open: state.markdown_outline_list_open,
+            docs,
+            active_doc_id: active_id,
+        }
+    };
+    app.prefs.markdown_workspace = snapshot;
+    app.prefs.save();
+}
+
+/// 工作区指纹（用于轮询自动持久化的节流比较）。
+fn markdown_fingerprint(state: &ToolState) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    state.markdown_view_mode.id().hash(&mut hasher);
+    state.markdown_theme.id().hash(&mut hasher);
+    state.markdown_outline_open.hash(&mut hasher);
+    state.markdown_outline_list_open.hash(&mut hasher);
+    state.markdown_active_tab.hash(&mut hasher);
+    let active = state
+        .markdown_active_tab
+        .min(state.markdown_tabs.len().saturating_sub(1));
+    for (index, tab) in state.markdown_tabs.iter().enumerate() {
+        let text = if index == active {
+            state.input.text.as_str()
+        } else {
+            tab.text.text.as_str()
+        };
+        tab.id.hash(&mut hasher);
+        tab.title.hash(&mut hasher);
+        tab.pinned.hash(&mut hasher);
+        tab.path.hash(&mut hasher);
+        text.hash(&mut hasher);
+        tab.saved_text.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// 每帧轮询：Markdown 工作区有未落盘改动时按 800ms 节流写盘。
+pub fn poll_markdown_autosave(app: &mut QraftApp) -> bool {
+    // 无头场景（--snap/--tree）只读渲染，不把临时场景写入真实偏好。
+    if rune::is_headless() {
+        return false;
+    }
+    let now = std::time::Instant::now();
+    let dirty = {
+        let Some(state) = app.tools.get("markdown_editor") else {
+            return false;
+        };
+        if !state.markdown_loaded {
+            return false;
+        }
+        if state
+            .markdown_last_persist
+            .is_some_and(|last| now.duration_since(last) < std::time::Duration::from_millis(800))
+        {
+            return false;
+        }
+        markdown_fingerprint(state) != state.markdown_persist_fingerprint
+    };
+    if !dirty {
+        return false;
+    }
+    persist_markdown_workspace(app);
+    true
+}
+
+/// 活动标签的显示标题（活动标签按当前正文实时派生自动标题）。
+pub fn markdown_tab_display_title(state: &ToolState, index: usize) -> String {
+    let Some(tab) = state.markdown_tabs.get(index) else {
+        return "untitled.md".to_string();
+    };
+    if index
+        == state
+            .markdown_active_tab
+            .min(state.markdown_tabs.len().saturating_sub(1))
+        && tab.auto_title.is_some()
+    {
+        return derive_markdown_title(&state.input.text)
+            .or_else(|| tab.auto_title.clone())
+            .unwrap_or_else(|| tab.title.clone());
+    }
+    tab.title.clone()
+}
+
+/// 标签显示顺序：固定标签在前，其余按创建顺序。
+pub fn markdown_display_order(state: &ToolState) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..state.markdown_tabs.len()).collect();
+    order.sort_by_key(|index| (!state.markdown_tabs[*index].pinned, *index));
+    order
+}
+
+/// 读取 Markdown 文件到输入编辑器（多文档标签；同路径复用刷新）。
 pub fn open_markdown(app: &mut QraftApp, path: PathBuf) {
+    ensure_markdown_loaded(app);
     match std::fs::read_to_string(&path) {
         Ok(text) => {
-            let mtime = file_mtime(&path);
-            let state = app.tools.ensure("markdown_editor");
-            state.file = Some(path);
-            state.input = TextEdit::new(text.clone());
-            state.saved_text = text;
-            state.saved_mtime = mtime;
-            state.error = None;
-            state.status = None;
+            let mtime = file_mtime_ms(&path);
+            let title = markdown_file_title(&path);
+            {
+                let state = app.tools.ensure("markdown_editor");
+                stash_active_markdown(state);
+                let existing = state.markdown_tabs.iter().position(|tab| {
+                    tab.path
+                        .as_deref()
+                        .is_some_and(|open| same_pdf_path(open, &path))
+                });
+                let pinned = existing.is_some_and(|index| state.markdown_tabs[index].pinned);
+                let id = if let Some(index) = existing {
+                    state.markdown_tabs[index].id
+                } else {
+                    alloc_markdown_id(state)
+                };
+                let tab = MarkdownTab {
+                    id,
+                    title,
+                    auto_title: None,
+                    pinned,
+                    path: Some(path),
+                    text: TextEdit::new(text.clone()),
+                    saved_text: text,
+                    saved_mtime: mtime,
+                };
+                let index = if let Some(index) = existing {
+                    state.markdown_tabs[index] = tab;
+                    index
+                } else {
+                    state.markdown_tabs.push(tab);
+                    state.markdown_tabs.len() - 1
+                };
+                restore_markdown_tab(state, index);
+                state.error = None;
+                state.status = None;
+            }
+            persist_markdown_workspace(app);
         }
         Err(error) => {
             let lang = app.lang;
@@ -646,11 +1329,24 @@ pub fn open_markdown(app: &mut QraftApp, path: PathBuf) {
     }
 }
 
-/// Markdown 是否有未保存更改。
+/// Markdown 是否有未保存更改（任意标签；包含尚未写回标签的活动正文）。
 pub fn markdown_dirty(app: &QraftApp) -> bool {
-    app.tools
-        .get("markdown_editor")
-        .is_some_and(|state| state.input.text != state.saved_text)
+    let Some(state) = app.tools.get("markdown_editor") else {
+        return false;
+    };
+    if state.markdown_tabs.is_empty() {
+        return state.input.text != state.saved_text;
+    }
+    let active = state
+        .markdown_active_tab
+        .min(state.markdown_tabs.len().saturating_sub(1));
+    state.markdown_tabs.iter().enumerate().any(|(index, tab)| {
+        if index == active {
+            state.input.text != state.saved_text
+        } else {
+            tab.dirty()
+        }
+    })
 }
 
 /// 放弃 Markdown 草稿并关闭窗口。
@@ -668,10 +1364,315 @@ pub fn cancel_markdown_close(app: &mut QraftApp) {
     app.close_requested = false;
 }
 
-fn file_mtime(path: &Path) -> Option<std::time::SystemTime> {
-    std::fs::metadata(path)
-        .and_then(|metadata| metadata.modified())
-        .ok()
+/// 新建空白 Markdown 文档标签（不再清空当前标签）。
+pub fn new_markdown(app: &mut QraftApp) {
+    ensure_markdown_loaded(app);
+    {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        stash_active_markdown(state);
+        let index = push_markdown_draft(state, String::new(), String::new());
+        restore_markdown_tab(state, index);
+    }
+    persist_markdown_workspace(app);
+}
+
+/// 切换 Markdown 标签：保存当前快照并恢复目标标签。
+pub fn switch_markdown_tab(app: &mut QraftApp, index: usize) {
+    let switched = {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        if index >= state.markdown_tabs.len() {
+            return;
+        }
+        let active = state
+            .markdown_active_tab
+            .min(state.markdown_tabs.len().saturating_sub(1));
+        if index == active {
+            return;
+        }
+        stash_active_markdown(state);
+        restore_markdown_tab(state, index);
+        true
+    };
+    if switched {
+        persist_markdown_workspace(app);
+    }
+}
+
+/// 循环切换 Markdown 标签（Ctrl+Tab / Ctrl+Shift+Tab）；返回新标签下标。
+pub fn cycle_markdown_tab(app: &mut QraftApp, forward: bool) -> Option<usize> {
+    let order = {
+        let state = app.tools.get("markdown_editor")?;
+        let order = markdown_display_order(state);
+        if order.len() < 2 {
+            return None;
+        }
+        let active = state
+            .markdown_active_tab
+            .min(state.markdown_tabs.len().saturating_sub(1));
+        let position = order.iter().position(|index| *index == active)?;
+        let next = if forward {
+            (position + 1) % order.len()
+        } else {
+            (position + order.len() - 1) % order.len()
+        };
+        order[next]
+    };
+    switch_markdown_tab(app, order);
+    Some(order)
+}
+
+/// 请求关闭 Markdown 标签：固定或脏标签弹确认条，干净标签直接关闭。
+pub fn request_close_markdown_tab(app: &mut QraftApp, index: usize) {
+    ensure_markdown_loaded(app);
+    let Some(state) = app.tools.get_mut("markdown_editor") else {
+        return;
+    };
+    if index >= state.markdown_tabs.len() {
+        return;
+    }
+    stash_active_markdown(state);
+    let active = state
+        .markdown_active_tab
+        .min(state.markdown_tabs.len().saturating_sub(1));
+    if index != active {
+        restore_markdown_tab(state, index);
+        stash_active_markdown(state);
+        restore_markdown_tab(state, active);
+    }
+    let pinned = state.markdown_tabs[index].pinned;
+    let dirty = state.markdown_tabs[index].dirty();
+    if pinned || dirty {
+        state.markdown_close_confirm = Some(index);
+        state.markdown_rename = None;
+        return;
+    }
+    close_markdown_tab_now(app, index);
+}
+
+/// 实际移除标签；移除最后一个后补一个空白草稿。
+fn close_markdown_tab_now(app: &mut QraftApp, index: usize) {
+    {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        if index >= state.markdown_tabs.len() {
+            return;
+        }
+        stash_active_markdown(state);
+        let active = state
+            .markdown_active_tab
+            .min(state.markdown_tabs.len().saturating_sub(1));
+        let was_active = index == active;
+        state.markdown_tabs.remove(index);
+        state.markdown_close_confirm = None;
+        state.markdown_rename = None;
+        if state.markdown_tabs.is_empty() {
+            let blank = push_markdown_draft(state, String::new(), String::new());
+            restore_markdown_tab(state, blank);
+        } else if was_active {
+            let next = index.min(state.markdown_tabs.len() - 1);
+            restore_markdown_tab(state, next);
+        } else if index < active {
+            state.markdown_active_tab = active.saturating_sub(1);
+        }
+        state.markdown_loaded = true;
+    }
+    persist_markdown_workspace(app);
+}
+
+/// 取消关闭标签确认。
+pub fn cancel_markdown_tab_close(app: &mut QraftApp) {
+    if let Some(state) = app.tools.get_mut("markdown_editor") {
+        state.markdown_close_confirm = None;
+    }
+}
+
+/// 确认关闭：「不保存」或固定标签「关闭」直接移除标签。
+pub fn discard_markdown_close_tab(app: &mut QraftApp) {
+    let index = app
+        .tools
+        .get_mut("markdown_editor")
+        .and_then(|state| state.markdown_close_confirm.take());
+    if let Some(index) = index {
+        close_markdown_tab_now(app, index);
+    }
+}
+
+/// 确认关闭：「保存并关闭」先写盘（无路径时弹另存为），成功后收起标签。
+pub fn save_and_close_markdown_tab(app: &mut QraftApp, tx: &mut Tx) {
+    ensure_markdown_loaded(app);
+    let ready = {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        let Some(index) = state.markdown_close_confirm.take() else {
+            return;
+        };
+        if index >= state.markdown_tabs.len() {
+            return;
+        }
+        stash_active_markdown(state);
+        if state.markdown_tabs[index].pinned {
+            return;
+        }
+        let active = state
+            .markdown_active_tab
+            .min(state.markdown_tabs.len().saturating_sub(1));
+        if index != active {
+            restore_markdown_tab(state, index);
+        }
+        let id = state.markdown_tabs[index].id;
+        state.markdown_close_after_save = Some(id);
+        true
+    };
+    if ready {
+        save_markdown(app, tx, false);
+    }
+}
+
+/// 关闭 Markdown 当前文档（标题栏菜单/快捷键）：等价于请求关闭活动标签。
+pub fn close_markdown(app: &mut QraftApp) {
+    ensure_markdown_loaded(app);
+    let index = app
+        .tools
+        .get("markdown_editor")
+        .map_or(0, |state| state.markdown_active_tab);
+    request_close_markdown_tab(app, index);
+}
+
+/// 清空当前 Markdown 文档正文（Ctrl+L），保留标签与其它文档。
+pub fn clear_markdown_active(app: &mut QraftApp) {
+    {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        let index = state
+            .markdown_active_tab
+            .min(state.markdown_tabs.len().saturating_sub(1));
+        state.input = TextEdit::new("");
+        state.file = None;
+        state.saved_text.clear();
+        state.saved_mtime = None;
+        state.error = None;
+        state.status = None;
+        state.markdown_active_outline = None;
+        if let Some(tab) = state.markdown_tabs.get_mut(index) {
+            tab.path = None;
+            tab.saved_text.clear();
+            tab.saved_mtime = None;
+            tab.text = TextEdit::new("");
+            if tab.auto_title.is_none() {
+                tab.auto_title = Some(format!("md-{}", tab.id));
+            }
+            tab.title = tab.auto_title.clone().unwrap_or_else(|| tab.title.clone());
+        }
+    }
+    persist_markdown_workspace(app);
+}
+
+/// 切换固定状态；固定标签排序到最前。
+pub fn toggle_markdown_pin(app: &mut QraftApp, index: usize) {
+    {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        if index >= state.markdown_tabs.len() {
+            return;
+        }
+        stash_active_markdown(state);
+        state.markdown_tabs[index].pinned = !state.markdown_tabs[index].pinned;
+    }
+    persist_markdown_workspace(app);
+}
+
+/// 打开标签重命名输入条。
+pub fn start_markdown_rename(app: &mut QraftApp, index: usize) {
+    let Some(state) = app.tools.get_mut("markdown_editor") else {
+        return;
+    };
+    if index >= state.markdown_tabs.len() {
+        return;
+    }
+    let title = markdown_tab_display_title(state, index);
+    state.markdown_close_confirm = None;
+    state.markdown_rename = Some((index, TextEdit::new(title)));
+}
+
+/// 确认重命名：写入手动标题并清除自动命名标记。
+pub fn confirm_markdown_rename(app: &mut QraftApp) {
+    {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        let Some((index, edit)) = state.markdown_rename.take() else {
+            return;
+        };
+        let title = edit.text.trim().to_string();
+        if !title.is_empty()
+            && let Some(tab) = state.markdown_tabs.get_mut(index)
+        {
+            tab.title = title;
+            tab.auto_title = None;
+        }
+    }
+    persist_markdown_workspace(app);
+}
+
+/// 取消重命名。
+pub fn cancel_markdown_rename(app: &mut QraftApp) {
+    if let Some(state) = app.tools.get_mut("markdown_editor") {
+        state.markdown_rename = None;
+    }
+}
+
+/// 设置主区视图模式并持久化。
+pub fn set_markdown_view_mode(app: &mut QraftApp, mode: MarkdownViewMode) {
+    if let Some(state) = app.tools.get_mut("markdown_editor") {
+        state.markdown_view_mode = mode;
+    }
+    persist_markdown_workspace(app);
+}
+
+/// 设置预览排版主题并持久化。
+pub fn set_markdown_theme(app: &mut QraftApp, theme: MarkdownTheme) {
+    if let Some(state) = app.tools.get_mut("markdown_editor") {
+        state.markdown_theme = theme;
+    }
+    persist_markdown_workspace(app);
+}
+
+/// 切换大纲栏显隐并持久化。
+pub fn toggle_markdown_outline(app: &mut QraftApp) {
+    if let Some(state) = app.tools.get_mut("markdown_editor") {
+        state.markdown_outline_open = !state.markdown_outline_open;
+    }
+    persist_markdown_workspace(app);
+}
+
+/// 切换大纲列表折叠状态并持久化。
+pub fn toggle_markdown_outline_list(app: &mut QraftApp) {
+    if let Some(state) = app.tools.get_mut("markdown_editor") {
+        state.markdown_outline_list_open = !state.markdown_outline_list_open;
+    }
+    persist_markdown_workspace(app);
+}
+
+/// 点击大纲项：源码光标跳到标题行并记录当前章节。
+pub fn jump_markdown_outline(app: &mut QraftApp, index: usize) {
+    let Some(state) = app.tools.get_mut("markdown_editor") else {
+        return;
+    };
+    let items = markdown_outline(&state.input.text);
+    let Some(item) = items.get(index) else {
+        return;
+    };
+    let offset = line_start_offset(&state.input.text, item.line);
+    state.input.set_selection(offset, offset);
+    state.markdown_active_outline = Some(index);
 }
 
 /// 后台读取并解析 PDF / Office 文件。
@@ -1858,6 +2859,44 @@ pub fn copy_markdown(app: &mut QraftApp, tx: &mut Tx) {
     app.copy_with_toast(tx, &text, label);
 }
 
+/// 复制 Markdown 富文本（plain 去标签文本 + HTML 片段）。
+pub fn copy_markdown_rich(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("markdown_editor") else {
+        return;
+    };
+    if state.input.text.trim().is_empty() {
+        return;
+    }
+    let html = markdown_html_fragment(&state.input.text);
+    if html.trim().is_empty() {
+        return;
+    }
+    let plain = html_to_plain(&html);
+    tx.copy_rich(rune::ClipboardContent::new(plain).with_html(html));
+    app.notify(
+        bi(app.lang, "已复制富文本", "Rich text copied").to_string(),
+        bi(
+            app.lang,
+            "可直接粘贴到富文本编辑器",
+            "Paste into any rich-text editor",
+        )
+        .to_string(),
+    );
+}
+
+/// 复制 Markdown 渲染后的 HTML 源码（纯文本）。
+pub fn copy_markdown_html_source(app: &mut QraftApp, tx: &mut Tx) {
+    let Some(state) = app.tools.get("markdown_editor") else {
+        return;
+    };
+    if state.input.text.trim().is_empty() {
+        return;
+    }
+    let html = markdown_html_fragment(&state.input.text);
+    let label = bi(app.lang, "HTML 源码", "HTML source").to_string();
+    app.copy_with_toast(tx, &html, label);
+}
+
 fn page_text_from_state(state: &ToolState) -> String {
     let Some(LoadedDocument::Pdf(doc)) = state.document.as_ref() else {
         return String::new();
@@ -2290,18 +3329,62 @@ pub fn export_office(app: &mut QraftApp, tx: &mut Tx) {
     });
 }
 
+/// Markdown 渲染为 HTML 片段（表格/删除线/任务列表/脚注开启；内联 HTML 先按白名单转换）。
+fn markdown_html_fragment(source: &str) -> String {
+    let converted = crate::logic::html::inline_html_to_markdown(source);
+    let mut options = pulldown_cmark::Options::empty();
+    options.insert(pulldown_cmark::Options::ENABLE_TABLES);
+    options.insert(pulldown_cmark::Options::ENABLE_STRIKETHROUGH);
+    options.insert(pulldown_cmark::Options::ENABLE_TASKLISTS);
+    options.insert(pulldown_cmark::Options::ENABLE_FOOTNOTES);
+    let parser = pulldown_cmark::Parser::new_ext(&converted, options);
+    let mut html = String::with_capacity(source.len() + 256);
+    pulldown_cmark::html::push_html(&mut html, parser);
+    html
+}
+
+/// 去除 HTML 标签的纯文本近似（剪贴板 plain 部分，对齐 Tauri `writeClipboardRichText`）。
+fn html_to_plain(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                if !out.ends_with(' ') {
+                    out.push(' ');
+                }
+            }
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// 保存 Markdown；无路径或「另存为」时先弹保存对话框。
 pub fn save_markdown(app: &mut QraftApp, tx: &mut Tx, save_as: bool) {
-    let Some(state) = app.tools.get("markdown_editor") else {
-        return;
+    ensure_markdown_loaded(app);
+    let target = {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        stash_active_markdown(state);
+        let index = state
+            .markdown_active_tab
+            .min(state.markdown_tabs.len().saturating_sub(1));
+        let Some(tab) = state.markdown_tabs.get(index) else {
+            return;
+        };
+        (tab.id, state.input.text.clone(), tab.path.clone())
     };
-    let text = state.input.text.clone();
-    let current = state.file.clone();
+    let (tab_id, text, current) = target;
     if !save_as && let Some(path) = current {
-        write_markdown(app, path, text);
+        let _ = write_markdown_file(app, path, text, tab_id, tx);
         return;
     }
-    let default_name = state.file.as_ref().map_or_else(
+    let default_name = current.as_ref().map_or_else(
         || "untitled.md".to_string(),
         |path| {
             path.file_name().map_or_else(
@@ -2316,115 +3399,235 @@ pub fn save_markdown(app: &mut QraftApp, tx: &mut Tx, save_as: bool) {
         ..FileDialogOptions::default()
     }
     .filter("Markdown", MARKDOWN_EXTENSIONS);
-    tx.save_file(options, move |app: &mut QraftApp, result, _tx| {
+    tx.save_file(options, move |app: &mut QraftApp, result, tx| {
         let Ok(Some(path)) = result else {
+            if let Some(state) = app.tools.get_mut("markdown_editor") {
+                state.markdown_close_after_save = None;
+            }
             return;
         };
-        write_markdown(app, path, text);
+        let _ = write_markdown_file(app, path, text, tab_id, tx);
     });
 }
 
-fn write_markdown(app: &mut QraftApp, path: PathBuf, text: String) {
+/// 写入指定标签对应的磁盘文件；成功后处理「保存并关闭」或窗口关闭后续。
+fn write_markdown_file(
+    app: &mut QraftApp,
+    path: PathBuf,
+    text: String,
+    tab_id: u64,
+    tx: &mut Tx,
+) -> bool {
     let lang = app.lang;
     let display = path.display().to_string();
+    let Some(tab_index) = app
+        .tools
+        .get("markdown_editor")
+        .and_then(|state| state.markdown_tabs.iter().position(|tab| tab.id == tab_id))
+    else {
+        return false;
+    };
 
     // 保存前校验磁盘 mtime：外部改写时拒绝覆盖，避免静默丢别人的改动。
     let conflict = {
         let Some(state) = app.tools.get("markdown_editor") else {
-            return;
+            return false;
         };
+        let tab = &state.markdown_tabs[tab_index];
         path.exists()
-            && state.saved_mtime.is_some_and(|expected| {
-                file_mtime(&path).is_some_and(|current| current != expected)
+            && tab.saved_mtime.is_some_and(|expected| {
+                file_mtime_ms(&path).is_some_and(|current| current != expected)
             })
-            && std::fs::read_to_string(&path).is_ok_and(|disk| disk != state.saved_text)
+            && std::fs::read_to_string(&path).is_ok_and(|disk| disk != tab.saved_text)
     };
     if conflict {
         if let Some(state) = app.tools.get_mut("markdown_editor") {
-            state.error = Some(bi(
-                lang,
-                "文件已在磁盘上修改，保存已取消；请重新打开文件载入最新内容",
-                "File changed on disk; save cancelled. Reopen the file to load the latest content.",
-            )
-            .to_string());
+            state.error = Some(
+                bi(
+                    lang,
+                    "文件已在磁盘上修改，保存已取消；请重新打开文件载入最新内容",
+                    "File changed on disk; save cancelled. Reopen the file to load the latest content.",
+                )
+                .to_string(),
+            );
+            state.markdown_close_after_save = None;
         }
         app.markdown_close_pending = false;
         app.close_requested = false;
-        return;
+        return false;
     }
 
-    let outcome = {
+    let written = std::fs::write(&path, &text);
+    let saved = {
         let Some(state) = app.tools.get_mut("markdown_editor") else {
-            return;
+            return false;
         };
-        match std::fs::write(&path, &text) {
+        match written {
             Ok(()) => {
-                let mtime = file_mtime(&path);
-                state.file = Some(path);
-                state.saved_text = text;
-                state.saved_mtime = mtime;
-                state.error = None;
-                Ok(())
+                let mtime = file_mtime_ms(&path);
+                let title = markdown_file_title(&path);
+                let active = state
+                    .markdown_active_tab
+                    .min(state.markdown_tabs.len().saturating_sub(1));
+                {
+                    let tab = &mut state.markdown_tabs[tab_index];
+                    tab.path = Some(path.clone());
+                    tab.saved_text.clone_from(&text);
+                    tab.saved_mtime = mtime;
+                    tab.title = title;
+                    tab.auto_title = None;
+                }
+                if tab_index == active {
+                    state.file = Some(path);
+                    state.saved_text = text;
+                    state.saved_mtime = mtime;
+                    state.error = None;
+                }
+                true
             }
             Err(error) => {
                 state.error = Some(format!("{}: {error}", bi(lang, "保存失败", "Save failed")));
-                Err(error.to_string())
+                state.markdown_close_after_save = None;
+                false
             }
         }
     };
-    match outcome {
-        Ok(()) => {
-            app.notify(bi(lang, "已保存", "Saved").to_string(), display);
-            if app.markdown_close_pending {
-                crate::tools::documents::discard_markdown_close(app);
-            }
+    if !saved {
+        return false;
+    }
+    app.notify(bi(lang, "已保存", "Saved").to_string(), display);
+    persist_markdown_workspace(app);
+
+    let close_tab = app.tools.get_mut("markdown_editor").and_then(|state| {
+        if state.markdown_close_after_save == Some(tab_id) {
+            state.markdown_close_after_save = None;
+            Some(tab_id)
+        } else {
+            None
         }
-        Err(error) => app.notify_error(bi(lang, "保存失败", "Save failed").to_string(), error),
+    });
+    if let Some(id) = close_tab {
+        if let Some(index) = app
+            .tools
+            .get("markdown_editor")
+            .and_then(|state| state.markdown_tabs.iter().position(|tab| tab.id == id))
+        {
+            close_markdown_tab_now(app, index);
+        }
+    } else if app.markdown_close_pending {
+        continue_markdown_close_save(app, tx);
+    }
+    true
+}
+
+/// 保存全部有路径的脏 Markdown 标签（Ctrl+Shift+S）；未命名草稿不弹另存为。
+pub fn save_all_markdown(app: &mut QraftApp, tx: &mut Tx) {
+    ensure_markdown_loaded(app);
+    let path_tabs: Vec<(u64, PathBuf, String)> = {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        stash_active_markdown(state);
+        state
+            .markdown_tabs
+            .iter()
+            .filter_map(|tab| {
+                if !tab.dirty() {
+                    return None;
+                }
+                let path = tab.path.clone()?;
+                Some((tab.id, path, tab.text.text.clone()))
+            })
+            .collect()
+    };
+    let pending = app.markdown_close_pending;
+    app.markdown_close_pending = false;
+    let mut saved_count = 0_usize;
+    for (id, path, text) in path_tabs {
+        if write_markdown_file(app, path, text, id, tx) {
+            saved_count += 1;
+        } else {
+            app.markdown_close_pending = pending;
+            return;
+        }
+    }
+    app.markdown_close_pending = pending;
+    if saved_count > 0 {
+        app.notify(
+            bi(app.lang, "已保存全部", "Saved all").to_string(),
+            format!("{} {}", saved_count, bi(app.lang, "个文档", "documents")),
+        );
     }
 }
 
-/// 新建 Markdown 文档；有未保存修改时拒绝清空，避免静默丢稿。
-pub fn new_markdown(app: &mut QraftApp) {
-    if markdown_dirty(app) {
-        app.notify_error(
-            bi(app.lang, "有未保存的修改", "Unsaved changes").to_string(),
-            bi(
-                app.lang,
-                "请先保存或另存为，再新建文档",
-                "Save or Save As before creating a new document",
-            )
-            .to_string(),
-        );
+/// 窗口关闭流程：为未绑定路径的脏标签逐个弹另存为；全部保存后关闭窗口。
+pub fn continue_markdown_close_save(app: &mut QraftApp, tx: &mut Tx) {
+    ensure_markdown_loaded(app);
+    let target = {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            return;
+        };
+        stash_active_markdown(state);
+        (0..state.markdown_tabs.len()).find(|index| {
+            let tab = &state.markdown_tabs[*index];
+            tab.dirty() && tab.path.is_none()
+        })
+    };
+    let Some(index) = target else {
+        discard_markdown_close(app);
         return;
+    };
+    let active = app
+        .tools
+        .get("markdown_editor")
+        .map_or(index, |state| state.markdown_active_tab);
+    if active != index {
+        switch_markdown_tab(app, index);
     }
-    if let Some(state) = app.tools.get_mut("markdown_editor") {
-        state.input = TextEdit::new("");
-        state.output = TextEdit::new("");
-        state.output_text.clear();
-        state.file = None;
-        state.saved_text.clear();
-        state.saved_mtime = None;
-        state.error = None;
-        state.status = None;
-    }
+    save_markdown(app, tx, true);
 }
 
-/// 关闭 Markdown 文档：有未保存修改时拒绝，否则清空并回到欢迎页。
-pub fn close_markdown(app: &mut QraftApp) {
-    if markdown_dirty(app) {
-        app.notify_error(
-            bi(app.lang, "有未保存的修改", "Unsaved changes").to_string(),
-            bi(
-                app.lang,
-                "请先保存或另存为，再关闭文档",
-                "Save or Save As before closing the document",
-            )
-            .to_string(),
-        );
-        return;
+/// 窗口关闭「保存并关闭」：先保存全部有路径的脏标签，再逐个另存为未命名草稿。
+pub fn save_all_markdown_and_close(app: &mut QraftApp, tx: &mut Tx) {
+    ensure_markdown_loaded(app);
+    let path_tabs: Vec<(u64, PathBuf, String)> = {
+        let Some(state) = app.tools.get_mut("markdown_editor") else {
+            discard_markdown_close(app);
+            return;
+        };
+        stash_active_markdown(state);
+        state
+            .markdown_tabs
+            .iter()
+            .filter_map(|tab| {
+                if !tab.dirty() {
+                    return None;
+                }
+                let path = tab.path.clone()?;
+                Some((tab.id, path, tab.text.text.clone()))
+            })
+            .collect()
+    };
+    let pending = app.markdown_close_pending;
+    app.markdown_close_pending = false;
+    for (id, path, text) in path_tabs {
+        if !write_markdown_file(app, path, text, id, tx) {
+            app.markdown_close_pending = pending;
+            return;
+        }
     }
-    new_markdown(app);
-    app.open_page(crate::app::Page::Welcome);
+    app.markdown_close_pending = pending;
+    let has_untitled = app.tools.get("markdown_editor").is_some_and(|state| {
+        state
+            .markdown_tabs
+            .iter()
+            .any(|tab| tab.dirty() && tab.path.is_none())
+    });
+    if has_untitled {
+        continue_markdown_close_save(app, tx);
+    } else {
+        discard_markdown_close(app);
+    }
 }
 
 /// 导出 Markdown 为独立 HTML 文件（表格/删除线/任务列表/脚注开启）。
@@ -2443,14 +3646,7 @@ pub fn export_markdown_html(app: &mut QraftApp, tx: &mut Tx) {
             ) + ".html"
         },
     );
-    let mut options = pulldown_cmark::Options::empty();
-    options.insert(pulldown_cmark::Options::ENABLE_TABLES);
-    options.insert(pulldown_cmark::Options::ENABLE_STRIKETHROUGH);
-    options.insert(pulldown_cmark::Options::ENABLE_TASKLISTS);
-    options.insert(pulldown_cmark::Options::ENABLE_FOOTNOTES);
-    let parser = pulldown_cmark::Parser::new_ext(&source, options);
-    let mut body = String::with_capacity(source.len() + 256);
-    pulldown_cmark::html::push_html(&mut body, parser);
+    let body = markdown_html_fragment(&source);
     let html = format!(
         "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>\nbody{{max-width:860px;margin:2rem auto;padding:0 1rem;font:16px/1.7 system-ui,sans-serif;color:#1f2328;}}\npre{{overflow:auto;padding:1rem;background:#f6f8fa;border-radius:6px;}}\ncode{{font-family:ui-monospace,Consolas,monospace;}}\ntable{{border-collapse:collapse;}}td,th{{border:1px solid #d0d7de;padding:.35rem .6rem;}}\nblockquote{{margin:0;padding-left:1rem;border-left:4px solid #d0d7de;color:#57606a;}}\n</style>\n</head>\n<body>\n{body}</body>\n</html>\n",
         title = default_name.trim_end_matches(".html"),
@@ -3276,5 +4472,199 @@ mod tests {
                 .and_then(|state| state.cell_edit)
                 .is_some()
         );
+    }
+
+    fn markdown_app() -> (QraftApp, crate::prefs::TempDataDir) {
+        let dir = crate::prefs::TempDataDir::new("md");
+        crate::prefs::set_test_data_dir(dir.path().to_path_buf());
+        let app = QraftApp {
+            prefs: crate::prefs::Prefs::default(),
+            ..QraftApp::default()
+        };
+        (app, dir)
+    }
+
+    #[test]
+    fn markdown_tabs_create_switch_pin_and_close() {
+        let (mut app, _dir) = markdown_app();
+        app.open_tool("markdown_editor");
+        {
+            let state = app.tool_state("markdown_editor");
+            assert_eq!(state.markdown_tabs.len(), 1);
+            assert!(state.input.text.contains("Qraft Markdown"));
+            assert!(state.markdown_tabs[0].dirty(), "示例文档默认未保存");
+        }
+        new_markdown(&mut app);
+        assert_eq!(app.tool_state("markdown_editor").markdown_tabs.len(), 2);
+        app.tool_state("markdown_editor").input = TextEdit::new("# Second");
+        switch_markdown_tab(&mut app, 0);
+        assert!(
+            app.tool_state("markdown_editor")
+                .input
+                .text
+                .starts_with("# Qraft Markdown")
+        );
+        toggle_markdown_pin(&mut app, 1);
+        assert_eq!(
+            markdown_display_order(app.tool_state("markdown_editor"))[0],
+            1
+        );
+        assert_eq!(cycle_markdown_tab(&mut app, true), Some(1));
+        assert_eq!(app.tool_state("markdown_editor").markdown_active_tab, 1);
+        assert!(
+            app.tool_state("markdown_editor")
+                .input
+                .text
+                .contains("Second")
+        );
+        request_close_markdown_tab(&mut app, 1);
+        assert_eq!(
+            app.tool_state("markdown_editor").markdown_close_confirm,
+            Some(1)
+        );
+        discard_markdown_close_tab(&mut app);
+        assert_eq!(app.tool_state("markdown_editor").markdown_tabs.len(), 1);
+        assert_eq!(app.tool_state("markdown_editor").markdown_active_tab, 0);
+        assert!(
+            app.tool_state("markdown_editor")
+                .input
+                .text
+                .starts_with("# Qraft Markdown")
+        );
+    }
+
+    #[test]
+    fn markdown_open_reuses_same_path_and_saves_before_close() {
+        let (mut app, dir) = markdown_app();
+        let path = dir.path().join("note.md");
+        std::fs::write(&path, "# File\n\nhello\n").expect("write md");
+        open_markdown(&mut app, path.clone());
+        {
+            let state = app.tool_state("markdown_editor");
+            assert_eq!(state.markdown_tabs.len(), 2, "示例文档 + 打开文件");
+            assert_eq!(state.file.as_deref(), Some(path.as_path()));
+            assert_eq!(
+                state.markdown_tabs[state.markdown_active_tab].title,
+                "note.md"
+            );
+            assert!(!state.markdown_tabs[state.markdown_active_tab].dirty());
+        }
+        app.tool_state("markdown_editor").input = TextEdit::new("# File\n\nchanged\n");
+        assert!(markdown_dirty(&app));
+
+        std::fs::write(&path, "# File\n\nrefreshed\n").expect("rewrite md");
+        open_markdown(&mut app, path.clone());
+        {
+            let state = app.tool_state("markdown_editor");
+            assert_eq!(state.markdown_tabs.len(), 2, "同路径复用标签");
+            assert_eq!(state.input.text, "# File\n\nrefreshed\n");
+        }
+
+        app.tool_state("markdown_editor").input = TextEdit::new("updated");
+        let active = app.tool_state("markdown_editor").markdown_active_tab;
+        request_close_markdown_tab(&mut app, active);
+        assert!(
+            app.tool_state("markdown_editor")
+                .markdown_close_confirm
+                .is_some()
+        );
+        let mut tx = Tx::default();
+        save_and_close_markdown_tab(&mut app, &mut tx);
+        assert_eq!(std::fs::read_to_string(&path).expect("read md"), "updated");
+        assert_eq!(app.tool_state("markdown_editor").markdown_tabs.len(), 1);
+        assert_eq!(app.tool_state("markdown_editor").file, None);
+    }
+
+    #[test]
+    fn markdown_outline_title_and_stats() {
+        let source = "# Top\n\n```rust\n## not heading\n```\n\n## Sub\n### Deep\n";
+        let outline = markdown_outline(source);
+        assert_eq!(outline.len(), 3);
+        assert_eq!(
+            (outline[0].level, outline[0].text.as_str(), outline[0].line),
+            (1, "Top", 0)
+        );
+        assert_eq!(
+            (outline[1].level, outline[1].text.as_str(), outline[1].line),
+            (2, "Sub", 6)
+        );
+        assert_eq!(outline[2].line, 7);
+        assert_eq!(
+            derive_markdown_title("# Abc def\n"),
+            Some("Abc def".to_string())
+        );
+        assert_eq!(
+            derive_markdown_title("second line\nmore"),
+            Some("second line".to_string())
+        );
+        assert_eq!(derive_markdown_title("ab\nsecond line"), None);
+        assert_eq!(derive_markdown_title(""), None);
+        let stats = compute_markdown_stats("你好 world\n");
+        assert_eq!(stats.words, 3);
+        assert_eq!(stats.chars, 9);
+        assert_eq!(stats.lines, 2);
+        assert_eq!(stats.minutes, 1);
+    }
+
+    #[test]
+    fn markdown_workspace_hydrates_and_persists() {
+        let (mut app, _dir) = markdown_app();
+        app.prefs.markdown_workspace = crate::prefs::MarkdownWorkspacePrefs {
+            view_mode: "preview".to_string(),
+            theme: "night".to_string(),
+            outline_open: false,
+            outline_list_open: true,
+            docs: vec![
+                crate::prefs::MarkdownDocPrefs {
+                    id: 7,
+                    title: "One".to_string(),
+                    auto_title: None,
+                    pinned: true,
+                    content: "one".to_string(),
+                    path: Some("C:/x/one.md".to_string()),
+                    saved_content: Some("one".to_string()),
+                    mtime_ms: Some(42),
+                },
+                crate::prefs::MarkdownDocPrefs {
+                    id: 9,
+                    title: "Two".to_string(),
+                    auto_title: Some("md-2".to_string()),
+                    pinned: false,
+                    content: "two".to_string(),
+                    path: None,
+                    saved_content: None,
+                    mtime_ms: None,
+                },
+            ],
+            active_doc_id: Some(9),
+        };
+        ensure_markdown_loaded(&mut app);
+        {
+            let state = app.tool_state("markdown_editor");
+            assert_eq!(state.markdown_tabs.len(), 2);
+            assert_eq!(state.markdown_active_tab, 1);
+            assert_eq!(state.input.text, "two");
+            assert_eq!(state.markdown_view_mode, MarkdownViewMode::Preview);
+            assert_eq!(state.markdown_theme, MarkdownTheme::Night);
+            assert!(!state.markdown_outline_open);
+            assert!(state.markdown_tabs[0].pinned);
+            assert_eq!(state.markdown_tabs[0].saved_mtime, Some(42));
+            assert_eq!(state.markdown_next_id, 10);
+        }
+        assert!(!markdown_dirty(&app));
+        persist_markdown_workspace(&mut app);
+        assert_eq!(app.prefs.markdown_workspace.view_mode, "preview");
+        assert_eq!(app.prefs.markdown_workspace.theme, "night");
+        assert_eq!(app.prefs.markdown_workspace.active_doc_id, Some(9));
+        assert_eq!(app.prefs.markdown_workspace.docs.len(), 2);
+        assert_eq!(app.prefs.markdown_workspace.docs[0].mtime_ms, Some(42));
+    }
+
+    #[test]
+    fn markdown_html_fragment_drops_scripts() {
+        let html = markdown_html_fragment("# T\n\n<script>alert(1)</script>\n<b>bold</b>\n");
+        assert!(!html.contains("<script"));
+        assert!(html.contains("bold"));
+        assert_eq!(html_to_plain("<p>Hello <b>world</b></p>"), "Hello world");
     }
 }

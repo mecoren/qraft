@@ -22,7 +22,7 @@ members = ["."]
 
 [dependencies]
 # Rune is pre-release: the workspace keeps one pinned local snapshot (upstream dev
-# 1482c1f). 关闭默认特性里的 embedded-fonts（Inter 三档约 1.25 MB）：本壳在启动时
+# 3132d20). 关闭默认特性里的 embedded-fonts（Inter 三档约 1.25 MB）：本壳在启动时
 # 注入系统字体栈（Segoe UI Variable Text / Microsoft YaHei UI / Cascadia Code），
 # 不依赖内嵌回退字体。其余默认特性按实际使用裁剪：不启用媒体/视频播放、PDF 预览、
 # 拼写检查与 web-browser（本壳自行解码图片与 PDF，编辑器不经 rune-spell）；
@@ -173,7 +173,7 @@ debug = "line-tables-only"
 debug = false
 
 [profile.release]
-# 新快照（1482c1f）的首方布局/文本/渲染栈让 thin LTO 产物超出便携 zip 28 MiB 预算；
+# 新快照（3132d20）的首方布局/文本/渲染栈让 thin LTO 产物超出便携 zip 28 MiB 预算；
 # fat LTO 做全量跨 crate 内联与死代码消除，不牺牲运行时优化级别。
 lto = "fat"
 codegen-units = 1

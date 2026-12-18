@@ -3,10 +3,11 @@
 //! 布局对齐 GPUI 壳：顶部工具条 + 元数据/标签 + 左右分栏（页面列表 / 文本、
 //! 源码 / 预览）。视图只读状态并转发事件，解析与导出在 `tools::documents`。
 
-use rune::{El, GrowthSpec, ScrollSpec, TextStyle, Tx, col, row};
+use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, row};
 use rune_kit::shell::SplitPane;
 use rune_kit::{
-    Kit, Markdown, ScrollBar as _, ScrollBarStyle, SegmentedControl, Switch, TextArea, TextInput,
+    Kit, Markdown, PaletteFocus, PaletteSeed, ScrollBar as _, ScrollBarStyle, SegmentedControl,
+    Select, Switch, TextArea, TextInput,
 };
 
 use crate::app::QraftApp;
@@ -21,6 +22,7 @@ use crate::tools::{ToolState, stats};
 use crate::ui::{self, glyph};
 
 /// 文档工具页入口。
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     app: &QraftApp,
     state: &ToolState,
@@ -28,7 +30,8 @@ pub fn render(
     kit: &Kit,
     lang: Lang,
     cx: &rune::Cx<QraftApp>,
-    _height: f32,
+    height: f32,
+    layers: &mut Vec<El>,
 ) -> El {
     let page = col()
         .key("tool-page")
@@ -43,7 +46,7 @@ pub fn render(
     let content = match state.id {
         "pdf_editor" => pdf_body(app, state, theme, kit, lang, cx),
         "office_editor" => office_body(app, state, theme, kit, lang),
-        _ => markdown_body(app, state, theme, kit, lang),
+        _ => markdown_body(app, state, theme, kit, lang, height, layers),
     };
     page.child(content)
 }
@@ -521,7 +524,7 @@ fn pdf_side_pane(state: &ToolState, doc: &pdf::PdfDoc, theme: &Theme, kit: &Kit,
                 .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
                 .child(
                     rune::text(status)
-                        .font(TextStyle::new(10.5, 400.0))
+                        .font(ui::small())
                         .color(theme.muted_foreground),
                 ),
         )
@@ -546,7 +549,7 @@ fn pdf_pages_list(
             .h(28.0)
             .items_center()
             .px(10.0)
-            .radius(4.0)
+            .radius(6.0)
             .cursor(rune::Cursor::Pointer)
             .child(
                 rune::text((index + 1).to_string())
@@ -706,7 +709,7 @@ fn pdf_form_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El 
                                 .h(24.0)
                                 .items_center()
                                 .px(6.0)
-                                .radius(4.0)
+                                .radius(6.0)
                                 .child(
                                     rune::text(option.clone())
                                         .font(ui::small())
@@ -772,7 +775,7 @@ fn pdf_overlay_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> 
             .items_center()
             .gap(6.0)
             .px(6.0)
-            .radius(4.0)
+            .radius(6.0)
             .child(glyph(
                 icon,
                 13.0,
@@ -1214,7 +1217,7 @@ fn pdf_continuous_pane(
                     });
                 let mut page = col().w_full().h(row_height).items_center().gap(6.0).child(
                     rune::text(label)
-                        .font(TextStyle::new(10.5, 500.0))
+                        .font(ui::small_medium())
                         .color(theme_copy.muted_foreground),
                 );
                 if let Some(image) = image {
@@ -1261,7 +1264,7 @@ fn pdf_continuous_pane(
                 state.pdf_page_images.len(),
                 bi(lang, "页已渲染（可视窗口）", "pages rendered (visible)")
             ))
-            .font(TextStyle::new(10.5, 400.0))
+            .font(ui::small())
             .color(theme.muted_foreground),
         );
     } else {
@@ -1273,7 +1276,7 @@ fn pdf_continuous_pane(
                     state.pdf_pending.len(),
                     bi(lang, "页渲染中…", "pages rendering…")
                 ))
-                .font(TextStyle::new(10.5, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
             )
             .child(
@@ -1319,12 +1322,12 @@ fn metadata_strip(doc: &pdf::PdfDoc, state: &ToolState, theme: &Theme, lang: Lan
         .gap(12.0)
         .px(12.0)
         .py(6.0)
-        .radius(8.0)
+        .radius(14.0)
         .fill(theme.card)
         .border(1.0, theme.border)
         .children(items.into_iter().map(|item| {
             rune::text(item)
-                .font(TextStyle::new(11.0, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground)
                 .max_w(360.0)
                 .truncate()
@@ -1637,11 +1640,11 @@ fn sheet_body(
             .h(22.0)
             .items_center()
             .px(8.0)
-            .radius(4.0)
+            .radius(6.0)
             .cursor(rune::Cursor::Pointer)
             .child(
                 rune::text(tab.name.clone())
-                    .font(TextStyle::new(11.0, 500.0))
+                    .font(ui::small_medium())
                     .color(if active {
                         theme.accent_foreground
                     } else {
@@ -1729,7 +1732,7 @@ fn sheet_body(
                                 .border_sides([0.0, 1.0, 1.0, 0.0], theme_copy.border)
                                 .child(
                                     rune::text(cell.clone())
-                                        .font(ui::small().mono())
+                                        .font(ui::small())
                                         .color(theme_copy.foreground)
                                         .truncate(),
                                 );
@@ -1765,7 +1768,7 @@ fn sheet_body(
             sheet.total_cols,
             bi(lang, "列", "cols")
         ))
-        .font(TextStyle::new(11.0, 400.0))
+        .font(ui::small())
         .color(theme.muted_foreground),
     );
     if sheet.truncated {
@@ -1775,7 +1778,7 @@ fn sheet_body(
             } else {
                 format!("parsed first {} rows", sheet.rows.len())
             })
-            .font(TextStyle::new(11.0, 400.0))
+            .font(ui::small())
             .color(theme.warning),
         );
     }
@@ -1783,7 +1786,7 @@ fn sheet_body(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .radius(8.0)
+        .radius(14.0)
         .fill(theme.card)
         .border(1.0, theme.border)
         .child(
@@ -1877,7 +1880,7 @@ fn slides_body(
             .h(28.0)
             .items_center()
             .px(10.0)
-            .radius(4.0)
+            .radius(6.0)
             .cursor(rune::Cursor::Pointer)
             .child(
                 rune::text((slide_index + 1).to_string())
@@ -1919,7 +1922,7 @@ fn slides_body(
     if !slide.title.is_empty() {
         content = content.child(
             rune::text(slide.title.clone())
-                .font(TextStyle::new(22.0, 600.0))
+                .font(ui::hero())
                 .color(theme.foreground)
                 .wrap(),
         );
@@ -2036,7 +2039,7 @@ fn word_body(word: &office::WordDoc, theme: &Theme, lang: Lang) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .radius(8.0)
+        .radius(14.0)
         .fill(theme.card)
         .border(1.0, theme.border)
         .child(
@@ -2063,32 +2066,406 @@ fn legacy_body(extension: &str, theme: &Theme, lang: Lang) -> El {
     )
 }
 
-fn markdown_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
+/// Markdown 预览排版主题显示名（与 Tauri `THEME_ITEMS` 对应）。
+const fn markdown_theme_label(theme: documents::MarkdownTheme, lang: Lang) -> &'static str {
+    match theme {
+        documents::MarkdownTheme::Qraft => bi(lang, "Qraft 默认", "Qraft"),
+        documents::MarkdownTheme::Github => "GitHub",
+        documents::MarkdownTheme::Newsprint => bi(lang, "报纸 Newsprint", "Newsprint"),
+        documents::MarkdownTheme::Pixyll => "Pixyll",
+        documents::MarkdownTheme::Night => bi(lang, "纯黑 Night", "Night"),
+    }
+}
+
+/// Markdown 工作区入口：标签条 + 重命名/关闭确认条 + 工具条 + 大纲/主区 + 状态栏。
+#[allow(clippy::too_many_arguments)]
+fn markdown_body(
+    app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    height: f32,
+    layers: &mut Vec<El>,
+) -> El {
+    let active = state
+        .markdown_active_tab
+        .min(state.markdown_tabs.len().saturating_sub(1));
     let dirty = state.input.text != state.saved_text;
-    let name = state.file.as_ref().map_or_else(
-        || bi(lang, "未命名.md", "Untitled.md").to_string(),
-        |path| {
-            path.file_name().map_or_else(
-                || path.display().to_string(),
-                |name| name.to_string_lossy().into_owned(),
-            )
-        },
+    let display_title = documents::markdown_tab_display_title(state, active);
+    // 源码编辑器使用固定视口高度（随窗口与额外条带收缩），避免长文撑破分栏卡片。
+    let mut content_height = height - 218.0;
+    if state.markdown_rename.is_some() {
+        content_height -= 42.0;
+    }
+    if state.markdown_close_confirm.is_some() {
+        content_height -= 44.0;
+    }
+    if state.error.is_some() {
+        content_height -= 40.0;
+    }
+    let source_height = (content_height - 29.0).max(140.0);
+    let mut page = col()
+        .key("markdown-editor")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(8.0);
+    if !state.markdown_tabs.is_empty() {
+        page = page.child(markdown_tabs_strip(state, theme, lang));
+    }
+    if let Some(bar) = markdown_rename_bar(state, theme, kit, lang) {
+        page = page.child(bar);
+    }
+    if let Some(index) = state.markdown_close_confirm
+        && let Some(bar) = markdown_close_bar(state, theme, lang, index)
+    {
+        page = page.child(bar);
+    }
+    page = page.child(markdown_toolbar(
+        state,
+        theme,
+        kit,
+        lang,
+        layers,
+        &display_title,
+        dirty,
+    ));
+    if let Some(error) = &state.error {
+        page = page.child(error_banner(error, theme));
+    }
+    page = page.child(
+        markdown_content(app, state, theme, kit, lang, source_height)
+            .grow(1.0)
+            .min_h(0.0),
     );
-    let mut right = row().items_center().gap(6.0);
-    if let Some(path) = &state.file {
-        right = right.child(
-            rune::text(path.display().to_string())
-                .font(TextStyle::new(11.0, 400.0))
-                .color(theme.muted_foreground)
-                .max_w(280.0)
-                .truncate(),
+    page = page.child(hint_bar(
+        bi(
+            lang,
+            "预览支持 Mermaid 图表与 KaTeX 公式；内联 HTML 按白名单转 Markdown（脚本丢弃）",
+            "Preview renders Mermaid and KaTeX; inline HTML is converted from a whitelist (scripts dropped)",
+        ),
+        theme,
+    ));
+    page.child(markdown_status_bar(state, theme, lang))
+}
+
+/// Markdown 多文档标签条：固定优先排序、脏点、关闭、新建。
+fn markdown_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
+    let active = state
+        .markdown_active_tab
+        .min(state.markdown_tabs.len().saturating_sub(1));
+    let mut tabs = row().h(30.0).items_center();
+    for index in documents::markdown_display_order(state) {
+        let Some(tab) = state.markdown_tabs.get(index) else {
+            continue;
+        };
+        let is_active = index == active;
+        let title = documents::markdown_tab_display_title(state, index);
+        let dirty = if is_active {
+            state.input.text != state.saved_text
+        } else {
+            tab.dirty()
+        };
+        let pinned = tab.pinned;
+        let bar = if is_active {
+            theme.primary
+        } else {
+            rune::Color::TRANSPARENT
+        };
+        let close_label = format!("{}: {title}", bi(lang, "关闭标签", "Close tab"));
+        let mut inner = row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .items_center()
+            .gap(5.0)
+            .px(8.0)
+            .child(glyph(
+                if pinned {
+                    &icons::Pin
+                } else {
+                    &icons::FileText
+                },
+                12.0,
+                if pinned {
+                    theme.primary
+                } else if is_active {
+                    theme.muted_foreground
+                } else {
+                    theme.muted_foreground.alpha(0.7)
+                },
+            ))
+            .child(
+                rune::text(title.clone())
+                    .font(ui::small())
+                    .color(if is_active {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate()
+                    .help_when_truncated(title.clone()),
+            );
+        if dirty {
+            inner = inner.child(
+                rune::el()
+                    .size(6.0, 6.0)
+                    .radius(3.0)
+                    .fill(theme.primary)
+                    .help(bi(lang, "未保存的更改", "Unsaved changes").to_string()),
+            );
+        }
+        inner = inner.child(
+            rune::el()
+                .key(format!("markdown-tab-close-{index}"))
+                .role("button")
+                .label(close_label)
+                .focusable(true)
+                .press_on_return()
+                .size(16.0, 16.0)
+                .center()
+                .radius(4.0)
+                .hover(theme.foreground.alpha(0.08))
+                .help(bi(lang, "关闭标签", "Close tab").to_string())
+                .on_press(move |app: &mut QraftApp, _tx: &mut Tx| {
+                    documents::request_close_markdown_tab(app, index);
+                })
+                .child(glyph(&icons::X, 10.0, theme.muted_foreground)),
+        );
+        let mut node = col()
+            .key(format!("markdown-tab-{index}"))
+            .role("tab")
+            .label(title)
+            .focusable(true)
+            .press_on_return()
+            .h(30.0)
+            .min_w(110.0)
+            .max_w(200.0)
+            .items_center()
+            .border_sides([0.0, 1.0, 0.0, 0.0], theme.border)
+            .cursor(rune::Cursor::Pointer)
+            .on_secondary_press(move |app: &mut QraftApp, press, _tx: &mut Tx| {
+                app.markdown_tab_menu = Some((index, press));
+            })
+            .child(inner)
+            .child(rune::el().w_full().h(2.0).fill(bar));
+        node = if is_active {
+            node.fill(theme.card)
+        } else {
+            node.hover(theme.foreground.alpha(0.04))
+        };
+        tabs = tabs.child(
+            node.on_middle_press(move |app: &mut QraftApp, _tx: &mut Tx| {
+                documents::request_close_markdown_tab(app, index);
+            })
+            .on_press(move |app: &mut QraftApp, tx: &mut Tx| {
+                documents::switch_markdown_tab(app, index);
+                tx.scroll_into_view(format!("markdown-tab-{index}"));
+            }),
         );
     }
-    if dirty {
-        right = right.child(rune::el().size(7.0, 7.0).radius(3.5).fill(theme.primary));
+    let scroller = row().grow(1.0).min_w(0.0).h(30.0).scroll_x().child(tabs);
+    let add = rune::el()
+        .key("markdown-new-tab")
+        .role("button")
+        .label(bi(lang, "新建文档", "New document").to_string())
+        .focusable(true)
+        .press_on_return()
+        .size(30.0, 30.0)
+        .center()
+        .border_sides([0.0, 0.0, 0.0, 1.0], theme.border)
+        .cursor(rune::Cursor::Pointer)
+        .hover(theme.foreground.alpha(0.06))
+        .help(bi(lang, "新建文档", "New document").to_string())
+        .on_press(|app: &mut QraftApp| documents::new_markdown(app))
+        .child(glyph(&icons::FilePlus, 14.0, theme.muted_foreground));
+    row()
+        .key("markdown-tabs")
+        .w_full()
+        .h(30.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+        .fill(theme.background)
+        .child(scroller)
+        .child(add)
+}
+
+/// 标签重命名输入条：输入框 + 确定 / 取消。
+fn markdown_rename_bar(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> Option<El> {
+    let (index, edit) = state.markdown_rename.as_ref()?;
+    if *index >= state.markdown_tabs.len() {
+        return None;
     }
-    let mut toolbar_row = row().items_center().gap(2.0);
-    toolbar_row = toolbar_row
+    let input = TextInput::new(edit)
+        .label(bi(lang, "标签名称", "Tab name").to_string())
+        .width(Some(240.0))
+        .height(24.0)
+        .autofocus()
+        .on_edit_opt(|app: &mut QraftApp| {
+            app.tools
+                .get_mut("markdown_editor")?
+                .markdown_rename
+                .as_mut()
+                .map(|(_, edit)| edit)
+        })
+        .on_key(
+            |app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx| match event.key {
+                Key::Enter => {
+                    documents::confirm_markdown_rename(app);
+                    true
+                }
+                Key::Escape => {
+                    documents::cancel_markdown_rename(app);
+                    true
+                }
+                _ => false,
+            },
+        )
+        .build(kit)
+        .key("markdown-rename-input");
+    Some(
+        row()
+            .key("markdown-rename-bar")
+            .w_full()
+            .h(34.0)
+            .items_center()
+            .gap(8.0)
+            .px(10.0)
+            .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+            .fill(theme.muted)
+            .child(
+                rune::text(bi(lang, "重命名标签", "Rename tab"))
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+            )
+            .child(input)
+            .child(header_button(
+                "markdown-rename-confirm",
+                bi(lang, "确定", "Confirm"),
+                &icons::Check,
+                true,
+                theme,
+                documents::confirm_markdown_rename,
+            ))
+            .child(header_button(
+                "markdown-rename-cancel",
+                bi(lang, "取消", "Cancel"),
+                &icons::X,
+                true,
+                theme,
+                documents::cancel_markdown_rename,
+            )),
+    )
+}
+
+/// 关闭标签确认条：固定标签二选（取消 / 关闭）；脏标签三选（取消 / 不保存 / 保存并关闭）。
+fn markdown_close_bar(state: &ToolState, theme: &Theme, lang: Lang, index: usize) -> Option<El> {
+    let tab = state.markdown_tabs.get(index)?;
+    let title = documents::markdown_tab_display_title(state, index);
+    let pinned = tab.pinned;
+    let heading = if pinned {
+        format!(
+            "{} {title}",
+            bi(lang, "关闭固定标签？", "Close pinned tab?")
+        )
+    } else {
+        format!(
+            "{} {title}",
+            bi(lang, "关闭前是否保存更改？", "Save changes before closing?")
+        )
+    };
+    let desc = if pinned {
+        bi(
+            lang,
+            "标签已固定；关闭后未保存内容将丢失",
+            "This tab is pinned; unsaved changes will be lost on close",
+        )
+    } else {
+        bi(lang, "未保存的更改将丢失", "Unsaved changes will be lost")
+    };
+    let discard_label = if pinned {
+        bi(lang, "关闭", "Close")
+    } else {
+        bi(lang, "不保存", "Don't save")
+    };
+    let mut bar = row()
+        .key("markdown-close-confirm")
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .px(10.0)
+        .py(6.0)
+        .radius(6.0)
+        .fill(theme.muted)
+        .border(1.0, theme.border)
+        .child(
+            col()
+                .min_w(0.0)
+                .grow(1.0)
+                .gap(2.0)
+                .child(
+                    rune::text(heading)
+                        .font(ui::small_medium())
+                        .color(theme.foreground)
+                        .truncate(),
+                )
+                .child(
+                    rune::text(desc.to_string())
+                        .font(ui::small())
+                        .color(theme.muted_foreground)
+                        .truncate(),
+                ),
+        )
+        .child(header_button(
+            "markdown-close-cancel",
+            bi(lang, "取消", "Cancel"),
+            &icons::X,
+            true,
+            theme,
+            documents::cancel_markdown_tab_close,
+        ))
+        .child(header_button(
+            "markdown-close-discard",
+            discard_label,
+            &icons::Trash2,
+            true,
+            theme,
+            documents::discard_markdown_close_tab,
+        ));
+    if !pinned {
+        bar = bar.child(header_button_tx(
+            "markdown-close-save",
+            bi(lang, "保存并关闭", "Save and close"),
+            &icons::Save,
+            true,
+            theme,
+            documents::save_and_close_markdown_tab,
+        ));
+    }
+    Some(bar)
+}
+
+/// Markdown 顶部工具条：格式动作 + 打开/保存 + 视图分段 + 预览主题 + 大纲开关。
+#[allow(clippy::too_many_arguments)]
+fn markdown_toolbar(
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    layers: &mut Vec<El>,
+    display_title: &str,
+    dirty: bool,
+) -> El {
+    let mut actions = row()
+        .flex_wrap()
+        .items_center()
+        .gap(2.0)
+        .grow(1.0)
+        .min_w(0.0);
+    actions = actions
         .child(markdown_action(
             "md-bold",
             bi(lang, "加粗 (Ctrl+B)", "Bold (Ctrl+B)"),
@@ -2208,14 +2585,375 @@ fn markdown_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, la
             theme,
             |app, tx| documents::save_markdown(app, tx, true),
         ));
-    toolbar_row = toolbar_row.child(rune::el().grow(1.0)).child(right);
-    let toolbar = toolbar_row
-        .w_full()
-        .h(34.0)
-        .items_center()
-        .px(8.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], theme.border);
 
+    let mode_labels = [
+        bi(lang, "源码", "Source"),
+        bi(lang, "分屏", "Split"),
+        bi(lang, "预览", "Preview"),
+    ];
+    let mode_index = match state.markdown_view_mode {
+        documents::MarkdownViewMode::Edit => 0,
+        documents::MarkdownViewMode::Split => 1,
+        documents::MarkdownViewMode::Preview => 2,
+    };
+    let view_control = SegmentedControl::new(&mode_labels, Some(mode_index))
+        .fit()
+        .on_pick(move |app: &mut QraftApp, index, _tx| {
+            let mode = match index {
+                0 => documents::MarkdownViewMode::Edit,
+                2 => documents::MarkdownViewMode::Preview,
+                _ => documents::MarkdownViewMode::Split,
+            };
+            documents::set_markdown_view_mode(app, mode);
+        })
+        .build(kit);
+
+    let theme_labels = [
+        markdown_theme_label(documents::MarkdownTheme::Qraft, lang),
+        markdown_theme_label(documents::MarkdownTheme::Github, lang),
+        markdown_theme_label(documents::MarkdownTheme::Newsprint, lang),
+        markdown_theme_label(documents::MarkdownTheme::Pixyll, lang),
+        markdown_theme_label(documents::MarkdownTheme::Night, lang),
+    ];
+    let theme_index = documents::MarkdownTheme::ALL
+        .iter()
+        .position(|preset| *preset == state.markdown_theme)
+        .unwrap_or(0);
+    let theme_select = Select::new("markdown-theme", &theme_labels)
+        .label(bi(lang, "预览主题", "Preview theme").to_string())
+        .current(Some(theme_labels[theme_index]))
+        .width(118.0)
+        .menu_width(160.0)
+        .open(state.open_select == Some("markdown-theme"))
+        .on_toggle(|app: &mut QraftApp| {
+            let state = app.tool_state("markdown_editor");
+            state.open_select = if state.open_select == Some("markdown-theme") {
+                None
+            } else {
+                Some("markdown-theme")
+            };
+        })
+        .on_close(|app: &mut QraftApp| {
+            app.tool_state("markdown_editor").open_select = None;
+        })
+        .on_choose(move |app: &mut QraftApp, label: &str, _tx| {
+            if let Some(index) = theme_labels
+                .iter()
+                .position(|candidate| *candidate == label)
+                && let Some(preset) = documents::MarkdownTheme::ALL.get(index)
+            {
+                documents::set_markdown_theme(app, *preset);
+            }
+            app.tool_state("markdown_editor").open_select = None;
+        })
+        .build(kit, layers);
+    let outline_toggle = markdown_toggle_action(
+        "md-outline-toggle",
+        bi(lang, "大纲", "Outline"),
+        &icons::PanelLeft,
+        state.markdown_outline_open,
+        theme,
+        documents::toggle_markdown_outline,
+    );
+    let controls = row()
+        .w_full()
+        .items_center()
+        .gap(6.0)
+        .child(view_control)
+        .child(theme_select)
+        .child(outline_toggle);
+
+    let mut right = row().items_center().gap(6.0);
+    if let Some(path) = &state.file {
+        let path_text = path.display().to_string();
+        right = right.child(
+            rune::text(path_text.clone())
+                .font(ui::small())
+                .color(theme.muted_foreground)
+                .max_w(220.0)
+                .truncate()
+                .help_when_truncated(path_text),
+        );
+    } else {
+        right = right.child(
+            rune::text(display_title.to_string())
+                .font(ui::small())
+                .color(theme.muted_foreground)
+                .max_w(180.0)
+                .truncate(),
+        );
+    }
+    if dirty {
+        right = right.child(
+            rune::el()
+                .size(7.0, 7.0)
+                .radius(3.5)
+                .fill(theme.primary)
+                .help(bi(lang, "未保存的更改", "Unsaved changes").to_string()),
+        );
+    }
+    col()
+        .key("markdown-toolbar")
+        .w_full()
+        .gap(2.0)
+        .py(2.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
+        .child(
+            row()
+                .w_full()
+                .min_h(30.0)
+                .items_center()
+                .gap(6.0)
+                .px(8.0)
+                .child(actions)
+                .child(right),
+        )
+        .child(
+            row()
+                .w_full()
+                .min_h(30.0)
+                .items_center()
+                .px(8.0)
+                .child(controls),
+        )
+}
+
+/// 带选中态填充的紧凑图标开关按钮（大纲显隐等）。
+fn markdown_toggle_action(
+    key: &'static str,
+    label: &'static str,
+    icon: &'static rune::Icon,
+    checked: bool,
+    theme: &Theme,
+    on_press: impl Fn(&mut QraftApp) + 'static,
+) -> El {
+    let mut button = rune::el()
+        .key(key)
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
+        .h(24.0)
+        .items_center()
+        .gap(4.0)
+        .px(6.0)
+        .radius(6.0)
+        .cursor(rune::Cursor::Pointer)
+        .hover(theme.foreground.alpha(0.06))
+        .help(label.to_string())
+        .on_press(on_press)
+        .child(glyph(
+            icon,
+            13.0,
+            if checked {
+                theme.foreground
+            } else {
+                theme.muted_foreground
+            },
+        ));
+    if checked {
+        button = button.fill(theme.foreground.alpha(0.08));
+    }
+    button
+}
+
+/// Markdown 主区：可选大纲栏 + 源码/预览/分屏。
+fn markdown_content(
+    app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    source_height: f32,
+) -> El {
+    let active = state
+        .markdown_active_tab
+        .min(state.markdown_tabs.len().saturating_sub(1));
+    let display_title = documents::markdown_tab_display_title(state, active);
+    let source = markdown_source_pane(app, state, theme, kit, lang, &display_title, source_height);
+    let preview = markdown_preview_pane(state, theme, kit, lang);
+    let main = match state.markdown_view_mode {
+        documents::MarkdownViewMode::Edit => source,
+        documents::MarkdownViewMode::Preview => preview,
+        documents::MarkdownViewMode::Split => SplitPane::horizontal(0.5, source, preview)
+            .key("markdown-split")
+            .min_sizes(320.0, 320.0)
+            .divider_width(1.0)
+            .divider_color(theme.border)
+            .build(kit)
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0),
+    };
+    if !state.markdown_outline_open {
+        return main;
+    }
+    let outline = markdown_outline_pane(state, theme, kit, lang);
+    SplitPane::horizontal(0.18, outline, main)
+        .key("markdown-outline-split")
+        .min_sizes(176.0, 360.0)
+        .divider_width(1.0)
+        .divider_color(theme.border)
+        .build(kit)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+}
+
+/// 左侧大纲面板：标题列表、折叠、点击定位源码行。
+fn markdown_outline_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
+    let items = documents::markdown_outline(&state.input.text);
+    let list_toggle_label = bi(
+        lang,
+        if state.markdown_outline_list_open {
+            "折叠大纲"
+        } else {
+            "展开大纲"
+        },
+        if state.markdown_outline_list_open {
+            "Collapse outline"
+        } else {
+            "Expand outline"
+        },
+    );
+    let header = row()
+        .w_full()
+        .h(26.0)
+        .items_center()
+        .justify_between()
+        .gap(8.0)
+        .px(8.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
+        .child(
+            rune::text(bi(lang, "大纲", "Outline"))
+                .font(ui::small_medium())
+                .color(theme.foreground)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(
+            rune::el()
+                .key("markdown-outline-toggle-list")
+                .role("button")
+                .label(list_toggle_label.to_string())
+                .focusable(true)
+                .press_on_return()
+                .size(20.0, 20.0)
+                .center()
+                .radius(6.0)
+                .cursor(rune::Cursor::Pointer)
+                .hover(theme.foreground.alpha(0.06))
+                .help(list_toggle_label.to_string())
+                .on_press(|app: &mut QraftApp| documents::toggle_markdown_outline_list(app))
+                .child(glyph(
+                    if state.markdown_outline_list_open {
+                        &icons::ChevronDown
+                    } else {
+                        &icons::ChevronRight
+                    },
+                    12.0,
+                    theme.muted_foreground,
+                )),
+        );
+    let card = pane_card(theme).key("markdown-outline").child(header);
+    if !state.markdown_outline_list_open {
+        return card;
+    }
+    let mut list = col().w_full().gap(1.0).padding(4.0);
+    if items.is_empty() {
+        list = list.child(
+            col().w_full().h(64.0).center().child(
+                rune::text(bi(lang, "暂无标题", "No headings"))
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+            ),
+        );
+    } else {
+        for (index, item) in items.iter().enumerate() {
+            let selected = state.markdown_active_outline == Some(index);
+            let indent = f32::from(item.level.saturating_sub(1)) * 10.0;
+            list = list.child(
+                row()
+                    .key(format!("markdown-outline-{index}"))
+                    .role("button")
+                    .label(item.text.clone())
+                    .focusable(true)
+                    .press_on_return()
+                    .w_full()
+                    .h(24.0)
+                    .items_center()
+                    .gap(6.0)
+                    .radius(6.0)
+                    .pl(6.0 + indent)
+                    .pr(6.0)
+                    .min_w(0.0)
+                    .fill(if selected {
+                        theme.foreground.alpha(0.08)
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
+                    .hover(theme.foreground.alpha(0.05))
+                    .cursor(rune::Cursor::Pointer)
+                    .on_press(move |app: &mut QraftApp, _tx: &mut Tx| {
+                        documents::jump_markdown_outline(app, index);
+                    })
+                    .child(
+                        rune::text(item.text.clone())
+                            .font(ui::small())
+                            .color(if selected {
+                                theme.foreground
+                            } else {
+                                theme.muted_foreground
+                            })
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate()
+                            .help_when_truncated(item.text.clone()),
+                    ),
+            );
+        }
+    }
+    card.child(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(list)
+            .scroll_bar_styled(ui::scroll_style(kit, theme)),
+    )
+}
+
+/// 源码区快捷键（Ctrl+B / Ctrl+Alt+1/2），与全局 Markdown 快捷键一致。
+fn markdown_source_key(app: &mut QraftApp, event: &KeyEvent, _tx: &mut Tx) -> bool {
+    let primary = event.mods.cmd;
+    if primary && !event.mods.shift && !event.mods.alt && matches!(event.key, Key::Command('b')) {
+        let placeholder = bi(app.lang, "粗体", "bold");
+        documents::markdown_wrap(app, "**", "**", placeholder);
+        return true;
+    }
+    if primary && event.mods.alt && matches!(event.key, Key::Command('1')) {
+        documents::markdown_prefix(app, "# ");
+        return true;
+    }
+    if primary && event.mods.alt && matches!(event.key, Key::Command('2')) {
+        documents::markdown_prefix(app, "## ");
+        return true;
+    }
+    false
+}
+
+/// Markdown 源码面板：`rune-kit` `CodeEditor` 语法高亮与滚动 + 标题栏复制。
+fn markdown_source_pane(
+    app: &QraftApp,
+    state: &ToolState,
+    theme: &Theme,
+    kit: &Kit,
+    lang: Lang,
+    display_title: &str,
+    source_height: f32,
+) -> El {
     let spans = if state.input.text.len() <= 1_500_000 {
         rune_kit::syntax::SyntaxTheme::from_kit(kit).spans(
             &app.editor
@@ -2226,39 +2964,189 @@ fn markdown_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, la
     } else {
         Vec::new()
     };
-    let source_area = TextArea::new(&state.input)
+    let source_area = rune_kit::CodeEditor::new(&state.input)
         .plain()
+        .key("markdown-source-editor")
         .label("Markdown source")
+        .language("markdown")
+        .syntax_theme(rune_kit::syntax::SyntaxTheme::from_kit(kit))
+        .style(TextStyle::new(13.0, 400.0).lh(20.0).mono())
         .width(None)
-        .rows(200)
-        .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
+        .height(source_height)
+        .line_numbers(false)
+        .highlight_active_line(false)
+        .highlight_matching_brackets(false)
+        .auto_indent(true)
+        .auto_close_pairs(true)
+        .wrap(true)
+        .wrap_anywhere(true)
         .spans(spans)
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
+        .on_key(markdown_source_key)
         .on_edit(|app: &mut QraftApp| app.tool_input_mut("markdown_editor"))
         .build(kit);
-    let source_pane = pane_card(theme)
+    let title = state.file.as_ref().map_or_else(
+        || display_title.to_string(),
+        |path| {
+            path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        },
+    );
+    pane_card(theme)
+        .key("markdown-source-pane")
         .child(pane_header(
-            name,
+            title,
             row().child(icon_button_tx(
                 "md-copy",
-                bi(lang, "复制", "Copy"),
+                bi(lang, "复制源码", "Copy source"),
                 &icons::Copy,
                 theme,
                 documents::copy_markdown,
             )),
             theme,
         ))
-        .child(source_area.w_full().grow(1.0).min_h(0.0))
-        .child(status_bar(stats(&state.input), theme));
+        .child(source_area)
+}
 
+/// 预览配色：Qraft 跟随应用主题，其余主题使用固定排版色板。
+fn markdown_preview_style(
+    base: &Kit,
+    theme: &Theme,
+    preset: documents::MarkdownTheme,
+) -> (Kit, rune::Color, rune::Color, rune::Color, rune::Color) {
+    if preset == documents::MarkdownTheme::Qraft {
+        return (
+            base.clone(),
+            theme.card,
+            theme.foreground,
+            theme.muted_foreground,
+            theme.border,
+        );
+    }
+    let (bg, fg, muted, border, accent, primary) = match preset {
+        documents::MarkdownTheme::Github => (
+            "#FFFFFF", "#1F2328", "#656D76", "#D0D7DE", "#F6F8FA", "#0969DA",
+        ),
+        documents::MarkdownTheme::Newsprint => (
+            "#F5F2E8", "#1B1B1B", "#5B5B5B", "#D8D0BD", "#ECE7D8", "#8B3A1A",
+        ),
+        documents::MarkdownTheme::Pixyll => (
+            "#FFFFFF", "#333333", "#777777", "#EEEEEE", "#F7F7F7", "#0088CC",
+        ),
+        documents::MarkdownTheme::Night => (
+            "#0A0A0E", "#DCDCE2", "#8B8B98", "#23232C", "#191922", "#82AAFF",
+        ),
+        documents::MarkdownTheme::Qraft => unreachable!(),
+    };
+    let bg = markdown_hex(bg);
+    let fg = markdown_hex(fg);
+    let muted = markdown_hex(muted);
+    let border = markdown_hex(border);
+    let accent = markdown_hex(accent);
+    let primary = markdown_hex(primary);
+    let mut preview_kit = Kit::from_palette_focus(
+        PaletteSeed {
+            bg,
+            fg,
+            accent: primary,
+        },
+        PaletteFocus::Custom(primary),
+    );
+    preview_kit.dark = preset.is_dark();
+    preview_kit.ty = base.ty;
+    preview_kit.radius = base.radius;
+    preview_kit.motion = base.motion;
+    preview_kit.metrics = base.metrics;
+    preview_kit.c.bg_base = bg;
+    preview_kit.c.page = bg;
+    preview_kit.c.layer_01 = accent;
+    preview_kit.c.layer_02 = accent;
+    preview_kit.c.layer_03 = primary.alpha(0.45);
+    preview_kit.c.text_base = fg;
+    preview_kit.c.text_muted = muted;
+    preview_kit.c.text_faint = muted;
+    preview_kit.c.text_accent = primary;
+    preview_kit.c.icon_accent = primary;
+    preview_kit.c.border_base = border;
+    preview_kit.c.border_muted = border;
+    preview_kit.c.border_strong = border;
+    preview_kit.roles = preview_kit.roles.with(rune_kit::TextRole::Link, primary);
+    (preview_kit, bg, fg, muted, border)
+}
+
+fn markdown_hex(value: &str) -> rune::Color {
+    rune::theme::hex(value).unwrap_or(rune::Color::WHITE)
+}
+
+fn markdown_preview_action(
+    key: &'static str,
+    label: &'static str,
+    icon: &'static rune::Icon,
+    muted: rune::Color,
+    action: impl Fn(&mut QraftApp, &mut Tx) + 'static,
+) -> El {
+    rune::el()
+        .key(key)
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
+        .size(22.0, 20.0)
+        .center()
+        .radius(6.0)
+        .hover(muted.alpha(0.14))
+        .help(label.to_string())
+        .on_press(action)
+        .child(glyph(icon, 13.0, muted))
+}
+
+/// 预览面板：按选中排版主题渲染 Markdown（Mermaid/KaTeX/白名单内联 HTML）。
+fn markdown_preview_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
     let markdown_text = state.input.text.clone();
-    let preview_actions = row().child(icon_button_tx(
-        "md-copy-source",
-        bi(lang, "复制源码", "Copy source"),
-        &icons::Copy,
-        theme,
-        documents::copy_markdown,
-    ));
-    let preview_body = if markdown_text.trim().is_empty() {
+    let (preview_kit, bg, fg, muted, border) =
+        markdown_preview_style(kit, theme, state.markdown_theme);
+    let preview_actions = row()
+        .child(markdown_preview_action(
+            "md-copy-source",
+            bi(lang, "复制源码", "Copy source"),
+            &icons::Copy,
+            muted,
+            documents::copy_markdown,
+        ))
+        .child(markdown_preview_action(
+            "md-copy-rich",
+            bi(lang, "复制富文本", "Copy rich text"),
+            &icons::Clipboard,
+            muted,
+            documents::copy_markdown_rich,
+        ))
+        .child(markdown_preview_action(
+            "md-copy-html",
+            bi(lang, "复制 HTML 源码", "Copy HTML source"),
+            &icons::FileCode,
+            muted,
+            documents::copy_markdown_html_source,
+        ));
+    let header = row()
+        .w_full()
+        .h(26.0)
+        .items_center()
+        .justify_between()
+        .gap(8.0)
+        .px(8.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], border)
+        .child(
+            rune::text(bi(lang, "预览", "Preview"))
+                .font(ui::small_medium())
+                .color(fg)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(preview_actions);
+    let body = if markdown_text.trim().is_empty() {
         empty_state(
             &icons::FileText,
             bi(lang, "在左侧输入 Markdown", "Type Markdown on the left"),
@@ -2270,45 +3158,133 @@ fn markdown_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, la
             .w_full()
             .grow(1.0)
             .min_h(0.0)
+            .fill(bg)
             .scroll(ScrollSpec::default())
             .child(
                 col().w_full().padding(18.0).child(
                     Markdown::new(crate::logic::html::inline_html_to_markdown(&markdown_text))
                         .selectable(true)
                         .scroll_wide(true)
-                        .build(kit),
+                        .style(rune_kit::MarkdownStyle::from_kit(&preview_kit))
+                        .build(&preview_kit),
                 ),
             )
-            .scroll_bar(kit)
+            .scroll_bar_styled(ui::scroll_style(kit, theme))
     };
-    let preview_pane = pane_card(theme)
-        .child(pane_header(
-            bi(lang, "预览", "Preview").to_string(),
-            preview_actions,
-            theme,
-        ))
-        .child(preview_body);
-    let split = SplitPane::horizontal(0.5, source_pane, preview_pane)
-        .key("markdown-split")
-        .min_sizes(320.0, 320.0)
-        .divider_width(1.0)
-        .divider_color(theme.border)
-        .build(kit)
+    col()
+        .key("markdown-preview-pane")
         .w_full()
         .grow(1.0)
-        .min_h(0.0);
-    let mut page = col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(toolbar);
-    if let Some(error) = &state.error {
-        page = page.child(error_banner(error, theme));
+        .min_h(0.0)
+        .min_w(0.0)
+        .radius(14.0)
+        .fill(bg)
+        .border(1.0, theme.border)
+        .child(header)
+        .child(body)
+}
+
+/// Markdown 状态栏：光标行列/当前章节 + 选区统计 + 字数/行数/阅读时间 + 编码/大小。
+fn markdown_status_bar(state: &ToolState, theme: &Theme, lang: Lang) -> El {
+    let text = &state.input.text;
+    let summary_stats = documents::compute_markdown_stats(text);
+    let cursor = stats(&state.input);
+    let selected = state.input.selected();
+    let selection_stats =
+        (!selected.is_empty()).then(|| documents::compute_markdown_stats(selected));
+    let left = if state.markdown_view_mode == documents::MarkdownViewMode::Preview {
+        let section = state
+            .markdown_active_outline
+            .and_then(|index| {
+                documents::markdown_outline(text)
+                    .get(index)
+                    .map(|item| item.text.clone())
+            })
+            .unwrap_or_else(|| bi(lang, "预览", "Preview").to_string());
+        rune::text(section)
+            .font(ui::small())
+            .color(theme.muted_foreground)
+            .truncate()
+    } else if lang.is_zh() {
+        rune::text(format!("行 {}, 列 {}", cursor.line, cursor.column))
+            .font(ui::small())
+            .color(theme.muted_foreground)
+    } else {
+        rune::text(format!("Ln {}, Col {}", cursor.line, cursor.column))
+            .font(ui::small())
+            .color(theme.muted_foreground)
+    };
+    let mut left_group = row()
+        .min_w(0.0)
+        .grow(1.0)
+        .items_center()
+        .gap(8.0)
+        .child(left);
+    if let Some(selection) = selection_stats {
+        let text = if lang.is_zh() {
+            format!("已选 {} 字 / {} 字符", selection.words, selection.chars)
+        } else {
+            format!(
+                "{} words / {} chars selected",
+                selection.words, selection.chars
+            )
+        };
+        left_group = left_group.child(
+            rune::text(text)
+                .font(ui::small())
+                .color(theme.muted_foreground),
+        );
     }
-    page.child(split).child(hint_bar(
-        bi(
-            lang,
-            "预览支持 Mermaid 图表与 KaTeX 公式；内联 HTML 按白名单转 Markdown（脚本丢弃）",
-            "Preview renders Mermaid and KaTeX; inline HTML is converted from a whitelist (scripts dropped)",
-        ),
-        theme,
-    ))
+    let summary = if lang.is_zh() {
+        if summary_stats.minutes > 0 {
+            format!(
+                "{} 字 · {} 字符 · {} 行 · 约 {} 分钟",
+                summary_stats.words,
+                summary_stats.chars,
+                summary_stats.lines,
+                summary_stats.minutes
+            )
+        } else {
+            format!(
+                "{} 字 · {} 字符 · {} 行",
+                summary_stats.words, summary_stats.chars, summary_stats.lines
+            )
+        }
+    } else if summary_stats.minutes > 0 {
+        format!(
+            "{} words · {} chars · {} lines · ~{} min read",
+            summary_stats.words, summary_stats.chars, summary_stats.lines, summary_stats.minutes
+        )
+    } else {
+        format!(
+            "{} words · {} chars · {} lines",
+            summary_stats.words, summary_stats.chars, summary_stats.lines
+        )
+    };
+    row()
+        .key("markdown-status")
+        .w_full()
+        .h(22.0)
+        .items_center()
+        .gap(8.0)
+        .px(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
+        .child(left_group)
+        .child(
+            rune::text(summary)
+                .font(ui::small())
+                .color(theme.muted_foreground),
+        )
+        .child(
+            rune::text("UTF-8")
+                .font(ui::code())
+                .color(theme.muted_foreground),
+        )
+        .child(
+            rune::text(human_bytes(text.len()))
+                .font(ui::code())
+                .color(theme.muted_foreground),
+        )
 }
 
 /// 顶部工具条：动作区（可换行） + 右侧状态。
@@ -2325,7 +3301,7 @@ fn toolbar(theme: &Theme, actions: El, status: Option<String>) -> El {
     if let Some(status) = status {
         bar = bar.child(
             rune::text(status)
-                .font(TextStyle::new(11.0, 400.0))
+                .font(ui::small())
                 .color(theme.muted_foreground),
         );
     }
@@ -2362,7 +3338,7 @@ fn header_button(
         ))
         .child(
             rune::text(label.to_string())
-                .font(TextStyle::new(11.5, 500.0))
+                .font(ui::small_medium())
                 .color(if enabled {
                     theme.foreground
                 } else {
@@ -2407,7 +3383,7 @@ fn header_button_tx(
         ))
         .child(
             rune::text(label.to_string())
-                .font(TextStyle::new(11.5, 500.0))
+                .font(ui::small_medium())
                 .color(if enabled {
                     theme.foreground
                 } else {
@@ -2436,7 +3412,7 @@ fn markdown_action(
         .focusable(true)
         .size(26.0, 26.0)
         .center()
-        .radius(4.0)
+        .radius(6.0)
         .cursor(rune::Cursor::Pointer)
         .hover(theme.accent.alpha(0.18))
         .help(label.to_string())
@@ -2458,7 +3434,7 @@ fn icon_button_tx(
         .focusable(true)
         .size(22.0, 20.0)
         .center()
-        .radius(4.0)
+        .radius(6.0)
         .hover(theme.foreground.alpha(0.06))
         .help(label.to_string())
         .on_press(on_press)
@@ -2475,7 +3451,7 @@ fn pane_card(theme: &Theme) -> El {
         .grow(1.0)
         .min_h(0.0)
         .min_w(0.0)
-        .radius(8.0)
+        .radius(14.0)
         .fill(theme.card)
         .border(1.0, theme.border)
 }
@@ -2518,7 +3494,7 @@ fn status_bar(stats: crate::tools::EditorStats, theme: &Theme) -> El {
                 stats.column,
                 if stats.crlf { "CRLF" } else { "LF" }
             ))
-            .font(TextStyle::new(10.5, 400.0))
+            .font(ui::small())
             .color(theme.muted_foreground),
         )
 }
@@ -2545,7 +3521,7 @@ fn error_banner(message: &str, theme: &Theme) -> El {
 fn hint_bar(hint: &str, theme: &Theme) -> El {
     row().w_full().px(4.0).child(
         rune::text(hint.to_string())
-            .font(TextStyle::new(11.0, 400.0))
+            .font(ui::small())
             .color(theme.muted_foreground),
     )
 }

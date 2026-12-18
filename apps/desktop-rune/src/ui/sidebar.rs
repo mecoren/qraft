@@ -4,7 +4,7 @@
 //! 结构与 GPUI 版对齐：搜索非空时用模糊匹配结果替换整棵树；分类展开状态持久化
 //! 在 `prefs.json`；折叠态点分类图标会展开侧栏并展开该分类。
 
-use rune::{El, Key, ScrollSpec, TextStyle, col, row};
+use rune::{El, Key, ScrollSpec, col, row};
 use rune_kit::{Kit, ScrollBar as _, TextInput};
 
 use crate::app::{Overlay, Page, QraftApp};
@@ -102,7 +102,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
                         "{} “{query}”",
                         bi(lang, "没有匹配的工具", "No tools match")
                     ))
-                    .font(TextStyle::new(12.0, 400.0))
+                    .font(ui::small())
                     .color(theme.muted_foreground)
                     .wrap(),
                 ),
@@ -459,11 +459,6 @@ fn nav_row(
                 })
                 .truncate(),
         );
-    let row = if active {
-        row.child(active_indicator(theme))
-    } else {
-        row
-    };
     row.key(key)
         .role("button")
         .label(label.to_string())
@@ -520,11 +515,6 @@ fn footer_row(
                     theme.sidebar_foreground
                 }),
         );
-    let row = if active {
-        row.child(active_indicator(theme))
-    } else {
-        row
-    };
     row.key(key)
         .role("button")
         .label(label.to_string())
@@ -571,36 +561,7 @@ fn rail_icon(
             },
         ));
     if active {
-        button = button.fill(theme.sidebar_accent).child(
-            rune::el()
-                .absolute(6.0, 0.0)
-                .w(24.0)
-                .h(2.0)
-                .radius(1.0)
-                .linear_gradient(
-                    90.0,
-                    [
-                        (0.0, theme.sidebar_primary),
-                        (1.0, theme.sidebar_primary.alpha(0.3)),
-                    ],
-                ),
-        );
+        button = button.fill(theme.sidebar_accent);
     }
     button
-}
-
-/// 激活行左侧 3×20 渐变指示条。
-fn active_indicator(theme: &Theme) -> El {
-    rune::el()
-        .absolute(0.0, 6.0)
-        .w(3.0)
-        .h(20.0)
-        .radius(2.0)
-        .linear_gradient(
-            180.0,
-            [
-                (0.0, theme.sidebar_primary),
-                (1.0, theme.sidebar_primary.alpha(0.3)),
-            ],
-        )
 }

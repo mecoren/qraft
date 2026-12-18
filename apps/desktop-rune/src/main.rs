@@ -33,6 +33,11 @@ mod update;
 fn main() {
     app::PROCESS_START.get_or_init(std::time::Instant::now);
     rune::set_app_id("cn.wait.qraft.rune");
+    // 无头验证（--snap / --tree / --script）不占单实例锁，避免被正在运行的 GUI 吞掉。
+    if rune::is_headless() {
+        app::run(app::QraftApp::default());
+        return;
+    }
     if !rune::single_instance("cn.wait.qraft.rune") {
         return;
     }
