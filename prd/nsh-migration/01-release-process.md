@@ -1,6 +1,6 @@
 # 01 · desktop-nsh 发版流程
 
-> 适用：`apps/desktop-nsh`（`qraft-nsh`，Native Shell 0.10 Windows x64）。
+> 适用：`apps/desktop-nsh`（`Qraft`，Native Shell 0.10.1，TSX 界面 + Rust nshm `ext/qraft-native`，Windows x64）。
 > 对齐基准：`prd/14-build-and-distribution.md`（Tauri）、
 > `prd/gpui-migration/05-release-process.md`（GPUI）、
 > `prd/rune-migration/04-release-process.md`（Rune）。
@@ -12,46 +12,66 @@
 - `bash scripts/bump-version.sh <x.y.z>` 同步 7 处：根 `Cargo.toml` 的
   `[workspace.package]`、`apps/desktop/src-tauri/Cargo.toml` 与 `tauri.conf.json`、
   `apps/desktop-gpui/Cargo.toml`、`apps/desktop-rune/Cargo.toml`、
-  `apps/desktop-nsh/Cargo.toml`。
-- 随后在 `apps/desktop-nsh` 执行 `cargo update -p qraft-nsh -p qraft-core -p qraft-runtime`
-  刷新 `Cargo.lock` 版本行。
+  `apps/desktop-nsh/nsh.json`（TSX 应用版本；打包/更新/关于页均读它，经 `nsh` 注入 `appInfo()`）。
+- 随后在 `apps/desktop-nsh/ext/qraft-native` 执行
+  `cargo update -p qraft-native -p qraft-core -p qraft-runtime` 刷新 ext crate `Cargo.lock` 版本行。
 - `node scripts/verify-release-tag.mjs v<x.y.z>` 校验 tag 格式、7 处版本一致、
   `CHANGELOG.md` 与 `apps/desktop/src/lib/changelog.ts` 双更新日志、GPUI About
   同步以及 tag 在 `origin/main` 祖先（CI 使用 `fetch-depth: 0`）。
-- `node scripts/check-nsh-parity.mjs` 额外校验 nsh 目录数量、禁用第三方 UI 依赖、
-  中英 key、布局/动效常量、工作流与打包脚本接线。
+- `node scripts/check-nsh-parity.mjs` 额外校验 nsh 0.10.1 + CLI 版本、工具目录 46+2、
+  TSX 依赖仅限 nsh*、双子语法 key、布局/动效常量、工作区接线、工作流与打包脚本。
 
 ## 2. 自动化构建校验（CI）
 
 `.github/workflows/ci-nsh.yml` 在 `windows-latest` 执行，本地等价命令：
 
 ```bash
+# 0. 安装最新 nsh CLI（0.10.1）
+nsh --version                         # 期望 nsh 0.10.1
+
+# 1. 静态对齐门禁
 node scripts/check-nsh-parity.mjs
-cd apps/desktop-nsh
+
+# 2. Rust nshm（ext/qraft-native）
+cd apps/desktop-nsh/ext/qraft-native
 cargo fmt -- --check
 cargo clippy --all-targets -- -D warnings
-cargo test --locked
-cargo build --locked
-./target/debug/qraft-nsh.exe --smoke
-./target/debug/qraft-nsh.exe --smoke-tools
-./target/debug/qraft-nsh.exe --smoke-tools   # 连续两轮 TOTAL 46 PASS 46 FAIL 0
+cargo test --locked                   # 含 46 工具样例冒烟、PDF/Office/Markdown、偏好契约
+
+# 3. TSX 壳
+cd ../..
+nsh check                             # tsc（含 .nsh/types 生成）+ ext cargo check
+nsh test                              # nsh/test + Rust 测试；需隔离数据目录（见下）
+nsh build --release                   # 打包 TSX bundle 字节码
 ```
 
-任一失败阻断合并；不依赖 Tauri/GPUI job（nsh 独立 workspace，避免依赖图互相拖慢）。
+`nsh test` 数据隔离（避免污染真实偏好/历史；每个测试引擎共享同一进程的 Rust 持久化）：
+
+```bash
+export QRAFT_APP_IDENTIFIER=cn.wait.qraft.test
+export QRAFT_NSH_PREFS=/tmp/qraft-nsh-test/prefs.json
+export QRAFT_NSH_CONFIG=/tmp/qraft-nsh-test/config.json
+export QRAFT_NSH_WORKSPACE=/tmp/qraft-nsh-test/workspace.json
+rm -rf "$APPDATA/cn.wait.qraft.test" /tmp/qraft-nsh-test
+mkdir -p /tmp/qraft-nsh-test && touch /tmp/qraft-nsh-test/{prefs,config,workspace}.json
+nsh test
+```
+
+任一失败阻断合并；不依赖 Tauri/GPUI job（ext crate 独立 workspace，避免依赖图互相拖慢）。
 
 ## 3. 多平台打包标准
 
-当前已验证平台：**Windows x64**（`nsh-platform-windows 0.10.0`）。
+当前已验证平台：**Windows x64**（`nsh-platform-windows 0.10.1` 经 nsh 运行时）。
 
 | 产物 | 命名 | 生成方式 |
 | ---- | ---- | -------- |
-| 主程序 | `qraft-nsh.exe` | `cargo build --release --locked` |
-| 便携归档 | `Qraft-NSH-<ver>-Windows-x64.zip` | `node apps/desktop-nsh/scripts/package-windows.mjs --skip-build --out-dir extras/nsh` |
-| 安装器（未签名） | `Qraft-NSH-<ver>-Windows-Amd64-Setup.exe` | `apps/desktop-nsh/scripts/package-nsh-installer.ps1`（NSIS 3，写 HKCU 快捷方式/卸载项与 40 扩展名 OpenWith 关联） |
-| 更新/下载清单 | `latest-nsh.json` | 打包脚本生成（version / url / sha256 / size） |
-| 校验和 | `SHA256SUMS.txt` | 覆盖 exe / zip / manifest / 安装器 |
+| 应用目录 | `Qraft/`（`Qraft.exe` + `nsh/` 运行时与 `bundle.nshc`/`app.json`） | `nsh package --target windows --out .nsh/out` |
+| 便携归档 | `Qraft-NSH-<ver>-Windows-x64.zip` | `node apps/desktop-nsh/scripts/package-windows.mjs --package-dir .nsh/out/Qraft --out-dir extras/nsh` |
+| 安装器（未签名） | `Qraft-NSH-<ver>-Windows-Amd64-Setup.exe` | `apps/desktop-nsh/scripts/package-nsh-installer.ps1 -PackageDir .nsh/out/Qraft`（NSIS 3，写 HKCU 快捷方式/卸载项与 40 扩展名 OpenWith 关联） |
+| 更新/下载清单 | `latest-nsh.json` | 打包脚本生成（version / url / sha256 / size，指向便携 zip） |
+| 校验和 | `SHA256SUMS.txt` | 覆盖 `Qraft/Qraft.exe`、`Qraft/nsh/app.json`、zip、manifest / 安装器 |
 
-- 归档平铺（exe + README.md + VERSION.txt），无目录壳。
+- 便携 zip 内为应用目录内容（`Qraft.exe` + `nsh/` + `VERSION.txt`），解压即可运行。
 - 安装器未签名，不写 HKLM，不改默认打开方式；只写 HKCU OpenWithProgids
   （ProgID `Qraft.Nsh`，40 扩展名，与 GPUI / Tauri 对齐），卸载时对称移除。
 - 其他平台（Linux/macOS/ARM64）需对应 nsh 后端 runner 验收，当前不产出资产。
@@ -60,13 +80,13 @@ cargo build --locked
 
 发版 job 在构建后强制执行：
 
-1. `cargo test --locked`（236 单测 + 共享纯逻辑测试）
-2. `qraft-nsh --smoke`：目录 48 / 工具 46 / 后端 10
-3. `qraft-nsh --smoke-tools` 连续两轮 `TOTAL 46 PASS 46 FAIL 0`
-4. `check-nsh-parity` 与 `verify-release-tag` 静态门禁
-5. 打包后 `sha256sum -c SHA256SUMS.txt` 复算校验和
+1. `cargo test --release --locked`（`ext/qraft-native`：219 单测 + 共享纯逻辑 + 46 工具样例冒烟）
+2. `nsh check` + `nsh test`（TSX 9 用例 + Rust 219 用例 = 228 通过）
+3. `check-nsh-parity` 与 `verify-release-tag` 静态门禁
+4. `nsh package --target windows --out .nsh/out` 生成应用目录
+5. 打包后 `sha256sum -c SHA256SUMS.txt` 复算校验和；`check-nsh-release-assets.mjs` 验 manifest/zip
 6. 发布前人工核对：深色/亮色主题、中/英语言、设置/更新弹窗/工作区/工具执行截图走查；
-   本地性能脚本 `scripts/nsh-perf.ps1` 记录启动 / RSS / 空闲 CPU。
+   本地性能脚本 `scripts/nsh-perf.ps1` 记录启动 / RSS / 空闲 CPU（指向 `dist/nsh/Qraft/Qraft.exe`）。
 
 ## 5. 灰度发布（rc）
 
@@ -79,32 +99,21 @@ cargo build --locked
 
 ## 6. 正式发布步骤
 
-1. `bash scripts/bump-version.sh <x.y.z>` + 各 workspace `cargo update`，同步写
+1. `bash scripts/bump-version.sh <x.y.z>` + ext `cargo update`，同步写
    `CHANGELOG.md` 与 `apps/desktop/src/lib/changelog.ts`（同一次提交）。
 2. 本地跑全量门禁（第 2 节 + 第 4 节）；`git status` 确认无截图/密钥/临时产物。
 3. `git tag v<x.y.z> && git push origin main --tags`。
-4. `release-nsh.yml` 自动完成 audit → Windows build/test/smoke → 便携 zip →
-   NSIS 安装器 → SHA256 复算 → GitHub Release 上传。
+4. `release-nsh.yml` 自动完成 audit → Windows ext 测试 + nsh check/test → nsh package →
+   便携 zip → NSIS 安装器 → SHA256 复算 → GitHub Release 上传。
 5. 发布后核对 Release 资产名、大小、SHA256SUMS 与 `latest-nsh.json`，记录到验收日志。
 
 ## 7. 异常回滚预案
 
-- **资产级回滚**：保留最近两个稳定版 zip / Setup / SHA256SUMS；撤包时删除问题版本
-  资产并在 Release 说明标注，不覆盖其他版本。
-- **安装器回滚**：卸载问题版本后安装上一稳定版；用户数据
-  （`config.json` / `history.jsonl` / `prefs.json` / `.window-state.json`）保持向后
-  兼容，回滚不执行破坏性迁移；旧版本忽略未知字段（含 `tool_prefs.nsh_ui`）。
-- **配置回滚**：`prefs.json` 与 `config.json.tool_prefs.shell_ui` 采用最后写入者胜出，
-  回滚到 GPUI/Tauri 后仍可读取；nsh 专属字段集中在 `tool_prefs.nsh_ui`，删除不影响
-  其它壳。
-- **窗态回滚**：`.window-state.json` 为共享格式，异常条目可在启动前删除，回退到
-  默认 1200×800 逻辑窗口；nsh 启动时会按屏幕工作区夹取尺寸。
-- **演练**：每个稳定版发布前用最近两份归档模拟「撤包 → 恢复上一版 → 校验
-  SHA256SUMS」，结果写入验收记录。
-
-## 8. 与参考实现的差异（已登记）
-
-- 仅 Windows x64；未签名；无自动安装器更新链路（仅 `latest.json` 更新检查）。
-- nsh 壳已消费文件打开参数（`[file]` / `--open <path>`）并在安装器与「设置 → 通用」
-  对称注册/撤销 40 扩展名关联。
-- 详细功能边界见 `02-alignment-report.md`。
+- **发布资产缺陷**：删除对应 tag / Release 资产，重打 `v<x.y.z+1>` 或 `-rc.N+1`；不原地覆盖
+  已发布 tag。
+- **更新清单错误**：回滚 `latest-nsh.json` 指向上一版资产；NSH 更新只做检查与打开页面，
+  不自动下载安装，影响面可控。
+- **文件关联问题**：设置 → 常规「撤销文件关联」或卸载器对称删除
+  `HKCU\Software\Classes\Qraft.Nsh` 与 40 扩展名 OpenWithProgids。
+- **本地数据兼容**：`config.json` / `history.jsonl` / `prefs.json` / `editor-workspace.json`
+  只做合并写入与未知字段保留；回滚旧版本不丢用户偏好。

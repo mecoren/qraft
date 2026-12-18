@@ -114,3 +114,33 @@
 | 前端 | `prettier --check "src/**/*.{ts,tsx,css}"` 通过；`tsc --noEmit` 通过；`eslint .` 0 errors（159 既有 warnings）；`pnpm test`（全量）**191 files / 2222 tests passed** |
 | 静态门禁 | `check-nsh-parity` **10/10**；`verify-release-tag.mjs v0.3.8 --skip-git` 通过；`package-nsh-installer.ps1 -DryRun` 契约通过（本机无 makensis，NSIS 由 CI 构建） |
 | 截图 | 仅保存在本地忽略目录 `apps/desktop-nsh/gui-test-screenshots/`（n7-*），未入库 |
+
+
+## 8. N8（全面 TSX 化 + nsh 0.10.1，2026-12-18）
+
+| 检查 | 结果 |
+| --- | --- |
+| 最新版本 | CLI `nsh 0.10.1 (b799cb0)`（`cargo install nsh-cli --version 0.10.1 --locked`）；crates.io `nsh-core/nsh-base/nsh-platform-windows/nsh-testing 0.10.1`（2026-12-18 发布）；`nsh.json` `"nsh": ">=0.10.1"`、`features: ["editor","highlight","math"]` |
+| TSX 混合结构 | `App.tsx` + `src/`（21 个 TS/TSX：api/catalog/i18n/theme/tokens/icons/ui/shell/sidebar/welcome/overlays/pages/tool-session/tool-view/workspace-chrome/routing/state + workspaces/editor·markdown·pdf·office，共 22 个源文件）；Rust nshm `ext/qraft-native`（16 个 `.rs`，nsh-core 0.10.1 + qraft-core/runtime）；`nsh.lock` 记录路径 nshm |
+| ext `cargo fmt -- --check` | 通过（先 `cargo fmt`） |
+| ext `cargo clippy --all-targets -- -D warnings` | 退出 0（仅既有 MSRV 提示） |
+| ext `cargo test --locked` | **219 passed / 0 failed**（含 `all_46_tools_pass_smoke_samples` 46/46、PDF open/render/save、Office docx、Markdown Mermaid/HTML、偏好契约） |
+| `nsh check` | ✓ No type errors in .（ext crate check + tsc） |
+| `nsh test` | **228 passed / 0 failed**（Rust 219 + TSX 9：欢迎页/命令面板·样例·历史/侧栏分类/设置语言主题/Markdown/编辑器/PDF drop/Office drop/扩展与关于；独立隔离数据目录） |
+| `node scripts/check-nsh-parity.mjs` | **10/10 PASS**（重写为 TSX 混合版：nsh 0.10.1 CLI+ext crate、仅 nsh* 导入、TSX/Rust key 全命中、工作区/拖放/popout/单实例/窗口态、40 扩展名安装器、workflow/打包脚本） |
+| 真实窗口走查（dev，隔离 `QRAFT_APP_IDENTIFIER=cn.wait.qraft.dev` + 临时 prefs/config/workspace） | PrintWindow 截图核对：`welcome`（Linear 欢迎页/侧栏/46 工具行网格/新补 7 图标）、`settings`（880×600 弹层/主题分节/色板）、`markdown_editor`（标签/大纲/源码高亮/分屏预览/KaTeX/表格/Mermaid 预处理/状态栏）、`--open sample.pdf`（hayro 渲染/工具条缩放翻页/侧栏表单标注/状态栏）、`--open sample.docx`（段落编辑/工具条/状态栏）、`QRAFT_NSH_POPOUT=base64_codec`（独立窗口 Base64 工具面板/配置栏/分栏） |
+| 启动参数 | `nsh run` 宿主参数在 `--` 之前被忽略（`--dev-server/--app-id/--name/--icon`），应用参数 `-- --open <path>` 正常路由；修复了启动参数误把宿主 `--icon *.ico` 当文件打开的问题 |
+| 单元/集成覆盖 | 新增 TSX 用例 9 条；Rust 保留 219（删除 TSX 侧已接管的 `ensure_extension`、`fit_width_zoom` 两个 Rust 测试）；`nsh test` 警告仅剩 PDF 样本 xref 恢复提示与 debug 期 effect 写入提示 |
+
+### 8.1 交付验证（release 打包，2026-12-18）
+
+| 检查 | 结果 |
+| --- | --- |
+| `nsh package --target windows --out .nsh/out` | ✓ TSX bundle（150.1 KB js / 183.3 KB bytecode，415ms）；release runner（fat LTO，33m17s，同机其它外部 cargo 构建争用）；产物 `Qraft/Qraft.exe` **71,123,968 B（67.83 MiB）** + `Qraft/nsh/{app.json,bundle.nshc,icon.ico}`；runner 特性含 `editor/highlight/math` |
+| `package-windows.mjs --skip-build --package-dir apps/desktop-nsh/.nsh/out/Qraft --out-dir dist/nsh` | 便携 zip `Qraft-NSH-0.3.8-Windows-x64.zip` **28,846,485 B（27.51 MiB）**，SHA256 `a6bbd476…7abb`；生成 `latest-nsh.json`（version 0.3.8 / windows-x86_64 / 同 sha / size）与 `SHA256SUMS.txt`（Qraft.exe、app.json、zip、manifest） |
+| `node scripts/check-nsh-release-assets.mjs --dir dist/nsh` | PASS（四个资产哈希与 manifest 尺寸一致） |
+| `package-nsh-installer.ps1 -PackageDir ... -OutDir dist/nsh -DryRun` | 参数契约通过（`/DAPP_VERSION/APP_DIR/APP_ICON/OUT_FILE`，APP_EXE_NAME=Qraft.exe、`File /r`、`RMDir /r`）；本机无 makensis，NSIS 安装器由 release workflow 生成（未签名） |
+| release 真实窗口（`dist/nsh/Qraft/Qraft.exe`，隔离 `QRAFT_APP_IDENTIFIER=cn.wait.qraft.release` + 临时 prefs/config/workspace） | PrintWindow 截图核对：`welcome`（Linear 欢迎页/侧栏/统计/分类工具行）、`QRAFT_NSH_ROUTE=markdown_editor`（KaTeX/表格/代码/大纲/主题）、`--open sample.pdf`（hayro 渲染/工具条/侧栏/状态栏）、`--open sample.docx`（Word 段落编辑）；单实例交接：已运行时再 `--open sample.docx` 由原 Qraft 进程打开并切到 Office 页（仅 1 个 Qraft 进程）；`QRAFT_NSH_POPOUT=base64_codec` 打开独立 Base64 窗口（916×679） |
+| `scripts/nsh-perf.ps1 -Rounds 3 -IdleSeconds 3`（默认指向 `dist/nsh/Qraft/Qraft.exe`，隔离 `cn.wait.qraft.perf`） | 启动 649.3 / 457.3 / 472.0 ms → 中位 **472 ms**（门槛 550）；RSS 80.75 / 81.34 / 80.90 MB → 中位 **80.90 MB**（门槛 100）；空闲 CPU **0%**（门槛 1%）；**BUDGET_OK**（退出码 0） |
+| 静态门禁（交付态） | `check-nsh-parity` **10/10**；`verify-release-tag.mjs v0.3.8 --skip-git` 通过（7 处版本 + 双更新日志）；`check-gpui-parity` **18/18**；`git diff --check` 退出 0 |
+| 截图 | 仅保存在本地忽略目录 `apps/desktop-nsh/gui-test-screenshots/`（`n8-release-*.png`），未入库 |

@@ -72,15 +72,17 @@
 ## 3. 验证命令（本地等价 CI）
 
 ```bash
-# nsh 壳
-cd apps/desktop-nsh
+# desktop-nsh（TSX 混合壳 + ext/qraft-native Rust nshm）
+cd apps/desktop-nsh/ext/qraft-native
 cargo fmt -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test --locked
-cargo build --release --locked
-./target/release/qraft-nsh.exe --smoke
-./target/release/qraft-nsh.exe --smoke-tools
-node scripts/check-parity.mjs 2>/dev/null || true
+
+cd ../..
+nsh check
+QRAFT_APP_IDENTIFIER=cn.wait.qraft.test nsh test
+nsh build --release
+nsh package --target windows --out .nsh/out
 
 # 仓库根（后端 workspace）
 cargo fmt --all -- --check
@@ -95,9 +97,13 @@ pnpm typecheck
 pnpm test
 
 # 对齐与发版门禁
+cd ../..
 node scripts/check-nsh-parity.mjs
 node scripts/verify-release-tag.mjs v<ver> --skip-git
-node scripts/check-nsh-release-assets.mjs dist-nsh
+node apps/desktop-nsh/scripts/package-windows.mjs --skip-build \
+  --package-dir apps/desktop-nsh/.nsh/out/Qraft --out-dir dist/nsh
+node scripts/check-nsh-release-assets.mjs --dir dist/nsh
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/nsh-perf.ps1 -Rounds 3 -IdleSeconds 3
 ```
 
 ## 4. 能力边界登记规则
@@ -119,3 +125,19 @@ Monaco LSP、系统安装器签名、非 Windows 平台）必须登记在
 | N7.6 | 原生文件交互：`pick_paths`/`pick_save_path`/文件夹选择、窗口文件拖放、按扩展名路由、HKCU 文件关联注册/撤销、NSIS 40 扩展名关联、popout 独立窗口 | 3 单测 + 真实窗口 popout 双窗口验证 |
 | N7.7 | 壳层：更新弹窗（latest.json 白名单）、设置界面缩放档位、文件关联区、样例按钮、保存结果、图片预览、剩余动效时长接入 `reduce_motion()` | 真实窗口截图 + 在线更新检查 |
 | N7.8 | 文档/门禁：parity 10/10（新增 0.10 能力接线检查）、README/对齐报告/验证日志/台账更新、i18n 中英 431 条补充 | `check-nsh-parity` 10/10 |
+
+## N8 全面 TSX 化与 nsh 0.10.1（2026-12-18）
+
+> 目标：按最新 nsh 官方定位（应用层默认 TSX，重计算/系统能力用 Rust nshm）把 desktop-nsh
+> 从纯 Rust 重写为 TSX 界面 + `ext/qraft-native` Rust nshm 混合结构；升级到 crates.io / CLI
+> 最新 `0.10.1`；以 Tauri / 旧 NSH 页面为基准完整复刻功能与 Linear 设计语言。
+
+| 节点 | 交付内容 | 验收 |
+| --- | --- | --- |
+| N8.1 | 升级 nsh CLI 与 crates 到 `0.10.1`（`cargo install nsh-cli --version 0.10.1 --locked`）；`nsh.json` 增加 `"nsh": ">=0.10.1"`、`features: ["editor","highlight","math"]`、`theme.json`、窗口配置、单实例、`ext/qraft-native` 路径 nshm 依赖 | `nsh --version` = 0.10.1；`nsh check` 0 错；parity 校验 0.10.1 |
+| N8.2 | Rust nshm `ext/qraft-native`：复用纯逻辑/GPUI prefs/qraft-core/qraft-runtime，新增 JSON 路由桥（bootstrap/工具执行/文件对话框/工作区持久化/PDF/Office/Markdown/更新检查/文件关联/窗口态）与 219 项 Rust 测试（含 46 工具样例冒烟） | `cargo fmt/clippy/test` 通过 |
+| N8.3 | TSX 壳层：`App.tsx` + `src/`（`state/catalog/i18n/theme/shell/sidebar/welcome/overlays/pages/tool-view/tool-session/workspace-chrome` + 4 工作区），完整复刻旧壳 32px 标题栏 / 224-56 侧栏 / 欢迎页 / 工具页 / 命令面板 / 全局搜索 / 设置 / 关于 / 扩展 / 历史 / 更新 / Toast / 快捷键 / 拖放 / popout | `nsh test` 9 个 TSX 用例 + 真实窗口截图 |
+| N8.4 | 四大 TSX 工作区：编辑器（`nsh/base` Editor + 侧栏 + 查找替换 + 持久化）、Markdown（Editor + TextView + 大纲 + 主题 + Mermaid + 导出）、PDF（hayro 渲染 data URI + 表单 + 标注 + 页面操作）、Office（docx 段落/xlsx 网格/pptx 大纲 + 导出） | `nsh test` 覆盖 + 真实窗口截图 |
+| N8.5 | 主题/动效：`theme.json` + `theme.ts` 输出 Linear light/dark 全 token；`setTheme` 仅字体变更时调用，外观 `setColorScheme` 原生切换；减少动效 → 过渡 0ms；补全 7 个缺失 Lucide 图标 | 主题切换视图样式断言 + 截图 |
+| N8.6 | 发版链路：`package-windows.mjs` 改为 `nsh package --target windows` 产物打包（Qraft/Qraft.exe + nsh/）；NSIS 安装器安装目录包并保留 40 扩展名注册；`check-nsh-parity.mjs` 重写为 TSX 混合版 10 项；bump/verify 改读 `nsh.json`；CI/Release workflow 改为 nsh 0.10.1 + ext cargo + `nsh check/test/build/package` | parity 10/10；CI 等价门禁；`nsh package` + 便携包/资产校验 |
+| N8.7 | 真实窗口走查与性能：welcome/settings/about/markdown/pdf/office/editor 截图核对；`nsh-perf.ps1` 对 release 打包 exe 采样 3 轮（启动/RSS/空闲 CPU） | 截图核对通过；release 包 `Qraft.exe` 67.83 MiB、便携 zip 27.51 MiB、资产校验 PASS；性能中位启动 472 ms / RSS 80.90 MB / 空闲 CPU 0% `BUDGET_OK` |
