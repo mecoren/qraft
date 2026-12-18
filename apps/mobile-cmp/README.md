@@ -1,6 +1,8 @@
 # Qraft Mobile
 
 Qraft 的 Compose Multiplatform 移动端，与桌面端共享工具语义与本地优先原则。
+仓库内没有 Flutter 工程，视觉与功能对标基线为桌面端 `tool-catalog.ts`、任务约定的
+Salt Player / SaltUI 列表美学，以及 Miuix 原生控件动效。
 
 ## 构建
 
@@ -11,33 +13,37 @@ cd apps/mobile-cmp
 
 ./gradlew :composeApp:testDebugUnitTest
 ./gradlew :composeApp:assembleRelease   # 需本地签名配置，见 docs/RELEASE.md
-bash scripts/check.sh                   # CI 等价门禁
-bash scripts/release.sh                 # 签名 APK + AAB + SHA256SUMS
+bash scripts/check.sh                   # CI 等价门禁（JDK 自动解析 + 单测 + Debug + 目录对标）
+bash scripts/check-parity.sh            # 与桌面端 tool-catalog 的 48 个 id / 实现入口一致性
+bash scripts/release.sh                 # 单测 + Debug + Release APK/AAB + SHA256 + 产物校验
+bash scripts/verify-release.sh          # 版本/签名/校验和/体积/权限完整性校验
 ```
 
-当前版本 **1.0.0**：46 个工具、21 项引擎单测；能力矩阵见 `docs/PARITY.md`，
-发布/灰度/回滚见 `docs/RELEASE.md`，性能采样见 `docs/PERF.md`。
+当前版本 **1.1.0**：46 个工具、45 项引擎/状态单测；能力矩阵见 `docs/PARITY.md`，
+发布/灰度/回滚见 `docs/RELEASE.md`，性能采样见 `docs/PERF.md`，实施节点见 `docs/PLAN.md`。
 
-要求：JDK 21、Android SDK（compileSdk 37.2）、Gradle wrapper 9.6.1。
+要求：JDK 21（`scripts/gradle-env.sh` 会在 `JAVA_HOME` 指向旧 JDK 时自动回退到 PATH 上的
+JDK 17+）、Android SDK（compileSdk 37.2）、Gradle wrapper 9.6.1。
 
 > AGP 9 的内置 Kotlin 与 KMP application 插件互斥，本工程在 `gradle.properties`
 > 显式关闭内置 Kotlin 与新 DSL，由 Kotlin Multiplatform 插件负责编译。
 
 ## 技术栈
 
-- Compose Multiplatform 1.13.0 / Kotlin 2.5.0
-- Miuix UI 0.9.5-rc06（控件与动效基准）
-- SaltUI 3.1.0（主题、玻璃材质、列表美学）
-- 无其它 UI 框架；无遥测；不申请网络权限，除非用户主动查询 IP 归属。
+- Compose Multiplatform 1.13.0 / Kotlin 2.5.0 / AGP 9.3.1
+- Miuix UI 0.9.5-rc06（控件配色、原生 Switch 动效基准）
+- SaltUI 3.1.0（SaltTheme 主题、Card 表面、列表美学）
+- 无其它 UI 框架；无遥测；不申请网络权限（IP 解析器完全离线）
+
+以上依赖在 2026-12-18 通过 Maven Central `maven-metadata.xml` 核对为当前最新稳定/候选版本。
 
 ## 目录
 
 ```
 composeApp/src/commonMain/kotlin/cn/wait/qraft/mobile/
   core/       工具模型、引擎、i18n、持久化、平台接口
-  tools/      各工具的业务实现（纯 Kotlin，可单测）
   ui/         主题、首页、工具页、通用组件
-composeApp/src/androidMain/   Android 入口、文件/图像/PDF 等平台能力
-docs/                        计划、发版、对标报告
+composeApp/src/androidMain/   Android 入口、文件/图像/PDF/Office 等平台能力
+docs/                        计划、发版、对标报告、性能采样
 scripts/                     版本、构建、校验脚本
 ```

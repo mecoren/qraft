@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - 'apps/mobile-cmp/**'
+      - 'apps/desktop/src/lib/tool-catalog.ts'
       - '.github/workflows/mobile-cmp.yml'
   pull_request:
     paths:
       - 'apps/mobile-cmp/**'
+      - 'apps/desktop/src/lib/tool-catalog.ts'
       - '.github/workflows/mobile-cmp.yml'
 
 concurrency:
@@ -34,6 +36,9 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" "platform-tools"
+
+      - name: Catalog parity
+        run: bash scripts/check-parity.sh
 
       - name: Unit tests
         run: ./gradlew :composeApp:testDebugUnitTest --no-daemon --console=plain
