@@ -11,7 +11,11 @@ import java.security.SecureRandom
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.RSAPrivateCrtKeySpec
+import java.security.spec.RSAPublicKeySpec
 import java.security.spec.X509EncodedKeySpec
+import org.bouncycastle.asn1.pkcs.RSAPrivateKey as BcRsaPrivateKey
+import org.bouncycastle.asn1.pkcs.RSAPublicKey as BcRsaPublicKey
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.zip.CRC32
@@ -82,6 +86,50 @@ actual object PlatformCrypto {
 
     actual fun parsePemKey(pem: String): KeyInfo {
         val der = pemToDer(pem)
+        val label = pem.lineSequence()
+            .firstOrNull { it.trim().startsWith("-----BEGIN ") }
+            ?.trim()
+            ?.removePrefix("-----BEGIN ")
+            ?.removeSuffix("-----")
+            ?.trim()
+            .orEmpty()
+        if (label == "ENCRYPTED PRIVATE KEY") {
+            error("暂不支持口令加密的 PKCS#8 私钥，请先解密或导出为未加密 PEM")
+        }
+        if (label == "RSA PRIVATE KEY") {
+            val rsa = BcRsaPrivateKey.getInstance(der)
+            val spec = RSAPrivateCrtKeySpec(
+                rsa.modulus,
+                rsa.publicExponent,
+                rsa.privateExponent,
+                rsa.prime1,
+                rsa.prime2,
+                rsa.exponent1,
+                rsa.exponent2,
+                rsa.coefficient,
+            )
+            val key = KeyFactory.getInstance("RSA").generatePrivate(spec)
+            return KeyInfo(
+                kind = "私钥 / Private key",
+                algorithm = "RSA",
+                format = "PKCS#1 (RSA)",
+                keySize = keySize(key),
+                sha256Fingerprint = formatFingerprint(digest("SHA-256", der)),
+            )
+        }
+        if (label == "RSA PUBLIC KEY") {
+            val rsa = BcRsaPublicKey.getInstance(der)
+            val spec = RSAPublicKeySpec(rsa.modulus, rsa.publicExponent)
+            val key = KeyFactory.getInstance("RSA").generatePublic(spec)
+            return KeyInfo(
+                kind = "公钥 / Public key",
+                algorithm = "RSA",
+                format = "PKCS#1 (RSA)",
+                keySize = keySize(key),
+                sha256Fingerprint = formatFingerprint(digest("SHA-256", der)),
+            )
+        }
+
         val isPrivate = pem.contains("PRIVATE KEY")
         val spec = if (isPrivate) PKCS8EncodedKeySpec(der) else X509EncodedKeySpec(der)
         val algorithms = listOf("RSA", "EC", "Ed25519", "Ed448", "DSA")
@@ -100,7 +148,7 @@ actual object PlatformCrypto {
                 )
             }
         }
-        error("无法解析 PEM 密钥，可能使用了不支持的 PKCS#1 或加密私钥格式")
+        error("无法解析 PEM 密钥；支持 X.509 SPKI、PKCS#8 私钥与 PKCS#1 RSA 公私钥")
     }
 
     private val secureRandom = SecureRandom()

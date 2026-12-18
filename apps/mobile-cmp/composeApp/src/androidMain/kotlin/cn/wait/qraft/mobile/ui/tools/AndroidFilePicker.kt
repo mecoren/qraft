@@ -19,9 +19,12 @@ data class PickedFile(
     val mime: String?,
 )
 
-/** 通过 SAF 打开任意文件并读入内存；无需存储权限。 */
+/** 通过 SAF 打开任意文件并读入内存；无需存储权限。读取失败经 [onError] 回传，不静默吞错。 */
 @Composable
-fun rememberOpenFile(onPicked: (PickedFile?) -> Unit): () -> Unit {
+fun rememberOpenFile(
+    onError: (Throwable) -> Unit = {},
+    onPicked: (PickedFile?) -> Unit,
+): () -> Unit {
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) {
@@ -36,7 +39,10 @@ fun rememberOpenFile(onPicked: (PickedFile?) -> Unit): () -> Unit {
             } ?: "file"
             val mime = resolver.getType(uri)
             PickedFile(name, bytes, mime)
-        }.onSuccess(onPicked).onFailure { onPicked(null) }
+        }.onSuccess(onPicked).onFailure {
+            onError(it)
+            onPicked(null)
+        }
     }
     return { launcher.launch(arrayOf("*/*")) }
 }

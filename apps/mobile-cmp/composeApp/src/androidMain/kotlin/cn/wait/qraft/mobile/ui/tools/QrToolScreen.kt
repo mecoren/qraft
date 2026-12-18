@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.Strings
 import cn.wait.qraft.mobile.core.engines.QRDecodeResult
+import cn.wait.qraft.mobile.core.engines.QrSvg
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import top.yukonga.miuix.kmp.basic.Button
@@ -43,9 +44,10 @@ fun QrToolScreenImpl(strings: Strings) {
     var content by remember { mutableStateOf("https://qraft.app") }
     var sizeIndex by remember { mutableStateOf(1) }
     var bitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var matrix by remember { mutableStateOf<Array<BooleanArray>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var decoded by remember { mutableStateOf<QRDecodeResult?>(null) }
-    val openFile = rememberOpenFile { file ->
+    val openFile = rememberOpenFile(onError = { error = it.message }) { file ->
         if (file != null) {
             val result = runCatching { decodeQr(file.bytes) }
             result.onSuccess { decoded = it; error = null }
@@ -54,8 +56,11 @@ fun QrToolScreenImpl(strings: Strings) {
     }
     val saver = rememberSaveFile()
     val generate: () -> Unit = {
-        runCatching { generateQrBitmap(content, listOf(384, 512, 768)[sizeIndex]) }
-            .onSuccess { bitmap = it; error = null }
+        runCatching {
+            val encoded = generateQrMatrix(content)
+            matrix = encoded
+            bitmap = generateQrBitmap(encoded, listOf(384, 512, 768)[sizeIndex])
+        }.onSuccess { error = null }
             .onFailure { error = it.message ?: "生成失败" }
     }
 
@@ -88,13 +93,18 @@ fun QrToolScreenImpl(strings: Strings) {
                     }
                     Row(
                         Modifier.fillMaxWidth().padding(top = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                     ) {
                         SecondaryButton(strings.t("导出 PNG", "Export PNG"), {
                             qrBitmapToPng(qr)?.let { bytes ->
                                 saver.save("qraft-qr.png", "image/png", bytes)
                             }
                         })
+                        SecondaryButton(strings.t("导出 SVG", "Export SVG"), {
+                            matrix?.let { encoded ->
+                                saver.save("qraft-qr.svg", "image/svg+xml", QrSvg.render(encoded).encodeToByteArray())
+                            }
+                        }, enabled = matrix != null)
                     }
                 }
             }
@@ -134,15 +144,32 @@ fun QrToolScreenImpl(strings: Strings) {
 }
 
 
-private fun generateQrBitmap(content: String, size: Int): android.graphics.Bitmap {
+private const val QR_MARGIN_MODULES = 4
+
+private fun generateQrMatrix(content: String): Array<BooleanArray> {
     require(content.isNotBlank()) { "请输入二维码内容" }
-    val hints = mapOf(com.google.zxing.EncodeHintType.MARGIN to 1)
+    val hints = mapOf(com.google.zxing.EncodeHintType.MARGIN to 0)
     val matrix = com.google.zxing.qrcode.QRCodeWriter()
-        .encode(content, com.google.zxing.BarcodeFormat.QR_CODE, size, size, hints)
-    val pixels = IntArray(size * size)
-    for (y in 0 until size) {
-        for (x in 0 until size) {
-            pixels[y * size + x] = if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        .encode(content, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0, hints)
+    return Array(matrix.height) { y -> BooleanArray(matrix.width) { x -> matrix[x, y] } }
+}
+
+private fun generateQrBitmap(matrix: Array<BooleanArray>, requestedSize: Int): android.graphics.Bitmap {
+    val modules = matrix.size + QR_MARGIN_MODULES * 2
+    val scale = (requestedSize / modules).coerceAtLeast(1)
+    val size = modules * scale
+    val pixels = IntArray(size * size) { android.graphics.Color.WHITE }
+    for (y in matrix.indices) {
+        for (x in matrix[y].indices) {
+            if (!matrix[y][x]) continue
+            val left = (x + QR_MARGIN_MODULES) * scale
+            val top = (y + QR_MARGIN_MODULES) * scale
+            for (py in top until top + scale) {
+                val rowOffset = py * size
+                for (px in left until left + scale) {
+                    pixels[rowOffset + px] = android.graphics.Color.BLACK
+                }
+            }
         }
     }
     return android.graphics.Bitmap.createBitmap(pixels, size, size, android.graphics.Bitmap.Config.ARGB_8888)

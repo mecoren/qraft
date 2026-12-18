@@ -37,14 +37,8 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" "platform-tools"
 
-      - name: Catalog parity
-        run: bash scripts/check-parity.sh
-
-      - name: Unit tests
-        run: ./gradlew :composeApp:testDebugUnitTest --no-daemon --console=plain
-
-      - name: Debug APK
-        run: ./gradlew :composeApp:assembleDebug --no-daemon --console=plain
+      - name: Check gate
+        run: bash scripts/check.sh
 
       - uses: actions/upload-artifact@v4
         with:
@@ -54,6 +48,8 @@ jobs:
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: test
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -104,3 +100,17 @@ jobs:
         with:
           name: qraft-mobile-release
           path: apps/mobile-cmp/release/**
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          OUT="release/v${VERSION}"
+          NOTES="$OUT/RELEASE_NOTES.md"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$OUT"/Qraft-* "$OUT/SHA256SUMS" "$OUT/release-manifest.json" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$OUT"/Qraft-* "$OUT/SHA256SUMS" "$OUT/release-manifest.json" \
+              --title "Qraft Mobile ${GITHUB_REF_NAME}" --notes-file "$NOTES" --verify-tag
+          fi

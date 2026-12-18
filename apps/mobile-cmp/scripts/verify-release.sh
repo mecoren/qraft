@@ -25,6 +25,8 @@ grep -q "const val VERSION_NAME = \"$VERSION\"" \
 grep -q "const val VERSION_CODE = $CODE" \
   composeApp/src/commonMain/kotlin/cn/wait/qraft/mobile/core/AppInfo.kt \
   || fail "AppInfo.VERSION_CODE 与 version.properties 不一致"
+bash "$ROOT/scripts/changelog-section.sh" "$VERSION" > /dev/null \
+  || fail "CHANGELOG.md 缺少版本 $VERSION 的条目"
 
 echo "== 校验和"
 (cd "$OUT" && sha256sum -c SHA256SUMS) || fail "SHA256SUMS 校验失败"
@@ -67,5 +69,37 @@ APK_LIMIT=$((10 * 1024 * 1024))
 AAB_LIMIT=$((12 * 1024 * 1024))
 [[ "$APK_BYTES" -le "$APK_LIMIT" ]] || fail "APK 超出 10 MiB 预算: $APK_BYTES"
 [[ "$AAB_BYTES" -le "$AAB_LIMIT" ]] || fail "AAB 超出 12 MiB 预算: $AAB_BYTES"
+
+echo "== 发布说明与清单"
+CURRENT_OUT="$(cd "$ROOT/release/v${VERSION}" 2>/dev/null && pwd || printf '%s' "$ROOT/release/v${VERSION}")"
+OUT_ABS="$(cd "$OUT" && pwd)"
+if [[ "$OUT_ABS" == "$CURRENT_OUT" ]]; then
+  [[ -f "$OUT/RELEASE_NOTES.md" && -s "$OUT/RELEASE_NOTES.md" ]] || fail "缺少 RELEASE_NOTES.md 或为空"
+  [[ -f "$OUT/release-manifest.json" ]] || fail "缺少 release-manifest.json"
+  grep -q "\[$VERSION\]" "$OUT/RELEASE_NOTES.md" || fail "RELEASE_NOTES.md 未包含版本 $VERSION"
+fi
+if [[ -f "$OUT/release-manifest.json" ]]; then
+  PYTHON_BIN=""
+  for candidate in python3 python; do
+    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys' >/dev/null 2>&1; then
+      PYTHON_BIN="$candidate"
+      break
+    fi
+  done
+  if [[ -n "$PYTHON_BIN" ]]; then
+    "$PYTHON_BIN" -c 'import json,sys; json.load(sys.stdin)' < "$OUT/release-manifest.json" \
+      || fail "release-manifest.json 不是合法 JSON"
+  fi
+  APK_SHA="$(sha256sum "$APK" | cut -d' ' -f1)"
+  AAB_SHA="$(sha256sum "$AAB" | cut -d' ' -f1)"
+  grep -q "\"versionName\": \"$VERSION\"" "$OUT/release-manifest.json" || fail "发布清单 versionName 不一致"
+  grep -q "\"versionCode\": $CODE," "$OUT/release-manifest.json" || fail "发布清单 versionCode 不一致"
+  grep -q "\"file\": \"Qraft-${VERSION}-universal.apk\"" "$OUT/release-manifest.json" || fail "发布清单缺少 APK 条目"
+  grep -q "\"file\": \"Qraft-${VERSION}.aab\"" "$OUT/release-manifest.json" || fail "发布清单缺少 AAB 条目"
+  grep -q "\"sha256\": \"$APK_SHA\"" "$OUT/release-manifest.json" || fail "发布清单 APK sha256 不一致"
+  grep -q "\"sha256\": \"$AAB_SHA\"" "$OUT/release-manifest.json" || fail "发布清单 AAB sha256 不一致"
+  grep -q "\"bytes\": $APK_BYTES" "$OUT/release-manifest.json" || fail "发布清单 APK 体积不一致"
+  grep -q "\"bytes\": $AAB_BYTES" "$OUT/release-manifest.json" || fail "发布清单 AAB 体积不一致"
+fi
 
 echo "verify-release 通过: version=$VERSION ($CODE) apk=${APK_BYTES}B aab=${AAB_BYTES}B"

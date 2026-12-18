@@ -50,6 +50,7 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
     var width by remember { mutableStateOf(1) }
     var fps by remember { mutableStateOf(1) }
     var seconds by remember { mutableStateOf(1) }
+    var start by remember { mutableStateOf(0) }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
     var gif by remember { mutableStateOf<ByteArray?>(null) }
     var frameCount by remember { mutableStateOf(0) }
@@ -57,11 +58,17 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val saver = rememberSaveFile()
+    val startOptions = remember(durationMs) {
+        listOf(0, 1, 2, 5, 10).filter { it == 0 || it * 1000L < durationMs }
+    }
+    val startIndex = start.coerceIn(0, startOptions.lastIndex)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
         if (picked != null) {
             uri = picked
             gif = null
             preview = null
+            start = 0
+            error = null
             runCatching {
                 context.contentResolver.query(picked, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                     if (it.moveToFirst()) name = it.getString(0)
@@ -70,11 +77,25 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
                 try {
                     retriever.setDataSource(context, picked)
                     durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                    preview = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 } finally {
                     retriever.release()
                 }
             }.onFailure { error = it.message }
+        }
+    }
+    LaunchedEffect(uri, startIndex, durationMs) {
+        val current = uri ?: return@LaunchedEffect
+        val atMs = startOptions.getOrElse(startIndex) { 0 } * 1000L
+        preview = withContext(Dispatchers.IO) {
+            runCatching {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, current)
+                    retriever.getFrameAtTime(atMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } finally {
+                    retriever.release()
+                }
+            }.getOrNull()
         }
     }
 
@@ -91,11 +112,14 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
                 ConfigLine(strings.t("帧率", "FPS")) {
                     OptionChips(listOf("6", "8", "10"), fps, onSelect = { fps = it })
                 }
+                ConfigLine(strings.t("起始", "Start")) {
+                    OptionChips(startOptions.map { "${it}s" }, startIndex, onSelect = { start = it; gif = null })
+                }
                 ConfigLine(strings.t("时长", "Duration")) {
                     OptionChips(
                         options = listOf("1s", "2s", "3s", "5s"),
                         selectedIndex = seconds,
-                        onSelect = { seconds = it },
+                        onSelect = { seconds = it; gif = null },
                     )
                 }
             }
@@ -122,23 +146,25 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
                         if (!busy && videoUri != null) {
                             busy = true
                             error = null
+                            val startMs = startOptions.getOrElse(startIndex) { 0 } * 1000L
                             scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    encodeGif(
-                                        context = context,
-                                        uri = videoUri,
-                                        requestedWidth = listOf(240, 320, 480)[width],
-                                        fps = listOf(6, 8, 10)[fps],
-                                        seconds = listOf(1, 2, 3, 5)[seconds].coerceAtMost((durationMs / 1000).toInt().coerceAtLeast(1)),
-                                    )
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        encodeGif(
+                                            context = context,
+                                            uri = videoUri,
+                                            startMs = startMs,
+                                            requestedWidth = listOf(240, 320, 480)[width],
+                                            fps = listOf(6, 8, 10)[fps],
+                                            seconds = listOf(1, 2, 3, 5)[seconds],
+                                        )
+                                    }
                                 }
-                            }
-                            result.onSuccess {
-                                gif = it.first
-                                frameCount = it.second
-                            }.onFailure { error = it.message }
-                            busy = false
+                                result.onSuccess {
+                                    gif = it.first
+                                    frameCount = it.second
+                                }.onFailure { error = it.message }
+                                busy = false
                             }
                         }
                     },
@@ -180,6 +206,7 @@ fun VideoToGifToolScreenImpl(strings: Strings) {
 private fun encodeGif(
     context: android.content.Context,
     uri: Uri,
+    startMs: Long,
     requestedWidth: Int,
     fps: Int,
     seconds: Int,
@@ -188,50 +215,60 @@ private fun encodeGif(
     try {
         retriever.setDataSource(context, uri)
         val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-        val endMs = minOf(durationMs, seconds * 1000L)
-        if (endMs <= 0) error("视频时长无效")
-        val first = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        val times = gifFrameTimes(startMs, durationMs, seconds, fps)
+        val first = retriever.getFrameAtTime(times.first(), MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             ?: error("无法读取视频帧")
         val width = minOf(requestedWidth, first.width)
         val height = (first.height.toFloat() * width / first.width).toInt().coerceAtLeast(2).let { it - (it % 2) }
-        val frameDurationUs = 1_000_000L / fps
-        val frames = mutableListOf<Bitmap>()
-        var timeUs = 0L
-        while (timeUs < endMs * 1000L && frames.size < fps * seconds) {
-            val frame = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-            if (frame != null) {
-                frames.add(
-                    Bitmap.createScaledBitmap(
-                        frame,
-                        width,
-                        height,
-                        true,
-                    ),
-                )
+        first.recycle()
+
+        val pixelFrames = ArrayList<IntArray>(times.size)
+        for (timeUs in times) {
+            val frame = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST) ?: continue
+            val scaled = Bitmap.createScaledBitmap(frame, width, height, true)
+            if (scaled !== frame) frame.recycle()
+            try {
+                pixelFrames.add(IntArray(width * height).also { scaled.getPixels(it, 0, width, 0, 0, width, height) })
+            } finally {
+                scaled.recycle()
             }
-            timeUs += frameDurationUs
         }
-        if (frames.isEmpty()) error("未提取到视频帧")
-        val pixelFrames = frames.map { bitmap ->
-            IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
-        }
-        return buildGif(width, height, pixelFrames, fps) to frames.size
+        if (pixelFrames.isEmpty()) error("未提取到视频帧")
+        return buildGif(width, height, pixelFrames, fps) to pixelFrames.size
     } finally {
         retriever.release()
     }
 }
 
-/** 生成 GIF89a：全局 256 色 3-3-2 调色板 + NETSCAPE 循环。 */
+/** 计算 GIF 采样时间戳（微秒），自动裁剪到视频时长与请求时长内。 */
+internal fun gifFrameTimes(startMs: Long, durationMs: Long, seconds: Int, fps: Int): List<Long> {
+    val safeFps = fps.coerceAtLeast(1)
+    val safeDuration = durationMs.coerceAtLeast(1L)
+    val safeStart = startMs.coerceIn(0L, safeDuration - 1L)
+    val endMs = minOf(safeDuration, safeStart + seconds.coerceAtLeast(1) * 1000L)
+    val stepUs = 1_000_000L / safeFps
+    val maxFrames = safeFps * seconds.coerceAtLeast(1)
+    val result = ArrayList<Long>(maxFrames)
+    var timeUs = safeStart * 1000L
+    val endUs = endMs * 1000L
+    while (timeUs < endUs && result.size < maxFrames) {
+        result.add(timeUs)
+        timeUs += stepUs
+    }
+    return result
+}
+
+/** 生成 GIF89a：全局 252 色 6×7×6 均匀调色板 + NETSCAPE 循环；提取帧后立即回收位图降低峰值内存。 */
 internal fun buildGif(width: Int, height: Int, frames: List<IntArray>, fps: Int): ByteArray {
     require(frames.isNotEmpty()) { "GIF 至少需要一帧" }
     val palette = ByteArray(256 * 3)
-    for (i in 0 until 256) {
-        val r = ((i shr 5) and 0x07) * 255 / 7
-        val g = ((i shr 2) and 0x07) * 255 / 7
-        val b = (i and 0x03) * 255 / 3
-        palette[i * 3] = r.toByte()
-        palette[i * 3 + 1] = g.toByte()
-        palette[i * 3 + 2] = b.toByte()
+    for (i in 0 until PALETTE_SIZE) {
+        val r = i / (PALETTE_G * PALETTE_B)
+        val g = (i / PALETTE_B) % PALETTE_G
+        val b = i % PALETTE_B
+        palette[i * 3] = (r * 255 / (PALETTE_R - 1)).toByte()
+        palette[i * 3 + 1] = (g * 255 / (PALETTE_G - 1)).toByte()
+        palette[i * 3 + 2] = (b * 255 / (PALETTE_B - 1)).toByte()
     }
     val out = ByteArrayOutputStream()
     out.write("GIF89a".encodeToByteArray())
@@ -249,13 +286,10 @@ internal fun buildGif(width: Int, height: Int, frames: List<IntArray>, fps: Int)
         val indexed = ByteArray(width * height)
         for (i in pixels.indices) {
             val c = pixels[i]
-            val r = (c shr 16) and 0xFF
-            val g = (c shr 8) and 0xFF
-            val b = c and 0xFF
-            val ri = (r * 7 / 255) shl 5
-            val gi = (g * 7 / 255) shl 2
-            val bi = b * 3 / 255
-            indexed[i] = (ri or gi or bi).toByte()
+            val r = ((c shr 16) and 0xFF) * (PALETTE_R - 1) / 255
+            val g = ((c shr 8) and 0xFF) * (PALETTE_G - 1) / 255
+            val b = (c and 0xFF) * (PALETTE_B - 1) / 255
+            indexed[i] = ((r * PALETTE_G + g) * PALETTE_B + b).toByte()
         }
         out.write(0x21); out.write(0xF9); out.write(0x04); out.write(0x04)
         writeShort(out, delay)
@@ -279,8 +313,12 @@ internal fun buildGif(width: Int, height: Int, frames: List<IntArray>, fps: Int)
     return out.toByteArray()
 }
 
-private fun writeShort(out: ByteArrayOutputStream, value: Int) {
-    out.write(value and 0xFF)
+private const val PALETTE_R = 6
+private const val PALETTE_G = 7
+private const val PALETTE_B = 6
+private const val PALETTE_SIZE = PALETTE_R * PALETTE_G * PALETTE_B
+
+private fun writeShort(out: ByteArrayOutputStream, value: Int) {    out.write(value and 0xFF)
     out.write((value shr 8) and 0xFF)
 }
 

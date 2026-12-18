@@ -56,7 +56,7 @@ fun OfficeToolScreenImpl(strings: Strings) {
     var editing by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var editValue by remember { mutableStateOf("") }
     var saved by remember { mutableStateOf<String?>(null) }
-    val open = rememberOpenFile { file ->
+    val open = rememberOpenFile(onError = { error = it.message }) { file ->
         if (file == null) return@rememberOpenFile
         val extension = file.name.substringAfterLast('.', "").lowercase()
         runCatching {
