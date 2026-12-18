@@ -1,5 +1,9 @@
 # 00 · desktop-nsh 端到端实施计划（N0–N6）
 
+> 注：2026-12-18 起的 N9 收口（Tauri 业务能力全对齐与生产级交付）计划、矩阵与验收见
+> `04-n9-parity-completion-plan.md`；最新状态与读数回填在 `02-alignment-report.md` §8、
+> `03-verification-log.md` §9 与仓库根 `.goal-loop-ledger.md`「desktop-nsh N9」。
+>
 > 目标：在 `apps/desktop-nsh` 用最新 **Native Shell (nsh) 0.10.0** 与 **nsh Kit**
 > （`nsh-core 0.10.0` + `nsh-base 0.10.0`（`editor` / `highlight` / `math`））交付 Qraft 的第四原生壳，布局与信息架构
 > 对齐 Qraft GPUI / Tauri，组件工艺、动效与运行时质量以本机 Argus 为唯一基准，
