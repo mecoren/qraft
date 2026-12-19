@@ -11,7 +11,7 @@
 | X0 基线与计划 | 分支 `feat/mobile-cmp-v1.6`；1.6.0 原子计划与账本；基线门禁复核 | 计划落档；基线 `check.sh` 通过 | 0.2h | ✅ |
 | X1 依赖升级 | coroutines / serialization / datetime / okio / zxing / androidx / AGP / Gradle 升级至最新稳定版 | `check.sh` 通过；版本说明同步 | 0.5h | ✅ |
 | X2 文本比较收口 | 行内词级差异、标准 unified patch（头/上下文/hunk）、去除展示上限、LazyColumn 全量渲染 | 新增单测全绿；`text_compare` 升 ✅ | 2h | ✅ |
-| X3 文件夹分析收口 | 单文件检查模式（魔数/类别/SHA-256/文本指标/预览）与 SAF 选择器 | 单测与编译通过；`folder_analyzer` 升 ✅ | 1.5h | ⏳ |
+| X3 文件夹分析收口 | 单文件检查模式（魔数/类别/SHA-256/文本指标/预览）与 SAF 选择器 | 单测与编译通过；`folder_analyzer` 升 ✅ | 1.5h | ✅ |
 | X4 图片元数据核对 | 对齐桌面端字段、补齐差异说明与边界测试 | 单测通过；`image_metadata` 升 ✅ | 1h | ⏳ |
 | X5 JSON 工作台收口 | JMESPath 引擎（含常用函数）与数据格式转换（YAML/XML/TOML/JSON5/Properties/URL/CSV） | 单测全绿；`json_formatter` 升 ✅ | 2.5h | ⏳ |
 | X6 YAML 格式化收口 | 文档级解析/输出（锚点、块标量、流式集合、多文档、注释、键排序、2/4 缩进、minify、错误行列） | 单测全绿；`yaml_formatter` 升 ✅ | 2h | ⏳ |
