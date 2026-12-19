@@ -18,6 +18,7 @@
 | 布局修复 | 900×640 下编辑器卡片不再横向溢出（由右缘 990.55 收敛到 888，卡片宽 472）；长路径面包屑截断、头部动作与底部跳转/编码/行数/大小全部留在视口内；新增 `editor_narrow_width_keeps_card_and_actions_inside_viewport` 回归测试 |
 | 测试稳定性 | 修复并行测试全局 `TEST_DATA_DIR` 互相覆盖导致 `editor_tabs_switch_stash_and_close` 偶发读到他测草稿的竞态：改为按测试线程隔离（`thread_local!`），新增 `test_data_dir_is_isolated_per_thread` 回归测试；修复后 `check.sh` 连续两轮全绿 |
 | 性能采样 | 新快照 debug 无头：`welcome` 3 轮 first frame 280.40 / 326.48 / 280.32 ms（中位 **280.40 ms**）、frame cpu 中位 **334.28 ms**、layout 503 nodes / 558 glyphs；`editor-large` first frame **207.46 ms**（旧快照 239.43 ms，-13.4%）、frame cpu **337.57 ms**（旧快照 397.11 ms，-15.0%），1883 instances / 422 nodes / 1795 glyphs |
+| 生产交付 | 最终源码 release 构建（`cargo build --release --locked --no-default-features`，24m33s）退出 0：exe **75,438,080 B（71.94 MiB）** sha256 `2e57dd21…`；`node scripts/package.mjs` 产出便携 zip **30,271,382 B（28.87 MiB）** sha256 `0fcfabbc…`、SBOM **526 组件**；`verify-portable --require-clean` **5/5 OK**；真窗性能 3 轮（`three-shell-perf.ps1 -Shell rune -Rounds 3 -IdleSeconds 10`，系统负载 13%→33%）：external 3142/342/83 ms、firstFrame 297.9/48.4/73.1 ms（中位 **73.1 ms**）、RSS 71.6/70.73/70.41 MB（中位 **70.73 MB**）、idle CPU **0%**、进程数 1，门禁（firstFrame ≤550ms / RSS ≤100MB / idle ≤1%）全部满足 |
 
 ## 2. 第 47 轮批次 4/5
 
@@ -88,5 +89,4 @@ cd ../.. && node scripts/check-rune-parity.mjs --release
 - 本轮未改 Tauri 参考壳（冻结）；GPUI / NSH / mobile-cmp 由并行会话维护，未越界修改。
 - 既有书面边界不变：上游 `CodeEditor` 绘制钩子（Minimap / 吸顶 / 参考线 / 补全）与 LSP、Office 版式还原、
   Markdown WYSIWYG、PDF CMap/CJK、仅 Windows x64、签名/公证、NVDA/IME 真机等外部阻断项未在本轮伪装完成。
-- 性能读数为 debug 无头（tooling）采样，不是 release 真窗基准；release 编译已通过特性门控检查，
-  release 打包/安装器/真窗性能复测需在发版流程中执行。
+- 性能读数为真窗 release（3 轮中位 external 342ms / firstFrame 73.1ms / RSS 70.73MB / idle 0%）与 debug 无头采样两组口径；便携 zip 28.87 MiB 超出历史 28 MiB 软预算约 0.87 MiB（`package.mjs` / `release.mjs` 无 zip 硬门禁，未再裁剪功能换体积，与第 40 轮 NSIS 软目标超出登记同口径）；NSIS 安装器未在本轮重建，`dist/` 中的 Setup 仍是旧快照产物。
