@@ -48,7 +48,7 @@ Qraft 桌面版，使用 [Rune](https://github.com/anomalyco/rune) + rune-kit �
 
 ## 构建
 
-Rune 为预发布框架，本包固定到上游 `dev` 的 `e3e36f92e6fbe6f3664b979afe1c62edf5e1d8fa` 快照（2026-12-19 09:40 +1100，相对上轮 `774adeac` 共 58 提交）：`Cargo.toml`
+Rune 为预发布框架，本包固定到上游 `dev` 的 `30689d802e2873342302161fa08f8f18938f2abb` 快照（2026-12-20 01:43 +1100，相对上轮 `e3e36f92` 共 297 提交）：`Cargo.toml`
 指向仓库同级的 `.refs/rune`，CI/新机器用 `scripts/fetch-rune-snapshot.sh` 按该 commit 浅克隆。
 新快照的 GPU/窗口/布局/SVG 已收归第一方 crate（无 vendored 依赖补丁），`Cargo.toml` 只保留
 `sqlformat` 本地补丁；`Cargo.lock` 与快照 `Cargo.lock` 指纹一起入档保证可复现。
@@ -64,12 +64,13 @@ libdeflater 设置了 `CFLAGS=/std:c11`（VS 2026 必需）。
 `Cargo.toml` 以 `default-features = false` 引入 rune，按本壳实际使用裁剪特性：关闭
 `embedded-fonts`（启动时注入系统字体栈 Segoe UI Variable Text / Microsoft YaHei UI / Cascadia Code，
 不携带约 1.25 MB 的内嵌 Inter 回退字体），也不启用未使用的媒体/视频播放、PDF 预览、拼写检查与
-`web-browser`；保留 `text-full` 完整文本栈以及 `retained-paint` / `partial-damage` 跨帧复用与局部
+`web-browser`；保留 `text-full` 完整文本栈、`aat` / `autohint` / `tt-hinting` 上游默认文本塑形与
+hinting 质量以及 `retained-paint` / `partial-damage` 跨帧复用与局部
 重绘优化；rune-kit 仅启用 `syntax` / `code-editor` / `markdown` / `mermaid` / `math` 以及新快照
 按控件拆分的 `menu`（标题栏/右键菜单）/ `shell-layout`（SplitPane）/ `extra-widgets`（快捷键录制器等）
 （不编入 chart / node-graph / timeline / table 等 studio 控件）。去字体后的 headless welcome 为
-445 布局节点 / 560 字形（2026-12-18 实测）；`Cargo.lock` 5210 行，与快照 `Cargo.lock`
-（sha256 `961b066deeb73cb999a69833c4bbecbbdf93cf929bd321950cdd88841dab8012`）指纹一起入档保证可复现。release profile 使用 fat LTO 以满足便携 zip 体积预算。
+503 布局节点 / 558 字形（2026-12-20 实测）；`Cargo.lock` 5228 行，与快照 `Cargo.lock`
+（sha256 `f22fd419ae0cf82734c787b08db1ad4b57bd1bdef18aa52d02711b894753c574`）指纹一起入档保证可复现。release profile 使用 fat LTO 以满足便携 zip 体积预算。
 
 本包的 `tooling` 特性（默认开启）把 rune 的 `--snap` / `--scene` / `--tree` / `--script` 编进二进制
 （约 3.5 MB）；`cargo test`、`check.sh` 与 `cargo run` 默认带它。**发布构建显式排除**：
