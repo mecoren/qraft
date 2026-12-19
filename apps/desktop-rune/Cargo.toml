@@ -28,6 +28,8 @@ members = ["."]
 # 拼写检查与 web-browser（本壳自行解码图片与 PDF，编辑器不经 rune-spell）；
 # aat / autohint / tt-hinting 保持上游默认文本塑形与 hinting 质量；
 # retained-paint / partial-damage 保留上游默认的跨帧复用与局部重绘优化；
+# virtual-list 显式声明（大文件只读视图与 PDF 连续页直接调用 El::virtual_rows，
+# 不依赖 rune-kit-core 的传递启用，裁剪 rune-kit 时仍保持虚拟滚动）；
 # devtools/headless 由本包 tooling 特性在开发构建启用。
 rune = { path = "../../../.refs/rune/crates/rune", default-features = false, features = [
     "aat",
@@ -56,6 +58,7 @@ rune = { path = "../../../.refs/rune/crates/rune", default-features = false, fea
     "text-edit",
     "text-full",
     "tt-hinting",
+    "virtual-list",
     "wayland-csd-frame",
     "wayland-csd-title",
     "webp",
