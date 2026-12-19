@@ -6,8 +6,8 @@
 use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextStyle, Tx, col, row};
 use rune_kit::shell::SplitPane;
 use rune_kit::{
-    Kit, Markdown, PaletteFocus, PaletteSeed, ScrollBar as _, ScrollBarStyle, SegmentedControl,
-    Select, Switch, TextArea, TextInput,
+    Kit, Markdown, PaletteFocus, PaletteSeed, ScrollBar as _, SegmentedControl, Select, Switch,
+    TextArea, TextInput,
 };
 
 use crate::app::QraftApp;
@@ -311,6 +311,7 @@ fn pdf_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
                     .center()
                     .radius(3.0)
                     .hover(theme.foreground.alpha(0.08))
+                    .press(theme.foreground.alpha(0.14))
                     .help(bi(lang, "关闭标签", "Close tab").to_string())
                     .on_press(move |app: &mut QraftApp, _tx: &mut Tx| {
                         documents::request_close_pdf_tab(app, index);
@@ -585,7 +586,7 @@ fn pdf_pages_list(
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .child(list)
-        .scroll_bar(kit)
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
 }
 
 /// 表单页签：文本输入 / 复选开关 / 单选与选择域的候选项。
@@ -747,7 +748,7 @@ fn pdf_form_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> El 
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .child(list)
-        .scroll_bar(kit)
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
 }
 
 /// 标注页签：类型选择 / 文字 / 当前页已放置标注。
@@ -904,7 +905,7 @@ fn pdf_overlay_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang) -> 
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .child(list)
-        .scroll_bar(kit)
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
 }
 
 /// Fit 布局下页面图像在容器内的实际绘制矩形：`(宽, 高, 偏移 x, 偏移 y)`。
@@ -945,7 +946,7 @@ fn pdf_text_pane(
         .width(None)
         .rows(200)
         .read_only(true)
-        .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
+        .scroll_bar_styled(ui::scroll_style(kit, theme))
         .on_edit(|app: &mut QraftApp| app.tool_output_mut("pdf_editor"))
         .build(kit);
     let actions = row().items_center().gap(1.0).child(icon_button_tx(
@@ -1300,7 +1301,7 @@ fn pdf_continuous_pane(
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
                 .child(list)
-                .scroll_bar(kit),
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
         )
         .child(status)
 }
@@ -1347,6 +1348,9 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
     let sheet = doc.is_some_and(|doc| matches!(doc, office::OfficeDoc::Sheet(_)));
     let word = doc.is_some_and(|doc| matches!(doc, office::OfficeDoc::Word(_)));
     let mut actions = row()
+        .flex_wrap()
+        .items_center()
+        .gap(2.0)
         .child(header_button_tx(
             "office-open",
             bi(lang, "打开", "Open"),
@@ -1446,12 +1450,12 @@ fn office_body(app: &QraftApp, state: &ToolState, theme: &Theme, kit: &Kit, lang
                                 .plain()
                                 .width(None)
                                 .rows(200)
-                                .scroll_bar_styled(ScrollBarStyle::from_kit(kit))
+                                .scroll_bar_styled(ui::scroll_style(kit, theme))
                                 .on_edit(|app: &mut QraftApp| app.tool_input_mut("office_editor"))
                                 .build(kit),
                         )
                 } else {
-                    word_body(word, theme, lang)
+                    word_body(word, theme, kit, lang)
                 }
             }
             office::OfficeDoc::Sheet(workbook) => {
@@ -1566,6 +1570,7 @@ fn office_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
                             .center()
                             .radius(3.0)
                             .hover(theme.foreground.alpha(0.08))
+                            .press(theme.foreground.alpha(0.14))
                             .help(bi(lang, "关闭标签", "Close tab").to_string())
                             .on_press(move |app: &mut QraftApp, _tx: &mut Tx| {
                                 documents::close_office_tab(app, index);
@@ -1852,7 +1857,7 @@ fn sheet_body(
             .min_h(0.0)
             .scroll(ScrollSpec::default())
             .child(table)
-            .scroll_bar(kit),
+            .scroll_bar_styled(ui::scroll_style(kit, theme)),
     )
 }
 
@@ -1921,7 +1926,7 @@ fn slides_body(
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
                 .child(list)
-                .scroll_bar(kit),
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
         );
     let slide = &slides.slides[index];
     let mut content = col().w_full().gap(10.0).padding(18.0);
@@ -1959,7 +1964,7 @@ fn slides_body(
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
                 .child(content)
-                .scroll_bar(kit),
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
         );
     SplitPane::horizontal(0.22, left, right)
         .key("office-slide-split")
@@ -1972,7 +1977,7 @@ fn slides_body(
         .min_h(0.0)
 }
 
-fn word_body(word: &office::WordDoc, theme: &Theme, lang: Lang) -> El {
+fn word_body(word: &office::WordDoc, theme: &Theme, kit: &Kit, lang: Lang) -> El {
     if word.blocks.is_empty() {
         return empty_state(
             &icons::FileText,
@@ -2054,7 +2059,8 @@ fn word_body(word: &office::WordDoc, theme: &Theme, lang: Lang) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .child(content),
+                .child(content)
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
         )
 }
 
@@ -2237,6 +2243,7 @@ fn markdown_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
                 .center()
                 .radius(4.0)
                 .hover(theme.foreground.alpha(0.08))
+                .press(theme.foreground.alpha(0.14))
                 .help(bi(lang, "关闭标签", "Close tab").to_string())
                 .on_press(move |app: &mut QraftApp, _tx: &mut Tx| {
                     documents::request_close_markdown_tab(app, index);
@@ -2723,7 +2730,8 @@ fn markdown_toolbar(
                 .font(ui::small())
                 .color(theme.muted_foreground)
                 .max_w(if compact { 110.0 } else { 180.0 })
-                .truncate(),
+                .truncate()
+                .help_when_truncated(display_title.to_string()),
         );
     }
     if dirty {
@@ -2790,6 +2798,8 @@ fn markdown_toggle_action(
         .radius(6.0)
         .cursor(rune::Cursor::Pointer)
         .hover(theme.foreground.alpha(0.06))
+        .press(theme.foreground.alpha(0.12))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .help(label.to_string())
         .on_press(on_press)
         .child(glyph(
@@ -3154,6 +3164,8 @@ fn markdown_preview_action(
         .center()
         .radius(6.0)
         .hover(muted.alpha(0.14))
+        .press(muted.alpha(0.2))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .help(label.to_string())
         .on_press(action)
         .child(glyph(icon, 13.0, muted))
@@ -3224,7 +3236,8 @@ fn markdown_preview_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang
                     "The preview updates as you type",
                 ))
                 .font(ui::small())
-                .color(muted),
+                .color(muted)
+                .wrap(),
             )
     } else {
         col()
@@ -3422,6 +3435,8 @@ fn header_button(
     if enabled {
         button = button
             .hover(theme.foreground.alpha(0.06))
+            .press(theme.foreground.alpha(0.12))
+            .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
             .on_press(on_press);
     }
     button
@@ -3468,6 +3483,8 @@ fn header_button_tx(
     if enabled {
         button = button
             .hover(theme.foreground.alpha(0.06))
+            .press(theme.foreground.alpha(0.12))
+            .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
             .on_press(on_press);
     }
     button
@@ -3490,7 +3507,9 @@ fn markdown_action(
         .center()
         .radius(6.0)
         .cursor(rune::Cursor::Pointer)
-        .hover(theme.accent.alpha(0.18))
+        .hover(theme.foreground.alpha(0.06))
+        .press(theme.foreground.alpha(0.12))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .help(label.to_string())
         .on_press(on_press)
         .child(glyph(icon, 14.0, theme.muted_foreground))
@@ -3513,6 +3532,8 @@ fn icon_button_tx(
         .center()
         .radius(6.0)
         .hover(theme.foreground.alpha(0.06))
+        .press(theme.foreground.alpha(0.12))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .help(label.to_string())
         .on_press(on_press)
         .child(glyph(icon, 13.0, theme.muted_foreground))
@@ -3596,10 +3617,11 @@ fn error_banner(message: &str, theme: &Theme) -> El {
 }
 
 fn hint_bar(hint: &str, theme: &Theme) -> El {
-    row().w_full().px(4.0).child(
+    row().w_full().px(4.0).py(2.0).child(
         rune::text(hint.to_string())
             .font(ui::small())
-            .color(theme.muted_foreground),
+            .color(theme.muted_foreground)
+            .wrap(),
     )
 }
 
