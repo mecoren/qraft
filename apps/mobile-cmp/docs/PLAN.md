@@ -16,7 +16,7 @@
 | X5 JSON 工作台收口 | JMESPath 引擎（含全部标准内置函数）与数据格式转换（YAML/XML/TOML/JSON5/Properties/URL/CSV） | 单测全绿；`json_formatter` 升 ✅ | 2.5h | ✅ |
 | X6 YAML 格式化收口 | 文档级解析/输出（锚点、块标量、流式集合、多文档、注释、键排序、2/4 缩进、minify、错误行列） | 单测全绿；`yaml_formatter` 升 ✅ | 2h | ✅ |
 | X7 TOML 格式化收口 | 解析/输出（注释、表/数组表、内联表/数组、多行字符串、对齐、键排序、2/4 缩进） | 单测全绿；`toml_formatter` 升 ✅ | 2h | ✅ |
-| X8 Markdown 渲染增强 | 数学公式（LaTeX 常用子集）与 Mermaid 流程图/时序图预览 + 导出 | 单测与编译通过；能力矩阵更新 | 3h | ⏳ |
+| X8 Markdown 渲染增强 | 数学公式（LaTeX 常用子集）与 Mermaid 流程图/时序图预览 + 导出 | 单测与编译通过；能力矩阵更新 | 3h | ✅ |
 | X9 UI 精修与动效 | 首页/工具页/底栏/卡片按 Salt Player 美学精修、按压反馈、无障碍与窄屏溢出核对 | 模拟器多屏截图走查无溢出遮挡 | 2h | ⏳ |
 | X10 性能验证 | 冷/温启动、PSS 采样；启动主线程优化（如有）并回填 `PERF.md` | 指标不劣于 1.5.0 | 1h | ⏳ |
 | X11 1.6.0 发布 | 版本 1.6.0/7、双更新日志、文档、`parity-report` 重生成、`check.sh`×2、`release.sh`、`verify-release.sh`×2、灰度/回滚演练、模拟器走查 | 全部门禁退出 0，各节点已提交并合并 `main` | 2h | ⏳ |

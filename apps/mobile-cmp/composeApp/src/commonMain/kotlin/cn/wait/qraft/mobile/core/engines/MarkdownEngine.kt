@@ -21,6 +21,7 @@ sealed interface MdBlock {
     data class Quote(val text: String) : MdBlock
     data class Code(val language: String, val code: String) : MdBlock
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MdBlock
+    data class Math(val tex: String, val display: Boolean = true) : MdBlock
     data object Divider : MdBlock
 }
 
@@ -52,7 +53,28 @@ object MarkdownEngine {
 
         while (i < lines.size) {
             val line = lines[i]
+            val trimmedMath = line.trim()
             when {
+                trimmedMath == "$$" || (trimmedMath.length > 4 && trimmedMath.startsWith("$$") && trimmedMath.endsWith("$$")) -> {
+                    flushParagraph()
+                    if (trimmedMath.length > 4 && trimmedMath.startsWith("$$") && trimmedMath.endsWith("$$")) {
+                        val tex = trimmedMath.substring(2, trimmedMath.length - 2).trim()
+                        if (tex.isNotEmpty()) blocks.add(MdBlock.Math(tex))
+                    } else {
+                        val tex = StringBuilder()
+                        i++
+                        while (i < lines.size && lines[i].trim() != "$$") {
+                            if (tex.isNotEmpty()) tex.append('\n')
+                            tex.append(lines[i])
+                            i++
+                        }
+                        if (i < lines.size && lines[i].trim() == "$$") {
+                            blocks.add(MdBlock.Math(tex.toString().trim()))
+                        } else if (tex.isNotBlank()) {
+                            blocks.add(MdBlock.Math(tex.toString().trim()))
+                        }
+                    }
+                }
                 line.startsWith("```") -> {
                     flushParagraph()
                     val language = line.removePrefix("```").trim()
@@ -138,13 +160,18 @@ object MarkdownEngine {
 
     fun renderHtml(markdown: String): String = buildString {
         append("<!doctype html>\n<html lang=\"zh-CN\">\n<head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Qraft Markdown</title>\n")
-        append("<style>body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.7;color:#1C1C1F;background:#F7F8FA}code,pre{font-family:ui-monospace,Consolas,monospace;background:#EFF0F3;color:#1C1C1F;border-radius:6px}pre{padding:14px;overflow:auto}blockquote{border-left:3px solid #5E6AD2;margin:0;padding-left:16px;color:#5E5F67}a{color:#4F5BC4}img{max-width:100%}del{color:#5E5F67}table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid #D9DBE1;padding:6px 10px;text-align:left}th{background:#EFF0F3}.task{list-style:none;margin-left:-1.2em}</style></head><body>\n")
+        append("<style>body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.7;color:#1C1C1F;background:#F7F8FA}code,pre{font-family:ui-monospace,Consolas,monospace;background:#EFF0F3;color:#1C1C1F;border-radius:6px}pre{padding:14px;overflow:auto}blockquote{border-left:3px solid #5E6AD2;margin:0;padding-left:16px;color:#5E5F67}a{color:#4F5BC4}img{max-width:100%}del{color:#5E5F67}table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid #D9DBE1;padding:6px 10px;text-align:left}th{background:#EFF0F3}.task{list-style:none;margin-left:-1.2em}.math{font-family:Georgia,'Times New Roman',serif;font-style:italic}.math-block{margin:12px 0;text-align:center;font-family:Georgia,'Times New Roman',serif;font-size:1.15em;font-style:italic}pre.mermaid{border:1px solid #D9DBE1}</style></head><body>\n")
         parse(markdown).forEach { block ->
             when (block) {
                 is MdBlock.Heading -> append("<h${block.level}>${inlineHtml(block.text)}</h${block.level}>\n")
                 is MdBlock.Paragraph -> append("<p>${inlineHtml(block.text)}</p>\n")
                 is MdBlock.Quote -> append("<blockquote>${inlineHtml(block.text)}</blockquote>\n")
-                is MdBlock.Code -> append("<pre><code>${escape(block.code)}</code></pre>\n")
+                is MdBlock.Math -> append("<div class=\"math-block\" data-tex=\"${escape(block.tex)}\">${escape(LatexMath.render(block.tex))}</div>\n")
+                is MdBlock.Code -> if (block.language.equals("mermaid", ignoreCase = true)) {
+                    append("<pre class=\"mermaid\">${escape(block.code)}</pre>\n")
+                } else {
+                    append("<pre><code>${escape(block.code)}</code></pre>\n")
+                }
                 is MdBlock.Bullet -> {
                     val tag = if (block.ordered) "ol" else "ul"
                     append("<$tag>\n")
@@ -178,7 +205,13 @@ object MarkdownEngine {
     }
 
     private fun inlineHtml(text: String): String {
-        var html = escape(text)
+        val maths = mutableListOf<String>()
+        val protectedText = transformInlineMath(text) { tex ->
+            val index = maths.size
+            maths.add(tex)
+            "\u0001MATH$index\u0001"
+        }
+        var html = escape(protectedText)
         html = html.replace(inlineImage) { match ->
             val alt = match.groupValues[1]
             val url = safeUrl(match.groupValues[2])
@@ -193,7 +226,40 @@ object MarkdownEngine {
         html = html.replace(inlineBold, "<strong>$1</strong>")
         html = html.replace(inlineItalic, "<em>$1</em>")
         html = html.replace(inlineCode, "<code>$1</code>")
+        html = Regex("\u0001MATH(\\d+)\u0001").replace(html) { match ->
+            val tex = maths[match.groupValues[1].toInt()]
+            "<span class=\"math\">${escape(LatexMath.render(tex))}</span>"
+        }
         return html
+    }
+
+    /** 跳过行内代码片段，把 `$...$` 数学片段交给 [transform] 处理。 */
+    private fun transformInlineMath(text: String, transform: (String) -> String): String {
+        if (!text.contains('$')) return text
+        val out = StringBuilder()
+        var i = 0
+        var inCode = false
+        while (i < text.length) {
+            val ch = text[i]
+            if (ch == '`') {
+                inCode = !inCode
+                out.append(ch)
+                i++
+                continue
+            }
+            if (!inCode && ch == '$' && (i + 1 >= text.length || text[i + 1] != '$')) {
+                var end = i + 1
+                while (end < text.length && text[end] != '$' && text[end] != '\n' && text[end] != '`') end++
+                if (end < text.length && text[end] == '$' && end > i + 1) {
+                    out.append(transform(text.substring(i + 1, end)))
+                    i = end + 1
+                    continue
+                }
+            }
+            out.append(ch)
+            i++
+        }
+        return out.toString()
     }
 
     /** 仅允许显式安全协议与相对地址，阻断 javascript:/data: 等脚本链接。 */
@@ -215,34 +281,35 @@ object MarkdownEngine {
         text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
     fun annotated(text: String): AnnotatedString = buildAnnotatedString {
+        val prepared = transformInlineMath(text) { tex -> LatexMath.render(tex) }
         var i = 0
         val spans = mutableListOf<Triple<IntRange, SpanStyle, String>>()
-        inlineBold.findAll(text).forEach { m ->
+        inlineBold.findAll(prepared).forEach { m ->
             spans.add(Triple(m.range, SpanStyle(fontWeight = FontWeight.Bold), m.groupValues[1]))
         }
-        inlineCode.findAll(text).forEach { m ->
+        inlineCode.findAll(prepared).forEach { m ->
             spans.add(Triple(m.range, SpanStyle(fontFamily = FontFamily.Monospace), m.groupValues[1]))
         }
-        inlineItalic.findAll(text).forEach { m ->
+        inlineItalic.findAll(prepared).forEach { m ->
             spans.add(Triple(m.range, SpanStyle(fontStyle = FontStyle.Italic), m.groupValues[1]))
         }
-        inlineStrike.findAll(text).forEach { m ->
+        inlineStrike.findAll(prepared).forEach { m ->
             spans.add(Triple(m.range, SpanStyle(textDecoration = TextDecoration.LineThrough), m.groupValues[1]))
         }
-        inlineImagePlain.findAll(text).forEach { m ->
+        inlineImagePlain.findAll(prepared).forEach { m ->
             spans.add(Triple(m.range, SpanStyle(fontStyle = FontStyle.Italic), m.groupValues[1].ifEmpty { "image" }))
         }
-        inlineLinkPlain.findAll(text).forEach { m ->
+        inlineLinkPlain.findAll(prepared).forEach { m ->
             spans.add(Triple(m.range, SpanStyle(fontWeight = FontWeight.Medium), m.groupValues[1]))
         }
         spans.sortedBy { it.first.first }.forEach { (range, style, value) ->
             if (range.first >= i) {
-                append(text.substring(i, range.first))
+                append(prepared.substring(i, range.first))
                 withStyle(style) { append(value) }
                 i = range.last + 1
             }
         }
-        if (i < text.length) append(text.substring(i))
+        if (i < prepared.length) append(prepared.substring(i))
     }
 
     private fun addItem(raw: String, items: MutableList<String>, states: MutableList<Boolean?>) {
