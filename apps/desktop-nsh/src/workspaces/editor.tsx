@@ -141,6 +141,13 @@ function newId(): number {
 }
 
 function untitledDoc(id = newId()): EditorDoc {
+  const display = shell().editorDisplay;
+  const indent: "2" | "4" | "tab" =
+    display && display.insertSpaces === false
+      ? "tab"
+      : display && display.tabSize === 4
+        ? "4"
+        : "2";
   return {
     id,
     path: null,
@@ -156,7 +163,7 @@ function untitledDoc(id = newId()): EditorDoc {
     pinned: false,
     encoding: "utf-8",
     eol: "lf",
-    indent: "2",
+    indent,
     mtimeMs: 0,
     largeFile: false,
   };
@@ -167,8 +174,8 @@ const initialDoc = untitledDoc(1);
 export const editorState = signal<EditorState>({
   docs: [initialDoc],
   active: initialDoc.id,
-  wrap: false,
-  fontSize: FONT_DEFAULT,
+  wrap: shell().editorDisplay.wordWrap,
+  fontSize: Math.min(FONT_MAX, Math.max(FONT_MIN, shell().editorDisplay.fontSize || FONT_DEFAULT)),
   findOpen: false,
   findQuery: "",
   replaceQuery: "",
@@ -382,10 +389,13 @@ async function ensureHydrated(): Promise<void> {
       hydrated: true,
       docs: nextDocs,
       active: activeId,
-      wrap: state.wrap === before.wrap ? (loaded.wordWrap ?? state.wrap) : state.wrap,
+      wrap: state.wrap === before.wrap ? (loaded.wordWrap ?? shell().editorDisplay.wordWrap) : state.wrap,
       fontSize:
         state.fontSize === before.fontSize
-          ? Math.min(FONT_MAX, Math.max(FONT_MIN, loaded.fontSize ?? state.fontSize))
+          ? Math.min(
+              FONT_MAX,
+              Math.max(FONT_MIN, loaded.fontSize ?? shell().editorDisplay.fontSize ?? state.fontSize),
+            )
           : state.fontSize,
       sidebarOpen:
         state.sidebarOpen === before.sidebarOpen

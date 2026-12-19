@@ -7,6 +7,7 @@ import { Button, Select } from "nsh/base";
 import * as api from "./api";
 import { CHANGE_CATEGORY_LABEL, CHANGELOG_VERSIONS } from "./changelog-data";
 import { pick, t } from "./i18n";
+import { PALETTE_PRESETS } from "./palettes";
 import {
   COMPONENT_GROUPS,
   EDITOR_DISPLAY_SWITCHES,
@@ -38,6 +39,7 @@ import {
   setLanguageCode,
   setMaxHistory,
   setNamingConvention,
+  setPalettePreset,
   setSettingsSection,
   setShortcut,
   setSmartDetection,
@@ -308,6 +310,45 @@ function ThemeSection() {
         />
       </PreferenceRow>
       <Text class="text-[12px] text-muted-foreground">{hint()}</Text>
+      <PreferenceRow
+        title={pick("预设色板", "Preset palette")}
+        summary={pick(
+          "5 套与 Tauri 同源色板（Linear 为当前默认外观）",
+          "Five palettes shared with Tauri (Linear remains the default)",
+        )}
+      >
+        <View class="flex-row items-center flex-wrap gap-1">
+          <Btn
+            onPress={() => setPalettePreset("daylight")}
+            classList={{
+              "border-primary bg-sidebar-accent": shell().palette === "daylight",
+            }}
+            class="h-6 px-2 rounded-[6px] border border-border"
+            testID="palette-linear"
+          >
+            <Text class="text-[11px] text-foreground">Linear</Text>
+          </Btn>
+          <Each of={PALETTE_PRESETS} key={(preset) => preset.id}>
+            {(preset) => {
+              const value = () => `preset:${preset().id}`;
+              return (
+                <Btn
+                  onPress={() => setPalettePreset(value())}
+                  classList={{
+                    "border-primary bg-sidebar-accent": shell().palette === value(),
+                  }}
+                  class="h-6 px-2 rounded-[6px] border border-border"
+                  testID={`palette-${preset().id}`}
+                >
+                  <Text class="text-[11px] text-foreground">
+                    {pick(preset().zh, preset().en)}
+                  </Text>
+                </Btn>
+              );
+            }}
+          </Each>
+        </View>
+      </PreferenceRow>
       <View class="w-full flex-col gap-3 p-3 rounded-[14px] border border-border bg-card">
         <PreferenceRow title={t("settings.accent_label")} summary={pick("覆盖主操作 / 选中态强调色", "Overrides primary action and selection accent")}>
           <SmallField

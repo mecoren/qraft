@@ -806,6 +806,10 @@ test("editor menus, naming case, large file streaming and history compare work",
   const app = await open("./App.tsx", DESKTOP);
   await app.press("id:sidebar-tool-text_editor");
   await app.waitFor("id:editor-workspace");
+  if (!app.shows("id:editor-history")) {
+    await app.press("id:editor-toggle-sidebar");
+  }
+  await app.waitFor("id:editor-history");
   await app.waitFor("id:titlebar-menu-file");
   await app.press("id:titlebar-menu-file");
   await app.waitFor("id:titlebar-file-new");
@@ -859,4 +863,25 @@ test("editor menus, naming case, large file streaming and history compare work",
   await deleteTempFixture(wordPath);
   await deleteTempFixture(largePath);
   await deleteTempFixture(histPath);
+});
+
+test("settings palette presets and virtualized history list work", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.keyboard.press("ctrl+,");
+  await app.waitFor("id:settings-nav-theme");
+  await app.press("id:settings-nav-theme");
+  await app.press("id:palette-obsidian");
+  await app.waitUntil(() =>
+    (app.viewStyle("id:app-root")?.backgroundColor ?? "").startsWith("#0b0d12"),
+  );
+  await app.press("id:palette-linear");
+  await app.press("id:theme-mode-light");
+  await app.waitUntil(() =>
+    (app.viewStyle("id:app-root")?.backgroundColor ?? "").startsWith("#f7f8fa"),
+  );
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:overlay-scrim"));
+  await app.keyboard.press("ctrl+h");
+  await app.waitFor("id:history-page");
+  await app.waitFor("id:history-list");
 });

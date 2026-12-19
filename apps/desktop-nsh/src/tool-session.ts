@@ -187,6 +187,37 @@ export async function runTool(toolId: string, silent = false): Promise<void> {
   }
 }
 
+/** 外部异步 / 流式任务：标记运行状态（不覆盖已有输出）。 */
+export function setSessionRunning(toolId: string, running: boolean): void {
+  ensureSession(toolId);
+  patchSession(toolId, { running, ...(running ? { error: null } : {}) });
+}
+
+/** 外部异步 / 流式任务：落地一次完整运行结果（与 runTool 同语义）。 */
+export function applySessionResult(toolId: string, result: api.ToolRunResult): void {
+  ensureSession(toolId);
+  if (result.ok) {
+    patchSession(toolId, {
+      running: false,
+      output: result.output,
+      error: null,
+      elapsedMs: result.elapsedMs,
+      preview: null,
+      extra: result.extra ?? null,
+      alerts: result.alerts ?? [],
+    });
+    notifyHistory();
+  } else {
+    patchSession(toolId, {
+      running: false,
+      error: result.error ?? t("运行失败"),
+      elapsedMs: result.elapsedMs,
+      extra: null,
+      alerts: result.alerts ?? [],
+    });
+  }
+}
+
 /** 填入当前工具样例并执行一次。 */
 export function fillSample(toolId: string): void {
   const spec = toolSpec(toolId);

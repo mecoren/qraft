@@ -8,6 +8,7 @@ import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
 import { SendToMenu } from "../send-to-menu";
 import {
+  applySessionResult,
   chooseInputFile,
   clearInput,
   copyOutput,
@@ -18,6 +19,7 @@ import {
   sessionOf,
   setInput,
   setParam,
+  setSessionRunning,
   toolSpec,
 } from "../tool-session";
 import { Btn, Icon, SmallField, Toggle } from "../ui";
@@ -934,12 +936,117 @@ export function ListCompareView(props: { entry: api.CatalogEntry }) {
 
 /* ------------------------------- 文件夹分析 ------------------------------- */
 
+interface FolderPoll {
+  done?: boolean;
+  processed?: number;
+  message?: string;
+  error?: string;
+  result?: api.ToolRunResult;
+}
+
+const folderBusy = signal(false);
+const folderProgress = signal("");
+const folderScanRef: {
+  id: string;
+  timer: ReturnType<typeof setInterval> | null;
+} = { id: "", timer: null };
+
+async function runFolderStreaming(
+  id: string,
+  path: string,
+  params: Record<string, string>,
+): Promise<void> {
+  if (folderScanRef.timer) {
+    clearInterval(folderScanRef.timer);
+    folderScanRef.timer = null;
+  }
+  if (folderScanRef.id) {
+    void api.request("folder.cancel", { scanId: folderScanRef.id }).catch(() => {});
+  }
+  const scanId = `folder-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
+  folderScanRef.id = scanId;
+  folderBusy.set(true);
+  folderProgress.set(pick("准备中…", "Preparing…"));
+  setSessionRunning(id, true);
+  try {
+    await api.request("folder.start", { path, params, scanId });
+  } catch (error) {
+    folderBusy.set(false);
+    folderProgress.set("");
+    folderScanRef.id = "";
+    applySessionResult(id, {
+      ok: false,
+      output: "",
+      error: error instanceof Error ? error.message : String(error),
+      elapsedMs: 0,
+    });
+    return;
+  }
+  folderScanRef.timer = setInterval(() => {
+    void api
+      .request<FolderPoll | null>("folder.poll", { scanId })
+      .then((update) => {
+        if (!update) return;
+        if (update.message) {
+          folderProgress.set(
+            update.processed ? `${update.message} · ${update.processed}` : update.message,
+          );
+        }
+        if (update.done) {
+          if (folderScanRef.timer) {
+            clearInterval(folderScanRef.timer);
+            folderScanRef.timer = null;
+          }
+          folderScanRef.id = "";
+          folderBusy.set(false);
+          folderProgress.set("");
+          if (update.result) {
+            applySessionResult(id, update.result);
+          } else {
+            applySessionResult(id, {
+              ok: false,
+              output: "",
+              error: update.error ?? "分析失败",
+              elapsedMs: 0,
+            });
+          }
+        }
+      })
+      .catch(() => {});
+  }, 150);
+}
+
+async function cancelFolderStreaming(): Promise<void> {
+  if (!folderScanRef.id) return;
+  await api.request("folder.cancel", { scanId: folderScanRef.id }).catch(() => {});
+}
+
 export function FolderAnalyzerView(props: { entry: api.CatalogEntry }) {
   const id = "folder_analyzer";
   const spec = () => toolSpec(id);
   const session = () => sessionOf(id);
   const params = () => session().params;
   const mode = () => params().mode ?? "scan";
+  effect(() => {
+    return () => {
+      if (folderScanRef.timer) {
+        clearInterval(folderScanRef.timer);
+        folderScanRef.timer = null;
+      }
+      if (folderScanRef.id) {
+        void api.request("folder.cancel", { scanId: folderScanRef.id }).catch(() => {});
+        folderScanRef.id = "";
+      }
+    };
+  });
+  const startScan = () => {
+    if (session().input.trim() === "" || mode() === "file") {
+      void runTool(id);
+      return;
+    }
+    void runFolderStreaming(id, session().input.trim(), session().params);
+  };
+  const busy = () => session().running || folderBusy();
   return (
     <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
       <ToolHeader entry={props.entry} />
@@ -999,18 +1106,33 @@ export function FolderAnalyzerView(props: { entry: api.CatalogEntry }) {
           </Btn>
           <Btn
             variant="primary"
-            onPress={() => void runTool(id)}
-            disabled={session().running}
+            onPress={startScan}
+            disabled={busy()}
             class="h-7 px-3"
             testID="fldr-run"
           >
             <Icon name="play" size={12} color="primary-foreground" />
             <Text class="text-[12px] text-primary-foreground">{pick("分析", "Analyze")}</Text>
           </Btn>
+          <If when={folderBusy()}>
+            <Btn
+              variant="danger"
+              onPress={() => void cancelFolderStreaming()}
+              class="h-7 px-3"
+              testID="fldr-cancel"
+            >
+              <Text class="text-[12px] text-destructive">{t("取消")}</Text>
+            </Btn>
+          </If>
           <Btn variant="ghost" onPress={() => fillSample(id)} class="h-7 px-2" testID="fldr-sample">
             <Text class="text-[12px] text-foreground">{pick("样例", "Sample")}</Text>
           </Btn>
         </View>
+        <If when={folderBusy()}>
+          <Text class="text-[12px] font-mono text-muted-foreground" testID="fldr-progress">
+            {`${pick("分析中", "Analyzing")} · ${folderProgress()}`}
+          </Text>
+        </If>
         <If when={session().error !== null}>
           <Text class="text-[12px] text-destructive" testID="fldr-error">
             {`${t("错误")}: ${session().error ?? ""}`}
@@ -1021,7 +1143,7 @@ export function FolderAnalyzerView(props: { entry: api.CatalogEntry }) {
         <Input
           multiline
           readonly
-          value={session().running ? pick("分析中…", "Analyzing…") : session().output}
+          value={busy() ? pick("分析中…", "Analyzing…") : session().output}
           placeholder={pick("分析结果会显示在这里", "Analysis appears here")}
           testID="fldr-output"
           class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"

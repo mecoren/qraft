@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * desktop-nsh 发布资产校验：重算 SHA256SUMS.txt 中每个文件并核对 latest-nsh.json。
+ * desktop-nsh 发布资产校验：重算 SHA256SUMS.txt 中每个文件并核对 latest-nsh.json 与 SBOM。
  *
  * 用法：node scripts/check-nsh-release-assets.mjs --dir dist/nsh
  */
@@ -51,11 +51,29 @@ for (const line of readFileSync(sumsPath, 'utf8').split(/\r?\n/)) {
   if (actual !== expected.toLowerCase()) failures.push(`${name} 哈希不匹配`);
 }
 
-for (const required of ['Qraft/Qraft.exe', 'Qraft/nsh/app.json', 'latest-nsh.json']) {
+for (const required of ['Qraft/Qraft.exe', 'Qraft/nsh/app.json', 'latest-nsh.json', 'qraft-nsh-sbom.cdx.json']) {
   if (!listed.has(required)) failures.push(`SHA256SUMS 未登记 ${required}`);
 }
 if (![...listed].some((name) => /^Qraft-NSH-.*-Windows-x64\.zip$/.test(name))) {
   failures.push('缺少便携 zip');
+}
+
+const sbomPath = join(dir, 'qraft-nsh-sbom.cdx.json');
+if (existsSync(sbomPath)) {
+  try {
+    const sbom = JSON.parse(readFileSync(sbomPath, 'utf8'));
+    if (sbom.bomFormat !== 'CycloneDX' || sbom.specVersion !== '1.5') {
+      failures.push('SBOM 不是 CycloneDX 1.5');
+    }
+    if (!Array.isArray(sbom.components) || sbom.components.length === 0) {
+      failures.push('SBOM 缺少 components');
+    }
+    const props = new Map((sbom.metadata?.properties ?? []).map((p) => [p.name, p.value]));
+    if (!props.get('qraft:nsh-version')) failures.push('SBOM 缺少 qraft:nsh-version');
+    if (!props.get('qraft:git-commit')) failures.push('SBOM 缺少 qraft:git-commit');
+  } catch {
+    failures.push('SBOM 不是合法 JSON');
+  }
 }
 
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));

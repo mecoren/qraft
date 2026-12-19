@@ -1,6 +1,6 @@
 //! 扩展页与历史页：内置工具分类摘要 + 最近执行记录。
 
-import { Scroll, Text, View, effect, signal } from "nsh";
+import { List, Scroll, Text, View, effect, signal } from "nsh";
 
 import * as api from "./api";
 import {
@@ -180,42 +180,45 @@ export function HistoryPage() {
         when={rows().length > 0}
         else={<EmptyState icon="history" title={t("chrome.history.empty")} />}
       >
-        <Scroll class="flex-1 min-h-0">
-          <View class="flex-col">
-            <Each of={rows()} key={(row) => row._key}>
-              {(row) => {
-                const entry = () => find(row().tool_id ?? "");
-                const name = () => {
-                  const found = entry();
-                  return found ? displayName(found) : row().tool_id ?? "";
-                };
-                return (
-                  <View
-                    class="w-full min-h-14 px-2 py-2 flex-row items-center gap-3 rounded-[7px] hover:bg-accent active:bg-sidebar-accent"
-                    onPress={() => {
-                      const toolId = row().tool_id;
-                      if (toolId) openTool(toolId);
-                    }}
-                    accessibilityLabel={name()}
-                  >
-                    <View class="size-7 shrink-0 items-center justify-center rounded-[7px] bg-surface-2">
-                      <Icon name={entry()?.icon ?? "file"} size={15} />
-                    </View>
-                    <View class="flex-1 min-w-0 flex-col gap-0.5">
-                      <Text class="text-[15px] font-medium text-foreground truncate">{name()}</Text>
-                      <Text class="text-[12px] text-muted-foreground truncate">
-                        {(row().input_summary ?? "").replaceAll(String.fromCharCode(10), " ")}
-                      </Text>
-                    </View>
-                    <Text class="text-[12px] font-mono text-muted-foreground">
-                      {`${formatHistoryTime(row().timestamp ?? 0)} · ${row().duration_ms ?? 0} ms`}
-                    </Text>
-                  </View>
-                );
-              }}
-            </Each>
-          </View>
-        </Scroll>
+        <List
+          each={rows()}
+          keyExtractor={(row) => row._key}
+          estimatedItemSize={56}
+          testID="history-list"
+          class="flex-1 min-h-0 w-full"
+          contentClass="p-2 gap-0.5"
+        >
+          {(row) => {
+            const entry = () => find(row().tool_id ?? "");
+            const name = () => {
+              const found = entry();
+              return found ? displayName(found) : row().tool_id ?? "";
+            };
+            return (
+              <View
+                class="w-full h-14 px-2 py-2 flex-row items-center gap-3 rounded-[7px] hover:bg-accent active:bg-sidebar-accent"
+                onPress={() => {
+                  const toolId = row().tool_id;
+                  if (toolId) openTool(toolId);
+                }}
+                accessibilityLabel={name()}
+              >
+                <View class="size-7 shrink-0 items-center justify-center rounded-[7px] bg-surface-2">
+                  <Icon name={entry()?.icon ?? "file"} size={15} />
+                </View>
+                <View class="flex-1 min-w-0 flex-col gap-0.5">
+                  <Text class="text-[15px] font-medium text-foreground truncate">{name()}</Text>
+                  <Text class="text-[12px] text-muted-foreground truncate">
+                    {(row().input_summary ?? "").replaceAll(String.fromCharCode(10), " ")}
+                  </Text>
+                </View>
+                <Text class="text-[12px] font-mono text-muted-foreground">
+                  {`${formatHistoryTime(row().timestamp ?? 0)} · ${row().duration_ms ?? 0} ms`}
+                </Text>
+              </View>
+            );
+          }}
+        </List>
       </If>
     </View>
   );
