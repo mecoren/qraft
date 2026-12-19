@@ -70,14 +70,16 @@ object HtmlCodec {
         "times" to "×", "divide" to "÷", "plusmn" to "±",
     )
 
-    fun encode(text: String): String = buildString {
+    /** [allNonAscii] 为 true 时把 U+007F 以上的字符编码为十六进制实体（对应桌面端全部非 ASCII 档位）。 */
+    fun encode(text: String, allNonAscii: Boolean = false): String = buildString {
         for (c in text) {
-            when (c) {
-                '&' -> append("&amp;")
-                '<' -> append("&lt;")
-                '>' -> append("&gt;")
-                '"' -> append("&quot;")
-                '\'' -> append("&#39;")
+            when {
+                c == '&' -> append("&amp;")
+                c == '<' -> append("&lt;")
+                c == '>' -> append("&gt;")
+                c == '"' -> append("&quot;")
+                c == '\'' -> append("&#39;")
+                allNonAscii && c.code > 0x7E -> append("&#x").append(c.code.toString(16)).append(';')
                 else -> append(c)
             }
         }
