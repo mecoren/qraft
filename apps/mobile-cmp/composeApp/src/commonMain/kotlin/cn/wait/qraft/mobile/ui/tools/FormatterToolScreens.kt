@@ -15,6 +15,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.wait.qraft.mobile.core.LocalStrings
+import cn.wait.qraft.mobile.core.Strings
+import cn.wait.qraft.mobile.core.engines.JsonRepair
+import cn.wait.qraft.mobile.core.engines.JsonSortMode
 import cn.wait.qraft.mobile.core.engines.JsonTools
 import cn.wait.qraft.mobile.core.engines.SqlFormatter
 import cn.wait.qraft.mobile.core.engines.TomlFormatter
@@ -25,40 +29,81 @@ import cn.wait.qraft.mobile.ui.components.Switch
 import cn.wait.qraft.mobile.ui.components.rememberComputation
 import top.yukonga.miuix.kmp.basic.Text
 
+private fun repairKindLabel(kind: String, strings: Strings): String = when (kind) {
+    "strip-fence" -> strings.t("代码围栏", "code fence")
+    "strip-comment" -> strings.t("注释", "comments")
+    "constants" -> strings.t("Python/JS 常量", "Python/JS constants")
+    "ndjson" -> strings.t("NDJSON 合并", "NDJSON merge")
+    "wrap-bare" -> strings.t("裸标量包裹", "bare scalar")
+    "single-quotes" -> strings.t("单引号", "single quotes")
+    "unquoted-key" -> strings.t("裸键", "unquoted keys")
+    "trailing-comma" -> strings.t("尾逗号", "trailing commas")
+    "missing-comma" -> strings.t("缺逗号", "missing commas")
+    "missing-colon" -> strings.t("缺冒号", "missing colons")
+    "unclosed-brackets" -> strings.t("未闭合括号", "unclosed brackets")
+    "unbalanced-brackets" -> strings.t("尾随垃圾", "trailing garbage")
+    else -> kind
+}
+
 @Composable
 fun JsonFormatterToolScreen() {
+    val strings = LocalStrings.current
     var mode by remember { mutableStateOf(0) }
     var indent by remember { mutableStateOf(0) }
-    var sortKeys by remember { mutableStateOf(false) }
+    var sortMode by remember { mutableStateOf(0) }
     var query by remember { mutableStateOf("$") }
     var input by remember { mutableStateOf("") }
-    val result = rememberComputation(70, input, mode, indent, sortKeys, query) {
+    var repairMessage by remember { mutableStateOf<String?>(null) }
+    var repairOk by remember { mutableStateOf(true) }
+    val sortModes = listOf(
+        strings.t("默认", "Default"),
+        "A→Z",
+        strings.t("自然", "Natural"),
+        strings.t("长度", "Length"),
+        "Hex",
+        strings.t("逆序", "Reverse"),
+    )
+    val result = rememberComputation(70, input, mode, indent, sortMode, query) {
         runCatching {
             when (mode) {
-                0 -> JsonTools.format(input, if (indent == 0) 2 else 4, sortKeys)
+                0 -> JsonTools.format(
+                    input,
+                    if (indent == 0) 2 else 4,
+                    sortMode = JsonSortMode.entries.getOrNull(sortMode - 1),
+                )
                 1 -> JsonTools.minify(input)
                 2 -> JsonTools.toTypeScript(input)
-                else -> {
+                3 -> {
                     val root = JsonTools.parse(input)
                     JsonTools.query(root, query).joinToString("\n\n") { it.toString() }
                 }
+                else -> ""
             }
         }
+    }
+    val treeResult = rememberComputation(70, input, mode) {
+        if (mode == 4) runCatching { JsonTools.parse(input) } else null
     }
     ToolConfig {
         ConfigLine(tr("模式", "Mode")) {
             OptionChips(
-                options = listOf(tr("格式化", "Format"), tr("压缩", "Minify"), "TypeScript", "JSONPath"),
+                options = listOf(
+                    tr("格式化", "Format"),
+                    tr("压缩", "Minify"),
+                    "TypeScript",
+                    "JSONPath",
+                    tr("树视图", "Tree"),
+                ),
                 selectedIndex = mode,
                 onSelect = { mode = it },
             )
         }
         if (mode == 0) {
             ConfigLine(tr("缩进", "Indent")) {
-                Column {
-                    OptionChips(listOf("2", "4"), indent, onSelect = { indent = it }, modifier = Modifier.fillMaxWidth())
-                    ToggleLine(tr("键排序", "Sort keys"), sortKeys) { sortKeys = it }
-                }
+                OptionChips(listOf("2", "4"), indent, onSelect = { indent = it })
+            }
+            ConfigLine(tr("键排序", "Sort keys")) {
+                OptionChips(sortModes, sortMode, onSelect = { sortMode = it })
             }
         }
         if (mode == 3) {
@@ -68,19 +113,62 @@ fun JsonFormatterToolScreen() {
     EditorPanel(
         title = "JSON",
         value = input,
-        onValueChange = { input = it },
+        onValueChange = {
+            input = it
+            repairMessage = null
+        },
         placeholder = "{\"name\":\"Qraft\",\"tools\":46}",
+        actions = {
+            ActionChip(
+                text = tr("修复 JSON", "Repair JSON"),
+                onClick = {
+                    val repaired = JsonRepair.repair(input)
+                if (repaired.fixed) {
+                    input = repaired.text
+                    repairOk = true
+                    repairMessage = if (repaired.actions.isEmpty()) {
+                        strings.t("输入已是合法 JSON，无需修复。", "Input is already valid JSON; nothing to repair.")
+                    } else {
+                        val summary = repaired.actions.joinToString(" · ") { action ->
+                            "${repairKindLabel(action.kind, strings)}×${action.count}"
+                        }
+                        strings.t("已修复：$summary", "Repaired: $summary")
+                    }
+                } else {
+                    repairOk = false
+                    repairMessage = strings.t(
+                        "未能自动修复：存在需要人工判断的语法问题（如字符串内裸换行或坏转义）。",
+                        "Could not repair automatically: the input contains syntax that needs manual judgment (such as raw newlines inside strings or bad escapes).",
+                    )
+                }
+                },
+            )
+        },
     )
+    repairMessage?.let { message ->
+        Spacer(Modifier.height(10.dp))
+        if (repairOk) InfoCard(message) else ErrorCard(message)
+    }
     Spacer(Modifier.height(12.dp))
-    val output = result?.getOrNull().orEmpty()
-    EditorPanel(
-        title = tr("结果", "Result"),
-        value = output,
-        onValueChange = {},
-        readOnly = true,
-        actions = { CopyAction(output) },
-    )
-    result?.exceptionOrNull()?.let { ErrorCard(it.message ?: "JSON 处理失败") }
+    if (mode == 4) {
+        val tree = treeResult
+        when {
+            input.isBlank() -> InfoCard(tr("输入 JSON 后在此展开对象与数组。", "Enter JSON to browse objects and arrays here."))
+            tree == null -> InfoCard(tr("正在构建树视图…", "Building tree view…"))
+            tree.isSuccess -> JsonTreePanel(tree.getOrThrow())
+            else -> ErrorCard(tree.exceptionOrNull()?.message ?: tr("JSON 解析失败", "JSON parse failed"))
+        }
+    } else {
+        val output = result?.getOrNull().orEmpty()
+        EditorPanel(
+            title = tr("结果", "Result"),
+            value = output,
+            onValueChange = {},
+            readOnly = true,
+            actions = { CopyAction(output) },
+        )
+        result?.exceptionOrNull()?.let { ErrorCard(it.message ?: "JSON 处理失败") }
+    }
 }
 
 @Composable

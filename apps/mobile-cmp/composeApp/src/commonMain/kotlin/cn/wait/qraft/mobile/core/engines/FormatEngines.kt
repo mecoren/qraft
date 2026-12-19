@@ -14,17 +14,33 @@ import kotlinx.serialization.json.booleanOrNull
  * 保留注释与结构，不引入额外解析库。
  */
 
+/** JSON 对象键排序模式，与桌面端 JsonKeySortMode 的常用子集对齐（数组顺序始终不变）。 */
+enum class JsonSortMode(val zh: String, val en: String) {
+    Alpha("A→Z", "A→Z"),
+    Natural("自然排序", "Natural"),
+    Length("键长度", "Length"),
+    Hex("十六进制", "Hex"),
+    Reverse("逆序", "Reverse"),
+}
+
 object JsonTools {
-    private val json = Json { isLenient = true }
+    // 严格解析对齐桌面端 JSON.parse：裸键、单引号等语法错误交由显式「修复」处理。
+    private val json = Json
 
     fun parse(text: String): JsonElement {
         require(text.isNotBlank()) { "JSON 不能为空" }
         return json.parseToJsonElement(text)
     }
 
-    fun format(text: String, indent: Int = 2, sortKeys: Boolean = false): String {
+    fun format(
+        text: String,
+        indent: Int = 2,
+        sortKeys: Boolean = false,
+        sortMode: JsonSortMode? = null,
+    ): String {
         var element = parse(text)
-        if (sortKeys) element = sortRecursively(element)
+        val mode = sortMode ?: if (sortKeys) JsonSortMode.Alpha else null
+        if (mode != null) element = sortWithMode(element, mode)
         val pretty = Json {
             prettyPrint = true
             prettyPrintIndent = " ".repeat(indent.coerceIn(1, 8))
@@ -35,12 +51,71 @@ object JsonTools {
     fun minify(text: String): String =
         Json.encodeToString(JsonElement.serializer(), parse(text))
 
-    fun sortRecursively(element: JsonElement): JsonElement = when (element) {
-        is JsonObject -> JsonObject(
-            element.entries.sortedBy { it.key }.associate { it.key to sortRecursively(it.value) },
-        )
-        is JsonArray -> JsonArray(element.map { sortRecursively(it) })
-        else -> element
+    fun sortRecursively(element: JsonElement): JsonElement = sortWithMode(element, JsonSortMode.Alpha)
+
+    /** 按指定模式递归排序对象键；数组保持原顺序，仅递归处理元素。 */
+    fun sortWithMode(element: JsonElement, mode: JsonSortMode, descending: Boolean = false): JsonElement =
+        when (element) {
+            is JsonObject -> {
+                val keys = element.keys.toList()
+                val ordered = when (mode) {
+                    JsonSortMode.Reverse -> keys.reversed()
+                    else -> keys.sortedWith(keyComparator(mode, descending))
+                }
+                JsonObject(ordered.associateWith { sortWithMode(element.getValue(it), mode, descending) })
+            }
+            is JsonArray -> JsonArray(element.map { sortWithMode(it, mode, descending) })
+            else -> element
+        }
+
+    private fun keyComparator(mode: JsonSortMode, descending: Boolean): Comparator<String> {
+        val flip = if (descending) -1 else 1
+        return Comparator { a, b ->
+            val diff = when (mode) {
+                JsonSortMode.Natural -> naturalCompare(a, b).let { if (it != 0) it else a.compareTo(b) }
+                JsonSortMode.Length -> a.length.compareTo(b.length).let { if (it != 0) it else a.compareTo(b) }
+                JsonSortMode.Hex -> {
+                    val ha = hexValueOf(a)
+                    val hb = hexValueOf(b)
+                    when {
+                        ha != null && hb != null && ha != hb -> ha.compareTo(hb)
+                        ha != null && hb == null -> -1
+                        ha == null && hb != null -> 1
+                        else -> a.compareTo(b)
+                    }
+                }
+                else -> a.compareTo(b)
+            }
+            diff * flip
+        }
+    }
+
+    private fun hexValueOf(key: String): Long? {
+        val match = Regex("0x[0-9a-fA-F]+|[0-9a-fA-F]{2,}").find(key) ?: return null
+        return match.value.removePrefix("0x").removePrefix("0X").toLongOrNull(16)
+    }
+
+    private fun naturalCompare(a: String, b: String): Int {
+        val sa = Regex("\\d+|\\D+").findAll(a).map { it.value }.toList()
+        val sb = Regex("\\d+|\\D+").findAll(b).map { it.value }.toList()
+        val len = minOf(sa.size, sb.size)
+        for (i in 0 until len) {
+            val x = sa[i]
+            val y = sb[i]
+            if (x == y) continue
+            val bothDigits = x.first().isDigit() && y.first().isDigit()
+            if (bothDigits) {
+                val nx = x.trimStart('0')
+                val ny = y.trimStart('0')
+                if (nx.length != ny.length) return nx.length.compareTo(ny.length)
+                val cmp = nx.compareTo(ny)
+                if (cmp != 0) return cmp
+                return x.length.compareTo(y.length)
+            }
+            val cmp = x.compareTo(y)
+            if (cmp != 0) return cmp
+        }
+        return sa.size.compareTo(sb.size)
     }
 
     /** 生成 TypeScript 类型；对象数组合并字段并标注可选属性，根数组/原始值输出类型别名。 */
