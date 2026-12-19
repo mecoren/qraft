@@ -12,8 +12,8 @@
 | 目录一致性 | ✅ 一致 |
 | 能力矩阵版本头 | > 版本：1.5.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称） |
 | 能力矩阵工具行 | 46 |
-| ✅ 完整 | 35 |
-| ◐ 可用（有明确差异） | 11 |
+| ✅ 完整 | 37 |
+| ◐ 可用（有明确差异） | 9 |
 
 ### 保留差异工具
 
@@ -22,9 +22,7 @@
 - toml_formatter
 - png_compressor
 - image_metadata
-- text_compare
 - markdown_editor
-- folder_analyzer
 - pdf_editor
 - office_editor
 - ip_parser
@@ -33,7 +31,7 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 单元测试方法数 (@Test) | 123 |
+| 单元测试方法数 (@Test) | 138 |
 | 当前版本更新日志条目 | ✅ 已包含 [1.5.0] |
 | 发布产物 | 由 `scripts/release.sh` 生成于 `release/v<version>/`（git 忽略，不入库），`verify-release.sh` 校验 |
 

@@ -54,6 +54,8 @@ import androidx.documentfile.provider.DocumentFile
 import cn.wait.qraft.mobile.core.Strings
 import cn.wait.qraft.mobile.core.engines.CodeLanguage
 import cn.wait.qraft.mobile.core.engines.FolderContentSearch
+import cn.wait.qraft.mobile.core.engines.FolderFileInspection
+import cn.wait.qraft.mobile.core.engines.FolderFileInspector
 import cn.wait.qraft.mobile.core.engines.PdfInspection
 import cn.wait.qraft.mobile.core.engines.PdfInspector
 import cn.wait.qraft.mobile.core.engines.SyntaxHighlighter
@@ -418,73 +420,180 @@ private data class FolderReport(
     val error: String? = null,
 )
 
+private fun folderCategoryLabel(category: String, strings: Strings): String = when (category) {
+    "code" -> strings.t("代码", "Code")
+    "document" -> strings.t("文档", "Document")
+    "image" -> strings.t("图像", "Image")
+    "video" -> strings.t("视频", "Video")
+    "audio" -> strings.t("音频", "Audio")
+    "archive" -> strings.t("压缩包", "Archive")
+    "binary" -> strings.t("二进制", "Binary")
+    else -> strings.t("其他", "Other")
+}
+
+private fun humanSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024L * 1024L -> "%.2f GB".format(bytes / 1024.0 / 1024.0 / 1024.0)
+    bytes >= 1024L * 1024L -> "%.2f MB".format(bytes / 1024.0 / 1024.0)
+    bytes >= 1024L -> "%.1f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
+}
+
 @Composable
 fun FolderAnalyzerToolScreenImpl(strings: Strings) {
     val context = LocalContext.current
+    var mode by remember { mutableStateOf(0) }
     var query by remember { mutableStateOf("") }
     var searchInContent by remember { mutableStateOf(false) }
     var regexSearch by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<FolderReport?>(null) }
     var loading by remember { mutableStateOf(false) }
     var treeUri by remember { mutableStateOf<Uri?>(null) }
+    var inspection by remember { mutableStateOf<FolderFileInspection?>(null) }
+    var inspectError by remember { mutableStateOf<String?>(null) }
+    var inspecting by remember { mutableStateOf(false) }
+    val inspectScope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) treeUri = uri
     }
-    LaunchedEffect(treeUri, query, searchInContent, regexSearch) {
+    val openFile = rememberOpenFile(
+        onError = { inspectError = it.message ?: strings.t("读取失败", "Read failed") },
+    ) { file ->
+        if (file != null) {
+            inspecting = true
+            inspectScope.launch {
+                val result = withContext(Dispatchers.Default) {
+                    runCatching { FolderFileInspector.inspect(file.name, file.bytes) }
+                }
+                result.onSuccess { inspection = it; inspectError = null }
+                    .onFailure { inspectError = it.message ?: strings.t("解析失败", "Parse failed") }
+                inspecting = false
+            }
+        }
+    }
+    LaunchedEffect(treeUri, query, searchInContent, regexSearch, mode) {
         val uri = treeUri ?: return@LaunchedEffect
+        if (mode != 0) return@LaunchedEffect
         loading = true
         delay(250)
         report = withContext(Dispatchers.IO) { analyzeFolder(context, uri, query, searchInContent, regexSearch) }
         loading = false
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            PrimaryButton(strings.t("选择文件夹", "Pick folder"), { picker.launch(null) })
-        }
-        Spacer(Modifier.height(10.dp))
-        LabeledField(
-            label = strings.t("关键词搜索", "Keyword search"),
-            value = query,
-            onValueChange = { query = it },
-            placeholder = strings.t("例如 config", "e.g. config"),
+        OptionChips(
+            options = listOf(
+                strings.t("扫描文件夹", "Scan folder"),
+                strings.t("检查单文件", "Inspect file"),
+            ),
+            selectedIndex = mode,
+            onSelect = { mode = it },
+            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
         )
-        ToggleLine(
-            label = strings.t("搜索文件内容", "Search file contents"),
-            checked = searchInContent,
-            onChange = { searchInContent = it },
-        )
-        if (searchInContent) {
+        if (mode == 0) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                PrimaryButton(strings.t("选择文件夹", "Pick folder"), { picker.launch(null) })
+            }
+            Spacer(Modifier.height(10.dp))
+            LabeledField(
+                label = strings.t("关键词搜索", "Keyword search"),
+                value = query,
+                onValueChange = { query = it },
+                placeholder = strings.t("例如 config", "e.g. config"),
+            )
             ToggleLine(
-                label = strings.t("正则搜索", "Regex search"),
-                checked = regexSearch,
-                onChange = { regexSearch = it },
+                label = strings.t("搜索文件内容", "Search file contents"),
+                checked = searchInContent,
+                onChange = { searchInContent = it },
             )
-        }
-        if (loading) {
-            Text(strings.t("分析中…", "Analyzing…"), fontSize = 12.sp, color = Linear.Ink2)
-        }
-        report?.let { data ->
-            Spacer(Modifier.height(12.dp))
-            ResultCard(
-                strings.t("分析结果", "Report"),
-                listOf(
-                    strings.t("文件", "Files") to data.files.toString(),
-                    strings.t("文件夹", "Folders") to data.folders.toString(),
-                    strings.t("总大小", "Total size") to "%.2f MB".format(data.totalBytes / 1024.0 / 1024.0),
-                    strings.t("文本行数", "Text lines") to data.textLines.toString(),
-                    strings.t("文本词数", "Text words") to data.textWords.toString(),
-                    strings.t("截断", "Truncated") to if (data.truncated) strings.t("是", "Yes") else strings.t("否", "No"),
-                ) + data.extensions.map { (ext, size) -> ext to "%.2f MB".format(size / 1024.0 / 1024.0) },
-            )
-            if (data.searchHits.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                ResultCard(strings.t("文件名命中", "File name hits"), data.searchHits.take(100).map { strings.t("文件", "File") to it })
+            if (searchInContent) {
+                ToggleLine(
+                    label = strings.t("正则搜索", "Regex search"),
+                    checked = regexSearch,
+                    onChange = { regexSearch = it },
+                )
             }
-            if (data.contentHits.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                ResultCard(strings.t("内容命中", "Content hits"), data.contentHits.take(100).map { strings.t("位置", "Location") to it })
+            if (loading) {
+                Text(strings.t("分析中…", "Analyzing…"), fontSize = 12.sp, color = Linear.Ink2)
             }
-            data.error?.let { ErrorCard(it) }
+            report?.let { data ->
+                Spacer(Modifier.height(12.dp))
+                ResultCard(
+                    strings.t("分析结果", "Report"),
+                    listOf(
+                        strings.t("文件", "Files") to data.files.toString(),
+                        strings.t("文件夹", "Folders") to data.folders.toString(),
+                        strings.t("总大小", "Total size") to "%.2f MB".format(data.totalBytes / 1024.0 / 1024.0),
+                        strings.t("文本行数", "Text lines") to data.textLines.toString(),
+                        strings.t("文本词数", "Text words") to data.textWords.toString(),
+                        strings.t("截断", "Truncated") to if (data.truncated) strings.t("是", "Yes") else strings.t("否", "No"),
+                    ) + data.extensions.map { (ext, size) -> ext to "%.2f MB".format(size / 1024.0 / 1024.0) },
+                )
+                if (data.searchHits.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    ResultCard(strings.t("文件名命中", "File name hits"), data.searchHits.take(100).map { strings.t("文件", "File") to it })
+                }
+                if (data.contentHits.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    ResultCard(strings.t("内容命中", "Content hits"), data.contentHits.take(100).map { strings.t("位置", "Location") to it })
+                }
+                data.error?.let { ErrorCard(it) }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                PrimaryButton(
+                    text = if (inspecting) strings.t("解析中…", "Parsing…") else strings.t("选择文件", "Pick file"),
+                    onClick = { if (!inspecting) openFile() },
+                    enabled = !inspecting,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            if (inspection == null && inspectError == null) {
+                InfoCard(
+                    strings.t(
+                        "检查单个文件的类型、编码、行数/词数、SHA-256 与前 30 行预览。",
+                        "Inspect a single file for type, encoding, lines/words, SHA-256 and a 30-line preview.",
+                    ),
+                )
+            }
+            inspection?.let { info ->
+                Spacer(Modifier.height(4.dp))
+                ResultCard(
+                    strings.t("文件信息", "File"),
+                    buildList {
+                        add(strings.t("文件名", "File name") to info.fileName)
+                        add(strings.t("扩展名", "Extension") to info.ext.ifEmpty { "—" })
+                        add(strings.t("分类", "Category") to folderCategoryLabel(info.category, strings))
+                        add(strings.t("魔数", "Magic") to (info.magic ?: "—"))
+                        add(strings.t("大小", "Size") to humanSize(info.sizeBytes.toLong()))
+                        add(strings.t("文本", "Text") to if (info.isText) strings.t("是", "Yes") else strings.t("否", "No"))
+                        add(strings.t("编码", "Encoding") to (info.encoding ?: "—"))
+                        info.lines?.let { add(strings.t("行数", "Lines") to it.toString()) }
+                        info.words?.let { add(strings.t("词数", "Words") to it.toString()) }
+                        info.chars?.let { add(strings.t("字符数", "Chars") to it.toString()) }
+                        add("SHA-256" to info.sha256)
+                    },
+                )
+                if (info.preview.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    QraftCard(Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                strings.t("预览（前 ${info.preview.size} 行）", "Preview (first ${info.preview.size} lines)"),
+                                style = Linear.Meta,
+                                color = Linear.Ink2,
+                                modifier = Modifier.weight(1f),
+                            )
+                            CopyAction(info.preview.joinToString("\n"))
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = info.preview.joinToString("\n"),
+                            style = Linear.CodeArea,
+                            color = Linear.Ink,
+                        )
+                    }
+                }
+            }
+            inspectError?.let { ErrorCard(it) }
         }
     }
 }

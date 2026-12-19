@@ -135,4 +135,4 @@ bash scripts/promote-release.sh --version 1.5.0 --status             # 查看已
   单测规模、UI 依赖约束与发布产物清单；`check.sh` 会校验它未过期。
 - 每季度复跑 `docs/PERF.md` 的采样命令，与上一次中位数对比；有设备时用 `scripts/perf-sample.sh` 输出标准表。
 - 依赖升级前查询 Maven Central `maven-metadata.xml`（当前核对日期 2026-12-20：Miuix 0.9.5-rc06、
-  SaltUI 3.1.0、Compose MP 1.13.0、Kotlin 2.5.0、AGP 9.3.1、BouncyCastle 1.87 均为最新稳定/候选版本）。
+  SaltUI 3.1.0、Compose MP 1.13.0、Kotlin 2.5.0、AGP 9.5.3、Gradle 9.9.4、BouncyCastle 1.87 均为最新稳定/候选版本）。
