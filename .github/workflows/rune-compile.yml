@@ -8,12 +8,11 @@
 
 name: Rune compile
 
-# 临时禁用 CI 触发（恢复时取消注释）
-# on:
-#   workflow_dispatch:
-#   push:
-#     tags:
-#       - 'v*'
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
 
 concurrency:
   group: rune-compile-${{ github.ref }}
@@ -79,7 +78,7 @@ jobs:
         working-directory: apps/desktop-rune
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-installer.ps1 -Arch Amd64
-          VERSION=$(node -p "require('../../apps/desktop/package.json').version")
+          VERSION=$(node -p "require('../../apps/desktop-tauri/package.json').version")
           SETUP="../../dist/Qraft-$VERSION-Windows-Amd64-Rune-Setup.exe"
           test -f "$SETUP"
           test -f "$SETUP.sha256"

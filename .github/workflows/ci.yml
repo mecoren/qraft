@@ -1,11 +1,10 @@
 name: CI
 
-# 临时禁用 CI 触发（恢复时取消注释）
-# on:
-#   push:
-#     branches: [main, master]
-#   pull_request:
-#     branches: [main, master]
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
 
 # Cancel in-progress runs from the same ref to save CI minutes.
 concurrency:
@@ -48,19 +47,19 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Tauri app format check
-        working-directory: ./apps/desktop/src-tauri
+        working-directory: ./apps/desktop-tauri/src-tauri
         run: cargo fmt --check
 
       - name: Tauri app clippy
-        working-directory: ./apps/desktop/src-tauri
+        working-directory: ./apps/desktop-tauri/src-tauri
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Frontend format check
-        working-directory: ./apps/desktop
+        working-directory: ./apps/desktop-tauri
         run: pnpm prettier --check "src/**/*.{ts,tsx,css}"
 
       - name: Frontend lint
-        working-directory: ./apps/desktop
+        working-directory: ./apps/desktop-tauri
         run: pnpm lint
 
   test:
@@ -91,15 +90,15 @@ jobs:
         run: cargo test --locked
 
       - name: Tauri app check
-        working-directory: ./apps/desktop/src-tauri
+        working-directory: ./apps/desktop-tauri/src-tauri
         run: cargo check --locked
 
       - name: Frontend typecheck
-        working-directory: ./apps/desktop
+        working-directory: ./apps/desktop-tauri
         run: pnpm typecheck
 
       - name: Frontend unit test
-        working-directory: ./apps/desktop
+        working-directory: ./apps/desktop-tauri
         run: pnpm test
 
   gpui-windows:

@@ -1,17 +1,16 @@
 name: Release
 
-# 临时禁用 CI 触发（恢复时取消注释）
-# on:
-#   push:
-#     tags:
-#       - 'v*'
-#   workflow_dispatch:
-#     inputs:
-#       dry_run:
-#         description: 'Build without publishing (only produces artifacts)'
-#         required: false
-#         default: false
-#         type: boolean
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build without publishing (only produces artifacts)'
+        required: false
+        default: false
+        type: boolean
 
 # Cancel in-progress runs from the same ref to save CI minutes.
 concurrency:
@@ -203,14 +202,14 @@ jobs:
       - name: Rust cache
         uses: swatinem/rust-cache@v2.9.2
         with:
-          workspaces: apps/desktop/src-tauri -> apps/desktop/src-tauri/target
+          workspaces: apps/desktop-tauri/src-tauri -> apps/desktop-tauri/src-tauri/target
           cache-on-failure: true
 
       - name: Generate SBOM (Linux/macOS)
         if: matrix.platform != 'windows'
         run: |
           cargo install cargo-cyclonedx --locked || true
-          cd apps/desktop/src-tauri
+          cd apps/desktop-tauri/src-tauri
           cargo cyclonedx --all --format json --override-filename "$GITHUB_WORKSPACE/sbom-${{ matrix.platform }}-${{ matrix.arch }}.cdx.json" || true
 
       - name: Generate SBOM (Windows)
@@ -218,7 +217,7 @@ jobs:
         shell: pwsh
         run: |
           cargo install cargo-cyclonedx --locked || $true
-          cd apps/desktop/src-tauri
+          cd apps/desktop-tauri/src-tauri
           cargo cyclonedx --all --format json --override-filename "$env:GITHUB_WORKSPACE/sbom-${{ matrix.platform }}-${{ matrix.arch }}.cdx.json" || $true
 
       # ──────────────────────────────────────────────────────────────────────
@@ -240,7 +239,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          projectPath: 'apps/desktop'
+          projectPath: 'apps/desktop-tauri'
           args: --target ${{ matrix.rust-target }}
           tagName: ${{ startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true && github.ref_name || '' }}
           releaseName: 'Qraft ${{ github.ref_name }}'
@@ -264,10 +263,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
 
           # 版本号取自 tauri.conf.json,保证与产物/latest.json 一致(tag 名与本地 conf 可能脱节)
-          $ver = ((Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version)
+          $ver = ((Get-Content apps/desktop-tauri/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version)
 
           $rustTarget = '${{ matrix.rust-target }}'
-          $releaseDir = "apps/desktop/src-tauri/target/$rustTarget/release"
+          $releaseDir = "apps/desktop-tauri/src-tauri/target/$rustTarget/release"
           $exe = @("$releaseDir/Qraft.exe", "$releaseDir/qraft.exe") |
                  Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $exe) { throw "No Qraft exe found under $releaseDir" }
@@ -487,7 +486,7 @@ jobs:
           set -euo pipefail
           TAG="${{ github.ref_name }}"
           # 版本号取自 tauri.conf.json(与 Portable 打包同源),避免 tag 名脱节
-          VER=$(jq -r '.version' apps/desktop/src-tauri/tauri.conf.json)
+          VER=$(jq -r '.version' apps/desktop-tauri/src-tauri/tauri.conf.json)
 
           # 全程 Release ID 路由:删 tag 会把 Release 转为 draft,而
           # /releases/tags/{tag} 与 tag 型下载 URL 对 draft 均 404
@@ -603,7 +602,7 @@ jobs:
             echo "no GPUI assets to checksum"
             exit 0
           fi
-          VER=$(jq -r '.version' apps/desktop/src-tauri/tauri.conf.json)
+          VER=$(jq -r '.version' apps/desktop-tauri/src-tauri/tauri.conf.json)
           names=()
           for f in "${files[@]}"; do names+=("$(basename "$f")"); done
           (cd extras && sha256sum "${names[@]}" > "Qraft-GPUI-$VER-SHA256SUMS.txt")
@@ -613,7 +612,7 @@ jobs:
       - name: Verify GPUI release assets
         run: |
           set -euo pipefail
-          VER=$(jq -r '.version' apps/desktop/src-tauri/tauri.conf.json)
+          VER=$(jq -r '.version' apps/desktop-tauri/src-tauri/tauri.conf.json)
           node scripts/check-gpui-release-assets.mjs --dir extras --version "$VER"
 
       # 不用 action-gh-release——GitHub 同一 tag 只允许一个非草稿 Release,该
@@ -691,7 +690,7 @@ jobs:
 
           # 版本号取自 tauri.conf.json(与 Windows Portable 打包同源),
           # 避免本地 conf 与 tag 名脱节导致映射落空。
-          VER=$(jq -r '.version' apps/desktop/src-tauri/tauri.conf.json)
+          VER=$(jq -r '.version' apps/desktop-tauri/src-tauri/tauri.conf.json)
 
           # 旧名 → 新名映射,单一事实来源(与 manifest 生成共用):
           # sed 对主文件名与配套 .sig 同样生效;darwin 更新产物名不带版本号。

@@ -4,12 +4,11 @@
 # 报告写入 job summary 并以 artifact 保留 30 天；任一对齐校验失败时作业失败。
 name: Three-shell Parity Report
 
-# 临时禁用 CI 触发（恢复时取消注释）
-# on:
-#   schedule:
-#     # 每周一 01:00 UTC（北京时间 09:00）。
-#     - cron: "0 1 * * 1"
-#   workflow_dispatch:
+on:
+  schedule:
+    # 每周一 01:00 UTC（北京时间 09:00）。
+    - cron: "0 1 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read

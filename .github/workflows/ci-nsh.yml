@@ -1,11 +1,10 @@
 name: CI NSH
 
-# 临时禁用 CI 触发（恢复时取消注释）
-# on:
-#   push:
-#     branches: [main]
-#   pull_request:
-#   workflow_dispatch:
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
