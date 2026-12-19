@@ -36,12 +36,12 @@ node scripts/check-nsh-parity.mjs
 cd apps/desktop-nsh/ext/qraft-native
 cargo fmt -- --check
 cargo clippy --all-targets -- -D warnings
-cargo test --locked                   # 含 46 工具样例冒烟、PDF/Office/Markdown、偏好契约
+cargo test --locked                   # 263 项：含 46 工具样例冒烟、PDF/Office/Markdown、偏好契约与 N10 路由
 
 # 3. TSX 壳
 cd ../..
 nsh check                             # tsc（含 .nsh/types 生成）+ ext cargo check
-nsh test                              # nsh/test + Rust 测试；需隔离数据目录（见下）
+nsh test                              # nsh/test + Rust 测试（294 项：Rust 263 + TSX 31）；需隔离数据目录（见下）
 nsh build --release                   # 打包 TSX bundle 字节码
 ```
 
@@ -66,10 +66,13 @@ nsh test
 | 产物 | 命名 | 生成方式 |
 | ---- | ---- | -------- |
 | 应用目录 | `Qraft/`（`Qraft.exe` + `nsh/` 运行时与 `bundle.nshc`/`app.json`） | `nsh package --target windows --out .nsh/out` |
-| 便携归档 | `Qraft-NSH-<ver>-Windows-x64.zip` | `node apps/desktop-nsh/scripts/package-windows.mjs --package-dir .nsh/out/Qraft --out-dir extras/nsh` |
+| 便携归档 | `Qraft-NSH-<ver>-Windows-x64.zip` | `node apps/desktop-nsh/scripts/package-windows.mjs --package-dir .nsh/out/Qraft --out-dir dist/nsh` |
+| 更新归档 | `Qraft-<ver>-windows-x86_64.zip` | `nsh package` 在 `nsh.json` 配置 `updater` 时自动写出到 `.nsh/out`，随便携打包复制 |
 | 安装器（未签名） | `Qraft-NSH-<ver>-Windows-Amd64-Setup.exe` | `apps/desktop-nsh/scripts/package-nsh-installer.ps1 -PackageDir .nsh/out/Qraft`（NSIS 3，写 HKCU 快捷方式/卸载项与 40 扩展名 OpenWith 关联） |
-| 更新/下载清单 | `latest-nsh.json` | 打包脚本生成（version / url / sha256 / size，指向便携 zip） |
-| 校验和 | `SHA256SUMS.txt` | 覆盖 `Qraft/Qraft.exe`、`Qraft/nsh/app.json`、zip、manifest / 安装器 |
+| 更新清单（nsh/updater） | `latest.json` | `package-windows.mjs` 调 `nsh update-manifest --entry apps/desktop-nsh --out <out> --archives <更新归档> --base-url <releases/download/<tag>>`；`nsh.json` 的 `updater.github` 指向 `mecoren/qraft` |
+| 回退下载清单 | `latest-nsh.json` | 打包脚本生成（version / url / sha256 / size，指向便携 zip，供壳内 Rust 回退检查） |
+| 依赖清单 | `qraft-nsh-sbom.cdx.json` | `apps/desktop-nsh/scripts/nsh-sbom.mjs`（CycloneDX 1.5，含 git commit / nsh 版本 / 平台属性） |
+| 校验和 | `SHA256SUMS.txt` | 覆盖 `Qraft/Qraft.exe`、`Qraft/nsh/app.json`、便携 zip、更新归档、`latest.json`、`latest-nsh.json`、SBOM / 安装器 |
 
 - 便携 zip 内为应用目录内容（`Qraft.exe` + `nsh/` + `VERSION.txt`），解压即可运行。
 - 安装器未签名，不写 HKLM，不改默认打开方式；只写 HKCU OpenWithProgids
@@ -80,11 +83,11 @@ nsh test
 
 发版 job 在构建后强制执行：
 
-1. `cargo test --release --locked`（`ext/qraft-native`：219 单测 + 共享纯逻辑 + 46 工具样例冒烟）
-2. `nsh check` + `nsh test`（TSX 9 用例 + Rust 219 用例 = 228 通过）
+1. `cargo test --release --locked`（`ext/qraft-native`：263 单测 + 共享纯逻辑 + 46 工具样例冒烟）
+2. `nsh check` + `nsh test`（TSX 31 用例 + Rust 263 用例 = 294 通过）
 3. `check-nsh-parity` 与 `verify-release-tag` 静态门禁
-4. `nsh package --target windows --out .nsh/out` 生成应用目录
-5. 打包后 `sha256sum -c SHA256SUMS.txt` 复算校验和；`check-nsh-release-assets.mjs` 验 manifest/zip
+4. `nsh package --target windows --out .nsh/out` 生成应用目录与更新归档
+5. 打包后 `sha256sum -c SHA256SUMS.txt` 复算校验和；`check-nsh-release-assets.mjs` 验 manifest/zip/更新归档/SBOM
 6. 发布前人工核对：深色/亮色主题、中/英语言、设置/更新弹窗/工作区/工具执行截图走查；
    本地性能脚本 `scripts/nsh-perf.ps1` 记录启动 / RSS / 空闲 CPU（指向 `dist/nsh/Qraft/Qraft.exe`）。
 
@@ -104,15 +107,16 @@ nsh test
 2. 本地跑全量门禁（第 2 节 + 第 4 节）；`git status` 确认无截图/密钥/临时产物。
 3. `git tag v<x.y.z> && git push origin main --tags`。
 4. `release-nsh.yml` 自动完成 audit → Windows ext 测试 + nsh check/test → nsh package →
-   便携 zip → NSIS 安装器 → SHA256 复算 → GitHub Release 上传。
-5. 发布后核对 Release 资产名、大小、SHA256SUMS 与 `latest-nsh.json`，记录到验收日志。
+   便携 zip + 更新归档 + `latest.json`（`nsh update-manifest`）+ SBOM → NSIS 安装器 →
+   SHA256 复算 → GitHub Release 上传。
+5. 发布后核对 Release 资产名、大小、SHA256SUMS、`latest.json`/`latest-nsh.json` 与 SBOM，记录到验收日志。
 
 ## 7. 异常回滚预案
 
 - **发布资产缺陷**：删除对应 tag / Release 资产，重打 `v<x.y.z+1>` 或 `-rc.N+1`；不原地覆盖
   已发布 tag。
-- **更新清单错误**：回滚 `latest-nsh.json` 指向上一版资产；NSH 更新只做检查与打开页面，
-  不自动下载安装，影响面可控。
+- **更新清单错误**：回滚 `latest.json` / `latest-nsh.json` 指向上一版资产；未配置 `updater.publicKey`
+  时 nsh 清单不验签，签名密钥接入后错误清单会导致验签拒绝（应用保持原版本），影响面可控。
 - **文件关联问题**：设置 → 常规「撤销文件关联」或卸载器对称删除
   `HKCU\Software\Classes\Qraft.Nsh` 与 40 扩展名 OpenWithProgids。
 - **本地数据兼容**：`config.json` / `history.jsonl` / `prefs.json` / `editor-workspace.json`

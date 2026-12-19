@@ -51,12 +51,20 @@ for (const line of readFileSync(sumsPath, 'utf8').split(/\r?\n/)) {
   if (actual !== expected.toLowerCase()) failures.push(`${name} 哈希不匹配`);
 }
 
-for (const required of ['Qraft/Qraft.exe', 'Qraft/nsh/app.json', 'latest-nsh.json', 'qraft-nsh-sbom.cdx.json']) {
+for (const required of [
+  'Qraft/Qraft.exe',
+  'Qraft/nsh/app.json',
+  'latest-nsh.json',
+  'latest.json',
+  'qraft-nsh-sbom.cdx.json',
+]) {
   if (!listed.has(required)) failures.push(`SHA256SUMS 未登记 ${required}`);
 }
 if (![...listed].some((name) => /^Qraft-NSH-.*-Windows-x64\.zip$/.test(name))) {
   failures.push('缺少便携 zip');
 }
+const updateArchive = [...listed].find((name) => /^Qraft-.*-windows-x86_64\.zip$/.test(name));
+if (!updateArchive) failures.push('缺少 nsh 更新归档');
 
 const sbomPath = join(dir, 'qraft-nsh-sbom.cdx.json');
 if (existsSync(sbomPath)) {
@@ -73,6 +81,27 @@ if (existsSync(sbomPath)) {
     if (!props.get('qraft:git-commit')) failures.push('SBOM 缺少 qraft:git-commit');
   } catch {
     failures.push('SBOM 不是合法 JSON');
+  }
+}
+
+const latestPath = join(dir, 'latest.json');
+if (existsSync(latestPath)) {
+  try {
+    const latest = JSON.parse(readFileSync(latestPath, 'utf8'));
+    const asset = latest.platforms?.['windows-x86_64'];
+    if (!asset) {
+      failures.push('latest.json 缺少 windows-x86_64');
+    } else if (updateArchive) {
+      if (!String(asset.url ?? '').endsWith(`/${updateArchive}`)) {
+        failures.push('latest.json url 未指向更新归档');
+      }
+      const file = join(dir, updateArchive);
+      const sha = createHash('sha256').update(readFileSync(file)).digest('hex');
+      if (asset.sha256 !== sha) failures.push('latest.json sha256 与更新归档不一致');
+      if (asset.size !== statSync(file).size) failures.push('latest.json size 与更新归档不一致');
+    }
+  } catch {
+    failures.push('latest.json 不是合法 JSON');
   }
 }
 

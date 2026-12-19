@@ -145,3 +145,17 @@ Monaco LSP、系统安装器签名、非 Windows 平台）必须登记在
 | N8.5 | 主题/动效：`theme.json` + `theme.ts` 输出 Linear light/dark 全 token；`setTheme` 仅字体变更时调用，外观 `setColorScheme` 原生切换；减少动效 → 过渡 0ms；补全 7 个缺失 Lucide 图标 | 主题切换视图样式断言 + 截图 |
 | N8.6 | 发版链路：`package-windows.mjs` 改为 `nsh package --target windows` 产物打包（Qraft/Qraft.exe + nsh/）；NSIS 安装器安装目录包并保留 40 扩展名注册；`check-nsh-parity.mjs` 重写为 TSX 混合版 10 项；bump/verify 改读 `nsh.json`；CI/Release workflow 改为 nsh 0.10.1 + ext cargo + `nsh check/test/build/package` | parity 10/10；CI 等价门禁；`nsh package` + 便携包/资产校验 |
 | N8.7 | 真实窗口走查与性能：welcome/settings/about/markdown/pdf/office/editor 截图核对；`nsh-perf.ps1` 对 release 打包 exe 采样 3 轮（启动/RSS/空闲 CPU） | 截图核对通过；release 包 `Qraft.exe` 67.83 MiB、便携 zip 27.51 MiB、资产校验 PASS；性能中位启动 472 ms / RSS 80.90 MB / 空闲 CPU 0% `BUDGET_OK` |
+
+## N9 / N10 后续轮次
+
+- N9（Tauri 业务能力全对齐，2026-12-19）：见 `04-n9-parity-completion-plan.md`、`03-verification-log.md` §9。
+- N10（Tauri 功能零缺位与生产级交付，2026-12-20）：见 `05-n10-full-delivery-plan.md`、
+  `02-alignment-report.md` §9、`03-verification-log.md` §10。节点摘要：
+  - N10.1–N10.3：17 个通用面板工具全部改专用 TSX 视图（格式化/校验 5、生成器 6、编解码/媒体 6）。
+  - N10.4：Markdown `RichEditor` 所见即所得；文本比较与编辑器 Tab 对比统一 `DiffView`。
+  - N10.5：大文件流式行窗口只读查看器 + 本地文件历史快照/对比/恢复/清空。
+  - N10.6：目录树、编辑位置历史、命名风格、全量快捷键、标题栏 File/View 菜单、标签拖拽排序。
+  - N10.7–N10.8：`nsh/updater` 更新链路、历史页 `List` 虚拟化、文件夹分析流式进度取消、
+    图片批量另存目录、5 套色板对齐、原语采纳与布局/动效优化。
+  - N10.9：CycloneDX 1.5 SBOM、`latest.json`（`nsh update-manifest`）、资产校验、parity 12/12、
+    release 打包/便携包、性能 3 轮、全量门禁与文档回填。

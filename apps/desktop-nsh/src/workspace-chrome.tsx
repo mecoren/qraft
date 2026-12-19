@@ -335,14 +335,28 @@ export function WorkspaceShell(props: { entry: CatalogEntry; children?: JSX.Elem
   );
 }
 
-/** 面板内标题栏（28 px，内容区上方）。 */
-export function PanelHeader(props: { title: string; children?: JSX.Element | JSX.Element[] }) {
+/** 面板内标题栏（28 px，内容区上方）；`wrap` 时动作区在窄宽度换行，避免右侧按钮被裁切。 */
+export function PanelHeader(props: {
+  title: string;
+  children?: JSX.Element | JSX.Element[];
+  wrap?: boolean;
+}) {
   return (
-    <View class="h-7 shrink-0 w-full flex-row items-center justify-between gap-1.5 border-b border-input px-1.5">
-      <Text class="flex-1 min-w-0 text-[12px] font-medium text-foreground truncate">
+    <View
+      class={`${props.wrap ? "min-h-7 py-1" : "h-7"} shrink-0 w-full flex-row items-center justify-between gap-1.5 border-b border-input px-1.5`}
+    >
+      <Text
+        class={`min-w-0 text-[12px] font-medium text-foreground truncate ${props.wrap ? "shrink-0" : "flex-1"}`}
+      >
         {props.title}
       </Text>
-      {props.children ? <View class="flex-row items-center gap-1">{props.children}</View> : null}
+      {props.children ? (
+        <View
+          class={`flex-row items-center gap-1 ${props.wrap ? "flex-1 min-w-0 flex-wrap justify-end" : ""}`}
+        >
+          {props.children}
+        </View>
+      ) : null}
     </View>
   );
 }
