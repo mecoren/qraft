@@ -168,6 +168,16 @@ pub fn extra_for(id: &str, input: &str, params: Params<'_>, output: &str) -> Opt
         "json_minifier" => Some(json!({ "stats": stats_json(output) })),
         "basic_auth_generator" => Some(basic_auth_extra(output, params)),
         "video_to_gif" => Some(video_extra(output, params)),
+        "yaml_formatter" => logic::yaml_fmt::inspect(input).map(|stats| {
+            json!({
+                "stats": {
+                    "documents": stats.documents,
+                    "keys": stats.keys,
+                    "depth": stats.depth,
+                }
+            })
+        }),
+        "xml_xsd_tester" => Some(xsd_extra(input, param(params, "xsd", ""))),
         _ => None,
     }
 }
@@ -352,6 +362,33 @@ fn xsd_test(xml: &str, xsd: &str) -> Result<String, String> {
         }
     };
     Ok(text)
+}
+
+/// XSD 校验结构化结果：结论 + 逐条问题与 1 基行号（供 TSX 判定条渲染）。
+fn xsd_extra(xml: &str, xsd: &str) -> Value {
+    use logic::xsd::{Issue, ValidateOutcome};
+    let issue_json =
+        |issue: &Issue| json!({ "message": issue.message.clone(), "line": issue.line });
+    match logic::xsd::validate(xsd, xml) {
+        ValidateOutcome::Idle => json!({ "kind": "idle", "issues": [] }),
+        ValidateOutcome::XmlInvalid(issue) => json!({
+            "kind": "xml_invalid",
+            "message": issue.message.clone(),
+            "line": issue.line,
+            "issues": [issue_json(&issue)],
+        }),
+        ValidateOutcome::XsdInvalid(issue) => json!({
+            "kind": "xsd_invalid",
+            "message": issue.message.clone(),
+            "line": issue.line,
+            "issues": [issue_json(&issue)],
+        }),
+        ValidateOutcome::Valid => json!({ "kind": "valid", "issues": [] }),
+        ValidateOutcome::Invalid(issues) => json!({
+            "kind": "invalid",
+            "issues": issues.iter().map(issue_json).collect::<Vec<_>>(),
+        }),
+    }
 }
 
 /// 文本变换 id → `text_ops::Transform`。
@@ -2220,5 +2257,37 @@ mod tests {
         params.insert("preset".into(), "url".into());
         let value = text_op("see https://qraft.dev now", &params).unwrap();
         assert_eq!(value["output"], "https://qraft.dev");
+    }
+
+    #[test]
+    fn formatter_extras_expose_stats_and_xsd_issues() {
+        let yaml = "a: 1\nb:\n  c: 2\n";
+        let params = spec::default_params("yaml_formatter");
+        let out = execute_pure("yaml_formatter", yaml, &params)
+            .unwrap()
+            .unwrap();
+        let extra = extra_for("yaml_formatter", yaml, &params, &out).unwrap();
+        assert_eq!(extra["stats"]["keys"], 3);
+        assert!(extra["stats"]["depth"].as_u64().unwrap_or(0) >= 2);
+
+        let mut params = spec::default_params("xml_xsd_tester");
+        params.insert(
+            "xsd".into(),
+            r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="root"><xs:complexType><xs:sequence><xs:element name="n" type="xs:integer"/></xs:sequence></xs:complexType></xs:element></xs:schema>"#.into(),
+        );
+        let xml = "<root>\n  <n>abc</n>\n</root>";
+        let out = execute_pure("xml_xsd_tester", xml, &params)
+            .unwrap()
+            .unwrap();
+        let extra = extra_for("xml_xsd_tester", xml, &params, &out).unwrap();
+        assert_eq!(extra["kind"], "invalid");
+        assert!(
+            extra["issues"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+        );
+        let valid_params = spec::default_params("xml_xsd_tester");
+        let extra = extra_for("xml_xsd_tester", "<root>hello</root>", &valid_params, "").unwrap();
+        assert_eq!(extra["kind"], "valid");
     }
 }

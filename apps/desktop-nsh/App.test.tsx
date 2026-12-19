@@ -575,3 +575,57 @@ test("media views qrcode, image tools and metadata work", async () => {
   await app.waitFor("id:img-meta-base");
   expect(app.texts().some((text) => text.includes("GIF") || text.includes("PNG"))).toBe(true);
 });
+
+test("formatter views xml, yaml, toml and sql format with stats and errors", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+
+  await openPaletteTool(app, "XML 格式化", "xml_formatter");
+  await app.waitFor("id:xmlfmt-input");
+  await app.type("id:xmlfmt-input", "<root><a>1</a></root>");
+  await app.waitUntil(() => (app.value("id:xmlfmt-output") ?? "").includes("<a>1</a>"));
+  await app.press("id:xmlfmt-indent-four");
+  await app.waitUntil(() => (app.value("id:xmlfmt-output") ?? "").includes("    <a>1</a>"));
+  await app.clear("id:xmlfmt-input");
+  await app.type("id:xmlfmt-input", "<root><unclosed></root>");
+  await app.waitFor("id:xmlfmt-error");
+
+  await openPaletteTool(app, "YAML 格式化", "yaml_formatter");
+  await app.waitFor("id:yamlfmt-input");
+  await app.press("id:yamlfmt-sample");
+  await app.waitUntil(() => (app.value("id:yamlfmt-output") ?? "").length > 0);
+  await app.waitFor("id:yamlfmt-stats");
+  await app.press("id:yamlfmt-sort-keys");
+
+  await openPaletteTool(app, "TOML 格式化", "toml_formatter");
+  await app.waitFor("id:tomlfmt-input");
+  await app.press("id:tomlfmt-sample");
+  await app.waitUntil(() => (app.value("id:tomlfmt-output") ?? "").includes('name = "qraft"'));
+  await app.waitFor("id:tomlfmt-stats");
+  await app.press("id:tomlfmt-align-entries");
+  await app.clear("id:tomlfmt-input");
+  await app.type("id:tomlfmt-input", "name = ");
+  await app.waitFor("id:tomlfmt-error");
+
+  await openPaletteTool(app, "SQL 格式化", "sql_formatter");
+  await app.waitFor("id:sqlfmt-input");
+  await app.type("id:sqlfmt-input", "select id,name from users where id=1");
+  await app.waitUntil(() => (app.value("id:sqlfmt-output") ?? "").includes("SELECT"));
+  await app.press("id:sqlfmt-case-lower");
+  await app.waitUntil(() => (app.value("id:sqlfmt-output") ?? "").startsWith("select"));
+  await app.press("id:sqlfmt-minify");
+  await app.waitUntil(() => !app.shows("id:sqlfmt-indent-two"));
+});
+
+test("xml xsd tester validates, reports issues and clears", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "XSD", "xml_xsd_tester");
+  await app.waitFor("id:xml-input");
+  await app.press("id:xsd-sample");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("通过 XSD 校验")));
+
+  await app.clear("id:xml-input");
+  await app.type("id:xml-input", "<root><bad>1</bad></root>");
+  await app.waitUntil(() => app.shows("id:xsd-issues") || app.shows("id:xsd-error"));
+  await app.press("id:xsd-clear");
+  await app.waitUntil(() => (app.value("id:xml-input") ?? "") === "");
+});

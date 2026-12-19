@@ -112,6 +112,7 @@ export function Field(props: {
   placeholder?: string;
   multiline?: boolean;
   readonly?: boolean;
+  masked?: boolean;
   autoFocus?: boolean;
   accessibilityLabel?: string;
   testID?: string;
@@ -126,6 +127,7 @@ export function Field(props: {
       placeholder={props.placeholder}
       multiline={props.multiline}
       readonly={props.readonly}
+      masked={props.masked}
       autoFocus={props.autoFocus}
       accessibilityLabel={props.accessibilityLabel}
       testID={props.testID}
@@ -141,6 +143,7 @@ export function SmallField(props: {
   onSubmit?: () => void;
   placeholder?: string;
   readonly?: boolean;
+  masked?: boolean;
   accessibilityLabel?: string;
   testID?: string;
   class?: string;

@@ -1,0 +1,156 @@
+//! 专用视图共享小件：分段控件、开关、下拉选择、交接消费与格式化统计辅助。
+
+import { Text, View, effect, type JSX } from "nsh";
+import { Select } from "nsh/base";
+
+import * as api from "../api";
+import { consumeHandoff, handoff } from "../handoff";
+import { pick } from "../i18n";
+import { runTool, setInput } from "../tool-session";
+import { Btn, Icon, Toggle } from "../ui";
+
+export function Seg(props: {
+  value: string;
+  options: Array<{ value: string; label: string }>;
+  onChange: (value: string) => void;
+  testIDPrefix: string;
+}) {
+  return (
+    <View class="flex-row items-center h-7 p-[2px] gap-[2px] rounded-[6px] border border-border bg-muted">
+      <Each of={props.options} key={(option) => option.value}>
+        {(option) => {
+          const current = option();
+          const active = () => props.value === current.value;
+          return (
+            <Btn
+              onPress={() => props.onChange(current.value)}
+              testID={`${props.testIDPrefix}-${current.value}`}
+              classList={{ "bg-card border border-card-hover-border": active() }}
+              class="h-6 px-2.5 rounded-[6px] border border-transparent"
+            >
+              <Text
+                class={`text-[12px] ${
+                  active() ? "font-medium text-foreground" : "text-muted-foreground"
+                }`}
+              >
+                {current.label}
+              </Text>
+            </Btn>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}
+
+export function Flag(props: {
+  checked: boolean;
+  label: string;
+  onChange: (checked: boolean) => void;
+  testID?: string;
+}) {
+  return (
+    <View class="flex-row items-center gap-1.5">
+      <Toggle
+        checked={props.checked}
+        onChange={props.onChange}
+        label={props.label}
+        testID={props.testID}
+      />
+      <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
+    </View>
+  );
+}
+
+export function ChoiceSelect(props: {
+  value: string;
+  choices: api.ChoiceSpec[];
+  onChange: (value: string) => void;
+  testID?: string;
+  class?: string;
+}) {
+  const items = () =>
+    props.choices.map((choice) => ({ value: choice.value, title: pick(choice.zh, choice.en) }));
+  return (
+    <Select
+      items={items()}
+      value={props.value}
+      onChange={({ value }) => {
+        if (value !== null) props.onChange(value);
+      }}
+      testID={props.testID}
+      offset={4}
+      searchable={props.choices.length > 20}
+      searchPlaceholder={pick("搜索…", "Search…")}
+      popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md max-h-[300px]"
+      listClass="flex-col"
+      itemClass="h-7 px-2 rounded-[6px] flex-row items-center text-[12px] text-popover-foreground focus:bg-accent selected:bg-sidebar-accent"
+      trigger={
+        <View
+          class={`h-7 min-w-[120px] max-w-[220px] flex-row items-center justify-between gap-2 px-2 rounded-[6px] border border-input bg-card hover:bg-accent ${
+            props.class ?? ""
+          }`}
+        >
+          <Text class="text-[12px] text-foreground truncate">
+            {items().find((item) => item.value === props.value)?.title ?? props.value}
+          </Text>
+          <Icon name="chevron-down" size={12} color="muted-foreground" />
+        </View>
+      }
+    />
+  );
+}
+
+/** 消费 Send-to / 剪贴板检测 / 命令面板交接文本；实时工具由 setInput 自动触发运行。 */
+export function useHandoffTool(toolId: string, autoRun: boolean): void {
+  effect(() => {
+    const pending = handoff();
+    if (!pending || pending.toolId !== toolId) return;
+    const timer = setTimeout(() => {
+      const text = consumeHandoff(toolId);
+      if (text !== null) {
+        setInput(toolId, text);
+        if (autoRun) void runTool(toolId, true);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  });
+}
+
+export function lineCount(text: string): number {
+  if (text === "") return 0;
+  return text.split("\n").length;
+}
+
+export function utf8Bytes(text: string): number {
+  let bytes = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+  }
+  return bytes;
+}
+
+/** 从后端错误消息提取行列定位（`L3:C5` / `line 3 column 5` / `[offset=N]` 无行列返回空串）。 */
+export function errorLocation(message: string | null | undefined): string {
+  if (!message) return "";
+  const lc = message.match(/L(\d+):C(\d+)/);
+  if (lc) return `L${lc[1]}:C${lc[2]}`;
+  const lineColumn = message.match(/line\s+(\d+)\s+column\s+(\d+)/i);
+  if (lineColumn) return `L${lineColumn[1]}:C${lineColumn[2]}`;
+  return "";
+}
+
+/** 工具页通用配置行：96px 标签列 + 控件列。 */
+export function ConfigLine(props: { label: string; children?: JSX.Element | JSX.Element[] }) {
+  return (
+    <View class="w-full flex-row items-center gap-2">
+      <View class="w-24 shrink-0">
+        <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
+      </View>
+      <View class="flex-1 min-w-0 min-h-7 flex-row items-center flex-wrap gap-2">
+        {props.children}
+      </View>
+    </View>
+  );
+}
