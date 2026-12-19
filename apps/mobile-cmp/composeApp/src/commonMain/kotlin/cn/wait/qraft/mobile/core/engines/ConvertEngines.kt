@@ -110,6 +110,7 @@ object ColorConverter {
             text.startsWith("hsl") -> parseHsl(text)
             text.startsWith("hsv") -> parseHsv(text)
             text.startsWith("cmyk") -> parseCmyk(text)
+            text in CSS_COLOR_NAMES -> parseHex(CSS_COLOR_NAMES.getValue(text).lowercase())
             else -> throw IllegalArgumentException("无法识别的颜色格式")
         }
     }
@@ -287,6 +288,28 @@ object ColorConverter {
         val y = (1 - b - k) / (1 - k)
         return "cmyk(${(cy * 100).toInt()}% ${(m * 100).toInt()}% ${(y * 100).toInt()}% ${(k * 100).toInt()}%)"
     }
+
+    /** 返回与给定颜色完全一致的 CSS 命名色（含 transparent）；未命中返回 null。 */
+    fun nameOf(c: RgbColor): String? {
+        val hex = toHex(c)
+        return CSS_COLOR_NAMES.entries.firstOrNull { (_, value) ->
+            parseHex(value.lowercase()).let { parsed ->
+                parsed.r == c.r && parsed.g == c.g && parsed.b == c.b &&
+                    kotlin.math.abs(parsed.a - c.a) < 0.005
+            }
+        }?.key ?: if (hex == "#00000000") "transparent" else null
+    }
+
+    /** 明暗梯度：5 阶变暗 + 原色 + 5 阶变亮，与桌面端 shadeScale 一致。 */
+    fun shadeScale(c: RgbColor): List<String> {
+        fun mix(target: Int, ratio: Double): String {
+            fun channel(value: Int): Int = kotlin.math.round(value + (target - value) * ratio).toInt().coerceIn(0, 255)
+            return toHex(RgbColor(channel(c.r), channel(c.g), channel(c.b)))
+        }
+        val shades = (1..5).map { mix(0, it / 6.0) }.reversed()
+        val tints = (1..5).map { mix(255, it / 6.0) }
+        return shades + toHex(RgbColor(c.r, c.g, c.b)) + tints
+    }
 }
 
 data class Ipv4Info(
@@ -304,6 +327,10 @@ data class Ipv4Info(
     val ipClass: String,
     val scope: String,
     val isPrivate: Boolean,
+    val intValue: Long,
+    val hex: String,
+    val binary: String,
+    val ptr: String,
 )
 
 object Ipv4Calculator {
@@ -335,6 +362,15 @@ object Ipv4Calculator {
             ipClass = ipClass(ip),
             scope = scope(ip),
             isPrivate = isPrivate(ip),
+            intValue = ip,
+            hex = "0x" + ip.toString(16).uppercase().padStart(8, '0'),
+            binary = listOf(
+                (ip shr 24) and 0xFF,
+                (ip shr 16) and 0xFF,
+                (ip shr 8) and 0xFF,
+                ip and 0xFF,
+            ).joinToString(".") { part -> part.toString(2).padStart(8, '0') },
+            ptr = "${(ip and 0xFF)}.${(ip shr 8) and 0xFF}.${(ip shr 16) and 0xFF}.${(ip shr 24) and 0xFF}.in-addr.arpa",
         )
     }
 
@@ -430,6 +466,9 @@ data class Ipv6Info(
     val network: String,
     val lastAddress: String,
     val totalAddresses: String,
+    val mappedIpv4: String? = null,
+    val ptr: String = "",
+    val scope: String = "",
 )
 
 object Ipv6Calculator {
@@ -462,6 +501,22 @@ object Ipv6Calculator {
             val hostMask = if (hostBits == 16) 0xFFFF else (1 shl hostBits) - 1
             lastGroups[i] = lastGroups[i] or hostMask
         }
+        val mappedIpv4 = if (groups.slice(0..4).all { it == 0 } && groups[5] == 0xFFFF) {
+            "${(groups[6] shr 8) and 0xFF}.${groups[6] and 0xFF}.${(groups[7] shr 8) and 0xFF}.${groups[7] and 0xFF}"
+        } else {
+            null
+        }
+        val fullHex = groups.joinToString("") { it.toString(16).padStart(4, '0') }
+        val ptr = fullHex.reversed().toList().joinToString(".") + ".ip6.arpa"
+        val scope = when {
+            groups.all { it == 0 } -> "未指定"
+            groups.slice(0..6).all { it == 0 } && groups[7] == 1 -> "环回"
+            mappedIpv4 != null -> "IPv4 映射"
+            (groups[0] and 0xFE00) == 0xFC00 -> "唯一本地"
+            (groups[0] and 0xFFC0) == 0xFE80 -> "链路本地"
+            (groups[0] and 0xFF00) == 0xFF00 -> "组播"
+            else -> "公网"
+        }
         Ipv6Info(
             normalized = normalized,
             compressed = compressed,
@@ -469,6 +524,9 @@ object Ipv6Calculator {
             network = compress(networkGroups) + "/$prefix",
             lastAddress = compress(lastGroups),
             totalAddresses = powerOfTwo(128 - prefix),
+            mappedIpv4 = mappedIpv4,
+            ptr = ptr,
+            scope = scope,
         )
     }
 
@@ -545,6 +603,8 @@ object Ipv6Calculator {
 data class CronResult(
     val description: String,
     val nextRuns: List<String>,
+    val previousRuns: List<String> = emptyList(),
+    val fields: List<String> = emptyList(),
 )
 
 object CronParser {
@@ -554,54 +614,212 @@ object CronParser {
         "SUN" to 0, "MON" to 1, "TUE" to 2, "WED" to 3, "THU" to 4, "FRI" to 5, "SAT" to 6,
     )
 
-    fun parse(expression: String, now: LocalDateTime, count: Int = 5): Result<CronResult> = runCatching {
+    private data class CronSpec(
+        val fields: List<String>,
+        val seconds: Set<Int>,
+        val minutes: Set<Int>,
+        val hours: Set<Int>,
+        val days: Set<Int>,
+        val months: Set<Int>,
+        val weekdays: Set<Int>,
+        val dayRestricted: Boolean,
+        val weekdayRestricted: Boolean,
+    )
+
+    private const val MAX_STEPS = 500_000
+
+    fun timezoneOptions(): List<Pair<String, TimeZone>> = listOf(
+        "本地" to TimeZone.currentSystemDefault(),
+        "UTC" to TimeZone.UTC,
+        "Asia/Shanghai" to TimeZone.of("Asia/Shanghai"),
+        "Asia/Hong_Kong" to TimeZone.of("Asia/Hong_Kong"),
+        "Asia/Taipei" to TimeZone.of("Asia/Taipei"),
+        "Asia/Singapore" to TimeZone.of("Asia/Singapore"),
+        "Asia/Tokyo" to TimeZone.of("Asia/Tokyo"),
+        "Asia/Seoul" to TimeZone.of("Asia/Seoul"),
+        "Asia/Kolkata" to TimeZone.of("Asia/Kolkata"),
+        "Asia/Dubai" to TimeZone.of("Asia/Dubai"),
+        "Europe/London" to TimeZone.of("Europe/London"),
+        "Europe/Paris" to TimeZone.of("Europe/Paris"),
+        "Europe/Berlin" to TimeZone.of("Europe/Berlin"),
+        "Europe/Moscow" to TimeZone.of("Europe/Moscow"),
+        "America/New_York" to TimeZone.of("America/New_York"),
+        "America/Chicago" to TimeZone.of("America/Chicago"),
+        "America/Denver" to TimeZone.of("America/Denver"),
+        "America/Los_Angeles" to TimeZone.of("America/Los_Angeles"),
+        "America/Sao_Paulo" to TimeZone.of("America/Sao_Paulo"),
+        "Australia/Sydney" to TimeZone.of("Australia/Sydney"),
+        "Pacific/Auckland" to TimeZone.of("Pacific/Auckland"),
+    )
+
+    /**
+     * 解析 Cron 表达式并计算未来/过去执行时间。
+     * 5 字段（分 时 日 月 周）为默认；[withSeconds] 时采用 6 字段（秒 分 时 日 月 周）。
+     * 时间按 [zone] 的本地时间计算与展示；[now] 需为同一时区的本地时间。
+     */
+    fun parse(
+        expression: String,
+        now: LocalDateTime,
+        count: Int = 5,
+        withSeconds: Boolean = false,
+        zone: TimeZone = TimeZone.currentSystemDefault(),
+    ): Result<CronResult> = runCatching {
         require(count in 1..100) { "执行次数需在 1–100 之间" }
-        val normalized = when (expression.trim().lowercase()) {
+        val spec = parseSpec(expression, withSeconds)
+        val start = now.toInstant(zone)
+        val next = collectNext(start, spec, count, zone)
+        require(next.isNotEmpty()) { "未来 5 年内没有匹配的执行时间" }
+        val previous = collectPrevious(start, spec, count, zone)
+        CronResult(
+            description = describe(spec.fields, withSeconds),
+            nextRuns = next,
+            previousRuns = previous,
+            fields = spec.fields,
+        )
+    }
+
+    private fun parseSpec(expression: String, withSeconds: Boolean): CronSpec {
+        val raw = expression.trim().lowercase()
+        val macro = when (raw) {
             "@yearly", "@annually" -> "0 0 1 1 *"
             "@monthly" -> "0 0 1 * *"
             "@weekly" -> "0 0 * * 0"
             "@daily", "@midnight" -> "0 0 * * *"
             "@hourly" -> "0 * * * *"
             "@reboot" -> throw IllegalArgumentException("@reboot 不是时间调度表达式")
-            else -> expression.trim()
+            else -> null
         }
-        val fields = normalized.split(Regex("\\s+"))
-        require(fields.size == 5) { "Cron 表达式需要 5 个字段（分 时 日 月 周）" }
-        val minutes = parseField(fields[0], 0, 59)
-        val hours = parseField(fields[1], 0, 23)
-        val days = parseField(fields[2], 1, 31)
-        val months = parseField(fields[3], 1, 12)
-        val weekdays = parseField(fields[4], 0, 7).map { if (it == 7) 0 else it }.toSet()
-        val dayRestricted = fields[2].trim() != "*"
-        val weekdayRestricted = fields[4].trim() != "*"
+        val normalized = when {
+            macro == null -> expression.trim()
+            withSeconds -> "0 $macro"
+            else -> macro
+        }
+        val fields = normalized.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val expected = if (withSeconds) 6 else 5
+        require(fields.size == expected) {
+            if (withSeconds) "Cron 表达式需要 6 个字段（秒 分 时 日 月 周）"
+            else "Cron 表达式需要 5 个字段（分 时 日 月 周）"
+        }
+        val offset = if (withSeconds) 1 else 0
+        val seconds = if (withSeconds) parseField(fields[0], 0, 59) else setOf(0)
+        val minutes = parseField(fields[offset], 0, 59)
+        val hours = parseField(fields[offset + 1], 0, 23)
+        val days = parseField(fields[offset + 2], 1, 31)
+        val months = parseField(fields[offset + 3], 1, 12)
+        val weekdays = parseField(fields[offset + 4], 0, 7).map { if (it == 7) 0 else it }.toSet()
+        return CronSpec(
+            fields = fields,
+            seconds = seconds,
+            minutes = minutes,
+            hours = hours,
+            days = days,
+            months = months,
+            weekdays = weekdays,
+            dayRestricted = fields[offset + 2].trim() != "*",
+            weekdayRestricted = fields[offset + 4].trim() != "*",
+        )
+    }
 
-        val zone = TimeZone.currentSystemDefault()
-        var instant = now.toInstant(zone)
+    private fun dateMatches(local: LocalDateTime, spec: CronSpec): Boolean {
+        val cronWeekday = local.dayOfWeek.isoDayNumber % 7
+        val weekdayMatch = cronWeekday in spec.weekdays
+        val dayMatch = local.day in spec.days
+        return when {
+            spec.dayRestricted && spec.weekdayRestricted -> dayMatch || weekdayMatch
+            spec.dayRestricted -> dayMatch
+            spec.weekdayRestricted -> weekdayMatch
+            else -> true
+        }
+    }
+
+    private fun nextMonthStart(local: LocalDateTime, zone: TimeZone): kotlinx.datetime.Instant {
+        val nextMonth = local.month.ordinal + 2
+        val year = if (nextMonth > 12) local.year + 1 else local.year
+        val month = if (nextMonth > 12) 1 else nextMonth
+        return LocalDateTime(year, month, 1, 0, 0, 0).toInstant(zone)
+    }
+
+    private fun previousMonthEnd(local: LocalDateTime, zone: TimeZone): kotlinx.datetime.Instant {
+        val current = local.month.ordinal + 1
+        val prevMonth = if (current == 1) 12 else current - 1
+        val year = if (current == 1) local.year - 1 else local.year
+        return LocalDateTime(year, prevMonth, daysInMonth(year, prevMonth), 23, 59, 59).toInstant(zone)
+    }
+
+    private fun daysInMonth(year: Int, month: Int): Int = when (month) {
+        1, 3, 5, 7, 8, 10, 12 -> 31
+        4, 6, 9, 11 -> 30
+        else -> if ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0) 29 else 28
+    }
+
+    private fun collectNext(
+        start: kotlinx.datetime.Instant,
+        spec: CronSpec,
+        count: Int,
+        zone: TimeZone,
+    ): List<String> {
         val runs = mutableListOf<String>()
-        var iterations = 0
-        while (runs.size < count && iterations < 366 * 24 * 60 * 5) {
-            instant = instant.plus(1, DateTimeUnit.MINUTE)
+        var instant = start.plus(1, DateTimeUnit.SECOND)
+        var steps = 0
+        while (runs.size < count && steps < MAX_STEPS) {
             val local = instant.toLocalDateTime(zone)
             val month = local.month.ordinal + 1
-            val cronWeekday = local.dayOfWeek.isoDayNumber % 7
-            val dayMatches = cronWeekday in weekdays
-            val monthMatches = month in months
-            val dateMatches = if (dayRestricted && weekdayRestricted) {
-                local.dayOfMonth in days || dayMatches
-            } else if (dayRestricted) {
-                local.dayOfMonth in days
-            } else if (weekdayRestricted) {
-                dayMatches
-            } else {
-                true
+            when {
+                month !in spec.months -> instant = nextMonthStart(local, zone)
+                !dateMatches(local, spec) -> {
+                    val secondsLeft = local.hour * 3600L + local.minute * 60L + local.second
+                    instant = instant.plus(86400L - secondsLeft, DateTimeUnit.SECOND)
+                }
+                local.hour !in spec.hours -> {
+                    instant = instant.plus(3600L - (local.minute * 60L + local.second), DateTimeUnit.SECOND)
+                }
+                local.minute !in spec.minutes -> {
+                    instant = instant.plus(60L - local.second, DateTimeUnit.SECOND)
+                }
+                local.second !in spec.seconds -> instant = instant.plus(1, DateTimeUnit.SECOND)
+                else -> {
+                    runs.add(TimestampEngine.format(local))
+                    instant = instant.plus(1, DateTimeUnit.SECOND)
+                }
             }
-            if (monthMatches && dateMatches && local.hour in hours && local.minute in minutes) {
-                runs.add(TimestampEngine.format(local))
-            }
-            iterations++
+            steps++
         }
-        require(runs.isNotEmpty()) { "未来 5 年内没有匹配的执行时间" }
-        CronResult(describe(fields), runs)
+        return runs
+    }
+
+    private fun collectPrevious(
+        start: kotlinx.datetime.Instant,
+        spec: CronSpec,
+        count: Int,
+        zone: TimeZone,
+    ): List<String> {
+        val runs = mutableListOf<String>()
+        var instant = start.plus(-1, DateTimeUnit.SECOND)
+        var steps = 0
+        while (runs.size < count && steps < MAX_STEPS) {
+            val local = instant.toLocalDateTime(zone)
+            val month = local.month.ordinal + 1
+            when {
+                month !in spec.months -> instant = previousMonthEnd(local, zone)
+                !dateMatches(local, spec) -> {
+                    val secondsSinceMidnight = local.hour * 3600L + local.minute * 60L + local.second
+                    instant = instant.plus(-(secondsSinceMidnight + 1L), DateTimeUnit.SECOND)
+                }
+                local.hour !in spec.hours -> {
+                    instant = instant.plus(-(local.minute * 60L + local.second + 1L), DateTimeUnit.SECOND)
+                }
+                local.minute !in spec.minutes -> {
+                    instant = instant.plus(-(local.second + 1L), DateTimeUnit.SECOND)
+                }
+                local.second !in spec.seconds -> instant = instant.plus(-1, DateTimeUnit.SECOND)
+                else -> {
+                    runs.add(TimestampEngine.format(local))
+                    instant = instant.plus(-1, DateTimeUnit.SECOND)
+                }
+            }
+            steps++
+        }
+        return runs
     }
 
     private fun parseField(field: String, min: Int, max: Int): Set<Int> {
@@ -647,8 +865,22 @@ object CronParser {
         return value
     }
 
-    private fun describe(fields: List<String>): String = buildString {
-        val (minute, hour, day, month, weekday) = fields
+    private fun describe(fields: List<String>, withSeconds: Boolean): String = buildString {
+        val offset = if (withSeconds) 1 else 0
+        if (withSeconds) {
+            val second = fields[0]
+            when {
+                second == "*" -> append("每秒")
+                second.startsWith("*/") -> append("每 ${second.drop(2)} 秒")
+                else -> append("第 $second 秒")
+            }
+            append("，")
+        }
+        val minute = fields[offset]
+        val hour = fields[offset + 1]
+        val day = fields[offset + 2]
+        val month = fields[offset + 3]
+        val weekday = fields[offset + 4]
         if (minute == "*") append("每分钟") else if (minute.startsWith("*/")) append("每 ${minute.drop(2)} 分钟")
         else append("第 $minute 分钟")
         if (hour != "*") append("，$hour 时")
@@ -716,7 +948,7 @@ object TimestampEngine {
     fun format(local: LocalDateTime): String {
         fun Int.pad() = toString().padStart(2, '0')
         return "${local.year}-${local.month.ordinal + 1}".let { date ->
-            "$date-${local.dayOfMonth.toString().padStart(2, '0')} " +
+            "$date-${local.day.toString().padStart(2, '0')} " +
                 "${local.hour.toString().padStart(2, '0')}:" +
                 "${local.minute.toString().padStart(2, '0')}:" +
                 local.second.toString().padStart(2, '0')
