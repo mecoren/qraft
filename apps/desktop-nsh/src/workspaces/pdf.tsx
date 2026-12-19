@@ -232,6 +232,17 @@ function closePdfTab(id: number): void {
   closePdfNow(id);
 }
 
+/** 拖拽排序：移动 PDF 标签到目标位置。 */
+function reorderPdfTab(id: number, targetIndex: number): void {
+  const state = pdfState();
+  const tabs = [...state.tabs];
+  const from = tabs.findIndex((tab) => tab.id === id);
+  if (from < 0 || targetIndex < 0 || targetIndex >= tabs.length || from === targetIndex) return;
+  const [item] = tabs.splice(from, 1);
+  tabs.splice(targetIndex, 0, item);
+  patch({ tabs });
+}
+
 function closePdfNow(id: number): void {
   void api.request("pdf.close", { tabId: id }).catch(() => {});
   const state = pdfState();
@@ -614,6 +625,7 @@ export function PdfWorkspace(props: { entry: CatalogEntry }) {
             active={pdfState().active ?? 0}
             onSelect={(id) => patch({ active: id, placeMode: false })}
             onClose={closePdfTab}
+            onReorder={reorderPdfTab}
           />
           <PdfToolbar tab={tab} />
           <If when={pdfState().closeConfirm !== null}>

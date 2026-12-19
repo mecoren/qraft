@@ -1,12 +1,13 @@
 //! 壳层：32 px 标题栏 + 侧栏 + 主区 + 浮层 / Toast + 快捷键 + 窗口与文件事件。
 
 import { Text, View, effect, keymap } from "nsh";
+import { Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { Application, Window, currentWindow } from "nsh/desktop";
 
 import * as api from "./api";
 import { displayName, find, popoutSize } from "./catalog";
 import { ClipboardDetectBar } from "./clipboard-bar";
-import { t } from "./i18n";
+import { pick, t } from "./i18n";
 import { OverlayLayer } from "./overlays";
 import { ExtensionsPage, HistoryPage } from "./pages";
 import {
@@ -38,11 +39,31 @@ import { Icon } from "./ui";
 import { WelcomePage } from "./welcome";
 import {
   newEditorTab,
+  openEditorDialog,
+  openEditorFolderDialog,
+  reopenClosedEditorTab,
+  saveEditorActive,
   shortcutEditorCloseActive,
+  shortcutEditorCloseAll,
+  shortcutEditorCycleNamingCase,
   shortcutEditorCycleTab,
+  shortcutEditorDiffNext,
+  shortcutEditorDiffPrev,
+  shortcutEditorNavigateBack,
+  shortcutEditorNavigateForward,
+  shortcutEditorSaveAll,
   shortcutEditorSelectIndex,
+  shortcutEditorToggleCase,
+  shortcutEditorToggleFind,
   shortcutEditorToggleSidebar,
 } from "./workspaces/editor";
+import {
+  closeMarkdownActive,
+  newMarkdownTab,
+  openMarkdownDialog,
+  saveMarkdownActive,
+  saveMarkdownAsActive,
+} from "./workspaces/markdown";
 
 /** 把配置里的 "Ctrl+Shift+K" 形式绑定转为 nsh keymap 的 keystroke 名称。 */
 function toKeystroke(binding: string): string | null {
@@ -88,6 +109,8 @@ function toKeystroke(binding: string): string | null {
 function shortcutHandlers(): Record<string, () => void> {
   const inEditor = () =>
     shell().view === "tool" && shell().currentTool === "text_editor";
+  const inMarkdown = () =>
+    shell().view === "tool" && shell().currentTool === "markdown_editor";
   return {
     open_command_palette: () => toggleOverlay("palette"),
     toggle_sidebar: () => toggleSidebar(),
@@ -101,11 +124,23 @@ function shortcutHandlers(): Record<string, () => void> {
     save_file: () => shortcutSave(),
     open_file: () => shortcutOpenFile(),
     global_search: () => toggleOverlay("search"),
+    search: () => {
+      if (inEditor()) shortcutEditorToggleFind();
+    },
     new_file: () => {
       if (inEditor()) newEditorTab();
+      else if (inMarkdown()) newMarkdownTab();
+    },
+    save_all: () => {
+      if (inEditor()) shortcutEditorSaveAll();
+      else if (inMarkdown()) saveMarkdownActive();
     },
     close_editor: () => {
       if (inEditor()) shortcutEditorCloseActive();
+      else if (inMarkdown()) closeMarkdownActive();
+    },
+    close_all_editors: () => {
+      if (inEditor()) shortcutEditorCloseAll();
     },
     toggle_editor_sidebar: () => {
       if (inEditor()) shortcutEditorToggleSidebar();
@@ -115,6 +150,27 @@ function shortcutHandlers(): Record<string, () => void> {
     },
     previous_tab: () => {
       if (inEditor()) shortcutEditorCycleTab(-1);
+    },
+    reopen_closed_tab: () => {
+      if (inEditor()) reopenClosedEditorTab();
+    },
+    navigate_edit_back: () => {
+      if (inEditor()) shortcutEditorNavigateBack();
+    },
+    navigate_edit_forward: () => {
+      if (inEditor()) shortcutEditorNavigateForward();
+    },
+    diff_prev_change: () => {
+      if (inEditor()) shortcutEditorDiffPrev();
+    },
+    diff_next_change: () => {
+      if (inEditor()) shortcutEditorDiffNext();
+    },
+    cycle_naming_case: () => {
+      if (inEditor()) shortcutEditorCycleNamingCase();
+    },
+    toggle_case: () => {
+      if (inEditor()) shortcutEditorToggleCase();
     },
   };
 }
@@ -368,6 +424,85 @@ function TitlebarCenter() {
   );
 }
 
+function TitlebarToolMenus() {
+  const tool = () =>
+    shell().view === "tool" && shell().overlay === null ? shell().currentTool : null;
+  const trigger = (label: string, testID: string) => (
+    <View
+      class="h-6 px-2 flex-row items-center rounded-[5px] hover:bg-accent"
+      testID={testID}
+      accessibilityLabel={label}
+    >
+      <Text class="text-[12px] text-sidebar-foreground">{label}</Text>
+    </View>
+  );
+  const entry = (testID: string, label: string, onSelect: () => void) => (
+    <MenuItem
+      onSelect={onSelect}
+      class="h-7 px-2 flex-row items-center rounded-[6px] hover:bg-accent focus:bg-accent"
+      testID={testID}
+    >
+      <Text class="text-[12px] text-popover-foreground">{label}</Text>
+    </MenuItem>
+  );
+  return (
+    <View class="h-full shrink-0 flex-row items-center gap-0.5">
+      <If when={tool() === "text_editor" || tool() === "markdown_editor"}>
+        <Menu
+          trigger={trigger(pick("文件", "File"), "titlebar-menu-file")}
+          popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md min-w-[180px]"
+          offset={4}
+        >
+          <View class="flex-col">
+            {entry("titlebar-file-new", pick("新建", "New"), () => {
+              if (shell().currentTool === "markdown_editor") newMarkdownTab();
+              else newEditorTab();
+            })}
+            {entry("titlebar-file-open", t("打开"), () => {
+              if (shell().currentTool === "markdown_editor") void openMarkdownDialog();
+              else void openEditorDialog();
+            })}
+            {entry("titlebar-file-save", t("保存"), () => {
+              if (shell().currentTool === "markdown_editor") saveMarkdownActive();
+              else saveEditorActive();
+            })}
+            <If when={tool() === "markdown_editor"}>
+              {entry("titlebar-file-save-as", t("另存为"), saveMarkdownAsActive)}
+            </If>
+            <If when={tool() === "text_editor"}>
+              {entry("titlebar-file-save-all", pick("全部保存", "Save all"), shortcutEditorSaveAll)}
+            </If>
+            <If when={tool() === "text_editor"}>
+              {entry("titlebar-file-open-folder", pick("打开文件夹", "Open folder"), () =>
+                void openEditorFolderDialog(),
+              )}
+            </If>
+            <MenuSeparator class="my-1 h-px w-full bg-border" />
+            {entry("titlebar-file-close", t("关闭"), () => {
+              if (shell().currentTool === "markdown_editor") closeMarkdownActive();
+              else shortcutEditorCloseActive();
+            })}
+            <If when={tool() === "text_editor"}>
+              {entry("titlebar-file-close-all", pick("全部关闭", "Close all"), shortcutEditorCloseAll)}
+            </If>
+          </View>
+        </Menu>
+      </If>
+      <If when={tool() === "text_editor"}>
+        <Menu
+          trigger={trigger(pick("视图", "View"), "titlebar-menu-view")}
+          popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md min-w-[180px]"
+          offset={4}
+        >
+          <View class="flex-col">
+            {entry("titlebar-view-sidebar", pick("切换侧栏", "Toggle sidebar"), shortcutEditorToggleSidebar)}
+          </View>
+        </Menu>
+      </If>
+    </View>
+  );
+}
+
 function Titlebar() {
   const win = currentWindow();
   return (
@@ -381,6 +516,7 @@ function Titlebar() {
         <Icon name="logo" size={16} color="sidebar-foreground" />
         <Text class="text-[12px] font-medium text-foreground">Qraft</Text>
       </View>
+      <TitlebarToolMenus />
       <View class="flex-1 min-w-0 h-full flex-row items-center justify-center">
         <TitlebarCenter />
       </View>

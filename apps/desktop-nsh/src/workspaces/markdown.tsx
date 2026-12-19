@@ -575,7 +575,7 @@ export async function openMarkdownDialog(): Promise<void> {
   }
 }
 
-function newMarkdownTab(): void {
+export function newMarkdownTab(): void {
   const title = t("未命名.md");
   const doc: MdDoc = {
     id: newId(),
@@ -598,7 +598,7 @@ function selectMarkdownTab(id: number): void {
   }
 }
 
-function requestCloseMarkdownTab(id: number): void {
+export function requestCloseMarkdownTab(id: number): void {
   flushWysiwyg();
   const doc = markdownState().docs.find((item) => item.id === id);
   if (doc && isDirty(doc)) {
@@ -640,6 +640,18 @@ function moveMarkdownTab(id: number, direction: -1 | 1): void {
   if (index < 0 || target < 0 || target >= docs.length) return;
   if (docs[index].pinned !== docs[target].pinned) return;
   [docs[index], docs[target]] = [docs[target], docs[index]];
+  patch({ docs });
+  void persistDocsNow();
+}
+
+function reorderMarkdownTab(id: number, targetIndex: number): void {
+  const state = markdownState();
+  const docs = [...state.docs];
+  const from = docs.findIndex((doc) => doc.id === id);
+  if (from < 0 || targetIndex < 0 || targetIndex >= docs.length || from === targetIndex) return;
+  if (docs[from].pinned !== docs[targetIndex].pinned) return;
+  const [item] = docs.splice(from, 1);
+  docs.splice(targetIndex, 0, item);
   patch({ docs });
   void persistDocsNow();
 }
@@ -714,6 +726,20 @@ export function saveMarkdownActive(): void {
   } else {
     void saveMarkdownAs(doc.id);
   }
+}
+
+/** 菜单 / 快捷键：另存为当前 Markdown 文档。 */
+export function saveMarkdownAsActive(): void {
+  flushWysiwyg();
+  const doc = activeDoc();
+  if (doc) void saveMarkdownAs(doc.id);
+}
+
+/** 菜单 / 快捷键：关闭当前 Markdown 标签（脏文档进入三选确认）。 */
+export function closeMarkdownActive(): void {
+  flushWysiwyg();
+  const state = markdownState();
+  if (state.active !== null) requestCloseMarkdownTab(state.active);
 }
 
 async function saveMarkdownAs(id: number): Promise<void> {
@@ -914,6 +940,7 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
         onTogglePin={toggleMarkdownPin}
         onRename={renameMarkdownTab}
         onMove={moveMarkdownTab}
+        onReorder={reorderMarkdownTab}
       />
       <WorkspaceToolbar>
         <ActionButton label={t("新建")} icon="file-plus" onPress={newMarkdownTab} />

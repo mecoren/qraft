@@ -216,6 +216,33 @@ pub fn load_editor_workspace() -> Value {
             })
         })
         .collect();
+    let folders: Vec<String> = root
+        .get("folders")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .or_else(|| {
+            root.get("folder")
+                .and_then(Value::as_str)
+                .map(|value| vec![value.to_owned()])
+        })
+        .unwrap_or_default();
+    let expanded_dirs: Vec<String> = root
+        .get("expandedDirs")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
     json!({
         "tabs": normalized,
         "activeIndex": active,
@@ -223,6 +250,8 @@ pub fn load_editor_workspace() -> Value {
         "sidebarWidth": sidebar_width,
         "wordWrap": root.get("wordWrap").and_then(Value::as_bool).unwrap_or(false),
         "fontSize": root.get("fontSize").and_then(Value::as_u64).unwrap_or(13),
+        "folders": folders,
+        "expandedDirs": expanded_dirs,
     })
 }
 
@@ -317,6 +346,15 @@ pub fn save_editor_workspace(body: &Value) -> Result<(), String> {
     }
     if let Some(font_size) = body.get("fontSize").and_then(Value::as_u64) {
         object.insert("fontSize".to_owned(), json!(font_size));
+    }
+    if let Some(folders) = body.get("folders").and_then(Value::as_array) {
+        let list: Vec<&str> = folders.iter().filter_map(Value::as_str).collect();
+        object.insert("folders".to_owned(), json!(list));
+        object.remove("folder");
+    }
+    if let Some(dirs) = body.get("expandedDirs").and_then(Value::as_array) {
+        let list: Vec<&str> = dirs.iter().filter_map(Value::as_str).collect();
+        object.insert("expandedDirs".to_owned(), json!(list));
     }
     let json = serde_json::to_string_pretty(&root).map_err(|error| error.to_string())?;
     let tmp = path.with_extension("json.tmp");

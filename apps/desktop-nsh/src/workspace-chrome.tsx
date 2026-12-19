@@ -1,6 +1,13 @@
 //! 工作区共享控件：工具头、文档标签条、工具栏、紧凑动作按钮、状态栏与关闭确认条。
 
-import { Text, View, type JSX } from "nsh";
+import {
+  PanResponder,
+  Text,
+  View,
+  signal,
+  type JSX,
+  type PanResponderInstance,
+} from "nsh";
 import { Button, ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
 
 import type { CatalogEntry } from "./api";
@@ -60,7 +67,9 @@ export interface TabItem {
   icon?: string;
 }
 
-/** 文档标签条：点击切换、关闭按钮、脏标记、固定徽标、右键菜单（固定/重命名/移动/关闭）与中键关闭。 */
+const tabDragId = signal<number | null>(null);
+
+/** 文档标签条：点击切换、关闭按钮、脏标记、右键菜单（固定/重命名/移动/关闭）、中键关闭与拖拽排序。 */
 export function TabStrip(props: {
   tabs: TabItem[];
   active: number;
@@ -69,14 +78,60 @@ export function TabStrip(props: {
   onTogglePin?: (id: number) => void;
   onRename?: (id: number) => void;
   onMove?: (id: number, direction: -1 | 1) => void;
+  onReorder?: (id: number, targetIndex: number) => void;
 }) {
+  const dragWidths: number[] = [];
+  const responders = new Map<number, PanResponderInstance>();
+  const finishDrag = (id: number, dx: number): void => {
+    const tabs = props.tabs;
+    const from = tabs.findIndex((item) => item.id === id);
+    if (from >= 0 && props.onReorder && Math.abs(dx) > 8) {
+      let target = from;
+      if (dx > 0) {
+        let acc = 0;
+        for (let i = from + 1; i < tabs.length; i += 1) {
+          acc += dragWidths[i] ?? 150;
+          if (dx > acc) target = i;
+          else break;
+        }
+      } else {
+        let acc = 0;
+        for (let i = from - 1; i >= 0; i -= 1) {
+          acc += dragWidths[i] ?? 150;
+          if (-dx > acc) target = i;
+          else break;
+        }
+      }
+      if (target !== from) props.onReorder(id, target);
+    }
+    tabDragId.set(null);
+  };
+  const responderFor = (id: number): PanResponderInstance => {
+    const existing = responders.get(id);
+    if (existing) return existing;
+    const created = PanResponder.create({
+      onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > 6,
+      onPanResponderGrant: () => tabDragId.set(id),
+      onPanResponderRelease: (_event, gesture) => finishDrag(id, gesture.dx),
+      onPanResponderTerminate: () => tabDragId.set(null),
+      onPanResponderTerminationRequest: () => true,
+    });
+    responders.set(id, created);
+    return created;
+  };
   return (
     <View class="h-[34px] shrink-0 w-full flex-row items-center gap-[2px] px-2 border-b border-border bg-muted">
       <Each of={props.tabs} key={(tab) => tab.id}>
         {(tab) => {
           const index = () => props.tabs.findIndex((item) => item.id === tab().id);
+          const pan = responderFor(tab().id);
           const body = (
             <View
+              {...pan.panHandlers}
+              onLayout={({ bounds }) => {
+                dragWidths[index()] = bounds.size.width;
+              }}
+              classList={{ "border-primary": tabDragId() === tab().id }}
               class={`h-7 min-w-0 max-w-[220px] flex-row items-center gap-1 rounded-[6px] border ${
                 props.active === tab().id
                   ? "border-card-hover-border bg-sidebar-accent text-foreground"

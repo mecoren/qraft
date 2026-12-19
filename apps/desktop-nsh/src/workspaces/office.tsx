@@ -149,6 +149,17 @@ function closeOfficeTab(id: number): void {
   closeOfficeNow(id);
 }
 
+/** 拖拽排序：移动 Office 标签到目标位置。 */
+function reorderOfficeTab(id: number, targetIndex: number): void {
+  const state = officeState();
+  const tabs = [...state.tabs];
+  const from = tabs.findIndex((tab) => tab.id === id);
+  if (from < 0 || targetIndex < 0 || targetIndex >= tabs.length || from === targetIndex) return;
+  const [item] = tabs.splice(from, 1);
+  tabs.splice(targetIndex, 0, item);
+  patch({ tabs });
+}
+
 function closeOfficeNow(id: number): void {
   void api.request("office.close", { tabId: id }).catch(() => {});
   const state = officeState();
@@ -383,6 +394,7 @@ export function OfficeWorkspace(props: { entry: CatalogEntry }) {
             active={officeState().active ?? 0}
             onSelect={selectOfficeTab}
             onClose={closeOfficeTab}
+            onReorder={reorderOfficeTab}
           />
           <OfficeToolbar tab={tab} />
           <If when={officeState().closeConfirm !== null}>
