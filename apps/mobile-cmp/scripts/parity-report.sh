@@ -70,13 +70,7 @@ UI_LIBS="$(grep -E '^[a-zA-Z0-9_-]+ = \{ module = "(top\.yukonga\.miuix\.kmp|io\
 UI_LIB_COUNT="$(printf '%s\n' "$UI_LIBS" | sed '/^$/d' | wc -l | tr -d ' ')"
 FORBIDDEN_UI="$(grep -nE 'androidx\.compose\.material|com\.google\.android\.material|material3' "$BUILD_FILE" || true)"
 
-RELEASE_DIR="release/v${VERSION}"
-if [[ -d "$RELEASE_DIR" ]]; then
-  RELEASE_FILES="$(find "$RELEASE_DIR" -maxdepth 1 -type f -printf '%f\n' 2>/dev/null | sort | tr '\n' ' ' | sed 's/ $//' || true)"
-  [[ -n "$RELEASE_FILES" ]] || RELEASE_FILES="（空目录）"
-else
-  RELEASE_FILES="（尚未构建）"
-fi
+RELEASE_ROW="由 \`scripts/release.sh\` 生成于 \`release/v<version>/\`（git 忽略，不入库），\`verify-release.sh\` 校验"
 
 REPORT="$(cat <<EOF
 # Qraft Mobile 对标报告
@@ -106,7 +100,7 @@ $(if [[ -n "$PARTIAL_LIST" ]]; then printf '%s\n' "$PARTIAL_LIST" | sed 's/^/- /
 | --- | --- |
 | 单元测试方法数 (@Test) | ${TEST_COUNT} |
 | 当前版本更新日志条目 | ${CHANGELOG_STATUS} |
-| 发布目录（${RELEASE_DIR}） | ${RELEASE_FILES} |
+| 发布产物 | ${RELEASE_ROW} |
 
 ## UI 依赖约束（仅 Miuix + SaltUI）
 

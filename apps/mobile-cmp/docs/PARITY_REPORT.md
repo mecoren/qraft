@@ -35,7 +35,7 @@
 | --- | --- |
 | 单元测试方法数 (@Test) | 123 |
 | 当前版本更新日志条目 | ✅ 已包含 [1.5.0] |
-| 发布目录（release/v1.5.0） | Qraft-1.5.0-arm64-v8a.apk Qraft-1.5.0-armeabi-v7a.apk Qraft-1.5.0-universal.apk Qraft-1.5.0-x86.apk Qraft-1.5.0-x86_64.apk Qraft-1.5.0.aab RELEASE_NOTES.md SHA256SUMS release-manifest.json |
+| 发布产物 | 由 `scripts/release.sh` 生成于 `release/v<version>/`（git 忽略，不入库），`verify-release.sh` 校验 |
 
 ## UI 依赖约束（仅 Miuix + SaltUI）
 
