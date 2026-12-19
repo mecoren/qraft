@@ -4,11 +4,15 @@ package cn.wait.qraft.mobile.core.engines
 
 enum class DiffKind { Same, Added, Removed }
 
+/** 行内词级差异区间（以原行字符索引计，`end` 不含）。 */
+data class DiffSpan(val start: Int, val end: Int)
+
 data class DiffLine(
     val kind: DiffKind,
     val text: String,
     val oldLine: Int?,
     val newLine: Int?,
+    val spans: List<DiffSpan> = emptyList(),
 )
 
 object DiffEngine {
@@ -29,7 +33,7 @@ object DiffEngine {
         val oldLines = oldText.lines()
         val newLines = newText.lines()
         if (oldLines.size.toLong() * newLines.size > MAX_DP_CELLS) {
-            return fallback(oldLines, newLines)
+            return annotateWordSpans(fallback(oldLines, newLines), ignoreCase, ignoreWhitespace)
         }
         val a = oldLines.map(::normalize)
         val b = newLines.map(::normalize)
@@ -69,7 +73,7 @@ object DiffEngine {
             result.add(DiffLine(DiffKind.Added, newLines[j], null, j + 1))
             j++
         }
-        return result
+        return annotateWordSpans(result, ignoreCase, ignoreWhitespace)
     }
 
     /** 超大文本退化为前缀/后缀相同的行对齐，中间区域整体替换。 */
@@ -102,20 +106,218 @@ object DiffEngine {
         return result
     }
 
-    fun unified(diff: List<DiffLine>, context: Int = 2): String = buildString {
-        var lastShown = -1
-        diff.forEachIndexed { index, line ->
-            val interesting = line.kind != DiffKind.Same
-            if (interesting && index - lastShown > context + 1) {
-                append("@@ … @@\n")
-            }
-            if (interesting) {
-                append(if (line.kind == DiffKind.Added) "+ " else "- ")
-                append(line.text)
-                append('\n')
-                lastShown = index
+    /**
+     * 生成标准 unified patch（`---`/`+++` 头、`@@` hunk 头与上下文行），无差异时返回空串。
+     */
+    fun unified(
+        diff: List<DiffLine>,
+        context: Int = 3,
+        oldName: String = "a",
+        newName: String = "b",
+    ): String {
+        if (diff.isEmpty()) return ""
+        val changed = diff.indices.filter { diff[it].kind != DiffKind.Same }
+        if (changed.isEmpty()) return ""
+        val safeContext = context.coerceAtLeast(0)
+
+        val oldBefore = IntArray(diff.size + 1)
+        val newBefore = IntArray(diff.size + 1)
+        var oldCursor = 1
+        var newCursor = 1
+        for (index in diff.indices) {
+            oldBefore[index] = oldCursor
+            newBefore[index] = newCursor
+            when (diff[index].kind) {
+                DiffKind.Same -> {
+                    oldCursor++
+                    newCursor++
+                }
+                DiffKind.Removed -> oldCursor++
+                DiffKind.Added -> newCursor++
             }
         }
+        oldBefore[diff.size] = oldCursor
+        newBefore[diff.size] = newCursor
+
+        val hunks = mutableListOf<IntRange>()
+        for (index in changed) {
+            val start = (index - safeContext).coerceAtLeast(0)
+            val end = (index + safeContext).coerceAtMost(diff.lastIndex)
+            val last = hunks.lastOrNull()
+            if (last != null && start <= last.last + 1) {
+                hunks[hunks.lastIndex] = last.first..maxOf(last.last, end)
+            } else {
+                hunks.add(start..end)
+            }
+        }
+
+        return buildString {
+            append("--- ").append(oldName).append('\n')
+            append("+++ ").append(newName).append('\n')
+            for (hunk in hunks) {
+                val oldCount = hunk.count { diff[it].kind != DiffKind.Added }
+                val newCount = hunk.count { diff[it].kind != DiffKind.Removed }
+                val oldStart = if (oldCount == 0) oldBefore[hunk.first] - 1 else oldBefore[hunk.first]
+                val newStart = if (newCount == 0) newBefore[hunk.first] - 1 else newBefore[hunk.first]
+                append("@@ -").append(oldStart).append(',').append(oldCount)
+                    .append(" +").append(newStart).append(',').append(newCount).append(" @@\n")
+                for (index in hunk) {
+                    val line = diff[index]
+                    when (line.kind) {
+                        DiffKind.Same -> append(' ').append(line.text)
+                        DiffKind.Removed -> append('-').append(line.text)
+                        DiffKind.Added -> append('+').append(line.text)
+                    }
+                    append('\n')
+                }
+            }
+        }.trimEnd('\n')
+    }
+
+    /** 把连续变更块内成对的删除/新增行配对，计算行内词级差异区间。 */
+    private fun annotateWordSpans(
+        lines: List<DiffLine>,
+        ignoreCase: Boolean,
+        ignoreWhitespace: Boolean,
+    ): List<DiffLine> {
+        if (lines.isEmpty()) return lines
+        val out = lines.toMutableList()
+        var index = 0
+        while (index < out.size) {
+            if (out[index].kind == DiffKind.Same) {
+                index++
+                continue
+            }
+            val blockStart = index
+            while (index < out.size && out[index].kind != DiffKind.Same) index++
+            val removed = (blockStart until index).filter { out[it].kind == DiffKind.Removed }
+            val added = (blockStart until index).filter { out[it].kind == DiffKind.Added }
+            val pairs = minOf(removed.size, added.size)
+            for (pair in 0 until pairs) {
+                val oldIndex = removed[pair]
+                val newIndex = added[pair]
+                val (oldSpans, newSpans) = wordSpans(
+                    out[oldIndex].text,
+                    out[newIndex].text,
+                    ignoreCase,
+                    ignoreWhitespace,
+                )
+                if (oldSpans.isNotEmpty()) out[oldIndex] = out[oldIndex].copy(spans = oldSpans)
+                if (newSpans.isNotEmpty()) out[newIndex] = out[newIndex].copy(spans = newSpans)
+            }
+        }
+        return out
+    }
+
+    private data class WordToken(val text: String, val start: Int, val end: Int)
+
+    /** 词级对比：字母/数字/下划线连成词，CJK 按字切分，空白按段，符号逐字符。 */
+    private fun tokenizeLine(text: String): List<WordToken> {
+        val tokens = mutableListOf<WordToken>()
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            val start = i
+            when {
+                ch.isWhitespace() -> while (i < text.length && text[i].isWhitespace()) i++
+                isWordChar(ch) -> while (i < text.length && isWordChar(text[i])) i++
+                else -> i++
+            }
+            tokens.add(WordToken(text.substring(start, i), start, i))
+        }
+        return tokens
+    }
+
+    private fun isWordChar(ch: Char): Boolean =
+        (Character.isLetterOrDigit(ch) || ch == '_') && !isCjk(ch)
+
+    private fun isCjk(ch: Char): Boolean {
+        val block = Character.UnicodeBlock.of(ch)
+        return block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS ||
+            block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A ||
+            block == Character.UnicodeBlock.HIRAGANA ||
+            block == Character.UnicodeBlock.KATAKANA ||
+            block == Character.UnicodeBlock.HANGUL_SYLLABLES
+    }
+
+    private fun wordSpans(
+        oldText: String,
+        newText: String,
+        ignoreCase: Boolean,
+        ignoreWhitespace: Boolean,
+    ): Pair<List<DiffSpan>, List<DiffSpan>> {
+        if (oldText == newText) return emptyList<DiffSpan>() to emptyList()
+        val oldTokens = tokenizeLine(oldText)
+        val newTokens = tokenizeLine(newText)
+        fun normalized(text: String): String {
+            var value = text
+            if (ignoreWhitespace && value.isBlank()) value = " "
+            if (ignoreCase) value = value.lowercase()
+            return value
+        }
+        val a = oldTokens.map { normalized(it.text) }
+        val b = newTokens.map { normalized(it.text) }
+        val keepOld = BooleanArray(oldTokens.size)
+        val keepNew = BooleanArray(newTokens.size)
+        val n = a.size
+        val m = b.size
+        if (n.toLong() * m <= 250_000L) {
+            val dp = Array(n + 1) { IntArray(m + 1) }
+            for (i in n - 1 downTo 0) {
+                for (j in m - 1 downTo 0) {
+                    dp[i][j] = if (a[i] == b[j]) dp[i + 1][j + 1] + 1 else maxOf(dp[i + 1][j], dp[i][j + 1])
+                }
+            }
+            var i = 0
+            var j = 0
+            while (i < n && j < m) {
+                when {
+                    a[i] == b[j] -> {
+                        keepOld[i] = true
+                        keepNew[j] = true
+                        i++
+                        j++
+                    }
+                    dp[i + 1][j] >= dp[i][j + 1] -> i++
+                    else -> j++
+                }
+            }
+        } else {
+            var prefix = 0
+            while (prefix < n && prefix < m && a[prefix] == b[prefix]) {
+                keepOld[prefix] = true
+                keepNew[prefix] = true
+                prefix++
+            }
+            var suffix = 0
+            while (suffix < n - prefix && suffix < m - prefix && a[n - 1 - suffix] == b[m - 1 - suffix]) {
+                keepOld[n - 1 - suffix] = true
+                keepNew[m - 1 - suffix] = true
+                suffix++
+            }
+        }
+        fun spans(tokens: List<WordToken>, keep: BooleanArray): List<DiffSpan> {
+            val result = mutableListOf<DiffSpan>()
+            var runStart = -1
+            var runEnd = -1
+            for (index in tokens.indices) {
+                if (!keep[index]) {
+                    if (runStart < 0) {
+                        runStart = tokens[index].start
+                        runEnd = tokens[index].end
+                    } else if (tokens[index].start == runEnd) {
+                        runEnd = tokens[index].end
+                    } else {
+                        result.add(DiffSpan(runStart, runEnd))
+                        runStart = tokens[index].start
+                        runEnd = tokens[index].end
+                    }
+                }
+            }
+            if (runStart >= 0) result.add(DiffSpan(runStart, runEnd))
+            return result
+        }
+        return spans(oldTokens, keepOld) to spans(newTokens, keepNew)
     }
 }
 
