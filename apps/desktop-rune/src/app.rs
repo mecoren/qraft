@@ -295,6 +295,8 @@ pub struct QraftApp {
     pub close_requested: bool,
     /// Markdown 有未保存更改，关闭前等待确认。
     pub markdown_close_pending: bool,
+    /// 工具配置栏折叠（窄高窗口下给主区让出高度；会话内保持）。
+    pub config_collapsed: bool,
 }
 
 /// 全局搜索文本模式的选项与替换输入。
@@ -407,6 +409,7 @@ impl Default for QraftApp {
             sync_checked_at: None,
             close_requested: false,
             markdown_close_pending: false,
+            config_collapsed: false,
         }
     }
 }
