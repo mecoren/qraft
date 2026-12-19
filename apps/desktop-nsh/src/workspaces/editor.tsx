@@ -3,6 +3,7 @@
 
 import { Clipboard, Scroll, Text, View, computed, effect, signal } from "nsh";
 import {
+  DiffView,
   Editor,
   Popover,
   ResizablePanel,
@@ -16,6 +17,7 @@ import * as api from "../api";
 import type { CatalogEntry } from "../api";
 import { pick, t, tFmt } from "../i18n";
 import { toast, toastError } from "../state";
+import { LargeFileView } from "./editor-large";
 import { SmallField, Btn, Icon } from "../ui";
 import {
   ActionButton,
@@ -385,7 +387,47 @@ async function ensureHydrated(): Promise<void> {
 /* ------------------------------- 动作 ------------------------------- */
 
 export async function openEditorPath(path: string): Promise<void> {
+  const state = editorState();
+  const existing = state.docs.find((doc) => doc.path === path);
+  if (existing) {
+    patch({ active: existing.id, closeConfirm: null, conflict: null, rename: null });
+    return;
+  }
   try {
+    const stat = await api.request<{ exists: boolean; mtimeMs: number; bytes: number }>(
+      "files.stat",
+      { path },
+    );
+    if (stat.exists && stat.bytes > LARGE_FILE_BYTES) {
+      const doc: EditorDoc = {
+        id: newId(),
+        path,
+        title: api.fileTitle(path),
+        language: api.languageForPath(path),
+        languageAuto: true,
+        content: "",
+        savedContent: "",
+        savedAtMs: 0,
+        cursorLine: 0,
+        cursorCol: 0,
+        selectionChars: 0,
+        pinned: false,
+        encoding: "utf-8",
+        eol: "lf",
+        indent: "2",
+        mtimeMs: stat.mtimeMs,
+        largeFile: true,
+      };
+      patch({
+        docs: [...editorState().docs, doc],
+        active: doc.id,
+        closeConfirm: null,
+        conflict: null,
+        rename: null,
+      });
+      void persistNow();
+      return;
+    }
     const file = await api.request<{
       content: string;
       bytes: number;
@@ -393,15 +435,9 @@ export async function openEditorPath(path: string): Promise<void> {
       encoding: string;
     }>("files.read_text_encoded", {
       path,
-      maxBytes: MAX_EDITOR_BYTES,
+      maxBytes: LARGE_FILE_BYTES,
       encoding: "",
     });
-    const state = editorState();
-    const existing = state.docs.find((doc) => doc.path === path);
-    if (existing) {
-      patch({ active: existing.id, closeConfirm: null, conflict: null, rename: null });
-      return;
-    }
     const normalized = normalizeEol(file.content);
     const doc: EditorDoc = {
       id: newId(),
@@ -420,10 +456,10 @@ export async function openEditorPath(path: string): Promise<void> {
       eol: normalized.eol,
       indent: detectIndent(normalized.content),
       mtimeMs: file.mtimeMs,
-      largeFile: file.bytes > LARGE_FILE_BYTES,
+      largeFile: false,
     };
     patch({
-      docs: [...state.docs, doc],
+      docs: [...editorState().docs, doc],
       active: doc.id,
       closeConfirm: null,
       conflict: null,
@@ -488,6 +524,9 @@ export function selectEditorTab(id: number): void {
   const state = editorState();
   if (state.docs.some((doc) => doc.id === id)) {
     patch({ active: id, closeConfirm: null, conflict: null, rename: null });
+    historyPanel.set(null);
+    historyCompare.set(null);
+    tabCompare.set(null);
     void persistNow();
     void checkExternalChange();
   }
@@ -507,6 +546,15 @@ export function closeEditorNow(id: number): void {
   const closing = state.docs.find((doc) => doc.id === id);
   let docs = state.docs.filter((doc) => doc.id !== id);
   let active = state.active;
+  comparePick.set(comparePick().filter((item) => item !== id));
+  const activeCompare = tabCompare();
+  if (activeCompare && (activeCompare.leftId === id || activeCompare.rightId === id)) {
+    tabCompare.set(null);
+  }
+  if (historyPanel()?.docId === id) {
+    historyPanel.set(null);
+    historyCompare.set(null);
+  }
   if (closing) {
     const recent = [closing, ...state.recentlyClosed.filter((doc) => doc.id !== id)].slice(0, 20);
     patch({ recentlyClosed: recent });
@@ -658,6 +706,18 @@ function overwriteEditorConflict(): void {
 async function reloadEditorDoc(id: number): Promise<void> {
   const doc = editorState().docs.find((item) => item.id === id);
   if (!doc?.path) return;
+  if (doc.largeFile) {
+    try {
+      const stat = await api.request<{ exists: boolean; mtimeMs: number; bytes: number }>(
+        "files.stat",
+        { path: doc.path },
+      );
+      updateDoc(id, () => ({ mtimeMs: stat.mtimeMs, savedAtMs: Date.now() }));
+    } catch (error) {
+      toastError(error);
+    }
+    return;
+  }
   try {
     const file = await api.request<{
       content: string;
@@ -701,7 +761,7 @@ export async function checkExternalChange(): Promise<void> {
   const state = editorState();
   if (state.conflict) return;
   const doc = state.docs.find((item) => item.id === state.active);
-  if (!doc?.path || doc.mtimeMs <= 0) return;
+  if (!doc?.path || doc.mtimeMs <= 0 || doc.largeFile) return;
   try {
     const stat = await api.request<{ exists: boolean; mtimeMs: number; bytes: number }>(
       "files.stat",
@@ -943,6 +1003,230 @@ async function copyActiveEditor(): Promise<void> {
   }
 }
 
+/* ------------------------------- 本地历史 / 标签对比 ------------------------------- */
+
+interface FileSnapshotMeta {
+  id: string;
+  savedAtMs: number;
+  originalBytes: number;
+}
+
+interface HistoryPanelState {
+  docId: number;
+  path: string;
+  items: FileSnapshotMeta[];
+  selected: string | null;
+  loading: boolean;
+  confirmClear: boolean;
+}
+
+interface HistoryCompareState {
+  docId: number;
+  title: string;
+  snapshotId: string;
+  label: string;
+  oldText: string;
+}
+
+interface TabCompareState {
+  leftId: number;
+  rightId: number;
+  swap: boolean;
+}
+
+const historyPanel = signal<HistoryPanelState | null>(null);
+const historyCompare = signal<HistoryCompareState | null>(null);
+const comparePick = signal<number[]>([]);
+const tabCompare = signal<TabCompareState | null>(null);
+
+function formatSnapshotTime(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "-";
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? String(ms) : date.toLocaleString();
+}
+
+function closeHistoryPanel(): void {
+  historyPanel.set(null);
+  historyCompare.set(null);
+}
+
+async function openHistoryPanel(): Promise<void> {
+  const state = editorState();
+  const doc = state.docs.find((item) => item.id === state.active);
+  if (!doc?.path) {
+    toast("info", pick("请先保存文件后再查看历史版本", "Save the file before viewing history"));
+    return;
+  }
+  tabCompare.set(null);
+  historyCompare.set(null);
+  historyPanel.set({
+    docId: doc.id,
+    path: doc.path,
+    items: [],
+    selected: null,
+    loading: true,
+    confirmClear: false,
+  });
+  try {
+    const items = await api.request<FileSnapshotMeta[]>("files.history_list", {
+      path: doc.path,
+    });
+    const current = historyPanel();
+    if (!current || current.path !== doc.path) return;
+    historyPanel.set({
+      ...current,
+      items,
+      selected: items[0]?.id ?? null,
+      loading: false,
+    });
+  } catch (error) {
+    toastError(error);
+    historyPanel.set(null);
+  }
+}
+
+async function compareHistorySnapshot(): Promise<void> {
+  const panel = historyPanel();
+  if (!panel || !panel.selected) return;
+  const item = panel.items.find((entry) => entry.id === panel.selected);
+  try {
+    const snapshot = await api.request<{ content: string; encoding: string; bytes: number }>(
+      "files.history_read",
+      { path: panel.path, id: panel.selected },
+    );
+    const doc = editorState().docs.find((entry) => entry.id === panel.docId);
+    const parsedId = Number(panel.selected);
+    historyCompare.set({
+      docId: panel.docId,
+      title: doc?.title ?? api.fileTitle(panel.path),
+      snapshotId: panel.selected,
+      label: formatSnapshotTime(
+        item?.savedAtMs ?? (Number.isFinite(parsedId) ? parsedId : 0),
+      ),
+      oldText: snapshot.content,
+    });
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+async function restoreHistorySnapshot(): Promise<void> {
+  const panel = historyPanel();
+  const targetId = historyCompare()?.snapshotId ?? panel?.selected;
+  if (!panel || !targetId) return;
+  try {
+    const snapshot = await api.request<{ content: string; encoding: string; bytes: number }>(
+      "files.history_read",
+      { path: panel.path, id: targetId },
+    );
+    const state = editorState();
+    const source = state.docs.find((entry) => entry.id === panel.docId);
+    const normalized = normalizeEol(snapshot.content);
+    const doc: EditorDoc = {
+      ...untitledDoc(),
+      title: `${source?.title ?? api.fileTitle(panel.path)} (${pick("历史版本", "history")})`,
+      content: normalized.content,
+      savedContent: "",
+      encoding: snapshot.encoding || "utf-8",
+      eol: normalized.eol,
+      indent: detectIndent(normalized.content),
+    };
+    patch({
+      docs: [...state.docs, doc],
+      active: doc.id,
+      closeConfirm: null,
+      conflict: null,
+      rename: null,
+    });
+    void persistNow();
+    toast("success", pick("已恢复到新标签", "Restored into a new tab"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+async function clearHistorySnapshots(): Promise<void> {
+  const panel = historyPanel();
+  if (!panel) return;
+  if (!panel.confirmClear) {
+    historyPanel.set({ ...panel, confirmClear: true });
+    return;
+  }
+  try {
+    await api.request("files.history_clear", { path: panel.path });
+    historyPanel.set({ ...panel, items: [], selected: null, confirmClear: false });
+    historyCompare.set(null);
+    toast("success", pick("已清空历史版本", "History cleared"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+function toggleComparePick(id: number): void {
+  const current = comparePick();
+  if (current.includes(id)) {
+    comparePick.set(current.filter((item) => item !== id));
+    return;
+  }
+  const next = [...current, id];
+  while (next.length > 2) next.shift();
+  comparePick.set(next);
+}
+
+function openTabCompare(): void {
+  const ids = comparePick();
+  if (ids.length < 2) {
+    toast("info", pick("请在侧栏选择两个标签后对比", "Pick two tabs in the sidebar to compare"));
+    return;
+  }
+  const state = editorState();
+  const left = state.docs.find((doc) => doc.id === ids[0]);
+  const right = state.docs.find((doc) => doc.id === ids[1]);
+  if (!left || !right) {
+    toast("info", pick("所选标签已关闭", "A selected tab was closed"));
+    comparePick.set([]);
+    return;
+  }
+  if (left.largeFile || right.largeFile) {
+    toast("info", pick("大文件只读视图不参与文本对比", "Large-file views cannot be compared as text"));
+    return;
+  }
+  historyPanel.set(null);
+  historyCompare.set(null);
+  tabCompare.set({ leftId: left.id, rightId: right.id, swap: false });
+}
+
+function swapTabCompare(): void {
+  const current = tabCompare();
+  if (!current) return;
+  tabCompare.set({ ...current, swap: !current.swap });
+}
+
+async function copyTabCompareDiff(): Promise<void> {
+  const current = tabCompare();
+  if (!current) return;
+  const state = editorState();
+  const a = state.docs.find((doc) => doc.id === (current.swap ? current.rightId : current.leftId));
+  const b = state.docs.find((doc) => doc.id === (current.swap ? current.leftId : current.rightId));
+  if (!a || !b) return;
+  try {
+    const result = await api.request<api.ToolRunResult>("tools.run", {
+      id: "text_compare",
+      input: `${a.content}\n---\n${b.content}`,
+      params: { ignore_whitespace: "false", ignore_case: "false", ignore_eol: "false" },
+    });
+    const extra = (result.extra as { text?: string } | null) ?? {};
+    await Clipboard.writeText(extra.text ?? result.output ?? "");
+    toast("success", t("已复制"));
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+function closeTabCompare(): void {
+  tabCompare.set(null);
+}
+
 /* ------------------------------- 渲染 ------------------------------- */
 
 export function EditorWorkspace(props: { entry: CatalogEntry }) {
@@ -1013,28 +1297,14 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
           state().fontSize,
         )} px`}</Text>
       </WorkspaceToolbar>
-      <If when={state().findOpen}>
+      <If when={state().findOpen && !activeDoc().largeFile}>
         <EditorFindBar />
       </If>
       <If when={state().rename !== null}>
         <EditorRenameBar />
       </If>
-      <If when={activeDoc().largeFile}>
-        <View
-          class="h-8 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-border bg-secondary"
-          testID="editor-large-banner"
-        >
-          <Icon name="alert" size={13} color="warning" />
-          <Text class="flex-1 text-[12px] text-foreground">
-            {pick(
-              "大文件只读模式：超过 2 MB 的文本以只读视图打开。",
-              "Large file read-only mode: files over 2 MB open as a read-only view.",
-            )}
-          </Text>
-          <Text class="text-[11px] font-mono text-muted-foreground">
-            {api.formatBytes(byteLength(activeDoc().content))}
-          </Text>
-        </View>
+      <If when={historyPanel() !== null}>
+        <HistoryPanelBar />
       </If>
       <If when={state().conflict !== null}>
         {() => {
@@ -1127,41 +1397,66 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
             <EditorSidebar />
           </ResizablePanel>
           <ResizablePanel class="min-w-0 min-h-0 flex-col">
-            <View class="flex-1 min-h-0 min-w-0 w-full" testID="editor-workspace">
-              <Editor
-                ref={editorRef}
-                language={activeDoc().language}
-                value={activeDoc().content}
-                onChange={({ value }) => setEditorContent(value)}
-                onSelectionChange={({ selections }) => {
-                  const primary = selections[selections.length - 1];
-                  if (!primary) return;
-                  const chars = selections.reduce((sum, selection) => {
-                    if (selection.anchor.line === selection.head.line) {
-                      return sum + Math.abs(selection.head.column - selection.anchor.column);
-                    }
-                    return sum;
-                  }, 0);
-                  setEditorCursor(primary.head.line, primary.head.column, chars);
-                }}
-                fontSize={state().fontSize}
-                lineHeight={Math.max(18, state().fontSize + 7)}
-                softWrap={state().wrap}
-                readOnly={activeDoc().largeFile}
-                tabSize={activeDoc().indent === "tab" ? 4 : Number(activeDoc().indent)}
-                hardTabs={activeDoc().indent === "tab"}
-                search={
-                  state().findOpen && state().findQuery.trim() !== ""
-                    ? { query: state().findQuery }
-                    : undefined
-                }
-                onSearchChange={(event: { result: EditorSearchResult }) => {
-                  const count = event.result.count;
-                  if (editorState().matchCount !== count) patch({ matchCount: count });
-                }}
-                class="flex-1 w-full h-full"
-              />
-            </View>
+            <If when={historyCompare() !== null}>
+              <HistoryComparePanel />
+            </If>
+            <If when={tabCompare() !== null}>
+              <TabComparePanel />
+            </If>
+            <If when={historyCompare() === null && tabCompare() === null}>
+              <View class="flex-1 min-h-0 min-w-0 w-full" testID="editor-workspace">
+                <If
+                  when={activeDoc().largeFile}
+                  else={
+                    <Editor
+                      ref={editorRef}
+                      language={activeDoc().language}
+                      value={activeDoc().content}
+                      onChange={({ value }) => setEditorContent(value)}
+                      onSelectionChange={({ selections }) => {
+                        const primary = selections[selections.length - 1];
+                        if (!primary) return;
+                        const chars = selections.reduce((sum, selection) => {
+                          if (selection.anchor.line === selection.head.line) {
+                            return sum + Math.abs(selection.head.column - selection.anchor.column);
+                          }
+                          return sum;
+                        }, 0);
+                        setEditorCursor(primary.head.line, primary.head.column, chars);
+                      }}
+                      fontSize={state().fontSize}
+                      lineHeight={Math.max(18, state().fontSize + 7)}
+                      softWrap={state().wrap}
+                      readOnly={false}
+                      tabSize={activeDoc().indent === "tab" ? 4 : Number(activeDoc().indent)}
+                      hardTabs={activeDoc().indent === "tab"}
+                      search={
+                        state().findOpen && state().findQuery.trim() !== ""
+                          ? { query: state().findQuery }
+                          : undefined
+                      }
+                      onSearchChange={(event: { result: EditorSearchResult }) => {
+                        const count = event.result.count;
+                        if (editorState().matchCount !== count) patch({ matchCount: count });
+                      }}
+                      class="flex-1 w-full h-full"
+                    />
+                  }
+                >
+                  <Each of={[`${activeDoc().id}:${activeDoc().path ?? ""}`]} key={(key) => key}>
+                    {(key) => {
+                      const current = activeDoc();
+                      return (
+                        <LargeFileView
+                          path={current.path ?? ""}
+                          fontSize={state().fontSize}
+                        />
+                      );
+                    }}
+                  </Each>
+                </If>
+              </View>
+            </If>
           </ResizablePanel>
         </ResizablePanelGroup>
       </View>
@@ -1241,6 +1536,193 @@ function EditorFindBar() {
   );
 }
 
+function HistoryPanelBar() {
+  const panel = () => historyPanel();
+  return (
+    <View
+      class="shrink-0 w-full flex-col border-b border-border bg-muted"
+      testID="editor-history-bar"
+    >
+      <View class="h-8 w-full flex-row items-center gap-2 px-3">
+        <Icon name="history" size={13} color="muted-foreground" />
+        <Text class="text-[12px] font-medium text-foreground">
+          {pick("历史版本", "File history")}
+        </Text>
+        <Text class="flex-1 min-w-0 text-[11px] font-mono text-muted-foreground truncate">
+          {`${panel()?.path ?? ""} · ${panel()?.items.length ?? 0} ${pick("个版本", "versions")}`}
+        </Text>
+        <ActionButton
+          label={pick("对比当前", "Compare")}
+          onPress={() => void compareHistorySnapshot()}
+          testID="editor-history-compare"
+          class="h-[24px]"
+        />
+        <ActionButton
+          label={pick("恢复为新标签", "Restore")}
+          onPress={() => void restoreHistorySnapshot()}
+          testID="editor-history-restore"
+          class="h-[24px]"
+        />
+        <ActionButton
+          label={
+            panel()?.confirmClear ? pick("确认清空？", "Confirm clear?") : pick("清空", "Clear")
+          }
+          onPress={() => void clearHistorySnapshots()}
+          testID={panel()?.confirmClear ? "editor-history-clear-confirm" : "editor-history-clear"}
+          class="h-[24px]"
+        />
+        <ActionButton
+          label={t("关闭")}
+          icon="x"
+          onPress={closeHistoryPanel}
+          testID="editor-history-close"
+          class="h-[24px]"
+        />
+      </View>
+      <Scroll class="w-full max-h-[128px]">
+        <View class="w-full flex-col gap-px px-2 pb-1.5">
+          <If when={panel()?.loading === true}>
+            <Text class="text-[12px] text-muted-foreground px-1 py-1.5">
+              {pick("加载中…", "Loading…")}
+            </Text>
+          </If>
+          <If when={panel()?.loading === false && (panel()?.items.length ?? 0) === 0}>
+            <Text
+              class="text-[12px] text-muted-foreground px-1 py-1.5"
+              testID="editor-history-empty"
+            >
+              {pick(
+                "暂无历史版本（覆盖保存前会自动快照旧内容）",
+                "No history yet (old content is snapshotted before overwriting)",
+              )}
+            </Text>
+          </If>
+          <Each of={panel()?.items ?? []} key={(item) => item.id}>
+            {(item) => {
+              const active = () => panel()?.selected === item().id;
+              return (
+                <View
+                  class={`w-full h-7 flex-row items-center gap-2 px-2 rounded-[5px] ${
+                    active() ? "bg-sidebar-accent" : "hover:bg-accent"
+                  }`}
+                  onPress={() => {
+                    const current = panel();
+                    if (current) historyPanel.set({ ...current, selected: item().id });
+                  }}
+                  testID={`editor-history-item-${item().id}`}
+                  accessibilityLabel={formatSnapshotTime(item().savedAtMs)}
+                >
+                  <Text
+                    class={`flex-1 min-w-0 text-[12px] truncate ${
+                      active() ? "font-medium text-foreground" : "text-foreground"
+                    }`}
+                  >
+                    {formatSnapshotTime(item().savedAtMs)}
+                  </Text>
+                  <Text class="text-[11px] font-mono text-muted-foreground">
+                    {api.formatBytes(item().originalBytes)}
+                  </Text>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </Scroll>
+    </View>
+  );
+}
+
+function HistoryComparePanel() {
+  const compare = () => historyCompare();
+  const currentDoc = () => {
+    const state = editorState();
+    return state.docs.find((item) => item.id === compare()?.docId) ?? null;
+  };
+  return (
+    <View class="flex-1 min-h-0 min-w-0 w-full flex-col" testID="editor-history-diff">
+      <View class="h-8 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-input">
+        <Text class="flex-1 min-w-0 text-[12px] font-medium text-foreground truncate">
+          {`${compare()?.title ?? ""} · ${pick("历史版本", "History")} ${compare()?.label ?? ""} ↔ ${pick("当前编辑", "Current")}`}
+        </Text>
+        <ActionButton
+          label={pick("恢复为新标签", "Restore")}
+          onPress={() => void restoreHistorySnapshot()}
+          testID="editor-history-diff-restore"
+        />
+        <ActionButton
+          label={t("关闭")}
+          icon="x"
+          onPress={() => historyCompare.set(null)}
+          testID="editor-history-diff-close"
+        />
+      </View>
+      <View class="flex-1 min-h-0 w-full">
+        <DiffView
+          oldValue={compare()?.oldText ?? ""}
+          newValue={currentDoc()?.content ?? ""}
+          layout="split"
+          language={currentDoc()?.language ?? "plaintext"}
+          fontSize={editorState().fontSize}
+          lineHeight={Math.max(18, editorState().fontSize + 7)}
+          expandAll
+          class="flex-1 min-h-0 w-full"
+        />
+      </View>
+    </View>
+  );
+}
+
+function TabComparePanel() {
+  const compare = () => tabCompare();
+  const docs = () => {
+    const state = editorState();
+    const current = compare();
+    if (!current) return { left: null, right: null };
+    const first = state.docs.find((doc) => doc.id === current.leftId) ?? null;
+    const second = state.docs.find((doc) => doc.id === current.rightId) ?? null;
+    return current.swap ? { left: second, right: first } : { left: first, right: second };
+  };
+  return (
+    <View class="flex-1 min-h-0 min-w-0 w-full flex-col" testID="editor-tab-compare">
+      <View class="h-8 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-input">
+        <Text class="flex-1 min-w-0 text-[12px] font-medium text-foreground truncate">
+          {`${docs().left?.title ?? ""} ↔ ${docs().right?.title ?? ""}`}
+        </Text>
+        <ActionButton
+          label={pick("交换", "Swap")}
+          icon="arrow-left-right"
+          onPress={swapTabCompare}
+          testID="editor-compare-swap"
+        />
+        <ActionButton
+          label={pick("复制差异", "Copy diff")}
+          icon="copy"
+          onPress={() => void copyTabCompareDiff()}
+          testID="editor-compare-copy"
+        />
+        <ActionButton
+          label={t("关闭")}
+          icon="x"
+          onPress={closeTabCompare}
+          testID="editor-compare-close"
+        />
+      </View>
+      <View class="flex-1 min-h-0 w-full">
+        <DiffView
+          oldValue={docs().left?.content ?? ""}
+          newValue={docs().right?.content ?? ""}
+          layout="split"
+          language={docs().left?.language ?? "plaintext"}
+          fontSize={editorState().fontSize}
+          lineHeight={Math.max(18, editorState().fontSize + 7)}
+          expandAll
+          class="flex-1 min-h-0 w-full"
+        />
+      </View>
+    </View>
+  );
+}
+
 function EditorSidebar() {
   const state = () => editorState();
   return (
@@ -1248,6 +1730,22 @@ function EditorSidebar() {
       <View class="h-7 shrink-0 flex-row items-center justify-between border-b border-input px-1.5">
         <Text class="text-[12px] font-medium text-muted-foreground">{t("打开的编辑器")}</Text>
         <Text class="text-[12px] text-muted-foreground">{String(state().docs.length)}</Text>
+      </View>
+      <View class="h-7 shrink-0 w-full flex-row items-center gap-1 px-1.5 border-b border-input">
+        <ActionButton
+          label={pick("历史", "History")}
+          icon="history"
+          onPress={() => void openHistoryPanel()}
+          testID="editor-history"
+          class="h-[22px] px-1"
+        />
+        <ActionButton
+          label={pick(`对比 (${comparePick().length})`, `Compare (${comparePick().length})`)}
+          icon="diff"
+          onPress={openTabCompare}
+          testID="editor-compare-run"
+          class="h-[22px] px-1"
+        />
       </View>
       <Scroll class="flex-1 min-h-0">
         <View class="w-full flex-col gap-px p-1.5">
@@ -1257,38 +1755,52 @@ function EditorSidebar() {
             </Text>
           </If>
           <Each of={state().docs} key={(doc) => doc.id}>
-            {(doc) => (
-              <View
-                class={`w-full h-7 flex-row items-center gap-1 rounded-[6px] hover:bg-accent ${
-                  doc().id === state().active ? "bg-secondary" : ""
-                }`}
-              >
+            {(doc) => {
+              const index = () => state().docs.findIndex((item) => item.id === doc().id);
+              const picked = () => comparePick().includes(doc().id);
+              return (
                 <View
-                  class="flex-1 min-w-0 h-7 flex-row items-center gap-1 px-1.5 rounded-[6px]"
-                  onPress={() => selectEditorTab(doc().id)}
-                  accessibilityLabel={doc().title}
+                  class={`w-full h-7 flex-row items-center gap-1 rounded-[6px] hover:bg-accent ${
+                    doc().id === state().active ? "bg-secondary" : ""
+                  }`}
                 >
-                  <Text
-                    class={`text-[12px] truncate ${
-                      doc().id === state().active
-                        ? "text-foreground"
-                        : "text-muted-foreground"
-                    }`}
+                  <View
+                    class="flex-1 min-w-0 h-7 flex-row items-center gap-1 px-1.5 rounded-[6px]"
+                    onPress={() => selectEditorTab(doc().id)}
+                    accessibilityLabel={doc().title}
                   >
-                    {doc().title}
-                  </Text>
-                  <If when={isDirty(doc())}>
-                    <View class="size-1.5 shrink-0 rounded-full bg-primary" />
-                  </If>
+                    <Text
+                      class={`text-[12px] truncate ${
+                        doc().id === state().active
+                          ? "text-foreground"
+                          : "text-muted-foreground"
+                      }`}
+                    >
+                      {doc().title}
+                    </Text>
+                    <If when={isDirty(doc())}>
+                      <View class="size-1.5 shrink-0 rounded-full bg-primary" />
+                    </If>
+                  </View>
+                  <Btn
+                    variant="action"
+                    onPress={() => toggleComparePick(doc().id)}
+                    testID={`editor-compare-pick-${index()}`}
+                    accessibilityLabel={pick("加入对比", "Add to compare")}
+                    classList={{ "border border-primary bg-sidebar-accent": picked() }}
+                    class="h-[22px] px-1 rounded-[6px]"
+                  >
+                    <Icon name="diff" size={11} />
+                  </Btn>
+                  <ActionButton
+                    icon="x"
+                    accessibilityLabel={t("关闭")}
+                    onPress={() => requestCloseEditorTab(doc().id)}
+                    class="h-[22px] px-1"
+                  />
                 </View>
-                <ActionButton
-                  icon="x"
-                  accessibilityLabel={t("关闭")}
-                  onPress={() => requestCloseEditorTab(doc().id)}
-                  class="h-[22px] px-1"
-                />
-              </View>
-            )}
+              );
+            }}
           </Each>
         </View>
       </Scroll>

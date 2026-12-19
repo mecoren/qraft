@@ -7,9 +7,21 @@ import {
   Editor,
   ResizablePanel,
   ResizablePanelGroup,
+  RichEditor,
+  StarterKit,
+  TableKit,
   TextView,
+  command,
+  createRichEditor,
+  markdown as markdownPlugin,
+  search as richSearch,
+  toggleMark,
   type EditorRef,
   type EditorSearchResult,
+  type RichCommand,
+  type RichEditorRef,
+  type RichEditorSession,
+  type RichNodeJSON,
 } from "nsh/base";
 
 import * as api from "../api";
@@ -35,7 +47,7 @@ const OUTLINE_WIDTH_MIN = 160;
 const OUTLINE_WIDTH_MAX = 420;
 const FONT_DEFAULT = 13;
 
-type ViewMode = "split" | "source" | "preview";
+type ViewMode = "split" | "source" | "preview" | "wysiwyg";
 type PreviewTheme = "qraft" | "github" | "newsprint" | "pixyll" | "night";
 
 const PREVIEW_THEMES: Array<{ id: PreviewTheme; zh: string; en: string }> = [
@@ -83,6 +95,59 @@ let markdownEditorGetter: (() => EditorRef | undefined) | undefined;
 
 function markdownEditor(): EditorRef | undefined {
   return markdownEditorGetter?.();
+}
+
+/* 所见即所得（nsh/base RichEditor）会话与视图引用：仅挂载期间有效。 */
+let richSessionGetter: (() => RichEditorSession | undefined) | undefined;
+let richRefGetter: (() => RichEditorRef | undefined) | undefined;
+let richFlusher: (() => void) | undefined;
+
+function richSession(): RichEditorSession | undefined {
+  return richSessionGetter?.();
+}
+
+function flushWysiwyg(): void {
+  richFlusher?.();
+}
+
+/** 富文本文档节点文本（递归拼接 text 子节点）。 */
+function richNodeText(node: RichNodeJSON): string {
+  if (typeof node.text === "string") return node.text;
+  const children = (node.content ?? []) as RichNodeJSON[];
+  let out = "";
+  for (const child of children) out += richNodeText(child);
+  return out;
+}
+
+/** ProseMirror 节点尺寸（用于把标题映射到文档位置）。 */
+function richNodeSize(node: RichNodeJSON): number {
+  if (typeof node.text === "string") return node.text.length;
+  const children = (node.content ?? []) as RichNodeJSON[];
+  if (children.length === 0) return 1;
+  let size = 2;
+  for (const child of children) size += richNodeSize(child);
+  return size;
+}
+
+/** 富文本文档中的标题位置（顺序与 Markdown 源大纲一致）。 */
+function richHeadingPositions(
+  session: RichEditorSession,
+): Array<{ level: number; text: string; pos: number }> {
+  const doc = session.doc as RichNodeJSON;
+  const out: Array<{ level: number; text: string; pos: number }> = [];
+  let offset = 0;
+  for (const node of (doc.content ?? []) as RichNodeJSON[]) {
+    if (node.type === "heading") {
+      const attrs = (node.attrs ?? {}) as Record<string, unknown>;
+      out.push({
+        level: Number(attrs.level ?? 1),
+        text: richNodeText(node),
+        pos: offset + 1,
+      });
+    }
+    offset += richNodeSize(node);
+  }
+  return out;
 }
 
 let nextId = 1;
@@ -534,6 +599,7 @@ function selectMarkdownTab(id: number): void {
 }
 
 function requestCloseMarkdownTab(id: number): void {
+  flushWysiwyg();
   const doc = markdownState().docs.find((item) => item.id === id);
   if (doc && isDirty(doc)) {
     patch({ closeConfirm: id });
@@ -591,12 +657,16 @@ function activeDoc(): MdDoc | undefined {
 
 function updateActiveContent(text: string): void {
   const state = markdownState();
-  const doc = state.docs.find((item) => item.id === state.active);
+  if (state.active === null) return;
+  updateDocContent(state.active, text);
+}
+
+function updateDocContent(id: number, text: string): void {
+  const state = markdownState();
+  const doc = state.docs.find((item) => item.id === id);
   if (!doc || doc.content === text) return;
   patch({
-    docs: state.docs.map((item) =>
-      item.id === state.active ? { ...item, content: text } : item,
-    ),
+    docs: state.docs.map((item) => (item.id === id ? { ...item, content: text } : item)),
   });
   schedulePersist();
 }
@@ -608,6 +678,7 @@ function saveDialogName(doc: MdDoc): string {
 }
 
 async function writeMarkdownFile(id: number, rawPath: string, saveAndClose: boolean): Promise<void> {
+  flushWysiwyg();
   const doc = markdownState().docs.find((item) => item.id === id);
   if (!doc) return;
   let path = rawPath;
@@ -635,6 +706,7 @@ async function writeMarkdownFile(id: number, rawPath: string, saveAndClose: bool
 }
 
 export function saveMarkdownActive(): void {
+  flushWysiwyg();
   const doc = activeDoc();
   if (!doc) return;
   if (doc.path) {
@@ -645,6 +717,7 @@ export function saveMarkdownActive(): void {
 }
 
 async function saveMarkdownAs(id: number): Promise<void> {
+  flushWysiwyg();
   const doc = markdownState().docs.find((item) => item.id === id);
   if (!doc) return;
   const closeAfter = markdownState().closeConfirm === id;
@@ -692,6 +765,7 @@ function confirmRename(): void {
 }
 
 async function copyHtml(): Promise<void> {
+  flushWysiwyg();
   const doc = activeDoc();
   if (!doc) return;
   try {
@@ -707,6 +781,7 @@ async function copyHtml(): Promise<void> {
 }
 
 async function exportHtml(): Promise<void> {
+  flushWysiwyg();
   const doc = activeDoc();
   if (!doc) return;
   try {
@@ -767,6 +842,7 @@ async function insertMarkdownBlock(template: string, placeholder: string): Promi
 }
 
 async function copyRich(): Promise<void> {
+  flushWysiwyg();
   const doc = activeDoc();
   if (!doc) return;
   try {
@@ -782,6 +858,7 @@ async function copyRich(): Promise<void> {
 }
 
 async function exportMarkdown(): Promise<void> {
+  flushWysiwyg();
   const doc = activeDoc();
   if (!doc) return;
   try {
@@ -815,6 +892,7 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
     { value: "source", label: t("源码") },
     { value: "split", label: t("分屏") },
     { value: "preview", label: t("预览") },
+    { value: "wysiwyg", label: pick("所见", "WYSIWYG") },
   ];
   const tabs = () =>
     state().docs.map((item) => ({
@@ -973,7 +1051,7 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
             >
               <ResizablePanel
                 minSize={200}
-                visible={state().mode !== "preview"}
+                visible={state().mode !== "preview" && state().mode !== "wysiwyg"}
                 class="min-w-0 min-h-0 flex-col border-r border-border"
               >
                 <PanelHeader title={t("Markdown 源码")}>
@@ -1018,10 +1096,16 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
                 </View>
               </ResizablePanel>
               <ResizablePanel
-                visible={state().mode !== "source"}
+                visible={state().mode !== "source" && state().mode !== "wysiwyg"}
                 class="min-w-0 min-h-0 flex-col"
               >
                 <PreviewPanel doc={doc} />
+              </ResizablePanel>
+              <ResizablePanel
+                visible={state().mode === "wysiwyg"}
+                class="min-w-0 min-h-0 flex-col"
+              >
+                <WysiwygPanel doc={doc} />
               </ResizablePanel>
             </ResizablePanelGroup>
           </ResizablePanel>
@@ -1033,6 +1117,26 @@ export function MarkdownWorkspace(props: { entry: CatalogEntry }) {
 }
 
 function MarkdownFormatBar() {
+  const isRich = () => markdownState().mode === "wysiwyg";
+  const runRich = (cmd: RichCommand) => {
+    const session = richSession();
+    if (!session) return;
+    session.run(cmd);
+    flushWysiwyg();
+  };
+  const insertRich = (source: string) => {
+    const session = richSession();
+    if (!session) return;
+    session.insertContent(source, "markdown");
+    flushWysiwyg();
+  };
+  const action = (richAction: () => void, sourceAction: () => void) => () => {
+    if (isRich()) {
+      richAction();
+      return;
+    }
+    sourceAction();
+  };
   const button = (label: string, testID: string, onPress: () => void) => (
     <Btn variant="action" onPress={onPress} class="h-6 px-1.5 rounded-[5px]" testID={testID}>
       <Text class="text-[11px] text-foreground">{label}</Text>
@@ -1043,33 +1147,133 @@ function MarkdownFormatBar() {
       class="h-8 shrink-0 w-full flex-row items-center gap-0.5 px-2 border-b border-border bg-card overflow-hidden"
       testID="md-format-bar"
     >
-      {button("H1", "md-fmt-h1", () => markdownEditor()?.insert("# "))}
-      {button("H2", "md-fmt-h2", () => markdownEditor()?.insert("## "))}
-      {button("H3", "md-fmt-h3", () => markdownEditor()?.insert("### "))}
-      {button(pick("粗体", "Bold"), "md-fmt-bold", () => void wrapMarkdown("**", "**", "bold"))}
-      {button(pick("斜体", "Italic"), "md-fmt-italic", () => void wrapMarkdown("*", "*", "italic"))}
-      {button(pick("删除线", "Strike"), "md-fmt-strike", () => void wrapMarkdown("~~", "~~", "strike"))}
-      {button(pick("代码", "Code"), "md-fmt-code", () => void wrapMarkdown("`", "`", "code"))}
+      {button(
+        "H1",
+        "md-fmt-h1",
+        action(
+          () => runRich(command("toggleHeading", { level: 1 })),
+          () => markdownEditor()?.insert("# "),
+        ),
+      )}
+      {button(
+        "H2",
+        "md-fmt-h2",
+        action(
+          () => runRich(command("toggleHeading", { level: 2 })),
+          () => markdownEditor()?.insert("## "),
+        ),
+      )}
+      {button(
+        "H3",
+        "md-fmt-h3",
+        action(
+          () => runRich(command("toggleHeading", { level: 3 })),
+          () => markdownEditor()?.insert("### "),
+        ),
+      )}
+      {button(
+        pick("粗体", "Bold"),
+        "md-fmt-bold",
+        action(
+          () => runRich(toggleMark("bold")),
+          () => void wrapMarkdown("**", "**", "bold"),
+        ),
+      )}
+      {button(
+        pick("斜体", "Italic"),
+        "md-fmt-italic",
+        action(
+          () => runRich(toggleMark("italic")),
+          () => void wrapMarkdown("*", "*", "italic"),
+        ),
+      )}
+      {button(
+        pick("删除线", "Strike"),
+        "md-fmt-strike",
+        action(
+          () => runRich(toggleMark("strike")),
+          () => void wrapMarkdown("~~", "~~", "strike"),
+        ),
+      )}
+      {button(
+        pick("代码", "Code"),
+        "md-fmt-code",
+        action(
+          () => runRich(toggleMark("code")),
+          () => void wrapMarkdown("`", "`", "code"),
+        ),
+      )}
       {button(
         pick("代码块", "Code block"),
         "md-fmt-codeblock",
-        () => void insertMarkdownBlock("```\n$SELECTION\n```\n", "code"),
+        action(
+          () => runRich(command("toggleCodeBlock")),
+          () => void insertMarkdownBlock("```\n$SELECTION\n```\n", "code"),
+        ),
       )}
-      {button(pick("引用", "Quote"), "md-fmt-quote", () => markdownEditor()?.insert("> "))}
-      {button(pick("无序列表", "Bullet list"), "md-fmt-bullet", () => markdownEditor()?.insert("- "))}
-      {button(pick("有序列表", "Numbered list"), "md-fmt-ordered", () => markdownEditor()?.insert("1. "))}
-      {button(pick("任务", "Task"), "md-fmt-task", () => markdownEditor()?.insert("- [ ] "))}
+      {button(
+        pick("引用", "Quote"),
+        "md-fmt-quote",
+        action(
+          () => runRich(command("toggleBlockquote")),
+          () => markdownEditor()?.insert("> "),
+        ),
+      )}
+      {button(
+        pick("无序列表", "Bullet list"),
+        "md-fmt-bullet",
+        action(
+          () => runRich(command("toggleBulletList")),
+          () => markdownEditor()?.insert("- "),
+        ),
+      )}
+      {button(
+        pick("有序列表", "Numbered list"),
+        "md-fmt-ordered",
+        action(
+          () => runRich(command("toggleOrderedList")),
+          () => markdownEditor()?.insert("1. "),
+        ),
+      )}
+      {button(
+        pick("任务", "Task"),
+        "md-fmt-task",
+        action(
+          () => runRich(command("toggleTaskList")),
+          () => markdownEditor()?.insert("- [ ] "),
+        ),
+      )}
       {button(
         pick("表格", "Table"),
         "md-fmt-table",
-        () =>
-          void insertMarkdownBlock(
-            "\n| Column | Value |\n| --- | --- |\n| $SELECTION |  |\n",
-            "Cell",
-          ),
+        action(
+          () =>
+            runRich(
+              command("insertTable", { rows: 2, cols: 2, withHeaderRow: true }),
+            ),
+          () =>
+            void insertMarkdownBlock(
+              "\n| Column | Value |\n| --- | --- |\n| $SELECTION |  |\n",
+              "Cell",
+            ),
+        ),
       )}
-      {button(pick("链接", "Link"), "md-fmt-link", () => void wrapMarkdown("[", "](https://)", "link"))}
-      {button(pick("分隔线", "Divider"), "md-fmt-hr", () => markdownEditor()?.insert("\n---\n"))}
+      {button(
+        pick("链接", "Link"),
+        "md-fmt-link",
+        action(
+          () => insertRich("[link](https://)"),
+          () => void wrapMarkdown("[", "](https://)", "link"),
+        ),
+      )}
+      {button(
+        pick("分隔线", "Divider"),
+        "md-fmt-hr",
+        action(
+          () => runRich(command("setHorizontalRule")),
+          () => markdownEditor()?.insert("\n---\n"),
+        ),
+      )}
     </View>
   );
 }
@@ -1121,8 +1325,20 @@ function OutlinePanel(props: { doc: () => MdDoc }) {
                   paddingRight: 6,
                 }}
                 onPress={() => {
-                  if (markdownState().mode === "preview") {
+                  const mode = markdownState().mode;
+                  if (mode === "preview") {
                     setMode("split");
+                    return;
+                  }
+                  if (mode === "wysiwyg") {
+                    const session = richSession();
+                    const view = richRefGetter?.();
+                    if (session && view) {
+                      const target = richHeadingPositions(session).find(
+                        (heading) => heading.text === item().text && heading.level === item().level,
+                      );
+                      if (target) view.scrollToPosition(target.pos, { block: "start" });
+                    }
                     return;
                   }
                   markdownEditor()?.goToLine(item().line);
@@ -1141,6 +1357,110 @@ function OutlinePanel(props: { doc: () => MdDoc }) {
         </View>
       </Scroll>
     </View>
+  );
+}
+
+function WysiwygPanel(props: { doc: () => MdDoc }) {
+  return (
+    <View class="flex-1 min-h-0 min-w-0 h-full w-full flex-col" testID="markdown-wysiwyg">
+      <PanelHeader title={pick("所见即所得", "WYSIWYG")}>
+        <Text class="text-[11px] font-mono text-muted-foreground">
+          {`${documentStats(props.doc().content)[2]} ${t("行")}`}
+        </Text>
+      </PanelHeader>
+      <View class="flex-1 min-h-0 w-full">
+        <Each of={[props.doc().id]} key={(id) => id}>
+          {(id) => {
+            void id;
+            return <WysiwygPane doc={props.doc} />;
+          }}
+        </Each>
+      </View>
+    </View>
+  );
+}
+
+function WysiwygPane(props: { doc: () => MdDoc }) {
+  const initial = props.doc();
+  const docId = initial.id;
+  const front = parseFrontMatter(initial.content);
+  let richRef!: RichEditorRef;
+  const session = createRichEditor({
+    extensions: [StarterKit, TableKit],
+    content: front.body,
+    format: "markdown",
+    plugins: [markdownPlugin(), richSearch()],
+  });
+  richSessionGetter = () => session;
+  richRefGetter = () => richRef;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const apply = () => {
+    try {
+      const body = session.getMarkdown();
+      const next = front.raw ? `${front.raw}${body}` : body;
+      updateDocContent(docId, next);
+    } catch {
+      /* 序列化失败保持原文 */
+    }
+  };
+  const flush = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    apply();
+  };
+  richFlusher = flush;
+  const schedule = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      apply();
+    }, 160);
+  };
+  effect(() => {
+    return () => {
+      flush();
+      if (richFlusher === flush) richFlusher = undefined;
+    };
+  });
+  return (
+    <RichEditor
+      ref={richRef}
+      editor={session}
+      placeholder={pick("开始写作…", "Start writing…")}
+      onChange={() => schedule()}
+      class="flex-1 min-h-0 w-full h-full"
+      classes={{
+        root: "flex-1 min-h-0 w-full",
+        content: "px-6 py-5",
+        nodes: {
+          heading: "font-semibold text-foreground",
+          "heading[level=1]": "text-[26px]",
+          "heading[level=2]": "text-[20px]",
+          "heading[level=3]": "text-[16px]",
+          paragraph: "text-[14px] text-foreground",
+          blockquote: "text-muted-foreground",
+          codeBlock: "font-mono text-[12px] bg-muted rounded-[8px]",
+          bulletList: "pl-6",
+          orderedList: "pl-6",
+          table: "border-border",
+          tableCell: "border border-border",
+          tableHeader: "border border-border bg-muted font-semibold",
+        },
+        marks: {
+          bold: "font-semibold",
+          italic: "italic",
+          strike: "line-through",
+          code: "font-mono text-[12px] bg-muted rounded-[4px]",
+          link: "text-primary underline",
+        },
+        bulletMarker: "text-muted-foreground",
+        orderedMarker: "text-muted-foreground",
+        taskCheckbox: "border border-border rounded-[3px]",
+        taskCheckmark: "text-primary",
+      }}
+    />
   );
 }
 

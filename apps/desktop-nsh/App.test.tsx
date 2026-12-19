@@ -44,9 +44,9 @@ test("sidebar expands categories and opens tools", async () => {
   await app.press("id:sidebar-category-encoder");
   await app.waitFor("id:sidebar-tool-base64_codec");
   await app.press("id:sidebar-tool-gzip_codec");
-  await app.waitFor("id:tool-run");
-  expect(app.shows("id:tool-input")).toBe(true);
-  expect(app.shows("id:tool-output")).toBe(true);
+  await app.waitFor("id:gzip-input");
+  expect(app.shows("id:gzip-input")).toBe(true);
+  expect(app.shows("id:gzip-output")).toBe(true);
   // 折叠回初始态：测试共用隔离 preferences 文件，避免展开的分类把后续用例的分类行挤出可视区。
   await app.press("id:sidebar-category-encoder");
   await app.waitUntil(() => !app.shows("id:sidebar-tool-base64_codec"));
@@ -682,4 +682,100 @@ test("generator views uuid, ulid, nanoid, password, lorem and hmac work", async 
     const out = (app.value("id:hmac-output") ?? "").trim();
     return out.length > 0 && out.length !== 64;
   });
+});
+
+test("codec and media views aes, basic auth, gzip, html, ipv4 and video work", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+
+  await openPaletteTool(app, "AES", "aes_crypto");
+  await app.waitFor("id:aes-input");
+  await app.type("id:aes-input", "hello aes");
+  await app.type("id:aes-key", "secret-key");
+  await app.waitUntil(() => (app.value("id:aes-output") ?? "").length >= 20);
+  const cipher = app.value("id:aes-output") ?? "";
+  await app.clear("id:aes-input");
+  await app.press("id:dir-decrypt");
+  await app.type("id:aes-input", cipher);
+  await app.waitUntil(() => (app.value("id:aes-output") ?? "") === "hello aes");
+  await app.clear("id:aes-key");
+  await app.type("id:aes-key", "wrong-key");
+  await app.waitFor("id:aes-error");
+
+  await openPaletteTool(app, "Basic Auth", "basic_auth_generator");
+  await app.waitFor("id:auth-user");
+  await app.type("id:auth-user", "ada");
+  await app.type("id:auth-password", "s3cret");
+  await app.waitUntil(() => (app.value("id:auth-output") ?? "").startsWith("Basic "));
+  await app.press("id:dir-decode");
+  await app.waitFor("id:auth-encoded-input");
+  await app.type("id:auth-encoded-input", "YWRhOnMzY3JldA==");
+  await app.waitUntil(() => app.texts().includes("ada") && app.texts().includes("s3cret"));
+  await app.clear("id:auth-encoded-input");
+  await app.type("id:auth-encoded-input", "!!!");
+  await app.waitFor("id:auth-decode-error");
+
+  await openPaletteTool(app, "GZip", "gzip_codec");
+  await app.waitFor("id:gzip-input");
+  await app.type("id:gzip-input", "hello gzip");
+  await app.waitUntil(() => (app.value("id:gzip-output") ?? "").length > 0);
+  await app.waitFor("id:gzip-ratio");
+  const gz = app.value("id:gzip-output") ?? "";
+  await app.clear("id:gzip-input");
+  await app.press("id:dir-decompress");
+  await app.type("id:gzip-input", gz);
+  await app.waitUntil(() => (app.value("id:gzip-output") ?? "") === "hello gzip");
+
+  await openPaletteTool(app, "HTML文本", "html_codec");
+  await app.waitFor("id:html-input");
+  await app.type("id:html-input", "<b>&</b>");
+  await app.waitUntil(() => (app.value("id:html-output") ?? "").includes("&lt;b&gt;"));
+  await app.press("id:dir-decode");
+  await app.clear("id:html-input");
+  await app.type("id:html-input", "&lt;b&gt;");
+  await app.waitUntil(() => (app.value("id:html-output") ?? "") === "<b>");
+
+  await openPaletteTool(app, "IPv4", "ipv4_subnet_calculator");
+  await app.waitFor("id:subnet-input");
+  await app.type("id:subnet-input", "192.168.1.10/24");
+  await app.waitUntil(() => app.texts().includes("255.255.255.0"));
+  await app.waitFor("id:subnet-split");
+  await app.waitFor("id:subnet-split-count");
+
+  await openPaletteTool(app, "视频转", "video_to_gif");
+  await app.waitFor("id:vtg-input");
+  await app.press("id:vtg-sample");
+  await app.waitUntil(() => app.shows("id:vtg-result-info"));
+  await app.waitFor("id:vtg-preview");
+});
+
+test("text compare uses DiffView with layout and hunk controls", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "文本比较", "text_compare");
+  await app.waitFor("id:compare-input-left");
+  await app.type("id:compare-input-left", "alpha\nbeta");
+  await app.type("id:compare-input-right", "alpha\ngamma");
+  await app.waitFor("id:compare-diffview");
+  await app.waitFor("id:compare-stats");
+  await app.press("id:compare-layout-unified");
+  await app.press("id:compare-next-hunk");
+  await app.press("id:compare-opt-case");
+  await app.waitFor("id:compare-rows");
+  await app.press("id:compare-opt-case");
+  await app.waitFor("id:compare-diffview");
+});
+
+test("markdown wysiwyg mode edits rich text and syncs markdown", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "markdown", "markdown_editor");
+  await app.waitFor("id:markdown-preview");
+  await app.press("text:新建");
+  await app.press("id:md-mode-wysiwyg");
+  await app.waitFor("id:markdown-wysiwyg");
+  await app.press("id:md-fmt-h1");
+  await app.type("id:markdown-wysiwyg", "WYSIWYG Title");
+  await app.waitUntil(() => app.texts().includes("WYSIWYG Title"));
+  await app.waitUntil(() => app.texts().some((text) => text.includes("1 标题")));
+  await app.press("id:md-mode-source");
+  await app.waitFor("id:markdown-source");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("WYSIWYG Title")));
 });
