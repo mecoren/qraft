@@ -37,13 +37,20 @@ import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.engines.DiffEngine
 import cn.wait.qraft.mobile.core.engines.DiffKind
 import cn.wait.qraft.mobile.core.engines.DuplicateDetector
+import cn.wait.qraft.mobile.core.engines.DuplicateMatchMode
+import cn.wait.qraft.mobile.core.engines.DuplicateResult
+import cn.wait.qraft.mobile.core.engines.ExtractPreset
+import cn.wait.qraft.mobile.core.engines.ListCompareMode
 import cn.wait.qraft.mobile.core.engines.ListComparer
 import cn.wait.qraft.mobile.core.engines.MarkdownEngine
 import cn.wait.qraft.mobile.core.engines.MdBlock
 import cn.wait.qraft.mobile.core.engines.TextOp
 import cn.wait.qraft.mobile.core.engines.TextStats
+import cn.wait.qraft.mobile.core.engines.TextWorkspace
+import cn.wait.qraft.mobile.core.engines.UnduplicateMode
 import cn.wait.qraft.mobile.core.engines.applyTextOp
 import cn.wait.qraft.mobile.core.engines.textStats
+import cn.wait.qraft.mobile.ui.components.LinearInput
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.components.Switch
@@ -53,25 +60,95 @@ import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
 fun TextProcessorToolScreen() {
+    var panel by remember { mutableStateOf(0) }
     var op by remember { mutableStateOf(0) }
     var input by remember { mutableStateOf("") }
     var spaceAsPlus by remember { mutableStateOf(false) }
+    var findText by remember { mutableStateOf("") }
+    var replaceText by remember { mutableStateOf("") }
+    var regexMode by remember { mutableStateOf(true) }
+    var caseSensitive by remember { mutableStateOf(false) }
+    var extractPreset by remember { mutableStateOf(0) }
     val ops = TextOp.entries
-    val result = rememberComputation(70, input, op, spaceAsPlus) {
-        runCatching { applyTextOp(input, ops[op], spaceAsPlus) }
+    val presets = ExtractPreset.entries
+    val language = cn.wait.qraft.mobile.core.LocalStrings.current.language
+    val result = rememberComputation(
+        70,
+        input,
+        panel,
+        op,
+        spaceAsPlus,
+        findText,
+        replaceText,
+        regexMode,
+        caseSensitive,
+        extractPreset,
+    ) {
+        runCatching {
+            when (panel) {
+                0 -> applyTextOp(input, ops[op], spaceAsPlus && ops[op] == TextOp.UrlEncode)
+                1 -> TextWorkspace.findReplace(input, findText, replaceText, regexMode, caseSensitive).getOrThrow()
+                2 -> TextWorkspace.extract(input, presets[extractPreset])
+                else -> TextWorkspace.wordFrequency(input).joinToString("\n") { "${it.value}\t${it.count}" }
+            }
+        }
     }
     val stats = rememberComputation(70, input) { textStats(input) } ?: TextStats(0, 0, 0, 0, 0, 0, 0)
-    val language = cn.wait.qraft.mobile.core.LocalStrings.current.language
     ToolConfig {
-        ConfigLine(tr("操作", "Operation")) {
+        ConfigLine(tr("模式", "Mode")) {
             OptionChips(
-                options = ops.map { if (language == cn.wait.qraft.mobile.core.AppLanguage.En) it.en else it.zh },
-                selectedIndex = op,
-                onSelect = { op = it },
+                options = listOf(
+                    tr("转换", "Transform"),
+                    tr("查找替换", "Find & replace"),
+                    tr("提取", "Extract"),
+                    tr("词频", "Word frequency"),
+                ),
+                selectedIndex = panel,
+                onSelect = { panel = it },
             )
         }
-        ConfigLine(tr("URL", "URL")) {
-            ToggleLine(tr("空格转 +", "Space as +"), spaceAsPlus) { spaceAsPlus = it }
+        when (panel) {
+            0 -> {
+                ConfigLine(tr("操作", "Operation")) {
+                    OptionChips(
+                        options = ops.map { if (language == cn.wait.qraft.mobile.core.AppLanguage.En) it.en else it.zh },
+                        selectedIndex = op,
+                        onSelect = { op = it },
+                    )
+                }
+                if (ops[op] == TextOp.UrlEncode) {
+                    ConfigLine("URL") {
+                        ToggleLine(tr("空格转 +", "Space as +"), spaceAsPlus) { spaceAsPlus = it }
+                    }
+                }
+            }
+            1 -> {
+                LabeledField(tr("查找", "Find"), findText, { findText = it }, tr("要查找的文本或正则", "Text or regex to find"))
+                LabeledField(tr("替换为", "Replace with"), replaceText, { replaceText = it }, tr("支持 $1 捕获组", "Supports $1 capture groups"))
+                ConfigLine(tr("选项", "Options")) {
+                    Column {
+                        ToggleLine(tr("正则表达式", "Regular expression"), regexMode) { regexMode = it }
+                        ToggleLine(tr("区分大小写", "Case sensitive"), caseSensitive) { caseSensitive = it }
+                    }
+                }
+            }
+            2 -> {
+                ConfigLine(tr("类型", "Preset")) {
+                    OptionChips(
+                        options = presets.map { if (language == cn.wait.qraft.mobile.core.AppLanguage.En) it.en else it.zh },
+                        selectedIndex = extractPreset,
+                        onSelect = { extractPreset = it },
+                    )
+                }
+            }
+            else -> {
+                InfoCard(
+                    tr(
+                        "按空白切分输入并统计词频，结果按「次数降序、首次出现顺序」排列，格式为 值<TAB>次数。",
+                        "Splits input on whitespace and ranks words by count (then first appearance), as value<TAB>count.",
+                    ),
+                )
+            }
         }
     }
     EditorPanel(
@@ -103,14 +180,20 @@ fun TextProcessorToolScreen() {
     }
     Spacer(Modifier.height(10.dp))
     val output = result?.getOrNull().orEmpty()
+    val outputTitle = when (panel) {
+        1 -> tr("替换结果", "Replaced")
+        2 -> tr("提取结果", "Extracted")
+        3 -> tr("词频（值 / 次数）", "Word frequency (value / count)")
+        else -> tr("结果", "Result")
+    }
     EditorPanel(
-        title = tr("结果", "Result"),
+        title = outputTitle,
         value = output,
         onValueChange = {},
         readOnly = true,
         actions = { CopyAction(output) },
     )
-    result?.exceptionOrNull()?.let { ErrorCard(it.message ?: "处理失败") }
+    result?.exceptionOrNull()?.let { ErrorCard(it.message ?: tr("处理失败", "Processing failed")) }
 }
 
 @Composable
@@ -219,15 +302,30 @@ fun ListComparerToolScreen() {
     var ignoreCase by remember { mutableStateOf(true) }
     var trim by remember { mutableStateOf(true) }
     var sort by remember { mutableStateOf(false) }
-    val result = remember(left, right, ignoreCase, sort, trim) {
-        ListComparer.compare(left, right, ignoreCase = ignoreCase, sort = sort, trim = trim)
+    var mode by remember { mutableStateOf(0) }
+    var withCounts by remember { mutableStateOf(false) }
+    val modes = ListCompareMode.entries
+    val language = cn.wait.qraft.mobile.core.LocalStrings.current.language
+    val rows = rememberComputation(80, left, right, ignoreCase, sort, trim, mode) {
+        ListComparer.compareWithCounts(left, right, modes[mode], ignoreCase, trim, sort = sort)
+    } ?: emptyList()
+    val output = rows.joinToString("\n") { row ->
+        if (withCounts) "${row.value}\t${row.count}" else row.value
     }
     ToolConfig {
+        ConfigLine(tr("模式", "Mode")) {
+            OptionChips(
+                options = modes.map { if (language == cn.wait.qraft.mobile.core.AppLanguage.En) it.en else it.zh },
+                selectedIndex = mode,
+                onSelect = { mode = it },
+            )
+        }
         ConfigLine(tr("选项", "Options")) {
             Column {
                 ToggleLine(tr("忽略大小写", "Ignore case"), ignoreCase) { ignoreCase = it }
                 ToggleLine(tr("忽略首尾空白", "Trim lines"), trim) { trim = it }
                 ToggleLine(tr("排序结果", "Sort results"), sort) { sort = it }
+                ToggleLine(tr("显示出现次数", "Show counts"), withCounts) { withCounts = it }
             }
         }
     }
@@ -235,13 +333,15 @@ fun ListComparerToolScreen() {
     Spacer(Modifier.height(10.dp))
     EditorPanel(tr("列表 B", "List B"), right, { right = it }, minLines = 5, maxLines = 8)
     Spacer(Modifier.height(10.dp))
-    ResultCard(
-        tr("对比结果", "Comparison"),
-        listOf(
-            tr("仅 A", "Only A") to result.onlyA.joinToString(", ").ifEmpty { "—" },
-            tr("仅 B", "Only B") to result.onlyB.joinToString(", ").ifEmpty { "—" },
-            tr("共有", "Common") to result.common.joinToString(", ").ifEmpty { "—" },
-        ),
+    val modeLabel = if (language == cn.wait.qraft.mobile.core.AppLanguage.En) modes[mode].en else modes[mode].zh
+    EditorPanel(
+        title = "$modeLabel · ${rows.size}",
+        value = output,
+        onValueChange = {},
+        readOnly = true,
+        minLines = 6,
+        maxLines = 12,
+        actions = { CopyAction(output) },
     )
 }
 
@@ -250,16 +350,90 @@ fun DuplicateDetectorToolScreen() {
     var input by remember { mutableStateOf("") }
     var ignoreCase by remember { mutableStateOf(false) }
     var trim by remember { mutableStateOf(true) }
-    var keepFirst by remember { mutableStateOf(true) }
-    val result = remember(input, ignoreCase, trim, keepFirst) {
-        DuplicateDetector.analyze(input, ignoreCase, trim, keepFirst)
+    var matchMode by remember { mutableStateOf(0) }
+    var offset by remember { mutableStateOf("0") }
+    var length by remember { mutableStateOf("1") }
+    var uniqMode by remember { mutableStateOf(0) }
+    var includeUnique by remember { mutableStateOf(false) }
+    var exportMessage by remember { mutableStateOf<String?>(null) }
+    val strings = cn.wait.qraft.mobile.core.LocalStrings.current
+    val saver = rememberTextSaver { ok ->
+        exportMessage = if (ok) strings.t("已导出", "Exported") else strings.t("已取消导出", "Export cancelled")
+    }
+    val matchModes = DuplicateMatchMode.entries
+    val uniqModes = UnduplicateMode.entries
+    val language = cn.wait.qraft.mobile.core.LocalStrings.current.language
+    val offsetNum = offset.toIntOrNull()
+    val lengthNum = length.toIntOrNull()
+    val configValid = matchMode == 0 || (
+        offsetNum != null && offsetNum >= 0 && lengthNum != null && lengthNum >= 0
+        )
+    val result = rememberComputation<Result<DuplicateResult>?>(
+        80,
+        input,
+        ignoreCase,
+        trim,
+        matchMode,
+        offset,
+        length,
+        uniqMode,
+        includeUnique,
+    ) {
+        if (!configValid) {
+            null
+        } else {
+            runCatching {
+                DuplicateDetector.analyzeDetailed(
+                    text = input,
+                    ignoreCase = ignoreCase,
+                    trim = trim,
+                    mode = matchModes[matchMode],
+                    offset = offsetNum ?: 0,
+                    length = lengthNum ?: 0,
+                    uniqMode = uniqModes[uniqMode],
+                    includeUnique = includeUnique,
+                )
+            }
+        }
     }
     ToolConfig {
+        ConfigLine(tr("匹配", "Match")) {
+            OptionChips(
+                options = matchModes.map { if (language == cn.wait.qraft.mobile.core.AppLanguage.En) it.en else it.zh },
+                selectedIndex = matchMode,
+                onSelect = { matchMode = it },
+            )
+        }
+        if (matchMode == 1) {
+            ConfigLine(tr("偏移 / 长度", "Offset / length")) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LinearInput(
+                        value = offset,
+                        onValueChange = { offset = it.filter { ch -> ch.isDigit() } },
+                        placeholder = "0",
+                        modifier = Modifier.weight(1f),
+                    )
+                    LinearInput(
+                        value = length,
+                        onValueChange = { length = it.filter { ch -> ch.isDigit() } },
+                        placeholder = "1",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        ConfigLine(tr("去重策略", "Dedupe")) {
+            OptionChips(
+                options = uniqModes.map { if (language == cn.wait.qraft.mobile.core.AppLanguage.En) it.en else it.zh },
+                selectedIndex = uniqMode,
+                onSelect = { uniqMode = it },
+            )
+        }
         ConfigLine(tr("选项", "Options")) {
             Column {
                 ToggleLine(tr("忽略大小写", "Ignore case"), ignoreCase) { ignoreCase = it }
                 ToggleLine(tr("忽略首尾空白", "Trim lines"), trim) { trim = it }
-                ToggleLine(tr("保留首次出现", "Keep first"), keepFirst) { keepFirst = it }
+                ToggleLine(tr("统计不重复项", "Include unique rows"), includeUnique) { includeUnique = it }
             }
         }
     }
@@ -270,32 +444,71 @@ fun DuplicateDetectorToolScreen() {
         placeholder = tr("每行一条记录", "One entry per line"),
     )
     Spacer(Modifier.height(10.dp))
-    ResultCard(
-        title = tr("统计", "Statistics"),
-        rows = listOf(
-            tr("总行数", "Total lines") to result.totalLines.toString(),
-            tr("唯一行", "Unique lines") to result.uniqueLines.toString(),
-            tr("重复行", "Duplicate lines") to result.duplicateLineCount.toString(),
-        ),
-    )
-    if (result.groups.isNotEmpty()) {
+    val data = result?.getOrNull()
+    if (!configValid) {
+        ErrorCard(tr("偏移与长度必须是非负整数。", "Offset and length must be non-negative integers."))
+    } else if (data != null) {
+        val statsRows = buildList {
+            add(tr("总行数", "Total lines") to data.totalLines.toString())
+            add(tr("唯一键", "Distinct keys") to data.uniqueLines.toString())
+            add(tr("多余重复行", "Duplicate lines") to data.duplicateLineCount.toString())
+            if (data.orphanLines > 0) add(tr("无有效子串行", "Rows without substring") to data.orphanLines.toString())
+        }
+        ResultCard(title = tr("统计", "Statistics"), rows = statsRows)
+        val table = if (includeUnique) data.tableRows else data.groups
+        if (table.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            ResultCard(
+                title = if (includeUnique) {
+                    tr("全部分组（前 50）", "All groups (top 50)")
+                } else {
+                    tr("重复分组（前 50）", "Duplicate groups (top 50)")
+                },
+                rows = table.take(50).map { group ->
+                    group.line.ifEmpty { tr("(空行)", "(empty line)") } to "×${group.count}"
+                },
+                copyAll = false,
+            )
+            Spacer(Modifier.height(10.dp))
+            val tsv = buildString {
+                append("value\tcount\n")
+                table.forEach { group ->
+                    append(group.line.replace("\t", " ").replace("\n", " ")).append('\t').append(group.count).append('\n')
+                }
+            }
+            EditorPanel(
+                title = tr("TSV（可复制 / 导出）", "TSV (copy / export)"),
+                value = tsv,
+                onValueChange = {},
+                readOnly = true,
+                minLines = 3,
+                maxLines = 6,
+                actions = { CopyAction(tsv) },
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SecondaryButton(tr("导出 TSV", "Export TSV"), {
+                    saver.save("duplicates.tsv", "text/tab-separated-values", tsv)
+                })
+                exportMessage?.let { message ->
+                    Text(message, style = Linear.Caption, color = Linear.AccentInk)
+                }
+            }
+        }
         Spacer(Modifier.height(10.dp))
-        ResultCard(
-            title = tr("重复分组（前 50）", "Duplicate groups (top 50)"),
-            rows = result.groups.take(50).map { group ->
-                group.line.ifEmpty { tr("(空行)", "(empty line)") } to "×${group.count}"
-            },
+        val output = data.deduped
+        EditorPanel(
+            title = tr("去重结果", "Deduplicated"),
+            value = output,
+            onValueChange = {},
+            readOnly = true,
+            actions = { CopyAction(output) },
         )
     }
-    Spacer(Modifier.height(10.dp))
-    val output = result.deduped
-    EditorPanel(
-        title = tr("去重结果", "Deduplicated"),
-        value = output,
-        onValueChange = {},
-        readOnly = true,
-        actions = { CopyAction(output) },
-    )
+    result?.exceptionOrNull()?.let { ErrorCard(it.message ?: tr("去重失败", "Deduplication failed")) }
 }
 
 @Composable
