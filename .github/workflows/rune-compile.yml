@@ -8,11 +8,12 @@
 
 name: Rune compile
 
-on:
-  workflow_dispatch:
-  push:
-    tags:
-      - 'v*'
+# 临时禁用 CI 触发（恢复时取消注释）
+# on:
+#   workflow_dispatch:
+#   push:
+#     tags:
+#       - 'v*'
 
 concurrency:
   group: rune-compile-${{ github.ref }}

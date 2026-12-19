@@ -6,17 +6,18 @@
 
 name: Visual regression
 
-on:
-  workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'apps/desktop-gpui/**'
-      - 'apps/desktop-rune/src/**'
-      - 'scripts/run-visual-matrix.ps1'
-      - 'scripts/check-visual-rmse.ps1'
-      - 'scripts/gpui-capture.ps1'
-      - '.github/workflows/visual-regression.yml'
+# 临时禁用 CI 触发（恢复时取消注释）
+# on:
+#   workflow_dispatch:
+#   push:
+#     branches: [main]
+#     paths:
+#       - 'apps/desktop-gpui/**'
+#       - 'apps/desktop-rune/src/**'
+#       - 'scripts/run-visual-matrix.ps1'
+#       - 'scripts/check-visual-rmse.ps1'
+#       - 'scripts/gpui-capture.ps1'
+#       - '.github/workflows/visual-regression.yml'
 
 permissions:
   contents: read

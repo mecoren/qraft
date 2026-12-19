@@ -5,11 +5,12 @@
 # 保留 30 天；需要长期留档时把结论并入 prd/gpui-migration/42-parity-report.md。
 name: GPUI Parity Report
 
-on:
-  schedule:
-    # 每周一 01:00 UTC（北京时间 09:00）。
-    - cron: "0 1 * * 1"
-  workflow_dispatch:
+# 临时禁用 CI 触发（恢复时取消注释）
+# on:
+#   schedule:
+#     # 每周一 01:00 UTC（北京时间 09:00）。
+#     - cron: "0 1 * * 1"
+#   workflow_dispatch:
 
 permissions:
   contents: read

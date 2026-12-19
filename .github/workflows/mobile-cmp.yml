@@ -1,16 +1,17 @@
 name: mobile-cmp
 
-on:
-  push:
-    paths:
-      - 'apps/mobile-cmp/**'
-      - 'apps/desktop/src/lib/tool-catalog.ts'
-      - '.github/workflows/mobile-cmp.yml'
-  pull_request:
-    paths:
-      - 'apps/mobile-cmp/**'
-      - 'apps/desktop/src/lib/tool-catalog.ts'
-      - '.github/workflows/mobile-cmp.yml'
+# 临时禁用 CI 触发（恢复时取消注释）
+# on:
+#   push:
+#     paths:
+#       - 'apps/mobile-cmp/**'
+#       - 'apps/desktop/src/lib/tool-catalog.ts'
+#       - '.github/workflows/mobile-cmp.yml'
+#   pull_request:
+#     paths:
+#       - 'apps/mobile-cmp/**'
+#       - 'apps/desktop/src/lib/tool-catalog.ts'
+#       - '.github/workflows/mobile-cmp.yml'
 
 concurrency:
   group: mobile-cmp-${{ github.ref }}

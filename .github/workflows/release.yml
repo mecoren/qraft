@@ -1,16 +1,17 @@
 name: Release
 
-on:
-  push:
-    tags:
-      - 'v*'
-  workflow_dispatch:
-    inputs:
-      dry_run:
-        description: 'Build without publishing (only produces artifacts)'
-        required: false
-        default: false
-        type: boolean
+# 临时禁用 CI 触发（恢复时取消注释）
+# on:
+#   push:
+#     tags:
+#       - 'v*'
+#   workflow_dispatch:
+#     inputs:
+#       dry_run:
+#         description: 'Build without publishing (only produces artifacts)'
+#         required: false
+#         default: false
+#         type: boolean
 
 # Cancel in-progress runs from the same ref to save CI minutes.
 concurrency:

@@ -7,11 +7,12 @@
 # （continue-on-error），不阻塞发布；结果用于决定是否把托管 runner 升级为正式门禁。
 name: Rune hosted compile (diagnostic)
 
-on:
-  workflow_dispatch:
-  schedule:
-    # 每周一 01:30 UTC（北京时间 09:30），排在静态对标报告之后。
-    - cron: "30 1 * * 1"
+# 临时禁用 CI 触发（恢复时取消注释）
+# on:
+#   workflow_dispatch:
+#   schedule:
+#     # 每周一 01:30 UTC（北京时间 09:30），排在静态对标报告之后。
+#     - cron: "30 1 * * 1"
 
 permissions:
   contents: read

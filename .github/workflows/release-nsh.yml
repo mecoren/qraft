@@ -1,13 +1,14 @@
 name: Release NSH
 
-on:
-  push:
-    tags: ['v*']
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version x.y.z'
-        required: true
+# 临时禁用 CI 触发（恢复时取消注释）
+# on:
+#   push:
+#     tags: ['v*']
+#   workflow_dispatch:
+#     inputs:
+#       version:
+#         description: 'Version x.y.z'
+#         required: true
 
 permissions:
   contents: write
