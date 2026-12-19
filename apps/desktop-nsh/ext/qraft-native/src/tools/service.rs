@@ -7,8 +7,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use qraft_core::{
-    HistoryEntry, HistorySink, ToolContext, ToolError, ToolExecutor, ToolInput, ToolOutput,
-    ToolRegistry,
+    HistoryEntry, HistorySink, StreamEvent, ToolContext, ToolError, ToolExecutor, ToolInput,
+    ToolOutput, ToolRegistry,
 };
 use qraft_runtime::store::config::JsonConfigStore;
 use qraft_runtime::store::history::{HistoryStore, JsonlHistoryStore};
@@ -72,6 +72,34 @@ impl ToolService {
             let _ = (started, id, input_summary);
         });
         Ok(rx)
+    }
+
+    /// 启动流式执行（folder_analyzer 等）：后台任务逐条回调事件（含终态 Done / Error）。
+    ///
+    /// # Errors
+    ///
+    /// 工具未注册流式执行器时返回 `ToolError`。
+    pub fn execute_stream(
+        &self,
+        tool_id: &str,
+        input: ToolInput,
+        cancel: CancellationToken,
+        mut on_event: impl FnMut(Result<StreamEvent, ToolError>) + Send + 'static,
+    ) -> Result<(), ToolError> {
+        let executor = self.executor;
+        let ctx = ToolContext {
+            cancel_token: cancel,
+            config: serde_json::Value::Null,
+            history_sink: Arc::new(NoopHistorySink),
+        };
+        let mut stream = executor.execute_stream(tool_id, input, &ctx)?;
+        self.runtime.spawn(async move {
+            use futures::StreamExt as _;
+            while let Some(event) = stream.next().await {
+                on_event(event);
+            }
+        });
+        Ok(())
     }
 
     /// 记录一次工具历史（纯函数工具与后端工具共用同一 `history.jsonl`）。

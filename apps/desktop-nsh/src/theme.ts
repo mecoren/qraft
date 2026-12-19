@@ -7,6 +7,7 @@
 
 import { setTheme } from "nsh";
 
+import { PALETTE_PRESETS, type PalettePreset } from "./palettes";
 import { FONT_MONO_FAMILY, FONT_SANS_FAMILY } from "./tokens";
 
 export interface Rgba {
@@ -190,14 +191,29 @@ export function accentTokens(
   };
 }
 
+/** 解析预设色板 ID（`preset:<id>`）；旧调色板 ID 统一回退 Linear 默认。 */
+export function palettePreset(id: string): PalettePreset | null {
+  if (!id.startsWith("preset:")) return null;
+  const key = id.slice("preset:".length);
+  return PALETTE_PRESETS.find((preset) => preset.id === key) ?? null;
+}
+
 /** 把主题与字体族落到 NSH 主题（`setTheme`）；外观切换由 `setColorScheme` 驱动。 */
 export function applyThemeTokens(
   fontUi: string,
   fontMono: string,
   customAccent = "",
+  palette = "daylight",
 ): void {
   const sans = fontUi.trim() || FONT_SANS_FAMILY;
   const mono = fontMono.trim() || FONT_MONO_FAMILY;
+  const preset = palettePreset(palette);
+  const light = preset
+    ? accentTokens(preset.tokens, preset.mode === "dark", customAccent)
+    : accentTokens(LIGHT_TOKENS, false, customAccent);
+  const dark = preset
+    ? accentTokens(preset.tokens, preset.mode === "dark", customAccent)
+    : accentTokens(DARK_TOKENS, true, customAccent);
   setTheme({
     cssVars: {
       theme: {
@@ -205,8 +221,8 @@ export function applyThemeTokens(
         "font-sans": sans,
         "font-mono": mono,
       },
-      light: accentTokens(LIGHT_TOKENS, false, customAccent),
-      dark: accentTokens(DARK_TOKENS, true, customAccent),
+      light,
+      dark,
     },
   });
 }

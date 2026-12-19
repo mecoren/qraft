@@ -7,8 +7,9 @@
  *   node apps/desktop-nsh/scripts/package-windows.mjs --skip-build --package-dir apps/desktop-nsh/.nsh/out/Qraft --out-dir extras/nsh
  *
  * 产物：
- *   <out-dir>/Qraft/                         应用目录（Qraft.exe + nsh/ 运行时/包）
+ *   <out-dir>/Qraft/                         应用目录（Qraft.exe + nsh/ 运行时/包 + SBOM）
  *   <out-dir>/Qraft-NSH-<ver>-Windows-x64.zip（便携包）
+ *   <out-dir>/qraft-nsh-sbom.cdx.json         CycloneDX 1.5 依赖清单
  *   <out-dir>/latest-nsh.json
  *   <out-dir>/SHA256SUMS.txt
  */
@@ -67,6 +68,12 @@ writeFileSync(
   `Qraft NSH ${version}\nbuilt ${new Date().toISOString()}\nplatform windows/x64\n`,
 );
 
+const sbomPath = join(outDir, 'qraft-nsh-sbom.cdx.json');
+execFileSync(process.execPath, [join(appRoot, 'scripts/nsh-sbom.mjs'), sbomPath], {
+  stdio: 'inherit',
+});
+cpSync(sbomPath, join(portableDir, 'qraft-nsh-sbom.cdx.json'));
+
 const zipName = `Qraft-NSH-${version}-Windows-x64.zip`;
 const zipOut = join(outDir, zipName);
 rmSync(zipOut, { force: true });
@@ -96,7 +103,7 @@ const manifestPath = join(outDir, 'latest-nsh.json');
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
 
 const exeOut = join(portableDir, 'Qraft.exe');
-const assets = [exeOut, join(portableDir, 'nsh/app.json'), zipOut, manifestPath];
+const assets = [exeOut, join(portableDir, 'nsh/app.json'), zipOut, manifestPath, sbomPath];
 const sums = assets.map((file) => `${sha(file)}  ${relativeToOut(file)}`).join('\n');
 writeFileSync(join(outDir, 'SHA256SUMS.txt'), `${sums}\n`);
 

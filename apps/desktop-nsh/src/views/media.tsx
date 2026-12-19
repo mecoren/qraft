@@ -7,6 +7,7 @@ import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
 import { SendToMenu } from "../send-to-menu";
+import { toast } from "../state";
 import {
   chooseInputFile,
   copyOutput,
@@ -360,6 +361,49 @@ async function saveBatchOutput(row: BatchRow): Promise<void> {
   }
 }
 
+/** 批量另存到目录：统一选择输出文件夹后逐张写入，重名自动追加序号。 */
+async function saveBatchToDirectory(
+  toolId: string,
+  params: Record<string, string>,
+): Promise<void> {
+  const done = batchRows().filter((row) => row.status === "done" && row.output);
+  if (done.length === 0) {
+    toast("info", pick("没有可保存的批量结果", "No batch results to save"));
+    return;
+  }
+  try {
+    const dir = await api.request<string | null>("files.pick_folder", {
+      title: pick("选择输出目录", "Choose output folder"),
+    });
+    if (!dir) return;
+    const used = new Set<string>();
+    let saved = 0;
+    for (const row of done) {
+      const base = api.fileTitle(row.path).replace(/\.[^.]+$/, "") || "image";
+      let ext = api.extensionOf(row.path) || "png";
+      if (toolId === "image_converter") {
+        const format = params.format ?? "png";
+        ext = format === "jpeg" ? "jpg" : format;
+      } else if (toolId === "png_compressor" || toolId === "color_blindness_simulator") {
+        ext = "png";
+      }
+      let name = `${base}-out.${ext}`;
+      let suffix = 2;
+      while (used.has(name)) {
+        name = `${base}-out-${suffix}.${ext}`;
+        suffix += 1;
+      }
+      used.add(name);
+      const target = `${dir.replace(/[\\/]+$/, "")}/${name}`;
+      await api.request("files.save_base64", { path: target, data: row.output });
+      saved += 1;
+    }
+    toast("success", pick(`已另存 ${saved} 个文件到目录`, `Saved ${saved} files to folder`));
+  } catch (error) {
+    toast("error", error instanceof Error ? error.message : String(error));
+  }
+}
+
 function MetaRows(props: { rows: Array<{ label: string; value: string }>; testID?: string }) {
   return (
     <View class="w-full flex-col gap-1" testID={props.testID}>
@@ -664,6 +708,17 @@ function ImageWorkbench(props: {
                 <Text class="flex-1 text-[12px] font-medium text-foreground">
                   {`${pick("批量结果", "Batch")} (${batchRows().length})`}
                 </Text>
+                <Btn
+                  variant="action"
+                  onPress={() => void saveBatchToDirectory(id, params())}
+                  class="h-[20px] px-1.5"
+                  testID="img-batch-save-dir"
+                >
+                  <Icon name="folder-open" size={11} />
+                  <Text class="text-[11px] text-muted-foreground">
+                    {pick("另存目录", "Save all")}
+                  </Text>
+                </Btn>
                 <Btn
                   variant="action"
                   onPress={() => batchRows.set([])}

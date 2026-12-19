@@ -435,6 +435,81 @@ check('N9 业务能力与工作区对齐', () => {
   return `${specialized.length} 个专用视图 + 编码/冲突/标签/格式工具栏/连续 PDF/Office 详情/新桥接路由`;
 });
 
+check('N10 全量对齐与壳层增强', () => {
+  const view = read('apps/desktop-nsh/src/tool-view.tsx');
+  const extraViews = [
+    'XmlFormatterView', 'YamlFormatterView', 'TomlFormatterView', 'SqlFormatterView', 'XmlXsdTesterView',
+    'UuidGeneratorView', 'UlidGeneratorView', 'NanoidGeneratorView', 'PasswordGeneratorView', 'LoremIpsumView', 'HmacGeneratorView',
+    'AesCryptoView', 'BasicAuthView', 'GzipView', 'HtmlView', 'Ipv4SubnetView', 'VideoToGifView',
+  ];
+  for (const name of extraViews) {
+    if (!view.includes(name)) throw new Error(`tool-view.tsx 缺少 ${name}`);
+  }
+  const cases = new Set([...view.matchAll(/case "([a-z0-9_]+)":/g)].map((m) => m[1]));
+  for (const workspace of ['text_editor', 'markdown_editor', 'pdf_editor', 'office_editor']) cases.add(workspace);
+  const missingTools = catalog.filter((entry) => !entry.special && !cases.has(entry.id));
+  if (missingTools.length > 0) {
+    throw new Error(`工具缺少专用/工作区视图：${missingTools.map((e) => e.id).join(', ')}`);
+  }
+  const markdown = read('apps/desktop-nsh/src/workspaces/markdown.tsx');
+  for (const marker of ['RichEditor', 'StarterKit', 'TableKit', 'createRichEditor', 'WysiwygPanel', 'markdown-wysiwyg']) {
+    if (!markdown.includes(marker)) throw new Error(`markdown.tsx 缺少 ${marker}`);
+  }
+  const compare = read('apps/desktop-nsh/src/views/text-compare.tsx');
+  for (const marker of ['DiffView', 'compare-diffview', 'compare-layout-unified']) {
+    if (!compare.includes(marker)) throw new Error(`text-compare.tsx 缺少 ${marker}`);
+  }
+  const editor = read('apps/desktop-nsh/src/workspaces/editor.tsx');
+  for (const marker of ['LargeFileView', 'files.history_list', 'files.history_read', 'editor-history', 'editor-compare-run', 'editor-tab-compare', 'FolderTreeSection']) {
+    if (!editor.includes(marker)) throw new Error(`editor.tsx 缺少 ${marker}`);
+  }
+  const folder = read('apps/desktop-nsh/src/workspaces/editor-folder.tsx');
+  for (const marker of ['files.read_dir', 'files.create_entry', 'files.rename_entry', 'files.delete_entry', 'files.reveal_entry', 'editor-folder-open']) {
+    if (!folder.includes(marker)) throw new Error(`editor-folder.tsx 缺少 ${marker}`);
+  }
+  const large = read('apps/desktop-nsh/src/workspaces/editor-large.tsx');
+  for (const marker of ['large_file.info', 'large_file.lines', 'large_file.search', 'large_file.cancel', 'editor-large-view']) {
+    if (!large.includes(marker)) throw new Error(`editor-large.tsx 缺少 ${marker}`);
+  }
+  const shell = read('apps/desktop-nsh/src/shell.tsx');
+  for (const marker of ['titlebar-menu-file', 'titlebar-menu-view', 'cycle_naming_case', 'toggle_case', 'navigate_edit_back', 'navigate_edit_forward']) {
+    if (!shell.includes(marker)) throw new Error(`shell.tsx 缺少 ${marker}`);
+  }
+  if (!nshJson.updater?.github) throw new Error('nsh.json 缺少 updater.github（nsh/updater 更新链路）');
+  const state = read('apps/desktop-nsh/src/state.ts');
+  for (const marker of ['checkForUpdate', 'downloadUpdate', 'installAndRestart', 'installOnQuit', 'installOnlineUpdate', 'setPalettePreset']) {
+    if (!state.includes(marker)) throw new Error(`state.ts 缺少 ${marker}`);
+  }
+  const pages = read('apps/desktop-nsh/src/pages.tsx');
+  if (!pages.includes('<List') || !pages.includes('history-list')) throw new Error('pages.tsx 历史页未使用虚拟 List');
+  const media = read('apps/desktop-nsh/src/views/media.tsx');
+  if (!media.includes('img-batch-save-dir')) throw new Error('media.tsx 缺少批量另存目录');
+  const tools = read('apps/desktop-nsh/src/views/data-tools.tsx');
+  for (const marker of ['folder.start', 'folder.poll', 'folder.cancel', 'fldr-cancel', 'fldr-progress']) {
+    if (!tools.includes(marker)) throw new Error(`data-tools.tsx 缺少 ${marker}`);
+  }
+  const bridge = read('apps/desktop-nsh/ext/qraft-native/src/bridge.rs');
+  for (const marker of [
+    '"files.history_list"', '"files.history_read"', '"files.history_clear"',
+    '"large_file.info"', '"large_file.lines"', '"large_file.search"', '"large_file.cancel"',
+    '"folder.start"', '"folder.poll"', '"folder.cancel"',
+    '"files.read_dir"', '"files.create_entry"', '"files.rename_entry"', '"files.delete_entry"', '"files.reveal_entry"',
+  ]) {
+    if (!bridge.includes(marker)) throw new Error(`bridge.rs 缺少 ${marker}`);
+  }
+  const palettes = read('apps/desktop-nsh/src/palettes.ts');
+  for (const id of ['obsidian', 'deep-sea', 'twilight', 'emerald-night', 'daylight']) {
+    if (!palettes.includes(`id: "${id}"`)) throw new Error(`palettes.ts 缺色板 ${id}`);
+  }
+  const sbom = read('apps/desktop-nsh/scripts/nsh-sbom.mjs');
+  if (!sbom.includes('CycloneDX') || !sbom.includes('qraft:nsh-version')) throw new Error('nsh-sbom.mjs 不完整');
+  const pkg = read('apps/desktop-nsh/scripts/package-windows.mjs');
+  if (!pkg.includes('nsh-sbom.mjs')) throw new Error('package-windows.mjs 未生成 SBOM');
+  const assets = read('scripts/check-nsh-release-assets.mjs');
+  if (!assets.includes('qraft-nsh-sbom.cdx.json')) throw new Error('资产校验未覆盖 SBOM');
+  return '46 工具全专用视图 + RichEditor WYSIWYG/DiffView + 大文件/历史/目录树/拖拽/菜单 + nsh/updater + 虚拟历史/流式分析/批量另存 + 5 色板 + SBOM';
+});
+
 check('发版脚本接线', () => {
   const bump = read('scripts/bump-version.sh');
   if (!bump.includes('apps/desktop-nsh/nsh.json')) throw new Error('bump-version 未纳入 nsh.json');
@@ -443,6 +518,7 @@ check('发版脚本接线', () => {
   if (!verify.includes('apps/desktop-nsh/nsh.json')) throw new Error('verify-release-tag 未纳入 nsh.json');
   for (const path of [
     'apps/desktop-nsh/scripts/package-windows.mjs',
+    'apps/desktop-nsh/scripts/nsh-sbom.mjs',
     'apps/desktop-nsh/scripts/package-nsh-installer.ps1',
     'apps/desktop-nsh/scripts/nsh-installer.nsi',
     'scripts/nsh-perf.ps1',

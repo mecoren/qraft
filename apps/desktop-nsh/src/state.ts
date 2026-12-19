@@ -2,6 +2,12 @@
 
 import { Clipboard, appInfo, setColorScheme, setFontScale, windowSize } from "nsh";
 import { signal } from "nsh";
+import {
+  checkForUpdate,
+  downloadUpdate,
+  installAndRestart,
+  installOnQuit,
+} from "nsh/updater";
 
 import * as api from "./api";
 import {
@@ -16,7 +22,7 @@ import { detectClipboardTools, type DetectionResult } from "./clipboard-detect";
 import { requestHandoff } from "./handoff";
 import { lang, pick, setLang, t } from "./i18n";
 import { SHORTCUT_DEFAULTS, fontSizeScale } from "./settings-data";
-import { applyThemeTokens } from "./theme";
+import { applyThemeTokens, palettePreset } from "./theme";
 
 export type ViewName = "welcome" | "tool" | "extensions" | "history";
 export type OverlayName = null | "palette" | "search" | "settings" | "about" | "update";
@@ -25,7 +31,15 @@ export type UpdateStatus =
   | { status: "idle" }
   | { status: "checking" }
   | { status: "latest"; message: string }
-  | { status: "available"; message: string; notes: string }
+  | {
+      status: "available";
+      message: string;
+      notes: string;
+      online: { version: string; notes: string; canInstall: boolean; url: string } | null;
+      installing: boolean;
+      progress: number | null;
+      installError: string | null;
+    }
   | { status: "error"; message: string };
 
 export interface Toast {
@@ -175,7 +189,12 @@ function applyColorScheme(mode: string): void {
 }
 
 // 首帧前应用主题令牌与外观（模块加载早于首帧；之后仅在设置变更时更新）。
-applyThemeTokens(PREFS.fontUi ?? "", PREFS.fontMono ?? "", PREFS.customAccent ?? "");
+applyThemeTokens(
+  PREFS.fontUi ?? "",
+  PREFS.fontMono ?? "",
+  PREFS.customAccent ?? "",
+  PREFS.palette ?? "daylight",
+);
 applyColorScheme(PREFS.themeMode || "system");
 const initialScale = fontSizeScale(PREFS.fontScale || "standard");
 if (initialScale !== 1) setFontScale(initialScale);
@@ -271,6 +290,16 @@ export function setThemeMode(mode: string): void {
   persistPrefs({ themeMode: mode });
 }
 
+/** 切换预设色板（`preset:<id>`）；`daylight` 等旧 ID 表示 Linear 默认外观。 */
+export function setPalettePreset(paletteId: string): void {
+  const preset = palettePreset(paletteId);
+  const themeMode = preset ? preset.mode : shell().themeMode;
+  update({ palette: paletteId, themeMode });
+  applyThemeTokens(shell().fontUi, shell().fontMono, shell().customAccent, paletteId);
+  applyColorScheme(themeMode);
+  persistPrefs({ palette: paletteId, themeMode });
+}
+
 export function setLanguageCode(value: string): void {
   const normalized = setLang(value);
   update({ language: normalized });
@@ -288,19 +317,19 @@ export function setAnimations(enabled: boolean): void {
 
 export function setFontUi(font: string): void {
   update({ fontUi: font });
-  applyThemeTokens(font, shell().fontMono, shell().customAccent);
+  applyThemeTokens(font, shell().fontMono, shell().customAccent, shell().palette);
   persistPrefs({ fontUi: font });
 }
 
 export function setFontMono(font: string): void {
   update({ fontMono: font });
-  applyThemeTokens(shell().fontUi, font, shell().customAccent);
+  applyThemeTokens(shell().fontUi, font, shell().customAccent, shell().palette);
   persistPrefs({ fontMono: font });
 }
 
 export function setCustomAccent(accent: string): void {
   update({ customAccent: accent });
-  applyThemeTokens(shell().fontUi, shell().fontMono, accent);
+  applyThemeTokens(shell().fontUi, shell().fontMono, accent, shell().palette);
   persistPrefs({ customAccent: accent });
 }
 
@@ -652,8 +681,35 @@ export async function checkUpdate(): Promise<void> {
       const message = isEn
         ? `New version v${response.version} available (current v${version})`
         : `发现新版本 v${response.version}（当前 v${version}）`;
+      let online: {
+        version: string;
+        notes: string;
+        canInstall: boolean;
+        url: string;
+      } | null = null;
+      try {
+        const found = await checkForUpdate({ locale: isEn ? "en" : "zh-CN" });
+        if (found) {
+          online = {
+            version: found.version,
+            notes: found.notes ?? "",
+            canInstall: found.canInstall,
+            url: found.url,
+          };
+        }
+      } catch {
+        /* 开发运行或更新源不可达时回退为打开发布页 */
+      }
       update({
-        updateStatus: { status: "available", message, notes: response.notes ?? "" },
+        updateStatus: {
+          status: "available",
+          message,
+          notes: response.notes ?? "",
+          online,
+          installing: false,
+          progress: null,
+          installError: null,
+        },
       });
     } else if (response.status === "latest") {
       update({ updateStatus: { status: "latest", message: t("当前已是最新版本") } });
@@ -663,6 +719,73 @@ export async function checkUpdate(): Promise<void> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     update({ updateStatus: { status: "error", message } });
+  }
+}
+
+/** 通过 nsh/updater 下载并安装在线更新（下载进度回填弹窗，完成后自动重启）。 */
+export async function installOnlineUpdate(): Promise<void> {
+  const current = shell().updateStatus;
+  if (current.status !== "available" || !current.online?.canInstall) return;
+  update({ updateStatus: { ...current, installing: true, progress: 0, installError: null } });
+  try {
+    await downloadUpdate((progress) => {
+      const latest = shell().updateStatus;
+      if (latest.status === "available") {
+        const percent =
+          progress.total && progress.total > 0
+            ? Math.round((progress.received / progress.total) * 100)
+            : null;
+        update({ updateStatus: { ...latest, progress: percent } });
+      }
+    });
+    await installAndRestart();
+  } catch (error) {
+    const latest = shell().updateStatus;
+    if (latest.status === "available") {
+      update({
+        updateStatus: {
+          ...latest,
+          installing: false,
+          installError: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+}
+
+/** 通过 nsh/updater 下载更新并安排退出时安装（不打断当前工作）。 */
+export async function installOnlineOnQuit(): Promise<void> {
+  const current = shell().updateStatus;
+  if (current.status !== "available" || !current.online?.canInstall) return;
+  update({ updateStatus: { ...current, installing: true, progress: 0, installError: null } });
+  try {
+    await downloadUpdate((progress) => {
+      const latest = shell().updateStatus;
+      if (latest.status === "available") {
+        const percent =
+          progress.total && progress.total > 0
+            ? Math.round((progress.received / progress.total) * 100)
+            : null;
+        update({ updateStatus: { ...latest, progress: percent } });
+      }
+    });
+    await installOnQuit();
+    const latest = shell().updateStatus;
+    if (latest.status === "available") {
+      update({ updateStatus: { ...latest, installing: false, progress: 100, installError: null } });
+    }
+    toast("success", pick("已安排退出时安装更新", "Update installs when Qraft quits"));
+  } catch (error) {
+    const latest = shell().updateStatus;
+    if (latest.status === "available") {
+      update({
+        updateStatus: {
+          ...latest,
+          installing: false,
+          installError: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
   }
 }
 

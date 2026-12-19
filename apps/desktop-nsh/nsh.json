@@ -31,5 +31,8 @@
     "editor",
     "highlight",
     "math"
-  ]
+  ],
+  "updater": {
+    "github": "mecoren/qraft"
+  }
 }

@@ -10,6 +10,8 @@ import { AboutModal, SettingsModal } from "./settings-sections";
 import {
   checkUpdate,
   closeOverlay,
+  installOnlineOnQuit,
+  installOnlineUpdate,
   movePaletteCursor,
   moveSearchCursor,
   openOverlay,
@@ -544,8 +546,18 @@ function UpdateModal() {
   );
 }
 
+interface UpdateAvailableState {
+  message: string;
+  notes: string;
+  online: { version: string; notes: string; canInstall: boolean; url: string } | null;
+  installing: boolean;
+  progress: number | null;
+  installError: string | null;
+}
+
 function UpdateAvailable() {
-  const state = () => shell().updateStatus as { message: string; notes: string };
+  const state = () => shell().updateStatus as UpdateAvailableState;
+  const canInstall = () => state().online?.canInstall === true;
   return (
     <>
       <View class="flex-row items-center gap-2">
@@ -558,6 +570,44 @@ function UpdateAvailable() {
             <Text class="text-[12px] text-foreground">{state().notes}</Text>
           </Scroll>
         </View>
+      </If>
+      <If when={canInstall()}>
+        <View class="w-full flex-row items-center gap-2">
+          <Btn
+            variant="primary"
+            onPress={() => void installOnlineUpdate()}
+            disabled={state().installing}
+            class="h-7"
+            testID="update-install-online"
+          >
+            <Icon name="download" size={13} color="primary-foreground" />
+            <Text class="text-[12px] text-primary-foreground">
+              {state().installing
+                ? pick("下载中…", "Downloading…")
+                : pick("下载并安装", "Download & install")}
+            </Text>
+          </Btn>
+          <Btn
+            onPress={() => void installOnlineOnQuit()}
+            disabled={state().installing}
+            class="h-7"
+            testID="update-install-on-quit"
+          >
+            <Text class="text-[12px] text-secondary-foreground">
+              {pick("退出时安装", "Install on quit")}
+            </Text>
+          </Btn>
+          <If when={state().progress !== null}>
+            <Text class="text-[12px] font-mono text-muted-foreground" testID="update-progress">
+              {`${state().progress ?? 0}%`}
+            </Text>
+          </If>
+        </View>
+      </If>
+      <If when={state().installError !== null}>
+        <Text class="text-[12px] text-destructive" testID="update-install-error">
+          {state().installError ?? ""}
+        </Text>
       </If>
       <Btn
         onPress={() => void openUrl("https://github.com/mecoren/qraft/releases/latest")}
