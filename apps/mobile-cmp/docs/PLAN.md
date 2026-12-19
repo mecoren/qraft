@@ -4,6 +4,27 @@
 > 技术栈固定为 Compose Multiplatform + Miuix + SaltUI，不引入其它 UI 框架。
 > 仓库内无 Flutter 工程，视觉/交互基线取桌面端工具目录与 Salt Player / SaltUI 设计语言。
 
+## 1.4.0 迭代计划（2026-12-19）
+
+| 节点 | 交付物 | 验收条件 | 预估 | 状态 |
+| --- | --- | --- | --- | --- |
+| V0 基线与计划 | 分支 `feat/mobile-cmp-v1.4`；1.4.0 原子计划与账本；基线门禁 | 基线 `check.sh` 通过，计划落档 | 0.2h | ✅ |
+| V1 JSON 工作台 | JSON 修复引擎（代码围栏/注释/单引号/裸键/常量/尾逗号/缺逗号/未闭合括号/NDJSON）、可折叠树视图、键排序模式（字典/自然/长度/逆序）与错误定位 | 修复/树/排序单测全绿；Debug 编译通过 | 2h | ✅ |
+| V2 文本工具对齐 | 文本处理补齐 33 项变换 + 查找替换/模式提取/词频；列表比对模式与计数；重复检测子串/三种去重策略/TSV 导出 | 新增引擎单测全绿；UI 编译通过 | 2.5h | ✅ |
+| V3 转换器补齐 | Cron 6 字段秒级/时区/上次执行与字段标签；JSON-CSV 表头/类型推断/深展平；颜色 CSS 命名色与明暗色阶；IP 整数/十六进制/二进制/IPv4 映射 | 转换器单测全绿；Debug 编译通过 | 2.5h | ⬜ |
+| V4 媒体与文档 | 图片转换精确宽度/自定义背景色/批量；PNG 量化抖动；Markdown 文件导入导出 | 图片与 Markdown 单测、Debug 编译通过 | 2.5h | ⬜ |
+| V5 体验与性能 | 首页搜索/过滤缓存、占位分支清理、可访问性补强、编译告警收口 | `check.sh` 通过，无私货占位；无新增告警 | 1.5h | ⬜ |
+| V6 1.4.0 发布交付 | 版本 1.4.0/5；CHANGELOG 与应用内更新日志双语；README/PARITY/PERF/RELEASE/PLAN 同步；签名 APK/AAB；模拟器走查 | `check.sh` ×2、`release.sh`、`verify-release.sh` ×2、模拟器安装启动通过 | 2h | ⬜ |
+
+### 1.4.0 验收 Oracle
+
+- 全量 `testDebugUnitTest --rerun-tasks` 通过（目标 ≥110 项，新增项覆盖 V1–V4）。
+- `scripts/check.sh` 连续两次通过；`scripts/release.sh` 产出签名 1.4.0 APK/AAB；
+  `scripts/verify-release.sh` 连续两次通过；模拟器安装启动与主路径走查通过。
+- 无 TODO/FIXME/占位页；`docs/PARITY.md` 如实更新已收口与保留差异。
+- 每个节点独立提交并合并 `main`；不推送远端、不擅自打远端 tag。
+- 边界如实登记：仓库无 Flutter 工程，无法做 1:1 像素或同机 Flutter A/B；仅 Android 目标。
+
 ## 1.3.0 迭代计划（2026-12-19）
 
 | 节点 | 交付物 | 验收条件 | 预估 | 状态 |

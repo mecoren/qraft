@@ -2921,10 +2921,6 @@ name = "rune-alloc"
 version = "0.1.0"
 
 [[package]]
-name = "rune-brotli"
-version = "0.1.0"
-
-[[package]]
 name = "rune-codecs"
 version = "0.1.0"
 dependencies = [
@@ -3161,6 +3157,7 @@ dependencies = [
  "rune-markdown",
  "rune-mermaid",
  "rune-motion",
+ "rune-sha",
  "rune-svg",
  "rune-unicode",
  "wasm-bindgen",
@@ -3183,6 +3180,7 @@ dependencies = [
  "bytemuck",
  "libc",
  "rune-core",
+ "rune-dbus",
  "rune-gpu",
  "rune-image",
  "rune-media-surface",
@@ -3202,7 +3200,7 @@ dependencies = [
  "rune-image",
  "rune-objc",
  "rune-staging",
- "rune-wgsl",
+ "rune-wgsl-gpu",
  "rune-win32",
 ]
 
@@ -3271,7 +3269,7 @@ dependencies = [
  "rune-paint",
  "rune-present",
  "rune-staging",
- "rune-wgsl",
+ "rune-wgsl-gpu",
  "rune-win32",
  "web-sys",
 ]
@@ -3351,6 +3349,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-sha"
+version = "0.1.0"
+
+[[package]]
 name = "rune-shape"
 version = "0.0.1"
 dependencies = [
@@ -3427,7 +3429,6 @@ version = "0.0.1"
 dependencies = [
  "libc",
  "procwatch",
- "rune-brotli",
  "rune-core",
  "rune-font",
  "rune-objc",
@@ -3530,6 +3531,14 @@ version = "0.1.0"
 [[package]]
 name = "rune-wgsl"
 version = "0.0.1"
+
+[[package]]
+name = "rune-wgsl-gpu"
+version = "0.0.1"
+dependencies = [
+ "rune-gpu",
+ "rune-wgsl",
+]
 
 [[package]]
 name = "rune-win-com"

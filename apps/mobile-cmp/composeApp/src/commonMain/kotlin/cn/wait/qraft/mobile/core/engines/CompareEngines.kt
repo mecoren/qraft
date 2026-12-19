@@ -119,6 +119,15 @@ object DiffEngine {
     }
 }
 
+enum class ListCompareMode(val zh: String, val en: String) {
+    Intersection("交集", "Intersection"),
+    Union("并集", "Union"),
+    OnlyA("仅 A", "Only A"),
+    OnlyB("仅 B", "Only B"),
+}
+
+data class ListCountRow(val value: String, val count: Int)
+
 data class ListCompareResult(
     val onlyA: List<String>,
     val onlyB: List<String>,
@@ -126,6 +135,68 @@ data class ListCompareResult(
 )
 
 object ListComparer {
+    private data class ParsedList(
+        val order: List<String>,
+        val items: Map<String, String>,
+        val counts: Map<String, Int>,
+    )
+
+    private fun parse(text: String, ignoreCase: Boolean, trim: Boolean, keepEmpty: Boolean): ParsedList {
+        val order = mutableListOf<String>()
+        val items = LinkedHashMap<String, String>()
+        val counts = LinkedHashMap<String, Int>()
+        val lines = if (text.isEmpty()) emptyList() else text.replace("\r\n", "\n").split('\n')
+        lines.forEach { line ->
+            val raw = if (trim) line.trim() else line
+            if (raw.isEmpty() && !keepEmpty) return@forEach
+            val key = if (ignoreCase) raw.lowercase() else raw
+            if (key !in items) {
+                order.add(key)
+                items[key] = raw
+            }
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+        return ParsedList(order, items, counts)
+    }
+
+    /** 按模式输出交集/并集/单侧差集，并附带来源侧出现次数；大小写/首尾空白归一化后保留原始显示值。 */
+    fun compareWithCounts(
+        a: String,
+        b: String,
+        mode: ListCompareMode,
+        ignoreCase: Boolean = false,
+        trim: Boolean = true,
+        keepEmpty: Boolean = false,
+        sort: Boolean = false,
+    ): List<ListCountRow> {
+        val left = parse(a, ignoreCase, trim, keepEmpty)
+        val right = parse(b, ignoreCase, trim, keepEmpty)
+        val rows = when (mode) {
+            ListCompareMode.Intersection -> left.order
+                .filter { it in right.items }
+                .map { ListCountRow(left.items.getValue(it), left.counts.getValue(it)) }
+            ListCompareMode.Union -> {
+                val merged = LinkedHashMap<String, ListCountRow>()
+                left.order.forEach { key ->
+                    merged[key] = ListCountRow(left.items.getValue(key), left.counts.getValue(key))
+                }
+                right.order.forEach { key ->
+                    if (key !in merged) {
+                        merged[key] = ListCountRow(right.items.getValue(key), right.counts.getValue(key))
+                    }
+                }
+                merged.values.toList()
+            }
+            ListCompareMode.OnlyA -> left.order
+                .filter { it !in right.items }
+                .map { ListCountRow(left.items.getValue(it), left.counts.getValue(it)) }
+            ListCompareMode.OnlyB -> right.order
+                .filter { it !in left.items }
+                .map { ListCountRow(right.items.getValue(it), right.counts.getValue(it)) }
+        }
+        return if (sort) rows.sortedBy { it.value.lowercase() } else rows
+    }
+
     fun compare(
         a: String,
         b: String,
@@ -133,25 +204,22 @@ object ListComparer {
         trim: Boolean = true,
         keepEmpty: Boolean = false,
         sort: Boolean = false,
-    ): ListCompareResult {
-        fun parse(text: String): List<String> = text.lines()
-            .map { if (trim) it.trim() else it }
-            .filter { keepEmpty || it.isNotEmpty() }
-            .map { if (ignoreCase) it.lowercase() else it }
+    ): ListCompareResult = ListCompareResult(
+        onlyA = compareWithCounts(a, b, ListCompareMode.OnlyA, ignoreCase, trim, keepEmpty, sort).map { it.value },
+        onlyB = compareWithCounts(a, b, ListCompareMode.OnlyB, ignoreCase, trim, keepEmpty, sort).map { it.value },
+        common = compareWithCounts(a, b, ListCompareMode.Intersection, ignoreCase, trim, keepEmpty, sort).map { it.value },
+    )
+}
 
-        val listA = parse(a)
-        val listB = parse(b)
-        val setA = listA.toSet()
-        val setB = listB.toSet()
-        val onlyA = listA.filter { it !in setB }.distinct()
-        val onlyB = listB.filter { it !in setA }.distinct()
-        val common = listA.filter { it in setB }.distinct()
-        return ListCompareResult(
-            onlyA = if (sort) onlyA.sorted() else onlyA,
-            onlyB = if (sort) onlyB.sorted() else onlyB,
-            common = if (sort) common.sorted() else common,
-        )
-    }
+enum class DuplicateMatchMode(val zh: String, val en: String) {
+    Line("整行", "Whole line"),
+    Substring("子串", "Substring"),
+}
+
+enum class UnduplicateMode(val zh: String, val en: String) {
+    KeepFirst("保留首次出现", "Keep first"),
+    KeepLast("保留末次出现", "Keep last"),
+    RemoveAll("全部移除", "Remove all"),
 }
 
 data class DuplicateGroup(val line: String, val count: Int)
@@ -162,6 +230,8 @@ data class DuplicateResult(
     val duplicateLineCount: Int,
     val groups: List<DuplicateGroup>,
     val deduped: String,
+    val tableRows: List<DuplicateGroup> = emptyList(),
+    val orphanLines: Int = 0,
 )
 
 object DuplicateDetector {
@@ -170,31 +240,119 @@ object DuplicateDetector {
         ignoreCase: Boolean = false,
         trim: Boolean = true,
         keepFirst: Boolean = true,
+    ): DuplicateResult = analyzeDetailed(
+        text = text,
+        ignoreCase = ignoreCase,
+        trim = trim,
+        mode = DuplicateMatchMode.Line,
+        uniqMode = if (keepFirst) UnduplicateMode.KeepFirst else UnduplicateMode.KeepLast,
+    )
+
+    private fun substringCodePoints(text: String, offset: Int, length: Int): String {
+        val safeOffset = offset.coerceAtLeast(0)
+        if (length <= 0) return ""
+        val codePoints = ArrayList<Int>(text.length)
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            val cp = if (c.isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate()) {
+                0x10000 + ((c.code - 0xD800) shl 10) + (text[i + 1].code - 0xDC00)
+            } else {
+                c.code
+            }
+            codePoints.add(cp)
+            i += if (cp > 0xFFFF) 2 else 1
+        }
+        if (safeOffset >= codePoints.size) return ""
+        val end = (safeOffset + length).coerceAtMost(codePoints.size)
+        return buildString {
+            for (index in safeOffset until end) {
+                val cp = codePoints[index]
+                if (cp <= 0xFFFF) append(cp.toChar()) else {
+                    val v = cp - 0x10000
+                    append((0xD800 + (v shr 10)).toChar())
+                    append((0xDC00 + (v and 0x3FF)).toChar())
+                }
+            }
+        }
+    }
+
+    /**
+     * 整行/子串匹配 + 保留首次/保留末次/全部移除三种去重策略。
+     * 子串模式下无有效子串的行为 orphan，不参与重复统计且去重时始终保留。
+     */
+    fun analyzeDetailed(
+        text: String,
+        ignoreCase: Boolean = false,
+        trim: Boolean = true,
+        mode: DuplicateMatchMode = DuplicateMatchMode.Line,
+        offset: Int = 0,
+        length: Int = 1,
+        uniqMode: UnduplicateMode = UnduplicateMode.KeepFirst,
+        includeUnique: Boolean = false,
     ): DuplicateResult {
-        val lines = text.lines()
-        val keys = lines.map { line ->
+        val lines = if (text.isEmpty()) emptyList() else text.replace("\r\n", "\n").split('\n')
+        val grouped = LinkedHashMap<String, MutableList<Int>>()
+        val orphan = mutableListOf<Int>()
+
+        fun keyOf(line: String): String {
             var value = line
             if (trim) value = value.trim()
             if (ignoreCase) value = value.lowercase()
-            value
+            return if (mode == DuplicateMatchMode.Substring) {
+                substringCodePoints(value, offset, length)
+            } else {
+                value
+            }
         }
-        val counts = LinkedHashMap<String, Int>()
-        keys.forEach { counts[it] = (counts[it] ?: 0) + 1 }
-        val groups = counts.filter { it.value > 1 }
-            .map { DuplicateGroup(it.key, it.value) }
+
+        lines.forEachIndexed { index, line ->
+            val key = keyOf(line)
+            if (mode == DuplicateMatchMode.Substring && key.isEmpty()) {
+                orphan.add(index)
+                return@forEachIndexed
+            }
+            grouped.getOrPut(key) { mutableListOf() }.add(index)
+        }
+
+        val duplicates = grouped.entries
+            .filter { it.value.size > 1 }
+            .map { (key, indices) ->
+                DuplicateGroup(
+                    line = if (mode == DuplicateMatchMode.Substring) lines[indices.first()] else key,
+                    count = indices.size,
+                )
+            }
             .sortedByDescending { it.count }
-        val seen = HashSet<String>()
-        val deduped = if (keepFirst) {
-            lines.filterIndexed { index, _ -> seen.add(keys[index]) }
-        } else {
-            lines.indices.reversed().filter { seen.add(keys[it]) }.reversed().map { lines[it] }
+        val table = grouped.entries
+            .filter { includeUnique || it.value.size > 1 }
+            .map { (key, indices) ->
+                DuplicateGroup(
+                    line = if (mode == DuplicateMatchMode.Substring) lines[indices.first()] else key,
+                    count = indices.size,
+                )
+            }
+
+        val keep = mutableSetOf<Int>()
+        keep.addAll(orphan)
+        grouped.values.forEach { indices ->
+            when {
+                indices.size == 1 -> keep.add(indices.first())
+                uniqMode == UnduplicateMode.KeepFirst -> keep.add(indices.first())
+                uniqMode == UnduplicateMode.KeepLast -> keep.add(indices.last())
+                else -> Unit
+            }
         }
+        val deduped = lines.indices.filter { it in keep }.map { lines[it] }
+        val counted = grouped.values.sumOf { it.size }
         return DuplicateResult(
             totalLines = lines.size,
-            uniqueLines = counts.size,
-            duplicateLineCount = lines.size - counts.size,
-            groups = groups,
+            uniqueLines = grouped.size,
+            duplicateLineCount = counted - grouped.size,
+            groups = duplicates,
             deduped = deduped.joinToString("\n"),
+            tableRows = table,
+            orphanLines = orphan.size,
         )
     }
 }
