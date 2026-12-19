@@ -48,7 +48,7 @@ Qraft 桌面版，使用 [Rune](https://github.com/anomalyco/rune) + rune-kit �
 
 ## 构建
 
-Rune 为预发布框架，本包固定到上游 `dev` 的 `30689d802e2873342302161fa08f8f18938f2abb` 快照（2026-12-20 01:43 +1100，相对上轮 `e3e36f92` 共 297 提交）：`Cargo.toml`
+Rune 为预发布框架，本包固定到上游 `dev` 的 `a2c59a478a24bd14e40f8fa09a563a23b5135cd9` 快照（2026-12-20 04:59 +1100，相对上轮 `30689d802e` 共 20 提交）：`Cargo.toml`
 指向仓库同级的 `.refs/rune`，CI/新机器用 `scripts/fetch-rune-snapshot.sh` 按该 commit 浅克隆。
 新快照的 GPU/窗口/布局/SVG 已收归第一方 crate（无 vendored 依赖补丁），`Cargo.toml` 只保留
 `sqlformat` 本地补丁；`Cargo.lock` 与快照 `Cargo.lock` 指纹一起入档保证可复现。
