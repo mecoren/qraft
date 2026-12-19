@@ -58,6 +58,9 @@ bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / 温
 `scripts/gradle-env.sh` 会先验证 `JAVA_HOME` 是否 JDK 17+，不满足时自动回退到 PATH 上的 java；
 开发机 `JAVA_HOME` 指向 JDK 8 也不会阻断构建。
 
+多 ABI 分包（`-Pqraft.abiSplits=true`）与 AAB 互斥：`release.sh` 先以分包配置构建通用 + 4 个分 ABI APK，
+清理 R8 中间产物后再以默认配置执行 `bundleRelease` 生成 AAB。
+
 产物落在 `release/v<version>/`：
 
 - `Qraft-<version>-universal.apk`：签名通用 APK（含全 ABI），用于内测/侧载/灰度验证。

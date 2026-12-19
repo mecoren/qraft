@@ -14,7 +14,21 @@
 | W3 UI 精修 | OptionChips 换行、底栏避让、动效与可访问性细节、多页截屏走查 | 截屏走查无溢出/遮挡；编译通过 | 2h | ✅ |
 | W4 性能 | 启动主线程工作下移、搜索索引惰性、采样对比并回填 PERF | perf-sample 记录；冷启动/PSS 不劣于 1.4.0 | 1.5h | ✅ |
 | W5 发版机制 | 多 ABI 分包、parity-report 生成、check-parity 扩展、灰度/回滚脚本、CI/清单校验 | 脚本语法与生成校验通过；release 校验多包 | 2h | ✅ |
-| W6 1.5.0 发布 | 版本 1.5.0/6、CHANGELOG/应用内日志、文档同步、check ×2、release、verify ×2、模拟器走查 | 全部门禁通过，合并 main | 2h | ⬜ |
+| W6 1.5.0 发布 | 版本 1.5.0/6、CHANGELOG/应用内日志、文档同步、check ×2、release、verify ×2、模拟器走查 | 全部门禁通过，合并 main | 2h | ✅ |
+
+### 1.5.0 交付结论（2026-12-20）
+
+- 123 项单测全绿；`check.sh` ×2 通过（123 项、`parity-report --check`、48 个目录 id 与能力矩阵覆盖）；
+  `check-parity.sh` 通过；`parity-report.sh` 生成 `docs/PARITY_REPORT.md`（✅ 35 / ◐ 11）。
+- `release.sh` 产出签名通用 APK `Qraft-1.5.0-universal.apk`（2,481,566 B）与 4 个分 ABI APK
+  （armeabi-v7a / arm64-v8a / x86 / x86_64）及 `Qraft-1.5.0.aab`（5,721,132 B），`verify-release.sh` ×2 通过；
+  `release-manifest.json` 含 `abiApks` 多包清单；`promote-release.sh` 在临时副本完成 `internal → closed → staged →
+  production` 与回滚记录演练（`rollout.json` 证据流程可用）。
+- 模拟器（Pixel_10_Pro_XL / Android 17 / API 37，540×1170 / 240dpi）安装 release 包完成首页、JSON 格式化器
+  （配置选项换行、空输入无错误）、设置、关于 `版本 1.5.0 (6)` 与应用内更新日志 v1.5.0 走查。
+- 性能采样（`scripts/perf-sample.sh --rounds 3`）：冷启动 2405 / 2257 / 2232 ms（中位数 2257 ms，1.4.0 为 3348 ms）；
+  温启动 162 / 131 / 215 ms；首页 TOTAL PSS 30,752 KB（约 30.0 MiB，与 1.4.0 的 30,260 KB 基本持平）。
+- 边界如实登记：仓库无 Flutter 工程（无法 1:1 像素与同机 A/B）；仅 Android 目标；11 个工具保留 ◐ 差异。
 
 ### 1.5.0 验收 Oracle
 

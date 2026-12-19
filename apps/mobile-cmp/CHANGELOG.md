@@ -15,6 +15,10 @@
 - 文件与图片：文件夹分析器内容检索支持正则（非法正则明确报错）；PNG 量化新增 256 色（3-3-2）与 64 色（2-2-2）调色板档位；图片批量转换新增 ZIP 打包导出。
 - 发版与对标：新增 `scripts/parity-report.sh`（生成 `docs/PARITY_REPORT.md` 并接入 `check.sh` `--check`）、`scripts/promote-release.sh`（灰度/正式推进与回滚记录 `rollout.json`）；`release.sh` 产出通用 APK + 4 个分 ABI APK + AAB，`verify-release.sh` 校验多 ABI 原生库、签名、体积与清单；`perf-sample.sh` 增加温启动与冷启动中位数；CI 支持手动触发。
 
+### Fixed
+
+- 修复 JSON / XML / YAML / TOML / SQL 格式化器在空输入时展示错误提示的问题，空输入现在保持静默；JSON 配置区在窄屏下不再裁切隐藏选项。
+
 ### Changed
 
 - UI：`OptionChips` 由横向裁切滚动改为 `FlowRow` 自动换行，窄屏下配置选项全部可见；工具搜索索引改为首次搜索时惰性构建，降低冷启动主线程开销。

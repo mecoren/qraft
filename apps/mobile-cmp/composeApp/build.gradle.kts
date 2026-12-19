@@ -93,13 +93,16 @@ android {
         }
     }
 
-    // 多 ABI 分包：发布目录同时提供通用 APK 与按 ABI 拆分的精简 APK（AAB 由 bundleRelease 生成）。
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-            isUniversalApk = true
+    // 多 ABI 分包仅在 -Pqraft.abiSplits=true 时启用（release.sh 先构建分 ABI APK）；
+    // ABI splits 与 AAB 互斥，bundleRelease 使用默认关闭分包的配置单独构建。
+    if (providers.gradleProperty("qraft.abiSplits").orNull == "true") {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+                isUniversalApk = true
+            }
         }
     }
 

@@ -64,7 +64,9 @@ fun JsonFormatterToolScreen() {
     )
     val result = rememberComputation(70, input, mode, indent, sortMode, query) {
         runCatching {
-            when (mode) {
+            if (input.isBlank()) {
+                ""
+            } else when (mode) {
                 0 -> JsonTools.format(
                     input,
                     if (indent == 0) 2 else 4,
@@ -190,7 +192,9 @@ fun SqlFormatterToolScreen() {
     var input by remember { mutableStateOf("") }
     val dialects = listOf("standard", "mysql", "postgres")
     val output = rememberComputation(70, input, uppercase, indent, dialect) {
-        runCatching { SqlFormatter.format(input, uppercase, if (indent == 0) 2 else 4, dialects[dialect]) }
+        runCatching {
+            if (input.isBlank()) "" else SqlFormatter.format(input, uppercase, if (indent == 0) 2 else 4, dialects[dialect])
+        }
     }
     ToolConfig {
         ConfigLine(tr("选项", "Options")) {
@@ -226,7 +230,7 @@ fun XmlFormatterToolScreen() {
     var minify by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     val output = rememberComputation(70, input, minify) {
-        runCatching { if (minify) XmlFormatter.minify(input) else XmlFormatter.format(input) }
+        runCatching { if (input.isBlank()) "" else if (minify) XmlFormatter.minify(input) else XmlFormatter.format(input) }
     }
     ToolConfig {
         ConfigLine(tr("模式", "Mode")) {
@@ -260,7 +264,7 @@ fun YamlFormatterToolScreen() {
     var minify by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     val output = rememberComputation(70, input, minify) {
-        runCatching { if (minify) YamlFormatter.minify(input) else YamlFormatter.format(input) }
+        runCatching { if (input.isBlank()) "" else if (minify) YamlFormatter.minify(input) else YamlFormatter.format(input) }
     }
     ToolConfig {
         ConfigLine(tr("模式", "Mode")) {
@@ -294,7 +298,7 @@ fun TomlFormatterToolScreen() {
     var minify by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     val output = rememberComputation(70, input, minify) {
-        runCatching { if (minify) TomlFormatter.minify(input) else TomlFormatter.format(input) }
+        runCatching { if (input.isBlank()) "" else if (minify) TomlFormatter.minify(input) else TomlFormatter.format(input) }
     }
     ToolConfig {
         ConfigLine(tr("模式", "Mode")) {

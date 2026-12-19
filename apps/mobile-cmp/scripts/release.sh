@@ -32,8 +32,13 @@ echo "== 单元测试"
 echo "== Debug APK"
 "$GRADLE" :composeApp:assembleDebug --console=plain
 
-echo "== Release APK / AAB"
-"$GRADLE" :composeApp:assembleRelease :composeApp:bundleRelease --console=plain
+echo "== Release APK（通用 + 分 ABI）"
+"$GRADLE" :composeApp:assembleRelease -Pqraft.abiSplits=true --console=plain
+
+# ABI splits 与 AAB 互斥：避免上一次分 ABI 构建的 R8 中间产物干扰 bundleRelease。
+rm -rf "composeApp/build/intermediates/shrunk_resources_proto_format/release/minifyReleaseWithR8"
+echo "== Release AAB"
+"$GRADLE" :composeApp:bundleRelease --console=plain
 
 mkdir -p "$OUT"
 APK_DIR="composeApp/build/outputs/apk/release"
