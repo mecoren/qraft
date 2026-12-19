@@ -22,18 +22,30 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> Option<El
     let has_items = !dialog.items.is_empty();
     let confirm_clear = dialog.confirm_clear;
 
-    let mut list = col().w_full();
+    let mut list = col().w_full().gap(2.0);
     if dialog.items.is_empty() {
         list = list.child(
-            col().w_full().py(28.0).center().child(
-                rune::text(bi(
-                    lang,
-                    "暂无历史版本（保存覆盖后会自动记录）",
-                    "No history yet (saving over the file records versions)",
+            col()
+                .w_full()
+                .py(26.0)
+                .center()
+                .gap(8.0)
+                .child(ui::icon_box(
+                    &icons::Clock,
+                    32.0,
+                    16.0,
+                    theme.surface_2,
+                    theme.ink_3,
                 ))
-                .font(ui::small())
-                .color(theme.muted_foreground),
-            ),
+                .child(
+                    rune::text(bi(
+                        lang,
+                        "暂无历史版本（保存覆盖后会自动记录）",
+                        "No history yet (saving over the file records versions)",
+                    ))
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+                ),
         );
     } else {
         for (index, item) in dialog.items.iter().enumerate() {
@@ -83,6 +95,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> Option<El
     let list_scroll = col()
         .w_full()
         .max_h(260.0)
+        .padding(4.0)
         .scroll(ScrollSpec::default())
         .child(list)
         .scroll_bar_styled(ui::scroll_style(kit, theme))
@@ -129,10 +142,12 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> Option<El
     let clear = if clear_enabled {
         clear
             .cursor(rune::Cursor::Pointer)
-            .hover(theme.foreground.alpha(0.06))
+            .hover(ui::hover_fill(theme))
+            .press(ui::press_fill(theme))
+            .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
             .on_press(|app: &mut QraftApp| crate::tools::editor::request_clear_history(app))
     } else {
-        clear.opacity(0.5)
+        clear.opacity(0.45)
     };
 
     let cancel = dialog_button(
@@ -247,6 +262,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> Option<El
                         .center()
                         .radius(6.0)
                         .hover(theme.foreground.alpha(0.08))
+                        .press(theme.foreground.alpha(0.14))
                         .on_press(|app: &mut QraftApp| crate::tools::editor::close_history(app))
                         .child(glyph(&icons::X, 13.0, theme.muted_foreground)),
                 ),
@@ -287,6 +303,16 @@ fn dialog_button(
     } else {
         theme.foreground
     };
+    let hover = if primary_action {
+        fill.alpha(0.88)
+    } else {
+        ui::hover_fill(theme)
+    };
+    let press = if primary_action {
+        fill.alpha(0.78)
+    } else {
+        ui::press_fill(theme)
+    };
     let button = row()
         .key(key)
         .role("button")
@@ -300,11 +326,13 @@ fn dialog_button(
         .fill(fill)
         .child(rune::text(label).font(ui::small_medium()).color(ink));
     if disabled {
-        button.opacity(0.5)
+        button.opacity(0.45)
     } else {
         button
             .cursor(rune::Cursor::Pointer)
-            .hover(fill.alpha(0.85))
+            .hover(hover)
+            .press(press)
+            .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
             .on_press(on_press)
     }
 }

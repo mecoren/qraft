@@ -1,7 +1,7 @@
 //! 更新模态：展示版本、下载进度并启动官方安装包。
 
 use rune::{Curve, Cx, Easing, El, Transition, col, row};
-use rune_kit::{Kit, Progress};
+use rune_kit::{Kit, Progress, ScrollBar as _};
 
 use crate::app::QraftApp;
 use crate::catalog::icons;
@@ -77,7 +77,8 @@ pub fn render(
                 .w_full()
                 .max_h(140.0)
                 .radius(6.0)
-                .fill(theme.muted.alpha(0.4))
+                .fill(theme.muted.alpha(0.45))
+                .border(1.0, theme.border)
                 .padding(10.0)
                 .scroll(rune::ScrollSpec::default())
                 .child(
@@ -85,7 +86,8 @@ pub fn render(
                         .font(ui::small())
                         .color(theme.foreground)
                         .wrap(),
-                ),
+                )
+                .scroll_bar_styled(ui::scroll_style(kit, theme)),
         );
     }
 
@@ -352,6 +354,9 @@ fn releases_action(lang: Lang, theme: &Theme) -> El {
         .radius(6.0)
         .fill(theme.muted)
         .cursor(rune::Cursor::Pointer)
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .child(
             rune::text(bi(lang, "打开 Releases", "Open Releases"))
                 .font(ui::small_medium())
