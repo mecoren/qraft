@@ -610,6 +610,7 @@ impl QraftApp {
         self.page = page;
         self.overlay = None;
         self.titlebar_menu = None;
+        self.history_confirm = false;
         if page == Page::History {
             self.refresh_history();
         }
@@ -635,6 +636,7 @@ impl QraftApp {
     pub fn open_overlay(&mut self, overlay: Overlay) {
         self.overlay = Some(overlay);
         self.titlebar_menu = None;
+        self.history_confirm = false;
         self.palette_selected = if overlay == Overlay::Search {
             Some(0)
         } else {

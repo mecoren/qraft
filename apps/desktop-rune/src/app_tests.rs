@@ -1725,3 +1725,17 @@ fn history_clear_requires_second_confirmation() {
     assert_eq!(app.history_rows.len(), 0);
     assert!(!app.history_confirm);
 }
+
+#[test]
+fn leaving_history_or_opening_overlay_resets_clear_confirmation() {
+    let mut app = app::QraftApp {
+        history_confirm: true,
+        ..app::QraftApp::default()
+    };
+    app.open_page(app::Page::Welcome);
+    assert!(!app.history_confirm);
+
+    app.history_confirm = true;
+    app.open_overlay(app::Overlay::Settings);
+    assert!(!app.history_confirm);
+}
