@@ -10,56 +10,52 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 
-/** JSON 数组 ↔ CSV / 表格，遵循 RFC 4180。 */
+/** JSON 数组 ↔ CSV / 表格，遵循 RFC 4180，支持表头、类型推断与深展平。 */
 object JsonCsvEngine {
-    private val compact = Json
-
-    fun jsonToCsv(jsonText: String, delimiter: Char = ','): String {
-        val rows = tableRows(jsonText)
-        return CsvCodec.write(rows, delimiter)
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    private val pretty = Json {
+        prettyPrint = true
+        prettyPrintIndent = "  "
     }
 
-    fun csvToJson(csvText: String, delimiter: Char = ','): String {
+    /** JSON → CSV：数组元素展平后取键并集；[deepFlatten] 时嵌套对象展开为点路径键。 */
+    fun jsonToCsv(jsonText: String, delimiter: Char = ',', deepFlatten: Boolean = false): String {
+        val rows = buildRows(jsonText, deepFlatten)
+        return if (rows.isEmpty()) "" else CsvCodec.write(rows, delimiter)
+    }
+
+    /** CSV → JSON：默认首行为表头；[header] 为 false 时输出二维数组；默认沿用移动端既有行为开启推断。 */
+    fun csvToJson(csvText: String, delimiter: Char = ',', header: Boolean = true, infer: Boolean = true): String {
         val rows = CsvCodec.parse(csvText, delimiter)
         require(rows.isNotEmpty()) { "CSV 为空" }
-        val header = rows.first()
-        val data = rows.drop(1)
-        val array = buildJsonArray {
-            data.forEach { row ->
-                add(
-                    buildJsonObject {
-                        header.forEachIndexed { index, key ->
-                            val raw = row.getOrNull(index).orEmpty()
-                            put(key, infer(raw))
-                        }
-                    },
-                )
+        val result: JsonElement = if (!header) {
+            buildJsonArray {
+                rows.forEach { row ->
+                    add(buildJsonArray { row.forEach { cell -> add(JsonPrimitive(cell)) } })
+                }
+            }
+        } else {
+            val head = rows.first()
+            val data = rows.drop(1)
+            buildJsonArray {
+                data.forEach { row ->
+                    add(
+                        buildJsonObject {
+                            head.forEachIndexed { index, key ->
+                                val raw = row.getOrNull(index).orEmpty()
+                                put(key, if (infer) inferValue(raw) else JsonPrimitive(raw))
+                            }
+                        },
+                    )
+                }
             }
         }
-        return Json { prettyPrint = true; prettyPrintIndent = "  " }
-            .encodeToString(JsonElement.serializer(), array)
+        return pretty.encodeToString(JsonElement.serializer(), result)
     }
 
     fun tableRows(jsonText: String): List<List<String>> {
-        val root = JsonTools.parse(jsonText)
-        val array = when (root) {
-            is JsonArray -> root
-            is JsonObject -> JsonArray(listOf(root))
-            else -> error("JSON 根节点必须是数组或对象")
-        }
-        require(array.isNotEmpty()) { "JSON 数组为空" }
-        require(array.all { it is JsonObject }) { "数组元素必须是对象" }
-        val keys = LinkedHashSet<String>()
-        array.forEach { element ->
-            (element as JsonObject).keys.forEach { keys.add(it) }
-        }
-        val header = keys.toList()
-        val rows = mutableListOf<List<String>>()
-        rows.add(header)
-        array.forEach { element ->
-            val obj = element as JsonObject
-            rows.add(header.map { key -> stringify(obj[key]) })
-        }
+        val rows = buildRows(jsonText, deepFlatten = false)
+        require(rows.isNotEmpty()) { "JSON 数组为空" }
         return rows
     }
 
@@ -76,22 +72,60 @@ object JsonCsvEngine {
         }
     }
 
-    private fun infer(raw: String): JsonElement {
+    private fun buildRows(jsonText: String, deepFlatten: Boolean): List<List<String>> {
+        val root = JsonTools.parse(jsonText)
+        val items: List<JsonObject> = when (root) {
+            is JsonArray -> root.map { element ->
+                element as? JsonObject ?: error("数组元素必须是对象")
+            }
+            is JsonObject -> listOf(root)
+            else -> error("JSON 根节点必须是数组或对象")
+        }
+        if (items.isEmpty()) return emptyList()
+        val flattened = items.map { flattenObject(it, deepFlatten) }
+        val header = LinkedHashSet<String>()
+        flattened.forEach { entry -> header.addAll(entry.keys) }
+        val columns = header.toList()
+        val rows = mutableListOf<List<String>>()
+        rows.add(columns)
+        flattened.forEach { entry ->
+            rows.add(columns.map { key -> entry[key].orEmpty() })
+        }
+        return rows
+    }
+
+    private fun flattenObject(obj: JsonObject, deep: Boolean): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        fun walk(current: JsonObject, prefix: String) {
+            current.forEach { (key, value) ->
+                val path = if (prefix.isEmpty()) key else "$prefix.$key"
+                if (deep && value is JsonObject) {
+                    walk(value, path)
+                } else {
+                    out[path] = stringifyValue(value)
+                }
+            }
+        }
+        walk(obj, "")
+        return out
+    }
+
+    private fun stringifyValue(element: JsonElement?): String = when (element) {
+        null, JsonNull -> ""
+        is JsonPrimitive -> element.contentOrNull ?: element.toString()
+        else -> element.toString()
+    }
+
+    private fun inferValue(raw: String): JsonElement {
         val value = raw.trim()
         return when {
             value.isEmpty() -> JsonNull
             value.equals("null", true) -> JsonNull
             value.equals("true", true) -> JsonPrimitive(true)
             value.equals("false", true) -> JsonPrimitive(false)
-            value.toLongOrNull() != null -> JsonPrimitive(value.toLong())
-            value.toDoubleOrNull() != null -> JsonPrimitive(value.toDouble())
+            Regex("^-?\\d{1,15}$").matches(value) -> JsonPrimitive(value.toLong())
+            Regex("^-?(\\d+\\.\\d*|\\.\\d+)([eE][+-]?\\d+)?$").matches(value) -> JsonPrimitive(value.toDouble())
             else -> JsonPrimitive(raw)
         }
-    }
-
-    private fun stringify(element: JsonElement?): String = when (element) {
-        null, JsonNull -> ""
-        is JsonPrimitive -> element.contentOrNull ?: element.toString()
-        else -> element.toString()
     }
 }
