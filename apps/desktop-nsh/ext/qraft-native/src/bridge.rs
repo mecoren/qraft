@@ -207,7 +207,21 @@ async fn run_backend(
     match rx.await {
         Ok(Ok(output)) => {
             let alerts: Vec<String> = output.alerts.iter().map(|a| a.message.clone()).collect();
-            let extra = merge_alerts(output.extra.unwrap_or(Value::Null), alerts.clone());
+            let mut extra = merge_alerts(output.extra.unwrap_or(Value::Null), alerts.clone());
+            if let Some(meta) = output.meta {
+                let meta_json = json!({
+                    "durationMs": meta.duration_ms,
+                    "inputBytes": meta.input_bytes,
+                    "outputBytes": meta.output_bytes,
+                });
+                extra = match extra {
+                    Value::Object(mut map) => {
+                        map.insert("meta".to_owned(), meta_json);
+                        Value::Object(map)
+                    }
+                    other => json!({ "meta": meta_json, "value": other }),
+                };
+            }
             Ok(RunOutcome {
                 text: output.text,
                 extra,

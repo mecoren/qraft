@@ -34,6 +34,13 @@ import { Btn, Icon, SmallField, Toggle } from "./ui";
 import { Base64View, CertificateView, HashView, PublicKeyView } from "./views/codecs";
 import { ColorView, CronView, IpParserView, JwtView, OtpView, TimestampView } from "./views/converters";
 import {
+  SqlFormatterView,
+  TomlFormatterView,
+  XmlFormatterView,
+  XmlXsdTesterView,
+  YamlFormatterView,
+} from "./views/formatters";
+import {
   DuplicateView,
   FolderAnalyzerView,
   JsonCsvView,
@@ -87,6 +94,16 @@ export function ToolView(props: { toolId: string }) {
       return <TextCompareView entry={entry} />;
     case "json_formatter":
       return <JsonFormatterView entry={entry} />;
+    case "xml_formatter":
+      return <XmlFormatterView entry={entry} />;
+    case "yaml_formatter":
+      return <YamlFormatterView entry={entry} />;
+    case "toml_formatter":
+      return <TomlFormatterView entry={entry} />;
+    case "sql_formatter":
+      return <SqlFormatterView entry={entry} />;
+    case "xml_xsd_tester":
+      return <XmlXsdTesterView entry={entry} />;
     case "timestamp_converter":
       return <TimestampView entry={entry} />;
     case "color_converter":
@@ -307,6 +324,7 @@ function OptionControl(props: { id: string; option: OptionSpec; value: () => str
   if (option.kind === "password") {
     return (
       <SmallField
+        masked
         value={props.value()}
         onChange={(next) => setParam(props.id, option.key, next)}
         placeholder={option.placeholder ? t(option.placeholder) : undefined}
