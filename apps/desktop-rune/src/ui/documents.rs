@@ -3249,6 +3249,8 @@ fn markdown_preview_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang
             .child(
                 col().w_full().padding(18.0).child(
                     Markdown::new(crate::logic::html::inline_html_to_markdown(&markdown_text))
+                        .key("markdown-preview")
+                        .windowed(true)
                         .selectable(true)
                         .scroll_wide(true)
                         .style(rune_kit::MarkdownStyle::from_kit(&preview_kit))

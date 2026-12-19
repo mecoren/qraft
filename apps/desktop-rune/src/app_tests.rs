@@ -1759,6 +1759,71 @@ fn markdown_workspace_tabs_outline_and_modes_render() {
 }
 
 #[test]
+fn markdown_preview_virtualizes_long_documents() {
+    use std::fmt::Write as _;
+
+    let dir = std::env::temp_dir().join(format!(
+        "qraft-rune-markdown-virtual-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.update(|state, _| state.open_tool("markdown_editor"));
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        let mut text = String::new();
+        for index in 0..80 {
+            let _ = writeln!(
+                text,
+                "## Section {index}\n\nParagraph {index} with body text.\n"
+            );
+        }
+        state.tool_state("markdown_editor").input = rune::TextEdit::new(text);
+        crate::tools::documents::set_markdown_view_mode(
+            state,
+            crate::tools::documents::MarkdownViewMode::Preview,
+        );
+    });
+    runtime.frame(0.0);
+
+    let elements = runtime.elements();
+    let vblocks = elements
+        .iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some("vblocks"))
+        .expect("long markdown preview should mount windowed blocks");
+    let prefix = format!("{}/", vblocks.path);
+    let mounted: Vec<&str> = elements
+        .iter()
+        .filter_map(|el| {
+            if el.exiting {
+                return None;
+            }
+            let rest = el.path.strip_prefix(&prefix)?;
+            (!rest.contains('/')).then_some(rest)
+        })
+        .collect();
+    assert!(!mounted.is_empty(), "first visible blocks should mount");
+    assert!(
+        mounted.len() < 40,
+        "only visible blocks plus overscan should mount: {}",
+        mounted.len()
+    );
+    assert!(
+        !mounted.contains(&"b159"),
+        "tail block should stay unmounted: {mounted:?}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn markdown_workspace_keyboard_shortcuts() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-markdown-keys-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
