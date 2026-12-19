@@ -423,17 +423,18 @@ fun FolderAnalyzerToolScreenImpl(strings: Strings) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var searchInContent by remember { mutableStateOf(false) }
+    var regexSearch by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<FolderReport?>(null) }
     var loading by remember { mutableStateOf(false) }
     var treeUri by remember { mutableStateOf<Uri?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) treeUri = uri
     }
-    LaunchedEffect(treeUri, query, searchInContent) {
+    LaunchedEffect(treeUri, query, searchInContent, regexSearch) {
         val uri = treeUri ?: return@LaunchedEffect
         loading = true
         delay(250)
-        report = withContext(Dispatchers.IO) { analyzeFolder(context, uri, query, searchInContent) }
+        report = withContext(Dispatchers.IO) { analyzeFolder(context, uri, query, searchInContent, regexSearch) }
         loading = false
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter)) {
@@ -452,6 +453,13 @@ fun FolderAnalyzerToolScreenImpl(strings: Strings) {
             checked = searchInContent,
             onChange = { searchInContent = it },
         )
+        if (searchInContent) {
+            ToggleLine(
+                label = strings.t("正则搜索", "Regex search"),
+                checked = regexSearch,
+                onChange = { regexSearch = it },
+            )
+        }
         if (loading) {
             Text(strings.t("分析中…", "Analyzing…"), fontSize = 12.sp, color = Linear.Ink2)
         }
@@ -481,7 +489,21 @@ fun FolderAnalyzerToolScreenImpl(strings: Strings) {
     }
 }
 
-private fun analyzeFolder(context: Context, uri: Uri, query: String, searchInContent: Boolean): FolderReport {
+private fun analyzeFolder(
+    context: Context,
+    uri: Uri,
+    query: String,
+    searchInContent: Boolean,
+    regexSearch: Boolean = false,
+): FolderReport {
+    if (searchInContent && regexSearch && query.isNotBlank()) {
+        runCatching { Regex(query) }.onFailure {
+            return FolderReport(
+                0, 0, 0, 0, 0, emptyList(), emptyList(), emptyList(), false,
+                "正则表达式无效：${it.message ?: query}",
+            )
+        }
+    }
     val root = DocumentFile.fromTreeUri(context, uri) ?: return FolderReport(0, 0, 0, 0, 0, emptyList(), emptyList(), emptyList(), false, "无法打开文件夹")
     var files = 0
     var folders = 0
@@ -525,7 +547,7 @@ private fun analyzeFolder(context: Context, uri: Uri, query: String, searchInCon
                             lines += text.lines().size
                             words += Regex("\\S+").findAll(text).count()
                             if (searchInContent && query.isNotBlank() && contentHits.size < 100) {
-                                FolderContentSearch.find(text, query, 100 - contentHits.size).forEach { hit ->
+                                FolderContentSearch.find(text, query, 100 - contentHits.size, regexSearch).forEach { hit ->
                                     contentHits.add("$path:${hit.line}: ${hit.text}")
                                 }
                             }

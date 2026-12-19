@@ -44,6 +44,8 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 import java.io.ByteArrayOutputStream
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.math.roundToInt
 
 /** 解码图片并应用 EXIF 方向；未显式允许时不降采样，避免“无损”处理悄悄改变尺寸。 */
@@ -186,6 +188,29 @@ private fun formatBytes(size: Int): String = when {
     else -> "$size B"
 }
 
+/** 把批量转换结果打包为 ZIP（仅包含转换成功的条目，重名自动追加序号）。 */
+private fun buildBatchZip(files: List<PickedFile>, results: List<BatchConvertResult>, formats: List<String>): ByteArray {
+    val out = ByteArrayOutputStream()
+    ZipOutputStream(out).use { zip ->
+        val used = mutableSetOf<String>()
+        files.forEachIndexed { index, file ->
+            val result = results.getOrNull(index) ?: return@forEachIndexed
+            val bytes = result.output ?: return@forEachIndexed
+            val base = file.name.substringBeforeLast('.', "image")
+            val ext = formats.getOrNull(result.format)?.lowercase() ?: "png"
+            var name = "$base.$ext"
+            var suffix = 2
+            while (!used.add(name)) {
+                name = "$base-${suffix++}.$ext"
+            }
+            zip.putNextEntry(ZipEntry(name))
+            zip.write(bytes)
+            zip.closeEntry()
+        }
+    }
+    return out.toByteArray()
+}
+
 @Composable
 fun ImageConverterToolScreenImpl(strings: Strings) {
     var picked by remember { mutableStateOf<PickedFile?>(null) }
@@ -311,6 +336,17 @@ fun ImageConverterToolScreenImpl(strings: Strings) {
                         batchResults = emptyList()
                         message = null
                     })
+                    if (batchResults.any { it.output != null }) {
+                        ActionChip(text = strings.t("导出 ZIP", "Export ZIP"), onClick = {
+                            scope.launch {
+                                val zip = withContext(Dispatchers.IO) {
+                                    runCatching { buildBatchZip(batchFiles, batchResults, formats) }
+                                }
+                                zip.onSuccess { saver.save("qraft-batch-${batchFiles.size}.zip", "application/zip", it) }
+                                    .onFailure { error = it.message ?: strings.t("打包失败", "Packaging failed") }
+                            }
+                        })
+                    }
                 }
                 Spacer(Modifier.height(4.dp))
                 batchFiles.forEachIndexed { index, file ->
@@ -556,6 +592,7 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var lossy by remember { mutableStateOf(false) }
     var dither by remember { mutableStateOf(false) }
+    var palette by remember { mutableStateOf(0) }
     var output by remember { mutableStateOf<ByteArray?>(null) }
     var outputDim by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -592,8 +629,8 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
             Spacer(Modifier.height(10.dp))
             InfoCard(
                 strings.t(
-                    "自适应滤波 + Deflate 9 无损重编码，或 3-3-2 调色板量化（可选 Floyd–Steinberg 抖动）；展示压缩前后体积与分辨率。",
-                    "Adaptive-filter + Deflate 9 lossless re-encode, or 3-3-2 palette quantization with optional Floyd–Steinberg dithering, with before/after sizes and dimensions.",
+                    "自适应滤波 + Deflate 9 无损重编码，或 3-3-2 / 2-2-2 均匀调色板量化（可选 Floyd–Steinberg 抖动）；展示压缩前后体积与分辨率。",
+                    "Adaptive-filter + Deflate 9 lossless re-encode, or 3-3-2 / 2-2-2 palette quantization with optional Floyd–Steinberg dithering, with before/after sizes and dimensions.",
                 ),
             )
         }
@@ -623,6 +660,18 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
                     )
                 }
                 if (lossy) {
+                    ConfigLine(strings.t("调色板", "Palette")) {
+                        OptionChips(
+                            listOf(strings.t("256 色 (3-3-2)", "256 colors (3-3-2)"), strings.t("64 色 (2-2-2)", "64 colors (2-2-2)")),
+                            palette,
+                            onSelect = {
+                                palette = it
+                                output = null
+                                outputDim = null
+                                message = null
+                            },
+                        )
+                    }
                     ConfigLine(strings.t("量化", "Quantize")) {
                         ToggleLine(strings.t("误差扩散抖动（Floyd–Steinberg）", "Error-diffusion dithering (Floyd–Steinberg)"), dither) {
                             dither = it
@@ -642,13 +691,14 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
                         message = null
                         val useLossy = lossy
                         val useDither = dither
+                        val usePalette = palette
                         scope.launch {
                             val result = withContext(Dispatchers.Default) {
                                 runCatching {
                                     val pixels = IntArray(image.width * image.height)
                                     image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
                                     val encodedPixels = if (useLossy) {
-                                        PngOptimizer.quantize(pixels, image.width, image.height, useDither)
+                                        PngOptimizer.quantize(pixels, image.width, image.height, useDither, usePalette)
                                     } else {
                                         pixels
                                     }
@@ -694,8 +744,10 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
                         strings.t("尺寸", "Dimensions") to if (dim != null) "${dim.first}×${dim.second}" else "—",
                         strings.t("模式", "Mode") to when {
                             !lossy -> strings.t("无损", "Lossless")
-                            dither -> strings.t("有损量化 + 抖动", "Lossy quantize + dither")
-                            else -> strings.t("有损量化", "Lossy quantize")
+                            else -> {
+                                val quant = if (palette == 1) strings.t("64 色量化", "64-color quantize") else strings.t("256 色量化", "256-color quantize")
+                                if (dither) quant + strings.t(" + 抖动", " + dither") else quant
+                            }
                         },
                     ),
                 )

@@ -95,18 +95,21 @@ object PngOptimizer {
     }
 
     /**
-     * 3-3-2 位均匀调色板量化；[dither] 为 true 时使用 Floyd–Steinberg 误差扩散，
-     * 保留透明通道。输入/输出均为 ARGB_8888 像素数组。
+     * 均匀调色板量化；[profile] 0 = 3-3-2（256 色），1 = 2-2-2（64 色）。
+     * [dither] 为 true 时使用 Floyd–Steinberg 误差扩散，保留透明通道。输入/输出均为 ARGB_8888 像素数组。
      */
-    fun quantize(argb: IntArray, width: Int, height: Int, dither: Boolean = false): IntArray {
+    fun quantize(argb: IntArray, width: Int, height: Int, dither: Boolean = false, profile: Int = 0): IntArray {
         require(width > 0 && height > 0) { "图片尺寸无效" }
         require(argb.size >= width * height) { "像素数量不足" }
+        require(profile == 0 || profile == 1) { "不支持的调色板档位：$profile" }
+        val rBits = if (profile == 1) 2 else 3
+        val gBits = if (profile == 1) 2 else 3
         val out = IntArray(width * height)
         if (!dither) {
             for (i in 0 until width * height) {
                 val c = argb[i]
-                val r = quantizeBits((c shr 16) and 0xFF, 3)
-                val g = quantizeBits((c shr 8) and 0xFF, 3)
+                val r = quantizeBits((c shr 16) and 0xFF, rBits)
+                val g = quantizeBits((c shr 8) and 0xFF, gBits)
                 val b = quantizeBits(c and 0xFF, 2)
                 out[i] = (c and -0x1000000) or (r shl 16) or (g shl 8) or b
             }
@@ -124,8 +127,8 @@ object PngOptimizer {
                 val r = ((c shr 16) and 0xFF) + curR[x + 1]
                 val g = ((c shr 8) and 0xFF) + curG[x + 1]
                 val b = (c and 0xFF) + curB[x + 1]
-                val qr = quantizeBitsFloat(r, 3)
-                val qg = quantizeBitsFloat(g, 3)
+                val qr = quantizeBitsFloat(r, rBits)
+                val qg = quantizeBitsFloat(g, gBits)
                 val qb = quantizeBitsFloat(b, 2)
                 out[y * width + x] = (c and -0x1000000) or (qr shl 16) or (qg shl 8) or qb
                 val er = r - qr

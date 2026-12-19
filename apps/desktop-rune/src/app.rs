@@ -2283,6 +2283,8 @@ pub fn view(app: &QraftApp, cx: &mut Cx<QraftApp>) -> El {
     // 悬浮提示：Tauri TooltipContent / GPUI tooltip() 同口径（420px 换行）。
     cx.help_look(crate::ui::help_look(&current.theme));
     let (theme, kit) = (&current.theme, &current.kit);
+    // 窗控符号显式跟随当前主题前景色：headless 场景与系统配色切换时也与自绘标题栏一致。
+    cx.caption_color(theme.foreground);
     let (width, height) = cx.window_size();
     stage_trace("theme", &mut stage);
 

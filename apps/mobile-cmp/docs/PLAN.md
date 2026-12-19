@@ -4,6 +4,27 @@
 > 技术栈固定为 Compose Multiplatform + Miuix + SaltUI，不引入其它 UI 框架。
 > 仓库内无 Flutter 工程，视觉/交互基线取桌面端工具目录与 Salt Player / SaltUI 设计语言。
 
+## 1.5.0 迭代计划（2026-12-20）
+
+| 节点 | 交付物 | 验收条件 | 预估 | 状态 |
+| --- | --- | --- | --- | --- |
+| W0 基线与计划 | 分支 `feat/mobile-cmp-v1.5`；1.5.0 原子计划与账本；1.4.0 基线并入 main | 计划落档；基线 `check.sh` 通过 | 0.2h | ✅ |
+| W1 功能收口 A | HMAC 输出格式、OTP SHA-256/512、JWT RS/ES 签名校验、正则代码生成、HTML 全 ASCII、进制位宽补码、时区扩充、BLAKE3 | 新增单测全绿；Debug 编译通过 | 3h | ⬜ |
+| W2 功能收口 B | JSON 多格式提示/JMESPath、SQL 方言、文件夹内容正则、PNG 调色板档位、图片批量 ZIP 导出、Office 导出、Base64/GZip 文件、YAML/TOML 校验 | 新增单测全绿；Debug 编译通过 | 3.5h | ⬜ |
+| W3 UI 精修 | OptionChips 换行、底栏避让、动效与可访问性细节、多页截屏走查 | 截屏走查无溢出/遮挡；编译通过 | 2h | ⬜ |
+| W4 性能 | 启动主线程工作下移、搜索索引惰性、采样对比并回填 PERF | perf-sample 记录；冷启动/PSS 不劣于 1.4.0 | 1.5h | ⬜ |
+| W5 发版机制 | 多 ABI 分包、parity-report 生成、check-parity 扩展、灰度/回滚脚本、CI/清单校验 | 脚本语法与生成校验通过；release 校验多包 | 2h | ⬜ |
+| W6 1.5.0 发布 | 版本 1.5.0/6、CHANGELOG/应用内日志、文档同步、check ×2、release、verify ×2、模拟器走查 | 全部门禁通过，合并 main | 2h | ⬜ |
+
+### 1.5.0 验收 Oracle
+
+- `testDebugUnitTest --rerun-tasks` 全绿（≥130 项），新增 W1/W2 引擎单测。
+- `check.sh` ×2、`check-parity.sh`（含报告生成）、`parity-report` 校验通过；`release.sh` 产出签名 APK（universal + 分 ABI）与 AAB，
+  `verify-release.sh` ×2 通过。
+- 模拟器安装 release 包走查首页/搜索/JSON/转换器/设置/关于/更新日志，截屏无溢出或遮挡。
+- 性能采样回填 `docs/PERF.md`，冷启动与 PSS 不劣于 1.4.0。
+- 每个节点独立提交并合并 `main`；边界如实登记（无 Flutter 工程、仅 Android 目标）。
+
 ## 1.4.0 迭代计划（2026-12-19）
 
 | 节点 | 交付物 | 验收条件 | 预估 | 状态 |

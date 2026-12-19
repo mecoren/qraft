@@ -127,10 +127,51 @@ object JsonTools {
 
     fun unescape(text: String): String = TextCodec.jsonUnescape(text)
 
-    /** 支持 $.a.b、$['a']、$[0]、$[*]、$..key、$[1:4:2] 与 [?(...)] 轻量过滤的 JSONPath。 */
-    fun query(root: JsonElement, path: String): List<JsonElement> {
+    /** 允许省略 `$` 的 JMESPath 风格路径（如 `items[0].name`），内部转为等价 JSONPath。 */
+    fun normalizeQuery(path: String): String {
         val trimmed = path.trim()
-        require(trimmed.startsWith("$")) { "JSONPath 需以 $ 开头" }
+        require(trimmed.isNotEmpty()) { "查询表达式不能为空" }
+        return when {
+            trimmed.startsWith("$") -> trimmed
+            trimmed.startsWith("[") -> "$$trimmed"
+            else -> "$.$trimmed"
+        }
+    }
+
+    /** 粗粒度输入格式嗅探，用于在 JSON 工具中提示非 JSON 输入；不替代严格解析。 */
+    fun sniffFormat(text: String): String {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return "empty"
+        if (trimmed.startsWith("<") && trimmed.contains('>')) return "xml"
+        val looksJson = (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+            (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+            trimmed.startsWith("\"")
+        if (looksJson && runCatching { parse(trimmed) }.isSuccess) return "json"
+        val lines = trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.size >= 2 && lines.all { it.startsWith("{") && it.endsWith("}") } &&
+            lines.all { runCatching { parse(it) }.isSuccess }
+        ) {
+            return "ndjson"
+        }
+        if (looksJson) return "json"
+        if (lines.any { it.startsWith("[") && it.endsWith("]") } &&
+            lines.any { Regex("^[\\w.-]+\\s*=").containsMatchIn(it) }
+        ) {
+            return "toml"
+        }
+        for (delimiter in listOf(',', '\t', ';')) {
+            if (lines.size >= 2 && lines.all { it.contains(delimiter) }) {
+                val counts = lines.map { row -> row.count { it == delimiter } }
+                if (counts.distinct().size == 1) return if (delimiter == '\t') "tsv" else "csv"
+            }
+        }
+        if (lines.any { Regex("^[\\w.-]+\\s*:\\s").containsMatchIn(it) || it.startsWith("- ") }) return "yaml"
+        return "text"
+    }
+
+    /** 支持 $.a.b、$['a']、$[0]、$[*]、$..key、$[1:4:2] 与 [?(...)] 轻量过滤的 JSONPath，兼容省略 `$` 的 JMESPath 路径。 */
+    fun query(root: JsonElement, path: String): List<JsonElement> {
+        val trimmed = normalizeQuery(path)
         var current = listOf(root)
         var i = 1
         while (i < trimmed.length) {
@@ -460,6 +501,19 @@ object SqlFormatter {
         "CASE", "WHEN", "THEN", "ELSE", "END", "UNION", "ALL", "DISTINCT", "WITH", "RECURSIVE",
         "PRIMARY", "KEY", "FOREIGN", "REFERENCES", "DEFAULT", "CONSTRAINT", "ASC", "DESC",
     )
+    private val dialectKeywords = mapOf(
+        "mysql" to setOf(
+            "AUTO_INCREMENT", "ENGINE", "CHARSET", "COLLATE", "UNSIGNED", "ZEROFILL", "REPLACE",
+            "STRAIGHT_JOIN", "SQL_CALC_FOUND_ROWS", "FORCE", "IGNORE", "DUPLICATE", "LOCK",
+            "UNLOCK", "SHOW", "DESCRIBE", "EXPLAIN", "DATABASES", "FULLTEXT", "SPATIAL",
+        ),
+        "postgres" to setOf(
+            "RETURNING", "ILIKE", "SIMILAR", "CONFLICT", "DO", "NOTHING", "LATERAL", "MATERIALIZED",
+            "SERIAL", "BIGSERIAL", "SMALLSERIAL", "JSONB", "UUID", "ARRAY", "ANY", "SOME",
+            "FILTER", "OVER", "PARTITION", "WINDOW", "TRUNCATE", "GENERATED", "ALWAYS",
+            "IDENTITY", "NULLS", "FIRST", "LAST",
+        ),
+    )
     private val newlineBefore = setOf(
         "SELECT", "FROM", "WHERE", "GROUP", "ORDER", "HAVING", "LIMIT", "OFFSET",
         "INSERT", "UPDATE", "DELETE", "VALUES", "SET", "UNION", "LEFT", "RIGHT", "INNER",
@@ -469,7 +523,13 @@ object SqlFormatter {
     private val spaceBeforeParen = setOf("IN", "VALUES", "EXISTS", "AS", "ON", "USING", "FROM", "WHERE", "AND", "OR", "NOT")
     private val comparisonOperators = setOf("=", "<>", "!=", "<=", ">=", "<", ">")
 
-    fun format(input: String, uppercaseKeywords: Boolean = true, indent: Int = 2): String {
+    /** [dialect] 支持 standard / mysql / postgres，额外方言关键字集用于大写与函数调用识别。 */
+    fun format(input: String, uppercaseKeywords: Boolean = true, indent: Int = 2, dialect: String = "standard"): String {
+        val activeKeywords = when (dialect.lowercase()) {
+            "mysql" -> keywords + dialectKeywords.getValue("mysql")
+            "postgres", "postgresql" -> keywords + dialectKeywords.getValue("postgres")
+            else -> keywords
+        }
         val tokens = tokenize(input)
         val out = StringBuilder()
         var indentLevel = 0
@@ -499,12 +559,12 @@ object SqlFormatter {
         var index = 0
         while (index < tokens.size) {            val token = tokens[index]
             val upper = token.uppercase()
-            val isKeyword = upper in keywords
+            val isKeyword = upper in activeKeywords
             val text = if (isKeyword && uppercaseKeywords) upper else token
 
             if (token == "(") {
                 val prev = tokens.getOrNull(index - 1)?.uppercase()
-                val functionCall = prev != null && prev !in keywords && prev !in spaceBeforeParen
+                val functionCall = prev != null && prev !in activeKeywords && prev !in spaceBeforeParen
                 if (!functionCall) trimTrailingSpace()
                 if (pendingSpace && !lineStart && !functionCall) out.append(' ')
                 out.append('(')
