@@ -4516,7 +4516,8 @@ fn editor_card(
                     } else {
                         theme.muted_foreground
                     })
-                    .truncate(),
+                    .truncate()
+                    .help_when_truncated(tab.name.clone()),
             );
         if dirty {
             tab_row = tab_row.child(rune::el().size(6.0, 6.0).radius(3.0).fill(theme.primary));
@@ -4538,6 +4539,7 @@ fn editor_card(
                 .center()
                 .radius(3.0)
                 .hover(theme.foreground.alpha(0.08))
+                .press(theme.foreground.alpha(0.14))
                 .on_press(move |app: &mut QraftApp| {
                     crate::tools::editor::request_close(app, index);
                 })
@@ -4701,10 +4703,11 @@ fn editor_card(
                     .px(10.0)
                     .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
                     .child(
-                        rune::text(breadcrumb)
+                        rune::text(breadcrumb.clone())
                             .font(ui::small())
                             .color(theme.muted_foreground)
-                            .truncate(),
+                            .truncate()
+                            .help_when_truncated(breadcrumb),
                     ),
             )
             .child(crate::ui::editor_large::render(
@@ -4812,12 +4815,20 @@ fn editor_card(
             find_row = find_row
                 .child(
                     row()
+                        .key("editor-find-replace")
+                        .role("button")
+                        .label(bi(lang, "替换", "Replace").to_string())
+                        .focusable(true)
+                        .press_on_return()
                         .h(24.0)
                         .px(8.0)
                         .center()
                         .radius(6.0)
                         .fill(theme.muted)
                         .cursor(rune::Cursor::Pointer)
+                        .hover(ui::hover_fill(theme))
+                        .press(ui::press_fill(theme))
+                        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
                         .child(
                             rune::text(bi(lang, "替换", "Replace"))
                                 .font(ui::small())
@@ -4829,12 +4840,20 @@ fn editor_card(
                 )
                 .child(
                     row()
+                        .key("editor-find-replace-all")
+                        .role("button")
+                        .label(bi(lang, "全部替换", "Replace all").to_string())
+                        .focusable(true)
+                        .press_on_return()
                         .h(24.0)
                         .px(8.0)
                         .center()
                         .radius(6.0)
                         .fill(theme.primary)
                         .cursor(rune::Cursor::Pointer)
+                        .hover(theme.primary.alpha(0.88))
+                        .press(theme.primary.alpha(0.78))
+                        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
                         .child(
                             rune::text(bi(lang, "全部替换", "Replace all"))
                                 .font(ui::small())
@@ -4951,10 +4970,11 @@ fn editor_card(
                 .px(10.0)
                 .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
                 .child(
-                    rune::text(breadcrumb)
+                    rune::text(breadcrumb.clone())
                         .font(ui::small())
                         .color(theme.muted_foreground)
-                        .truncate(),
+                        .truncate()
+                        .help_when_truncated(breadcrumb),
                 ),
         );
     if let Some(external) = app.editor.external_change.as_ref() {
@@ -4985,12 +5005,20 @@ fn editor_card(
                 )
                 .child(
                     row()
+                        .key("editor-external-reload")
+                        .role("button")
+                        .label(bi(lang, "重新加载", "Reload").to_string())
+                        .focusable(true)
+                        .press_on_return()
                         .h(22.0)
                         .px(8.0)
                         .center()
                         .radius(6.0)
                         .fill(theme.primary)
                         .cursor(rune::Cursor::Pointer)
+                        .hover(theme.primary.alpha(0.88))
+                        .press(theme.primary.alpha(0.78))
+                        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
                         .child(
                             rune::text(bi(lang, "重新加载", "Reload"))
                                 .font(ui::small())
@@ -5000,12 +5028,20 @@ fn editor_card(
                 )
                 .child(
                     row()
+                        .key("editor-external-ignore")
+                        .role("button")
+                        .label(bi(lang, "忽略", "Ignore").to_string())
+                        .focusable(true)
+                        .press_on_return()
                         .h(22.0)
                         .px(8.0)
                         .center()
                         .radius(6.0)
                         .fill(theme.muted)
                         .cursor(rune::Cursor::Pointer)
+                        .hover(ui::hover_fill(theme))
+                        .press(ui::press_fill(theme))
+                        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
                         .child(
                             rune::text(bi(lang, "忽略", "Ignore"))
                                 .font(ui::small())
@@ -5120,12 +5156,20 @@ fn find_toggle(
     action: impl Fn(&mut QraftApp) + 'static,
 ) -> El {
     row()
+        .key(format!("editor-find-toggle-{label}"))
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .press_on_return()
         .h(22.0)
         .px(6.0)
         .center()
         .radius(6.0)
         .fill(if active { theme.accent } else { theme.muted })
         .cursor(rune::Cursor::Pointer)
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .child(
             rune::text(label.to_string())
                 .font(ui::small_medium())

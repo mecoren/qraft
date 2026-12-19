@@ -328,6 +328,7 @@ fn modal_action(
         .fill(fill)
         .hover(fill.alpha(0.88))
         .press(fill.alpha(0.78))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(label.to_string())
