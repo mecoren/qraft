@@ -10,6 +10,18 @@ data class ChangelogEntry(
 /** 应用内更新日志，与 `apps/mobile-cmp/CHANGELOG.md` 同源维护，中英文成对。 */
 val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.5.0",
+        date = "2026-12-20",
+        summary = LText("工具能力收口、UI/性能精修与发版对标机制", "Tool capability closure, UI/performance polish and release/parity tooling"),
+        changes = listOf(
+            LText("HMAC 支持 Base64/Base64URL 输出；OTP 支持 SHA-256/512；JWT 支持 HS384/512 与 RS/ES256/384/512", "HMAC adds Base64/Base64URL output; OTP adds SHA-256/512; JWT adds HS384/512 and RS/ES256/384/512"),
+            LText("正则测试新增扩展模式 x 与 Kotlin/Java/JavaScript/Python 代码生成", "Regex tester adds extended mode x and Kotlin/Java/JavaScript/Python code generation"),
+            LText("HTML 支持非 ASCII 转义；进制新增 8/16/32/64 位补码；时间戳时区扩至 17 项", "HTML adds non-ASCII escaping; number base adds 8/16/32/64-bit two's complement; timestamp expands to 17 zones"),
+            LText("JSON 支持 JMESPath 风格路径与格式嗅探；SQL 支持 MySQL/PostgreSQL 方言；文件夹内容支持正则搜索", "JSON supports JMESPath-style paths and format sniffing; SQL adds MySQL/PostgreSQL dialects; folder content search supports regex"),
+            LText("PNG 量化支持 256/64 色调色板；图片批量支持 ZIP 导出；选项芯片自动换行、搜索索引惰性构建；单测 111 → 123", "PNG quantization adds 256/64-color palettes; batch images export as ZIP; option chips wrap, search index is lazy; unit tests 111 → 123"),
+        ),
+    ),
+    ChangelogEntry(
         version = "1.4.0",
         date = "2026-12-20",
         summary = LText("JSON 工作台、文本与转换器深度补齐及图片批量增强", "JSON workbench, text/converter depth and batch image enhancements"),

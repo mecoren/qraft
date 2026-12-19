@@ -460,22 +460,24 @@ private data class ToolSearchEntry(
     val haystack: String,
 )
 
-/** 目录与关键词在启动时预计算一次，输入时只做匹配，避免每次按键重复 lowercase/拼接。 */
-private val SEARCH_INDEX: List<ToolSearchEntry> = TOOL_CATALOG.map { tool ->
-    val haystack = buildString {
-        append(tool.name.zh).append(' ').append(tool.name.en).append(' ')
-        append(tool.description.zh).append(' ').append(tool.description.en)
-        if (tool.keywords.isNotEmpty()) append(' ').append(tool.keywords.joinToString(" "))
-    }.lowercase()
-    ToolSearchEntry(
-        tool = tool,
-        nameZh = tool.name.zh.lowercase(),
-        nameEn = tool.name.en.lowercase(),
-        descZh = tool.description.zh.lowercase(),
-        descEn = tool.description.en.lowercase(),
-        keywords = tool.keywords.map { it.lowercase() },
-        haystack = haystack,
-    )
+/** 目录与关键词在首次搜索时预计算一次（避免拖慢冷启动），输入时只做匹配。 */
+private val SEARCH_INDEX: List<ToolSearchEntry> by lazy {
+    TOOL_CATALOG.map { tool ->
+        val haystack = buildString {
+            append(tool.name.zh).append(' ').append(tool.name.en).append(' ')
+            append(tool.description.zh).append(' ').append(tool.description.en)
+            if (tool.keywords.isNotEmpty()) append(' ').append(tool.keywords.joinToString(" "))
+        }.lowercase()
+        ToolSearchEntry(
+            tool = tool,
+            nameZh = tool.name.zh.lowercase(),
+            nameEn = tool.name.en.lowercase(),
+            descZh = tool.description.zh.lowercase(),
+            descEn = tool.description.en.lowercase(),
+            keywords = tool.keywords.map { it.lowercase() },
+            haystack = haystack,
+        )
+    }
 }
 
 fun searchTools(query: String, language: AppLanguage): List<ToolSpec> {

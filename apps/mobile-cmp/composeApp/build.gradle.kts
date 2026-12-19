@@ -93,6 +93,16 @@ android {
         }
     }
 
+    // 多 ABI 分包：发布目录同时提供通用 APK 与按 ABI 拆分的精简 APK（AAB 由 bundleRelease 生成）。
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            isUniversalApk = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

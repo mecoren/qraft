@@ -54,4 +54,23 @@ if [[ -n "$UNMAPPED" ]]; then
   exit 1
 fi
 
-echo "parity 通过: $MOBILE_COUNT 个 id 与桌面端一致，全部有实现入口"
+# 能力矩阵文档必须覆盖全部非特殊工具，且版本头与 version.properties 对齐。
+PARITY_DOC="$ROOT/docs/PARITY.md"
+[[ -f "$PARITY_DOC" ]] || { echo "缺少能力矩阵文档: $PARITY_DOC" >&2; exit 1; }
+VERSION="$(grep '^versionName=' "$ROOT/version.properties" | cut -d= -f2)"
+grep -q "^> 版本：${VERSION}" "$PARITY_DOC" \
+  || { echo "docs/PARITY.md 版本头与 version.properties (${VERSION}) 不一致" >&2; exit 1; }
+MISSING_DOC=""
+while IFS= read -r id; do
+  [[ -z "$id" ]] && continue
+  [[ "$id" == "settings" || "$id" == "extensions" ]] && continue
+  if ! grep -qE "^\| ${id}(（[^）]*）)? \| (✅|◐) \|" "$PARITY_DOC"; then
+    MISSING_DOC="${MISSING_DOC} ${id}"
+  fi
+done <<< "$MOBILE_LIST"
+if [[ -n "$MISSING_DOC" ]]; then
+  echo "docs/PARITY.md 缺少或格式错误的工具行:${MISSING_DOC}" >&2
+  exit 1
+fi
+
+echo "parity 通过: $MOBILE_COUNT 个 id 与桌面端一致，全部有实现入口；能力矩阵覆盖全部工具"

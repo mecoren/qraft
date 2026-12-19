@@ -76,6 +76,25 @@ collect() {
     total_times+=("${total:-N/A}")
   done
   echo "| 冷启动 TotalTime（ms，$ROUNDS 轮） | ${total_times[*]} |"
+  local sorted median
+  sorted="$(printf '%s\n' "${total_times[@]}" | grep -E '^[0-9]+$' | sort -n || true)"
+  if [[ -n "$sorted" ]]; then
+    local count
+    count="$(printf '%s\n' "$sorted" | wc -l | tr -d ' ')"
+    median="$(printf '%s\n' "$sorted" | sed -n "$(( (count + 1) / 2 ))p")"
+    echo "| 冷启动中位数（ms） | $median |"
+  fi
+  local warm_times=()
+  for ((round = 1; round <= ROUNDS; round++)); do
+    "$ADB" "${ADB_ARGS[@]}" shell input keyevent 3 >/dev/null 2>&1 || true
+    sleep 1
+    local output
+    output="$("$ADB" "${ADB_ARGS[@]}" shell am start -W -n "$PACKAGE/.MainActivity" 2>&1 || true)"
+    local total
+    total="$(sed -nE 's/.*TotalTime:[[:space:]]*([0-9]+).*/\1/p' <<<"$output" | head -1)"
+    warm_times+=("${total:-N/A}")
+  done
+  echo "| 温启动 TotalTime（ms，$ROUNDS 轮） | ${warm_times[*]} |"
   sleep "$WAIT_SECONDS"
   local pss
   pss="$("$ADB" "${ADB_ARGS[@]}" shell dumpsys meminfo "$PACKAGE" 2>/dev/null \

@@ -15,6 +15,7 @@ if grep -R "TODO\|FIXME" composeApp/src/commonMain composeApp/src/androidMain --
 fi
 
 bash "$ROOT/scripts/check-parity.sh"
+bash "$ROOT/scripts/parity-report.sh" --check
 
 for script in "$ROOT"/scripts/*.sh; do
   bash -n "$script"
