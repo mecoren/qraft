@@ -215,8 +215,14 @@ fn header(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
         .text_style(ui::body())
         .placeholder(bi(lang, "搜索工具…", "Search tools…").to_string())
         .leading_icon(&icons::Search)
-        .leading_icon_size(14.0)
-        .clear_button()
+        .leading_icon_size(14.0);
+    // 空查询不显示清除按钮，避免标题区多出一个无意义的 ×。
+    let search = if app.sidebar_query.text.is_empty() {
+        search
+    } else {
+        search.clear_button()
+    };
+    let search = search
         .on_edit(|app: &mut QraftApp| &mut app.sidebar_query)
         .on_key(|app: &mut QraftApp, event, tx| match &event.key {
             Key::Escape if !app.sidebar_query.text.is_empty() => {

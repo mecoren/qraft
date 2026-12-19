@@ -48,13 +48,13 @@ pub fn render(
     let picker = fields::file_picker(tool_id);
     let two_pane = fields::two_pane(tool_id);
 
-    let config_height = if specs.is_empty() {
-        0.0
-    } else {
-        (specs.len() as f32).mul_add(30.0, 46.0)
-    };
-    let error_height = if state.error.is_some() { 38.0 } else { 0.0 };
-    let body_height = (height - 32.0 - 16.0 - 12.0 - config_height - error_height - 8.0).max(200.0);
+    let (config_height, body_height) = tool_body_metrics(
+        height,
+        specs.len(),
+        state.error.is_some(),
+        app.config_collapsed,
+    );
+    let config_body_height = (config_height - CONFIG_HEADER_HEIGHT).max(0.0);
     let two_specs = fields::second_input(tool_id).is_some();
     let editor_body = if two_specs && two_pane {
         (body_height - 4.0) / 2.0 - 46.0
@@ -77,7 +77,16 @@ pub fn render(
         None
     } else {
         Some(config_card(
-            app, state, theme, kit, lang, tool_id, &specs, layers,
+            app,
+            state,
+            theme,
+            kit,
+            lang,
+            tool_id,
+            &specs,
+            config_body_height,
+            app.config_collapsed,
+            layers,
         ))
     };
     let error_el = state.error.as_ref().map(|error| {
@@ -207,6 +216,37 @@ fn empty_state(app: &QraftApp, theme: &Theme) -> El {
     )
 }
 
+/// 配置栏标题行高度。
+const CONFIG_HEADER_HEIGHT: f32 = 28.0;
+/// 单条配置行估算高度（含 2px 行距）。
+const CONFIG_ROW_HEIGHT: f32 = 30.0;
+
+/// 计算配置区与主区高度：配置区上限为可用高度的 45%，超长配置在卡片内滚动，
+/// 折叠时仅保留 28px 标题行；始终给主区留出至少 140px，避免最小窗口下溢出。
+fn tool_body_metrics(
+    height: f32,
+    spec_count: usize,
+    has_error: bool,
+    collapsed: bool,
+) -> (f32, f32) {
+    let error_height = if has_error { 38.0 } else { 0.0 };
+    let available = height - 32.0 - 16.0 - 12.0 - error_height - 8.0;
+    if spec_count == 0 {
+        return (0.0, available.max(140.0));
+    }
+    if collapsed {
+        return (
+            CONFIG_HEADER_HEIGHT,
+            (available - CONFIG_HEADER_HEIGHT).max(140.0),
+        );
+    }
+    let full = CONFIG_ROW_HEIGHT.mul_add(spec_count as f32, CONFIG_HEADER_HEIGHT + 16.0);
+    let max_for_body = (available - 140.0).max(CONFIG_HEADER_HEIGHT + 16.0);
+    let cap = max_for_body.min((height * 0.45).max(120.0));
+    let config_height = full.min(cap);
+    (config_height, (available - config_height).max(140.0))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn config_card(
     app: &QraftApp,
@@ -216,21 +256,66 @@ fn config_card(
     lang: Lang,
     tool_id: &'static str,
     fields: &[fields::FieldSpec],
+    body_height: f32,
+    collapsed: bool,
     layers: &mut Vec<El>,
 ) -> El {
-    let mut rows = col().w_full().gap(2.0);
-    for field in fields {
-        rows = rows.child(config_row(
-            app, state, theme, kit, lang, tool_id, field, layers,
-        ));
-    }
-    col()
+    let has_segmented = fields
+        .iter()
+        .any(|field| matches!(&field.kind, crate::tools::fields::FieldKind::Segmented(_)));
+    let hint = if collapsed {
+        if lang.is_zh() {
+            format!("已折叠 · {} 项参数", fields.len())
+        } else {
+            let noun = if fields.len() == 1 {
+                "option"
+            } else {
+                "options"
+            };
+            format!("Collapsed · {} {noun}", fields.len())
+        }
+    } else if has_segmented {
+        bi(
+            lang,
+            "方向、模式与输出格式选项",
+            "Direction, mode and output options",
+        )
+        .to_string()
+    } else {
+        bi(lang, "工具参数与输出选项", "Tool options and output").to_string()
+    };
+    let toggle_label = bi(
+        lang,
+        if collapsed {
+            "展开配置"
+        } else {
+            "折叠配置"
+        },
+        if collapsed {
+            "Expand configuration"
+        } else {
+            "Collapse configuration"
+        },
+    );
+    let toggle = icon_action(
+        if collapsed {
+            &icons::ChevronDown
+        } else {
+            &icons::ChevronUp
+        },
+        toggle_label,
+        theme,
+        |app: &mut QraftApp| app.config_collapsed = !app.config_collapsed,
+    )
+    .key("config-toggle");
+    let mut card = col()
         .w_full()
         .shrink()
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
         .child(
             row()
                 .w_full()
-                .h(28.0)
+                .h(CONFIG_HEADER_HEIGHT)
                 .items_center()
                 .justify_between()
                 .gap(8.0)
@@ -253,25 +338,42 @@ fn config_card(
                         ),
                 )
                 .child(
-                    rune::text(bi(
-                        lang,
-                        "方向、模式与输出格式选项",
-                        "Direction, mode and output options",
-                    ))
-                    .font(ui::small())
-                    .color(theme.muted_foreground)
-                    .truncate(),
+                    row()
+                        .items_center()
+                        .justify_end()
+                        .gap(4.0)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child({
+                            let hint_text = hint.clone();
+                            rune::text(hint)
+                                .font(ui::small())
+                                .color(theme.muted_foreground)
+                                .min_w(0.0)
+                                .truncate()
+                                .help_when_truncated(hint_text)
+                        })
+                        .child(toggle),
                 ),
-        )
-        .child(
-            col()
-                .w_full()
-                .px(12.0)
-                .py(8.0)
-                .gap(2.0)
-                .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
-                .child(rows),
-        )
+        );
+    if collapsed || body_height <= 0.0 {
+        return card;
+    }
+    let mut rows = col().w_full().gap(2.0);
+    for field in fields {
+        rows = rows.child(config_row(
+            app, state, theme, kit, lang, tool_id, field, layers,
+        ));
+    }
+    card = card.child(
+        col()
+            .w_full()
+            .h(body_height)
+            .scroll(ScrollSpec::default())
+            .scroll_bar_styled(ui::scroll_style(kit, theme))
+            .child(col().w_full().px(12.0).py(8.0).gap(2.0).child(rows)),
+    );
+    card
 }
 
 /// 「选择文件 / 文件夹」按钮；点击后走系统文件对话框。
@@ -371,13 +473,15 @@ fn dropzone(
             theme.primary,
         ));
     if let Some(path) = &current {
+        let path_text = path.clone();
         body = body
             .child(
-                rune::text(path.clone())
+                rune::text(path_text.clone())
                     .font(ui::body_medium())
                     .color(theme.foreground)
                     .max_w(520.0)
-                    .truncate(),
+                    .truncate()
+                    .help_when_truncated(path_text),
             )
             .child(
                 rune::text(bi(lang, "拖入新文件可替换", "Drop another file to replace"))
@@ -388,7 +492,8 @@ fn dropzone(
         body = body.child(
             rune::text(hint)
                 .font(ui::body())
-                .color(theme.muted_foreground),
+                .color(theme.muted_foreground)
+                .wrap(),
         );
     }
     let analyzer_file_mode = tool_id == "folder_analyzer" && state.str_value("mode") == "file";
@@ -5022,4 +5127,35 @@ fn is_image_name(name: &str) -> bool {
     ["png", "jpg", "jpeg", "webp", "gif", "bmp"]
         .iter()
         .any(|extension| lower.ends_with(extension))
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::tool_body_metrics;
+
+    #[test]
+    fn narrow_window_caps_config_and_keeps_body_visible() {
+        let (config, body) = tool_body_metrics(480.0, 9, false, false);
+        assert!(config <= 216.0, "config height {config} should be capped");
+        assert!(body >= 140.0, "body height {body} should stay usable");
+        assert!(config + body + 68.0 <= 480.01);
+    }
+
+    #[test]
+    fn regular_window_keeps_config_unclipped() {
+        let (config, body) = tool_body_metrics(800.0, 3, false, false);
+        assert!((config - 134.0).abs() < 0.01);
+        assert!(config + body + 68.0 <= 800.01);
+        assert!(body > 500.0);
+    }
+
+    #[test]
+    fn empty_and_collapsed_config_expand_body() {
+        assert_eq!(tool_body_metrics(480.0, 0, false, false).0, 0.0);
+        let (collapsed_config, collapsed_body) = tool_body_metrics(480.0, 9, false, true);
+        let (expanded_config, expanded_body) = tool_body_metrics(480.0, 9, false, false);
+        assert_eq!(collapsed_config, 28.0);
+        assert!(collapsed_body > expanded_body);
+        assert!(expanded_config > collapsed_config);
+    }
 }
