@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -30,12 +32,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.engines.DiffEngine
 import cn.wait.qraft.mobile.core.engines.DiffKind
+import cn.wait.qraft.mobile.core.engines.DiffLine
 import cn.wait.qraft.mobile.core.engines.DuplicateDetector
 import cn.wait.qraft.mobile.core.engines.DuplicateMatchMode
 import cn.wait.qraft.mobile.core.engines.DuplicateResult
@@ -210,6 +217,7 @@ fun TextCompareToolScreen() {
     var right by remember { mutableStateOf("") }
     var ignoreCase by remember { mutableStateOf(false) }
     var ignoreWhitespace by remember { mutableStateOf(false) }
+    var onlyChanges by remember { mutableStateOf(false) }
     val diffResult = rememberComputation(90, left, right, ignoreCase, ignoreWhitespace) {
         runCatching { DiffEngine.diffLines(left, right, ignoreCase, ignoreWhitespace) }
     }
@@ -219,6 +227,7 @@ fun TextCompareToolScreen() {
             Column {
                 ToggleLine(tr("忽略大小写", "Ignore case"), ignoreCase) { ignoreCase = it }
                 ToggleLine(tr("忽略空白", "Ignore whitespace"), ignoreWhitespace) { ignoreWhitespace = it }
+                ToggleLine(tr("仅显示变更行", "Changed lines only"), onlyChanges) { onlyChanges = it }
             }
         }
     }
@@ -236,30 +245,69 @@ fun TextCompareToolScreen() {
             cn.wait.qraft.mobile.ui.components.SmallPill("-$removed", Linear.Urgent)
             CopyAction(DiffEngine.unified(diff))
         }
-        DiffPanel(diff)
+        DiffPanel(diff, onlyChanges)
     }
     diffResult?.exceptionOrNull()?.let { ErrorCard(it.message ?: tr("比较失败", "Comparison failed")) }
 }
 
 @Composable
-private fun DiffPanel(diff: List<cn.wait.qraft.mobile.core.engines.DiffLine>) {
-    val shown = diff.take(300)
-    Column(
+private fun DiffPanel(diff: List<DiffLine>, onlyChanges: Boolean = false) {
+    val shown = remember(diff, onlyChanges) {
+        if (onlyChanges) diff.filter { it.kind != DiffKind.Same } else diff
+    }
+    if (shown.isEmpty()) {
+        Text(
+            text = if (onlyChanges) {
+                tr("没有变更行。", "No changed lines.")
+            } else {
+                tr("两个文本完全一致。", "The two texts are identical.")
+            },
+            style = Linear.Caption,
+            color = Linear.Ink2,
+            modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 4.dp),
+        )
+        return
+    }
+    val panelHeight = (shown.size * 22 + 8).coerceIn(48, 360).dp
+    val okHighlight = Linear.Ok.copy(alpha = 0.24f)
+    val urgentHighlight = Linear.Urgent.copy(alpha = 0.24f)
+    LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 360.dp)
-            .verticalScroll(rememberScrollState())
+            .height(panelHeight)
             .clip(Linear.ChipShape),
     ) {
-        shown.forEach { line ->
+        itemsIndexed(shown) { _, line ->
             val background = when (line.kind) {
                 DiffKind.Added -> Linear.OkSoft
                 DiffKind.Removed -> Linear.UrgentSoft
                 DiffKind.Same -> Color.Transparent
             }
+            val highlight = when (line.kind) {
+                DiffKind.Added -> okHighlight
+                DiffKind.Removed -> urgentHighlight
+                DiffKind.Same -> Color.Transparent
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().background(background).padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.Top,
             ) {
+                Text(
+                    text = line.oldLine?.toString().orEmpty(),
+                    fontSize = 10.sp,
+                    lineHeight = 16.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = Linear.Ink3,
+                    modifier = Modifier.width(22.dp),
+                )
+                Text(
+                    text = line.newLine?.toString().orEmpty(),
+                    fontSize = 10.sp,
+                    lineHeight = 16.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = Linear.Ink3,
+                    modifier = Modifier.width(22.dp),
+                )
                 Text(
                     text = when (line.kind) {
                         DiffKind.Added -> "+"
@@ -267,31 +315,45 @@ private fun DiffPanel(diff: List<cn.wait.qraft.mobile.core.engines.DiffLine>) {
                         DiffKind.Same -> " "
                     },
                     fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     fontFamily = FontFamily.Monospace,
                     color = when (line.kind) {
                         DiffKind.Added -> Linear.Ok
                         DiffKind.Removed -> Linear.Urgent
                         DiffKind.Same -> Linear.Ink2
                     },
+                    modifier = Modifier.width(12.dp),
                 )
                 Text(
-                    text = line.text.ifEmpty { " " },
+                    text = diffAnnotated(line, highlight),
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
                     fontFamily = FontFamily.Monospace,
                     color = Linear.Ink,
-                    modifier = Modifier.padding(start = 6.dp),
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
-        if (diff.size > shown.size) {
-            Text(
-                tr("仅显示前 300 行…", "Showing first 300 lines…"),
-                fontSize = 12.sp,
-                color = Linear.Ink2,
-                modifier = Modifier.padding(8.dp),
-            )
+    }
+}
+
+/** 把行内词级差异区间渲染为高亮片段的等宽文本。 */
+private fun diffAnnotated(line: DiffLine, highlight: Color): AnnotatedString {
+    if (line.spans.isEmpty()) return AnnotatedString(line.text.ifEmpty { " " })
+    return buildAnnotatedString {
+        var cursor = 0
+        for (span in line.spans) {
+            val start = span.start.coerceIn(0, line.text.length)
+            val end = span.end.coerceIn(start, line.text.length)
+            if (start > cursor) append(line.text.substring(cursor, start))
+            if (end > start) {
+                withStyle(SpanStyle(background = highlight)) {
+                    append(line.text.substring(start, end))
+                }
+                cursor = end
+            }
         }
+        if (cursor < line.text.length) append(line.text.substring(cursor))
     }
 }
 
