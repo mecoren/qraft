@@ -4108,9 +4108,9 @@ fn text_editor_panel(
             .min_h(0.0)
             .w_full()
             .child(open_list)
-            .child(card.grow(1.0))
+            .child(card.grow(1.0).min_w(0.0))
     } else {
-        row().h_full().min_h(0.0).w_full().child(card)
+        row().h_full().min_h(0.0).w_full().child(card.min_w(0.0))
     }
 }
 
@@ -4691,6 +4691,7 @@ fn editor_card(
             .h_full()
             .min_h(0.0)
             .w_full()
+            .min_w(0.0)
             .radius(14.0)
             .fill(theme.card)
             .border(1.0, theme.border)
@@ -4698,14 +4699,18 @@ fn editor_card(
             .child(
                 row()
                     .w_full()
+                    .min_w(0.0)
                     .h(22.0)
                     .items_center()
                     .px(10.0)
                     .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
                     .child(
                         rune::text(breadcrumb.clone())
+                            .key("editor-breadcrumb")
                             .font(ui::small())
                             .color(theme.muted_foreground)
+                            .grow(1.0)
+                            .min_w(0.0)
                             .truncate()
                             .help_when_truncated(breadcrumb),
                     ),
@@ -4958,6 +4963,7 @@ fn editor_card(
         .h_full()
         .min_h(0.0)
         .w_full()
+        .min_w(0.0)
         .radius(14.0)
         .fill(theme.card)
         .border(1.0, theme.border)
@@ -4965,14 +4971,18 @@ fn editor_card(
         .child(
             row()
                 .w_full()
+                .min_w(0.0)
                 .h(22.0)
                 .items_center()
                 .px(10.0)
                 .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
                 .child(
                     rune::text(breadcrumb.clone())
+                        .key("editor-breadcrumb")
                         .font(ui::small())
                         .color(theme.muted_foreground)
+                        .grow(1.0)
+                        .min_w(0.0)
                         .truncate()
                         .help_when_truncated(breadcrumb),
                 ),
