@@ -26,6 +26,7 @@ import cn.wait.qraft.mobile.core.engines.PlatformCrypto
 import cn.wait.qraft.mobile.core.engines.TimestampEngine
 import cn.wait.qraft.mobile.core.engines.bytesToHex
 import cn.wait.qraft.mobile.core.engines.nowMillis
+import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.Switch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -133,12 +134,18 @@ fun GzipToolScreen() {
 fun HtmlToolScreen() {
     var direction by remember { mutableStateOf(0) }
     var input by remember { mutableStateOf("") }
-    val output = remember(input, direction) {
-        runCatching { if (direction == 0) HtmlCodec.encode(input) else HtmlCodec.decode(input) }
+    var allAscii by remember { mutableStateOf(false) }
+    val output = remember(input, direction, allAscii) {
+        runCatching { if (direction == 0) HtmlCodec.encode(input, allAscii) else HtmlCodec.decode(input) }
     }
     ToolConfig {
         ConfigLine(tr("方向", "Direction")) {
             OptionRow(listOf(tr("编码", "Encode"), tr("解码", "Decode")), direction) { direction = it }
+        }
+        if (direction == 0) {
+            ConfigLine(tr("选项", "Options")) {
+                ToggleLine(tr("非 ASCII 转十六进制实体", "Non-ASCII to hex entities"), allAscii) { allAscii = it }
+            }
         }
     }
     EditorPanel(
@@ -165,7 +172,9 @@ fun JwtToolScreen() {
     var input by remember { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
     var verify by remember { mutableStateOf(true) }
-    val output = remember(input, secret, direction, verify) {
+    var algorithm by remember { mutableStateOf(0) }
+    val algorithms = listOf("HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "ES256", "ES384", "ES512")
+    val output = remember(input, secret, direction, verify, algorithm) {
         runCatching {
             if (direction == 0) {
                 val decoded = JwtEngine.decode(input)
@@ -183,7 +192,7 @@ fun JwtToolScreen() {
                     JwtEngine.validity(claims, nowSeconds)?.let { append("\nStatus: ").append(it) }
                 }
             } else {
-                JwtEngine.encode(input, secret)
+                JwtEngine.encode(input, secret, algorithms[algorithm])
             }
         }
     }
@@ -191,8 +200,17 @@ fun JwtToolScreen() {
         ConfigLine(tr("方向", "Direction")) {
             OptionRow(listOf(tr("解码", "Decode"), tr("生成", "Sign")), direction) { direction = it }
         }
+        if (direction == 1) {
+            ConfigLine(tr("算法", "Algorithm")) {
+                OptionChips(algorithms, algorithm, onSelect = { algorithm = it })
+            }
+        }
         LabeledField(
-            label = if (direction == 0) tr("签名密钥（可选）", "Secret (optional)") else tr("签名密钥", "Secret"),
+            label = if (direction == 0) {
+                tr("密钥 / 公钥 PEM（可选）", "Secret / public key PEM (optional)")
+            } else {
+                tr("密钥 / 私钥 PEM", "Secret / private key PEM")
+            },
             value = secret,
             onValueChange = { secret = it },
             placeholder = "secret",

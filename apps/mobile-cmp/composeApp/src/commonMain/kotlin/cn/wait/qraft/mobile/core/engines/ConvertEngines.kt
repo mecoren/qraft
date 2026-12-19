@@ -52,6 +52,63 @@ object NumberBaseConverter {
         result
     }
 
+    /**
+     * 指定位宽的补码转换：把输入按数值解析后截断/补码为 [bits] 位无符号位模式，再以 [to] 进制输出。
+     * 例：-1 在 8 位补码下为 FF；负数按 modulus - |value| 计算，正数不允许超出位宽。
+     */
+    fun twosComplement(raw: String, from: Int, to: Int, bits: Int): Result<String> = runCatching {
+        require(from in 2..36 && to in 2..36) { "进制需在 2–36 之间" }
+        require(bits == 8 || bits == 16 || bits == 32 || bits == 64) { "位宽需为 8 / 16 / 32 / 64" }
+        var text = raw.trim().replace("_", "").replace(" ", "").replace(",", "")
+        require(text.isNotEmpty()) { "请输入数字" }
+        var negative = false
+        if (text.startsWith('-')) {
+            negative = true
+            text = text.drop(1)
+        } else if (text.startsWith('+')) {
+            text = text.drop(1)
+        }
+        text = text.lowercase()
+        val prefix = when (from) {
+            16 -> "0x"
+            2 -> "0b"
+            8 -> "0o"
+            else -> ""
+        }
+        if (prefix.isNotEmpty() && text.startsWith(prefix)) text = text.removePrefix(prefix)
+        require(text.isNotEmpty()) { "请输入数字" }
+        val modulus = if (bits == 64) 0uL else 1uL shl bits
+        val limit = modulus - 1uL
+        var acc = 0uL
+        for (c in text) {
+            val digit = DIGITS.indexOf(c.uppercaseChar())
+            require(digit in 0 until from) { "字符 '$c' 不是 $from 进制的有效数字" }
+            val d = digit.toULong()
+            require(acc <= (limit - d) / from.toULong()) { "数值超出 $bits 位范围" }
+            acc = acc * from.toULong() + d
+        }
+        val value = if (negative) {
+            if (acc == 0uL) 0uL else {
+                require(acc <= limit) { "数值超出 $bits 位范围" }
+                modulus - acc
+            }
+        } else {
+            acc
+        }
+        formatUnsigned(value, to)
+    }
+
+    private fun formatUnsigned(value: ULong, base: Int): String {
+        if (value == 0uL) return "0"
+        var current = value
+        val out = StringBuilder()
+        while (current > 0uL) {
+            out.append(DIGITS[(current % base.toULong()).toInt()])
+            current /= base.toULong()
+        }
+        return out.reverse().toString()
+    }
+
     private fun mulSmall(number: String, factor: Int): String {
         val out = StringBuilder()
         var carry = 0
@@ -962,9 +1019,20 @@ object TimestampEngine {
         "本地" to TimeZone.currentSystemDefault(),
         "UTC" to TimeZone.UTC,
         "UTC+8" to TimeZone.of("Asia/Shanghai"),
-        "UTC-5" to TimeZone.of("America/New_York"),
+        "UTC+8 (台北)" to TimeZone.of("Asia/Taipei"),
         "UTC+9" to TimeZone.of("Asia/Tokyo"),
+        "UTC+5:30" to TimeZone.of("Asia/Kolkata"),
+        "UTC+4" to TimeZone.of("Asia/Dubai"),
+        "UTC+1" to TimeZone.of("Europe/Berlin"),
         "Europe/London" to TimeZone.of("Europe/London"),
+        "Europe/Moscow" to TimeZone.of("Europe/Moscow"),
+        "UTC-3" to TimeZone.of("America/Sao_Paulo"),
+        "UTC-5" to TimeZone.of("America/New_York"),
+        "UTC-6" to TimeZone.of("America/Chicago"),
+        "UTC-7" to TimeZone.of("America/Denver"),
+        "UTC-8" to TimeZone.of("America/Los_Angeles"),
+        "UTC+10" to TimeZone.of("Australia/Sydney"),
+        "UTC+12" to TimeZone.of("Pacific/Auckland"),
     )
 }
 

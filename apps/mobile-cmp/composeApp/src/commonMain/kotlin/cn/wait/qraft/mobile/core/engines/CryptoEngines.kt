@@ -38,6 +38,12 @@ expect object PlatformCrypto {
     fun gzip(data: ByteArray): ByteArray
     fun gunzip(data: ByteArray): ByteArray
     fun randomBytes(size: Int): ByteArray
+
+    /** 为 JWT 的 RS 与 ES 算法签名；[algorithm] 为 RS256/RS384/RS512/ES256/ES384/ES512。 */
+    fun signJwt(algorithm: String, keyPem: String, data: ByteArray): ByteArray
+
+    /** 验证 JWT 的 RS 与 ES 签名；签名格式为 JWT 约定（RSA 为原始字节，ECDSA 为 R||S）。 */
+    fun verifyJwt(algorithm: String, keyPem: String, data: ByteArray, signature: ByteArray): Boolean
 }
 
 fun bytesToHex(bytes: ByteArray, separator: String = ""): String =
@@ -53,6 +59,16 @@ fun hashText(algorithm: String, text: String, uppercase: Boolean = false): Strin
 
 fun hmacHex(algorithm: String, key: String, text: String): String =
     bytesToHex(PlatformCrypto.hmac(algorithm, key.encodeToByteArray(), text.encodeToByteArray()))
+
+/** HMAC 输出格式：0=十六进制，1=Base64，2=Base64URL（无填充）。 */
+fun hmacFormatted(algorithm: String, key: String, text: String, format: Int = 0, uppercase: Boolean = false): String {
+    val bytes = PlatformCrypto.hmac(algorithm, key.encodeToByteArray(), text.encodeToByteArray())
+    return when (format) {
+        1 -> Base64Codec.encode(bytes)
+        2 -> Base64Codec.encode(bytes, urlSafe = true, padding = false)
+        else -> bytesToHex(bytes).let { if (uppercase) it.uppercase() else it }
+    }
+}
 
 fun crc32Hex(text: String): String =
     PlatformCrypto.crc32(text.encodeToByteArray()).toString(16).padStart(8, '0')
@@ -186,14 +202,28 @@ object OtpAuthUri {
 }
 
 object OtpEngine {
-    fun hotp(secret: String, counter: Long, digits: Int = 6): String {
+    /** 归一化 otpauth / 界面中的算法名（SHA1 / SHA256 / SHA512）。 */
+    fun normalizeAlgorithm(name: String): String = when (name.uppercase().replace("-", "")) {
+        "SHA1" -> "SHA1"
+        "SHA256" -> "SHA256"
+        "SHA512" -> "SHA512"
+        else -> throw IllegalArgumentException("不支持的 OTP 算法：$name")
+    }
+
+    private fun hmacAlgorithm(name: String): String = when (normalizeAlgorithm(name)) {
+        "SHA1" -> "HmacSHA1"
+        "SHA256" -> "HmacSHA256"
+        else -> "HmacSHA512"
+    }
+
+    fun hotp(secret: String, counter: Long, digits: Int = 6, algorithm: String = "SHA1"): String {
         require(counter >= 0) { "HOTP 计数器不能为负" }
         require(digits in 6..8) { "OTP 位数需在 6–8 之间" }
         val key = Base32.decode(secret)
         val message = ByteArray(8) { i ->
             ((counter shr (56 - i * 8)) and 0xFF).toByte()
         }
-        val hash = PlatformCrypto.hmac("HmacSHA1", key, message)
+        val hash = PlatformCrypto.hmac(hmacAlgorithm(algorithm), key, message)
         val offset = hash.last().toInt() and 0x0F
         val binary = ((hash[offset].toInt() and 0x7F) shl 24) or
             ((hash[offset + 1].toInt() and 0xFF) shl 16) or
@@ -207,8 +237,13 @@ object OtpEngine {
         return (binary % modulo).toString().padStart(digits, '0')
     }
 
-    fun totp(secret: String, epochSeconds: Long, period: Int = 30, digits: Int = 6): String =
-        hotp(secret, epochSeconds / period, digits)
+    fun totp(
+        secret: String,
+        epochSeconds: Long,
+        period: Int = 30,
+        digits: Int = 6,
+        algorithm: String = "SHA1",
+    ): String = hotp(secret, epochSeconds / period, digits, algorithm)
 
     fun remainingSeconds(epochSeconds: Long, period: Int = 30): Int =
         (period - epochSeconds % period).toInt()
@@ -303,12 +338,34 @@ object JwtEngine {
         return Decoded(headerElement.toString(), payloadElement.toString(), parts[2], null)
     }
 
-    fun encode(payloadJson: String, secret: String): String {
+    private val hmacAlgorithms = mapOf(
+        "HS256" to "HmacSHA256",
+        "HS384" to "HmacSHA384",
+        "HS512" to "HmacSHA512",
+    )
+
+    fun encode(payloadJson: String, secret: String, algorithm: String = "HS256"): String {
+        val alg = algorithm.uppercase()
         val payloadElement = runCatching { json.parseToJsonElement(payloadJson) }.getOrElse { error("Payload 不是合法 JSON") }
         require(payloadElement is kotlinx.serialization.json.JsonObject) { "Payload 必须是 JSON 对象" }
-        val header = Base64Codec.encode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}".encodeToByteArray(), urlSafe = true, padding = false)
+        require(alg in hmacAlgorithms || alg.startsWith("RS") || alg.startsWith("ES")) {
+            "不支持的 JWT 算法：$algorithm"
+        }
+        val header = Base64Codec.encode(
+            "{\"alg\":\"$alg\",\"typ\":\"JWT\"}".encodeToByteArray(),
+            urlSafe = true,
+            padding = false,
+        )
         val payload = Base64Codec.encode(payloadJson.trim().encodeToByteArray(), urlSafe = true, padding = false)
-        val signature = PlatformCrypto.hmac("HmacSHA256", secret.encodeToByteArray(), "$header.$payload".encodeToByteArray())
+        val signingInput = "$header.$payload".encodeToByteArray()
+        val signature = when {
+            alg.startsWith("HS") -> PlatformCrypto.hmac(
+                hmacAlgorithms.getValue(alg),
+                secret.encodeToByteArray(),
+                signingInput,
+            )
+            else -> PlatformCrypto.signJwt(alg, secret, signingInput)
+        }
         return "$header.$payload.${Base64Codec.encode(signature, urlSafe = true, padding = false)}"
     }
 
@@ -319,14 +376,27 @@ object JwtEngine {
             val text = Base64Codec.decode(parts[0], urlSafe = true).decodeToString()
             json.parseToJsonElement(text) as? kotlinx.serialization.json.JsonObject
         }.getOrNull() ?: return false
-        val alg = (header["alg"] as? kotlinx.serialization.json.JsonPrimitive)?.content
-        if (alg != "HS256") return false
-        val expected = Base64Codec.encode(
-            PlatformCrypto.hmac("HmacSHA256", secret.encodeToByteArray(), "${parts[0]}.${parts[1]}".encodeToByteArray()),
-            urlSafe = true,
-            padding = false,
-        )
-        return OtpEngine.verify(expected, parts[2])
+        val alg = (header["alg"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.uppercase() ?: return false
+        return runCatching {
+            val signingInput = "${parts[0]}.${parts[1]}".encodeToByteArray()
+            when {
+                alg in hmacAlgorithms -> {
+                    val expected = Base64Codec.encode(
+                        PlatformCrypto.hmac(hmacAlgorithms.getValue(alg), secret.encodeToByteArray(), signingInput),
+                        urlSafe = true,
+                        padding = false,
+                    )
+                    OtpEngine.verify(expected, parts[2])
+                }
+                alg.startsWith("RS") || alg.startsWith("ES") -> PlatformCrypto.verifyJwt(
+                    alg,
+                    secret,
+                    signingInput,
+                    Base64Codec.decode(parts[2], urlSafe = true),
+                )
+                else -> false
+            }
+        }.getOrDefault(false)
     }
 }
 

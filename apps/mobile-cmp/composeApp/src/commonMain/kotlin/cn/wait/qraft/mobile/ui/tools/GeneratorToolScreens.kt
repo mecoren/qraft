@@ -28,7 +28,7 @@ import cn.wait.qraft.mobile.core.engines.PasswordEngine
 import cn.wait.qraft.mobile.core.engines.PlatformCrypto
 import cn.wait.qraft.mobile.core.engines.bytesToHex
 import cn.wait.qraft.mobile.core.engines.crc32Hex
-import cn.wait.qraft.mobile.core.engines.hmacHex
+import cn.wait.qraft.mobile.core.engines.hmacFormatted
 import cn.wait.qraft.mobile.core.engines.nowMillis
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.rememberComputation
@@ -71,14 +71,26 @@ fun HmacToolScreen() {
     var input by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
     var algorithm by remember { mutableStateOf(2) }
+    var format by remember { mutableStateOf(0) }
+    var uppercase by remember { mutableStateOf(false) }
     val algorithms = listOf("HmacSHA1", "HmacSHA224", "HmacSHA256", "HmacSHA384", "HmacSHA512")
     val labels = listOf("SHA-1", "SHA-224", "SHA-256", "SHA-384", "SHA-512")
-    val output = remember(input, key, algorithm) {
-        if (input.isEmpty() || key.isEmpty()) null else runCatching { hmacHex(algorithms[algorithm], key, input) }
+    val output = remember(input, key, algorithm, format, uppercase) {
+        if (input.isEmpty() || key.isEmpty()) null else runCatching {
+            hmacFormatted(algorithms[algorithm], key, input, format, uppercase)
+        }
     }
     ToolConfig {
         ConfigLine(tr("算法", "Algorithm")) {
             OptionChips(labels, algorithm, onSelect = { algorithm = it })
+        }
+        ConfigLine(tr("输出", "Output")) {
+            Column {
+                OptionChips(listOf("Hex", "Base64", "Base64URL"), format, onSelect = { format = it })
+                if (format == 0) {
+                    ToggleLine(tr("大写", "Uppercase"), uppercase) { uppercase = it }
+                }
+            }
         }
     }
     LabeledField(tr("密钥", "Secret key"), key, { key = it }, "secret", secret = true)
@@ -316,6 +328,7 @@ fun OtpToolScreen() {
     var period by remember { mutableStateOf(0) }
     var counter by remember { mutableStateOf("0") }
     var digits by remember { mutableStateOf(0) }
+    var algorithm by remember { mutableStateOf(0) }
     var now by remember { mutableStateOf(nowMillis() / 1000) }
     var verifyInput by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
@@ -331,16 +344,19 @@ fun OtpToolScreen() {
     val effectivePeriod = uri?.period ?: listOf(30, 60)[period]
     val effectiveDigits = uri?.digits ?: listOf(6, 7, 8)[digits]
     val effectiveCounter = uri?.counter ?: counter.trim().toLongOrNull()
-    val result = remember(secret, mode, period, counter, digits, now) {
+    val algorithmNames = listOf("SHA1", "SHA256", "SHA512")
+    val effectiveAlgorithm = uri?.let { runCatching { OtpEngine.normalizeAlgorithm(it.algorithm) }.getOrNull() }
+        ?: algorithmNames[algorithm]
+    val result = remember(secret, mode, period, counter, digits, algorithm, now) {
         if (secret.isBlank()) null else runCatching {
             val parsed = if (isUri) uriResult!!.getOrThrow() else null
             val secretText = parsed?.secret ?: secret
             if (effectiveMode == "totp") {
-                OtpEngine.totp(secretText, now, effectivePeriod, effectiveDigits)
+                OtpEngine.totp(secretText, now, effectivePeriod, effectiveDigits, effectiveAlgorithm)
             } else {
                 val ctr = parsed?.counter ?: counter.trim().toLongOrNull()
                     ?: error("HOTP 计数器需为非负整数")
-                OtpEngine.hotp(secretText, ctr, effectiveDigits)
+                OtpEngine.hotp(secretText, ctr, effectiveDigits, effectiveAlgorithm)
             }
         }
     }
@@ -360,6 +376,13 @@ fun OtpToolScreen() {
                 listOf("6", "7", "8"),
                 effectiveDigits - 6,
                 onSelect = { digits = it },
+            )
+        }
+        ConfigLine(tr("算法", "Algorithm")) {
+            OptionChips(
+                listOf("SHA-1", "SHA-256", "SHA-512"),
+                algorithmNames.indexOf(effectiveAlgorithm).coerceAtLeast(0),
+                onSelect = { algorithm = it },
             )
         }
     }

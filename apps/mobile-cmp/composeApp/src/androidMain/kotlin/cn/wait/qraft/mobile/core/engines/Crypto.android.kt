@@ -3,6 +3,7 @@ package cn.wait.qraft.mobile.core.engines
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.StringReader
+import java.math.BigInteger
 import java.security.Key
 import java.security.KeyFactory
 import java.security.MessageDigest
@@ -25,6 +26,10 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import org.bouncycastle.asn1.ASN1Encodable
+import org.bouncycastle.asn1.ASN1Integer
+import org.bouncycastle.asn1.ASN1Sequence
+import org.bouncycastle.asn1.DERSequence
 import org.bouncycastle.asn1.pkcs.PrivateKeyInfo
 import org.bouncycastle.asn1.pkcs.RSAPrivateKey as BcRsaPrivateKey
 import org.bouncycastle.asn1.pkcs.RSAPublicKey as BcRsaPublicKey
@@ -156,6 +161,95 @@ actual object PlatformCrypto {
             error("无法解密私钥：口令错误或 PEM 已损坏")
         }
         return parseUnencryptedKeyWithJca(pem, label)
+    }
+
+    actual fun signJwt(algorithm: String, keyPem: String, data: ByteArray): ByteArray {
+        val alg = algorithm.uppercase()
+        val privateKey = parsePrivateKeyObject(keyPem)
+        val signer = java.security.Signature.getInstance(jwtSignatureAlgorithm(alg), bcProvider)
+        signer.initSign(privateKey)
+        signer.update(data)
+        val signature = signer.sign()
+        return if (alg.startsWith("ES")) derToRawEcdsa(signature, ecdsaSignatureLength(alg)) else signature
+    }
+
+    actual fun verifyJwt(algorithm: String, keyPem: String, data: ByteArray, signature: ByteArray): Boolean {
+        val alg = algorithm.uppercase()
+        val publicKey = parsePublicKeyObject(keyPem)
+        val verifier = java.security.Signature.getInstance(jwtSignatureAlgorithm(alg), bcProvider)
+        verifier.initVerify(publicKey)
+        verifier.update(data)
+        val bytes = if (alg.startsWith("ES")) {
+            runCatching { rawToDerEcdsa(signature, ecdsaSignatureLength(alg)) }.getOrNull() ?: return false
+        } else {
+            signature
+        }
+        return runCatching { verifier.verify(bytes) }.getOrDefault(false)
+    }
+
+    private fun jwtSignatureAlgorithm(alg: String): String = when (alg) {
+        "RS256" -> "SHA256withRSA"
+        "RS384" -> "SHA384withRSA"
+        "RS512" -> "SHA512withRSA"
+        "ES256" -> "SHA256withECDSA"
+        "ES384" -> "SHA384withECDSA"
+        "ES512" -> "SHA512withECDSA"
+        else -> error("不支持的 JWT 算法：$alg")
+    }
+
+    /** JWT 约定 ECDSA 签名为定长 R||S，长度按曲线取半段。 */
+    private fun ecdsaSignatureLength(alg: String): Int = when (alg) {
+        "ES256" -> 64
+        "ES384" -> 96
+        "ES512" -> 132
+        else -> error("不支持的 JWT 算法：$alg")
+    }
+
+    private fun parsePrivateKeyObject(pem: String): java.security.PrivateKey {
+        val converter = JcaPEMKeyConverter().setProvider(bcProvider)
+        return when (val obj = PEMParser(StringReader(pem.trim())).readObject()) {
+            is PEMKeyPair -> converter.getKeyPair(obj).private
+            is PrivateKeyInfo -> converter.getPrivateKey(obj)
+            is PKCS8EncryptedPrivateKeyInfo, is PEMEncryptedKeyPair -> error("签名私钥不能带口令加密，请使用未加密 PKCS#8")
+            null -> error("无法解析 PEM 私钥")
+            else -> error("不支持的私钥 PEM 类型，请使用 PKCS#8 或 SEC1")
+        }
+    }
+
+    private fun parsePublicKeyObject(pem: String): java.security.PublicKey {
+        val converter = JcaPEMKeyConverter().setProvider(bcProvider)
+        return when (val obj = PEMParser(StringReader(pem.trim())).readObject()) {
+            is SubjectPublicKeyInfo -> converter.getPublicKey(obj)
+            is PEMKeyPair -> converter.getKeyPair(obj).public
+            null -> error("无法解析 PEM 公钥")
+            else -> error("不支持的公钥 PEM 类型，请使用 X.509 SubjectPublicKeyInfo")
+        }
+    }
+
+    private fun derToRawEcdsa(der: ByteArray, length: Int): ByteArray {
+        val sequence = ASN1Sequence.getInstance(der)
+        require(sequence.size() == 2) { "ECDSA 签名结构无效" }
+        val r = ASN1Integer.getInstance(sequence.getObjectAt(0)).value
+        val s = ASN1Integer.getInstance(sequence.getObjectAt(1)).value
+        val half = length / 2
+        return bigIntToFixed(r, half) + bigIntToFixed(s, half)
+    }
+
+    private fun bigIntToFixed(value: BigInteger, size: Int): ByteArray {
+        val raw = value.toByteArray()
+        val out = ByteArray(size)
+        val body = if (raw.size > size) raw.copyOfRange(raw.size - size, raw.size) else raw
+        body.copyInto(out, size - body.size)
+        return out
+    }
+
+    private fun rawToDerEcdsa(signature: ByteArray, length: Int): ByteArray {
+        require(signature.size == length) { "ECDSA 签名长度应为 $length 字节" }
+        val half = length / 2
+        val r = BigInteger(1, signature.copyOfRange(0, half))
+        val s = BigInteger(1, signature.copyOfRange(half, length))
+        val elements = arrayOf<ASN1Encodable>(ASN1Integer(r), ASN1Integer(s))
+        return DERSequence(elements).encoded
     }
 
     private fun parseCertificates(input: String): List<X509Certificate> {

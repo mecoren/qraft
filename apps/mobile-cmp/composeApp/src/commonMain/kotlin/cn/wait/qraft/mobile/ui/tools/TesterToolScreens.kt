@@ -19,6 +19,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.engines.validateXmlAgainstXsd
+import cn.wait.qraft.mobile.core.engines.RegexCodegen
+import cn.wait.qraft.mobile.core.engines.RegexSupport
+import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.components.Switch
 import cn.wait.qraft.mobile.ui.components.rememberComputation
@@ -31,9 +34,14 @@ fun RegexToolScreen() {
     var ignoreCase by remember { mutableStateOf(false) }
     var multiline by remember { mutableStateOf(false) }
     var dotAll by remember { mutableStateOf(false) }
+    var extended by remember { mutableStateOf(false) }
     var replacement by remember { mutableStateOf("") }
     var showReplace by remember { mutableStateOf(false) }
-    val result = rememberComputation(120, pattern, input, ignoreCase, multiline, dotAll, replacement, showReplace) {
+    var codeLang by remember { mutableStateOf(0) }
+    val effectivePattern = remember(pattern, extended) {
+        if (extended) RegexSupport.stripExtended(pattern) else pattern
+    }
+    val result = rememberComputation(120, pattern, input, ignoreCase, multiline, dotAll, extended, replacement, showReplace) {
         runCatching {
             if (pattern.isEmpty()) return@runCatching ""
             require(input.length <= 200_000) { "测试文本过长（上限 200000 字符）" }
@@ -42,7 +50,7 @@ fun RegexToolScreen() {
                 if (multiline) add(RegexOption.MULTILINE)
                 if (dotAll) add(RegexOption.DOT_MATCHES_ALL)
             }
-            val regex = Regex(pattern, options)
+            val regex = Regex(effectivePattern, options)
             if (showReplace) {
                 "替换结果\n\n" + regex.replace(input, replacement)
             } else {
@@ -72,6 +80,7 @@ fun RegexToolScreen() {
                 ToggleLine(tr("忽略大小写", "Ignore case"), ignoreCase) { ignoreCase = it }
                 ToggleLine("^ $ 多行", multiline) { multiline = it }
                 ToggleLine(". 匹配换行", dotAll) { dotAll = it }
+                ToggleLine(tr("扩展模式 x（忽略空白与注释）", "Extended x (ignore whitespace/comments)"), extended) { extended = it }
                 ToggleLine(tr("替换模式", "Replace mode"), showReplace) { showReplace = it }
             }
         }
@@ -105,6 +114,39 @@ fun RegexToolScreen() {
         )
     }
     result?.exceptionOrNull()?.let { ErrorCard(it.message ?: "正则无效") }
+    val snippet = remember(pattern, input, replacement, showReplace, ignoreCase, multiline, dotAll, extended, codeLang) {
+        if (pattern.isEmpty()) "" else runCatching {
+            RegexCodegen.generate(
+                effectivePattern,
+                input,
+                replacement,
+                codeLang,
+                RegexCodegen.Options(ignoreCase, multiline, dotAll, showReplace),
+            )
+        }.getOrElse { "" }
+    }
+    if (snippet.isNotEmpty()) {
+        Spacer(Modifier.height(12.dp))
+        QraftCard(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    tr("代码生成", "Code generation"),
+                    style = Linear.Title,
+                    color = Linear.Ink,
+                    modifier = Modifier.weight(1f),
+                )
+                CopyAction(snippet)
+            }
+            Spacer(Modifier.height(6.dp))
+            OptionChips(RegexCodegen.LANGUAGES, codeLang, onSelect = { codeLang = it })
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = snippet,
+                style = Linear.CodeArea.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                color = Linear.Ink,
+            )
+        }
+    }
 }
 
 @Composable

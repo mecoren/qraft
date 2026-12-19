@@ -328,11 +328,17 @@ fun TimestampToolScreen() {
 fun NumberBaseToolScreen() {
     var input by remember { mutableStateOf("255") }
     var from by remember { mutableStateOf(2) }
+    var mode by remember { mutableStateOf(0) }
     val bases = listOf(2, 8, 10, 16, 36)
-    val rows = remember(input, from) {
+    val widths = listOf(0, 8, 16, 32, 64)
+    val rows = remember(input, from, mode) {
         runCatching {
             bases.map { base ->
-                val value = NumberBaseConverter.convert(input, from, base).getOrThrow()
+                val value = if (mode == 0) {
+                    NumberBaseConverter.convert(input, from, base).getOrThrow()
+                } else {
+                    NumberBaseConverter.twosComplement(input, from, base, widths[mode]).getOrThrow()
+                }
                 "Base $base" to value
             }
         }
@@ -340,6 +346,9 @@ fun NumberBaseToolScreen() {
     ConfigCardSimple {
         ConfigLine(tr("输入进制", "Input base")) {
             OptionChips(bases.map { "Base $it" }, bases.indexOf(from), onSelect = { from = bases[it] })
+        }
+        ConfigLine(tr("位宽", "Width")) {
+            OptionChips(listOf(tr("自然", "Natural"), "8", "16", "32", "64"), mode, onSelect = { mode = it })
         }
     }
     LabeledField(tr("数值", "Value"), input, { input = it }, "255")
