@@ -64,8 +64,39 @@ node scripts/check-three-shell-external.mjs && node scripts/gen-gpui-i18n.mjs --
 
 ## 4. 交付与性能验证
 
-> release 构建 / 打包 / 性能采样完成后回填：exe 体积与 sha256、便携 zip 与 `verify-portable`、NSIS 安装器与契约校验、
-> 静默安装/启动/卸载、单实例文件转发、性能三轮中位数。
+### 4.1 构建、打包与安装校验
+
+- release 构建：`cargo build --release --locked --no-default-features` 退出 0，耗时 **35m 37s**（fat LTO）；
+  `qraft-rune.exe` **70,871,040 B（67.59 MiB）**，sha256 `b3d4f2c2af22b2b6658fd8a89c25535aa433f79b25b0dd2aac260bb206bfc29c`。
+- 便携包（在干净 HEAD `a110a6d` 上 `node scripts/package.mjs`）：`dist/Qraft-0.3.8-Windows-Amd64-Rune-Portable.zip`
+  **28,712,942 B（27.38 MiB ≤ 28 MiB 预算）**，sha256 `983e08a963b3c9d927cbc005d96824fdd4f3ebf298dae70987aa6c485ac452b8`；
+  `verify-portable.mjs --require-clean` **5/5 OK**（SHA256、4/4 条目无目录壳、exe FileVersion 0.3.8、VERSION.txt 版本/git/rune 快照/rustc、
+  SBOM 525 组件/serial 一致）。
+- SBOM：`dist/qraft-rune-sbom.cdx.json` 170,991 B，CycloneDX 1.5，**525 组件**（与 lock 包数一致）。
+- NSIS 安装器：`package-installer.ps1 -Version 0.3.8 -Arch Amd64 -Makensis <NSIS 3.11>`（本地无预装 makensis，使用临时目录
+  从 tauri-apps/binary-releases 下载的 NSIS 3.11 便携包）退出 0 → `dist/Qraft-0.3.8-Windows-Amd64-Rune-Setup.exe`
+  **21,459,929 B（20.47 MiB ≤ 24MB 门禁）**，sha256 `4f1a28fc83e176351d6808ab3af100500c94c5ada881b6411d9424e01a0aca99`；
+  `check-rune-installer.mjs` OK（扩展名 40 / ProgID `Qraft.Rune` / exe `qraft-rune.exe`）。
+- 静默安装 smoke：`Setup.exe /S /D=<临时目录>` exit 0 → 目录含 `qraft-rune.exe`/`uninstall.exe`；隔离数据目录启动窗口标题
+  **`Qraft`**；带文件参数启动第二实例约 **875ms** 内退出且主实例存活（单实例转发路径生效）；`uninstall.exe /S` exit 0 →
+  安装目录已删除且 `HKCU\Software\cn.wait.qraft.rune` 不存在。
+
+### 4.2 性能采样（`scripts/three-shell-perf.ps1 -Shell rune -Rounds 3 -IdleSeconds 10`）
+
+机器：AMD Ryzen 5 3600 6-Core / 31.9GB / Windows；采样时间 2026-12-19 08:14；`dist/rune-perf-round45-final.json`；
+采样时同机存在并行会话遗留的高负载进程（`LoadPercentage` 前 100% / 后 99%），不宣称空载定稿。
+
+| 轮次 | externalMs | firstFrameMs | rssTreeMb | idleCpuPct | 进程数 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 341 | 66.8 | 86.49 | 0 | 1 |
+| 2 | 260 | 66.9 | 86.43 | 0 | 1 |
+| 3 | 184 | 78.6 | 87.15 | 1.41 | 1 |
+| 中位 | **260** | **66.9** | **86.49** | **0** | 1 |
+
+- 三项门禁（firstFrame ≤550ms / RSS ≤100MB / idle CPU ≤1%）按中位数全部满足；第 3 轮 idle 1.41% 为系统 100% 负载下尖峰；
+  本轮另两次采样在同机并行重负载下出现 36%/48%/78% 尖峰（`rune-perf-round45-retry.json` / `retry2.json`，其中 retry2 中位
+  firstFrame 66.1ms / RSS 69.72MB / idle 0.47% 也通过），单独手动测量 release 进程 10s 空闲 CPU **0%**、RSS **86.27MB**。
+- 便携 zip 27.38 MiB（≤28）、NSIS 安装器 20.47 MiB（≤24MB）均在预算内。
 
 ## 5. 边界与未关闭审计项（如实登记）
 

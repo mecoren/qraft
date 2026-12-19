@@ -299,3 +299,22 @@ debug 构建带更细的 `window:*` 埋点,把 release 的 261ms 区间拆开:
 
 - 外部可见中位 92ms、首帧中位 45.6ms（≤550ms 门禁）、RSS 中位 69.87MB（≤100MB 门禁）、空闲 CPU 中位 0%（≤1% 门禁）、进程数 1。
 - 第 3 轮空闲 CPU 12.81% 为并行负载尖峰；接口/单实例/卸载与真窗验证见 `prd/rune-migration/37-round44-verification.md`。
+
+
+## Rune 第 45 轮 release 性能（2026-12-19）
+
+> 命令：`powershell scripts/three-shell-perf.ps1 -Shell rune -Rounds 3 -IdleSeconds 10 -JsonOut dist/rune-perf-round45-final.json`；
+> 快照 `e3e36f92`（相对上轮 `774adeac` +58 提交，fat LTO `--no-default-features`），release exe 70,871,040 B（67.59 MiB），
+> 便携 zip 28,712,942 B（27.38 MiB），NSIS Setup 21,459,929 B（20.47 MiB）。
+> 采样时同机并行会话遗留高负载进程（`LoadPercentage` 100% / 99%），不宣称空载定稿。
+
+| 轮次 | externalMs | firstFrameMs | rssTreeMb | idleCpuPct | 进程数 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 341 | 66.8 | 86.49 | 0 | 1 |
+| 2 | 260 | 66.9 | 86.43 | 0 | 1 |
+| 3 | 184 | 78.6 | 87.15 | 1.41 | 1 |
+| 中位 | **260** | **66.9** | **86.49** | **0** | 1 |
+
+- 外部可见中位 260ms、首帧中位 66.9ms（≤550ms 门禁）、RSS 中位 86.49MB（≤100MB 门禁）、空闲 CPU 中位 0%（≤1% 门禁）、进程数 1。
+- 同机重负载下另两次采样有 idle 尖峰；retry2 中位 firstFrame 66.1ms / RSS 69.72MB / idle 0.47%；手动 10s 空闲测量 0% / 86.27MB。
+- 静态 parity、真实窗口标题与安装/卸载冒烟见 `prd/rune-migration/38-round45-verification.md`。
