@@ -41,6 +41,14 @@ import {
   YamlFormatterView,
 } from "./views/formatters";
 import {
+  HmacGeneratorView,
+  LoremIpsumView,
+  NanoidGeneratorView,
+  PasswordGeneratorView,
+  UlidGeneratorView,
+  UuidGeneratorView,
+} from "./views/generators";
+import {
   DuplicateView,
   FolderAnalyzerView,
   JsonCsvView,
@@ -104,6 +112,18 @@ export function ToolView(props: { toolId: string }) {
       return <SqlFormatterView entry={entry} />;
     case "xml_xsd_tester":
       return <XmlXsdTesterView entry={entry} />;
+    case "uuid_generator":
+      return <UuidGeneratorView entry={entry} />;
+    case "ulid_generator":
+      return <UlidGeneratorView entry={entry} />;
+    case "nanoid_generator":
+      return <NanoidGeneratorView entry={entry} />;
+    case "password_generator":
+      return <PasswordGeneratorView entry={entry} />;
+    case "lorem_ipsum":
+      return <LoremIpsumView entry={entry} />;
+    case "hmac_generator":
+      return <HmacGeneratorView entry={entry} />;
     case "timestamp_converter":
       return <TimestampView entry={entry} />;
     case "color_converter":

@@ -217,7 +217,7 @@ test("live tools and structured rows work in the generic workbench", async () =>
   await app.type("id:palette-input", "UUID");
   await app.waitFor("id:palette-item-uuid_generator");
   await app.press("id:palette-item-uuid_generator");
-  await app.waitUntil(() => (app.value("id:tool-output") ?? "").length >= 32);
+  await app.waitUntil(() => (app.value("id:uuid-output") ?? "").length >= 32);
 });
 
 test("smart clipboard detection suggests and prefills tools", async () => {
@@ -628,4 +628,58 @@ test("xml xsd tester validates, reports issues and clears", async () => {
   await app.waitUntil(() => app.shows("id:xsd-issues") || app.shows("id:xsd-error"));
   await app.press("id:xsd-clear");
   await app.waitUntil(() => (app.value("id:xml-input") ?? "") === "");
+});
+
+test("generator views uuid, ulid, nanoid, password, lorem and hmac work", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+
+  await openPaletteTool(app, "UUID", "uuid_generator");
+  await app.waitFor("id:uuid-output");
+  await app.waitUntil(() => (app.value("id:uuid-output") ?? "").length >= 32);
+  await app.press("id:uuid-version-v7");
+  await app.press("id:uuid-uppercase");
+  await app.waitUntil(() => /^[0-9A-F-]{32,}$/.test((app.value("id:uuid-output") ?? "").trim()));
+  await app.clear("id:uuid-count");
+  await app.type("id:uuid-count", "2");
+  await app.waitUntil(() => (app.value("id:uuid-output") ?? "").split("\n").length === 2);
+
+  await openPaletteTool(app, "ULID", "ulid_generator");
+  await app.waitFor("id:ulid-output");
+  await app.waitUntil(() => (app.value("id:ulid-output") ?? "").length >= 26);
+  await app.press("id:ulid-generate");
+
+  await openPaletteTool(app, "NanoID", "nanoid_generator");
+  await app.waitFor("id:nanoid-output");
+  await app.press("id:nanoid-generate");
+  await app.clear("id:nanoid-alphabet");
+  await app.type("id:nanoid-alphabet", "aa");
+  await app.waitFor("id:nanoid-alphabet-error");
+  await app.clear("id:nanoid-alphabet");
+  await app.type("id:nanoid-alphabet", "abcdef0123456789");
+  await app.waitUntil(() => !app.shows("id:nanoid-alphabet-error"));
+
+  await openPaletteTool(app, "密码", "password_generator");
+  await app.waitFor("id:pw-output");
+  await app.waitUntil(() => (app.value("id:pw-output") ?? "").length >= 16);
+  await app.waitFor("id:pw-strength");
+  await app.press("id:pw-symbols");
+  await app.press("id:pw-generate");
+
+  await openPaletteTool(app, "Lorem", "lorem_ipsum");
+  await app.waitFor("id:lorem-output");
+  await app.waitUntil(() => (app.value("id:lorem-output") ?? "").length > 0);
+  await app.press("id:lorem-regenerate");
+  await app.press("id:lorem-type-words");
+
+  await openPaletteTool(app, "HMAC", "hmac_generator");
+  await app.waitFor("id:hmac-secret");
+  await app.type("id:hmac-message", "hello");
+  await app.waitFor("id:hmac-secret-hint");
+  await app.type("id:hmac-secret", "secret");
+  await app.waitUntil(() => (app.value("id:hmac-output") ?? "").length === 64);
+  await app.press("id:hmac-encoding-base64");
+  await app.waitUntil(() => {
+    const out = (app.value("id:hmac-output") ?? "").trim();
+    return out.length > 0 && out.length !== 64;
+  });
 });
