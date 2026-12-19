@@ -20,7 +20,7 @@ import { collectReleaseMeta, requireSnapshot } from './release-meta.mjs';
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = resolve(APP, '../..');
 const out = resolve(process.argv[2] ?? join(ROOT, 'dist', 'qraft-rune-sbom.cdx.json'));
-const version = JSON.parse(readFileSync(join(ROOT, 'apps/desktop/package.json'), 'utf8')).version;
+const version = JSON.parse(readFileSync(join(ROOT, 'apps/desktop-tauri/package.json'), 'utf8')).version;
 const lock = readFileSync(join(APP, 'Cargo.lock'), 'utf8');
 
 const packages = [];

@@ -2,7 +2,7 @@
 /**
  * GPUI Windows 安装器与文件关联漂移校验。
  *
- * 真相源：`apps/desktop/src-tauri/tauri.conf.json` 的 bundle.fileAssociations
+ * 真相源：`apps/desktop-tauri/src-tauri/tauri.conf.json` 的 bundle.fileAssociations
  * （Tauri 安装版的 26 组 / 40 个扩展名）。
  *
  * 校验：
@@ -36,7 +36,7 @@ function equalSets(actual, expected) {
   );
 }
 
-const config = JSON.parse(read('apps/desktop/src-tauri/tauri.conf.json'));
+const config = JSON.parse(read('apps/desktop-tauri/src-tauri/tauri.conf.json'));
 const groups = config.bundle?.fileAssociations ?? [];
 const expected = uniqueSorted(groups.flatMap((group) => group.ext ?? []));
 if (expected.length !== 40) {
@@ -118,8 +118,8 @@ for (const marker of [
 ]) {
   if (!ps1.includes(marker)) throw new Error(`package-gpui-installer.ps1 缺少：${marker}`);
 }
-if (!existsSync(resolve(root, 'apps/desktop/src-tauri/icons/icon.ico'))) {
-  throw new Error('缺少安装器图标 apps/desktop/src-tauri/icons/icon.ico');
+if (!existsSync(resolve(root, 'apps/desktop-tauri/src-tauri/icons/icon.ico'))) {
+  throw new Error('缺少安装器图标 apps/desktop-tauri/src-tauri/icons/icon.ico');
 }
 
 const workflow = read('.github/workflows/release.yml');

@@ -1,7 +1,7 @@
 //! 46 工具目录与图标映射。
 //!
 //! 元数据生成物与 GPUI 壳共用：`apps/desktop-gpui/src/catalog/generated.rs`
-//! 由 `scripts/gen-gpui-catalog.mjs` 从 `apps/desktop/src/lib/tool-catalog.ts` 生成。这里直接
+//! 由 `scripts/gen-gpui-catalog.mjs` 从 `apps/desktop-tauri/src/lib/tool-catalog.ts` 生成。这里直接
 //! 复用同一份源，不复制、不手改；两个特殊页（设置/扩展）不进入工具集。
 
 pub mod icons;

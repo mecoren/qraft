@@ -3,7 +3,7 @@
  * desktop-rune 对齐度校验（CI 静态门禁 / 发版前置）。
  *
  * 真相源与校验项：
- * 1. 工具覆盖：`apps/desktop/src/lib/tool-catalog.ts` 的 46 个非 special 条目必须与
+ * 1. 工具覆盖：`apps/desktop-tauri/src/lib/tool-catalog.ts` 的 46 个非 special 条目必须与
  *    - `apps/desktop-gpui/src/catalog/generated.rs` 的生成条目一致（rune 直接复用该生成物）；
  *    - `apps/desktop-rune/src/tools/run.rs` 的 `match id` 分发、或 `tools/documents.rs`
  *      的文档工具集一致；分发里多出的目录外 id 只告警（可能是待清理的死分支）。
@@ -88,7 +88,7 @@ function parseDocumentTools(text) {
   return [...text.slice(start, end).matchAll(/"([a-z0-9_]+)"/g)].map((match) => match[1]);
 }
 
-const catalogText = read('apps/desktop/src/lib/tool-catalog.ts');
+const catalogText = read('apps/desktop-tauri/src/lib/tool-catalog.ts');
 const generatedText = read('apps/desktop-gpui/src/catalog/generated.rs');
 const runText = read(`${RUNE}/src/tools/run.rs`);
 const documentsText = read(`${RUNE}/src/tools/documents.rs`);
@@ -141,7 +141,7 @@ const cargoPackageVersion = (text) => {
 };
 
 const versionSources = [
-  ['apps/desktop/package.json', JSON.parse(read('apps/desktop/package.json')).version],
+  ['apps/desktop-tauri/package.json', JSON.parse(read('apps/desktop-tauri/package.json')).version],
   ['Cargo.toml [workspace.package]', cargoPackageVersion(read('Cargo.toml'))],
   [`${RUNE}/Cargo.toml`, cargoPackageVersion(read(`${RUNE}/Cargo.toml`))],
   [
@@ -149,8 +149,8 @@ const versionSources = [
     cargoPackageVersion(read('apps/desktop-gpui/Cargo.toml')),
   ],
   [
-    'apps/desktop/src-tauri/tauri.conf.json',
-    JSON.parse(read('apps/desktop/src-tauri/tauri.conf.json')).version,
+    'apps/desktop-tauri/src-tauri/tauri.conf.json',
+    JSON.parse(read('apps/desktop-tauri/src-tauri/tauri.conf.json')).version,
   ],
 ];
 const versions = new Set(versionSources.map(([, version]) => version));
@@ -410,7 +410,7 @@ if (args.has('--release')) {
     ],
     [
       `changelog.ts 含 ${version}`,
-      () => (readOrNull('apps/desktop/src/lib/changelog.ts') ?? '').includes(version),
+      () => (readOrNull('apps/desktop-tauri/src/lib/changelog.ts') ?? '').includes(version),
     ],
     [
       'rune 脚本语法',
@@ -459,7 +459,7 @@ const report = [
       table(
         ['类别', '数量', '明细'],
         [
-          ['目录工具', expected.length, '`apps/desktop/src/lib/tool-catalog.ts`'],
+          ['目录工具', expected.length, '`apps/desktop-tauri/src/lib/tool-catalog.ts`'],
           ['rune 分发', dispatch.ids.length, `run.rs \`match id\` 臂`],
           ['文档工具', documentTools.length, documentTools.join(' / ') || '无'],
           ['缺失', missingTools.length, missingTools.join(', ') || '无'],

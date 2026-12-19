@@ -93,7 +93,7 @@ pub struct ToolInput {
 对应 TypeScript 类型：
 
 ```typescript
-// apps/desktop/src/types/tool.ts
+// apps/desktop-tauri/src/types/tool.ts
 
 export interface ToolInput {
   text?: string;
@@ -295,7 +295,7 @@ pub struct ToolPref {
 > `history.jsonl`；上表 `ProjectDirs` 路径仅存在于测试。编辑器工作区持久化为 config.json 内的
 > `tool_prefs.editor_workspace_v1` 键，无独立 workspace.json。
 >
-> **开发/生产隔离**：开发构建经 `scripts/tauri.mjs` 注入 `apps/desktop/src-tauri/tauri.dev.conf.json`，
+> **开发/生产隔离**：开发构建经 `scripts/tauri.mjs` 注入 `apps/desktop-tauri/src-tauri/tauri.dev.conf.json`，
 > 标识符覆盖为 `cn.qraft.app.dev`，数据落在 `%APPDATA%\cn.qraft.app.dev` 与
 > `%LOCALAPPDATA%\cn.qraft.app.dev`（WebView2），与正式安装版互不影响。
 
@@ -489,7 +489,7 @@ pub struct WorkspaceTab {
 Session 级状态不持久化，存在 React 内存中：
 
 ```typescript
-// apps/desktop/src/store/sessionStore.ts
+// apps/desktop-tauri/src/store/sessionStore.ts
 
 interface SessionState {
   commandPaletteHistory: string[];   // 命令面板搜索历史
@@ -738,7 +738,7 @@ fn redact_input(tool_id: &str, input: &ToolInput) -> InputSummary {
 > 跨 IPC 边界的类型（ToolInput / ToolOutput / UserConfig / HistoryEntry 等）在 Rust 与 TypeScript 中各有一份定义。同步策略：
 >
 > 1. **`ts-rs` crate**：从 Rust 类型自动生成 TypeScript 类型
-> 2. **CI 校验**：构建时运行 `cargo test --features export-ts`，对比生成结果与 `apps/desktop/src/types/` 内容
+> 2. **CI 校验**：构建时运行 `cargo test --features export-ts`，对比生成结果与 `apps/desktop-tauri/src/types/` 内容
 > 3. **手工对齐**：无法自动生成的（如复杂 enum）手工维护
 
 ### 6.2 配置版本迁移

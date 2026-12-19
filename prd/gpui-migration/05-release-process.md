@@ -8,13 +8,13 @@
 
 ## 1. 版本单一来源
 
-- 唯一手改来源：`apps/desktop/package.json`。
+- 唯一手改来源：`apps/desktop-tauri/package.json`。
 - `bash scripts/bump-version.sh <x.y.z>` 同步根 `Cargo.toml` 的
-  `[workspace.package]`、`apps/desktop/src-tauri/Cargo.toml` 与
+  `[workspace.package]`、`apps/desktop-tauri/src-tauri/Cargo.toml` 与
   `tauri.conf.json`、`apps/desktop-gpui/Cargo.toml`、`apps/desktop-rune/Cargo.toml`。
 - 随后在四个 workspace 分别 `cargo update -p <pkg>` 刷新各自 `Cargo.lock`。
 - `node scripts/verify-release-tag.mjs v<x.y.z>` 校验 tag 格式、六处版本、
-  `CHANGELOG.md` 与 `apps/desktop/src/lib/changelog.ts` 双日志、tag 在
+  `CHANGELOG.md` 与 `apps/desktop-tauri/src/lib/changelog.ts` 双日志、tag 在
   `origin/main` 祖先。
 - 版本号变更必须同时更新 CHANGELOG 与 GPUI 生成物；
   `node scripts/gen-gpui-about.mjs --check` 防止关于页滞后。
@@ -27,7 +27,7 @@
 | 格式/静态检查 | `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` | 是 |
 | 测试 | `cargo test --locked`（GPUI 独立 workspace） | 是 |
 | 契约 | `check-gpui-tools` / `ledger --strict` / `gen-* --check` / `check-gpui-installer` / `check-gpui-budgets` | 是 |
-| 前端等价 | `pnpm prettier/lint/typecheck/test`（`apps/desktop`） | 是 |
+| 前端等价 | `pnpm prettier/lint/typecheck/test`（`apps/desktop-tauri`） | 是 |
 
 `[profile.release] panic = "unwind"` 是工具执行隔离的前提，发版禁用 `abort`。
 

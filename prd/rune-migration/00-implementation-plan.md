@@ -18,7 +18,7 @@
 ```
 apps/desktop-rune/                 # 独立 Cargo 包（自己的 workspace 根）
   Cargo.toml                       # rune/rune-kit 路径依赖 + crates.io patch（与 rune-dev 同 rev）
-  apps/desktop/src/
+  apps/desktop-tauri/src/
     main.rs                        # AppSpec + 自定义 Titlebar + 窗口参数
     app/                           # AppState、路由、浮层、快捷键、后台任务
       mod.rs state.rs action.rs keys.rs persistence.rs

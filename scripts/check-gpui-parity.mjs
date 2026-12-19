@@ -3,7 +3,7 @@
  * Qraft 双壳（Tauri ↔ GPUI）对齐度校验。
  *
  * 聚合以下可自动验证的契约，任一失败即退出码 1：
- * - 版本单一来源：`apps/desktop/package.json` 与三处 Cargo.toml / tauri.conf.json 一致
+ * - 版本单一来源：`apps/desktop-tauri/package.json` 与三处 Cargo.toml / tauri.conf.json 一致
  * - 工具注册表：目录条目与 GPUI `tool_views!` 数量/ID 一致（复用 check-gpui-tools）
  * - 生成物：theme / i18n / catalog 与源一致（复用 gen-*-gpui-* --check）
  * - 台账：`01-ui-parity-inventory.md` 覆盖全部工具且 ID 唯一（复用 check-gpui-ledger）
@@ -64,12 +64,12 @@ function cargoVersion(path, section) {
 }
 
 check('版本单一来源', () => {
-  const expected = JSON.parse(read('apps/desktop/package.json')).version;
+  const expected = JSON.parse(read('apps/desktop-tauri/package.json')).version;
   const versions = {
     'package.json': expected,
-    'tauri.conf.json': JSON.parse(read('apps/desktop/src-tauri/tauri.conf.json')).version,
+    'tauri.conf.json': JSON.parse(read('apps/desktop-tauri/src-tauri/tauri.conf.json')).version,
     'Cargo.toml [workspace.package]': cargoVersion('Cargo.toml', 'workspace.package'),
-    'src-tauri/Cargo.toml': cargoVersion('apps/desktop/src-tauri/Cargo.toml', 'package'),
+    'src-tauri/Cargo.toml': cargoVersion('apps/desktop-tauri/src-tauri/Cargo.toml', 'package'),
     'desktop-gpui/Cargo.toml': cargoVersion('apps/desktop-gpui/Cargo.toml', 'package'),
     'desktop-rune/Cargo.toml': cargoVersion('apps/desktop-rune/Cargo.toml', 'package'),
   };
@@ -131,7 +131,7 @@ check('CI 三平台 GPUI', () => {
 });
 
 check('发版标签契约', () => {
-  const version = JSON.parse(read('apps/desktop/package.json')).version;
+  const version = JSON.parse(read('apps/desktop-tauri/package.json')).version;
   return runNode('verify-release-tag.mjs', [`v${version}`, '--skip-git']);
 });
 

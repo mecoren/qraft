@@ -8,19 +8,19 @@ dist-ssr/
 dist.locked-*/
 *.local
 
-# Monaco editor assets — 由 apps/desktop/scripts/copy-monaco.mjs 在 dev/build 前
+# Monaco editor assets — 由 apps/desktop-tauri/scripts/copy-monaco.mjs 在 dev/build 前
 # 从 node_modules/monaco-editor 重新生成,不纳入版本控制。
-apps/desktop/public/monaco/
-apps/desktop/public/monaco.locked-*/
+apps/desktop-tauri/public/monaco/
+apps/desktop-tauri/public/monaco.locked-*/
 
-# PDF 工具运行时资源 — 由 apps/desktop/scripts/copy-pdf-assets.mjs 在 dev/build 前
+# PDF 工具运行时资源 — 由 apps/desktop-tauri/scripts/copy-pdf-assets.mjs 在 dev/build 前
 # 从 node_modules/pdfjs-dist 重新生成,不纳入版本控制。
-apps/desktop/src/tools/pdf/assets/pdf/
+apps/desktop-tauri/src/tools/pdf/assets/pdf/
 
 # Rust targets（根 workspace + 各独立 app workspace）
 /target/
-apps/desktop/src-tauri/target/
-apps/desktop/src-tauri/gen/
+apps/desktop-tauri/src-tauri/target/
+apps/desktop-tauri/src-tauri/gen/
 apps/desktop-gpui/target/
 apps/desktop-rune/target/
 apps/desktop-nsh/target/

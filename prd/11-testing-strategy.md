@@ -372,7 +372,7 @@ CI 中对比基准结果，性能退化 >10% 时告警。
 用 `Vitest` + `@testing-library/react`：
 
 ```typescript
-// apps/desktop/src/tools/JsonFormatter.test.tsx
+// apps/desktop-tauri/src/tools/JsonFormatter.test.tsx
 
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';

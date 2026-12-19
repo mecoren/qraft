@@ -14,19 +14,19 @@
   },
   "packageManager": "pnpm@9.12.0",
   "scripts": {
-    "dev": "pnpm --dir apps/desktop dev",
-    "build": "pnpm --dir apps/desktop build",
-    "preview": "pnpm --dir apps/desktop preview",
-    "tauri": "pnpm --dir apps/desktop tauri",
-    "copy:monaco": "pnpm --dir apps/desktop copy:monaco",
-    "copy:pdf": "pnpm --dir apps/desktop copy:pdf",
-    "test": "pnpm --dir apps/desktop test",
-    "test:watch": "pnpm --dir apps/desktop test:watch",
-    "lint": "pnpm --dir apps/desktop lint",
-    "format": "pnpm --dir apps/desktop format",
-    "format:check": "pnpm --dir apps/desktop format:check",
-    "typecheck": "pnpm --dir apps/desktop typecheck",
-    "bench": "pnpm --dir apps/desktop bench"
+    "dev": "pnpm --dir apps/desktop-tauri dev",
+    "build": "pnpm --dir apps/desktop-tauri build",
+    "preview": "pnpm --dir apps/desktop-tauri preview",
+    "tauri": "pnpm --dir apps/desktop-tauri tauri",
+    "copy:monaco": "pnpm --dir apps/desktop-tauri copy:monaco",
+    "copy:pdf": "pnpm --dir apps/desktop-tauri copy:pdf",
+    "test": "pnpm --dir apps/desktop-tauri test",
+    "test:watch": "pnpm --dir apps/desktop-tauri test:watch",
+    "lint": "pnpm --dir apps/desktop-tauri lint",
+    "format": "pnpm --dir apps/desktop-tauri format",
+    "format:check": "pnpm --dir apps/desktop-tauri format:check",
+    "typecheck": "pnpm --dir apps/desktop-tauri typecheck",
+    "bench": "pnpm --dir apps/desktop-tauri bench"
   },
   "devDependencies": {
     "typescript": "6.0.3"

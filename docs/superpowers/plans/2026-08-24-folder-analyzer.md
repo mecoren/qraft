@@ -37,7 +37,7 @@ crates/qraft-tauri/src/
 │       ├── scanner.rs             # 目录遍历聚合统计(Task 3)
 │       ├── search.rs              # 内容搜索引擎(Task 4)
 │       └── inspect.rs             # 单文件解析(Task 5)
-apps/desktop/src/
+apps/desktop-tauri/src/
 ├── tools/
 │   ├── FolderAnalyzer.tsx         # 主组件(Task 13)
 │   ├── FolderAnalyzer.test.tsx
@@ -2485,8 +2485,8 @@ git commit -m "feat(ipc): authorize drag-dropped paths for read-only analysis"
 
 **Files:**
 
-- Create: `apps/desktop/src/tools/folder-analyzer/types.ts`
-- Test: `apps/desktop/src/tools/folder-analyzer/types.test.ts`
+- Create: `apps/desktop-tauri/src/tools/folder-analyzer/types.ts`
+- Test: `apps/desktop-tauri/src/tools/folder-analyzer/types.test.ts`
 
 **Interfaces:**
 
@@ -2527,7 +2527,7 @@ describe('zhCategory', () => {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/types.test.ts`
+Run: `pnpm vitest run apps/desktop-tauri/src/tools/folder-analyzer/types.test.ts`
 Expected: FAIL(模块不存在)
 
 - [ ] **Step 3: 实现**
@@ -2668,13 +2668,13 @@ export function zhCategory(c: FileCategory): string {
 
 - [ ] **Step 4: 运行验证通过 + Typecheck**
 
-Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/types.test.ts && pnpm typecheck`
+Run: `pnpm vitest run apps/desktop-tauri/src/tools/folder-analyzer/types.test.ts && pnpm typecheck`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps/desktop/src/tools/folder-analyzer/
+git add apps/desktop-tauri/src/tools/folder-analyzer/
 git commit -m "feat(analyzer-ui): mirror backend report types and formatters"
 ```
 
@@ -2684,8 +2684,8 @@ git commit -m "feat(analyzer-ui): mirror backend report types and formatters"
 
 **Files:**
 
-- Create: `apps/desktop/src/tools/folder-analyzer/analyzerApi.ts`
-- Test: `apps/desktop/src/tools/folder-analyzer/analyzerApi.test.ts`
+- Create: `apps/desktop-tauri/src/tools/folder-analyzer/analyzerApi.ts`
+- Test: `apps/desktop-tauri/src/tools/folder-analyzer/analyzerApi.test.ts`
 
 **Interfaces:**
 
@@ -2783,7 +2783,7 @@ describe('analyzerApi', () => {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/analyzerApi.test.ts`
+Run: `pnpm vitest run apps/desktop-tauri/src/tools/folder-analyzer/analyzerApi.test.ts`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
@@ -2900,13 +2900,13 @@ export async function subscribeTaskEvents(
 
 - [ ] **Step 4: 运行验证通过 + Typecheck**
 
-Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/analyzerApi.test.ts && pnpm typecheck`
+Run: `pnpm vitest run apps/desktop-tauri/src/tools/folder-analyzer/analyzerApi.test.ts && pnpm typecheck`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps/desktop/src/tools/folder-analyzer/
+git add apps/desktop-tauri/src/tools/folder-analyzer/
 git commit -m "feat(analyzer-ui): ipc service layer for pick/drop/stream tasks"
 ```
 
@@ -2916,8 +2916,8 @@ git commit -m "feat(analyzer-ui): ipc service layer for pick/drop/stream tasks"
 
 **Files:**
 
-- Create: `apps/desktop/src/tools/folder-analyzer/useAnalyzerTask.ts`
-- Test: `apps/desktop/src/tools/folder-analyzer/useAnalyzerTask.test.tsx`
+- Create: `apps/desktop-tauri/src/tools/folder-analyzer/useAnalyzerTask.ts`
+- Test: `apps/desktop-tauri/src/tools/folder-analyzer/useAnalyzerTask.test.tsx`
 
 **Interfaces:**
 
@@ -2995,7 +2995,7 @@ describe('useAnalyzerTask', () => {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/useAnalyzerTask.test.tsx`
+Run: `pnpm vitest run apps/desktop-tauri/src/tools/folder-analyzer/useAnalyzerTask.test.tsx`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
@@ -3083,13 +3083,13 @@ export function useAnalyzerTask(): {
 
 - [ ] **Step 4: 运行验证通过 + Typecheck**
 
-Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/useAnalyzerTask.test.tsx && pnpm typecheck`
+Run: `pnpm vitest run apps/desktop-tauri/src/tools/folder-analyzer/useAnalyzerTask.test.tsx && pnpm typecheck`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps/desktop/src/tools/folder-analyzer/
+git add apps/desktop-tauri/src/tools/folder-analyzer/
 git commit -m "feat(analyzer-ui): local task state hook with stale-event guarding"
 ```
 
@@ -3099,8 +3099,8 @@ git commit -m "feat(analyzer-ui): local task state hook with stale-event guardin
 
 **Files:**
 
-- Create: `apps/desktop/src/tools/FolderAnalyzer.tsx`
-- Test: `apps/desktop/src/tools/FolderAnalyzer.test.tsx`
+- Create: `apps/desktop-tauri/src/tools/FolderAnalyzer.tsx`
+- Test: `apps/desktop-tauri/src/tools/FolderAnalyzer.test.tsx`
 
 **Interfaces:**
 
@@ -3282,7 +3282,7 @@ describe('FolderAnalyzer orchestration', () => {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `pnpm vitest run apps/desktop/src/tools/FolderAnalyzer.test.tsx`
+Run: `pnpm vitest run apps/desktop-tauri/src/tools/FolderAnalyzer.test.tsx`
 Expected: FAIL(组件不存在)
 
 - [ ] **Step 3: 实现主组件**
@@ -3520,13 +3520,13 @@ export function FolderAnalyzer(_props: ToolProps) {
 
 - [ ] **Step 4: 运行验证通过**
 
-Run: `pnpm vitest run apps/desktop/src/tools/FolderAnalyzer.test.tsx && pnpm typecheck && pnpm lint`
+Run: `pnpm vitest run apps/desktop-tauri/src/tools/FolderAnalyzer.test.tsx && pnpm typecheck && pnpm lint`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps/desktop/src/tools/
+git add apps/desktop-tauri/src/tools/
 git commit -m "feat(analyzer-ui): folder analyzer main tool page with modes and drag-drop"
 ```
 
@@ -3536,10 +3536,10 @@ git commit -m "feat(analyzer-ui): folder analyzer main tool page with modes and 
 
 **Files:**
 
-- Create: `apps/desktop/src/tools/folder-analyzer/ScanResultsPanel.tsx`
-- Create: `apps/desktop/src/tools/folder-analyzer/SearchResultsPanel.tsx`
-- Create: `apps/desktop/src/tools/folder-analyzer/FileInspectPanel.tsx`
-- Test: `apps/desktop/src/tools/folder-analyzer/panels.test.tsx`
+- Create: `apps/desktop-tauri/src/tools/folder-analyzer/ScanResultsPanel.tsx`
+- Create: `apps/desktop-tauri/src/tools/folder-analyzer/SearchResultsPanel.tsx`
+- Create: `apps/desktop-tauri/src/tools/folder-analyzer/FileInspectPanel.tsx`
+- Test: `apps/desktop-tauri/src/tools/folder-analyzer/panels.test.tsx`
 
 **Interfaces:**
 
@@ -3663,7 +3663,7 @@ describe('FileInspectPanel', () => {
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/panels.test.tsx`
+Run: `pnpm vitest run apps/desktop-tauri/src/tools/folder-analyzer/panels.test.tsx`
 Expected: FAIL
 
 - [ ] **Step 3: 实现三个面板**
@@ -3924,13 +3924,13 @@ function FragmentRow({ k, v }: { k: string; v: string }) {
 
 - [ ] **Step 4: 运行验证通过**
 
-Run: `pnpm vitest run apps/desktop/src/tools/folder-analyzer/panels.test.tsx && pnpm typecheck && pnpm lint`
+Run: `pnpm vitest run apps/desktop-tauri/src/tools/folder-analyzer/panels.test.tsx && pnpm typecheck && pnpm lint`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps/desktop/src/tools/folder-analyzer/
+git add apps/desktop-tauri/src/tools/folder-analyzer/
 git commit -m "feat(analyzer-ui): scan/search/inspect result panels"
 ```
 
@@ -3940,9 +3940,9 @@ git commit -m "feat(analyzer-ui): scan/search/inspect result panels"
 
 **Files:**
 
-- Modify: `apps/desktop/src/tools/registry.ts`(末尾追加注册)
-- Modify: `apps/desktop/src/lib/tool-catalog.ts`(import 图标 + 目录条目)
-- Test: 既有 `apps/desktop/src/tools/registry.integration.test.ts` / `registry.test.tsx` 自动覆盖
+- Modify: `apps/desktop-tauri/src/tools/registry.ts`(末尾追加注册)
+- Modify: `apps/desktop-tauri/src/lib/tool-catalog.ts`(import 图标 + 目录条目)
+- Test: 既有 `apps/desktop-tauri/src/tools/registry.integration.test.ts` / `registry.test.tsx` 自动覆盖
 
 **Interfaces:**
 
@@ -3981,7 +3981,7 @@ registerTool('folder_analyzer', () =>
 
 - [ ] **Step 3: 运行验证**
 
-Run: `pnpm vitest run apps/desktop/src/tools/registry.integration.test.ts apps/desktop/src/tools/registry.test.tsx && pnpm typecheck && pnpm lint`
+Run: `pnpm vitest run apps/desktop-tauri/src/tools/registry.integration.test.ts apps/desktop-tauri/src/tools/registry.test.tsx && pnpm typecheck && pnpm lint`
 Expected: 全部 PASS(catalog↔registry 一致性断言通过)
 
 - [ ] **Step 4: 手动冒烟(可选,dev 环境)**
@@ -3992,7 +3992,7 @@ Expected: 打开「文件夹分析器」→ 选择本仓库目录 → 统计出�
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps/desktop/src/tools/registry.ts apps/desktop/src/lib/tool-catalog.ts
+git add apps/desktop-tauri/src/tools/registry.ts apps/desktop-tauri/src/lib/tool-catalog.ts
 git commit -m "feat(analyzer-ui): register folder analyzer in tool catalog"
 ```
 

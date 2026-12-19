@@ -1,6 +1,6 @@
 //! 剪贴板内容 → 建议工具 的本地启发式探测（Smart Detection）。
 //!
-//! 与 Tauri `apps/desktop/src/lib/clipboard-detect.ts` 同口径：纯函数、零网络、零副作用；
+//! 与 Tauri `apps/desktop-tauri/src/lib/clipboard-detect.ts` 同口径：纯函数、零网络、零副作用；
 //! 仅在设置开启智能检测后由壳层读取剪贴板并调用（Premium 高置信优先，最多 3 条）。
 
 export interface DetectionResult {

@@ -3,7 +3,7 @@
  * GPUI 工具覆盖校验（CI 门禁用）。
  *
  * 真相源：
- * - `apps/desktop/src/lib/tool-catalog.ts` 的目录条目（id + special 标记）
+ * - `apps/desktop-tauri/src/lib/tool-catalog.ts` 的目录条目（id + special 标记）
  * - `apps/desktop-gpui/src/ui/tools/mod.rs` 的 `tool_views!` 注册表
  * - `apps/desktop-gpui/src/catalog/generated.rs` 的 CUT_TOOL_IDS（第十八轮起为空）
  *
@@ -15,7 +15,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const catalogPath = resolve(root, 'apps/desktop/src/lib/tool-catalog.ts');
+const catalogPath = resolve(root, 'apps/desktop-tauri/src/lib/tool-catalog.ts');
 const modPath = resolve(root, 'apps/desktop-gpui/src/ui/tools/mod.rs');
 const generatedPath = resolve(root, 'apps/desktop-gpui/src/catalog/generated.rs');
 

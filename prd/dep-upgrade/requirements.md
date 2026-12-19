@@ -8,7 +8,7 @@
 
 ## 1. 需求理解
 
-1. **立即修复**：`apps/desktop/src/styles/globals.css` 第 2 行 `@plugin "tailwindcss-animate"` 在仅安装 `tw-animate-css` 的环境下无法解析，导致 `@tailwindcss/vite:generate:serve` 报 `Can't resolve 'tailwindcss-animate'`。
+1. **立即修复**：`apps/desktop-tauri/src/styles/globals.css` 第 2 行 `@plugin "tailwindcss-animate"` 在仅安装 `tw-animate-css` 的环境下无法解析，导致 `@tailwindcss/vite:generate:serve` 报 `Can't resolve 'tailwindcss-animate'`。
 2. **全量升级**：把 `package.json` 中所有 dependencies 与 devDependencies 一次性升到 npm 最新稳定版（含大版本跨越，如 TS 5→7、Vite 5→8、Zod 3→4、Vitest 2→4、ESLint 9→10、lucide-react 0.x→1.x 等），并修复由 breaking changes 引起的构建/类型/测试失败。
 
 ## 2. 功能需求

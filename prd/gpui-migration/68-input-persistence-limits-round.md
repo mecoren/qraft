@@ -63,7 +63,7 @@
 | GPUI clippy | `cargo clippy --locked --all-targets -- -D warnings` | 通过（0 warning/error） |
 | GPUI 测试 | `cargo test --locked` ×2 | 653 passed / 0 failed / 0 ignored（两次一致） |
 | 根 workspace | `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --locked` | 通过 |
-| Tauri 薄壳 | `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo check --locked`（apps/desktop/src-tauri） | 通过 |
+| Tauri 薄壳 | `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo check --locked`（apps/desktop-tauri/src-tauri） | 通过 |
 | 前端格式/lint/类型 | `prettier --check "src/**/*.{ts,tsx,css}"`、`pnpm lint`、`pnpm typecheck` | 通过（eslint 0 errors，159 既有 warnings） |
 | 前端全量测试 | `pnpm test` ×2 | 191 files / 2222 tests passed（两次一致） |
 | 平价与生成物 | `check-gpui-parity`（18/18）、`check-gpui-ledger --strict`、`check-gpui-tools`（46/46）、`check-gpui-budgets`、`check-visual-rmse.ps1 -SelfTest`、`gen-gpui-{theme,i18n,catalog,about,search}.mjs --check`、`three-shell-parity-report --check`、`check-three-shell-external` | 全部通过（外部验证 0 PASS / 10 BLOCKED 结构通过） |

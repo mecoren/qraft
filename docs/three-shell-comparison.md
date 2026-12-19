@@ -327,7 +327,7 @@
 
 | 主题 | 路径 |
 | --- | --- |
-| 工具目录/注册 | `apps/desktop/src/lib/tool-catalog.ts`、`apps/desktop/src/tools/registry.ts`、`apps/desktop-gpui/src/tools/`、`apps/desktop-rune/src/catalog/` |
+| 工具目录/注册 | `apps/desktop-tauri/src/lib/tool-catalog.ts`、`apps/desktop-tauri/src/tools/registry.ts`、`apps/desktop-gpui/src/tools/`、`apps/desktop-rune/src/catalog/` |
 | GPUI 总报告 | `prd/gpui-migration/42-parity-report.md` |
 | GPUI 第 31 轮验收 | `prd/gpui-migration/59-round31-verification.md` |
 | GPUI 台账/能力决策 | `prd/gpui-migration/01-ui-parity-inventory.md`、`prd/gpui-migration/04-capability-decision-table.md` |
@@ -339,7 +339,7 @@
 | Rune Office | `apps/desktop-rune/src/logic/office_export.rs`、`apps/desktop-rune/src/ui/documents.rs` |
 | 性能基线 | `docs/performance-baseline.md`、`scripts/gpui-budgets.json`、`scripts/gpui-argus-perf.ps1` |
 | 外部验证 | `docs/three-shell-external-validation.md` |
-| 发布资产 | GitHub `v0.3.8` release assets；`apps/desktop/src-tauri/tauri.conf.json` |
+| 发布资产 | GitHub `v0.3.8` release assets；`apps/desktop-tauri/src-tauri/tauri.conf.json` |
 | 依赖/版本 | `apps/desktop-gpui/Cargo.toml`（gpui-kit 1.0.0）、`apps/desktop-rune/Cargo.toml`（rune 快照） |
 
 ---

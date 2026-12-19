@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$ROOT/../.." && pwd)"
 MOBILE_TOOLS="$ROOT/composeApp/src/commonMain/kotlin/cn/wait/qraft/mobile/core/Tools.kt"
-DESKTOP_CATALOG="$REPO_ROOT/apps/desktop/src/lib/tool-catalog.ts"
+DESKTOP_CATALOG="$REPO_ROOT/apps/desktop-tauri/src/lib/tool-catalog.ts"
 TOOL_SCREEN="$ROOT/composeApp/src/commonMain/kotlin/cn/wait/qraft/mobile/ui/tools/ToolScreen.kt"
 PLATFORM_HOST="$ROOT/composeApp/src/androidMain/kotlin/cn/wait/qraft/mobile/ui/tools/PlatformToolHost.android.kt"
 

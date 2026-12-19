@@ -9,7 +9,7 @@
 
 | 类别 | 数量 | 明细 |
 | --- | --- | --- |
-| 目录工具 | 46 | `apps/desktop/src/lib/tool-catalog.ts` |
+| 目录工具 | 46 | `apps/desktop-tauri/src/lib/tool-catalog.ts` |
 | rune 分发 | 43 | run.rs `match id` 臂 |
 | 文档工具 | 3 | pdf_editor / office_editor / markdown_editor |
 | 缺失 | 0 | 无 |
@@ -19,11 +19,11 @@
 
 | 文件 | 版本 |
 | --- | --- |
-| apps/desktop/package.json | 0.3.8 |
+| apps/desktop-tauri/package.json | 0.3.8 |
 | Cargo.toml [workspace.package] | 0.3.8 |
 | apps/desktop-rune/Cargo.toml | 0.3.8 |
 | apps/desktop-gpui/Cargo.toml | 0.3.8 |
-| apps/desktop/src-tauri/tauri.conf.json | 0.3.8 |
+| apps/desktop-tauri/src-tauri/tauri.conf.json | 0.3.8 |
 
 ## 3. 快捷键文档
 

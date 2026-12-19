@@ -6,7 +6,7 @@
  * 校验项：
  * 1. zip 存在、体积合理，`.sha256` 与重新计算的 SHA-256 逐字符一致；
  * 2. zip 条目恰好是 exe / README / VERSION.txt / SBOM，且无目录壳与路径穿越；
- * 3. exe 的 FileVersion 与 `apps/desktop/package.json` 版本一致；
+ * 3. exe 的 FileVersion 与 `apps/desktop-tauri/package.json` 版本一致；
  * 4. VERSION.txt 的版本 / git HEAD / rustc / rune-dev 快照指纹与当前 checkout 一致；
  * 5. SBOM 是 CycloneDX 1.5、组件数等于 Cargo.lock 包数、serial 可由版本+lock 复算；
  * 6. 可选 `--require-clean`：工作区有未提交改动时拒绝发版。
@@ -34,7 +34,7 @@ import { collectReleaseMeta, requireSnapshot } from './release-meta.mjs';
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = resolve(APP, '../..');
 const DIST = join(ROOT, 'dist');
-const version = JSON.parse(readFileSync(join(ROOT, 'apps/desktop/package.json'), 'utf8')).version;
+const version = JSON.parse(readFileSync(join(ROOT, 'apps/desktop-tauri/package.json'), 'utf8')).version;
 const args = process.argv.slice(2);
 const option = (name) => {
   const index = args.indexOf(name);

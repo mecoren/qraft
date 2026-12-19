@@ -16,7 +16,7 @@ fn main() {
         resource.set("FileVersion", env!("CARGO_PKG_VERSION"));
         resource.set("ProductVersion", env!("CARGO_PKG_VERSION"));
         resource.set("LegalCopyright", "MIT License · Qraft Team");
-        resource.set_icon("../desktop/src-tauri/icons/icon.ico");
+        resource.set_icon("../desktop-tauri/src-tauri/icons/icon.ico");
         resource
             .compile()
             .expect("compile Windows VERSIONINFO/icon resources");

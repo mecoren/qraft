@@ -18,10 +18,10 @@
 
 执行本计划前,确认以下产物已就绪:
 
-- `apps/desktop/src-tauri/tauri.conf.json`(01 阶段创建的最小骨架,本计划完善)
+- `apps/desktop-tauri/src-tauri/tauri.conf.json`(01 阶段创建的最小骨架,本计划完善)
 - `Cargo.toml`(02/03 已添加 Tauri 与插件依赖)
 - `crates/qraft-tauri/src/lib.rs`(03 已注册 dialog/clipboard/shell/updater 等插件)
-- `apps/desktop/src-tauri/capabilities/updater.json`(03 已声明 `updater:default`)
+- `apps/desktop-tauri/src-tauri/capabilities/updater.json`(03 已声明 `updater:default`)
 - `.github/workflows/ci.yml`(01 已创建 CI 骨架,含 test/lint/build job)
 - 应用可通过 `pnpm tauri dev` 正常启动,10 个 P0 工具可运行
 - React UI 已有 SettingsPanel 组件(04 创建,本计划 Task 9 在其内添加「检查更新」入口)
@@ -40,10 +40,10 @@
 
 ### 文件路径约定
 
-- Tauri 配置:`apps/desktop/src-tauri/tauri.conf.json`
+- Tauri 配置:`apps/desktop-tauri/src-tauri/tauri.conf.json`
 - Rust 源码:`crates/qraft-tauri/src/<path>.rs`
-- Capabilities:`apps/desktop/src-tauri/capabilities/<name>.json`
-- 前端源码:`apps/desktop/src/<path>.tsx`
+- Capabilities:`apps/desktop-tauri/src-tauri/capabilities/<name>.json`
+- 前端源码:`apps/desktop-tauri/src/<path>.tsx`
 - CI 工作流:`.github/workflows/<name>.yml`
 - 脚本:`scripts/<name>.sh`
 - 文档:`docs/<name>.md`、根目录 `CHANGELOG.md`
@@ -68,11 +68,11 @@ scopes: build | ci | shell | ui | docs
 
 ## Task 1: 完善 tauri.conf.json 打包配置
 
-**目标:** 完善 `apps/desktop/src-tauri/tauri.conf.json` 的 `bundle`、`app.windows`、`app.security` 字段,使 `pnpm tauri build` 不会因配置缺失失败。本 Task 一次性写入完整配置,后续 Task 在此基础上叠加 updater 与平台特定字段。
+**目标:** 完善 `apps/desktop-tauri/src-tauri/tauri.conf.json` 的 `bundle`、`app.windows`、`app.security` 字段,使 `pnpm tauri build` 不会因配置缺失失败。本 Task 一次性写入完整配置,后续 Task 在此基础上叠加 updater 与平台特定字段。
 
-### 步骤 1.1: 写入完整的 `apps/desktop/src-tauri/tauri.conf.json`
+### 步骤 1.1: 写入完整的 `apps/desktop-tauri/src-tauri/tauri.conf.json`
 
-- [x] 用以下内容**完整覆盖** `apps/desktop/src-tauri/tauri.conf.json`(包含 Task 3/4/5/6/7 所需的所有字段,后续 Task 仅微调): <!-- 已完成(有偏差): devUrl 用 1420 而非 5173(与 plan 01/vite.config.ts 一致,Tauri 约定端口);移除 certificateSignature 字段(当前 tauri-build 不支持该字段,见 cargo check 报错);其余字段(bundle.windows/macOS/linux、plugins.updater、devCsp、identifier=dev.qraft.app、minWidth=800、center=true)均按 plan 06 spec 写入 -->
+- [x] 用以下内容**完整覆盖** `apps/desktop-tauri/src-tauri/tauri.conf.json`(包含 Task 3/4/5/6/7 所需的所有字段,后续 Task 仅微调): <!-- 已完成(有偏差): devUrl 用 1420 而非 5173(与 plan 01/vite.config.ts 一致,Tauri 约定端口);移除 certificateSignature 字段(当前 tauri-build 不支持该字段,见 cargo check 报错);其余字段(bundle.windows/macOS/linux、plugins.updater、devCsp、identifier=dev.qraft.app、minWidth=800、center=true)均按 plan 06 spec 写入 -->
 
 ```json
 {
@@ -171,7 +171,7 @@ scopes: build | ci | shell | ui | docs
 - [x] 运行以下命令校验 JSON 语法:
 
 ```bash
-node -e "JSON.parse(require('fs').readFileSync('apps/desktop/src-tauri/tauri.conf.json','utf8')); console.log('OK')"
+node -e "JSON.parse(require('fs').readFileSync('apps/desktop-tauri/src-tauri/tauri.conf.json','utf8')); console.log('OK')"
 ```
 
 预期输出:
@@ -189,7 +189,7 @@ pnpm tauri info
 预期输出(关键行):
 
 ```
-appDir ······· apps/desktop/src-tauri
+appDir ······· apps/desktop-tauri/src-tauri
 productName ·· Qraft
 version ······ 0.1.0
 identifier ··· dev.qraft.app
@@ -201,7 +201,7 @@ build.frontendDist · ../dist
 - [x] 提交配置:
 
 ```bash
-git add apps/desktop/src-tauri/tauri.conf.json
+git add apps/desktop-tauri/src-tauri/tauri.conf.json
 git commit -m "build(build): complete tauri.conf.json bundle/window/security fields"
 ```
 
@@ -209,17 +209,17 @@ git commit -m "build(build): complete tauri.conf.json bundle/window/security fie
 
 ## Task 2: 应用图标准备
 
-**目标:** 在 `apps/desktop/src-tauri/icons/` 放置 Tauri 要求的标准图标集,使用 `pnpm tauri icon` 命令一次性生成全部尺寸。
+**目标:** 在 `apps/desktop-tauri/src-tauri/icons/` 放置 Tauri 要求的标准图标集,使用 `pnpm tauri icon` 命令一次性生成全部尺寸。
 
 ### 步骤 2.1: 准备源图标 PNG
 
-- [x] 在项目根目录创建 `assets/source-icon.png`(1024×1024 PNG)。MVP 阶段使用占位图标——可用任意 PNG 编辑器生成纯色 1024×1024 PNG,或从 [Tauri 模板默认图标](https://github.com/tauri-apps/tauri/tree/dev/examples/api/apps/desktop/src-tauri/icons) 下载一个占位图,重命名为 `source-icon.png`。 <!-- 已完成: 使用 scripts/generate-placeholder-icon.js 生成 1024x1024 纯色 PNG(#6366F1 靛蓝色),无需网络下载 -->
+- [x] 在项目根目录创建 `assets/source-icon.png`(1024×1024 PNG)。MVP 阶段使用占位图标——可用任意 PNG 编辑器生成纯色 1024×1024 PNG,或从 [Tauri 模板默认图标](https://github.com/tauri-apps/tauri/tree/dev/examples/api/apps/desktop-tauri/src-tauri/icons) 下载一个占位图,重命名为 `source-icon.png`。 <!-- 已完成: 使用 scripts/generate-placeholder-icon.js 生成 1024x1024 纯色 PNG(#6366F1 靛蓝色),无需网络下载 -->
 
 > 该源文件仅用于 `tauri icon` 命令输入,不进入构建产物。
 
 ### 步骤 2.2: 用 `tauri icon` 生成全套图标
 
-- [ ] 运行以下命令(自动生成 `32x32.png`、`128x128.png`、`128x128@2x.png`、`icon.icns`、`icon.ico`、`icon.png` 到 `apps/desktop/src-tauri/icons/`): <!-- 未完成: 未运行 pnpm tauri icon,apps/desktop/src-tauri/icons/ 仅有 icon.ico 和 .gitkeep,缺 32x32.png/128x128.png/128x128@2x.png/icon.icns/icon.png -->
+- [ ] 运行以下命令(自动生成 `32x32.png`、`128x128.png`、`128x128@2x.png`、`icon.icns`、`icon.ico`、`icon.png` 到 `apps/desktop-tauri/src-tauri/icons/`): <!-- 未完成: 未运行 pnpm tauri icon,apps/desktop-tauri/src-tauri/icons/ 仅有 icon.ico 和 .gitkeep,缺 32x32.png/128x128.png/128x128@2x.png/icon.icns/icon.png -->
 
 ```bash
 pnpm tauri icon assets/source-icon.png
@@ -229,7 +229,7 @@ pnpm tauri icon assets/source-icon.png
 
 ```
 Loading source icon from assets/source-icon.png
-Applying icons to apps/desktop/src-tauri/icons
+Applying icons to apps/desktop-tauri/src-tauri/icons
   - 32x32.png
   - 128x128.png
   - 128x128@2x.png
@@ -241,10 +241,10 @@ Finished
 
 ### 步骤 2.3: 验证图标文件存在
 
-- [ ] 列出 `apps/desktop/src-tauri/icons/` 内容: <!-- 未完成: 图标文件缺失,验证会报 MISSING -->
+- [ ] 列出 `apps/desktop-tauri/src-tauri/icons/` 内容: <!-- 未完成: 图标文件缺失,验证会报 MISSING -->
 
 ```bash
-node -e "const fs=require('fs'); const files=fs.readdirSync('apps/desktop/src-tauri/icons').sort(); console.log(files.join('\n')); const required=['32x32.png','128x128.png','128x128@2x.png','icon.icns','icon.ico','icon.png']; const missing=required.filter(f=>!files.includes(f)); if(missing.length){console.error('MISSING:',missing); process.exit(1)} else {console.log('ALL_PRESENT')}"
+node -e "const fs=require('fs'); const files=fs.readdirSync('apps/desktop-tauri/src-tauri/icons').sort(); console.log(files.join('\n')); const required=['32x32.png','128x128.png','128x128@2x.png','icon.icns','icon.ico','icon.png']; const missing=required.filter(f=>!files.includes(f)); if(missing.length){console.error('MISSING:',missing); process.exit(1)} else {console.log('ALL_PRESENT')}"
 ```
 
 预期输出:
@@ -264,7 +264,7 @@ ALL_PRESENT
 - [ ] 提交图标与源文件: <!-- 未完成: 无图标与源文件可提交 -->
 
 ```bash
-git add apps/desktop/src-tauri/icons/ assets/source-icon.png
+git add apps/desktop-tauri/src-tauri/icons/ assets/source-icon.png
 git commit -m "build(build): generate app icon set via tauri icon command"
 ```
 
@@ -281,7 +281,7 @@ git commit -m "build(build): generate app icon set via tauri icon command"
 - [x] 检查 `Cargo.toml` 的 `[dependencies]` 段是否已包含 `tauri-plugin-updater`(子计划 03 已添加)。若未添加,运行以下命令补充:
 
 ```bash
-cd apps/desktop/src-tauri
+cd apps/desktop-tauri/src-tauri
 cargo add tauri-plugin-updater@2
 cd ..
 ```
@@ -317,9 +317,9 @@ pub fn run() {
 }
 ```
 
-### 步骤 3.3: 完善 `apps/desktop/src-tauri/capabilities/updater.json`
+### 步骤 3.3: 完善 `apps/desktop-tauri/src-tauri/capabilities/updater.json`
 
-- [x] 用以下内容**完整覆盖** `apps/desktop/src-tauri/capabilities/updater.json`(子计划 03 已创建最小版本,本步骤显式列出 `updater:default`、`updater:allow-check`、`updater:allow-download` 三个权限): <!-- 已完成(有偏差): plan 原文写 updater:check/updater:download 是错误权限名;实际 Tauri V2 updater 插件使用 updater:allow-* 命名(见 cargo check 报错输出的合法权限清单);已修正为 updater:default + updater:allow-check + updater:allow-download -->
+- [x] 用以下内容**完整覆盖** `apps/desktop-tauri/src-tauri/capabilities/updater.json`(子计划 03 已创建最小版本,本步骤显式列出 `updater:default`、`updater:allow-check`、`updater:allow-download` 三个权限): <!-- 已完成(有偏差): plan 原文写 updater:check/updater:download 是错误权限名;实际 Tauri V2 updater 插件使用 updater:allow-* 命名(见 cargo check 报错输出的合法权限清单);已修正为 updater:default + updater:allow-check + updater:allow-download -->
 
 ```json
 {
@@ -363,7 +363,7 @@ Verify: capabilities/updater.json declares updater:default+check+download
 - [x] 提交 updater 配置:
 
 ```bash
-git add Cargo.toml crates/qraft-tauri/src/lib.rs apps/desktop/src-tauri/capabilities/updater.json
+git add Cargo.toml crates/qraft-tauri/src/lib.rs apps/desktop-tauri/src-tauri/capabilities/updater.json
 git commit -m "build(build): enable tauri-plugin-updater with capabilities"
 ```
 
@@ -396,10 +396,10 @@ Your public key is:
 
 ### 步骤 4.2: 将 pubkey 写入 `tauri.conf.json`
 
-- [x] 读取 `~/.tauri/qraft.key.pub` 内容,替换 `apps/desktop/src-tauri/tauri.conf.json` 中 `plugins.updater.pubkey` 字段的占位值 `PLACEHOLDER_REPLACE_IN_TASK_4`。使用以下脚本(在项目根目录运行,Windows PowerShell 与 Unix bash 均可): <!-- 已完成: 直接使用 Edit 工具将 pubkey(dW50cnVzdGVkIGNvbW1lbnQ6...K)写入 tauri.conf.json 的 plugins.updater.pubkey 字段,替换原占位值 PLACEHOLDER_REPLACE_IN_TASK_4 -->
+- [x] 读取 `~/.tauri/qraft.key.pub` 内容,替换 `apps/desktop-tauri/src-tauri/tauri.conf.json` 中 `plugins.updater.pubkey` 字段的占位值 `PLACEHOLDER_REPLACE_IN_TASK_4`。使用以下脚本(在项目根目录运行,Windows PowerShell 与 Unix bash 均可): <!-- 已完成: 直接使用 Edit 工具将 pubkey(dW50cnVzdGVkIGNvbW1lbnQ6...K)写入 tauri.conf.json 的 plugins.updater.pubkey 字段,替换原占位值 PLACEHOLDER_REPLACE_IN_TASK_4 -->
 
 ```bash
-node -e "const fs=require('fs'); const pubkey=fs.readFileSync(require('os').homedir()+'/.tauri/qraft.key.pub','utf8').trim(); const p='apps/desktop/src-tauri/tauri.conf.json'; const j=JSON.parse(fs.readFileSync(p,'utf8')); j.plugins.updater.pubkey=pubkey; fs.writeFileSync(p, JSON.stringify(j,null,2)+'\n'); console.log('pubkey written:', pubkey.slice(0,16)+'...')"
+node -e "const fs=require('fs'); const pubkey=fs.readFileSync(require('os').homedir()+'/.tauri/qraft.key.pub','utf8').trim(); const p='apps/desktop-tauri/src-tauri/tauri.conf.json'; const j=JSON.parse(fs.readFileSync(p,'utf8')); j.plugins.updater.pubkey=pubkey; fs.writeFileSync(p, JSON.stringify(j,null,2)+'\n'); console.log('pubkey written:', pubkey.slice(0,16)+'...')"
 ```
 
 预期输出:
@@ -435,14 +435,14 @@ WINDOWS_CERTIFICATE_PASSWORD=
 
 ### 步骤 4.4: 验证 `.gitignore` 排除真实密钥
 
-- [x] 检查 `.gitignore` 是否已排除 `.env` 与 `*.key`(子计划 01 应已配置)。若未配置,追加以下行: <!-- 已完成: .gitignore 已追加 *.key 与 *.key.pub 规则(放在 # Secrets 段下);!apps/desktop/src-tauri/icons/*.png 未追加,因 src-tauri/gen/ 已整体排除且 icons 在 apps/desktop/src-tauri/icons/ 不在根目录,gitignore 规则 *.key 不会误伤 PNG 文件 -->
+- [x] 检查 `.gitignore` 是否已排除 `.env` 与 `*.key`(子计划 01 应已配置)。若未配置,追加以下行: <!-- 已完成: .gitignore 已追加 *.key 与 *.key.pub 规则(放在 # Secrets 段下);!apps/desktop-tauri/src-tauri/icons/*.png 未追加,因 src-tauri/gen/ 已整体排除且 icons 在 apps/desktop-tauri/src-tauri/icons/ 不在根目录,gitignore 规则 *.key 不会误伤 PNG 文件 -->
 
 ```
 # Secrets
 .env
 .env.local
 *.key
-!apps/desktop/src-tauri/icons/*.png
+!apps/desktop-tauri/src-tauri/icons/*.png
 ```
 
 ### 步骤 4.5: 验证本地 `pnpm tauri build` 生成签名更新包
@@ -476,7 +476,7 @@ Generating updater signature
 - [ ] 验证 `.sig` 签名文件已生成(与各产物同目录): <!-- 跳过: 依赖前序步骤 pnpm tauri build,本地无头环境未运行;签名 .sig 文件生成验证留待带桌面的 CI runner 或 release workflow -->
 
 ```bash
-node -e "const fs=require('fs'); const dir='apps/desktop/src-tauri/target/release/bundle'; function walk(d){let r=[];for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=d+'/'+e.name;if(e.isDirectory())r=r.concat(walk(p));else if(e.name.endsWith('.sig'))r.push(p)}}return walk(dir)} const sigs=walk(dir); console.log(sigs.join('\n')); if(sigs.length===0){console.error('NO_SIG'); process.exit(1)} else {console.log('SIG_OK')}"
+node -e "const fs=require('fs'); const dir='apps/desktop-tauri/src-tauri/target/release/bundle'; function walk(d){let r=[];for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=d+'/'+e.name;if(e.isDirectory())r=r.concat(walk(p));else if(e.name.endsWith('.sig'))r.push(p)}}return walk(dir)} const sigs=walk(dir); console.log(sigs.join('\n')); if(sigs.length===0){console.error('NO_SIG'); process.exit(1)} else {console.log('SIG_OK')}"
 ```
 
 预期输出(末行):
@@ -490,7 +490,7 @@ SIG_OK
 - [ ] 提交 pubkey 配置与 `.env.example`(注意:**不**提交 `~/.tauri/qraft.key` 私钥文件): <!-- 已完成: 待 Task 9 完成后统一提交(避免中间状态多次提交);私钥文件位于 ~/.tauri/qraft.key 不在仓库内,且 .gitignore 已排除 *.key/*.key.pub -->
 
 ```bash
-git add apps/desktop/src-tauri/tauri.conf.json .env.example .gitignore
+git add apps/desktop-tauri/src-tauri/tauri.conf.json .env.example .gitignore
 git commit -m "build(build): wire tauri updater signing pubkey and env template"
 ```
 
@@ -504,7 +504,7 @@ git commit -m "build(build): wire tauri updater signing pubkey and env template"
 
 ### 步骤 5.1: 确认 `tauri.conf.json` 的 `bundle.windows` 配置
 
-- [x] 确认 `apps/desktop/src-tauri/tauri.conf.json` 的 `bundle.windows` 字段(Task 1 已写入)。若需调整,使用以下片段覆盖 `bundle.windows`(完整内容): <!-- 已完成(有偏差): tauri.conf.json 的 bundle.windows 已含 wix.language/nsis.installMode/nsis.languages/webviewInstallMode;plan 原文追加 certificateSignature:null 字段,但实际 tauri-build 不支持该字段(见 Task 1 cargo check 报错),已移除 -->
+- [x] 确认 `apps/desktop-tauri/src-tauri/tauri.conf.json` 的 `bundle.windows` 字段(Task 1 已写入)。若需调整,使用以下片段覆盖 `bundle.windows`(完整内容): <!-- 已完成(有偏差): tauri.conf.json 的 bundle.windows 已含 wix.language/nsis.installMode/nsis.languages/webviewInstallMode;plan 原文追加 certificateSignature:null 字段,但实际 tauri-build 不支持该字段(见 Task 1 cargo check 报错),已移除 -->
 
 ```json
 "windows": {
@@ -570,8 +570,8 @@ git commit -m "build(build): wire tauri updater signing pubkey and env template"
         with:
           name: qraft-windows-pr
           path: |
-            apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
-            apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
+            apps/desktop-tauri/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            apps/desktop-tauri/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
           if-no-files-found: warn
           retention-days: 7
 ```
@@ -597,7 +597,7 @@ YAML_OK
 - [x] 提交 Windows 配置与 CI:
 
 ```bash
-git add apps/desktop/src-tauri/tauri.conf.json .github/workflows/ci.yml
+git add apps/desktop-tauri/src-tauri/tauri.conf.json .github/workflows/ci.yml
 git commit -m "build(build): configure windows nsis+msi bundle and ci build job"
 ```
 
@@ -611,7 +611,7 @@ git commit -m "build(build): configure windows nsis+msi bundle and ci build job"
 
 ### 步骤 6.1: 确认 `tauri.conf.json` 的 `bundle.macOS` 配置
 
-- [x] 确认 `apps/desktop/src-tauri/tauri.conf.json` 的 `bundle.macOS` 字段(Task 1 已写入)。完整片段: <!-- 已完成: tauri.conf.json 的 bundle.macOS 已含 signingIdentity="-"/providerShortName/entitlements/exceptionDomain/frameworks/minimumSystemVersion="11.0",与 plan 一致 -->
+- [x] 确认 `apps/desktop-tauri/src-tauri/tauri.conf.json` 的 `bundle.macOS` 字段(Task 1 已写入)。完整片段: <!-- 已完成: tauri.conf.json 的 bundle.macOS 已含 signingIdentity="-"/providerShortName/entitlements/exceptionDomain/frameworks/minimumSystemVersion="11.0",与 plan 一致 -->
 
 ```json
 "macOS": {
@@ -694,8 +694,8 @@ git commit -m "build(build): configure windows nsis+msi bundle and ci build job"
         with:
           name: qraft-macos-pr
           path: |
-            apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
-            apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app
+            apps/desktop-tauri/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            apps/desktop-tauri/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app
           if-no-files-found: warn
           retention-days: 7
 ```
@@ -731,7 +731,7 @@ YAML_OK
 - [x] 提交 macOS 配置:
 
 ```bash
-git add apps/desktop/src-tauri/tauri.conf.json src-tauri/entitlements.plist .github/workflows/ci.yml
+git add apps/desktop-tauri/src-tauri/tauri.conf.json src-tauri/entitlements.plist .github/workflows/ci.yml
 git commit -m "build(build): configure macos universal binary with entitlements and ci job"
 ```
 
@@ -745,7 +745,7 @@ git commit -m "build(build): configure macos universal binary with entitlements 
 
 ### 步骤 7.1: 确认 `tauri.conf.json` 的 `bundle.linux` 配置
 
-- [x] 确认 `apps/desktop/src-tauri/tauri.conf.json` 的 `bundle.linux` 字段(Task 1 已写入)。完整片段: <!-- 已完成: tauri.conf.json 的 bundle.linux 已含 deb.depends=[libwebkit2gtk-4.1-0,libssl3] 与 appimage.bundleMediaFramework=true,与 plan 一致 -->
+- [x] 确认 `apps/desktop-tauri/src-tauri/tauri.conf.json` 的 `bundle.linux` 字段(Task 1 已写入)。完整片段: <!-- 已完成: tauri.conf.json 的 bundle.linux 已含 deb.depends=[libwebkit2gtk-4.1-0,libssl3] 与 appimage.bundleMediaFramework=true,与 plan 一致 -->
 
 ```json
 "linux": {
@@ -815,8 +815,8 @@ git commit -m "build(build): configure macos universal binary with entitlements 
         with:
           name: qraft-linux-pr
           path: |
-            apps/desktop/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
-            apps/desktop/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
+            apps/desktop-tauri/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
+            apps/desktop-tauri/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
           if-no-files-found: warn
           retention-days: 7
 ```
@@ -840,7 +840,7 @@ YAML_OK
 - [x] 提交 Linux 配置:
 
 ```bash
-git add apps/desktop/src-tauri/tauri.conf.json .github/workflows/ci.yml
+git add apps/desktop-tauri/src-tauri/tauri.conf.json .github/workflows/ci.yml
 git commit -m "build(build): configure linux appimage+deb bundle and ci job"
 ```
 
@@ -1260,10 +1260,10 @@ Finished in XXs
 
 ### 步骤 9.5: React UI 添加「检查更新」入口
 
-- [x] 在 `apps/desktop/src/components/SettingsPanel.tsx`(子计划 04 已创建)中添加「检查更新」区块。完整片段(追加到现有 SettingsPanel 的 JSX 内,放在「关于」区块之前): <!-- 已完成(有偏差): plan 原文用 div+space-y-4 类名,改为 flex flex-col gap-4 与现有 SettingsPanel 风格一致;无「关于」区块,UpdateSection 渲染在 form 之后的 Separator 下方;Button variant="outline" 与现有 shadcn/ui 一致 -->
+- [x] 在 `apps/desktop-tauri/src/components/SettingsPanel.tsx`(子计划 04 已创建)中添加「检查更新」区块。完整片段(追加到现有 SettingsPanel 的 JSX 内,放在「关于」区块之前): <!-- 已完成(有偏差): plan 原文用 div+space-y-4 类名,改为 flex flex-col gap-4 与现有 SettingsPanel 风格一致;无「关于」区块,UpdateSection 渲染在 form 之后的 Separator 下方;Button variant="outline" 与现有 shadcn/ui 一致 -->
 
 ```tsx
-// apps/desktop/src/components/SettingsPanel.tsx
+// apps/desktop-tauri/src/components/SettingsPanel.tsx
 import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Button } from '@/components/ui/button';
@@ -1360,7 +1360,7 @@ export function UpdateSection() {
 - [x] 在 `SettingsPanel` 主组件中渲染 `<UpdateSection />`: <!-- 已完成: 在 SettingsPanel return JSX 的 form 之后追加 <Separator /> 与 <UpdateSection /> -->
 
 ```tsx
-// apps/desktop/src/components/SettingsPanel.tsx (主组件 return 内追加)
+// apps/desktop-tauri/src/components/SettingsPanel.tsx (主组件 return 内追加)
 export function SettingsPanel() {
   return (
     <div className="space-y-8 p-6">
@@ -1408,7 +1408,7 @@ pnpm tauri dev
 - [x] 提交 TDD 实现: <!-- 已完成: 分 2 次提交 1) build(build): wire tauri updater config, signing pubkey, and tri-platform CI (Task 3-7 + Task 2 图标) 2) feat(shell): add app_check_update and app_install_update commands with ui entry (Task 9) -->
 
 ```bash
-git add crates/qraft-tauri/src/commands/app.rs crates/qraft-tauri/src/commands/mod.rs crates/qraft-tauri/src/lib.rs apps/desktop/src/components/SettingsPanel.tsx
+git add crates/qraft-tauri/src/commands/app.rs crates/qraft-tauri/src/commands/mod.rs crates/qraft-tauri/src/lib.rs apps/desktop-tauri/src/components/SettingsPanel.tsx
 git commit -m "feat(shell): add app_check_update and app_install_update commands with ui entry"
 ```
 
@@ -1455,7 +1455,7 @@ git commit -m "feat(shell): add app_check_update and app_install_update commands
         run: pnpm install --frozen-lockfile
 
       - name: cargo audit (Rust vulnerabilities)
-        working-directory: apps/desktop/src-tauri
+        working-directory: apps/desktop-tauri/src-tauri
         run: cargo audit --deny warnings
 
       - name: pnpm audit (npm vulnerabilities)
@@ -1463,7 +1463,7 @@ git commit -m "feat(shell): add app_check_update and app_install_update commands
         continue-on-error: false
 
       - name: Generate Rust SBOM (CycloneDX)
-        working-directory: apps/desktop/src-tauri
+        working-directory: apps/desktop-tauri/src-tauri
         run: cargo cyclonedx -f json --override-filename qraft-rust-sbom
 
       - name: Generate npm SBOM (CycloneDX)
@@ -1546,7 +1546,7 @@ git commit -m "feat(shell): add app_check_update and app_install_update commands
         run: pnpm install --frozen-lockfile
 
       - name: cargo audit
-        working-directory: apps/desktop/src-tauri
+        working-directory: apps/desktop-tauri/src-tauri
         run: cargo audit --deny warnings
         continue-on-error: true  # PR 阶段警告不阻断,release 才严格
 
@@ -1576,7 +1576,7 @@ node -e "const fs=require('fs'); for(const f of ['.github/workflows/release.yml'
 
 ```bash
 cargo install cargo-audit --locked
-cd apps/desktop/src-tauri
+cd apps/desktop-tauri/src-tauri
 cargo audit --deny warnings
 cd ..
 ```
@@ -1705,7 +1705,7 @@ git commit -m "ci(ci): enforce cargo+pnpm audit and generate cyclonedx sbom"
 
 ## 6. 版本与发布物料
 
-- [x] `package.json`、`Cargo.toml`、`apps/desktop/src-tauri/tauri.conf.json` 版本号一致(用 `scripts/bump-version.sh` 同步)
+- [x] `package.json`、`Cargo.toml`、`apps/desktop-tauri/src-tauri/tauri.conf.json` 版本号一致(用 `scripts/bump-version.sh` 同步)
 - [x] `CHANGELOG.md` 已更新本次版本条目
 - [x] SBOM(`qraft-rust-sbom.json`、`qraft-npm-sbom.json`)已生成并附加到 Release
 - [x] `latest.json` 已自动由 tauri-action 生成并附加到 Release
@@ -1751,7 +1751,7 @@ git commit -m "docs(docs): add release smoke test checklist for tri-platform mvp
 
 ## Task 12: 版本号与 Changelog
 
-**目标:** 创建 `CHANGELOG.md`(Keep a Changelog 格式),同步 `package.json`、`Cargo.toml`、`apps/desktop/src-tauri/tauri.conf.json` 三处版本号为 `0.1.0`,创建 `scripts/bump-version.sh` 统一升级脚本。
+**目标:** 创建 `CHANGELOG.md`(Keep a Changelog 格式),同步 `package.json`、`Cargo.toml`、`apps/desktop-tauri/src-tauri/tauri.conf.json` 三处版本号为 `0.1.0`,创建 `scripts/bump-version.sh` 统一升级脚本。
 
 > **PRD 一致性(14-build-and-distribution.md §6.2):** 版本号需在 Cargo.toml + package.json + tauri.conf.json 三处同步。`CHANGELOG.md` 使用 [Keep a Changelog](https://keepachangelog.com/) 格式。
 
@@ -1817,7 +1817,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 步骤 12.2: 同步三处版本号
 
-- [x] 校验并设置 `package.json`、`Cargo.toml`、`apps/desktop/src-tauri/tauri.conf.json` 的版本号为 `0.1.0`。运行以下脚本:
+- [x] 校验并设置 `package.json`、`Cargo.toml`、`apps/desktop-tauri/src-tauri/tauri.conf.json` 的版本号为 `0.1.0`。运行以下脚本:
 
 ```bash
 node -e "
@@ -1829,9 +1829,9 @@ pkg.version=v;
 fs.writeFileSync('package.json', JSON.stringify(pkg,null,2)+'\n');
 console.log('package.json:', v);
 // tauri.conf.json
-const tc=JSON.parse(fs.readFileSync('apps/desktop/src-tauri/tauri.conf.json','utf8'));
+const tc=JSON.parse(fs.readFileSync('apps/desktop-tauri/src-tauri/tauri.conf.json','utf8'));
 tc.version=v;
-fs.writeFileSync('apps/desktop/src-tauri/tauri.conf.json', JSON.stringify(tc,null,2)+'\n');
+fs.writeFileSync('apps/desktop-tauri/src-tauri/tauri.conf.json', JSON.stringify(tc,null,2)+'\n');
 console.log('tauri.conf.json:', v);
 // Cargo.toml
 const ct=fs.readFileSync('Cargo.toml','utf8');
@@ -1857,7 +1857,7 @@ Cargo.toml: 0.1.0
 node -e "
 const fs=require('fs');
 const pkg=JSON.parse(fs.readFileSync('package.json','utf8')).version;
-const tc=JSON.parse(fs.readFileSync('apps/desktop/src-tauri/tauri.conf.json','utf8')).version;
+const tc=JSON.parse(fs.readFileSync('apps/desktop-tauri/src-tauri/tauri.conf.json','utf8')).version;
 const ct=fs.readFileSync('Cargo.toml','utf8').match(/^version\s*=\s*\"([^\"]+)\"/m)[1];
 console.log({pkg, tc, ct});
 if(pkg===tc && tc===ct){console.log('VERSION_SYNC_OK')}else{console.error('VERSION_MISMATCH'); process.exit(1)}
@@ -1876,7 +1876,7 @@ VERSION_SYNC_OK
 ```bash
 node -e "
 const fs=require('fs');
-const files=['package.json','Cargo.toml','apps/desktop/src-tauri/tauri.conf.json'];
+const files=['package.json','Cargo.toml','apps/desktop-tauri/src-tauri/tauri.conf.json'];
 for(const f of files){
   const c=fs.readFileSync(f,'utf8');
   const m=c.match(/0\.1\.0/);
@@ -1890,7 +1890,7 @@ for(const f of files){
 ```
 package.json contains 0.1.0
 Cargo.toml contains 0.1.0
-apps/desktop/src-tauri/tauri.conf.json contains 0.1.0
+apps/desktop-tauri/src-tauri/tauri.conf.json contains 0.1.0
 ```
 
 ### 步骤 12.4: 创建 `scripts/bump-version.sh`
@@ -1901,7 +1901,7 @@ apps/desktop/src-tauri/tauri.conf.json contains 0.1.0
 #!/usr/bin/env bash
 # 统一升级 Qraft 三处版本号
 # 用法: scripts/bump-version.sh 0.2.0
-# 同步: package.json / Cargo.toml / apps/desktop/src-tauri/tauri.conf.json
+# 同步: package.json / Cargo.toml / apps/desktop-tauri/src-tauri/tauri.conf.json
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
@@ -1930,10 +1930,10 @@ const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));
 const oldPkg=pkg.version;
 pkg.version=v;
 fs.writeFileSync('package.json', JSON.stringify(pkg,null,2)+'\n');
-const tc=JSON.parse(fs.readFileSync('apps/desktop/src-tauri/tauri.conf.json','utf8'));
+const tc=JSON.parse(fs.readFileSync('apps/desktop-tauri/src-tauri/tauri.conf.json','utf8'));
 const oldTc=tc.version;
 tc.version=v;
-fs.writeFileSync('apps/desktop/src-tauri/tauri.conf.json', JSON.stringify(tc,null,2)+'\n');
+fs.writeFileSync('apps/desktop-tauri/src-tauri/tauri.conf.json', JSON.stringify(tc,null,2)+'\n');
 console.log('package.json:', oldPkg, '->', v);
 console.log('tauri.conf.json:', oldTc, '->', v);
 " "$NEW_VERSION"
@@ -1952,7 +1952,7 @@ echo "Cargo.toml: $OLD_CARGO -> $NEW_VERSION"
 
 # 验证三处一致
 PKG_VER=$(node -e "console.log(require('./package.json').version)")
-TC_VER=$(node -e "console.log(JSON.parse(require('fs').readFileSync('apps/desktop/src-tauri/tauri.conf.json','utf8')).version)")
+TC_VER=$(node -e "console.log(JSON.parse(require('fs').readFileSync('apps/desktop-tauri/src-tauri/tauri.conf.json','utf8')).version)")
 CARGO_VER=$(grep -E '^version\s*=' Cargo.toml | head -n 1 | sed -E 's/^version\s*=\s*"([^"]+)".*/\1/')
 
 if [ "$PKG_VER" = "$TC_VER" ] && [ "$TC_VER" = "$CARGO_VER" ] && [ "$PKG_VER" = "$NEW_VERSION" ]; then
@@ -1965,7 +1965,7 @@ fi
 echo ""
 echo "Next steps:"
 echo "  1. Update CHANGELOG.md (move [Unreleased] to [$NEW_VERSION] with date)"
-echo "  2. git add package.json Cargo.toml apps/desktop/src-tauri/tauri.conf.json CHANGELOG.md"
+echo "  2. git add package.json Cargo.toml apps/desktop-tauri/src-tauri/tauri.conf.json CHANGELOG.md"
 echo "  3. git commit -m \"chore(build): bump version to $NEW_VERSION\""
 echo "  4. git tag v$NEW_VERSION"
 echo "  5. git push origin main --tags"
@@ -2015,7 +2015,7 @@ EXIT_CODE=1
 - [x] 提交 CHANGELOG、版本同步与脚本:
 
 ```bash
-git add CHANGELOG.md package.json Cargo.toml apps/desktop/src-tauri/tauri.conf.json scripts/bump-version.sh
+git add CHANGELOG.md package.json Cargo.toml apps/desktop-tauri/src-tauri/tauri.conf.json scripts/bump-version.sh
 git commit -m "chore(build): add changelog and bump-version script for v0.1.0"
 ```
 

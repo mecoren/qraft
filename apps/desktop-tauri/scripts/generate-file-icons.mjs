@@ -2,11 +2,11 @@
 // 生成文件关联类型图标(ICO)。
 //
 // 图标来源:node_modules/material-icon-theme/icons/<name>.svg —— 与应用内
-// 文件图标(apps/desktop/src/tools/code-editor-workspace/fileIcons.ts 经 Vite ?url 打包)
+// 文件图标(apps/desktop-tauri/src/tools/code-editor-workspace/fileIcons.ts 经 Vite ?url 打包)
 // 完全同一批 SVG,保证资源管理器中文件关联图标与「打开的编辑器」标签栏
 // 图标视觉一致。
 //
-// 产出:apps/desktop/src-tauri/icons/file-assoc/<name>.ico(16/24/32/48/64/128/256 七尺寸,
+// 产出:apps/desktop-tauri/src-tauri/icons/file-assoc/<name>.ico(16/24/32/48/64/128/256 七尺寸,
 // PNG 容器 ICO,Vista+ 原生支持)。
 // ICO 名称即 installer-hooks.nsh 中 _Qraft_AssocTypeIcon 的注册名,增删时两处同步。
 //
@@ -27,7 +27,7 @@ const SIZES = [16, 24, 32, 48, 64, 128, 256];
 /**
  * 需要生成的图标名(= material-icon-theme/icons/<name>.svg)。
  * 与 fileIcons.ts 的 FILE_EXT_ICONS 映射保持一致:每个 ProgID 一枚图标,
- * ProgID → 图标的对应关系注册在 apps/desktop/src-tauri/windows/installer-hooks.nsh。
+ * ProgID → 图标的对应关系注册在 apps/desktop-tauri/src-tauri/windows/installer-hooks.nsh。
  */
 const ICON_NAMES = [
   'file', // txt / 兜底

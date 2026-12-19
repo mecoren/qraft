@@ -6,7 +6,7 @@
 
 ## 1. 差距来源与选择
 
-用 Tauri 工具 locale（`apps/desktop/src/i18n/locales/tools/*.zh.json`）反查 Rune 源码，
+用 Tauri 工具 locale（`apps/desktop-tauri/src/i18n/locales/tools/*.zh.json`）反查 Rune 源码，
 再逐工具对照实现，排除纯文案差异后确认 5 个真实功能缺口（详见 `16-round30-plan.md`
 §1）。选择标准：用户主路径可见、可复用现有纯逻辑、不触碰 CAP-B 书面边界。
 

@@ -94,7 +94,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --locked
 
 # 前端全量
-cd apps/desktop
+cd apps/desktop-tauri
 pnpm prettier --check "src/**/*.{ts,tsx,css}"
 pnpm lint
 pnpm typecheck

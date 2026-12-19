@@ -31,7 +31,7 @@ import { collectReleaseMeta, gitDescription, requireSnapshot } from './release-m
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = resolve(APP, '../..');
-const version = JSON.parse(readFileSync(join(ROOT, 'apps/desktop/package.json'), 'utf8')).version;
+const version = JSON.parse(readFileSync(join(ROOT, 'apps/desktop-tauri/package.json'), 'utf8')).version;
 const targetDir = process.env.QRAFT_TARGET_DIR ?? join(APP, 'target');
 const exe = join(targetDir, 'release', 'qraft-rune.exe');
 const staging = join(ROOT, 'dist', `rune-portable-v${version}`);

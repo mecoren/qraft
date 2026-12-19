@@ -55,13 +55,13 @@ if (!tagMatch) {
 const version = tagMatch[1];
 
 const versions = {
-  'apps/desktop/package.json': JSON.parse(read('apps/desktop/package.json')).version,
-  'apps/desktop/src-tauri/tauri.conf.json': JSON.parse(
-    read('apps/desktop/src-tauri/tauri.conf.json'),
+  'apps/desktop-tauri/package.json': JSON.parse(read('apps/desktop-tauri/package.json')).version,
+  'apps/desktop-tauri/src-tauri/tauri.conf.json': JSON.parse(
+    read('apps/desktop-tauri/src-tauri/tauri.conf.json'),
   ).version,
   'Cargo.toml [workspace.package]': cargoVersion('Cargo.toml', 'workspace.package'),
-  'apps/desktop/src-tauri/Cargo.toml': cargoVersion(
-    'apps/desktop/src-tauri/Cargo.toml',
+  'apps/desktop-tauri/src-tauri/Cargo.toml': cargoVersion(
+    'apps/desktop-tauri/src-tauri/Cargo.toml',
     'package',
   ),
   'apps/desktop-gpui/Cargo.toml': cargoVersion('apps/desktop-gpui/Cargo.toml', 'package'),
@@ -81,8 +81,8 @@ if (!read('CHANGELOG.md').includes(`## [${version}]`)) {
   process.exit(1);
 }
 
-if (!read('apps/desktop/src/lib/changelog.ts').includes(`version: '${version}'`)) {
-  console.error(`✗ apps/desktop/src/lib/changelog.ts 缺少 ${version} 条目`);
+if (!read('apps/desktop-tauri/src/lib/changelog.ts').includes(`version: '${version}'`)) {
+  console.error(`✗ apps/desktop-tauri/src/lib/changelog.ts 缺少 ${version} 条目`);
   process.exit(1);
 }
 

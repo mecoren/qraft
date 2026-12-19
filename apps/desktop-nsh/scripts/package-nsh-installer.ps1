@@ -20,7 +20,7 @@ $AppRoot = Split-Path -Parent $PSScriptRoot
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $AppRoot)
 
 if (-not $Version) {
-  $Version = (Get-Content -LiteralPath (Join-Path $RepoRoot 'apps/desktop/package.json') -Raw |
+  $Version = (Get-Content -LiteralPath (Join-Path $RepoRoot 'apps/desktop-tauri/package.json') -Raw |
     ConvertFrom-Json).version
 }
 if ($Version -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?$') {
@@ -44,7 +44,7 @@ if (-not (Test-Path -LiteralPath $PackageDir)) {
 if (-not $DryRun -and -not (Test-Path -LiteralPath (Join-Path $PackageDir 'Qraft.exe'))) {
   throw "Qraft.exe not found in package directory: $PackageDir"
 }
-$Icon = Join-Path $RepoRoot 'apps/desktop/src-tauri/icons/icon.ico'
+$Icon = Join-Path $RepoRoot 'apps/desktop-tauri/src-tauri/icons/icon.ico'
 if (-not (Test-Path -LiteralPath $Icon)) {
   throw "Installer icon not found: $Icon"
 }

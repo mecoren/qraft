@@ -36,7 +36,7 @@ function arg(name, fallback) {
 }
 
 const skipBuild = argv.includes('--skip-build');
-const version = JSON.parse(readFileSync(join(repoRoot, 'apps/desktop/package.json'), 'utf8')).version;
+const version = JSON.parse(readFileSync(join(repoRoot, 'apps/desktop-tauri/package.json'), 'utf8')).version;
 const outDir = resolve(repoRoot, arg('--out-dir', 'dist/nsh'));
 const packageDir = resolve(
   repoRoot,

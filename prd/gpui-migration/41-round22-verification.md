@@ -8,7 +8,7 @@
 
 ### 1.1 跨壳偏好（Tauri → GPUI）
 
-- Tauri：新增 `apps/desktop/src/lib/shell-prefs-sync.ts`，在 config 加载后把
+- Tauri：新增 `apps/desktop-tauri/src/lib/shell-prefs-sync.ts`，在 config 加载后把
   `localStorage` 的收藏 / 最近使用 / 侧栏折叠 / 展开分类 / 智能检测 / 调色板 /
   明暗 / 界面字体 / 等宽字体 / 字号档位 / 字重写入共享 `config.json` 的
   `tool_prefs.shell_ui`。已有快照时跳过，避免覆盖 GPUI 侧更新。

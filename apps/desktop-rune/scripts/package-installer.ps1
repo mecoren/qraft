@@ -31,7 +31,7 @@ $ErrorActionPreference = 'Stop'
 $App = Split-Path -Parent $PSScriptRoot
 $Root = Split-Path -Parent (Split-Path -Parent $App)
 if (-not $Version) {
-  $packageJson = Get-Content -LiteralPath (Join-Path $Root 'apps/desktop/package.json') -Raw |
+  $packageJson = Get-Content -LiteralPath (Join-Path $Root 'apps/desktop-tauri/package.json') -Raw |
     ConvertFrom-Json
   $Version = $packageJson.version
 }
@@ -59,7 +59,7 @@ if (-not (Test-Path -LiteralPath $Exe)) {
   }
 }
 
-$Icon = Join-Path $Root 'apps/desktop/src-tauri/icons/icon.ico'
+$Icon = Join-Path $Root 'apps/desktop-tauri/src-tauri/icons/icon.ico'
 if (-not (Test-Path -LiteralPath $Icon)) {
   throw "Installer icon not found: $Icon"
 }

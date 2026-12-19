@@ -34,7 +34,7 @@
 - **发版**：GPUI job 生成 CycloneDX SBOM，随归档一起上传、纳入校验和；
   parity 增加第 13 项固定该契约。签名/公证仍无证书，不进入。
 - 不改已发布数据契约；不新增第三方 Rust 依赖（PDF 用现有 lopdf，xlsx 用现有 zip）。
-- 版本号仍以 `apps/desktop/package.json` 为准，本轮不发版、不打 tag。
+- 版本号仍以 `apps/desktop-tauri/package.json` 为准，本轮不发版、不打 tag。
 
 ## 2. 阶段与节点
 

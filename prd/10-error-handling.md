@@ -369,7 +369,7 @@ fn execute_tool(input: ToolInput) -> Result<ToolOutput, AppError> {
 React Error Boundary 捕获组件渲染中的错误，避免整个应用白屏。
 
 ```typescript
-// apps/desktop/src/components/ErrorBoundary.tsx
+// apps/desktop-tauri/src/components/ErrorBoundary.tsx
 
 import { Component, ErrorInfo, ReactNode } from 'react';
 

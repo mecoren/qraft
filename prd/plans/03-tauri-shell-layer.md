@@ -22,7 +22,7 @@
 src-tauri/
   Cargo.toml
   tauri.conf.json
-  apps/desktop/src/
+  apps/desktop-tauri/src/
     main.rs              # 入口,调用 lib::run()
     lib.rs               # Tauri 应用装配
     shell/
@@ -166,7 +166,7 @@ panic = "unwind"
 - [x] 运行以下命令,确认依赖解析无误:
 
 ```bash
-cd apps/desktop/src-tauri && cargo check
+cd apps/desktop-tauri/src-tauri && cargo check
 ```
 
 **预期输出:** `Finished` 且无错误(可能有 unused warning,可忽略)。
@@ -374,7 +374,7 @@ mod tests {
 - [x] 运行测试,确认编译失败(因为 `shell/mod.rs` 未导出、`crate::core` 未导出):
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --lib shell::error
+cd apps/desktop-tauri/src-tauri && cargo test --lib shell::error
 ```
 
 **预期:** 编译错误,提示找不到 `crate::core::error::ToolError` 或 `shell` 模块未声明。
@@ -413,7 +413,7 @@ pub mod commands;
 - [x] 运行测试:
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --lib shell::error
+cd apps/desktop-tauri/src-tauri && cargo test --lib shell::error
 ```
 
 **预期:** 7 个测试全部通过。
@@ -605,7 +605,7 @@ mod tests {
 - [x] 运行测试:
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --lib shell::response
+cd apps/desktop-tauri/src-tauri && cargo test --lib shell::response
 ```
 
 **预期:** 5 个测试通过(若 `AppError` 未实现 Clone,`clone_for_display` 会编译失败,需在 Task 2 中为 AppError 派生 Clone 或调整实现)。
@@ -651,7 +651,7 @@ impl ErrorInfo {
 - [x] 运行测试:
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --lib shell::response
+cd apps/desktop-tauri/src-tauri && cargo test --lib shell::response
 ```
 
 **预期:** 5 个测试全部通过。
@@ -966,7 +966,7 @@ mod tests {
 - [x] 运行测试:
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --lib shell::state
+cd apps/desktop-tauri/src-tauri && cargo test --lib shell::state
 ```
 
 **预期:** 若 `ConfigStore` trait 无 `reset` 方法或 `UserConfig` 无 `Default`,编译失败。需在 02 Core 中补充(或本计划中调整 Mock)。
@@ -1005,7 +1005,7 @@ pub struct UserConfig {
 - [x] 运行测试:
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --lib shell::state
+cd apps/desktop-tauri/src-tauri && cargo test --lib shell::state
 ```
 
 **预期:** 5 个测试全部通过。
@@ -1369,7 +1369,7 @@ mod tests {
 - [x] 运行测试:
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --lib commands::tool
+cd apps/desktop-tauri/src-tauri && cargo test --lib commands::tool
 ```
 
 **预期:** 若 `ToolExecutor` 缺少 `list_tools`、`get_tool`、`execute_stream` 方法,编译失败。
@@ -1429,7 +1429,7 @@ pub mod app;
 - [x] 运行测试:
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --lib commands::tool
+cd apps/desktop-tauri/src-tauri && cargo test --lib commands::tool
 ```
 
 **预期:** 5 个测试全部通过。
@@ -1705,7 +1705,7 @@ mod tests {
 - [x] 运行测试:
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --lib commands::config
+cd apps/desktop-tauri/src-tauri && cargo test --lib commands::config
 ```
 
 **预期:** 5 个测试通过(emit 相关逻辑需集成测试覆盖,单元测试绕过)。
@@ -1898,7 +1898,7 @@ mod tests {
 - [x] 运行测试:
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --lib commands::history
+cd apps/desktop-tauri/src-tauri && cargo test --lib commands::history
 ```
 
 **预期:** 4 个测试通过。
@@ -2013,7 +2013,7 @@ mod tests {
 - [x] 运行测试(仅非 ignore 的):
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --lib commands::clipboard
+cd apps/desktop-tauri/src-tauri && cargo test --lib commands::clipboard
 ```
 
 **预期:** 1 个非 ignore 测试通过,2 个 ignore 测试跳过。
@@ -2232,7 +2232,7 @@ mod tests {
 - [x] 运行测试:
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --lib commands::fs
+cd apps/desktop-tauri/src-tauri && cargo test --lib commands::fs
 ```
 
 **预期:** 6 个测试通过。
@@ -2389,7 +2389,7 @@ mod tests {
 - [x] 运行测试:
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --lib commands::app
+cd apps/desktop-tauri/src-tauri && cargo test --lib commands::app
 ```
 
 **预期:** 7 个非 ignore 测试通过,1 个 ignore 测试跳过。
@@ -2407,11 +2407,11 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 
 ## Task 11: capabilities/ — 权限配置
 
-**目标:** 在 `apps/desktop/src-tauri/capabilities/` 创建 8 个 JSON 文件,严格遵循最小权限原则,禁止 `**` 通配。
+**目标:** 在 `apps/desktop-tauri/src-tauri/capabilities/` 创建 8 个 JSON 文件,严格遵循最小权限原则,禁止 `**` 通配。
 
 ### 步骤 11.1: 创建 capabilities 文件
 
-- [x] 创建 `apps/desktop/src-tauri/capabilities/default.json`:
+- [x] 创建 `apps/desktop-tauri/src-tauri/capabilities/default.json`:
 
 ```json
 {
@@ -2432,7 +2432,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 }
 ```
 
-- [x] 创建 `apps/desktop/src-tauri/capabilities/tool.json`:
+- [x] 创建 `apps/desktop-tauri/src-tauri/capabilities/tool.json`:
 
 ```json
 {
@@ -2446,7 +2446,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 
 > 注:Tauri V2 中自定义 `#[tauri::command]` 默认可被调用,capabilities 中无需额外声明。此文件作为文档保留,记录 tool 命令的权限意图。若后续需要限制自定义命令访问,可通过 Tauri 的命令权限系统扩展。
 
-- [x] 创建 `apps/desktop/src-tauri/capabilities/config.json`:
+- [x] 创建 `apps/desktop-tauri/src-tauri/capabilities/config.json`:
 
 ```json
 {
@@ -2458,7 +2458,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 }
 ```
 
-- [x] 创建 `apps/desktop/src-tauri/capabilities/history.json`:
+- [x] 创建 `apps/desktop-tauri/src-tauri/capabilities/history.json`:
 
 ```json
 {
@@ -2470,7 +2470,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 }
 ```
 
-- [x] 创建 `apps/desktop/src-tauri/capabilities/clipboard.json`:
+- [x] 创建 `apps/desktop-tauri/src-tauri/capabilities/clipboard.json`:
 
 ```json
 {
@@ -2485,7 +2485,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 }
 ```
 
-- [x] 创建 `apps/desktop/src-tauri/capabilities/fs.json`:
+- [x] 创建 `apps/desktop-tauri/src-tauri/capabilities/fs.json`:
 
 ```json
 {
@@ -2502,7 +2502,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 
 > 注:`fs_read_file` / `fs_write_file` 为自定义命令,通过 AuthorizedPaths 在应用层校验路径,不使用 Tauri 内置 fs 插件权限(保持沙箱严格性)。dialog 权限供文件选择对话框使用。
 
-- [x] 创建 `apps/desktop/src-tauri/capabilities/shell.json`:
+- [x] 创建 `apps/desktop-tauri/src-tauri/capabilities/shell.json`:
 
 ```json
 {
@@ -2516,7 +2516,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 }
 ```
 
-- [x] 创建 `apps/desktop/src-tauri/capabilities/updater.json`:
+- [x] 创建 `apps/desktop-tauri/src-tauri/capabilities/updater.json`:
 
 ```json
 {
@@ -2535,7 +2535,7 @@ git commit -m "feat(shell): add app IPC commands (open_external/version/quit) wi
 - [x] 运行 `pnpm tauri dev`(若前端尚未就绪,可仅 `cargo build` 验证 capabilities 解析):
 
 ```bash
-cd apps/desktop/src-tauri && cargo build
+cd apps/desktop-tauri/src-tauri && cargo build
 ```
 
 **预期:** 编译成功,无 capabilities 解析错误。若出现 `permission not found` 错误,检查插件是否在 lib.rs 中注册(见 Task 12)。
@@ -2545,7 +2545,7 @@ cd apps/desktop/src-tauri && cargo build
 - [x] 执行 git 提交:
 
 ```bash
-git add apps/desktop/src-tauri/capabilities/
+git add apps/desktop-tauri/src-tauri/capabilities/
 git commit -m "feat(shell): add capability files with minimum permissions"
 ```
 
@@ -2684,7 +2684,7 @@ fn main() {
 - [x] 运行:
 
 ```bash
-cd apps/desktop/src-tauri && cargo check
+cd apps/desktop-tauri/src-tauri && cargo check
 ```
 
 **预期:** 编译通过,无错误。
@@ -2824,7 +2824,7 @@ async fn smoke_tool_not_found() {
 - [x] 运行(仅编译,不运行 ignored 测试): <!-- 已完成: cargo test --test smoke --no-run 编译成功;2 个非 ignored 测试通过,1 个 #[ignore] 留待桌面环境手动运行 -->
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --test smoke --no-run
+cd apps/desktop-tauri/src-tauri && cargo test --test smoke --no-run
 ```
 
 **预期:** 编译成功。
@@ -2841,7 +2841,7 @@ cd apps/desktop/src-tauri && cargo test --test smoke --no-run
 - [ ] 在带桌面环境的机器上运行: <!-- 跳过: 需桌面环境,本地无头环境无法运行;smoke_tool_list_end_to_end 测试标记 #[ignore],应在带桌面的 CI runner 或手动运行 cargo test --test smoke -- --ignored -->
 
 ```bash
-cd apps/desktop/src-tauri && cargo test --test smoke -- --ignored
+cd apps/desktop-tauri/src-tauri && cargo test --test smoke -- --ignored
 ```
 
 **预期:** 3 个测试通过(或因 Tauri 测试 API 差异需微调,但核心逻辑验证 tool_list 可调用)。
@@ -2863,11 +2863,11 @@ git commit -m "test(shell): add integration smoke tests for tool_list, app_versi
 
 ### 编译与测试
 
-- [x] `cd apps/desktop/src-tauri && cargo check` 无错误
-- [x] `cd apps/desktop/src-tauri && cargo clippy -- -D warnings` 无 warning
-- [x] `cd apps/desktop/src-tauri && cargo fmt --check` 格式正确
-- [x] `cd apps/desktop/src-tauri && cargo test` 所有非 ignore 测试通过
-- [ ] `cd apps/desktop/src-tauri && cargo test -- --ignored` 冒烟测试通过(需桌面环境) <!-- 跳过: 需桌面环境,smoke_tool_list_end_to_end 标记 #[ignore] 留待带桌面的 CI runner 或手动运行 -->
+- [x] `cd apps/desktop-tauri/src-tauri && cargo check` 无错误
+- [x] `cd apps/desktop-tauri/src-tauri && cargo clippy -- -D warnings` 无 warning
+- [x] `cd apps/desktop-tauri/src-tauri && cargo fmt --check` 格式正确
+- [x] `cd apps/desktop-tauri/src-tauri && cargo test` 所有非 ignore 测试通过
+- [ ] `cd apps/desktop-tauri/src-tauri && cargo test -- --ignored` 冒烟测试通过(需桌面环境) <!-- 跳过: 需桌面环境,smoke_tool_list_end_to_end 标记 #[ignore] 留待带桌面的 CI runner 或手动运行 -->
 
 ### 功能验证
 

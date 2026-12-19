@@ -27,7 +27,7 @@ function arg(name) {
 const dir = resolve(root, arg('--dir') ?? 'dist');
 const version =
   arg('--version') ??
-  JSON.parse(readFileSync(resolve(root, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8'))
+  JSON.parse(readFileSync(resolve(root, 'apps/desktop-tauri/src-tauri/tauri.conf.json'), 'utf8'))
     .version;
 const manifestName = `Qraft-GPUI-${version}-SHA256SUMS.txt`;
 const manifestPath = join(dir, manifestName);

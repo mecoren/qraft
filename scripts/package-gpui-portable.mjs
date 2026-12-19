@@ -34,7 +34,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const version = JSON.parse(readFileSync(join(ROOT, 'apps/desktop/package.json'), 'utf8')).version;
+const version = JSON.parse(readFileSync(join(ROOT, 'apps/desktop-tauri/package.json'), 'utf8')).version;
 
 const PLATFORM_LABELS = { windows: 'Windows', linux: 'Linux', macos: 'macOS' };
 const HOST_PLATFORMS = { win32: 'windows', darwin: 'macos', linux: 'linux' };

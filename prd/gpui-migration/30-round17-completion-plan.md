@@ -42,7 +42,7 @@
 
 | # | 差距 | 基准 | 现状 |
 | - | ---- | ---- | ---- |
-| T1 | 字节格式化 10 份实现口径不一（截断/精度/单位） | `apps/desktop/src/lib/file-utils.ts:99-111` | 10 处 `format_bytes`/`human_bytes` |
+| T1 | 字节格式化 10 份实现口径不一（截断/精度/单位） | `apps/desktop-tauri/src/lib/file-utils.ts:99-111` | 10 处 `format_bytes`/`human_bytes` |
 | T2 | TOML 错误只展示原文，不可点击跳转 | `TomlFormatter.tsx:152-176` offset → 行列 + 跳转 | `ui/tools/toml_formatter.rs:392-398` |
 | T3 | JSON 树行无右键菜单（复制路径/值、展开/收起） | `JsonFormatter.tsx:1314-1352` | `ui/tools/json_formatter.rs:3964+` 仅左键 |
 | T4 | 正则自定义模板删除无确认 | `RegexTester.tsx` 删除二次确认 | `ui/tools/regex_tester.rs` 直接删除 |

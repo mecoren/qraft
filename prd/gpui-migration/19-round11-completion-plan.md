@@ -15,10 +15,10 @@ CAP 条目），并落地 Argus 基准的 P3 工程项，交付一个可直接�
 
 **完成条件（可客观检查）**：
 
-1. `cd apps/desktop/src-tauri && cargo fmt --all -- --check` 退出码 0。
-2. `cd apps/desktop/src-tauri && cargo clippy -p qraft-gpui --all-targets -- -D warnings` 退出码 0；
+1. `cd apps/desktop-tauri/src-tauri && cargo fmt --all -- --check` 退出码 0。
+2. `cd apps/desktop-tauri/src-tauri && cargo clippy -p qraft-gpui --all-targets -- -D warnings` 退出码 0；
    workspace `cargo clippy --all-targets -- -D warnings` 退出码 0。
-3. `cd apps/desktop/src-tauri && cargo test -p qraft-gpui` 全绿；`cargo test`（根包 + core + runtime）全绿。
+3. `cd apps/desktop-tauri/src-tauri && cargo test -p qraft-gpui` 全绿；`cargo test`（根包 + core + runtime）全绿。
 4. `pnpm prettier --check`、`pnpm lint`、`pnpm typecheck`、`pnpm test`（全量）全绿。
 5. `node scripts/gen-gpui-i18n.mjs --check`、`check-gpui-tools` 43/43、
    `check-gpui-ledger --strict` 通过。

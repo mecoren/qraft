@@ -3,7 +3,7 @@ package cn.wait.qraft.mobile.core
 /**
  * 工具目录与分类。
  *
- * 目录与桌面端 `apps/desktop/src/lib/tool-catalog.ts` 保持同一 id、同一分类、
+ * 目录与桌面端 `apps/desktop-tauri/src/lib/tool-catalog.ts` 保持同一 id、同一分类、
  * 同一中英文名称。id 是收藏/最近使用的持久化引用，发布后不得改名。
  */
 

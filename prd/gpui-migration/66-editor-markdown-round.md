@@ -40,7 +40,7 @@
 | GPUI 测试 | `cargo test --locked` ×2 | 642 passed / 0 failed / 0 ignored（两次一致） |
 | GPUI 构建 | `cargo build --locked` | 通过（debug） |
 | 根 workspace | `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --locked` | 通过；单测 261 + 83 + 85，集成测试合计 29 passed（1 ignored） |
-| Tauri 薄壳 | `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo check --locked`（apps/desktop/src-tauri） | 通过 |
+| Tauri 薄壳 | `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo check --locked`（apps/desktop-tauri/src-tauri） | 通过 |
 | 前端格式 | `prettier --check "src/**/*.{ts,tsx,css}"` | 通过 |
 | 前端 lint/typecheck | `pnpm lint` / `pnpm typecheck` | 通过（eslint 0 errors，159 条既有 warnings） |
 | 前端全量测试 | `pnpm test` | 191 files / 2222 tests passed |

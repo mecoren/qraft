@@ -101,7 +101,7 @@ graph TB
 #### Zustand Store 设计
 
 ```typescript
-// apps/desktop/src/store/configStore.ts
+// apps/desktop-tauri/src/store/configStore.ts
 
 import { create } from 'zustand';
 
@@ -157,7 +157,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
 #### Session Store（UI 临时状态）
 
 ```typescript
-// apps/desktop/src/store/sessionStore.ts
+// apps/desktop-tauri/src/store/sessionStore.ts
 
 import { create } from 'zustand';
 
@@ -203,7 +203,7 @@ export const useSessionStore = create<SessionState>((set) => ({
 #### 工具执行状态 Store
 
 ```typescript
-// apps/desktop/src/store/toolExecutionStore.ts
+// apps/desktop-tauri/src/store/toolExecutionStore.ts
 
 import { create } from 'zustand';
 
@@ -265,7 +265,7 @@ export const useToolExecutionStore = create<ToolExecutionState>((set) => ({
 #### 历史 Store
 
 ```typescript
-// apps/desktop/src/store/historyStore.ts
+// apps/desktop-tauri/src/store/historyStore.ts
 
 import { create } from 'zustand';
 
@@ -466,7 +466,7 @@ stateDiagram-v2
 #### Hook 封装
 
 ```typescript
-// apps/desktop/src/hooks/useToolExecution.ts
+// apps/desktop-tauri/src/hooks/useToolExecution.ts
 
 import { useCallback, useState } from 'react';
 import { invokeCommand, CommandError } from '@/lib/ipc';
@@ -538,7 +538,7 @@ export function useToolExecution(toolId: string): UseToolExecutionResult {
 #### 实现示例
 
 ```typescript
-// apps/desktop/src/hooks/useClipboardFill.ts
+// apps/desktop-tauri/src/hooks/useClipboardFill.ts
 
 import { invokeCommand } from '@/lib/ipc';
 

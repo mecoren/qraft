@@ -2,7 +2,7 @@
 
 > 2026-12-18 · 基线 `main` @ `9d1db52`（N8 全面 TSX 化 + nsh 0.10.1 收官）
 > 技术栈：**nsh 0.10.1**（crates.io / GitHub 最新 release，`nsh-core` / `nsh-base`(nsh Kit) / `nsh-cli` 同日发布）
-> 基准对象：`apps/desktop`（Tauri）为功能/业务能力唯一基准；视觉保持现有 Linear 设计语言；
+> 基准对象：`apps/desktop-tauri`（Tauri）为功能/业务能力唯一基准；视觉保持现有 Linear 设计语言；
 > 不引入 WebView 与任何第三方 UI 框架/组件库（仅 `nsh`、`nsh/*`、`qraft-native` 与相对模块）。
 > 账本：仓库根 `.goal-loop-ledger.md`「desktop-nsh N9」小节。
 
@@ -69,7 +69,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/nsh-perf.ps1 -Rounds
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --locked
-cd apps/desktop && pnpm prettier --check "src/**/*.{ts,tsx,css}" && pnpm lint && pnpm typecheck && pnpm test
+cd apps/desktop-tauri && pnpm prettier --check "src/**/*.{ts,tsx,css}" && pnpm lint && pnpm typecheck && pnpm test
 ```
 
 ## 4. 对齐矩阵（Tauri 基准 → nsh 落地，N9 完成后回填）

@@ -33,7 +33,8 @@ struct TemplateFile {
     categories: Vec<TemplateCategory>,
 }
 
-const TEMPLATE_JSON: &str = include_str!("../../../apps/desktop/src/lib/regex-templates.json");
+const TEMPLATE_JSON: &str =
+    include_str!("../../../apps/desktop-tauri/src/lib/regex-templates.json");
 
 fn load_templates() -> TemplateFile {
     serde_json::from_str(TEMPLATE_JSON).expect("regex-templates.json 结构合法")

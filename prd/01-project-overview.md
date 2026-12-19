@@ -177,7 +177,7 @@ flowchart TB
 ```
 qraft/
 ├── src-tauri/                  # Rust + Tauri 后端
-│   ├── apps/desktop/src/
+│   ├── apps/desktop-tauri/src/
 │   │   ├── main.rs             # Tauri 应用入口
 │   │   ├── lib.rs              # 库入口，注册 Command
 │   │   ├── commands/           # Tauri IPC Command 实现
@@ -204,7 +204,7 @@ qraft/
 │   ├── Cargo.toml
 │   ├── tauri.conf.json         # Tauri 配置
 │   └── capabilities/           # Tauri 权限配置
-├── apps/desktop/src/                        # React 前端
+├── apps/desktop-tauri/src/                        # React 前端
 │   ├── main.tsx                # React 入口
 │   ├── App.tsx                 # 根组件
 │   ├── components/             # 通用组件

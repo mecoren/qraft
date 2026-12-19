@@ -25,7 +25,7 @@ import { collectReleaseMeta, gitDescription } from './release-meta.mjs';
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = resolve(APP, '../..');
 const DIST = join(ROOT, 'dist');
-const version = JSON.parse(readFileSync(join(ROOT, 'apps/desktop/package.json'), 'utf8')).version;
+const version = JSON.parse(readFileSync(join(ROOT, 'apps/desktop-tauri/package.json'), 'utf8')).version;
 const args = new Set(process.argv.slice(2));
 const skip = (name) => args.has(`--skip-${name}`);
 const failures = [];

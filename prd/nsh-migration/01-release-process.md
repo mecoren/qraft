@@ -8,15 +8,15 @@
 
 ## 1. 版本号管理
 
-- 唯一手改来源：`apps/desktop/package.json`。
+- 唯一手改来源：`apps/desktop-tauri/package.json`。
 - `bash scripts/bump-version.sh <x.y.z>` 同步 7 处：根 `Cargo.toml` 的
-  `[workspace.package]`、`apps/desktop/src-tauri/Cargo.toml` 与 `tauri.conf.json`、
+  `[workspace.package]`、`apps/desktop-tauri/src-tauri/Cargo.toml` 与 `tauri.conf.json`、
   `apps/desktop-gpui/Cargo.toml`、`apps/desktop-rune/Cargo.toml`、
   `apps/desktop-nsh/nsh.json`（TSX 应用版本；打包/更新/关于页均读它，经 `nsh` 注入 `appInfo()`）。
 - 随后在 `apps/desktop-nsh/ext/qraft-native` 执行
   `cargo update -p qraft-native -p qraft-core -p qraft-runtime` 刷新 ext crate `Cargo.lock` 版本行。
 - `node scripts/verify-release-tag.mjs v<x.y.z>` 校验 tag 格式、7 处版本一致、
-  `CHANGELOG.md` 与 `apps/desktop/src/lib/changelog.ts` 双更新日志、GPUI About
+  `CHANGELOG.md` 与 `apps/desktop-tauri/src/lib/changelog.ts` 双更新日志、GPUI About
   同步以及 tag 在 `origin/main` 祖先（CI 使用 `fetch-depth: 0`）。
 - `node scripts/check-nsh-parity.mjs` 额外校验 nsh 0.10.1 + CLI 版本、工具目录 46+2、
   TSX 依赖仅限 nsh*、双子语法 key、布局/动效常量、工作区接线、工作流与打包脚本。
@@ -100,7 +100,7 @@ nsh test
 ## 6. 正式发布步骤
 
 1. `bash scripts/bump-version.sh <x.y.z>` + ext `cargo update`，同步写
-   `CHANGELOG.md` 与 `apps/desktop/src/lib/changelog.ts`（同一次提交）。
+   `CHANGELOG.md` 与 `apps/desktop-tauri/src/lib/changelog.ts`（同一次提交）。
 2. 本地跑全量门禁（第 2 节 + 第 4 节）；`git status` 确认无截图/密钥/临时产物。
 3. `git tag v<x.y.z> && git push origin main --tags`。
 4. `release-nsh.yml` 自动完成 audit → Windows ext 测试 + nsh check/test → nsh package →

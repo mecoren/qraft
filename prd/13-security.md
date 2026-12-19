@@ -65,7 +65,7 @@ Qraft 把"零网络、本地优先"作为核心价值主张，安全是这一主
 
 #### Tauri CSP 配置
 
-> 配置文件：`apps/desktop/src-tauri/tauri.conf.json`
+> 配置文件：`apps/desktop-tauri/src-tauri/tauri.conf.json`
 
 ```json
 {
@@ -204,7 +204,7 @@ impl ToolInput {
 
 #### Tauri fs 权限配置
 
-> 配置文件：`apps/desktop/src-tauri/capabilities/default.json`
+> 配置文件：`apps/desktop-tauri/src-tauri/capabilities/default.json`
 
 ```json
 {
@@ -338,7 +338,7 @@ async fn clipboard_write(app: tauri::AppHandle, text: String) -> Result<(), AppE
 
 #### Capabilities 配置
 
-> 配置文件：`apps/desktop/src-tauri/capabilities/default.json`
+> 配置文件：`apps/desktop-tauri/src-tauri/capabilities/default.json`
 
 ```json
 {

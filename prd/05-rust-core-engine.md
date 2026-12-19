@@ -782,7 +782,7 @@ flowchart TD
     B --> C[3. 定义 static METADATA<br/>id/name/schema/tags]
     C --> D[4. 调用 register_tool! 宏<br/>触发 inventory 注册]
     D --> E[5. 在 tools/mod.rs 声明模块]
-    E --> F[6. 创建 React 组件<br/>apps/desktop/src/tools/MyTool.tsx]
+    E --> F[6. 创建 React 组件<br/>apps/desktop-tauri/src/tools/MyTool.tsx]
     F --> G[7. 编写单元测试<br/>tools/my_tool.rs#test]
     G --> H[完成]
 ```
@@ -836,7 +836,7 @@ pub mod my_tool;
 
 **步骤 6：创建 React 组件**
 
-文件路径：`apps/desktop/src/tools/MyTool.tsx`，组件名使用 PascalCase，与 Rust 文件名对应。
+文件路径：`apps/desktop-tauri/src/tools/MyTool.tsx`，组件名使用 PascalCase，与 Rust 文件名对应。
 
 **步骤 7：编写单元测试**
 

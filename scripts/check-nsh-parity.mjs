@@ -105,14 +105,14 @@ const i18n = loadI18n();
 const nshJson = JSON.parse(read('apps/desktop-nsh/nsh.json'));
 
 check('版本单一来源', () => {
-  const expected = JSON.parse(read('apps/desktop/package.json')).version;
+  const expected = JSON.parse(read('apps/desktop-tauri/package.json')).version;
   const versions = {
-    'apps/desktop/package.json': expected,
-    'apps/desktop/src-tauri/tauri.conf.json': JSON.parse(
-      read('apps/desktop/src-tauri/tauri.conf.json'),
+    'apps/desktop-tauri/package.json': expected,
+    'apps/desktop-tauri/src-tauri/tauri.conf.json': JSON.parse(
+      read('apps/desktop-tauri/src-tauri/tauri.conf.json'),
     ).version,
     'Cargo.toml [workspace.package]': cargoVersion('Cargo.toml', 'workspace.package'),
-    'apps/desktop/src-tauri/Cargo.toml': cargoVersion('apps/desktop/src-tauri/Cargo.toml', 'package'),
+    'apps/desktop-tauri/src-tauri/Cargo.toml': cargoVersion('apps/desktop-tauri/src-tauri/Cargo.toml', 'package'),
     'apps/desktop-gpui/Cargo.toml': cargoVersion('apps/desktop-gpui/Cargo.toml', 'package'),
     'apps/desktop-rune/Cargo.toml': cargoVersion('apps/desktop-rune/Cargo.toml', 'package'),
     'apps/desktop-nsh/nsh.json': nshJson.version,

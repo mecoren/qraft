@@ -4,7 +4,7 @@
 > 状态：执行中（本计划即开工基线，不再等待逐项确认）
 > 上游依据：`00-master-plan.md`（架构/验收）、`01-ui-parity-inventory.md`（逐行台账）、`02-gpui-kit-api-map.md`（API 映射）、`04-capability-decision-table.md`（能力决策）
 > 参考基准：`C:\Develop\project\00_AI\Argus`（GPUI 视觉 / 组件 / 性能范式，唯一实现基准）
-> 布局基准：Qraft Tauri 壳（`apps/desktop/src/` + `apps/desktop/src-tauri`），信息架构与工具布局以它为准
+> 布局基准：Qraft Tauri 壳（`apps/desktop-tauri/src/` + `apps/desktop-tauri/src-tauri`），信息架构与工具布局以它为准
 
 ---
 

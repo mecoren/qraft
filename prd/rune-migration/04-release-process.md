@@ -9,7 +9,7 @@
 
 | 阶段       | Tauri 实现                                                     | Rune 实现                                                                                                                                                         | 差异 / 边界                                      |
 | ---------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| 版本号管理 | `scripts/bump-version.sh` 单一来源 `apps/desktop/package.json` | 同一脚本同步 `apps/desktop-rune/Cargo.toml`                                                                                                                       | 无差异                                           |
+| 版本号管理 | `scripts/bump-version.sh` 单一来源 `apps/desktop-tauri/package.json` | 同一脚本同步 `apps/desktop-rune/Cargo.toml`                                                                                                                       | 无差异                                           |
 | 提交与标签 | 单行 Conventional Commits；tag `vX.Y.Z`                        | 同一规则；灰度用 `vX.Y.Z-rc.N`                                                                                                                                    | 无差异                                           |
 | 预发布审计 | release.yml `audit`：cargo audit + pnpm audit                  | `scripts/release.mjs` 内跑 rune `Cargo.lock` 的 cargo audit；CI `rune-static` 跑对齐校验                                                                          | rune 依赖树独立，审计按 rune 的 lock             |
 | 构建校验   | CI 矩阵 build + tauri-action                                   | `release.mjs`（本地）或 `rune-compile.yml` tag 作业（自托管 Windows runner）：`fetch-rune-snapshot.sh` → check.sh + 46 冒烟 ×2 + `cargo build --release --locked --no-default-features` | 发布构建排除 `tooling`（headless 开关约 3.5 MB）；托管 runner 默认无快照，诊断工作流用同一脚本拉取 |
@@ -23,8 +23,8 @@
 
 ## 1. 版本号规则
 
-1. 版本号只在 `apps/desktop/package.json` 维护；运行 `bash scripts/bump-version.sh X.Y.Z`。
-2. 脚本会同步根 `Cargo.toml` `[workspace.package]`、`apps/desktop/src-tauri/Cargo.toml` 与
+1. 版本号只在 `apps/desktop-tauri/package.json` 维护；运行 `bash scripts/bump-version.sh X.Y.Z`。
+2. 脚本会同步根 `Cargo.toml` `[workspace.package]`、`apps/desktop-tauri/src-tauri/Cargo.toml` 与
    `tauri.conf.json`、`apps/desktop-gpui/Cargo.toml`、`apps/desktop-rune/Cargo.toml`。
 3. 按脚本提示刷新各 workspace 的 lock（rune 侧）：
 
@@ -145,7 +145,7 @@ exe `VERSIONINFO` / SBOM：条目恰好 4 个且无目录壳、SHA-256 复算一
 
 ## 6. 正式发布
 
-1. 确认版本号、双更新日志（`CHANGELOG.md` + `apps/desktop/src/lib/changelog.ts`）与 Release Notes 同源。
+1. 确认版本号、双更新日志（`CHANGELOG.md` + `apps/desktop-tauri/src/lib/changelog.ts`）与 Release Notes 同源。
 2. 确认 Release 附 rune 便携 zip、`.sha256`、Tauri 全平台资产、`latest.json`、SBOM；
    `dist/rune-release-manifest-v<ver>.json` 记录每个资产的字节数与 SHA-256，下载后逐项对照。
 3. 下载自检：新机器下载 → 校验和 → 启动 → 10 个 P0 工具。

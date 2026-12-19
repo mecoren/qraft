@@ -343,7 +343,7 @@ impl MemoryMonitor {
 #### React.memo 示例
 
 ```typescript
-// apps/desktop/src/tools/JsonFormatter.tsx
+// apps/desktop-tauri/src/tools/JsonFormatter.tsx
 
 import { memo, useState, useCallback } from 'react';
 
@@ -386,7 +386,7 @@ export const JsonFormatter = memo(function JsonFormatter({ config, onExecute }: 
 #### Zustand selector 优化
 
 ```typescript
-// apps/desktop/src/store/configStore.ts
+// apps/desktop-tauri/src/store/configStore.ts
 
 import { create } from 'zustand';
 
@@ -409,7 +409,7 @@ export const useToolPref = (toolId: string) =>
 历史记录可能积累上千条，必须用虚拟列表：
 
 ```typescript
-// apps/desktop/src/components/HistoryPanel.tsx
+// apps/desktop-tauri/src/components/HistoryPanel.tsx
 
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useRef } from 'react';

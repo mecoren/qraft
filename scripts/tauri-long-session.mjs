@@ -11,7 +11,7 @@
  *   node scripts/tauri-long-session.mjs --cycles 3 --out dist/tauri-long-session.json
  *
  * 说明：WebView2 使用独立 user-data-folder、Rust 路径用独立 identifier，
- * 不触碰正式用户数据；需要本机 release 构建 `apps/desktop/src-tauri/target/release/qraft.exe`。
+ * 不触碰正式用户数据；需要本机 release 构建 `apps/desktop-tauri/src-tauri/target/release/qraft.exe`。
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -30,7 +30,7 @@ for (let index = 2; index < process.argv.length; index += 1) {
 }
 const exe = resolve(
   ROOT,
-  args.get('exe') ?? 'apps/desktop/src-tauri/target/release/qraft.exe',
+  args.get('exe') ?? 'apps/desktop-tauri/src-tauri/target/release/qraft.exe',
 );
 const cycles = Number(args.get('cycles') ?? 2);
 const port = Number(args.get('port') ?? 9444);

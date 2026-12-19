@@ -50,7 +50,7 @@
 ## 第一部分 IPC 命令与 Service 层（命令契约 / 62 条总表 / 工具执行 / 配置历史持久化 / 文件系统 / 事件 / service 划分 / 风险）
 
 
-> 依据 `prd/gpui-migration/.spec.md`。范围：`apps/desktop/src/lib/ipc.ts` + `crates/qraft-tauri/src/lib.rs` 的 62 条命令注册、`commands/`、`shell/`、`store/`、`media/`、`net/`、`regex_lab/`、`qraft-core` 引擎与 10 个后端工具、17 个 Tauri 事件；不含工具 UI 布局（见 01c/01d）与壳层视觉（见 01a/01b）。
+> 依据 `prd/gpui-migration/.spec.md`。范围：`apps/desktop-tauri/src/lib/ipc.ts` + `crates/qraft-tauri/src/lib.rs` 的 62 条命令注册、`commands/`、`shell/`、`store/`、`media/`、`net/`、`regex_lab/`、`qraft-core` 引擎与 10 个后端工具、17 个 Tauri 事件；不含工具 UI 布局（见 01c/01d）与壳层视觉（见 01a/01b）。
 > 证据均为当前仓库真实行号（`grep -n` / `awk` 核对）；GPUI 签名按 gpui 0.11 习惯写法给出，无法从仓库证实处标「待验证」。
 > 命令条数核对：`crates/qraft-tauri/src/lib.rs:269-332` 的 `invoke_handler` 数组恰好 **62** 条，与 `#[tauri::command]` 生产函数一一对应（另有 1 处测试用命令、4 条前端无生产调用点的命令，见 §1.4）。
 
@@ -97,13 +97,13 @@
 
 | # | 事实 | 证据 | 影响 |
 | --- | --- | --- | --- |
-| F1 | `invoke_handler` 62 条，但 `tool_metadata`、`fs_read_file`、`fs_read_pdf_info`、`app_version` 四条前端**无生产调用点**（仅测试/注释） | `apps/desktop/src/lib/ipc.test.ts:77`（tool_metadata）；`pdfOps.ts:19`、`PdfEditor.tsx:1087` 仅注释；`fs_read_file`/`app_version` 全仓无 JS 调用 | 迁移可后置；但 `fs_read_file` 是唯一无上限、返回 `String` 的读文本入口，保留兼容 |
+| F1 | `invoke_handler` 62 条，但 `tool_metadata`、`fs_read_file`、`fs_read_pdf_info`、`app_version` 四条前端**无生产调用点**（仅测试/注释） | `apps/desktop-tauri/src/lib/ipc.test.ts:77`（tool_metadata）；`pdfOps.ts:19`、`PdfEditor.tsx:1087` 仅注释；`fs_read_file`/`app_version` 全仓无 JS 调用 | 迁移可后置；但 `fs_read_file` 是唯一无上限、返回 `String` 的读文本入口，保留兼容 |
 | F2 | 3 条命令不套 `CommandResponse`：`app_check_update`（裸 `CheckUpdateResponse`）、`app_install_update`（裸 `Result<(), AppError>`）、`list_system_fonts`（裸 `Vec<FontInfo>`） | `app.rs:205`、`app.rs:277`、`font.rs:37` | 前端只能裸 `invoke`；GPUI service 需统一为 `Result<T,ServiceError>` |
 | F3 | 生产路径用 Tauri `app_config_dir()`/`app_data_dir()`（`lib.rs:159-167`），`qraft-runtime::paths` 已按同一规则实现；旧 `store/mod.rs` 的 `ProjectDirs` 定义在 M0 下沉时删除 | `crates/qraft-tauri/src/lib.rs:159-167`；`crates/qraft-runtime/src/paths.rs:17-115` | 数据路径安装版为 `config_dir()/cn.wait.qraft`；GPUI 用 `QRAFT_APP_IDENTIFIER` 覆盖 dev identifier |
 | F4 | `ToolContext.config` 恒为 `Value::Null`，工具从不读用户配置 | `commands/tool.rs:114-145` | GPUI 不要假设「工具能拿到 config」，注入面只有 cancel + history |
-| F5 | 流式事件无节流/背压；`tool_progress` 载荷比 TS 类型多 `percent`/`message` 两字段 | `commands/tool.rs:214-224`；`apps/desktop/src/types/ipc.ts` 的 `ToolProgressPayload` | GPUI 需在接收侧合帧，否则 chunk 级刷新会打爆渲染 |
-| F6 | `history_cleared` 只发不收：前端全仓无监听（`historyStore` 清空走乐观更新） | `commands/history.rs:56`；`apps/desktop/src/` grep 无监听 | 可判定为死事件，GPUI 不迁 |
-| F7 | 前端 `UserConfig.favorites` 不在 Rust `UserConfig` 里，实际持久化在 `uiStore` 的 localStorage | `apps/desktop/src/types/config.ts:137-148`；`apps/desktop/src/store/uiStore.ts:30`；`store/config.rs:24-36` | config.json 不承载收藏；GPUI 需独立收藏存储（M1） |
+| F5 | 流式事件无节流/背压；`tool_progress` 载荷比 TS 类型多 `percent`/`message` 两字段 | `commands/tool.rs:214-224`；`apps/desktop-tauri/src/types/ipc.ts` 的 `ToolProgressPayload` | GPUI 需在接收侧合帧，否则 chunk 级刷新会打爆渲染 |
+| F6 | `history_cleared` 只发不收：前端全仓无监听（`historyStore` 清空走乐观更新） | `commands/history.rs:56`；`apps/desktop-tauri/src/` grep 无监听 | 可判定为死事件，GPUI 不迁 |
+| F7 | 前端 `UserConfig.favorites` 不在 Rust `UserConfig` 里，实际持久化在 `uiStore` 的 localStorage | `apps/desktop-tauri/src/types/config.ts:137-148`；`apps/desktop-tauri/src/store/uiStore.ts:30`；`store/config.rs:24-36` | config.json 不承载收藏；GPUI 需独立收藏存储（M1） |
 | F8 | `config_set` Rust 返回 `()`，前端按 `safeInvoke<boolean>` 解包（只判 `ok`） | `config.rs:134`；`configStore.ts:140` | 契约松散但无害；GPUI 直接 `Result<()>` |
 
 ### 2. IPC 契约与错误
@@ -133,11 +133,11 @@ Rust 侧所有命令（F2 三条除外）签名为 `Result<CommandResponse<T>, A
 
 #### 2.3 前端解包 / 文案规则
 
-- `apps/desktop/src/lib/ipc.ts` 只提供 4 个通用函数，**没有逐命令包装**：`invoke`（:155 透传）、`safeInvoke`（:164 解包+归一化 reject）、`listen`（:177）、`invokeCommand`（:187 失败 throw `CommandError`）。
+- `apps/desktop-tauri/src/lib/ipc.ts` 只提供 4 个通用函数，**没有逐命令包装**：`invoke`（:155 透传）、`safeInvoke`（:164 解包+归一化 reject）、`listen`（:177）、`invokeCommand`（:187 失败 throw `CommandError`）。
 - `unwrapResponse`（:138-153）：`success && data!==undefined` → `ok(data)`；否则 `code = error.kind ?? error.code`、`message = error.message`、`details = error.detail ?? error.details`。
 - `normalizeIpcError`（:101-136）：reject 载荷为 `{kind,detail}` 时 `detail` 经 `formatStructuredDetail` 合成人话——`ERR_FILE_TOO_LARGE`→`file too large: {size} bytes (max {max})`；`ERR_OUT_OF_MEMORY`→`out of memory: …`；`ERR_TIMEOUT` + `{secs}`→`timeout after {secs}s`；其它带 `size/max`→`input too large: …`（:68-99）。`extractDetailMessage` 递归取最内层字符串（深度<4，:49-58），所以嵌套 `ToolError` 能取出 `detail`。
-- `apps/desktop/src/lib/format-error.ts:22-38`：有 `CommandError` 时先剥 Rust `Display` 前缀（`parse failed: `、`invalid input: `、`internal error: `、`input too large: `、`tool not found: `、`timeout after `、`out of memory: `），再拼 `CODE: 正文`。
-- 绕过 `apps/desktop/src/lib/ipc.ts` 的调用点（GPUI 统一后应消失）：`useUpdateCheck.ts:76/100/107/114/124` 用裸 `invoke`；`apps/desktop/src/lib/fonts.ts:28` 用裸 `invoke`。
+- `apps/desktop-tauri/src/lib/format-error.ts:22-38`：有 `CommandError` 时先剥 Rust `Display` 前缀（`parse failed: `、`invalid input: `、`internal error: `、`input too large: `、`tool not found: `、`timeout after `、`out of memory: `），再拼 `CODE: 正文`。
+- 绕过 `apps/desktop-tauri/src/lib/ipc.ts` 的调用点（GPUI 统一后应消失）：`useUpdateCheck.ts:76/100/107/114/124` 用裸 `invoke`；`apps/desktop-tauri/src/lib/fonts.ts:28` 用裸 `invoke`。
 
 #### 2.4 超时 / 取消 / 流式协议
 
@@ -192,15 +192,15 @@ pub enum AppEvent {
 
 | 命令 | Rust 入口 file:line | 前端调用点 file:line | 参数 DTO | 返回 DTO | 业务逻辑位置 | GPUI service 方法 | 复用方式 | 里程碑 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| tool_list | crates/qraft-tauri/src/commands/tool.rs:305 | apps/desktop/src/store/toolStateStore.ts:63 | — | Vec<ToolMetadata> | qraft-core | tool::list(&ToolService) -> Vec<ToolMetadata> | 直接 | M1 |
-| tool_metadata | crates/qraft-tauri/src/commands/tool.rs:317 | 仅 apps/desktop/src/lib/ipc.test.ts:77（无生产调用） | {toolId} | ToolMetadata | qraft-core | tool::metadata(&ToolService,&str) -> ServiceResult<ToolMetadata> | 直接 | M1 |
-| tool_execute | crates/qraft-tauri/src/commands/tool.rs:333 | apps/desktop/src/tools/Base64Codec.tsx:454,550；ColorConverter.tsx:114；HashCalculator.tsx:119 | {toolId, input:ToolInput} | ToolOutput | 壳编排（授权+取消令牌+history sink） | tool::execute(&ToolService,&str,ToolInput,cx) -> Task<ServiceResult<ToolOutput>> | 先下沉 | M1 |
+| tool_list | crates/qraft-tauri/src/commands/tool.rs:305 | apps/desktop-tauri/src/store/toolStateStore.ts:63 | — | Vec<ToolMetadata> | qraft-core | tool::list(&ToolService) -> Vec<ToolMetadata> | 直接 | M1 |
+| tool_metadata | crates/qraft-tauri/src/commands/tool.rs:317 | 仅 apps/desktop-tauri/src/lib/ipc.test.ts:77（无生产调用） | {toolId} | ToolMetadata | qraft-core | tool::metadata(&ToolService,&str) -> ServiceResult<ToolMetadata> | 直接 | M1 |
+| tool_execute | crates/qraft-tauri/src/commands/tool.rs:333 | apps/desktop-tauri/src/tools/Base64Codec.tsx:454,550；ColorConverter.tsx:114；HashCalculator.tsx:119 | {toolId, input:ToolInput} | ToolOutput | 壳编排（授权+取消令牌+history sink） | tool::execute(&ToolService,&str,ToolInput,cx) -> Task<ServiceResult<ToolOutput>> | 先下沉 | M1 |
 | tool_execute_stream | crates/qraft-tauri/src/commands/tool.rs:354 | HashCalculator.tsx:142；folder-analyzer/analyzerApi.ts:50；toolStateStore.ts:83 | {toolId,filePath,text?,params?} | String(taskId) | 壳编排（任务表+事件+落历史） | tool::start_stream(..) -> Task<ServiceResult<StreamHandle>> | 先下沉 | M1 |
 | tool_cancel | crates/qraft-tauri/src/commands/tool.rs:381 | HashCalculator.tsx:108,214；analyzerApi.ts:73；toolStateStore.ts:103 | {taskId} | () | 壳编排（注册表取消） | tool::cancel(&ToolService,&str) -> ServiceResult<()> | 先下沉 | M1 |
-| regex_live | crates/qraft-tauri/src/commands/regex_lab.rs:22 | apps/desktop/src/tools/RegexTester.tsx:161 | RegexLiveInput{pattern,flags,testText,substitution} | RegexLiveOutput | 领域模块 | regex::live(&RegexLiveInput) -> ServiceResult<RegexLiveOutput> | 直接 | M5 |
-| regex_tests | crates/qraft-tauri/src/commands/regex_lab.rs:34 | apps/desktop/src/tools/RegexTester.tsx:831 | {pattern,flags,cases[]} | RegexTestsOutput | 领域模块 | regex::tests(&str,&str,&[RegexTestCase]) -> ServiceResult<RegexTestsOutput> | 直接 | M5 |
-| regex_codegen | crates/qraft-tauri/src/commands/regex_lab.rs:50 | apps/desktop/src/tools/RegexTester.tsx:1127 | {language,pattern,flags,substitution?} | CodegenOutput | 领域模块 | regex::codegen(CodegenLanguage,..) -> ServiceResult<CodegenOutput> | 直接 | M5 |
-| regex_debug | crates/qraft-tauri/src/commands/regex_lab.rs:70 | apps/desktop/src/tools/RegexTester.tsx:1112 | {pattern,flags,text} | RegexDebugOutput | 领域模块 | regex::debug(&str,&str,&str) -> ServiceResult<RegexDebugOutput> | 直接 | M5 |
+| regex_live | crates/qraft-tauri/src/commands/regex_lab.rs:22 | apps/desktop-tauri/src/tools/RegexTester.tsx:161 | RegexLiveInput{pattern,flags,testText,substitution} | RegexLiveOutput | 领域模块 | regex::live(&RegexLiveInput) -> ServiceResult<RegexLiveOutput> | 直接 | M5 |
+| regex_tests | crates/qraft-tauri/src/commands/regex_lab.rs:34 | apps/desktop-tauri/src/tools/RegexTester.tsx:831 | {pattern,flags,cases[]} | RegexTestsOutput | 领域模块 | regex::tests(&str,&str,&[RegexTestCase]) -> ServiceResult<RegexTestsOutput> | 直接 | M5 |
+| regex_codegen | crates/qraft-tauri/src/commands/regex_lab.rs:50 | apps/desktop-tauri/src/tools/RegexTester.tsx:1127 | {language,pattern,flags,substitution?} | CodegenOutput | 领域模块 | regex::codegen(CodegenLanguage,..) -> ServiceResult<CodegenOutput> | 直接 | M5 |
+| regex_debug | crates/qraft-tauri/src/commands/regex_lab.rs:70 | apps/desktop-tauri/src/tools/RegexTester.tsx:1112 | {pattern,flags,text} | RegexDebugOutput | 领域模块 | regex::debug(&str,&str,&str) -> ServiceResult<RegexDebugOutput> | 直接 | M5 |
 
 #### 3.2 配置 / 历史（6 条）
 
@@ -208,10 +208,10 @@ pub enum AppEvent {
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | config_get | crates/qraft-tauri/src/commands/config.rs:121 | jsonFormatterStore.ts:344-345；markdownEditorDocsStore.ts:323；textCompareStore.ts:278 | {key} | Option<Value> | 领域模块（`store/config.rs` 下钻） | config::get(&ConfigService,&str) -> ServiceResult<Option<Value>> | 直接 | M1 |
 | config_set | crates/qraft-tauri/src/commands/config.rs:134 | jsonFormatterStore.ts:550,560；markdownEditorDocsStore.ts:588；textCompareStore.ts:411 | {key,value:Value} | () | 领域模块（写入+`config_changed`） | config::set(&ConfigService,&str,Value) -> ServiceResult<()> | 直接 | M1 |
-| config_get_all | crates/qraft-tauri/src/commands/config.rs:149 | apps/desktop/src/store/configStore.ts:93 | — | UserConfig | 领域模块 | config::get_all(&ConfigService) -> ServiceResult<UserConfig> | 直接 | M1 |
-| config_reset | crates/qraft-tauri/src/commands/config.rs:161 | apps/desktop/src/store/configStore.ts:140 | {key} | () | 领域模块（删键+emit null） | config::reset(&ConfigService,&str) -> ServiceResult<()> | 直接 | M1 |
-| history_list | crates/qraft-tauri/src/commands/history.rs:69 | apps/desktop/src/store/historyStore.ts:67 | {limit?} | Vec<HistoryEntry>（snake_case） | 领域模块（`store/history.rs`） | history::list(&HistoryService,Option<u32>) -> ServiceResult<Vec<HistoryEntry>> | 直接 | M1 |
-| history_clear | crates/qraft-tauri/src/commands/history.rs:82 | apps/desktop/src/store/historyStore.ts:76 | — | () | 领域模块（清空+emit） | history::clear(&HistoryService) -> ServiceResult<()> | 直接 | M1 |
+| config_get_all | crates/qraft-tauri/src/commands/config.rs:149 | apps/desktop-tauri/src/store/configStore.ts:93 | — | UserConfig | 领域模块 | config::get_all(&ConfigService) -> ServiceResult<UserConfig> | 直接 | M1 |
+| config_reset | crates/qraft-tauri/src/commands/config.rs:161 | apps/desktop-tauri/src/store/configStore.ts:140 | {key} | () | 领域模块（删键+emit null） | config::reset(&ConfigService,&str) -> ServiceResult<()> | 直接 | M1 |
+| history_list | crates/qraft-tauri/src/commands/history.rs:69 | apps/desktop-tauri/src/store/historyStore.ts:67 | {limit?} | Vec<HistoryEntry>（snake_case） | 领域模块（`store/history.rs`） | history::list(&HistoryService,Option<u32>) -> ServiceResult<Vec<HistoryEntry>> | 直接 | M1 |
+| history_clear | crates/qraft-tauri/src/commands/history.rs:82 | apps/desktop-tauri/src/store/historyStore.ts:76 | — | () | 领域模块（清空+emit） | history::clear(&HistoryService) -> ServiceResult<()> | 直接 | M1 |
 
 #### 3.3 文件系统（33 条）
 
@@ -223,7 +223,7 @@ pub enum AppEvent {
 | fs_save_text_file_encoded | crates/qraft-tauri/src/commands/fs.rs:646 | markdown-export.ts:168；fileOps.ts:467 | {fileName,content,encoding} | Option<String> | 壳平台（对话框+encode_text） | fs_dialog::save_text_encoded(..) -> Task<ServiceResult<Option<PathBuf>>> | 壳内重写 | M6 |
 | fs_open_dialog | crates/qraft-tauri/src/commands/fs.rs:753 | folder-analyzer/analyzerApi.ts:24；fileOps.ts:132 | — | OpenFileOutcome | 壳平台（对话框+授权+读） | fs_dialog::open_text(..) -> Task<ServiceResult<OpenFileOutcome>> | 壳内重写 | M6 |
 | fs_open_folder_dialog | crates/qraft-tauri/src/commands/fs.rs:858 | analyzerApi.ts:18；fileOps.ts:137 | — | Option<OpenFolderResult> | 壳平台 | fs_dialog::open_folder(..) -> Task<ServiceResult<Option<PathBuf>>> | 壳内重写 | M6 |
-| fs_pick_file_path | crates/qraft-tauri/src/commands/fs.rs:893 | apps/desktop/src/tools/HashCalculator.tsx:222 | — | Option<PickedFileMeta> | 壳平台 | fs_dialog::pick_file(..) -> Task<ServiceResult<Option<PickedFileMeta>>> | 壳内重写 | M6 |
+| fs_pick_file_path | crates/qraft-tauri/src/commands/fs.rs:893 | apps/desktop-tauri/src/tools/HashCalculator.tsx:222 | — | Option<PickedFileMeta> | 壳平台 | fs_dialog::pick_file(..) -> Task<ServiceResult<Option<PickedFileMeta>>> | 壳内重写 | M6 |
 | fs_read_dir | crates/qraft-tauri/src/commands/fs.rs:936 | fileOps.ts:143 | {path} | Vec<DirEntryInfo> | 纯转发（授权+read_dir） | fs::read_dir(&FsService,&str) -> ServiceResult<Vec<DirEntryInfo>> | 直接 | M6 |
 | fs_create_entry | crates/qraft-tauri/src/commands/fs.rs:949 | fileOps.ts:152 | {path,isDir} | String | 纯转发 | fs::create_entry(&FsService,&str,bool) -> ServiceResult<PathBuf> | 直接 | M6 |
 | fs_rename_entry | crates/qraft-tauri/src/commands/fs.rs:963 | fileOps.ts:161 | {oldPath,newPath} | String | 纯转发 | fs::rename(&FsService,&str,&str) -> ServiceResult<PathBuf> | 直接 | M6 |
@@ -255,19 +255,19 @@ pub enum AppEvent {
 
 | 命令 | Rust 入口 file:line | 前端调用点 file:line | 参数 DTO | 返回 DTO | 业务逻辑位置 | GPUI service 方法 | 复用方式 | 里程碑 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| png_compress | crates/qraft-tauri/src/commands/image.rs:22 | apps/desktop/src/tools/PngCompressor.tsx:128,168 | {base64,params:PngCompressParams} | PngCompressResult | 纯转发（`media/png.rs`） | media::png_compress(&str,&PngCompressParams) -> ServiceResult<PngCompressResult> | 直接 | M7 |
-| gif_encode | crates/qraft-tauri/src/commands/image.rs:41 | apps/desktop/src/tools/VideoToGif.tsx:157 | GifEncodeInput{width,height,frames,params} | GifEncodeResult | 纯转发（`media/gif.rs`） | media::gif_encode(&GifEncodeInput) -> ServiceResult<GifEncodeResult> | 直接 | M7 |
-| ip_lookup | crates/qraft-tauri/src/commands/ip_lookup.rs:21 | apps/desktop/src/tools/ip-geo.ts:41 | {ip?} | IpLookupData | 纯转发（`net/ip_lookup.rs`） | net::lookup(Option<&str>) -> Task<ServiceResult<IpLookupData>> | 直接 | M3 |
-| clipboard_read_text | crates/qraft-tauri/src/commands/clipboard.rs:53 | apps/desktop/src/lib/clipboard.ts:23；hooks/useClipboard.ts:19 | — | String | 壳平台（插件） | clipboard::read_text(cx) -> ServiceResult<Option<String>> | 壳内重写 | M8 |
-| clipboard_write_text | crates/qraft-tauri/src/commands/clipboard.rs:65 | apps/desktop/src/lib/clipboard.ts:37；hooks/useClipboard.ts:24 | {text} | () | 壳平台 | clipboard::write_text(&str,cx) -> ServiceResult<()> | 壳内重写 | M8 |
-| app_open_external | crates/qraft-tauri/src/commands/app.rs:141 | apps/desktop/src/lib/open-external.ts:22 | {url} | () | 壳平台（https/mailto 白名单+系统打开） | app::open_external(&str) -> ServiceResult<()> | 壳内重写 | M8 |
+| png_compress | crates/qraft-tauri/src/commands/image.rs:22 | apps/desktop-tauri/src/tools/PngCompressor.tsx:128,168 | {base64,params:PngCompressParams} | PngCompressResult | 纯转发（`media/png.rs`） | media::png_compress(&str,&PngCompressParams) -> ServiceResult<PngCompressResult> | 直接 | M7 |
+| gif_encode | crates/qraft-tauri/src/commands/image.rs:41 | apps/desktop-tauri/src/tools/VideoToGif.tsx:157 | GifEncodeInput{width,height,frames,params} | GifEncodeResult | 纯转发（`media/gif.rs`） | media::gif_encode(&GifEncodeInput) -> ServiceResult<GifEncodeResult> | 直接 | M7 |
+| ip_lookup | crates/qraft-tauri/src/commands/ip_lookup.rs:21 | apps/desktop-tauri/src/tools/ip-geo.ts:41 | {ip?} | IpLookupData | 纯转发（`net/ip_lookup.rs`） | net::lookup(Option<&str>) -> Task<ServiceResult<IpLookupData>> | 直接 | M3 |
+| clipboard_read_text | crates/qraft-tauri/src/commands/clipboard.rs:53 | apps/desktop-tauri/src/lib/clipboard.ts:23；hooks/useClipboard.ts:19 | — | String | 壳平台（插件） | clipboard::read_text(cx) -> ServiceResult<Option<String>> | 壳内重写 | M8 |
+| clipboard_write_text | crates/qraft-tauri/src/commands/clipboard.rs:65 | apps/desktop-tauri/src/lib/clipboard.ts:37；hooks/useClipboard.ts:24 | {text} | () | 壳平台 | clipboard::write_text(&str,cx) -> ServiceResult<()> | 壳内重写 | M8 |
+| app_open_external | crates/qraft-tauri/src/commands/app.rs:141 | apps/desktop-tauri/src/lib/open-external.ts:22 | {url} | () | 壳平台（https/mailto 白名单+系统打开） | app::open_external(&str) -> ServiceResult<()> | 壳内重写 | M8 |
 | app_version | crates/qraft-tauri/src/commands/app.rs:154 | 无生产调用 | — | String | 纯转发（编译期版本） | app::version() -> &'static str | 直接 | M8 |
 | app_quit | crates/qraft-tauri/src/commands/app.rs:164 | code-editor-workspace/useWorkspacePersistence.ts:64 | — | () | 壳平台（生命周期） | shell::quit(cx) | 壳内重写 | M8 |
 | app_pull_open_files | crates/qraft-tauri/src/commands/app.rs:183 | fileOps.ts:444 | — | Vec<PendingOpenItem> | 壳平台（打开队列兜底） | shell::open_queue::drain(..) -> Vec<PendingOpenItem> | 壳内重写 | M8 |
 | app_check_update | crates/qraft-tauri/src/commands/app.rs:205 | useUpdateCheck.ts:76（裸 invoke） | — | CheckUpdateResponse（裸） | 壳平台（updater 插件） | update::check(..) -> Task<ServiceResult<CheckUpdateResponse>> | 壳内重写 | M8 |
 | app_install_update | crates/qraft-tauri/src/commands/app.rs:277 | useUpdateCheck.ts:107（裸 invoke） | {installMode?} | Result<()>（裸） | 壳平台（5 种 InstallMode） | update::install(..) -> Task<ServiceResult<()>> | 壳内重写 | M8 |
 | app_open_release_page | crates/qraft-tauri/src/commands/app.rs:353 | useUpdateCheck.ts:100,114,124（裸 invoke） | — | () | 壳平台（固定 `RELEASES_PAGE`） | app::open_release_page() -> ServiceResult<()> | 壳内重写 | M8 |
-| list_system_fonts | crates/qraft-tauri/src/commands/font.rs:37 | apps/desktop/src/lib/fonts.ts:28（裸 invoke） | — | Vec<FontInfo>（裸） | 壳平台（平台字体枚举） | font::list() -> ServiceResult<Vec<FontInfo>> | 壳内重写 | M8 |
+| list_system_fonts | crates/qraft-tauri/src/commands/font.rs:37 | apps/desktop-tauri/src/lib/fonts.ts:28（裸 invoke） | — | Vec<FontInfo>（裸） | 壳平台（平台字体枚举） | font::list() -> ServiceResult<Vec<FontInfo>> | 壳内重写 | M8 |
 | window_close_ready | crates/qraft-tauri/src/commands/app.rs:56 | fileOps.ts:127 | — | () | 壳平台（`WindowCloseGuard.webview_ready`） | shell::close_guard::ready(cx) | 壳内重写 | M8 |
 
 ### 4. 工具执行链路
@@ -324,7 +324,7 @@ ToolContext { cancel_token, config: serde_json::Value::Null, history_sink: state
 | 4 | html_codec | html-codec-utils.ts | 无（自研实体表） | 自研实体表/`html-escape`，保留 mode 分支 | M3 |
 | 5 | basic_auth_generator | basic-auth-utils.ts | 无（btoa/atob + UTF-8） | `base64` + 手写 UTF-8 处理 | M3 |
 | 6 | xml_xsd_tester | xml-xsd-utils.ts | DOMParser + `xsd` 校验逻辑 | `quick-xml` + schema 校验（选 `xsd-parser` 或自研子集） | M5 |
-| 7 | json_minifier（TextProcessor） | apps/desktop/src/tools/TextProcessor.tsx 1364 + `lib/naming-convention` | 纯 TS（JSON 压缩/字符处理） | `serde_json` + 自研文本管道；M5 复杂工具 | M5 |
+| 7 | json_minifier（TextProcessor） | apps/desktop-tauri/src/tools/TextProcessor.tsx 1364 + `lib/naming-convention` | 纯 TS（JSON 压缩/字符处理） | `serde_json` + 自研文本管道；M5 复杂工具 | M5 |
 | 8 | sql_formatter | SqlFormatter.tsx | `sql-formatter` | `sqlformat` crate（方言覆盖需对照） | M4 |
 | 9 | xml_formatter | xml-format-utils.ts | 自研 tokenizer | `quick-xml` 事件流 + 自研缩进 | M4 |
 | 10 | yaml_formatter | YamlFormatter.tsx | `yaml`（Document 往返） | `serde_yaml`/`saphyr` Document 级往返，保注释需 saphyr | M4 |
@@ -459,17 +459,17 @@ apps/desktop-gpui/src/store/
 | tool_chunk | {taskId,text} | commands/tool.rs:228 | 同上 | `AppEvent::ToolChunk`，累积到 String，帧末刷新 |
 | tool_completed | {taskId,output} | commands/tool.rs:235 | 同上 | `AppEvent::ToolCompleted` |
 | tool_failed | {taskId,error} | commands/tool.rs:252,260,271 | 同上 | `AppEvent::ToolFailed{ServiceError}` |
-| config_changed | {key,newValue}（reset 时 null） | commands/config.rs:66,108 | apps/desktop/src/App.tsx:260-277 | `AppEvent::ConfigChanged`，主窗+全部 popout 订阅 |
-| history_added | HistoryEntry（snake_case） | shell/state.rs:111 | apps/desktop/src/App.tsx:260-277 | `AppEvent::HistoryAdded` |
+| config_changed | {key,newValue}（reset 时 null） | commands/config.rs:66,108 | apps/desktop-tauri/src/App.tsx:260-277 | `AppEvent::ConfigChanged`，主窗+全部 popout 订阅 |
+| history_added | HistoryEntry（snake_case） | shell/state.rs:111 | apps/desktop-tauri/src/App.tsx:260-277 | `AppEvent::HistoryAdded` |
 | history_cleared | {toolId:Option} | commands/history.rs:56 | **无监听（F6）** | 不迁，或仅内部使用 |
 | fs:external-change | {path} | lib.rs:190 | useExternalChangeHint.ts:111 | `AppEvent::FsExternalChange` |
 | app:large-file-progress | {path,scanned,total} | fs_large_file.rs:66 | useLargeFileScan.ts:70 | `AppEvent::LargeFileProgress` |
 | app:large-file-search-progress | {path,scanned,total} | fs_large_file.rs:168 | LargeFileViewer.tsx:396-397 | 同上，独立 variant 或加 tag |
-| app:open-file | {path,content,encoding,mtimeMs,dropPosition?} | shell/file_open.rs:483 | apps/desktop/src/App.tsx:292 | `AppEvent::OpenFile`，由 `shell/open_queue` 兜底重放 |
-| app:open-file-unsupported | {kind,path,…} | shell/file_open.rs:250 | apps/desktop/src/App.tsx:320 | `AppEvent::OpenFileUnsupported` |
+| app:open-file | {path,content,encoding,mtimeMs,dropPosition?} | shell/file_open.rs:483 | apps/desktop-tauri/src/App.tsx:292 | `AppEvent::OpenFile`，由 `shell/open_queue` 兜底重放 |
+| app:open-file-unsupported | {kind,path,…} | shell/file_open.rs:250 | apps/desktop-tauri/src/App.tsx:320 | `AppEvent::OpenFileUnsupported` |
 | app:close-requested | () | lib.rs:266 | useWorkspacePersistence.ts:53 | 壳内直接调用 `shell::close_guard`，无需事件 |
 | app:popout-close-requested | ()（`emit_to` 定向） | lib.rs:254 | PopoutApp.tsx:71-99 | 按窗口定向派发 + 壳内 close 流程 |
-| app:popout-closed | label | lib.rs:400 | apps/desktop/src/App.tsx:356 | 壳内窗口登记表更新 |
+| app:popout-closed | label | lib.rs:400 | apps/desktop-tauri/src/App.tsx:356 | 壳内窗口登记表更新 |
 | update-download-progress | percent | app.rs:328 | useUpdateCheck.ts:64 | `AppEvent::UpdaterProgress` |
 | update-download-finished | () | app.rs:332 | useUpdateCheck.ts:65 | `AppEvent::UpdaterFinished` |
 
@@ -576,7 +576,7 @@ service 层刻意不依赖 gpui 类型（`&self` + `Result`，可单测）；视
 | 数据契约破坏 | 混合命名 config、JSONL 行格式、`tool_prefs` 整块替换、快照 id 数字校验 | 用户配置/历史/收藏丢失 | 首次导入 + 兼容读取 + 契约快照测试（用真实旧文件 fixture） | M1 |
 | 授权语义漂移 | `starts_with` 组件级前缀、无 canonicalize、无持久化 | 加 `canonicalize` 会让「拖放后子路径可读」变成不可读 | 逐条对齐 `is_path_allowed` 测试用例，禁止顺手优化 | M6 |
 | 事件风暴 | chunk/progress 无节流（F5） | 大文件哈希几万 chunk → UI 掉帧 | 接收侧合帧 + 通道丢弃策略；事件不跨线程同步 | M1/M6 |
-| 双壳回退 | `apps/desktop/src-tauri` 原样保留，但 `store/media` 下沉后旧壳需 re-export | 迁移半途旧壳编译失败 | 下沉先做「纯搬移 + re-export」，旧壳测试保持绿 | M0 |
+| 双壳回退 | `apps/desktop-tauri/src-tauri` 原样保留，但 `store/media` 下沉后旧壳需 re-export | 迁移半途旧壳编译失败 | 下沉先做「纯搬移 + re-export」，旧壳测试保持绿 | M0 |
 | 单实例/文件关联 | `tauri_plugin_single_instance` + `open_files_from_args`（lib.rs:228-235）+ `PendingOpenFiles` 队列 | GPUI 需自研单实例与二次启动传参 | M8 独立设计（Windows 命名互斥体 + WM_COPYDATA；Linux socket；macOS open 事件） | M8 |
 
 
@@ -597,8 +597,8 @@ Qraft 实测**存在**的系统能力共 13 类（不含托盘 / 全局热键 / 
 | 2 | 文件关联 | `tauri.conf.json:46-229`（26 组 / 40 扩展名）+ `windows/installer.nsi:719-725` + `windows/installer-hooks.nsh:20-81` | 安装器脚本沿用 NSIS；运行时只消费 argv（`services/system/file_open.rs`） | M8 | 待实现 | §2 |
 | 3 | 拖放（外部→应用） | `lib.rs:358-392` + `shell/file_open.rs:401-440` + `commands/fs.rs:998-1037` | `on_drop::<ExternalPaths>`（gpui-pre 已实测存在）→ 同一 `ScopedPaths` 授权表 | M1 窗口级 / M8 完整 | 待实现 | §2 |
 | 4 | 窗口状态 | `tauri-plugin-window-state 2`（`Cargo.toml:22`）+ `lib.rs:147-152` | 自研 `window_state.rs`，读写同格式 `.window-state.json` | M1 | 待实现 | §3 |
-| 5 | 多窗口（每工具一窗，非固定 6 个） | `lib.rs:237-268`（关闭握手）、`lib.rs:393-401`（销毁回传）、`apps/desktop/src/lib/popout-window.ts:78-113` | `gpui::open_window`（`gpui-kit-0.11.0/src/lib.rs:181-196`）+ 自研窗口注册表 | M2 / M6 | 待实现 | §3 |
-| 6 | 自绘标题栏 | `apps/desktop/src/components/layout/Titlebar.tsx:56/65`、`apps/desktop/src/components/ui/window-controls.tsx`、`globals.css:1879` | `component::title_bar` + `WindowControlArea`（`gpui-pre/src/elements/div.rs:773`） | M1 | 待实现 | §3 |
+| 5 | 多窗口（每工具一窗，非固定 6 个） | `lib.rs:237-268`（关闭握手）、`lib.rs:393-401`（销毁回传）、`apps/desktop-tauri/src/lib/popout-window.ts:78-113` | `gpui::open_window`（`gpui-kit-0.11.0/src/lib.rs:181-196`）+ 自研窗口注册表 | M2 / M6 | 待实现 | §3 |
+| 6 | 自绘标题栏 | `apps/desktop-tauri/src/components/layout/Titlebar.tsx:56/65`、`apps/desktop-tauri/src/components/ui/window-controls.tsx`、`globals.css:1879` | `component::title_bar` + `WindowControlArea`（`gpui-pre/src/elements/div.rs:773`） | M1 | 待实现 | §3 |
 | 7 | 更新器 | `tauri-plugin-updater 2`（`Cargo.toml:21`）+ `tauri.conf.json:267-274` + `commands/app.rs:204-355` | 首版 `services/system/updater.rs`（`ureq` + `semver` + 打开下载页）；自动安装 M8 后半 | M8 | 降级 | §4 |
 | 8 | 剪贴板 | `tauri-plugin-clipboard-manager 2`（`Cargo.toml:19`）+ `commands/clipboard.rs:17-70` | `App::read_from_clipboard` / `write_to_clipboard`（gpui-pre 原生） | M2 / M8 | 待实现 | §5 |
 | 9 | 系统对话框 | `tauri-plugin-dialog 2`（`Cargo.toml:18`）+ `commands/fs.rs:598-620/753-800/858-880` | `rfd 0.17`（`%TEMP%` 下已缓存 0.17.2）+ 后台线程 + `AsyncApp` | M2 | 待实现 | §5 |
@@ -678,7 +678,7 @@ main() / acquire()  ────────► CreateMutexW(...-sim)          m
 
 | ID | 子项 | 证据 file:line | 现状 | GPUI 目标 | 里程碑 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| SYS-009 | 关联元数据（26 组 / 40 扩展名） | `apps/desktop/src-tauri/tauri.conf.json:46-229` | 每组 `{ext[], name, description, role:"Editor", mimeType}`；覆盖 txt/json/md/csv/pdf/doc(x)/xls(x)/ppt(x)/log/xml/yaml/toml/ini/js/ts/tsx/py/rs/go/java/c/cpp/sh/sql/vue/svelte | 原样搬进 `qraft-gpui/tauri.conf.json`（Tauri 壳继续用 NSIS 打包），GPUI 侧**不改清单** | M8 | 待实现 |
+| SYS-009 | 关联元数据（26 组 / 40 扩展名） | `apps/desktop-tauri/src-tauri/tauri.conf.json:46-229` | 每组 `{ext[], name, description, role:"Editor", mimeType}`；覆盖 txt/json/md/csv/pdf/doc(x)/xls(x)/ppt(x)/log/xml/yaml/toml/ini/js/ts/tsx/py/rs/go/java/c/cpp/sh/sql/vue/svelte | 原样搬进 `qraft-gpui/tauri.conf.json`（Tauri 壳继续用 NSIS 打包），GPUI 侧**不改清单** | M8 | 待实现 |
 | SYS-010 | NSIS 注册表写入 | `windows/installer.nsi:719-725`（`APP_ASSOCIATE`，`{{#each file_associations}}` 模板展开）、`:854-860`（`APP_UNASSOCIATE`） | 每扩展名一条 `HKCU\Software\Classes\.<ext>` + `OpenWithProgids`；卸载反注册 | 沿用同一模板，只换 `MAINBINARYNAME`（见 §7） | M8 | 待实现 |
 | SYS-011 | 右键菜单 / 默认图标 / 全类型注册 | `windows/installer-hooks.nsh:34-81` | 注册 `*`、`Directory`、`Directory\Background` 的「用 Qraft 打开」；`Applications\Qraft.exe`；24 个类型图标；`SHChangeNotify(0x08000000)` 刷 shell | 逐条保留；新增 `qraft-gpui.exe` 的 `Applications\` 条目与独立 ProgId | M8 | 待实现 |
 | SYS-012 | 单实例名与 ProgId 撞车 | `installer-hooks.nsh:20-24`、`installer.nsi:719-725` | ProgId = `Qraft.<ext>` 一类，按扩展名分 | **ProgId 前缀加 `QraftGpui.`**，否则两壳互相覆盖默认程序 | M8 | 待实现 |
@@ -690,7 +690,7 @@ main() / acquire()  ────────► CreateMutexW(...-sim)          m
 | ID | 子项 | 证据 file:line | 现状 | GPUI 目标 | 里程碑 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | SYS-013 | 平台拖放事件 → 应用 | `lib.rs:358-392`（`WindowEvent::DragDrop(DragDropEvent::Drop)`） | 每窗口监听；`position` 是**物理像素**，用 `window.scale_factor()` 除成 CSS 像素再构造 `DropPosition` | `on_drop::<ExternalPaths>`：GPUI 已把 `FileDropEvent::Entered{paths,..}` 合成 `active_drag` 再派发到落点 hitbox（`gpui-pre/src/window.rs:6175-6208`），**无需 elementFromPoint** | M1 | 待实现 |
-| SYS-014 | 落点分派（编辑器 / 媒体工具 / 普通） | `apps/desktop/src/App.tsx:225`（`resolveDropElement`）、`:292/320`；`apps/desktop/src/lib/open-file-routing.ts:55-93`（`isDropInsideEditorBox` / `isDropInsideToolBox` / `MEDIA_DROP_TOOL_IDS`） | WebView2 里没有 drop 事件目标信息，只能 `document.elementFromPoint` 反查 DOM | 在 `on_drop` 的闭包内直接拿到「哪个元素被命中」——hitbox 语义天然带目标 | M1 | 待实现 |
+| SYS-014 | 落点分派（编辑器 / 媒体工具 / 普通） | `apps/desktop-tauri/src/App.tsx:225`（`resolveDropElement`）、`:292/320`；`apps/desktop-tauri/src/lib/open-file-routing.ts:55-93`（`isDropInsideEditorBox` / `isDropInsideToolBox` / `MEDIA_DROP_TOOL_IDS`） | WebView2 里没有 drop 事件目标信息，只能 `document.elementFromPoint` 反查 DOM | 在 `on_drop` 的闭包内直接拿到「哪个元素被命中」——hitbox 语义天然带目标 | M1 | 待实现 |
 | SYS-015 | 拖放路径授权白名单 | `commands/fs.rs:44-96`（`AuthorizedPaths`）、`:998-1037`（`fs_authorize_dropped_paths`）、`:104-112`（`validate_path`） | 内存 `Mutex<HashSet<String>>`；命中规则是「精确相等 **或** `starts_with(root)` 子树」（`:79-93`），即授权目录会连带整棵子树 | 同名 `ScopedPaths`；语义保持一致（目录递归） | M1 | 待实现 |
 | SYS-016 | 授权何时失效 | `commands/fs.rs:44`（进程内 `HashSet`，**无落盘**） | 进程退出即清空；对话框选中的路径在 `fs_open_dialog`（`:753-800`）/`fs_save_bytes`（`:609` 附近）/`fs_save_text_file_encoded` 里自动 `authorize()` | 同：仅进程生命周期，不持久化 | M1 | 待实现 |
 | SYS-017 | 不可直接编辑的拖入物 | `shell/file_open.rs:249-258`（`app:open-file-unsupported`）、`:71-104`（`OpenFileUnsupported` 四种 kind）、`:105-129` | 过大 / PDF / Office / 错误四类，各带 `drop_position` 让前端在落点附近弹提示 | 同一 enum 迁到 GPUI（Tauri 无关，可直接下沉 `qraft-runtime`） | M8 | 待实现 |
@@ -722,11 +722,11 @@ main() / acquire()  ────────► CreateMutexW(...-sim)          m
 | SYS-020 | 恢复时机 | `crates/qraft-tauri/src/lib.rs:147-152`（Builder 阶段注册的注释） | 插件在 `on_window_ready` 恢复并 `show()`；主窗 `visible:false` 由插件负责显形 | `open_window` 前先读 entry 算 `WindowBounds`；`show` 由我们显式给 true | M1 | 待实现 |
 | SYS-021 | 最大化前位置 | `tauri-plugin-window-state/src/lib.rs:88-104`（`prev_x/prev_y`） | 最大化时 x/y 被置为显示器原点，故另存「还原位置」 | `WindowBounds::Maximized(_)` 时要自己留 restore 值 | M1 | 待实现 |
 | SYS-022 | popout 打开 | `popout-window.ts:52-56`（`isPopoutSupported = !!entry && !entry.special`）、`:78-113`（`getByLabel` 去重 + 新建）、`:26-30`（900×640 / 480×360）；`tool-catalog.ts:126` + `:496/516/566/589/615`（仅 5 个工具自定义尺寸，其余走默认） | `new WebviewWindow(label,{url,title,width,height,minWidth:480,minHeight:360,center:true,resizable:true,decorations:false,shadow:true})`；已存在则 unminimize+setFocus | `open_window(WindowOptions{ window_bounds: Windowed(centered), titlebar: appears_transparent, window_decorations: Client, window_min_size: 480×360, show:true })` | M2 / M6 | 待实现 |
-| SYS-023 | 关闭握手 + 回写 | `crates/qraft-tauri/src/lib.rs:237-268`（`CloseRequested` → `app:popout-close-requested`）、`:393-401`（`Destroyed` → `app:popout-closed`）、`apps/desktop/src/App.tsx:356` | 前端拦截关窗（未保存提示），确认后由前端 `destroy`；销毁事件回传 label 让主窗清理 | `on_window_should_close`（`gpui-pre/src/window.rs:7410-7419`，返回 false 阻止）+ `App::on_window_closed`（`app.rs:2976-2980`） | M2 | 待实现 |
-| SYS-024 | `decorated:false` + 32px 自绘标题栏 | `apps/desktop/src/components/layout/Titlebar.tsx:56/65`、`globals.css:1879-1895`、`window-controls.tsx` 文件头注释（46×32px 命中区，macOS 返回 null） | 32px 高；三按钮 Win11 规格；macOS 留 78px 给红绿灯 | `TitlebarOptions{appears_transparent:true}` + `component::title_bar`（`gpui-component/src/title_bar.rs:47-199`）+ `WindowControlArea::{Min,Max,Close,Drag}`（`gpui-pre/src/window.rs:764`、`div.rs:773`） | M1 | 待实现 |
-| SYS-025 | 最大化状态跟踪 | `apps/desktop/src/lib/window.ts:41`（`useMaximized` 订阅 `onResized` + `isMaximized()`） | 事件驱动 | 读 `Window::is_maximized()`（`window.rs:2839`），在 resize 后 `cx.notify`（GPUI 无 `onResized`，需 `observe_window_bounds` 或自行在 `render` 里读） | M1 | 待实现 |
+| SYS-023 | 关闭握手 + 回写 | `crates/qraft-tauri/src/lib.rs:237-268`（`CloseRequested` → `app:popout-close-requested`）、`:393-401`（`Destroyed` → `app:popout-closed`）、`apps/desktop-tauri/src/App.tsx:356` | 前端拦截关窗（未保存提示），确认后由前端 `destroy`；销毁事件回传 label 让主窗清理 | `on_window_should_close`（`gpui-pre/src/window.rs:7410-7419`，返回 false 阻止）+ `App::on_window_closed`（`app.rs:2976-2980`） | M2 | 待实现 |
+| SYS-024 | `decorated:false` + 32px 自绘标题栏 | `apps/desktop-tauri/src/components/layout/Titlebar.tsx:56/65`、`globals.css:1879-1895`、`window-controls.tsx` 文件头注释（46×32px 命中区，macOS 返回 null） | 32px 高；三按钮 Win11 规格；macOS 留 78px 给红绿灯 | `TitlebarOptions{appears_transparent:true}` + `component::title_bar`（`gpui-component/src/title_bar.rs:47-199`）+ `WindowControlArea::{Min,Max,Close,Drag}`（`gpui-pre/src/window.rs:764`、`div.rs:773`） | M1 | 待实现 |
+| SYS-025 | 最大化状态跟踪 | `apps/desktop-tauri/src/lib/window.ts:41`（`useMaximized` 订阅 `onResized` + `isMaximized()`） | 事件驱动 | 读 `Window::is_maximized()`（`window.rs:2839`），在 resize 后 `cx.notify`（GPUI 无 `onResized`，需 `observe_window_bounds` 或自行在 `render` 里读） | M1 | 待实现 |
 | SYS-026 | 多窗 DPI | `lib.rs:370-381`（`scale_factor` 物理→CSS） | Tauri `PhysicalPosition` → 前端 CSS 像素 | `Point<Pixels>` 已是逻辑单位；GPUI 自动按窗口 `scale_factor` | M1 | 待实现 |
-| SYS-027 | 退出应用 | `commands/app.rs:127-129`（`app_quit_inner` → `app_handle.exit(0)`）、`apps/desktop/src/tools/code-editor-workspace/useWorkspacePersistence.ts:64` | 前端 `app_quit` | `cx.quit()`（GPUI `App::quit`，`待核实` 具体签名） | M2 | 待实现 |
+| SYS-027 | 退出应用 | `commands/app.rs:127-129`（`app_quit_inner` → `app_handle.exit(0)`）、`apps/desktop-tauri/src/tools/code-editor-workspace/useWorkspacePersistence.ts:64` | 前端 `app_quit` | `cx.quit()`（GPUI `App::quit`，`待核实` 具体签名） | M2 | 待实现 |
 > `SYS-018` 补充：插件的保存逻辑对每个出现的窗口 label 做 `or_insert_with(WindowState::default)`（`tauri-plugin-window-state-2.4.1/src/lib.rs:437-444`），**没有任何删除路径**。Qraft 的 popout label 是动态的（`popout-<toolId>`，任意工具都可能开），长期使用会让 `.window-state.json` 无限膨胀。GPUI 侧应只持久化 `main`，或给 popout 记录加 `last_seen` 并按 30 天清理——这一点 00 计划没写，实现时必须补。
 
 `SYS-023` 是最容易漏的：Tauri 的 `CloseRequested` 是**可取消的同步钩子 + 事件双轨**（`prevent_close()` 后等前端回话），GPUI 的 `on_window_should_close` 是**同步布尔**，必须改成「首次返回 false 并发请求、前端确认后再调 `window.remove_window()`」的状态机，否则用户点 X 会永远关不掉。
@@ -743,7 +743,7 @@ main() / acquire()  ────────► CreateMutexW(...-sim)          m
 
 > popout 不是「固定 6 个窗」：`isPopoutSupported` 只排除 `special`（`tool-catalog.ts:124/713/722`，全仓仅 `settings`/`extensions` 两个），所以**任意工具**都能开 popout 窗口，label 由 toolId 派生、天然去重（同一工具只开一个，`popout-window.ts:84-89`）。M2 按「动态标签 + 每 label 一窗」实现，别照抄 00 计划里的「7 窗」计数。
 
-`useDialogWindow`（`apps/desktop/src/hooks/useDialogWindow.tsx:57-272`）是**视口内浮层**：自绘拖拽 + 四角缩放 + 居中 clamp，不调用任何窗口 API。M2 迁移时它应继续用 GPUI 的应用内 `component::dialog`/`sheet`，不要误改成 `open_window`——否则 Settings 会多出一个任务栏图标。
+`useDialogWindow`（`apps/desktop-tauri/src/hooks/useDialogWindow.tsx:57-272`）是**视口内浮层**：自绘拖拽 + 四角缩放 + 居中 clamp，不调用任何窗口 API。M2 迁移时它应继续用 GPUI 的应用内 `component::dialog`/`sheet`，不要误改成 `open_window`——否则 Settings 会多出一个任务栏图标。
 
 
 ---
@@ -752,7 +752,7 @@ main() / acquire()  ────────► CreateMutexW(...-sim)          m
 
 | ID | 子项 | 证据 file:line | 现状 | GPUI 目标 | 里程碑 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| SYS-028 | 检查更新 | `tauri.conf.json:267-274`；`commands/app.rs:204-250`；`apps/desktop/src/hooks/useUpdateCheck.ts:73-95` | `app.updater().check()` 拿 `version/body/date`，拼 `CheckUpdateResponse{available,version,current_version,notes,date,package_type,install_mode,install_mode_label}`（`shell/updater.rs:175-189`、`:209`） | `ureq` GET `<endpoint>` 的 `latest.json`（Tauri update manifest 格式：`version/notes/pub_date/platforms{}`），`semver` 比较 | M8 | 降级 |
+| SYS-028 | 检查更新 | `tauri.conf.json:267-274`；`commands/app.rs:204-250`；`apps/desktop-tauri/src/hooks/useUpdateCheck.ts:73-95` | `app.updater().check()` 拿 `version/body/date`，拼 `CheckUpdateResponse{available,version,current_version,notes,date,package_type,install_mode,install_mode_label}`（`shell/updater.rs:175-189`、`:209`） | `ureq` GET `<endpoint>` 的 `latest.json`（Tauri update manifest 格式：`version/notes/pub_date/platforms{}`），`semver` 比较 | M8 | 降级 |
 | SYS-029 | 签名验证 | `tauri.conf.json:274`（`pubkey` = minisign 公钥）；`commands/app.rs:276-340` | 插件用公钥校验 `latest.json` 里每个平台的 `signature`，失败即拒绝安装 | 首版**只校验 manifest 的 sha256/长度**或干脆不下载；不做 minisign（`待核实` 是否有轻量 Rust 实现） | M8 | 降级 |
 | SYS-030 | 下载 + 安装 | `commands/app.rs:311-336`；`capabilities/updater.json`（只授 `allow-check`/`allow-download`，**未授 install**） | `detect_windows_install_kind`→`resolve_install_mode`→`update.download_and_install()`→`app.restart()` | **首版不实现**；降级为「打开下载页」（`SYS-031`） | M8 后半 | 降级 |
 | SYS-031 | 手动安装回退 | `commands/app.rs:311-313`（`AppError::Unknown("MANUAL_INSTALL_REQUIRED")`）、`:352-355`（`app_open_release_page`，`RELEASES_PAGE` 在 `:20`）、`useUpdateCheck.ts:97-121` | 安装模式不属于 `InPlace`/`WindowsNsis` 时返回哨兵错误，前端转而打开 release 页 | 首版直接把这条当主路径 | M8 | 待实现 |
@@ -799,16 +799,16 @@ main() / acquire()  ────────► CreateMutexW(...-sim)          m
 
 | ID | 子项 | 证据 file:line | 现状 | GPUI 目标 | 里程碑 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| SYS-034 | 读剪贴板文本 | `commands/clipboard.rs:17-26`（`app.clipboard().read_text()`）；`apps/desktop/src/lib/clipboard.ts:15-24`（先 `navigator.clipboard`，失败回 IPC） | 两段降级链 | `App::read_from_clipboard() -> Option<ClipboardItem>`（`gpui-pre/src/app.rs:1938`）+ `.text()`（`platform.rs:3194/3235`） | M2 | 待实现 |
+| SYS-034 | 读剪贴板文本 | `commands/clipboard.rs:17-26`（`app.clipboard().read_text()`）；`apps/desktop-tauri/src/lib/clipboard.ts:15-24`（先 `navigator.clipboard`，失败回 IPC） | 两段降级链 | `App::read_from_clipboard() -> Option<ClipboardItem>`（`gpui-pre/src/app.rs:1938`）+ `.text()`（`platform.rs:3194/3235`） | M2 | 待实现 |
 | SYS-035 | 写剪贴板文本 | `commands/clipboard.rs:33-43/52-70`；`clipboard.ts:27-39` | 同上 | `App::write_to_clipboard(ClipboardItem::new_string(s))`（`app.rs:1972`） | M2 | 待实现 |
-| SYS-036 | Smart Detection 触发时机 | `apps/desktop/src/App.tsx:429-448`：开关默认 false（`store/uiStore.ts:68`）、`window.addEventListener('focus', detect)`、探测结果进 `ClipboardDetectBar`（`apps/desktop/src/components/ClipboardDetectBar.tsx:18-78`） | **窗口获得焦点时**读一次；`__TAURI_INTERNALS__` 缺失（纯 web）时短路；关闭态零读取 | 用 GPUI 的窗口激活事件（`cx.on_window_activated`，`待核实`）+ 同一开关；`ClipboardItem` 读即写回同一 API | M2 | 待实现 |
+| SYS-036 | Smart Detection 触发时机 | `apps/desktop-tauri/src/App.tsx:429-448`：开关默认 false（`store/uiStore.ts:68`）、`window.addEventListener('focus', detect)`、探测结果进 `ClipboardDetectBar`（`apps/desktop-tauri/src/components/ClipboardDetectBar.tsx:18-78`） | **窗口获得焦点时**读一次；`__TAURI_INTERNALS__` 缺失（纯 web）时短路；关闭态零读取 | 用 GPUI 的窗口激活事件（`cx.on_window_activated`，`待核实`）+ 同一开关；`ClipboardItem` 读即写回同一 API | M2 | 待实现 |
 | SYS-037 | 打开文件对话框 | `commands/fs.rs:753-800`（`fs_open_dialog`，`blocking_pick_file`）、`:893-905`（`fs_pick_file_path`） | **Rust 侧**调 `app.dialog()`；选中后自动 `authorize()`；取消返回 `None` 而非错误 | `rfd 0.17` `AsyncFileDialog`，回调 `cx.spawn`；授权表同一份 | M2 | 待实现 |
 | SYS-038 | 保存 / 另存对话框 | `commands/fs.rs:598-620`（`blocking_save_file`，`set_file_name` + MIME 过滤）、`:646-680`；保存后 `authorize`（`:629` 附近） | 扩展名优先取文件名，避免 `.bin` 误导 | `AsyncFileDialog::save_file()`；`set_file_name` 语义靠 `FileDialog::set_file_name`（rfd 有，`已核实存在`） | M2 | 待实现 |
 | SYS-039 | 选文件夹对话框 | `commands/fs.rs:858-880`（`blocking_pick_folder`） | 同 | `AsyncFileDialog::pick_folder()` | M2 | 待实现 |
 | SYS-040 | 消息框 / 确认框 | `capabilities/fs.json`（只授 `dialog:allow-open`/`allow-save`，**未授 message/ask/confirm**）；前端无 `plugin-dialog` import | **Qraft 没有任何系统消息框调用**，所有确认都是 React 模态 | 不实现；GPUI 继续用应用内 `component::dialog` | — | 砍掉 |
 | SYS-041 | Shell 打开 URL | `commands/app.rs:76-109`：`validate_url_scheme` 只放 http/https（否则 `AppError::Forbidden`）→ `app.shell().open(url, None)`；`capabilities/shell.json` 只授 `shell:allow-open` | 白名单在 Rust 侧，前端无法传 `file://`/自定义 scheme | `ShellExecuteW` + 同白名单；**不要**用 `Command::new("cmd")`（注入风险） | M2 | 待实现 |
 | SYS-042 | 资源管理器中显示 | `commands/fs.rs:688-705` → `shell/fs_reveal.rs:300`；策略在 `fs_reveal.rs:195-297`（Explorer 默认 → `explorer /select,`；第三方管理器 → `ShellExecuteW` 打开父目录；失败回退 `/select`） | 读注册表判断默认管理器（`fs_reveal.rs:112-188`） | **整段下沉 `qraft-runtime`**（`fs_reveal.rs` 已无 Tauri 依赖，仅 `windows` crate） | M2 | 待实现 |
-| SYS-043 | 字体枚举 | `commands/font.rs:36-136`（DirectWrite）；`apps/desktop/src/lib/fonts.ts:26-35` | 前端 `list_system_fonts`，失败返 `[]` 兜底「系统默认」 | `cx.text_system().all_font_names()`（`text_system.rs:290`）——**不需要 DirectWrite 代码** | M2 | 待实现 |
+| SYS-043 | 字体枚举 | `commands/font.rs:36-136`（DirectWrite）；`apps/desktop-tauri/src/lib/fonts.ts:26-35` | 前端 `list_system_fonts`，失败返 `[]` 兜底「系统默认」 | `cx.text_system().all_font_names()`（`text_system.rs:290`）——**不需要 DirectWrite 代码** | M2 | 待实现 |
 
 补充要点：
 
@@ -950,7 +950,7 @@ fn main() -> anyhow::Result<()> {
 
 | ID | 项 | 降级 / 决策 | 为什么 | 影响 | 里程碑 | 回退 |
 | --- | --- | --- | --- | --- | --- | --- |
-| SYS-055 | 打印（Markdown `window.print()`） | **砍掉** | `apps/desktop/src/tools/markdown-editor/MarkdownEditor.tsx:1080` 是 WebView 打印；GPUI 无渲染到打印机的路径，自研打印排版成本远超收益 | Markdown 导出 PDF 只能走「导出 HTML → 浏览器打开打印」 | M9 | 在工具里加「导出 HTML」按钮 |
+| SYS-055 | 打印（Markdown `window.print()`） | **砍掉** | `apps/desktop-tauri/src/tools/markdown-editor/MarkdownEditor.tsx:1080` 是 WebView 打印；GPUI 无渲染到打印机的路径，自研打印排版成本远超收益 | Markdown 导出 PDF 只能走「导出 HTML → 浏览器打开打印」 | M9 | 在工具里加「导出 HTML」按钮 |
 | SYS-056 | 托盘 / 全局热键 / 系统通知 / 开机自启 | **不存在，不新增** | `Cargo.toml` + `lib.rs` 无相关插件与调用；`gpui-component` 有 `native_menu`/`notification` 但那是应用内组件 | 无 | M8 | — |
 | SYS-057 | 自动安装更新 | 首版降级为「打开下载页」 | 见 §4.2 | 用户需手动下载 | M8 | 完整安装后置 M10 |
 | SYS-058 | 拖放「应用→外部」拖出 | 不实现 | Qraft 无「从应用拖出文件」用例；GPUI 的 `ExternalDragPayload`（`interactive.rs:735`）虽支持但要写 `on_drag` + 平台集成 | 无 | — | — |

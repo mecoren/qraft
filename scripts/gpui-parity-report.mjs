@@ -60,7 +60,7 @@ const counts = statusMatch
   ? { 已实现: statusMatch[2], 降级: statusMatch[3], 砍掉: statusMatch[1] }
   : { 已实现: '?', 降级: '?', 砍掉: '?' };
 
-const version = JSON.parse(read('apps/desktop/package.json')).version;
+const version = JSON.parse(read('apps/desktop-tauri/package.json')).version;
 const commit = git(['rev-parse', '--short', 'HEAD']);
 const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']);
 const generatedAt = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';

@@ -1,6 +1,6 @@
 # Qraft Mobile ↔ 能力矩阵
 
-> 版本：1.3.0 · 46 个工具（与 `apps/desktop/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称）
+> 版本：1.3.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称）
 > 状态：✅ 完整 · ◐ 可用（有明确差异）· 每行给出证据位置。
 > 基线说明：仓库内无 Flutter 工程，移动端对标基线取桌面端工具目录与交互语义，视觉取
 > Salt Player / SaltUI 列表美学（SaltUI 主题/卡片 + Miuix 原生控件动效）。

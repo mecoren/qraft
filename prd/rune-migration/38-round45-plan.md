@@ -18,7 +18,7 @@
 | 主分支 | `main` @ `a2b2283` 干净；`origin/main` 无新提交；所有特性分支已合并，无需额外合并 |
 | rune 快照 | `.refs/rune` 上轮 `774adeac`；上游 `dev` 最新 `e3e36f92e`（2026-12-19 09:40 +1100，+58 提交：FxHash/分配池/文本换行/Markdown/ButtonSkin/FindBar 等性能与控件修复） |
 | 上轮遗留差距 | 文本比较多文档与交换两侧；重复检测结果表/统计/TSV 导出；文件夹分析结构化报告区；编辑器本地文件历史；全局搜索字段索引/逐文件替换/分页；图片工具剪贴板图片粘贴；单实例文件转发 |
-| 参考实现 | Tauri：`apps/desktop/src/tools/TextCompare.tsx`、`DuplicateDetector.tsx`、`folder-analyzer/`、`code-editor-workspace/FileHistoryDialog.tsx`；GPUI `text_editor` 复用 `FileHistoryStore` |
+| 参考实现 | Tauri：`apps/desktop-tauri/src/tools/TextCompare.tsx`、`DuplicateDetector.tsx`、`folder-analyzer/`、`code-editor-workspace/FileHistoryDialog.tsx`；GPUI `text_editor` 复用 `FileHistoryStore` |
 
 ## 1. 分阶段原子节点
 

@@ -19,7 +19,7 @@
 param(
   [ValidateSet('all', 'tauri', 'gpui', 'rune')]
   [string]$Shell = 'all',
-  [string]$TauriExe = 'apps/desktop/src-tauri/target/release/qraft.exe',
+  [string]$TauriExe = 'apps/desktop-tauri/src-tauri/target/release/qraft.exe',
   [string]$GpuiExe = 'apps/desktop-gpui/target/release/qraft-gpui.exe',
   [string]$RuneExe = '',
   [int]$Rounds = 3,
@@ -303,7 +303,7 @@ if ($Shell -eq 'all' -or $Shell -eq 'rune') {
 }
 
 $artifacts = [pscustomobject]@{
-  tauriInstallerMb = Get-SizeMb (Get-NewestFile 'apps/desktop/src-tauri/target/release/bundle/nsis/*.exe')
+  tauriInstallerMb = Get-SizeMb (Get-NewestFile 'apps/desktop-tauri/src-tauri/target/release/bundle/nsis/*.exe')
   gpuiInstallerMb = Get-SizeMb (Get-NewestFile 'dist/gpui-installer-r*/*.exe')
   gpuiZipMb = Get-SizeMb (Get-NewestFile 'dist/gpui-portable-*.zip')
   runeInstallerMb = Get-SizeMb (Get-NewestFile 'dist/*Rune*Setup*.exe')

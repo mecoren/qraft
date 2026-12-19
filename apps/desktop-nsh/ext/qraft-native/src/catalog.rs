@@ -1,6 +1,6 @@
 //! 工具目录（只读数据）：直接复用 GPUI 生成物，禁止第四份硬编码。
 //!
-//! 真相源 `apps/desktop/src/lib/tool-catalog.ts` →
+//! 真相源 `apps/desktop-tauri/src/lib/tool-catalog.ts` →
 //! `apps/desktop-gpui/src/catalog/generated.rs`（`#[path]` 编译进本壳）。
 //! 目录含 46 个工具 + 2 个特殊页（extensions / settings）。
 

@@ -27,7 +27,7 @@ const outPath = resolve(
 );
 
 const read = (path) => readFileSync(resolve(ROOT, path), 'utf8');
-const version = JSON.parse(read('apps/desktop/package.json')).version;
+const version = JSON.parse(read('apps/desktop-tauri/package.json')).version;
 
 function run(label, args) {
   const result = spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8' });
@@ -88,7 +88,7 @@ function parseDocumentTools(text) {
   return [...text.slice(start, end).matchAll(/"([a-z0-9_]+)"/g)].map((match) => match[1]);
 }
 
-const catalog = parseCatalog(read('apps/desktop/src/lib/tool-catalog.ts'));
+const catalog = parseCatalog(read('apps/desktop-tauri/src/lib/tool-catalog.ts'));
 const generated = parseGenerated(read('apps/desktop-gpui/src/catalog/generated.rs'));
 const runeTools = new Set([
   ...parseRuneDispatch(read('apps/desktop-rune/src/tools/run.rs')),

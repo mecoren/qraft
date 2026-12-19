@@ -18,7 +18,7 @@
 
 | Task | 内容 | 步骤数 | 测试数(Rust/React) |
 |------|------|--------|----------------------|
-| Task 1 | UI 工具注册中心 `apps/desktop/src/tools/registry.ts` | 7 | 0/3 |
+| Task 1 | UI 工具注册中心 `apps/desktop-tauri/src/tools/registry.ts` | 7 | 0/3 |
 | Task 2 | json_formatter(含 StreamingTool) | 16 | 9/3 |
 | Task 3 | json_minifier | 13 | 6/3 |
 | Task 4 | base64_codec | 13 | 7/3 |
@@ -36,7 +36,7 @@
 
 1. **TDD 5 步循环**:每个工具的 Rust 与 React 实现均遵循"写失败测试 → 验证失败 → 写实现 → 验证通过 → 提交"
 2. **流式工具**:json_formatter(Task 2)与 hash_calculator(Task 8)额外实现 `StreamingTool` trait 并调用 `register_stream_tool!` 宏
-3. **文件路径**:Rust 文件位于 `crates/qraft-tauri/src/tools/<id>.rs`,React 组件位于 `apps/desktop/src/tools/<PascalName>.tsx`
+3. **文件路径**:Rust 文件位于 `crates/qraft-tauri/src/tools/<id>.rs`,React 组件位于 `apps/desktop-tauri/src/tools/<PascalName>.tsx`
 4. **错误码**:严格遵循 07-tool-catalog.md 中每个工具的 `errors` 字段
 5. **测试覆盖**:每个工具至少 5 个 Rust 单元测试(覆盖正常/边界/错误/参数变体) + 3 个 React 测试(渲染/交互/错误显示)
 
@@ -52,10 +52,10 @@
 - `crates/qraft-tauri/src/core/registry.rs` — `register_tool!`、`register_stream_tool!`、`ToolRegistry`
 - `crates/qraft-tauri/src/core/test_utils.rs` — `mock_context()`
 - `crates/qraft-tauri/src/tools/mod.rs` — 已声明(初始为空)
-- `apps/desktop/src/lib/ipc.ts` — `invokeCommand`、`CommandError`
-- `apps/desktop/src/hooks/useTool.ts` — `useTool(toolId)` hook
-- `apps/desktop/src/types/tool.ts` — `ToolInput`、`ToolOutput`、`ToolMetadata` TS 类型
-- `apps/desktop/src/components/ui/` — shadcn 组件(Button、Textarea、Select、Switch、Input、Label、ScrollArea、Tabs)
+- `apps/desktop-tauri/src/lib/ipc.ts` — `invokeCommand`、`CommandError`
+- `apps/desktop-tauri/src/hooks/useTool.ts` — `useTool(toolId)` hook
+- `apps/desktop-tauri/src/types/tool.ts` — `ToolInput`、`ToolOutput`、`ToolMetadata` TS 类型
+- `apps/desktop-tauri/src/components/ui/` — shadcn 组件(Button、Textarea、Select、Switch、Input、Label、ScrollArea、Tabs)
 
 ### Cargo.toml 新增依赖
 
@@ -85,15 +85,15 @@ pnpm add react-hook-form zod @hookform/resolvers
 
 ---
 
-## Task 1: 工具注册中心 — `apps/desktop/src/tools/registry.ts`
+## Task 1: 工具注册中心 — `apps/desktop-tauri/src/tools/registry.ts`
 
 **Files:**
-- Create: `apps/desktop/src/tools/registry.ts`
-- Create: `apps/desktop/src/tools/registry.test.ts`
+- Create: `apps/desktop-tauri/src/tools/registry.ts`
+- Create: `apps/desktop-tauri/src/tools/registry.test.ts`
 
 - [x] **Step 1.1: 写失败测试 — 空注册表与注册后获取**
 
-Create `apps/desktop/src/tools/registry.test.ts`:
+Create `apps/desktop-tauri/src/tools/registry.test.ts`:
 
 ```typescript
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -140,12 +140,12 @@ describe('ToolRegistry (UI)', () => {
 
 - [x] **Step 1.2: 运行测试验证失败**
 
-Run: `pnpm test -- apps/desktop/src/tools/registry.test.ts`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/registry.test.ts`
 Expected: FAIL with "Cannot find module './registry'" 或 "getToolComponent is not a function"
 
 - [x] **Step 1.3: 写最小实现**
 
-Create `apps/desktop/src/tools/registry.ts`:
+Create `apps/desktop-tauri/src/tools/registry.ts`:
 
 ```typescript
 import type { ComponentType } from 'react';
@@ -193,7 +193,7 @@ export function clearRegistry(): void {
 
 - [x] **Step 1.4: 运行测试验证通过**
 
-Run: `pnpm test -- apps/desktop/src/tools/registry.test.ts`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/registry.test.ts`
 Expected: PASS,3 个用例全部通过
 
 - [x] **Step 1.5: 类型检查与 lint**
@@ -204,15 +204,15 @@ Expected: 无错误
 - [x] **Step 1.6: 提交**
 
 ```bash
-git add apps/desktop/src/tools/registry.ts apps/desktop/src/tools/registry.test.ts
+git add apps/desktop-tauri/src/tools/registry.ts apps/desktop-tauri/src/tools/registry.test.ts
 git commit -m "feat(ui): add tool registry for toolId → React component mapping"
 ```
 
 - [x] **Step 1.7: 验证 Task 1 完成**
 
 确认:
-- `apps/desktop/src/tools/registry.ts` 存在且导出 `registerTool`、`getToolComponent`、`clearRegistry`、`ToolProps`
-- `apps/desktop/src/tools/registry.test.ts` 3 个测试通过
+- `apps/desktop-tauri/src/tools/registry.ts` 存在且导出 `registerTool`、`getToolComponent`、`clearRegistry`、`ToolProps`
+- `apps/desktop-tauri/src/tools/registry.test.ts` 3 个测试通过
 
 ---
 
@@ -221,9 +221,9 @@ git commit -m "feat(ui): add tool registry for toolId → React component mappin
 **Files:**
 - Create: `crates/qraft-tauri/src/tools/json_formatter.rs`
 - Modify: `crates/qraft-tauri/src/tools/mod.rs`
-- Create: `apps/desktop/src/tools/JsonFormatter.tsx`
-- Create: `apps/desktop/src/tools/JsonFormatter.test.tsx`
-- Modify: `apps/desktop/src/tools/registry.ts`(末尾注册)
+- Create: `apps/desktop-tauri/src/tools/JsonFormatter.tsx`
+- Create: `apps/desktop-tauri/src/tools/JsonFormatter.test.tsx`
+- Modify: `apps/desktop-tauri/src/tools/registry.ts`(末尾注册)
 
 **PRD 规格(07-tool-catalog.md):**
 - params: `indent` (integer, 0-8, default 2)、`sort_keys` (bool, default false)
@@ -630,7 +630,7 @@ git commit -m "feat(tool:json_formatter): add Tool + StreamingTool implementatio
 
 - [x] **Step 2.8: 写失败 React 测试**
 
-Create `apps/desktop/src/tools/JsonFormatter.test.tsx`:
+Create `apps/desktop-tauri/src/tools/JsonFormatter.test.tsx`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -696,12 +696,12 @@ describe('JsonFormatter', () => {
 
 - [x] **Step 2.9: 运行 React 测试验证失败**
 
-Run: `pnpm test -- apps/desktop/src/tools/JsonFormatter.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/JsonFormatter.test.tsx`
 Expected: FAIL with "Cannot find module './JsonFormatter'"
 
 - [x] **Step 2.10: 写 React 组件实现**
 
-Create `apps/desktop/src/tools/JsonFormatter.tsx`:
+Create `apps/desktop-tauri/src/tools/JsonFormatter.tsx`:
 
 ```typescript
 import { useState } from 'react';
@@ -832,7 +832,7 @@ export function JsonFormatter({ toolId }: ToolProps) {
 
 - [x] **Step 2.11: 在 registry.ts 注册**
 
-Modify `apps/desktop/src/tools/registry.ts`,在文件末尾的 `clearRegistry` 函数定义之后追加:
+Modify `apps/desktop-tauri/src/tools/registry.ts`,在文件末尾的 `clearRegistry` 函数定义之后追加:
 
 ```typescript
 
@@ -843,7 +843,7 @@ registerTool('json_formatter', JsonFormatter);
 
 - [x] **Step 2.12: 运行 React 测试验证通过**
 
-Run: `pnpm test -- apps/desktop/src/tools/JsonFormatter.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/JsonFormatter.test.tsx`
 Expected: PASS,3 个测试通过
 
 - [x] **Step 2.13: lint + 类型检查**
@@ -854,7 +854,7 @@ Expected: 无错误
 - [x] **Step 2.14: 提交 React 实现**
 
 ```bash
-git add apps/desktop/src/tools/JsonFormatter.tsx apps/desktop/src/tools/JsonFormatter.test.tsx apps/desktop/src/tools/registry.ts
+git add apps/desktop-tauri/src/tools/JsonFormatter.tsx apps/desktop-tauri/src/tools/JsonFormatter.test.tsx apps/desktop-tauri/src/tools/registry.ts
 git commit -m "feat(tool:json_formatter): add React UI with indent/sort controls and error display"
 ```
 
@@ -869,7 +869,7 @@ Run: `pnpm tauri dev`
 
 确认:
 - `crates/qraft-tauri/src/tools/json_formatter.rs` 含 `Tool` + `StreamingTool` 实现,9 个 Rust 测试通过
-- `apps/desktop/src/tools/JsonFormatter.tsx` 渲染输入/输出/参数控件,3 个 React 测试通过
+- `apps/desktop-tauri/src/tools/JsonFormatter.tsx` 渲染输入/输出/参数控件,3 个 React 测试通过
 - `registry.ts` 已注册 `json_formatter`
 
 ---
@@ -879,9 +879,9 @@ Run: `pnpm tauri dev`
 **Files:**
 - Create: `crates/qraft-tauri/src/tools/json_minifier.rs`
 - Modify: `crates/qraft-tauri/src/tools/mod.rs`
-- Create: `apps/desktop/src/tools/JsonMinifier.tsx`
-- Create: `apps/desktop/src/tools/JsonMinifier.test.tsx`
-- Modify: `apps/desktop/src/tools/registry.ts`
+- Create: `apps/desktop-tauri/src/tools/JsonMinifier.tsx`
+- Create: `apps/desktop-tauri/src/tools/JsonMinifier.test.tsx`
+- Modify: `apps/desktop-tauri/src/tools/registry.ts`
 
 **PRD 规格:** 无参数;输出 `text` 为压缩后 JSON;errors: `ERR_INVALID_INPUT`、`ERR_PARSE_FAILED`
 
@@ -1083,7 +1083,7 @@ git commit -m "feat(tool:json_minifier): add Tool implementation with 6 unit tes
 
 - [x] **Step 3.6: 写失败 React 测试**
 
-Create `apps/desktop/src/tools/JsonMinifier.test.tsx`:
+Create `apps/desktop-tauri/src/tools/JsonMinifier.test.tsx`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -1147,12 +1147,12 @@ describe('JsonMinifier', () => {
 
 - [x] **Step 3.7: 运行 React 测试验证失败**
 
-Run: `pnpm test -- apps/desktop/src/tools/JsonMinifier.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/JsonMinifier.test.tsx`
 Expected: FAIL,"Cannot find module './JsonMinifier'"
 
 - [x] **Step 3.8: 写 React 组件**
 
-Create `apps/desktop/src/tools/JsonMinifier.tsx`:
+Create `apps/desktop-tauri/src/tools/JsonMinifier.tsx`:
 
 ```typescript
 import { useState } from 'react';
@@ -1238,7 +1238,7 @@ export function JsonMinifier({ toolId }: ToolProps) {
 
 - [x] **Step 3.9: 在 registry.ts 注册**
 
-Modify `apps/desktop/src/tools/registry.ts`,在末尾追加:
+Modify `apps/desktop-tauri/src/tools/registry.ts`,在末尾追加:
 
 ```typescript
 import { JsonMinifier } from './JsonMinifier';
@@ -1247,7 +1247,7 @@ registerTool('json_minifier', JsonMinifier);
 
 - [x] **Step 3.10: 运行 React 测试验证通过**
 
-Run: `pnpm test -- apps/desktop/src/tools/JsonMinifier.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/JsonMinifier.test.tsx`
 Expected: PASS,3 个测试通过
 
 - [x] **Step 3.11: lint + 提交 React**
@@ -1255,7 +1255,7 @@ Expected: PASS,3 个测试通过
 Run: `pnpm lint && pnpm tsc --noEmit`
 
 ```bash
-git add apps/desktop/src/tools/JsonMinifier.tsx apps/desktop/src/tools/JsonMinifier.test.tsx apps/desktop/src/tools/registry.ts
+git add apps/desktop-tauri/src/tools/JsonMinifier.tsx apps/desktop-tauri/src/tools/JsonMinifier.test.tsx apps/desktop-tauri/src/tools/registry.ts
 git commit -m "feat(tool:json_minifier): add React UI with error display"
 ```
 
@@ -1274,9 +1274,9 @@ Run: `pnpm tauri dev`,在 SideNav 点击 "JSON Minifier",输入 `{ "a": 1 }`,点
 **Files:**
 - Create: `crates/qraft-tauri/src/tools/base64_codec.rs`
 - Modify: `crates/qraft-tauri/src/tools/mod.rs`
-- Create: `apps/desktop/src/tools/Base64Codec.tsx`
-- Create: `apps/desktop/src/tools/Base64Codec.test.tsx`
-- Modify: `apps/desktop/src/tools/registry.ts`
+- Create: `apps/desktop-tauri/src/tools/Base64Codec.tsx`
+- Create: `apps/desktop-tauri/src/tools/Base64Codec.test.tsx`
+- Modify: `apps/desktop-tauri/src/tools/registry.ts`
 
 **PRD 规格:** params: `action` (encode/decode, required)、`url_safe` (bool, default false);errors: `ERR_INVALID_INPUT`、`ERR_PARSE_FAILED`
 
@@ -1515,7 +1515,7 @@ git commit -m "feat(tool:base64_codec): add Tool with encode/decode + url_safe, 
 
 - [x] **Step 4.6: 写失败 React 测试**
 
-Create `apps/desktop/src/tools/Base64Codec.test.tsx`:
+Create `apps/desktop-tauri/src/tools/Base64Codec.test.tsx`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -1580,12 +1580,12 @@ describe('Base64Codec', () => {
 
 - [x] **Step 4.7: 运行 React 测试验证失败**
 
-Run: `pnpm test -- apps/desktop/src/tools/Base64Codec.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/Base64Codec.test.tsx`
 Expected: FAIL,"Cannot find module './Base64Codec'"
 
 - [x] **Step 4.8: 写 React 组件**
 
-Create `apps/desktop/src/tools/Base64Codec.tsx`:
+Create `apps/desktop-tauri/src/tools/Base64Codec.tsx`:
 
 ```typescript
 import { useState } from 'react';
@@ -1696,7 +1696,7 @@ export function Base64Codec({ toolId }: ToolProps) {
 
 - [x] **Step 4.9: 在 registry.ts 注册**
 
-Modify `apps/desktop/src/tools/registry.ts`,末尾追加:
+Modify `apps/desktop-tauri/src/tools/registry.ts`,末尾追加:
 
 ```typescript
 import { Base64Codec } from './Base64Codec';
@@ -1705,7 +1705,7 @@ registerTool('base64_codec', Base64Codec);
 
 - [x] **Step 4.10: 运行 React 测试验证通过**
 
-Run: `pnpm test -- apps/desktop/src/tools/Base64Codec.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/Base64Codec.test.tsx`
 Expected: PASS,3 个测试通过
 
 - [x] **Step 4.11: lint + 提交 React**
@@ -1713,7 +1713,7 @@ Expected: PASS,3 个测试通过
 Run: `pnpm lint && pnpm tsc --noEmit`
 
 ```bash
-git add apps/desktop/src/tools/Base64Codec.tsx apps/desktop/src/tools/Base64Codec.test.tsx apps/desktop/src/tools/registry.ts
+git add apps/desktop-tauri/src/tools/Base64Codec.tsx apps/desktop-tauri/src/tools/Base64Codec.test.tsx apps/desktop-tauri/src/tools/registry.ts
 git commit -m "feat(tool:base64_codec): add React UI with action/url_safe controls"
 ```
 
@@ -1732,9 +1732,9 @@ Run: `pnpm tauri dev`,在 SideNav 点击 "Base64 Codec",输入 `hello`,action=en
 **Files:**
 - Create: `crates/qraft-tauri/src/tools/url_codec.rs`
 - Modify: `crates/qraft-tauri/src/tools/mod.rs`
-- Create: `apps/desktop/src/tools/UrlCodec.tsx`
-- Create: `apps/desktop/src/tools/UrlCodec.test.tsx`
-- Modify: `apps/desktop/src/tools/registry.ts`
+- Create: `apps/desktop-tauri/src/tools/UrlCodec.tsx`
+- Create: `apps/desktop-tauri/src/tools/UrlCodec.test.tsx`
+- Modify: `apps/desktop-tauri/src/tools/registry.ts`
 
 **PRD 规格:** params: `action` (encode/decode, required)、`component` (bool, default false,use `encodeURIComponent` vs `encodeURI`);errors: `ERR_INVALID_INPUT`、`ERR_PARSE_FAILED`
 
@@ -2021,7 +2021,7 @@ git commit -m "feat(tool:url_codec): add Tool with encode/decode + component fla
 
 - [x] **Step 5.6: 写失败 React 测试**
 
-Create `apps/desktop/src/tools/UrlCodec.test.tsx`:
+Create `apps/desktop-tauri/src/tools/UrlCodec.test.tsx`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -2085,12 +2085,12 @@ describe('UrlCodec', () => {
 
 - [x] **Step 5.7: 运行 React 测试验证失败**
 
-Run: `pnpm test -- apps/desktop/src/tools/UrlCodec.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/UrlCodec.test.tsx`
 Expected: FAIL,"Cannot find module './UrlCodec'"
 
 - [x] **Step 5.8: 写 React 组件**
 
-Create `apps/desktop/src/tools/UrlCodec.tsx`:
+Create `apps/desktop-tauri/src/tools/UrlCodec.tsx`:
 
 ```typescript
 import { useState } from 'react';
@@ -2201,7 +2201,7 @@ export function UrlCodec({ toolId }: ToolProps) {
 
 - [x] **Step 5.9: 在 registry.ts 注册**
 
-Modify `apps/desktop/src/tools/registry.ts`,末尾追加:
+Modify `apps/desktop-tauri/src/tools/registry.ts`,末尾追加:
 
 ```typescript
 import { UrlCodec } from './UrlCodec';
@@ -2210,7 +2210,7 @@ registerTool('url_codec', UrlCodec);
 
 - [x] **Step 5.10: 运行 React 测试验证通过**
 
-Run: `pnpm test -- apps/desktop/src/tools/UrlCodec.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/UrlCodec.test.tsx`
 Expected: PASS,3 个测试通过
 
 - [x] **Step 5.11: lint + 提交 React**
@@ -2218,7 +2218,7 @@ Expected: PASS,3 个测试通过
 Run: `pnpm lint && pnpm tsc --noEmit`
 
 ```bash
-git add apps/desktop/src/tools/UrlCodec.tsx apps/desktop/src/tools/UrlCodec.test.tsx apps/desktop/src/tools/registry.ts
+git add apps/desktop-tauri/src/tools/UrlCodec.tsx apps/desktop-tauri/src/tools/UrlCodec.test.tsx apps/desktop-tauri/src/tools/registry.ts
 git commit -m "feat(tool:url_codec): add React UI with action/component controls"
 ```
 
@@ -2237,9 +2237,9 @@ Run: `pnpm tauri dev`,在 SideNav 点击 "URL Encoder/Decoder",输入 `hello wor
 **Files:**
 - Create: `crates/qraft-tauri/src/tools/jwt_parser.rs`
 - Modify: `crates/qraft-tauri/src/tools/mod.rs`
-- Create: `apps/desktop/src/tools/JwtParser.tsx`
-- Create: `apps/desktop/src/tools/JwtParser.test.tsx`
-- Modify: `apps/desktop/src/tools/registry.ts`
+- Create: `apps/desktop-tauri/src/tools/JwtParser.tsx`
+- Create: `apps/desktop-tauri/src/tools/JwtParser.test.tsx`
+- Modify: `apps/desktop-tauri/src/tools/registry.ts`
 
 **PRD 规格:** 输入 JWT 字符串;输出 `text` 为格式化的 header+payload JSON,`extra` 含 `header`/`payload`/`signature`/`expires_at`;errors: `ERR_INVALID_INPUT`、`ERR_PARSE_FAILED`;dependencies: base64(内部直接调 `base64` crate)
 
@@ -2510,7 +2510,7 @@ git commit -m "feat(tool:jwt_parser): add Tool decoding JWT header/payload/signa
 
 - [x] **Step 6.6: 写失败 React 测试**
 
-Create `apps/desktop/src/tools/JwtParser.test.tsx`:
+Create `apps/desktop-tauri/src/tools/JwtParser.test.tsx`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -2580,12 +2580,12 @@ describe('JwtParser', () => {
 
 - [x] **Step 6.7: 运行 React 测试验证失败**
 
-Run: `pnpm test -- apps/desktop/src/tools/JwtParser.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/JwtParser.test.tsx`
 Expected: FAIL,"Cannot find module './JwtParser'"
 
 - [x] **Step 6.8: 写 React 组件**
 
-Create `apps/desktop/src/tools/JwtParser.tsx`:
+Create `apps/desktop-tauri/src/tools/JwtParser.tsx`:
 
 ```typescript
 import { useState } from 'react';
@@ -2691,7 +2691,7 @@ export function JwtParser({ toolId }: ToolProps) {
 
 - [x] **Step 6.9: 在 registry.ts 注册**
 
-Modify `apps/desktop/src/tools/registry.ts`,末尾追加:
+Modify `apps/desktop-tauri/src/tools/registry.ts`,末尾追加:
 
 ```typescript
 import { JwtParser } from './JwtParser';
@@ -2700,7 +2700,7 @@ registerTool('jwt_parser', JwtParser);
 
 - [x] **Step 6.10: 运行 React 测试验证通过**
 
-Run: `pnpm test -- apps/desktop/src/tools/JwtParser.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/JwtParser.test.tsx`
 Expected: PASS,3 个测试通过
 
 - [x] **Step 6.11: lint + 提交 React**
@@ -2708,7 +2708,7 @@ Expected: PASS,3 个测试通过
 Run: `pnpm lint && pnpm tsc --noEmit`
 
 ```bash
-git add apps/desktop/src/tools/JwtParser.tsx apps/desktop/src/tools/JwtParser.test.tsx apps/desktop/src/tools/registry.ts
+git add apps/desktop-tauri/src/tools/JwtParser.tsx apps/desktop-tauri/src/tools/JwtParser.test.tsx apps/desktop-tauri/src/tools/registry.ts
 git commit -m "feat(tool:jwt_parser): add React UI displaying header/payload/signature/expires_at"
 ```
 
@@ -2727,9 +2727,9 @@ Run: `pnpm tauri dev`,在 SideNav 点击 "JWT Parser",粘贴一个真实 JWT,点
 **Files:**
 - Create: `crates/qraft-tauri/src/tools/uuid_generator.rs`
 - Modify: `crates/qraft-tauri/src/tools/mod.rs`
-- Create: `apps/desktop/src/tools/UuidGenerator.tsx`
-- Create: `apps/desktop/src/tools/UuidGenerator.test.tsx`
-- Modify: `apps/desktop/src/tools/registry.ts`
+- Create: `apps/desktop-tauri/src/tools/UuidGenerator.tsx`
+- Create: `apps/desktop-tauri/src/tools/UuidGenerator.test.tsx`
+- Modify: `apps/desktop-tauri/src/tools/registry.ts`
 
 **PRD 规格:** params: `version` (v4/v7, default v4)、`count` (integer, 1-1000, default 1)、`uppercase` (bool, default false)、`hyphens` (bool, default true);输出 `text` 为每行一个 UUID
 
@@ -3024,7 +3024,7 @@ git commit -m "feat(tool:uuid_generator): add Tool with v4/v7 + count + format o
 
 - [x] **Step 7.6: 写失败 React 测试**
 
-Create `apps/desktop/src/tools/UuidGenerator.test.tsx`:
+Create `apps/desktop-tauri/src/tools/UuidGenerator.test.tsx`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -3091,12 +3091,12 @@ describe('UuidGenerator', () => {
 
 - [x] **Step 7.7: 运行 React 测试验证失败**
 
-Run: `pnpm test -- apps/desktop/src/tools/UuidGenerator.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/UuidGenerator.test.tsx`
 Expected: FAIL,"Cannot find module './UuidGenerator'"
 
 - [x] **Step 7.8: 写 React 组件**
 
-Create `apps/desktop/src/tools/UuidGenerator.tsx`:
+Create `apps/desktop-tauri/src/tools/UuidGenerator.tsx`:
 
 ```typescript
 import { useState } from 'react';
@@ -3229,7 +3229,7 @@ export function UuidGenerator({ toolId }: ToolProps) {
 
 - [x] **Step 7.9: 在 registry.ts 注册**
 
-Modify `apps/desktop/src/tools/registry.ts`,末尾追加:
+Modify `apps/desktop-tauri/src/tools/registry.ts`,末尾追加:
 
 ```typescript
 import { UuidGenerator } from './UuidGenerator';
@@ -3238,7 +3238,7 @@ registerTool('uuid_generator', UuidGenerator);
 
 - [x] **Step 7.10: 运行 React 测试验证通过**
 
-Run: `pnpm test -- apps/desktop/src/tools/UuidGenerator.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/UuidGenerator.test.tsx`
 Expected: PASS,3 个测试通过
 
 - [x] **Step 7.11: lint + 提交 React**
@@ -3246,7 +3246,7 @@ Expected: PASS,3 个测试通过
 Run: `pnpm lint && pnpm tsc --noEmit`
 
 ```bash
-git add apps/desktop/src/tools/UuidGenerator.tsx apps/desktop/src/tools/UuidGenerator.test.tsx apps/desktop/src/tools/registry.ts
+git add apps/desktop-tauri/src/tools/UuidGenerator.tsx apps/desktop-tauri/src/tools/UuidGenerator.test.tsx apps/desktop-tauri/src/tools/registry.ts
 git commit -m "feat(tool:uuid_generator): add React UI with version/count/format controls"
 ```
 
@@ -3265,9 +3265,9 @@ Run: `pnpm tauri dev`,在 SideNav 点击 "UUID Generator",count=5,version=v4,点
 **Files:**
 - Create: `crates/qraft-tauri/src/tools/hash_calculator.rs`
 - Modify: `crates/qraft-tauri/src/tools/mod.rs`
-- Create: `apps/desktop/src/tools/HashCalculator.tsx`
-- Create: `apps/desktop/src/tools/HashCalculator.test.tsx`
-- Modify: `apps/desktop/src/tools/registry.ts`
+- Create: `apps/desktop-tauri/src/tools/HashCalculator.tsx`
+- Create: `apps/desktop-tauri/src/tools/HashCalculator.test.tsx`
+- Modify: `apps/desktop-tauri/src/tools/registry.ts`
 
 **PRD 规格:** 输入 `text` 或 `file_path`(二选一,oneOf);params: `algorithm` (md5/sha1/sha256/sha512/blake3, required, default sha256);输出 `text` 为 hash hex;streaming: true;timeout_secs: 60
 
@@ -3745,7 +3745,7 @@ git commit -m "feat(tool:hash_calculator): add Tool + StreamingTool for md5/sha1
 
 - [x] **Step 8.8: 写失败 React 测试**
 
-Create `apps/desktop/src/tools/HashCalculator.test.tsx`:
+Create `apps/desktop-tauri/src/tools/HashCalculator.test.tsx`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -3811,12 +3811,12 @@ describe('HashCalculator', () => {
 
 - [x] **Step 8.9: 运行 React 测试验证失败**
 
-Run: `pnpm test -- apps/desktop/src/tools/HashCalculator.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/HashCalculator.test.tsx`
 Expected: FAIL,"Cannot find module './HashCalculator'"
 
 - [x] **Step 8.10: 写 React 组件**
 
-Create `apps/desktop/src/tools/HashCalculator.tsx`:
+Create `apps/desktop-tauri/src/tools/HashCalculator.tsx`:
 
 ```typescript
 import { useState } from 'react';
@@ -3945,7 +3945,7 @@ export function HashCalculator({ toolId }: ToolProps) {
 
 - [x] **Step 8.11: 在 registry.ts 注册**
 
-Modify `apps/desktop/src/tools/registry.ts`,末尾追加:
+Modify `apps/desktop-tauri/src/tools/registry.ts`,末尾追加:
 
 ```typescript
 import { HashCalculator } from './HashCalculator';
@@ -3954,7 +3954,7 @@ registerTool('hash_calculator', HashCalculator);
 
 - [x] **Step 8.12: 运行 React 测试验证通过**
 
-Run: `pnpm test -- apps/desktop/src/tools/HashCalculator.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/HashCalculator.test.tsx`
 Expected: PASS,3 个测试通过
 
 - [x] **Step 8.13: lint + 提交 React**
@@ -3962,7 +3962,7 @@ Expected: PASS,3 个测试通过
 Run: `pnpm lint && pnpm tsc --noEmit`
 
 ```bash
-git add apps/desktop/src/tools/HashCalculator.tsx apps/desktop/src/tools/HashCalculator.test.tsx apps/desktop/src/tools/registry.ts
+git add apps/desktop-tauri/src/tools/HashCalculator.tsx apps/desktop-tauri/src/tools/HashCalculator.test.tsx apps/desktop-tauri/src/tools/registry.ts
 git commit -m "feat(tool:hash_calculator): add React UI with algorithm select and progress display"
 ```
 
@@ -3985,9 +3985,9 @@ Run: `pnpm tauri dev`,在 SideNav 点击 "Hash Calculator",输入 `hello`,algori
 **Files:**
 - Create: `crates/qraft-tauri/src/tools/timestamp_converter.rs`
 - Modify: `crates/qraft-tauri/src/tools/mod.rs`
-- Create: `apps/desktop/src/tools/TimestampConverter.tsx`
-- Create: `apps/desktop/src/tools/TimestampConverter.test.tsx`
-- Modify: `apps/desktop/src/tools/registry.ts`
+- Create: `apps/desktop-tauri/src/tools/TimestampConverter.tsx`
+- Create: `apps/desktop-tauri/src/tools/TimestampConverter.test.tsx`
+- Modify: `apps/desktop-tauri/src/tools/registry.ts`
 
 **PRD 规格(07-tool-catalog.md):**
 - params: `timezone` (string, default "UTC", IANA timezone)、`format` (string, default "ISO 8601")
@@ -4420,7 +4420,7 @@ git commit -m "feat(tool:timestamp_converter): add Tool with unix/date input + I
 
 - [x] **Step 9.6: 写失败 React 测试**
 
-Create `apps/desktop/src/tools/TimestampConverter.test.tsx`:
+Create `apps/desktop-tauri/src/tools/TimestampConverter.test.tsx`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -4491,12 +4491,12 @@ describe('TimestampConverter', () => {
 
 - [x] **Step 9.7: 运行 React 测试验证失败**
 
-Run: `pnpm test -- apps/desktop/src/tools/TimestampConverter.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/TimestampConverter.test.tsx`
 Expected: FAIL,"Cannot find module './TimestampConverter'"
 
 - [x] **Step 9.8: 写 React 组件**
 
-Create `apps/desktop/src/tools/TimestampConverter.tsx`:
+Create `apps/desktop-tauri/src/tools/TimestampConverter.tsx`:
 
 ```typescript
 import { useState } from 'react';
@@ -4680,7 +4680,7 @@ export function TimestampConverter({ toolId }: ToolProps) {
 
 - [x] **Step 9.9: 在 registry.ts 注册**
 
-Modify `apps/desktop/src/tools/registry.ts`,末尾追加:
+Modify `apps/desktop-tauri/src/tools/registry.ts`,末尾追加:
 
 ```typescript
 import { TimestampConverter } from './TimestampConverter';
@@ -4689,7 +4689,7 @@ registerTool('timestamp_converter', TimestampConverter);
 
 - [x] **Step 9.10: 运行 React 测试验证通过**
 
-Run: `pnpm test -- apps/desktop/src/tools/TimestampConverter.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/TimestampConverter.test.tsx`
 Expected: PASS,3 个测试通过
 
 - [x] **Step 9.11: lint + 提交 React**
@@ -4697,7 +4697,7 @@ Expected: PASS,3 个测试通过
 Run: `pnpm lint && pnpm tsc --noEmit`
 
 ```bash
-git add apps/desktop/src/tools/TimestampConverter.tsx apps/desktop/src/tools/TimestampConverter.test.tsx apps/desktop/src/tools/registry.ts
+git add apps/desktop-tauri/src/tools/TimestampConverter.tsx apps/desktop-tauri/src/tools/TimestampConverter.test.tsx apps/desktop-tauri/src/tools/registry.ts
 git commit -m "feat(tool:timestamp_converter): add React UI with timezone select and multi-format output"
 ```
 
@@ -4716,9 +4716,9 @@ Run: `pnpm tauri dev`,在 SideNav 点击 "Timestamp Converter",输入 `169027200
 **Files:**
 - Create: `crates/qraft-tauri/src/tools/color_converter.rs`
 - Modify: `crates/qraft-tauri/src/tools/mod.rs`
-- Create: `apps/desktop/src/tools/ColorConverter.tsx`
-- Create: `apps/desktop/src/tools/ColorConverter.test.tsx`
-- Modify: `apps/desktop/src/tools/registry.ts`
+- Create: `apps/desktop-tauri/src/tools/ColorConverter.tsx`
+- Create: `apps/desktop-tauri/src/tools/ColorConverter.test.tsx`
+- Modify: `apps/desktop-tauri/src/tools/registry.ts`
 
 **PRD 规格(07-tool-catalog.md):**
 - params: `from_format` (string enum: hex/rgb/hsl, default hex)
@@ -5211,7 +5211,7 @@ git commit -m "feat(tool:color_converter): add Tool with hex/rgb/hsl parsing and
 
 - [x] **Step 10.6: 写失败 React 测试**
 
-Create `apps/desktop/src/tools/ColorConverter.test.tsx`:
+Create `apps/desktop-tauri/src/tools/ColorConverter.test.tsx`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -5280,12 +5280,12 @@ describe('ColorConverter', () => {
 
 - [x] **Step 10.7: 运行 React 测试验证失败**
 
-Run: `pnpm test -- apps/desktop/src/tools/ColorConverter.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/ColorConverter.test.tsx`
 Expected: FAIL,"Cannot find module './ColorConverter'"
 
 - [x] **Step 10.8: 写 React 组件**
 
-Create `apps/desktop/src/tools/ColorConverter.tsx`:
+Create `apps/desktop-tauri/src/tools/ColorConverter.tsx`:
 
 ```typescript
 import { useState } from 'react';
@@ -5450,7 +5450,7 @@ export function ColorConverter({ toolId }: ToolProps) {
 
 - [x] **Step 10.9: 在 registry.ts 注册**
 
-Modify `apps/desktop/src/tools/registry.ts`,末尾追加:
+Modify `apps/desktop-tauri/src/tools/registry.ts`,末尾追加:
 
 ```typescript
 import { ColorConverter } from './ColorConverter';
@@ -5459,7 +5459,7 @@ registerTool('color_converter', ColorConverter);
 
 - [x] **Step 10.10: 运行 React 测试验证通过**
 
-Run: `pnpm test -- apps/desktop/src/tools/ColorConverter.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/ColorConverter.test.tsx`
 Expected: PASS,3 个测试通过
 
 - [x] **Step 10.11: lint + 提交 React**
@@ -5467,7 +5467,7 @@ Expected: PASS,3 个测试通过
 Run: `pnpm lint && pnpm tsc --noEmit`
 
 ```bash
-git add apps/desktop/src/tools/ColorConverter.tsx apps/desktop/src/tools/ColorConverter.test.tsx apps/desktop/src/tools/registry.ts
+git add apps/desktop-tauri/src/tools/ColorConverter.tsx apps/desktop-tauri/src/tools/ColorConverter.test.tsx apps/desktop-tauri/src/tools/registry.ts
 git commit -m "feat(tool:color_converter): add React UI with format select and color preview"
 ```
 
@@ -5486,9 +5486,9 @@ Run: `pnpm tauri dev`,在 SideNav 点击 "Color Converter",输入 `#ff5733`,from
 **Files:**
 - Create: `crates/qraft-tauri/src/tools/regex_tester.rs`
 - Modify: `crates/qraft-tauri/src/tools/mod.rs`
-- Create: `apps/desktop/src/tools/RegexTester.tsx`
-- Create: `apps/desktop/src/tools/RegexTester.test.tsx`
-- Modify: `apps/desktop/src/tools/registry.ts`
+- Create: `apps/desktop-tauri/src/tools/RegexTester.tsx`
+- Create: `apps/desktop-tauri/src/tools/RegexTester.test.tsx`
+- Modify: `apps/desktop-tauri/src/tools/registry.ts`
 
 **PRD 规格(07-tool-catalog.md):**
 - params: `pattern` (string, required)、`flags` (string, default "", 支持 gim)
@@ -5832,7 +5832,7 @@ git commit -m "feat(tool:regex_tester): add Tool with pattern/flags + capture gr
 
 - [x] **Step 11.6: 写失败 React 测试**
 
-Create `apps/desktop/src/tools/RegexTester.test.tsx`:
+Create `apps/desktop-tauri/src/tools/RegexTester.test.tsx`:
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -5913,12 +5913,12 @@ describe('RegexTester', () => {
 
 - [x] **Step 11.7: 运行 React 测试验证失败**
 
-Run: `pnpm test -- apps/desktop/src/tools/RegexTester.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/RegexTester.test.tsx`
 Expected: FAIL,"Cannot find module './RegexTester'"
 
 - [x] **Step 11.8: 写 React 组件**
 
-Create `apps/desktop/src/tools/RegexTester.tsx`:
+Create `apps/desktop-tauri/src/tools/RegexTester.tsx`:
 
 ```typescript
 import { useState } from 'react';
@@ -6081,7 +6081,7 @@ export function RegexTester({ toolId }: ToolProps) {
 
 - [x] **Step 11.9: 在 registry.ts 注册**
 
-Modify `apps/desktop/src/tools/registry.ts`,末尾追加:
+Modify `apps/desktop-tauri/src/tools/registry.ts`,末尾追加:
 
 ```typescript
 import { RegexTester } from './RegexTester';
@@ -6090,7 +6090,7 @@ registerTool('regex_tester', RegexTester);
 
 - [x] **Step 11.10: 运行 React 测试验证通过**
 
-Run: `pnpm test -- apps/desktop/src/tools/RegexTester.test.tsx`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/RegexTester.test.tsx`
 Expected: PASS,3 个测试通过
 
 - [x] **Step 11.11: lint + 提交 React**
@@ -6098,7 +6098,7 @@ Expected: PASS,3 个测试通过
 Run: `pnpm lint && pnpm tsc --noEmit`
 
 ```bash
-git add apps/desktop/src/tools/RegexTester.tsx apps/desktop/src/tools/RegexTester.test.tsx apps/desktop/src/tools/registry.ts
+git add apps/desktop-tauri/src/tools/RegexTester.tsx apps/desktop-tauri/src/tools/RegexTester.test.tsx apps/desktop-tauri/src/tools/registry.ts
 git commit -m "feat(tool:regex_tester): add React UI with pattern/flags inputs and match list"
 ```
 
@@ -6116,7 +6116,7 @@ Run: `pnpm tauri dev`,在 SideNav 点击 "Regex Tester",输入 pattern=`\d+`,fla
 
 **Files:**
 - Create: `crates/qraft-tauri/tests/p0_tools_integration.rs`
-- Create: `apps/desktop/src/tools/registry.integration.test.ts`
+- Create: `apps/desktop-tauri/src/tools/registry.integration.test.ts`
 - Modify: `crates/qraft-tauri/src/tools/mod.rs`(确保 10 个工具都已声明)
 
 **目标:** 验证 10 个 P0 工具在 Rust 与 React 双端均完整注册,所有单元测试通过,UI 可在 `pnpm tauri dev` 中正常使用。
@@ -6224,7 +6224,7 @@ pub mod regex_tester;
 
 - [x] **Step 12.3: 写 React 注册表集成测试**
 
-Create `apps/desktop/src/tools/registry.integration.test.ts`:
+Create `apps/desktop-tauri/src/tools/registry.integration.test.ts`:
 
 ```typescript
 import { describe, it, expect } from 'vitest';
@@ -6269,7 +6269,7 @@ describe('P0 工具 UI 注册集成测试', () => {
 
 - [x] **Step 12.4: 运行 React 集成测试验证通过**
 
-Run: `pnpm test -- apps/desktop/src/tools/registry.integration.test.ts`
+Run: `pnpm test -- apps/desktop-tauri/src/tools/registry.integration.test.ts`
 Expected: PASS,2 个测试通过
 
 - [x] **Step 12.5: 跑全量 Rust 测试 + clippy**
@@ -6310,7 +6310,7 @@ Run: `pnpm tauri dev`
 - 10 个工具在 `pnpm tauri dev` 中均能正常工作
 
 ```bash
-git add crates/qraft-tauri/tests/p0_tools_integration.rs apps/desktop/src/tools/registry.integration.test.ts
+git add crates/qraft-tauri/tests/p0_tools_integration.rs apps/desktop-tauri/src/tools/registry.integration.test.ts
 git commit -m "test(p0): add integration tests verifying all 10 P0 tools registered"
 ```
 

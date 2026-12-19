@@ -148,7 +148,7 @@ export interface ResponseMeta {
 #### 前端 IPC 封装
 
 ```typescript
-// apps/desktop/src/lib/ipc.ts
+// apps/desktop-tauri/src/lib/ipc.ts
 
 import { invoke } from '@tauri-apps/api/core';
 

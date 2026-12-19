@@ -72,7 +72,7 @@ qraft/
 │   │   ├── release.yml         # tag 触发的发布
 │   │   └── security.yml        # 安全审计
 │   └── PULL_REQUEST_TEMPLATE.md
-├── apps/desktop/src/                        # React 前端源码
+├── apps/desktop-tauri/src/                        # React 前端源码
 │   ├── components/
 │   │   └── ui/                 # shadcn/ui 组件
 │   ├── tools/                  # 工具 UI 组件
@@ -85,7 +85,7 @@ qraft/
 │   ├── main.tsx                # 入口
 │   └── App.tsx                 # 根组件
 ├── src-tauri/                  # Rust + Tauri 后端
-│   ├── apps/desktop/src/
+│   ├── apps/desktop-tauri/src/
 │   │   ├── commands/           # IPC Command
 │   │   ├── core/               # 核心引擎
 │   │   ├── store/              # 持久化存储
@@ -476,7 +476,7 @@ flowchart TD
 - [ ] 8. 工具无状态（无可变字段）
 
 ### TypeScript 侧
-- [ ] 9. 创建 `apps/desktop/src/tools/<ToolName>.tsx` 组件
+- [ ] 9. 创建 `apps/desktop-tauri/src/tools/<ToolName>.tsx` 组件
 - [ ] 10. 根据 `input_schema` 渲染表单
 - [ ] 11. 调用 `invokeCommand('tool_execute', ...)` 执行
 - [ ] 12. 错误处理（switch error.code）

@@ -60,7 +60,7 @@ AES 按「口令派生 / 原始密钥」切换 placeholder 与 captionHint。
 | `cargo test`（根包 + core + runtime） | 根包 lib 85 / core 261 / runtime 82，全绿 |
 | `pnpm lint` | 0 error（159 既有 warning） |
 | `pnpm typecheck` | 通过 |
-| `pnpm prettier --check "apps/desktop/src/**/*.{ts,tsx,css}"` | 通过 |
+| `pnpm prettier --check "apps/desktop-tauri/src/**/*.{ts,tsx,css}"` | 通过 |
 | `pnpm test`（全量） | 190 文件 / 2217 用例通过 |
 | `gen-gpui-{theme,i18n,about,catalog} --check` | 一致（i18n 2198 keys） |
 | `check-gpui-tools.mjs` | 43 registered / 43 expected（3 cut）— OK |
@@ -164,7 +164,7 @@ AES 按「口令派生 / 原始密钥」切换 placeholder 与 captionHint。
 | `cargo test`（根包 + core + runtime） | 85 / 261 / 82 全绿，集成 0 失败 |
 | `pnpm lint` | 0 error（159 既有 warning） |
 | `pnpm typecheck` | 通过 |
-| `pnpm prettier --check "apps/desktop/src/**/*.{ts,tsx,css}"` | 通过 |
+| `pnpm prettier --check "apps/desktop-tauri/src/**/*.{ts,tsx,css}"` | 通过 |
 | `pnpm test`（全量） | 190 文件 / 2217 用例通过（230s） |
 | `gen-gpui-{theme,i18n,about,catalog} --check` | 一致 |
 | `check-gpui-tools.mjs` / `check-gpui-ledger.mjs --strict` | 43/43；台账通过 |

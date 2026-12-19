@@ -4,7 +4,7 @@
 // 工具引擎(Tool trait、Registry、Executor、错误体系与全部后端工具)已抽成独立
 // crate `qraft-core`(Tauri-free),本 crate 经 `pub use qraft_core::{core, tools}`
 // 再导出,既有 `crate::core::*` 路径不变。Tauri 应用装配（插件、setup、
-// invoke_handler、窗口事件）在 `apps/desktop/src-tauri/src/main.rs`。
+// invoke_handler、窗口事件）在 `apps/desktop-tauri/src-tauri/src/main.rs`。
 // 各模块职责:
 //   - store:   持久化存储(ConfigStore、HistoryStore)
 //   - shell:   Shell 层(AppState、CommandResponse 包络、HistorySink 实现)

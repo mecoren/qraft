@@ -1,7 +1,7 @@
 //! 双语 i18n：直接复用 GPUI 生成的 2342 条中英静态表（单一源）。
 //!
 //! 源语言为 zh-CN；en-US 由 `scripts/gen-gpui-i18n.mjs` 从
-//! `apps/desktop/src/i18n/locales` 生成。nsh 侧新增文案优先使用既有 key；
+//! `apps/desktop-tauri/src/i18n/locales` 生成。nsh 侧新增文案优先使用既有 key；
 //! 少数 nsh 专属文案（原生壳说明等）在 `EXTRA_EN` 表中成对登记，由
 //! `scripts/check-nsh-parity.mjs` 扫描缺失。
 

@@ -52,11 +52,11 @@
 
 | 区域                                        | 行数                                                                            | 说明                                                      |
 | ------------------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `apps/desktop/src/tools/code-editor-workspace/`          | **9,237**                                                                       | 标签页、侧栏、大文件查看、跨文件搜索替换——Monaco 深度绑定 |
-| `apps/desktop/src/tools/pdf/`                            | 2,412                                                                           | pdfjs-dist 渲染 + 自研标注编辑                            |
-| `apps/desktop/src/tools/markdown-editor/`                | 2,357                                                                           | tiptap WYSIWYG + Mermaid + KaTeX                          |
-| `apps/desktop/src/tools/office/`                         | 1,232                                                                           | docx-preview / SheetJS / JSZip                            |
-| `apps/desktop/src/lib/`（含 catalog、search、changelog） | ~8,000                                                                          | 目录、搜索索引、命令面板                                  |
+| `apps/desktop-tauri/src/tools/code-editor-workspace/`          | **9,237**                                                                       | 标签页、侧栏、大文件查看、跨文件搜索替换——Monaco 深度绑定 |
+| `apps/desktop-tauri/src/tools/pdf/`                            | 2,412                                                                           | pdfjs-dist 渲染 + 自研标注编辑                            |
+| `apps/desktop-tauri/src/tools/markdown-editor/`                | 2,357                                                                           | tiptap WYSIWYG + Mermaid + KaTeX                          |
+| `apps/desktop-tauri/src/tools/office/`                         | 1,232                                                                           | docx-preview / SheetJS / JSZip                            |
+| `apps/desktop-tauri/src/lib/`（含 catalog、search、changelog） | ~8,000                                                                          | 目录、搜索索引、命令面板                                  |
 | 单个大工具                                  | JsonFormatter 2,258 / TextProcessor 1,299 / RegexTester 1,229 / Base64Codec 898 | 逻辑复杂、边界多                                          |
 
 45 个工具入口文件中：**19 个 <250 行**（简单）、**21 个 250–600 行**（中等）、**5 个 >600 行**（复杂）。工具本身不是难点，难点是编辑器、PDF、Office、Markdown 四块。

@@ -138,18 +138,18 @@ const appendix = `## 附录 A 分册自检与事实偏差汇总
 
 | 编号 | 偏差 | 证据 | 影响 |
 | --- | --- | --- | --- |
-| BASE-01 | UI 工具为 46 个（不是 47） | \`apps/desktop/src/tools/registry.ts\` 46 个 \`registerTool\`；\`apps/desktop/src/lib/tool-catalog.ts\` 48 条目 = 46 工具 + extensions + settings | 里程碑按 46 个工具排批次（GPUI 本版 43） |
+| BASE-01 | UI 工具为 46 个（不是 47） | \`apps/desktop-tauri/src/tools/registry.ts\` 46 个 \`registerTool\`；\`apps/desktop-tauri/src/lib/tool-catalog.ts\` 48 条目 = 46 工具 + extensions + settings | 里程碑按 46 个工具排批次（GPUI 本版 43） |
 | BASE-02 | \`<CodeEditor\` 引用 63 处 / 69 文件（旧评估 56/34） | \`rg -c '<CodeEditor'\` 汇总 | M6 编辑器替换面比旧评估大 |
-| BASE-03 | popout 实际 5 个自定义尺寸，且对全部非 special 工具开放 | \`apps/desktop/src/lib/popout-window.ts:52\`、\`apps/desktop/src/lib/tool-catalog.ts:496/516/566/589/615\` | M2/M8 按「任意工具可 popout」实现 |
-| BASE-04 | 不存在 \`apps/desktop/src/hooks/useToolShortcut.ts\`、\`apps/desktop/src/lib/shortcuts*\` | hook 在 \`apps/desktop/src/hooks/useShortcut.ts:133-140\`；默认键表在 \`apps/desktop/src/types/config.ts:149-183\` | 快捷键台账以实际文件为准 |
-| BASE-05 | ToolPanel 无工具自身标题栏；工具名与 popout 按钮在标题栏 | \`apps/desktop/src/components/layout/Titlebar.tsx:73-99\` | M1 布局按标题栏承载工具名实现 |
-| BASE-06 | App.tsx 无更新器事件订阅；Ctrl+F 搜索已定义未接线 | \`apps/desktop/src/App.tsx:452\`；更新检查在 \`UpdateSection\` 自管 | M2 搜索与 M8 更新器按实际行为实现或登记差异 |
-| BASE-07 | \`jwt_parser\` 目录登记 backendId 但零 IPC（纯前端解析） | \`apps/desktop/src/lib/tool-catalog.ts:220\`、\`apps/desktop/src/tools/JwtParser.tsx\` | 原样对齐：GPUI 侧也走纯前端等价实现，不新增 IPC |
-| BASE-08 | 历史清空无确认（设置项 \`confirm_on_clear\` 有读无调用）、命令面板清史无确认 | \`apps/desktop/src/components/HistoryPanel.tsx:39\` | 原样对齐（不擅自加确认），差异登记 DIFF-SHELL-xx |
-| BASE-09 | SettingsPanel 使用原生 \`input type=checkbox\`；\`install_mode_label\` 中文硬编码 | \`apps/desktop/src/components/SettingsPanel.tsx\` | GPUI 用原生开关是对的；文案在 GPUI 侧走 i18n，登记 DIFF-I18N-01 |
-| BASE-10 | \`DARK_PALETTES\` 在 sonner 与 code-editor 重复定义 | \`apps/desktop/src/components/ui/sonner.tsx\`、\`apps/desktop/src/components/ui/code-editor.tsx\` | GPUI theme 模块单一来源，登记 DIFF-THEME-01 |
-| BASE-11 | 工具英文片段比中文多 5 个键 | \`apps/desktop/src/i18n/locales/tools/*.en.json\` 对 zh 的键差 | i18n codegen 以 zh 为准，缺键走 zh 回退（已登记 I18N-014 待 M3 校正） |
-| BASE-12 | \`IpParser\`、\`ListComparer\` 仍是旧式 \`ConfigSection title\` + label/hint；ListComparer \`SelectTrigger\` 缺 \`h-7\`；ImageConverter 用原生 range/color | \`apps/desktop/src/tools/IpParser.tsx:250\`、\`apps/desktop/src/tools/ListComparer.tsx:136\`、\`apps/desktop/src/tools/ImageConverter.tsx:404/424\` | GPUI 按仓库统一标准（caption 微标签 + h-7）实现，登记 DIFF-UI-01..03 |
+| BASE-03 | popout 实际 5 个自定义尺寸，且对全部非 special 工具开放 | \`apps/desktop-tauri/src/lib/popout-window.ts:52\`、\`apps/desktop-tauri/src/lib/tool-catalog.ts:496/516/566/589/615\` | M2/M8 按「任意工具可 popout」实现 |
+| BASE-04 | 不存在 \`apps/desktop-tauri/src/hooks/useToolShortcut.ts\`、\`apps/desktop-tauri/src/lib/shortcuts*\` | hook 在 \`apps/desktop-tauri/src/hooks/useShortcut.ts:133-140\`；默认键表在 \`apps/desktop-tauri/src/types/config.ts:149-183\` | 快捷键台账以实际文件为准 |
+| BASE-05 | ToolPanel 无工具自身标题栏；工具名与 popout 按钮在标题栏 | \`apps/desktop-tauri/src/components/layout/Titlebar.tsx:73-99\` | M1 布局按标题栏承载工具名实现 |
+| BASE-06 | App.tsx 无更新器事件订阅；Ctrl+F 搜索已定义未接线 | \`apps/desktop-tauri/src/App.tsx:452\`；更新检查在 \`UpdateSection\` 自管 | M2 搜索与 M8 更新器按实际行为实现或登记差异 |
+| BASE-07 | \`jwt_parser\` 目录登记 backendId 但零 IPC（纯前端解析） | \`apps/desktop-tauri/src/lib/tool-catalog.ts:220\`、\`apps/desktop-tauri/src/tools/JwtParser.tsx\` | 原样对齐：GPUI 侧也走纯前端等价实现，不新增 IPC |
+| BASE-08 | 历史清空无确认（设置项 \`confirm_on_clear\` 有读无调用）、命令面板清史无确认 | \`apps/desktop-tauri/src/components/HistoryPanel.tsx:39\` | 原样对齐（不擅自加确认），差异登记 DIFF-SHELL-xx |
+| BASE-09 | SettingsPanel 使用原生 \`input type=checkbox\`；\`install_mode_label\` 中文硬编码 | \`apps/desktop-tauri/src/components/SettingsPanel.tsx\` | GPUI 用原生开关是对的；文案在 GPUI 侧走 i18n，登记 DIFF-I18N-01 |
+| BASE-10 | \`DARK_PALETTES\` 在 sonner 与 code-editor 重复定义 | \`apps/desktop-tauri/src/components/ui/sonner.tsx\`、\`apps/desktop-tauri/src/components/ui/code-editor.tsx\` | GPUI theme 模块单一来源，登记 DIFF-THEME-01 |
+| BASE-11 | 工具英文片段比中文多 5 个键 | \`apps/desktop-tauri/src/i18n/locales/tools/*.en.json\` 对 zh 的键差 | i18n codegen 以 zh 为准，缺键走 zh 回退（已登记 I18N-014 待 M3 校正） |
+| BASE-12 | \`IpParser\`、\`ListComparer\` 仍是旧式 \`ConfigSection title\` + label/hint；ListComparer \`SelectTrigger\` 缺 \`h-7\`；ImageConverter 用原生 range/color | \`apps/desktop-tauri/src/tools/IpParser.tsx:250\`、\`apps/desktop-tauri/src/tools/ListComparer.tsx:136\`、\`apps/desktop-tauri/src/tools/ImageConverter.tsx:404/424\` | GPUI 按仓库统一标准（caption 微标签 + h-7）实现，登记 DIFF-UI-01..03 |
 | BASE-13 | \`gpui\` 真实 crate 是 \`gpui-pre 0.3.14\`（经 gpui-kit 0.11.0 传递） | \`gpui-kit-0.11.0/Cargo.toml:275-277\` | API 订正均以 gpui-pre 0.3.14 源码为准 |
 | BASE-14 | \`gpui-component\` 已带 \`theme::color::oklch()\`（OKLab→sRGB） | \`gpui-component-0.11.0/src/theme/color.rs:149\` | 主题 codegen 生成 \`oklch(L,C,H)\` 常量，M0 抽样逐像素核对后再定是否自研换算 |
 `;
