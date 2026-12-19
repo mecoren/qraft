@@ -80,7 +80,11 @@ fun rememberOpenFile(
                             Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                             )
                         if (mode != 0) {
-                            runCatching { resolver.takePersistableUriPermission(document.uri, mode) }
+                            try {
+                                resolver.takePersistableUriPermission(document.uri, mode)
+                            } catch (_: SecurityException) {
+                                // 授权不可持久化时仍可本次读取
+                            }
                         }
                     }
                     val bytes = resolver.openInputStream(document.uri)?.use { readLimited(it, maxBytes) }
@@ -190,7 +194,11 @@ fun rememberSaveDocumentFile(onSaved: (Uri?) -> Unit): (String, String, ByteArra
             Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
         if (mode != 0) {
-            runCatching { context.contentResolver.takePersistableUriPermission(document.uri, mode) }
+            try {
+                context.contentResolver.takePersistableUriPermission(document.uri, mode)
+            } catch (_: SecurityException) {
+                // 授权不可持久化时仍可本次写入
+            }
         }
         scope.launch {
             val ok = withContext(Dispatchers.IO) {

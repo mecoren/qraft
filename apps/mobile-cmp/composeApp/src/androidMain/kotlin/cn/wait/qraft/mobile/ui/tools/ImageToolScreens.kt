@@ -330,7 +330,7 @@ fun ImageConverterToolScreenImpl(strings: Strings) {
                             )
                             val status = when {
                                 result?.error != null -> result.error
-                                exported != null && result != null -> {
+                                exported != null -> {
                                     val dim = result.dim
                                     "${formats[result.format]} · " +
                                         (if (dim != null) "${dim.first}×${dim.second} · " else "") +
@@ -345,7 +345,7 @@ fun ImageConverterToolScreenImpl(strings: Strings) {
                                 color = if (result?.error != null) Linear.Urgent else Linear.Ink2,
                             )
                         }
-                        if (exported != null && result != null) {
+                        if (exported != null) {
                             ActionChip(
                                 text = strings.t("导出", "Export"),
                                 onClick = {

@@ -264,9 +264,9 @@ object JsonRepair {
     }
 
     private fun quoteBareKeys(text: String): String = mapCode(text) { code ->
-        Regex("([,{]\\s*)([A-Za-z_$][A-Za-z0-9_$]*)(\\s*:)").replace(code) { match ->
-            val (prefix, key, suffix) = match.destructured
-            prefix + JsonPrimitive(key).toString() + suffix
+        Regex("(?<![A-Za-z0-9_$])([A-Za-z_$][A-Za-z0-9_$]*)(\\s*:)").replace(code) { match ->
+            val (key, suffix) = match.destructured
+            JsonPrimitive(key).toString() + suffix
         }
     }
 
@@ -436,6 +436,14 @@ object JsonRepair {
                 }
                 TokenKind.Word, TokenKind.Other -> {
                     when (expect()) {
+                        Expect.ObjKeyOrEnd -> {
+                            if (token.kind == TokenKind.Word) {
+                                output.append(text, copiedUntil, token.start)
+                                output.append('"').append(text, token.start, token.end).append('"')
+                                copiedUntil = token.end
+                                setExpect(Expect.ObjColon)
+                            }
+                        }
                         Expect.ObjColon -> {
                             insertBefore(token.start, ": ")
                             colons++

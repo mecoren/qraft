@@ -518,16 +518,20 @@ private fun analyzeFolder(context: Context, uri: Uri, query: String, searchInCon
                 if (query.isNotBlank() && name.contains(query, ignoreCase = true) && hits.size < 100) hits.add(path)
                 if (textFiles < 500 && size in 1..1_048_576 && isTextExtension(ext)) {
                     textFiles++
-                    runCatching {
+                    try {
                         val text = context.contentResolver.openInputStream(child.uri)?.use { it.readBytes() }
-                            ?.decodeToString(throwOnInvalidSequence = false) ?: return@runCatching
-                        lines += text.lines().size
-                        words += Regex("\\S+").findAll(text).count()
-                        if (searchInContent && query.isNotBlank() && contentHits.size < 100) {
-                            FolderContentSearch.find(text, query, 100 - contentHits.size).forEach { hit ->
-                                contentHits.add("$path:${hit.line}: ${hit.text}")
+                            ?.decodeToString(throwOnInvalidSequence = false)
+                        if (text != null) {
+                            lines += text.lines().size
+                            words += Regex("\\S+").findAll(text).count()
+                            if (searchInContent && query.isNotBlank() && contentHits.size < 100) {
+                                FolderContentSearch.find(text, query, 100 - contentHits.size).forEach { hit ->
+                                    contentHits.add("$path:${hit.line}: ${hit.text}")
+                                }
                             }
                         }
+                    } catch (_: Throwable) {
+                        // 单个文件读取失败不阻断目录遍历
                     }
                 }
             }
