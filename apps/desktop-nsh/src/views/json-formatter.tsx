@@ -1,15 +1,23 @@
 //! JSON 格式化器：实时格式化 / 压缩 / 排序 / 多格式转换 / 修复 / 树视图 / JSONPath / 历史。
 
-import { Scroll, Text, View, effect, signal } from "nsh";
+import { Clipboard, Scroll, Text, View, effect, signal } from "nsh";
 import { Input, ResizablePanel, ResizablePanelGroup, Select } from "nsh/base";
 
 import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
 import { copyText } from "../tool-session";
-import { shell } from "../state";
+import { shell, toast } from "../state";
 import { Btn, Icon, SmallField } from "../ui";
 import { ToolHeader } from "../workspace-chrome";
+import {
+  collectExpandablePaths,
+  convertDatesToTimestamps,
+  convertTimestampsToDates,
+  escapeJsonString,
+  expandNestedJson,
+  unescapeJsonString,
+} from "./json-tools";
 
 const SORT_OPTIONS = [
   { value: "none", title: "—" },
@@ -336,6 +344,70 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
   );
   const output = () => outputSig();
   const parsed = () => parseOutput();
+  const escapeInput = () => {
+    const raw = inputSig();
+    if (!raw) return;
+    outputSig.set(escapeJsonString(raw));
+    statsSig.set(null);
+    errorSig.set(null);
+  };
+  const unescapeInput = () => {
+    const raw = inputSig().trim();
+    if (!raw) return;
+    try {
+      outputSig.set(unescapeJsonString(raw));
+      statsSig.set(null);
+      errorSig.set(null);
+    } catch (error) {
+      errorSig.set(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const transformInput = (
+    transform: (value: unknown) => { value: unknown; count: number },
+    emptyMessage: string,
+  ) => {
+    const raw = inputSig().trim();
+    if (!raw) return;
+    try {
+      const outcome = transform(JSON.parse(raw));
+      if (outcome.count === 0) {
+        errorSig.set(emptyMessage);
+        return;
+      }
+      inputSig.set(JSON.stringify(outcome.value, null, 2));
+      errorSig.set(null);
+      toast("success", pick(`已转换 ${outcome.count} 项`, `Converted ${outcome.count} item(s)`));
+    } catch (error) {
+      errorSig.set(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const expandNested = () =>
+    transformInput(expandNestedJson, pick("没有可展开的嵌套 JSON", "No nested JSON to expand"));
+  const convertTimestamps = (direction: "to-date" | "to-timestamp") =>
+    transformInput(
+      direction === "to-date" ? convertTimestampsToDates : convertDatesToTimestamps,
+      direction === "to-date"
+        ? pick("没有可转换的时间戳", "No timestamps to convert")
+        : pick("没有可转换的时间文本", "No date-times to convert"),
+    );
+  const fillFromClipboard = async () => {
+    try {
+      const text = await Clipboard.readText();
+      if (text) inputSig.set(text);
+    } catch (error) {
+      errorSig.set(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const expandTree = () => {
+    const root = parsed();
+    if (root === null) return;
+    const map: Record<string, boolean> = {};
+    collectExpandablePaths(root, "$", map);
+    expandedSig.set(map);
+  };
+  const collapseTree = () => {
+    expandedSig.set({ $: false });
+  };
   return (
     <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
       <ToolHeader entry={props.entry} />
@@ -354,6 +426,48 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
           testID="json-repair"
         >
           <Text class="text-[12px] text-foreground">{pick("修复", "Repair")}</Text>
+        </Btn>
+        <Btn
+          onPress={escapeInput}
+          class="h-7 px-2 rounded-[6px] border border-border hover:bg-accent"
+          testID="json-escape"
+        >
+          <Text class="text-[12px] text-foreground">{pick("转义", "Escape")}</Text>
+        </Btn>
+        <Btn
+          onPress={unescapeInput}
+          class="h-7 px-2 rounded-[6px] border border-border hover:bg-accent"
+          testID="json-unescape"
+        >
+          <Text class="text-[12px] text-foreground">{pick("去转义", "Unescape")}</Text>
+        </Btn>
+        <Btn
+          onPress={expandNested}
+          class="h-7 px-2 rounded-[6px] border border-border hover:bg-accent"
+          testID="json-expand-nested"
+        >
+          <Text class="text-[12px] text-foreground">{pick("展开嵌套", "Expand nested")}</Text>
+        </Btn>
+        <Btn
+          onPress={() => convertTimestamps("to-date")}
+          class="h-7 px-2 rounded-[6px] border border-border hover:bg-accent"
+          testID="json-ts-to-date"
+        >
+          <Text class="text-[12px] text-foreground">{pick("→时间", "→Date")}</Text>
+        </Btn>
+        <Btn
+          onPress={() => convertTimestamps("to-timestamp")}
+          class="h-7 px-2 rounded-[6px] border border-border hover:bg-accent"
+          testID="json-ts-to-timestamp"
+        >
+          <Text class="text-[12px] text-foreground">{pick("→时间戳", "→Timestamp")}</Text>
+        </Btn>
+        <Btn
+          onPress={() => void fillFromClipboard()}
+          class="h-7 px-2 rounded-[6px] border border-border hover:bg-accent"
+          testID="json-paste"
+        >
+          <Text class="text-[12px] text-foreground">{pick("粘贴", "Paste")}</Text>
         </Btn>
         <Btn
           onPress={() => {
@@ -516,6 +630,28 @@ export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
               }}
             </Each>
             <View class="flex-1" />
+            <If when={viewSig() === "tree"}>
+              <Btn
+                variant="action"
+                onPress={expandTree}
+                class="h-[22px] px-1.5"
+                testID="json-tree-expand-all"
+              >
+                <Text class="text-[11px] text-muted-foreground">
+                  {pick("展开全部", "Expand all")}
+                </Text>
+              </Btn>
+              <Btn
+                variant="action"
+                onPress={collapseTree}
+                class="h-[22px] px-1.5"
+                testID="json-tree-collapse-all"
+              >
+                <Text class="text-[11px] text-muted-foreground">
+                  {pick("折叠全部", "Collapse all")}
+                </Text>
+              </Btn>
+            </If>
             <If when={statsSig() !== null}>
               <Text class="text-[11px] font-mono text-muted-foreground" testID="json-stats">
                 {`{${statsSig()?.objects ?? 0}} [${statsSig()?.arrays ?? 0}] k${statsSig()?.keys ?? 0} d${statsSig()?.depth ?? 0}`}

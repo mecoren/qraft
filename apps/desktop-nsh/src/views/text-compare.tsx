@@ -10,8 +10,9 @@ import {
 } from "nsh/base";
 
 import * as api from "../api";
-import { consumeHandoff, handoff } from "../handoff";
+import { consumeHandoffPayload, handoff } from "../handoff";
 import { pick, t } from "../i18n";
+import { toast, toastError } from "../state";
 import { copyText } from "../tool-session";
 import { Btn, Icon } from "../ui";
 import { ToolHeader } from "../workspace-chrome";
@@ -37,6 +38,7 @@ const ignoreWsSig = signal(true);
 const ignoreCaseSig = signal(false);
 const ignoreEolSig = signal(false);
 const layoutSig = signal<"split" | "unified">("split");
+const foldSig = signal(false);
 const diffSig = signal<CompareExtra | null>(null);
 const errorSig = signal<string | null>(null);
 const seqRef = { value: 0 };
@@ -47,6 +49,48 @@ function splitHandoff(text: string): [string, string] {
     return [left ?? "", rest.join("\n---\n")];
   }
   return [text, ""];
+}
+
+/** 单侧打开本地文本文件（与 Tauri 文本比较的逐侧打开文件入口一致）。 */
+async function openCompareFile(side: "left" | "right"): Promise<void> {
+  try {
+    const paths = await api.request<string[]>("files.pick", {
+      title: pick("打开文件", "Open file"),
+      filterName: pick("文本文件", "Text files"),
+      extensions: [],
+      multiple: false,
+    });
+    const path = paths[0];
+    if (!path) return;
+    const file = await api.request<{ content: string }>("files.read_text_encoded", {
+      path,
+      maxBytes: 2 * 1024 * 1024,
+      encoding: "",
+    });
+    if (side === "left") leftSig.set(file.content);
+    else rightSig.set(file.content);
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+/** 把统一补丁导出为 .patch / .diff 文件。 */
+async function exportComparePatch(): Promise<void> {
+  const patch = diffSig()?.text ?? "";
+  if (!patch) return;
+  try {
+    const path = await api.request<string | null>("files.pick_save", {
+      title: pick("导出补丁", "Export patch"),
+      defaultName: "changes.patch",
+      filterName: "Patch",
+      extensions: ["patch", "diff"],
+    });
+    if (!path) return;
+    await api.request("files.write_text", { path, content: patch });
+    toast("success", pick("已导出补丁", "Patch exported"));
+  } catch (error) {
+    toastError(error);
+  }
 }
 
 async function runDiff(): Promise<void> {
@@ -95,11 +139,17 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
     const pending = handoff();
     if (!pending || pending.toolId !== "text_compare") return;
     const timer = setTimeout(() => {
-      const text = consumeHandoff("text_compare");
-      if (text === null) return;
-      const [left, right] = splitHandoff(text);
-      leftSig.set(left);
-      rightSig.set(right);
+      const payload = consumeHandoffPayload("text_compare");
+      if (payload === null) return;
+      if (payload.side === "left") {
+        leftSig.set(payload.text);
+      } else if (payload.side === "right") {
+        rightSig.set(payload.text);
+      } else {
+        const [left, right] = splitHandoff(payload.text);
+        leftSig.set(left);
+        rightSig.set(right);
+      }
     }, 0);
     return () => clearTimeout(timer);
   });
@@ -140,6 +190,15 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
           <Text class="flex-1 text-[12px] font-medium text-foreground">
             {side === "left" ? pick("原始文本 A", "Original A") : pick("修改文本 B", "Modified B")}
           </Text>
+          <Btn
+            variant="action"
+            onPress={() => void openCompareFile(side)}
+            class="h-[22px] px-1.5"
+            testID={`compare-open-${side}`}
+          >
+            <Icon name="folder-open" size={12} />
+            <Text class="text-[11px] text-muted-foreground">{pick("打开", "Open")}</Text>
+          </Btn>
           <Btn
             variant="action"
             onPress={() => setValue("")}
@@ -195,6 +254,12 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
             () => layoutSig.set("unified"),
             "compare-layout-unified",
           )}
+          {toggle(
+            pick("折叠未变", "Fold unchanged"),
+            foldSig(),
+            () => foldSig.set(!foldSig()),
+            "compare-fold",
+          )}
           <Btn
             onPress={() => void diffRef.previousHunk()}
             class="h-6 px-2 rounded-[6px] border border-border hover:bg-accent"
@@ -225,6 +290,15 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
         >
           <Icon name="copy" size={12} />
           <Text class="text-[11px] text-muted-foreground">{pick("复制补丁", "Copy patch")}</Text>
+        </Btn>
+        <Btn
+          variant="action"
+          onPress={() => void exportComparePatch()}
+          class="h-[22px] px-1.5"
+          testID="compare-export-patch"
+        >
+          <Icon name="save" size={12} />
+          <Text class="text-[11px] text-muted-foreground">{pick("导出补丁", "Export patch")}</Text>
         </Btn>
       </View>
       <ResizablePanelGroup
@@ -295,7 +369,8 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
                 language="plaintext"
                 fontSize={12}
                 lineHeight={18}
-                expandAll
+                expandAll={!foldSig()}
+                contextLines={foldSig() ? 3 : undefined}
                 class="flex-1 min-h-0 w-full"
               />
             </View>

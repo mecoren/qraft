@@ -8,6 +8,7 @@ import { pick, t } from "../i18n";
 import { copyText } from "../tool-session";
 import { Btn, Icon, SmallField } from "../ui";
 import { ToolHeader } from "../workspace-chrome";
+import { QUICK_TEMPLATE_IDS, REGEX_TEMPLATES, type RegexTemplate } from "./regex-templates";
 
 interface Range {
   0?: number;
@@ -109,50 +110,23 @@ const FLAGS: Array<{ flag: string; label: string }> = [
   { flag: "R", label: "CRLF" },
 ];
 
-const TEMPLATES: Array<{ id: string; label: string; pattern: string; flags: string; sample: string }> = [
-  {
-    id: "email",
-    label: "Email",
-    pattern: "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
-    flags: "g",
-    sample: "Contact ada@example.com or grace@qraft.dev for access.",
-  },
-  {
-    id: "url",
-    label: "URL",
-    pattern: "https?://[\\w.-]+(?:/[\\w./?%&=+#-]*)?",
-    flags: "g",
-    sample: "Docs: https://qraft.dev/docs and https://nsh.dev",
-  },
-  {
-    id: "ipv4",
-    label: "IPv4",
-    pattern: "\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b",
-    flags: "g",
-    sample: "Gateway 192.168.1.1, DNS 8.8.8.8, port 8080.",
-  },
-  {
-    id: "date",
-    label: "YYYY-MM-DD",
-    pattern: "\\b\\d{4}-\\d{2}-\\d{2}\\b",
-    flags: "g",
-    sample: "Release 2026-12-18, previous 2026-09-14.",
-  },
-  {
-    id: "uuid",
-    label: "UUID",
-    pattern: "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
-    flags: "g",
-    sample: "id=6f1c1a2e-9b1f-4d3c-8a7b-0e2f4a5b6c7d",
-  },
-  {
-    id: "named",
-    label: "Named groups",
-    pattern: "(?P<year>\\d{4})-(?P<month>\\d{2})-(?P<day>\\d{2})",
-    flags: "g",
-    sample: "Date: 2026-12-18",
-  },
-];
+const TEMPLATES = REGEX_TEMPLATES;
+const QUICK_TEMPLATES: RegexTemplate[] = QUICK_TEMPLATE_IDS.map((id) =>
+  REGEX_TEMPLATES.find((item) => item.id === id),
+).filter((item): item is RegexTemplate => item !== undefined);
+const templateOpenSig = signal(false);
+const templateQuerySig = signal("");
+
+/** 按名称 / 表达式 / 分类过滤模板（「更多模板」面板使用）。 */
+function filteredTemplates(): RegexTemplate[] {
+  const query = templateQuerySig().trim().toLowerCase();
+  if (!query) return REGEX_TEMPLATES;
+  return REGEX_TEMPLATES.filter((item) =>
+    `${item.zh} ${item.en} ${item.pattern} ${item.flags} ${item.category}`
+      .toLowerCase()
+      .includes(query),
+  );
+}
 
 const LANGUAGES: Array<{ value: string; title: string }> = [
   { value: "rust", title: "Rust" },
@@ -273,6 +247,7 @@ function applyTemplate(id: string): void {
   patternSig.set(template.pattern);
   flagsSig.set(template.flags);
   testTextSig.set(template.sample);
+  templateOpenSig.set(false);
   void runLive();
 }
 
@@ -310,7 +285,7 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
   return (
     <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
       <ToolHeader entry={props.entry} />
-      <View class="h-10 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-border">
+      <View class="min-h-10 shrink-0 w-full flex-row flex-wrap items-center gap-2 px-3 py-1 border-b border-border">
         <Btn variant="primary" onPress={runButton} class="h-7 px-3" testID="regex-run">
           <Icon name="play" size={14} color="primary-foreground" />
           <Text class="text-[12px] text-primary-foreground">{pick("执行", "Run")}</Text>
@@ -325,21 +300,89 @@ export function RegexLabView(props: { entry: api.CatalogEntry }) {
               : t("就绪")}
         </Text>
         <View class="flex-1" />
-        <Text class="text-[11px] text-muted-foreground">
-          {pick("模板", "Templates")}
-        </Text>
-        <Each of={TEMPLATES} key={(template) => template.id}>
+        <Btn
+          onPress={() => templateOpenSig.set(!templateOpenSig())}
+          classList={{
+            "bg-sidebar-accent border-primary": templateOpenSig(),
+            "border-border": !templateOpenSig(),
+          }}
+          class="h-6 px-2 rounded-[6px] border hover:bg-accent"
+          testID="regex-templates-more"
+        >
+          <Text class="text-[11px] text-ink-2">
+            {`${pick("模板", "Templates")} (${TEMPLATES.length})`}
+          </Text>
+        </Btn>
+        <Each of={QUICK_TEMPLATES} key={(template) => template.id}>
           {(template) => (
             <Btn
               onPress={() => applyTemplate(template().id)}
               class="h-6 px-1.5 rounded-[6px] border border-border hover:bg-accent"
               testID={`regex-template-${template().id}`}
             >
-              <Text class="text-[11px] text-ink-2">{template().label}</Text>
+              <Text class="text-[11px] text-ink-2">{pick(template().zh, template().en)}</Text>
             </Btn>
           )}
         </Each>
       </View>
+      <If when={templateOpenSig()}>
+        <View
+          class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border bg-muted"
+          testID="regex-templates-panel"
+        >
+          <View class="w-full flex-row items-center gap-2">
+            <SmallField
+              value={templateQuerySig()}
+              onChange={templateQuerySig.set}
+              placeholder={pick("搜索模板…", "Search templates…")}
+              class="flex-1"
+              testID="regex-template-search"
+            />
+            <Text class="text-[11px] font-mono text-muted-foreground">
+              {`${filteredTemplates().length}/${TEMPLATES.length}`}
+            </Text>
+            <Btn
+              variant="action"
+              onPress={() => templateOpenSig.set(false)}
+              class="h-[22px] px-1.5"
+              testID="regex-templates-close"
+            >
+              <Icon name="x" size={11} />
+            </Btn>
+          </View>
+          <Scroll class="max-h-[150px] w-full">
+            <View class="w-full flex-col gap-1">
+              <If
+                when={filteredTemplates().length > 0}
+                else={
+                  <Text class="text-[12px] text-muted-foreground px-1 py-2">
+                    {pick("没有匹配的模板。", "No matching templates.")}
+                  </Text>
+                }
+              >
+                <Each of={filteredTemplates()} key={(template) => template.id}>
+                  {(template) => (
+                    <View
+                      class="w-full flex-row items-center gap-2 px-2 py-1 rounded-[6px] hover:bg-accent"
+                      onPress={() => applyTemplate(template().id)}
+                      testID={`regex-template-item-${template().id}`}
+                      accessibilityLabel={pick(template().zh, template().en)}
+                    >
+                      <Text class="w-[170px] shrink-0 text-[12px] text-foreground truncate">
+                        {pick(template().zh, template().en)}
+                      </Text>
+                      <Text class="flex-1 min-w-0 text-[11px] font-mono text-muted-foreground truncate">
+                        {template().pattern}
+                      </Text>
+                      <Text class="shrink-0 text-[11px] font-mono text-ink-3">{template().flags}</Text>
+                    </View>
+                  )}
+                </Each>
+              </If>
+            </View>
+          </Scroll>
+        </View>
+      </If>
       <ResizablePanelGroup
         axis="horizontal"
         class="flex-1 min-h-0 w-full flex-row"
