@@ -62,7 +62,7 @@
 | text_compare | ✅ | LCS 行差异 + 行内词级高亮（CJK 逐字/符号/空白分片）、忽略大小写/空白、仅显示变更行、标准 unified patch（头/hunk/上下文）复制、LazyColumn 全量渲染、后台计算 | 超大文本（DP 单元 >250 万）退化为前后缀对齐后仍输出全部行 |
 | list_comparer | ✅ | 交集/并集/仅 A/仅 B 四模式、出现次数、忽略大小写/首尾空白/排序 | — |
 | duplicate_detector | ✅ | 整行/子串模式（偏移与长度）、保留首次/末次/全部移除、统计不重复项、分组展示、复制与 TSV 导出 | — |
-| markdown_editor | ◐ | 块级预览（标题/列表/引用/代码/表格/任务列表/删除线）、大纲跳转、代码块复制、安全链接、打开/导出 `.md`/导出 HTML | 无 Mermaid/KaTeX 渲染 |
+| markdown_editor | ◐ | 块级预览（标题/列表/引用/代码/表格/任务列表/删除线）、大纲跳转、代码块复制、安全链接、打开/导出 `.md`/导出 HTML；数学公式 `$...$`/`$$...$$`（LaTeX 常用子集 → Unicode 线性排版，含分数/根号/上下标/矩阵/常用符号）；Mermaid 流程图与时序图原生 Canvas 预览（节点形状/箭头/标签/参与者/消息/备注）与 HTML `pre.mermaid` 占位 | 数学为 Unicode 线性排版非 KaTeX 级二维排版；Mermaid 支持 flowchart/sequenceDiagram，其它图表类型回退源码显示 |
 | folder_analyzer | ✅ | SAF 递归统计、文本行/词、文件名搜索与内容搜索（关键词/正则，100 条上限）；单文件检查模式：扩展名分类、魔数嗅探、NUL 二进制判定、BOM/UTF-8/GBK 解码、行/词/字符、SHA-256 与前 30 行预览（口径对齐桌面端 `folder_analyzer/file`） | 单次检查读取上限 64 MiB（与桌面端一致） |
 | text_editor | ✅ | 多标签、语法高亮（JSON/XML/Kotlin/JS/SQL/Markdown/YAML/TOML/自动）、查找替换、打开/另存、持久 URI 与草稿、全高滚动 | 无文件夹树、LSP 与文件历史 |
 | pdf_editor | ◐ | 阅读、翻页、缩放、导出副本；PDF 版本/页数/加密标记与 AcroForm 只读字段 | 无表单填写/批注 |

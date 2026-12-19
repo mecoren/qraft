@@ -36,6 +36,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -47,10 +48,13 @@ import cn.wait.qraft.mobile.core.engines.DuplicateDetector
 import cn.wait.qraft.mobile.core.engines.DuplicateMatchMode
 import cn.wait.qraft.mobile.core.engines.DuplicateResult
 import cn.wait.qraft.mobile.core.engines.ExtractPreset
+import cn.wait.qraft.mobile.core.engines.LatexMath
 import cn.wait.qraft.mobile.core.engines.ListCompareMode
 import cn.wait.qraft.mobile.core.engines.ListComparer
 import cn.wait.qraft.mobile.core.engines.MarkdownEngine
 import cn.wait.qraft.mobile.core.engines.MdBlock
+import cn.wait.qraft.mobile.core.engines.MermaidDiagram
+import cn.wait.qraft.mobile.core.engines.MermaidEngine
 import cn.wait.qraft.mobile.core.engines.TextOp
 import cn.wait.qraft.mobile.core.engines.TextStats
 import cn.wait.qraft.mobile.core.engines.TextWorkspace
@@ -58,6 +62,7 @@ import cn.wait.qraft.mobile.core.engines.UnduplicateMode
 import cn.wait.qraft.mobile.core.engines.applyTextOp
 import cn.wait.qraft.mobile.core.engines.textStats
 import cn.wait.qraft.mobile.ui.components.LinearInput
+import cn.wait.qraft.mobile.ui.components.MermaidDiagramView
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.components.Switch
@@ -699,6 +704,26 @@ private fun MarkdownPreview(markdown: String) {
                         color = Linear.Ink,
                         modifier = Modifier.padding(vertical = 4.dp),
                     )
+                    is MdBlock.Math -> Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                            .clip(Linear.ChipShape)
+                            .background(Linear.Surface2)
+                            .padding(vertical = 10.dp, horizontal = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = LatexMath.render(block.tex),
+                            style = Linear.Title.copy(
+                                fontFamily = FontFamily.Serif,
+                                fontStyle = FontStyle.Italic,
+                                fontSize = 17.sp,
+                                lineHeight = 24.sp,
+                            ),
+                            color = Linear.Ink,
+                        )
+                    }
                     is MdBlock.Quote -> Text(
                         text = MarkdownEngine.annotated(block.text),
                         style = Linear.Subtitle,
@@ -734,31 +759,63 @@ private fun MarkdownPreview(markdown: String) {
                         TableRowCells(block.headers, header = true)
                         block.rows.forEach { row -> TableRowCells(row, header = false) }
                     }
-                    is MdBlock.Code -> Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clip(Linear.ChipShape)
-                            .background(Linear.Surface1),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                block.language.ifEmpty { "code" },
-                                style = Linear.MetaSmall,
-                                color = Linear.Ink3,
-                                modifier = Modifier.weight(1f),
-                            )
-                            CopyAction(block.code)
+                    is MdBlock.Code -> {
+                        val isMermaid = block.language.equals("mermaid", ignoreCase = true)
+                        val mermaidDiagram = if (isMermaid) {
+                            remember(block.code) { MermaidEngine.parse(block.code) }
+                        } else {
+                            null
                         }
-                        Text(
-                            text = block.code,
-                            style = Linear.CodeArea.copy(fontSize = 12.sp, lineHeight = 18.sp),
-                            color = Linear.Ink,
-                            modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp, top = 2.dp),
-                        )
+                        val supported = mermaidDiagram is MermaidDiagram.Flowchart ||
+                            mermaidDiagram is MermaidDiagram.Sequence
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .clip(Linear.ChipShape)
+                                .background(Linear.Surface1),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val label = when {
+                                    supported && mermaidDiagram is MermaidDiagram.Flowchart ->
+                                        tr("mermaid · 流程图", "mermaid · flowchart")
+                                    supported && mermaidDiagram is MermaidDiagram.Sequence ->
+                                        tr("mermaid · 时序图", "mermaid · sequence")
+                                    else -> block.language.ifEmpty { "code" }
+                                }
+                                Text(
+                                    label,
+                                    style = Linear.MetaSmall,
+                                    color = Linear.Ink3,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                CopyAction(block.code)
+                            }
+                            if (mermaidDiagram != null && supported) {
+                                MermaidDiagramView(
+                                    diagram = mermaidDiagram,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                                )
+                            } else {
+                                if (mermaidDiagram is MermaidDiagram.Unsupported && isMermaid) {
+                                    Text(
+                                        text = mermaidDiagram.reason + tr("，显示源码。", "; showing source."),
+                                        style = Linear.Caption,
+                                        color = Linear.Ink3,
+                                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 2.dp),
+                                    )
+                                }
+                                Text(
+                                    text = block.code,
+                                    style = Linear.CodeArea.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                                    color = Linear.Ink,
+                                    modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp, top = 2.dp),
+                                )
+                            }
+                        }
                     }
                     MdBlock.Divider -> Box(
                         Modifier.fillMaxWidth().padding(vertical = 8.dp).height(1.dp).background(Linear.Hairline),
