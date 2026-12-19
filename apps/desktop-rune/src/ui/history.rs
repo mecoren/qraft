@@ -18,10 +18,16 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
 
     let clear = {
         let enabled = !rows.is_empty();
+        let confirming = enabled && app.history_confirm;
+        let label = if confirming {
+            bi(lang, "确认清空", "Confirm clear")
+        } else {
+            bi(lang, "清空历史", "Clear history")
+        };
         let mut button = row()
             .key("history-clear")
             .role("button")
-            .label(bi(lang, "清空历史", "Clear history").to_string())
+            .label(label.to_string())
             .focusable(enabled)
             .press_on_return()
             .h(26.0)
@@ -29,22 +35,37 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             .gap(4.0)
             .px(6.0)
             .radius(6.0)
-            .child(glyph(&icons::Trash2, 14.0, theme.ink_3))
-            .child(
-                rune::text(bi(lang, "清空历史", "Clear history"))
-                    .font(ui::label())
-                    .color(theme.ink_2),
-            );
+            .child(glyph(
+                &icons::Trash2,
+                14.0,
+                if confirming {
+                    theme.destructive
+                } else {
+                    theme.ink_3
+                },
+            ))
+            .child(rune::text(label).font(ui::label()).color(if confirming {
+                theme.destructive
+            } else {
+                theme.ink_2
+            }));
         if enabled {
+            if confirming {
+                button = button.fill(theme.destructive.alpha(0.12));
+            }
             button = button
                 .cursor(rune::Cursor::Pointer)
                 .hover(ui::hover_fill(theme))
                 .press(ui::press_fill(theme))
                 .on_press(|app: &mut QraftApp| {
-                    crate::prefs::clear_history();
-                    app.history_rows.clear();
-                    app.history_selected = 0;
-                    app.history_confirm = false;
+                    if confirm_clear_history(app) {
+                        crate::prefs::clear_history();
+                        app.notify_info(
+                            bi(app.lang, "历史已清空", "History cleared").to_string(),
+                            bi(app.lang, "history.jsonl 已删除", "history.jsonl removed")
+                                .to_string(),
+                        );
+                    }
                 });
         } else {
             button = button.opacity(0.5);
@@ -173,16 +194,19 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                             .color(theme.foreground)
                             .truncate(),
                     )
-                    .child(
-                        rune::text(if record.input_summary.is_empty() {
+                    .child({
+                        let summary = if record.input_summary.is_empty() {
                             bi(lang, "(空输入)", "(empty input)").to_string()
                         } else {
                             record.input_summary.clone()
-                        })
-                        .font(ui::subtitle())
-                        .color(theme.ink_2)
-                        .truncate(),
-                    ),
+                        };
+                        let tooltip = summary.clone();
+                        rune::text(summary)
+                            .font(ui::subtitle())
+                            .color(theme.ink_2)
+                            .truncate()
+                            .help_when_truncated(tooltip)
+                    }),
             )
             .child(
                 rune::text(relative_time(app.lang, record.timestamp))
@@ -194,7 +218,8 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
         } else {
             item = item
                 .hover(ui::hover_fill(theme))
-                .press(ui::press_fill(theme));
+                .press(ui::press_fill(theme))
+                .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0));
         }
         list = list.child(item);
     }
@@ -216,6 +241,20 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                 .child(col().w_full().items_center().child(list))
                 .scroll_bar_styled(ui::scroll_style(kit, theme)),
         )
+}
+
+/// 清空历史的二段确认：首次只武装确认态，再次调用才清空内存列表并返回 `true`。
+/// 调用方在返回 `true` 时负责删除持久化的 history.jsonl 与提示。
+pub fn confirm_clear_history(app: &mut QraftApp) -> bool {
+    if app.history_confirm {
+        app.history_rows.clear();
+        app.history_selected = 0;
+        app.history_confirm = false;
+        true
+    } else {
+        app.history_confirm = true;
+        false
+    }
 }
 
 /// 历史页方向键：Up/Down/Home/End/PageUp/PageDown 移动选中行并把焦点带给该行；
