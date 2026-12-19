@@ -14,7 +14,20 @@
 | V3 转换器补齐 | Cron 6 字段秒级/时区/上次执行与字段标签；JSON-CSV 表头/类型推断/深展平；颜色 CSS 命名色与明暗色阶；IP 整数/十六进制/二进制/IPv4 映射 | 转换器单测全绿；Debug 编译通过 | 2.5h | ✅ |
 | V4 媒体与文档 | 图片转换精确宽度/自定义背景色/批量；PNG 量化抖动；Markdown 文件导入导出 | 图片与 Markdown 单测、Debug 编译通过 | 2.5h | ✅ |
 | V5 体验与性能 | 首页搜索/过滤缓存、占位分支清理、可访问性补强、编译告警收口 | `check.sh` 通过，无私货占位；无新增告警 | 1.5h | ✅ |
-| V6 1.4.0 发布交付 | 版本 1.4.0/5；CHANGELOG 与应用内更新日志双语；README/PARITY/PERF/RELEASE/PLAN 同步；签名 APK/AAB；模拟器走查 | `check.sh` ×2、`release.sh`、`verify-release.sh` ×2、模拟器安装启动通过 | 2h | ⬜ |
+| V6 1.4.0 发布交付 | 版本 1.4.0/5；CHANGELOG 与应用内更新日志双语；README/PARITY/PERF/RELEASE/PLAN 同步；签名 APK/AAB；模拟器走查 | `check.sh` ×2、`release.sh`、`verify-release.sh` ×2、模拟器安装启动通过 | 2h | ✅ |
+
+### 1.4.0 交付结论（2026-12-20）
+
+- 111 项单测（`--rerun-tasks` 全量）通过；`check.sh` ×2 通过（含 48 个目录 id 对标与脚本语法）。
+- 新增 `JsonRepair`、`JsonTreePanel`、35 项文本处理操作、查找替换/提取/词频、列表比对四模式与计数、
+  重复检测子串/三种去重/TSV 导出、Cron 秒级/21 时区/上次执行、JSON-CSV 表头/推断/深展平、148 个 CSS 命名色与色阶、
+  IP 整数/HEX/二进制/PTR/映射、图片精确宽度/自定义背景/批量、PNG Floyd–Steinberg 抖动、Markdown 文件读写。
+- `release.sh` 产出签名 `Qraft-1.4.0-universal.apk`（2,465,182 B，SHA-256 `fdd1f0c3…`）与
+  `Qraft-1.4.0.aab`（5,671,867 B，SHA-256 `cb089db9…`），`verify-release.sh` ×2 通过。
+- 模拟器（Pixel_10_Pro_XL / API 37，540×1170 / 240dpi）安装 release 包完成首页、搜索、JSON 格式化/树视图、
+  Cron 6 字段校验与解析、设置/关于/更新日志主路径走查；性能采样见 `docs/PERF.md`（冷启动中位数 3348 ms，
+  首页 PSS 29.6 MiB）。
+- 边界：仓库无 Flutter 工程，无法做 1:1 像素或同机 A/B；仅 Android 目标；13 个工具仍为 ◐（详见 `PARITY.md`）。
 
 ### 1.4.0 验收 Oracle
 

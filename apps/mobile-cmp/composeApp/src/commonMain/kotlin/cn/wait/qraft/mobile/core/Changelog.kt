@@ -10,6 +10,18 @@ data class ChangelogEntry(
 /** 应用内更新日志，与 `apps/mobile-cmp/CHANGELOG.md` 同源维护，中英文成对。 */
 val APP_CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.4.0",
+        date = "2026-12-20",
+        summary = LText("JSON 工作台、文本与转换器深度补齐及图片批量增强", "JSON workbench, text/converter depth and batch image enhancements"),
+        changes = listOf(
+            LText("JSON 支持显式修复（围栏/注释/单引号/裸键/缺逗号冒号/括号/NDJSON）、可折叠树视图与 6 种键排序模式", "JSON adds explicit repair (fences/comments/single quotes/bare keys/missing separators/brackets/NDJSON), a collapsible tree view and 6 key-sort modes"),
+            LText("文本处理扩展至 35 项操作，并新增查找替换、预设提取与词频统计；列表比对支持四模式与计数；重复检测支持子串、三种去重与 TSV 导出", "Text processing expands to 35 operations plus find/replace, preset extraction and word frequency; list comparison adds four modes with counts; duplicate detection adds substring, three dedupe modes and TSV export"),
+            LText("Cron 支持秒级六字段、时区与上次执行；JSON-CSV 支持表头/类型推断/深展平；颜色支持 148 个 CSS 命名色与明暗色阶；IP 增加整数/HEX/二进制/PTR/映射地址", "Cron supports 6-field seconds, time zones and previous runs; JSON-CSV adds header/inference/deep flatten; colors add 148 CSS names and shade scales; IP adds integer/hex/binary/PTR/mapped address"),
+            LText("图片转换支持精确宽度、自定义背景与批量队列；PNG 量化支持 Floyd–Steinberg 抖动；Markdown 支持打开与导出文件", "Image converter adds exact width, custom backgrounds and batch queue; PNG quantization adds Floyd–Steinberg dithering; Markdown opens and exports files"),
+            LText("搜索索引预计算与首页过滤缓存，补齐可访问性语义并清理占位分支；单元测试 83 → 111 项", "Precomputed search index and cached home filters, accessibility semantics and no placeholder branch; unit tests 83 → 111"),
+        ),
+    ),
+    ChangelogEntry(
         version = "1.3.0",
         date = "2026-12-19",
         summary = LText("密钥证书、编辑器、图像与 Office 质量收口", "Key/certificate, editor, image and Office quality closure"),

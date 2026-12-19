@@ -1,6 +1,6 @@
 # Qraft Mobile ↔ 能力矩阵
 
-> 版本：1.3.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称）
+> 版本：1.4.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称）
 > 状态：✅ 完整 · ◐ 可用（有明确差异）· 每行给出证据位置。
 > 基线说明：仓库内无 Flutter 工程，移动端对标基线取桌面端工具目录与交互语义，视觉取
 > Salt Player / SaltUI 列表美学（SaltUI 主题/卡片 + Miuix 原生控件动效）。
@@ -24,7 +24,7 @@
 | --- | --- | --- | --- |
 | regex_tester | ◐ | 匹配、捕获组、替换、i/m/s flag；后台执行与 200 条展示上限 | JVM 正则语义，缺扩展 flag、调试器与代码生成 |
 | xml_xsd_tester | ✅ | JAXP 安全校验 | 不加载外部 DTD/Schema |
-| json_formatter | ◐ | 格式化/压缩/键排序/TypeScript（对齐/可选/联合/特殊键）/JSONPath（切片/过滤/通配/递归） | 不含多格式嗅探、修复、树视图与 JMESPath |
+| json_formatter | ◐ | 格式化/压缩/6 种键排序/TypeScript（对齐/可选/联合/特殊键）/JSONPath（切片/过滤/通配/递归）/显式修复（围栏/注释/单引号/裸键/缺分隔符/未闭合括号/NDJSON）与可折叠树视图 | 不含多格式嗅探与 JMESPath |
 | sql_formatter | ◐ | 词法感知缩进、关键字大写、注释保留、函数参数与比较运算符规范化 | 启发式，不保证方言全覆盖 |
 | xml_formatter | ✅ | 格式化/压缩；minify 保留文本空白、注释与 CDATA | 固定 2 空格缩进与有限属性布局选项 |
 | yaml_formatter | ◐ | 缩进规范化、块标量平移、注释保留、安全压缩 | 非完整 YAML AST |
@@ -49,8 +49,8 @@
 | 工具 | 状态 | 移动端实现 | 差异 |
 | --- | --- | --- | --- |
 | color_blindness_simulator | ✅ | 四种色觉模拟、预览、导出 | — |
-| image_converter | ◐ | EXIF 方向校正、PNG/JPEG/WebP（无损/有损）、100/75/50% 尺寸、质量档位、JPEG 白底、后台编码 | 不含批量转换与任意精确宽度 |
-| png_compressor | ◐ | 自适应滤波 + Deflate 9 无损重编码（RGB/RGBA，≤4096px）与 3-3-2 量化，后台执行；展示前后体积与尺寸 | 非 OxiPNG/pngquant 等价，无抖动与自定义调色板 |
+| image_converter | ✅ | EXIF 方向校正、PNG/JPEG/WebP（无损/有损）、100/75/50% 或精确宽度、质量档位、JPEG/WebP 自定义背景、批量队列逐项导出、后台编码 | 不含 ZIP 打包导出 |
+| png_compressor | ◐ | 自适应滤波 + Deflate 9 无损重编码（RGB/RGBA，≤4096px）、3-3-2 量化与 Floyd–Steinberg 抖动（`PngOptimizer`），后台执行；展示前后体积与尺寸 | 非 OxiPNG/pngquant 等价，无自定义调色板 |
 | image_metadata | ◐ | PNG chunk / JPEG EXIF（相机、镜头、曝光、GPS/海拔/UTC）/ GIF / WebP / BMP，含 EXIF 方向解析与截断防护 | EXIF 字段子集（MakerNotes 等未解析） |
 | video_to_gif | ✅ | 片段起始/时长、FPS/宽度、252 色 6×7×6 调色板、帧位图即时回收、纯本地编码 | — |
 
@@ -58,11 +58,11 @@
 
 | 工具 | 状态 | 移动端实现 | 差异 |
 | --- | --- | --- | --- |
-| json_minifier（文本处理） | ◐ | 18 种操作 + 7 项统计、URL 选项、后台计算 | 少于桌面端 33 种操作与扩展/提取工具 |
+| json_minifier（文本处理） | ✅ | 35 项操作（命名风格/自然排序/全角半角/URL 整链/CRLF 等）+ 7 项统计、查找替换（正则与 `$1`）、URL/邮箱/IP/日期/引号提取、词频；后台计算 | 桌面端部分扩展操作不在移动端列表 |
 | text_compare | ◐ | LCS 行差异、忽略大小写/空白、统一补丁复制、后台计算 | 仅行级比较、展示上限 300 行，大文本退化前后缀对齐 |
-| list_comparer | ◐ | 交集/差集/并集、忽略大小写/首尾空白/排序 | 无交集/并集单模式切换与计数显示选项 |
-| duplicate_detector | ◐ | 分组统计、保留首/末次、去重输出、前 50 分组展示 | 无子串重复模式与 TSV 导出 |
-| markdown_editor | ◐ | 块级预览（标题/列表/引用/代码/表格/任务列表/删除线）、大纲跳转、代码块复制、安全链接与 HTML 导出 | 无 Mermaid/KaTeX/文件导入导出 |
+| list_comparer | ✅ | 交集/并集/仅 A/仅 B 四模式、出现次数、忽略大小写/首尾空白/排序 | — |
+| duplicate_detector | ✅ | 整行/子串模式（偏移与长度）、保留首次/末次/全部移除、统计不重复项、分组展示、复制与 TSV 导出 | — |
+| markdown_editor | ◐ | 块级预览（标题/列表/引用/代码/表格/任务列表/删除线）、大纲跳转、代码块复制、安全链接、打开/导出 `.md`/导出 HTML | 无 Mermaid/KaTeX 渲染 |
 | folder_analyzer | ◐ | SAF 递归统计、文本行/词、文件名与内容搜索（100 条上限） | 无单文件解析与原位正则搜索 |
 | text_editor | ✅ | 多标签、语法高亮（JSON/XML/Kotlin/JS/SQL/Markdown/YAML/TOML/自动）、查找替换、打开/另存、持久 URI 与草稿、全高滚动 | 无文件夹树、LSP 与文件历史 |
 | pdf_editor | ◐ | 阅读、翻页、缩放、导出副本；PDF 版本/页数/加密标记与 AcroForm 只读字段 | 无表单填写/批注 |
@@ -72,28 +72,29 @@
 
 | 工具 | 状态 | 移动端实现 | 差异 |
 | --- | --- | --- | --- |
-| cron_parser | ◐ | 5 字段、列表/范围/步进、`@daily`/`@hourly` 等宏、下次执行 | 不含 6 字段秒级、时区选择与上次执行 |
+| cron_parser | ✅ | 5/6 字段（含秒级）、21 个时区、上次/下次执行、`@daily`/`@hourly` 等宏、字段标签与跳步搜索 | — |
 | ipv4_subnet_calculator | ✅ | IP/CIDR 与掩码形式、网络/掩码/广播/主机范围/类别 | — |
-| json_csv_converter | ◐ | RFC 4180、引号转义、逗号/分号/Tab/竖线 | 无表头/类型推断开关与深展平 |
-| ip_parser | ◐ | IPv4/IPv6、CIDR、压缩形式；完全离线 | 不含归属地查询（不申请网络权限） |
+| json_csv_converter | ✅ | RFC 4180、引号转义、逗号/分号/Tab/竖线、表头开关、类型推断、深展平 | — |
+| ip_parser | ◐ | IPv4/IPv6、CIDR、压缩形式、整数/十六进制/二进制/PTR、IPv4 映射地址与 IPv6 作用域；完全离线 | 不含归属地查询（不申请网络权限） |
 | timestamp_converter | ✅ | 自动秒/毫秒/微秒/纳秒、六时区、ISO 与可读格式 | 时区列表少于桌面端 |
 | number_base_converter | ✅ | 2–36 任意精度、逗号/下划线分隔、前缀 | 无位宽补码选项 |
 | json_array_table | ✅ | 表格预览、TSV/CSV | — |
-| color_converter | ◐ | HEX/RGB/HSL/HSV/CMYK 与 CSS 空格语法解析、输出 | 不含 CSS 颜色名与明暗色阶 |
+| color_converter | ✅ | HEX/RGB/HSL/HSV/CMYK、CSS 空格语法、148 个 CSS 命名色与名称反查、11 阶明暗色阶 | — |
 
-## 审计结论（2026-12-19，1.3.0）
+## 审计结论（2026-12-20，1.4.0）
 
-- 46/46 工具均有可运行实现，无占位页；目录 id/分类/双语名称与桌面端一致。
-- 83 项单元测试全绿，覆盖目录契约、状态持久化、PDF 检查、格式器/Markdown、GIF/SVG、PNG 编码往返、
-  文件夹内容检索、EXIF/GPS/方向、PKCS#1/EC SEC1/加密私钥/证书扩展、语法高亮、图像截断、Office 多表/表格/备注、
-  AES WebCrypto 互通、JSONPath、Cron、OTP、Timestamp、IPv4 与更新日志版本同步等关键边界。
-- 1.3.0 将 `certificate_decoder`、`public_key_decoder`、`aes_crypto`、`text_editor` 等提升为完整实现；
-  仍保留 19 个工具标记 ◐，差异均记录在上表；后续版本优先补齐：PDF 表单填写/批注、Office 分页渲染、
-  Markdown 公式/图表、SQL/YAML/TOML 完整 AST、PNG 优化算法等价度与批量处理。
+- 46/46 工具均有可运行实现，无占位页；目录 id/分类/双语名称与桌面端一致（`check-parity.sh` 48 个 id 含 settings/extensions）。
+- 111 项单元测试全绿，新增 `JsonWorkspaceTest`、`TextWorkspaceTest`、`ConverterUpgradeTest`、`MediaUpgradeTest`、
+  `SearchAndEdgeTest` 共 28 项，覆盖 JSON 修复/树/排序、35 项文本处理、列表比对、重复检测子串/TSV、
+  Cron 秒级/时区、JSON-CSV 表头/推断/深展平、CSS 命名色、IP 整数/PTR、图片批量/精确宽度/抖动、Markdown 文件流等。
+- 1.4.0 将 `json_formatter`（修复/树/排序）、`json_minifier`（文本处理）、`list_comparer`、`duplicate_detector`、
+  `cron_parser`、`json_csv_converter`、`color_converter`、`image_converter` 提升为完整能力；
+  仍保留 13 个工具标记 ◐（regex/json/sql/yaml/toml/png_compressor/image_metadata/text_compare/markdown/
+  folder_analyzer/pdf/office/ip_parser），差异均记录在上表。
 - 交互骨架（首页、搜索、分类、收藏、最近、设置、关于、更新日志、深色模式、返回栈）与桌面端信息架构一致；
-  主题/卡片使用 SaltUI，控件使用 Miuix 原生动效，自绘图标受限于"仅 Miuix 与 SaltUI 两套 UI 库"约束。
-- 交互与性能：主题切换不重建内容树；搜索保留底栏；清空/恢复操作需确认；格式化、比较、正则、哈希、Cron 等重计算
-  在后台线程防抖执行；图片解码/转换/压缩与 Office/PDF 解析均在 IO/Default 线程。
+  主题/卡片使用 SaltUI，控件使用 Miuix 原生动效，自绘图标受限于“仅 Miuix 与 SaltUI 两套 UI 库”约束。
+- 交互与性能：主题切换不重建内容树；搜索保留底栏；清空/恢复操作需确认；搜索索引启动预计算、首页过滤按输入缓存；
+  格式化、比较、正则、哈希、Cron 等重计算在后台线程防抖执行；图片解码/转换/压缩与 Office/PDF 解析均在 IO/Default 线程。
 - 发版门禁：`scripts/check.sh`（单测 + Debug + TODO + 目录对标 + 脚本语法）、`scripts/release.sh`、
   `scripts/verify-release.sh`（含 CHANGELOG/RELEASE_NOTES/release-manifest 校验），
   `scripts/check-parity.sh` 校验 48 个目录 id 与桌面端一致且全部有实现入口；CI
