@@ -1163,6 +1163,60 @@ fn welcome_tool_grid_lays_out_two_columns_on_desktop() {
 }
 
 #[test]
+fn settings_tools_render_single_scroll_two_column_grid() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-tools-layout-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        state.open_overlay(app::Overlay::Settings);
+        state.settings_section = app::SettingsSection::Tools;
+    });
+    runtime.frame(0.0);
+
+    let elements = runtime.elements();
+    for key in [
+        "settings-favorites",
+        "settings-favorites-empty",
+        "settings-recents",
+        "settings-import",
+        "settings-editor",
+        "settings-all-tools",
+    ] {
+        assert!(
+            elements.iter().any(|el| el.key.as_deref() == Some(key)),
+            "settings tools missing {key}"
+        );
+    }
+    let tools: Vec<_> = elements
+        .iter()
+        .filter(|el| {
+            el.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("settings-tool-"))
+        })
+        .collect();
+    assert_eq!(tools.len(), catalog::TOOL_COUNT, "all tools must render");
+    let has_two_columns = tools.iter().any(|left| {
+        tools.iter().any(|right| {
+            left.key != right.key
+                && (left.rect[1] - right.rect[1]).abs() < 1.0
+                && (left.rect[0] - right.rect[0]).abs() > 40.0
+        })
+    });
+    assert!(has_two_columns, "all tools should flow in two columns");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn settings_theme_shows_linear_tokens_without_palette_grid() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-theme-grid-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

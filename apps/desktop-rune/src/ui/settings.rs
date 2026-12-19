@@ -696,24 +696,49 @@ fn setting_row(
 }
 
 fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &mut Vec<El>) -> El {
+    let favorite_count = app
+        .prefs
+        .favorites
+        .iter()
+        .filter(|id| catalog::by_id(id).is_some())
+        .count();
+    let recent_entries: Vec<_> = app
+        .prefs
+        .recents
+        .iter()
+        .filter_map(|id| catalog::by_id(id))
+        .take(10)
+        .collect();
+
     let mut favorites = col().w_full().gap(4.0);
-    if app.prefs.favorites.is_empty() {
+    if favorite_count == 0 {
         favorites = favorites.child(
-            rune::text(bi(
-                lang,
-                "还没有收藏。在工具页点击标题栏的星标即可收藏。",
-                "No favorites yet. Use the star beside each tool below to add one.",
-            ))
-            .font(ui::small())
-            .color(theme.muted_foreground),
+            col()
+                .key("settings-favorites-empty")
+                .w_full()
+                .radius(8.0)
+                .fill(theme.muted.alpha(0.35))
+                .padding(10.0)
+                .child(
+                    rune::text(bi(
+                        lang,
+                        "还没有收藏。在工具页点击标题栏的星标，或从下方「所有工具」添加。",
+                        "No favorites yet. Use the star in a tool header, or add one from All tools below.",
+                    ))
+                    .font(ui::small())
+                    .color(theme.muted_foreground)
+                    .wrap(),
+                ),
         );
     }
     for tool_id in &app.prefs.favorites {
         let Some(entry) = catalog::by_id(tool_id) else {
             continue;
         };
+        let name = catalog::name(entry, lang).to_string();
         favorites = favorites.child(
             row()
+                .key(format!("settings-favorite-{}", entry.id))
                 .w_full()
                 .h(32.0)
                 .items_center()
@@ -724,10 +749,12 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                 .border(1.0, theme.border)
                 .child(glyph(&icons::Star, 13.0, theme.primary))
                 .child(
-                    rune::text(catalog::name(entry, lang).to_string())
+                    rune::text(name.clone())
                         .font(ui::body())
                         .color(theme.foreground)
-                        .grow(1.0),
+                        .grow(1.0)
+                        .truncate()
+                        .help_when_truncated(name),
                 )
                 .child(
                     rune::el()
@@ -739,8 +766,9 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                         .size(22.0, 22.0)
                         .center()
                         .radius(6.0)
-                        .hover(theme.foreground.alpha(0.08))
-                        .press(theme.foreground.alpha(0.14))
+                        .hover(ui::hover_fill(theme))
+                        .press(ui::press_fill(theme))
+                        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
                         .help(bi(lang, "取消收藏", "Remove favorite"))
                         .on_press(move |app: &mut QraftApp| app.toggle_favorite(entry.id))
                         .child(glyph(&icons::X, 12.0, theme.muted_foreground)),
@@ -748,13 +776,60 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
         );
     }
 
-    let mut all_tools = col().w_full().gap(2.0);
+    let mut recents = col().w_full().gap(2.0);
+    if recent_entries.is_empty() {
+        recents = recents.child(
+            rune::text(bi(
+                lang,
+                "暂无最近使用记录。打开任一工具后会显示在这里。",
+                "No recent tools yet. Open a tool and it will appear here.",
+            ))
+            .font(ui::small())
+            .color(theme.muted_foreground)
+            .wrap(),
+        );
+    }
+    let recent_count = recent_entries.len();
+    for entry in recent_entries {
+        let label = catalog::name(entry, lang).to_string();
+        recents = recents.child(
+            row()
+                .key(format!("settings-recent-{}", entry.id))
+                .role("button")
+                .label(label.clone())
+                .focusable(true)
+                .press_on_return()
+                .w_full()
+                .h(28.0)
+                .items_center()
+                .gap(8.0)
+                .px(8.0)
+                .radius(6.0)
+                .hover(ui::hover_fill(theme))
+                .press(ui::press_fill(theme))
+                .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+                .cursor(rune::Cursor::Pointer)
+                .on_press(move |app: &mut QraftApp| app.open_tool(entry.id))
+                .child(glyph(catalog::icon(entry), 12.0, theme.muted_foreground))
+                .child(
+                    rune::text(label)
+                        .font(ui::small())
+                        .color(theme.foreground)
+                        .truncate(),
+                ),
+        );
+    }
+
+    let mut all_tools = col().w_full().equal_columns(2).gap(4.0);
     for entry in catalog::tools() {
         let favorite = app.prefs.is_favorite(entry.id);
+        let name = catalog::name(entry, lang).to_string();
         all_tools = all_tools.child(
             row()
+                .key(format!("settings-tool-{}", entry.id))
                 .w_full()
                 .h(30.0)
+                .min_w(0.0)
                 .items_center()
                 .gap(8.0)
                 .px(8.0)
@@ -762,11 +837,12 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                 .hover(theme.foreground.alpha(0.03))
                 .child(glyph(catalog::icon(entry), 14.0, theme.muted_foreground))
                 .child(
-                    rune::text(catalog::name(entry, lang).to_string())
+                    rune::text(name.clone())
                         .font(ui::small())
                         .color(theme.foreground)
                         .grow(1.0)
-                        .truncate(),
+                        .truncate()
+                        .help_when_truncated(name),
                 )
                 .child(
                     rune::el()
@@ -793,8 +869,9 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                         .size(24.0, 24.0)
                         .center()
                         .radius(6.0)
-                        .hover(theme.foreground.alpha(0.08))
-                        .press(theme.foreground.alpha(0.14))
+                        .hover(ui::hover_fill(theme))
+                        .press(ui::press_fill(theme))
+                        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
                         .on_press(move |app: &mut QraftApp| app.toggle_favorite(entry.id))
                         .child(glyph(
                             &icons::Star,
@@ -806,33 +883,6 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                             },
                         )),
                 ),
-        );
-    }
-
-    let mut recents = col().w_full().gap(2.0);
-    for tool_id in app.prefs.recents.iter().take(10) {
-        let Some(entry) = catalog::by_id(tool_id) else {
-            continue;
-        };
-        let label = catalog::name(entry, lang).to_string();
-        recents = recents.child(
-            row()
-                .key(format!("settings-recent-{}", entry.id))
-                .role("button")
-                .label(label.clone())
-                .focusable(true)
-                .press_on_return()
-                .w_full()
-                .h(28.0)
-                .items_center()
-                .gap(8.0)
-                .px(8.0)
-                .radius(6.0)
-                .hover(theme.foreground.alpha(0.04))
-                .cursor(rune::Cursor::Pointer)
-                .on_press(move |app: &mut QraftApp| app.open_tool(entry.id))
-                .child(glyph(&icons::Clock, 12.0, theme.muted_foreground))
-                .child(rune::text(label).font(ui::small()).color(theme.foreground)),
         );
     }
 
@@ -850,53 +900,38 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
         ))
         .child(
             col()
+                .key("settings-favorites")
                 .w_full()
                 .gap(8.0)
-                .child(
-                    rune::text(bi(lang, "收藏", "Favorites"))
-                        .font(ui::label())
-                        .color(theme.foreground),
-                )
+                .child(tool_group_heading(
+                    bi(lang, "收藏", "Favorites"),
+                    Some(favorite_count),
+                    theme,
+                ))
                 .child(favorites),
         )
         .child(
             col()
+                .key("settings-recents")
                 .w_full()
                 .gap(8.0)
-                .child(
-                    rune::text(bi(lang, "所有工具", "All tools"))
-                        .font(ui::label())
-                        .color(theme.foreground),
-                )
-                .child(
-                    col()
-                        .w_full()
-                        .h(260.0)
-                        .scroll(ScrollSpec::default())
-                        .child(all_tools)
-                        .scroll_bar_styled(ui::scroll_style(kit, theme)),
-                ),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(8.0)
-                .child(
-                    rune::text(bi(lang, "最近使用", "Recent"))
-                        .font(ui::label())
-                        .color(theme.foreground),
-                )
+                .child(tool_group_heading(
+                    bi(lang, "最近使用", "Recent"),
+                    Some(recent_count),
+                    theme,
+                ))
                 .child(recents),
         )
         .child(
             col()
+                .key("settings-import")
                 .w_full()
                 .gap(8.0)
-                .child(
-                    rune::text(bi(lang, "跨壳导入", "Cross-shell import"))
-                        .font(ui::label())
-                        .color(theme.foreground),
-                )
+                .child(tool_group_heading(
+                    bi(lang, "跨壳导入", "Cross-shell import"),
+                    None,
+                    theme,
+                ))
                 .child(setting_row(
                     bi(lang, "从 Tauri/GPUI 导入", "Import from Tauri/GPUI"),
                     "只读旧数据，合并收藏、最近使用与主题；不改写 Tauri/GPUI 文件",
@@ -918,6 +953,7 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                         .press_on_return()
                         .h(26.0)
                         .items_center()
+                        .gap(6.0)
                         .px(8.0)
                         .radius(6.0)
                         .fill(if app.import_confirm {
@@ -926,8 +962,17 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                             theme.muted
                         })
                         .border(1.0, theme.border)
-                        .hover(theme.foreground.alpha(0.05))
-                        .press(theme.foreground.alpha(0.1))
+                        .hover(if app.import_confirm {
+                            theme.primary.alpha(0.2)
+                        } else {
+                            ui::hover_fill(theme)
+                        })
+                        .press(if app.import_confirm {
+                            theme.primary.alpha(0.28)
+                        } else {
+                            ui::press_fill(theme)
+                        })
+                        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
                         .cursor(rune::Cursor::Pointer)
                         .on_press(|app: &mut QraftApp| {
                             if app.import_confirm {
@@ -936,6 +981,15 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                                 app.import_confirm = true;
                             }
                         })
+                        .child(glyph(
+                            &icons::Download,
+                            12.0,
+                            if app.import_confirm {
+                                theme.primary
+                            } else {
+                                theme.muted_foreground
+                            },
+                        ))
                         .child(
                             rune::text(if app.import_confirm {
                                 bi(lang, "再次点击确认导入", "Click again to import")
@@ -953,13 +1007,14 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
         )
         .child(
             col()
+                .key("settings-editor")
                 .w_full()
                 .gap(8.0)
-                .child(
-                    rune::text(bi(lang, "文本编辑器", "Text editor"))
-                        .font(ui::label())
-                        .color(theme.foreground),
-                )
+                .child(tool_group_heading(
+                    bi(lang, "文本编辑器", "Text editor"),
+                    None,
+                    theme,
+                ))
                 .child(setting_row(
                     bi(lang, "行号", "Line numbers"),
                     "在源码左侧显示行号槽",
@@ -1061,6 +1116,51 @@ fn tools_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang, layers: &
                     },
                 )),
         )
+        .child(
+            col()
+                .key("settings-all-tools")
+                .w_full()
+                .gap(8.0)
+                .child(tool_group_heading(
+                    bi(lang, "所有工具", "All tools"),
+                    Some(catalog::TOOL_COUNT),
+                    theme,
+                ))
+                .child(
+                    rune::text(bi(
+                        lang,
+                        "点击星标收藏；工具按分类顺序左右排列，随设置面板一起滚动。",
+                        "Use the star to favorite; tools flow in two columns with the settings scroll.",
+                    ))
+                    .font(ui::small())
+                    .color(theme.muted_foreground),
+                )
+                .child(all_tools),
+        )
+}
+
+fn tool_group_heading(label: &str, count: Option<usize>, theme: &Theme) -> El {
+    row()
+        .items_center()
+        .gap(6.0)
+        .child(
+            rune::text(label.to_string())
+                .font(ui::label())
+                .color(theme.foreground),
+        )
+        .child(count.map_or_else(rune::el, |count| {
+            rune::el()
+                .h(18.0)
+                .px(5.0)
+                .center()
+                .radius(5.0)
+                .fill(theme.surface_2)
+                .child(
+                    rune::text(count.to_string())
+                        .font(ui::small_medium())
+                        .color(theme.ink_3),
+                )
+        }))
 }
 
 fn shortcuts_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
@@ -1123,13 +1223,17 @@ fn shortcuts_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El
                     .key(format!("shortcut-reset-{action}"))
                     .role("button")
                     .label(bi(lang, "恢复默认", "Reset").to_string())
+                    .help(bi(lang, "恢复默认快捷键", "Reset shortcut"))
                     .focusable(true)
                     .press_on_return()
                     .h(24.0)
                     .px(8.0)
                     .center()
                     .radius(6.0)
-                    .hover(theme.foreground.alpha(0.06))
+                    .hover(ui::hover_fill(theme))
+                    .press(ui::press_fill(theme))
+                    .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+                    .cursor(rune::Cursor::Pointer)
                     .on_press(move |app: &mut QraftApp| {
                         app.prefs.reset_shortcut(action);
                         app.prefs.save();
