@@ -1217,6 +1217,34 @@ fn settings_tools_render_single_scroll_two_column_grid() {
 }
 
 #[test]
+fn extensions_page_renders_fixed_header_and_cards() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-extensions-ui-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(|state, _| state.open_page(app::Page::Extensions));
+    runtime.frame(0.0);
+    for key in [
+        "extensions-page",
+        "extensions-header",
+        "extensions-scroll",
+        "extensions-builtin",
+        "extensions-third-party",
+    ] {
+        assert!(runtime.find(key).is_some(), "extensions page missing {key}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn settings_theme_shows_linear_tokens_without_palette_grid() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-theme-grid-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
