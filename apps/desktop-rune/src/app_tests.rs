@@ -64,6 +64,49 @@ fn overlays_render() {
 }
 
 #[test]
+fn narrow_window_overlays_stay_below_titlebar() {
+    let dir =
+        std::env::temp_dir().join(format!("qraft-rune-overlay-narrow-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (800.0, 600.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    for (overlay, key) in [
+        (app::Overlay::Settings, "settings"),
+        (app::Overlay::About, "about"),
+        (app::Overlay::Palette, "palette"),
+        (app::Overlay::Search, "search"),
+    ] {
+        runtime.update(move |state, _| state.open_overlay(overlay));
+        runtime.frame(0.0);
+        let elements = runtime.elements();
+        let surface = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("overlay surface {key} missing"));
+        let rect = surface.rect;
+        assert!(
+            rect[1] >= crate::ui::TITLEBAR_HEIGHT - 0.5,
+            "{key} should start below the titlebar: {rect:?}"
+        );
+        assert!(
+            rect[1] + rect[3] <= 600.5 && rect[0] >= 0.0 && rect[0] + rect[2] <= 800.5,
+            "{key} should stay inside the narrow window: {rect:?}"
+        );
+        runtime.update(|state, _| state.close_overlay());
+        runtime.frame(0.0);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn sidebar_context_menu_renders() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-menu-tests-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
