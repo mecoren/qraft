@@ -51,7 +51,7 @@
 | color_blindness_simulator | ✅ | 四种色觉模拟、预览、导出 | — |
 | image_converter | ✅ | EXIF 方向校正、PNG/JPEG/WebP（无损/有损）、100/75/50% 或精确宽度、质量档位、JPEG/WebP 自定义背景、批量队列逐项导出与 ZIP 打包导出、后台编码 | — |
 | png_compressor | ◐ | 自适应滤波 + Deflate 9 无损重编码（RGB/RGBA，≤4096px）、256 色（3-3-2）/64 色（2-2-2）量化与 Floyd–Steinberg 抖动（`PngOptimizer`），后台执行；展示前后体积与尺寸 | 非 OxiPNG/pngquant 等价，无自定义调色板 |
-| image_metadata | ◐ | PNG chunk / JPEG EXIF（相机、镜头、曝光、GPS/海拔/UTC）/ GIF / WebP / BMP，含 EXIF 方向解析与截断防护 | EXIF 字段子集（MakerNotes 等未解析） |
+| image_metadata | ✅ | PNG chunk/pHYs/tEXt/zTXt/iTXt/eXIf、JPEG JFIF/SOF/EXIF（厂商、机型、方向、曝光/光圈/ISO/焦距、ExifVersion、DateTime、GPS/海拔/UTC）/COM、WebP VP8/VP8L/VP8X/EXIF/ANMF、GIF 色表/帧数/透明/隔行/循环/注释、BMP 压缩/方向；截断防护与有界读取 | 不解析厂商 MakerNotes 私有段（与桌面端一致） |
 | video_to_gif | ✅ | 片段起始/时长、FPS/宽度、252 色 6×7×6 调色板、帧位图即时回收、纯本地编码 | — |
 
 ## 文本与编辑器
