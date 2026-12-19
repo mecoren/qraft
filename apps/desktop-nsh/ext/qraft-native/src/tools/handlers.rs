@@ -865,7 +865,21 @@ fn video_extra(output: &str, params: Params<'_>) -> Value {
         "bytes": bytes,
         "elapsedMs": elapsed,
         "firstLine": output.lines().next().unwrap_or(""),
+        "base64": video_preview_base64(param(params, "output", "qraft-output.gif")),
+        "mime": "image/gif",
     })
+}
+
+/// 读取刚生成的 GIF 为 base64（≤16MB）供 TSX 预览与另存；超限或读取失败返回 null。
+fn video_preview_base64(output_path: &str) -> Value {
+    use base64::Engine as _;
+    let Ok(bytes) = std::fs::read(output_path) else {
+        return Value::Null;
+    };
+    if bytes.is_empty() || bytes.len() > 16 * 1024 * 1024 {
+        return Value::Null;
+    }
+    json!(base64::engine::general_purpose::STANDARD.encode(&bytes))
 }
 
 /* ------------------------------- 比对 / 转换 ------------------------------- */

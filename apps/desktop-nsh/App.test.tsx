@@ -44,9 +44,9 @@ test("sidebar expands categories and opens tools", async () => {
   await app.press("id:sidebar-category-encoder");
   await app.waitFor("id:sidebar-tool-base64_codec");
   await app.press("id:sidebar-tool-gzip_codec");
-  await app.waitFor("id:tool-run");
-  expect(app.shows("id:tool-input")).toBe(true);
-  expect(app.shows("id:tool-output")).toBe(true);
+  await app.waitFor("id:gzip-input");
+  expect(app.shows("id:gzip-input")).toBe(true);
+  expect(app.shows("id:gzip-output")).toBe(true);
   // 折叠回初始态：测试共用隔离 preferences 文件，避免展开的分类把后续用例的分类行挤出可视区。
   await app.press("id:sidebar-category-encoder");
   await app.waitUntil(() => !app.shows("id:sidebar-tool-base64_codec"));
@@ -574,6 +574,70 @@ test("media views qrcode, image tools and metadata work", async () => {
   await app.press("id:img-sample");
   await app.waitFor("id:img-meta-base");
   expect(app.texts().some((text) => text.includes("GIF") || text.includes("PNG"))).toBe(true);
+});
+
+test("codec and media views aes, basic auth, gzip, html, ipv4 and video work", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+
+  await openPaletteTool(app, "AES", "aes_crypto");
+  await app.waitFor("id:aes-input");
+  await app.type("id:aes-input", "hello aes");
+  await app.type("id:aes-key", "secret-key");
+  await app.waitUntil(() => (app.value("id:aes-output") ?? "").length >= 20);
+  const cipher = app.value("id:aes-output") ?? "";
+  await app.clear("id:aes-input");
+  await app.press("id:dir-decrypt");
+  await app.type("id:aes-input", cipher);
+  await app.waitUntil(() => (app.value("id:aes-output") ?? "") === "hello aes");
+  await app.clear("id:aes-key");
+  await app.type("id:aes-key", "wrong-key");
+  await app.waitFor("id:aes-error");
+
+  await openPaletteTool(app, "Basic Auth", "basic_auth_generator");
+  await app.waitFor("id:auth-user");
+  await app.type("id:auth-user", "ada");
+  await app.type("id:auth-password", "s3cret");
+  await app.waitUntil(() => (app.value("id:auth-output") ?? "").startsWith("Basic "));
+  await app.press("id:dir-decode");
+  await app.waitFor("id:auth-encoded-input");
+  await app.type("id:auth-encoded-input", "YWRhOnMzY3JldA==");
+  await app.waitUntil(() => app.texts().includes("ada") && app.texts().includes("s3cret"));
+  await app.clear("id:auth-encoded-input");
+  await app.type("id:auth-encoded-input", "!!!");
+  await app.waitFor("id:auth-decode-error");
+
+  await openPaletteTool(app, "GZip", "gzip_codec");
+  await app.waitFor("id:gzip-input");
+  await app.type("id:gzip-input", "hello gzip");
+  await app.waitUntil(() => (app.value("id:gzip-output") ?? "").length > 0);
+  await app.waitFor("id:gzip-ratio");
+  const gz = app.value("id:gzip-output") ?? "";
+  await app.clear("id:gzip-input");
+  await app.press("id:dir-decompress");
+  await app.type("id:gzip-input", gz);
+  await app.waitUntil(() => (app.value("id:gzip-output") ?? "") === "hello gzip");
+
+  await openPaletteTool(app, "HTML文本", "html_codec");
+  await app.waitFor("id:html-input");
+  await app.type("id:html-input", "<b>&</b>");
+  await app.waitUntil(() => (app.value("id:html-output") ?? "").includes("&lt;b&gt;"));
+  await app.press("id:dir-decode");
+  await app.clear("id:html-input");
+  await app.type("id:html-input", "&lt;b&gt;");
+  await app.waitUntil(() => (app.value("id:html-output") ?? "") === "<b>");
+
+  await openPaletteTool(app, "IPv4", "ipv4_subnet_calculator");
+  await app.waitFor("id:subnet-input");
+  await app.type("id:subnet-input", "192.168.1.10/24");
+  await app.waitUntil(() => app.texts().includes("255.255.255.0"));
+  await app.waitFor("id:subnet-split");
+  await app.waitFor("id:subnet-split-count");
+
+  await openPaletteTool(app, "视频转", "video_to_gif");
+  await app.waitFor("id:vtg-input");
+  await app.press("id:vtg-sample");
+  await app.waitUntil(() => app.shows("id:vtg-result-info"));
+  await app.waitFor("id:vtg-preview");
 });
 
 test("formatter views xml, yaml, toml and sql format with stats and errors", async () => {

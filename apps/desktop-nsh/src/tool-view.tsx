@@ -48,6 +48,8 @@ import {
   UlidGeneratorView,
   UuidGeneratorView,
 } from "./views/generators";
+import { AesCryptoView, BasicAuthView, GzipView, HtmlView } from "./views/codec-tools";
+import { Ipv4SubnetView, VideoToGifView } from "./views/network-media";
 import {
   DuplicateView,
   FolderAnalyzerView,
@@ -124,6 +126,18 @@ export function ToolView(props: { toolId: string }) {
       return <LoremIpsumView entry={entry} />;
     case "hmac_generator":
       return <HmacGeneratorView entry={entry} />;
+    case "aes_crypto":
+      return <AesCryptoView entry={entry} />;
+    case "basic_auth_generator":
+      return <BasicAuthView entry={entry} />;
+    case "gzip_codec":
+      return <GzipView entry={entry} />;
+    case "html_codec":
+      return <HtmlView entry={entry} />;
+    case "ipv4_subnet_calculator":
+      return <Ipv4SubnetView entry={entry} />;
+    case "video_to_gif":
+      return <VideoToGifView entry={entry} />;
     case "timestamp_converter":
       return <TimestampView entry={entry} />;
     case "color_converter":
