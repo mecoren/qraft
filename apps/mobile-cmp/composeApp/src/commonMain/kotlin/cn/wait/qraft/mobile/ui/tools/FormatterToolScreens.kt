@@ -106,7 +106,7 @@ fun JsonFormatterToolScreen() {
             }
         }
         if (mode == 3) {
-            LabeledField(tr("JSONPath", "JSONPath"), query, { query = it }, "$.items[0].name")
+            LabeledField(tr("JSONPath / JMESPath", "JSONPath / JMESPath"), query, { query = it }, "items[0].name 或 $.items[0].name")
         }
     }
     EditorPanel(
@@ -148,6 +148,18 @@ fun JsonFormatterToolScreen() {
         Spacer(Modifier.height(10.dp))
         if (repairOk) InfoCard(message) else ErrorCard(message)
     }
+    val sniffed = remember(input, mode) {
+        if (mode == 0 && input.isNotBlank()) JsonTools.sniffFormat(input) else "json"
+    }
+    if (mode == 0 && sniffed != "json" && sniffed != "empty") {
+        Spacer(Modifier.height(10.dp))
+        InfoCard(
+            strings.t(
+                "输入看起来是 $sniffed 格式；JSON 格式化仅接受严格 JSON，可先转换为 JSON 或使用「修复 JSON」。",
+                "Input looks like $sniffed; JSON formatting accepts strict JSON only. Convert it or use Repair JSON first.",
+            ),
+        )
+    }
     Spacer(Modifier.height(12.dp))
     if (mode == 4) {
         val tree = treeResult
@@ -174,9 +186,11 @@ fun JsonFormatterToolScreen() {
 fun SqlFormatterToolScreen() {
     var uppercase by remember { mutableStateOf(false) }
     var indent by remember { mutableStateOf(0) }
+    var dialect by remember { mutableStateOf(0) }
     var input by remember { mutableStateOf("") }
-    val output = rememberComputation(70, input, uppercase, indent) {
-        runCatching { SqlFormatter.format(input, uppercase, if (indent == 0) 2 else 4) }
+    val dialects = listOf("standard", "mysql", "postgres")
+    val output = rememberComputation(70, input, uppercase, indent, dialect) {
+        runCatching { SqlFormatter.format(input, uppercase, if (indent == 0) 2 else 4, dialects[dialect]) }
     }
     ToolConfig {
         ConfigLine(tr("选项", "Options")) {
@@ -184,6 +198,9 @@ fun SqlFormatterToolScreen() {
         }
         ConfigLine(tr("缩进", "Indent")) {
             OptionChips(listOf("2", "4"), indent, onSelect = { indent = it })
+        }
+        ConfigLine(tr("方言", "Dialect")) {
+            OptionChips(listOf(tr("标准", "Standard"), "MySQL", "PostgreSQL"), dialect, onSelect = { dialect = it })
         }
     }
     EditorPanel(

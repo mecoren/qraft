@@ -2,12 +2,16 @@ package cn.wait.qraft.mobile
 
 import cn.wait.qraft.mobile.core.engines.Base32
 import cn.wait.qraft.mobile.core.engines.Base64Codec
+import cn.wait.qraft.mobile.core.engines.FolderContentSearch
 import cn.wait.qraft.mobile.core.engines.HtmlCodec
+import cn.wait.qraft.mobile.core.engines.JsonTools
 import cn.wait.qraft.mobile.core.engines.JwtEngine
 import cn.wait.qraft.mobile.core.engines.NumberBaseConverter
 import cn.wait.qraft.mobile.core.engines.OtpEngine
+import cn.wait.qraft.mobile.core.engines.PngOptimizer
 import cn.wait.qraft.mobile.core.engines.RegexCodegen
 import cn.wait.qraft.mobile.core.engines.RegexSupport
+import cn.wait.qraft.mobile.core.engines.SqlFormatter
 import cn.wait.qraft.mobile.core.engines.TimestampEngine
 import cn.wait.qraft.mobile.core.engines.bytesToHex
 import cn.wait.qraft.mobile.core.engines.hmacFormatted
@@ -141,6 +145,64 @@ class CapabilityUpgradeTest {
         assertTrue(zones.any { it.first == "UTC-8" })
         assertTrue(zones.any { it.first == "UTC+12" })
         assertEquals(zones.size, zones.map { it.first }.distinct().size)
+    }
+
+    @Test
+    fun folderContentSearchSupportsRegexAndRejectsInvalidPattern() {
+        val text = "alpha 123\nBeta 456\nqraft-789"
+        val hits = FolderContentSearch.find(text, "\\d{3}", regex = true)
+        assertEquals(listOf(1, 2, 3), hits.map { it.line })
+        assertEquals(listOf(2), FolderContentSearch.find(text, "^beta", regex = true).map { it.line })
+        assertTrue(runCatching { FolderContentSearch.find(text, "(", regex = true) }.isFailure)
+    }
+
+    @Test
+    fun jsonQueryAcceptsJmesPathStyleAndSniffsFormats() {
+        val root = JsonTools.parse("""{"items":[{"name":"a"},{"name":"b"}]}""")
+        assertEquals(
+            JsonTools.query(root, "$.items[*].name"),
+            JsonTools.query(root, "items[*].name"),
+        )
+        assertEquals(listOf("\"b\""), JsonTools.query(root, "items[1].name").map { it.toString() })
+        assertEquals("$.a[0]", JsonTools.normalizeQuery("a[0]"))
+        assertEquals("$[0]", JsonTools.normalizeQuery("[0]"))
+        assertTrue(runCatching { JsonTools.query(root, "  ") }.isFailure)
+
+        assertEquals("json", JsonTools.sniffFormat("{\"a\":1}"))
+        assertEquals("ndjson", JsonTools.sniffFormat("{\"a\":1}\n{\"b\":2}"))
+        assertEquals("xml", JsonTools.sniffFormat("<root><a/></root>"))
+        assertEquals("csv", JsonTools.sniffFormat("a,b\n1,2"))
+        assertEquals("tsv", JsonTools.sniffFormat("a\tb\n1\t2"))
+        assertEquals("toml", JsonTools.sniffFormat("[server]\nport = 8080"))
+        assertEquals("yaml", JsonTools.sniffFormat("name: qraft\nitems:\n  - a"))
+        assertEquals("empty", JsonTools.sniffFormat("   "))
+    }
+
+    @Test
+    fun sqlFormatterUsesDialectKeywordSets() {
+        val mysql = SqlFormatter.format("select sql_calc_found_rows id from t limit 1", true, 2, "mysql")
+        assertTrue(mysql.contains("SQL_CALC_FOUND_ROWS"))
+        val postgres = SqlFormatter.format("select id from t returning id", true, 2, "postgres")
+        assertTrue(postgres.contains("RETURNING"))
+        val standard = SqlFormatter.format("select id from t returning id", true, 2, "standard")
+        assertFalse(standard.contains("RETURNING"))
+        assertTrue(standard.lowercase().contains("returning"))
+    }
+
+    @Test
+    fun pngOptimizerQuantizesTo64ColorProfileAndPreservesAlpha() {
+        val pixels = intArrayOf(0xFF123456.toInt(), 0x8010F080.toInt(), 0x00ABCDEF.toInt())
+        val q256 = PngOptimizer.quantize(pixels, 3, 1, dither = false, profile = 0)
+        val q64 = PngOptimizer.quantize(pixels, 3, 1, dither = false, profile = 1)
+        assertEquals(0xFF000000.toInt(), q256[0] and -0x1000000)
+        assertEquals(0xFF000000.toInt(), q64[0] and -0x1000000)
+        assertEquals(0x80000000.toInt(), q64[1] and -0x10000000)
+        for (c in listOf(q64[0], q64[1], q64[2])) {
+            assertTrue(((c shr 16) and 0xFF) % 0x55 == 0)
+            assertTrue(((c shr 8) and 0xFF) % 0x55 == 0)
+            assertTrue((c and 0xFF) % 0x55 == 0)
+        }
+        assertTrue(runCatching { PngOptimizer.quantize(pixels, 3, 1, false, 2) }.isFailure)
     }
 
     private fun generateEcKeyPair() = KeyPairGenerator.getInstance("EC").apply {
