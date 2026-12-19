@@ -12,12 +12,11 @@
 | 目录一致性 | ✅ 一致 |
 | 能力矩阵版本头 | > 版本：1.5.0 · 46 个工具（与 `apps/desktop-tauri/src/lib/tool-catalog.ts` 同 id / 同分类 / 同双语名称） |
 | 能力矩阵工具行 | 46 |
-| ✅ 完整 | 38 |
-| ◐ 可用（有明确差异） | 8 |
+| ✅ 完整 | 39 |
+| ◐ 可用（有明确差异） | 7 |
 
 ### 保留差异工具
 
-- json_formatter
 - yaml_formatter
 - toml_formatter
 - png_compressor
@@ -30,7 +29,7 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 单元测试方法数 (@Test) | 144 |
+| 单元测试方法数 (@Test) | 152 |
 | 当前版本更新日志条目 | ✅ 已包含 [1.5.0] |
 | 发布产物 | 由 `scripts/release.sh` 生成于 `release/v<version>/`（git 忽略，不入库），`verify-release.sh` 校验 |
 

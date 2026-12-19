@@ -17,9 +17,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.LocalStrings
 import cn.wait.qraft.mobile.core.Strings
+import cn.wait.qraft.mobile.core.engines.JsonCsvEngine
+import cn.wait.qraft.mobile.core.engines.JsonFormatConverters
 import cn.wait.qraft.mobile.core.engines.JsonRepair
 import cn.wait.qraft.mobile.core.engines.JsonSortMode
 import cn.wait.qraft.mobile.core.engines.JsonTools
+import cn.wait.qraft.mobile.core.engines.JmespathEngine
 import cn.wait.qraft.mobile.core.engines.SqlFormatter
 import cn.wait.qraft.mobile.core.engines.TomlFormatter
 import cn.wait.qraft.mobile.core.engines.XmlFormatter
@@ -51,9 +54,20 @@ fun JsonFormatterToolScreen() {
     var indent by remember { mutableStateOf(0) }
     var sortMode by remember { mutableStateOf(0) }
     var query by remember { mutableStateOf("$") }
+    var queryEngine by remember { mutableStateOf(0) }
+    var convertFormat by remember { mutableStateOf(0) }
     var input by remember { mutableStateOf("") }
     var repairMessage by remember { mutableStateOf<String?>(null) }
     var repairOk by remember { mutableStateOf(true) }
+    val convertFormats = listOf(
+        "YAML",
+        "XML",
+        "TOML",
+        "JSON5",
+        "Properties",
+        strings.t("URL 参数", "URL params"),
+        "CSV",
+    )
     val sortModes = listOf(
         strings.t("默认", "Default"),
         "A→Z",
@@ -62,7 +76,16 @@ fun JsonFormatterToolScreen() {
         "Hex",
         strings.t("逆序", "Reverse"),
     )
-    val result = rememberComputation(70, input, mode, indent, sortMode, query) {
+    val result = rememberComputation(
+        70,
+        input,
+        mode,
+        indent,
+        sortMode,
+        query,
+        queryEngine,
+        convertFormat,
+    ) {
         runCatching {
             if (input.isBlank()) {
                 ""
@@ -76,7 +99,23 @@ fun JsonFormatterToolScreen() {
                 2 -> JsonTools.toTypeScript(input)
                 3 -> {
                     val root = JsonTools.parse(input)
-                    JsonTools.query(root, query).joinToString("\n\n") { it.toString() }
+                    if (queryEngine == 0) {
+                        JsonTools.query(root, query).joinToString("\n\n") { it.toString() }
+                    } else {
+                        JmespathEngine.searchString(root, query)
+                    }
+                }
+                5 -> {
+                    val root = JsonTools.parse(input)
+                    when (convertFormat) {
+                        0 -> JsonFormatConverters.toYaml(root)
+                        1 -> JsonFormatConverters.toXml(root)
+                        2 -> JsonFormatConverters.toToml(root)
+                        3 -> JsonFormatConverters.toJson5(root)
+                        4 -> JsonFormatConverters.toProperties(root)
+                        5 -> JsonFormatConverters.toUrlParams(root)
+                        else -> JsonCsvEngine.jsonToCsv(input)
+                    }
                 }
                 else -> ""
             }
@@ -92,8 +131,9 @@ fun JsonFormatterToolScreen() {
                     tr("格式化", "Format"),
                     tr("压缩", "Minify"),
                     "TypeScript",
-                    "JSONPath",
+                    "查询",
                     tr("树视图", "Tree"),
+                    tr("转换", "Convert"),
                 ),
                 selectedIndex = mode,
                 onSelect = { mode = it },
@@ -108,7 +148,31 @@ fun JsonFormatterToolScreen() {
             }
         }
         if (mode == 3) {
-            LabeledField(tr("JSONPath / JMESPath", "JSONPath / JMESPath"), query, { query = it }, "items[0].name 或 $.items[0].name")
+            ConfigLine(tr("引擎", "Engine")) {
+                OptionChips(
+                    options = listOf("JSONPath", "JMESPath"),
+                    selectedIndex = queryEngine,
+                    onSelect = { next ->
+                        if (next != queryEngine) query = if (next == 1) "@" else "$"
+                        queryEngine = next
+                    },
+                )
+            }
+            LabeledField(
+                label = if (queryEngine == 0) "JSONPath" else "JMESPath",
+                value = query,
+                onValueChange = { query = it },
+                placeholder = if (queryEngine == 0) {
+                    "items[0].name 或 $.items[0].name"
+                } else {
+                    "items[?price < `10`].name"
+                },
+            )
+        }
+        if (mode == 5) {
+            ConfigLine(tr("目标格式", "Target format")) {
+                OptionChips(convertFormats, convertFormat, onSelect = { convertFormat = it })
+            }
         }
     }
     EditorPanel(
@@ -173,8 +237,13 @@ fun JsonFormatterToolScreen() {
         }
     } else {
         val output = result?.getOrNull().orEmpty()
+        val outputTitle = when (mode) {
+            3 -> if (queryEngine == 0) "JSONPath" else "JMESPath"
+            5 -> "${convertFormats[convertFormat]} · ${tr("转换结果", "Converted")}"
+            else -> tr("结果", "Result")
+        }
         EditorPanel(
-            title = tr("结果", "Result"),
+            title = outputTitle,
             value = output,
             onValueChange = {},
             readOnly = true,
