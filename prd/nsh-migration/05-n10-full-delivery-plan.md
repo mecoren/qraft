@@ -114,8 +114,16 @@ nsh 上游与 Tauri（Monaco/pdf.js/WebView2）结构差异导致无法等价的
 - 每个独立批次使用独立分支（`nsh/n10-<topic>`），完成后合入 `main` 并删除/保留由惯例决定。
 - 最终 N10.9 全量验证后回填文档与账本，工作区干净，`main == origin/main`。
 
-## 7. N10 执行结果（执行中回填）
+## 7. N10 执行结果（2026-12-20 回填）
 
 | 节点 | 结果 | 验证读数 |
 | --- | --- | --- |
-| N10.0 | （回填） | （回填） |
+| N10.0 | 基线核对、`nsh 0.10.1` 版本判定、计划与账本落盘；建 `nsh/n10-full-delivery` | 提交 `d7b10b9a` 合并入 `main`；基线 ext 260 / `nsh test` 283 / parity 11/11 |
+| N10.1 | 格式化/校验 5 工具专用视图（XML/YAML/TOML/SQL/XSD：配置栏、双编辑器分栏、统计、错误行定位、XSD 问题行） | 提交 `dd762258` → merge `02f49ae6`；`nsh check` 0；`nsh test` 绿 |
+| N10.2 | 生成器 6 工具专用视图（UUID/ULID/NanoID/Password 强度熵/Lorem/HMAC 掩码算法） | 提交 `aab7ebd0` → merge `e071d0a5`；`nsh check` 0；`nsh test` 绿 |
+| N10.3 | 编解码/转换/媒体 6 工具专用视图（AES/Basic Auth/GZip/HTML/IPv4 子网/Video→GIF）；后端补 `video_preview_base64`、formatter extra、XSD extra | 提交 `06834e25` → merge `71598bb8`；ext 263 passed；`nsh test` 绿 |
+| N10.4 | Markdown `RichEditor` WYSIWYG（StarterKit/TableKit/markdown/search，防抖回写、工具栏/大纲/front matter/导出）；文本比较与编辑器对比统一 `DiffView` | 提交 `da8345c9` → merge `71598bb8`；WYSIWYG 与 DiffView 用例通过 |
+| N10.5 | 编辑器 >2MB 大文件流式行窗口只读查看（扫描进度/取消、虚拟行、跳转、搜索、复制行）+ 本地文件历史快照/对比/恢复/清空二段确认 | 提交 `731f2bc6` → merge `71598bb8`；Rust 大文件/历史单测 + TSX 用例通过 |
+| N10.6 | 编辑器目录树（懒加载/展开持久化/新建/重命名/删除/定位/复制路径）、位置历史、命名风格、全量快捷键接线、标题栏 File/View 菜单、标签栏拖拽排序（`PanResponder`） | 提交 `74ac078b` → merge `e4d69fed`；`nsh check` 0；`nsh test` 绿 |
+| N10.7–N10.8 | `nsh/updater` 更新链路、历史页 `List` 虚拟化、文件夹分析 Rust 后台流式进度/取消、图片批量另存目录、5 套色板对齐、0.10.1 原语采纳与布局/动效优化；Markdown 预览标题栏 `wrap` 修复裁切 | 提交 `2f10e190` → merge `00347185` → 同步远端 merge `129a8575`；`nsh test` **294 passed**（Rust 263 + TSX 31） |
+| N10.9 | SBOM（CycloneDX 1.5，465 组件）/ `nsh update-manifest` `latest.json` / 资产校验扩展 / release workflow `RELEASE_BASE_URL` / parity 12/12 / 文档与账本回填 / 全量门禁 / release 打包与真窗冒烟 | 最终笔：TSX 605.1 KB + bytecode 677.7 KB（454 ms）增量打包；`Qraft.exe` 81,089,024 B（77.33 MiB）；便携 zip 32,712,270 B（31.20 MiB）SHA256 `586858d8…f6848`；更新归档 33,853,342 B；`latest.json` + `latest-nsh.json` + SBOM 生成、资产校验 PASS；`nsh-perf.ps1 -Rounds 3` 中位 **419.5 ms / 85.35 MB / 0%** `BUDGET_OK`；释放包 5 路由真窗截图核对；ext 263 / `nsh test` 294×2 / `nsh check` 0 / parity 12/12 / 根 workspace 与 Tauri 薄壳门禁全绿；Tauri 前端全量 2221/2222（已知 SearchDialog flaky，隔离 27/27） |

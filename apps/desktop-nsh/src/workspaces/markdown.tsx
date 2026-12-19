@@ -1512,7 +1512,7 @@ function PreviewPanel(props: { doc: () => MdDoc }) {
       class="flex-1 min-h-0 min-w-0 h-full w-full flex-col"
       style={{ backgroundColor: palette().background }}
     >
-      <PanelHeader title={t("预览")}>
+      <PanelHeader title={t("预览")} wrap>
         <ActionButton
           label={pick("复制富文本", "Copy rich text")}
           icon="copy"

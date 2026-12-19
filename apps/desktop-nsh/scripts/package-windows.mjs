@@ -10,6 +10,8 @@
  *   <out-dir>/Qraft/                         应用目录（Qraft.exe + nsh/ 运行时/包 + SBOM）
  *   <out-dir>/Qraft-NSH-<ver>-Windows-x64.zip（便携包）
  *   <out-dir>/qraft-nsh-sbom.cdx.json         CycloneDX 1.5 依赖清单
+ *   <out-dir>/Qraft-<ver>-windows-x86_64.zip  nsh package 更新归档（nsh/updater 用）
+ *   <out-dir>/latest.json                     nsh/updater 更新清单（`nsh update-manifest`）
  *   <out-dir>/latest-nsh.json
  *   <out-dir>/SHA256SUMS.txt
  */
@@ -83,11 +85,40 @@ const ps = [
 ].join('; ');
 execFileSync('powershell', ['-NoProfile', '-Command', ps], { stdio: 'inherit' });
 
-const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
-const zipSha = sha(zipOut);
 const baseUrl =
   process.env.RELEASE_BASE_URL?.trim() ||
   `https://github.com/mecoren/qraft/releases/download/v${version}`;
+
+const updateArchiveName = `Qraft-${version}-windows-x86_64.zip`;
+const updateSource = join(dirname(packageDir), updateArchiveName);
+if (!existsSync(updateSource)) {
+  console.error(
+    `缺少 nsh 更新归档：${updateSource}\n` +
+      '先运行：cd apps/desktop-nsh && nsh package --target windows --out .nsh/out（nsh.json 已配置 updater）',
+  );
+  process.exit(1);
+}
+const updateArchiveOut = join(outDir, updateArchiveName);
+if (resolve(updateSource) !== resolve(updateArchiveOut)) cpSync(updateSource, updateArchiveOut);
+
+execFileSync(
+  'nsh',
+  [
+    'update-manifest',
+    '--entry',
+    appRoot,
+    '--out',
+    outDir,
+    '--base-url',
+    baseUrl.replace(/\/$/, ''),
+    updateArchiveOut,
+  ],
+  { cwd: appRoot, stdio: 'inherit' },
+);
+const latestJsonPath = join(outDir, 'latest.json');
+
+const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+const zipSha = sha(zipOut);
 const manifest = {
   version,
   notes: 'desktop-nsh: Native Shell 0.10.1 (TSX shell + Rust nshm), release build.',
@@ -103,7 +134,15 @@ const manifestPath = join(outDir, 'latest-nsh.json');
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
 
 const exeOut = join(portableDir, 'Qraft.exe');
-const assets = [exeOut, join(portableDir, 'nsh/app.json'), zipOut, manifestPath, sbomPath];
+const assets = [
+  exeOut,
+  join(portableDir, 'nsh/app.json'),
+  zipOut,
+  updateArchiveOut,
+  latestJsonPath,
+  manifestPath,
+  sbomPath,
+];
 const sums = assets.map((file) => `${sha(file)}  ${relativeToOut(file)}`).join('\n');
 writeFileSync(join(outDir, 'SHA256SUMS.txt'), `${sums}\n`);
 
@@ -118,5 +157,6 @@ console.log(`app:      ${portableDir}`);
 console.log(`exe:      ${exeOut} (${statSync(exeOut).size} bytes)`);
 console.log(`zip:      ${zipOut} (${statSync(zipOut).size} bytes)`);
 console.log(`manifest: ${manifestPath}`);
+console.log(`nsh manifest: ${latestJsonPath}`);
 console.log(`sha256:   ${zipSha}`);
 console.log(`files:    ${assets.map((file) => basename(file)).join(', ')}`);
