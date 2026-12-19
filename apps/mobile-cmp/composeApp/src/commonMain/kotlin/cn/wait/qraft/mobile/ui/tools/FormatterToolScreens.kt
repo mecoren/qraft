@@ -383,9 +383,25 @@ fun YamlFormatterToolScreen() {
 @Composable
 fun TomlFormatterToolScreen() {
     var minify by remember { mutableStateOf(false) }
+    var indent by remember { mutableStateOf(0) }
+    var alignEntries by remember { mutableStateOf(false) }
+    var reorderKeys by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
-    val output = rememberComputation(70, input, minify) {
-        runCatching { if (input.isBlank()) "" else if (minify) TomlFormatter.minify(input) else TomlFormatter.format(input) }
+    val output = rememberComputation(70, input, minify, indent, alignEntries, reorderKeys) {
+        runCatching {
+            if (input.isBlank()) {
+                ""
+            } else if (minify) {
+                TomlFormatter.minify(input)
+            } else {
+                TomlFormatter.format(
+                    input,
+                    if (indent == 0) 2 else 4,
+                    alignEntries = alignEntries,
+                    reorderKeys = reorderKeys,
+                )
+            }
+        }
     }
     ToolConfig {
         ConfigLine(tr("模式", "Mode")) {
@@ -394,6 +410,17 @@ fun TomlFormatterToolScreen() {
                 selectedIndex = if (minify) 1 else 0,
                 onSelect = { minify = it == 1 },
             )
+        }
+        if (!minify) {
+            ConfigLine(tr("缩进", "Indent")) {
+                OptionChips(listOf("2", "4"), indent, onSelect = { indent = it })
+            }
+            ConfigLine(tr("选项", "Options")) {
+                Column {
+                    ToggleLine(tr("等号对齐", "Align entries"), alignEntries) { alignEntries = it }
+                    ToggleLine(tr("键排序", "Reorder keys"), reorderKeys) { reorderKeys = it }
+                }
+            }
         }
     }
     EditorPanel(
