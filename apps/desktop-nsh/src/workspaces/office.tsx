@@ -5,11 +5,12 @@ import { Clipboard, Scroll, Text, View, signal } from "nsh";
 
 import * as api from "../api";
 import type { CatalogEntry, OfficeDataDto, OfficeTabPayload } from "../api";
-import { t } from "../i18n";
+import { pick, t } from "../i18n";
 import { toast, toastError } from "../state";
 import { Btn, Icon, SmallField } from "../ui";
 import {
   ActionButton,
+  CloseConfirmBar,
   StatusBar,
   TabStrip,
   ToolHeader,
@@ -36,9 +37,10 @@ export interface OfficeTab {
 interface OfficeState {
   tabs: OfficeTab[];
   active: number | null;
+  closeConfirm: number | null;
 }
 
-export const officeState = signal<OfficeState>({ tabs: [], active: null });
+export const officeState = signal<OfficeState>({ tabs: [], active: null, closeConfirm: null });
 
 function patch(p: Partial<OfficeState>): void {
   officeState.set({ ...officeState(), ...p });
@@ -139,11 +141,24 @@ export async function openOfficeDialog(): Promise<void> {
 }
 
 function closeOfficeTab(id: number): void {
+  const tab = officeState().tabs.find((item) => item.id === id);
+  if (tab?.modified) {
+    patch({ closeConfirm: id });
+    return;
+  }
+  closeOfficeNow(id);
+}
+
+function closeOfficeNow(id: number): void {
   void api.request("office.close", { tabId: id }).catch(() => {});
   const state = officeState();
   const tabs = state.tabs.filter((tab) => tab.id !== id);
   const active = state.active === id ? (tabs[tabs.length - 1]?.id ?? null) : state.active;
-  patch({ tabs, active });
+  patch({
+    tabs,
+    active,
+    closeConfirm: state.closeConfirm === id ? null : state.closeConfirm,
+  });
 }
 
 function selectOfficeTab(id: number): void {
@@ -268,8 +283,9 @@ function isExportable(tab: OfficeTab): boolean {
 function saveOfficeTab(tabId: number): void {
   const tab = officeState().tabs.find((item) => item.id === tabId);
   if (!tab) return;
+  const closeAfter = officeState().closeConfirm === tabId;
   if (tab.path && isExportable(tab)) {
-    void writeOfficeTo(tabId, tab.path);
+    void writeOfficeTo(tabId, tab.path, closeAfter);
   } else {
     void saveOfficeAs(tabId);
   }
@@ -278,6 +294,7 @@ function saveOfficeTab(tabId: number): void {
 async function saveOfficeAs(tabId: number): Promise<void> {
   const tab = officeState().tabs.find((item) => item.id === tabId);
   if (!tab) return;
+  const closeAfter = officeState().closeConfirm === tabId;
   if (tab.data.kind === "workbook") {
     try {
       const picked = await api.request<string | null>("files.pick_save", {
@@ -288,7 +305,7 @@ async function saveOfficeAs(tabId: number): Promise<void> {
       });
       if (!picked) return;
       const path = api.extensionOf(picked) === "" ? `${picked}.xlsx` : picked;
-      await writeOfficeTo(tabId, path);
+      await writeOfficeTo(tabId, path, closeAfter);
     } catch (error) {
       toastError(error);
     }
@@ -304,16 +321,17 @@ async function saveOfficeAs(tabId: number): Promise<void> {
       });
       if (!picked) return;
       const path = api.extensionOf(picked) === "" ? `${picked}.docx` : picked;
-      await writeOfficeTo(tabId, path);
+      await writeOfficeTo(tabId, path, closeAfter);
     } catch (error) {
       toastError(error);
     }
     return;
   }
   await exportOfficeText(tabId);
+  if (closeAfter) closeOfficeNow(tabId);
 }
 
-async function writeOfficeTo(tabId: number, path: string): Promise<void> {
+async function writeOfficeTo(tabId: number, path: string, closeAfter = false): Promise<void> {
   const tab = officeState().tabs.find((item) => item.id === tabId);
   if (!tab) return;
   try {
@@ -329,6 +347,7 @@ async function writeOfficeTo(tabId: number, path: string): Promise<void> {
       ...(result.extension ? { extension: result.extension } : {}),
     }));
     toast("success", t("已保存"));
+    if (closeAfter) closeOfficeNow(tabId);
   } catch (error) {
     toastError(error);
   }
@@ -352,12 +371,35 @@ export function OfficeWorkspace(props: { entry: CatalogEntry }) {
             tabs={officeState().tabs.map((item) => ({
               id: item.id,
               title: `${item.title}${item.modified ? " •" : ""}`,
+              icon:
+                item.format === "sheet"
+                  ? "table"
+                  : item.format === "slides"
+                    ? "list"
+                    : item.format === "word"
+                      ? "file-text"
+                      : "file-code",
             }))}
             active={officeState().active ?? 0}
             onSelect={selectOfficeTab}
             onClose={closeOfficeTab}
           />
           <OfficeToolbar tab={tab} />
+          <If when={officeState().closeConfirm !== null}>
+            {() => {
+              const id = officeState().closeConfirm ?? 0;
+              const target = officeState().tabs.find((item) => item.id === id);
+              return (
+                <CloseConfirmBar
+                  title={target?.title ?? ""}
+                  onSaveClose={() => saveOfficeTab(id)}
+                  onDiscard={() => closeOfficeNow(id)}
+                  onCancel={() => patch({ closeConfirm: null })}
+                />
+              );
+            }}
+          </If>
+          <OfficeDetailBar tab={tab} />
           <Each of={tab() ? [tab()!] : []} key={(current) => current.id}>
             {(current) => (
               <View class="flex-1 min-h-0 w-full flex-row">
@@ -368,6 +410,39 @@ export function OfficeWorkspace(props: { entry: CatalogEntry }) {
           <OfficeStatusBar tab={tab} />
         </>
       </If>
+    </View>
+  );
+}
+
+function OfficeDetailBar(props: { tab: () => OfficeTab | undefined }) {
+  const detail = () => {
+    const current = props.tab();
+    if (!current) return "";
+    const data = current.data;
+    if (data.kind === "word") {
+      return `${data.paragraphs.length} ${t("段落")}`;
+    }
+    if (data.kind === "workbook") {
+      const sheet = data.sheets[current.sheetIndex];
+      return `${data.sheets.length} ${t("工作表")} · ${sheet?.totalRows ?? 0} ${t("行")} × ${sheet?.totalCols ?? 0} ${t("列")}${data.truncated ? ` · ${pick("已截断", "truncated")}` : ""}`;
+    }
+    if (data.kind === "slides") {
+      return `${data.slides.length} ${t("幻灯片")}${data.truncated ? ` · ${pick("已截断", "truncated")}` : ""}`;
+    }
+    return t("只读");
+  };
+  return (
+    <View
+      class="h-7 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-border bg-muted"
+      testID="office-detail"
+    >
+      <Icon name={props.tab()?.editable ? "file-code" : "lock"} size={12} color="muted-foreground" />
+      <Text class="flex-1 min-w-0 text-[11px] font-mono text-muted-foreground truncate">
+        {detail()}
+      </Text>
+      <Text class="text-[11px] text-muted-foreground">
+        {props.tab()?.editable ? pick("可编辑", "Editable") : t("只读")}
+      </Text>
     </View>
   );
 }

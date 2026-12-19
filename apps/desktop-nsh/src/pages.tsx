@@ -11,7 +11,7 @@ import {
   find,
   tools,
 } from "./catalog";
-import { t, tFmt } from "./i18n";
+import { pick, t, tFmt } from "./i18n";
 import { clearHistory, openTool, shell, toastError } from "./state";
 import { Btn, EmptyState, Icon } from "./ui";
 
@@ -79,14 +79,17 @@ export function ExtensionsPage() {
 type HistoryRowWithKey = api.HistoryRow & { _key: string };
 
 const historyRows = signal<HistoryRowWithKey[]>([]);
-let historyLoadedTick = -1;
+const confirmingClear = signal(false);
+let historyLoadedKey = "";
 
-/** 按当前 historyTick 拉取最近 200 条历史（幂等；同一 tick 不重复请求）。 */
-async function loadHistory(tick: number): Promise<void> {
-  if (historyLoadedTick === tick) return;
-  historyLoadedTick = tick;
+/** 按当前 historyTick / 最大历史数拉取最近历史（幂等；同一 key 不重复请求）。 */
+async function loadHistory(tick: number, maxHistory: number): Promise<void> {
+  const limit = Math.max(1, Math.min(500, maxHistory || 200));
+  const key = `${tick}:${limit}`;
+  if (historyLoadedKey === key) return;
+  historyLoadedKey = key;
   try {
-    const rows = await api.request<api.HistoryRow[]>("shell.history", { limit: 200 });
+    const rows = await api.request<api.HistoryRow[]>("shell.history", { limit });
     historyRows.set(
       rows.map((row, index) => ({
         ...row,
@@ -95,7 +98,7 @@ async function loadHistory(tick: number): Promise<void> {
     );
   } catch (error) {
     historyRows.set([]);
-    historyLoadedTick = -1;
+    historyLoadedKey = "";
     toastError(error);
   }
 }
@@ -104,6 +107,20 @@ function formatHistoryTime(timestampMs: number): string {
   if (!timestampMs) return "-";
   const date = new Date(timestampMs);
   if (Number.isNaN(date.getTime())) return String(timestampMs);
+  const diffMs = Date.now() - timestampMs;
+  if (diffMs >= 0 && diffMs < 60_000) return pick("刚刚", "just now");
+  if (diffMs >= 60_000 && diffMs < 3_600_000) {
+    const minutes = Math.floor(diffMs / 60_000);
+    return pick(`${minutes} 分钟前`, `${minutes} min ago`);
+  }
+  if (diffMs >= 3_600_000 && diffMs < 86_400_000) {
+    const hours = Math.floor(diffMs / 3_600_000);
+    return pick(`${hours} 小时前`, `${hours} h ago`);
+  }
+  if (diffMs >= 86_400_000 && diffMs < 7 * 86_400_000) {
+    const days = Math.floor(diffMs / 86_400_000);
+    return pick(`${days} 天前`, `${days} d ago`);
+  }
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
     date.getMinutes(),
@@ -112,30 +129,50 @@ function formatHistoryTime(timestampMs: number): string {
 
 export function HistoryPage() {
   effect(() => {
-    void loadHistory(shell().historyTick);
+    void loadHistory(shell().historyTick, shell().maxHistory);
   });
   const rows = () => historyRows();
+  const doClear = () => {
+    void clearHistory().then((ok) => {
+      if (ok) {
+        historyRows.set([]);
+        historyLoadedKey = "";
+      }
+      confirmingClear.set(false);
+    });
+  };
   return (
     <View class="flex-1 min-h-0 w-full flex-col" testID="history-page">
       <View class="shrink-0 flex-row items-center gap-2 px-4 py-2 border-b border-border">
         <Text class="flex-1 text-[14px] font-semibold text-foreground">
           {t("chrome.history.title")}
         </Text>
-        <If when={rows().length > 0}>
+        <If when={rows().length > 0 && !confirmingClear()}>
           <Btn
             variant="ghost"
             onPress={() => {
-              void clearHistory().then((ok) => {
-                if (ok) {
-                  historyRows.set([]);
-                  historyLoadedTick = -1;
-                }
-              });
+              if (shell().confirmOnClear) {
+                confirmingClear.set(true);
+              } else {
+                doClear();
+              }
             }}
             class="h-7"
+            testID="history-clear"
           >
             <Icon name="trash" size={14} />
             <Text class="text-[12px] text-foreground">{t("chrome.history.clear")}</Text>
+          </Btn>
+        </If>
+        <If when={confirmingClear()}>
+          <Text class="text-[12px] text-muted-foreground">
+            {pick("确认清空全部历史？", "Clear all history?")}
+          </Text>
+          <Btn variant="danger" onPress={doClear} class="h-7" testID="history-clear-confirm">
+            <Text class="text-[12px] text-destructive">{t("chrome.history.clear")}</Text>
+          </Btn>
+          <Btn variant="ghost" onPress={() => confirmingClear.set(false)} class="h-7" testID="history-clear-cancel">
+            <Text class="text-[12px] text-foreground">{t("取消")}</Text>
           </Btn>
         </If>
       </View>

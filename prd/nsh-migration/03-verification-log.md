@@ -144,3 +144,42 @@
 | `scripts/nsh-perf.ps1 -Rounds 3 -IdleSeconds 3`（默认指向 `dist/nsh/Qraft/Qraft.exe`，隔离 `cn.wait.qraft.perf`） | 启动 649.3 / 457.3 / 472.0 ms → 中位 **472 ms**（门槛 550）；RSS 80.75 / 81.34 / 80.90 MB → 中位 **80.90 MB**（门槛 100）；空闲 CPU **0%**（门槛 1%）；**BUDGET_OK**（退出码 0） |
 | 静态门禁（交付态） | `check-nsh-parity` **10/10**；`verify-release-tag.mjs v0.3.8 --skip-git` 通过（7 处版本 + 双更新日志）；`check-gpui-parity` **18/18**；`git diff --check` 退出 0 |
 | 截图 | 仅保存在本地忽略目录 `apps/desktop-nsh/gui-test-screenshots/`（`n8-release-*.png`），未入库 |
+
+## 9. N9（Tauri 业务能力全对齐与生产级收口，2026-12-19）
+
+| 检查 | 结果 |
+| --- | --- |
+| 最新版本复核 | crates.io `nsh-cli`/`nsh-core`/`nsh-base` newest=`0.10.1`；GitHub Release `v0.10.1`（2026-12-18）；本机 CLI `nsh 0.10.1 (b799cb0)`；nightly `0.10.0` 因 Rust nshm 版本不兼容不采用 |
+| ext `cargo fmt -- --check` | 通过 |
+| ext `cargo clippy --all-targets -- -D warnings` | 退出 0（仅既有 MSRV 提示） |
+| ext `cargo test --locked` | **260 passed / 0 failed**（含 46 工具样例冒烟 46/46、PDF/Office/Markdown、偏好契约、编码/文本/JSON/正则纯逻辑） |
+| `nsh check` | ✓ No type errors in .（ext crate check + tsc） |
+| `nsh test`（全量 ×2） | **283 passed / 0 failed**（Rust 260 + TSX 23）；新增用例覆盖专用视图（Base64/哈希/证书/公钥/JSON↔CSV/JSON 表格/进制/重复行/列表比对/文件夹/二维码/图片×4）、编辑器格式面板/标签固定·重命名·重开、Markdown 工具栏/front matter/复制富文本、PDF 连续页/点击落点/脏关闭确认、Office 详情与脏关闭确认 |
+| `node scripts/check-nsh-parity.mjs` | **11/11 PASS**（新增「N9 业务能力与工作区对齐」：25 专用视图 + 编码/冲突/标签/格式工具栏/连续 PDF/Office 详情/新桥接路由 + 主题字体 token） |
+| 根 workspace | `cargo fmt --all -- --check` 通过；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace --locked` 退出 0 |
+| Tauri 薄壳 | `cargo fmt --check` 通过；`cargo clippy --all-targets -- -D warnings` 退出 0；`cargo check --locked` 退出 0 |
+| 桌面前端 | `pnpm prettier --check "src/**/*.{ts,tsx,css}"` 通过；`pnpm lint` 0 errors（159 既有 warnings）；`pnpm typecheck` 退出 0；`pnpm test` 全量 2221/2222（`ToolPanel` keepalive 用例在并行 Rust LTO 构建高负载下 20s 超时，隔离重跑 `ToolPanel.test.tsx` 5/5 通过） |
+| `verify-release-tag.mjs v0.3.8 --skip-git` | 通过（7 处版本 + 双更新日志） |
+| `check-gpui-parity.mjs` | **18/18** |
+| `git diff --check` | 退出 0 |
+
+### 9.1 功能落地摘要
+
+- **专用视图 25 个**：`views/codecs.tsx`（Base64/哈希/证书/公钥）、`views/converters.tsx`（时间戳/颜色/Cron/OTP/JWT/IP）、`views/data-tools.tsx`（JSON↔CSV/JSON 表格/进制/重复行/列表比对/文件夹分析）、`views/media.tsx`（二维码/图片转换/PNG 压缩/色盲/图片元数据）、`views/json-formatter.tsx`、`views/regex-lab.tsx`、`views/text-processor.tsx`、`views/text-compare.tsx`；其余 17 工具共享通用面板（配置栏/分栏/extra 表·行/预览/文件通道/Send-to）。
+- **编辑器**：编码探测与切换（复用 `qraft-runtime::media::text_encoding`）、EOL/缩进/语言格式 Popover、大文件只读（>2 MB）、外部修改轮询/保存冲突覆盖·重载·取消、标签固定/右键/重命名/移动/重开/中键关闭、换行与字号持久化、Alt+1..9。
+- **Markdown**：完整格式工具栏（15 按钮）、front matter 解析标签条、复制富文本（`Clipboard.write({text, html})`）/HTML 源码、标签固定/右键/重命名/移动、hydration 防覆盖竞态。
+- **PDF**：按可见范围懒渲染连续滚动、滚轮缩放/Ctrl 缩放、页面点击落点标注、PNG/JPEG（按缩放）导出、合并已开标签、脏关闭确认。
+- **Office**：标签类型图标、详情条、脏关闭确认。
+- **N9 新桥接路由**：`files.read_text_encoded` / `files.write_text_encoded`（编码探测/编码 + mtime 乐观校验）/`files.stat`；`pdf.export_png` 支持 `format`。
+- **release 窗口冒烟**：`dist/nsh/Qraft/Qraft.exe` 可独立启动并创建标题为 `Qraft` 的窗口；包内含 `nsh/{app.json,bundle.nshc,icon.ico}`，bundle 哈希与 `nsh build --release` 输出一致（`5abfed99…d427`）。
+
+### 9.2 release 打包与性能
+
+| 检查 | 结果 |
+| --- | --- |
+| `nsh package --target windows --out .nsh/out` | ✓ TSX bundle（482.2 KB js / 529.7 KB bytecode，364 ms）；release runner（fat LTO，51m55s，受同机多项目 cargo/rustc 争用）；产物 `Qraft/Qraft.exe` **74,454,016 B（71.00 MiB）** + `Qraft/nsh/{app.json,bundle.nshc,icon.ico}`（bundle 542,408 B）；成功退出 0；本机无 Inno Setup，生成 `.nsh/out/Qraft.iss` 未生成安装器（发布 CI 安装工具链后生成） |
+| `nsh build --release` | ✓ Built App.tsx into `.nsh/out`（482.2 KB js / 529.7 KB bytecode，462 ms） |
+| `package-windows.mjs --skip-build --package-dir apps/desktop-nsh/.nsh/out/Qraft --out-dir dist/nsh` | 便携 zip `Qraft-NSH-0.3.8-Windows-x64.zip` **30,191,167 B（28.79 MiB）**，SHA256 `83b9e431…8ee0`；`Qraft/Qraft.exe` SHA256 `89942d19…5d78f`；生成 `latest-nsh.json`（version 0.3.8 / windows-x86_64 / 同 sha / size 30191167）与 `SHA256SUMS.txt`（Qraft.exe、app.json、zip、manifest） |
+| `node scripts/check-nsh-release-assets.mjs --dir dist/nsh` | PASS（四个资产哈希与 manifest 尺寸一致） |
+| `scripts/nsh-perf.ps1 -Rounds 3 -IdleSeconds 3`（隔离 `cn.wait.qraft.perf`，route=welcome） | 3 轮启动 667.3 / 453.8 / 406.5 ms → 中位 **453.8 ms**（门槛 550）；RSS 84.13 / 84.05 / 83.62 MB → 中位 **84.05 MB**（门槛 100）；空闲 CPU **0%**（门槛 1%）；**BUDGET_OK**（退出码 0）。注：同机其它项目并行 cargo/rustc/gradle/qemu 构建时曾多次出现启动中位 577–1863 ms 的波动（RSS/CPU 始终达标），安静窗口复测达标 |
+| release 窗口冒烟 | 隔离环境启动 `dist/nsh/Qraft/Qraft.exe`（`QRAFT_APP_IDENTIFIER=cn.wait.qraft.n9release`，`QRAFT_NSH_ROUTE=base64_codec`）：`MainWindowHandle` 非零、`MainWindowTitle=Qraft`、进程存活，随后测试清理进程 |

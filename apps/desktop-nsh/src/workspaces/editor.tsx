@@ -1,18 +1,25 @@
 //! 文本编辑器工作区：多文档标签、nsh-base 语法高亮编辑器、本地文件读写、
 //! 查找替换、软换行、字号档位与行/列状态栏；`editor-workspace.json` 与 GPUI 同格式持久化。
 
-import { Clipboard, Scroll, Text, View, effect, signal } from "nsh";
-import { Editor, ResizablePanel, ResizablePanelGroup, type EditorRef, type EditorSearchResult } from "nsh/base";
+import { Clipboard, Scroll, Text, View, computed, effect, signal } from "nsh";
+import {
+  Editor,
+  Popover,
+  ResizablePanel,
+  ResizablePanelGroup,
+  Select,
+  type EditorRef,
+  type EditorSearchResult,
+} from "nsh/base";
 
 import * as api from "../api";
 import type { CatalogEntry } from "../api";
-import { t, tFmt } from "../i18n";
+import { pick, t, tFmt } from "../i18n";
 import { toast, toastError } from "../state";
-import { SmallField } from "../ui";
+import { SmallField, Btn, Icon } from "../ui";
 import {
   ActionButton,
   CloseConfirmBar,
-  StatusBar,
   TabStrip,
   ToolHeader,
   WorkspaceToolbar,
@@ -26,18 +33,64 @@ const SIDEBAR_MIN = 140;
 const SIDEBAR_MAX = 360;
 const SIDEBAR_DEFAULT = 200;
 const WORKSPACE_MAX_CHARS = 200_000;
+const LARGE_FILE_BYTES = 2 * 1024 * 1024;
+
+const ENCODINGS: Array<{ value: string; title: string }> = [
+  { value: "utf-8", title: "UTF-8" },
+  { value: "utf-8-bom", title: "UTF-8 BOM" },
+  { value: "gb18030", title: "GB18030" },
+  { value: "big5", title: "Big5" },
+  { value: "shift_jis", title: "Shift-JIS" },
+  { value: "euc-kr", title: "EUC-KR" },
+  { value: "windows-1252", title: "Windows-1252" },
+  { value: "utf-16le", title: "UTF-16 LE" },
+  { value: "utf-16be", title: "UTF-16 BE" },
+];
+
+const LANGUAGES: Array<{ value: string; title: string }> = [
+  { value: "auto", title: "自动" },
+  { value: "plaintext", title: "Plain Text" },
+  { value: "rust", title: "Rust" },
+  { value: "typescript", title: "TypeScript" },
+  { value: "tsx", title: "TSX" },
+  { value: "javascript", title: "JavaScript" },
+  { value: "json", title: "JSON" },
+  { value: "markdown", title: "Markdown" },
+  { value: "html", title: "HTML" },
+  { value: "css", title: "CSS" },
+  { value: "python", title: "Python" },
+  { value: "go", title: "Go" },
+  { value: "java", title: "Java" },
+  { value: "c", title: "C" },
+  { value: "cpp", title: "C++" },
+  { value: "csharp", title: "C#" },
+  { value: "toml", title: "TOML" },
+  { value: "yaml", title: "YAML" },
+  { value: "sql", title: "SQL" },
+  { value: "xml", title: "XML" },
+  { value: "shell", title: "Shell" },
+  { value: "dockerfile", title: "Dockerfile" },
+  { value: "makefile", title: "Makefile" },
+];
 
 export interface EditorDoc {
   id: number;
   path: string | null;
   title: string;
   language: string;
+  languageAuto: boolean;
   content: string;
   savedContent: string;
   savedAtMs: number;
   cursorLine: number;
   cursorCol: number;
   selectionChars: number;
+  pinned: boolean;
+  encoding: string;
+  eol: "lf" | "crlf";
+  indent: "2" | "4" | "tab";
+  mtimeMs: number;
+  largeFile: boolean;
 }
 
 interface EditorState {
@@ -50,6 +103,9 @@ interface EditorState {
   replaceQuery: string;
   matchCount: number;
   closeConfirm: number | null;
+  conflict: { id: number; mode: "modified" | "external"; diskMtimeMs: number } | null;
+  rename: { id: number; value: string } | null;
+  recentlyClosed: EditorDoc[];
   sidebarOpen: boolean;
   sidebarWidth: number;
   hydrated: boolean;
@@ -74,12 +130,19 @@ function untitledDoc(id = newId()): EditorDoc {
     path: null,
     title: t("未命名.txt"),
     language: "plaintext",
+    languageAuto: true,
     content: "",
     savedContent: "",
     savedAtMs: 0,
     cursorLine: 0,
     cursorCol: 0,
     selectionChars: 0,
+    pinned: false,
+    encoding: "utf-8",
+    eol: "lf",
+    indent: "2",
+    mtimeMs: 0,
+    largeFile: false,
   };
 }
 
@@ -95,10 +158,72 @@ export const editorState = signal<EditorState>({
   replaceQuery: "",
   matchCount: 0,
   closeConfirm: null,
+  conflict: null,
+  rename: null,
+  recentlyClosed: [],
   sidebarOpen: true,
   sidebarWidth: SIDEBAR_DEFAULT,
   hydrated: false,
 });
+
+/** 状态栏元数据指纹（内容/光标变化不触发 4 个 Select 重算，仅语言/编码等变化时更新）。 */
+const activeMetaKey = computed(() => {
+  const state = editorState();
+  const doc = state.docs.find((item) => item.id === state.active);
+  if (!doc) return "";
+  return [
+    doc.id,
+    doc.language,
+    doc.languageAuto ? "1" : "0",
+    doc.encoding,
+    doc.eol,
+    doc.indent,
+    doc.largeFile ? "1" : "0",
+    doc.path ? "1" : "0",
+  ].join("|");
+});
+
+function normalizeEol(text: string): { content: string; eol: "lf" | "crlf" } {
+  if (text.includes("\r\n")) {
+    return { content: text.replace(/\r\n/g, "\n"), eol: "crlf" };
+  }
+  return { content: text.replace(/\r/g, "\n"), eol: "lf" };
+}
+
+function applyEol(text: string, eol: "lf" | "crlf"): string {
+  const normalized = text.replace(/\r\n/g, "\n");
+  return eol === "crlf" ? normalized.replace(/\n/g, "\r\n") : normalized;
+}
+
+function detectIndent(text: string): "2" | "4" | "tab" {
+  for (const line of text.split("\n")) {
+    if (line.startsWith("\t")) return "tab";
+    const spaces = /^( +)/.exec(line)?.[1]?.length ?? 0;
+    if (spaces >= 4) return "4";
+    if (spaces >= 2) return "2";
+  }
+  return "2";
+}
+
+function convertIndent(text: string, from: "2" | "4" | "tab", to: "2" | "4" | "tab"): string {
+  if (from === to) return text;
+  const fromWidth = from === "tab" ? 4 : Number(from);
+  const toWidth = to === "tab" ? 4 : Number(to);
+  return text
+    .split("\n")
+    .map((line) => {
+      const match = /^[ \t]*/.exec(line);
+      const lead = match?.[0] ?? "";
+      if (lead === "") return line;
+      let width = 0;
+      for (const ch of lead) width += ch === "\t" ? fromWidth : 1;
+      const levels = Math.round(width / fromWidth);
+      const target = Math.max(0, levels * toWidth);
+      const next = to === "tab" ? "\t".repeat(Math.round(target / 4)) : " ".repeat(target);
+      return `${next}${line.slice(lead.length)}`;
+    })
+    .join("\n");
+}
 
 function patch(p: Partial<EditorState>): void {
   editorState.set({ ...editorState(), ...p });
@@ -143,14 +268,20 @@ export async function persistNow(): Promise<void> {
       draft: Array.from(doc.content).slice(0, WORKSPACE_MAX_CHARS).join(""),
       dirty: isDirty(doc),
       title: doc.title,
+      pinned: doc.pinned,
       language: doc.language,
       wordWrap: state.wrap,
-      encoding: "utf-8",
+      indent: doc.indent,
+      encoding: doc.encoding,
+      eol: doc.eol,
+      largeFile: doc.largeFile,
       savedContent: doc.savedContent,
     })),
     active,
     sidebarVisible: state.sidebarOpen,
     sidebarWidth: state.sidebarWidth,
+    wordWrap: state.wrap,
+    fontSize: state.fontSize,
   };
   try {
     await api.request("editor.save", body);
@@ -164,6 +295,7 @@ let hydrateStarted = false;
 async function ensureHydrated(): Promise<void> {
   if (hydrateStarted) return;
   hydrateStarted = true;
+  const before = editorState();
   try {
     const loaded = await api.request<{
       tabs: Array<{
@@ -171,38 +303,79 @@ async function ensureHydrated(): Promise<void> {
         draft: string;
         dirty: boolean;
         title: string;
+        pinned?: boolean;
         language: string;
         wordWrap: boolean | null;
+        indent?: string | null;
+        encoding?: string;
+        eol?: string;
+        largeFile?: boolean;
         savedContent: string;
       }>;
       activeIndex: number;
       sidebarVisible: boolean;
       sidebarWidth: number;
+      wordWrap?: boolean;
+      fontSize?: number;
     }>("editor.load");
     const docs: EditorDoc[] = loaded.tabs.map((tab) => ({
       id: newId(),
       path: tab.path,
       title: tab.title || t("未命名.txt"),
       language: tab.language || "plaintext",
+      languageAuto: true,
       content: tab.draft ?? "",
       savedContent: tab.savedContent ?? (tab.dirty ? "" : tab.draft ?? ""),
       savedAtMs: 0,
       cursorLine: 0,
       cursorCol: 0,
       selectionChars: 0,
+      pinned: tab.pinned ?? false,
+      encoding: tab.encoding ?? "utf-8",
+      eol: tab.eol === "crlf" ? "crlf" : "lf",
+      indent: tab.indent === "4" || tab.indent === "tab" ? tab.indent : "2",
+      mtimeMs: 0,
+      largeFile: tab.largeFile ?? false,
     }));
     const state = editorState();
-    const nextDocs = docs.length > 0 ? docs : state.docs;
+    const contentUntouched = state.docs.every(
+      (doc) =>
+        doc.content ===
+        (before.docs.find((item) => item.id === doc.id)?.content ?? doc.content),
+    );
+    const docsUntouched =
+      state.docs === before.docs &&
+      state.active === before.active &&
+      contentUntouched &&
+      state.docs.every((doc) => {
+        const previous = before.docs.find((item) => item.id === doc.id);
+        return previous !== undefined && doc.title === previous.title;
+      });
+    const nextDocs = docs.length > 0 && docsUntouched ? docs : state.docs;
     const activeId =
-      docs.length > 0
+      docs.length > 0 && docsUntouched
         ? docs[Math.min(loaded.activeIndex, docs.length - 1)]?.id ?? docs[0].id
         : state.active;
     patch({
       hydrated: true,
       docs: nextDocs,
       active: activeId,
-      sidebarOpen: loaded.sidebarVisible ?? true,
-      sidebarWidth: Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, loaded.sidebarWidth ?? SIDEBAR_DEFAULT)),
+      wrap: state.wrap === before.wrap ? (loaded.wordWrap ?? state.wrap) : state.wrap,
+      fontSize:
+        state.fontSize === before.fontSize
+          ? Math.min(FONT_MAX, Math.max(FONT_MIN, loaded.fontSize ?? state.fontSize))
+          : state.fontSize,
+      sidebarOpen:
+        state.sidebarOpen === before.sidebarOpen
+          ? (loaded.sidebarVisible ?? true)
+          : state.sidebarOpen,
+      sidebarWidth:
+        state.sidebarWidth === before.sidebarWidth
+          ? Math.min(
+              SIDEBAR_MAX,
+              Math.max(SIDEBAR_MIN, loaded.sidebarWidth ?? SIDEBAR_DEFAULT),
+            )
+          : state.sidebarWidth,
     });
   } catch {
     patch({ hydrated: true });
@@ -213,29 +386,49 @@ async function ensureHydrated(): Promise<void> {
 
 export async function openEditorPath(path: string): Promise<void> {
   try {
-    const file = await api.request<api.TextFilePayload>("files.read_text", {
+    const file = await api.request<{
+      content: string;
+      bytes: number;
+      mtimeMs: number;
+      encoding: string;
+    }>("files.read_text_encoded", {
       path,
       maxBytes: MAX_EDITOR_BYTES,
+      encoding: "",
     });
     const state = editorState();
     const existing = state.docs.find((doc) => doc.path === path);
     if (existing) {
-      patch({ active: existing.id, closeConfirm: null });
+      patch({ active: existing.id, closeConfirm: null, conflict: null, rename: null });
       return;
     }
+    const normalized = normalizeEol(file.content);
     const doc: EditorDoc = {
       id: newId(),
       path,
       title: api.fileTitle(path),
       language: api.languageForPath(path),
-      content: file.content,
-      savedContent: file.content,
+      languageAuto: true,
+      content: normalized.content,
+      savedContent: normalized.content,
       savedAtMs: Date.now(),
       cursorLine: 0,
       cursorCol: 0,
       selectionChars: 0,
+      pinned: false,
+      encoding: file.encoding || "utf-8",
+      eol: normalized.eol,
+      indent: detectIndent(normalized.content),
+      mtimeMs: file.mtimeMs,
+      largeFile: file.bytes > LARGE_FILE_BYTES,
     };
-    patch({ docs: [...state.docs, doc], active: doc.id, closeConfirm: null });
+    patch({
+      docs: [...state.docs, doc],
+      active: doc.id,
+      closeConfirm: null,
+      conflict: null,
+      rename: null,
+    });
     void persistNow();
   } catch (error) {
     toastError(error);
@@ -261,15 +454,42 @@ export async function openEditorDialog(): Promise<void> {
 export function newEditorTab(): void {
   const doc = untitledDoc();
   const state = editorState();
-  patch({ docs: [...state.docs, doc], active: doc.id, closeConfirm: null });
+  patch({
+    docs: [...state.docs, doc],
+    active: doc.id,
+    closeConfirm: null,
+    conflict: null,
+    rename: null,
+  });
+  void persistNow();
+}
+
+/** 接收 Send-to 交接文本：以新标签打开（视为未保存草稿）。 */
+export function openEditorText(text: string): void {
+  const normalized = normalizeEol(text);
+  const doc = {
+    ...untitledDoc(),
+    content: normalized.content,
+    eol: normalized.eol,
+    indent: detectIndent(normalized.content),
+  };
+  const state = editorState();
+  patch({
+    docs: [...state.docs, doc],
+    active: doc.id,
+    closeConfirm: null,
+    conflict: null,
+    rename: null,
+  });
   void persistNow();
 }
 
 export function selectEditorTab(id: number): void {
   const state = editorState();
   if (state.docs.some((doc) => doc.id === id)) {
-    patch({ active: id, closeConfirm: null });
+    patch({ active: id, closeConfirm: null, conflict: null, rename: null });
     void persistNow();
+    void checkExternalChange();
   }
 }
 
@@ -284,8 +504,13 @@ export function requestCloseEditorTab(id: number): void {
 
 export function closeEditorNow(id: number): void {
   const state = editorState();
+  const closing = state.docs.find((doc) => doc.id === id);
   let docs = state.docs.filter((doc) => doc.id !== id);
   let active = state.active;
+  if (closing) {
+    const recent = [closing, ...state.recentlyClosed.filter((doc) => doc.id !== id)].slice(0, 20);
+    patch({ recentlyClosed: recent });
+  }
   if (docs.length === 0) {
     const fresh = untitledDoc();
     docs = [fresh];
@@ -293,40 +518,204 @@ export function closeEditorNow(id: number): void {
   } else if (active === id) {
     active = docs[docs.length - 1].id;
   }
-  patch({ docs, active, closeConfirm: null });
+  patch({ docs, active, closeConfirm: null, conflict: null, rename: null });
   void persistNow();
 }
 
-async function writeEditorFile(id: number, path: string, saveAndClose: boolean): Promise<void> {
-  const doc = editorState().docs.find((item) => item.id === id);
-  if (!doc) return;
-  try {
-    await api.request("files.write_text", { path, content: doc.content });
-  } catch (error) {
-    toastError(error);
+/** 重开最近关闭的标签。 */
+export function reopenClosedEditorTab(): void {
+  const state = editorState();
+  const closed = state.recentlyClosed[0];
+  if (!closed) {
+    toast("info", pick("没有可重开的标签", "No closed tabs to reopen"));
     return;
   }
-  if (saveAndClose) {
-    closeEditorNow(id);
-  } else {
+  const restored: EditorDoc = { ...closed, id: newId(), pinned: closed.pinned, largeFile: closed.largeFile };
+  patch({
+    docs: [...state.docs, restored],
+    active: restored.id,
+    recentlyClosed: state.recentlyClosed.slice(1),
+    closeConfirm: null,
+    conflict: null,
+    rename: null,
+  });
+  void persistNow();
+}
+
+/** 固定/取消固定标签；固定标签始终排在未固定标签之前。 */
+function toggleEditorPin(id: number): void {
+  const state = editorState();
+  const docs = state.docs
+    .map((doc) => (doc.id === id ? { ...doc, pinned: !doc.pinned } : doc))
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  patch({ docs });
+  void persistNow();
+}
+
+/** 在同一固定分组内移动标签。 */
+function moveEditorTab(id: number, direction: -1 | 1): void {
+  const state = editorState();
+  const docs = [...state.docs];
+  const index = docs.findIndex((doc) => doc.id === id);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= docs.length) return;
+  if (docs[index].pinned !== docs[target].pinned) return;
+  [docs[index], docs[target]] = [docs[target], docs[index]];
+  patch({ docs });
+  void persistNow();
+}
+
+function renameEditorTab(id: number): void {
+  const doc = editorState().docs.find((item) => item.id === id);
+  if (doc) patch({ rename: { id, value: doc.title } });
+}
+
+function confirmEditorRename(): void {
+  const state = editorState();
+  if (!state.rename) return;
+  const title = state.rename.value.trim();
+  if (!title) return;
+  patch({
+    docs: state.docs.map((doc) => (doc.id === state.rename?.id ? { ...doc, title } : doc)),
+    rename: null,
+  });
+  void persistNow();
+}
+
+async function writeEditorFile(
+  id: number,
+  path: string,
+  saveAndClose: boolean,
+  force = false,
+): Promise<void> {
+  const doc = editorState().docs.find((item) => item.id === id);
+  if (!doc) return;
+  if (doc.largeFile) {
+    toast("info", pick("大文件只读模式，不能保存", "Large files are read-only"));
+    return;
+  }
+  try {
+    const payload = applyEol(doc.content, doc.eol);
+    const result = await api.request<{ bytes: number; mtimeMs: number }>(
+      "files.write_text_encoded",
+      {
+        path,
+        content: payload,
+        encoding: doc.encoding || "utf-8",
+        expectedMtimeMs: force ? 0 : doc.mtimeMs,
+        force,
+      },
+    );
+    if (saveAndClose) {
+      closeEditorNow(id);
+    } else {
+      const state = editorState();
+      patch({
+        docs: state.docs.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                path,
+                title: api.fileTitle(path),
+                language: item.languageAuto ? api.languageForPath(path) : item.language,
+                savedContent: item.content,
+                savedAtMs: Date.now(),
+                mtimeMs: result.mtimeMs,
+                encoding: item.encoding || "utf-8",
+              }
+            : item,
+        ),
+        conflict: state.conflict?.id === id ? null : state.conflict,
+      });
+      void persistNow();
+    }
+    toast("success", t("已保存"));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes("ERR_FILE_MODIFIED")) {
+      patch({ conflict: { id, mode: "modified", diskMtimeMs: 0 } });
+      return;
+    }
+    toastError(error);
+  }
+}
+
+/** 保存冲突「覆盖」：跳过 mtime 校验直接写盘。 */
+function overwriteEditorConflict(): void {
+  const state = editorState();
+  const current = state.conflict;
+  if (!current) return;
+  const doc = state.docs.find((item) => item.id === current.id);
+  if (!doc?.path) {
+    patch({ conflict: null });
+    return;
+  }
+  patch({ conflict: null });
+  void writeEditorFile(doc.id, doc.path, false, true);
+}
+
+/** 外部修改/冲突「重新载入」：以磁盘内容覆盖当前标签。 */
+async function reloadEditorDoc(id: number): Promise<void> {
+  const doc = editorState().docs.find((item) => item.id === id);
+  if (!doc?.path) return;
+  try {
+    const file = await api.request<{
+      content: string;
+      bytes: number;
+      mtimeMs: number;
+      encoding: string;
+    }>("files.read_text_encoded", {
+      path: doc.path,
+      maxBytes: MAX_EDITOR_BYTES,
+      encoding: "",
+    });
+    const normalized = normalizeEol(file.content);
     const state = editorState();
     patch({
       docs: state.docs.map((item) =>
         item.id === id
           ? {
               ...item,
-              path,
-              title: api.fileTitle(path),
-              language: api.languageForPath(path),
-              savedContent: item.content,
+              content: normalized.content,
+              savedContent: normalized.content,
+              eol: normalized.eol,
+              encoding: file.encoding || "utf-8",
+              indent: detectIndent(normalized.content),
+              mtimeMs: file.mtimeMs,
+              largeFile: file.bytes > LARGE_FILE_BYTES,
               savedAtMs: Date.now(),
             }
           : item,
       ),
+      conflict: state.conflict?.id === id ? null : state.conflict,
     });
     void persistNow();
+    toast("success", pick("已重新载入", "Reloaded"));
+  } catch (error) {
+    toastError(error);
   }
-  toast("success", t("已保存"));
+}
+
+/** 检查当前激活文件是否被外部修改；有路径且 mtime 变化时提示。 */
+export async function checkExternalChange(): Promise<void> {
+  const state = editorState();
+  if (state.conflict) return;
+  const doc = state.docs.find((item) => item.id === state.active);
+  if (!doc?.path || doc.mtimeMs <= 0) return;
+  try {
+    const stat = await api.request<{ exists: boolean; mtimeMs: number; bytes: number }>(
+      "files.stat",
+      { path: doc.path },
+    );
+    if (!stat.exists) return;
+    if (stat.mtimeMs !== doc.mtimeMs) {
+      patch({
+        conflict: { id: doc.id, mode: "external", diskMtimeMs: stat.mtimeMs },
+      });
+    }
+  } catch {
+    /* 外部变更检查失败不阻塞编辑 */
+  }
 }
 
 export function saveEditorActive(): void {
@@ -366,6 +755,125 @@ export function setEditorContent(text: string): void {
   schedulePersist();
 }
 
+function setEditorEncoding(id: number, encoding: string): void {
+  updateDoc(id, () => ({ encoding }));
+  void persistNow();
+}
+
+function setEditorEol(id: number, eol: "lf" | "crlf"): void {
+  updateDoc(id, () => ({ eol }));
+  void persistNow();
+}
+
+function setEditorIndent(id: number, indent: "2" | "4" | "tab"): void {
+  const doc = editorState().docs.find((item) => item.id === id);
+  if (!doc || doc.indent === indent) return;
+  const content = convertIndent(doc.content, doc.indent, indent);
+  updateDoc(id, () => ({ indent, content }));
+  schedulePersist();
+}
+
+function setEditorLanguage(id: number, language: string): void {
+  const doc = editorState().docs.find((item) => item.id === id);
+  if (!doc) return;
+  if (language === "auto") {
+    const next = doc.path ? api.languageForPath(doc.path) : "plaintext";
+    updateDoc(id, () => ({ language: next, languageAuto: true }));
+  } else {
+    updateDoc(id, () => ({ language, languageAuto: false }));
+  }
+  void persistNow();
+}
+
+function updateDoc(id: number, f: (doc: EditorDoc) => Partial<EditorDoc>): void {
+  const state = editorState();
+  patch({
+    docs: state.docs.map((doc) => (doc.id === id ? { ...doc, ...f(doc) } : doc)),
+  });
+}
+
+/* ------------------------------- 全局文本搜索 / 替换（跨打开标签） ------------------------------- */
+
+export interface EditorTextHit {
+  docId: number;
+  title: string;
+  path: string | null;
+  line: number;
+  col: number;
+  preview: string;
+}
+
+export interface EditorSearchOptions {
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  regex: boolean;
+}
+
+function buildEditorSearch(query: string, opts: EditorSearchOptions): RegExp | null {
+  if (query === "") return null;
+  let pattern = opts.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (opts.wholeWord) pattern = `\\b(?:${pattern})\\b`;
+  try {
+    return new RegExp(pattern, opts.caseSensitive ? "g" : "gi");
+  } catch {
+    return null;
+  }
+}
+
+/** 搜索所有打开标签的文本内容（最多 100 条命中；正则非法时 error=true）。 */
+export function searchEditorTabs(
+  query: string,
+  opts: EditorSearchOptions,
+): { hits: EditorTextHit[]; error: boolean } {
+  const matcher = buildEditorSearch(query, opts);
+  if (!matcher) return { hits: [], error: query !== "" };
+  const hits: EditorTextHit[] = [];
+  for (const doc of editorState().docs) {
+    const lines = doc.content.split("\n");
+    for (let lineIndex = 0; lineIndex < lines.length && hits.length < 100; lineIndex += 1) {
+      const line = lines[lineIndex] ?? "";
+      matcher.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = matcher.exec(line)) !== null && hits.length < 100) {
+        hits.push({
+          docId: doc.id,
+          title: doc.title,
+          path: doc.path,
+          line: lineIndex + 1,
+          col: match.index + 1,
+          preview: line.trim().slice(0, 120),
+        });
+        if (match[0].length === 0) matcher.lastIndex += 1;
+      }
+    }
+  }
+  return { hits, error: false };
+}
+
+/** 在所有打开标签中替换全部匹配（返回替换次数；正则非法时 error=true）。 */
+export function replaceInEditorTabs(
+  query: string,
+  replacement: string,
+  opts: EditorSearchOptions,
+): { replaced: number; error: boolean } {
+  const matcher = buildEditorSearch(query, opts);
+  if (!matcher) return { replaced: 0, error: query !== "" };
+  let replaced = 0;
+  const docs = editorState().docs.map((doc) => {
+    matcher.lastIndex = 0;
+    const next = doc.content.replace(matcher, () => {
+      replaced += 1;
+      return replacement;
+    });
+    return next === doc.content ? doc : { ...doc, content: next };
+  });
+  if (replaced > 0) {
+    patch({ docs });
+    void persistNow();
+  }
+  return { replaced, error: false };
+}
+
 function setEditorCursor(line: number, col: number, selectionChars: number): void {
   const state = editorState();
   const doc = state.docs.find((item) => item.id === state.active);
@@ -395,6 +903,34 @@ function toggleEditorSidebar(): void {
   void persistNow();
 }
 
+/** 全局快捷键入口：切换「打开的编辑器」侧栏。 */
+export function shortcutEditorToggleSidebar(): void {
+  toggleEditorSidebar();
+}
+
+/** 全局快捷键入口：关闭当前激活标签（脏标签进入三选确认）。 */
+export function shortcutEditorCloseActive(): void {
+  requestCloseEditorTab(editorState().active);
+}
+
+/** 全局快捷键入口：循环切换标签（delta = ±1）。 */
+export function shortcutEditorCycleTab(delta: number): void {
+  const state = editorState();
+  if (state.docs.length === 0) return;
+  const index = Math.max(
+    0,
+    state.docs.findIndex((doc) => doc.id === state.active),
+  );
+  const next = state.docs[(index + delta + state.docs.length) % state.docs.length];
+  if (next) selectEditorTab(next.id);
+}
+
+/** 全局快捷键入口：按序号切换标签（Alt+1..9，0-based）。 */
+export function shortcutEditorSelectIndex(index: number): void {
+  const doc = editorState().docs[index];
+  if (doc) selectEditorTab(doc.id);
+}
+
 async function copyActiveEditor(): Promise<void> {
   const state = editorState();
   const doc = state.docs.find((item) => item.id === state.active);
@@ -413,6 +949,10 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
   effect(() => {
     void ensureHydrated();
   });
+  effect(() => {
+    const timer = setInterval(() => void checkExternalChange(), 4000);
+    return () => clearInterval(timer);
+  });
   let editorRef!: EditorRef;
   editorApiGetter = () => editorRef;
   const state = () => editorState();
@@ -421,7 +961,12 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
     return current.docs.find((doc) => doc.id === current.active) ?? untitledDoc(current.active);
   };
   const tabs = () =>
-    state().docs.map((doc) => ({ id: doc.id, title: doc.title, dirty: isDirty(doc) }));
+    state().docs.map((doc) => ({
+      id: doc.id,
+      title: doc.title,
+      dirty: isDirty(doc),
+      pinned: doc.pinned,
+    }));
   const findQuery = () => state().findQuery.trim();
 
   return (
@@ -432,6 +977,9 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
         active={state().active}
         onSelect={selectEditorTab}
         onClose={requestCloseEditorTab}
+        onTogglePin={toggleEditorPin}
+        onRename={renameEditorTab}
+        onMove={moveEditorTab}
       />
       <WorkspaceToolbar>
         <ActionButton
@@ -440,7 +988,13 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
           onPress={toggleEditorSidebar}
           testID="editor-toggle-sidebar"
         />
-        <ActionButton label={t("新建")} icon="file-plus" onPress={newEditorTab} />
+        <ActionButton label={t("新建")} icon="file-plus" onPress={newEditorTab} testID="editor-new" />
+        <ActionButton
+          label={pick("重开", "Reopen")}
+          icon="rotate-ccw"
+          onPress={reopenClosedEditorTab}
+          testID="editor-reopen"
+        />
         <ActionButton label={t("打开")} icon="folder-open" onPress={() => void openEditorDialog()} />
         <ActionButton label={t("保存")} icon="save" onPress={saveEditorActive} testID="editor-save" />
         <ActionButton label={t("另存为")} onPress={() => void saveEditorAs(state().active)} />
@@ -461,6 +1015,72 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
       </WorkspaceToolbar>
       <If when={state().findOpen}>
         <EditorFindBar />
+      </If>
+      <If when={state().rename !== null}>
+        <EditorRenameBar />
+      </If>
+      <If when={activeDoc().largeFile}>
+        <View
+          class="h-8 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-border bg-secondary"
+          testID="editor-large-banner"
+        >
+          <Icon name="alert" size={13} color="warning" />
+          <Text class="flex-1 text-[12px] text-foreground">
+            {pick(
+              "大文件只读模式：超过 2 MB 的文本以只读视图打开。",
+              "Large file read-only mode: files over 2 MB open as a read-only view.",
+            )}
+          </Text>
+          <Text class="text-[11px] font-mono text-muted-foreground">
+            {api.formatBytes(byteLength(activeDoc().content))}
+          </Text>
+        </View>
+      </If>
+      <If when={state().conflict !== null}>
+        {() => {
+          const conflict = state().conflict;
+          const id = conflict?.id ?? 0;
+          return conflict?.mode === "modified" ? (
+            <View
+              class="h-10 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-border bg-secondary"
+              testID="editor-conflict-bar"
+            >
+              <Text class="flex-1 min-w-0 text-[12px] text-foreground truncate">
+                {pick("文件已被外部修改，保存冲突。", "File changed on disk; save conflict.")}
+              </Text>
+              <Btn variant="primary" onPress={overwriteEditorConflict} class="h-7" testID="editor-conflict-overwrite">
+                <Text class="text-[12px] text-primary-foreground">
+                  {pick("覆盖保存", "Overwrite")}
+                </Text>
+              </Btn>
+              <ActionButton
+                label={pick("重新载入", "Reload")}
+                onPress={() => void reloadEditorDoc(id)}
+                testID="editor-conflict-reload"
+              />
+              <ActionButton label={t("取消")} onPress={() => patch({ conflict: null })} />
+            </View>
+          ) : (
+            <View
+              class="h-10 shrink-0 w-full flex-row items-center gap-2 px-3 border-b border-border bg-secondary"
+              testID="editor-external-bar"
+            >
+              <Text class="flex-1 min-w-0 text-[12px] text-foreground truncate">
+                {pick("文件在磁盘上已被外部修改。", "File was modified on disk.")}
+              </Text>
+              <ActionButton
+                label={pick("重新载入", "Reload")}
+                onPress={() => void reloadEditorDoc(id)}
+                testID="editor-external-reload"
+              />
+              <ActionButton
+                label={pick("忽略", "Dismiss")}
+                onPress={() => patch({ conflict: null })}
+                testID="editor-external-dismiss"
+              />
+            </View>
+          );
+        }}
       </If>
       <If when={state().closeConfirm !== null}>
         {() => {
@@ -527,7 +1147,9 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
                 fontSize={state().fontSize}
                 lineHeight={Math.max(18, state().fontSize + 7)}
                 softWrap={state().wrap}
-                readOnly={false}
+                readOnly={activeDoc().largeFile}
+                tabSize={activeDoc().indent === "tab" ? 4 : Number(activeDoc().indent)}
+                hardTabs={activeDoc().indent === "tab"}
                 search={
                   state().findOpen && state().findQuery.trim() !== ""
                     ? { query: state().findQuery }
@@ -544,6 +1166,28 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
         </ResizablePanelGroup>
       </View>
       <EditorStatusBar doc={activeDoc} />
+    </View>
+  );
+}
+
+function EditorRenameBar() {
+  const state = () => editorState();
+  return (
+    <View class="h-10 shrink-0 w-full flex-row items-center gap-1.5 px-3 border-b border-border bg-muted">
+      <SmallField
+        value={state().rename?.value ?? ""}
+        onChange={(value) => {
+          const current = state().rename;
+          if (current) patch({ rename: { id: current.id, value } });
+        }}
+        placeholder={pick("标签名称", "Tab title")}
+        class="flex-1"
+        testID="editor-rename-input"
+      />
+      <Btn variant="primary" onPress={confirmEditorRename} class="h-7" testID="editor-rename-confirm">
+        <Text class="text-[12px] text-primary-foreground">{t("确定")}</Text>
+      </Btn>
+      <ActionButton label={t("取消")} onPress={() => patch({ rename: null })} />
     </View>
   );
 }
@@ -661,21 +1305,159 @@ function lineCount(text: string): number {
 }
 
 function EditorStatusBar(props: { doc: () => EditorDoc }) {
+  const meta = () => activeMetaKey().split("|");
+  const docId = () => Number(meta()[0] || "0");
+  const currentLanguage = () => {
+    const parts = meta();
+    if (!parts[0]) return "plaintext";
+    return parts[2] === "1" && parts[7] === "1" ? "auto" : parts[1] || "plaintext";
+  };
+  const currentEncoding = () => meta()[3] || "utf-8";
+  const currentEol = () => (meta()[4] === "crlf" ? "crlf" : "lf");
+  const currentIndent = () => {
+    const value = meta()[5];
+    return value === "4" || value === "tab" ? value : "2";
+  };
+  const hasPath = () => meta()[7] === "1";
   const left = () => {
-    const doc = props.doc();
-    if (doc.selectionChars > 0) {
-      return `Ln ${doc.cursorLine + 1}.${doc.cursorCol + 1} · ${doc.selectionChars} ${t(
+    const current = props.doc();
+    if (current.selectionChars > 0) {
+      return `Ln ${current.cursorLine + 1}.${current.cursorCol + 1} · ${current.selectionChars} ${t(
         "已选",
-      )} · ${byteLength(doc.content)} ${t("字节")}`;
+      )} · ${byteLength(current.content)} ${t("字节")}`;
     }
-    return `Ln ${doc.cursorLine + 1}.${doc.cursorCol + 1} · ${
-      Array.from(doc.content).length
-    } ${t("字符")} · ${lineCount(doc.content)} ${t("行")}`;
+    return `Ln ${current.cursorLine + 1}.${current.cursorCol + 1} · ${
+      Array.from(current.content).length
+    } ${t("字符")} · ${lineCount(current.content)} ${t("行")}`;
   };
-  const right = () => {
-    const doc = props.doc();
-    const saved = isDirty(doc) ? t("未保存") : doc.savedAtMs > 0 ? t("已保存") : t("就绪");
-    return `UTF-8 · LF · ${doc.language} · ${api.formatBytes(byteLength(doc.content))} · ${saved}`;
+  const savedLabel = () => {
+    const current = props.doc();
+    return isDirty(current)
+      ? t("未保存")
+      : current.savedAtMs > 0
+        ? t("已保存")
+        : t("就绪");
   };
-  return <StatusBar left={left()} right={right()} />;
+  const itemsForLanguage = () => {
+    const list: Array<{ value: string; title: string }> = [];
+    if (hasPath()) list.push({ value: "auto", title: pick("自动", "Auto") });
+    for (const item of LANGUAGES) {
+      if (item.value === "auto") continue;
+      list.push(item);
+    }
+    return list;
+  };
+  const eolItems = [
+    { value: "lf", title: "LF" },
+    { value: "crlf", title: "CRLF" },
+  ];
+  const indentItems = () => [
+    { value: "2", title: pick("2 空格", "2 spaces") },
+    { value: "4", title: pick("4 空格", "4 spaces") },
+    { value: "tab", title: "Tab" },
+  ];
+  const compact = (
+    testID: string,
+    value: string,
+    items: Array<{ value: string; title: string }>,
+    onChange: (value: string) => void,
+  ) => (
+    <Select
+      items={items}
+      value={value}
+      onChange={({ value: next }) => {
+        if (next !== null) onChange(next);
+      }}
+      testID={testID}
+      offset={4}
+      popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md max-h-[280px]"
+      listClass="flex-col"
+      itemClass="h-7 px-2 rounded-[6px] flex-row items-center text-[12px] text-popover-foreground focus:bg-accent selected:bg-sidebar-accent"
+      trigger={
+        <View
+          class="h-[20px] px-1.5 flex-row items-center gap-1 rounded-[4px] hover:bg-accent"
+          testID={`${testID}-trigger`}
+        >
+          <Text class="text-[11px] font-mono text-muted-foreground">
+            {items.find((item) => item.value === value)?.title ?? value}
+          </Text>
+          <Icon name="chevron-down" size={10} color="muted-foreground" />
+        </View>
+      }
+    />
+  );
+  const languageTitle = () => {
+    const value = currentLanguage();
+    if (value === "auto") return pick("自动", "Auto");
+    return LANGUAGES.find((item) => item.value === value)?.title ?? value;
+  };
+  const indentTitle = () => {
+    const value = currentIndent();
+    return value === "tab" ? "Tab" : pick(`${value} 空格`, `${value} spaces`);
+  };
+  return (
+    <View class="h-[26px] shrink-0 w-full flex-row items-center justify-between gap-2 px-3 border-t border-border bg-card">
+      <Text class="text-[12px] font-mono text-muted-foreground truncate">{left()}</Text>
+      <View class="flex-row items-center gap-1.5 shrink-0">
+        <Popover
+          placement="top"
+          align="end"
+          offset={4}
+          popupClass="rounded-[10px] border border-border bg-popover p-2 shadow-md w-[240px]"
+          trigger={
+            <View
+              class="h-[20px] px-1.5 flex-row items-center gap-1 rounded-[4px] hover:bg-accent"
+              testID="editor-format-trigger"
+              accessibilityLabel={pick("文本格式", "Text format")}
+            >
+              <Text
+                class="text-[11px] font-mono text-muted-foreground"
+                testID="editor-format-summary"
+              >
+                {`${languageTitle()} · ${currentEncoding()} · ${currentEol().toUpperCase()} · ${indentTitle()}`}
+              </Text>
+              <Icon name="chevron-down" size={10} color="muted-foreground" />
+            </View>
+          }
+        >
+          <View class="w-full flex-col gap-2" testID="editor-format-popover">
+            <View class="w-full flex-row items-center gap-2">
+              <Text class="w-[64px] text-[12px] text-muted-foreground">
+                {pick("语言", "Language")}
+              </Text>
+              {compact("editor-language", currentLanguage(), itemsForLanguage(), (value) =>
+                setEditorLanguage(docId(), value),
+              )}
+            </View>
+            <View class="w-full flex-row items-center gap-2">
+              <Text class="w-[64px] text-[12px] text-muted-foreground">
+                {pick("编码", "Encoding")}
+              </Text>
+              {compact("editor-encoding", currentEncoding(), ENCODINGS, (value) =>
+                setEditorEncoding(docId(), value),
+              )}
+            </View>
+            <View class="w-full flex-row items-center gap-2">
+              <Text class="w-[64px] text-[12px] text-muted-foreground">EOL</Text>
+              {compact("editor-eol", currentEol(), eolItems, (value) =>
+                setEditorEol(docId(), value === "crlf" ? "crlf" : "lf"),
+              )}
+            </View>
+            <View class="w-full flex-row items-center gap-2">
+              <Text class="w-[64px] text-[12px] text-muted-foreground">
+                {pick("缩进", "Indent")}
+              </Text>
+              {compact("editor-indent", currentIndent(), indentItems(), (value) => {
+                const next = value === "tab" ? "tab" : value === "4" ? "4" : "2";
+                setEditorIndent(docId(), next);
+              })}
+            </View>
+          </View>
+        </Popover>
+        <Text class="text-[11px] font-mono text-muted-foreground" testID="editor-saved-state">
+          {`${api.formatBytes(byteLength(props.doc().content))} · ${savedLabel()}`}
+        </Text>
+      </View>
+    </View>
+  );
 }

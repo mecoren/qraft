@@ -11,10 +11,12 @@ export interface ChoiceSpec {
 export interface OptionSpec {
   key: string;
   label: string;
-  kind: "text" | "seg" | "choice" | "bool";
+  kind: "text" | "password" | "seg" | "choice" | "select" | "bool";
   placeholder: string | null;
+  multiline?: boolean;
   default: string;
   choices: ChoiceSpec[];
+  visibleWhen?: { key: string; values: string[] } | null;
 }
 
 export interface ToolSpec {
@@ -23,9 +25,10 @@ export interface ToolSpec {
   placeholder: string;
   runLabel: string;
   needsInput: boolean;
+  live: boolean;
   options: OptionSpec[];
   workspaceKind: "generic" | "text_editor" | "markdown" | "pdf" | "office";
-  inputKind: "text" | "file" | "folder" | "image";
+  inputKind: "text" | "file" | "folder" | "image" | "none";
   filterName: string;
   extensions: string[];
   previewsImage: boolean;
@@ -55,6 +58,27 @@ export interface CategoryInfo {
   icon: string;
 }
 
+export interface EditorDisplayPrefs {
+  bracketPairColorization: boolean;
+  stickyScroll: boolean;
+  indentationGuides: boolean;
+  wordWrap: boolean;
+  minimap: boolean;
+  fontSize: number;
+  tabSize: number;
+  insertSpaces: boolean;
+}
+
+export interface NamingConventionPrefs {
+  enabled: string[];
+  order: string[];
+}
+
+export interface JsonIndentPrefs {
+  useTabs: boolean;
+  size: number;
+}
+
 export interface PrefsSnapshot {
   language: string;
   palette: string;
@@ -70,6 +94,13 @@ export interface PrefsSnapshot {
   customAccent: string;
   animations: boolean;
   paths: { configDir: string; historyFile: string; prefsFile: string };
+  smartDetection: boolean;
+  maxHistory: number;
+  confirmOnClear: boolean;
+  editorDisplay: EditorDisplayPrefs;
+  namingConvention: NamingConventionPrefs;
+  jsonIndent: JsonIndentPrefs;
+  shortcuts: Record<string, string>;
 }
 
 export interface WindowStateEntry {
@@ -107,6 +138,8 @@ export interface ToolRunResult {
   output: string;
   error: string | null;
   elapsedMs: number;
+  extra?: unknown;
+  alerts?: string[];
 }
 
 export interface PreviewImage {

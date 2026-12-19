@@ -88,6 +88,8 @@ struct WorkspaceTab {
     #[serde(default)]
     encoding: Option<String>,
     #[serde(default)]
+    eol: Option<String>,
+    #[serde(default)]
     large_file: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     saved_content: Option<String>,
@@ -206,7 +208,10 @@ pub fn load_editor_workspace() -> Value {
                 "pinned": tab.pinned,
                 "language": language,
                 "wordWrap": tab.word_wrap,
+                "indent": tab.indent,
                 "encoding": tab.encoding.unwrap_or_else(|| "utf-8".to_owned()),
+                "eol": tab.eol.unwrap_or_else(|| "lf".to_owned()),
+                "largeFile": tab.large_file,
                 "savedContent": saved_content,
             })
         })
@@ -216,6 +221,8 @@ pub fn load_editor_workspace() -> Value {
         "activeIndex": active,
         "sidebarVisible": sidebar_visible,
         "sidebarWidth": sidebar_width,
+        "wordWrap": root.get("wordWrap").and_then(Value::as_bool).unwrap_or(false),
+        "fontSize": root.get("fontSize").and_then(Value::as_u64).unwrap_or(13),
     })
 }
 
@@ -253,14 +260,23 @@ pub fn save_editor_workspace(body: &Value) -> Result<(), String> {
                     .map(str::to_owned),
                 language_auto: false,
                 word_wrap: doc.get("wordWrap").and_then(Value::as_bool),
-                indent: None,
+                indent: doc.get("indent").cloned().filter(|value| !value.is_null()),
                 encoding: Some(
                     doc.get("encoding")
                         .and_then(Value::as_str)
                         .unwrap_or("utf-8")
                         .to_owned(),
                 ),
-                large_file: false,
+                eol: Some(
+                    doc.get("eol")
+                        .and_then(Value::as_str)
+                        .unwrap_or("lf")
+                        .to_owned(),
+                ),
+                large_file: doc
+                    .get("largeFile")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 saved_content: doc
                     .get("savedContent")
                     .and_then(Value::as_str)
@@ -296,6 +312,12 @@ pub fn save_editor_workspace(body: &Value) -> Result<(), String> {
     object.insert("active".to_owned(), json!(active));
     object.insert("sidebarVisible".to_owned(), json!(sidebar_visible));
     object.insert("sidebarWidth".to_owned(), json!(sidebar_width));
+    if let Some(word_wrap) = body.get("wordWrap").and_then(Value::as_bool) {
+        object.insert("wordWrap".to_owned(), json!(word_wrap));
+    }
+    if let Some(font_size) = body.get("fontSize").and_then(Value::as_u64) {
+        object.insert("fontSize".to_owned(), json!(font_size));
+    }
     let json = serde_json::to_string_pretty(&root).map_err(|error| error.to_string())?;
     let tmp = path.with_extension("json.tmp");
     if std::fs::write(&tmp, json).is_err() {
@@ -725,24 +747,31 @@ pub fn pdf_merge(paths: &[String], out_path: &Path) -> Result<(), String> {
     files::write_bytes(out_path, &merged)
 }
 
-/// 导出当前页 PNG。
+/// 导出当前页为 PNG 或 JPEG（`format` 为 `"jpeg"` 时走 JPEG，其余走 PNG）。
 ///
 /// # Errors
 ///
 /// 文档不存在、渲染失败或写盘失败时返回可读错误。
-pub fn pdf_export_page_png(
+pub fn pdf_export_page(
     tab_id: u64,
     page: u32,
     zoom: u16,
+    format: &str,
     out_path: &Path,
 ) -> Result<(), String> {
     let bytes = pdf_bytes(tab_id)?;
     let scale = f32::from(clamp_zoom(zoom)) / 100.0;
+    let image_format = if format.eq_ignore_ascii_case("jpeg") || format.eq_ignore_ascii_case("jpg")
+    {
+        crate::logic::pdf_render::ImageFormat::Jpeg
+    } else {
+        crate::logic::pdf_render::ImageFormat::Png
+    };
     let pages = crate::logic::pdf_render::render_pages(
         bytes.as_slice(),
         &[page.max(1)],
         scale,
-        crate::logic::pdf_render::ImageFormat::Png,
+        image_format,
     )?;
     let Some(rendered) = pages.into_iter().next() else {
         return Err("未渲染出页面".to_owned());

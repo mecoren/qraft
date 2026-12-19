@@ -1,0 +1,592 @@
+//! JSON 格式化器：实时格式化 / 压缩 / 排序 / 多格式转换 / 修复 / 树视图 / JSONPath / 历史。
+
+import { Scroll, Text, View, effect, signal } from "nsh";
+import { Input, ResizablePanel, ResizablePanelGroup, Select } from "nsh/base";
+
+import * as api from "../api";
+import { consumeHandoff, handoff } from "../handoff";
+import { pick, t } from "../i18n";
+import { copyText } from "../tool-session";
+import { shell } from "../state";
+import { Btn, Icon, SmallField } from "../ui";
+import { ToolHeader } from "../workspace-chrome";
+
+const SORT_OPTIONS = [
+  { value: "none", title: "—" },
+  { value: "alpha_asc", title: "A→Z" },
+  { value: "alpha_desc", title: "Z→A" },
+  { value: "alpha_insensitive_asc", title: "a→z (ignore case)" },
+  { value: "alpha_insensitive_desc", title: "z→a (ignore case)" },
+  { value: "natural_asc", title: "Natural ↑" },
+  { value: "natural_desc", title: "Natural ↓" },
+  { value: "length_asc", title: "Length ↑" },
+  { value: "length_desc", title: "Length ↓" },
+  { value: "hex_asc", title: "Hex ↑" },
+  { value: "hex_desc", title: "Hex ↓" },
+  { value: "reverse", title: "Reverse" },
+  { value: "random", title: "Random" },
+];
+
+const CONVERT_OPTIONS = [
+  { value: "", title: "—" },
+  { value: "yaml", title: "YAML" },
+  { value: "xml", title: "XML" },
+  { value: "toml", title: "TOML" },
+  { value: "json5", title: "JSON5" },
+  { value: "properties", title: "Properties" },
+  { value: "url", title: "URL params" },
+  { value: "csv", title: "CSV" },
+  { value: "typescript", title: "TypeScript" },
+  { value: "java", title: "Java" },
+  { value: "go", title: "Go" },
+  { value: "rust", title: "Rust" },
+  { value: "python", title: "Python" },
+  { value: "csharp", title: "C#" },
+];
+
+interface JsonStats {
+  objects?: number;
+  arrays?: number;
+  keys?: number;
+  depth?: number;
+}
+
+interface HistoryItem {
+  text: string;
+  ts: number;
+}
+
+const inputSig = signal('{"name":"Qraft","ok":true,"items":[1,2,3]}');
+const outputSig = signal("");
+const errorSig = signal<string | null>(null);
+const statsSig = signal<JsonStats | null>(null);
+const indentSig = signal(String(shell().jsonIndent.size || 2));
+const useTabsSig = signal(shell().jsonIndent.useTabs);
+const minifySig = signal(false);
+const sortSig = signal("none");
+const convertSig = signal("");
+const viewSig = signal<"text" | "tree" | "jsonpath">("text");
+const querySig = signal("$.name");
+const historySig = signal<HistoryItem[]>([]);
+const historyOpenSig = signal(false);
+const expandedSig = signal<Record<string, boolean>>({ $: true });
+const seqRef = { value: 0 };
+
+function simpleRepair(raw: string): string {
+  let text = raw
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+  text = text.replace(/,\s*([}\]])/g, "$1");
+  text = text.replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, (_match, inner: string) => {
+    return `"${inner.replace(/"/g, '\\"')}"`;
+  });
+  text = text.replace(/([{,]\s*)([A-Za-z_$][A-Za-z0-9_$]*)\s*:/g, '$1"$2":');
+  return text;
+}
+
+async function runFormat(): Promise<void> {
+  const seq = ++seqRef.value;
+  const input = inputSig();
+  if (input.trim() === "") {
+    outputSig.set("");
+    statsSig.set(null);
+    errorSig.set(null);
+    return;
+  }
+  try {
+    const result = await api.request<api.ToolRunResult>("tools.run", {
+      id: "json_formatter",
+      input,
+      params: {
+        indent: indentSig(),
+        use_tabs: useTabsSig() ? "true" : "false",
+        minify: minifySig() ? "true" : "false",
+        sort_keys: sortSig() !== "none" ? "true" : "false",
+        sort_mode: sortSig() === "none" ? "alpha_asc" : sortSig(),
+        convert_to: convertSig(),
+      },
+    });
+    if (seq !== seqRef.value) return;
+    if (result.ok) {
+      outputSig.set(result.output);
+      const extra = result.extra as { stats?: JsonStats } | null;
+      statsSig.set(extra?.stats ?? null);
+      errorSig.set(null);
+    } else {
+      errorSig.set(result.error ?? t("运行失败"));
+      outputSig.set("");
+    }
+  } catch (error) {
+    if (seq !== seqRef.value) return;
+    errorSig.set(error instanceof Error ? error.message : String(error));
+  }
+}
+
+function parseOutput(): unknown {
+  try {
+    return JSON.parse(outputSig());
+  } catch {
+    return null;
+  }
+}
+
+function evaluatePath(root: unknown, expression: string): unknown {
+  const expr = expression.trim();
+  if (expr === "" || expr === "$") return root;
+  const tokens: Array<{ kind: "key" | "index" | "wildcard" | "descend"; value?: string | number }> = [];
+  let rest = expr.startsWith("$") ? expr.slice(1) : expr;
+  while (rest.length > 0) {
+    if (rest.startsWith("..")) {
+      rest = rest.slice(2);
+      const match = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(rest);
+      if (!match) break;
+      tokens.push({ kind: "descend", value: match[0] });
+      rest = rest.slice(match[0].length);
+    } else if (rest.startsWith(".")) {
+      rest = rest.slice(1);
+      const match = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(rest);
+      if (!match) break;
+      tokens.push({ kind: "key", value: match[0] });
+      rest = rest.slice(match[0].length);
+    } else if (rest.startsWith("[")) {
+      const end = rest.indexOf("]");
+      if (end < 0) break;
+      const inner = rest.slice(1, end).trim();
+      rest = rest.slice(end + 1);
+      if (inner === "*") {
+        tokens.push({ kind: "wildcard" });
+      } else if ((inner.startsWith("'") && inner.endsWith("'")) || (inner.startsWith('"') && inner.endsWith('"'))) {
+        tokens.push({ kind: "key", value: inner.slice(1, -1) });
+      } else {
+        const index = Number(inner);
+        if (Number.isInteger(index)) tokens.push({ kind: "index", value: index });
+      }
+    } else {
+      break;
+    }
+  }
+  const collectDescend = (value: unknown, key: string, out: unknown[]): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) collectDescend(item, key, out);
+    } else if (value && typeof value === "object") {
+      const record = value as Record<string, unknown>;
+      if (key in record) out.push(record[key]);
+      for (const item of Object.values(record)) collectDescend(item, key, out);
+    }
+  };
+  let current: unknown[] = [root];
+  for (const token of tokens) {
+    const next: unknown[] = [];
+    for (const item of current) {
+      if (token.kind === "key") {
+        if (item && typeof item === "object" && !Array.isArray(item)) {
+          const record = item as Record<string, unknown>;
+          if (token.value !== undefined && token.value in record) next.push(record[token.value]);
+        }
+      } else if (token.kind === "index") {
+        if (Array.isArray(item) && typeof token.value === "number") next.push(item[token.value]);
+      } else if (token.kind === "wildcard") {
+        if (Array.isArray(item)) next.push(...item);
+        else if (item && typeof item === "object") next.push(...Object.values(item));
+      } else if (token.kind === "descend" && typeof token.value === "string") {
+        collectDescend(item, token.value, next);
+      }
+    }
+    current = next;
+  }
+  return current.length === 1 ? current[0] : current;
+}
+
+function JsonNode(props: { value: unknown; label?: string; path: string; depth: number }) {
+  const isObject = () =>
+    props.value !== null && typeof props.value === "object" && !Array.isArray(props.value);
+  const isArray = () => Array.isArray(props.value);
+  const expandable = () =>
+    (isObject() && Object.keys(props.value as object).length > 0) ||
+    (isArray() && (props.value as unknown[]).length > 0);
+  const expanded = () => expandedSig()[props.path] ?? props.depth < 1;
+  const toggle = () => {
+    const current = expandedSig();
+    expandedSig.set({ ...current, [props.path]: !expanded() });
+  };
+  const primitive = () => {
+    if (typeof props.value === "string") return `"${props.value}"`;
+    return String(props.value);
+  };
+  const entries = (): Array<[string, unknown]> => {
+    if (isArray()) return (props.value as unknown[]).map((item, index) => [String(index), item]);
+    if (isObject()) return Object.entries(props.value as Record<string, unknown>);
+    return [];
+  };
+  const valueColor = () =>
+    typeof props.value === "string"
+      ? "text-success"
+      : typeof props.value === "number"
+        ? "text-accent-ink"
+        : typeof props.value === "boolean"
+          ? "text-warning"
+          : "text-muted-foreground";
+  return (
+    <View class="flex-col" style={{ paddingLeft: props.depth > 0 ? 14 : 0 }}>
+      <View class="flex-row items-start gap-1.5 py-[2px]">
+        <If when={expandable()}>
+          <View
+            class="w-4 h-5 shrink-0 items-center justify-center rounded-[4px] hover:bg-accent"
+            onPress={toggle}
+            testID={`json-tree-toggle-${props.path}`}
+          >
+            <Icon name={expanded() ? "chevron-down" : "chevron-right"} size={11} />
+          </View>
+        </If>
+        <If when={!expandable()}>
+          <View class="w-4 h-5 shrink-0" />
+        </If>
+        {props.label !== undefined ? (
+          <Text class="text-[12px] font-mono text-accent-ink shrink-0">{props.label}:</Text>
+        ) : null}
+        <If when={expandable()} else={<Text class={`text-[12px] font-mono ${valueColor()}`}>{primitive()}</Text>}>
+          <Text class="text-[12px] font-mono text-muted-foreground">
+            {isArray()
+              ? `[${(props.value as unknown[]).length}]`
+              : `{${Object.keys(props.value as object).length}}`}
+          </Text>
+        </If>
+      </View>
+      <If when={expandable() && expanded()}>
+        <Each of={entries()} key={(entry) => `${props.path}.${entry[0]}`}>
+          {(entry) => (
+            <JsonNode
+              value={entry()[1]}
+              label={entry()[0]}
+              path={`${props.path}.${entry()[0]}`}
+              depth={props.depth + 1}
+            />
+          )}
+        </Each>
+      </If>
+    </View>
+  );
+}
+
+export function JsonFormatterView(props: { entry: api.CatalogEntry }) {
+  effect(() => {
+    inputSig();
+    indentSig();
+    useTabsSig();
+    minifySig();
+    sortSig();
+    convertSig();
+    const timer = setTimeout(() => void runFormat(), 260);
+    return () => clearTimeout(timer);
+  });
+  effect(() => {
+    const timer = setTimeout(() => {
+      void api
+        .request<HistoryItem[] | null>("prefs.load_tool", { key: "json_formatter_history_v1" })
+        .then((items) => historySig.set(Array.isArray(items) ? items : []))
+        .catch(() => {});
+    }, 0);
+    return () => clearTimeout(timer);
+  });
+  effect(() => {
+    const pending = handoff();
+    if (!pending || pending.toolId !== "json_formatter") return;
+    const timer = setTimeout(() => {
+      const text = consumeHandoff("json_formatter");
+      if (text !== null) inputSig.set(text);
+    }, 0);
+    return () => clearTimeout(timer);
+  });
+  const runRepair = () => {
+    const raw = inputSig();
+    try {
+      JSON.parse(raw);
+      void runFormat();
+      return;
+    } catch {
+      /* try repair */
+    }
+    const repaired = simpleRepair(raw);
+    try {
+      const parsed = JSON.parse(repaired);
+      inputSig.set(JSON.stringify(parsed, null, 2));
+    } catch {
+      errorSig.set(pick("无法自动修复该 JSON", "Unable to repair this JSON"));
+    }
+  };
+  const saveHistory = () => {
+    const text = inputSig().trim();
+    if (!text) return;
+    const list = [{ text, ts: Date.now() }, ...historySig().filter((item) => item.text !== text)].slice(0, 50);
+    historySig.set(list);
+    void api.request("prefs.save_tool", { key: "json_formatter_history_v1", value: list }).catch(() => {});
+  };
+  const clearHistory = () => {
+    historySig.set([]);
+    void api.request("prefs.save_tool", { key: "json_formatter_history_v1", value: [] }).catch(() => {});
+  };
+  const selectTrigger = (value: string, title: string, testID: string) => (
+    <View
+      class="h-7 min-w-[96px] max-w-[160px] flex-row items-center justify-between gap-2 px-2 rounded-[6px] border border-input bg-card hover:bg-accent"
+      testID={`${testID}-trigger`}
+    >
+      <Text class="text-[12px] text-foreground truncate">{title}</Text>
+      <Icon name="chevron-down" size={12} color="muted-foreground" />
+    </View>
+  );
+  const output = () => outputSig();
+  const parsed = () => parseOutput();
+  return (
+    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+      <ToolHeader entry={props.entry} />
+      <View class="shrink-0 w-full flex-row flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-border">
+        <Btn
+          variant="primary"
+          onPress={() => void runFormat()}
+          class="h-7 px-3"
+          testID="json-format"
+        >
+          <Text class="text-[12px] text-primary-foreground">{pick("格式化", "Format")}</Text>
+        </Btn>
+        <Btn
+          onPress={runRepair}
+          class="h-7 px-2 rounded-[6px] border border-border hover:bg-accent"
+          testID="json-repair"
+        >
+          <Text class="text-[12px] text-foreground">{pick("修复", "Repair")}</Text>
+        </Btn>
+        <Btn
+          onPress={() => {
+            minifySig.set(!minifySig());
+          }}
+          classList={{ "border-primary bg-sidebar-accent": minifySig() }}
+          class="h-7 px-2 rounded-[6px] border border-border"
+          testID="json-minify"
+        >
+          <Text class="text-[12px] text-foreground">{pick("压缩", "Minify")}</Text>
+        </Btn>
+        <Text class="text-[12px] text-muted-foreground">{pick("缩进", "Indent")}</Text>
+        <SmallField
+          value={indentSig()}
+          onChange={(value) => {
+            if (/^\d*$/.test(value)) indentSig.set(String(Math.min(8, Number(value || "0"))));
+          }}
+          class="w-[48px] text-right font-mono"
+          testID="json-indent"
+        />
+        <Btn
+          onPress={() => useTabsSig.set(!useTabsSig())}
+          classList={{ "border-primary bg-sidebar-accent": useTabsSig() }}
+          class="h-7 px-2 rounded-[6px] border border-border"
+          testID="json-use-tabs"
+        >
+          <Text class="text-[12px] text-foreground">Tab</Text>
+        </Btn>
+        <Text class="text-[12px] text-muted-foreground">{pick("排序", "Sort")}</Text>
+        <Select
+          items={SORT_OPTIONS}
+          value={sortSig()}
+          onChange={({ value }) => {
+            if (value !== null) sortSig.set(value);
+          }}
+          offset={4}
+          testID="json-sort"
+          accessibilityLabel={pick("排序", "Sort")}
+          popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md max-h-[280px]"
+          listClass="flex-col"
+          itemClass="h-7 px-2 rounded-[6px] flex-row items-center text-[12px] text-popover-foreground focus:bg-accent selected:bg-sidebar-accent"
+          trigger={selectTrigger(sortSig(), SORT_OPTIONS.find((item) => item.value === sortSig())?.title ?? sortSig(), "json-sort")}
+        />
+        <Text class="text-[12px] text-muted-foreground">{pick("转换为", "Convert")}</Text>
+        <Select
+          items={CONVERT_OPTIONS}
+          value={convertSig()}
+          onChange={({ value }) => {
+            if (value !== null) convertSig.set(value);
+          }}
+          offset={4}
+          testID="json-convert"
+          accessibilityLabel={pick("转换为", "Convert to")}
+          popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md max-h-[280px]"
+          listClass="flex-col"
+          itemClass="h-7 px-2 rounded-[6px] flex-row items-center text-[12px] text-popover-foreground focus:bg-accent selected:bg-sidebar-accent"
+          trigger={selectTrigger(convertSig(), CONVERT_OPTIONS.find((item) => item.value === convertSig())?.title ?? "—", "json-convert")}
+        />
+        <View class="flex-1" />
+        <Btn
+          onPress={() => historyOpenSig.set(!historyOpenSig())}
+          classList={{ "border-primary bg-sidebar-accent": historyOpenSig() }}
+          class="h-7 px-2 rounded-[6px] border border-border"
+          testID="json-history"
+        >
+          <Icon name="history" size={12} />
+          <Text class="text-[12px] text-foreground">{pick("历史", "History")}</Text>
+        </Btn>
+      </View>
+      <If when={errorSig() !== null}>
+        <Text class="shrink-0 text-[12px] text-destructive px-3 py-1 border-b border-border" testID="json-error">
+          {errorSig() ?? ""}
+        </Text>
+      </If>
+      <If when={historyOpenSig()}>
+        <View class="shrink-0 w-full max-h-[140px] flex-col border-b border-border bg-muted">
+          <View class="h-7 shrink-0 flex-row items-center gap-2 px-3">
+            <Text class="flex-1 text-[12px] font-medium text-foreground">
+              {pick("格式化历史", "Formatting history")}
+            </Text>
+            <Btn variant="action" onPress={saveHistory} class="h-[22px] px-1.5" testID="json-history-save">
+              <Text class="text-[11px] text-muted-foreground">{pick("保存当前", "Save current")}</Text>
+            </Btn>
+            <Btn variant="action" onPress={clearHistory} class="h-[22px] px-1.5" testID="json-history-clear">
+              <Text class="text-[11px] text-muted-foreground">{pick("清空", "Clear")}</Text>
+            </Btn>
+          </View>
+          <Scroll class="flex-1 min-h-0 w-full">
+            <View class="w-full flex-col px-2 pb-1">
+              <Each of={historySig()} key={(item, index) => `${index}-${item.ts}`}>
+                {(item) => (
+                  <View
+                    class="w-full h-7 flex-row items-center gap-2 px-1 rounded-[6px] hover:bg-accent"
+                    onPress={() => {
+                      inputSig.set(item().text);
+                      historyOpenSig.set(false);
+                    }}
+                  >
+                    <Text class="flex-1 text-[11px] font-mono text-foreground truncate">
+                      {item().text.replaceAll("\n", " ")}
+                    </Text>
+                    <Btn
+                      variant="action"
+                      onPress={() => {
+                        historySig.set(historySig().filter((entry) => entry.ts !== item().ts));
+                      }}
+                      class="h-[20px] px-1"
+                    >
+                      <Icon name="x" size={11} />
+                    </Btn>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </Scroll>
+        </View>
+      </If>
+      <ResizablePanelGroup
+        axis="horizontal"
+        class="flex-1 min-h-0 w-full flex-row"
+        handleClass="w-[2px] bg-border"
+        handleAccessibilityLabel={t("调整分栏")}
+      >
+        <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
+          <View class="h-7 shrink-0 w-full flex-row items-center gap-2 px-2 border-b border-input">
+            <Text class="flex-1 text-[12px] font-medium text-foreground">{pick("输入", "Input")}</Text>
+            <Text class="text-[11px] font-mono text-muted-foreground">
+              {`${Array.from(inputSig()).length} ${t("字符")}`}
+            </Text>
+          </View>
+          <View class="flex-1 min-h-0 w-full p-1.5">
+            <Input
+              multiline
+              value={inputSig()}
+              onChange={({ value }) => inputSig.set(value)}
+              placeholder={t("粘贴 JSON（或 XML / YAML / TOML / JSON5 / Properties / URL 参数）…")}
+              testID="json-input"
+              class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
+            />
+          </View>
+        </ResizablePanel>
+        <ResizablePanel class="min-w-0 min-h-0 flex-col">
+          <View class="h-7 shrink-0 w-full flex-row items-center gap-1 px-2 border-b border-input">
+            <Each of={["text", "tree", "jsonpath"]} key={(item) => item}>
+              {(item) => {
+                const current = item();
+                const active = () => viewSig() === current;
+                return (
+                  <Btn
+                    onPress={() => viewSig.set(current as "text" | "tree" | "jsonpath")}
+                    testID={`json-view-${current}`}
+                    classList={{ "bg-sidebar-accent": active() }}
+                    class="h-6 px-2 rounded-[6px]"
+                  >
+                    <Text class={`text-[12px] ${active() ? "font-medium text-foreground" : "text-muted-foreground"}`}>
+                      {current === "text" ? pick("文本", "Text") : current === "tree" ? pick("树", "Tree") : "JSONPath"}
+                    </Text>
+                  </Btn>
+                );
+              }}
+            </Each>
+            <View class="flex-1" />
+            <If when={statsSig() !== null}>
+              <Text class="text-[11px] font-mono text-muted-foreground" testID="json-stats">
+                {`{${statsSig()?.objects ?? 0}} [${statsSig()?.arrays ?? 0}] k${statsSig()?.keys ?? 0} d${statsSig()?.depth ?? 0}`}
+              </Text>
+            </If>
+            <Btn variant="action" onPress={() => void copyText(output())} class="h-[22px] px-1.5" testID="json-copy">
+              <Icon name="copy" size={12} />
+            </Btn>
+          </View>
+          <If when={viewSig() === "text"}>
+            <View class="flex-1 min-h-0 w-full p-1.5">
+              <Input
+                multiline
+                readonly
+                value={output()}
+                placeholder={t("结果会显示在这里")}
+                testID="json-output"
+                class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"
+              />
+            </View>
+          </If>
+          <If when={viewSig() === "tree"}>
+            <Scroll class="flex-1 min-h-0 w-full">
+              <View class="w-full p-2" testID="json-tree">
+                <If
+                  when={parsed() !== null}
+                  else={
+                    <Text class="text-[12px] text-muted-foreground">
+                      {pick("输入有效 JSON 后显示树视图", "Valid JSON shows the tree view")}
+                    </Text>
+                  }
+                >
+                  <JsonNode value={parsed()} path="$" depth={0} />
+                </If>
+              </View>
+            </Scroll>
+          </If>
+          <If when={viewSig() === "jsonpath"}>
+            <View class="flex-1 min-h-0 w-full flex-col gap-2 p-2">
+              <View class="w-full flex-row items-center gap-2">
+                <SmallField
+                  value={querySig()}
+                  onChange={querySig.set}
+                  placeholder="$.items[0]"
+                  class="flex-1 font-mono"
+                  testID="json-query-expr"
+                />
+                <Btn
+                  variant="action"
+                  onPress={() => {
+                    const result = evaluatePath(parsed(), querySig());
+                    void copyText(JSON.stringify(result, null, 2) ?? "");
+                  }}
+                  class="h-[22px] px-1.5"
+                >
+                  <Icon name="copy" size={12} />
+                </Btn>
+              </View>
+              <View class="flex-1 min-h-0 w-full">
+                <Input
+                  multiline
+                  readonly
+                  value={JSON.stringify(evaluatePath(parsed(), querySig()), null, 2) ?? ""}
+                  testID="json-query-result"
+                  class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground"
+                />
+              </View>
+            </View>
+          </If>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </View>
+  );
+}

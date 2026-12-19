@@ -1,7 +1,7 @@
 //! 自绘 UI 基座：Linear 设计语言的按钮、输入框、开关、分段控件、弹层卡片与图标。
 //! 只依赖 `nsh` 原语与 `nsh/base` 无外观行为组件，颜色全部走主题 token。
 
-import { Image, Text, View, token, type JSX } from "nsh";
+import { Image, Text, View, reduceMotion, token, type JSX } from "nsh";
 import { Button, Input, Switch } from "nsh/base";
 
 import { iconDataUri } from "./icons";
@@ -35,9 +35,9 @@ export type TokenColor =
   | "surface-2"
   | "accent-ink";
 
-/** 过渡时长（跟随「减少动效」开关；关闭时立即到达终态）。 */
+/** 过渡时长（跟随「减少动效」开关与系统辅助功能偏好；关闭时立即到达终态）。 */
 export function motionMs(ms: number): number {
-  return shell().animations ? ms : 0;
+  return shell().animations && !reduceMotion() ? ms : 0;
 }
 
 export function Icon(props: {
@@ -158,16 +158,28 @@ export function Toggle(props: {
   checked: boolean;
   onChange: (checked: boolean) => void;
   label: string;
+  testID?: string;
 }) {
   return (
-    <Switch
-      checked={props.checked}
-      onChange={({ checked }) => props.onChange(checked)}
+    <View
+      focusable
+      role="switch"
       accessibilityLabel={props.label}
-      trackClass="w-10 h-[22px] flex-row items-center rounded-full p-[3px] bg-surface-2 checked:bg-primary transition-colors"
-      thumbClass={`size-4 rounded-full bg-ink-3 checked:bg-foreground ${props.checked ? "translate-x-[18px]" : ""}`}
-      style={{ transitionDuration: motionMs(167) }}
-    />
+      accessibilityState={{ checked: props.checked }}
+      testID={props.testID}
+      onPress={() => props.onChange(!props.checked)}
+      class="flex-row items-center"
+    >
+      <Switch
+        checked={props.checked}
+        disabled
+        onChange={({ checked }) => props.onChange(checked)}
+        accessibilityLabel={props.label}
+        trackClass="w-10 h-[22px] flex-row items-center rounded-full p-[3px] bg-surface-2 checked:bg-primary transition-colors"
+        thumbClass={`size-4 rounded-full bg-ink-3 checked:bg-foreground ${props.checked ? "translate-x-[18px]" : ""}`}
+        style={{ transitionDuration: motionMs(167) }}
+      />
+    </View>
   );
 }
 

@@ -5,6 +5,7 @@ import { Application, Window, currentWindow } from "nsh/desktop";
 
 import * as api from "./api";
 import { displayName, find, popoutSize } from "./catalog";
+import { ClipboardDetectBar } from "./clipboard-bar";
 import { t } from "./i18n";
 import { OverlayLayer } from "./overlays";
 import { ExtensionsPage, HistoryPage } from "./pages";
@@ -23,7 +24,9 @@ import { Sidebar } from "./sidebar";
 import {
   dismissToast,
   popoutRequest,
+  refreshClipboardDetection,
   shell,
+  shortcutsSignal,
   showHistory,
   toastError,
   toggleOverlay,
@@ -33,22 +36,123 @@ import {
 import { ToolView } from "./tool-view";
 import { Icon } from "./ui";
 import { WelcomePage } from "./welcome";
+import {
+  newEditorTab,
+  shortcutEditorCloseActive,
+  shortcutEditorCycleTab,
+  shortcutEditorSelectIndex,
+  shortcutEditorToggleSidebar,
+} from "./workspaces/editor";
 
-/** 注册全局快捷键（按窗口绑定，popout 独立窗口各自注册）。 */
+/** 把配置里的 "Ctrl+Shift+K" 形式绑定转为 nsh keymap 的 keystroke 名称。 */
+function toKeystroke(binding: string): string | null {
+  const parts = binding
+    .split("+")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  if (parts.length === 0) return null;
+  const names: Record<string, string> = {
+    esc: "escape",
+    escape: "escape",
+    space: "space",
+    tab: "tab",
+    enter: "enter",
+    backspace: "backspace",
+    delete: "delete",
+    insert: "insert",
+    up: "up",
+    down: "down",
+    left: "left",
+    right: "right",
+    home: "home",
+    end: "end",
+    pageup: "pageup",
+    pagedown: "pagedown",
+  };
+  const out: string[] = [];
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    if (lower === "ctrl" || lower === "control") out.push("ctrl");
+    else if (lower === "shift") out.push("shift");
+    else if (lower === "alt") out.push("alt");
+    else if (lower === "meta" || lower === "cmd" || lower === "win" || lower === "platform") {
+      out.push("cmd");
+    } else {
+      out.push(names[lower] ?? lower);
+    }
+  }
+  return out.join("+");
+}
+
+/** 当前可用的快捷键动作表（键名与 Tauri config.shortcuts 一致）。 */
+function shortcutHandlers(): Record<string, () => void> {
+  const inEditor = () =>
+    shell().view === "tool" && shell().currentTool === "text_editor";
+  return {
+    open_command_palette: () => toggleOverlay("palette"),
+    toggle_sidebar: () => toggleSidebar(),
+    execute_tool: () => shortcutExecute(),
+    clear_input: () => shortcutClearInput(),
+    copy_output: () => shortcutCopyOutput(),
+    toggle_settings: () => toggleOverlay("settings"),
+    switch_tool: () => toggleOverlay("palette"),
+    open_history: () => showHistory(),
+    close_panel: () => shortcutEscape(),
+    save_file: () => shortcutSave(),
+    open_file: () => shortcutOpenFile(),
+    global_search: () => toggleOverlay("search"),
+    new_file: () => {
+      if (inEditor()) newEditorTab();
+    },
+    close_editor: () => {
+      if (inEditor()) shortcutEditorCloseActive();
+    },
+    toggle_editor_sidebar: () => {
+      if (inEditor()) shortcutEditorToggleSidebar();
+    },
+    next_tab: () => {
+      if (inEditor()) shortcutEditorCycleTab(1);
+    },
+    previous_tab: () => {
+      if (inEditor()) shortcutEditorCycleTab(-1);
+    },
+  };
+}
+
+/** 注册全局快捷键（按窗口绑定，随快捷键配置变化自动重绑）。 */
 export function registerShortcuts(): void {
-  keymap.bind({
-    "ctrl+b": () => toggleSidebar(),
-    "ctrl+k": () => toggleOverlay("palette"),
-    "ctrl+p": () => toggleOverlay("palette"),
-    "ctrl+,": () => toggleOverlay("settings"),
-    "ctrl+h": () => showHistory(),
-    "ctrl+shift+f": () => toggleOverlay("search"),
-    "ctrl+l": () => shortcutClearInput(),
-    "ctrl+enter": () => shortcutExecute(),
-    "ctrl+shift+c": () => shortcutCopyOutput(),
-    "ctrl+s": () => shortcutSave(),
-    "ctrl+o": () => shortcutOpenFile(),
-    escape: () => shortcutEscape(),
+  effect(() => {
+    const shortcuts = shortcutsSignal();
+    const handlers = shortcutHandlers();
+    const disposers: Array<() => void> = [];
+    for (const [name, handler] of Object.entries(handlers)) {
+      const raw = shortcuts[name] ?? "";
+      const keystroke = raw.trim() === "" ? null : toKeystroke(raw);
+      if (!keystroke) continue;
+      try {
+        disposers.push(keymap.bind(keystroke, () => handler()));
+      } catch {
+        /* 非法或平台保留的快捷键忽略绑定 */
+      }
+    }
+    // 编辑器固定映射：Alt+1..9 直达第 N 个标签（与 Tauri 一致，不进可配置表）。
+    for (let index = 0; index < 9; index += 1) {
+      try {
+        disposers.push(
+          keymap.bind(`alt+${index + 1}`, () => {
+            const state = shell();
+            if (state.view === "tool" && state.currentTool === "text_editor") {
+              shortcutEditorSelectIndex(index);
+            }
+          }),
+        );
+      } catch {
+        /* 平台保留组合忽略 */
+      }
+    }
+    return () => {
+      for (const dispose of disposers) dispose();
+    };
   });
 }
 
@@ -87,6 +191,7 @@ export function App() {
   setupWindowState();
   setupPopoutHandling();
   setupLaunchHandling();
+  setupClipboardDetection();
 
   return (
     <View
@@ -100,6 +205,7 @@ export function App() {
       <View class="flex-1 min-h-0 min-w-0 w-full flex-row overflow-hidden">
         <Sidebar />
         <View class="flex-1 min-w-0 min-h-0 flex-col bg-background">
+          <ClipboardDetectBar />
           <MainContent />
         </View>
       </View>
@@ -107,6 +213,19 @@ export function App() {
       <ToastLayer />
     </View>
   );
+}
+
+let clipboardSetupDone = false;
+
+/** 启动 / 窗口重新聚焦时探测剪贴板（设置开启时）。 */
+function setupClipboardDetection(): void {
+  if (clipboardSetupDone) return;
+  clipboardSetupDone = true;
+  const win = currentWindow();
+  win.on("focusChange", ({ focused }) => {
+    if (focused) void refreshClipboardDetection();
+  });
+  setTimeout(() => void refreshClipboardDetection(), 0);
 }
 
 function setupPopoutHandling(): void {

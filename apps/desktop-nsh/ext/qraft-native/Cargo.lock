@@ -2537,6 +2537,8 @@ dependencies = [
  "base64 0.22.1",
  "calamine",
  "chrono",
+ "chrono-tz",
+ "color_quant",
  "flate2",
  "futures",
  "gif 0.13.3",

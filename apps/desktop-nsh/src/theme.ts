@@ -157,8 +157,45 @@ export function buildTokens(dark: boolean): Record<string, string> {
 export const LIGHT_TOKENS = buildTokens(false);
 export const DARK_TOKENS = buildTokens(true);
 
+function luminance(color: Rgba): number {
+  const channel = (value: number) => {
+    const s = value / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
+}
+
+/** 用自定义强调色覆盖主题 token（未提供或非法十六进制时保持 Linear 默认）。 */
+export function accentTokens(
+  base: Record<string, string>,
+  dark: boolean,
+  customAccent: string,
+): Record<string, string> {
+  const accent = parseHex(customAccent);
+  if (!accent) return base;
+  const foreground = luminance(accent) > 0.55 ? opaque(0x0e0e10) : opaque(0xfafafb);
+  const ink = dark ? opaque(0xededef) : opaque(0x1c1c1f);
+  return {
+    ...base,
+    primary: toHex(accent),
+    "primary-foreground": toHex(foreground),
+    ring: toHex(accent),
+    "sidebar-primary": toHex(accent),
+    "sidebar-primary-foreground": toHex(foreground),
+    "sidebar-ring": toHex(accent),
+    accent: toHex({ ...accent, a: dark ? 0.16 : 0.12 }),
+    "sidebar-accent": toHex({ ...accent, a: dark ? 0.2 : 0.16 }),
+    "accent-ink": toHex(mix(accent, ink, dark ? 0.35 : 0.15)),
+    "card-hover-border": toHex(mix(accent, ink, 0.25)),
+  };
+}
+
 /** 把主题与字体族落到 NSH 主题（`setTheme`）；外观切换由 `setColorScheme` 驱动。 */
-export function applyThemeTokens(fontUi: string, fontMono: string): void {
+export function applyThemeTokens(
+  fontUi: string,
+  fontMono: string,
+  customAccent = "",
+): void {
   const sans = fontUi.trim() || FONT_SANS_FAMILY;
   const mono = fontMono.trim() || FONT_MONO_FAMILY;
   setTheme({
@@ -168,8 +205,8 @@ export function applyThemeTokens(fontUi: string, fontMono: string): void {
         "font-sans": sans,
         "font-mono": mono,
       },
-      light: LIGHT_TOKENS,
-      dark: DARK_TOKENS,
+      light: accentTokens(LIGHT_TOKENS, false, customAccent),
+      dark: accentTokens(DARK_TOKENS, true, customAccent),
     },
   });
 }

@@ -1,0 +1,1048 @@
+//! 专用数据处理视图：JSON↔CSV、JSON 数组表格、进制转换、重复行、列表比对、文件夹分析。
+
+import { Scroll, Text, View, effect, signal } from "nsh";
+import { Input, ResizablePanel, ResizablePanelGroup, Select } from "nsh/base";
+
+import * as api from "../api";
+import { consumeHandoff, handoff } from "../handoff";
+import { pick, t } from "../i18n";
+import { SendToMenu } from "../send-to-menu";
+import {
+  chooseInputFile,
+  clearInput,
+  copyOutput,
+  copyText,
+  fillSample,
+  runTool,
+  saveOutput,
+  sessionOf,
+  setInput,
+  setParam,
+  toolSpec,
+} from "../tool-session";
+import { Btn, Icon, SmallField, Toggle } from "../ui";
+import { PanelHeader, ToolHeader } from "../workspace-chrome";
+
+function ChoiceSelect(props: {
+  value: string;
+  choices: api.ChoiceSpec[];
+  onChange: (value: string) => void;
+  testID?: string;
+}) {
+  const items = () =>
+    props.choices.map((choice) => ({ value: choice.value, title: pick(choice.zh, choice.en) }));
+  return (
+    <Select
+      items={items()}
+      value={props.value}
+      onChange={({ value }) => {
+        if (value !== null) props.onChange(value);
+      }}
+      testID={props.testID}
+      offset={4}
+      searchable={props.choices.length > 20}
+      searchPlaceholder={pick("搜索…", "Search…")}
+      popupClass="rounded-[10px] border border-border bg-popover p-1 shadow-md max-h-[300px]"
+      listClass="flex-col"
+      itemClass="h-7 px-2 rounded-[6px] flex-row items-center text-[12px] text-popover-foreground focus:bg-accent selected:bg-sidebar-accent"
+      trigger={
+        <View class="h-7 min-w-[110px] max-w-[220px] flex-row items-center justify-between gap-2 px-2 rounded-[6px] border border-input bg-card hover:bg-accent">
+          <Text class="text-[12px] text-foreground truncate">
+            {items().find((item) => item.value === props.value)?.title ?? props.value}
+          </Text>
+          <Icon name="chevron-down" size={12} color="muted-foreground" />
+        </View>
+      }
+    />
+  );
+}
+
+function Seg(props: {
+  value: string;
+  options: Array<{ value: string; label: string }>;
+  onChange: (value: string) => void;
+  testIDPrefix: string;
+}) {
+  return (
+    <View class="flex-row items-center h-7 p-[2px] gap-[2px] rounded-[6px] border border-border bg-muted">
+      <Each of={props.options} key={(option) => option.value}>
+        {(option) => {
+          const current = option();
+          const active = () => props.value === current.value;
+          return (
+            <Btn
+              onPress={() => props.onChange(current.value)}
+              testID={`${props.testIDPrefix}-${current.value}`}
+              classList={{ "bg-card border border-card-hover-border": active() }}
+              class="h-6 px-2.5 rounded-[6px] border border-transparent"
+            >
+              <Text
+                class={`text-[12px] ${
+                  active() ? "font-medium text-foreground" : "text-muted-foreground"
+                }`}
+              >
+                {current.label}
+              </Text>
+            </Btn>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}
+
+function Flag(props: {
+  checked: boolean;
+  label: string;
+  onChange: (checked: boolean) => void;
+  testID?: string;
+}) {
+  return (
+    <View class="flex-row items-center gap-1.5" testID={props.testID}>
+      <Toggle checked={props.checked} onChange={props.onChange} label={props.label} />
+      <Text class="text-[12px] text-muted-foreground">{props.label}</Text>
+    </View>
+  );
+}
+
+function useHandoffTool(toolId: string): void {
+  effect(() => {
+    const pending = handoff();
+    if (!pending || pending.toolId !== toolId) return;
+    const timer = setTimeout(() => {
+      const text = consumeHandoff(toolId);
+      if (text !== null) {
+        setInput(toolId, text);
+        if (toolSpec(toolId).live) void runTool(toolId, true);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  });
+}
+
+async function downloadText(defaultName: string, extensions: string[], content: string): Promise<void> {
+  try {
+    const picked = await api.request<string | null>("files.pick_save", {
+      title: pick("另存为", "Save as"),
+      defaultName,
+      filterName: pick("文件", "File"),
+      extensions,
+    });
+    if (!picked) return;
+    const path = api.extensionOf(picked) === "" ? `${picked}.${extensions[0] ?? "txt"}` : picked;
+    await api.request("files.write_text", { path, content });
+  } catch {
+    /* 用户取消或写盘失败由下一次保存反馈 */
+  }
+}
+
+/* ------------------------------- JSON ↔ CSV ------------------------------- */
+
+export function JsonCsvView(props: { entry: api.CatalogEntry }) {
+  const id = "json_csv_converter";
+  useHandoffTool(id);
+  const spec = () => toolSpec(id);
+  const session = () => sessionOf(id);
+  const params = () => session().params;
+  const direction = () => params().direction ?? "json_to_csv";
+  const opt = (key: string) => spec().options.find((option) => option.key === key);
+  return (
+    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+      <ToolHeader entry={props.entry} />
+      <View class="shrink-0 w-full flex-row flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 border-b border-border">
+        <Seg
+          value={direction()}
+          options={[
+            { value: "json_to_csv", label: "JSON → CSV" },
+            { value: "csv_to_json", label: "CSV → JSON" },
+          ]}
+          onChange={(value) => setParam(id, "direction", value)}
+          testIDPrefix="jcsv-direction"
+        />
+        <Text class="text-[12px] text-muted-foreground">{pick("分隔符", "Delimiter")}</Text>
+        <ChoiceSelect
+          value={params().delimiter ?? "comma"}
+          choices={opt("delimiter")?.choices ?? []}
+          onChange={(value) => setParam(id, "delimiter", value)}
+          testID="jcsv-delimiter"
+        />
+        <If when={direction() === "csv_to_json"}>
+          <Flag
+            checked={params().header !== "false"}
+            label={pick("首行是表头", "First row is header")}
+            onChange={(checked) => setParam(id, "header", checked ? "true" : "false")}
+          />
+          <Flag
+            checked={params().infer === "true"}
+            label={pick("数字/布尔推断", "Infer numbers/booleans")}
+            onChange={(checked) => setParam(id, "infer", checked ? "true" : "false")}
+          />
+        </If>
+        <If when={direction() === "json_to_csv"}>
+          <Flag
+            checked={params().deep === "true"}
+            label={pick("深度扁平化", "Deep flatten")}
+            onChange={(checked) => setParam(id, "deep", checked ? "true" : "false")}
+          />
+        </If>
+        <View class="flex-1" />
+        <Btn variant="ghost" onPress={() => fillSample(id)} class="h-7 px-2" testID="jcsv-sample">
+          <Text class="text-[12px] text-foreground">{pick("样例", "Sample")}</Text>
+        </Btn>
+        <Btn variant="ghost" onPress={() => clearInput(id)} class="h-7 px-2">
+          <Text class="text-[12px] text-foreground">{pick("清空", "Clear")}</Text>
+        </Btn>
+      </View>
+      <ResizablePanelGroup
+        axis="horizontal"
+        class="flex-1 min-h-0 w-full flex-row"
+        handleClass="w-[2px] bg-border"
+        handleAccessibilityLabel={t("调整分栏")}
+      >
+        <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
+          <PanelHeader title={direction() === "json_to_csv" ? "JSON" : "CSV"}>
+            <Text class="text-[11px] font-mono text-muted-foreground">
+              {`${Array.from(session().input).length}`}
+            </Text>
+          </PanelHeader>
+          <View class="flex-1 min-h-0 w-full p-1.5">
+            <Input
+              multiline
+              value={session().input}
+              onChange={({ value }) => setInput(id, value)}
+              placeholder={
+                direction() === "json_to_csv"
+                  ? pick("输入 JSON 数组…", "Enter a JSON array…")
+                  : pick("输入 CSV 文本…", "Enter CSV text…")
+              }
+              testID="jcsv-input"
+              class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
+            />
+          </View>
+        </ResizablePanel>
+        <ResizablePanel class="min-w-0 min-h-0 flex-col">
+          <PanelHeader title={direction() === "json_to_csv" ? "CSV" : "JSON"}>
+            <SendToMenu id={id} text={() => session().output} />
+            <Btn
+              variant="action"
+              onPress={() => void saveOutput(id)}
+              class="h-[22px] px-1.5"
+              testID="jcsv-download"
+            >
+              <Icon name="save" size={12} />
+              <Text class="text-[12px] text-muted-foreground">{pick("下载", "Download")}</Text>
+            </Btn>
+            <Btn variant="action" onPress={() => void copyOutput(id)} class="h-[22px] px-1.5">
+              <Icon name="copy" size={12} />
+            </Btn>
+          </PanelHeader>
+          <If when={session().error !== null}>
+            <Text
+              class="shrink-0 text-[12px] text-destructive px-3 py-1.5 border-b border-border"
+              testID="jcsv-error"
+            >
+              {`${t("错误")}: ${session().error ?? ""}`}
+            </Text>
+          </If>
+          <View class="flex-1 min-h-0 w-full p-1.5">
+            <Input
+              multiline
+              readonly
+              value={session().output}
+              placeholder={pick("转换结果会显示在这里", "Converted output appears here")}
+              testID="jcsv-output"
+              class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"
+            />
+          </View>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </View>
+  );
+}
+
+/* ------------------------------- JSON 数组表格 ------------------------------- */
+
+interface TableExtra {
+  columns?: string[];
+  rows?: string[][];
+  rowCount?: number;
+  colCount?: number;
+  truncated?: boolean;
+}
+
+const tableSort = signal<{ col: number; desc: boolean }>({ col: -1, desc: false });
+
+export function JsonTableView(props: { entry: api.CatalogEntry }) {
+  const id = "json_array_table";
+  useHandoffTool(id);
+  const spec = () => toolSpec(id);
+  const session = () => sessionOf(id);
+  const extra = () => (session().extra as TableExtra | null) ?? {};
+  const params = () => session().params;
+  const opt = (key: string) => spec().options.find((option) => option.key === key);
+  const columns = () => extra().columns ?? [];
+  const rawRows = () => extra().rows ?? [];
+  const rows = () => {
+    const data = [...rawRows()];
+    const sort = tableSort();
+    if (sort.col >= 0) {
+      const col = sort.col;
+      data.sort((a, b) => {
+        const left = a[col] ?? "";
+        const right = b[col] ?? "";
+        const ln = Number(left);
+        const rn = Number(right);
+        const cmp =
+          Number.isFinite(ln) && Number.isFinite(rn) && left.trim() !== "" && right.trim() !== ""
+            ? ln - rn
+            : left.localeCompare(right);
+        return sort.desc ? -cmp : cmp;
+      });
+    }
+    return data;
+  };
+  const tsv = () => rows().map((row) => row.join("\t")).join("\n");
+  const markdown = () => {
+    const cols = columns();
+    if (cols.length === 0) return "";
+    const header = `| ${cols.join(" | ")} |\n| ${cols.map(() => "---").join(" | ")} |`;
+    const body = rows()
+      .map((row) => `| ${row.map((cell) => cell.replaceAll("|", "\\|")).join(" | ")} |`)
+      .join("\n");
+    return `${header}\n${body}`;
+  };
+  return (
+    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+      <ToolHeader entry={props.entry} />
+      <View class="shrink-0 w-full flex-row flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 border-b border-border">
+        <Text class="text-[12px] text-muted-foreground">{pick("分隔符", "Delimiter")}</Text>
+        <ChoiceSelect
+          value={params().delimiter ?? "comma"}
+          choices={opt("delimiter")?.choices ?? []}
+          onChange={(value) => setParam(id, "delimiter", value)}
+          testID="jtable-delimiter"
+        />
+        <Flag
+          checked={params().deep === "true"}
+          label={pick("深度扁平化", "Deep flatten")}
+          onChange={(checked) => setParam(id, "deep", checked ? "true" : "false")}
+        />
+        <Flag
+          checked={params().first_row_header === "true"}
+          label={pick("首行作为表头", "First row as header")}
+          onChange={(checked) => setParam(id, "first_row_header", checked ? "true" : "false")}
+        />
+        <View class="flex-1" />
+        <Btn variant="ghost" onPress={() => fillSample(id)} class="h-7 px-2" testID="jtable-sample">
+          <Text class="text-[12px] text-foreground">{pick("样例", "Sample")}</Text>
+        </Btn>
+      </View>
+      <ResizablePanelGroup
+        axis="horizontal"
+        class="flex-1 min-h-0 w-full flex-row"
+        handleClass="w-[2px] bg-border"
+        handleAccessibilityLabel={t("调整分栏")}
+      >
+        <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
+          <PanelHeader title={pick("JSON 数组", "JSON array")}>
+            <Text class="text-[11px] font-mono text-muted-foreground">
+              {`${Array.from(session().input).length}`}
+            </Text>
+          </PanelHeader>
+          <View class="flex-1 min-h-0 w-full p-1.5">
+            <Input
+              multiline
+              value={session().input}
+              onChange={({ value }) => setInput(id, value)}
+              placeholder='[{"name":"Ada","role":"admin"}]'
+              testID="jtable-input"
+              class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
+            />
+          </View>
+        </ResizablePanel>
+        <ResizablePanel class="min-w-0 min-h-0 flex-col">
+          <PanelHeader title={pick("表格", "Table")}>
+            <Text class="text-[11px] font-mono text-muted-foreground" testID="jtable-count">
+              {`${rows().length} × ${columns().length}`}
+            </Text>
+            <SendToMenu id={id} text={() => session().output} />
+            <Btn
+              variant="action"
+              onPress={() => void copyText(tsv())}
+              class="h-[22px] px-1.5"
+              testID="jtable-copy-tsv"
+            >
+              <Text class="text-[12px] text-muted-foreground">TSV</Text>
+            </Btn>
+            <Btn
+              variant="action"
+              onPress={() => void copyText(markdown())}
+              class="h-[22px] px-1.5"
+              testID="jtable-copy-md"
+            >
+              <Text class="text-[12px] text-muted-foreground">Markdown</Text>
+            </Btn>
+            <Btn
+              variant="action"
+              onPress={() =>
+                void downloadText(
+                  params().delimiter === "tab" ? "table.tsv" : "table.csv",
+                  [params().delimiter === "tab" ? "tsv" : "csv"],
+                  session().output,
+                )
+              }
+              class="h-[22px] px-1.5"
+              testID="jtable-download"
+            >
+              <Icon name="save" size={12} />
+            </Btn>
+          </PanelHeader>
+          <If when={session().error !== null}>
+            <Text
+              class="shrink-0 text-[12px] text-destructive px-3 py-1.5 border-b border-border"
+              testID="jtable-error"
+            >
+              {`${t("错误")}: ${session().error ?? ""}`}
+            </Text>
+          </If>
+          <Scroll class="flex-1 min-h-0 w-full">
+            <View class="w-full flex-col" testID="jtable-table">
+              <If
+                when={columns().length > 0}
+                else={
+                  <View class="w-full h-[220px] items-center justify-center">
+                    <Text class="text-[12px] text-muted-foreground">
+                      {pick("输入 JSON 数组后显示表格", "Enter a JSON array to see the table")}
+                    </Text>
+                  </View>
+                }
+              >
+                <View class="w-full flex-row border-b border-border bg-muted">
+                  <Each of={columns()} key={(column, index) => `${index}-${column}`}>
+                    {(column, index) => (
+                      <View
+                        class="flex-1 min-w-[96px] h-8 flex-row items-center px-2 hover:bg-accent"
+                        onPress={() => {
+                          const col = index();
+                          const current = tableSort();
+                          if (current.col === col) {
+                            tableSort.set({ col, desc: !current.desc });
+                          } else {
+                            tableSort.set({ col, desc: false });
+                          }
+                        }}
+                        testID={`jtable-th-${index()}`}
+                      >
+                        <Text class="text-[12px] font-medium text-foreground truncate">
+                          {column()}
+                        </Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+                <Each of={rows()} key={(row, index) => `${index}-${row.join("\u0001")}`}>
+                  {(row) => (
+                    <View class="w-full flex-row border-b border-border hover:bg-accent">
+                      <Each of={row()} key={(cell, index) => `${index}-${cell}`}>
+                        {(cell) => (
+                          <Text class="flex-1 min-w-[96px] px-2 py-1.5 text-[12px] font-mono text-foreground truncate">
+                            {cell()}
+                          </Text>
+                        )}
+                      </Each>
+                    </View>
+                  )}
+                </Each>
+              </If>
+            </View>
+          </Scroll>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </View>
+  );
+}
+
+/* ------------------------------- 进制转换 ------------------------------- */
+
+interface BaseRow {
+  base: number;
+  label: string;
+  value: string;
+  target: boolean;
+}
+
+export function NumberBaseView(props: { entry: api.CatalogEntry }) {
+  const id = "number_base_converter";
+  useHandoffTool(id);
+  const spec = () => toolSpec(id);
+  const session = () => sessionOf(id);
+  const extra = () => (session().extra as Record<string, unknown> | null) ?? {};
+  const rows = () => (extra().rows as BaseRow[] | undefined) ?? [];
+  const params = () => session().params;
+  const opt = (key: string) => spec().options.find((option) => option.key === key);
+  return (
+    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+      <ToolHeader entry={props.entry} />
+      <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
+        <View class="w-full flex-row flex-wrap items-center gap-2">
+          <Text class="w-20 shrink-0 text-[12px] text-muted-foreground">
+            {pick("数字", "Number")}
+          </Text>
+          <SmallField
+            value={session().input}
+            onChange={(value) => setInput(id, value)}
+            placeholder={spec().placeholder}
+            class="w-[240px] font-mono"
+            testID="numbase-input"
+          />
+          <Text class="text-[12px] text-muted-foreground">{pick("源进制", "From")}</Text>
+          <ChoiceSelect
+            value={params().from_base ?? "10"}
+            choices={opt("from_base")?.choices ?? []}
+            onChange={(value) => setParam(id, "from_base", value)}
+            testID="numbase-from"
+          />
+          <Text class="text-[12px] text-muted-foreground">{pick("目标进制", "To")}</Text>
+          <ChoiceSelect
+            value={params().to_base ?? "16"}
+            choices={opt("to_base")?.choices ?? []}
+            onChange={(value) => setParam(id, "to_base", value)}
+            testID="numbase-to"
+          />
+          <Text class="text-[12px] text-muted-foreground">{pick("位宽", "Width")}</Text>
+          <ChoiceSelect
+            value={params().bit_width ?? "0"}
+            choices={opt("bit_width")?.choices ?? []}
+            onChange={(value) => setParam(id, "bit_width", value)}
+            testID="numbase-width"
+          />
+          <Flag
+            checked={params().grouped !== "false"}
+            label={pick("分组显示", "Group digits")}
+            onChange={(checked) => setParam(id, "grouped", checked ? "true" : "false")}
+          />
+          <View class="flex-1" />
+          <SendToMenu id={id} text={() => session().output} />
+          <Btn variant="ghost" onPress={() => fillSample(id)} class="h-7 px-2" testID="numbase-sample">
+            <Text class="text-[12px] text-foreground">{pick("样例", "Sample")}</Text>
+          </Btn>
+        </View>
+        <If when={extra().overflow === true}>
+          <Text class="text-[12px] text-warning" testID="numbase-overflow">
+            {pick("数值超出指定位宽", "Value overflows the chosen bit width")}
+          </Text>
+        </If>
+        <If when={session().error !== null}>
+          <Text class="text-[12px] text-destructive" testID="numbase-error">
+            {`${t("错误")}: ${session().error ?? ""}`}
+          </Text>
+        </If>
+      </View>
+      <Scroll class="flex-1 min-h-0 w-full">
+        <View class="w-full flex-col gap-2 p-3">
+          <Each of={rows()} key={(row) => row.base}>
+            {(row) => (
+              <View
+                class="w-full flex-row items-center gap-3 px-3 py-2 rounded-[8px] border border-border bg-background"
+                testID={`numbase-row-${row().base}`}
+              >
+                <Text class="w-[92px] shrink-0 text-[12px] text-muted-foreground">
+                  {row().label}
+                </Text>
+                <Text class="flex-1 min-w-0 text-[13px] font-mono text-foreground">
+                  {row().value}
+                </Text>
+                <If when={row().target}>
+                  <View class="h-5 px-1.5 items-center justify-center rounded-[4px] border border-primary">
+                    <Text class="text-[10px] text-primary">{pick("目标", "Target")}</Text>
+                  </View>
+                </If>
+                <Btn
+                  variant="action"
+                  onPress={() => void copyText(row().value)}
+                  class="h-[22px] px-1"
+                  testID={`numbase-copy-${row().base}`}
+                >
+                  <Icon name="copy" size={12} />
+                </Btn>
+              </View>
+            )}
+          </Each>
+          <If when={rows().length > 0}>
+            <View class="flex-row items-center gap-2">
+              <Btn
+                variant="action"
+                onPress={() => void copyText(session().output)}
+                class="h-7 px-2"
+                testID="numbase-copy-all"
+              >
+                <Icon name="copy" size={12} />
+                <Text class="text-[12px] text-muted-foreground">
+                  {pick("复制全部", "Copy all")}
+                </Text>
+              </Btn>
+              <Text class="text-[11px] font-mono text-muted-foreground">
+                {`${session().elapsedMs.toFixed(2)} ms`}
+              </Text>
+            </View>
+          </If>
+        </View>
+      </Scroll>
+    </View>
+  );
+}
+
+/* ------------------------------- 重复行检测 ------------------------------- */
+
+interface DuplicateExtra {
+  total?: number;
+  unique?: number;
+  duplicates?: number;
+  rows?: Array<{ value: string; count: number; line: string }>;
+}
+
+export function DuplicateView(props: { entry: api.CatalogEntry }) {
+  const id = "duplicate_detector";
+  useHandoffTool(id);
+  const spec = () => toolSpec(id);
+  const session = () => sessionOf(id);
+  const extra = () => (session().extra as DuplicateExtra | null) ?? {};
+  const params = () => session().params;
+  const opt = (key: string) => spec().options.find((option) => option.key === key);
+  const rows = () => extra().rows ?? [];
+  return (
+    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+      <ToolHeader entry={props.entry} />
+      <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
+        <View class="w-full flex-row flex-wrap items-center gap-x-3 gap-y-2">
+          <Seg
+            value={params().action ?? "detect"}
+            options={[
+              { value: "detect", label: pick("检测", "Detect") },
+              { value: "remove", label: pick("去重", "Remove") },
+            ]}
+            onChange={(value) => setParam(id, "action", value)}
+            testIDPrefix="dup-action"
+          />
+          <Seg
+            value={params().match_mode ?? "line"}
+            options={[
+              { value: "line", label: pick("整行", "Line") },
+              { value: "substring", label: pick("子串", "Substring") },
+            ]}
+            onChange={(value) => setParam(id, "match_mode", value)}
+            testIDPrefix="dup-match"
+          />
+          <If when={(params().match_mode ?? "line") === "substring"}>
+            <SmallField
+              value={params().offset ?? "0"}
+              onChange={(value) => setParam(id, "offset", value.replace(/\D/g, ""))}
+              placeholder={pick("偏移", "Offset")}
+              class="w-[64px]"
+              testID="dup-offset"
+            />
+            <SmallField
+              value={params().length ?? "1"}
+              onChange={(value) => setParam(id, "length", value.replace(/\D/g, ""))}
+              placeholder={pick("长度", "Length")}
+              class="w-[64px]"
+              testID="dup-length"
+            />
+          </If>
+          <If when={(params().action ?? "detect") === "remove"}>
+            <ChoiceSelect
+              value={params().dedupe_mode ?? "keep_first"}
+              choices={opt("dedupe_mode")?.choices ?? []}
+              onChange={(value) => setParam(id, "dedupe_mode", value)}
+              testID="dup-dedupe-mode"
+            />
+          </If>
+          <Flag
+            checked={params().include_uniques !== "false"}
+            label={pick("包含唯一项", "Include uniques")}
+            onChange={(checked) => setParam(id, "include_uniques", checked ? "true" : "false")}
+          />
+          <Flag
+            checked={params().case_sensitive !== "false"}
+            label={pick("区分大小写", "Case sensitive")}
+            onChange={(checked) => setParam(id, "case_sensitive", checked ? "true" : "false")}
+          />
+          <Flag
+            checked={params().trim === "true"}
+            label={pick("去除首尾空白", "Trim")}
+            onChange={(checked) => setParam(id, "trim", checked ? "true" : "false")}
+          />
+          <View class="flex-1" />
+          <Btn variant="ghost" onPress={() => fillSample(id)} class="h-7 px-2" testID="dup-sample">
+            <Text class="text-[12px] text-foreground">{pick("样例", "Sample")}</Text>
+          </Btn>
+        </View>
+        <View class="w-full flex-row flex-wrap items-center gap-2">
+          <Text class="text-[12px] font-mono text-muted-foreground" testID="dup-stats">
+            {`${extra().total ?? 0} ${pick("行", "lines")} · ${extra().unique ?? 0} ${pick("唯一", "unique")} · ${extra().duplicates ?? 0} ${pick("重复组", "duplicate groups")}`}
+          </Text>
+          <View class="flex-1" />
+          <SendToMenu id={id} text={() => session().output} />
+          <Btn
+            variant="action"
+            onPress={() => void copyText(session().output)}
+            class="h-7 px-2"
+            testID="dup-copy"
+          >
+            <Icon name="copy" size={12} />
+            <Text class="text-[12px] text-muted-foreground">
+              {pick("复制结果", "Copy output")}
+            </Text>
+          </Btn>
+          <If when={(params().action ?? "detect") === "remove"}>
+            <Btn
+              variant="primary"
+              onPress={() => setInput(id, session().output)}
+              class="h-7 px-2.5"
+              testID="dup-apply"
+            >
+              <Text class="text-[12px] text-primary-foreground">
+                {pick("写回输入", "Apply to input")}
+              </Text>
+            </Btn>
+          </If>
+        </View>
+      </View>
+      <ResizablePanelGroup
+        axis="horizontal"
+        class="flex-1 min-h-0 w-full flex-row"
+        handleClass="w-[2px] bg-border"
+        handleAccessibilityLabel={t("调整分栏")}
+      >
+        <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
+          <PanelHeader title={pick("输入文本", "Input text")}>
+            <Text class="text-[11px] font-mono text-muted-foreground">
+              {`${Array.from(session().input).length}`}
+            </Text>
+          </PanelHeader>
+          <View class="flex-1 min-h-0 w-full p-1.5">
+            <Input
+              multiline
+              value={session().input}
+              onChange={({ value }) => setInput(id, value)}
+              placeholder={pick("粘贴多行文本…", "Paste multi-line text…")}
+              testID="dup-input"
+              class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
+            />
+          </View>
+        </ResizablePanel>
+        <ResizablePanel class="min-w-0 min-h-0 flex-col">
+          <PanelHeader title={pick("重复项", "Duplicates")}>
+            <Text class="text-[11px] font-mono text-muted-foreground">
+              {`${rows().length}`}
+            </Text>
+          </PanelHeader>
+          <Scroll class="flex-1 min-h-0 w-full" testID="dup-rows">
+            <View class="w-full flex-col gap-1 p-2">
+              <If
+                when={rows().length > 0}
+                else={
+                  <View class="w-full h-[200px] items-center justify-center">
+                    <Text class="text-[12px] text-muted-foreground">
+                      {pick("输入多行文本后显示重复项", "Enter lines to see duplicates")}
+                    </Text>
+                  </View>
+                }
+              >
+              <Each of={rows()} key={(row, index) => `${index}-${row.value}`}>
+                {(row) => (
+                  <View class="w-full flex-row items-center gap-2 px-2 py-1.5 rounded-[6px] border border-border bg-background">
+                    <View
+                      class={`h-5 min-w-[34px] px-1 items-center justify-center rounded-[4px] border ${
+                        row().count > 1 ? "border-warning" : "border-border"
+                      }`}
+                    >
+                      <Text class="text-[11px] font-mono text-foreground">{`×${row().count}`}</Text>
+                    </View>
+                    <Text class="flex-1 min-w-0 text-[12px] font-mono text-foreground truncate">
+                      {row().line || row().value}
+                    </Text>
+                    <Btn
+                      variant="action"
+                      onPress={() => void copyText(row().value)}
+                      class="h-[22px] px-1"
+                    >
+                      <Icon name="copy" size={11} />
+                    </Btn>
+                  </View>
+                )}
+              </Each>
+              </If>
+            </View>
+          </Scroll>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </View>
+  );
+}
+
+/* ------------------------------- 列表比对 ------------------------------- */
+
+interface ListExtra {
+  mode?: string;
+  rows?: Array<{ value: string; count: number }>;
+}
+
+export function ListCompareView(props: { entry: api.CatalogEntry }) {
+  const id = "list_comparer";
+  useHandoffTool(id);
+  const spec = () => toolSpec(id);
+  const session = () => sessionOf(id);
+  const extra = () => (session().extra as ListExtra | null) ?? {};
+  const params = () => session().params;
+  const rows = () => extra().rows ?? [];
+  const splitInput = (): [string, string] => {
+    const raw = session().input;
+    const index = raw.indexOf("\n---\n");
+    if (index >= 0) return [raw.slice(0, index), raw.slice(index + 5)];
+    return [raw, ""];
+  };
+  const updateSide = (side: "left" | "right", value: string) => {
+    const [left, right] = splitInput();
+    setInput(id, side === "left" ? `${value}\n---\n${right}` : `${left}\n---\n${value}`);
+  };
+  return (
+    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+      <ToolHeader entry={props.entry} />
+      <View class="shrink-0 w-full flex-row flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 border-b border-border">
+        <Seg
+          value={params().mode ?? "intersection"}
+          options={[
+            { value: "intersection", label: pick("交集", "Intersection") },
+            { value: "union", label: pick("并集", "Union") },
+            { value: "only_a", label: pick("仅 A", "Only A") },
+            { value: "only_b", label: pick("仅 B", "Only B") },
+          ]}
+          onChange={(value) => setParam(id, "mode", value)}
+          testIDPrefix="lcmp-mode"
+        />
+        <Flag
+          checked={params().case_sensitive === "true"}
+          label={pick("区分大小写", "Case sensitive")}
+          onChange={(checked) => setParam(id, "case_sensitive", checked ? "true" : "false")}
+        />
+        <Flag
+          checked={params().trim !== "false"}
+          label={pick("去除首尾空白", "Trim")}
+          onChange={(checked) => setParam(id, "trim", checked ? "true" : "false")}
+        />
+        <Flag
+          checked={params().with_counts === "true"}
+          label={pick("显示次数", "Show counts")}
+          onChange={(checked) => setParam(id, "with_counts", checked ? "true" : "false")}
+        />
+        <View class="flex-1" />
+        <SendToMenu id={id} text={() => session().output} />
+        <Btn
+          variant="action"
+          onPress={() => void copyText(session().output)}
+          class="h-7 px-2"
+          testID="lcmp-copy"
+        >
+          <Icon name="copy" size={12} />
+          <Text class="text-[12px] text-muted-foreground">
+            {pick("复制结果", "Copy output")}
+          </Text>
+        </Btn>
+      </View>
+      <ResizablePanelGroup
+        axis="horizontal"
+        class="flex-1 min-h-0 w-full flex-row"
+        handleClass="w-[2px] bg-border"
+        handleAccessibilityLabel={t("调整分栏")}
+      >
+        <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
+          <View class="flex-1 min-h-0 w-full flex-col">
+            <PanelHeader title={pick("列表 A", "List A")} />
+            <View class="flex-1 min-h-0 w-full p-1.5">
+              <Input
+                multiline
+                value={splitInput()[0]}
+                onChange={({ value }) => updateSide("left", value)}
+                placeholder={pick("每行一项…", "One item per line…")}
+                testID="lcmp-left"
+                class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
+              />
+            </View>
+          </View>
+        </ResizablePanel>
+        <ResizablePanel minSize={180} class="min-w-0 min-h-0 flex-col border-r border-border">
+          <View class="flex-1 min-h-0 w-full flex-col">
+            <PanelHeader title={pick("列表 B", "List B")} />
+            <View class="flex-1 min-h-0 w-full p-1.5">
+              <Input
+                multiline
+                value={splitInput()[1]}
+                onChange={({ value }) => updateSide("right", value)}
+                placeholder={pick("每行一项…", "One item per line…")}
+                testID="lcmp-right"
+                class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground caret-primary"
+              />
+            </View>
+          </View>
+        </ResizablePanel>
+        <ResizablePanel class="min-w-0 min-h-0 flex-col">
+          <PanelHeader title={pick("比对结果", "Result")}>
+            <Text class="text-[11px] font-mono text-muted-foreground" testID="lcmp-count">
+              {`${rows().length} ${pick("项", "items")}`}
+            </Text>
+          </PanelHeader>
+          <Scroll class="flex-1 min-h-0 w-full" testID="lcmp-rows">
+            <View class="w-full flex-col gap-1 p-2">
+              <If
+                when={rows().length > 0}
+                else={
+                  <View class="w-full h-[200px] items-center justify-center">
+                    <Text class="text-[12px] text-muted-foreground">
+                      {pick("输入列表 A 与 B 后显示比对结果", "Enter lists A and B to compare")}
+                    </Text>
+                  </View>
+                }
+              >
+              <Each of={rows()} key={(row, index) => `${index}-${row.value}`}>
+                {(row) => (
+                  <View class="w-full flex-row items-center gap-2 px-2 py-1.5 rounded-[6px] border border-border bg-background">
+                    <Text class="flex-1 min-w-0 text-[12px] font-mono text-foreground truncate">
+                      {row().value}
+                    </Text>
+                    <If when={params().with_counts === "true"}>
+                      <Text class="text-[11px] font-mono text-muted-foreground">{`×${row().count}`}</Text>
+                    </If>
+                    <Btn
+                      variant="action"
+                      onPress={() => void copyText(row().value)}
+                      class="h-[22px] px-1"
+                    >
+                      <Icon name="copy" size={11} />
+                    </Btn>
+                  </View>
+                )}
+              </Each>
+              </If>
+            </View>
+          </Scroll>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </View>
+  );
+}
+
+/* ------------------------------- 文件夹分析 ------------------------------- */
+
+export function FolderAnalyzerView(props: { entry: api.CatalogEntry }) {
+  const id = "folder_analyzer";
+  const spec = () => toolSpec(id);
+  const session = () => sessionOf(id);
+  const params = () => session().params;
+  const mode = () => params().mode ?? "scan";
+  return (
+    <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
+      <ToolHeader entry={props.entry} />
+      <View class="shrink-0 w-full flex-col gap-2 px-3 py-2 border-b border-border">
+        <View class="w-full flex-row flex-wrap items-center gap-x-3 gap-y-2">
+          <Seg
+            value={mode()}
+            options={[
+              { value: "scan", label: pick("分析", "Analyze") },
+              { value: "search", label: pick("搜索内容", "Search") },
+              { value: "file", label: pick("文件分析", "File inspect") },
+            ]}
+            onChange={(value) => setParam(id, "mode", value)}
+            testIDPrefix="fldr-mode"
+          />
+          <Flag
+            checked={params().include_hidden === "true"}
+            label={pick("包含隐藏文件", "Include hidden")}
+            onChange={(checked) => setParam(id, "include_hidden", checked ? "true" : "false")}
+          />
+          <If when={mode() === "search"}>
+            <SmallField
+              value={params().pattern ?? "TODO"}
+              onChange={(value) => setParam(id, "pattern", value)}
+              placeholder={pick("搜索内容", "Search pattern")}
+              class="w-[160px]"
+              testID="fldr-pattern"
+            />
+            <Flag
+              checked={params().is_regex === "true"}
+              label={pick("正则", "Regex")}
+              onChange={(checked) => setParam(id, "is_regex", checked ? "true" : "false")}
+            />
+            <Flag
+              checked={params().case_insensitive === "true"}
+              label={pick("忽略大小写", "Ignore case")}
+              onChange={(checked) => setParam(id, "case_insensitive", checked ? "true" : "false")}
+            />
+          </If>
+        </View>
+        <View class="w-full flex-row items-center gap-2">
+          <SmallField
+            value={session().input}
+            onChange={(value) => setInput(id, value)}
+            placeholder={pick("文件夹或文件路径", "Folder or file path")}
+            class="flex-1 font-mono"
+            testID="fldr-path"
+          />
+          <Btn
+            variant="action"
+            onPress={() => void chooseInputFile(id)}
+            class="h-7 px-2"
+            testID="fldr-pick"
+          >
+            <Icon name="folder-open" size={13} />
+            <Text class="text-[12px] text-foreground">{pick("选择文件夹", "Choose folder")}</Text>
+          </Btn>
+          <Btn
+            variant="primary"
+            onPress={() => void runTool(id)}
+            disabled={session().running}
+            class="h-7 px-3"
+            testID="fldr-run"
+          >
+            <Icon name="play" size={12} color="primary-foreground" />
+            <Text class="text-[12px] text-primary-foreground">{pick("分析", "Analyze")}</Text>
+          </Btn>
+          <Btn variant="ghost" onPress={() => fillSample(id)} class="h-7 px-2" testID="fldr-sample">
+            <Text class="text-[12px] text-foreground">{pick("样例", "Sample")}</Text>
+          </Btn>
+        </View>
+        <If when={session().error !== null}>
+          <Text class="text-[12px] text-destructive" testID="fldr-error">
+            {`${t("错误")}: ${session().error ?? ""}`}
+          </Text>
+        </If>
+      </View>
+      <View class="flex-1 min-h-0 w-full p-1.5">
+        <Input
+          multiline
+          readonly
+          value={session().running ? pick("分析中…", "Analyzing…") : session().output}
+          placeholder={pick("分析结果会显示在这里", "Analysis appears here")}
+          testID="fldr-output"
+          class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"
+        />
+      </View>
+      <View class="h-[26px] shrink-0 w-full flex-row items-center gap-2 px-3 border-t border-border">
+        <Text class="flex-1 text-[11px] font-mono text-muted-foreground">
+          {session().error
+            ? ""
+            : `${pick("耗时", "Elapsed")} ${session().elapsedMs.toFixed(2)} ms · ${pick("输入", "Input")} ${spec().inputKind}`}
+        </Text>
+        <SendToMenu id={id} text={() => session().output} />
+        <Btn
+          variant="action"
+          onPress={() => void copyOutput(id)}
+          class="h-[20px] px-1.5"
+          testID="fldr-copy"
+        >
+          <Icon name="copy" size={11} />
+        </Btn>
+      </View>
+    </View>
+  );
+}

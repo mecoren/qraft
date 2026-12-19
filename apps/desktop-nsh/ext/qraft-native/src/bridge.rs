@@ -4,15 +4,18 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::Instant;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE};
 use nsh_core::prelude::blocking;
 use serde_json::{Value, json};
 
 use crate::catalog::{self, Category};
 use crate::files::{self, OpenRequest, SaveRequest};
 use crate::i18n::Lang;
+use crate::logic::regex_lab;
 use crate::tools::spec::{self, OptKind};
 use crate::tools::{handlers, service, service::ToolService};
-use crate::{file_assoc, image_preview, platform, store, workspaces};
+use crate::{file_assoc, fonts, image_preview, ip_lookup, platform, store, workspaces};
 
 /// 启动引导：目录、分类、工具规格、偏好、文件关联与窗口状态。
 pub fn bootstrap() -> String {
@@ -77,19 +80,34 @@ fn spec_json(id: &str) -> Value {
         .options
         .iter()
         .map(|option| {
-            let (kind, placeholder, choices) = match option.kind {
-                OptKind::Text { placeholder } => ("text", Some(placeholder), Vec::new()),
-                OptKind::Seg(choices) => ("seg", None, choices_json(choices)),
-                OptKind::Choice(choices) => ("choice", None, choices_json(choices)),
-                OptKind::Bool => ("bool", None, Vec::new()),
+            let (kind, placeholder, choices, multiline) = match option.kind {
+                OptKind::Text {
+                    placeholder,
+                    multiline,
+                } => ("text", Some(placeholder), Vec::new(), multiline),
+                OptKind::Password { placeholder } => {
+                    ("password", Some(placeholder), Vec::new(), false)
+                }
+                OptKind::Seg(choices) => ("seg", None, choices_json(choices), false),
+                OptKind::Choice(choices) => ("choice", None, choices_json(choices), false),
+                OptKind::Select(choices) => ("select", None, choices_json(choices), false),
+                OptKind::Bool => ("bool", None, Vec::new(), false),
             };
+            let visible_when = option.visible_when.map(|(key, values)| {
+                json!({
+                    "key": key,
+                    "values": values,
+                })
+            });
             json!({
                 "key": option.key,
                 "label": option.label,
                 "kind": kind,
                 "placeholder": placeholder,
+                "multiline": multiline,
                 "default": option.default,
                 "choices": choices,
+                "visibleWhen": visible_when,
             })
         })
         .collect();
@@ -105,6 +123,7 @@ fn spec_json(id: &str) -> Value {
         spec::InputKind::File => "file",
         spec::InputKind::Folder => "folder",
         spec::InputKind::Image => "image",
+        spec::InputKind::None => "none",
     };
     let (filter_name, extensions) = spec::file_filters(id);
     let (sample_input, sample_params) = handlers::sample(id);
@@ -118,6 +137,7 @@ fn spec_json(id: &str) -> Value {
         "placeholder": tool_spec.placeholder,
         "runLabel": tool_spec.run_label,
         "needsInput": tool_spec.needs_input,
+        "live": tool_spec.live,
         "options": options,
         "workspaceKind": workspace_kind,
         "inputKind": input_kind,
@@ -143,17 +163,40 @@ fn string_map(value: Option<&Value>) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
+/// 单次工具执行的统一结果：文本输出 + 结构化 extra（含告警）。
+struct RunOutcome {
+    text: String,
+    extra: Value,
+    alerts: Vec<String>,
+}
+
+fn merge_alerts(extra: Value, alerts: Vec<String>) -> Value {
+    if alerts.is_empty() {
+        return extra;
+    }
+    match extra {
+        Value::Object(mut map) => {
+            map.insert("alerts".to_owned(), json!(alerts));
+            Value::Object(map)
+        }
+        Value::Null => json!({ "alerts": alerts }),
+        other => json!({ "value": other, "alerts": alerts }),
+    }
+}
+
 async fn run_backend(
     id: &str,
     input: &str,
     params: &BTreeMap<String, String>,
-) -> Result<String, String> {
+) -> Result<RunOutcome, String> {
     let Some(service) = ToolService::global() else {
         return Err("工具运行时创建失败".to_owned());
     };
     let json_params = spec::build_params(id, params);
     let map: HashMap<String, Value> = json_params.into_iter().collect();
-    let tool_input = if id == "folder_analyzer" {
+    let use_path = id == "folder_analyzer"
+        || (id == "hash_calculator" && params.get("source").map(String::as_str) == Some("file"));
+    let tool_input = if use_path {
         service::input_path(input.trim().to_owned(), map)
     } else {
         service::input_text(input.to_owned(), map)
@@ -162,10 +205,101 @@ async fn run_backend(
         .execute(id, tool_input)
         .map_err(|error| error.to_string())?;
     match rx.await {
-        Ok(Ok(output)) => Ok(output.text),
+        Ok(Ok(output)) => {
+            let alerts: Vec<String> = output.alerts.iter().map(|a| a.message.clone()).collect();
+            let extra = merge_alerts(output.extra.unwrap_or(Value::Null), alerts.clone());
+            Ok(RunOutcome {
+                text: output.text,
+                extra,
+                alerts,
+            })
+        }
         Ok(Err(error)) => Err(error.to_string()),
         Err(error) => Err(format!("执行通道中断: {error}")),
     }
+}
+
+/// 嗅探 Base64 文件模式的 MIME（扩展名优先，其次魔数）。
+fn guess_mime(path: &str, bytes: &[u8]) -> &'static str {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => return "image/png",
+        "jpg" | "jpeg" => return "image/jpeg",
+        "gif" => return "image/gif",
+        "webp" => return "image/webp",
+        "bmp" => return "image/bmp",
+        "svg" => return "image/svg+xml",
+        "pdf" => return "application/pdf",
+        "mp3" => return "audio/mpeg",
+        "wav" => return "audio/wav",
+        "ogg" => return "audio/ogg",
+        "mp4" | "m4v" => return "video/mp4",
+        "webm" => return "video/webm",
+        _ => {}
+    }
+    if bytes.starts_with(b"\x89PNG") {
+        "image/png"
+    } else if bytes.starts_with(b"\xff\xd8") {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else if bytes.starts_with(b"%PDF") {
+        "application/pdf"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+/// Base64 扩展执行：模式映射 + 文件编码通道。
+async fn run_base64(input: &str, params: &BTreeMap<String, String>) -> Result<RunOutcome, String> {
+    let action = params.get("action").map_or("decode", String::as_str);
+    let mode = params.get("mode").map_or("text", String::as_str);
+    let fileish = matches!(
+        mode,
+        "binary" | "file" | "image" | "audio" | "video" | "pdf"
+    );
+    if action == "encode" && fileish {
+        let path = input.trim();
+        let bytes = std::fs::read(path).map_err(|error| format!("读取文件失败: {error}"))?;
+        let url_safe = params.get("url_safe").is_some_and(|value| value == "true");
+        let encoded = if url_safe {
+            URL_SAFE.encode(&bytes)
+        } else {
+            STANDARD.encode(&bytes)
+        };
+        let data_url = params
+            .get("data_url")
+            .is_none_or(|value| !value.eq_ignore_ascii_case("false"));
+        let mime = guess_mime(path, &bytes);
+        let text = if data_url {
+            format!("data:{mime};base64,{encoded}")
+        } else {
+            encoded
+        };
+        return Ok(RunOutcome {
+            text,
+            extra: json!({
+                "bytes": bytes.len(),
+                "mime": mime,
+                "dataUrl": data_url,
+            }),
+            alerts: Vec::new(),
+        });
+    }
+    let mut mapped = params.clone();
+    let target = match mode {
+        "url" | "css" | "html" => "text",
+        "file" | "image" | "audio" | "video" | "pdf" => "binary",
+        other => other,
+    };
+    mapped.insert("mode".to_owned(), target.to_owned());
+    run_backend("base64_codec", input, &mapped).await
 }
 
 async fn run_tool(body: &Value) -> Result<Value, String> {
@@ -181,7 +315,26 @@ async fn run_tool(body: &Value) -> Result<Value, String> {
         .to_owned();
     let params = string_map(body.get("params"));
     let started = Instant::now();
-    let result: Result<String, String> = if spec::is_backend(&id) {
+    let json_extended = id == "json_formatter"
+        && (params.get("sort_keys").is_some_and(|value| value == "true")
+            || params
+                .get("convert_to")
+                .is_some_and(|value| !value.trim().is_empty()));
+    let result: Result<RunOutcome, String> = if id == "base64_codec" {
+        run_base64(&input, &params).await
+    } else if json_extended {
+        let input_clone = input.clone();
+        let params_clone = params.clone();
+        match blocking(move || handlers::json_process(&input_clone, &params_clone)).await {
+            Ok(Ok((text, extra))) => Ok(RunOutcome {
+                text,
+                extra,
+                alerts: Vec::new(),
+            }),
+            Ok(Err(error)) => Err(error),
+            Err(error) => Err(format!("执行中断: {error}")),
+        }
+    } else if spec::is_backend(&id) {
         run_backend(&id, &input, &params).await
     } else {
         let id_clone = id.clone();
@@ -189,23 +342,45 @@ async fn run_tool(body: &Value) -> Result<Value, String> {
         let params_clone = params.clone();
         match blocking(move || handlers::execute_pure(&id_clone, &input_clone, &params_clone)).await
         {
-            Ok(Some(result)) => result,
+            Ok(Some(Ok(text))) => {
+                let extra = handlers::extra_for(&id, &input, &params, &text);
+                let alerts = extra
+                    .as_ref()
+                    .and_then(|value| value.get("alerts"))
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Ok(RunOutcome {
+                    text,
+                    extra: extra.unwrap_or(Value::Null),
+                    alerts,
+                })
+            }
+            Ok(Some(Err(error))) => Err(error),
             Ok(None) => Err("该工具没有注册执行器".to_owned()),
             Err(error) => Err(format!("执行中断: {error}")),
         }
     };
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     match result {
-        Ok(output) => {
+        Ok(outcome) => {
             if let Some(service) = ToolService::global() {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                service.record_history(&id, &input, &output, elapsed_ms.round() as u64);
+                service.record_history(&id, &input, &outcome.text, elapsed_ms.round() as u64);
             }
             Ok(json!({
                 "ok": true,
-                "output": output,
+                "output": outcome.text,
                 "error": null,
                 "elapsedMs": elapsed_ms,
+                "extra": outcome.extra,
+                "alerts": outcome.alerts,
             }))
         }
         Err(error) => Ok(json!({
@@ -213,6 +388,8 @@ async fn run_tool(body: &Value) -> Result<Value, String> {
             "output": "",
             "error": error,
             "elapsedMs": elapsed_ms,
+            "extra": null,
+            "alerts": [],
         })),
     }
 }
@@ -275,6 +452,16 @@ fn body_str<'a>(body: &'a Value, key: &str) -> &'a str {
 
 fn body_u64(body: &Value, key: &str) -> u64 {
     body.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn file_mtime_ms(path: &Path) -> u64 {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |duration| {
+            u64::try_from(duration.as_millis()).unwrap_or(0)
+        })
 }
 
 /// 异步路由入口：全部跨端请求走 JSON 字符串，返回值同样为 JSON。
@@ -427,6 +614,85 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
             files::write_bytes(Path::new(path), content.as_bytes())?;
             Ok(json!({ "bytes": content.len() }).to_string())
         }
+        "files.read_text_encoded" => {
+            let path = body_str(&body_value, "path").to_owned();
+            let max_bytes = body_u64(&body_value, "maxBytes");
+            let max_bytes = if max_bytes == 0 {
+                workspaces::MAX_EDITOR_BYTES
+            } else {
+                max_bytes
+            };
+            let requested = body_str(&body_value, "encoding").to_owned();
+            let result = blocking(move || -> Result<String, String> {
+                let file = Path::new(&path);
+                let bytes = files::read_bytes(file, max_bytes)?;
+                let encoding = if requested.is_empty() || requested == "auto" {
+                    qraft_runtime::media::text_encoding::detect_encoding(&bytes).to_owned()
+                } else if qraft_runtime::media::text_encoding::is_supported_encoding(&requested) {
+                    requested
+                } else {
+                    return Err(format!("不支持的编码: {requested}"));
+                };
+                let content = qraft_runtime::media::text_encoding::decode_text(&bytes, &encoding);
+                Ok(json!({
+                    "content": content,
+                    "bytes": bytes.len(),
+                    "mtimeMs": file_mtime_ms(file),
+                    "encoding": encoding,
+                })
+                .to_string())
+            })
+            .await
+            .map_err(|error| format!("读取任务中断: {error}"))??;
+            Ok(result)
+        }
+        "files.write_text_encoded" => {
+            let path = body_str(&body_value, "path").to_owned();
+            let content = body_str(&body_value, "content").to_owned();
+            let encoding = body_str(&body_value, "encoding").to_owned();
+            let encoding = if encoding.is_empty() {
+                "utf-8".to_owned()
+            } else {
+                encoding
+            };
+            let expected = body_u64(&body_value, "expectedMtimeMs");
+            let force = body_value
+                .get("force")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let result = blocking(move || -> Result<String, String> {
+                let file = Path::new(&path);
+                if !force && expected > 0 {
+                    let current = file_mtime_ms(file);
+                    if current != expected {
+                        return Err(format!(
+                            "ERR_FILE_MODIFIED: 文件已被外部修改（磁盘 {current}，基准 {expected}）"
+                        ));
+                    }
+                }
+                let bytes = qraft_runtime::media::text_encoding::encode_text(&content, &encoding)
+                    .map_err(|error| error.to_string())?;
+                files::write_bytes(file, &bytes)?;
+                Ok(json!({
+                    "bytes": bytes.len(),
+                    "mtimeMs": file_mtime_ms(file),
+                })
+                .to_string())
+            })
+            .await
+            .map_err(|error| format!("写入任务中断: {error}"))??;
+            Ok(result)
+        }
+        "files.stat" => {
+            let path = Path::new(body_str(&body_value, "path"));
+            let meta = std::fs::metadata(path).ok();
+            Ok(json!({
+                "exists": meta.is_some(),
+                "mtimeMs": file_mtime_ms(path),
+                "bytes": meta.map_or(0, |value| value.len()),
+            })
+            .to_string())
+        }
         "editor.load" => Ok(workspaces::load_editor_workspace().to_string()),
         "editor.save" => {
             workspaces::save_editor_workspace(&body_value)?;
@@ -533,10 +799,13 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
             let tab_id = body_u64(&body_value, "tabId");
             let page = u32::try_from(body_u64(&body_value, "page")).unwrap_or(1);
             let zoom = u16::try_from(body_u64(&body_value, "zoom")).unwrap_or(100);
+            let format = body_str(&body_value, "format").to_owned();
             let path = body_str(&body_value, "path").to_owned();
-            blocking(move || workspaces::pdf_export_page_png(tab_id, page, zoom, Path::new(&path)))
-                .await
-                .map_err(|error| format!("导出任务中断: {error}"))??;
+            blocking(move || {
+                workspaces::pdf_export_page(tab_id, page, zoom, &format, Path::new(&path))
+            })
+            .await
+            .map_err(|error| format!("导出任务中断: {error}"))??;
             Ok("{}".to_owned())
         }
         "pdf.export_text" => {
@@ -595,6 +864,100 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
         "office.close" => {
             workspaces::office_close(body_u64(&body_value, "tabId"));
             Ok("{}".to_owned())
+        }
+        "shell.fonts" => {
+            let fonts = blocking(fonts::list_system_fonts)
+                .await
+                .map_err(|error| format!("字体枚举中断: {error}"))?;
+            Ok(json!(fonts).to_string())
+        }
+        "shell.reset_prefs" => {
+            store::reset_prefs_section(body_str(&body_value, "section"))?;
+            Ok("{}".to_owned())
+        }
+        "ip.lookup" => {
+            let ip = body_value
+                .get("ip")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let data = blocking(move || ip_lookup::lookup(ip.as_deref()))
+                .await
+                .map_err(|error| format!("归属地查询中断: {error}"))??;
+            Ok(data.to_string())
+        }
+        "regex.live" => {
+            let input: regex_lab::RegexLiveInput = serde_json::from_value(body_value)
+                .map_err(|error| format!("正则参数非法: {error}"))?;
+            let output = blocking(move || regex_lab::regex_live_inner(&input))
+                .await
+                .map_err(|error| format!("正则计算中断: {error}"))?;
+            serde_json::to_string(&output).map_err(|error| error.to_string())
+        }
+        "regex.tests" => {
+            let pattern = body_str(&body_value, "pattern").to_owned();
+            let flags = body_str(&body_value, "flags").to_owned();
+            let cases: Vec<regex_lab::RegexTestCase> = serde_json::from_value(
+                body_value
+                    .get("cases")
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
+            )
+            .map_err(|error| format!("测试用例非法: {error}"))?;
+            let output = blocking(move || regex_lab::regex_tests_inner(&pattern, &flags, &cases))
+                .await
+                .map_err(|error| format!("测试中断: {error}"))?;
+            serde_json::to_string(&output).map_err(|error| error.to_string())
+        }
+        "regex.codegen" => {
+            let language: regex_lab::CodegenLanguage =
+                serde_json::from_value(json!(body_str(&body_value, "language")))
+                    .map_err(|error| format!("代码生成语言非法: {error}"))?;
+            let pattern = body_str(&body_value, "pattern").to_owned();
+            let flags = body_str(&body_value, "flags").to_owned();
+            let substitution = body_value
+                .get("substitution")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned);
+            let output = blocking(move || {
+                regex_lab::codegen_inner(language, &pattern, &flags, substitution.as_deref())
+            })
+            .await
+            .map_err(|error| format!("代码生成中断: {error}"))?;
+            serde_json::to_string(&output).map_err(|error| error.to_string())
+        }
+        "regex.debug" => {
+            let pattern = body_str(&body_value, "pattern").to_owned();
+            let flags = body_str(&body_value, "flags").to_owned();
+            let text = body_str(&body_value, "text").to_owned();
+            let output = blocking(move || regex_lab::regex_debug_inner(&pattern, &flags, &text))
+                .await
+                .map_err(|error| format!("调试回放中断: {error}"))?;
+            serde_json::to_string(&output).map_err(|error| error.to_string())
+        }
+        "text.op" => {
+            let input = body_str(&body_value, "input").to_owned();
+            let params = string_map(body_value.get("params"));
+            let value = blocking(move || handlers::text_op(&input, &params))
+                .await
+                .map_err(|error| format!("文本处理中断: {error}"))??;
+            Ok(value.to_string())
+        }
+        "files.save_base64" => {
+            let path = body_str(&body_value, "path");
+            let data = body_str(&body_value, "data").trim();
+            let body = if let Some(rest) = data.strip_prefix("data:") {
+                rest.split_once(',').map_or(rest, |(_, value)| value)
+            } else {
+                data
+            };
+            let cleaned: String = body.chars().filter(|ch| !ch.is_whitespace()).collect();
+            let bytes = STANDARD
+                .decode(cleaned.as_bytes())
+                .or_else(|_| URL_SAFE.decode(cleaned.as_bytes()))
+                .map_err(|error| format!("Base64 解码失败: {error}"))?;
+            files::write_bytes(Path::new(path), &bytes)?;
+            Ok(json!({ "bytes": bytes.len() }).to_string())
         }
         "platform.save_window_state" => {
             let snapshot: platform::WindowSnapshot =

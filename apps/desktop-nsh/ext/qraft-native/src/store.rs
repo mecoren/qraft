@@ -67,8 +67,184 @@ pub fn init_store() -> Value {
     prefs_json(&data, &accent, animations)
 }
 
+/// 快捷键默认绑定（与 Tauri `DEFAULT_SHORTCUTS` 逐项一致，27 项）。
+pub const SHORTCUT_DEFAULTS: &[(&str, &str)] = &[
+    ("open_command_palette", "Ctrl+K"),
+    ("toggle_sidebar", "Ctrl+B"),
+    ("execute_tool", "Ctrl+Enter"),
+    ("clear_input", "Ctrl+L"),
+    ("copy_output", "Ctrl+Shift+C"),
+    ("toggle_settings", "Ctrl+,"),
+    ("switch_tool", "Ctrl+P"),
+    ("open_history", "Ctrl+H"),
+    ("search", "Ctrl+F"),
+    ("close_panel", "Esc"),
+    ("save_file", "Ctrl+S"),
+    ("global_search", "Ctrl+Shift+F"),
+    ("cycle_naming_case", "Ctrl+Shift+U"),
+    ("toggle_case", "Ctrl+Shift+L"),
+    ("new_file", "Ctrl+N"),
+    ("open_file", "Ctrl+O"),
+    ("save_all", "Ctrl+Shift+S"),
+    ("close_editor", "Ctrl+W"),
+    ("close_all_editors", "Ctrl+Shift+W"),
+    ("toggle_editor_sidebar", "Ctrl+B"),
+    ("next_tab", "Ctrl+Tab"),
+    ("previous_tab", "Ctrl+Shift+Tab"),
+    ("reopen_closed_tab", "Ctrl+Shift+T"),
+    ("navigate_edit_back", "Alt+Left"),
+    ("navigate_edit_forward", "Alt+Right"),
+    ("diff_prev_change", "F7"),
+    ("diff_next_change", "Shift+F7"),
+];
+
+/// 编辑器展示默认值（与 Tauri `DEFAULT_EDITOR_DISPLAY` 一致）。
+pub fn default_editor_display() -> Value {
+    json!({
+        "bracketPairColorization": true,
+        "stickyScroll": true,
+        "indentationGuides": true,
+        "wordWrap": true,
+        "minimap": true,
+        "fontSize": 13,
+        "tabSize": 2,
+        "insertSpaces": true,
+    })
+}
+
+/// 命名风格默认配置（与 Tauri `DEFAULT_EDITOR_CONFIG.namingConvention` 一致）。
+pub fn default_naming_convention() -> Value {
+    json!({
+        "enabled": ["SNAKE_CASE", "CamelCase", "camelCase", "snake_case"],
+        "order": [
+            "snake_case",
+            "camelCase",
+            "SNAKE_CASE",
+            "CamelCase",
+            "kebab-case",
+            "space case",
+            "Camel Case"
+        ],
+    })
+}
+
+/// 默认快捷键表（全部 27 项）。
+pub fn default_shortcuts() -> Value {
+    let mut map = serde_json::Map::new();
+    for (key, value) in SHORTCUT_DEFAULTS {
+        map.insert((*key).to_owned(), Value::String((*value).to_owned()));
+    }
+    Value::Object(map)
+}
+
+fn get_path<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut cursor = root;
+    for segment in path.split('.') {
+        cursor = cursor.get(segment)?;
+    }
+    if cursor.is_null() { None } else { Some(cursor) }
+}
+
+fn ensure_object_path<'a>(
+    root: &'a mut Value,
+    segments: &[&str],
+) -> Option<&'a mut serde_json::Map<String, Value>> {
+    if !root.is_object() {
+        *root = json!({});
+    }
+    let mut cursor = root.as_object_mut()?;
+    for segment in segments {
+        let entry = cursor
+            .entry((*segment).to_owned())
+            .or_insert_with(|| json!({}));
+        if !entry.is_object() {
+            *entry = json!({});
+        }
+        cursor = entry.as_object_mut()?;
+    }
+    Some(cursor)
+}
+
+fn set_path(root: &mut Value, path: &str, value: Value) {
+    let segments: Vec<&str> = path.split('.').collect();
+    if segments.is_empty() {
+        return;
+    }
+    if let Some(map) = ensure_object_path(root, &segments[..segments.len() - 1]) {
+        map.insert(segments[segments.len() - 1].to_owned(), value);
+    }
+}
+
+/// 读取共享 config.json 的通用 / 快捷键 / 编辑器 / JSON 缩进偏好（带默认值）。
+fn config_prefs() -> Value {
+    let config = read_shared_config();
+    let max_history = get_path(&config, "general.max_history")
+        .and_then(Value::as_u64)
+        .unwrap_or(100);
+    let confirm_on_clear = get_path(&config, "general.confirm_on_clear")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let mut editor_display = default_editor_display();
+    if let (Some(stored), Some(target)) = (
+        get_path(&config, "editor.display").and_then(Value::as_object),
+        editor_display.as_object_mut(),
+    ) {
+        for (key, value) in stored {
+            target.insert(key.clone(), value.clone());
+        }
+    }
+    let mut naming = default_naming_convention();
+    if let (Some(stored), Some(target)) = (
+        get_path(&config, "editor.namingConvention").and_then(Value::as_object),
+        naming.as_object_mut(),
+    ) {
+        for (key, value) in stored {
+            if value.as_array().is_some_and(|items| !items.is_empty()) {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    let mut json_indent = json!({ "useTabs": false, "size": 2 });
+    if let Some(stored) = get_path(&config, "tool_prefs.json_formatter.values.indent") {
+        let (use_tabs, size) = if let Some(size) = stored.as_u64() {
+            (false, size)
+        } else if let Some(object) = stored.as_object() {
+            (
+                object
+                    .get("useTabs")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                object.get("size").and_then(Value::as_u64).unwrap_or(2),
+            )
+        } else {
+            (false, 2)
+        };
+        json_indent = json!({ "useTabs": use_tabs, "size": size });
+    }
+    let mut shortcuts = default_shortcuts();
+    if let (Some(stored), Some(target)) = (
+        get_path(&config, "shortcuts").and_then(Value::as_object),
+        shortcuts.as_object_mut(),
+    ) {
+        for (key, value) in stored {
+            if let Some(text) = value.as_str() {
+                target.insert(key.clone(), Value::String(text.to_owned()));
+            }
+        }
+    }
+    json!({
+        "maxHistory": max_history,
+        "confirmOnClear": confirm_on_clear,
+        "editorDisplay": editor_display,
+        "namingConvention": naming,
+        "jsonIndent": json_indent,
+        "shortcuts": shortcuts,
+    })
+}
+
 fn prefs_json(data: &crate::prefs::Prefs, accent: &str, animations: bool) -> Value {
     let (config_dir, history_file, prefs_file) = data_paths();
+    let extra = config_prefs();
     json!({
         "language": data.language,
         "palette": data.palette,
@@ -88,6 +264,13 @@ fn prefs_json(data: &crate::prefs::Prefs, accent: &str, animations: bool) -> Val
             "historyFile": history_file,
             "prefsFile": prefs_file,
         },
+        "smartDetection": data.smart_detection,
+        "maxHistory": extra["maxHistory"],
+        "confirmOnClear": extra["confirmOnClear"],
+        "editorDisplay": extra["editorDisplay"],
+        "namingConvention": extra["namingConvention"],
+        "jsonIndent": extra["jsonIndent"],
+        "shortcuts": extra["shortcuts"],
     })
 }
 
@@ -133,6 +316,9 @@ pub fn update_prefs(patch: &Value) -> Result<(), String> {
         if let Some(value) = patch.get("fontWeight").and_then(Value::as_str) {
             data.font_weight = value.to_owned();
         }
+        if let Some(value) = patch.get("smartDetection").and_then(Value::as_bool) {
+            data.smart_detection = value;
+        }
     }
     let accent = patch
         .get("customAccent")
@@ -145,7 +331,120 @@ pub fn update_prefs(patch: &Value) -> Result<(), String> {
         let (accent, _) = load_nsh_ui();
         save_nsh_ui(&accent, animations);
     }
+    update_shared_config_from_patch(patch);
     store.save_async();
+    Ok(())
+}
+
+/// 把设置面板的通用 / 编辑器 / 快捷键 / JSON 缩进偏好写入共享 `config.json`。
+fn update_shared_config_from_patch(patch: &Value) {
+    let mut config = read_shared_config();
+    let mut changed = false;
+    if let Some(value) = patch.get("maxHistory").and_then(Value::as_u64) {
+        set_path(&mut config, "general.max_history", json!(value.min(10_000)));
+        changed = true;
+    }
+    if let Some(value) = patch.get("confirmOnClear").and_then(Value::as_bool) {
+        set_path(&mut config, "general.confirm_on_clear", json!(value));
+        changed = true;
+    }
+    if let Some(value) = patch.get("editorDisplay").and_then(Value::as_object) {
+        let mut merged = get_path(&config, "editor.display")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for (key, item) in value {
+            merged.insert(key.clone(), item.clone());
+        }
+        set_path(&mut config, "editor.display", Value::Object(merged));
+        changed = true;
+    }
+    if let Some(value) = patch.get("namingConvention").and_then(Value::as_object) {
+        let mut merged = get_path(&config, "editor.namingConvention")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for (key, item) in value {
+            merged.insert(key.clone(), item.clone());
+        }
+        set_path(
+            &mut config,
+            "editor.namingConvention",
+            Value::Object(merged),
+        );
+        changed = true;
+    }
+    if let Some(value) = patch.get("jsonIndent") {
+        let use_tabs = value
+            .get("useTabs")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let size = value
+            .get("size")
+            .and_then(Value::as_u64)
+            .unwrap_or(2)
+            .min(8) as i64;
+        if let Some(prefs) = ensure_object_path(&mut config, &["tool_prefs", "json_formatter"]) {
+            let entry = prefs
+                .entry("values".to_owned())
+                .or_insert_with(|| json!({}));
+            if !entry.is_object() {
+                *entry = json!({});
+            }
+            if let Some(values) = entry.as_object_mut() {
+                values.insert(
+                    "indent".to_owned(),
+                    json!({ "useTabs": use_tabs, "size": size }),
+                );
+            }
+        }
+        changed = true;
+    }
+    if let Some(value) = patch.get("shortcuts").and_then(Value::as_object) {
+        let mut merged = get_path(&config, "shortcuts")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for (key, item) in value {
+            if item.is_string() {
+                merged.insert(key.clone(), item.clone());
+            }
+        }
+        set_path(&mut config, "shortcuts", Value::Object(merged));
+        changed = true;
+    }
+    if changed {
+        write_shared_config(&config);
+    }
+}
+
+/// 恢复指定配置段默认值（快捷键 / 编辑器 / JSON 缩进）。
+pub fn reset_prefs_section(section: &str) -> Result<(), String> {
+    let mut config = read_shared_config();
+    match section {
+        "shortcuts" => set_path(&mut config, "shortcuts", default_shortcuts()),
+        "editor" => {
+            set_path(&mut config, "editor.display", default_editor_display());
+            set_path(
+                &mut config,
+                "editor.namingConvention",
+                default_naming_convention(),
+            );
+        }
+        "json_formatter" => {
+            if let Some(prefs) = ensure_object_path(&mut config, &["tool_prefs", "json_formatter"])
+            {
+                let entry = prefs
+                    .entry("values".to_owned())
+                    .or_insert_with(|| json!({}));
+                if let Some(values) = entry.as_object_mut() {
+                    values.insert("indent".to_owned(), json!({ "useTabs": false, "size": 2 }));
+                }
+            }
+        }
+        other => return Err(format!("未知配置段: {other}")),
+    }
+    write_shared_config(&config);
     Ok(())
 }
 

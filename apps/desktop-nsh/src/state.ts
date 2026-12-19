@@ -1,11 +1,21 @@
 //! 壳层全局状态：路由、侧栏、收藏 / 最近、浮层、Toast、更新检查与偏好持久化。
 
-import { appInfo, setColorScheme, windowSize } from "nsh";
+import { Clipboard, appInfo, setColorScheme, setFontScale, windowSize } from "nsh";
 import { signal } from "nsh";
 
 import * as api from "./api";
-import { displayDescription, displayName, find, search as catalogSearch } from "./catalog";
-import { lang, setLang, t } from "./i18n";
+import {
+  categoryById,
+  categoryLabel,
+  displayDescription,
+  displayName,
+  find,
+  search as catalogSearch,
+} from "./catalog";
+import { detectClipboardTools, type DetectionResult } from "./clipboard-detect";
+import { requestHandoff } from "./handoff";
+import { lang, pick, setLang, t } from "./i18n";
+import { SHORTCUT_DEFAULTS, fontSizeScale } from "./settings-data";
 import { applyThemeTokens } from "./theme";
 
 export type ViewName = "welcome" | "tool" | "extensions" | "history";
@@ -34,6 +44,11 @@ export interface ShellState {
   paletteCursor: number;
   globalQuery: string;
   searchCursor: number;
+  searchMode: "feature" | "text";
+  searchCase: boolean;
+  searchWord: boolean;
+  searchRegex: boolean;
+  searchReplace: string;
   language: string;
   palette: string;
   themeMode: string;
@@ -47,11 +62,22 @@ export interface ShellState {
   animations: boolean;
   customAccent: string;
   settingsSection: string;
+  aboutSection: string;
+  smartDetection: boolean;
+  maxHistory: number;
+  confirmOnClear: boolean;
+  editorDisplay: api.EditorDisplayPrefs;
+  namingConvention: api.NamingConventionPrefs;
+  jsonIndent: api.JsonIndentPrefs;
+  shortcuts: Record<string, string>;
   updateStatus: UpdateStatus;
   toasts: Toast[];
   historyTick: number;
   fileAssocRegistered: boolean;
   paths: { configDir: string; historyFile: string; prefsFile: string };
+  detectedTools: DetectionResult[];
+  detectedText: string;
+  detectDismissed: boolean;
 }
 
 export interface PaletteItem {
@@ -59,6 +85,8 @@ export interface PaletteItem {
   icon: string;
   label: string;
   description?: string;
+  badge?: string;
+  group?: string;
   run: () => void;
 }
 
@@ -71,6 +99,12 @@ const initialLang = setLang(PREFS.language || "zh-CN");
 
 /** popout 请求：ToolHeader 只写入 id，由壳层（shell）打开独立窗口渲染工具。 */
 export const popoutRequest = signal<string | null>(null);
+
+/** 快捷键表独立信号：仅快捷键变更时触发重新绑定（不随其它壳层状态高频重跑）。 */
+export const shortcutsSignal = signal<Record<string, string>>({
+  ...SHORTCUT_DEFAULTS,
+  ...(PREFS.shortcuts ?? {}),
+});
 
 export function requestPopout(toolId: string): void {
   popoutRequest.set(toolId);
@@ -86,6 +120,11 @@ export const shell = signal<ShellState>({
   paletteCursor: 0,
   globalQuery: "",
   searchCursor: 0,
+  searchMode: "feature",
+  searchCase: false,
+  searchWord: false,
+  searchRegex: false,
+  searchReplace: "",
   language: initialLang,
   palette: PREFS.palette || "daylight",
   themeMode: PREFS.themeMode || "system",
@@ -99,11 +138,36 @@ export const shell = signal<ShellState>({
   animations: PREFS.animations ?? true,
   customAccent: PREFS.customAccent ?? "",
   settingsSection: "theme",
-  updateStatus: { status: "idle" },
-  toasts: [],
+  aboutSection: "info",
+  smartDetection: PREFS.smartDetection ?? false,
+  maxHistory: PREFS.maxHistory ?? 100,
+  confirmOnClear: PREFS.confirmOnClear ?? true,
+  editorDisplay: {
+    bracketPairColorization: PREFS.editorDisplay?.bracketPairColorization ?? true,
+    stickyScroll: PREFS.editorDisplay?.stickyScroll ?? true,
+    indentationGuides: PREFS.editorDisplay?.indentationGuides ?? true,
+    wordWrap: PREFS.editorDisplay?.wordWrap ?? true,
+    minimap: PREFS.editorDisplay?.minimap ?? true,
+    fontSize: PREFS.editorDisplay?.fontSize ?? 13,
+    tabSize: PREFS.editorDisplay?.tabSize ?? 2,
+    insertSpaces: PREFS.editorDisplay?.insertSpaces ?? true,
+  },
+  namingConvention: {
+    enabled: PREFS.namingConvention?.enabled ?? [],
+    order: PREFS.namingConvention?.order ?? [],
+  },
+  jsonIndent: {
+    useTabs: PREFS.jsonIndent?.useTabs ?? false,
+    size: PREFS.jsonIndent?.size ?? 2,
+  },
+  shortcuts: { ...SHORTCUT_DEFAULTS, ...(PREFS.shortcuts ?? {}) },
+  updateStatus: { status: "idle" },  toasts: [],
   historyTick: 0,
   fileAssocRegistered: BOOT.fileAssocRegistered,
   paths: PREFS.paths,
+  detectedTools: [],
+  detectedText: "",
+  detectDismissed: false,
 });
 
 function applyColorScheme(mode: string): void {
@@ -111,8 +175,10 @@ function applyColorScheme(mode: string): void {
 }
 
 // 首帧前应用主题令牌与外观（模块加载早于首帧；之后仅在设置变更时更新）。
-applyThemeTokens(PREFS.fontUi ?? "", PREFS.fontMono ?? "");
+applyThemeTokens(PREFS.fontUi ?? "", PREFS.fontMono ?? "", PREFS.customAccent ?? "");
 applyColorScheme(PREFS.themeMode || "system");
+const initialScale = fontSizeScale(PREFS.fontScale || "standard");
+if (initialScale !== 1) setFontScale(initialScale);
 
 function update(patch: Partial<ShellState>): void {
   shell.set({ ...shell(), ...patch });
@@ -177,6 +243,7 @@ export function showHistory(): void {
 export function openOverlay(overlay: Exclude<OverlayName, null>): void {
   if (overlay === "palette") {
     update({ overlay, paletteQuery: "", paletteCursor: 0 });
+    void refreshClipboardDetection();
   } else if (overlay === "search") {
     update({ overlay, globalQuery: "", searchCursor: 0 });
   } else {
@@ -221,18 +288,127 @@ export function setAnimations(enabled: boolean): void {
 
 export function setFontUi(font: string): void {
   update({ fontUi: font });
-  applyThemeTokens(font, shell().fontMono);
+  applyThemeTokens(font, shell().fontMono, shell().customAccent);
   persistPrefs({ fontUi: font });
 }
 
 export function setFontMono(font: string): void {
   update({ fontMono: font });
-  applyThemeTokens(shell().fontUi, font);
+  applyThemeTokens(shell().fontUi, font, shell().customAccent);
   persistPrefs({ fontMono: font });
+}
+
+export function setCustomAccent(accent: string): void {
+  update({ customAccent: accent });
+  applyThemeTokens(shell().fontUi, shell().fontMono, accent);
+  persistPrefs({ customAccent: accent });
+}
+
+export function setFontScaleLevel(level: string): void {
+  update({ fontScale: level });
+  setFontScale(fontSizeScale(level));
+  persistPrefs({ fontScale: level });
+}
+
+export function setFontWeightLevel(level: string): void {
+  update({ fontWeight: level });
+  persistPrefs({ fontWeight: level });
+}
+
+export function setSmartDetection(enabled: boolean): void {
+  update({ smartDetection: enabled });
+  persistPrefs({ smartDetection: enabled });
+  if (enabled) {
+    void refreshClipboardDetection();
+  } else {
+    update({ detectedTools: [], detectedText: "" });
+  }
+}
+
+export function setMaxHistory(value: number): void {
+  const clamped = Math.max(0, Math.min(10000, Math.round(value) || 0));
+  update({ maxHistory: clamped });
+  persistPrefs({ maxHistory: clamped });
+}
+
+export function setConfirmOnClear(enabled: boolean): void {
+  update({ confirmOnClear: enabled });
+  persistPrefs({ confirmOnClear: enabled });
+}
+
+export function setEditorDisplay(patch: Partial<api.EditorDisplayPrefs>): void {
+  const next = { ...shell().editorDisplay, ...patch };
+  update({ editorDisplay: next });
+  persistPrefs({ editorDisplay: next });
+}
+
+export function setNamingConvention(patch: Partial<api.NamingConventionPrefs>): void {
+  const next = { ...shell().namingConvention, ...patch };
+  update({ namingConvention: next });
+  persistPrefs({ namingConvention: next });
+}
+
+export function setJsonIndent(patch: Partial<api.JsonIndentPrefs>): void {
+  const next = { ...shell().jsonIndent, ...patch };
+  update({ jsonIndent: next });
+  persistPrefs({ jsonIndent: next });
+}
+
+export function setShortcut(key: string, value: string): void {
+  const next = { ...shell().shortcuts, [key]: value };
+  update({ shortcuts: next });
+  shortcutsSignal.set(next);
+  persistPrefs({ shortcuts: { [key]: value } });
+}
+
+/** 重置指定配置段（shortcuts / editor / json_formatter / general）为默认值。 */
+export async function resetConfigSection(section: string): Promise<void> {
+  try {
+    await api.request("shell.reset_prefs", { section });
+    if (section === "shortcuts") {
+      const defaults = { ...SHORTCUT_DEFAULTS };
+      update({ shortcuts: { ...defaults } });
+      shortcutsSignal.set(defaults);
+    } else if (section === "editor") {
+      update({
+        editorDisplay: {
+          bracketPairColorization: true,
+          stickyScroll: true,
+          indentationGuides: true,
+          wordWrap: true,
+          minimap: true,
+          fontSize: 13,
+          tabSize: 2,
+          insertSpaces: true,
+        },
+        namingConvention: {
+          enabled: ["SNAKE_CASE", "CamelCase", "camelCase", "snake_case"],
+          order: [
+            "snake_case",
+            "camelCase",
+            "SNAKE_CASE",
+            "CamelCase",
+            "kebab-case",
+            "space case",
+            "Camel Case",
+          ],
+        },
+      });
+    } else if (section === "json_formatter") {
+      update({ jsonIndent: { useTabs: false, size: 2 } });
+    }
+    toast("success", t("已恢复默认设置"));
+  } catch (error) {
+    toastError(error);
+  }
 }
 
 export function setSettingsSection(section: string): void {
   update({ settingsSection: section });
+}
+
+export function setAboutSection(section: string): void {
+  update({ aboutSection: section });
 }
 
 /* ------------------------------- 侧栏 / 分类 / 收藏 / 最近 ------------------------------- */
@@ -274,6 +450,44 @@ export function toggleFavorite(toolId: string): void {
   persistPrefs({ favorites: next });
 }
 
+/** 收藏排序：上移 / 下移一位（右键菜单与设置持久化）。 */
+export function moveFavorite(toolId: string, direction: "up" | "down"): void {
+  const list = [...shell().favorites];
+  const index = list.indexOf(toolId);
+  if (index < 0) return;
+  const target = direction === "up" ? index - 1 : index + 1;
+  if (target < 0 || target >= list.length) return;
+  [list[index], list[target]] = [list[target], list[index]];
+  update({ favorites: list });
+  persistPrefs({ favorites: list });
+}
+
+/* ------------------------------- 剪贴板智能检测 ------------------------------- */
+
+/** 读取剪贴板并刷新智能检测建议（设置开启时；窗口聚焦 / 打开命令面板时调用）。 */
+export async function refreshClipboardDetection(): Promise<void> {
+  if (!shell().smartDetection) return;
+  try {
+    const raw = await Clipboard.readText();
+    const text = raw.trim();
+    if (!text) {
+      if (shell().detectedTools.length > 0 || shell().detectedText !== "") {
+        update({ detectedTools: [], detectedText: "" });
+      }
+      return;
+    }
+    if (text === shell().detectedText && shell().detectedTools.length > 0) return;
+    const results = detectClipboardTools(text);
+    update({ detectedTools: results, detectedText: text, detectDismissed: false });
+  } catch {
+    /* 剪贴板读取失败不影响主流程 */
+  }
+}
+
+export function dismissDetect(): void {
+  update({ detectDismissed: true });
+}
+
 export function pushRecent(toolId: string): void {
   const next = [toolId, ...shell().recents.filter((id) => id !== toolId)].slice(0, 12);
   update({ recents: next });
@@ -283,30 +497,75 @@ export function pushRecent(toolId: string): void {
 /* ------------------------------- 命令面板 / 全局搜索 ------------------------------- */
 
 export function paletteActions(): PaletteItem[] {
-  return [
-    { key: "home", icon: "house", label: t("首页"), run: showWelcome },
-    { key: "history", icon: "history", label: t("历史"), run: showHistory },
-    { key: "extensions", icon: "puzzle", label: t("扩展"), run: showExtensions },
-    { key: "settings", icon: "settings", label: t("设置"), run: () => openOverlay("settings") },
-    { key: "about", icon: "info", label: t("关于"), run: () => openOverlay("about") },
-  ];
+  const state = shell();
+  const actions: PaletteItem[] = [];
+  if (state.view === "tool" && state.currentTool) {
+    const currentTool = state.currentTool;
+    actions.push({
+      key: "popout",
+      icon: "external-link",
+      label: pick("在新窗口打开当前工具", "Open current tool in new window"),
+      group: "action",
+      run: () => requestPopout(currentTool),
+    });
+  }
+  actions.push(
+    { key: "home", icon: "house", label: t("首页"), group: "action", run: showWelcome },
+    { key: "settings", icon: "settings", label: t("设置"), group: "action", run: () => openOverlay("settings") },
+    { key: "history", icon: "history", label: t("历史"), group: "action", run: showHistory },
+    {
+      key: "clear-history",
+      icon: "trash",
+      label: pick("清空历史", "Clear history"),
+      group: "action",
+      run: () => void clearHistory(),
+    },
+    { key: "extensions", icon: "puzzle", label: t("扩展"), group: "action", run: showExtensions },
+    { key: "about", icon: "info", label: t("关于"), group: "action", run: () => openOverlay("about") },
+  );
+  return actions;
 }
 
-/** 命令面板条目：固定动作 + 工具搜索结果（总数上限 20）。 */
+/** 命令面板条目：检测分组（不筛选）+ 动作 + 工具模糊搜索（中英/关键词 + 分类徽标）。 */
 export function paletteItems(): PaletteItem[] {
   const state = shell();
   const query = state.paletteQuery.trim().toLowerCase();
+  const detected: PaletteItem[] =
+    state.smartDetection && !state.detectDismissed
+      ? state.detectedTools
+          .map((detection) => ({ detection, entry: find(detection.toolId) }))
+          .filter((item) => item.entry !== undefined)
+          .map(({ detection, entry }) => {
+            const matched = entry as NonNullable<typeof entry>;
+            return {
+              key: `detect-${matched.id}`,
+              icon: matched.icon,
+              label: displayName(matched),
+              description: t(detection.reason),
+              group: "detect",
+              run: () => {
+                requestHandoff(matched.id, state.detectedText);
+                openTool(matched.id);
+              },
+            };
+          })
+      : [];
   const actions = paletteActions().filter(
     (action) => !query || action.label.toLowerCase().includes(query),
   );
-  const tools = catalogSearch(state.paletteQuery).map<PaletteItem>((entry) => ({
-    key: entry.id,
-    icon: entry.icon,
-    label: displayName(entry),
-    description: displayDescription(entry),
-    run: () => openTool(entry.id),
-  }));
-  return [...actions, ...tools].slice(0, 20);
+  const tools = catalogSearch(state.paletteQuery).map<PaletteItem>((entry) => {
+    const category = categoryById(entry.category);
+    return {
+      key: entry.id,
+      icon: entry.icon,
+      label: displayName(entry),
+      description: displayDescription(entry),
+      badge: category ? categoryLabel(category) : entry.category,
+      group: "tool",
+      run: () => openTool(entry.id),
+    };
+  });
+  return [...detected, ...actions, ...tools].slice(0, 24);
 }
 
 export function searchResults() {
@@ -321,6 +580,30 @@ export function setGlobalQuery(query: string): void {
   update({ globalQuery: query, searchCursor: 0 });
 }
 
+export function setSearchMode(mode: "feature" | "text"): void {
+  update({ searchMode: mode, searchCursor: 0 });
+}
+
+export function toggleSearchCase(): void {
+  update({ searchCase: !shell().searchCase, searchCursor: 0 });
+}
+
+export function toggleSearchWord(): void {
+  update({ searchWord: !shell().searchWord, searchCursor: 0 });
+}
+
+export function toggleSearchRegex(): void {
+  update({ searchRegex: !shell().searchRegex, searchCursor: 0 });
+}
+
+export function setSearchReplace(value: string): void {
+  update({ searchReplace: value });
+}
+
+export function setSearchCursor(index: number): void {
+  update({ searchCursor: index });
+}
+
 export function movePaletteCursor(delta: number): void {
   const total = paletteItems().length;
   if (total === 0) return;
@@ -328,9 +611,9 @@ export function movePaletteCursor(delta: number): void {
   update({ paletteCursor: (((current + delta) % total) + total) % total });
 }
 
-export function moveSearchCursor(delta: number): void {
-  const total = searchResults().length;
-  if (total === 0) return;
+export function moveSearchCursor(delta: number, totalOverride?: number): void {
+  const total = totalOverride ?? searchResults().length;
+  if (total <= 0) return;
   const current = Math.min(shell().searchCursor, total - 1);
   update({ searchCursor: (((current + delta) % total) + total) % total });
 }
