@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.Strings
 import cn.wait.qraft.mobile.core.engines.ImageMetadataEngine
 import cn.wait.qraft.mobile.core.engines.PngOptimizer
+import cn.wait.qraft.mobile.ui.components.LinearInput
 import cn.wait.qraft.mobile.ui.components.OptionChips
 import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.theme.Linear
@@ -43,6 +44,7 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 import java.io.ByteArrayOutputStream
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** 解码图片并应用 EXIF 方向；未显式允许时不降采样，避免“无损”处理悄悄改变尺寸。 */
 private fun decodeSampled(bytes: ByteArray, maxDimension: Int = 4096, allowDownsample: Boolean = false): Bitmap {
@@ -90,35 +92,93 @@ private fun Bitmap.toBytes(format: Bitmap.CompressFormat, quality: Int = 100): B
     return out.toByteArray()
 }
 
-private fun Bitmap.flattenOnWhite(): Bitmap {
+private fun Bitmap.flattenOnColor(background: Int): Bitmap {
     val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(result)
-    canvas.drawColor(android.graphics.Color.WHITE)
+    canvas.drawColor(background)
     canvas.drawBitmap(this, 0f, 0f, null)
     return result
 }
 
-private fun encodeImage(source: Bitmap, format: Int, quality: Int, losslessWebp: Boolean): ByteArray =
-    when (format) {
-        0 -> source.toBytes(Bitmap.CompressFormat.PNG, 100)
-        1 -> {
-            val flat = source.flattenOnWhite()
+private fun encodeImage(
+    source: Bitmap,
+    format: Int,
+    quality: Int,
+    losslessWebp: Boolean,
+    background: Int,
+    useBackground: Boolean,
+): ByteArray = when (format) {
+    0 -> source.toBytes(Bitmap.CompressFormat.PNG, 100)
+    1 -> {
+        val flat = source.flattenOnColor(background)
+        try {
+            flat.toBytes(Bitmap.CompressFormat.JPEG, quality)
+        } finally {
+            if (flat !== source) flat.recycle()
+        }
+    }
+    else -> {
+        val compressFormat = if (Build.VERSION.SDK_INT >= 30) {
+            if (losslessWebp) Bitmap.CompressFormat.WEBP_LOSSLESS else Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            @Suppress("DEPRECATION")
+            Bitmap.CompressFormat.WEBP
+        }
+        val flatten = useBackground && format == 2 && !losslessWebp
+        if (flatten) {
+            val flat = source.flattenOnColor(background)
             try {
-                flat.toBytes(Bitmap.CompressFormat.JPEG, quality)
+                flat.toBytes(compressFormat, quality)
             } finally {
                 if (flat !== source) flat.recycle()
             }
-        }
-        else -> {
-            val compressFormat = if (Build.VERSION.SDK_INT >= 30) {
-                if (losslessWebp) Bitmap.CompressFormat.WEBP_LOSSLESS else Bitmap.CompressFormat.WEBP_LOSSY
-            } else {
-                @Suppress("DEPRECATION")
-                Bitmap.CompressFormat.WEBP
-            }
+        } else {
             source.toBytes(compressFormat, if (losslessWebp) 100 else quality)
         }
     }
+}
+
+/** 按比例或精确宽度缩放并编码；返回字节、输出宽高，临时缩放位图会即时回收。 */
+private fun convertBitmap(
+    source: Bitmap,
+    format: Int,
+    quality: Int,
+    losslessWebp: Boolean,
+    scale: Float,
+    exactWidth: Int?,
+    background: Int,
+    useBackground: Boolean,
+): Triple<ByteArray, Int, Int> {
+    val targetWidth: Int
+    val targetHeight: Int
+    if (exactWidth != null && exactWidth > 0) {
+        targetWidth = exactWidth.coerceIn(1, 4096)
+        targetHeight = (source.height.toDouble() * targetWidth / source.width)
+            .roundToInt().coerceAtLeast(1).coerceAtMost(4096)
+    } else {
+        targetWidth = (source.width * scale).roundToInt().coerceAtLeast(1)
+        targetHeight = (source.height * scale).roundToInt().coerceAtLeast(1)
+    }
+    val sized = if (targetWidth == source.width && targetHeight == source.height) {
+        source
+    } else {
+        Bitmap.createScaledBitmap(source, targetWidth, targetHeight, true)
+    }
+    return try {
+        val bytes = encodeImage(sized, format, quality, losslessWebp, background, useBackground)
+        Triple(bytes, targetWidth, targetHeight)
+    } finally {
+        if (sized !== source) sized.recycle()
+    }
+}
+
+private data class BatchConvertResult(
+    val file: PickedFile,
+    val output: ByteArray? = null,
+    val dim: Pair<Int, Int>? = null,
+    val format: Int = 0,
+    val error: String? = null,
+)
 
 private fun formatBytes(size: Int): String = when {
     size >= 1024 * 1024 -> String.format(Locale.US, "%.2f MB", size / 1024.0 / 1024.0)
@@ -133,22 +193,35 @@ fun ImageConverterToolScreenImpl(strings: Strings) {
     var format by remember { mutableStateOf(0) }
     var quality by remember { mutableStateOf(2) }
     var losslessWebp by remember { mutableStateOf(true) }
+    var useBgWebp by remember { mutableStateOf(false) }
     var resize by remember { mutableStateOf(0) }
+    var exactWidth by remember { mutableStateOf("") }
+    var bgIndex by remember { mutableStateOf(0) }
     var output by remember { mutableStateOf<ByteArray?>(null) }
     var outputDim by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var outputFormat by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var batchFiles by remember { mutableStateOf<List<PickedFile>>(emptyList()) }
+    var batchResults by remember { mutableStateOf<List<BatchConvertResult>>(emptyList()) }
+    var batchBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val clearOutput = {
+    val formats = listOf("PNG", "JPEG", "WebP")
+    val mimes = listOf("image/png", "image/jpeg", "image/webp")
+    val backgroundColors = listOf(0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFFF2F2F7.toInt())
+    val background = backgroundColors[bgIndex.coerceIn(0, backgroundColors.lastIndex)]
+    val exactWidthValue = exactWidth.toIntOrNull()?.takeIf { it > 0 }
+    val clearOutputs = {
         output = null
         outputDim = null
+        batchResults = emptyList()
         message = null
     }
     val open = rememberOpenFile(onError = { error = it.message ?: strings.t("读取失败", "Read failed") }) { file ->
         if (file != null) {
-            clearOutput()
+            clearOutputs()
+            batchFiles = emptyList()
             busy = true
             scope.launch {
                 val result = withContext(Dispatchers.Default) { runCatching { decodeSampled(file.bytes) } }
@@ -158,25 +231,47 @@ fun ImageConverterToolScreenImpl(strings: Strings) {
             }
         }
     }
+    val openBatch = rememberOpenFiles(
+        mimeTypes = arrayOf("image/*"),
+        onError = { error = it.message ?: strings.t("读取失败", "Read failed") },
+    ) { files ->
+        if (files.isNotEmpty()) {
+            bitmap = null
+            picked = null
+            output = null
+            outputDim = null
+            batchFiles = files
+            batchResults = emptyList()
+            error = null
+            message = null
+        }
+    }
     val saver = rememberSaveFile { ok ->
         message = if (ok) strings.t("已导出", "Exported") else strings.t("已取消导出", "Export cancelled")
     }
-    val formats = listOf("PNG", "JPEG", "WebP")
-    val mimes = listOf("image/png", "image/jpeg", "image/webp")
+    val converting = busy || batchBusy
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Linear.Gutter)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        ) {
             PrimaryButton(
-                text = if (busy) strings.t("解码中…", "Decoding…") else strings.t("选择图片", "Pick image"),
-                onClick = { if (!busy) open() },
-                enabled = !busy,
+                text = if (busy && bitmap == null) strings.t("解码中…", "Decoding…") else strings.t("选择图片", "Pick image"),
+                onClick = { if (!converting) open() },
+                enabled = !converting,
+            )
+            SecondaryButton(
+                text = strings.t("批量选择", "Batch pick"),
+                onClick = { if (!converting) openBatch() },
+                enabled = !converting,
             )
         }
-        if (bitmap == null) {
+        if (bitmap == null && batchFiles.isEmpty()) {
             Spacer(Modifier.height(10.dp))
             InfoCard(
                 strings.t(
-                    "图片只在本机解码与编码，不上传。支持 PNG / JPEG / WebP，自动按 EXIF 方向校正。",
-                    "Images are decoded and encoded locally. PNG / JPEG / WebP are supported with EXIF orientation correction.",
+                    "图片只在本机解码与编码，不上传。支持 PNG / JPEG / WebP、精确宽度与批量转换，自动按 EXIF 方向校正。",
+                    "Images are decoded and encoded locally. PNG / JPEG / WebP, exact width and batch conversion are supported with EXIF orientation correction.",
                 ),
             )
         }
@@ -196,99 +291,257 @@ fun ImageConverterToolScreenImpl(strings: Strings) {
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
+        }
+        if (batchFiles.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            QraftCard(Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = strings.t("批量队列 · ${batchFiles.size}", "Batch queue · ${batchFiles.size}"),
+                        style = Linear.Title,
+                        color = Linear.Ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ActionChip(text = strings.t("清空", "Clear"), onClick = {
+                        batchFiles = emptyList()
+                        batchResults = emptyList()
+                        message = null
+                    })
+                }
+                Spacer(Modifier.height(4.dp))
+                batchFiles.forEachIndexed { index, file ->
+                    val result = batchResults.getOrNull(index)
+                    val exported = result?.output
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = file.name,
+                                style = Linear.Meta,
+                                color = Linear.Ink,
+                                maxLines = 1,
+                            )
+                            val status = when {
+                                result?.error != null -> result.error
+                                exported != null && result != null -> {
+                                    val dim = result.dim
+                                    "${formats[result.format]} · " +
+                                        (if (dim != null) "${dim.first}×${dim.second} · " else "") +
+                                        formatBytes(exported.size)
+                                }
+                                batchBusy -> strings.t("等待转换…", "Waiting…")
+                                else -> "${formatBytes(file.bytes.size)} · ${strings.t("待转换", "Pending")}"
+                            }
+                            Text(
+                                text = status.orEmpty(),
+                                style = Linear.Caption,
+                                color = if (result?.error != null) Linear.Urgent else Linear.Ink2,
+                            )
+                        }
+                        if (exported != null && result != null) {
+                            ActionChip(
+                                text = strings.t("导出", "Export"),
+                                onClick = {
+                                    val base = file.name.substringBeforeLast('.', "image")
+                                    saver.save(
+                                        "$base.${formats[result.format].lowercase()}",
+                                        mimes[result.format],
+                                        exported,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (bitmap != null || batchFiles.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             ToolConfig {
                 ConfigLine(strings.t("格式", "Format")) {
-                    OptionChips(formats, format, onSelect = { format = it; clearOutput() })
+                    OptionChips(formats, format, onSelect = { format = it; clearOutputs() })
                 }
                 ConfigLine(strings.t("尺寸", "Size")) {
                     OptionChips(
                         listOf("100%", "75%", "50%"),
                         resize,
-                        onSelect = { resize = it; clearOutput() },
+                        onSelect = { resize = it; clearOutputs() },
+                    )
+                }
+                ConfigLine(strings.t("精确宽度", "Exact width")) {
+                    LinearInput(
+                        value = exactWidth,
+                        onValueChange = {
+                            exactWidth = it.filter { ch -> ch.isDigit() }.take(4)
+                            clearOutputs()
+                        },
+                        placeholder = strings.t("留空使用比例", "Blank uses scale"),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 if (format == 1 || (format == 2 && !losslessWebp)) {
                     ConfigLine(strings.t("质量", "Quality")) {
-                        OptionChips(listOf("70", "85", "95"), quality, onSelect = { quality = it; clearOutput() })
+                        OptionChips(listOf("70", "85", "95"), quality, onSelect = { quality = it; clearOutputs() })
                     }
                 }
                 if (format == 2) {
                     ConfigLine(strings.t("WebP", "WebP")) {
-                        ToggleLine(strings.t("无损编码（Android 11+）", "Lossless (Android 11+)"), losslessWebp) {
-                            losslessWebp = it
-                            clearOutput()
+                        Column {
+                            ToggleLine(strings.t("无损编码（Android 11+）", "Lossless (Android 11+)"), losslessWebp) {
+                                losslessWebp = it
+                                clearOutputs()
+                            }
+                            if (!losslessWebp) {
+                                ToggleLine(strings.t("有损时填充背景色", "Fill background for lossy"), useBgWebp) {
+                                    useBgWebp = it
+                                    clearOutputs()
+                                }
+                            }
                         }
                     }
                 }
+                if (format == 1 || (format == 2 && !losslessWebp && useBgWebp)) {
+                    ConfigLine(strings.t("背景色", "Background")) {
+                        OptionChips(
+                            listOf(strings.t("白色", "White"), strings.t("黑色", "Black"), strings.t("浅灰", "Light gray")),
+                            bgIndex,
+                            onSelect = { bgIndex = it; clearOutputs() },
+                        )
+                    }
+                }
             }
+        }
+        if (bitmap != null) {
+            val image = bitmap
+            if (image != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PrimaryButton(
+                        text = if (busy) strings.t("转换中…", "Converting…") else strings.t("转换", "Convert"),
+                        onClick = {
+                            if (busy) return@PrimaryButton
+                            busy = true
+                            message = null
+                            val targetFormat = format
+                            val targetQuality = listOf(70, 85, 95)[quality]
+                            val targetLossless = losslessWebp
+                            val scale = listOf(1f, 0.75f, 0.5f)[resize]
+                            val targetWidth = exactWidthValue
+                            val bg = background
+                            val useBg = useBgWebp
+                            scope.launch {
+                                val result = withContext(Dispatchers.Default) {
+                                    runCatching {
+                                        convertBitmap(
+                                            image, targetFormat, targetQuality, targetLossless,
+                                            scale, targetWidth, bg, useBg,
+                                        )
+                                    }
+                                }
+                                result.onSuccess { (bytes, width, height) ->
+                                    output = bytes
+                                    outputDim = width to height
+                                    outputFormat = targetFormat
+                                    error = null
+                                }.onFailure { error = it.message ?: strings.t("转换失败", "Conversion failed") }
+                                busy = false
+                            }
+                        },
+                        enabled = !busy,
+                    )
+                    SecondaryButton(
+                        strings.t("导出", "Export"),
+                        {
+                            output?.let { bytes ->
+                                val name = (picked?.name ?: "image").substringBeforeLast('.', "image") + "." +
+                                    formats[outputFormat].lowercase()
+                                saver.save(name, mimes[outputFormat], bytes)
+                            }
+                        },
+                        enabled = output != null && !busy,
+                    )
+                }
+                message?.let {
+                    Text(it, style = Linear.Caption, color = Linear.AccentInk, modifier = Modifier.padding(top = 6.dp))
+                }
+                output?.let { bytes ->
+                    Spacer(Modifier.height(12.dp))
+                    val dim = outputDim
+                    ResultCard(
+                        strings.t("转换结果", "Result"),
+                        listOf(
+                            strings.t("格式", "Format") to formats[outputFormat],
+                            strings.t("体积", "Size") to formatBytes(bytes.size),
+                            strings.t("尺寸", "Dimensions") to if (dim != null) "${dim.first}×${dim.second}" else "—",
+                        ),
+                    )
+                }
+            }
+        }
+        if (batchFiles.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryButton(
-                    text = if (busy) strings.t("转换中…", "Converting…") else strings.t("转换", "Convert"),
+                    text = if (batchBusy) strings.t("批量转换中…", "Converting batch…") else strings.t("批量转换", "Convert batch"),
                     onClick = {
-                        if (busy) return@PrimaryButton
-                        busy = true
+                        if (batchBusy || batchFiles.isEmpty()) return@PrimaryButton
+                        batchBusy = true
                         message = null
+                        error = null
                         val targetFormat = format
                         val targetQuality = listOf(70, 85, 95)[quality]
                         val targetLossless = losslessWebp
                         val scale = listOf(1f, 0.75f, 0.5f)[resize]
+                        val targetWidth = exactWidthValue
+                        val bg = background
+                        val useBg = useBgWebp
+                        val files = batchFiles
                         scope.launch {
-                            val result = withContext(Dispatchers.Default) {
-                                runCatching {
-                                    val sized = if (scale == 1f) {
-                                        image
-                                    } else {
-                                        Bitmap.createScaledBitmap(
-                                            image,
-                                            (image.width * scale).toInt().coerceAtLeast(1),
-                                            (image.height * scale).toInt().coerceAtLeast(1),
-                                            true,
+                            val results = withContext(Dispatchers.Default) {
+                                files.map { file ->
+                                    runCatching {
+                                        val decoded = decodeSampled(file.bytes)
+                                        try {
+                                            val (bytes, width, height) = convertBitmap(
+                                                decoded, targetFormat, targetQuality, targetLossless,
+                                                scale, targetWidth, bg, useBg,
+                                            )
+                                            BatchConvertResult(file, bytes, width to height, targetFormat)
+                                        } finally {
+                                            decoded.recycle()
+                                        }
+                                    }.getOrElse { e ->
+                                        BatchConvertResult(
+                                            file,
+                                            error = e.message ?: strings.t("转换失败", "Conversion failed"),
                                         )
-                                    }
-                                    try {
-                                        val bytes = encodeImage(sized, targetFormat, targetQuality, targetLossless)
-                                        Triple(bytes, sized.width, sized.height)
-                                    } finally {
-                                        if (sized !== image) sized.recycle()
                                     }
                                 }
                             }
-                            result.onSuccess { (bytes, width, height) ->
-                                output = bytes
-                                outputDim = width to height
-                                outputFormat = targetFormat
-                                error = null
-                            }.onFailure { error = it.message ?: strings.t("转换失败", "Conversion failed") }
-                            busy = false
+                            batchResults = results
+                            batchBusy = false
                         }
                     },
-                    enabled = !busy,
-                )
-                SecondaryButton(
-                    strings.t("导出", "Export"),
-                    {
-                        output?.let { bytes ->
-                            val name = (picked?.name ?: "image").substringBeforeLast('.', "image") + "." +
-                                formats[outputFormat].lowercase()
-                            saver.save(name, mimes[outputFormat], bytes)
-                        }
-                    },
-                    enabled = output != null && !busy,
+                    enabled = !batchBusy,
                 )
             }
             message?.let {
                 Text(it, style = Linear.Caption, color = Linear.AccentInk, modifier = Modifier.padding(top = 6.dp))
             }
-            output?.let { bytes ->
-                Spacer(Modifier.height(12.dp))
-                val dim = outputDim
+            if (batchResults.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                val ok = batchResults.count { it.output != null }
+                val failed = batchResults.size - ok
                 ResultCard(
-                    strings.t("转换结果", "Result"),
+                    strings.t("批量结果", "Batch result"),
                     listOf(
-                        strings.t("格式", "Format") to formats[outputFormat],
-                        strings.t("体积", "Size") to formatBytes(bytes.size),
-                        strings.t("尺寸", "Dimensions") to if (dim != null) "${dim.first}×${dim.second}" else "—",
+                        strings.t("成功", "Succeeded") to ok.toString(),
+                        strings.t("失败", "Failed") to failed.toString(),
                     ),
                 )
             }
@@ -302,6 +555,7 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
     var picked by remember { mutableStateOf<PickedFile?>(null) }
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var lossy by remember { mutableStateOf(false) }
+    var dither by remember { mutableStateOf(false) }
     var output by remember { mutableStateOf<ByteArray?>(null) }
     var outputDim by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -338,8 +592,8 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
             Spacer(Modifier.height(10.dp))
             InfoCard(
                 strings.t(
-                    "自适应滤波 + Deflate 9 无损重编码，或 3-3-2 调色板量化；展示压缩前后体积与输出分辨率。",
-                    "Adaptive-filter + Deflate 9 lossless re-encode, or 3-3-2 palette quantization with before/after sizes and dimensions.",
+                    "自适应滤波 + Deflate 9 无损重编码，或 3-3-2 调色板量化（可选 Floyd–Steinberg 抖动）；展示压缩前后体积与分辨率。",
+                    "Adaptive-filter + Deflate 9 lossless re-encode, or 3-3-2 palette quantization with optional Floyd–Steinberg dithering, with before/after sizes and dimensions.",
                 ),
             )
         }
@@ -368,6 +622,16 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
                         onSelect = { lossy = it == 1; output = null; outputDim = null; message = null },
                     )
                 }
+                if (lossy) {
+                    ConfigLine(strings.t("量化", "Quantize")) {
+                        ToggleLine(strings.t("误差扩散抖动（Floyd–Steinberg）", "Error-diffusion dithering (Floyd–Steinberg)"), dither) {
+                            dither = it
+                            output = null
+                            outputDim = null
+                            message = null
+                        }
+                    }
+                }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryButton(
@@ -376,18 +640,20 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
                         if (busy) return@PrimaryButton
                         busy = true
                         message = null
+                        val useLossy = lossy
+                        val useDither = dither
                         scope.launch {
                             val result = withContext(Dispatchers.Default) {
                                 runCatching {
-                                    val target = if (lossy) quantize(image) else image
-                                    try {
-                                        val pixels = IntArray(target.width * target.height)
-                                        target.getPixels(pixels, 0, target.width, 0, 0, target.width, target.height)
-                                        val bytes = PngOptimizer.encode(target.width, target.height, pixels)
-                                        bytes to (target.width to target.height)
-                                    } finally {
-                                        if (target !== image) target.recycle()
+                                    val pixels = IntArray(image.width * image.height)
+                                    image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+                                    val encodedPixels = if (useLossy) {
+                                        PngOptimizer.quantize(pixels, image.width, image.height, useDither)
+                                    } else {
+                                        pixels
                                     }
+                                    val bytes = PngOptimizer.encode(image.width, image.height, encodedPixels)
+                                    bytes to (image.width to image.height)
                                 }
                             }
                             result.onSuccess { (bytes, dim) ->
@@ -426,33 +692,17 @@ fun PngCompressorToolScreenImpl(strings: Strings) {
                             strings.t("增大 ", "Grew ") + String.format(Locale.US, "%.1f%%", -saved)
                         },
                         strings.t("尺寸", "Dimensions") to if (dim != null) "${dim.first}×${dim.second}" else "—",
-                        strings.t("模式", "Mode") to if (lossy) strings.t("有损量化", "Lossy quantize") else strings.t("无损", "Lossless"),
+                        strings.t("模式", "Mode") to when {
+                            !lossy -> strings.t("无损", "Lossless")
+                            dither -> strings.t("有损量化 + 抖动", "Lossy quantize + dither")
+                            else -> strings.t("有损量化", "Lossy quantize")
+                        },
                     ),
                 )
             }
         }
         error?.let { ErrorCard(it) }
     }
-}
-
-/** 3-3-2 位均匀调色板量化，接近 pngquant 的观感但实现极简。 */
-private fun quantize(source: Bitmap): Bitmap {
-    val width = source.width
-    val height = source.height
-    val pixels = IntArray(width * height)
-    source.getPixels(pixels, 0, width, 0, 0, width, height)
-    for (i in pixels.indices) {
-        val c = pixels[i]
-        val a = c and -0x1000000
-        val r = (c shr 16) and 0xFF
-        val g = (c shr 8) and 0xFF
-        val b = c and 0xFF
-        val qr = (r and 0xE0) or ((r and 0xE0) shr 3) or ((r and 0xE0) shr 6)
-        val qg = (g and 0xE0) or ((g and 0xE0) shr 3) or ((g and 0xE0) shr 6)
-        val qb = (b and 0xC0) or ((b and 0xC0) shr 2) or ((b and 0xC0) shr 4) or ((b and 0xC0) shr 6)
-        pixels[i] = a or (qr.coerceAtMost(255) shl 16) or (qg.coerceAtMost(255) shl 8) or qb.coerceAtMost(255)
-    }
-    return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
 }
 
 @Composable

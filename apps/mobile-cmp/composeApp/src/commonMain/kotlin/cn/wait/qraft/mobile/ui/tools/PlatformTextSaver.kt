@@ -13,3 +13,10 @@ class TextSaver internal constructor(
 
 @Composable
 expect fun rememberTextSaver(onResult: (Boolean) -> Unit = {}): TextSaver
+
+/** 平台文本文件选择器：读取 UTF-8 文本并回传（文件名与内容）。 */
+@Composable
+expect fun rememberTextOpener(
+    onError: (Throwable) -> Unit = {},
+    onOpened: (String, String) -> Unit,
+): () -> Unit
