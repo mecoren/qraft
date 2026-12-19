@@ -57,14 +57,18 @@ pub fn render(
             theme.primary_foreground,
         ))
         .child(text_action_tx(
+            "large-copy-line",
             bi(lang, "复制当前行", "Copy line"),
+            state.selected_line.is_some(),
             state.selected_line.is_some(),
             theme,
             large_file::copy_selected,
         ))
         .child(text_action(
+            "large-search-toggle",
             bi(lang, "搜索", "Search"),
             state.search_open,
+            true,
             theme,
             |app: &mut QraftApp| {
                 if let Some(state) = active_state_mut(app) {
@@ -82,13 +86,13 @@ pub fn render(
             .key("large-scan-progress"),
         );
     }
-    root = root.child(header);
+    root = root.child(header.key("large-header"));
 
     if state.search_open {
         root = root.child(search_bar(state, theme, kit, lang));
     }
     if state.show_hits && !state.search_hits.is_empty() {
-        root = root.child(hits_panel(state, theme, lang));
+        root = root.child(hits_panel(state, theme, kit, lang));
     }
 
     let content =
@@ -137,7 +141,7 @@ pub fn render(
             },
         );
 
-    root = root.child(content);
+    root = root.child(content.key("large-content"));
     root.child(footer(state, theme, kit, lang))
 }
 
@@ -162,45 +166,69 @@ fn badge(label: String, fill: rune::Color, ink: rune::Color) -> El {
 }
 
 fn text_action(
-    label: &'static str,
+    key: &str,
+    label: &str,
     active: bool,
+    enabled: bool,
     theme: &Theme,
     action: impl Fn(&mut QraftApp) + 'static,
 ) -> El {
-    text_action_shell(label, active, theme).on_press(action)
+    let button = text_action_shell(key, label, active, enabled, theme);
+    if enabled {
+        button.on_press(action)
+    } else {
+        button
+    }
 }
 
 fn text_action_tx(
-    label: &'static str,
+    key: &str,
+    label: &str,
     active: bool,
+    enabled: bool,
     theme: &Theme,
     action: impl Fn(&mut QraftApp, &mut Tx) + 'static,
 ) -> El {
-    text_action_shell(label, active, theme).on_press(action)
+    let button = text_action_shell(key, label, active, enabled, theme);
+    if enabled {
+        button.on_press(action)
+    } else {
+        button
+    }
 }
 
-fn text_action_shell(label: &'static str, active: bool, theme: &Theme) -> El {
-    row()
-        .key(format!("large-action-{label}"))
+fn text_action_shell(key: &str, label: &str, active: bool, enabled: bool, theme: &Theme) -> El {
+    let fill = if active { theme.accent } else { theme.muted };
+    let ink = if active {
+        theme.accent_foreground
+    } else {
+        theme.foreground
+    };
+    let button = row()
+        .key(key.to_string())
         .role("button")
         .label(label.to_string())
-        .focusable(true)
+        .focusable(enabled)
         .press_on_return()
         .h(20.0)
         .px(8.0)
         .center()
         .radius(6.0)
-        .fill(if active { theme.accent } else { theme.muted })
-        .cursor(rune::Cursor::Pointer)
+        .fill(fill)
         .child(
             rune::text(label.to_string())
                 .font(ui::small_medium())
-                .color(if active {
-                    theme.accent_foreground
-                } else {
-                    theme.foreground
-                }),
-        )
+                .color(ink),
+        );
+    if enabled {
+        button
+            .cursor(rune::Cursor::Pointer)
+            .hover(ui::hover_fill(theme))
+            .press(ui::press_fill(theme))
+            .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
+    } else {
+        button.disabled(true).opacity(0.45)
+    }
 }
 
 fn search_bar(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
@@ -257,6 +285,9 @@ fn search_bar(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> E
             theme.muted
         })
         .cursor(rune::Cursor::Pointer)
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .on_press(|app: &mut QraftApp| {
             if let Some(state) = active_state_mut(app) {
                 state.search_case = !state.search_case;
@@ -279,8 +310,10 @@ fn search_bar(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> E
     } else {
         String::new()
     };
+    let can_search = !state.search_running && !state.search.text.trim().is_empty();
 
     let mut bar = row()
+        .key("large-search-bar")
         .w_full()
         .h(32.0)
         .items_center()
@@ -290,8 +323,10 @@ fn search_bar(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> E
         .child(input)
         .child(case)
         .child(text_action(
+            "large-search-submit",
             bi(lang, "搜索", "Search"),
             false,
+            can_search,
             theme,
             large_file::start_search,
         ));
@@ -305,7 +340,7 @@ fn search_bar(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> E
     )
 }
 
-fn hits_panel(state: &LargeFileState, theme: &Theme, lang: Lang) -> El {
+fn hits_panel(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
     let header = if state.search_truncated { 18.0 } else { 0.0 };
     let rows = state.search_hits.len() as f32 * 20.0;
     let height = (rows + header).min(160.0);
@@ -316,7 +351,8 @@ fn hits_panel(state: &LargeFileState, theme: &Theme, lang: Lang) -> El {
         .min_h(0.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
         .fill(theme.popover)
-        .scroll(ScrollSpec::default());
+        .scroll(ScrollSpec::default())
+        .scroll_bar_styled(ui::scroll_style(kit, theme));
     if state.search_truncated {
         hits = hits.child(
             row().w_full().px(8.0).py(2.0).child(
@@ -345,6 +381,8 @@ fn hits_panel(state: &LargeFileState, theme: &Theme, lang: Lang) -> El {
                 .gap(8.0)
                 .px(8.0)
                 .hover(ui::hover_fill(theme))
+                .press(ui::press_fill(theme))
+                .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
                 .cursor(rune::Cursor::Pointer)
                 .on_press(move |app: &mut QraftApp, tx: &mut Tx| jump_to(app, tx, line))
                 .child(
@@ -360,7 +398,8 @@ fn hits_panel(state: &LargeFileState, theme: &Theme, lang: Lang) -> El {
                         .color(theme.foreground)
                         .grow(1.0)
                         .min_w(0.0)
-                        .truncate(),
+                        .truncate()
+                        .help_when_truncated(hit.preview.clone()),
                 ),
         );
     }
@@ -413,7 +452,8 @@ fn lines_panel(
                     .w_full()
                     .h(large_file::ROW_HEIGHT)
                     .items_center()
-                    .hover(theme_copy.accent.alpha(0.5))
+                    .hover(ui::hover_fill(&theme_copy))
+                    .press(ui::press_fill(&theme_copy))
                     .cursor(rune::Cursor::Pointer)
                     .on_press(move |app: &mut QraftApp| {
                         if let Some(state) = active_state_mut(app) {
@@ -470,6 +510,7 @@ fn lines_panel(
 
 fn footer(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
     let mut status = row()
+        .key("large-footer")
         .w_full()
         .h(24.0)
         .items_center()
@@ -516,18 +557,28 @@ fn footer(state: &LargeFileState, theme: &Theme, kit: &Kit, lang: Lang) -> El {
         )
         .build(kit)
         .key("large-goto-input");
-    status = status.child(goto).child(text_action_tx(
-        bi(lang, "转到", "Go"),
-        false,
-        theme,
-        |app: &mut QraftApp, tx: &mut Tx| {
-            let line =
-                active_state(app).and_then(|state| state.goto.text.trim().parse::<u64>().ok());
-            if let Some(line) = line {
-                jump_to(app, tx, line);
-            }
-        },
-    ));
+    let goto_valid = state.goto.text.trim().parse::<u64>().is_ok();
+    status = status.child(
+        row()
+            .key("large-goto-group")
+            .items_center()
+            .gap(4.0)
+            .child(goto)
+            .child(text_action_tx(
+                "large-goto-go",
+                bi(lang, "转到", "Go"),
+                false,
+                goto_valid,
+                theme,
+                |app: &mut QraftApp, tx: &mut Tx| {
+                    let line = active_state(app)
+                        .and_then(|state| state.goto.text.trim().parse::<u64>().ok());
+                    if let Some(line) = line {
+                        jump_to(app, tx, line);
+                    }
+                },
+            )),
+    );
     if let Some(info) = state.info.as_ref() {
         for (id, zh, en) in ENCODING_OPTIONS {
             if *id == info.encoding {
