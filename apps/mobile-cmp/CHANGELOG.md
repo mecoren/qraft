@@ -2,6 +2,39 @@
 
 遵循 Keep a Changelog，版本号与 `version.properties` 同步。
 
+## [1.4.0] - 2026-12-20
+
+在 1.3.0 基础上继续对齐桌面端工具深度：补齐 JSON 修复与树视图、文本处理操作集、转换器选项、图片批量与 Markdown 文件流，并收口搜索性能与可访问性。单元测试 83 → 111 项。
+
+### Added
+
+- JSON 工作台：新增显式「修复 JSON」入口（Markdown 围栏、注释、单引号、裸键、Python/JS 常量、尾逗号、缺逗号/冒号、未闭合括号、尾随垃圾、NDJSON 与裸标量）、可折叠 JSON 树视图（展开/收起全部、数组/对象徽标、值类型着色、大文档截断提示）以及键排序模式（默认 / A→Z / 自然 / 长度 / 十六进制 / 逆序）；解析改为严格 JSON 语义。
+- 文本处理：操作集扩展至 35 项（命名风格 camel/Pascal/snake/kebab/CONSTANT、自然排序、行洗牌、全角转半角、URL 整链编码、CRLF/LF、相邻重复行去重、大小写互换、句首/词首大写等）；新增「查找替换 / 提取 / 词频」面板，查找替换支持正则与 `$1` 捕获组，提取支持 URL / 邮箱 / IP / 日期 / 引号内容，词频按次数与首次出现排序。
+- 列表与重复检测：列表比对支持交集/并集/仅 A/仅 B 四模式与出现次数；重复行检测支持整行/子串偏移长度、保留首次/末次/全部移除、统计不重复项、可复制与导出 TSV。
+- 转换器：Cron 支持 6 字段秒级表达式、21 个时区、上次/下次执行与字段标签；JSON-CSV 支持表头开关、类型推断与嵌套对象深展平；颜色支持 148 个 CSS 命名色、名称反查与 11 阶明暗色阶；IP 解析新增整数/十六进制/二进制/PTR、IPv4 映射地址与 IPv6 作用域。
+- 图片与 Markdown：图片转换新增精确宽度（保持比例）、JPEG/WebP 自定义背景色与批量队列逐项导出；PNG 3-3-2 量化迁入 `PngOptimizer` 并新增 Floyd–Steinberg 误差扩散抖动；Markdown 支持打开本地文件、导出 `.md` 与导出 HTML。
+- 交互与性能：工具搜索索引在启动时预计算，首页收藏/过滤/分组结果按输入与收藏缓存；搜索框与开关行补齐可访问性语义；未注册工具改为显式错误态。
+- 新增 `JsonWorkspaceTest`、`TextWorkspaceTest`、`ConverterUpgradeTest`、`MediaUpgradeTest`、`SearchAndEdgeTest` 共 28 项用例。
+
+### Fixed
+
+- 修复 JSON 键排序只支持布尔开关、未覆盖自然/长度/逆序等桌面端模式的问题；裸标量、尾随垃圾与组合语法错误现在可经显式修复恢复。
+- 修复 URL 提取把句末标点并入链接的问题；重复行统计在子串/无有效子串场景下正确区分 orphan 行。
+- 修复 CSV→JSON 默认类型推断兼容性、表头关闭时输出二维数组以及深展平键顺序问题。
+- 修复图片批量转换中单文件失败会阻断其它文件的问题（逐项记录错误与结果）。
+- 清理 `runCatching` 返回值未使用、无用表达式、恒真条件等编译告警；`ToggleLine` 改用 `toggleable` 语义。
+
+### Changed
+
+- 版本升至 1.4.0，versionCode 5；`docs/PLAN.md`、`docs/PARITY.md`、`docs/PERF.md`、`docs/RELEASE.md` 与 README 同步至 1.4.0。
+- 发版与灰度/回滚流程沿用 1.3.0 门禁：`check.sh`、`release.sh`、`verify-release.sh` 与 CI tag 发布。
+
+### Known limitations
+
+- 仓库内无 Flutter 工程（无 `pubspec.yaml` / `*.dart`），无法进行 1:1 像素对照或同机 Flutter 性能 A/B；基线为桌面端目录与 Salt Player/SaltUI 设计语言。
+- 仅配置并验证 Android 目标（minSdk 24 / targetSdk 37）；iOS/桌面目标未在当前 Windows 环境构建。
+- 保留的工具边界：PDF 表单填写/批注、Office 分页版式还原与 DOCX 写回、Markdown Mermaid/KaTeX、SQL/YAML/TOML 完整 AST、PNG 与 pngquant/OxiPNG 等价度、图片批量打包导出、IP 联网归属地（本地优先不申请网络权限）。
+
 ## [1.3.0] - 2026-12-19
 
 在 1.2.0 基础上完成密钥/证书、文本编辑器、图像管线、Office 与交互性能的第二轮质量收口，并修复多项与桌面端的数据互通和状态一致性问题。

@@ -450,27 +450,51 @@ private val byId = TOOL_CATALOG.associateBy { it.id }
 
 fun toolById(id: String): ToolSpec? = byId[id]
 
+private data class ToolSearchEntry(
+    val tool: ToolSpec,
+    val nameZh: String,
+    val nameEn: String,
+    val descZh: String,
+    val descEn: String,
+    val keywords: List<String>,
+    val haystack: String,
+)
+
+/** 目录与关键词在启动时预计算一次，输入时只做匹配，避免每次按键重复 lowercase/拼接。 */
+private val SEARCH_INDEX: List<ToolSearchEntry> = TOOL_CATALOG.map { tool ->
+    val haystack = buildString {
+        append(tool.name.zh).append(' ').append(tool.name.en).append(' ')
+        append(tool.description.zh).append(' ').append(tool.description.en)
+        if (tool.keywords.isNotEmpty()) append(' ').append(tool.keywords.joinToString(" "))
+    }.lowercase()
+    ToolSearchEntry(
+        tool = tool,
+        nameZh = tool.name.zh.lowercase(),
+        nameEn = tool.name.en.lowercase(),
+        descZh = tool.description.zh.lowercase(),
+        descEn = tool.description.en.lowercase(),
+        keywords = tool.keywords.map { it.lowercase() },
+        haystack = haystack,
+    )
+}
+
 fun searchTools(query: String, language: AppLanguage): List<ToolSpec> {
     val q = query.trim().lowercase()
     if (q.isEmpty()) return TOOL_CATALOG
-    return TOOL_CATALOG.mapNotNull { tool ->
-        val name = (if (language == AppLanguage.En) tool.name.en else tool.name.zh).lowercase()
-        val otherName = (if (language == AppLanguage.En) tool.name.zh else tool.name.en).lowercase()
-        val description = (if (language == AppLanguage.En) tool.description.en else tool.description.zh).lowercase()
-        val haystack = buildString {
-            append(tool.name.zh).append(' ').append(tool.name.en).append(' ')
-            append(tool.description.zh).append(' ').append(tool.description.en)
-            if (tool.keywords.isNotEmpty()) append(' ').append(tool.keywords.joinToString(" "))
-        }.lowercase()
+    val english = language == AppLanguage.En
+    return SEARCH_INDEX.mapNotNull { entry ->
+        val name = if (english) entry.nameEn else entry.nameZh
+        val otherName = if (english) entry.nameZh else entry.nameEn
+        val description = if (english) entry.descEn else entry.descZh
         val score = when {
             name == q || otherName == q -> 100
             name.startsWith(q) -> 80
             name.contains(q) -> 60
-            tool.keywords.any { it.lowercase().contains(q) } -> 45
+            entry.keywords.any { it.contains(q) } -> 45
             description.contains(q) -> 30
-            haystack.contains(q) -> 20
+            entry.haystack.contains(q) -> 20
             else -> 0
         }
-        if (score > 0) tool to score else null
+        if (score > 0) entry.tool to score else null
     }.sortedByDescending { it.second }.map { it.first }
 }

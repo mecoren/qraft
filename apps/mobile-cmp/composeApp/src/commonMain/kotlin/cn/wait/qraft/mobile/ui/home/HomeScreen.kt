@@ -102,20 +102,28 @@ private fun BrowseTab(state: QraftState, strings: Strings, onOpenTool: (String) 
         if (state.query.isNotBlank()) state.selectedCategory = null
     }
     val language = state.settings.language
-    val favorites = state.favorites.mapNotNull(::toolById)
-        .filter { !it.isSpecial && (state.selectedCategory == null || it.category == state.selectedCategory) }
-    val showFavorites = favorites.isNotEmpty() && state.query.isBlank()
-    val filtered = searchTools(state.query, language)
-        .filter { !it.isSpecial }
-        .filter { state.selectedCategory == null || it.category == state.selectedCategory }
-        .filter { !showFavorites || it.id !in state.favorites }
-    val grouped = if (state.query.isBlank()) {
-        CATEGORIES.mapNotNull { category ->
-            val tools = filtered.filter { it.category == category }
-            tools.takeIf { it.isNotEmpty() }?.let { category to it }
+    val query = state.query
+    val category = state.selectedCategory
+    val favorites = remember(query, category, state.favorites, language) {
+        state.favorites.mapNotNull(::toolById)
+            .filter { !it.isSpecial && (category == null || it.category == category) }
+    }
+    val showFavorites = favorites.isNotEmpty() && query.isBlank()
+    val filtered = remember(query, category, state.favorites, language, showFavorites) {
+        searchTools(query, language)
+            .filter { !it.isSpecial }
+            .filter { category == null || it.category == category }
+            .filter { !showFavorites || it.id !in state.favorites }
+    }
+    val grouped = remember(query, filtered) {
+        if (query.isBlank()) {
+            CATEGORIES.mapNotNull { cat ->
+                val tools = filtered.filter { it.category == cat }
+                tools.takeIf { it.isNotEmpty() }?.let { cat to it }
+            }
+        } else {
+            emptyList()
         }
-    } else {
-        emptyList()
     }
 
     LazyColumn(
@@ -311,7 +319,11 @@ private fun SearchField(state: QraftState) {
                     imeAction = ImeAction.Search,
                 ),
                 keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        contentDescription = if (language == AppLanguage.En) "Search tools" else "搜索工具"
+                    },
             )
         }
         if (state.query.isNotEmpty()) {

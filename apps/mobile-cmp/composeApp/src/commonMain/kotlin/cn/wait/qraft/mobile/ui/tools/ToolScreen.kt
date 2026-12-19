@@ -5,9 +5,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -30,7 +28,6 @@ import cn.wait.qraft.mobile.ui.components.IconAction
 import cn.wait.qraft.mobile.ui.components.PageTopBar
 import cn.wait.qraft.mobile.ui.components.QIcon
 import cn.wait.qraft.mobile.ui.components.QIconKind
-import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.components.SmallPill
 import cn.wait.qraft.mobile.ui.components.ToolGlyph
 import cn.wait.qraft.mobile.ui.theme.Linear
@@ -159,29 +156,19 @@ fun ToolHost(state: QraftState, strings: Strings, tool: ToolSpec) {
             "otp_generator" -> OtpToolScreen()
             "regex_tester" -> RegexToolScreen()
             "xml_xsd_tester" -> XmlXsdToolScreen()
-            else -> PlaceholderTool(strings)
+            else -> MissingTool(strings)
         }
     }
 }
 
 @Composable
-private fun PlaceholderTool(strings: Strings) {
-    QraftCard(contentPadding = PaddingValues(14.dp)) {
-        Text(
-            text = strings.t("该工具正在迁移中", "This tool is being ported"),
-            style = Linear.Title,
-            color = Linear.Ink,
-        )
-        Spacer(Modifier.padding(top = 4.dp))
-        Text(
-            text = strings.t(
-                "移动端将逐步对齐桌面端功能，当前版本先完成框架与目录。",
-                "Mobile parity is being implemented incrementally; this build ships the shell and catalog first.",
-            ),
-            style = Linear.Subtitle,
-            color = Linear.Ink2,
-        )
-    }
+private fun MissingTool(strings: Strings) {
+    ErrorCard(
+        strings.t(
+            "未找到该工具的实现，请返回重试。",
+            "No implementation is registered for this tool. Go back and try again.",
+        ),
+    )
 }
 
 @Composable

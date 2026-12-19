@@ -3,6 +3,7 @@ package cn.wait.qraft.mobile.ui.tools
 import cn.wait.qraft.mobile.ui.theme.Linear
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,7 +41,7 @@ import cn.wait.qraft.mobile.core.engines.nowMillis
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
-import cn.wait.qraft.mobile.ui.components.Switch
+import cn.wait.qraft.mobile.ui.components.QraftCard
 import cn.wait.qraft.mobile.ui.components.rememberComputation
 import top.yukonga.miuix.kmp.basic.Text
 
@@ -47,10 +49,23 @@ import top.yukonga.miuix.kmp.basic.Text
 fun CronToolScreen() {
     var input by remember { mutableStateOf("*/5 * * * *") }
     var count by remember { mutableStateOf(5) }
-    val now = remember { Instant.fromEpochMilliseconds(nowMillis()).toLocalDateTime(TimeZone.currentSystemDefault()) }
-    val result = rememberComputation(90, input, count) { CronParser.parse(input, now, count) }
+    var withSeconds by remember { mutableStateOf(false) }
+    var zoneIndex by remember { mutableStateOf(0) }
+    val zones = remember { CronParser.timezoneOptions() }
+    val zone = zones[zoneIndex.coerceIn(0, zones.lastIndex)].second
+    val now = remember(zoneIndex) {
+        Instant.fromEpochMilliseconds(nowMillis()).toLocalDateTime(zone)
+    }
+    val result = rememberComputation(120, input, count, withSeconds, zoneIndex) {
+        CronParser.parse(input, now, count, withSeconds, zone)
+    }
     ConfigCardSimple {
-        LabeledField(tr("Cron 表达式", "Cron expression"), input, { input = it }, "*/5 * * * *")
+        LabeledField(
+            tr("Cron 表达式", "Cron expression"),
+            input,
+            { input = it },
+            if (withSeconds) "0 */5 * * * *" else "*/5 * * * *",
+        )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(tr("次数", "Runs"), fontSize = 12.sp)
             Spacer(Modifier.size(8.dp))
@@ -64,16 +79,44 @@ fun CronToolScreen() {
                 onSelect = { count = listOf(5, 10, 20)[it] },
             )
         }
+        ToggleLine(tr("包含秒（6 字段）", "Include seconds (6 fields)"), withSeconds) { withSeconds = it }
+        ConfigLine(tr("时区", "Time zone")) {
+            OptionChips(
+                options = zones.mapIndexed { index, pair ->
+                    if (index == 0) tr("本地", "Local") else pair.first
+                },
+                selectedIndex = zoneIndex.coerceIn(0, zones.lastIndex),
+                onSelect = { zoneIndex = it },
+            )
+        }
     }
     val cron = result?.getOrNull()
     if (cron != null) {
         ResultCard(tr("解析结果", "Parsed"), listOf(tr("说明", "Description") to cron.description))
+        Spacer(Modifier.height(10.dp))
+        val fieldLabels = if (withSeconds) {
+            listOf(tr("秒", "Second"), tr("分", "Minute"), tr("时", "Hour"), tr("日", "Day"), tr("月", "Month"), tr("周", "Weekday"))
+        } else {
+            listOf(tr("分", "Minute"), tr("时", "Hour"), tr("日", "Day"), tr("月", "Month"), tr("周", "Weekday"))
+        }
+        ResultCard(
+            title = tr("字段", "Fields"),
+            rows = cron.fields.zip(fieldLabels).map { (value, label) -> label to value },
+        )
         Spacer(Modifier.height(10.dp))
         ResultCard(
             title = tr("下次执行", "Next runs"),
             rows = cron.nextRuns.mapIndexed { index, run -> "${index + 1}" to run },
             copyAll = true,
         )
+        if (cron.previousRuns.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            ResultCard(
+                title = tr("上次执行", "Previous runs"),
+                rows = cron.previousRuns.mapIndexed { index, run -> "${index + 1}" to run },
+                copyAll = true,
+            )
+        }
     }
     result?.exceptionOrNull()?.let { ErrorCard(it.message ?: "Cron 解析失败") }
 }
@@ -119,15 +162,18 @@ fun IpParserToolScreen() {
     if (info != null) {
         ResultCard(
             title = tr("IPv6 解析", "IPv6"),
-            rows = listOf(
-                tr("版本", "Version") to "IPv6",
-                tr("标准形式", "Expanded") to info.normalized,
-                tr("压缩形式", "Compressed") to info.compressed,
-                tr("前缀", "Prefix") to "/${info.prefix}",
-                tr("网络", "Network") to info.network,
-                tr("最后地址", "Last address") to info.lastAddress,
-                tr("地址总数", "Total") to info.totalAddresses,
-            ),
+            rows = buildList {
+                add(tr("版本", "Version") to "IPv6")
+                add(tr("标准形式", "Expanded") to info.normalized)
+                add(tr("压缩形式", "Compressed") to info.compressed)
+                add(tr("前缀", "Prefix") to "/${info.prefix}")
+                add(tr("网络", "Network") to info.network)
+                add(tr("最后地址", "Last address") to info.lastAddress)
+                add(tr("地址总数", "Total") to info.totalAddresses)
+                info.mappedIpv4?.let { add(tr("映射 IPv4", "Mapped IPv4") to it) }
+                add(tr("范围", "Scope") to info.scope)
+                add("PTR" to info.ptr)
+            },
         )
     }
     val info4 = v4?.getOrNull()
@@ -143,6 +189,11 @@ fun IpParserToolScreen() {
                 tr("广播", "Broadcast") to info4.broadcast,
                 tr("主机范围", "Host range") to "${info4.firstHost} – ${info4.lastHost}",
                 tr("范围", "Scope") to info4.scope,
+                tr("类别", "Class") to info4.ipClass,
+                tr("整数", "Integer") to info4.intValue.toString(),
+                "HEX" to info4.hex,
+                tr("二进制", "Binary") to info4.binary,
+                "PTR" to info4.ptr,
             ),
         )
     }
@@ -154,12 +205,22 @@ fun JsonCsvToolScreen() {
     var direction by remember { mutableStateOf(0) }
     var input by remember { mutableStateOf("") }
     var delimiter by remember { mutableStateOf(0) }
+    var header by remember { mutableStateOf(true) }
+    var infer by remember { mutableStateOf(true) }
+    var deepFlatten by remember { mutableStateOf(false) }
     val delimiters = listOf(',', ';', '\t', '|')
     val delimiterChar = delimiters[delimiter.coerceIn(0, delimiters.lastIndex)]
-    val result = remember(input, direction, delimiter) {
-        runCatching {
-            if (direction == 0) JsonCsvEngine.jsonToCsv(input, delimiterChar)
-            else JsonCsvEngine.csvToJson(input, delimiterChar)
+    val result = rememberComputation(80, input, direction, delimiter, header, infer, deepFlatten) {
+        if (input.isBlank()) {
+            Result.success("")
+        } else {
+            runCatching {
+                if (direction == 0) {
+                    JsonCsvEngine.jsonToCsv(input, delimiterChar, deepFlatten)
+                } else {
+                    JsonCsvEngine.csvToJson(input, delimiterChar, header, infer)
+                }
+            }
         }
     }
     ConfigCardSimple {
@@ -173,15 +234,31 @@ fun JsonCsvToolScreen() {
                 onSelect = { delimiter = it },
             )
         }
+        if (direction == 0) {
+            ConfigLine(tr("选项", "Options")) {
+                ToggleLine(tr("深展平嵌套对象（点路径）", "Deep flatten nested objects"), deepFlatten) { deepFlatten = it }
+            }
+        } else {
+            ConfigLine(tr("选项", "Options")) {
+                Column {
+                    ToggleLine(tr("首行为表头", "First row is header"), header) { header = it }
+                    ToggleLine(tr("推断数字 / 布尔 / null", "Infer numbers / booleans / null"), infer) { infer = it }
+                }
+            }
+        }
     }
     EditorPanel(
         title = if (direction == 0) "JSON" else "CSV",
         value = input,
         onValueChange = { input = it },
-        placeholder = if (direction == 0) "[{\"id\":1,\"name\":\"Qraft\"}]" else "id,name\n1,Qraft",
+        placeholder = if (direction == 0) {
+            "[{\"id\":1,\"user\":{\"name\":\"Qraft\"}}]"
+        } else {
+            "id,name\n1,Qraft"
+        },
     )
     Spacer(Modifier.height(12.dp))
-    val output = result.getOrNull().orEmpty()
+    val output = result?.getOrNull().orEmpty()
     EditorPanel(
         title = if (direction == 0) "CSV" else "JSON",
         value = output,
@@ -189,7 +266,7 @@ fun JsonCsvToolScreen() {
         readOnly = true,
         actions = { CopyAction(output) },
     )
-    result.exceptionOrNull()?.let { ErrorCard(it.message ?: "转换失败") }
+    result?.exceptionOrNull()?.let { ErrorCard(it.message ?: "转换失败") }
 }
 
 @Composable
@@ -326,16 +403,66 @@ fun ColorToolScreen() {
     val c = result?.getOrNull()
     if (c != null) {
         Spacer(Modifier.height(10.dp))
-        ResultCard(
-            title = tr("颜色转换", "Conversions"),
-            rows = listOf(
-                "HEX" to ColorConverter.toHex(c),
-                "RGB" to ColorConverter.toRgb(c),
-                "HSL" to ColorConverter.toHsl(c),
-                "HSV" to ColorConverter.toHsv(c),
-                "CMYK" to ColorConverter.toCmyk(c),
-            ),
-        )
+        val name = ColorConverter.nameOf(c)
+        val rows = buildList {
+            add("HEX" to ColorConverter.toHex(c))
+            add("RGB" to ColorConverter.toRgb(c))
+            add("HSL" to ColorConverter.toHsl(c))
+            add("HSV" to ColorConverter.toHsv(c))
+            add("CMYK" to ColorConverter.toCmyk(c))
+            if (name != null) add(tr("CSS 名称", "CSS name") to name)
+        }
+        ResultCard(title = tr("颜色转换", "Conversions"), rows = rows)
+        Spacer(Modifier.height(10.dp))
+        val scale = remember(c) { ColorConverter.shadeScale(c) }
+        QraftCard(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    tr("明暗色阶", "Shade scale"),
+                    style = Linear.Meta,
+                    color = Linear.Ink2,
+                    modifier = Modifier.weight(1f),
+                )
+                CopyAction(scale.joinToString(", "))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                scale.forEach { hex ->
+                    val swatch = ColorConverter.parse(hex).getOrNull()
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(Linear.ChipShape)
+                                .background(
+                                    if (swatch != null) {
+                                        Color(
+                                            red = swatch.r / 255f,
+                                            green = swatch.g / 255f,
+                                            blue = swatch.b / 255f,
+                                            alpha = 1f,
+                                        )
+                                    } else {
+                                        Linear.Surface2
+                                    },
+                                ),
+                        )
+                        Text(
+                            text = hex.removePrefix("#"),
+                            style = Linear.Code,
+                            color = Linear.Ink3,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
     }
     result?.exceptionOrNull()?.let { ErrorCard(it.message ?: "颜色解析失败") }
 }

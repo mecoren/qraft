@@ -517,11 +517,36 @@ fun MarkdownToolScreen() {
         mutableStateOf("# Qraft\n\n本地优先的**开发者工具箱**。\n\n- 46 个工具\n- 中英双语\n\n> 数据不离开设备。\n")
     }
     var mode by remember { mutableStateOf(0) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val strings = cn.wait.qraft.mobile.core.LocalStrings.current
+    val open = rememberTextOpener(
+        onError = { message = it.message ?: strings.t("打开失败", "Open failed") },
+    ) { name, text ->
+        input = text
+        message = strings.t("已打开 $name", "Opened $name")
+    }
+    val saver = rememberTextSaver { ok ->
+        message = if (ok) strings.t("已导出", "Exported") else strings.t("已取消导出", "Export cancelled")
+    }
     val html = rememberComputation(90, input) { MarkdownEngine.renderHtml(input) } ?: ""
     ToolConfig {
         ConfigLine(tr("视图", "View")) {
             OptionChips(listOf(tr("预览", "Preview"), tr("HTML", "HTML")), mode, onSelect = { mode = it })
         }
+    }
+    ToolActionRow {
+        ActionChip(text = tr("打开", "Open"), onClick = { open() })
+        ActionChip(
+            text = tr("导出 Markdown", "Export MD"),
+            onClick = { saver.save("document.md", "text/markdown", input) },
+        )
+        ActionChip(
+            text = tr("导出 HTML", "Export HTML"),
+            onClick = { saver.save("document.html", "text/html", html) },
+        )
+    }
+    message?.let {
+        Text(it, style = Linear.Caption, color = Linear.AccentInk, modifier = Modifier.padding(bottom = 8.dp))
     }
     EditorPanel(
         title = "Markdown",

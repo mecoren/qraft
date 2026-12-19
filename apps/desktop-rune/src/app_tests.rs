@@ -997,6 +997,82 @@ fn large_file_actions_feedback_and_footer_alignment() {
 }
 
 #[test]
+fn editor_narrow_width_keeps_card_and_actions_inside_viewport() {
+    use std::fmt::Write as _;
+    let dir = std::env::temp_dir().join(format!("qraft-rune-editor-narrow-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let nested = dir.join("a-very-long-directory-name-for-editor-breadcrumb-truncation");
+    let _ = std::fs::create_dir_all(&nested);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let path = nested.join("server.log");
+    let mut text = String::new();
+    for line in 1..=80_u32 {
+        let _ = writeln!(text, "line {line} payload for narrow editor layout");
+    }
+    std::fs::write(&path, text).expect("fixture");
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (900.0, 640.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(move |state, _| {
+        state.open_tool("text_editor");
+        crate::tools::editor::open_large(state, path);
+    });
+    runtime.frame(0.0);
+    for _ in 0..200 {
+        if runtime.find("large-line-0").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        runtime.frame(0.016);
+    }
+    // 等 250ms 页面位移转场结束，再核对静止布局不超出视口。
+    for _ in 0..24 {
+        runtime.frame(0.016);
+    }
+
+    let elements = runtime.elements();
+    let card = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("text-editor-card"))
+        .expect("editor card");
+    assert!(
+        card.rect[0] + card.rect[2] <= 900.5,
+        "editor card should stay inside the 900px viewport: {:?}",
+        card.rect
+    );
+    assert!(
+        card.rect[2] >= 300.0,
+        "editor card should keep a usable width: {:?}",
+        card.rect
+    );
+    let crumb = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("editor-breadcrumb"))
+        .expect("breadcrumb");
+    assert!(
+        crumb.rect[0] + crumb.rect[2] <= card.rect[0] + card.rect[2] + 0.5,
+        "breadcrumb should fit inside the card: {:?} vs {:?}",
+        crumb.rect,
+        card.rect
+    );
+    let toggle = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("large-search-toggle"))
+        .expect("search toggle");
+    assert!(
+        toggle.rect[0] + toggle.rect[2] <= 900.0,
+        "header actions should stay visible: {:?}",
+        toggle.rect
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn json_repair_report_bar_renders_and_closes() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-repair-ui-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
