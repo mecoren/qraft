@@ -29,20 +29,22 @@ bash scripts/perf-sample.sh             # 已连接设备上的冷启动 / 温�
 发布/灰度/回滚见 `docs/RELEASE.md`，性能采样见 `docs/PERF.md`，实施节点见 `docs/PLAN.md`。
 
 要求：JDK 21（`scripts/gradle-env.sh` 会在 `JAVA_HOME` 指向旧 JDK 时自动回退到 PATH 上的
-JDK 17+）、Android SDK（compileSdk 37.2）、Gradle wrapper 9.6.1。
+JDK 17+）、Android SDK（compileSdk 37.2）、Gradle wrapper 9.9.4；AGP 9.5.3。
 
 > AGP 9 的内置 Kotlin 与 KMP application 插件互斥，本工程在 `gradle.properties`
 > 显式关闭内置 Kotlin 与新 DSL，由 Kotlin Multiplatform 插件负责编译。
 
 ## 技术栈
 
-- Compose Multiplatform 1.13.0 / Kotlin 2.5.0 / AGP 9.3.1
+- Compose Multiplatform 1.13.0 / Kotlin 2.5.0 / AGP 9.5.3 / Gradle 9.9.4
 - Miuix UI 0.9.5-rc06（控件配色、原生 Switch 动效基准）
 - SaltUI 3.1.0（SaltTheme 主题、Card 表面、列表美学）
+- kotlinx-coroutines 1.11.0 / kotlinx-serialization 1.13.0 / kotlinx-datetime 0.9.0 / Okio 3.18.2
+- AndroidX Activity Compose 1.13.1 / Core KTX 1.20.0 / DocumentFile 1.1.0 / ZXing 3.5.4
 - BouncyCastle 1.87（bcprov / bcpkix，加密私钥与证书扩展解析）
 - 无其它 UI 框架；无遥测；不申请网络权限（IP 解析器完全离线）
 
-以上依赖在 2026-12-20 通过 Maven Central `maven-metadata.xml` 复核，UI 与核心依赖保持当前最新稳定/候选版本。
+以上依赖在 2026-12-20 通过 Maven Central / Google Maven `maven-metadata.xml` 复核，UI 与核心依赖保持当前最新稳定版（Miuix 最新发布为 0.9.5-rc06）。
 
 ## 目录
 

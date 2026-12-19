@@ -38,7 +38,7 @@ import cn.wait.qraft.mobile.core.engines.JsonCsvEngine
 import cn.wait.qraft.mobile.core.engines.NumberBaseConverter
 import cn.wait.qraft.mobile.core.engines.TimestampEngine
 import cn.wait.qraft.mobile.core.engines.nowMillis
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import cn.wait.qraft.mobile.ui.components.QraftCard
