@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * 三壳（Tauri / GPUI / Rune）功能与发版对标报告。
+ * 四壳（Tauri / GPUI / Rune / NSH）功能与发版对标报告。
  *
  * 报告只使用仓库内可验证事实，不做主观评分：
  * - 复用三个既有校验器的退出码与输出，不在这里重复实现规则；
- * - 从 `tool-catalog.ts`、GPUI 生成目录、Rune 分发生成 46 工具存在性矩阵；
+ * - 从 `tool-catalog.ts`、GPUI 生成目录、Rune 分发与 NSH spec 生成 46 工具存在性矩阵；
  * - 汇总版本、双更新日志、发版接线与已知边界文档入口。
  *
  * 任一门禁失败 → 退出码 1；`--out` 控制报告路径（默认仓库根
@@ -81,6 +81,15 @@ function parseRuneDispatch(text) {
   );
 }
 
+function parseNshSpecTools(text) {
+  const start = text.indexOf('pub fn spec(id: &str) -> ToolSpec {');
+  if (start === -1) return [];
+  const end = text.indexOf('_ => build(', start);
+  return [...text.slice(start, end === -1 ? undefined : end).matchAll(/^\s{8}"([a-z0-9_]+)"\s*=>/gm)].map(
+    (match) => match[1],
+  );
+}
+
 function parseDocumentTools(text) {
   const start = text.indexOf('matches!(tool_id,');
   if (start === -1) return [];
@@ -95,6 +104,9 @@ const runeTools = new Set([
   ...parseDocumentTools(read('apps/desktop-rune/src/tools/documents.rs')),
 ]);
 const gpuiTools = new Set(generated.filter((entry) => !entry.special).map((entry) => entry.id));
+const nshTools = new Set(
+  parseNshSpecTools(read('apps/desktop-nsh/ext/qraft-native/src/tools/spec.rs')),
+);
 const tools = catalog.filter((entry) => !entry.special);
 const renderTest = /fn every_tool_opens_and_renders\s*\(/.test(
   read('apps/desktop-rune/src/app_tests.rs'),
@@ -105,11 +117,17 @@ const rows = tools.map((tool) => ({
   tauri: true,
   gpui: gpuiTools.has(tool.id),
   rune: runeTools.has(tool.id),
+  nsh: nshTools.has(tool.id),
   render: renderTest,
 }));
 const missingGpui = rows.filter((row) => !row.gpui).map((row) => row.id);
 const missingRune = rows.filter((row) => !row.rune).map((row) => row.id);
-const matrixPassed = missingGpui.length === 0 && missingRune.length === 0 && renderTest;
+const missingNsh = rows.filter((row) => !row.nsh).map((row) => row.id);
+const matrixPassed =
+  missingGpui.length === 0 &&
+  missingRune.length === 0 &&
+  missingNsh.length === 0 &&
+  renderTest;
 
 // ---------------------------------------------------------------- 发版接线
 
@@ -148,6 +166,7 @@ const shellRows = [
   ['Tauri', 'React 19 + Rust；46 工具；NSIS/dmg/deb/AppImage；latest.json + minisign'],
   ['GPUI', 'gpui-kit 1.0 / 官方 gpui 0.3.0；46 工具；六平台便携归档；预算门禁'],
   ['Rune', 'rune + rune-kit；46 工具；Windows x64 便携归档 + NSIS 安装器；tag 自托管打包'],
+  ['NSH', 'nsh 0.10.1 TSX + Rust nshm；46 工具；Windows x64 便携 zip；安装器与更新闭环登记为边界'],
 ];
 const ledgerSummary = /状态分布：([^\n]+)/.exec(checks[1].output)?.[1] ?? '未知';
 
@@ -166,7 +185,7 @@ const checkBlocks = checks
 const matrixRows = rows
   .map(
     (row) =>
-      `| \`${row.id}\` | ${row.category} | ${row.tauri ? '✓' : '—'} | ${row.gpui ? '✓' : '—'} | ${row.rune ? '✓' : '—'} | ${row.render ? '✓' : '待验'} |`,
+      `| \`${row.id}\` | ${row.category} | ${row.tauri ? '✓' : '—'} | ${row.gpui ? '✓' : '—'} | ${row.rune ? '✓' : '—'} | ${row.nsh ? '✓' : '—'} | ${row.render ? '✓' : '待验'} |`,
   )
   .join('\n');
 
@@ -174,7 +193,7 @@ const releaseRows = releaseFacts
   .map(([item, ok, detail]) => `| ${item} | ${ok ? '✓' : '✗'} | ${detail} |`)
   .join('\n');
 
-const report = `# Qraft 三壳功能与发版对标报告
+const report = `# Qraft 四壳功能与发版对标报告
 
 > 自动生成：${generatedAt} · 版本 \`${version}\` · commit \`${commit}\`
 > 生成命令：\`node scripts/three-shell-parity-report.mjs\`
@@ -182,9 +201,10 @@ const report = `# Qraft 三壳功能与发版对标报告
 
 ## 1. 结论
 
-**${allPassed ? '三壳门禁全部通过' : '存在未通过项'}**：${rows.length} 个目录工具中，
+**${allPassed ? '静态门禁全部通过' : '存在未通过项'}**：${rows.length} 个目录工具中，
 GPUI 覆盖 ${rows.length - missingGpui.length}/${rows.length}，Rune 覆盖
-${rows.length - missingRune.length}/${rows.length}；Rune 无头渲染用例：${renderTest ? '存在' : '缺失'}。
+${rows.length - missingRune.length}/${rows.length}，NSH 覆盖 ${rows.length - missingNsh.length}/${rows.length}；
+Rune 无头渲染用例：${renderTest ? '存在' : '缺失'}。
 
 能力台账快照：${ledgerSummary}。
 
@@ -198,12 +218,12 @@ ${checkBlocks}
 
 ## 3. 46 工具存在性矩阵
 
-口径：Tauri 目录为真相源；GPUI 读生成目录；Rune 读执行分发与文档工具集。
-「无头渲染」表示 Rune 的 46 工具渲染用例存在（逐工具断言在 CI 的
-\`every_tool_opens_and_renders\` 中执行）。
+口径：Tauri 目录为真相源；GPUI 读生成目录；Rune 读执行分发与文档工具集；
+NSH 读 Rust spec 的 toolId 分发。「无头渲染」表示 Rune 的 46 工具渲染用例存在
+（逐工具断言在 CI 的 \`every_tool_opens_and_renders\` 中执行）。
 
-| 工具 | 分类 | Tauri | GPUI | Rune | 无头渲染 |
-| --- | --- | --- | --- | --- | --- |
+| 工具 | 分类 | Tauri | GPUI | Rune | NSH | 无头渲染 |
+| --- | --- | --- | --- | --- | --- | --- |
 ${matrixRows}
 
 ## 4. 发版流程对齐
@@ -214,10 +234,11 @@ ${releaseRows}
 
 ## 5. 已知边界与外部依赖
 
-- 三壳布局与信息架构以 Qraft Tauri 为基准；Argus 的任务管理器业务页面不复刻，
+- 四壳布局与信息架构以 Qraft Tauri 为基准；Argus 的任务管理器业务页面不复刻，
   只对齐其组件工艺、动效与性能。
-- Rune 仅发布 Windows x64；macOS / Linux 真机、安装器签名 / 公证、屏幕阅读器验收
-  见 \`docs/three-shell-external-validation.md\`。
+- Rune / NSH 仅发布 Windows x64；NSH 安装器与更新下载验签闭环仍登记为边界。
+  macOS / Linux 真机、安装器签名 / 公证、屏幕阅读器验收见
+  \`docs/three-shell-external-validation.md\`。
 - PDF 表单/批注编辑、Office 版式还原、Markdown WYSIWYG、编辑器 LSP / Minimap 等按
   \`prd/gpui-migration/04-capability-decision-table.md\` 与
   \`prd/rune-migration/31-round38-verification.md\` 的登记保持边界（GPUI/Rune 已有页面位图、提取合并与 Office 文本写回）。
@@ -231,6 +252,6 @@ _生成于 ${generatedAt}，数据源为当前 checkout；失败项请直接看�
 mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(outPath, report, 'utf8');
 process.stdout.write(
-  `三壳对标报告：${allPassed ? '通过' : '失败'} · 工具 ${rows.length} · GPUI ${rows.length - missingGpui.length}/${rows.length} · Rune ${rows.length - missingRune.length}/${rows.length} → ${outPath}\n`,
+  `四壳对标报告：${allPassed ? '通过' : '失败'} · 工具 ${rows.length} · GPUI ${rows.length - missingGpui.length}/${rows.length} · Rune ${rows.length - missingRune.length}/${rows.length} · NSH ${rows.length - missingNsh.length}/${rows.length} → ${outPath}\n`,
 );
 process.exit(allPassed ? 0 : 1);
