@@ -6,6 +6,7 @@
 #   bash scripts/promote-release.sh --version 1.5.0 --stage closed|staged|production
 #   bash scripts/promote-release.sh --version 1.5.0 --rollback --reason "崩溃率升高"
 #   bash scripts/promote-release.sh --version 1.5.0 --status
+#   （可选 --dir <release-dir> 指向预发副本做流程演练）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -13,6 +14,7 @@ cd "$ROOT"
 
 VERSION=""
 STAGE=""
+DIR=""
 ROLLBACK=0
 STATUS=0
 REASON=""
@@ -20,6 +22,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --version) VERSION="${2:-}"; shift 2 ;;
     --stage) STAGE="${2:-}"; shift 2 ;;
+    --dir) DIR="${2:-}"; shift 2 ;;
     --rollback) ROLLBACK=1; shift ;;
     --reason) REASON="${2:-}"; shift 2 ;;
     --status) STATUS=1; shift ;;
@@ -28,7 +31,11 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$VERSION" ]] || { echo "缺少 --version" >&2; exit 1; }
-OUT="$ROOT/release/v${VERSION}"
+if [[ -n "$DIR" ]]; then
+  OUT="$DIR"
+else
+  OUT="$ROOT/release/v${VERSION}"
+fi
 RECORD="$OUT/rollout.json"
 MANIFEST="$OUT/release-manifest.json"
 

@@ -7,6 +7,33 @@
 - 内存：启动并停留首页 30s 后 `adb shell dumpsys meminfo cn.wait.qraft.mobile`，取 `TOTAL PSS`。
 - 安装包：`release/v<version>/Qraft-<version>-universal.apk` 字节数。
 - 工具切换：首页 → Base64 → 返回 → JSON，连续 5 次取中位数（可用 `am start -W` 近似或屏幕录制人工观察）。
+- 温启动（1.5.0 起）：后台存活时回到桌面（HOME）再 `am start -W`，取 `TotalTime`。
+
+## 1.5.0 采样（2026-12-20）
+
+环境：`Pixel_10_Pro_XL` AVD（`sdk_gphone16k_x86_64` / Android 17 / API 37），release 签名包，
+GPU `swiftshader_indirect`，逻辑分辨率 540×1170 / 240dpi，单模拟器，`scripts/perf-sample.sh --rounds 3`。
+
+| 指标 | 值 | 备注 |
+| --- | --- | --- |
+| 冷启动 TotalTime（3 轮） | 2405 / 2257 / 2232 ms，中位数 2257 ms | force-stop 后冷启动；低于 1.4.0 中位数 3348 ms |
+| 温启动 TotalTime（3 轮） | 162 / 131 / 215 ms | HOME 后回前台，进程存活 |
+| 首页 TOTAL PSS | 30,752 KB（约 30.0 MiB） | 启动后停留 10s，TOTAL PSS；1.4.0 为 30,260 KB |
+| Release 通用 APK | 2,481,566 B（2.37 MiB） | 含全 ABI，SHA-256 `f4ae5ec6…` |
+| 分 ABI APK | armeabi-v7a / arm64-v8a / x86 / x86_64 各约 2.4 MiB | 均含对应 `libandroidx.graphics.path.so` |
+| Release AAB | 5,721,132 B（5.46 MiB） | SHA-256 `676156fa…` |
+| 引擎/状态/二进制单测 | 123 项通过 | 新增 `CapabilityUpgradeTest` 12 项（HMAC/OTP/JWT/正则/进制/时区/JSON/SQL/文件夹/PNG） |
+
+优化项：搜索索引改为首次搜索时惰性构建，冷启动主线程不再预计算 48 个目录条目的 lowercase 与搜索串；
+`OptionChips` 改为 `FlowRow` 只按可见行排版；格式化器空输入不再触发解析异常。
+
+### 工具主路径实测（release 包，模拟器）
+
+- 首页：`46 工具 · 8 分类`、搜索、分类、收藏与列表渲染正常；暗色主题（系统 dark）与浅色一致。
+- JSON 格式化器：配置区 5 个模式、6 种键排序 chip 在 540×1170 窄屏自动换行、无裁切；空输入不再显示
+  `JSON 不能为空` 错误卡；修复入口与结果面板正常。
+- 设置 → 关于：显示 `版本 1.5.0 (6)`；更新日志首条为 `v1.5.0 / 2026-12-20` 双语条目。
+- 说明：图片批量 ZIP、文件夹正则、JWT RS/ES 等依赖文件选择器的路径由引擎单测覆盖，未在无头模拟器逐项点选。
 
 ## 1.4.0 采样（2026-12-20）
 
