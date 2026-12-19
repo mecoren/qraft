@@ -41,7 +41,7 @@ class FormatAndMarkdownTest {
         val input = "root:\n    child: 1\n    script: |\n        echo hi\n        echo # keep\n    after: true\n"
         val formatted = YamlFormatter.format(input)
         assertEquals(
-            "root:\n  child: 1\n  script: |\n      echo hi\n      echo # keep\n  after: true",
+            "root:\n  child: 1\n  script: |\n    echo hi\n    echo # keep\n  after: true\n",
             formatted,
         )
         assertEquals(formatted, YamlFormatter.format(formatted))
