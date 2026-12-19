@@ -4,6 +4,32 @@
 > 技术栈固定为 Compose Multiplatform + Miuix + SaltUI，不引入其它 UI 框架。
 > 仓库内无 Flutter 工程，视觉/交互基线取桌面端工具目录与 Salt Player / SaltUI 设计语言。
 
+## 1.6.0 迭代计划（2026-12-20）
+
+| 节点 | 交付物 | 验收条件 | 预估 | 状态 |
+| --- | --- | --- | --- | --- |
+| X0 基线与计划 | 分支 `feat/mobile-cmp-v1.6`；1.6.0 原子计划与账本；基线门禁复核 | 计划落档；基线 `check.sh` 通过 | 0.2h | ◐ |
+| X1 依赖升级 | coroutines / serialization / datetime / okio / zxing / androidx / AGP / Gradle 升级至最新稳定版 | `check.sh` 通过；版本说明同步 | 0.5h | ⏳ |
+| X2 文本比较收口 | 行内词级差异、标准 unified patch（头/上下文/hunk）、去除展示上限、LazyColumn 全量渲染 | 新增单测全绿；`text_compare` 升 ✅ | 2h | ⏳ |
+| X3 文件夹分析收口 | 单文件检查模式（魔数/类别/SHA-256/文本指标/预览）与 SAF 选择器 | 单测与编译通过；`folder_analyzer` 升 ✅ | 1.5h | ⏳ |
+| X4 图片元数据核对 | 对齐桌面端字段、补齐差异说明与边界测试 | 单测通过；`image_metadata` 升 ✅ | 1h | ⏳ |
+| X5 JSON 工作台收口 | JMESPath 引擎（含常用函数）与数据格式转换（YAML/XML/TOML/JSON5/Properties/URL/CSV） | 单测全绿；`json_formatter` 升 ✅ | 2.5h | ⏳ |
+| X6 YAML 格式化收口 | 文档级解析/输出（锚点、块标量、流式集合、多文档、注释、键排序、2/4 缩进、minify、错误行列） | 单测全绿；`yaml_formatter` 升 ✅ | 2h | ⏳ |
+| X7 TOML 格式化收口 | 解析/输出（注释、表/数组表、内联表/数组、多行字符串、对齐、键排序、2/4 缩进） | 单测全绿；`toml_formatter` 升 ✅ | 2h | ⏳ |
+| X8 Markdown 渲染增强 | 数学公式（LaTeX 常用子集）与 Mermaid 流程图/时序图预览 + 导出 | 单测与编译通过；能力矩阵更新 | 3h | ⏳ |
+| X9 UI 精修与动效 | 首页/工具页/底栏/卡片按 Salt Player 美学精修、按压反馈、无障碍与窄屏溢出核对 | 模拟器多屏截图走查无溢出遮挡 | 2h | ⏳ |
+| X10 性能验证 | 冷/温启动、PSS 采样；启动主线程优化（如有）并回填 `PERF.md` | 指标不劣于 1.5.0 | 1h | ⏳ |
+| X11 1.6.0 发布 | 版本 1.6.0/7、双更新日志、文档、`parity-report` 重生成、`check.sh`×2、`release.sh`、`verify-release.sh`×2、灰度/回滚演练、模拟器走查 | 全部门禁退出 0，各节点已提交并合并 `main` | 2h | ⏳ |
+
+### 1.6.0 验收 Oracle
+
+- `./gradlew :composeApp:testDebugUnitTest --rerun-tasks` 全绿（目标 ≥150 项）。
+- `bash scripts/check.sh` ×2 通过；`check-parity.sh` 与 `parity-report.sh --check` 通过。
+- `release.sh` 产出签名 1.6.0 通用 APK + 4 个分 ABI APK + AAB；`verify-release.sh` ×2 通过。
+- 模拟器安装 release 包走查首页/JSON/文本比较/YAML/TOML/文件夹分析/设置/关于/更新日志，截屏无溢出遮挡。
+- 性能采样回填 `docs/PERF.md`，冷启动与 PSS 不劣于 1.5.0。
+- 每个节点独立提交并合并 `main`；边界如实登记（无 Flutter 工程、仅 Android 目标）。
+
 ## 1.5.0 迭代计划（2026-12-20）
 
 | 节点 | 交付物 | 验收条件 | 预估 | 状态 |
