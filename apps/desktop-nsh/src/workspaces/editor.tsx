@@ -9,6 +9,9 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
   Select,
+  type DiffViewRef,
+  type EditorEdit,
+  type EditorPosition,
   type EditorRef,
   type EditorSearchResult,
 } from "nsh/base";
@@ -16,8 +19,15 @@ import {
 import * as api from "../api";
 import type { CatalogEntry } from "../api";
 import { pick, t, tFmt } from "../i18n";
-import { toast, toastError } from "../state";
+import { shell, toast, toastError } from "../state";
+import { FolderTreeSection } from "./editor-folder";
 import { LargeFileView } from "./editor-large";
+import {
+  DEFAULT_NAMING_ENABLED,
+  DEFAULT_NAMING_ORDER,
+  cycleNamingCase,
+  toggleCase,
+} from "./naming-case";
 import { SmallField, Btn, Icon } from "../ui";
 import {
   ActionButton,
@@ -110,6 +120,8 @@ interface EditorState {
   recentlyClosed: EditorDoc[];
   sidebarOpen: boolean;
   sidebarWidth: number;
+  folders: string[];
+  expandedDirs: string[];
   hydrated: boolean;
 }
 
@@ -118,6 +130,8 @@ let editorApiGetter: (() => EditorRef | undefined) | undefined;
 function editorApi(): EditorRef | undefined {
   return editorApiGetter?.();
 }
+
+let diffRefGetter: (() => DiffViewRef | undefined) | undefined;
 
 let nextId = 1;
 
@@ -165,6 +179,8 @@ export const editorState = signal<EditorState>({
   recentlyClosed: [],
   sidebarOpen: true,
   sidebarWidth: SIDEBAR_DEFAULT,
+  folders: [],
+  expandedDirs: [],
   hydrated: false,
 });
 
@@ -284,6 +300,8 @@ export async function persistNow(): Promise<void> {
     sidebarWidth: state.sidebarWidth,
     wordWrap: state.wrap,
     fontSize: state.fontSize,
+    folders: state.folders,
+    expandedDirs: state.expandedDirs,
   };
   try {
     await api.request("editor.save", body);
@@ -319,6 +337,8 @@ async function ensureHydrated(): Promise<void> {
       sidebarWidth: number;
       wordWrap?: boolean;
       fontSize?: number;
+      folders?: string[];
+      expandedDirs?: string[];
     }>("editor.load");
     const docs: EditorDoc[] = loaded.tabs.map((tab) => ({
       id: newId(),
@@ -378,6 +398,12 @@ async function ensureHydrated(): Promise<void> {
               Math.max(SIDEBAR_MIN, loaded.sidebarWidth ?? SIDEBAR_DEFAULT),
             )
           : state.sidebarWidth,
+      folders:
+        state.folders.length === 0 && loaded.folders ? loaded.folders : state.folders,
+      expandedDirs:
+        state.expandedDirs.length === 0 && loaded.expandedDirs
+          ? loaded.expandedDirs
+          : state.expandedDirs,
     });
   } catch {
     patch({ hydrated: true });
@@ -609,6 +635,19 @@ function moveEditorTab(id: number, direction: -1 | 1): void {
   if (index < 0 || target < 0 || target >= docs.length) return;
   if (docs[index].pinned !== docs[target].pinned) return;
   [docs[index], docs[target]] = [docs[target], docs[index]];
+  patch({ docs });
+  void persistNow();
+}
+
+/** 拖拽排序：在同一固定分组内把标签移动到目标位置。 */
+function reorderEditorTab(id: number, targetIndex: number): void {
+  const state = editorState();
+  const docs = [...state.docs];
+  const from = docs.findIndex((doc) => doc.id === id);
+  if (from < 0 || targetIndex < 0 || targetIndex >= docs.length || from === targetIndex) return;
+  if (docs[from].pinned !== docs[targetIndex].pinned) return;
+  const [item] = docs.splice(from, 1);
+  docs.splice(targetIndex, 0, item);
   patch({ docs });
   void persistNow();
 }
@@ -941,6 +980,7 @@ function setEditorCursor(line: number, col: number, selectionChars: number): voi
   if (doc.cursorLine === line && doc.cursorCol === col && doc.selectionChars === selectionChars) {
     return;
   }
+  if (!doc.largeFile) recordEditLocation(doc.id, line, col);
   updateActiveDoc(() => ({ cursorLine: line, cursorCol: col, selectionChars }));
 }
 
@@ -960,6 +1000,99 @@ function toggleWrap(): void {
 
 function toggleEditorSidebar(): void {
   patch({ sidebarOpen: !editorState().sidebarOpen });
+  void persistNow();
+}
+
+/** 左栏文件夹树：新增 / 移除根文件夹与展开目录状态持久化。 */
+function addEditorFolder(path: string): void {
+  const state = editorState();
+  patch({
+    folders: state.folders.includes(path) ? state.folders : [...state.folders, path],
+    expandedDirs: state.expandedDirs.includes(path)
+      ? state.expandedDirs
+      : [...state.expandedDirs, path],
+  });
+  void persistNow();
+}
+
+/** 菜单 / 工具栏：选择并打开文件夹到左栏文件树。 */
+export async function openEditorFolderDialog(): Promise<void> {
+  try {
+    const path = await api.request<string | null>("files.pick_folder", {
+      title: pick("选择文件夹", "Choose folder"),
+    });
+    if (path) addEditorFolder(path);
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+function removeEditorFolder(path: string): void {
+  const state = editorState();
+  patch({
+    folders: state.folders.filter((item) => item !== path),
+    expandedDirs: state.expandedDirs.filter(
+      (item) =>
+        item !== path &&
+        !item.startsWith(`${path}/`) &&
+        !item.startsWith(`${path}\\`),
+    ),
+  });
+  void persistNow();
+}
+
+function toggleEditorDir(path: string, expanded: boolean): void {
+  const state = editorState();
+  const set = new Set(state.expandedDirs);
+  if (expanded) set.add(path);
+  else set.delete(path);
+  patch({ expandedDirs: [...set] });
+  void persistNow();
+}
+
+function renameEditorPaths(oldPath: string, newPath: string): void {
+  const state = editorState();
+  const rewrite = (value: string): string => {
+    if (value === oldPath) return newPath;
+    if (value.startsWith(`${oldPath}/`)) return `${newPath}${value.slice(oldPath.length)}`;
+    if (value.startsWith(`${oldPath}\\`)) return `${newPath}${value.slice(oldPath.length)}`;
+    return value;
+  };
+  patch({
+    docs: state.docs.map((doc) => {
+      if (!doc.path) return doc;
+      const nextPath = rewrite(doc.path);
+      return nextPath === doc.path
+        ? doc
+        : { ...doc, path: nextPath, title: api.fileTitle(nextPath) };
+    }),
+    folders: state.folders.map(rewrite),
+    expandedDirs: state.expandedDirs.map(rewrite),
+  });
+  void persistNow();
+}
+
+function deleteEditorPaths(path: string): void {
+  const state = editorState();
+  const under = (value: string | null): boolean =>
+    value !== null &&
+    (value === path || value.startsWith(`${path}/`) || value.startsWith(`${path}\\`));
+  let docs = state.docs.filter((doc) => !under(doc.path));
+  let active = state.active;
+  if (docs.length === 0) {
+    const fresh = untitledDoc();
+    docs = [fresh];
+    active = fresh.id;
+  } else if (!docs.some((doc) => doc.id === active)) {
+    active = docs[docs.length - 1].id;
+  }
+  patch({
+    docs,
+    active,
+    folders: state.folders.filter((item) => !under(item)),
+    expandedDirs: state.expandedDirs.filter((item) => !under(item)),
+    closeConfirm: state.closeConfirm !== null && under(state.docs.find((doc) => doc.id === state.closeConfirm)?.path ?? null) ? null : state.closeConfirm,
+  });
   void persistNow();
 }
 
@@ -1227,6 +1360,302 @@ function closeTabCompare(): void {
   tabCompare.set(null);
 }
 
+/* ------------------------------- 命名风格 / 大小写 / 位置历史 / 批量动作 ------------------------------- */
+
+interface EditLocation {
+  docId: number;
+  line: number;
+  column: number;
+  atMs: number;
+}
+
+const locationBack: EditLocation[] = [];
+const locationForward: EditLocation[] = [];
+let suppressLocation = false;
+const LOCATION_GAP_MS = 2000;
+const LOCATION_JUMP_LINES = 10;
+const LOCATION_MAX = 100;
+
+function recordEditLocation(docId: number, line: number, column: number): void {
+  if (suppressLocation) return;
+  const entry: EditLocation = { docId, line, column, atMs: Date.now() };
+  const top = locationBack[locationBack.length - 1];
+  if (top && top.docId === docId) {
+    const withinGap = entry.atMs - top.atMs < LOCATION_GAP_MS;
+    const nearby = Math.abs(line - top.line) < LOCATION_JUMP_LINES;
+    if (withinGap || nearby) {
+      locationBack[locationBack.length - 1] = entry;
+      return;
+    }
+  }
+  locationBack.push(entry);
+  if (locationBack.length > LOCATION_MAX) {
+    locationBack.splice(0, locationBack.length - LOCATION_MAX);
+  }
+  locationForward.length = 0;
+}
+
+function positionBefore(a: EditorPosition, b: EditorPosition): boolean {
+  return a.line < b.line || (a.line === b.line && a.column <= b.column);
+}
+
+function offsetOfPosition(lines: string[], position: EditorPosition): number {
+  let offset = 0;
+  for (let line = 0; line < position.line; line += 1) {
+    offset += (lines[line]?.length ?? 0) + 1;
+  }
+  return offset + position.column;
+}
+
+function textInRange(lines: string[], start: EditorPosition, end: EditorPosition): string {
+  if (start.line === end.line) {
+    return (lines[start.line] ?? "").slice(start.column, end.column);
+  }
+  const parts: string[] = [];
+  for (let line = start.line; line <= end.line; line += 1) {
+    const text = lines[line] ?? "";
+    if (line === start.line) parts.push(text.slice(start.column));
+    else if (line === end.line) parts.push(text.slice(0, end.column));
+    else parts.push(text);
+  }
+  return parts.join("\n");
+}
+
+function applyEditorEdits(value: string, edits: EditorEdit[]): string {
+  const lines = value.split("\n");
+  const positioned = edits
+    .map((edit) => ({
+      start: offsetOfPosition(lines, edit.range.start),
+      end: offsetOfPosition(lines, edit.range.end),
+      text: edit.text,
+    }))
+    .sort((a, b) => b.start - a.start);
+  let out = value;
+  for (const item of positioned) {
+    out = `${out.slice(0, item.start)}${item.text}${out.slice(item.end)}`;
+  }
+  return out;
+}
+
+async function transformEditorSelection(
+  transform: (text: string) => string,
+  emptyMessage: string,
+): Promise<void> {
+  const state = editorState();
+  const doc = state.docs.find((item) => item.id === state.active);
+  const view = editorApi();
+  if (!doc || !view || doc.largeFile) {
+    toast("info", emptyMessage);
+    return;
+  }
+  try {
+    const value = await view.value();
+    const selections = await view.selections();
+    const lines = value.split("\n");
+    const edits: EditorEdit[] = [];
+    for (const selection of selections) {
+      let start = selection.anchor;
+      let end = selection.head;
+      if (!positionBefore(start, end)) {
+        const swap = start;
+        start = end;
+        end = swap;
+      }
+      if (start.line === end.line && start.column === end.column) {
+        const lineText = lines[start.line] ?? "";
+        let left = start.column;
+        let right = start.column;
+        const isWordChar = (ch: string) => /[A-Za-z0-9_$-]/.test(ch);
+        while (left > 0 && isWordChar(lineText[left - 1] ?? "")) left -= 1;
+        while (right < lineText.length && isWordChar(lineText[right] ?? "")) right += 1;
+        if (left === right) continue;
+        start = { line: start.line, column: left };
+        end = { line: start.line, column: right };
+      }
+      const text = textInRange(lines, start, end);
+      const next = transform(text);
+      if (next !== text) edits.push({ range: { start, end }, text: next });
+    }
+    if (edits.length > 0) {
+      const nextContent = applyEditorEdits(value, edits);
+      view.edit(edits);
+      updateDoc(doc.id, () => ({ content: nextContent }));
+      schedulePersist();
+    }
+    view.focus();
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+/** 全局快捷键：在启用的命名风格间循环切换选中文本（无选区取光标所在单词）。 */
+export function shortcutEditorCycleNamingCase(): void {
+  const prefs = shell().namingConvention;
+  const enabled = prefs.enabled.length > 0 ? prefs.enabled : DEFAULT_NAMING_ENABLED;
+  const order = prefs.order.length > 0 ? prefs.order : DEFAULT_NAMING_ORDER;
+  void transformEditorSelection(
+    (text) => cycleNamingCase(text, enabled, order),
+    pick("请先在编辑器中选中文本", "Select text in the editor first"),
+  );
+}
+
+/** 全局快捷键：切换选中文本大小写（无选区取光标所在单词）。 */
+export function shortcutEditorToggleCase(): void {
+  void transformEditorSelection(
+    toggleCase,
+    pick("请先在编辑器中选中文本", "Select text in the editor first"),
+  );
+}
+
+async function revealEditLocation(target: EditLocation): Promise<void> {
+  suppressLocation = true;
+  try {
+    if (
+      editorState().active !== target.docId &&
+      editorState().docs.some((doc) => doc.id === target.docId)
+    ) {
+      selectEditorTab(target.docId);
+    }
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      const view = editorApi();
+      if (view) {
+        try {
+          view.setSelections([
+            {
+              anchor: { line: target.line, column: target.column },
+              head: { line: target.line, column: target.column },
+            },
+          ]);
+          view.goToLine(target.line);
+          view.focus();
+          setEditorCursor(target.line, target.column, 0);
+        } catch {
+          /* 编辑器尚未就绪 */
+        }
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+  } finally {
+    suppressLocation = false;
+  }
+}
+
+/** 全局快捷键 / 菜单：回到上一个编辑位置（跨标签）。 */
+export function shortcutEditorNavigateBack(): void {
+  const state = editorState();
+  const current = state.docs.find((doc) => doc.id === state.active);
+  if (current && !current.largeFile) {
+    const top = locationBack[locationBack.length - 1];
+    if (
+      !top ||
+      top.docId !== current.id ||
+      top.line !== current.cursorLine ||
+      top.column !== current.cursorCol
+    ) {
+      locationBack.push({
+        docId: current.id,
+        line: current.cursorLine,
+        column: current.cursorCol,
+        atMs: Date.now(),
+      });
+    }
+  }
+  if (locationBack.length < 2) {
+    toast("info", pick("没有上一个编辑位置", "No previous edit location"));
+    return;
+  }
+  const popped = locationBack.pop();
+  if (popped) locationForward.push(popped);
+  const target = locationBack[locationBack.length - 1];
+  if (target) void revealEditLocation(target);
+}
+
+/** 全局快捷键 / 菜单：前进到下一个编辑位置（跨标签）。 */
+export function shortcutEditorNavigateForward(): void {
+  const target = locationForward.pop();
+  if (!target) {
+    toast("info", pick("没有下一个编辑位置", "No next edit location"));
+    return;
+  }
+  const state = editorState();
+  const current = state.docs.find((doc) => doc.id === state.active);
+  if (current && !current.largeFile) {
+    locationBack.push({
+      docId: current.id,
+      line: current.cursorLine,
+      column: current.cursorCol,
+      atMs: Date.now(),
+    });
+    if (locationBack.length > LOCATION_MAX) {
+      locationBack.splice(0, locationBack.length - LOCATION_MAX);
+    }
+  }
+  void revealEditLocation(target);
+}
+
+/** 全局快捷键：保存全部有路径的脏标签。 */
+export function shortcutEditorSaveAll(): void {
+  const docs = editorState().docs;
+  const dirty = docs.filter((doc) => doc.path && isDirty(doc) && !doc.largeFile);
+  if (dirty.length === 0) {
+    toast("info", pick("没有需要保存的更改", "Nothing to save"));
+    return;
+  }
+  for (const doc of dirty) {
+    if (doc.path) void writeEditorFile(doc.id, doc.path, false);
+  }
+}
+
+/** 全局快捷键 / 菜单：关闭全部标签（有脏标签时进入当前标签三选确认）。 */
+export function shortcutEditorCloseAll(): void {
+  const state = editorState();
+  const dirty = state.docs.find((doc) => isDirty(doc));
+  if (dirty) {
+    patch({ closeConfirm: dirty.id });
+    return;
+  }
+  const fresh = untitledDoc();
+  comparePick.set([]);
+  tabCompare.set(null);
+  historyPanel.set(null);
+  historyCompare.set(null);
+  patch({
+    docs: [fresh],
+    active: fresh.id,
+    closeConfirm: null,
+    conflict: null,
+    rename: null,
+    recentlyClosed: [],
+  });
+  void persistNow();
+}
+
+/** 全局快捷键：切换查找替换条。 */
+export function shortcutEditorToggleFind(): void {
+  const state = editorState();
+  const doc = state.docs.find((item) => item.id === state.active);
+  if (doc?.largeFile) return;
+  toggleFind();
+}
+
+/** 全局快捷键：对比视图下一个 / 上一个差异。 */
+export function shortcutEditorDiffNext(): void {
+  try {
+    void diffRefGetter?.()?.nextHunk();
+  } catch {
+    /* 无激活对比视图 */
+  }
+}
+
+export function shortcutEditorDiffPrev(): void {
+  try {
+    void diffRefGetter?.()?.previousHunk();
+  } catch {
+    /* 无激活对比视图 */
+  }
+}
+
 /* ------------------------------- 渲染 ------------------------------- */
 
 export function EditorWorkspace(props: { entry: CatalogEntry }) {
@@ -1264,6 +1693,7 @@ export function EditorWorkspace(props: { entry: CatalogEntry }) {
         onTogglePin={toggleEditorPin}
         onRename={renameEditorTab}
         onMove={moveEditorTab}
+        onReorder={reorderEditorTab}
       />
       <WorkspaceToolbar>
         <ActionButton
@@ -1634,6 +2064,8 @@ function HistoryPanelBar() {
 
 function HistoryComparePanel() {
   const compare = () => historyCompare();
+  let diffRef!: DiffViewRef;
+  diffRefGetter = () => diffRef;
   const currentDoc = () => {
     const state = editorState();
     return state.docs.find((item) => item.id === compare()?.docId) ?? null;
@@ -1658,6 +2090,7 @@ function HistoryComparePanel() {
       </View>
       <View class="flex-1 min-h-0 w-full">
         <DiffView
+          ref={diffRef}
           oldValue={compare()?.oldText ?? ""}
           newValue={currentDoc()?.content ?? ""}
           layout="split"
@@ -1674,6 +2107,8 @@ function HistoryComparePanel() {
 
 function TabComparePanel() {
   const compare = () => tabCompare();
+  let diffRef!: DiffViewRef;
+  diffRefGetter = () => diffRef;
   const docs = () => {
     const state = editorState();
     const current = compare();
@@ -1709,6 +2144,7 @@ function TabComparePanel() {
       </View>
       <View class="flex-1 min-h-0 w-full">
         <DiffView
+          ref={diffRef}
           oldValue={docs().left?.content ?? ""}
           newValue={docs().right?.content ?? ""}
           layout="split"
@@ -1802,6 +2238,18 @@ function EditorSidebar() {
               );
             }}
           </Each>
+        </View>
+        <View class="w-full border-t border-border">
+          <FolderTreeSection
+            folders={state().folders}
+            expandedDirs={state().expandedDirs}
+            onAddFolder={addEditorFolder}
+            onRemoveFolder={removeEditorFolder}
+            onToggleDir={toggleEditorDir}
+            onOpenFile={(path) => void openEditorPath(path)}
+            onPathRenamed={renameEditorPaths}
+            onPathDeleted={deleteEditorPaths}
+          />
         </View>
       </Scroll>
     </View>

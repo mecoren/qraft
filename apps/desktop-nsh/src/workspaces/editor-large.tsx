@@ -472,7 +472,7 @@ export function LargeFileView(props: { path: string; fontSize: number }) {
                 <View
                   class="w-full h-6 flex-row items-center gap-2 px-2 rounded-[5px] hover:bg-accent"
                   onPress={() => jumpToLine(hit().line)}
-                  testID="editor-large-hit"
+                  testID={`editor-large-hit-${hit().line}`}
                 >
                   <Text class="w-[46px] shrink-0 text-right text-[11px] font-mono text-muted-foreground">
                     {String(hit().line)}

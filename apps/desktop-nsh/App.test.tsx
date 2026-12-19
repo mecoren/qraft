@@ -1,3 +1,4 @@
+import { Qraft } from "qraft-native";
 import { expect, open, test } from "nsh/test";
 
 const DESKTOP = { width: 1200, height: 800, platform: "windows" as const };
@@ -6,6 +7,27 @@ function fixtureUrl(name: string): string {
   const raw = new URL(`./assets/fixtures/${name}`, import.meta.url).href;
   if (raw.startsWith("file:")) return raw;
   return `file:///${raw.replace(/^\/+/, "").replaceAll(" ", "%20")}`;
+}
+
+function fixtureDir(): string {
+  const raw = new URL("./assets/fixtures/", import.meta.url).href;
+  return decodeURIComponent(raw.replace(/^file:\/\/\/?/, "")).replace(/\/+$/, "");
+}
+
+function fileUrlFor(nativePath: string): string {
+  const normalized = nativePath.replaceAll("\\", "/");
+  const prefix = normalized.startsWith("/") ? "file://" : "file:///";
+  return `${prefix}${normalized.replaceAll(" ", "%20")}`;
+}
+
+async function writeTempFixture(name: string, content: string): Promise<string> {
+  const target = `${fixtureDir()}/${name}`;
+  await Qraft.request("files.write_text", JSON.stringify({ path: target, content }));
+  return target;
+}
+
+async function deleteTempFixture(target: string): Promise<void> {
+  await Qraft.request("files.delete_entry", JSON.stringify({ path: target }));
 }
 
 test("welcome page shows catalog, stats and chrome", async () => {
@@ -778,4 +800,63 @@ test("markdown wysiwyg mode edits rich text and syncs markdown", async () => {
   await app.press("id:md-mode-source");
   await app.waitFor("id:markdown-source");
   await app.waitUntil(() => app.texts().some((text) => text.includes("WYSIWYG Title")));
+});
+
+test("editor menus, naming case, large file streaming and history compare work", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await app.press("id:sidebar-tool-text_editor");
+  await app.waitFor("id:editor-workspace");
+  await app.waitFor("id:titlebar-menu-file");
+  await app.press("id:titlebar-menu-file");
+  await app.waitFor("id:titlebar-file-new");
+  await app.press("id:titlebar-file-new");
+  await app.waitFor("id:tab-item-1");
+
+  const wordName = `n10-word-${Date.now()}.txt`;
+  const wordPath = await writeTempFixture(wordName, "helloWorld");
+  await app.dropFiles("id:app-root", [fileUrlFor(wordPath)]);
+  await app.waitUntil(() => app.texts().includes(wordName));
+  await app.waitFor("id:editor-workspace");
+  await app.keyboard.press("ctrl+shift+u");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("11 字符")));
+
+  const largeName = `n10-large-${Date.now()}.txt`;
+  const lines: string[] = [];
+  for (let i = 1; i <= 100_000; i += 1) lines.push(`line ${i} qraft large file payload`);
+  const largePath = await writeTempFixture(largeName, lines.join("\n"));
+  await app.dropFiles("id:app-root", [fileUrlFor(largePath)]);
+  await app.waitFor("id:editor-large-view");
+  await app.waitUntil(() => app.shows("id:editor-large-line-1"));
+  await app.type("id:editor-large-search", "line 5000 ");
+  await app.press("id:editor-large-search-go");
+  await app.waitFor("id:editor-large-hit-5000");
+  await app.type("id:editor-large-goto", "90000");
+  await app.press("id:editor-large-goto-go");
+  await app.waitUntil(() => app.shows("id:editor-large-line-90000"));
+  await app.press("id:editor-large-hit-5000");
+
+  const histName = `n10-hist-${Date.now()}.txt`;
+  const histPath = await writeTempFixture(histName, "alpha");
+  await app.dropFiles("id:app-root", [fileUrlFor(histPath)]);
+  await app.waitUntil(() => app.texts().includes(histName));
+  await app.waitFor("id:editor-workspace");
+  await app.clear("id:editor-workspace");
+  await app.type("id:editor-workspace", "beta");
+  await app.press("id:editor-save");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("已保存")));
+  await new Promise((resolve) => setTimeout(resolve, 260));
+  await app.clear("id:editor-workspace");
+  await app.type("id:editor-workspace", "gamma");
+  await app.press("id:editor-save");
+  await new Promise((resolve) => setTimeout(resolve, 260));
+  await app.press("id:editor-history");
+  await app.waitFor("id:editor-history-bar");
+  await app.press("id:editor-history-compare");
+  await app.waitFor("id:editor-history-diff");
+  await app.press("id:editor-history-diff-close");
+  await app.waitFor("id:editor-workspace");
+  await app.press("id:editor-history-close");
+  await deleteTempFixture(wordPath);
+  await deleteTempFixture(largePath);
+  await deleteTempFixture(histPath);
 });
