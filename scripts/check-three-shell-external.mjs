@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 三壳外部验证门禁：把 `docs/three-shell-external-validation.md` 第 0 节
+ * 多壳（Tauri / GPUI / Rune / NSH）外部验证门禁：把 `docs/three-shell-external-validation.md` 第 0 节
  * 变成可复跑检查，避免“未执行”被写成“已对齐”。
  *
  * 检查项：
@@ -30,6 +30,9 @@ const EXPECTED = [
   "ime-gpui",
   "nvda-rune",
   "ime-rune",
+  "nvda-nsh",
+  "ime-nsh",
+  "nsh-release-closure",
 ];
 const STATUS = new Set(["PASS", "FAIL", "BLOCKED"]);
 const CLAIM_FILES = [

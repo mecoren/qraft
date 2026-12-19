@@ -21,6 +21,9 @@
 | ime-gpui         | GPUI 中文 IME                  | BLOCKED | `prd/gpui-migration/evidence/a11y-ime-checklist.md`       | 无 Microsoft 拼音真机组合输入走查                                      |
 | nvda-rune        | Rune 屏幕阅读器                | BLOCKED | —                                                         | 无 NVDA + Accessibility Insights 走查；140 处 role/label 仅静态审计    |
 | ime-rune         | Rune 中文 IME                  | BLOCKED | —                                                         | 无中文输入法真机验证                                                   |
+| nvda-nsh         | NSH 屏幕阅读器                 | BLOCKED | —                                                         | 无 NVDA 2024.4+ 真机走查；TSX 仅 accessibilityLabel/role 静态接线      |
+| ime-nsh          | NSH 中文 IME                   | BLOCKED | —                                                         | 无 Microsoft 拼音真机组合输入走查（仅 Windows x64）                    |
+| nsh-release-closure | NSH 安装器/更新闭环         | BLOCKED | —                                                         | 本机无安装器产物/静默冒烟、无 SBOM；更新仅 latest.json 检查不下载验签  |
 
 ## 1. Windows 签名与更新验签
 
@@ -46,6 +49,7 @@
 | Tauri | DOM/ARIA；WebView 原生可读                                     | NVDA 2024.4+ / Windows 讲述人 | 侧栏、工具页、设置/关于、命令面板可读；焦点顺序合理                                       |
 | GPUI  | gpui-kit AccessKit；侧栏 aria 与 UIAutomation 全树仍登记为差异 | NVDA + Accessibility Insights | 逐项走查 `prd/gpui-migration/evidence/a11y-ime-checklist.md`；关闭 DIFF-BEH-01/DIFF-11-04 |
 | Rune  | `rune` 默认 accessibility feature；应用 140 处 role/label      | NVDA + Accessibility Insights | 工具栏/侧栏/设置/PDF 工具条可读；角色/名称/状态正确；键盘可达                             |
+| NSH   | TSX `accessibilityLabel`/`role` 基础接线；`nsh/base` 原语          | NVDA + 讲述人真机             | 侧栏/设置/编辑器/PDF 工具条可读；键盘可达与读序正确                                        |
 
 ### NVDA 快速走查脚本（三壳通用）
 
@@ -76,9 +80,9 @@
 
 | 计划项 | 对应外部 id | 责任角色 | 外部条件 | 可执行验收 |
 | --- | --- | --- | --- | --- |
-| P0-3 外部验证 gate | 全部 10 项 | Release + QA | Windows 代码签名证书/`signtool`、`TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)`、Apple Developer ID/公证凭据、NVDA + Microsoft 拼音真机、macOS/Linux 测试机 | `node scripts/check-three-shell-external.mjs --require-pass` 退出 0；逐项证据文件存在 |
+| P0-3 外部验证 gate | 全部 13 项 | Release + QA | Windows 代码签名证书/`signtool`、`TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)`、Apple Developer ID/公证凭据、NVDA + Microsoft 拼音真机、macOS/Linux 测试机 | `node scripts/check-three-shell-external.mjs --require-pass` 退出 0；逐项证据文件存在 |
 | P1-2 可访问性真机 | nvda-tauri / nvda-gpui / ime-gpui / nvda-rune / ime-rune | QA + Desktop | 真机 + NVDA 2024.4+ + Microsoft 拼音；按 §3 走查脚本执行 | 侧栏/配置区/PDF 工具条/设置/关于/命令面板读序与 IME 组合输入通过，清单记录版本与构建号 |
 | P1-4 编辑器上游缺口 | —（上游 API） | GPUI/Rune 维护者 + 上游 | `gpui-component` 补充滚动/绘制钩子；`rune-kit CodeEditor` 补充绘制钩子；或本地 fork 并锁版 | 若推进：Minimap/吸顶开关真实生效 + 600k 行不回归；若不做：README/About 书面非目标，不再声称追平 |
 | P2-1 平台/签名/更新 | win-authenticode / win-updater / mac-notarize / gpui-mac-linux / rune-mac-linux | Release + 平台负责人 | 证书/凭据、Rune 跨平台 runner 与可复现 rune 快照、GPUI mac/Linux 真机 | `signtool verify /pa /v`、`codesign`/`spctl`、GPUI mac/Linux 冒烟、Rune 平台产物与 SBOM/SHA256 |
 
-当前 `node scripts/check-three-shell-external.mjs` 仍输出 **PASS 0 / BLOCKED 10**；这是诚实状态，不是回归。
+当前 `node scripts/check-three-shell-external.mjs` 仍输出 **PASS 0 / BLOCKED 13**；这是诚实状态，不是回归。

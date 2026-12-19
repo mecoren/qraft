@@ -1,12 +1,12 @@
 //! 设置面板（Ctrl+,）：880×620 模态，左侧菜单 + 右侧分区内容。
 //!
-//! 结构对齐 Tauri `SettingsDialog.tsx` / `SettingsPanel.tsx`：
-//! 主题（跟随系统 + 调色板 + 自定义 accent）、字体（界面/代码字体、字号档位、
-//! 字重、预览）、通用（最大历史数、清空前确认、语言、剪贴板智能检测）、
-//! 工具设置（编辑器展示 / 命名风格 / JSON 缩进）、快捷键（27 项可录制）。
+//! 结构对齐 Tauri `SettingsDialog.tsx` / `SettingsPanel.tsx`，按 Linear 设计语言收口：
+//! 主题（跟随系统 / 亮色 / 暗色，固定 indigo；旧调色板仅作持久化兼容）、字体
+//! （界面/代码字体族 + 固定类型尺度预览）、通用（最大历史数、清空前确认、语言、
+//! 剪贴板智能检测）、工具设置（编辑器展示 / 命名风格 / JSON 缩进）、快捷键（27 项可录制）。
 //!
 //! 数据契约：通用 / 编辑器 / 快捷键写入 `config.json`（与 Tauri 共用）；
-//! 主题调色板与字体族写入 `prefs.json`（Tauri 侧对应 localStorage）。
+//! 兼容旧主题值与字体族写入 `prefs.json`（Tauri 侧对应 localStorage）。
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::checkbox::Checkbox;

@@ -9,7 +9,7 @@
 | ------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | P0-1 生成物一致性   | **DONE**            | `check-gpui-parity` 18/18；`check-rune-parity --release` 23/23；`gen-gpui-i18n --check` 连跑两次一致；生成器改为内容哈希，格式化不再误报 |
 | P0-2 三壳同协议性能 | **PARTIAL**         | 2026-12-16 三次复测（同机 Android 模拟器/后台进程，LoadPercentage 62→40 / 15→23 / 65→100）均未满足空载定稿条件；读数与背景负载记入 `docs/performance-baseline.md`「三壳同协议 2026-12-16 复测」节，不改 550ms/100MB/1% 门禁 |
-| P0-3 外部验证 gate  | **BLOCKED（外部）** | `scripts/check-three-shell-external.mjs` 10 项均为 `BLOCKED` 且有原因；`--require-pass` 退出 1；签名/公证/NVDA/IME 需证书与真机          |
+| P0-3 外部验证 gate  | **BLOCKED（外部）** | `scripts/check-three-shell-external.mjs` 13 项（含 NSH 3 项）均为 `BLOCKED` 且有原因；`--require-pass` 退出 1；签名/公证/NVDA/IME 需证书与真机          |
 
 ## P1：高影响平价缺口
 
