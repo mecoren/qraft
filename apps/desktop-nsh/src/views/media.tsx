@@ -4,15 +4,17 @@ import { Image, Scroll, Text, View, effect, signal } from "nsh";
 import { Input, ResizablePanel, ResizablePanelGroup, Select } from "nsh/base";
 
 import * as api from "../api";
+import { bytesToBase64, readClipboardImageBytes } from "../clipboard-image";
 import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
 import { SendToMenu } from "../send-to-menu";
-import { toast } from "../state";
+import { shell, toast, toastError } from "../state";
 import {
   chooseInputFile,
   copyOutput,
   copyText,
   fillSample,
+  loadInputFile,
   runTool,
   saveOutput,
   sessionOf,
@@ -23,6 +25,32 @@ import {
 } from "../tool-session";
 import { Btn, Icon, SmallField, Toggle } from "../ui";
 import { PanelHeader, ToolHeader } from "../workspace-chrome";
+
+/** 输入是否指向图片（路径扩展名或 data URI）——二维码输入图片时自动切到读取模式。 */
+function looksLikeImageInput(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed === "") return false;
+  if (trimmed.startsWith("data:image/")) return true;
+  return /\.(png|jpe?g|gif|webp|bmp|tiff?)$/i.test(trimmed);
+}
+
+/** 剪贴板图片 → 写入数据目录并把路径作为当前工具输入（对齐 Tauri 图片工具读剪贴板）。 */
+async function pasteClipboardImage(toolId: string): Promise<void> {
+  try {
+    const bytes = await readClipboardImageBytes();
+    if (!bytes) {
+      toast("info", pick("剪贴板中没有图片", "No image on the clipboard"));
+      return;
+    }
+    const dir = shell().paths.configDir.replace(/[\\/]+$/, "");
+    const path = `${dir}/clipboard-image-${Date.now()}.png`;
+    await api.request("files.save_base64", { path, data: bytesToBase64(bytes) });
+    await loadInputFile(toolId, path);
+    toast("success", pick("已粘贴剪贴板图片", "Pasted clipboard image"));
+  } catch (error) {
+    toastError(error);
+  }
+}
 
 function ChoiceSelect(props: {
   value: string;
@@ -185,25 +213,42 @@ export function QrCodeView(props: { entry: api.CatalogEntry }) {
       >
         <ResizablePanel minSize={200} class="min-w-0 min-h-0 flex-col border-r border-border">
           <PanelHeader title={action() === "generate" ? pick("二维码内容", "QR content") : pick("图片路径 / Base64", "Image path / Base64")}>
-            <If when={action() === "read"}>
-              <Btn
-                variant="action"
-                onPress={() => void chooseInputFile(id)}
-                class="h-[22px] px-1.5"
-                testID="qr-pick"
-              >
-                <Icon name="folder-open" size={12} />
-                <Text class="text-[12px] text-muted-foreground">
-                  {pick("选择图片", "Choose image")}
-                </Text>
-              </Btn>
-            </If>
+            <Btn
+              variant="action"
+              onPress={() => void pasteClipboardImage(id)}
+              class="h-[22px] px-1.5"
+              testID="qr-paste"
+            >
+              <Icon name="image" size={12} />
+              <Text class="text-[12px] text-muted-foreground">
+                {pick("粘贴图片", "Paste image")}
+              </Text>
+            </Btn>
+            <Btn
+              variant="action"
+              onPress={() => {
+                if (action() === "generate") setParam(id, "action", "read");
+                void chooseInputFile(id);
+              }}
+              class="h-[22px] px-1.5"
+              testID="qr-pick"
+            >
+              <Icon name="folder-open" size={12} />
+              <Text class="text-[12px] text-muted-foreground">
+                {pick("选择图片", "Choose image")}
+              </Text>
+            </Btn>
           </PanelHeader>
           <View class="flex-1 min-h-0 w-full p-1.5">
             <Input
               multiline
               value={session().input}
-              onChange={({ value }) => setInput(id, value)}
+              onChange={({ value }) => {
+                setInput(id, value);
+                if (action() === "generate" && looksLikeImageInput(value)) {
+                  setParam(id, "action", "read");
+                }
+              }}
               onSubmit={run}
               placeholder={
                 action() === "generate"
@@ -650,6 +695,15 @@ function ImageWorkbench(props: {
           </Btn>
           <Btn variant="ghost" onPress={() => fillSample(id)} class="h-7 px-2" testID="img-sample">
             <Text class="text-[12px] text-foreground">{pick("样例", "Sample")}</Text>
+          </Btn>
+          <Btn
+            variant="ghost"
+            onPress={() => void pasteClipboardImage(id)}
+            class="h-7 px-2"
+            testID="img-paste"
+          >
+            <Icon name="image" size={12} />
+            <Text class="text-[12px] text-foreground">{pick("粘贴图片", "Paste image")}</Text>
           </Btn>
           <If when={supportsBatch}>
             <Btn

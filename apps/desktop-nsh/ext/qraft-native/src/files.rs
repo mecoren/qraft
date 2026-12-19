@@ -195,6 +195,23 @@ pub fn read_text(path: &Path, max_bytes: u64) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// 采样前 8 KiB 判定是否像二进制文件（含 NUL 字节或超过 10% 控制字符）。
+#[must_use]
+pub fn looks_binary(bytes: &[u8]) -> bool {
+    let sample = &bytes[..bytes.len().min(8192)];
+    if sample.contains(&0) {
+        return true;
+    }
+    if sample.is_empty() {
+        return false;
+    }
+    let control = sample
+        .iter()
+        .filter(|&&byte| byte < 0x09 || (0x0E..0x20).contains(&byte))
+        .count();
+    control * 10 > sample.len()
+}
+
 /// 写入文件字节（自动创建父目录）。
 ///
 /// # Errors
@@ -275,5 +292,13 @@ mod tests {
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(2048), "2.0 KB");
         assert_eq!(format_bytes(2 * 1024 * 1024), "2.00 MB");
+    }
+
+    #[test]
+    fn detects_binary_samples() {
+        assert!(!looks_binary(b"plain text\nwith lines\n"));
+        assert!(!looks_binary(b""));
+        assert!(looks_binary(b"PNG\0\x01\x02"));
+        assert!(looks_binary(&[0x01_u8; 16]));
     }
 }

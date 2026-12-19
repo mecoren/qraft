@@ -291,12 +291,20 @@ check('数据契约与无遥测', () => {
     throw new Error('网络访问只允许更新检查（store.rs）与 IP 归属地白名单（ip_lookup.rs）');
   }
   for (const file of filesWith(join(APP, 'src'), ['.ts', '.tsx'])) {
+    const relative = file.slice(APP.length + 1).replaceAll('\\', '/');
     const source = readFileSync(file, 'utf8');
+    if (relative === 'src/clipboard-image.ts') {
+      // 剪贴板图片 URL 由 NSH 宿主在本地提供；该模块不得出现任何外网地址。
+      if (!source.includes('Clipboard.readImage()') || /https?:\/\//.test(source)) {
+        throw new Error('clipboard-image.ts 只允许读取剪贴板本地图片 URL');
+      }
+      continue;
+    }
     if (/\bfetch\s*\(/.test(source) || /XMLHttpRequest/.test(source) || /WebSocket/.test(source)) {
-      throw new Error(`TSX 不应直接联网：${file.slice(APP.length + 1)}`);
+      throw new Error(`TSX 不应直接联网：${relative}`);
     }
   }
-  return 'prefs.json/config.json/history.jsonl/.window-state.json 共享；仅更新检查出网';
+  return 'prefs.json/config.json/history.jsonl/.window-state.json 共享；仅更新检查出网；剪贴板图片仅读本地 URL';
 });
 
 check('TSX 工作区与原生能力接线', () => {
@@ -514,6 +522,78 @@ check('N10 全量对齐与壳层增强', () => {
   const releaseFlow = read('.github/workflows/release-nsh.yml');
   if (!releaseFlow.includes('RELEASE_BASE_URL')) throw new Error('release-nsh.yml 未传 RELEASE_BASE_URL');
   return '46 工具全专用视图 + RichEditor WYSIWYG/DiffView + 大文件/历史/目录树/拖拽/菜单 + nsh/updater + 虚拟历史/流式分析/批量另存 + 5 色板 + SBOM/latest.json';
+});
+
+check('N11 基准功能缺口补齐', () => {
+  const dataTools = read('apps/desktop-nsh/src/views/data-tools.tsx');
+  for (const marker of [
+    'FolderScanPanel', 'FolderSearchPanel', 'FolderInspectPanel',
+    'fldr-scan-results', 'fldr-search-results', 'fldr-inspect-panel', 'fldr-view-structured',
+    'pickFolderAnalyzerPath', 'dup-export',
+  ]) {
+    if (!dataTools.includes(marker)) throw new Error(`data-tools.tsx 缺少 ${marker}`);
+  }
+  const compare = read('apps/desktop-nsh/src/views/text-compare.tsx');
+  for (const marker of ['compare-open-', 'compare-export-patch', 'compare-fold', 'consumeHandoffPayload']) {
+    if (!compare.includes(marker)) throw new Error(`text-compare.tsx 缺少 ${marker}`);
+  }
+  const handoff = read('apps/desktop-nsh/src/handoff.ts');
+  if (!handoff.includes('HandoffSide') || !handoff.includes('consumeHandoffPayload')) {
+    throw new Error('handoff.ts 缺少双栏载荷');
+  }
+  const sendTo = read('apps/desktop-nsh/src/send-to-menu.tsx');
+  if (!sendTo.includes('text_compare-left') || !sendTo.includes('text_compare-right')) {
+    throw new Error('send-to-menu.tsx 缺少文本比较左右栏入口');
+  }
+  const jsonFormat = read('apps/desktop-nsh/src/views/json-formatter.tsx');
+  for (const marker of [
+    'json-escape', 'json-unescape', 'json-expand-nested', 'json-ts-to-date',
+    'json-ts-to-timestamp', 'json-paste', 'json-tree-expand-all', 'json-tree-collapse-all',
+  ]) {
+    if (!jsonFormat.includes(marker)) throw new Error(`json-formatter.tsx 缺少 ${marker}`);
+  }
+  const jsonTools = read('apps/desktop-nsh/src/views/json-tools.ts');
+  for (const marker of [
+    'escapeJsonString', 'unescapeJsonString', 'expandNestedJson',
+    'convertTimestampsToDates', 'convertDatesToTimestamps',
+  ]) {
+    if (!jsonTools.includes(marker)) throw new Error(`json-tools.ts 缺少 ${marker}`);
+  }
+  const regexLab = read('apps/desktop-nsh/src/views/regex-lab.tsx');
+  for (const marker of ['regex-templates-more', 'regex-template-search', 'REGEX_TEMPLATES']) {
+    if (!regexLab.includes(marker)) throw new Error(`regex-lab.tsx 缺少 ${marker}`);
+  }
+  const templates = read('apps/desktop-nsh/src/views/regex-templates.ts');
+  const tplCount = (templates.match(/^        id: "/gm) ?? []).length;
+  if (tplCount < 24) throw new Error(`regex-templates.ts 模板数 ${tplCount}，期望 ≥24`);
+  const editor = read('apps/desktop-nsh/src/workspaces/editor.tsx');
+  for (const marker of [
+    'editor-binary-bar', 'editor-binary-open-anyway', 'editor-md-preview',
+    'editor-md-preview-pane', 'revealEditorPosition',
+  ]) {
+    if (!editor.includes(marker)) throw new Error(`editor.tsx 缺少 ${marker}`);
+  }
+  const overlays = read('apps/desktop-nsh/src/overlays.tsx');
+  if (!overlays.includes('revealEditorPosition(')) throw new Error('overlays.tsx 搜索命中未跳转行列');
+  const files = read('apps/desktop-nsh/ext/qraft-native/src/files.rs');
+  if (!files.includes('looks_binary')) throw new Error('files.rs 缺少二进制判定');
+  const bridge = read('apps/desktop-nsh/ext/qraft-native/src/bridge.rs');
+  if (!bridge.includes('allowLossy') || !bridge.includes('ERR_BINARY_FILE')) {
+    throw new Error('bridge.rs 缺少二进制护栏');
+  }
+  const clipboard = read('apps/desktop-nsh/src/clipboard-image.ts');
+  if (!clipboard.includes('readClipboardImageBytes')) {
+    throw new Error('clipboard-image.ts 缺少剪贴板图片读取');
+  }
+  const media = read('apps/desktop-nsh/src/views/media.tsx');
+  for (const marker of ['qr-paste', 'img-paste', 'looksLikeImageInput', 'readClipboardImageBytes']) {
+    if (!media.includes(marker)) throw new Error(`media.tsx 缺少 ${marker}`);
+  }
+  const converters = read('apps/desktop-nsh/src/views/converters.tsx');
+  for (const marker of ['color-picker-trigger', 'ColorPicker', 'ColorSwatch']) {
+    if (!converters.includes(marker)) throw new Error(`converters.tsx 缺少 ${marker}`);
+  }
+  return '文件夹结构化面板 + 文本比较文件/补丁/折叠 + JSON 6 动作 + 24 模板 + 二进制护栏/搜索跳转/Markdown 预览 + 剪贴板图片/QR 读取 + 取色器 + TSV 导出';
 });
 
 check('发版脚本接线', () => {

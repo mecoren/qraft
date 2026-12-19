@@ -693,6 +693,10 @@ const EXTRA: &[(&str, &str)] = &[
     ("位宽", "Bit width"),
     ("表格 / CSV / TSV", "Table / CSV / TSV"),
     ("首行作为表头", "First row as header"),
+    (
+        "检测到二进制文件，可能无法按文本正常显示",
+        "Binary file detected; it may not display correctly as text",
+    ),
 ];
 
 /// nsh 侧使用、但 GPUI 生成表尚未收录的 dotted key（中英成对）。
@@ -825,6 +829,10 @@ pub fn t_with(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// 语言是进程级全局标志：读写语言的用例串行执行，避免并行测试互相覆盖。
+    static LANG_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn zh_table_has_gpui_keys() {
@@ -834,6 +842,7 @@ mod tests {
 
     #[test]
     fn language_switch_changes_lookup() {
+        let _guard = LANG_LOCK.lock().unwrap();
         set_language_flag(Lang::EnUs);
         assert_eq!(tr("chrome.welcome.greeting"), "Welcome to Qraft");
         set_language_flag(Lang::ZhCn);
@@ -842,6 +851,7 @@ mod tests {
 
     #[test]
     fn extra_keys_are_bilingual() {
+        let _guard = LANG_LOCK.lock().unwrap();
         set_language_flag(Lang::EnUs);
         assert_eq!(tr("执行"), "Run");
         set_language_flag(Lang::ZhCn);
@@ -850,6 +860,7 @@ mod tests {
 
     #[test]
     fn fmt_replaces_first_placeholder() {
+        let _guard = LANG_LOCK.lock().unwrap();
         set_language_flag(Lang::ZhCn);
         let out = tr_fmt("chrome.sidebar.search_empty", &["json"]);
         assert!(out.contains("json"));
