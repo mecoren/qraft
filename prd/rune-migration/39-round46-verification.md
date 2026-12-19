@@ -18,7 +18,7 @@
 
 ## 验证
 
-- Rune `bash scripts/check.sh`：fmt/clippy 通过，`523 passed / 0 failed / 2 ignored`（复跑两遍）。
+- Rune `bash scripts/check.sh`：fmt/clippy 通过，`524 passed / 0 failed / 2 ignored`（复跑两遍）。
 - 无头截图：33 张（1200×800 22 场景、900×640 8 场景、720×480 4 场景）全部非空，抽查 Base64 / Office / Markdown / Editor / 历史 / 搜索 / 命令面板布局。
 - 静态门禁：`check-gpui-parity` 18/18；`check-rune-parity --release` 23/23；`check-nsh-parity` 10/11（仅本机 nsh CLI 0.10.0 环境项）；`check-three-shell-external` PASS 0 / BLOCKED 13 与声明一致。
 - `three-shell-parity-report.mjs` 临时输出通过：四壳 46/46（Tauri/GPUI/Rune/NSH）。
