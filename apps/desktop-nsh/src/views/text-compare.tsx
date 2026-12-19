@@ -1,7 +1,13 @@
 //! 文本比较：双输入实时 diff（忽略空白/大小写/换行）、交换、统计与统一补丁复制。
 
 import { Scroll, Text, View, effect, signal } from "nsh";
-import { Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import {
+  DiffView,
+  Input,
+  ResizablePanel,
+  ResizablePanelGroup,
+  type DiffViewRef,
+} from "nsh/base";
 
 import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
@@ -30,6 +36,7 @@ const rightSig = signal("");
 const ignoreWsSig = signal(true);
 const ignoreCaseSig = signal(false);
 const ignoreEolSig = signal(false);
+const layoutSig = signal<"split" | "unified">("split");
 const diffSig = signal<CompareExtra | null>(null);
 const errorSig = signal<string | null>(null);
 const seqRef = { value: 0 };
@@ -74,6 +81,7 @@ async function runDiff(): Promise<void> {
 }
 
 export function TextCompareView(props: { entry: api.CatalogEntry }) {
+  let diffRef!: DiffViewRef;
   effect(() => {
     leftSig();
     rightSig();
@@ -98,6 +106,14 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
   const extra = () => diffSig();
   const stats = () => extra()?.stats;
   const rows = () => extra()?.rows ?? [];
+  const diffOld = () => {
+    const text = leftSig();
+    return ignoreEolSig() ? text.replace(/\r\n/g, "\n").replace(/\r/g, "\n") : text;
+  };
+  const diffNew = () => {
+    const text = rightSig();
+    return ignoreEolSig() ? text.replace(/\r\n/g, "\n").replace(/\r/g, "\n") : text;
+  };
   const toggle = (
     label: string,
     active: boolean,
@@ -166,6 +182,36 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
           <Text class="text-[11px] text-foreground">{pick("交换", "Swap")}</Text>
         </Btn>
         <View class="flex-1" />
+        <If when={!ignoreCaseSig()}>
+          {toggle(
+            pick("并排", "Split"),
+            layoutSig() === "split",
+            () => layoutSig.set("split"),
+            "compare-layout-split",
+          )}
+          {toggle(
+            pick("统一", "Unified"),
+            layoutSig() === "unified",
+            () => layoutSig.set("unified"),
+            "compare-layout-unified",
+          )}
+          <Btn
+            onPress={() => void diffRef.previousHunk()}
+            class="h-6 px-2 rounded-[6px] border border-border hover:bg-accent"
+            testID="compare-prev-hunk"
+            accessibilityLabel={pick("上一个差异", "Previous change")}
+          >
+            <Icon name="arrow-up" size={11} />
+          </Btn>
+          <Btn
+            onPress={() => void diffRef.nextHunk()}
+            class="h-6 px-2 rounded-[6px] border border-border hover:bg-accent"
+            testID="compare-next-hunk"
+            accessibilityLabel={pick("下一个差异", "Next change")}
+          >
+            <Icon name="arrow-down" size={11} />
+          </Btn>
+        </If>
         <If when={stats() !== undefined}>
           <Text class="text-[11px] font-mono text-muted-foreground" testID="compare-stats">
             {`+${stats()?.added ?? 0} -${stats()?.removed ?? 0} · ${stats()?.similarity ?? 0}%`}
@@ -203,39 +249,57 @@ export function TextCompareView(props: { entry: api.CatalogEntry }) {
           <If when={errorSig() !== null}>
             <Text class="text-[12px] text-destructive px-2 py-1">{errorSig() ?? ""}</Text>
           </If>
-          <Scroll class="flex-1 min-h-0 w-full">
-            <View class="w-full flex-col py-1">
-              <Each of={rows()} key={(row, index) => `${index}-${row.kind}-${row.leftNo ?? 0}-${row.rightNo ?? 0}`}>
-                {(row) => {
-                  const current = row();
-                  const bg =
-                    current.kind === "delete"
-                      ? "bg-destructive/10"
-                      : current.kind === "insert"
-                        ? "bg-success/10"
-                        : "";
-                  const sign = current.kind === "delete" ? "-" : current.kind === "insert" ? "+" : " ";
-                  const lineNo =
-                    current.kind === "delete"
-                      ? String(current.leftNo ?? "")
-                      : String(current.rightNo ?? current.leftNo ?? "");
-                  return (
-                    <View class={`w-full flex-row items-start gap-2 px-2 ${bg}`}>
-                      <Text class="w-[34px] shrink-0 text-right text-[11px] font-mono text-ink-3">
-                        {lineNo}
-                      </Text>
-                      <Text class="w-[10px] shrink-0 text-[11px] font-mono text-muted-foreground">
-                        {sign}
-                      </Text>
-                      <Text class="flex-1 min-w-0 text-[12px] font-mono text-foreground">
-                        {current.kind === "delete" ? current.left ?? "" : current.right ?? current.left ?? ""}
-                      </Text>
-                    </View>
-                  );
-                }}
-              </Each>
+          <If when={ignoreCaseSig()}>
+            <Scroll class="flex-1 min-h-0 w-full" testID="compare-rows">
+              <View class="w-full flex-col py-1">
+                <Each of={rows()} key={(row, index) => `${index}-${row.kind}-${row.leftNo ?? 0}-${row.rightNo ?? 0}`}>
+                  {(row) => {
+                    const current = row();
+                    const bg =
+                      current.kind === "delete"
+                        ? "bg-destructive/10"
+                        : current.kind === "insert"
+                          ? "bg-success/10"
+                          : "";
+                    const sign = current.kind === "delete" ? "-" : current.kind === "insert" ? "+" : " ";
+                    const lineNo =
+                      current.kind === "delete"
+                        ? String(current.leftNo ?? "")
+                        : String(current.rightNo ?? current.leftNo ?? "");
+                    return (
+                      <View class={`w-full flex-row items-start gap-2 px-2 ${bg}`}>
+                        <Text class="w-[34px] shrink-0 text-right text-[11px] font-mono text-ink-3">
+                          {lineNo}
+                        </Text>
+                        <Text class="w-[10px] shrink-0 text-[11px] font-mono text-muted-foreground">
+                          {sign}
+                        </Text>
+                        <Text class="flex-1 min-w-0 text-[12px] font-mono text-foreground">
+                          {current.kind === "delete" ? current.left ?? "" : current.right ?? current.left ?? ""}
+                        </Text>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </Scroll>
+          </If>
+          <If when={!ignoreCaseSig()}>
+            <View class="flex-1 min-h-0 w-full" testID="compare-diffview">
+              <DiffView
+                ref={diffRef}
+                oldValue={diffOld()}
+                newValue={diffNew()}
+                ignoreWhitespace={ignoreWsSig()}
+                layout={layoutSig()}
+                language="plaintext"
+                fontSize={12}
+                lineHeight={18}
+                expandAll
+                class="flex-1 min-h-0 w-full"
+              />
             </View>
-          </Scroll>
+          </If>
         </ResizablePanel>
       </ResizablePanelGroup>
     </View>

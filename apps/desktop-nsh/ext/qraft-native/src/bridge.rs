@@ -2,12 +2,17 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE};
 use nsh_core::prelude::blocking;
+use qraft_runtime::media::large_file;
+use qraft_runtime::store::file_history::FileHistoryStore;
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 
 use crate::catalog::{self, Category};
 use crate::files::{self, OpenRequest, SaveRequest};
@@ -478,6 +483,57 @@ fn file_mtime_ms(path: &Path) -> u64 {
         })
 }
 
+/* ------------------------------- 大文件流式查看任务 ------------------------------- */
+
+/// 单个大文件索引扫描 / 全文搜索任务：取消令牌 + 进度计数。
+struct LargeTask {
+    token: CancellationToken,
+    scanned: AtomicU64,
+    total: AtomicU64,
+}
+
+fn large_tasks() -> &'static Mutex<HashMap<String, Arc<LargeTask>>> {
+    static TASKS: OnceLock<Mutex<HashMap<String, Arc<LargeTask>>>> = OnceLock::new();
+    TASKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn register_large_task(scan_id: &str) -> Arc<LargeTask> {
+    let task = Arc::new(LargeTask {
+        token: CancellationToken::new(),
+        scanned: AtomicU64::new(0),
+        total: AtomicU64::new(0),
+    });
+    if !scan_id.is_empty()
+        && let Ok(mut map) = large_tasks().lock()
+    {
+        map.insert(scan_id.to_owned(), task.clone());
+    }
+    task
+}
+
+fn unregister_large_task(scan_id: &str) {
+    if !scan_id.is_empty()
+        && let Ok(mut map) = large_tasks().lock()
+    {
+        map.remove(scan_id);
+    }
+}
+
+/// 本地文件历史存储（与 Tauri/GPUI 共用 app 数据目录下 `file-history/`）。
+fn history_store() -> FileHistoryStore {
+    FileHistoryStore::new(qraft_runtime::paths::AppPaths::resolve().file_history_dir())
+}
+
+/// 覆盖写盘前把磁盘旧内容快照进本地历史；失败不阻塞写主链路。
+fn snapshot_before_overwrite(path: &str) {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| u64::try_from(duration.as_millis()).ok())
+        .unwrap_or(0);
+    let _ = history_store().snapshot_before_write(path, now_ms);
+}
+
 /// 异步路由入口：全部跨端请求走 JSON 字符串，返回值同样为 JSON。
 ///
 /// # Errors
@@ -625,8 +681,144 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
         "files.write_text" => {
             let path = body_str(&body_value, "path");
             let content = body_str(&body_value, "content");
+            snapshot_before_overwrite(path);
             files::write_bytes(Path::new(path), content.as_bytes())?;
             Ok(json!({ "bytes": content.len() }).to_string())
+        }
+        "files.history_list" => {
+            let path = body_str(&body_value, "path");
+            let snapshots = history_store().list_snapshots(path);
+            serde_json::to_string(&snapshots).map_err(|error| error.to_string())
+        }
+        "files.history_read" => {
+            let path = body_str(&body_value, "path").to_owned();
+            let id = body_str(&body_value, "id").to_owned();
+            let bytes = history_store()
+                .read_snapshot(&path, &id)
+                .map_err(|error| format!("读取历史快照失败: {error}"))?;
+            let encoding = qraft_runtime::media::text_encoding::detect_encoding(&bytes).to_owned();
+            let content = qraft_runtime::media::text_encoding::decode_text(&bytes, &encoding);
+            Ok(json!({
+                "id": id,
+                "content": content,
+                "encoding": encoding,
+                "bytes": bytes.len(),
+            })
+            .to_string())
+        }
+        "files.history_clear" => {
+            let path = body_str(&body_value, "path");
+            history_store()
+                .clear_snapshots(path)
+                .map_err(|error| format!("清空历史快照失败: {error}"))?;
+            Ok("{}".to_owned())
+        }
+        "large_file.info" => {
+            let path = body_str(&body_value, "path").to_owned();
+            let scan_id = body_str(&body_value, "scanId").to_owned();
+            let task = register_large_task(&scan_id);
+            let worker = task.clone();
+            let result = blocking(move || -> Result<String, String> {
+                let progress_worker = worker.clone();
+                let on_progress = move |scanned: u64, total: u64| {
+                    progress_worker.scanned.store(scanned, Ordering::Relaxed);
+                    progress_worker.total.store(total, Ordering::Relaxed);
+                };
+                let info = large_file::scan_large_file(&path, &on_progress, &worker.token)
+                    .map_err(|error| error.to_string())?;
+                serde_json::to_string(&info).map_err(|error| error.to_string())
+            })
+            .await
+            .map_err(|error| format!("大文件索引中断: {error}"))?;
+            unregister_large_task(&scan_id);
+            result
+        }
+        "large_file.lines" => {
+            let path = body_str(&body_value, "path").to_owned();
+            let encoding = body_str(&body_value, "encoding").to_owned();
+            let anchor_offset = body_u64(&body_value, "anchorOffset");
+            let anchor_line = body_u64(&body_value, "anchorLine");
+            let target_line = body_u64(&body_value, "targetLine");
+            let max_lines = body_u64(&body_value, "maxLines").max(1);
+            blocking(move || -> Result<String, String> {
+                let encoding = if encoding.trim().is_empty() {
+                    None
+                } else {
+                    Some(encoding.as_str())
+                };
+                let window = large_file::read_file_lines(
+                    &path,
+                    encoding,
+                    anchor_offset,
+                    anchor_line,
+                    target_line,
+                    max_lines,
+                )
+                .map_err(|error| error.to_string())?;
+                serde_json::to_string(&window).map_err(|error| error.to_string())
+            })
+            .await
+            .map_err(|error| format!("读取大文件行窗口中断: {error}"))?
+        }
+        "large_file.search" => {
+            let path = body_str(&body_value, "path").to_owned();
+            let needle = body_str(&body_value, "needle").to_owned();
+            let case_sensitive = body_value
+                .get("caseSensitive")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let max_hits = usize::try_from(body_u64(&body_value, "maxHits").clamp(1, 1000))
+                .unwrap_or(100);
+            let scan_id = body_str(&body_value, "scanId").to_owned();
+            let task = register_large_task(&scan_id);
+            let worker = task.clone();
+            let result = blocking(move || -> Result<String, String> {
+                let progress_worker = worker.clone();
+                let on_progress = move |scanned: u64, total: u64| {
+                    progress_worker.scanned.store(scanned, Ordering::Relaxed);
+                    progress_worker.total.store(total, Ordering::Relaxed);
+                };
+                let found = large_file::search_large_file(
+                    &path,
+                    &needle,
+                    case_sensitive,
+                    max_hits,
+                    &on_progress,
+                    &worker.token,
+                )
+                .map_err(|error| error.to_string())?;
+                serde_json::to_string(&found).map_err(|error| error.to_string())
+            })
+            .await
+            .map_err(|error| format!("大文件搜索中断: {error}"))?;
+            unregister_large_task(&scan_id);
+            result
+        }
+        "large_file.cancel" => {
+            let scan_id = body_str(&body_value, "scanId");
+            let cancelled = large_tasks().lock().ok().is_some_and(|map| {
+                map.get(scan_id).is_some_and(|task| {
+                    task.token.cancel();
+                    true
+                })
+            });
+            Ok(json!({ "cancelled": cancelled }).to_string())
+        }
+        "large_file.progress" => {
+            let scan_id = body_str(&body_value, "scanId");
+            let value = large_tasks()
+                .lock()
+                .ok()
+                .and_then(|map| {
+                    map.get(scan_id).map(|task| {
+                        json!({
+                            "scanned": task.scanned.load(Ordering::Relaxed),
+                            "total": task.total.load(Ordering::Relaxed),
+                        })
+                    })
+                })
+                .unwrap_or(Value::Null);
+            Ok(value.to_string())
         }
         "files.read_text_encoded" => {
             let path = body_str(&body_value, "path").to_owned();
@@ -686,6 +878,7 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
                 }
                 let bytes = qraft_runtime::media::text_encoding::encode_text(&content, &encoding)
                     .map_err(|error| error.to_string())?;
+                snapshot_before_overwrite(&path);
                 files::write_bytes(file, &bytes)?;
                 Ok(json!({
                     "bytes": bytes.len(),
