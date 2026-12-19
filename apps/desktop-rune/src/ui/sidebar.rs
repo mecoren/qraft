@@ -108,15 +108,28 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
 
         if hits.is_empty() {
             list = list.child(
-                col().w_full().px(8.0).py(24.0).child(
-                    rune::text(format!(
-                        "{} “{query}”",
-                        bi(lang, "没有匹配的工具", "No tools match")
-                    ))
-                    .font(ui::small())
-                    .color(theme.muted_foreground)
-                    .wrap(),
-                ),
+                col()
+                    .w_full()
+                    .items_center()
+                    .gap(6.0)
+                    .px(8.0)
+                    .py(20.0)
+                    .child(glyph(&icons::Search, 18.0, theme.ink_3))
+                    .child(
+                        rune::text(format!(
+                            "{} “{query}”",
+                            bi(lang, "没有匹配的工具", "No tools match")
+                        ))
+                        .font(ui::small_medium())
+                        .color(theme.muted_foreground)
+                        .wrap(),
+                    )
+                    .child(
+                        rune::text(bi(lang, "试试工具名或关键词", "Try a tool name or keyword"))
+                            .font(ui::small())
+                            .color(theme.ink_3)
+                            .wrap(),
+                    ),
             );
         } else {
             for (_, entry) in hits {
@@ -206,6 +219,7 @@ fn header(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
         .center()
         .hover(ui::hover_fill(theme))
         .press(ui::press_fill(theme))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .on_press(|app: &mut QraftApp| app.toggle_sidebar())
         .child(glyph(&icons::Menu, 16.0, theme.muted_foreground));
 
@@ -305,6 +319,7 @@ fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         .center()
         .hover(ui::hover_fill(theme))
         .press(ui::press_fill(theme))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .on_press(|app: &mut QraftApp| app.toggle_sidebar())
         .child(glyph(&icons::Menu, 16.0, theme.muted_foreground));
 
@@ -384,7 +399,15 @@ fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         .min_h(0.0)
         .fill(theme.surface(theme.sidebar))
         .border_sides([0.0, 1.0, 0.0, 0.0], theme.border)
-        .child(col().w_full().h(52.0).shrink().center().child(expand))
+        .child(
+            col()
+                .w_full()
+                .h(52.0)
+                .shrink()
+                .center()
+                .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
+                .child(expand),
+        )
         .child(
             col()
                 .grow(1.0)
@@ -436,6 +459,7 @@ fn category_row(
         .cursor(rune::Cursor::Pointer)
         .hover(ui::hover_fill(theme))
         .press(ui::press_fill(theme))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .on_press(move |app: &mut QraftApp| app.toggle_category(id))
         .child(glyph(
             catalog::category_icon(category),
@@ -566,6 +590,7 @@ fn footer_row(
     row.key(key)
         .role("button")
         .label(label.to_string())
+        .help(label.to_string())
         .focusable(true)
         .press_on_return()
 }
@@ -598,6 +623,7 @@ fn rail_icon(
         .center()
         .hover(ui::hover_fill(theme))
         .press(ui::press_fill(theme))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .on_press(action)
         .child(glyph(
             icon,

@@ -1699,3 +1699,29 @@ fn history_empty_state_offers_browse_action() {
     runtime.update(|state, _| assert_eq!(state.page, app::Page::Welcome));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn history_clear_requires_second_confirmation() {
+    let row = crate::prefs::HistoryRow {
+        tool_id: "base64_codec".to_string(),
+        input_summary: "aGVsbG8=".to_string(),
+        output_summary: "hello".to_string(),
+        timestamp: 1_700_000_000_000,
+        duration_ms: 1,
+    };
+    let mut app = app::QraftApp {
+        history_rows: vec![row],
+        ..app::QraftApp::default()
+    };
+    assert!(!crate::ui::history::confirm_clear_history(&mut app));
+    assert_eq!(
+        app.history_rows.len(),
+        1,
+        "first press only arms confirmation"
+    );
+    assert!(app.history_confirm);
+
+    assert!(crate::ui::history::confirm_clear_history(&mut app));
+    assert_eq!(app.history_rows.len(), 0);
+    assert!(!app.history_confirm);
+}

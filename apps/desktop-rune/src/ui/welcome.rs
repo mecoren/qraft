@@ -16,13 +16,7 @@ fn subtitle_style() -> TextStyle {
 
 pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
     let lang = app.lang;
-    let sidebar = if app.prefs.sidebar_collapsed {
-        ui::SIDEBAR_COLLAPSED
-    } else {
-        ui::SIDEBAR_WIDTH
-    };
-    let content_width = (width - sidebar - 32.0).max(220.0);
-    let columns = (((content_width + 12.0) / 360.0).floor() as usize).clamp(1, 4);
+    let columns = welcome_columns(width, app.sidebar_width);
 
     let hero = col()
         .w_full()
@@ -201,6 +195,12 @@ fn inline_stat(value: usize, label: &str, theme: &Theme) -> El {
         )
 }
 
+/// 欢迎页列数：用动画中的实际侧栏宽度计算，避免折叠动画期间列数突跳。
+fn welcome_columns(width: f32, sidebar_width: f32) -> usize {
+    let content_width = (width - sidebar_width - 32.0).max(220.0);
+    (((content_width + 12.0) / 360.0).floor() as usize).clamp(1, 4)
+}
+
 /// 分组标题：状态符号 12 + 组名 13 medium ink-2 + 数量 13 ink-3；上方 22pt 留白。
 fn group_heading(icon: &'static rune::Icon, title: &str, count: usize, theme: &Theme) -> El {
     row()
@@ -282,12 +282,14 @@ fn tool_row(app: &QraftApp, theme: &Theme, entry: &'static catalog::Entry) -> El
                         .color(theme.foreground)
                         .truncate(),
                 )
-                .child(
-                    rune::text(catalog::description(entry, lang).to_string())
+                .child({
+                    let description = catalog::description(entry, lang).to_string();
+                    rune::text(description.clone())
                         .font(subtitle_style())
                         .color(theme.ink_2)
-                        .truncate(),
-                ),
+                        .truncate()
+                        .help_when_truncated(description)
+                }),
         )
         .child(glyph(&icons::ChevronRight, 14.0, theme.ink_3.alpha(0.65)))
 }
@@ -300,10 +302,13 @@ fn feedback_bar(lang: Lang, theme: &Theme) -> El {
         .pt(14.0)
         .items_center()
         .justify_between()
-        .gap(16.0)
+        .flex_wrap()
+        .gap(12.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], theme.border)
         .child(
             row()
+                .grow(1.0)
+                .min_w(0.0)
                 .items_center()
                 .gap(8.0)
                 .child(glyph(&icons::Info, 14.0, theme.ink_3))
@@ -314,7 +319,8 @@ fn feedback_bar(lang: Lang, theme: &Theme) -> El {
                         "Missing something? Request a feature on GitHub"
                     })
                     .font(ui::label())
-                    .color(theme.ink_2),
+                    .color(theme.ink_2)
+                    .wrap(),
                 ),
         )
         .child(
@@ -349,4 +355,17 @@ fn feedback_bar(lang: Lang, theme: &Theme) -> El {
                     .color(theme.foreground),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::welcome_columns;
+
+    #[test]
+    fn columns_follow_animated_sidebar_width() {
+        assert_eq!(welcome_columns(1200.0, 224.0), 2);
+        assert_eq!(welcome_columns(1200.0, 56.0), 3);
+        assert_eq!(welcome_columns(720.0, 224.0), 1);
+        assert_eq!(welcome_columns(1600.0, 56.0), 4);
+    }
 }
