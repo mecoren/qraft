@@ -15,13 +15,15 @@ cd apps/mobile-cmp
 ./gradlew :composeApp:assembleRelease   # 需本地签名配置，见 docs/RELEASE.md
 bash scripts/check.sh                   # CI 等价门禁（JDK 自动解析 + 单测 + Debug + 目录对标 + 脚本语法）
 bash scripts/check-parity.sh            # 与桌面端 tool-catalog 的 48 个 id / 实现入口一致性
-bash scripts/changelog-section.sh 1.3.0 # 提取指定版本更新日志并校验存在
+bash scripts/changelog-section.sh 1.4.0 # 提取指定版本更新日志并校验存在
 bash scripts/release.sh                 # 单测 + Debug + Release APK/AAB + SHA256 + 清单/说明 + 产物校验
 bash scripts/verify-release.sh          # 版本/签名/校验和/体积/权限/清单完整性校验
 bash scripts/perf-sample.sh             # 已连接设备上的冷启动与 PSS 采样（Markdown）
 ```
 
-当前版本 **1.3.0**：46 个工具、83 项引擎/状态/二进制单测；能力矩阵见 `docs/PARITY.md`，
+当前版本 **1.4.0**：46 个工具、111 项引擎/状态/二进制单测；支持 JSON 修复与树视图、35 项文本处理操作、
+查找替换/预设提取/词频、重复检测子串与 TSV 导出、Cron 秒级/时区、JSON-CSV 表头/推断/深展平、148 个 CSS 命名色、
+图片精确宽度与批量队列、PNG 抖动与 Markdown 文件读写。能力矩阵见 `docs/PARITY.md`，
 发布/灰度/回滚见 `docs/RELEASE.md`，性能采样见 `docs/PERF.md`，实施节点见 `docs/PLAN.md`。
 
 要求：JDK 21（`scripts/gradle-env.sh` 会在 `JAVA_HOME` 指向旧 JDK 时自动回退到 PATH 上的
