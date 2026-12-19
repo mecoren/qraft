@@ -39,6 +39,12 @@ pub const CAPTION_WIDTH: f32 = 46.0;
 /// 三段窗控总宽。
 pub const CAPTION_INSET: f32 = CAPTION_WIDTH * 3.0;
 
+/// 浮层表面在标题栏下方区域内的最大高度：扣除 32px 自绘标题栏与上下各 16px 留白，
+/// 避免窗口高度较小时浮层盖住标题栏与窗控。
+pub fn overlay_max_height(window_height: f32) -> f32 {
+    (window_height - TITLEBAR_HEIGHT - 32.0).max(0.0)
+}
+
 /// 旧设置字段兼容入口：Linear 类型尺度固定，不再按用户字重档位偏移。
 pub fn set_font_weight(_weight: &str) {}
 

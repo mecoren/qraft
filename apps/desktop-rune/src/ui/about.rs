@@ -13,7 +13,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
     let lang = app.lang;
     let (window_width, window_height) = cx.window_size();
     let max_width = (window_width - 32.0).max(0.0);
-    let max_height = (window_height - 32.0).max(0.0);
+    let max_height = ui::overlay_max_height(window_height);
     let width = max_width.min(920.0).max(560.0_f32.min(max_width));
     let height = max_height.min(640.0).max(420.0_f32.min(max_height));
 
@@ -178,6 +178,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
+        .pt(ui::TITLEBAR_HEIGHT)
         .center()
         .child(scrim)
         .child(surface)
