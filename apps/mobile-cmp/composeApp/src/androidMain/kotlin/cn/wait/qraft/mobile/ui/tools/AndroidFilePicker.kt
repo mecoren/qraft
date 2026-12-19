@@ -107,6 +107,51 @@ fun rememberOpenFile(
     return { launcher.launch(arrayOf("*/*")) }
 }
 
+private fun readPickedFile(context: android.content.Context, uri: Uri, maxBytes: Long): PickedFile {
+    val resolver = context.contentResolver
+    val bytes = resolver.openInputStream(uri)?.use { readLimited(it, maxBytes) }
+        ?: error("无法读取文件")
+    val name = resolver.query(
+        uri,
+        arrayOf(OpenableColumns.DISPLAY_NAME),
+        null,
+        null,
+        null,
+    )?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+    } ?: "file"
+    val mime = resolver.getType(uri)
+    return PickedFile(name, bytes, mime, uri.toString())
+}
+
+/** 通过 SAF 一次选择多个文件并读入内存（用于图片批量转换）；无需存储权限。 */
+@Composable
+fun rememberOpenFiles(
+    mimeTypes: Array<String> = arrayOf("*/*"),
+    onError: (Throwable) -> Unit = {},
+    maxBytes: Long = 64L * 1024 * 1024,
+    onPicked: (List<PickedFile>) -> Unit,
+): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) {
+            onPicked(emptyList())
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { uris.map { uri -> readPickedFile(context, uri, maxBytes) } }
+            }
+            result.onSuccess(onPicked).onFailure {
+                onError(it)
+                onPicked(emptyList())
+            }
+        }
+    }
+    return { launcher.launch(mimeTypes) }
+}
+
 private fun readLimited(input: InputStream, maxBytes: Long): ByteArray {
     val out = ByteArrayOutputStream()
     val buffer = ByteArray(64 * 1024)

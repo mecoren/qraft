@@ -94,6 +94,87 @@ object PngOptimizer {
         return out.toByteArray()
     }
 
+    /**
+     * 3-3-2 位均匀调色板量化；[dither] 为 true 时使用 Floyd–Steinberg 误差扩散，
+     * 保留透明通道。输入/输出均为 ARGB_8888 像素数组。
+     */
+    fun quantize(argb: IntArray, width: Int, height: Int, dither: Boolean = false): IntArray {
+        require(width > 0 && height > 0) { "图片尺寸无效" }
+        require(argb.size >= width * height) { "像素数量不足" }
+        val out = IntArray(width * height)
+        if (!dither) {
+            for (i in 0 until width * height) {
+                val c = argb[i]
+                val r = quantizeBits((c shr 16) and 0xFF, 3)
+                val g = quantizeBits((c shr 8) and 0xFF, 3)
+                val b = quantizeBits(c and 0xFF, 2)
+                out[i] = (c and -0x1000000) or (r shl 16) or (g shl 8) or b
+            }
+            return out
+        }
+        var curR = FloatArray(width + 2)
+        var curG = FloatArray(width + 2)
+        var curB = FloatArray(width + 2)
+        var nextR = FloatArray(width + 2)
+        var nextG = FloatArray(width + 2)
+        var nextB = FloatArray(width + 2)
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val c = argb[y * width + x]
+                val r = ((c shr 16) and 0xFF) + curR[x + 1]
+                val g = ((c shr 8) and 0xFF) + curG[x + 1]
+                val b = (c and 0xFF) + curB[x + 1]
+                val qr = quantizeBitsFloat(r, 3)
+                val qg = quantizeBitsFloat(g, 3)
+                val qb = quantizeBitsFloat(b, 2)
+                out[y * width + x] = (c and -0x1000000) or (qr shl 16) or (qg shl 8) or qb
+                val er = r - qr
+                val eg = g - qg
+                val eb = b - qb
+                curR[x + 2] += er * 7f / 16f
+                curG[x + 2] += eg * 7f / 16f
+                curB[x + 2] += eb * 7f / 16f
+                nextR[x] += er * 3f / 16f
+                nextG[x] += eg * 3f / 16f
+                nextB[x] += eb * 3f / 16f
+                nextR[x + 1] += er * 5f / 16f
+                nextG[x + 1] += eg * 5f / 16f
+                nextB[x + 1] += eb * 5f / 16f
+                nextR[x + 2] += er * 1f / 16f
+                nextG[x + 2] += eg * 1f / 16f
+                nextB[x + 2] += eb * 1f / 16f
+            }
+            val tr = curR
+            curR = nextR
+            nextR = tr
+            nextR.fill(0f)
+            val tg = curG
+            curG = nextG
+            nextG = tg
+            nextG.fill(0f)
+            val tb = curB
+            curB = nextB
+            nextB = tb
+            nextB.fill(0f)
+        }
+        return out
+    }
+
+    private fun quantizeBits(value: Int, bits: Int): Int {
+        val mask = (0xFF shl (8 - bits)) and 0xFF
+        val top = value and mask
+        var out = 0
+        var shift = 0
+        while (shift < 8) {
+            out = out or (top ushr shift)
+            shift += bits
+        }
+        return out and 0xFF
+    }
+
+    private fun quantizeBitsFloat(value: Float, bits: Int): Int =
+        quantizeBits(kotlin.math.round(value).toInt().coerceIn(0, 255), bits)
+
     private fun deflate(data: ByteArray, level: Int): ByteArray {
         val deflater = Deflater(level.coerceIn(1, 9))
         try {
