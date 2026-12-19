@@ -5,14 +5,14 @@
 唯一来源：`version.properties`
 
 ```properties
-versionName=1.4.0
-versionCode=5
+versionName=1.5.0
+versionCode=6
 ```
 
 改版本：
 
 ```bash
-bash scripts/bump-version.sh 1.4.0
+bash scripts/bump-version.sh 1.5.0
 ```
 
 脚本会校验新版本高于当前版本、递增 `versionCode`，并同步 `AppInfo.kt`（关于页展示与构建内常量）。
@@ -45,12 +45,14 @@ workflow 先 `base64 -d` 到临时文件再生成 `keystore.properties`，结束
 ## 3. 构建与门禁
 
 ```bash
-bash scripts/check.sh     # JDK 自动解析 + 单测 + Debug APK + TODO/FIXME 扫描 + 目录对标 + 脚本语法门禁
-bash scripts/changelog-section.sh 1.4.0 # 提取版本更新日志（缺失即失败）
-bash scripts/release.sh   # 单测 + Debug + Release APK/AAB + SHA256SUMS + RELEASE_NOTES + release-manifest + verify-release
-bash scripts/verify-release.sh release/v1.4.0   # 可单独复验版本/签名/体积/权限/清单
-bash scripts/check-parity.sh                    # 移动端/桌面端目录 id 与实现入口一致性
-bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / PSS 性能采样
+bash scripts/check.sh     # JDK 自动解析 + 单测 + Debug APK + TODO/FIXME 扫描 + 目录对标 + 对标报告 + 脚本语法门禁
+bash scripts/changelog-section.sh 1.5.0 # 提取版本更新日志（缺失即失败）
+bash scripts/release.sh   # 单测 + Debug + Release 通用/分 ABI APK/AAB + SHA256SUMS + RELEASE_NOTES + release-manifest + verify-release
+bash scripts/verify-release.sh release/v1.5.0   # 可单独复验版本/多 ABI/签名/体积/权限/清单
+bash scripts/check-parity.sh                    # 移动端/桌面端目录 id、UI 入口与能力矩阵一致性
+bash scripts/parity-report.sh                   # 生成常态化对标报告 docs/PARITY_REPORT.md（--check 校验是否过期）
+bash scripts/promote-release.sh --version 1.5.0 --stage internal   # 灰度/正式发布推进记录（rollout.json）
+bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / 温启动 / PSS 性能采样
 ```
 
 `scripts/gradle-env.sh` 会先验证 `JAVA_HOME` 是否 JDK 17+，不满足时自动回退到 PATH 上的 java；
@@ -58,25 +60,28 @@ bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / PSS
 
 产物落在 `release/v<version>/`：
 
-- `Qraft-<version>-universal.apk`：签名通用 APK，用于内测/侧载/灰度验证。
+- `Qraft-<version>-universal.apk`：签名通用 APK（含全 ABI），用于内测/侧载/灰度验证。
+- `Qraft-<version>-<abi>.apk`：按 ABI 拆分的精简 APK（`armeabi-v7a` / `arm64-v8a` / `x86` / `x86_64`）。
 - `Qraft-<version>.aab`：上架 Google Play 的 App Bundle。
-- `SHA256SUMS`：归档与分发校验。
+- `SHA256SUMS`：全部 APK/AAB 的归档与分发校验。
 - `RELEASE_NOTES.md`：从 `CHANGELOG.md` 提取的当前版本发布说明（缺失版本条目时 `release.sh` 直接失败）。
-- `release-manifest.json`：版本号/versionCode/commit/UTC 构建时间/产物大小与 SHA-256 的机器可读清单。
+- `release-manifest.json`：版本号/versionCode/commit/UTC 构建时间/产物大小与 SHA-256 的机器可读清单（含 `abiApks`）。
+- `rollout.json`：灰度推进/回滚记录（由 `scripts/promote-release.sh` 维护）。
 
 `verify-release.sh` 强制校验：
 
-1. `version.properties` ↔ `AppInfo.kt` ↔ APK badging 三者版本号/versionCode 一致。
+1. `version.properties` ↔ `AppInfo.kt` ↔ 通用/分 ABI APK badging 版本号/versionCode 一致。
 2. `CHANGELOG.md` 包含当前版本条目；当前版本发布目录必须含非空 `RELEASE_NOTES.md` 与 `release-manifest.json`。
-3. `SHA256SUMS` 校验通过，发布清单为合法 JSON 且 versionName/versionCode/产物名/字节数/SHA-256 全部对齐。
-4. Release APK 不可调试、无未登记权限（仅允许 AndroidX 自动添加的
-   `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`，无网络权限）。
-5. APK v2 签名校验通过。
-6. 体积预算：APK ≤ 10 MiB，AAB ≤ 12 MiB。
+3. `SHA256SUMS` 校验通过（覆盖通用 APK、4 个分 ABI APK 与 AAB），发布清单为合法 JSON 且 versionName/versionCode/
+   产物名/ABI/字节数/SHA-256 全部对齐。
+4. APK 不可调试、无未登记权限（仅允许 AndroidX 自动添加的
+   `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`，无网络权限），且分 ABI APK 只包含对应原生库、通用 APK 包含全部 ABI。
+5. 全部 APK v2 签名校验通过。
+6. 体积预算：通用 APK ≤ 10 MiB，分 ABI APK ≤ 8 MiB，AAB ≤ 12 MiB。
 
 验收清单：
 
-1. `testDebugUnitTest` 全绿（当前 111 项）。
+1. `testDebugUnitTest` 全绿（当前 123 项）。
 2. APK 安装后冷启动成功，首页、工具页、设置、深色模式、返回栈正常。
 3. 46 个工具按 `docs/PARITY.md` 抽检，关键路径可完成。
 4. `adb shell dumpsys package cn.wait.qraft.mobile | grep version` 与 `version.properties` 一致。
@@ -95,6 +100,18 @@ bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / PSS
 | 全量 | Production | 100% | 持续 | 无新增 P0/P1 |
 
 每阶段用 `release/v<version>/SHA256SUMS` 核对渠道产物；灰度期间保持上一版本 AAB 可回退。
+每次推进/回滚都落盘到 `release/v<version>/rollout.json`：
+
+```bash
+bash scripts/promote-release.sh --version 1.5.0 --stage internal     # 内测
+bash scripts/promote-release.sh --version 1.5.0 --stage closed       # 灰度 1（5%）
+bash scripts/promote-release.sh --version 1.5.0 --stage staged       # 灰度 2（20%）
+bash scripts/promote-release.sh --version 1.5.0 --stage production   # 全量（100%）
+bash scripts/promote-release.sh --version 1.5.0 --status             # 查看已记录阶段
+```
+
+脚本在推进前自动跑 `verify-release.sh`，强制 `internal → closed → staged → production` 顺序，
+记录 UTC 时间、commit、APK SHA-256、操作者与渠道比例；Play Console 侧仍需按上表人工操作分阶段发布。
 
 ## 5. 回滚预案
 
@@ -102,14 +119,17 @@ bash scripts/perf-sample.sh --serial <adb-serial> --rounds 3   # 冷启动 / PSS
 2. **回滚版本**：Release → “Roll back to previous release”，把线上版本回退到上一个 `versionCode`。
 3. **热修**：如已全量，新增 `versionCode+1` 的修复版；禁止重发同 versionCode。
 4. **证据留存**：保留 `release/v<bad>/SHA256SUMS`、`release-manifest.json`（含 commit 与构建时间）、
-   崩溃堆栈与复现步骤，24h 内完成事故记录。
+   崩溃堆栈与复现步骤，24h 内完成事故记录；并在 `rollout.json` 追加回滚记录：
+   `bash scripts/promote-release.sh --version <bad> --rollback --reason "…"`。
 5. **数据兼容**：`config` 与草稿都在 SharedPreferences，升级只做追加键；回滚不得删除旧键；
    1.1.0 起读取收藏/最近使用时会清洗未知或特殊 id，不清空合法旧数据。
 
 ## 6. 常态化对标
 
-- 每次发版前跑 `scripts/check.sh` 与 `scripts/release.sh`。
-- 对照 `docs/PARITY.md` 更新「已验证」列；新增工具必须同时更新桌面端 catalog id。
+- 每次发版前跑 `scripts/check.sh`（含 `check-parity.sh` 与 `parity-report.sh --check`）与 `scripts/release.sh`。
+- 对照 `docs/PARITY.md` 更新能力矩阵；新增工具必须同时更新桌面端 catalog id。
+- 常态化对标报告 `docs/PARITY_REPORT.md` 由 `scripts/parity-report.sh` 生成，包含目录一致性、能力矩阵 ✅/◐ 统计与保留差异、
+  单测规模、UI 依赖约束与发布产物清单；`check.sh` 会校验它未过期。
 - 每季度复跑 `docs/PERF.md` 的采样命令，与上一次中位数对比；有设备时用 `scripts/perf-sample.sh` 输出标准表。
 - 依赖升级前查询 Maven Central `maven-metadata.xml`（当前核对日期 2026-12-20：Miuix 0.9.5-rc06、
   SaltUI 3.1.0、Compose MP 1.13.0、Kotlin 2.5.0、AGP 9.3.1、BouncyCastle 1.87 均为最新稳定/候选版本）。

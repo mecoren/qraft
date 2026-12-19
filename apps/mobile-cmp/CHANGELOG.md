@@ -2,6 +2,30 @@
 
 遵循 Keep a Changelog，版本号与 `version.properties` 同步。
 
+## [1.5.0] - 2026-12-20
+
+在 1.4.0 基础上收口剩余工具能力、精修 UI 与启动路径，并完善多 ABI 打包、常态化对标报告与灰度/回滚机制。单元测试 111 → 123 项。
+
+### Added
+
+- 加密与认证：HMAC 新增 Base64 / Base64URL 输出（Hex 支持大写）；OTP 支持 SHA-1/SHA-256/SHA-512（RFC 6238 向量验证）；JWT 新增 HS384/HS512 与 RS256/384/512、ES256/384/512（PEM 密钥解析、ECDSA DER↔R‖S 转换）。
+- 正则测试：新增扩展模式 x（忽略字符类外空白与 `#` 注释）与 Kotlin / Java / JavaScript / Python 代码生成。
+- 编码与转换：HTML 编码新增「非 ASCII 转十六进制实体」档位；进制转换新增 8/16/32/64 位补码；时间戳时区选项扩至 17 项。
+- JSON / SQL：JSON 查询兼容省略 `$` 的 JMESPath 风格路径（如 `items[0].name`），并新增输入格式嗅探（JSON / NDJSON / XML / CSV / TSV / TOML / YAML 提示）；SQL 格式化新增标准 / MySQL / PostgreSQL 方言关键字集。
+- 文件与图片：文件夹分析器内容检索支持正则（非法正则明确报错）；PNG 量化新增 256 色（3-3-2）与 64 色（2-2-2）调色板档位；图片批量转换新增 ZIP 打包导出。
+- 发版与对标：新增 `scripts/parity-report.sh`（生成 `docs/PARITY_REPORT.md` 并接入 `check.sh` `--check`）、`scripts/promote-release.sh`（灰度/正式推进与回滚记录 `rollout.json`）；`release.sh` 产出通用 APK + 4 个分 ABI APK + AAB，`verify-release.sh` 校验多 ABI 原生库、签名、体积与清单；`perf-sample.sh` 增加温启动与冷启动中位数；CI 支持手动触发。
+
+### Changed
+
+- UI：`OptionChips` 由横向裁切滚动改为 `FlowRow` 自动换行，窄屏下配置选项全部可见；工具搜索索引改为首次搜索时惰性构建，降低冷启动主线程开销。
+- 版本升至 1.5.0，versionCode 6；单测 111 → 123 项；`docs/PARITY.md`、`docs/RELEASE.md`、`docs/PERF.md`、README 同步。
+
+### Known limitations
+
+- 仓库内无 Flutter 工程（无 `pubspec.yaml` / `*.dart`），无法进行 1:1 像素对照或同机 Flutter 性能 A/B；基线仍为桌面端目录与 Salt Player/SaltUI 设计语言。
+- 仅配置并验证 Android 目标（minSdk 24 / targetSdk 37）；iOS/桌面目标未在当前 Windows 环境构建。
+- 保留的工具差异见 `docs/PARITY.md`（PDF 表单/批注、Office 分页版式、Markdown Mermaid/KaTeX、YAML/TOML 完整 AST、PNG 与 pngquant 等价度、IP 归属地等）。
+
 ## [1.4.0] - 2026-12-20
 
 在 1.3.0 基础上继续对齐桌面端工具深度：补齐 JSON 修复与树视图、文本处理操作集、转换器选项、图片批量与 Markdown 文件流，并收口搜索性能与可访问性。单元测试 83 → 111 项。
