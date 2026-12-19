@@ -191,6 +191,25 @@ object TextCodec {
         }
     }
 
+    /** 整 URL 编码（encodeURI 语义）：保留 : / ? # & = @ 等结构字符，只编码不安全字符。 */
+    fun urlEncodeUri(text: String): String = buildString {
+        val keep = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789;,/?:@&=+\$-_.!~*'()#"
+        for (ch in text) {
+            if (ch in keep) {
+                append(ch)
+            } else {
+                val value = ch.code
+                if (value < 0x80) {
+                    append('%').append(value.toString(16).uppercase().padStart(2, '0'))
+                } else {
+                    ch.toString().encodeToByteArray().forEach { byte ->
+                        append('%').append((byte.toInt() and 0xFF).toString(16).uppercase().padStart(2, '0'))
+                    }
+                }
+            }
+        }
+    }
+
     fun urlDecode(text: String): String {
         val bytes = ArrayList<Byte>(text.length)
         var i = 0
@@ -223,12 +242,13 @@ object TextCodec {
 
     fun chinesePunctuationToEnglish(text: String): String {
         val map = mapOf(
-            '，' to ',', '。' to '.', '！' to '!', '？' to '?', '：' to ':',
-            '；' to ';', '“' to '"', '”' to '"', '‘' to '\'', '’' to '\'',
-            '（' to '(', '）' to ')', '【' to '[', '】' to ']', '《' to '<',
-            '》' to '>', '、' to ',', '～' to '~', '—' to '-', '…' to '.',
+            '，' to ",", '。' to ".", '、' to ",", '；' to ";", '：' to ":", '！' to "!", '？' to "?",
+            '（' to "(", '）' to ")", '【' to "[", '】' to "]", '「' to "[", '」' to "]",
+            '『' to "[", '』' to "]", '《' to "<", '》' to ">", '〈' to "<", '〉' to ">",
+            '“' to "\"", '”' to "\"", '‘' to "'", '’' to "'", '…' to "...", '—' to "-",
+            '·' to ".", '～' to "~", '\u3000' to " ",
         )
-        return buildString { for (c in text) append(map[c] ?: c) }
+        return buildString { for (c in text) append(map[c] ?: c.toString()) }
     }
 }
 
@@ -238,44 +258,218 @@ enum class TextOp(val zh: String, val en: String) {
     EscapeHtml("HTML 转义", "Escape HTML"),
     UnescapeHtml("HTML 反转义", "Unescape HTML"),
     UrlEncode("URL 编码", "URL encode"),
+    UrlEncodeUri("URL 整链编码", "URL encode URI"),
     UrlDecode("URL 解码", "URL decode"),
     UnicodeEncode("Unicode 转义", "Unicode escape"),
     UnicodeDecode("Unicode 还原", "Unicode unescape"),
     CollapseSpaces("合并空格", "Collapse spaces"),
+    StripWhitespace("删除全部空白", "Strip whitespace"),
     TrimLines("去除行首尾空白", "Trim lines"),
     RemoveEmptyLines("删除空行", "Remove empty lines"),
+    RemoveLineBreaks("移除换行", "Remove line breaks"),
+    ToCrlf("转换为 CRLF", "To CRLF"),
+    ToLf("转换为 LF", "To LF"),
     PunctuationToEnglish("中文标点转英文", "CJK punctuation to ASCII"),
     LowerCase("转小写", "Lowercase"),
     UpperCase("转大写", "Uppercase"),
-    TitleCase("首字母大写", "Title case"),
+    TitleCase("词首大写", "Capitalize words"),
+    SentenceCase("句首大写", "Capitalize sentences"),
+    SwapCase("大小写互换", "Swap case"),
+    ReverseText("反转文本", "Reverse text"),
     ReverseLines("行反转", "Reverse lines"),
     DeduplicateLines("行去重", "Deduplicate lines"),
+    RemoveConsecutiveDuplicates("相邻重复行去重", "Remove consecutive duplicates"),
     SortLinesAsc("行升序", "Sort lines A→Z"),
     SortLinesDesc("行降序", "Sort lines Z→A"),
+    NaturalSortLines("自然排序行", "Natural sort lines"),
+    ShuffleLines("行洗牌", "Shuffle lines"),
+    CamelCase("camelCase", "camelCase"),
+    PascalCase("PascalCase", "PascalCase"),
+    SnakeCase("snake_case", "snake_case"),
+    KebabCase("kebab-case", "kebab-case"),
+    ConstantCase("CONSTANT_CASE", "CONSTANT_CASE"),
+    FullWidthToAscii("全角转半角", "Full-width to ASCII"),
 }
 
-fun applyTextOp(input: String, op: TextOp, spaceAsPlus: Boolean = false): String = when (op) {
-    TextOp.EscapeJson -> TextCodec.jsonEscape(input)
-    TextOp.UnescapeJson -> TextCodec.jsonUnescape(input)
-    TextOp.EscapeHtml -> HtmlCodec.encode(input)
-    TextOp.UnescapeHtml -> HtmlCodec.decode(input)
-    TextOp.UrlEncode -> TextCodec.urlEncode(input, spaceAsPlus)
-    TextOp.UrlDecode -> TextCodec.urlDecode(input)
-    TextOp.UnicodeEncode -> TextCodec.unicodeEncode(input)
-    TextOp.UnicodeDecode -> TextCodec.unicodeDecode(input)
-    TextOp.CollapseSpaces -> input.replace(Regex("[ \\t]+"), " ").replace(Regex(" *\\n *"), "\n").trim()
-    TextOp.TrimLines -> input.lines().joinToString("\n") { it.trim() }
-    TextOp.RemoveEmptyLines -> input.lines().filter { it.isNotBlank() }.joinToString("\n")
-    TextOp.PunctuationToEnglish -> TextCodec.chinesePunctuationToEnglish(input)
-    TextOp.LowerCase -> input.lowercase()
-    TextOp.UpperCase -> input.uppercase()
-    TextOp.TitleCase -> input.split(Regex("(\\s+)")).joinToString(" ") { word ->
-        word.replaceFirstChar { it.uppercaseChar() }
+private data class LinesShape(val lines: List<String>, val endsWithNewline: Boolean)
+
+private fun splitLinesKeepShape(text: String): LinesShape {
+    if (text.isEmpty()) return LinesShape(emptyList(), false)
+    val lines = text.replace("\r\n", "\n").split('\n').toMutableList()
+    val ends = lines.isNotEmpty() && lines.last().isEmpty()
+    if (ends) lines.removeAt(lines.lastIndex)
+    return LinesShape(lines, ends)
+}
+
+private fun joinLinesKeepShape(lines: List<String>, endsWithNewline: Boolean): String =
+    if (endsWithNewline) lines.joinToString("\n") + "\n" else lines.joinToString("\n")
+
+private fun naturalTextCompare(a: String, b: String): Int {
+    val ca = Regex("\\d+").replace(a) { "\u0000${it.value}\u0000" }.split('\u0000')
+    val cb = Regex("\\d+").replace(b) { "\u0000${it.value}\u0000" }.split('\u0000')
+    val n = minOf(ca.size, cb.size)
+    for (i in 0 until n) {
+        val x = ca[i]
+        val y = cb[i]
+        if (x == y) continue
+        val xn = x.toLongOrNull()
+        val yn = y.toLongOrNull()
+        if (xn != null && yn != null) {
+            val cmp = xn.compareTo(yn)
+            if (cmp != 0) return cmp
+            val byLen = x.length.compareTo(y.length)
+            if (byLen != 0) return byLen
+        } else {
+            val cmp = x.compareTo(y)
+            if (cmp != 0) return cmp
+        }
     }
-    TextOp.ReverseLines -> input.lines().reversed().joinToString("\n")
-    TextOp.DeduplicateLines -> input.lines().distinct().joinToString("\n")
-    TextOp.SortLinesAsc -> input.lines().sorted().joinToString("\n")
-    TextOp.SortLinesDesc -> input.lines().sortedDescending().joinToString("\n")
+    return ca.size.compareTo(cb.size)
+}
+
+private fun capitalizeWord(word: String): String =
+    if (word.isEmpty()) word else word.first().uppercaseChar() + word.drop(1).lowercase()
+
+private fun splitNamingWords(text: String): List<String> = text
+    .split(Regex("[\\s_-]+"))
+    .flatMap { segment ->
+        segment
+            .replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
+            .replace(Regex("([A-Z]+)([A-Z][a-z0-9]+)"), "$1 $2")
+            .split(' ')
+    }
+    .filter { it.isNotEmpty() }
+
+private fun shuffleLines(input: String): String {
+    val shape = splitLinesKeepShape(input)
+    if (shape.lines.size <= 1) return input
+    val list = shape.lines.toMutableList()
+    var seed = 1125899906842597L
+    for (c in input) seed = 31 * seed + c.code
+    for (i in list.lastIndex downTo 1) {
+        seed = seed * 6364136223846793005L + 1442695040888963407L
+        val j = ((seed ushr 33).toInt() and Int.MAX_VALUE) % (i + 1)
+        val tmp = list[i]
+        list[i] = list[j]
+        list[j] = tmp
+    }
+    return joinLinesKeepShape(list, shape.endsWithNewline)
+}
+
+private fun removeConsecutiveDuplicateLines(input: String): String {
+    val shape = splitLinesKeepShape(input)
+    val out = shape.lines.filterIndexed { index, line -> index == 0 || line != shape.lines[index - 1] }
+    return joinLinesKeepShape(out, shape.endsWithNewline)
+}
+
+private fun uniqueLinesKeepShape(input: String): String {
+    val seen = mutableSetOf<String>()
+    val out = mutableListOf<String>()
+    for (line in input.split('\n')) {
+        val key = line.trim()
+        if (key.isEmpty()) {
+            out.add(line)
+            continue
+        }
+        if (seen.add(key)) out.add(line)
+    }
+    return out.joinToString("\n")
+}
+
+fun applyTextOp(input: String, op: TextOp, spaceAsPlus: Boolean = false): String {
+    val shape = splitLinesKeepShape(input)
+    return when (op) {
+        TextOp.EscapeJson -> TextCodec.jsonEscape(input)
+        TextOp.UnescapeJson -> TextCodec.jsonUnescape(input)
+        TextOp.EscapeHtml -> HtmlCodec.encode(input)
+        TextOp.UnescapeHtml -> HtmlCodec.decode(input)
+        TextOp.UrlEncode -> TextCodec.urlEncode(input, spaceAsPlus)
+        TextOp.UrlEncodeUri -> TextCodec.urlEncodeUri(input)
+        TextOp.UrlDecode -> TextCodec.urlDecode(input)
+        TextOp.UnicodeEncode -> TextCodec.unicodeEncode(input)
+        TextOp.UnicodeDecode -> TextCodec.unicodeDecode(input)
+        TextOp.CollapseSpaces -> input.replace(Regex("[ \\t]+"), " ").replace(Regex(" *\\n *"), "\n").trim()
+        TextOp.StripWhitespace -> input.filterNot { it.isWhitespace() }
+        TextOp.TrimLines -> joinLinesKeepShape(shape.lines.map { it.trim() }, shape.endsWithNewline)
+        TextOp.RemoveEmptyLines -> joinLinesKeepShape(shape.lines.filter { it.isNotBlank() }, shape.endsWithNewline)
+        TextOp.RemoveLineBreaks -> input.replace("\r\n", "\n").replace(Regex("\n+"), " ").trim()
+        TextOp.ToCrlf -> input.replace("\r\n", "\n").replace("\n", "\r\n")
+        TextOp.ToLf -> input.replace("\r\n", "\n")
+        TextOp.PunctuationToEnglish -> TextCodec.chinesePunctuationToEnglish(input)
+        TextOp.LowerCase -> input.lowercase()
+        TextOp.UpperCase -> input.uppercase()
+        TextOp.TitleCase -> Regex("\\b([a-z\\u00DF-\\u00FF]+)\\b").replace(input) { match ->
+            match.value.replaceFirstChar { it.uppercaseChar() }
+        }
+        TextOp.SentenceCase -> Regex("(^|[.!?。！？\\n]\\s*)([a-z\\u00DF-\\u00FF])").replace(input) { match ->
+            match.groupValues[1] + match.groupValues[2].uppercase()
+        }
+        TextOp.SwapCase -> buildString {
+            for (c in input) {
+                append(
+                    when {
+                        c.isUpperCase() -> c.lowercaseChar()
+                        c.isLowerCase() -> c.uppercaseChar()
+                        else -> c
+                    },
+                )
+            }
+        }
+        TextOp.ReverseText -> input.reversedCodePoints()
+        TextOp.ReverseLines -> joinLinesKeepShape(shape.lines.reversed(), shape.endsWithNewline)
+        TextOp.DeduplicateLines -> uniqueLinesKeepShape(input)
+        TextOp.RemoveConsecutiveDuplicates -> removeConsecutiveDuplicateLines(input)
+        TextOp.SortLinesAsc -> joinLinesKeepShape(shape.lines.sorted(), shape.endsWithNewline)
+        TextOp.SortLinesDesc -> joinLinesKeepShape(shape.lines.sortedDescending(), shape.endsWithNewline)
+        TextOp.NaturalSortLines -> joinLinesKeepShape(shape.lines.sortedWith(::naturalTextCompare), shape.endsWithNewline)
+        TextOp.ShuffleLines -> shuffleLines(input)
+        TextOp.CamelCase -> splitNamingWords(input).mapIndexed { index, word ->
+            if (index == 0) word.lowercase() else capitalizeWord(word)
+        }.joinToString("").ifEmpty { input }
+        TextOp.PascalCase -> splitNamingWords(input).joinToString("") { capitalizeWord(it) }.ifEmpty { input }
+        TextOp.SnakeCase -> splitNamingWords(input).joinToString("_") { it.lowercase() }.ifEmpty { input }
+        TextOp.KebabCase -> splitNamingWords(input).joinToString("-") { it.lowercase() }.ifEmpty { input }
+        TextOp.ConstantCase -> splitNamingWords(input).joinToString("_") { it.uppercase() }.ifEmpty { input }
+        TextOp.FullWidthToAscii -> buildString {
+            for (c in input) {
+                when (c.code) {
+                    in 0xFF01..0xFF5E -> append((c.code - 0xFEE0).toChar())
+                    0x3000 -> append(' ')
+                    else -> append(c)
+                }
+            }
+        }
+    }
+}
+
+private fun codePointAt(text: String, index: Int): Int {
+    val c = text[index]
+    return if (c.isHighSurrogate() && index + 1 < text.length && text[index + 1].isLowSurrogate()) {
+        0x10000 + ((c.code - 0xD800) shl 10) + (text[index + 1].code - 0xDC00)
+    } else {
+        c.code
+    }
+}
+
+private fun String.reversedCodePoints(): String {
+    val codePoints = ArrayList<Int>(length)
+    var i = 0
+    while (i < length) {
+        val cp = codePointAt(this, i)
+        codePoints.add(cp)
+        i += if (cp > 0xFFFF) 2 else 1
+    }
+    return buildString {
+        for (index in codePoints.lastIndex downTo 0) appendCodePoint(codePoints[index])
+    }
+}
+
+private fun StringBuilder.appendCodePoint(cp: Int) {
+    if (cp <= 0xFFFF) append(cp.toChar()) else {
+        val offset = cp - 0x10000
+        append((0xD800 + (offset shr 10)).toChar())
+        append((0xDC00 + (offset and 0x3FF)).toChar())
+    }
 }
 
 data class TextStats(
@@ -289,13 +483,21 @@ data class TextStats(
 )
 
 fun textStats(input: String): TextStats {
-    val chars = input.length
-    val noSpaces = input.count { !it.isWhitespace() }
+    if (input.isEmpty()) return TextStats(0, 0, 0, 0, 0, 0, 0)
+    var chars = 0
+    var noSpaces = 0
+    var index = 0
+    while (index < input.length) {
+        val cp = codePointAt(input, index)
+        chars++
+        if (!cp.toChar().isWhitespace()) noSpaces++
+        index += if (cp > 0xFFFF) 2 else 1
+    }
     val words = Regex("\\S+").findAll(input).count()
-    val lines = if (input.isEmpty()) 0 else input.lines().size
+    val lines = input.split('\n').size
     val bytes = input.encodeToByteArray().size
-    val sentences = Regex("[.!?。！？]+").findAll(input).count().coerceAtLeast(if (input.isBlank()) 0 else 1)
-    val paragraphs = input.split(Regex("\\n\\s*\\n")).count { it.isNotBlank() }
+    val sentences = Regex("[^.!?。！？]+[.!?。！？]+").findAll(input).count()
+    val paragraphs = input.split(Regex("\\n{2,}")).count { it.isNotBlank() }
     return TextStats(chars, noSpaces, words, lines, bytes, sentences, paragraphs)
 }
 
