@@ -585,10 +585,13 @@ fn config_row(
     };
     let mut caption = rune::text(label.to_string())
         .font(ui::small())
-        .color(theme.muted_foreground);
-    if let Some(hint) = hint {
-        caption = caption.help(hint.to_string());
-    }
+        .color(theme.muted_foreground)
+        .truncate();
+    caption = if let Some(hint) = hint {
+        caption.help(hint.to_string())
+    } else {
+        caption.help_when_truncated(label.to_string())
+    };
 
     let _ = app;
     row()
@@ -1693,7 +1696,8 @@ fn repair_report_bar(report: &str, theme: &Theme, lang: Lang) -> El {
                 .color(theme.muted_foreground)
                 .grow(1.0)
                 .min_w(0.0)
-                .truncate(),
+                .truncate()
+                .help_when_truncated(report.to_string()),
         )
         .child(
             rune::el()
@@ -1758,7 +1762,8 @@ fn batch_list(
                     .color(theme.foreground)
                     .grow(1.0)
                     .min_w(0.0)
-                    .truncate(),
+                    .truncate()
+                    .help_when_truncated(item.name.clone()),
             )
             .child(
                 rune::text(crate::tools::media::format_bytes(item.input_bytes))
@@ -1864,12 +1869,13 @@ fn drop_hint(state: &ToolState, theme: &Theme, lang: Lang, tool_id: &'static str
         .border_sides([1.0, 0.0, 0.0, 0.0], theme.input)
         .child(glyph(&icons::Upload, 12.0, theme.muted_foreground))
         .child(
-            rune::text(current)
+            rune::text(current.clone())
                 .font(ui::small())
                 .color(theme.muted_foreground)
                 .grow(1.0)
                 .min_w(0.0)
-                .truncate(),
+                .truncate()
+                .help_when_truncated(current),
         );
     if state.file.is_some() {
         hint = hint.child(icon_action(
@@ -1894,6 +1900,7 @@ fn compare_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
     for (index, tab) in state.compare_tabs.iter().enumerate() {
         let active = index == state.active_compare_tab;
         let title = tab.title.clone();
+        let title_hint = title.clone();
         let mut row_el = row()
             .key(format!("compare-tab-{index}"))
             .role("tab")
@@ -1916,7 +1923,8 @@ fn compare_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
                     } else {
                         theme.muted_foreground
                     })
-                    .truncate(),
+                    .truncate()
+                    .help_when_truncated(title_hint),
             );
         if state.compare_tabs.len() > 1 {
             row_el = row_el.child(
@@ -1930,6 +1938,7 @@ fn compare_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
                     .center()
                     .radius(3.0)
                     .hover(theme.foreground.alpha(0.08))
+                    .press(theme.foreground.alpha(0.14))
                     .on_press(move |app: &mut QraftApp| {
                         crate::tools::compare::close_tab(app, index);
                     })
@@ -1966,6 +1975,7 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
     for (index, doc) in state.docs.iter().enumerate() {
         let active = index == state.active_doc;
         let title = doc.title.clone();
+        let title_hint = title.clone();
         let mut tab = row()
             .key(format!("json-doc-{index}"))
             .role("tab")
@@ -1987,7 +1997,8 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
                     } else {
                         theme.muted_foreground
                     })
-                    .truncate(),
+                    .truncate()
+                    .help_when_truncated(title_hint),
             );
         if state.docs.len() > 1 {
             tab = tab.child(
@@ -2001,6 +2012,7 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
                     .center()
                     .radius(3.0)
                     .hover(theme.foreground.alpha(0.08))
+                    .press(theme.foreground.alpha(0.14))
                     .on_press(move |app: &mut QraftApp| {
                         if let Some(tool_id) = app.current_tool {
                             app.tool_state(tool_id).close_doc(index);
@@ -2035,7 +2047,7 @@ fn document_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
         .h(30.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.input)
-        .child(tabs)
+        .child(row().grow(1.0).min_w(0.0).scroll_x().child(tabs))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4201,7 +4213,8 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &rune::Cx<Qra
                         theme.muted_foreground
                     })
                     .grow(1.0)
-                    .truncate(),
+                    .truncate()
+                    .help_when_truncated(tab.name.clone()),
             );
         if dirty {
             list_row = list_row.child(rune::el().size(6.0, 6.0).radius(3.0).fill(theme.primary));
@@ -4329,7 +4342,7 @@ fn folder_section(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             })
             .child(glyph(icon, 12.0, theme.muted_foreground))
             .child(
-                rune::text(label)
+                rune::text(label.clone())
                     .font(ui::small())
                     .color(if active {
                         theme.foreground
@@ -4337,7 +4350,8 @@ fn folder_section(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                         theme.muted_foreground
                     })
                     .grow(1.0)
-                    .truncate(),
+                    .truncate()
+                    .help_when_truncated(label),
             );
         if active {
             tree_row = tree_row.fill(ui::active_fill(theme));
@@ -4356,6 +4370,7 @@ fn folder_section(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                     .center()
                     .radius(3.0)
                     .hover(theme.destructive.alpha(0.18))
+                    .press(theme.destructive.alpha(0.24))
                     .on_press(move |app: &mut QraftApp| {
                         crate::tools::editor::close_root(app, &close_path);
                     })

@@ -611,6 +611,7 @@ fn text_hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
         .color(foreground)
         .grow(1.0)
         .truncate()
+        .help_when_truncated(hit.label.clone())
         .spans(
             hit.highlight
                 .iter()
@@ -1061,6 +1062,8 @@ fn toggle_chip(
         })
         .cursor(rune::Cursor::Pointer)
         .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .on_press(action)
         .child(glyph(
             icon,
@@ -1121,6 +1124,8 @@ fn replace_file_button(tab_id: u64, theme: &Theme, lang: Lang) -> El {
         .fill(theme.muted)
         .cursor(rune::Cursor::Pointer)
         .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .on_press(move |app: &mut QraftApp| {
             let count = replace_in_tab(app, tab_id);
             app.notify(
@@ -1161,6 +1166,8 @@ fn pager_button(
         button = button
             .cursor(rune::Cursor::Pointer)
             .hover(ui::hover_fill(theme))
+            .press(ui::press_fill(theme))
+            .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
             .on_press(action);
     } else {
         button = button.opacity(0.4);
