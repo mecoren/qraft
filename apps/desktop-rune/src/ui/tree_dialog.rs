@@ -90,12 +90,16 @@ fn prompt_modal(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
                     bi(lang, "取消", "Cancel"),
                     theme.muted,
                     theme.foreground,
+                    ui::hover_fill(theme),
+                    ui::press_fill(theme),
                     |app: &mut QraftApp| crate::tools::editor::cancel_prompt(app),
                 ))
                 .child(button(
                     confirm,
                     theme.primary,
                     theme.primary_foreground,
+                    theme.primary.alpha(0.88),
+                    theme.primary.alpha(0.78),
                     |app: &mut QraftApp| crate::tools::editor::confirm_prompt(app),
                 )),
         ),
@@ -157,12 +161,16 @@ fn delete_modal(theme: &Theme, path: &std::path::Path, lang: Lang) -> El {
                     bi(lang, "取消", "Cancel"),
                     theme.muted,
                     theme.foreground,
+                    ui::hover_fill(theme),
+                    ui::press_fill(theme),
                     |app: &mut QraftApp| crate::tools::editor::cancel_delete(app),
                 ))
                 .child(button(
                     bi(lang, "删除", "Delete"),
                     theme.destructive,
                     theme.primary_foreground,
+                    theme.destructive.alpha(0.88),
+                    theme.destructive.alpha(0.78),
                     |app: &mut QraftApp| crate::tools::editor::confirm_delete(app),
                 )),
         );
@@ -173,6 +181,8 @@ fn button(
     label: &'static str,
     fill: rune::Color,
     foreground: rune::Color,
+    hover: rune::Color,
+    press: rune::Color,
     on_press: impl Fn(&mut QraftApp) + 'static,
 ) -> El {
     row()
@@ -187,6 +197,9 @@ fn button(
         .radius(6.0)
         .fill(fill)
         .cursor(rune::Cursor::Pointer)
+        .hover(hover)
+        .press(press)
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .child(
             rune::text(label.to_string())
                 .font(ui::small_medium())
@@ -254,6 +267,7 @@ fn modal_surface(theme: &Theme, title: String, body: El, lang: Lang) -> El {
                         .center()
                         .radius(6.0)
                         .hover(theme.foreground.alpha(0.08))
+                        .press(theme.foreground.alpha(0.14))
                         .on_press(|app: &mut QraftApp| {
                             crate::tools::editor::cancel_prompt(app);
                             crate::tools::editor::cancel_delete(app);

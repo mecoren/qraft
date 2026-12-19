@@ -31,8 +31,9 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
         .center()
         .radius(6.0)
         .fill(theme.muted)
-        .hover(theme.muted.alpha(0.8))
-        .press(theme.muted.alpha(0.65))
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(bi(lang, "取消", "Cancel"))
@@ -53,6 +54,7 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
         .fill(theme.destructive.alpha(0.12))
         .hover(theme.destructive.alpha(0.2))
         .press(theme.destructive.alpha(0.28))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(bi(lang, "不保存", "Don't save"))
@@ -73,6 +75,7 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
         .fill(theme.primary)
         .hover(theme.primary.alpha(0.88))
         .press(theme.primary.alpha(0.78))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(bi(lang, "保存并关闭", "Save and close"))
@@ -187,6 +190,7 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit, lang: Lang) -> Option<E
                         .center()
                         .radius(6.0)
                         .hover(theme.foreground.alpha(0.08))
+                        .press(theme.foreground.alpha(0.14))
                         .on_press(|app: &mut QraftApp| crate::tools::editor::cancel_close(app))
                         .child(glyph(&icons::X, 13.0, theme.muted_foreground)),
                 ),
@@ -243,8 +247,9 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         .center()
         .radius(6.0)
         .fill(theme.muted)
-        .hover(theme.muted.alpha(0.8))
-        .press(theme.muted.alpha(0.65))
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(bi(lang, "取消", "Cancel"))
@@ -265,6 +270,7 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         .fill(theme.destructive.alpha(0.12))
         .hover(theme.destructive.alpha(0.2))
         .press(theme.destructive.alpha(0.28))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(bi(lang, "不保存", "Don't save"))
@@ -285,6 +291,7 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
         .fill(theme.primary)
         .hover(theme.primary.alpha(0.88))
         .press(theme.primary.alpha(0.78))
+        .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .cursor(rune::Cursor::Pointer)
         .child(
             rune::text(bi(lang, "保存并关闭", "Save and close"))
@@ -399,6 +406,7 @@ fn markdown_close(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
                         .center()
                         .radius(6.0)
                         .hover(theme.foreground.alpha(0.08))
+                        .press(theme.foreground.alpha(0.14))
                         .on_press(|app: &mut QraftApp| {
                             crate::tools::documents::cancel_markdown_close(app);
                         })

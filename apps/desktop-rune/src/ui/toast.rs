@@ -35,6 +35,8 @@ pub fn render(app: &QraftApp, theme: &Theme, _kit: &Kit) -> El {
         let id = toast.id;
         let card = row()
             .key(format!("toast-{id}"))
+            .role("status")
+            .label(format!("{}: {}", toast.title, toast.body))
             .w(340.0)
             .max_w(340.0)
             .items_start()
