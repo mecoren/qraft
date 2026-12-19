@@ -25,9 +25,9 @@
 | 批次 | 范围 | 主要改动 | 验收 | 状态 |
 | --- | --- | --- | --- | --- |
 | 1 | 第 47 轮批次 4 | `editor_large.rs` 动作按钮 hover/press/motion/禁用态与稳定 key；搜索区分大小写反馈；搜索提交空查询/运行中禁用；命中列表统一滚动条、行 hover/press 与截断提示；底部跳转输入/按钮同中心线；大文件行 hover/press 主题化；`app_tests` 新增交互/布局断言 | `check.sh` 527 passed；`editor-large` 1200×800 与 900×640 截图非空核对 | 完成 |
-| 2 | 第 48 轮快照升级 | 快照切到 `30689d802e`；`aat` / `autohint` / `tt-hinting` 保持上游默认文本渲染；同步 `Cargo.lock`、`fetch-rune-snapshot.sh` 与 README 指纹 | `cargo check --all-targets` 通过；`fetch-rune-snapshot.sh --check` commit/lock sha 一致 | 进行中 |
-| 3 | 参考项目审计与低风险优化 | 审计 CodeNomad / darkline / opencode 的 rune 特性裁剪、动效/减少动效、虚拟化、焦点与键盘规则；仅落地与现状一致或有明确收益的项 | 审计结论写入验收记录；改动经 `check.sh` 与截图验证 | 待执行 |
-| 4 | 第 47 轮批次 5 / 收尾验证 | 全量 `check.sh` ×2、parity `--release`、52 场景截图；回填 README / 验收文档 / 账本；合并推送 | 全部门禁退出 0；工作区干净；`main == origin/main` | 待执行 |
+| 2 | 第 48 轮快照升级 | 快照切到 `30689d802e`；`aat` / `autohint` / `tt-hinting` 保持上游默认文本渲染；同步 `Cargo.lock`、`fetch-rune-snapshot.sh` 与 README 指纹 | `cargo check --all-targets` 通过；`fetch-rune-snapshot.sh --check` commit/lock sha 一致；`check.sh` 527 passed | 完成 |
+| 3 | 参考项目审计与低风险优化 | 审计 CodeNomad / darkline / opencode 的 rune 特性裁剪、动效/减少动效、虚拟化、焦点与键盘规则；落地并行测试目录隔离（`thread_local!`）与 900×640 编辑器卡片横向溢出修复 | 审计结论写入验收记录；`check.sh` ×2 529 passed；`editor-large` 900×640 截图核对 | 完成 |
+| 4 | 第 47 轮批次 5 / 收尾验证 | 全量 `check.sh` ×2、parity `--release`、52 场景 + 24 窄宽截图；回填 README / 验收文档 / 账本；合并推送 | 全部门禁退出 0；工作区干净；`main == origin/main`；验收记录见 `42-round47-48-verification.md` | 完成 |
 
 ## 边界（不做）
 
