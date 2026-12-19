@@ -22,15 +22,18 @@ members = ["."]
 
 [dependencies]
 # Rune is pre-release: the workspace keeps one pinned local snapshot (upstream dev
-# e3e36f92). 关闭默认特性里的 embedded-fonts（Inter 三档约 1.25 MB）：本壳在启动时
+# 30689d802e). 关闭默认特性里的 embedded-fonts（Inter 三档约 1.25 MB）：本壳在启动时
 # 注入系统字体栈（Segoe UI Variable Text / Microsoft YaHei UI / Cascadia Code），
 # 不依赖内嵌回退字体。其余默认特性按实际使用裁剪：不启用媒体/视频播放、PDF 预览、
 # 拼写检查与 web-browser（本壳自行解码图片与 PDF，编辑器不经 rune-spell）；
+# aat / autohint / tt-hinting 保持上游默认文本塑形与 hinting 质量；
 # retained-paint / partial-damage 保留上游默认的跨帧复用与局部重绘优化；
 # devtools/headless 由本包 tooling 特性在开发构建启用。
 rune = { path = "../../../.refs/rune/crates/rune", default-features = false, features = [
+    "aat",
     "a11y-tree",
     "accessibility",
+    "autohint",
     "bmp",
     "cpu-boot",
     "dbus",
@@ -52,6 +55,7 @@ rune = { path = "../../../.refs/rune/crates/rune", default-features = false, fea
     "svg-raster",
     "text-edit",
     "text-full",
+    "tt-hinting",
     "wayland-csd-frame",
     "wayland-csd-title",
     "webp",
