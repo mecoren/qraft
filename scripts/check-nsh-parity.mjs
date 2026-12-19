@@ -505,9 +505,15 @@ check('N10 全量对齐与壳层增强', () => {
   if (!sbom.includes('CycloneDX') || !sbom.includes('qraft:nsh-version')) throw new Error('nsh-sbom.mjs 不完整');
   const pkg = read('apps/desktop-nsh/scripts/package-windows.mjs');
   if (!pkg.includes('nsh-sbom.mjs')) throw new Error('package-windows.mjs 未生成 SBOM');
+  if (!pkg.includes('update-manifest') || !pkg.includes("'latest.json'")) {
+    throw new Error('package-windows.mjs 未生成 nsh/updater latest.json');
+  }
   const assets = read('scripts/check-nsh-release-assets.mjs');
   if (!assets.includes('qraft-nsh-sbom.cdx.json')) throw new Error('资产校验未覆盖 SBOM');
-  return '46 工具全专用视图 + RichEditor WYSIWYG/DiffView + 大文件/历史/目录树/拖拽/菜单 + nsh/updater + 虚拟历史/流式分析/批量另存 + 5 色板 + SBOM';
+  if (!assets.includes('latest.json')) throw new Error('资产校验未覆盖 nsh/updater latest.json');
+  const releaseFlow = read('.github/workflows/release-nsh.yml');
+  if (!releaseFlow.includes('RELEASE_BASE_URL')) throw new Error('release-nsh.yml 未传 RELEASE_BASE_URL');
+  return '46 工具全专用视图 + RichEditor WYSIWYG/DiffView + 大文件/历史/目录树/拖拽/菜单 + nsh/updater + 虚拟历史/流式分析/批量另存 + 5 色板 + SBOM/latest.json';
 });
 
 check('发版脚本接线', () => {
