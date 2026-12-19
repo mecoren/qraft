@@ -534,6 +534,73 @@ fn snapshot_before_overwrite(path: &str) {
     let _ = history_store().snapshot_before_write(path, now_ms);
 }
 
+/* ------------------------------- 文件树操作 ------------------------------- */
+
+fn read_dir_entries(path: &str) -> Result<Vec<Value>, String> {
+    let mut entries: Vec<(bool, String, String)> = Vec::new();
+    for entry in std::fs::read_dir(path).map_err(|error| format!("读取目录失败: {error}"))? {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let entry_path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+        entries.push((is_dir, name, entry_path.display().to_string()));
+    }
+    entries.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+    });
+    Ok(entries
+        .into_iter()
+        .map(|(is_dir, name, path)| json!({"name": name, "path": path, "isDir": is_dir}))
+        .collect())
+}
+
+fn create_entry(path: &str, kind: &str) -> Result<String, String> {
+    let target = Path::new(path);
+    if target.exists() {
+        return Err("同名文件或文件夹已存在".to_owned());
+    }
+    if kind == "dir" {
+        std::fs::create_dir_all(target).map_err(|error| format!("创建文件夹失败: {error}"))?;
+    } else {
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| format!("创建目录失败: {error}"))?;
+        }
+        std::fs::File::create(target).map_err(|error| format!("创建文件失败: {error}"))?;
+    }
+    Ok(target.display().to_string())
+}
+
+fn rename_entry(path: &str, new_name: &str) -> Result<String, String> {
+    let name = new_name.trim();
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+        return Err("文件名无效".to_owned());
+    }
+    let source = Path::new(path);
+    let parent = source
+        .parent()
+        .ok_or_else(|| "无法重命名根目录".to_owned())?;
+    let target = parent.join(name);
+    if target.exists() {
+        return Err("同名文件或文件夹已存在".to_owned());
+    }
+    std::fs::rename(source, &target).map_err(|error| format!("重命名失败: {error}"))?;
+    Ok(target.display().to_string())
+}
+
+fn delete_entry(path: &str) -> Result<(), String> {
+    let target = Path::new(path);
+    let metadata = std::fs::metadata(target).map_err(|error| format!("读取目标失败: {error}"))?;
+    if metadata.is_dir() {
+        std::fs::remove_dir_all(target).map_err(|error| format!("删除文件夹失败: {error}"))?;
+    } else {
+        std::fs::remove_file(target).map_err(|error| format!("删除文件失败: {error}"))?;
+    }
+    Ok(())
+}
+
 /// 异步路由入口：全部跨端请求走 JSON 字符串，返回值同样为 JSON。
 ///
 /// # Errors
@@ -713,6 +780,41 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
                 .map_err(|error| format!("清空历史快照失败: {error}"))?;
             Ok("{}".to_owned())
         }
+        "files.read_dir" => {
+            let entries = read_dir_entries(body_str(&body_value, "path"))?;
+            Ok(Value::Array(entries).to_string())
+        }
+        "files.create_entry" => {
+            let path = create_entry(body_str(&body_value, "path"), body_str(&body_value, "kind"))?;
+            Ok(json_string(&path))
+        }
+        "files.rename_entry" => {
+            let path = rename_entry(
+                body_str(&body_value, "path"),
+                body_str(&body_value, "newName"),
+            )?;
+            Ok(json_string(&path))
+        }
+        "files.delete_entry" => {
+            delete_entry(body_str(&body_value, "path"))?;
+            Ok("{}".to_owned())
+        }
+        "files.reveal_entry" => {
+            let path = body_str(&body_value, "path");
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt as _;
+                let _ = std::process::Command::new("explorer")
+                    .arg(format!("/select,{path}"))
+                    .creation_flags(0x0800_0000)
+                    .spawn();
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = path;
+            }
+            Ok("{}".to_owned())
+        }
         "large_file.info" => {
             let path = body_str(&body_value, "path").to_owned();
             let scan_id = body_str(&body_value, "scanId").to_owned();
@@ -767,8 +869,8 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
                 .get("caseSensitive")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let max_hits = usize::try_from(body_u64(&body_value, "maxHits").clamp(1, 1000))
-                .unwrap_or(100);
+            let max_hits =
+                usize::try_from(body_u64(&body_value, "maxHits").clamp(1, 1000)).unwrap_or(100);
             let scan_id = body_str(&body_value, "scanId").to_owned();
             let task = register_large_task(&scan_id);
             let worker = task.clone();
@@ -1236,5 +1338,53 @@ mod tests {
         let error = futures::executor::block_on(request("nope".to_owned(), "{}".to_owned()))
             .expect_err("unknown route");
         assert!(error.contains("未知路由"));
+    }
+
+    #[test]
+    fn folder_operations_roundtrip() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = dir.path().display().to_string();
+        let file = create_entry(&format!("{base}/a.txt"), "file").expect("create file");
+        let folder = create_entry(&format!("{base}/sub"), "dir").expect("create dir");
+        let entries = read_dir_entries(&base).expect("read dir");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["isDir"], true);
+        assert_eq!(entries[1]["name"], "a.txt");
+        let renamed = rename_entry(&file, "b.txt").expect("rename");
+        assert!(renamed.ends_with("b.txt"));
+        assert!(rename_entry(&renamed, "../escape").is_err());
+        delete_entry(&renamed).expect("delete file");
+        delete_entry(&folder).expect("delete dir");
+        assert!(read_dir_entries(&base).expect("read dir").is_empty());
+    }
+
+    #[test]
+    fn large_file_helpers_work_on_temp_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("sample.txt");
+        std::fs::write(&path, "one\ntwo\nthree\n").expect("write");
+        let info = large_file::scan_large_file(
+            &path.display().to_string(),
+            &|_, _| {},
+            &CancellationToken::new(),
+        )
+        .expect("scan");
+        assert_eq!(info.line_count, 3);
+        let window =
+            large_file::read_file_lines(&path.display().to_string(), Some("utf-8"), 0, 1, 2, 2)
+                .expect("window");
+        assert_eq!(window.start_line, 2);
+        assert_eq!(window.lines, vec!["two".to_owned(), "three".to_owned()]);
+        let found = large_file::search_large_file(
+            &path.display().to_string(),
+            "TWO",
+            false,
+            10,
+            &|_, _| {},
+            &CancellationToken::new(),
+        )
+        .expect("search");
+        assert_eq!(found.hits.len(), 1);
+        assert_eq!(found.hits[0].line, 2);
     }
 }
