@@ -45,11 +45,31 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
     let mut list = col().w_full().gap(1.0).py(4.0);
     if hits.is_empty() {
         list = list.child(
-            col().w_full().h(140.0).center().child(
-                rune::text(bi(lang, "没有匹配的命令", "No matching commands"))
-                    .font(ui::body())
+            col()
+                .w_full()
+                .h(160.0)
+                .items_center()
+                .justify_center()
+                .gap(6.0)
+                .child(crate::ui::glyph(
+                    &crate::catalog::icons::Search,
+                    20.0,
+                    theme.ink_3,
+                ))
+                .child(
+                    rune::text(bi(lang, "没有匹配的命令", "No matching commands"))
+                        .font(ui::body_medium())
+                        .color(theme.foreground),
+                )
+                .child(
+                    rune::text(bi(
+                        lang,
+                        "试试工具名、动作或关键词",
+                        "Try a tool name, action or keyword",
+                    ))
+                    .font(ui::small())
                     .color(theme.muted_foreground),
-            ),
+                ),
         );
     } else {
         let mut current: Option<HitKind> = None;
@@ -143,9 +163,9 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .child(rune::el().grow(1.0))
                 .child(
                     rune::text(if lang.is_zh() {
-                        format!("{} 条结果", crate::catalog::TOOL_COUNT)
+                        format!("{} 条结果", hits.len())
                     } else {
-                        format!("{} results", crate::catalog::TOOL_COUNT)
+                        format!("{} results", hits.len())
                     })
                     .font(ui::small())
                     .color(theme.muted_foreground),

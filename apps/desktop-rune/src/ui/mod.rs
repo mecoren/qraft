@@ -110,6 +110,28 @@ pub fn glyph(icon: &'static Icon, size: f32, color: Color) -> El {
     rune::icon(icon, size).color(color)
 }
 
+/// 页面头部：32px 图标盒 + 26pt 页标题 + 一行副标题（历史 / 扩展等独立页面共用）。
+pub fn page_header(icon: &'static Icon, title: &str, subtitle: &str, theme: &Theme) -> El {
+    rune::row()
+        .items_center()
+        .gap(12.0)
+        .child(icon_box(icon, 32.0, 16.0, theme.surface_2, theme.ink_2))
+        .child(
+            rune::col()
+                .gap(2.0)
+                .child(
+                    rune::text(title.to_string())
+                        .font(hero())
+                        .color(theme.foreground),
+                )
+                .child(
+                    rune::text(subtitle.to_string())
+                        .font(body())
+                        .color(theme.muted_foreground),
+                ),
+        )
+}
+
 /// 图标盒（32/36 尺寸，圆角，淡色底）。
 pub fn icon_box(icon: &'static Icon, size: f32, glyph_size: f32, bg: Color, fg: Color) -> El {
     rune::el()
@@ -152,9 +174,21 @@ pub fn keycap(label: &str, theme: &Theme) -> El {
         )
 }
 
-/// 工具/页面是否处于激活态的高亮底色。
-pub fn active_fill(_theme: &Theme) -> Color {
-    Color::WHITE.alpha(0.08)
+/// 列表/按钮的 hover 填充：取主题 hover token（亮暗自动反转，避免亮色下硬编码白色失效）。
+pub fn hover_fill(theme: &Theme) -> Color {
+    theme.accent
+}
+
+/// 列表/按钮的按压填充：亮色用墨色、暗色用白色，强度略高于 hover。
+pub fn press_fill(theme: &Theme) -> Color {
+    theme
+        .foreground
+        .alpha(if theme.light { 0.10 } else { 0.12 })
+}
+
+/// 激活/选中行的高亮底色：与侧栏选中态同源（亮色 8% 墨色、暗色 8% 白色）。
+pub fn active_fill(theme: &Theme) -> Color {
+    theme.sidebar_accent
 }
 
 /// 统一滚动条：Qraft CSS 口径（10px 槽 / 6px 拇指 / 2px 透明边框 / 最短 28px），
@@ -170,14 +204,14 @@ pub fn scroll_style(kit: &rune_kit::Kit, theme: &Theme) -> rune_kit::ScrollBarSt
         .thumb_press(theme.foreground.alpha(0.27))
 }
 
-/// 统一的浮层遮罩。
-pub fn scrim(_theme: &Theme) -> Color {
-    Color::BLACK.alpha(0.45)
+/// 统一的浮层遮罩：亮色 28% / 暗色 45%，与主题 kit 的 scrim 同口径。
+pub fn scrim(theme: &Theme) -> Color {
+    Color::BLACK.alpha(if theme.light { 0.28 } else { 0.45 })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::scroll_style;
+    use super::{active_fill, hover_fill, press_fill, scroll_style};
     use crate::theme::{PaletteId, Theme};
 
     #[test]
@@ -186,5 +220,21 @@ mod tests {
         let style = scroll_style(&theme.kit(), &theme);
         // Qraft globals.css: 10px strip, 6px thumb (2px clear border), 28px minimum.
         assert_eq!(style.strip(), 10.0);
+    }
+
+    #[test]
+    fn interaction_fills_follow_theme_in_light_and_dark() {
+        let light = Theme::build(PaletteId::Daylight, false, None);
+        let dark = Theme::build(PaletteId::Obsidian, true, None);
+        assert_eq!(hover_fill(&light), light.accent);
+        assert_eq!(active_fill(&light), light.sidebar_accent);
+        assert_eq!(active_fill(&dark), dark.sidebar_accent);
+        // Light active fill must not be the old hard-coded white overlay.
+        assert_ne!(
+            active_fill(&light),
+            rune::Color::WHITE.alpha(0.08),
+            "light active row should use theme ink, not white fill"
+        );
+        assert_ne!(press_fill(&light), press_fill(&dark));
     }
 }

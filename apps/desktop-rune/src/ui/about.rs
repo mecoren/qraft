@@ -76,7 +76,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                     }),
             );
         if active {
-            item = item.fill(theme.secondary);
+            item = item.fill(ui::active_fill(theme));
         } else {
             item = ui::interactive_row(item, theme, 6.0);
         }
@@ -109,7 +109,7 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             row()
                 .items_center()
                 .gap(8.0)
-                .child(glyph(&icons::GripHorizontal, 16.0, theme.muted_foreground))
+                .child(glyph(&icons::Info, 16.0, theme.muted_foreground))
                 .child(
                     rune::text(bi(lang, "关于", "About"))
                         .font(ui::title())
@@ -127,8 +127,8 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
                 .size(26.0, 26.0)
                 .center()
                 .radius(6.0)
-                .hover(theme.foreground.alpha(0.05))
-                .press(theme.foreground.alpha(0.08))
+                .hover(ui::hover_fill(theme))
+                .press(ui::press_fill(theme))
                 .help(bi(lang, "关闭", "Close"))
                 .on_press(|app: &mut QraftApp| app.close_overlay())
                 .child(glyph(&icons::X, 14.0, theme.muted_foreground)),
@@ -357,7 +357,7 @@ fn file_assoc_block(theme: &Theme, lang: crate::i18n::Lang) -> El {
                         .fill(theme.muted)
                         .border(1.0, theme.border)
                         .hover(theme.foreground.alpha(0.05))
-                        .press(theme.foreground.alpha(0.08))
+                        .press(ui::press_fill(theme))
                         .cursor(rune::Cursor::Pointer)
                         .child(
                             rune::text(label)

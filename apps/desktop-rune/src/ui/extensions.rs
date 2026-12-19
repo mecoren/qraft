@@ -97,37 +97,16 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             .wrap(),
         );
 
-    let header = row()
-        .w_full()
-        .items_center()
-        .gap(12.0)
-        .child(
-            rune::el()
-                .size(32.0, 32.0)
-                .radius(7.0)
-                .center()
-                .fill(theme.surface_2)
-                .border(1.0, theme.border)
-                .child(glyph(&icons::Puzzle, 16.0, theme.ink_2)),
-        )
-        .child(
-            col()
-                .gap(2.0)
-                .child(
-                    rune::text(bi(lang, "管理扩展", "Manage extensions"))
-                        .font(ui::hero())
-                        .color(theme.foreground),
-                )
-                .child(
-                    rune::text(bi(
-                        lang,
-                        "在 Qraft 中添加和管理第三方扩展",
-                        "Add and manage third-party extensions in Qraft",
-                    ))
-                    .font(ui::body())
-                    .color(theme.muted_foreground),
-                ),
-        );
+    let header = ui::page_header(
+        &icons::Puzzle,
+        bi(lang, "管理扩展", "Manage extensions"),
+        bi(
+            lang,
+            "在 Qraft 中添加和管理第三方扩展",
+            "Add and manage third-party extensions in Qraft",
+        ),
+        theme,
+    );
 
     col()
         .key("extensions-page")

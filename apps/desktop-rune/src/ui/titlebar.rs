@@ -78,7 +78,8 @@ pub fn render(
             .size(26.0, 24.0)
             .center()
             .radius(6.0)
-            .hover(theme.foreground.alpha(0.05))
+            .hover(ui::hover_fill(theme))
+            .press(ui::press_fill(theme))
             .on_press(|app: &mut QraftApp| {
                 if let Some(tool_id) = app.current_tool {
                     app.open_popout(tool_id);
@@ -102,8 +103,8 @@ pub fn render(
         .pr(8.0)
         .child(brand);
     if show_menus {
-        let trigger = |key: &'static str, label: &'static str, menu: TitlebarMenu| {
-            row()
+        let trigger = |key: &'static str, label: &'static str, menu: TitlebarMenu, active: bool| {
+            let mut trigger = row()
                 .key(key)
                 .role("button")
                 .label(label)
@@ -114,7 +115,8 @@ pub fn render(
                 .center()
                 .radius(6.0)
                 .cursor(rune::Cursor::Pointer)
-                .hover(theme.foreground.alpha(0.05))
+                .hover(ui::hover_fill(theme))
+                .press(ui::press_fill(theme))
                 .on_press(move |app: &mut QraftApp| {
                     app.titlebar_menu = if app.titlebar_menu == Some(menu) {
                         None
@@ -125,8 +127,16 @@ pub fn render(
                 .child(
                     rune::text(label.to_string())
                         .font(ui::label())
-                        .color(theme.muted_foreground),
-                )
+                        .color(if active {
+                            theme.foreground
+                        } else {
+                            theme.muted_foreground
+                        }),
+                );
+            if active {
+                trigger = trigger.fill(ui::active_fill(theme));
+            }
+            trigger
         };
         if app.current_tool == Some("markdown_editor") {
             let menu = markdown_file_menu(app, lang);
@@ -135,6 +145,7 @@ pub fn render(
                     "titlebar-menu-file",
                     bi(lang, "文件", "File"),
                     TitlebarMenu::File,
+                    app.titlebar_menu == Some(TitlebarMenu::File),
                 ))
                 .build(kit, layers),
             );
@@ -145,6 +156,7 @@ pub fn render(
                     "titlebar-menu-file",
                     bi(lang, "文件", "File"),
                     TitlebarMenu::File,
+                    app.titlebar_menu == Some(TitlebarMenu::File),
                 ))
                 .build(kit, layers),
             );
@@ -154,6 +166,7 @@ pub fn render(
                     "titlebar-menu-view",
                     bi(lang, "视图", "View"),
                     TitlebarMenu::View,
+                    app.titlebar_menu == Some(TitlebarMenu::View),
                 ))
                 .build(kit, layers),
             );

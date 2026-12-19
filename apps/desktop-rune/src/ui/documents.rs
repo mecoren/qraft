@@ -2263,7 +2263,7 @@ fn markdown_tabs_strip(state: &ToolState, theme: &Theme, lang: Lang) -> El {
         node = if is_active {
             node.fill(theme.card)
         } else {
-            node.hover(theme.foreground.alpha(0.04))
+            node.hover(ui::hover_fill(theme))
         };
         tabs = tabs.child(
             node.on_middle_press(move |app: &mut QraftApp, _tx: &mut Tx| {
@@ -2802,7 +2802,7 @@ fn markdown_toggle_action(
             },
         ));
     if checked {
-        button = button.fill(theme.foreground.alpha(0.08));
+        button = button.fill(ui::active_fill(theme));
     }
     button
 }
@@ -2946,11 +2946,11 @@ fn markdown_outline_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang
                     .pr(6.0)
                     .min_w(0.0)
                     .fill(if selected {
-                        theme.foreground.alpha(0.08)
+                        ui::active_fill(theme)
                     } else {
                         rune::Color::TRANSPARENT
                     })
-                    .hover(theme.foreground.alpha(0.05))
+                    .hover(ui::hover_fill(theme))
                     .cursor(rune::Cursor::Pointer)
                     .on_press(move |app: &mut QraftApp, _tx: &mut Tx| {
                         documents::jump_markdown_outline(app, index);
@@ -3204,12 +3204,28 @@ fn markdown_preview_pane(state: &ToolState, theme: &Theme, kit: &Kit, lang: Lang
         )
         .child(preview_actions);
     let body = if markdown_text.trim().is_empty() {
-        empty_state(
-            &icons::FileText,
-            bi(lang, "在左侧输入 Markdown", "Type Markdown on the left"),
-            bi(lang, "预览会同步更新", "The preview updates as you type"),
-            theme,
-        )
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .items_center()
+            .justify_center()
+            .gap(8.0)
+            .child(glyph(&icons::FileText, 28.0, muted))
+            .child(
+                rune::text(bi(lang, "在左侧输入 Markdown", "Type Markdown on the left"))
+                    .font(ui::body_medium())
+                    .color(fg),
+            )
+            .child(
+                rune::text(bi(
+                    lang,
+                    "预览会同步更新",
+                    "The preview updates as you type",
+                ))
+                .font(ui::small())
+                .color(muted),
+            )
     } else {
         col()
             .w_full()
@@ -3617,9 +3633,16 @@ fn empty_state(icon: &'static rune::Icon, title: &str, hint: &str, theme: &Theme
         .grow(1.0)
         .min_h(0.0)
         .w_full()
-        .center()
+        .items_center()
+        .justify_center()
         .gap(8.0)
-        .child(glyph(icon, 32.0, theme.muted_foreground))
+        .child(ui::icon_box(
+            icon,
+            44.0,
+            21.0,
+            theme.primary.alpha(if theme.light { 0.08 } else { 0.14 }),
+            theme.primary,
+        ))
         .child(
             rune::text(title.to_string())
                 .font(ui::body_medium())

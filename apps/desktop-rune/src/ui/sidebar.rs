@@ -49,6 +49,9 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
             .on_press(|app: &mut QraftApp| app.open_tool("text_editor")),
         );
 
+        if !app.prefs.favorites.is_empty() {
+            list = list.child(section_label(bi(lang, "收藏", "Favorites"), theme));
+        }
         for tool_id in &app.prefs.favorites {
             let Some(entry) = catalog::by_id(tool_id) else {
                 continue;
@@ -68,10 +71,18 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
             ));
         }
 
+        list = list.child(section_label(bi(lang, "分类", "Categories"), theme));
+        let active_category = app
+            .page
+            .eq(&Page::Tool)
+            .then(|| app.current_tool.and_then(catalog::by_id))
+            .flatten()
+            .map(|entry| entry.category);
         for category in Category::ALL {
             let id = category.id();
             let expanded = app.prefs.is_category_expanded(id);
-            list = list.child(category_row(app, theme, *category, expanded));
+            let active = active_category == Some(*category);
+            list = list.child(category_row(app, theme, *category, expanded, active));
             if expanded {
                 for entry in
                     catalog::by_category(*category).filter(|entry| entry.id != "text_editor")
@@ -193,8 +204,8 @@ fn header(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
         .size(32.0, 32.0)
         .radius(6.0)
         .center()
-        .hover(theme.sidebar_accent)
-        .press(theme.sidebar_accent.alpha(0.8))
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
         .on_press(|app: &mut QraftApp| app.toggle_sidebar())
         .child(glyph(&icons::Menu, 16.0, theme.muted_foreground));
 
@@ -231,6 +242,7 @@ fn header(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
         .items_center()
         .gap(8.0)
         .px(12.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
         .child(toggle)
         .child(search.grow(1.0))
 }
@@ -285,8 +297,8 @@ fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         .size(32.0, 32.0)
         .radius(6.0)
         .center()
-        .hover(theme.sidebar_accent)
-        .press(theme.sidebar_accent.alpha(0.8))
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
         .on_press(|app: &mut QraftApp| app.toggle_sidebar())
         .child(glyph(&icons::Menu, 16.0, theme.muted_foreground));
 
@@ -310,6 +322,12 @@ fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         ))
         .child(rune::el().my(4.0).h(1.0).w(24.0).fill(theme.sidebar_border));
 
+    let active_category = app
+        .page
+        .eq(&Page::Tool)
+        .then(|| app.current_tool.and_then(catalog::by_id))
+        .flatten()
+        .map(|entry| entry.category);
     for category in Category::ALL {
         let id = category.id();
         let label = catalog::category_label(*category, lang);
@@ -317,7 +335,7 @@ fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
             format!("rail-{id}"),
             catalog::category_icon(*category),
             label,
-            false,
+            active_category == Some(*category),
             theme,
             move |app: &mut QraftApp| {
                 app.prefs.sidebar_collapsed = false;
@@ -360,7 +378,7 @@ fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         .min_h(0.0)
         .fill(theme.surface(theme.sidebar))
         .border_sides([0.0, 1.0, 0.0, 0.0], theme.border)
-        .child(col().w_full().h(48.0).shrink().center().child(expand))
+        .child(col().w_full().h(52.0).shrink().center().child(expand))
         .child(
             col()
                 .grow(1.0)
@@ -373,7 +391,22 @@ fn rail(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         .child(footer)
 }
 
-fn category_row(app: &QraftApp, theme: &Theme, category: Category, expanded: bool) -> El {
+/// 侧栏分组微标签：收藏 / 分类，弱化显示并留出上间距。
+fn section_label(label: &str, theme: &Theme) -> El {
+    row().w_full().px(10.0).pt(10.0).pb(2.0).child(
+        rune::text(label.to_string())
+            .font(ui::small())
+            .color(theme.ink_3),
+    )
+}
+
+fn category_row(
+    app: &QraftApp,
+    theme: &Theme,
+    category: Category,
+    expanded: bool,
+    active: bool,
+) -> El {
     let lang = app.lang;
     let id = category.id();
     let chevron = if expanded {
@@ -395,17 +428,25 @@ fn category_row(app: &QraftApp, theme: &Theme, category: Category, expanded: boo
         .pr(8.0)
         .radius(6.0)
         .cursor(rune::Cursor::Pointer)
-        .hover(theme.sidebar_accent)
-        .press(theme.sidebar_accent.alpha(0.8))
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
         .on_press(move |app: &mut QraftApp| app.toggle_category(id))
         .child(glyph(
             catalog::category_icon(category),
             16.0,
-            theme.sidebar_foreground,
+            if active {
+                theme.foreground
+            } else {
+                theme.sidebar_foreground
+            },
         ))
         .child(
             rune::text(catalog::category_label(category, lang).to_string())
-                .font(ui::body())
+                .font(if active {
+                    ui::body_medium()
+                } else {
+                    ui::body()
+                })
                 .color(theme.sidebar_foreground)
                 .grow(1.0),
         )
@@ -430,8 +471,8 @@ fn nav_row(
         .pr(8.0)
         .radius(6.0)
         .cursor(rune::Cursor::Pointer)
-        .hover(theme.sidebar_accent)
-        .press(theme.sidebar_accent.alpha(0.8));
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme));
     if active {
         content = content.fill(theme.sidebar_accent);
     }
@@ -462,6 +503,7 @@ fn nav_row(
     row.key(key)
         .role("button")
         .label(label.to_string())
+        .help(label.to_string())
         .focusable(true)
         .press_on_return()
 }
@@ -487,8 +529,8 @@ fn footer_row(
         .pr(8.0)
         .radius(6.0)
         .cursor(rune::Cursor::Pointer)
-        .hover(theme.sidebar_accent)
-        .press(theme.sidebar_accent.alpha(0.8));
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme));
     if active {
         row = row.fill(theme.sidebar_accent);
     }
@@ -548,8 +590,8 @@ fn rail_icon(
         .size(36.0, 36.0)
         .radius(6.0)
         .center()
-        .hover(theme.sidebar_accent.alpha(0.5))
-        .press(theme.sidebar_accent)
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
         .on_press(action)
         .child(glyph(
             icon,

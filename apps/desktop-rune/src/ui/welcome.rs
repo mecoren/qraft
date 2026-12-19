@@ -1,6 +1,6 @@
 //! 欢迎页：紧凑品牌栏 + 页标题/统计元信息 + 分组工具列表。
 
-use rune::{Color, El, ScrollSpec, TextStyle, col, row};
+use rune::{El, ScrollSpec, TextStyle, col, row};
 
 use crate::app::QraftApp;
 use crate::catalog::{self, Category, icons};
@@ -51,10 +51,18 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
                     .color(theme.foreground),
                 )
                 .child(
-                    rune::text(format!("v{}", env!("CARGO_PKG_VERSION")))
-                        .font(ui::code())
-                        .color(theme.ink_3)
-                        .ml(4.0),
+                    rune::el()
+                        .h(20.0)
+                        .px(6.0)
+                        .center()
+                        .radius(5.0)
+                        .fill(theme.surface_2)
+                        .border(1.0, theme.border)
+                        .child(
+                            rune::text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                                .font(ui::code())
+                                .color(theme.ink_3),
+                        ),
                 ),
         )
         .child(
@@ -69,23 +77,26 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         .child(
             row()
                 .items_center()
-                .gap(18.0)
+                .gap(12.0)
                 .mt(10.0)
                 .child(inline_stat(
                     catalog::TOOL_COUNT,
                     if lang.is_zh() { "工具" } else { "tools" },
                     theme,
                 ))
+                .child(stat_divider(theme))
                 .child(inline_stat(
                     app.prefs.favorites.len(),
                     if lang.is_zh() { "收藏" } else { "favorites" },
                     theme,
                 ))
+                .child(stat_divider(theme))
                 .child(inline_stat(
                     app.prefs.recents.len(),
                     if lang.is_zh() { "最近" } else { "recent" },
                     theme,
                 ))
+                .child(stat_divider(theme))
                 .child(inline_stat(
                     Category::ALL.len(),
                     if lang.is_zh() { "分类" } else { "categories" },
@@ -170,6 +181,10 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, width: f32) -> El {
         .scroll_bar_styled(ui::scroll_style(kit, theme))
 }
 
+fn stat_divider(theme: &Theme) -> El {
+    rune::el().w(1.0).h(12.0).fill(theme.border)
+}
+
 fn inline_stat(value: usize, label: &str, theme: &Theme) -> El {
     row()
         .items_center()
@@ -200,10 +215,18 @@ fn group_heading(icon: &'static rune::Icon, title: &str, count: usize, theme: &T
                 .color(theme.ink_2),
         )
         .child(
-            rune::text(count.to_string())
-                .font(ui::label())
-                .color(theme.ink_3)
-                .ml(2.0),
+            rune::el()
+                .ml(2.0)
+                .h(18.0)
+                .px(5.0)
+                .center()
+                .radius(5.0)
+                .fill(theme.surface_2)
+                .child(
+                    rune::text(count.to_string())
+                        .font(ui::small_medium())
+                        .color(theme.ink_3),
+                ),
         )
 }
 
@@ -237,8 +260,8 @@ fn tool_row(app: &QraftApp, theme: &Theme, entry: &'static catalog::Entry) -> El
         .gap(12.0)
         .px(6.0)
         .cursor(rune::Cursor::Pointer)
-        .hover(Color::WHITE.alpha(0.05))
-        .press(Color::WHITE.alpha(0.08))
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
         .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
         .on_press(move |app: &mut QraftApp| app.open_tool(entry.id))
         .child(ui::icon_box(
@@ -266,6 +289,7 @@ fn tool_row(app: &QraftApp, theme: &Theme, entry: &'static catalog::Entry) -> El
                         .truncate(),
                 ),
         )
+        .child(glyph(&icons::ChevronRight, 14.0, theme.ink_3.alpha(0.65)))
 }
 
 /// 底部反馈栏：一行安静的文字链接，不使用卡片包裹。
@@ -309,7 +333,9 @@ fn feedback_bar(lang: Lang, theme: &Theme) -> El {
                 .radius(6.0)
                 .border(1.0, theme.border)
                 .cursor(rune::Cursor::Pointer)
-                .hover(Color::WHITE.alpha(0.05))
+                .hover(ui::hover_fill(theme))
+                .press(ui::press_fill(theme))
+                .hover_motion(rune::Spring::new(0.12, 0.0), rune::Spring::new(0.16, 0.0))
                 .on_press(|_app: &mut QraftApp, tx: &mut rune::Tx| {
                     let _ = tx.open_url("https://github.com/mecoren/qraft/issues/new");
                 })

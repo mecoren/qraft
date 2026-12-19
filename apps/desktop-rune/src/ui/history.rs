@@ -38,8 +38,8 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
         if enabled {
             button = button
                 .cursor(rune::Cursor::Pointer)
-                .hover(theme.accent)
-                .press(theme.accent_foreground.alpha(0.12))
+                .hover(ui::hover_fill(theme))
+                .press(ui::press_fill(theme))
                 .on_press(|app: &mut QraftApp| {
                     crate::prefs::clear_history();
                     app.history_rows.clear();
@@ -54,21 +54,42 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
 
     let header = row()
         .w_full()
-        .h(40.0)
+        .h(68.0)
         .shrink()
         .items_center()
         .justify_between()
         .px(16.0)
         .py(8.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
-        .child(
-            rune::text(bi(lang, "历史记录", "History"))
-                .font(ui::hero())
-                .color(theme.foreground),
-        )
+        .child(ui::page_header(
+            &icons::Clock,
+            bi(lang, "历史记录", "History"),
+            bi(lang, "最近执行记录", "Recent runs"),
+            theme,
+        ))
         .child(clear);
 
     if rows.is_empty() {
+        let browse = rune::el()
+            .key("history-empty-browse")
+            .role("button")
+            .label(bi(lang, "浏览所有工具", "Browse all tools").to_string())
+            .focusable(true)
+            .press_on_return()
+            .h(28.0)
+            .px(12.0)
+            .center()
+            .radius(6.0)
+            .fill(theme.primary)
+            .cursor(rune::Cursor::Pointer)
+            .hover(theme.primary.alpha(0.88))
+            .press(theme.primary.alpha(0.78))
+            .on_press(|app: &mut QraftApp| app.open_page(Page::Welcome))
+            .child(
+                rune::text(bi(lang, "浏览所有工具", "Browse all tools"))
+                    .font(ui::small_medium())
+                    .color(theme.primary_foreground),
+            );
         return col()
             .key("history-page")
             .on_key(handle_key)
@@ -78,15 +99,39 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
             .w_full()
             .child(header)
             .child(
-                col().grow(1.0).min_h(0.0).w_full().center().child(
-                    rune::text(bi(lang, "暂无历史记录", "No history yet"))
-                        .font(ui::body())
+                col()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .gap(10.0)
+                    .child(ui::icon_box(
+                        &icons::Clock,
+                        44.0,
+                        21.0,
+                        theme.primary.alpha(if theme.light { 0.08 } else { 0.14 }),
+                        theme.primary,
+                    ))
+                    .child(
+                        rune::text(bi(lang, "暂无历史记录", "No history yet"))
+                            .font(ui::body_medium())
+                            .color(theme.foreground),
+                    )
+                    .child(
+                        rune::text(bi(
+                            lang,
+                            "执行任一工具后，最近记录会显示在这里",
+                            "Run any tool and its recent entries will show up here",
+                        ))
+                        .font(ui::small())
                         .color(theme.muted_foreground),
-                ),
+                    )
+                    .child(browse),
             );
     }
 
-    let mut list = col().w_full().px(16.0).py(8.0).gap(2.0);
+    let mut list = col().w_full().max_w(1120.0).px(16.0).py(8.0).gap(2.0);
     for (index, record) in rows.iter().enumerate() {
         let Some(entry) = catalog::by_id(&record.tool_id) else {
             continue;
@@ -145,9 +190,11 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                     .color(theme.ink_3),
             );
         if selected {
-            item = item.fill(theme.secondary);
+            item = item.fill(ui::active_fill(theme));
         } else {
-            item = item.hover(theme.accent).press(theme.foreground.alpha(0.08));
+            item = item
+                .hover(ui::hover_fill(theme))
+                .press(ui::press_fill(theme));
         }
         list = list.child(item);
     }
@@ -166,7 +213,7 @@ pub fn render_page(app: &QraftApp, theme: &Theme, kit: &Kit) -> El {
                 .min_h(0.0)
                 .w_full()
                 .scroll(ScrollSpec::default())
-                .child(list)
+                .child(col().w_full().items_center().child(list))
                 .scroll_bar_styled(ui::scroll_style(kit, theme)),
         )
 }

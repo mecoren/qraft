@@ -579,7 +579,7 @@ pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
                     .fill(if selected {
                         theme.accent_foreground.alpha(0.18)
                     } else {
-                        theme.muted
+                        theme.secondary
                     })
                     .child(rune::text(hit.hint.clone()).font(ui::small_medium()).color(
                         if selected {
@@ -591,7 +591,7 @@ pub fn hit_row(hit: &Hit, index: usize, selected: bool, theme: &Theme) -> El {
             );
     }
     if selected {
-        row = row.fill(theme.accent);
+        row = row.fill(ui::active_fill(theme));
     } else {
         row = ui::interactive_row(row, theme, 6.0);
     }
@@ -818,7 +818,8 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             .size(26.0, 26.0)
             .center()
             .radius(6.0)
-            .hover(theme.foreground.alpha(0.08))
+            .hover(ui::hover_fill(theme))
+            .press(ui::press_fill(theme))
             .on_press(|app: &mut QraftApp| app.close_overlay())
             .child(glyph(&icons::X, 14.0, theme.muted_foreground)),
     );
@@ -843,11 +844,18 @@ pub fn render(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &Cx<QraftApp>) -> El
             bi(lang, "没有匹配行", "No matching lines")
         };
         list = list.child(
-            col().w_full().h(160.0).center().child(
-                rune::text(empty.to_string())
-                    .font(ui::body())
-                    .color(theme.muted_foreground),
-            ),
+            col()
+                .w_full()
+                .h(180.0)
+                .items_center()
+                .justify_center()
+                .gap(6.0)
+                .child(glyph(&icons::Search, 20.0, theme.ink_3))
+                .child(
+                    rune::text(empty.to_string())
+                        .font(ui::body_medium())
+                        .color(theme.foreground),
+                ),
         );
     } else if app.search_feature_mode {
         let mut current: Option<HitKind> = None;
@@ -1052,7 +1060,7 @@ fn toggle_chip(
             theme.muted
         })
         .cursor(rune::Cursor::Pointer)
-        .hover(theme.accent)
+        .hover(ui::hover_fill(theme))
         .on_press(action)
         .child(glyph(
             icon,
@@ -1112,7 +1120,7 @@ fn replace_file_button(tab_id: u64, theme: &Theme, lang: Lang) -> El {
         .radius(5.0)
         .fill(theme.muted)
         .cursor(rune::Cursor::Pointer)
-        .hover(theme.accent)
+        .hover(ui::hover_fill(theme))
         .on_press(move |app: &mut QraftApp| {
             let count = replace_in_tab(app, tab_id);
             app.notify(
@@ -1152,7 +1160,7 @@ fn pager_button(
     if enabled {
         button = button
             .cursor(rune::Cursor::Pointer)
-            .hover(theme.accent)
+            .hover(ui::hover_fill(theme))
             .on_press(action);
     } else {
         button = button.opacity(0.4);

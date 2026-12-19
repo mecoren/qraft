@@ -152,7 +152,7 @@ pub fn render(
             row()
                 .items_center()
                 .gap(8.0)
-                .child(glyph(&icons::GripHorizontal, 16.0, theme.muted_foreground))
+                .child(glyph(&icons::Settings, 16.0, theme.muted_foreground))
                 .child(
                     rune::text(bi(lang, "设置", "Settings"))
                         .font(ui::title())
@@ -170,8 +170,8 @@ pub fn render(
                 .size(26.0, 26.0)
                 .center()
                 .radius(6.0)
-                .hover(theme.foreground.alpha(0.05))
-                .press(theme.foreground.alpha(0.08))
+                .hover(ui::hover_fill(theme))
+                .press(ui::press_fill(theme))
                 .help(bi(lang, "关闭", "Close"))
                 .on_press(|app: &mut QraftApp| app.close_overlay())
                 .child(glyph(&icons::X, 14.0, theme.muted_foreground)),
@@ -273,24 +273,27 @@ fn theme_section(app: &QraftApp, theme: &Theme, kit: &Kit, lang: Lang) -> El {
         ("警告 Warn", theme.warning),
         ("正常 Ok", theme.success),
     ];
-    let mut swatches = row().w_full().flex_wrap().gap(10.0);
+    let mut swatches = col().w_full().equal_columns(2).gap(8.0);
     for (name, color) in tokens {
         swatches = swatches.child(
             row()
+                .w_full()
                 .items_center()
                 .gap(8.0)
-                .h(28.0)
+                .h(24.0)
                 .child(
                     rune::el()
                         .size(16.0, 16.0)
-                        .radius(6.0)
+                        .radius(5.0)
                         .fill(color)
                         .border(1.0, theme.border),
                 )
                 .child(
                     rune::text(name.to_string())
                         .font(ui::small())
-                        .color(theme.ink_2),
+                        .color(theme.ink_2)
+                        .grow(1.0)
+                        .truncate(),
                 )
                 .child(
                     rune::text(hex_label(color))

@@ -1674,3 +1674,28 @@ fn search_field_index_per_file_replace_and_pagination_reset() {
     assert_eq!(app.search_page, 0);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn history_empty_state_offers_browse_action() {
+    let dir = std::env::temp_dir().join(format!("qraft-rune-history-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.update(app::QraftApp::open_history_page);
+    runtime.frame(0.0);
+    assert!(
+        runtime.find("history-empty-browse").is_some(),
+        "empty history should offer a browse action"
+    );
+    runtime.click("history-empty-browse");
+    runtime.frame(0.0);
+    runtime.update(|state, _| assert_eq!(state.page, app::Page::Welcome));
+    let _ = std::fs::remove_dir_all(dir);
+}

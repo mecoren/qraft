@@ -344,7 +344,7 @@ fn hits_panel(state: &LargeFileState, theme: &Theme, lang: Lang) -> El {
                 .items_center()
                 .gap(8.0)
                 .px(8.0)
-                .hover(theme.accent)
+                .hover(ui::hover_fill(theme))
                 .cursor(rune::Cursor::Pointer)
                 .on_press(move |app: &mut QraftApp, tx: &mut Tx| jump_to(app, tx, line))
                 .child(

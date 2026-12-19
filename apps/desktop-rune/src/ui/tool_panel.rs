@@ -230,15 +230,27 @@ fn config_card(
         .child(
             row()
                 .w_full()
-                .h(26.0)
+                .h(28.0)
                 .items_center()
                 .justify_between()
+                .gap(8.0)
                 .px(12.0)
+                .fill(theme.popover)
                 .border_sides([0.0, 0.0, 1.0, 0.0], theme.border)
                 .child(
-                    rune::text(bi(lang, "配置", "Configuration"))
-                        .font(ui::small_medium())
-                        .color(theme.foreground),
+                    rune::row()
+                        .items_center()
+                        .gap(6.0)
+                        .child(glyph(
+                            &icons::SlidersHorizontal,
+                            13.0,
+                            theme.muted_foreground,
+                        ))
+                        .child(
+                            rune::text(bi(lang, "配置", "Configuration"))
+                                .font(ui::small_medium())
+                                .color(theme.foreground),
+                        ),
                 )
                 .child(
                     rune::text(bi(
@@ -247,7 +259,8 @@ fn config_card(
                         "Direction, mode and output options",
                     ))
                     .font(ui::small())
-                    .color(theme.muted_foreground),
+                    .color(theme.muted_foreground)
+                    .truncate(),
                 ),
         )
         .child(
@@ -717,8 +730,8 @@ fn action_button(
         .px(6.0)
         .radius(6.0)
         .cursor(rune::Cursor::Pointer)
-        .hover(theme.accent)
-        .press(theme.accent_foreground.alpha(0.12))
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
         .on_press(on_press)
         .child(glyph(action.icon, 14.0, theme.muted_foreground))
         .child(
@@ -755,8 +768,8 @@ fn ghost_action(
     if enabled {
         button = button
             .cursor(rune::Cursor::Pointer)
-            .hover(theme.accent)
-            .press(theme.accent_foreground.alpha(0.12))
+            .hover(ui::hover_fill(theme))
+            .press(ui::press_fill(theme))
             .on_press(on_press);
     } else {
         button = button.opacity(0.5);
@@ -791,8 +804,8 @@ fn ghost_action_tx(
     if enabled {
         button = button
             .cursor(rune::Cursor::Pointer)
-            .hover(theme.accent)
-            .press(theme.accent_foreground.alpha(0.12))
+            .hover(ui::hover_fill(theme))
+            .press(ui::press_fill(theme))
             .on_press(on_press);
     } else {
         button = button.opacity(0.5);
@@ -3737,8 +3750,8 @@ fn text_chip(label: &str, theme: &Theme, on_press: impl Fn(&mut QraftApp) + 'sta
         .radius(6.0)
         .border(1.0, theme.input)
         .cursor(rune::Cursor::Pointer)
-        .hover(theme.accent)
-        .press(theme.accent_foreground.alpha(0.12))
+        .hover(ui::hover_fill(theme))
+        .press(ui::press_fill(theme))
         .on_press(on_press)
         .child(
             rune::text(label.to_string())
@@ -4110,7 +4123,7 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &rune::Cx<Qra
         .child(
             row()
                 .w_full()
-                .h(30.0)
+                .h(26.0)
                 .items_center()
                 .gap(4.0)
                 .px(10.0)
@@ -4120,6 +4133,11 @@ fn open_editors_card(app: &QraftApp, theme: &Theme, kit: &Kit, cx: &rune::Cx<Qra
                         .font(ui::small_medium())
                         .color(theme.muted_foreground)
                         .grow(1.0),
+                )
+                .child(
+                    rune::text(app.editor.tabs.len().to_string())
+                        .font(ui::small())
+                        .color(theme.ink_3),
                 )
                 .child(icon_action_tx(
                     &icons::FolderOpen,

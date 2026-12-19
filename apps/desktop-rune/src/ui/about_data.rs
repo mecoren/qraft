@@ -70,7 +70,7 @@ pub fn changelog(app: &QraftApp, theme: &Theme, lang: Lang) -> El {
             .fill(theme.card)
             .border(1.0, theme.border)
             .cursor(rune::Cursor::Pointer)
-            .hover(theme.accent)
+            .hover(ui::hover_fill(theme))
             .on_press(move |app: &mut QraftApp| {
                 app.about_version_open = if open { None } else { Some(index) };
             })
