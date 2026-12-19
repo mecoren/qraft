@@ -318,6 +318,20 @@ async function openPaletteTool(
   await app.press(`id:palette-item-${toolId}`);
 }
 
+test("send-to menu targets text compare sides separately", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  await openPaletteTool(app, "Base64", "base64_codec");
+  await app.waitFor("id:b64-run");
+  await app.press("id:b64-sample");
+  await app.waitUntil(() => (app.value("id:b64-output") ?? "").includes("UXJhZnQ="));
+  await app.press("id:tool-send-to");
+  await app.waitFor("id:send-to-text_compare-left");
+  await app.press("id:send-to-text_compare-left");
+  await app.waitFor("id:compare-input-left");
+  await app.waitUntil(() => (app.value("id:compare-input-left") ?? "").includes("UXJhZnQ="));
+  expect((app.value("id:compare-input-right") ?? "").trim()).toBe("");
+});
+
 test("specialized json, regex, text and compare views work", async () => {
   const app = await open("./App.tsx", DESKTOP);
 
@@ -332,11 +346,32 @@ test("specialized json, regex, text and compare views work", async () => {
   await app.clear("id:json-query-expr");
   await app.type("id:json-query-expr", "$.a");
   await app.waitUntil(() => (app.value("id:json-query-result") ?? "").includes("2"));
+  await app.press("id:json-view-text");
+  await app.press("id:json-escape");
+  await app.waitUntil(() => (app.value("id:json-output") ?? "").includes('\\"b\\"'));
+  await app.clear("id:json-input");
+  await app.type("id:json-input", '"{\\"a\\":1}"');
+  await app.press("id:json-unescape");
+  await app.waitUntil(() => (app.value("id:json-output") ?? "").includes('{"a":1}'));
+  await app.clear("id:json-input");
+  await app.type("id:json-input", '{"nested":"{\\"a\\":1}","ts":1700000000}');
+  await app.press("id:json-expand-nested");
+  await app.waitUntil(() => (app.value("id:json-input") ?? "").includes('"nested": {'));
+  await app.press("id:json-ts-to-date");
+  await app.waitUntil(() => (app.value("id:json-input") ?? "").includes('"ts": "20'));
+  await app.press("id:json-ts-to-timestamp");
+  await app.waitUntil(() => (app.value("id:json-input") ?? "").includes("1700000000"));
 
   await openPaletteTool(app, "正则", "regex_tester");
   await app.waitFor("id:regex-pattern");
   await app.press("id:regex-template-email");
-  await app.waitUntil(() => (app.value("id:regex-text") ?? "").includes("ada@example.com"));
+  await app.waitUntil(() => (app.value("id:regex-text") ?? "").includes("alice@example.com"));
+  await app.press("id:regex-templates-more");
+  await app.waitFor("id:regex-templates-panel");
+  await app.type("id:regex-template-search", "hex");
+  await app.waitFor("id:regex-template-item-hex_literal");
+  await app.press("id:regex-template-item-hex_literal");
+  await app.waitUntil(() => (app.value("id:regex-pattern") ?? "").includes("0x"));
   await app.press("id:regex-mode-tools");
   await app.waitUntil(() => (app.texts().join(" ")).includes("Regex"));
   await app.press("id:regex-mode-tests");
@@ -552,6 +587,7 @@ test("data views json csv, table, number base, duplicate, list and folder work",
   await app.waitFor("id:dup-input");
   await app.type("id:dup-input", "a\nb\na");
   await app.waitUntil(() => app.texts().some((text) => text.includes("1 重复组")));
+  expect(app.shows("id:dup-export")).toBe(true);
 
   await openPaletteTool(app, "列表比对", "list_comparer");
   await app.waitFor("id:lcmp-left");
@@ -561,8 +597,21 @@ test("data views json csv, table, number base, duplicate, list and folder work",
 
   await openPaletteTool(app, "文件夹", "folder_analyzer");
   await app.waitFor("id:fldr-path");
-  await app.press("id:fldr-sample");
+  await app.type("id:fldr-path", fixtureDir());
+  await app.press("id:fldr-run");
+  await app.waitFor("id:fldr-scan-results");
+  await app.waitFor("id:fldr-stat-files");
+  await app.press("id:fldr-tab-category");
+  await app.press("id:fldr-view-text");
   await app.waitUntil(() => (app.value("id:fldr-output") ?? "").length > 0);
+  const inspectPath = await writeTempFixture("n11-inspect.txt", "hello inspect\nsecond line\n");
+  await app.press("id:fldr-mode-file");
+  await app.clear("id:fldr-path");
+  await app.type("id:fldr-path", inspectPath);
+  await app.press("id:fldr-run");
+  await app.waitFor("id:fldr-inspect-panel");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("n11-inspect.txt")));
+  await deleteTempFixture(inspectPath);
 });
 
 test("media views qrcode, image tools and metadata work", async () => {
@@ -778,6 +827,10 @@ test("text compare uses DiffView with layout and hunk controls", async () => {
   await app.type("id:compare-input-right", "alpha\ngamma");
   await app.waitFor("id:compare-diffview");
   await app.waitFor("id:compare-stats");
+  expect(app.shows("id:compare-open-left")).toBe(true);
+  expect(app.shows("id:compare-export-patch")).toBe(true);
+  await app.press("id:compare-fold");
+  await app.press("id:compare-fold");
   await app.press("id:compare-layout-unified");
   await app.press("id:compare-next-hunk");
   await app.press("id:compare-opt-case");

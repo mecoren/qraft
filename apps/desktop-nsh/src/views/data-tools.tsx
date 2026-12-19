@@ -7,9 +7,9 @@ import * as api from "../api";
 import { consumeHandoff, handoff } from "../handoff";
 import { pick, t } from "../i18n";
 import { SendToMenu } from "../send-to-menu";
+import { toast, toastError } from "../state";
 import {
   applySessionResult,
-  chooseInputFile,
   clearInput,
   copyOutput,
   copyText,
@@ -612,6 +612,29 @@ export function DuplicateView(props: { entry: api.CatalogEntry }) {
   const params = () => session().params;
   const opt = (key: string) => spec().options.find((option) => option.key === key);
   const rows = () => extra().rows ?? [];
+  /** 导出重复项表为 UTF-8 BOM TSV（Excel 直接打开不乱码，与 Tauri 同口径）。 */
+  const exportTsv = async (): Promise<void> => {
+    const list = rows();
+    if (list.length === 0) return;
+    try {
+      const path = await api.request<string | null>("files.pick_save", {
+        title: pick("导出 TSV", "Export TSV"),
+        defaultName: "duplicates.tsv",
+        filterName: "TSV",
+        extensions: ["tsv"],
+      });
+      if (!path) return;
+      const header = `${pick("值", "Value")}\t${pick("数量", "Count")}`;
+      const body = list.map((row) => `${row.value}\t${row.count}`).join("\n");
+      await api.request("files.write_text", {
+        path,
+        content: `\uFEFF${header}\n${body}\n`,
+      });
+      toast("success", pick("已导出 TSV", "Exported TSV"));
+    } catch (error) {
+      toastError(error);
+    }
+  };
   return (
     <View class="flex-1 min-h-0 min-w-0 flex-col rounded-[14px] border border-border bg-card overflow-hidden">
       <ToolHeader entry={props.entry} />
@@ -694,6 +717,18 @@ export function DuplicateView(props: { entry: api.CatalogEntry }) {
             <Icon name="copy" size={12} />
             <Text class="text-[12px] text-muted-foreground">
               {pick("复制结果", "Copy output")}
+            </Text>
+          </Btn>
+          <Btn
+            variant="action"
+            onPress={() => void exportTsv()}
+            disabled={rows().length === 0}
+            class="h-7 px-2"
+            testID="dup-export"
+          >
+            <Icon name="download" size={12} />
+            <Text class="text-[12px] text-muted-foreground">
+              {pick("导出 TSV", "Export TSV")}
             </Text>
           </Btn>
           <If when={(params().action ?? "detect") === "remove"}>
@@ -1021,6 +1056,374 @@ async function cancelFolderStreaming(): Promise<void> {
   await api.request("folder.cancel", { scanId: folderScanRef.id }).catch(() => {});
 }
 
+type FolderViewKind = "scan" | "search" | "file";
+type FolderScanTab = "ext" | "category" | "text" | "largest";
+
+const folderViewMode = signal<"structured" | "text">("structured");
+const folderScanTab = signal<FolderScanTab>("ext");
+
+interface FolderScanExtra {
+  root?: string;
+  total_files?: number;
+  total_dirs?: number;
+  total_bytes?: number;
+  elapsed_ms?: number;
+  truncated?: boolean;
+  cancelled?: boolean;
+  by_extension?: Array<{ ext?: string; files?: number; bytes?: number }>;
+  by_category?: Array<{ category?: string; files?: number; bytes?: number }>;
+  largest_files?: Array<{ path?: string; bytes?: number }>;
+  text_metrics?: {
+    files_analyzed?: number;
+    files_skipped_large?: number;
+    files_skipped_binary?: number;
+    lines?: number;
+    words?: number;
+    chars?: number;
+    by_extension?: Array<{
+      ext?: string;
+      files?: number;
+      lines?: number;
+      words?: number;
+      chars?: number;
+    }>;
+  } | null;
+}
+
+interface FolderSearchExtra {
+  pattern?: string;
+  total_matches?: number;
+  files_with_matches?: number;
+  truncated?: boolean;
+  cancelled?: boolean;
+  results?: Array<{
+    path?: string;
+    ext?: string;
+    match_count?: number;
+    matches?: Array<{ line_number?: number; column?: number; preview?: string }>;
+  }>;
+}
+
+interface FolderInspectExtra {
+  path?: string;
+  file_name?: string;
+  ext?: string;
+  category?: string;
+  magic?: string | null;
+  size_bytes?: number;
+  is_text?: boolean;
+  encoding?: string | null;
+  lines?: number | null;
+  words?: number | null;
+  chars?: number | null;
+  sha256?: string;
+  preview?: string[];
+  duration_ms?: number;
+}
+
+const FOLDER_CATEGORY_LABELS: Record<string, [string, string]> = {
+  code: ["代码", "Code"],
+  document: ["文档", "Document"],
+  image: ["图片", "Image"],
+  video: ["视频", "Video"],
+  audio: ["音频", "Audio"],
+  archive: ["压缩包", "Archive"],
+  binary: ["二进制", "Binary"],
+  other: ["其他", "Other"],
+};
+
+function folderCategoryLabel(category: string): string {
+  const pair = FOLDER_CATEGORY_LABELS[category];
+  return pair ? pick(pair[0], pair[1]) : category || pick("未知", "Unknown");
+}
+
+function folderHumanBytes(bytes: number): string {
+  return api.formatBytes(Number.isFinite(bytes) ? bytes : 0);
+}
+
+/** 按报告字段判定结果类型（scan / search / file 三种 extra 结构互不兼容）。 */
+function folderReportKind(extra: Record<string, unknown> | null): FolderViewKind | null {
+  if (!extra) return null;
+  if (typeof extra.sha256 === "string") return "file";
+  if (Array.isArray(extra.results)) return "search";
+  if (Array.isArray(extra.by_extension) || Array.isArray(extra.largest_files)) return "scan";
+  return null;
+}
+
+async function pickFolderAnalyzerPath(id: string, mode: string): Promise<void> {
+  try {
+    if (mode === "file") {
+      const paths = await api.request<string[]>("files.pick", {
+        title: pick("选择文件", "Choose file"),
+        filterName: pick("所有文件", "All files"),
+        extensions: [],
+        multiple: false,
+      });
+      const path = paths[0];
+      if (path) setInput(id, path);
+      return;
+    }
+    const path = await api.request<string | null>("files.pick_folder", {
+      title: pick("选择文件夹", "Choose folder"),
+    });
+    if (path) setInput(id, path);
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+/** 扫描结果面板：概览统计 + 扩展名 / 分类 / 文本指标 / 最大文件四页签。 */
+function FolderScanPanel(props: { report: FolderScanExtra }) {
+  const report = () => props.report;
+  const metrics = () => report().text_metrics ?? null;
+  const cards = () => [
+    { key: "files", label: pick("文件", "Files"), value: String(report().total_files ?? 0), testID: "fldr-stat-files" },
+    { key: "dirs", label: pick("目录", "Folders"), value: String(report().total_dirs ?? 0), testID: "fldr-stat-dirs" },
+    { key: "size", label: pick("总大小", "Total size"), value: folderHumanBytes(report().total_bytes ?? 0), testID: "fldr-stat-size" },
+    { key: "elapsed", label: pick("耗时", "Elapsed"), value: `${report().elapsed_ms ?? 0} ms`, testID: "fldr-stat-elapsed" },
+  ];
+  const tabs: Array<{ id: FolderScanTab; zh: string; en: string }> = [
+    { id: "ext", zh: "按扩展名", en: "By extension" },
+    { id: "category", zh: "按分类", en: "By category" },
+    { id: "text", zh: "文本指标", en: "Text metrics" },
+    { id: "largest", zh: "最大文件", en: "Largest files" },
+  ];
+  const tableRow = (cells: Array<{ text: string; flex?: boolean; right?: boolean }>, mono = true) => (
+    <View class="w-full flex-row items-center gap-2 px-2 py-1 border-b border-border">
+      <Each of={cells} key={(cell, index) => `${index}-${cell.text}`}>
+        {(cell) => (
+          <Text
+            class={`${cell().flex ? "flex-1 min-w-0 truncate" : "shrink-0"} ${
+              cell().right ? "w-[88px] text-right" : ""
+            } text-[12px] ${mono ? "font-mono" : ""} text-foreground`}
+          >
+            {cell().text}
+          </Text>
+        )}
+      </Each>
+    </View>
+  );
+  return (
+    <View class="flex-1 min-h-0 w-full flex-col gap-2 p-2" testID="fldr-scan-results">
+      <View class="w-full flex-row flex-wrap gap-2">
+        <Each of={cards()} key={(card) => card.key}>
+          {(card) => (
+            <View
+              class="flex-1 min-w-[110px] flex-col gap-0.5 p-2 rounded-[8px] border border-border bg-background"
+              testID={card().testID}
+            >
+              <Text class="text-[11px] text-muted-foreground">{card().label}</Text>
+              <Text class="text-[15px] font-mono text-foreground">{card().value}</Text>
+            </View>
+          )}
+        </Each>
+      </View>
+      <If when={report().truncated === true || report().cancelled === true}>
+        <Text class="text-[12px] text-warning" testID="fldr-partial-warning">
+          {`${report().truncated ? pick("条目过多，结果已截断。", "Too many entries: results truncated. ") : ""}${
+            report().cancelled ? pick("分析已取消，以下为部分结果。", "Analysis cancelled: partial results follow.") : ""
+          }`}
+        </Text>
+      </If>
+      <View class="w-full flex-row items-center flex-wrap gap-1">
+        <Each of={tabs} key={(tab) => tab.id}>
+          {(tab) => {
+            const active = () => folderScanTab() === tab().id;
+            return (
+              <Btn
+                onPress={() => folderScanTab.set(tab().id)}
+                classList={{ "bg-sidebar-accent border-primary": active(), "border-border": !active() }}
+                class="h-6 px-2 rounded-[6px] border"
+                testID={`fldr-tab-${tab().id}`}
+              >
+                <Text class={`text-[12px] ${active() ? "font-medium text-foreground" : "text-muted-foreground"}`}>
+                  {pick(tab().zh, tab().en)}
+                </Text>
+              </Btn>
+            );
+          }}
+        </Each>
+      </View>
+      <Scroll class="flex-1 min-h-0 w-full rounded-[8px] border border-border" testID="fldr-scan-table">
+        <View class="w-full flex-col">
+          <If when={folderScanTab() === "ext"}>
+            <Each of={report().by_extension ?? []} key={(row, index) => `ext-${index}-${row.ext ?? ""}`}>
+              {(row) =>
+                tableRow([
+                  { text: row().ext || pick("无扩展名", "(no extension)"), flex: true },
+                  { text: String(row().files ?? 0), right: true },
+                  { text: folderHumanBytes(row().bytes ?? 0), right: true },
+                ])
+              }
+            </Each>
+          </If>
+          <If when={folderScanTab() === "category"}>
+            <Each of={report().by_category ?? []} key={(row, index) => `cat-${index}-${row.category ?? ""}`}>
+              {(row) =>
+                tableRow([
+                  { text: folderCategoryLabel(row().category ?? ""), flex: true },
+                  { text: String(row().files ?? 0), right: true },
+                  { text: folderHumanBytes(row().bytes ?? 0), right: true },
+                ])
+              }
+            </Each>
+          </If>
+          <If when={folderScanTab() === "text"}>
+            <View class="w-full flex-col gap-1 p-2">
+              <Text class="text-[12px] text-muted-foreground" testID="fldr-text-summary">
+                {`${pick("已分析", "Analyzed")} ${metrics()?.files_analyzed ?? 0} · ${pick("跳过过大", "Skipped large")} ${
+                  metrics()?.files_skipped_large ?? 0
+                } · ${pick("跳过二进制", "Skipped binary")} ${metrics()?.files_skipped_binary ?? 0}`}
+              </Text>
+              <Text class="text-[13px] font-mono text-foreground" testID="fldr-text-totals">
+                {`${metrics()?.lines ?? 0} ${pick("行", "lines")} · ${metrics()?.words ?? 0} ${pick("词", "words")} · ${
+                  metrics()?.chars ?? 0
+                } ${pick("字符", "chars")}`}
+              </Text>
+              <Each of={metrics()?.by_extension ?? []} key={(row, index) => `text-${index}-${row.ext ?? ""}`}>
+                {(row) =>
+                  tableRow([
+                    { text: row().ext || pick("无扩展名", "(no extension)"), flex: true },
+                    { text: `${row().files ?? 0} ${pick("文件", "files")}`, right: true },
+                    { text: `${row().lines ?? 0} ${pick("行", "L")}`, right: true },
+                  ])
+                }
+              </Each>
+            </View>
+          </If>
+          <If when={folderScanTab() === "largest"}>
+            <Each of={report().largest_files ?? []} key={(row, index) => `large-${index}-${row.path ?? ""}`}>
+              {(row) =>
+                tableRow([
+                  { text: row().path ?? "", flex: true },
+                  { text: folderHumanBytes(row().bytes ?? 0), right: true },
+                ])
+              }
+            </Each>
+          </If>
+        </View>
+      </Scroll>
+    </View>
+  );
+}
+
+/** 内容搜索结果面板：摘要 + 按文件分组命中行（L行:C列 + 预览）。 */
+function FolderSearchPanel(props: { report: FolderSearchExtra }) {
+  const report = () => props.report;
+  const results = () => report().results ?? [];
+  return (
+    <View class="flex-1 min-h-0 w-full flex-col gap-2 p-2" testID="fldr-search-results">
+      <View class="w-full flex-row flex-wrap items-center gap-2">
+        <Text class="text-[12px] text-muted-foreground" testID="fldr-search-summary">
+          {`${report().pattern ?? ""} · ${report().total_matches ?? 0} ${pick("处匹配", "matches")} · ${
+            report().files_with_matches ?? 0
+          } ${pick("个文件", "files")}`}
+        </Text>
+        <If when={report().truncated === true || report().cancelled === true}>
+          <Text class="text-[12px] text-warning" testID="fldr-search-partial">
+            {`${report().truncated ? pick("结果已截断", "Truncated") : ""}${
+              report().cancelled ? pick(" · 已取消", " · Cancelled") : ""
+            }`}
+          </Text>
+        </If>
+      </View>
+      <Scroll class="flex-1 min-h-0 w-full rounded-[8px] border border-border" testID="fldr-search-table">
+        <View class="w-full flex-col p-1.5 gap-1">
+          <If
+            when={results().length > 0}
+            else={
+              <Text class="text-[12px] text-muted-foreground px-2 py-3">
+                {pick("没有命中内容", "No matches")}
+              </Text>
+            }
+          >
+            <Each of={results()} key={(file, index) => `${index}-${file.path ?? ""}`}>
+              {(file) => (
+                <View class="w-full flex-col gap-0.5 py-1 border-b border-border" testID={`fldr-search-file-${file().path ?? ""}`}>
+                  <Text class="text-[12px] font-mono text-foreground">
+                    {`${file().path ?? ""} (${file().match_count ?? 0})`}
+                  </Text>
+                  <Each
+                    of={file().matches ?? []}
+                    key={(match, idx) => `${idx}-${match.line_number ?? 0}-${match.column ?? 0}`}
+                  >
+                    {(match) => (
+                      <Text class="text-[12px] font-mono text-muted-foreground">
+                        {`L${match().line_number ?? 0}:C${match().column ?? 0}  ${match().preview ?? ""}`}
+                      </Text>
+                    )}
+                  </Each>
+                </View>
+              )}
+            </Each>
+          </If>
+        </View>
+      </Scroll>
+    </View>
+  );
+}
+
+/** 单文件解析面板：键值详情 + SHA-256 复制 + 内容预览。 */
+function FolderInspectPanel(props: { report: FolderInspectExtra }) {
+  const report = () => props.report;
+  const rows = () => {
+    const r = report();
+    const base: Array<[string, string, string?]> = [
+      [pick("路径", "Path"), r.path ?? ""],
+      [
+        pick("类型", "Type"),
+        r.magic
+          ? `${folderCategoryLabel(r.category ?? "")} (${r.magic})`
+          : folderCategoryLabel(r.category ?? ""),
+      ],
+      [pick("大小", "Size"), `${folderHumanBytes(r.size_bytes ?? 0)} (${r.size_bytes ?? 0} B)`],
+    ];
+    if (r.is_text) {
+      base.push([pick("编码", "Encoding"), r.encoding ?? "-"]);
+      base.push([
+        pick("行 / 词 / 字符", "Lines / words / chars"),
+        `${r.lines ?? 0} / ${r.words ?? 0} / ${r.chars ?? 0}`,
+      ]);
+    }
+    base.push(["SHA-256", r.sha256 ?? "", r.sha256 ?? ""]);
+    return base;
+  };
+  const preview = () => report().preview ?? [];
+  return (
+    <View class="flex-1 min-h-0 w-full flex-col gap-2 p-2" testID="fldr-inspect-panel">
+      <View class="w-full flex-col gap-1">
+        <Each of={rows()} key={(row, index) => `${index}-${row[0]}`}>
+          {(row) => (
+            <View class="w-full flex-row items-start gap-2">
+              <Text class="w-[132px] shrink-0 text-[12px] text-muted-foreground">{row()[0]}</Text>
+              <Text class="flex-1 min-w-0 text-[12px] font-mono text-foreground">{row()[1]}</Text>
+              <If when={(row()[2] ?? "") !== ""}>
+                <Btn
+                  variant="action"
+                  onPress={() => void copyText(row()[2] ?? "")}
+                  class="h-[20px] px-1"
+                  testID="fldr-copy-sha"
+                >
+                  <Icon name="copy" size={11} />
+                </Btn>
+              </If>
+            </View>
+          )}
+        </Each>
+      </View>
+      <If when={preview().length > 0}>
+        <Scroll class="flex-1 min-h-0 w-full rounded-[8px] border border-border">
+          <View class="w-full flex-col p-2" testID="fldr-inspect-preview">
+            <Each of={preview()} key={(_line, index) => String(index)}>
+              {(line) => <Text class="text-[12px] font-mono text-foreground">{line()}</Text>}
+            </Each>
+          </View>
+        </Scroll>
+      </If>
+    </View>
+  );
+}
+
 export function FolderAnalyzerView(props: { entry: api.CatalogEntry }) {
   const id = "folder_analyzer";
   const spec = () => toolSpec(id);
@@ -1039,7 +1442,10 @@ export function FolderAnalyzerView(props: { entry: api.CatalogEntry }) {
       }
     };
   });
+  const report = () => (session().extra as Record<string, unknown> | null) ?? null;
+  const reportKind = () => folderReportKind(report());
   const startScan = () => {
+    folderViewMode.set("structured");
     if (session().input.trim() === "" || mode() === "file") {
       void runTool(id);
       return;
@@ -1097,12 +1503,14 @@ export function FolderAnalyzerView(props: { entry: api.CatalogEntry }) {
           />
           <Btn
             variant="action"
-            onPress={() => void chooseInputFile(id)}
+            onPress={() => void pickFolderAnalyzerPath(id, mode())}
             class="h-7 px-2"
             testID="fldr-pick"
           >
             <Icon name="folder-open" size={13} />
-            <Text class="text-[12px] text-foreground">{pick("选择文件夹", "Choose folder")}</Text>
+            <Text class="text-[12px] text-foreground">
+              {mode() === "file" ? pick("选择文件", "Choose file") : pick("选择文件夹", "Choose folder")}
+            </Text>
           </Btn>
           <Btn
             variant="primary"
@@ -1139,16 +1547,68 @@ export function FolderAnalyzerView(props: { entry: api.CatalogEntry }) {
           </Text>
         </If>
       </View>
-      <View class="flex-1 min-h-0 w-full p-1.5">
-        <Input
-          multiline
-          readonly
-          value={busy() ? pick("分析中…", "Analyzing…") : session().output}
-          placeholder={pick("分析结果会显示在这里", "Analysis appears here")}
-          testID="fldr-output"
-          class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"
-        />
+      <View class="h-7 shrink-0 w-full flex-row items-center gap-2 px-2 border-b border-input">
+        <Text class="flex-1 min-w-0 text-[12px] font-medium text-foreground truncate">
+          {pick("分析结果", "Analysis")}
+        </Text>
+        <If when={!busy() && reportKind() !== null}>
+          <Btn
+            onPress={() => folderViewMode.set("structured")}
+            classList={{
+              "bg-sidebar-accent border-primary": folderViewMode() === "structured",
+              "border-border": folderViewMode() !== "structured",
+            }}
+            class="h-6 px-2 rounded-[6px] border"
+            testID="fldr-view-structured"
+          >
+            <Text
+              class={`text-[12px] ${
+                folderViewMode() === "structured" ? "font-medium text-foreground" : "text-muted-foreground"
+              }`}
+            >
+              {pick("结构化", "Structured")}
+            </Text>
+          </Btn>
+          <Btn
+            onPress={() => folderViewMode.set("text")}
+            classList={{
+              "bg-sidebar-accent border-primary": folderViewMode() === "text",
+              "border-border": folderViewMode() !== "text",
+            }}
+            class="h-6 px-2 rounded-[6px] border"
+            testID="fldr-view-text"
+          >
+            <Text
+              class={`text-[12px] ${
+                folderViewMode() === "text" ? "font-medium text-foreground" : "text-muted-foreground"
+              }`}
+            >
+              {pick("文本", "Text")}
+            </Text>
+          </Btn>
+        </If>
       </View>
+      <If when={!busy() && reportKind() === "scan" && folderViewMode() === "structured"}>
+        <FolderScanPanel report={report() as FolderScanExtra} />
+      </If>
+      <If when={!busy() && reportKind() === "search" && folderViewMode() === "structured"}>
+        <FolderSearchPanel report={report() as FolderSearchExtra} />
+      </If>
+      <If when={!busy() && reportKind() === "file" && folderViewMode() === "structured"}>
+        <FolderInspectPanel report={report() as FolderInspectExtra} />
+      </If>
+      <If when={busy() || reportKind() === null || folderViewMode() === "text"}>
+        <View class="flex-1 min-h-0 w-full p-1.5">
+          <Input
+            multiline
+            readonly
+            value={busy() ? pick("分析中…", "Analyzing…") : session().output}
+            placeholder={pick("分析结果会显示在这里", "Analysis appears here")}
+            testID="fldr-output"
+            class="w-full h-full p-2.5 rounded-[6px] border border-input bg-card font-mono text-[12px] text-foreground placeholder:text-muted-foreground"
+          />
+        </View>
+      </If>
       <View class="h-[26px] shrink-0 w-full flex-row items-center gap-2 px-3 border-t border-border">
         <Text class="flex-1 text-[11px] font-mono text-muted-foreground">
           {session().error
