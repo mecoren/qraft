@@ -129,7 +129,7 @@ class EdgeCaseTest {
     fun formattersAreStableAndPreserveContent() {
         val json = "{\"b\":1,\"a\":2}"
         val yaml = YamlFormatter.format("a:\n b: 1")
-        assertEquals("a:\n  b: 1", yaml)
+        assertEquals("a:\n  b: 1\n", yaml)
         assertEquals(yaml, YamlFormatter.format(yaml))
         val toml = TomlFormatter.format("[table]\nkey=1")
         assertTrue(toml.contains("key = 1"))

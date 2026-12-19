@@ -27,7 +27,7 @@
 | json_formatter | ✅ | 格式化/压缩/6 种键排序/TypeScript（对齐/可选/联合/特殊键）；查询支持 JSONPath（切片/过滤/通配/递归）与 JMESPath 引擎（投影/切片/过滤/管道/多选/比较/表达式引用 + 全部标准内置函数）；转换为 YAML/XML/TOML/JSON5/Properties/URL 参数/CSV；显式修复、可折叠树视图与格式嗅探 | JSONPath 不含脚本表达式（函数/过滤场景由 JMESPath 覆盖） |
 | sql_formatter | ✅ | 词法感知缩进、关键字大写、注释保留、函数参数与比较运算符规范化；标准/MySQL/PostgreSQL 方言关键字集 | 启发式，非完整 AST 解析 |
 | xml_formatter | ✅ | 格式化/压缩；minify 保留文本空白、注释与 CDATA | 固定 2 空格缩进与有限属性布局选项 |
-| yaml_formatter | ◐ | 缩进规范化、块标量平移、注释保留、安全压缩 | 非完整 YAML AST |
+| yaml_formatter | ✅ | 文档级解析/输出：2/4 缩进、递归键排序、注释/锚点/别名/标签/块标量/流式集合/多文档保留、单行 flow 压缩、语法错误行列定位 | 支持 YAML 1.2 常用子集（复杂 `?` 显式键与标签完整语义未覆盖） |
 | toml_formatter | ◐ | 赋值/表头/多行字符串规范化、注释保留 | 非 Taplo 等价 |
 
 ## 生成器

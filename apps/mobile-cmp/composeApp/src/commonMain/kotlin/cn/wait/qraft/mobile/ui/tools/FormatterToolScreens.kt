@@ -331,9 +331,19 @@ fun XmlFormatterToolScreen() {
 @Composable
 fun YamlFormatterToolScreen() {
     var minify by remember { mutableStateOf(false) }
+    var indent by remember { mutableStateOf(0) }
+    var sortKeys by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
-    val output = rememberComputation(70, input, minify) {
-        runCatching { if (input.isBlank()) "" else if (minify) YamlFormatter.minify(input) else YamlFormatter.format(input) }
+    val output = rememberComputation(70, input, minify, indent, sortKeys) {
+        runCatching {
+            if (input.isBlank()) {
+                ""
+            } else if (minify) {
+                YamlFormatter.minify(input)
+            } else {
+                YamlFormatter.format(input, if (indent == 0) 2 else 4, sortKeys)
+            }
+        }
     }
     ToolConfig {
         ConfigLine(tr("模式", "Mode")) {
@@ -342,6 +352,14 @@ fun YamlFormatterToolScreen() {
                 selectedIndex = if (minify) 1 else 0,
                 onSelect = { minify = it == 1 },
             )
+        }
+        if (!minify) {
+            ConfigLine(tr("缩进", "Indent")) {
+                OptionChips(listOf("2", "4"), indent, onSelect = { indent = it })
+            }
+            ConfigLine(tr("选项", "Options")) {
+                ToggleLine(tr("键排序", "Sort keys"), sortKeys) { sortKeys = it }
+            }
         }
     }
     EditorPanel(
