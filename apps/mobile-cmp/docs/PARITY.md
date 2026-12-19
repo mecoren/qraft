@@ -24,7 +24,7 @@
 | --- | --- | --- | --- |
 | regex_tester | ✅ | 匹配、捕获组、替换、i/m/s/x flag；Kotlin/Java/JavaScript/Python 代码生成；后台执行与 200 条展示上限 | JVM 正则语义，无交互式调试器 |
 | xml_xsd_tester | ✅ | JAXP 安全校验 | 不加载外部 DTD/Schema |
-| json_formatter | ◐ | 格式化/压缩/6 种键排序/TypeScript（对齐/可选/联合/特殊键）/JSONPath（切片/过滤/通配/递归，兼容省略 `$` 的 JMESPath 风格路径）/显式修复与可折叠树视图/输入格式嗅探（JSON/NDJSON/XML/CSV/TSV/TOML/YAML） | 不含完整 JMESPath 函数与多格式转换 |
+| json_formatter | ✅ | 格式化/压缩/6 种键排序/TypeScript（对齐/可选/联合/特殊键）；查询支持 JSONPath（切片/过滤/通配/递归）与 JMESPath 引擎（投影/切片/过滤/管道/多选/比较/表达式引用 + 全部标准内置函数）；转换为 YAML/XML/TOML/JSON5/Properties/URL 参数/CSV；显式修复、可折叠树视图与格式嗅探 | JSONPath 不含脚本表达式（函数/过滤场景由 JMESPath 覆盖） |
 | sql_formatter | ✅ | 词法感知缩进、关键字大写、注释保留、函数参数与比较运算符规范化；标准/MySQL/PostgreSQL 方言关键字集 | 启发式，非完整 AST 解析 |
 | xml_formatter | ✅ | 格式化/压缩；minify 保留文本空白、注释与 CDATA | 固定 2 空格缩进与有限属性布局选项 |
 | yaml_formatter | ◐ | 缩进规范化、块标量平移、注释保留、安全压缩 | 非完整 YAML AST |
