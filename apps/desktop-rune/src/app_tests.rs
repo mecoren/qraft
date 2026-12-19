@@ -779,6 +779,23 @@ fn large_file_view_renders_rows_and_search_hits() {
         runtime.find("large-line-0").is_some(),
         "first virtual row mounted"
     );
+    let mounted_rows = runtime
+        .elements()
+        .into_iter()
+        .filter(|el| {
+            el.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("large-line-"))
+        })
+        .count();
+    assert!(
+        mounted_rows > 0 && mounted_rows < 120,
+        "virtual window should mount only visible rows out of 300, got {mounted_rows}"
+    );
+    assert!(
+        runtime.find("large-line-299").is_none(),
+        "far row must stay unmounted until scrolled into view"
+    );
     assert!(
         runtime.find("large-search-input").is_some(),
         "search input mounted"

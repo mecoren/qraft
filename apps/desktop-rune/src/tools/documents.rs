@@ -3822,6 +3822,11 @@ mod tests {
 
     /// 构造一页的最小 PDF（多个用例共用的夹具）。
     fn minimal_pdf_bytes() -> Vec<u8> {
+        multipage_pdf_bytes(1)
+    }
+
+    /// 构造指定页数的最小 PDF（各页共享字体与内容流）。
+    fn multipage_pdf_bytes(page_count: usize) -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
         let mut doc = Document::with_version("1.5");
@@ -3838,19 +3843,23 @@ mod tests {
             dictionary! {},
             b"BT /F1 18 Tf 72 720 Td (Hello PDF) Tj ET".to_vec(),
         ));
-        let first_page = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => root_pages,
-            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
-            "Contents" => content_id,
-            "Resources" => resources_id,
-        });
+        let mut kids = Vec::with_capacity(page_count);
+        for _ in 0..page_count {
+            let page = doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => root_pages,
+                "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+                "Contents" => content_id,
+                "Resources" => resources_id,
+            });
+            kids.push(page.into());
+        }
         doc.objects.insert(
             root_pages,
             Object::Dictionary(dictionary! {
                 "Type" => "Pages",
-                "Kids" => vec![first_page.into()],
-                "Count" => 1,
+                "Kids" => kids,
+                "Count" => page_count as i64,
             }),
         );
         let catalog_id = doc.add_object(dictionary! {
@@ -3905,6 +3914,54 @@ mod tests {
             runtime.find("pdf-continuous-rows").is_some(),
             "continuous PDF view did not render"
         );
+    }
+
+    #[test]
+    fn pdf_continuous_virtual_rows_mount_bounded_window() {
+        let mut app = crate::app::QraftApp::default();
+        app.current_tool = Some("pdf_editor");
+        app.page = crate::app::Page::Tool;
+        let doc = load_pdf(&multipage_pdf_bytes(60), Lang::ZhCn).expect("pdf");
+        assert_eq!(doc.page_count, 60);
+        let state = app.tool_state("pdf_editor");
+        state.document = Some(LoadedDocument::Pdf(doc));
+        state.pdf_continuous = true;
+
+        let mut runtime = rune::Runtime::new(
+            app,
+            crate::app::view,
+            (1200.0, 800.0),
+            rune::Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        assert!(runtime.find("pdf-continuous-rows").is_some());
+        let keys: Vec<String> = runtime
+            .elements()
+            .into_iter()
+            .filter_map(|el| el.key)
+            .filter(|key| {
+                key.strip_prefix("pdf-page-").is_some_and(|rest| {
+                    !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit())
+                })
+            })
+            .collect();
+        let mounted = keys.len();
+        assert!(
+            mounted > 0 && mounted < 20,
+            "continuous PDF should mount only visible rows out of 60, got {mounted}: {keys:?}"
+        );
+        assert!(
+            runtime.find("pdf-page-59").is_none(),
+            "far page row must stay unmounted until scrolled into view"
+        );
+    }
+
+    #[test]
+    fn multipage_pdf_fixture_helper_builds_requested_pages() {
+        let one = load_pdf(&multipage_pdf_bytes(1), Lang::ZhCn).expect("one-page pdf");
+        let three = load_pdf(&multipage_pdf_bytes(3), Lang::ZhCn).expect("three-page pdf");
+        assert_eq!(one.page_count, 1);
+        assert_eq!(three.page_count, 3);
     }
 
     #[test]
