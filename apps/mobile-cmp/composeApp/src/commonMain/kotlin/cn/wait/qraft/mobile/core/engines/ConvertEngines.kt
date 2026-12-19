@@ -1,5 +1,6 @@
 package cn.wait.qraft.mobile.core.engines
 
+import kotlin.time.Instant
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
@@ -792,14 +793,14 @@ object CronParser {
         }
     }
 
-    private fun nextMonthStart(local: LocalDateTime, zone: TimeZone): kotlinx.datetime.Instant {
+    private fun nextMonthStart(local: LocalDateTime, zone: TimeZone): Instant {
         val nextMonth = local.month.ordinal + 2
         val year = if (nextMonth > 12) local.year + 1 else local.year
         val month = if (nextMonth > 12) 1 else nextMonth
         return LocalDateTime(year, month, 1, 0, 0, 0).toInstant(zone)
     }
 
-    private fun previousMonthEnd(local: LocalDateTime, zone: TimeZone): kotlinx.datetime.Instant {
+    private fun previousMonthEnd(local: LocalDateTime, zone: TimeZone): Instant {
         val current = local.month.ordinal + 1
         val prevMonth = if (current == 1) 12 else current - 1
         val year = if (current == 1) local.year - 1 else local.year
@@ -813,7 +814,7 @@ object CronParser {
     }
 
     private fun collectNext(
-        start: kotlinx.datetime.Instant,
+        start: Instant,
         spec: CronSpec,
         count: Int,
         zone: TimeZone,
@@ -848,7 +849,7 @@ object CronParser {
     }
 
     private fun collectPrevious(
-        start: kotlinx.datetime.Instant,
+        start: Instant,
         spec: CronSpec,
         count: Int,
         zone: TimeZone,
@@ -960,7 +961,7 @@ object TimestampEngine {
         val readable: String,
     )
 
-    fun instantFromNumber(value: Long, unit: EpochUnit = EpochUnit.Auto): kotlinx.datetime.Instant {
+    fun instantFromNumber(value: Long, unit: EpochUnit = EpochUnit.Auto): Instant {
         val magnitude = kotlin.math.abs(value.toDouble())
         val millis = when (unit) {
             EpochUnit.Seconds -> null
@@ -973,16 +974,16 @@ object TimestampEngine {
             }
         }
         return if (millis != null) {
-            kotlinx.datetime.Instant.fromEpochMilliseconds(millis)
+            Instant.fromEpochMilliseconds(millis)
         } else {
-            kotlinx.datetime.Instant.fromEpochSeconds(value)
+            Instant.fromEpochSeconds(value)
         }
     }
 
     fun fromNumber(value: Long, unit: EpochUnit, zone: TimeZone = TimeZone.currentSystemDefault()): Result =
         fromInstant(instantFromNumber(value, unit), zone)
 
-    private fun fromInstant(instant: kotlinx.datetime.Instant, zone: TimeZone): Result {
+    private fun fromInstant(instant: Instant, zone: TimeZone): Result {
         val local = instant.toLocalDateTime(zone)
         return Result(
             seconds = instant.epochSeconds,
@@ -995,11 +996,11 @@ object TimestampEngine {
     fun fromEpoch(value: Long, millis: Boolean, zone: TimeZone = TimeZone.currentSystemDefault()): Result =
         fromNumber(value, if (millis) EpochUnit.Millis else EpochUnit.Seconds, zone)
 
-    fun fromText(text: String, zone: TimeZone = TimeZone.currentSystemDefault()): kotlinx.datetime.Instant {
+    fun fromText(text: String, zone: TimeZone = TimeZone.currentSystemDefault()): Instant {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) throw IllegalArgumentException("请输入时间")
         trimmed.toLongOrNull()?.let { value -> return instantFromNumber(value, EpochUnit.Auto) }
-        runCatching { kotlinx.datetime.Instant.parse(trimmed) }.getOrNull()?.let { return it }
+        runCatching { Instant.parse(trimmed) }.getOrNull()?.let { return it }
         var normalized = trimmed.replace(' ', 'T')
         if (normalized.length == 16) normalized += ":00"
         return LocalDateTime.parse(normalized).toInstant(zone)
