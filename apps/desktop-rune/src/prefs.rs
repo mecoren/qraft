@@ -434,26 +434,28 @@ impl Prefs {
     }
 }
 
-/// 测试进程的数据目录覆盖（避免写入真实 `%APPDATA%`）。
+// 测试线程的数据目录覆盖（避免写入真实 `%APPDATA%`）。
+//
+// 测试用例并行运行且各自运行在独立线程上；按线程隔离数据目录，避免并行用例
+// 互相覆盖全局测试目录导致草稿 / 偏好串读。
 #[cfg(test)]
-static TEST_DATA_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+std::thread_local! {
+    static TEST_DATA_DIR: std::cell::RefCell<Option<PathBuf>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
 
-/// 测试专用：把数据目录指向临时路径。
+/// 测试专用：把当前测试线程的数据目录指向临时路径。
 #[cfg(test)]
 pub fn set_test_data_dir(path: PathBuf) {
-    *TEST_DATA_DIR
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(path);
+    TEST_DATA_DIR.with(|slot| *slot.borrow_mut() = Some(path));
 }
 
 /// 数据目录；`QRAFT_RUNE_DATA_DIR` 供测试/无头验证注入。
 pub fn data_dir() -> PathBuf {
     #[cfg(test)]
     {
-        let test_dir = TEST_DATA_DIR
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let test_dir = TEST_DATA_DIR.with(|slot| slot.borrow().clone());
         if let Some(path) = test_dir {
             return path;
         }
@@ -892,5 +894,27 @@ mod tests {
         assert_eq!(summary.palette.as_deref(), Some("obsidian"));
         assert!(summary.sources.contains(&"GPUI".to_string()));
         assert!(summary.sources.contains(&"Tauri".to_string()));
+    }
+
+    #[test]
+    fn test_data_dir_is_isolated_per_thread() {
+        let first =
+            std::env::temp_dir().join(format!("qraft-rune-prefs-thread-a-{}", std::process::id()));
+        let second =
+            std::env::temp_dir().join(format!("qraft-rune-prefs-thread-b-{}", std::process::id()));
+        super::set_test_data_dir(first.clone());
+        std::thread::spawn({
+            let second = second.clone();
+            move || super::set_test_data_dir(second)
+        })
+        .join()
+        .expect("thread joins");
+        assert_eq!(
+            super::data_dir(),
+            first,
+            "another test thread must not overwrite this thread's data dir"
+        );
+        let _ = std::fs::remove_dir_all(first);
+        let _ = std::fs::remove_dir_all(second);
     }
 }
