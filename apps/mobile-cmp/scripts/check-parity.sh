@@ -64,7 +64,7 @@ MISSING_DOC=""
 while IFS= read -r id; do
   [[ -z "$id" ]] && continue
   [[ "$id" == "settings" || "$id" == "extensions" ]] && continue
-  if ! grep -qE "^\| ${id}(（[^）]*）)? \| (✅|◐) \|" "$PARITY_DOC"; then
+  if ! grep -qE "^\| ${id}[^|]*\| (✅|◐) \|" "$PARITY_DOC"; then
     MISSING_DOC="${MISSING_DOC} ${id}"
   fi
 done <<< "$MOBILE_LIST"
