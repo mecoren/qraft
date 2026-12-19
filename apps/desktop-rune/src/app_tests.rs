@@ -813,6 +813,190 @@ fn large_file_view_renders_rows_and_search_hits() {
 }
 
 #[test]
+fn large_file_actions_feedback_and_footer_alignment() {
+    use std::fmt::Write as _;
+    let dir = std::env::temp_dir().join(format!("qraft-rune-large-actions-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::prefs::set_test_data_dir(dir.clone());
+    let path = dir.join("server.log");
+    let mut text = String::new();
+    for line in 1..=300_u32 {
+        let _ = writeln!(
+            text,
+            "2026-12-15T09:{:02}:{:02}Z INFO worker-{} handled request in {}ms",
+            line % 60,
+            (line * 7) % 60,
+            line % 8,
+            (line * 13) % 240
+        );
+    }
+    std::fs::write(&path, text).expect("fixture");
+
+    let mut runtime = Runtime::new(
+        app::QraftApp::default(),
+        app::view,
+        (1200.0, 800.0),
+        Env::new(false, 1.0),
+    );
+    runtime.frame(0.0);
+    runtime.update(move |state, _| {
+        state.open_tool("text_editor");
+        crate::tools::editor::open_large(state, path);
+        let active = state.editor.active;
+        if let Some(large) = state.editor.tabs[active].large.as_mut() {
+            large.search_open = true;
+        }
+    });
+    runtime.frame(0.0);
+    for _ in 0..200 {
+        if runtime.find("large-line-0").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        runtime.frame(0.016);
+    }
+
+    let find = |runtime: &Runtime<app::QraftApp>, key: &str| {
+        runtime
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(key))
+    };
+    let copy = find(&runtime, "large-copy-line").expect("copy action");
+    assert!(
+        copy.disabled,
+        "copy should be disabled without a selected line"
+    );
+    assert!(
+        copy.opacity < 0.5,
+        "disabled action should dim, got opacity {}",
+        copy.opacity
+    );
+    let submit = find(&runtime, "large-search-submit").expect("search submit");
+    assert!(
+        submit.disabled,
+        "search submit should be disabled for an empty query"
+    );
+    let toggle = find(&runtime, "large-search-toggle").expect("search toggle");
+    assert!(!toggle.disabled, "search toggle stays enabled");
+    let goto_go = find(&runtime, "large-goto-go").expect("go action");
+    assert!(
+        goto_go.disabled,
+        "goto should be disabled without a valid line"
+    );
+    let goto_input = find(&runtime, "large-goto-input").expect("goto input");
+    let input_center = goto_input.rect[1] + goto_input.rect[3] / 2.0;
+    let button_center = goto_go.rect[1] + goto_go.rect[3] / 2.0;
+    assert!(
+        (input_center - button_center).abs() < 1.0,
+        "goto controls should share a center line: input={:?} button={:?}",
+        goto_input.rect,
+        goto_go.rect
+    );
+    assert!(
+        (goto_input.rect[3] - 20.0).abs() < 0.5 && (goto_go.rect[3] - 20.0).abs() < 0.5,
+        "goto input and button should both be 20px tall: input={:?} button={:?}",
+        goto_input.rect,
+        goto_go.rect
+    );
+
+    runtime.click("large-search-case");
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        let active = state.editor.active;
+        let large = state.editor.tabs[active]
+            .large
+            .as_ref()
+            .expect("large state");
+        assert!(
+            large.search_case,
+            "clicking Aa should toggle case sensitivity"
+        );
+        assert_eq!(
+            large.search_hits.len(),
+            0,
+            "empty query should not start a search"
+        );
+    });
+
+    runtime.update(|state, _| {
+        let active = state.editor.active;
+        let large = state.editor.tabs[active]
+            .large
+            .as_mut()
+            .expect("large state");
+        large.search = rune::TextEdit::new("worker-3");
+        large.search_case = false;
+        large.selected_line = Some(42);
+        large.goto = rune::TextEdit::new("120");
+    });
+    runtime.frame(0.0);
+    let copy = find(&runtime, "large-copy-line").expect("copy action");
+    assert!(
+        !copy.disabled && copy.focusable,
+        "copy should enable after selecting a line"
+    );
+    let submit = find(&runtime, "large-search-submit").expect("search submit");
+    assert!(!submit.disabled, "search submit should enable with a query");
+    let goto_go = find(&runtime, "large-goto-go").expect("go action");
+    assert!(!goto_go.disabled, "goto should enable with a valid line");
+
+    // 悬停过渡：指针移入动作按钮后 hover 进度应大于 0。
+    let (hover_x, hover_y) = runtime
+        .find("large-search-toggle")
+        .expect("search toggle center");
+    runtime.pointer_move(hover_x, hover_y);
+    for _ in 0..40 {
+        runtime.frame(0.016);
+    }
+    let hovered = find(&runtime, "large-search-toggle").expect("search toggle");
+    assert!(
+        hovered.hover > 0.0,
+        "hover feedback should engage on actions, got {}",
+        hovered.hover
+    );
+
+    runtime.click("large-search-submit");
+    for _ in 0..40 {
+        if runtime.find("large-search-hits").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        runtime.frame(0.016);
+    }
+    assert!(
+        runtime.find("large-search-hits").is_some(),
+        "clicking search should mount the hits panel"
+    );
+    let mut first_hit = None;
+    runtime.update(|state, _| {
+        let active = state.editor.active;
+        first_hit = state.editor.tabs[active]
+            .large
+            .as_ref()
+            .and_then(|large| large.search_hits.first().map(|hit| hit.line));
+    });
+    let first_hit = first_hit.expect("search hit");
+    let hit_row = find(&runtime, &format!("large-hit-{first_hit}")).expect("first hit row");
+    assert_eq!(hit_row.role, "button", "hit rows stay interactive buttons");
+    runtime.click(&format!("large-hit-{first_hit}"));
+    runtime.frame(0.0);
+    runtime.update(|state, _| {
+        let active = state.editor.active;
+        assert_eq!(
+            state.editor.tabs[active]
+                .large
+                .as_ref()
+                .and_then(|large| large.selected_line),
+            Some(first_hit),
+            "clicking a hit row should jump to its line"
+        );
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn json_repair_report_bar_renders_and_closes() {
     let dir = std::env::temp_dir().join(format!("qraft-rune-repair-ui-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
