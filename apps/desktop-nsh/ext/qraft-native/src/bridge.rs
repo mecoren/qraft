@@ -2,13 +2,14 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE};
 use nsh_core::prelude::blocking;
+use qraft_core::StreamEvent;
 use qraft_runtime::media::large_file;
 use qraft_runtime::store::file_history::FileHistoryStore;
 use serde_json::{Value, json};
@@ -517,6 +518,22 @@ fn unregister_large_task(scan_id: &str) {
     {
         map.remove(scan_id);
     }
+}
+
+/* ------------------------------- 文件夹分析流式任务 ------------------------------- */
+
+/// 一次文件夹分析（scan / search）流式执行任务：取消令牌 + 进度 + 终态结果。
+struct FolderTask {
+    token: CancellationToken,
+    processed: AtomicU64,
+    message: Mutex<String>,
+    result: Mutex<Option<Result<Value, String>>>,
+    done: AtomicBool,
+}
+
+fn folder_tasks() -> &'static Mutex<HashMap<String, Arc<FolderTask>>> {
+    static TASKS: OnceLock<Mutex<HashMap<String, Arc<FolderTask>>>> = OnceLock::new();
+    TASKS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// 本地文件历史存储（与 Tauri/GPUI 共用 app 数据目录下 `file-history/`）。
@@ -1267,6 +1284,151 @@ pub async fn request(route: String, body: String) -> Result<String, String> {
                 .map_err(|error| format!("Base64 解码失败: {error}"))?;
             files::write_bytes(Path::new(path), &bytes)?;
             Ok(json!({ "bytes": bytes.len() }).to_string())
+        }
+        "folder.start" => {
+            let path = body_str(&body_value, "path").trim().to_owned();
+            if path.is_empty() {
+                return Err("请填写文件夹路径".to_owned());
+            }
+            let params = string_map(body_value.get("params"));
+            let requested_id = body_str(&body_value, "scanId").to_owned();
+            let scan_id = if requested_id.is_empty() {
+                let millis = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .map_or(0, |duration| duration.as_millis());
+                format!("folder-{millis}")
+            } else {
+                requested_id
+            };
+            let task = Arc::new(FolderTask {
+                token: CancellationToken::new(),
+                processed: AtomicU64::new(0),
+                message: Mutex::new(String::new()),
+                result: Mutex::new(None),
+                done: AtomicBool::new(false),
+            });
+            if let Ok(mut map) = folder_tasks().lock() {
+                map.insert(scan_id.clone(), task.clone());
+            }
+            let service = ToolService::global().ok_or_else(|| "工具运行时创建失败".to_owned())?;
+            let json_params = spec::build_params("folder_analyzer", &params);
+            let map: HashMap<String, Value> = json_params.into_iter().collect();
+            let input = service::input_path(path.clone(), map);
+            let worker = task.clone();
+            let history_input = path;
+            let started = Instant::now();
+            let outcome = service.execute_stream(
+                "folder_analyzer",
+                input,
+                task.token.clone(),
+                move |event| match event {
+                    Ok(StreamEvent::Progress {
+                        processed, message, ..
+                    }) => {
+                        worker.processed.store(processed, Ordering::Relaxed);
+                        if let Ok(mut guard) = worker.message.lock() {
+                            *guard = message;
+                        }
+                    }
+                    Ok(StreamEvent::Chunk { .. }) => {}
+                    Ok(StreamEvent::Done { output }) => {
+                        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+                        let alerts: Vec<String> =
+                            output.alerts.iter().map(|a| a.message.clone()).collect();
+                        let extra = output.extra.unwrap_or(Value::Null);
+                        let value = json!({
+                            "ok": true,
+                            "output": output.text,
+                            "error": null,
+                            "elapsedMs": elapsed,
+                            "extra": extra,
+                            "alerts": alerts,
+                        });
+                        if let Ok(mut guard) = worker.result.lock() {
+                            *guard = Some(Ok(value));
+                        }
+                        worker.done.store(true, Ordering::Relaxed);
+                        if let Some(service) = ToolService::global() {
+                            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                            service.record_history(
+                                "folder_analyzer",
+                                &history_input,
+                                &output.text,
+                                elapsed.round() as u64,
+                            );
+                        }
+                    }
+                    Ok(StreamEvent::Error { error }) | Err(error) => {
+                        if let Ok(mut guard) = worker.result.lock() {
+                            *guard = Some(Err(error.to_string()));
+                        }
+                        worker.done.store(true, Ordering::Relaxed);
+                    }
+                },
+            );
+            if let Err(error) = outcome {
+                if let Ok(mut map) = folder_tasks().lock() {
+                    map.remove(&scan_id);
+                }
+                return Err(error.to_string());
+            }
+            Ok(json!({ "scanId": scan_id }).to_string())
+        }
+        "folder.poll" => {
+            let scan_id = body_str(&body_value, "scanId");
+            let task = folder_tasks()
+                .lock()
+                .ok()
+                .and_then(|map| map.get(scan_id).cloned());
+            let Some(task) = task else {
+                return Ok("null".to_owned());
+            };
+            let processed = task.processed.load(Ordering::Relaxed);
+            let message = task.message.lock().map(|m| m.clone()).unwrap_or_default();
+            if task.done.load(Ordering::Relaxed) {
+                let result = task.result.lock().ok().and_then(|mut guard| guard.take());
+                if let Ok(mut map) = folder_tasks().lock() {
+                    map.remove(scan_id);
+                }
+                let value = match result {
+                    Some(Ok(payload)) => json!({
+                        "done": true,
+                        "processed": processed,
+                        "message": message,
+                        "result": payload,
+                    }),
+                    Some(Err(error)) => json!({
+                        "done": true,
+                        "processed": processed,
+                        "message": message,
+                        "error": error,
+                    }),
+                    None => json!({
+                        "done": true,
+                        "processed": processed,
+                        "message": message,
+                        "error": "分析结果丢失",
+                    }),
+                };
+                return Ok(value.to_string());
+            }
+            Ok(json!({
+                "done": false,
+                "processed": processed,
+                "message": message,
+            })
+            .to_string())
+        }
+        "folder.cancel" => {
+            let scan_id = body_str(&body_value, "scanId");
+            let cancelled = folder_tasks().lock().ok().is_some_and(|map| {
+                map.get(scan_id).is_some_and(|task| {
+                    task.token.cancel();
+                    true
+                })
+            });
+            Ok(json!({ "cancelled": cancelled }).to_string())
         }
         "platform.save_window_state" => {
             let snapshot: platform::WindowSnapshot =
