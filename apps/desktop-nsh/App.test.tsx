@@ -304,6 +304,11 @@ test("global search supports feature and text modes", async () => {
   await app.type("id:search-replace", "hi");
   await app.press("id:search-replace-all");
   await app.waitUntil(() => app.texts().some((text) => text.includes("已替换 1 处")));
+  await app.clear("id:search-input");
+  await app.type("id:search-input", "world");
+  await app.waitFor("id:search-text-hit");
+  await app.press("id:search-text-hit");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Ln 1.4")));
 });
 
 async function openPaletteTool(
@@ -412,6 +417,10 @@ test("specialized converter views work", async () => {
   await app.type("id:color-input", "#ff0000");
   await app.waitUntil(() => app.texts().some((text) => text.includes("rgb(255, 0, 0)")));
   await app.waitFor("id:color-swatch");
+  await app.press("id:color-picker-trigger");
+  await app.waitFor("id:color-preset-5E6AD2");
+  await app.press("id:color-preset-5E6AD2");
+  await app.waitUntil(() => (app.value("id:color-input") ?? "").toUpperCase().includes("#5E6AD2"));
 
   await openPaletteTool(app, "Cron", "cron_parser");
   await app.waitFor("id:cron-input");
@@ -623,12 +632,17 @@ test("media views qrcode, image tools and metadata work", async () => {
   await app.waitFor("id:qr-preview");
   await app.press("id:qr-format-png");
   await app.waitFor("id:qr-preview");
+  await app.clear("id:qr-input");
+  await app.type("id:qr-input", `${fixtureDir()}/sample.gif`);
+  await app.waitUntil(() => !app.shows("id:qr-format"));
+  expect(app.shows("id:qr-paste")).toBe(true);
 
   await openPaletteTool(app, "图片格式", "image_converter");
   await app.waitFor("id:img-input");
   await app.press("id:img-sample");
   await app.waitFor("id:img-preview");
   expect(app.shows("id:img-stats")).toBe(true);
+  expect(app.shows("id:img-paste")).toBe(true);
 
   await openPaletteTool(app, "PNG 压缩", "png_compressor");
   await app.waitFor("id:img-input");
@@ -937,4 +951,32 @@ test("settings palette presets and virtualized history list work", async () => {
   await app.keyboard.press("ctrl+h");
   await app.waitFor("id:history-page");
   await app.waitFor("id:history-list");
+});
+
+test("editor guards binary files and previews markdown split", async () => {
+  const app = await open("./App.tsx", DESKTOP);
+  const binPath = `${fixtureDir()}/n11-binary.bin`;
+  await Qraft.request(
+    "files.save_base64",
+    JSON.stringify({ path: binPath, data: "AAECAwQ=" }),
+  );
+  await app.dropFiles("id:app-root", [fileUrlFor(binPath)]);
+  await app.waitFor("id:editor-binary-bar");
+  await app.press("id:editor-binary-open-anyway");
+  await app.waitFor("id:editor-workspace");
+  await deleteTempFixture(binPath);
+
+  await app.press("id:editor-new");
+  await app.waitFor("id:editor-workspace");
+  await app.clear("id:editor-workspace");
+  await app.type("id:editor-workspace", "preview");
+  await app.press("id:editor-format-trigger");
+  await app.waitFor("id:editor-format-popover");
+  await app.press("id:editor-language-trigger");
+  await app.wait(120);
+  await app.press("text:Markdown");
+  await app.waitFor("id:editor-md-preview");
+  await app.press("id:editor-md-preview");
+  await app.waitFor("id:editor-md-preview-pane");
+  await app.waitUntil(() => app.texts().filter((text) => text.includes("preview")).length >= 2);
 });

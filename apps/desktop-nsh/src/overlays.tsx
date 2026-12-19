@@ -37,6 +37,7 @@ import { PALETTE_WIDTH, SEARCH_WIDTH, UPDATE_WIDTH } from "./tokens";
 import { Btn, DialogFrame, Divider, Icon, SmallField } from "./ui";
 import {
   replaceInEditorTabs,
+  revealEditorPosition,
   searchEditorTabs,
   selectEditorTab,
 } from "./workspaces/editor";
@@ -226,9 +227,10 @@ function SearchModal() {
       else if (hit.page === "about") openOverlay("about");
     }
   };
-  const jumpToHit = (docId: number) => {
+  const jumpToHit = (hit: { docId: number; line: number; col: number }) => {
     openTool("text_editor");
-    selectEditorTab(docId);
+    selectEditorTab(hit.docId);
+    void revealEditorPosition(hit.docId, hit.line, hit.col);
   };
   const submit = () => {
     const index = Math.min(shell().searchCursor, Math.max(0, total() - 1));
@@ -237,7 +239,7 @@ function SearchModal() {
       if (hit) runHit(hit);
     } else {
       const hit = textSearch().hits[index];
-      if (hit) jumpToHit(hit.docId);
+      if (hit) jumpToHit(hit);
     }
   };
   const doReplaceAll = () => {
@@ -457,7 +459,7 @@ function SearchModal() {
                       class={`w-full min-h-12 px-3 py-1 flex-row items-center gap-2 rounded-[6px] hover:bg-accent ${
                         shell().searchCursor === rowIndex ? "bg-accent" : ""
                       }`}
-                      onPress={() => jumpToHit(current.docId)}
+                      onPress={() => jumpToHit(current)}
                       accessibilityLabel={`${current.title} ${current.line}`}
                       testID="search-text-hit"
                     >
