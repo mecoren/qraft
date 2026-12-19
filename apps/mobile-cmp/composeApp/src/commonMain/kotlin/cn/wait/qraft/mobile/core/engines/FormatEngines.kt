@@ -32,6 +32,7 @@ object JsonTools {
         return json.parseToJsonElement(text)
     }
 
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     fun format(
         text: String,
         indent: Int = 2,

@@ -592,8 +592,11 @@ object Ipv6Calculator {
         var digits = mutableListOf(1)
         repeat(exponent) {
             var carry = 0
-            digits = digits.map { digit -> (digit * 2 + carry).also { carry = it / 10; it % 10 } }
-                .toMutableList()
+            digits = digits.map { digit ->
+                val value = digit * 2 + carry
+                carry = value / 10
+                value % 10
+            }.toMutableList()
             if (carry > 0) digits.add(carry)
         }
         return digits.reversed().joinToString("")
