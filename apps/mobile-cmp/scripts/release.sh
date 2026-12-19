@@ -36,12 +36,27 @@ echo "== Release APK / AAB"
 "$GRADLE" :composeApp:assembleRelease :composeApp:bundleRelease --console=plain
 
 mkdir -p "$OUT"
-cp "composeApp/build/outputs/apk/release/composeApp-release.apk" "$OUT/Qraft-${VERSION}-universal.apk"
+APK_DIR="composeApp/build/outputs/apk/release"
+UNIVERSAL_SRC="$APK_DIR/composeApp-universal-release.apk"
+if [[ ! -f "$UNIVERSAL_SRC" ]]; then
+  UNIVERSAL_SRC="$APK_DIR/composeApp-release.apk"
+fi
+cp "$UNIVERSAL_SRC" "$OUT/Qraft-${VERSION}-universal.apk"
+ABIS=(armeabi-v7a arm64-v8a x86 x86_64)
+for abi in "${ABIS[@]}"; do
+  cp "$APK_DIR/composeApp-${abi}-release.apk" "$OUT/Qraft-${VERSION}-${abi}.apk"
+done
 cp "composeApp/build/outputs/bundle/release/composeApp-release.aab" "$OUT/Qraft-${VERSION}.aab"
 
 (
   cd "$OUT"
-  sha256sum "Qraft-${VERSION}-universal.apk" "Qraft-${VERSION}.aab" > SHA256SUMS
+  sha256sum \
+    "Qraft-${VERSION}-universal.apk" \
+    "Qraft-${VERSION}-armeabi-v7a.apk" \
+    "Qraft-${VERSION}-arm64-v8a.apk" \
+    "Qraft-${VERSION}-x86.apk" \
+    "Qraft-${VERSION}-x86_64.apk" \
+    "Qraft-${VERSION}.aab" > SHA256SUMS
 )
 
 APK_FILE="Qraft-${VERSION}-universal.apk"
@@ -50,6 +65,20 @@ APK_BYTES="$(wc -c < "$OUT/$APK_FILE" | tr -d ' ')"
 AAB_BYTES="$(wc -c < "$OUT/$AAB_FILE" | tr -d ' ')"
 APK_SHA256="$(cd "$OUT" && sha256sum "$APK_FILE" | cut -d' ' -f1)"
 AAB_SHA256="$(cd "$OUT" && sha256sum "$AAB_FILE" | cut -d' ' -f1)"
+ABI_JSON=""
+for abi in "${ABIS[@]}"; do
+  file="Qraft-${VERSION}-${abi}.apk"
+  bytes="$(wc -c < "$OUT/$file" | tr -d ' ')"
+  sha="$(cd "$OUT" && sha256sum "$file" | cut -d' ' -f1)"
+  [[ -n "$ABI_JSON" ]] && ABI_JSON="$ABI_JSON,"
+  ABI_JSON="$ABI_JSON
+    {
+      \"abi\": \"$abi\",
+      \"file\": \"$file\",
+      \"bytes\": $bytes,
+      \"sha256\": \"$sha\"
+    }"
+done
 COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 cat > "$OUT/release-manifest.json" <<EOF
@@ -72,6 +101,9 @@ cat > "$OUT/release-manifest.json" <<EOF
       "sha256": "$AAB_SHA256"
     }
   },
+  "abiApks": [
+$ABI_JSON
+  ],
   "minSdk": 24,
   "targetSdk": 37
 }

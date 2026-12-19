@@ -11,6 +11,7 @@ on:
       - 'apps/mobile-cmp/**'
       - 'apps/desktop-tauri/src/lib/tool-catalog.ts'
       - '.github/workflows/mobile-cmp.yml'
+  workflow_dispatch:
 
 concurrency:
   group: mobile-cmp-${{ github.ref }}
