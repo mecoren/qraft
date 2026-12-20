@@ -1,6 +1,7 @@
 package cn.wait.qraft.mobile.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -230,12 +231,24 @@ fun OptionChips(
     ) {
         options.forEachIndexed { index, option ->
             val selected = index == selectedIndex
+            val background by animateColorAsState(
+                targetValue = if (selected) Linear.Surface2 else Color.Transparent,
+                label = "chip-bg",
+            )
+            val borderColor by animateColorAsState(
+                targetValue = if (selected) Linear.HairlineStrong else Linear.Hairline,
+                label = "chip-border",
+            )
+            val textColor by animateColorAsState(
+                targetValue = if (selected) Linear.Ink else Linear.Ink2,
+                label = "chip-text",
+            )
             Box(
                 modifier = Modifier
                     .height(34.dp)
                     .clip(Linear.ChipShape)
-                    .background(if (selected) Linear.Surface2 else Color.Transparent)
-                    .border(1.dp, if (selected) Linear.HairlineStrong else Linear.Hairline, Linear.ChipShape)
+                    .background(background)
+                    .border(1.dp, borderColor, Linear.ChipShape)
                     .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(index) })
                     .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
@@ -243,7 +256,7 @@ fun OptionChips(
                 Text(
                     text = option,
                     style = Linear.Meta,
-                    color = if (selected) Linear.Ink else Linear.Ink2,
+                    color = textColor,
                     maxLines = 1,
                 )
             }

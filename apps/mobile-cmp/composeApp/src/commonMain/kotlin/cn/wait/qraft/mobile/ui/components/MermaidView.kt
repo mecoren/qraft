@@ -17,6 +17,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
@@ -105,7 +107,13 @@ private fun FlowchartDiagramView(chart: MermaidFlowchart, modifier: Modifier = M
     val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
     val widthDp = with(density) { layout.width.toDp() }
     val heightDp = with(density) { layout.height.toDp() }
-    Box(modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+    val description = "Mermaid flowchart: ${chart.nodes.size} nodes, ${chart.edges.size} edges"
+    Box(
+        modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .semantics { contentDescription = description },
+    ) {
         Canvas(Modifier.size(widthDp, heightDp)) {
             for (arrow in layout.arrows) {
                 if (arrow.selfLoop) {
@@ -445,7 +453,13 @@ private fun SequenceDiagramView(sequence: MermaidSequence, modifier: Modifier = 
     val corner = with(density) { 6.dp.toPx() }
     val boxHeight = with(density) { 32.dp.toPx() }
     val pad = with(density) { 16.dp.toPx() }
-    Box(modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+    val description = "Mermaid sequence diagram: ${sequence.participants.size} participants, ${sequence.messages.size} messages"
+    Box(
+        modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .semantics { contentDescription = description },
+    ) {
         Canvas(
             Modifier.size(
                 with(density) { layout.width.toDp() },

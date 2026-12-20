@@ -1,5 +1,6 @@
 package cn.wait.qraft.mobile.ui.home
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -369,12 +370,24 @@ private fun CategoryFilter(state: QraftState, strings: Strings) {
 
 @Composable
 private fun FilterChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val background by animateColorAsState(
+        targetValue = if (selected) Linear.Surface2 else Color.Transparent,
+        label = "filter-bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) Linear.HairlineStrong else Linear.Hairline,
+        label = "filter-border",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) Linear.Ink else Linear.Ink2,
+        label = "filter-text",
+    )
     Box(
         modifier = Modifier
             .height(34.dp)
             .clip(Linear.ChipShape)
-            .background(if (selected) Linear.Surface2 else Color.Transparent)
-            .border(1.dp, if (selected) Linear.HairlineStrong else Linear.Hairline, Linear.ChipShape)
+            .background(background)
+            .border(1.dp, borderColor, Linear.ChipShape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
@@ -382,7 +395,7 @@ private fun FilterChip(text: String, selected: Boolean, onClick: () -> Unit) {
         Text(
             text = text,
             style = Linear.Meta,
-            color = if (selected) Linear.Ink else Linear.Ink2,
+            color = textColor,
             maxLines = 1,
         )
     }
@@ -568,7 +581,7 @@ private fun RecentTab(state: QraftState, strings: Strings, onOpenTool: (String) 
     }
 }
 
-/** 悬浮玻璃 Tab Bar：居中胶囊，宽约 248–260、高 54；选中项白 8% 小胶囊 + ink，其余 ink-3。 */
+/** 悬浮胶囊 Tab Bar：居中胶囊、高 58；选中项白 8% 小胶囊 + ink，其余 ink-3。 */
 @Composable
 private fun BottomBar(
     selected: HomeTab,
@@ -591,9 +604,15 @@ private fun BottomBar(
                 .widthIn(max = 248.dp)
                 .fillMaxWidth()
                 .height(58.dp)
-                .shadow(14.dp, RoundedCornerShape(29.dp), clip = false)
+                .shadow(
+                    elevation = 10.dp,
+                    shape = RoundedCornerShape(29.dp),
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.12f),
+                    spotColor = Color.Black.copy(alpha = 0.18f),
+                )
                 .clip(RoundedCornerShape(29.dp))
-                .background(Linear.Surface1.copy(alpha = 0.94f))
+                .background(Linear.Surface1.copy(alpha = 0.98f))
                 .border(1.dp, Linear.Hairline, RoundedCornerShape(29.dp))
                 .padding(horizontal = 5.dp)
                 .selectableGroup(),
@@ -602,19 +621,31 @@ private fun BottomBar(
         ) {
             tabs.forEach { (tab, icon, label) ->
                 val active = selected == tab
+                val itemBackground by animateColorAsState(
+                    targetValue = if (active) Linear.Selected else Color.Transparent,
+                    label = "tab-bg",
+                )
+                val iconTint by animateColorAsState(
+                    targetValue = if (active) Linear.Ink else Linear.Ink3,
+                    label = "tab-icon",
+                )
+                val labelColor by animateColorAsState(
+                    targetValue = if (active) Linear.Ink else Linear.Ink3,
+                    label = "tab-label",
+                )
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .height(46.dp)
                         .clip(Linear.CapsuleShape)
-                        .background(if (active) Linear.Selected else Color.Transparent)
+                        .background(itemBackground)
                         .selectable(selected = active, role = Role.Tab) { onSelect(tab) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
                     QIcon(
                         kind = icon,
-                        tint = if (active) Linear.Ink else Linear.Ink3,
+                        tint = iconTint,
                         size = 18.dp,
                         filled = active && tab == HomeTab.Favorites,
                     )
@@ -622,7 +653,7 @@ private fun BottomBar(
                         text = label,
                         style = Linear.Caption,
                         fontSize = 12.sp,
-                        color = if (active) Linear.Ink else Linear.Ink3,
+                        color = labelColor,
                         maxLines = 1,
                     )
                 }
