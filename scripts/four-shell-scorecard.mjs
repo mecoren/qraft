@@ -5,6 +5,8 @@
  * 评分快照与 `docs/performance-baseline.md`、各壳验收文档保持同源；本脚本只做
  * 可复算的加权，不重新打分。所有能力项权重合计必须为 100，分项原始分必须在 1–10。
  *
+ * 原始分口径：2026-12-20 四壳复评 + Rune 第 52 轮（U1 主题/字体 6/6 要件）更新。
+ *
  * 用法：
  *   node scripts/four-shell-scorecard.mjs
  *   node scripts/four-shell-scorecard.mjs --json
@@ -22,25 +24,25 @@ const DIMENSIONS = [
   { id: 'P', name: '运行时性能', weight: 30 },
 ];
 const ITEMS = [
-  { dim: 'UI', id: 'U1', name: '主题与视觉定制', weight: 4, scores: [10, 5.5, 5.5, 8.5] },
+  { dim: 'UI', id: 'U1', name: '主题与视觉定制', weight: 4, scores: [10, 5.5, 10, 10] },
   { dim: 'UI', id: 'U2', name: '壳层与信息架构', weight: 6, scores: [10, 10, 10, 8.5] },
-  { dim: 'UI', id: 'U3', name: '富内容渲染', weight: 7, scores: [10, 7, 7, 7] },
-  { dim: 'UI', id: 'U4', name: '编辑器体验', weight: 7, scores: [10, 8.5, 7, 4] },
+  { dim: 'UI', id: 'U3', name: '富内容渲染', weight: 7, scores: [10, 7, 7, 8.5] },
+  { dim: 'UI', id: 'U4', name: '编辑器体验', weight: 7, scores: [10, 8.5, 7, 7] },
   { dim: 'UI', id: 'U5', name: '可访问性', weight: 3, scores: [7, 4, 4, 5.5] },
   { dim: 'UI', id: 'U6', name: '视觉证据工程', weight: 3, scores: [5.5, 10, 10, 5.5] },
   { dim: 'F', id: 'F1', name: '目录覆盖', weight: 5, scores: [10, 10, 10, 10] },
   { dim: 'F', id: 'F2', name: '能力深度', weight: 10, scores: [10, 8.5, 8.5, 7] },
-  { dim: 'F', id: 'F3', name: '文件/文档工作流', weight: 9, scores: [10, 8.5, 8.5, 7] },
+  { dim: 'F', id: 'F3', name: '文件/文档工作流', weight: 9, scores: [10, 8.5, 8.5, 8.5] },
   { dim: 'F', id: 'F4', name: '系统集成', weight: 6, scores: [8.5, 8.5, 8.5, 7] },
   { dim: 'F', id: 'F5', name: '持久化与数据契约', weight: 4, scores: [10, 10, 8.5, 10] },
   { dim: 'F', id: 'F6', name: '双语 i18n', weight: 3, scores: [10, 8.5, 8.5, 10] },
-  { dim: 'F', id: 'F7', name: '发行闭环', weight: 3, scores: [10, 8.5, 8.5, 4] },
-  { dim: 'P', id: 'P1', name: '冷启动/首帧', weight: 7, scores: [9, 4, 10, 5] },
-  { dim: 'P', id: 'P2', name: '空闲内存', weight: 6, scores: [2, 10, 9, 9] },
+  { dim: 'F', id: 'F7', name: '发行闭环', weight: 3, scores: [10, 8.5, 8.5, 7] },
+  { dim: 'P', id: 'P1', name: '冷启动/首帧', weight: 7, scores: [9, 4, 10, 6] },
+  { dim: 'P', id: 'P2', name: '空闲内存', weight: 6, scores: [2, 10, 10, 9] },
   { dim: 'P', id: 'P3', name: '空闲 CPU', weight: 4, scores: [6, 7, 10, 10] },
-  { dim: 'P', id: 'P4', name: '包体与平台', weight: 5, scores: [10, 9, 5, 4] },
+  { dim: 'P', id: 'P4', name: '包体与平台', weight: 5, scores: [10, 9, 4, 3] },
   { dim: 'P', id: 'P5', name: '工具执行路径', weight: 5, scores: [8.5, 9, 9, 8] },
-  { dim: 'P', id: 'P6', name: '重负载/长会话', weight: 3, scores: [8.5, 10, 10, 7] },
+  { dim: 'P', id: 'P6', name: '重负载/长会话', weight: 3, scores: [8.5, 10, 10, 8.5] },
 ];
 
 function validate() {
