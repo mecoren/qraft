@@ -1,9 +1,33 @@
 # Qraft Mobile (Compose Multiplatform) 实施计划与验收
 
 > 目标：在 `apps/mobile-cmp` 交付可编译、可测试、可签名发布、可持续对标的移动端。
-> 技术栈固定为 Compose Multiplatform + Miuix + SaltUI，不引入其它 UI 框架。
+> 技术栈固定为 Compose Multiplatform + Miuix，不引入其它 UI 框架；全部界面控件使用 Miuix 原生实现。
 > 仓库内无 Flutter 工程，功能基线取桌面端工具目录与 PRD 契约，视觉基线取
-> `refproj/c001apk`（Miuix 原生设计语言）+ Salt Player / SaltUI 列表美学。
+> `refproj/c001apk` 与 `refproj/Melox` 的 Miuix 原生设计语言。
+
+## 1.8.0 迭代计划（2026-12-21）
+
+> 目标：在 1.7.0 的 46 ✅ / 0 ◐ 基础上，将此前未提交的 Miuix OS4 全页面迁移收口为纯 Miuix 单栈，
+> 修复壳层 inset 与外观设置语义，强化源码级 UI 约束门禁，完成模拟器走查、性能采样与 1.8.0 正式发版。
+
+| 节点 | 交付物 | 验收条件 | 预估 | 状态 |
+| --- | --- | --- | --- | --- |
+| Z0 基线与计划 | 分支 `feat/mobile-cmp-v1.8`；1.8.0 原子计划与账本；复核未提交 Miuix OS4 改动 | 基线 `check.sh` 通过；198 项单测 `--rerun-tasks` 全绿 | 0.2h | ✅ |
+| Z1 纯 Miuix 单栈收口 | 首页搜索、`CodeArea`、语法高亮编辑器迁至 Miuix `TextField`；清理源码/文档 SaltUI 残留；源码 UI 组件白名单扫描零命中 | `Material` / `SaltUI` / `BasicTextField` 源码扫描零命中；`assembleDebug` 与单测通过 | 2h | ⏳ |
+| Z2 壳层与交互修复 | 修复详情页系统栏 inset 双重叠加；主题设置颜色选择取消语义、明暗预览双语文案；保持设置持久化与旧键兼容 | 编译通过；设置往返单测覆盖新增边界；模拟器走查无遮挡 | 1.5h | ⏳ |
+| Z3 门禁与对标自动化 | `parity-report.sh` 增加源码 UI 依赖扫描；补设置边界单测；常态化对标报告重新生成 | `check.sh`、`check-parity.sh`、`parity-report.sh --check` 通过 | 1h | ⏳ |
+| Z4 视觉与性能验证 | 模拟器安装 1.8.0 包，走查明/暗首页、搜索、设置、主题设置与工具页；3 轮冷/温启动与 PSS 采样回填 `PERF.md` | 截图无溢出遮挡；采样记录完整，指标不劣于 1.7.0 | 1.5h | ⏳ |
+| Z5 1.8.0 正式发版 | 版本升至 1.8.0/9；`CHANGELOG.md` 与 `Changelog.kt` 双日志；README/PARITY/RELEASE/PLAN/报告同步；签名构建、产物校验、灰度推进与回滚演练 | `check.sh`×2、`release.sh`、`verify-release.sh`×2、灰度/回滚演练、全部脚本语法通过 | 2.5h | ⏳ |
+| Z6 交付验收 | 全门禁复跑×2；账本证据回填；逐阶段提交并合并 `main` | 工作区干净；`main` 包含全部提交；报告与账本一致 | 0.5h | ⏳ |
+
+### 1.8.0 验收 Oracle
+
+- 源码扫描：`Material`、`SaltUI`、`androidx.compose.foundation.text.BasicTextField` 零命中；Gradle UI 依赖仅 `top.yukonga.miuix.kmp`。
+- `./gradlew :composeApp:testDebugUnitTest --rerun-tasks` 全绿（≥198 项）；`bash scripts/check.sh` 连续两次通过。
+- `check-parity.sh`、`parity-report.sh --check` 通过；能力矩阵保持 46 ✅ / 0 ◐。
+- 模拟器走查 1.8.0 release 包主要页面无溢出遮挡；`docs/PERF.md` 回填 3 轮采样。
+- `release.sh` 产出 1.8.0 通用 APK、4 个分 ABI APK 与 AAB；`verify-release.sh` ×2 通过；灰度/回滚脚本演练通过。
+- 仓库内无 Flutter 工程的边界继续如实登记，不宣称同源码像素/性能 A/B。
 
 ## 1.7.0 迭代计划（2026-12-20）
 
