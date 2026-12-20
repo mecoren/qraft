@@ -9,6 +9,36 @@
 - 工具切换：首页 → Base64 → 返回 → JSON，连续 5 次取中位数（可用 `am start -W` 近似或屏幕录制人工观察）。
 - 温启动（1.5.0 起）：后台存活时回到桌面（HOME）再 `am start -W`，取 `TotalTime`。
 
+## 1.8.0 采样（2026-12-20 UTC / 2026-12-21 本地）
+
+环境：`PiggyTest_B` AVD（`sdk_gphone16k_x86_64` / Android 17 / API 37），release 签名通用包，
+软件渲染，逻辑分辨率 540×1170 / 240dpi，单模拟器；安装后先完成一次启动并静置，再运行
+`scripts/perf-sample.sh --serial emulator-5556 --rounds 3`（首轮未预热样本因安装后首次运行波动
+为冷启动中位 1985 ms / PSS 50,202 KB，不计入定稿）。
+
+| 指标 | 值 | 备注 |
+| --- | --- | --- |
+| 冷启动 TotalTime（3 轮） | 2424 / 1551 / 1519 ms，中位数 1551 ms | 同模拟器复测 1.7.0 release：1587 / 1700 / 1592 ms，中位 1592 ms（-2.6%）；首轮含安装后首次运行抖动 |
+| 温启动 TotalTime（3 轮） | 130 / 143 / 168 ms，中位数 143 ms | 同模拟器 1.7.0：145 / 135 / 128 ms（+8 ms / +5.9%，同一量级） |
+| 首页 TOTAL PSS | 41,210 KB（约 40.2 MiB） | 同模拟器 1.7.0：39,131 KB（+2,079 KB / +5.3%）；OS4 玻璃底栏与新增 blur/glass/material/preference 模块的开销；已关闭相邻主页签预组合（`beyondViewportPageCount = 0`） |
+| Release 通用 APK | 4,956,732 B（4.73 MiB） | 预算 10 MiB 内 |
+| 分 ABI APK | 见 `release/v1.8.0/release-manifest.json` | 各含对应 ABI 原生库，预算 8 MiB 内 |
+| Release AAB | 9,318,876 B（8.89 MiB） | 预算 12 MiB 内 |
+| 引擎/状态/二进制单测 | 201 项通过 | 1.8.0 新增设置边界/旧键兼容/外观枚举持久化 3 项 |
+
+优化与变更：`HorizontalPager` 关闭相邻页面预组合，减少首屏组合与图形内存；OS4 玻璃顶底栏在
+`blurBars=false` 或 Android 13 以下/无运行时着色器时降级纯色，不创建背景记录图层；候选颜色方案
+通过 `ThemeController` 记忆化，主题切换不重建内容树；搜索与编辑器全部改用 Miuix `TextField`，
+重计算仍走后台协程防抖。
+
+### 工具主路径实测（release 包，隔离模拟器 `emulator-5556`）
+
+- 首页（默认浅色）：46 工具 · 8 分类、46dp 搜索胶囊、分类胶囊、收藏分组卡片与 OS4 玻璃胶囊底栏渲染正常，无溢出遮挡。
+- 搜索：输入 `json` 实时显示 4 条结果（JSON 格式化器 / JSON↔CSV / JSON 数组到表格 / JWT 解码器），清空按钮恢复首页；快速连续输入不再丢字符。
+- 设置 / 主题设置：分组卡片、明暗预览卡、主题色下拉（Miuix 弹层）、主题切换与持久化正常；暗色主题（#101010 画布 + surfaceContainer 卡片）无溢出。
+- Base64 工具：暗色下工具页配置区、等宽输入 `hello` 与实时结果 `aGVsbG8=` 正常，返回与收藏按钮可交互。
+- 边界：模拟器验证期间另一外部 adb 会话曾强制拉起 `cn.wait.waithome.cmp` 抢占前台，确认与本应用无关；后续性能与走查均切换到独立 AVD `PiggyTest_B`。
+
 ## 1.7.0 采样（2026-12-20）
 
 环境：`Pixel_10_Pro_XL` AVD（`sdk_gphone16k_x86_64` / Android 17 / API 37），release 签名通用包，
