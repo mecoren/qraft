@@ -5,6 +5,35 @@
 > 仓库内无 Flutter 工程，功能基线取桌面端工具目录与 PRD 契约，视觉基线取
 > `refproj/c001apk` 与 `refproj/Melox` 的 Miuix 原生设计语言。
 
+## 1.8.1 质量加固计划（2026-12-21）
+
+> 目标：在 1.8.0 已交付基础上，以独立复核补上 Android Lint 阻断、纯 Miuix 扫描盲区与 CI 签名材料清理，
+> 按同一版本流程发布 1.8.1，不新增功能、不改动运行时代码路径。
+
+| 节点 | 交付物 | 验收条件 | 预估 | 状态 |
+| --- | --- | --- | --- | --- |
+| H0 基线复核 | 全量单测 `--rerun-tasks`、`verify-release.sh`、依赖 Maven 元数据核对 | 201 项单测通过；1.8.0 产物校验通过；Miuix/Kotlin/AGP 为最新稳定/候选版 | 0.2h | ✅ |
+| H1 Android Lint 修复 | 修复 2 个 `NewApi` 错误与 API 33 属性告警；启动图标补齐 Android 13 单色层 | `:composeApp:lintDebug` 退出 0 | 0.5h | ✅ |
+| H2 门禁与发布流程加固 | 纯 Miuix 扫描扩展至 `BasicText`/`AndroidView`/`android.widget` 等；`check.sh`/`release.sh` 纳入 lint；CI `if: always()` 清理签名材料 | 脚本语法、YAML 解析、`parity-report --check` 通过 | 0.5h | ✅ |
+| H3 1.8.1 发版 | 版本升至 1.8.1/10；`CHANGELOG.md` 与 `Changelog.kt` 双日志；README/PARITY/RELEASE/PERF/报告同步；签名构建 | `check.sh`×2、`release.sh`、`verify-release.sh`×2、灰度/回滚演练通过 | 1.5h | ✅ |
+| H4 提交与合并 | 分阶段提交并合并 `main`；回填账本与验收证据 | 工作区干净；`main` 包含全部提交 | 0.3h | ✅ |
+
+### 1.8.1 验收 Oracle
+
+- `bash scripts/check.sh` 连续两次退出 0（含 `lintDebug`、单测、Debug APK、扩展纯 Miuix 扫描与 `parity-report --check`）。
+- `bash scripts/release.sh` 产出 1.8.1 通用 APK、4 个分 ABI APK 与 AAB；`verify-release.sh` ×2 退出 0。
+- 灰度推进与回滚在临时副本演练通过；`rollout.json` 记录 `internal → closed → staged → production` 与回滚证据。
+- 工作区干净、1.8.1 提交已合并 `main`；不推送远端、不打远端 tag。
+
+### 1.8.1 交付结论（2026-12-21）
+
+- Lint：修复 `windowLightNavigationBar` 的 2 个 API 27 `NewApi` 阻断错误与 `enableOnBackInvokedCallback` 的 API 33 告警；自适应启动图标补齐 `monochrome` 层；`:composeApp:lintDebug` 退出 0。
+- 门禁：`check.sh` / `release.sh` 纳入 `lintDebug`；纯 Miuix 源码扫描扩展至 `BasicText`/`BasicTextField`、`AndroidView`/`viewinterop` 与 `android.widget`，Gradle 声明扫描覆盖 `libs.versions.toml`；CI 发布后以 `if: always()` 清理临时签名材料。
+- 校验：`check.sh` 连续两次通过（201 项单测、Debug APK、lint、48 个目录 id 与能力矩阵对照、`parity-report --check`）；`verify-release.sh` 连续两次通过。
+- 产物：`release/v1.8.1/` 签名通用 APK 4,956,772 B（SHA-256 `a6f5767b…`）、4 个分 ABI APK（4,904,485–4,907,360 B）与 AAB 9,319,139 B（SHA-256 `555c0592…`）；体积、v2 签名、权限白名单与清单校验全部通过。
+- 灰度：`rollout.json` 已按 `internal → closed → staged → production` 推进并在临时副本完成回滚演练（`rolled-back`）。
+- 边界：1.8.1 仅为资源/门禁/发布加固，未改动运行时代码路径，性能沿用 1.8.0 采样；仓库无 Flutter 工程、仅 Android 目标的既有边界保持不变。
+
 ## 1.8.0 迭代计划（2026-12-21）
 
 > 目标：在 1.7.0 的 46 ✅ / 0 ◐ 基础上，将此前未提交的 Miuix OS4 全页面迁移收口为纯 Miuix 单栈，
