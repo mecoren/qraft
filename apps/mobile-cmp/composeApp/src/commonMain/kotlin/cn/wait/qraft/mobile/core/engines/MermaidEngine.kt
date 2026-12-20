@@ -42,11 +42,27 @@ data class MermaidSequence(
     val notes: List<MermaidSeqNote>,
 )
 
-/** Mermaid 图表常用子集解析（流程图与时序图），纯 Kotlin，无 JS 引擎依赖。 */
+/** Mermaid 图表常用子集解析（流程图/时序图/饼图/状态图/类图/ER 图），纯 Kotlin，无 JS 引擎依赖。 */
 sealed interface MermaidDiagram {
     data class Flowchart(val chart: MermaidFlowchart) : MermaidDiagram
     data class Sequence(val sequence: MermaidSequence) : MermaidDiagram
+    data class Pie(val pie: MermaidPie) : MermaidDiagram
+    data class Relation(val graph: MermaidRelationGraph) : MermaidDiagram
     data class Unsupported(val kind: String, val reason: String) : MermaidDiagram
+}
+
+data class MermaidPieSlice(val label: String, val value: Double)
+
+data class MermaidPie(val title: String?, val slices: List<MermaidPieSlice>)
+
+/** 状态图/类图/ER 图共用关系图模型，渲染时转换为分层流程图。 */
+data class MermaidRelationGraph(
+    val kind: String,
+    val direction: String,
+    val nodes: List<MermaidFlowNode>,
+    val edges: List<MermaidFlowEdge>,
+) {
+    fun toFlowchart(): MermaidFlowchart = MermaidFlowchart(direction, nodes, edges)
 }
 
 object MermaidEngine {
@@ -59,8 +75,125 @@ object MermaidEngine {
                 parseFlowchart(lines.drop(1), normalizeDirection(header.getOrNull(1))),
             )
             "sequencediagram" -> parseSequence(lines.drop(1))
+            "pie" -> parsePie(lines)
+            "statediagram", "statediagram-v2" -> parseRelation("stateDiagram", lines.drop(1), relationArrowRegex = Regex(
+                "^(\\[\\*\\]|[A-Za-z0-9_]+)\\s*-->\\s*(\\[\\*\\]|[A-Za-z0-9_]+)(?:\\s*:\\s*(.+))?\$",
+            ))
+            "classdiagram" -> parseRelation("classDiagram", lines.drop(1), relationArrowRegex = Regex(
+                "^([A-Za-z0-9_]+)\\s*(?:<\\|--|--\\|>|\\*--|--\\*|o--|--o|<--|-->|\\.\\.>|<\\.\\.|\\.\\.\\|>|<\\|\\.\\.|--)\\s*([A-Za-z0-9_]+)(?:\\s*:\\s*(.+))?\$",
+            ))
+            "erdiagram" -> parseRelation("erDiagram", lines.drop(1), relationArrowRegex = Regex(
+                "^([A-Za-z0-9_-]+)\\s+(\\S*--\\S*)\\s+([A-Za-z0-9_-]+)\\s*:\\s*(.+)\$",
+            ))
             else -> MermaidDiagram.Unsupported(header.first(), "暂不支持 ${header.first()} 图表预览")
         }
+    }
+
+    private fun parsePie(lines: List<String>): MermaidDiagram {
+        var title: String? = null
+        val slices = mutableListOf<MermaidPieSlice>()
+        val sliceRegex = Regex("^\"?(.+?)\"?\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)\$")
+        for (line in lines) {
+            val lower = line.lowercase()
+            when {
+                lower.startsWith("pie") -> {
+                    val afterTitle = line.substringAfter("title", "").trim()
+                    if (line.contains("title", ignoreCase = true) && afterTitle.isNotEmpty()) title = afterTitle
+                }
+                lower.startsWith("title") -> {
+                    val rest = line.substring(5).trim()
+                    if (rest.isNotEmpty()) title = rest
+                }
+                lower.startsWith("showdata") -> Unit
+                else -> sliceRegex.matchEntire(line)?.let { match ->
+                    val label = match.groupValues[1].trim().removeSurrounding("\"")
+                    val value = match.groupValues[2].toDoubleOrNull() ?: 0.0
+                    if (label.isNotEmpty() && value > 0) slices.add(MermaidPieSlice(label, value))
+                }
+            }
+        }
+        if (slices.isEmpty()) return MermaidDiagram.Unsupported("pie", "饼图缺少数据")
+        return MermaidDiagram.Pie(MermaidPie(title, slices))
+    }
+
+    private fun parseRelation(
+        kind: String,
+        lines: List<String>,
+        relationArrowRegex: Regex,
+    ): MermaidDiagram {
+        val nodes = LinkedHashMap<String, MermaidFlowNode>()
+        val edges = mutableListOf<MermaidFlowEdge>()
+        fun ensure(id: String, label: String? = null) {
+            if (id.isEmpty()) return
+            val existing = nodes[id]
+            when {
+                existing == null -> nodes[id] = MermaidFlowNode(id, label?.ifBlank { id } ?: id)
+                label != null && existing.label == id -> nodes[id] = existing.copy(label = label)
+            }
+        }
+        val stateAliasRegex = Regex("^state\\s+\"(.+?)\"\\s+as\\s+([A-Za-z0-9_]+)\$")
+        val classBlockRegex = Regex("^class\\s+([A-Za-z0-9_]+)(?:\\s*\\{\\s*)?\$")
+        val erEntityRegex = Regex("^([A-Za-z0-9_-]+)\\s*\\{\\s*\$")
+        for (line in lines) {
+            if (kind == "stateDiagram") {
+                val alias = stateAliasRegex.matchEntire(line)
+                if (alias != null) {
+                    ensure(alias.groupValues[2], alias.groupValues[1])
+                    continue
+                }
+            }
+            if (kind == "classDiagram") {
+                val cls = classBlockRegex.matchEntire(line)
+                if (cls != null) {
+                    ensure(cls.groupValues[1])
+                    continue
+                }
+                val member = Regex("^([A-Za-z0-9_]+)\\s*:\\s*(.+)\$").matchEntire(line)
+                if (member != null && !relationArrowRegex.containsMatchIn(line)) {
+                    ensure(member.groupValues[1])
+                    continue
+                }
+                if (line == "}" || line.startsWith("<<") || line.startsWith("direction")) continue
+            }
+            if (kind == "erDiagram") {
+                val entity = erEntityRegex.matchEntire(line)
+                if (entity != null) {
+                    ensure(entity.groupValues[1])
+                    continue
+                }
+                if (line == "}" || line.startsWith("direction")) continue
+            }
+            val match = relationArrowRegex.matchEntire(line) ?: continue
+            val from: String
+            val to: String
+            val label: String?
+            if (kind == "erDiagram") {
+                from = match.groupValues[1]
+                to = match.groupValues[3]
+                label = match.groupValues[4].trim().removeSurrounding("\"").ifBlank { null }
+            } else {
+                from = match.groupValues[1]
+                to = match.groupValues[2]
+                label = match.groupValues[3].trim().removeSurrounding("\"").ifBlank { null }
+            }
+            ensure(from)
+            ensure(to)
+            val arrow = if (kind == "erDiagram") match.groupValues[2] else match.groupValues[0]
+            edges.add(
+                MermaidFlowEdge(
+                    from = from,
+                    to = to,
+                    label = label,
+                    dashed = arrow.contains("..") || arrow.contains("..>"),
+                ),
+            )
+        }
+        if (nodes.isEmpty()) {
+            return MermaidDiagram.Unsupported(kind, "$kind 缺少节点或关系")
+        }
+        return MermaidDiagram.Relation(
+            MermaidRelationGraph(kind, if (kind == "erDiagram") "LR" else "TB", nodes.values.toList(), edges),
+        )
     }
 
     private fun normalizeDirection(raw: String?): String = when (raw?.uppercase()) {

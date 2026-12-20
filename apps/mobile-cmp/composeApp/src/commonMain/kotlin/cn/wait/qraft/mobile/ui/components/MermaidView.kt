@@ -1,13 +1,19 @@
 package cn.wait.qraft.mobile.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -33,18 +39,21 @@ import androidx.compose.ui.unit.sp
 import cn.wait.qraft.mobile.core.engines.MermaidDiagram
 import cn.wait.qraft.mobile.core.engines.MermaidFlowNode
 import cn.wait.qraft.mobile.core.engines.MermaidFlowchart
+import cn.wait.qraft.mobile.core.engines.MermaidPie
 import cn.wait.qraft.mobile.core.engines.MermaidSeqMessage
 import cn.wait.qraft.mobile.core.engines.MermaidSequence
 import cn.wait.qraft.mobile.core.engines.MermaidShape
 import cn.wait.qraft.mobile.ui.theme.Linear
+import top.yukonga.miuix.kmp.basic.Text
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.round
 import kotlin.math.sin
 
 /**
- * Mermaid 流程图/时序图 Compose 自绘预览（不引入 JS 引擎）。
+ * Mermaid 流程图/时序图/饼图/状态图/类图/ER 图 Compose 自绘预览（不引入 JS 引擎）。
  * 布局为简洁的分层网格，支持方向、节点形状、实线/虚线箭头、边标签与参与者/消息/备注。
  */
 @Composable
@@ -52,7 +61,55 @@ fun MermaidDiagramView(diagram: MermaidDiagram, modifier: Modifier = Modifier) {
     when (diagram) {
         is MermaidDiagram.Flowchart -> FlowchartDiagramView(diagram.chart, modifier)
         is MermaidDiagram.Sequence -> SequenceDiagramView(diagram.sequence, modifier)
+        is MermaidDiagram.Pie -> PieDiagramView(diagram.pie, modifier)
+        is MermaidDiagram.Relation -> FlowchartDiagramView(diagram.graph.toFlowchart(), modifier)
         is MermaidDiagram.Unsupported -> Box(modifier)
+    }
+}
+
+@Composable
+private fun PieDiagramView(pie: MermaidPie, modifier: Modifier = Modifier) {
+    val palette = listOf(Linear.Accent, Linear.Ok, Linear.Warn, Linear.Urgent, Linear.Ink3, Linear.AccentInk)
+    val total = pie.slices.sumOf { it.value }.coerceAtLeast(0.0001)
+    val description = "Mermaid pie: " + pie.slices.joinToString(", ") { "${it.label} ${it.value}" }
+    Column(
+        modifier.fillMaxWidth().semantics { contentDescription = description }.padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        pie.title?.takeIf { it.isNotBlank() }?.let {
+            Text(it, style = Linear.Meta, color = Linear.Ink2)
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Canvas(Modifier.size(140.dp)) {
+                var start = -90f
+                pie.slices.forEachIndexed { index, slice ->
+                    val sweep = (slice.value / total * 360.0).toFloat()
+                    drawArc(
+                        color = palette[index % palette.size],
+                        startAngle = start,
+                        sweepAngle = sweep,
+                        useCenter = true,
+                    )
+                    start += sweep
+                }
+                drawCircle(color = Linear.Surface1, radius = size.minDimension * 0.26f)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                pie.slices.forEachIndexed { index, slice ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(Modifier.size(10.dp).background(palette[index % palette.size]))
+                        val percent = round(slice.value / total * 1000.0) / 10.0
+                        Text("${slice.label} · $percent%", style = Linear.Caption, color = Linear.Ink2)
+                    }
+                }
+            }
+        }
     }
 }
 
